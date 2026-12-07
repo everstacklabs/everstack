@@ -26,6 +26,7 @@ func TestPostgresMilestones(t *testing.T) {
 	)
 	const a = "11111111-1111-1111-1111-111111111111"
 	const b = "22222222-2222-2222-2222-222222222222"
+	const c = "33333333-3333-3333-3333-333333333333"
 	s := NewStore(db, nil)
 	ctx := context.Background()
 	s.Mark(ctx, b, R2, nil)
@@ -61,26 +62,31 @@ func TestPostgresMilestones(t *testing.T) {
 		`INSERT INTO sandbox_instances VALUES ('`+a+`',NULL,'{}'),('`+b+`','agent','{}')`,
 		`INSERT INTO agent_definitions VALUES ('`+a+`')`,
 		`INSERT INTO agent_sessions VALUES ('`+a+`',1)`,
-		`INSERT INTO api_key_activity_daily VALUES ('`+a+`','mcp'),('`+a+`','telemetry'),('`+a+`','inference')`)
+		`INSERT INTO api_key_activity_daily VALUES ('`+a+`','mcp'),('`+a+`','telemetry'),('`+a+`','inference'),('`+c+`','inference'),('`+c+`','telemetry')`,
+		`INSERT INTO onboarding_milestones (tenant_id,milestone) VALUES ('`+a+`','r2')`)
 	s = NewStore(db, nil)
 	p, err = s.Progress(ctx, a)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(p.Milestones) != 7 {
+	if len(p.Milestones) != 6 {
 		t.Fatalf("backfill: %+v", p)
 	}
 	for _, m := range p.Milestones {
-		if !m.Backfilled {
+		if m.ID != R2 && !m.Backfilled {
 			t.Fatalf("not backfilled: %+v", m)
 		}
+	}
+	activity, err := NewStore(db, nil).Progress(ctx, c)
+	if err != nil || len(activity.Milestones) != 0 {
+		t.Fatalf("admission backfilled: %+v err=%v", activity, err)
 	}
 	pgscratch.MustExec(t, db, `DELETE FROM provider_configurations`, `DELETE FROM sandbox_instances`, `DELETE FROM agent_definitions`, `DELETE FROM agent_sessions`, `DELETE FROM api_key_activity_daily`)
 	again, err := NewStore(db, nil).Progress(ctx, a)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(again.Milestones) != 7 {
+	if len(again.Milestones) != 6 {
 		t.Fatalf("backfill regressed: %+v", again)
 	}
 }

@@ -24,10 +24,13 @@ func TestProgressRPCResolvesTenantAndReturnsMilestones(t *testing.T) {
 	s.SetDB(sqlx.NewDb(raw, "sqlmock"))
 	ctx := contextkeys.WithTenantID(context.Background(), "A")
 	first := time.Now().UTC()
-	mock.ExpectQuery(`WHERE tenant_id = \$1`).WithArgs("A").WillReturnRows(sqlmock.NewRows([]string{"milestone", "first_at", "detail"}).AddRow("agent_connected", first, []byte(`{"client":"Codex","backfilled":true}`)))
+	mock.ExpectQuery(`WHERE tenant_id = \$1`).WithArgs("A").WillReturnRows(sqlmock.NewRows([]string{"milestone", "first_at", "detail"}).AddRow("agent_connected", first, []byte(`{"client":"Codex","backfilled":true}`)).AddRow("_backfilled", first, []byte(`{"backfilled":true}`)))
 	res, err := s.GetOnboardingProgress(ctx, connect.NewRequest(&pb.GetOnboardingProgressRequest{}))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(res.Msg.Milestones) != 1 {
+		t.Fatalf("internal backfill marker must not be returned: %+v", res.Msg.Milestones)
 	}
 	m := res.Msg.Milestones[0]
 	if m.Client != "Codex" || !m.Backfilled || !m.FirstAt.AsTime().Equal(first) {
@@ -66,7 +69,7 @@ func TestEditionMatrixUsesAlertsGate(t *testing.T) {
 			defer raw.Close()
 			gate := middleware.NewFeatureGateInterceptor(nil, "alerts", "Alerts", tc.edition)
 			store := onboarding.NewStore(sqlx.NewDb(raw, "sqlmock"), func(ctx context.Context) error { return gate.CheckWithPlan(ctx, "GetOnboardingProgress") })
-			mock.ExpectQuery(`WHERE tenant_id = \$1`).WithArgs("A").WillReturnRows(sqlmock.NewRows([]string{"milestone", "first_at", "detail"}).AddRow("r1", time.Now(), []byte(`{}`)))
+			mock.ExpectQuery(`WHERE tenant_id = \$1`).WithArgs("A").WillReturnRows(sqlmock.NewRows([]string{"milestone", "first_at", "detail"}).AddRow("r1", time.Now(), []byte(`{}`)).AddRow("_backfilled", time.Now(), []byte(`{"backfilled":true}`)))
 			progress, err := store.Progress(contextkeys.WithTenantID(context.Background(), "A"), "A")
 			if err != nil {
 				t.Fatal(err)

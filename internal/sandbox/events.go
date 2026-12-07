@@ -197,7 +197,7 @@ func (m *SandboxManager) RecordEvent(sandboxID, sessionID, tenantID string, even
 
 // recordExecDone retains the resolved owner even when execution used a DB fallback.
 func (m *SandboxManager) recordExecDone(inst *Instance, sandboxID, sessionID, tenantID string, message string, metadata map[string]interface{}, durationMs *int64, errStr string) {
-	if isUserSandbox(inst) && inst.Config.TenantID == tenantID {
+	if errStr == "" && isUserSandbox(inst) && inst.Config.TenantID == tenantID {
 		onboarding.Mark(context.Background(), tenantID, onboarding.S2, nil)
 	}
 	m.recordEvent(sandboxID, sessionID, tenantID, EventExecDone, message, metadata, durationMs, errStr)

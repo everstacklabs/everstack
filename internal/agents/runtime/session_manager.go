@@ -455,7 +455,7 @@ func (m *SessionManager) LaunchSession(ctx context.Context, sessionID string, in
 			// Normal turn completion (stop, end_turn) allows the session to continue
 			newStatus = "waiting_for_input"
 		}
-		if runner.LastError() == nil && (newStatus == "waiting_for_input" || newStatus == "completed") {
+		if runner.LastError() == nil && successfulOnboardingTurn(state) {
 			onboarding.Mark(runCtx, runner.tenantID, onboarding.A2, nil)
 		}
 		if m.db != nil {
@@ -1321,6 +1321,19 @@ func (m *SessionManager) DeliverPeerMessage(targetAgentID string, msg PeerMessag
 		return true
 	default:
 		// Channel full — drop message (caller should queue to DB)
+		return false
+	}
+}
+
+// Only a completed model turn is evidence that an agent ran successfully.
+func successfulOnboardingTurn(state LoopState) bool {
+	if state.IterationCount < 1 {
+		return false
+	}
+	switch state.FinishReason {
+	case "stop", "end_turn":
+		return true
+	default:
 		return false
 	}
 }

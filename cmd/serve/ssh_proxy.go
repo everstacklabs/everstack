@@ -18,6 +18,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/enterprise"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/onboarding"
 	"github.com/everstacklabs/everstack/internal/retention"
 	retentionsettings "github.com/everstacklabs/everstack/internal/retention/settings"
 	"github.com/everstacklabs/everstack/internal/sandbox"
@@ -50,6 +51,8 @@ func startSSHProxyOnly(parent context.Context, config *validator.Config, embedde
 		return err
 	}
 	defer closeDB()
+	onboarding.SetDefault(onboarding.NewStore(db, nil))
+	defer onboarding.SetDefault(nil)
 	sharedMode := embeddedDefaults != nil && embeddedDefaults.SharedDB != nil
 	enterprise.SetManagedGateway(isManagedGateway(sharedMode))
 	entryaccess.LogMode()

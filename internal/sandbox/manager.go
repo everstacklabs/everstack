@@ -393,8 +393,11 @@ func (m *SandboxManager) warmInstanceCache() bool {
 		if existing, exists := m.instances[r.SessionID]; exists {
 			// restoreInstances rebuilds config from the backend, which does
 			// not carry the billing ceiling; the DB row does.
-			if existing.ID == r.ID && existing.Config.Metered == nil && cfg.Metered != nil {
-				existing.Config.Metered = cfg.Metered
+			if existing.ID == r.ID {
+				existing.Config.AgentSession = cfg.AgentSession
+				if existing.Config.Metered == nil && cfg.Metered != nil {
+					existing.Config.Metered = cfg.Metered
+				}
 			}
 			continue
 		}
@@ -577,6 +580,7 @@ func (m *SandboxManager) hydrateRestoredInstanceMetadataFromDB() {
 		KeepWarm         bool       `db:"keep_warm"`
 		AgentID          *string    `db:"agent_id"`
 		Persistent       bool       `db:"persistent"`
+		AgentSession     bool       `db:"agent_session"`
 	}
 
 	m.mu.Lock()
@@ -595,6 +599,7 @@ func (m *SandboxManager) hydrateRestoredInstanceMetadataFromDB() {
 			continue
 		}
 
+		inst.Config.AgentSession = r.AgentSession
 		if strings.TrimSpace(inst.Name) == "" && strings.TrimSpace(inst.Config.Name) != "" {
 			inst.Name = strings.TrimSpace(inst.Config.Name)
 		}
@@ -3633,7 +3638,9 @@ func (m *SandboxManager) Shell(ctx context.Context, sessionID string, cmd []stri
 	if err != nil {
 		return nil, err
 	}
-	onboarding.Mark(ctx, inst.Config.TenantID, onboarding.S3, nil)
+	if isUserSandbox(inst) {
+		onboarding.Mark(ctx, inst.Config.TenantID, onboarding.S3, nil)
+	}
 	sess.Conn = &activityConn{
 		ReadWriteCloser: sess.Conn,
 		touch: func() {
@@ -3661,7 +3668,9 @@ func (m *SandboxManager) ShellBySandboxID(ctx context.Context, sandboxID string,
 	if err != nil {
 		return nil, err
 	}
-	onboarding.Mark(ctx, inst.Config.TenantID, onboarding.S3, nil)
+	if isUserSandbox(inst) {
+		onboarding.Mark(ctx, inst.Config.TenantID, onboarding.S3, nil)
+	}
 	sess.Conn = &activityConn{
 		ReadWriteCloser: sess.Conn,
 		touch: func() {
@@ -5152,6 +5161,9 @@ func (m *SandboxManager) GetOrRecreate(ctx context.Context, sessionID, tenantID 
 		AgentID:           cfg.AgentID,
 	}
 
+	if cfg.AgentSession || cfg.AgentID != "" {
+		ctx = WithAgentSandbox(ctx)
+	}
 	return m.GetOrCreate(ctx, sessionID, tenantID, sandboxCfg)
 }
 

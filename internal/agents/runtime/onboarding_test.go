@@ -11,10 +11,10 @@ import (
 
 func TestOnboardingAgentTurnFinishes(t *testing.T) {
 	for _, tc := range []struct {
-		name           string
-		terminal, fail bool
+		name                    string
+		terminal, fail, timeout bool
 	}{
-		{name: "waiting for input"}, {name: "completed", terminal: true}, {name: "failed", fail: true},
+		{name: "waiting for input"}, {name: "completed", terminal: true}, {name: "failed", fail: true}, {name: "timeout", timeout: true}, {name: "forced timeout", timeout: true, terminal: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			recorder := onboardingtest.Install(t)
@@ -31,6 +31,9 @@ func TestOnboardingAgentTurnFinishes(t *testing.T) {
 			cfg := DefaultLoopConfig()
 			cfg.EnableStreaming = false
 			cfg.MaxIterations = 5
+			if tc.timeout {
+				cfg.TurnTimeout = time.Nanosecond
+			}
 			input := &LoopInput{TenantID: "tenant", AgentID: "agent", SessionID: "session", Model: "@openai/model", UserInput: "hello"}
 			_, err := manager.PrepareSession(context.Background(), "session", "agent", "tenant", input, SessionRunnerConfig{LoopConfig: cfg, ForceTerminalStatus: tc.terminal})
 			if err != nil {
@@ -43,10 +46,27 @@ func TestOnboardingAgentTurnFinishes(t *testing.T) {
 				t.Fatal(err)
 			}
 			runner.Wait()
-			if !tc.fail {
+			if tc.timeout {
+				state := runner.State()
+				if state.FinishReason != "timeout" || state.IterationCount != 0 {
+					t.Fatalf("timeout state=%+v", state)
+				}
+			}
+			if !tc.fail && !tc.timeout {
 				recorder.Want(t, "tenant", "a2")
 			}
 			recorder.None(t)
 		})
+	}
+}
+
+func TestSuccessfulOnboardingTurn(t *testing.T) {
+	for _, reason := range []string{"stop", "end_turn", "timeout", "max_iterations", "max_steps", "max_tool_calls", "interrupted", "cancelled", "policy_blocked", "error", "token_budget_exhausted", "", "explicit_complete"} {
+		for _, iterations := range []int32{0, 1} {
+			want := iterations > 0 && (reason == "stop" || reason == "end_turn")
+			if got := successfulOnboardingTurn(LoopState{FinishReason: reason, IterationCount: iterations}); got != want {
+				t.Errorf("reason=%q iterations=%d got=%v", reason, iterations, got)
+			}
+		}
 	}
 }

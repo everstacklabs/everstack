@@ -2040,7 +2040,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		onboardingAlertsGate := grpcmw.NewFeatureGateInterceptor(enterprise.LicenseMonitorFromContext(ctx), "alerts", "Alerts", enterprise.Edition())
 		milestones := onboarding.NewStore(initRes.Primary.RW, func(ctx context.Context) error {
 			return onboardingAlertsGate.CheckWithPlan(ctx, "GetOnboardingProgress")
-		})
+		}, onboarding.WithAlertsFallback(enterprise.Edition() != "ce" || enterprise.ManagedGateway()))
 		onboarding.SetDefault(milestones)
 		onboardingServer.SetMilestoneStore(milestones)
 	}

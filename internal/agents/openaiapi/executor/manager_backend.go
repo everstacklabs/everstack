@@ -25,7 +25,7 @@ func (b *ManagerBackend) Provision(ctx context.Context, owner Ownership, session
 	if !SupportedBackend(b.manager.BackendName()) {
 		return nil, fmt.Errorf("sandbox backend %q cannot inject the executor credential without placing it in command arguments", b.manager.BackendName())
 	}
-	inst, err := b.manager.GetOrCreateForInstance(ctx, sessionKey, owner.InstanceID, owner.InstanceID, cfg)
+	inst, err := b.manager.GetOrCreateForInstance(sandbox.WithAgentSandbox(ctx), sessionKey, owner.InstanceID, owner.InstanceID, cfg)
 	if err != nil {
 		return nil, err
 	}

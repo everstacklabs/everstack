@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/everstacklabs/everstack/internal/sandbox"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
+	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/robfig/cron/v3"
 )
 
@@ -236,7 +236,7 @@ func (h *SandboxCronHandler) resolveSandboxID(ctx context.Context) (string, erro
 	}
 
 	// No sandbox running — create one so the cron has a valid sandbox_id
-	inst, err := h.Ctx.Manager.GetOrCreate(ctx, h.Ctx.SessionID, h.Ctx.TenantID, h.Ctx.Config)
+	inst, err := h.Ctx.Manager.GetOrCreate(sandbox.WithAgentSandbox(ctx), h.Ctx.SessionID, h.Ctx.TenantID, h.Ctx.Config)
 	if err != nil {
 		return "", fmt.Errorf("ensure sandbox for cron: %w", err)
 	}

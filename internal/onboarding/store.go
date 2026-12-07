@@ -10,7 +10,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"connectrpc.com/connect"
+	"github.com/everstacklabs/everstack/internal/edition"
 	"github.com/jmoiron/sqlx"
+	"golang.org/x/sync/singleflight"
 )
 
 const (
@@ -27,11 +30,15 @@ const (
 	A1             = "a1"
 	A2             = "a2"
 	A3             = "a3"
+	backfilled     = "_backfilled" // Internal backfill marker, never a public step.
 )
 
 var allSteps = []string{AgentConnected, R1, R2, R3, T1, T2, T3, S1, S2, S3, A1, A2, A3}
 
-func valid(id string) bool {
+func valid(id string, internal ...bool) bool {
+	if id == backfilled {
+		return len(internal) > 0 && internal[0]
+	}
 	for _, step := range allSteps {
 		if step == id {
 			return true
@@ -42,21 +49,38 @@ func valid(id string) bool {
 
 // Store uses the onboarding service's PostgreSQL handle and explicit tenant filters.
 type Store struct {
-	db          *sqlx.DB
-	marked      sync.Map
-	pending     sync.Map
-	backfilled  sync.Map
-	readLocks   sync.Map
-	alertsCheck func(context.Context) error
+	db             *sqlx.DB
+	marked         sync.Map
+	pending        sync.Map
+	failed         sync.Map
+	reads          singleflight.Group
+	alertsCache    sync.Map
+	alertsCheck    func(context.Context) error
+	alertsFallback bool
+}
+
+// StoreOption configures progress behavior.
+type StoreOption func(*Store)
+
+// WithAlertsFallback includes t3 on transient errors where alerts can exist.
+func WithAlertsFallback(enabled bool) StoreOption {
+	return func(s *Store) { s.alertsFallback = enabled }
 }
 
 // NewStore accepts the existing alerts feature gate, shared with AlertsService.
 // A nil gate omits the alert step until an edition check is configured.
-func NewStore(db *sqlx.DB, alertsCheck func(context.Context) error) *Store {
-	return &Store{db: db, alertsCheck: alertsCheck}
+func NewStore(db *sqlx.DB, alertsCheck func(context.Context) error, options ...StoreOption) *Store {
+	s := &Store{db: db, alertsCheck: alertsCheck, alertsFallback: edition.Current() != "ce"}
+	for _, option := range options {
+		option(s)
+	}
+	return s
 }
 
 var defaultStore atomic.Pointer[Store]
+
+// Shared across stores and tenants to bound warnings during a database outage.
+var lastMarkWarning atomic.Int64
 
 // SetDefault installs the process store. Nil disables event recording.
 func SetDefault(store *Store) { defaultStore.Store(store) }
@@ -77,7 +101,20 @@ func (s *Store) Mark(ctx context.Context, tenantID, milestone string, detail map
 	if _, ok := s.marked.Load(key); ok {
 		return
 	}
+	if until, ok := s.failed.Load(key); ok && time.Now().Before(until.(time.Time)) {
+		return
+	}
 	if _, loaded := s.pending.LoadOrStore(key, struct{}{}); loaded {
+		return
+	}
+	// Another writer may have finished between the cache check and claiming
+	// this key. Recheck before issuing another insert.
+	if _, ok := s.marked.Load(key); ok {
+		s.pending.Delete(key)
+		return
+	}
+	if until, ok := s.failed.Load(key); ok && time.Now().Before(until.(time.Time)) {
+		s.pending.Delete(key)
 		return
 	}
 	// Copy the top-level map before handing ownership to the background writer.
@@ -95,9 +132,15 @@ func (s *Store) Mark(ctx context.Context, tenantID, milestone string, detail map
     VALUES ($1, $2, $3) ON CONFLICT (tenant_id, milestone) DO NOTHING`, tenantID, milestone, data)
 		}
 		if err != nil {
-			slog.WarnContext(writeCtx, "onboarding: failed to mark milestone", "milestone", milestone, "error", err)
+			s.failed.Store(key, time.Now().Add(time.Minute))
+			now := time.Now().UnixNano()
+			previous := lastMarkWarning.Load()
+			if now-previous >= int64(time.Minute) && lastMarkWarning.CompareAndSwap(previous, now) {
+				slog.WarnContext(writeCtx, "onboarding: failed to mark milestone", "milestone", milestone, "error", err)
+			}
 			return
 		}
+		s.failed.Delete(key)
 		s.marked.Store(key, struct{}{})
 	}()
 }
@@ -120,8 +163,27 @@ type milestoneRow struct {
 	Detail  []byte    `db:"detail"`
 }
 
-func (s *Store) steps(ctx context.Context) []string {
-	alerts := s.alertsCheck != nil && s.alertsCheck(ctx) == nil
+type alertsAnswer struct {
+	enabled bool
+	expires time.Time
+}
+
+func (s *Store) steps(ctx context.Context, tenantID string) []string {
+	alerts := false
+	if s.alertsCheck != nil {
+		if cached, ok := s.alertsCache.Load(tenantID); ok && time.Now().Before(cached.(alertsAnswer).expires) {
+			alerts = cached.(alertsAnswer).enabled
+		} else {
+			err := s.alertsCheck(ctx)
+			// A plan denial is a successful negative lookup. Other errors are transient.
+			if err == nil || connect.CodeOf(err) == connect.CodeFailedPrecondition {
+				alerts = err == nil
+				s.alertsCache.Store(tenantID, alertsAnswer{alerts, time.Now().Add(5 * time.Minute)})
+			} else {
+				alerts = s.alertsFallback
+			}
+		}
+	}
 	steps := make([]string, 0, len(allSteps))
 	for _, id := range allSteps {
 		if id != T3 || alerts {
@@ -139,26 +201,44 @@ func (s *Store) Progress(ctx context.Context, tenantID string) (Progress, error)
 	if tenantID == "" {
 		return Progress{}, errors.New("tenant context missing")
 	}
-	result := Progress{Steps: s.steps(ctx)}
-	// Serialize empty reads so backfill also runs once when nothing is derivable.
-	lock, _ := s.readLocks.LoadOrStore(tenantID, &sync.Mutex{})
-	mu := lock.(*sync.Mutex)
-	mu.Lock()
-	defer mu.Unlock()
+	// Shared work is bounded independently of any one poll, and each waiting
+	// reader can cancel without waiting for another reader's database query.
+	resultCh := s.reads.DoChan(tenantID, func() (any, error) {
+		readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		return s.progress(readCtx, tenantID)
+	})
+	select {
+	case <-ctx.Done():
+		return Progress{}, ctx.Err()
+	case result := <-resultCh:
+		if result.Err != nil {
+			return Progress{}, result.Err
+		}
+		return result.Val.(Progress), nil
+	}
+}
+
+func (s *Store) progress(ctx context.Context, tenantID string) (Progress, error) {
+	result := Progress{Steps: s.steps(ctx, tenantID)}
 	rows, err := s.rows(ctx, tenantID)
 	if err != nil {
 		return Progress{}, err
 	}
-	if len(rows) == 0 {
-		if _, done := s.backfilled.Load(tenantID); !done {
-			if _, err := s.db.ExecContext(ctx, backfillSQL, tenantID); err != nil {
-				return Progress{}, err
-			}
-			s.backfilled.Store(tenantID, struct{}{})
-			rows, err = s.rows(ctx, tenantID)
-			if err != nil {
-				return Progress{}, err
-			}
+	done := false
+	for _, row := range rows {
+		if row.ID == backfilled {
+			done = true
+			break
+		}
+	}
+	if !done {
+		if _, err := s.db.ExecContext(ctx, backfillSQL, tenantID); err != nil {
+			return Progress{}, err
+		}
+		rows, err = s.rows(ctx, tenantID)
+		if err != nil {
+			return Progress{}, err
 		}
 	}
 	for _, row := range rows {
@@ -196,7 +276,6 @@ const backfillSQL = `INSERT INTO onboarding_milestones (tenant_id, milestone, de
  UNION ALL SELECT 'a1' WHERE EXISTS (SELECT 1 FROM agent_definitions WHERE tenant_id::text = $1)
  UNION ALL SELECT 'a2' WHERE EXISTS (SELECT 1 FROM agent_sessions WHERE tenant_id::text = $1 AND turn_count > 0)
  UNION ALL SELECT 'agent_connected' WHERE EXISTS (SELECT 1 FROM api_key_activity_daily WHERE tenant_id = $1 AND surface = 'mcp')
- UNION ALL SELECT 't1' WHERE EXISTS (SELECT 1 FROM api_key_activity_daily WHERE tenant_id = $1 AND surface = 'telemetry')
- UNION ALL SELECT 'r1' WHERE EXISTS (SELECT 1 FROM api_key_activity_daily WHERE tenant_id = $1 AND surface = 'inference')
- ) AS derived WHERE NOT EXISTS (SELECT 1 FROM onboarding_milestones WHERE tenant_id = $1)
+ UNION ALL SELECT '_backfilled'
+ ) AS derived WHERE NOT EXISTS (SELECT 1 FROM onboarding_milestones WHERE tenant_id = $1 AND milestone = '_backfilled')
  ON CONFLICT (tenant_id, milestone) DO NOTHING`
