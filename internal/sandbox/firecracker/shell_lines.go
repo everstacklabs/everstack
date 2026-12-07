@@ -75,7 +75,10 @@ import (
 // columns, and the screen width (a line tmux wraps is one row here). Known
 // gaps of the full-screen rules: a program that clears the screen itself
 // before tmux redraws (top) is logged once as drawn and then per row as it
-// changes. A program killed without restoring the screen keeps app mode on
+// changes. A connection that attaches while a program owns the screen (a
+// reopened tab, a reconnect after a restart) never sees it start; the
+// guest's tmux is asked instead (StartInApp). A program killed without
+// restoring the screen keeps app mode on
 // until line output scrolls the screen (appExitScrolls), and the lines
 // before that are lost.
 type shellLines struct {
@@ -196,6 +199,42 @@ func (s *shellLines) markHistory() {
 
 func trimRow(row []rune) string {
 	return strings.TrimRight(string(row), " ")
+}
+
+// StartInApp tells a model that is still attaching that a full-screen
+// program already owns the screen: the guest's tmux reports the pane on the
+// alternate screen (see probeAltScreen). This connection never saw the
+// program start, so without it every frame the program draws would log as
+// new rows. main is the shell screen behind the program, top row first.
+//
+// main is guest output: it is cut to maxShellRows rows of at most
+// maxShellLineRunes. It keeps its own height (the pane's), which the grid
+// takes on from tmux's scroll region when the answer comes before the
+// redraw. Its lines also count as recently logged (the connection before
+// this one logged them), so the redraw back to the shell screen when the
+// program exits ends app mode even after a resize has dropped main.
+func (s *shellLines) StartInApp(main []string) {
+	if !s.attaching {
+		return
+	}
+	rows := make([]string, min(len(main), maxShellRows))
+	for r := range rows {
+		l := main[r]
+		if utf8.RuneCountInString(l) > maxShellLineRunes {
+			l = string([]rune(l)[:maxShellLineRunes])
+		}
+		rows[r] = strings.TrimRight(l, " ")
+		if rows[r] != "" {
+			s.remember(rows[r])
+		}
+	}
+	s.app = true
+	s.main = rows
+	s.appScrolls = 0
+	for r := range s.rows {
+		s.dirty[r] = false
+		s.live[r] = false
+	}
 }
 
 // Attaching reports whether EndAttach is still pending.
@@ -326,6 +365,11 @@ func (s *shellLines) emitRow(r int) {
 		return // redrawn, not new
 	}
 	s.out = append(s.out, l)
+	s.remember(l)
+}
+
+// remember adds l to the recently logged lines.
+func (s *shellLines) remember(l string) {
 	s.recent = append(s.recent, l)
 	s.recentN[l]++
 	if len(s.recent) > maxShellRecent {
