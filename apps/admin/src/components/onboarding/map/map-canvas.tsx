@@ -11,6 +11,7 @@ import {
   KeyRound,
   Lock,
   Mail,
+  Plus,
   Terminal,
 } from 'lucide-react'
 import { Badge } from '@everstack/ui/components'
@@ -21,12 +22,14 @@ import {
   type MapTrack,
   type TrackId,
 } from '@/lib/onboarding-map/progress'
+import { ProviderImage } from '@/components/providers/provider-icon'
 import type { MapLayout, Rect, WireId } from './layout'
 
 export type RailTarget = TrackId | 'kit'
 
 export interface ProviderRow {
-  mark: string
+  // The catalog id, for the logo. Empty for the "more providers" row.
+  id: string
   name: string
   caption: string
 }
@@ -56,10 +59,33 @@ const box = (r: Rect, h = r.h): CSSProperties => ({ left: r.x, top: r.y, width: 
 
 const NODE =
   'absolute rounded-xl text-left outline-none transition-[box-shadow,background-color,opacity] duration-300 ease-out-strong focus-visible:ring-2 focus-visible:ring-brand-secondary-500/60'
-const NODE_SOLID = 'es-raised'
-const NODE_LOCKED = 'bg-transparent shadow-[inset_0_0_0_1px_var(--es-edge-strong)]'
+// Nodes wear the neutral button's face. The control tint is see-through in
+// dark, and wires run under the nodes, so it is painted over the page colour.
+const NODE_SOLID =
+  'bg-brand-main-900 bg-[image:linear-gradient(var(--es-control-bg),var(--es-control-bg))] shadow-[var(--es-shadow-button)] hover:bg-[image:linear-gradient(var(--es-hover),var(--es-hover)),linear-gradient(var(--es-control-bg),var(--es-control-bg))]'
+// Not connected yet: a dashed outline, still opaque so no wire shows through.
 const NODE_GHOST =
-  'bg-transparent outline-dashed outline-[1.5px] -outline-offset-[1.5px] outline-[var(--es-edge-strong)] hover:outline-brand-secondary-500'
+  'bg-brand-main-900 outline-dashed outline-[1.5px] -outline-offset-[1.5px] outline-[var(--es-edge-strong)] hover:outline-brand-secondary-500'
+
+// The first-visit intro: when each piece arrives, in ms. Callers first, then
+// the gateway, the providers it reaches, what hangs below it, the wires
+// between them and last the pills to start from.
+export const INTRO = {
+  title: 0,
+  app: 60,
+  gw: 180,
+  wires: 300,
+  provider: 360,
+  providerStep: 55,
+  below: 560,
+  pills: 820,
+  pillStep: 60,
+  // The intro classes come off after this.
+  end: 1400,
+} as const
+
+const delay = (ms: number | undefined): CSSProperties | undefined =>
+  ms === undefined ? undefined : { animationDelay: `${ms}ms` }
 
 function Dot({ on, className }: { on: boolean; className?: string }) {
   return (
@@ -81,6 +107,7 @@ function Wire({
   dashed = false,
   hiddenUntilLit = false,
   strong = false,
+  intro,
 }: {
   name: WireId
   d: string | undefined
@@ -88,8 +115,13 @@ function Wire({
   dashed?: boolean
   hiddenUntilLit?: boolean
   strong?: boolean
+  // The intro's delay for this wire: a solid wire draws itself in, a dashed
+  // one fades. Wires hidden until lit stay hidden.
+  intro?: number
 }) {
   if (!d) return null
+  const play = intro !== undefined && !(hiddenUntilLit && !lit)
+  const draw = play && !dashed
   return (
     <path
       data-ob={`w-${name}`}
@@ -97,11 +129,16 @@ function Wire({
       fill="none"
       strokeLinecap="round"
       strokeDasharray={dashed ? '5 5' : undefined}
+      // Only while drawing in: the moment engine dashes by real length.
+      pathLength={draw ? 1 : undefined}
       strokeWidth={lit ? (strong ? 2.5 : 2) : 1.5}
+      style={play ? delay(intro) : undefined}
       className={cn(
         'transition-[stroke,opacity] duration-500 ease-out-strong',
         lit ? 'stroke-[var(--es-info)]' : 'stroke-brand-main-600',
         hiddenUntilLit && !lit && 'opacity-0',
+        draw && 'ob-draw',
+        play && dashed && 'ob-fade',
       )}
     />
   )
@@ -115,6 +152,7 @@ function Hot({
   selected,
   next,
   locked,
+  intro,
   onOpen,
 }: {
   track: MapTrack
@@ -124,6 +162,7 @@ function Hot({
   selected: boolean
   next: boolean
   locked: boolean
+  intro?: number
   onOpen: () => void
 }) {
   const n = countLit(track.steps, lit)
@@ -134,8 +173,9 @@ function Hot({
       data-ob={`hot-${track.id}`}
       onClick={onOpen}
       aria-pressed={selected}
-      style={{ left: rect.x, top: rect.y, height: rect.h, width: rect.w || undefined }}
+      style={{ left: rect.x, top: rect.y, height: rect.h, width: rect.w || undefined, ...delay(intro) }}
       className={cn(
+        intro !== undefined && 'ob-pop',
         'absolute inline-flex items-center gap-1.5 whitespace-nowrap rounded-full pl-1 pr-2.5 text-xs font-medium outline-none transition-[background-color,color,box-shadow,transform] duration-200 ease-out-strong active:scale-[0.97] focus-visible:ring-2 focus-visible:ring-brand-secondary-500/60 motion-reduce:active:scale-100',
         selected
           ? 'bg-brand-main-50 text-brand-main-950'
@@ -180,6 +220,29 @@ function Hot({
   )
 }
 
+// The first visit's pointer at the pill to begin with. It sits above the
+// pill, or below it on the tall drawing's bottom row.
+function StartHere({ rect, below, onOpen }: { rect: Rect; below: boolean; onOpen: () => void }) {
+  return (
+    <button
+      type="button"
+      data-ob="start-here"
+      onClick={onOpen}
+      style={{ left: rect.x, top: below ? rect.y + rect.h + 8 : rect.y - 33 }}
+      className="ob-start absolute z-10 inline-flex h-6 items-center whitespace-nowrap rounded-full bg-brand-main-50 px-2.5 text-xs font-semibold text-brand-main-950 shadow-[var(--es-shadow-floating)] outline-none focus-visible:ring-2 focus-visible:ring-brand-secondary-500/60"
+    >
+      Start here
+      <span
+        aria-hidden
+        className={cn(
+          'absolute left-[12px] size-2 rotate-45 bg-brand-main-50',
+          below ? '-top-1' : '-bottom-1',
+        )}
+      />
+    </button>
+  )
+}
+
 export function MapCanvas({
   layout,
   facts,
@@ -191,6 +254,8 @@ export function MapCanvas({
   locked,
   coach,
   title,
+  intro = false,
+  pointAt = null,
   onOpen,
 }: {
   layout: MapLayout
@@ -204,8 +269,15 @@ export function MapCanvas({
   locked: ReadonlySet<TrackId>
   coach: Coach | null
   title: ReactNode
+  // Play the first-visit intro.
+  intro?: boolean
+  // The pill the "Start here" pointer marks.
+  pointAt?: TrackId | null
   onOpen: (target: RailTarget) => void
 }) {
+  // The intro's delay for a piece, or nothing once it has played.
+  const at = (ms: number) => (intro ? ms : undefined)
+  const enter = intro ? 'ob-in' : undefined
   const tall = layout.id === 'tall'
   const D = (id: string) => lit.has(id)
   const connected = D(AGENT_CONNECTED)
@@ -245,8 +317,8 @@ export function MapCanvas({
         width={layout.width}
         height={layout.height}
       >
-        <Wire name="route" d={layout.wires.route} lit={D('r2')} strong />
-        <Wire name="trace" d={layout.wires.trace} lit={D('t1')} dashed />
+        <Wire name="route" d={layout.wires.route} lit={D('r2')} strong intro={at(INTRO.wires)} />
+        <Wire name="trace" d={layout.wires.trace} lit={D('t1')} dashed intro={at(INTRO.wires + 80)} />
         {layout.providers.map((r, i) =>
           r ? (
             <Wire
@@ -254,11 +326,12 @@ export function MapCanvas({
               name={`p${i}`}
               d={layout.wires[`p${i}`]}
               lit={modelCalls && i === facts.provider}
+              intro={at(INTRO.provider + 80 + i * INTRO.providerStep)}
             />
           ) : null,
         )}
-        <Wire name="sand" d={layout.wires.sand} lit={D('s1')} />
-        <Wire name="agent" d={layout.wires.agent} lit={D('a1')} />
+        <Wire name="sand" d={layout.wires.sand} lit={D('s1')} intro={at(INTRO.below - 80)} />
+        <Wire name="agent" d={layout.wires.agent} lit={D('a1')} intro={at(INTRO.below - 40)} />
         <Wire name="hook" d={layout.wires.hook} lit={D('a3')} hiddenUntilLit />
         <Wire name="mcp" d={layout.wires.mcp} lit={connected} hiddenUntilLit />
         <path data-ob="w-out" d={layout.wires.out} fill="none" stroke="none" />
@@ -266,7 +339,7 @@ export function MapCanvas({
       </svg>
 
       {layout.title && (
-        <div className="absolute" style={box(layout.title)}>
+        <div className={cn('absolute', enter)} style={{ ...box(layout.title), ...delay(at(INTRO.title)) }}>
           {title}
         </div>
       )}
@@ -276,8 +349,8 @@ export function MapCanvas({
           type="button"
           data-ob="n-cc"
           onClick={() => onOpen('kit')}
-          style={box(layout.cc)}
-          className={cn(NODE, connected ? NODE_SOLID : NODE_GHOST, tall ? 'px-3 py-2' : 'px-3.5 py-2.5')}
+          style={{ ...box(layout.cc), ...delay(at(INTRO.app)) }}
+          className={cn(enter, NODE, connected ? NODE_SOLID : NODE_GHOST, tall ? 'px-3 py-2' : 'px-3.5 py-2.5')}
         >
           <span className="flex items-center gap-2 font-semibold">
             <BotMessageSquare className={cn('size-4 shrink-0', !connected && 'text-brand-main-300')} />
@@ -300,8 +373,8 @@ export function MapCanvas({
         type="button"
         data-ob="n-app"
         onClick={() => onOpen('route')}
-        style={box(layout.app)}
-        className={cn(NODE, NODE_SOLID, tall ? 'px-3 py-2' : 'p-3.5')}
+        style={{ ...box(layout.app), ...delay(at(INTRO.app)) }}
+        className={cn(enter, NODE, NODE_SOLID, tall ? 'px-3 py-2' : 'p-3.5')}
       >
         <span className="flex items-center gap-2 font-semibold">
           <AppWindow className="size-4 shrink-0" />
@@ -326,8 +399,8 @@ export function MapCanvas({
         type="button"
         data-ob="n-gw"
         onClick={() => onOpen('route')}
-        style={box(layout.gw)}
-        className={cn(NODE, NODE_SOLID, tall ? 'px-3.5 py-3' : 'p-4')}
+        style={{ ...box(layout.gw), ...delay(at(INTRO.gw)) }}
+        className={cn(enter, NODE, NODE_SOLID, tall ? 'px-3.5 py-3' : 'p-4')}
       >
         <span className="flex items-center gap-2">
           <span className="font-head text-base font-semibold">Your gateway</span>
@@ -362,13 +435,19 @@ export function MapCanvas({
             type="button"
             data-ob={`n-p${i}`}
             onClick={() => onOpen('route')}
-            style={box(r)}
-            className={cn(NODE, NODE_SOLID, 'flex items-center gap-2.5 rounded-lg', tall ? 'px-2' : 'px-3')}
+            style={{ ...box(r), ...delay(at(INTRO.provider + i * INTRO.providerStep)) }}
+            className={cn(enter, NODE, NODE_SOLID, 'flex items-center rounded-lg', tall ? 'gap-1.5 px-2' : 'gap-2.5 px-3')}
           >
-            {!tall && (
-              <span className="grid size-[22px] shrink-0 place-items-center rounded-md bg-brand-main-800 font-head text-[11px] font-semibold text-brand-main-100">
-                {p.mark}
+            {p.id ? (
+              <span className="grid size-[22px] shrink-0 place-items-center">
+                <ProviderImage providerName={p.id} isActive={false} size="sm" />
               </span>
+            ) : (
+              !tall && (
+                <span className="grid size-[22px] shrink-0 place-items-center rounded-md bg-brand-main-800 text-brand-main-100">
+                  <Plus className="size-3.5" />
+                </span>
+              )
             )}
             <span className={cn('truncate', tall && 'text-xs')}>{p.name}</span>
             {p.caption && !tall && (
@@ -382,8 +461,8 @@ export function MapCanvas({
         type="button"
         data-ob="n-sand"
         onClick={() => onOpen('sand')}
-        style={box(layout.sand, sandH)}
-        className={cn(NODE, NODE_SOLID, 'overflow-hidden', tall ? 'px-3 py-2' : 'px-3.5 py-3')}
+        style={{ ...box(layout.sand, sandH), ...delay(at(INTRO.below)) }}
+        className={cn(enter, NODE, NODE_SOLID, 'overflow-hidden', tall ? 'px-3 py-2' : 'px-3.5 py-3')}
       >
         <span className="flex items-center gap-2 font-semibold">
           <Terminal className="size-4 shrink-0" />
@@ -414,8 +493,8 @@ export function MapCanvas({
         type="button"
         data-ob="n-agent"
         onClick={() => onOpen('agent')}
-        style={box(layout.agent)}
-        className={cn(NODE, agentsLocked ? NODE_LOCKED : NODE_SOLID, tall ? 'px-3 py-2' : 'px-3.5 py-3')}
+        style={{ ...box(layout.agent), ...delay(at(INTRO.below + 60)) }}
+        className={cn(enter, NODE, NODE_SOLID, tall ? 'px-3 py-2' : 'px-3.5 py-3')}
       >
         <span className={cn('flex items-center gap-2 font-semibold', agentsLocked && 'text-brand-main-400')}>
           {agentsLocked ? <Lock className="size-4 shrink-0" /> : <Bot className="size-4 shrink-0" />}
@@ -447,6 +526,30 @@ export function MapCanvas({
         </span>
       )}
 
+      {/* Under the pills: a pill beside a watched node stays on top. */}
+      {coach && coachRect && (
+        <div
+          aria-hidden
+          className="pointer-events-none absolute"
+          style={{
+            left: coachRect.x - 5,
+            top: coachRect.y - 5,
+            width: coachRect.w + 10,
+            height: coachRect.h + 10,
+          }}
+        >
+          <span className="ob-coach absolute inset-0 rounded-[17px] shadow-[0_0_0_1.5px_var(--es-info)]" />
+          <span
+            className={cn(
+              'absolute left-2.5 inline-flex h-[22px] items-center whitespace-nowrap rounded-full bg-brand-main-50 px-2.5 text-[11px] font-medium text-brand-main-950',
+              coachBelow ? '-bottom-[11px]' : '-top-[11px]',
+            )}
+          >
+            {coach.label}
+          </span>
+        </div>
+      )}
+
       {tracks.map((t, i) => (
         <Hot
           key={t.id}
@@ -457,31 +560,17 @@ export function MapCanvas({
           selected={openTrack === t.id}
           next={suggested === t.id && openTrack === null}
           locked={locked.has(t.id)}
+          intro={at(INTRO.pills + i * INTRO.pillStep)}
           onOpen={() => onOpen(t.id)}
         />
       ))}
 
-      {coach && coachRect && (
-        <div
-          aria-hidden
-          className="pointer-events-none absolute"
-          style={{
-            left: coachRect.x - 8,
-            top: coachRect.y - 8,
-            width: coachRect.w + 16,
-            height: coachRect.h + 16,
-          }}
-        >
-          <span className="ob-coach absolute inset-0 rounded-2xl shadow-[0_0_0_1.5px_var(--es-info)]" />
-          <span
-            className={cn(
-              'absolute left-2.5 inline-flex h-[22px] items-center whitespace-nowrap rounded-full bg-brand-main-50 px-2.5 text-[11px] font-medium text-brand-main-950',
-              coachBelow ? '-bottom-[11px]' : '-top-[11px]',
-            )}
-          >
-            {coach.label}
-          </span>
-        </div>
+      {pointAt && (
+        <StartHere
+          rect={layout.hots[pointAt]}
+          below={tall && layout.hots[pointAt].y > layout.hots.route.y}
+          onOpen={() => onOpen(pointAt)}
+        />
       )}
 
       {/* Transient marks from the moment engine land here. */}

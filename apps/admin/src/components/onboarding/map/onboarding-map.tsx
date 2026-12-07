@@ -22,12 +22,12 @@ import { useMapModels, type MapModels } from './use-map-models'
 import { useMoments, type MomentEnv } from './use-moments'
 
 // The provider column. The last row stands for the rest of the catalog.
-const PROVIDERS: readonly { mark: string; name: string; id: string }[] = [
-  { mark: 'OA', name: 'OpenAI', id: 'openai' },
-  { mark: 'An', name: 'Anthropic', id: 'anthropic' },
-  { mark: 'Go', name: 'Google', id: 'google' },
-  { mark: 'Mi', name: 'Mistral', id: 'mistral' },
-  { mark: '+', name: 'More providers', id: '' },
+const PROVIDERS: readonly { name: string; id: string }[] = [
+  { name: 'OpenAI', id: 'openai' },
+  { name: 'Anthropic', id: 'anthropic' },
+  { name: 'Google', id: 'google' },
+  { name: 'Mistral', id: 'mistral' },
+  { name: 'More providers', id: '' },
 ]
 
 export function providerRows(models: MapModels): { rows: ProviderRow[]; active: number } {
@@ -40,7 +40,7 @@ export function providerRows(models: MapModels): { rows: ProviderRow[]; active: 
     else if (p.id === 'openai' && models.usingTrial && models.trial) {
       caption = `${models.trial.remaining} free left`
     }
-    return { mark: p.mark, name: p.name, caption }
+    return { id: p.id, name: p.name, caption }
   })
   // Model calls go to the provider of the model the console would use: a
   // named row when it has one, "more" for any other, OpenAI by default.
