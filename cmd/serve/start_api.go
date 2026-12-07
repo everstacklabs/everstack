@@ -2035,10 +2035,11 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// registered so the ConnectRPC path exists (avoids a 404 in the admin UI);
 	// handlers return CodeUnavailable until the Postgres connection is wired.
 	onboardingServer := onboardingsvc.CreateServer(ctx)
+	var milestones *onboarding.Store
 	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
 		onboardingServer.SetDB(initRes.Primary.RW)
 		onboardingAlertsGate := grpcmw.NewFeatureGateInterceptor(enterprise.LicenseMonitorFromContext(ctx), "alerts", "Alerts", enterprise.Edition())
-		milestones := onboarding.NewStore(initRes.Primary.RW, func(ctx context.Context) error {
+		milestones = onboarding.NewStore(initRes.Primary.RW, func(ctx context.Context) error {
 			return onboardingAlertsGate.CheckWithPlan(ctx, "GetOnboardingProgress")
 		}, onboarding.WithAlertsFallback(enterprise.Edition() != "ce" || enterprise.ManagedGateway()))
 		onboarding.SetDefault(milestones)
@@ -3811,18 +3812,29 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			interopStore := interop.NewStore(agentsDB)
 			agentsServer.SetInteropStore(interopStore)
 
+			var mcpTraces mcpserverprovider.TraceQuerier
+			if sys, err := cqrs.GetSystemFromContext(ctx); err == nil {
+				mcpTraces = sys.QueryBus
+			}
 			mcpToolProvider := mcpserverprovider.New(mcpserverprovider.Deps{
-				MemStore:     memStore,
-				MemEmbedder:  memEmbedder,
-				MemModel:     memDefaultModel,
-				MemDim:       memDefaultDim,
-				HTTPClient:   http.DefaultClient,
-				WebSearchURL: os.Getenv("EVS_SEARXNG_URL"),
-				JinaAPIKey:   os.Getenv("EVS_JINA_API_KEY"),
-				AgentsDB:     agentsDB,
-				Runner:       agentRunner,
-				ADK:          adkRuntime,
-				ToolSettings: interopStore,
+				PublicBaseURL: authExternalURL(config.Server),
+				Onboarding:    milestones,
+				Models:        gwServer,
+				Sandboxes:     agentsServer,
+				AgentCommands: agentsServer,
+				Traces:        mcpTraces,
+				WriteTools:    interopStore,
+				MemStore:      memStore,
+				MemEmbedder:   memEmbedder,
+				MemModel:      memDefaultModel,
+				MemDim:        memDefaultDim,
+				HTTPClient:    http.DefaultClient,
+				WebSearchURL:  os.Getenv("EVS_SEARXNG_URL"),
+				JinaAPIKey:    os.Getenv("EVS_JINA_API_KEY"),
+				AgentsDB:      agentsDB,
+				Runner:        agentRunner,
+				ADK:           adkRuntime,
+				ToolSettings:  interopStore,
 				// ADKEnabled deliberately unset: ADK is ungated (universal), so the
 				// provider exposes run_adk_agent whenever the runtime exists.
 			})

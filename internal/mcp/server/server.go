@@ -149,6 +149,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx = contextkeys.ReadAgentHop(ctx, r.Header)
 	ctx = contextkeys.WithTenantID(ctx, tenantID)
+	scheme := "http"
+	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		scheme = "https"
+	}
+	ctx = contextkeys.WithRequestBaseURL(ctx, scheme+"://"+r.Host)
 	if retention.Enabled(ctx) {
 		http.Error(w, retention.ErrContentPersistence.Error(), http.StatusForbidden)
 		return

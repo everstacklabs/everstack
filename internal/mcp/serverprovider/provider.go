@@ -11,11 +11,6 @@
 //
 // run_agent is the headline: it lets any MCP client invoke a *deployed*
 // Everstack agent and get its output — i.e. use an Everstack agent as a tool.
-//
-// Deliberately excluded for now: sandbox exec/destroy. Those key on a sessionID
-// with manual per-call ownership gating; exposing untested cross-tenant-capable
-// code execution on an externally reachable endpoint is the tenant-isolation
-// hazard we refuse to ship unverified. They land once exercised end to end.
 package serverprovider
 
 import (
@@ -24,6 +19,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sync"
+	"time"
 
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/jmoiron/sqlx"
@@ -45,6 +42,14 @@ var errNoTenant = errors.New("mcp server: tenant id is required")
 // dependency simply omits the corresponding tools — the server still serves
 // whatever is wired.
 type Deps struct {
+	PublicBaseURL string
+	WriteTools    WriteToolsResolver
+	Onboarding    OnboardingReader
+	Models        ModelService
+	Sandboxes     SandboxService
+	AgentCommands AgentService
+	Traces        TraceQuerier
+
 	// Memory
 	MemStore    memory.VectorStore
 	MemEmbedder memory.EmbedderInterface
@@ -105,13 +110,20 @@ func (p *Provider) adkAllowed(ctx context.Context, tenantID string) bool {
 
 // Provider is a tenant-scoped MCP ToolProvider.
 type Provider struct {
-	d Deps
+	d            Deps
+	writeMu      sync.Mutex
+	writeBuckets map[string]writeBucket
+	createMu     sync.Mutex
+	createLocks  map[string]*tenantCreateLock
+	now          func() time.Time
 }
 
 var _ server.ToolProvider = (*Provider)(nil)
 
 // New constructs a Provider from the given dependencies.
-func New(d Deps) *Provider { return &Provider{d: d} }
+func New(d Deps) *Provider {
+	return &Provider{d: d, writeBuckets: make(map[string]writeBucket), createLocks: make(map[string]*tenantCreateLock), now: time.Now}
+}
 
 // buildHandlers constructs the synthetic tool handlers for a tenant. Each
 // handler is bound to tenantID so a call can only touch that tenant's data —
@@ -156,20 +168,20 @@ func (p *Provider) buildHandlers(tenantID string) []tools.SyntheticToolHandler {
 	if p.d.ADK != nil {
 		hs = append(hs, &runADKTool{rt: p.d.ADK, tenantID: tenantID})
 	}
-	return hs
+	return append(hs, p.onboardingHandlers(tenantID)...)
 }
 
-// resolveSettings returns the tenant's per-tool enable/disable overrides, or nil
-// if no resolver is configured or the lookup fails (fail-open to "all enabled").
-func (p *Provider) resolveSettings(ctx context.Context, tenantID string) map[string]bool {
+// resolveSettings preserves lookup errors for the new write gate. Legacy tools
+// continue treating a failed lookup as no overrides, as before this rollout.
+func (p *Provider) resolveSettings(ctx context.Context, tenantID string) (map[string]bool, error) {
 	if p.d.ToolSettings == nil {
-		return nil
+		return nil, nil
 	}
-	m, err := p.d.ToolSettings.ToolSettings(ctx, tenantID)
+	settings, err := p.d.ToolSettings.ToolSettings(ctx, tenantID)
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	return m
+	return settings, nil
 }
 
 // ListTools implements server.ToolProvider.
@@ -177,10 +189,14 @@ func (p *Provider) ListTools(ctx context.Context, tenantID string) ([]mcp.ToolIn
 	if tenantID == "" {
 		return nil, errNoTenant
 	}
-	settings := p.resolveSettings(ctx, tenantID)
+	settings, settingsErr := p.resolveSettings(ctx, tenantID)
+	writeAllowed := p.writesAllowed(ctx, tenantID, settings, settingsErr)
 	handlers := p.buildHandlers(tenantID)
 	out := make([]mcp.ToolInfo, 0, len(handlers))
 	for _, h := range handlers {
+		if t, ok := h.(*onboardingTool); ok && !t.allowed(ctx, writeAllowed) {
+			continue
+		}
 		if en, ok := settings[h.Name()]; ok && !en {
 			continue // explicitly disabled for this tenant
 		}
@@ -210,13 +226,21 @@ func (p *Provider) CallTool(ctx context.Context, tenantID, name string, args map
 	if name == toolRunADKAgent && contextkeys.GetAPIKeySurfaces(ctx) != nil {
 		return nil, fmt.Errorf("unknown tool: %s", name)
 	}
-	settings := p.resolveSettings(ctx, tenantID)
+	settings, settingsErr := p.resolveSettings(ctx, tenantID)
 	for _, h := range p.buildHandlers(tenantID) {
 		if h.Name() != name {
 			continue
 		}
 		if en, ok := settings[name]; ok && !en {
 			return nil, fmt.Errorf("tool %q is disabled for this tenant", name)
+		}
+		if t, ok := h.(*onboardingTool); ok {
+			if !t.allowed(ctx, t.permission != writePermission || p.writesAllowed(ctx, tenantID, settings, settingsErr)) {
+				return nil, fmt.Errorf("unknown tool: %s", name)
+			}
+			if t.permission == writePermission && !p.allowWrite(ctx, tenantID) {
+				return &mcp.ToolCallResult{IsError: true, Content: []mcp.ContentBlock{{Type: "text", Text: "write tool rate limit exceeded (30 calls per key per minute)"}}}, nil
+			}
 		}
 		if name == toolRunADKAgent && !p.adkAllowed(ctx, tenantID) {
 			return nil, fmt.Errorf("the ADK runtime is not enabled for this tenant")
