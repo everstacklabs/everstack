@@ -18,9 +18,11 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"github.com/lib/pq"
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -56,14 +58,15 @@ func IsOverLimitReason(reason string) bool {
 
 // Tenant is one tenant_config row as far as pausing is concerned.
 type Tenant struct {
-	InstanceID         string `db:"instance_id"`
-	OrganizationID     string `db:"organization_id"`
-	Slug               string `db:"slug"`
-	OrgSlug            string `db:"org_slug"`
-	Status             string `db:"status"`
-	PausedReason       string `db:"paused_reason"`
-	CustomDomain       string `db:"custom_domain"`
-	CustomDomainStatus string `db:"custom_domain_status"`
+	HostAliases        pq.StringArray `db:"host_aliases" json:"-"`
+	InstanceID         string         `db:"instance_id"`
+	OrganizationID     string         `db:"organization_id"`
+	Slug               string         `db:"slug"`
+	OrgSlug            string         `db:"org_slug"`
+	Status             string         `db:"status"`
+	PausedReason       string         `db:"paused_reason"`
+	CustomDomain       string         `db:"custom_domain"`
+	CustomDomainStatus string         `db:"custom_domain_status"`
 	// GatewayURL is the instance's canonical URL as provisioned; its host
 	// is the only spelling of the managed host that resolves to the tenant.
 	GatewayURL string `db:"gateway_url"`
@@ -189,6 +192,18 @@ func (c *Checker) load(ctx context.Context, maxAge time.Duration) (*snapshot, er
 	qctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	var rows []Tenant
+	err := ReadAddressRoutes(func(source string) error {
+		return c.db.SelectContext(qctx, &rows, `SELECT host_aliases, instance_id::text AS instance_id,
+		COALESCE(organization_id::text, '') AS organization_id,
+		COALESCE(slug, '') AS slug,
+		COALESCE(org_slug, '') AS org_slug,
+		COALESCE(status, '') AS status,
+		COALESCE(paused_reason, '') AS paused_reason,
+		COALESCE(custom_domain, '') AS custom_domain,
+		COALESCE(custom_domain_status, '') AS custom_domain_status,
+		COALESCE(gateway_url, '') AS gateway_url
+		FROM `+source)
+	})
 	if err != nil {
 		prev := c.snap.Load()
 		if prev != nil {
@@ -207,6 +222,9 @@ func (c *Checker) load(ctx context.Context, maxAge time.Duration) (*snapshot, er
 		s.byID[t.InstanceID] = t
 		if l := t.hostLabel(); l != "" {
 			s.byLabel[l] = t
+		}
+		for _, alias := range t.HostAliases {
+			s.byLabel[alias] = t
 		}
 		if t.CustomDomain != "" && t.CustomDomainStatus == "active" {
 			s.byDomain[normalizeHost(t.CustomDomain)] = t
@@ -298,7 +316,7 @@ func lookupHost(s *snapshot, host string) (Tenant, bool) {
 		label = host[:i]
 	}
 	t, ok := s.byLabel[label]
-	if !ok || !HostMatchesCanonical(host, t.GatewayURL) {
+	if !ok || !HostMatchesInstance(host, t.GatewayURL, t.HostAliases) {
 		return Tenant{}, false
 	}
 	return t, true
@@ -454,6 +472,10 @@ func IsAPIRequest(r *http.Request) bool {
 	return strings.Contains(ct, "application/json") || strings.Contains(ct, "connect+proto") || strings.Contains(ct, "grpc")
 }
 
+// A newly assigned host can reach a gateway before its routing snapshot
+// refreshes. Such a request must never reach credential validation unscoped.
+var managedAddressLabel = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*-[a-f0-9]{6}\.`)
+
 // HostGuard refuses every request whose host resolves to a tenant that is
 // not active, before any auth or routing. Hosts that are not tenant hosts
 // pass untouched. Liveness paths (/health*, /__*) always pass so probes keep
@@ -490,6 +512,10 @@ func HostGuard(c *Checker, cloudAppURL string, next http.Handler) http.Handler {
 			return
 		}
 		if !found {
+			if managedAddressLabel.MatchString(normalizeHost(r.Host)) {
+				http.NotFound(w, r)
+				return
+			}
 			next.ServeHTTP(w, r)
 			return
 		}

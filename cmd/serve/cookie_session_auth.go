@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/lib/pq"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -532,10 +533,21 @@ func resolveInstanceFromHost(ctx context.Context, db *sqlx.DB, host string) (con
 
 	var row struct {
 		contextkeys.RequestInstanceScope
-		GatewayURL string `db:"gateway_url"`
+		HostAliases pq.StringArray `db:"host_aliases"`
+		GatewayURL  string         `db:"gateway_url"`
 	}
-	err := db.GetContext(ctx, &row,
-		label)
+	err := tenantstatus.ReadAddressByLabel(func(source string) error {
+		return db.GetContext(ctx, &row,
+			`SELECT tc.host_aliases,
+			tc.instance_id::text AS instance_id,
+			tc.organization_id::text AS organization_id,
+			COALESCE(o.slug, '') AS organization_slug,
+			COALESCE(tc.gateway_url, '') AS gateway_url
+		 FROM `+source+`
+		 LEFT JOIN everstack.organizations AS o ON o.id = tc.organization_id
+		 WHERE tc.slug || '-' || RIGHT(REPLACE(tc.instance_id::text, '-', ''), 6) = $1 OR $1 = ANY(tc.host_aliases)`,
+			label)
+	})
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			unknownHostCache.remember(db, label)
@@ -547,7 +559,7 @@ func resolveInstanceFromHost(ctx context.Context, db *sqlx.DB, host string) (con
 	// The label is only the first DNS label: the full host must be the
 	// tenant's canonical host, or "acme-a1b2c3.attacker.example" would name
 	// the acme tenant.
-	if !tenantstatus.HostMatchesCanonical(host, row.GatewayURL) {
+	if !tenantstatus.HostMatchesInstance(host, row.GatewayURL, row.HostAliases) {
 		// Only a dotted host can be remembered: a dotless host IS the
 		// label, and caching it would lock the real tenant out.
 		if host != label {

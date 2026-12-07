@@ -160,8 +160,8 @@ func TestHostGuard(t *testing.T) {
 		mock.ExpectQuery(loadSQL).WillReturnRows(table("paused", ""))
 		h := HostGuard(c, "", ok)
 		for i := 0; i < 1000; i++ {
-			if rec := serve(h, http.MethodGet, "/v1/models", fmt.Sprintf("x%d-abcdef.eu.everstack.ai", i)); rec.Code != 200 {
-				t.Fatalf("non-tenant host must pass, got %d", rec.Code)
+			if rec := serve(h, http.MethodGet, "/v1/models", fmt.Sprintf("x%d-abcdef.eu.everstack.ai", i)); rec.Code != 404 {
+				t.Fatalf("unassigned managed address must return 404, got %d", rec.Code)
 			}
 		}
 		if rec := serve(h, http.MethodGet, "/__ready", "dev-a1b2c3.eu.everstack.ai"); rec.Code != 200 {

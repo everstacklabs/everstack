@@ -29,8 +29,8 @@ func TestResolveInstanceFromHost_RequiresCanonicalHost(t *testing.T) {
 	defer db.Close()
 	xdb := sqlx.NewDb(db, "sqlmock")
 	row := func() *sqlmock.Rows {
-		return sqlmock.NewRows([]string{"instance_id", "organization_id", "organization_slug", "gateway_url"}).
-			AddRow("instance-1", "org-1", "acme", "https://acme-a1b2c3.eu-gra-1.everstack.ai")
+		return sqlmock.NewRows([]string{"instance_id", "organization_id", "organization_slug", "gateway_url", "host_aliases"}).
+			AddRow("instance-1", "org-1", "acme", "https://acme-a1b2c3.eu-gra-1.everstack.ai", "{before-a1b2c3}")
 	}
 
 	mock.ExpectQuery(tenantConfigLookup).WithArgs("acme-a1b2c3").WillReturnRows(row())
@@ -51,6 +51,10 @@ func TestResolveInstanceFromHost_RequiresCanonicalHost(t *testing.T) {
 	mock.ExpectQuery(tenantConfigLookup).WithArgs("acme-a1b2c3").WillReturnRows(row())
 	if _, err := resolveInstanceFromHost(context.Background(), xdb, "acme-a1b2c3.eu-gra-1.everstack.ai"); err != nil {
 		t.Fatalf("canonical host after a spoofed miss: %v", err)
+	}
+	mock.ExpectQuery(tenantConfigLookup).WithArgs("before-a1b2c3").WillReturnRows(row())
+	if scope, err := resolveInstanceFromHost(context.Background(), xdb, "before-a1b2c3.eu-gra-1.everstack.ai"); err != nil || scope.InstanceID != "instance-1" {
+		t.Fatalf("retained address: %+v %v", scope, err)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
