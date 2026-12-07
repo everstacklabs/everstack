@@ -1,0 +1,242 @@
+/* Phone handoff page for sandbox SSH. A static page outside the React app,
+   so it can't use the Tailwind theme; these variables mirror the console's
+   tokens in packages/tailwind-config/shared-styles.css. */
+:root {
+  color-scheme: dark;
+  --color-brand-main-50: oklch(0.8796 0.0055 275.0906);
+  --color-brand-main-100: oklch(0.7606 0.0088 271.3593);
+  --color-brand-main-300: oklch(0.5193 0.0207 275.3585);
+  --color-brand-main-400: oklch(0.3988 0.0245 269.7803);
+  --color-brand-main-800: oklch(0.2091 0.0147 266.8769);
+  --color-brand-main-900: oklch(0.1823 0.0107 268.1014);
+  --color-brand-main-950: oklch(0.1456 0.0088 273.8726);
+  --color-brand-secondary-300: oklch(0.768 0.118 288.85);
+  --color-brand-secondary-500: oklch(0.622 0.197 286.55);
+  --color-success: oklch(0.82 0.095 156);
+  --color-warning: oklch(0.86 0.1 85);
+  --es-edge: color-mix(in oklch, var(--color-brand-main-50) 10%, transparent);
+  --on-primary: var(--color-brand-main-950);
+  --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --color-brand-main-50: #171717;
+    --color-brand-main-100: #262626;
+    --color-brand-main-300: #525252;
+    --color-brand-main-400: #737373;
+    --color-brand-main-800: #f5f5f5;
+    --color-brand-main-900: #fafafa;
+    --color-brand-main-950: #ffffff;
+    --color-brand-secondary-300: oklch(0.49 0.13 282);
+    --color-brand-secondary-500: oklch(0.55 0.17 282);
+    --color-success: oklch(0.47 0.105 154);
+    --color-warning: oklch(0.52 0.11 70);
+    --on-primary: #ffffff;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  background: var(--color-brand-main-950);
+  color: var(--color-brand-main-50);
+  font-family: var(--font-sans);
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+
+main {
+  max-width: 30rem;
+  margin: 0 auto;
+  padding: max(28px, env(safe-area-inset-top)) 16px max(28px, env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+/* One section per state; the script sets data-state on <main>. */
+.show-invalid,
+.show-expired,
+.show-token,
+.show-key {
+  display: none;
+}
+[data-state='invalid'] .show-invalid,
+[data-state='expired'] .show-expired,
+[data-state='token'] .show-token,
+[data-state='key'] .show-key {
+  display: block;
+}
+
+.eyebrow {
+  margin: 0 0 6px;
+  font-size: 13px;
+  letter-spacing: 0.02em;
+  color: var(--color-brand-main-300);
+}
+
+h1 {
+  margin: 0;
+  font-size: 22px;
+  line-height: 1.25;
+  font-weight: 600;
+  word-break: break-word;
+}
+
+.expiry {
+  margin: 6px 0 0;
+  font-size: 14px;
+  color: var(--color-warning);
+}
+
+.lead {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.55;
+  color: var(--color-brand-main-100);
+}
+
+.steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+  display: grid;
+  gap: 10px;
+}
+.steps li {
+  counter-increment: step;
+  display: flex;
+  gap: 10px;
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--color-brand-main-100);
+}
+.steps li::before {
+  content: counter(step);
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-brand-main-50);
+  border: 1px solid var(--es-edge);
+}
+
+.show-connect {
+  display: none;
+}
+[data-state='token'] .show-connect,
+[data-state='key'] .show-connect {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 12px;
+  padding: 10px 10px 10px 14px;
+  border: 1px solid var(--es-edge);
+  border-radius: 12px;
+  background: var(--color-brand-main-900);
+}
+.field .label {
+  grid-column: 1;
+  font-size: 12px;
+  color: var(--color-brand-main-300);
+}
+.field code {
+  grid-column: 1;
+  font-family: var(--font-mono);
+  font-size: 14px;
+  line-height: 1.45;
+  word-break: break-all;
+  color: var(--color-brand-main-50);
+  user-select: all;
+  -webkit-user-select: all;
+}
+.field button {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+}
+
+.field.token {
+  border-color: color-mix(in oklch, var(--color-brand-secondary-500) 45%, transparent);
+}
+.field.token code {
+  color: var(--color-brand-secondary-300);
+}
+
+.details {
+  display: grid;
+  gap: 8px;
+}
+
+button {
+  font: inherit;
+  font-size: 14px;
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1px solid var(--es-edge);
+  background: var(--color-brand-main-800);
+  color: var(--color-brand-main-50);
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+button[data-copied] {
+  color: var(--color-success);
+}
+
+.primary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  border-radius: 12px;
+  background: var(--color-brand-main-50);
+  color: var(--on-primary);
+  font-size: 16px;
+  font-weight: 600;
+  text-decoration: none;
+  touch-action: manipulation;
+}
+
+.hint {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--color-brand-main-300);
+}
+
+footer p {
+  margin: 0 0 6px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--color-brand-main-300);
+}
+
+@media (hover: hover) {
+  button:hover {
+    border-color: var(--color-brand-main-300);
+  }
+}
