@@ -113,7 +113,7 @@ export function TraceCostBreakdown({ spans, onSelectSpan }: Props) {
                         >
                             <div className="flex items-baseline justify-between gap-3">
                                 <div className="min-w-0 flex items-baseline gap-2">
-                                    <span className="text-xs text-zinc-200 truncate">
+                                    <span className="text-xs text-brand-main-50 truncate">
                                         {shorten(row.name)}
                                     </span>
                                     <span className="text-[10px] text-brand-main-50 shrink-0 light:text-black">

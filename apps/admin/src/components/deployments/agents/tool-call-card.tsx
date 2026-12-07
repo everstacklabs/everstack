@@ -149,6 +149,8 @@ interface ToolCallCardProps {
   trailing?: ReactNode
   /** Tile colour classes for the console look (the tool kind tone). */
   tileClassName?: string
+  /** Tool label colour for the console look (the tool kind tone). */
+  labelClassName?: string
 }
 
 function tryParseJson(str: string | undefined): any | null {
@@ -1024,6 +1026,7 @@ export function ToolCallCard({
   defaultOpen = false,
   trailing,
   tileClassName,
+  labelClassName,
 }: ToolCallCardProps) {
   const [open, setOpen] = useState(defaultOpen)
   const quiet = appearance === 'console'
@@ -1254,7 +1257,7 @@ export function ToolCallCard({
             >
               <FamilyIcon className="size-[11px]" strokeWidth={2.2} aria-hidden />
             </span>
-            <b className="shrink-0 font-medium text-brand-main-50">
+            <b className={`shrink-0 font-medium ${labelClassName ?? 'text-brand-main-50'}`}>
               {isSkill && skillLabel
                 ? `Skill: ${skillLabel}`
                 : (TOOL_LABELS[toolName] ?? humanizeToolName(toolName))}

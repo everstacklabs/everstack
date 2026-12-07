@@ -113,6 +113,10 @@ import {
   vizTrack,
   statusTint,
   statusBadge,
+  finishMeaning,
+  meaningTint,
+  roleMeaning,
+  type Meaning,
 } from './trace-viz'
 import { GenerationPlayback, isPlaybackable } from './generation-playback'
 import { TokenHighlight, isTokenHighlightable } from './token-highlight'
@@ -328,7 +332,7 @@ function TokenBreakdownSection({
         <div className="bg-brand-main-600/10 rounded p-4 border border-brand-main-500">
           <div className="flex items-center gap-2 mb-3">
             <Zap className="h-4 w-4 text-brand-main-400" />
-            <span className="font-medium text-sm text-zinc-200">
+            <span className="font-medium text-sm text-brand-main-50">
               Token Distribution
             </span>
           </div>
@@ -390,7 +394,7 @@ function TokenBreakdownSection({
             />
             <div className="flex items-center gap-2">
               <span className="text-zinc-400">Ratio:</span>
-              <span className="text-zinc-200">
+              <span className="text-brand-main-50">
                 1:{(totalOutput / Math.max(totalInput, 1)).toFixed(2)}
               </span>
             </div>
@@ -406,7 +410,7 @@ function TokenBreakdownSection({
             <div className="bg-brand-main-600/10 rounded p-4 border border-brand-main-500">
               <div className="flex items-center gap-2 mb-3">
                 <Target className={cn('h-4 w-4', tokenTint.input.text)} />
-                <span className="font-medium text-sm text-zinc-200">
+                <span className="font-medium text-sm text-brand-main-50">
                   Input Token Breakdown
                 </span>
               </div>
@@ -453,7 +457,7 @@ function TokenBreakdownSection({
             <div className="bg-brand-main-600/10 rounded p-4 border border-brand-main-500">
               <div className="flex items-center gap-2 mb-3">
                 <Sparkles className={cn('h-4 w-4', tokenTint.reasoning.text)} />
-                <span className="font-medium text-sm text-zinc-200">
+                <span className="font-medium text-sm text-brand-main-50">
                   Output Token Breakdown
                 </span>
               </div>
@@ -519,7 +523,7 @@ function TokenBreakdownSection({
                 <MessageSquare
                   className={cn('h-4 w-4', tokenTint.input.text)}
                 />
-                <span className="font-medium text-sm text-zinc-200">
+                <span className="font-medium text-sm text-brand-main-50">
                   Per-Message Token Estimates
                 </span>
                 <Badge
@@ -552,7 +556,7 @@ function TokenBreakdownSection({
                         }}
                       />
                     </div>
-                    <span className="text-xs text-zinc-200 w-16 text-right">
+                    <span className="text-xs text-brand-main-50 w-16 text-right">
                       {formatTokens(tokens)}
                     </span>
                   </div>
@@ -1219,7 +1223,7 @@ function promptLineTone(line: string): string {
   }
   if (/^[-*]\s+/.test(trimmed) || /^\d+\.\s+/.test(trimmed))
     return 'text-success'
-  return 'text-zinc-200 light:text-zinc-800'
+  return 'text-brand-main-100'
 }
 
 function PromptTextBlock({ text }: { text: string }) {
@@ -1326,6 +1330,7 @@ function IOViewer({
   viewMode,
   isEmbedding = false,
   side,
+  outputTone = 'neutral',
   allSpans,
   onSelectSpan,
   source,
@@ -1333,6 +1338,8 @@ function IOViewer({
 }: {
   title: string
   icon: any
+  /** The colour-key meaning of whatever produced the output (the span's kind). */
+  outputTone?: Meaning
   rawData: any
   formattedText?: string
   viewMode: IOViewMode
@@ -1421,11 +1428,13 @@ function IOViewer({
     )
   }
 
+  // Input is the user's side of the call; output takes its producer's colour.
+  const tone: Meaning = side === 'input' ? 'user' : side === 'output' ? outputTone : 'neutral'
   const badges = (
     <>
       {isEmbeddingOutput && <Chip>vector</Chip>}
-      {shape && shape.count > 1 && !shape.role && <Chip>{shape.count} messages</Chip>}
-      {role && !isEmbedding && <Chip>{role}</Chip>}
+      {shape && shape.count > 1 && !shape.role && <Chip tone={tone}>{shape.count} messages</Chip>}
+      {role && !isEmbedding && <Chip tone={roleMeaning(role)}>{role}</Chip>}
       {wasParsed && mode === 'formatted' && <Chip>parsed</Chip>}
     </>
   )
@@ -1434,6 +1443,7 @@ function IOViewer({
   return (
     <IOSection
       icon={icon}
+      tone={tone}
       title={title}
       badges={badges}
       source={sourceText && <span {...replayMask}>{sourceText}</span>}
@@ -1524,7 +1534,7 @@ function CacheSummaryCard({ spans }: { spans: Span[] }) {
     <div className="bg-brand-main-600/10 rounded p-4 border border-brand-main-500">
       <div className="flex items-center gap-2 mb-3">
         <Database className="h-4 w-4 text-brand-main-200" />
-        <span className="font-medium text-sm text-zinc-200">
+        <span className="font-medium text-sm text-brand-main-50">
           Cache Performance
         </span>
       </div>
@@ -1543,18 +1553,18 @@ function CacheSummaryCard({ spans }: { spans: Span[] }) {
         </div>
         <div className="flex items-center gap-2">
           <span className="text-zinc-400">Type:</span>
-          <span className="text-zinc-200">{cacheType}</span>
+          <span className="text-brand-main-50">{cacheType}</span>
         </div>
         <div className="flex items-center gap-2">
           <span className="text-zinc-400">Latency:</span>
-          <span className="text-zinc-200">
+          <span className="text-brand-main-50">
             {formatDuration(latency)}
           </span>
         </div>
         {similarityScore > 0 && (
           <div className="flex items-center gap-2">
             <span className="text-zinc-400">Similarity:</span>
-            <span className="text-zinc-200">
+            <span className="text-brand-main-50">
               {(similarityScore * 100).toFixed(1)}%
             </span>
           </div>
@@ -1790,6 +1800,7 @@ function TraceExecutionSummary({
                     viewMode={ioViewMode}
                     isEmbedding={isEmbedding}
                     side="output"
+                    outputTone={summaryKind.tone}
                     allSpans={spans}
                     onSelectSpan={(spanId) =>
                       navigate({
@@ -1818,7 +1829,7 @@ function TraceExecutionSummary({
                   <div className="bg-brand-main-600/10 rounded p-2 border border-brand-main-500">
                     <div className="flex items-center gap-2">
                       <Info className="h-4 w-4 text-brand-main-200" />
-                      <span className="font-medium text-sm text-zinc-200">
+                      <span className="font-medium text-sm text-brand-main-50">
                         Trace Information
                       </span>
                     </div>
@@ -1968,7 +1979,7 @@ function TraceExecutionSummary({
                       <div className="bg-brand-main-600/10 rounded p-2 border border-brand-main-500">
                         <div className="flex items-center gap-2">
                           <Layers className="h-4 w-4 text-brand-main-200" />
-                          <span className="font-medium text-sm text-zinc-200">
+                          <span className="font-medium text-sm text-brand-main-50">
                             Model Resolution
                           </span>
                         </div>
@@ -2069,7 +2080,7 @@ function TraceExecutionSummary({
                       <div className="bg-brand-main-600/10 rounded p-2 border border-brand-main-500">
                         <div className="flex items-center gap-2">
                           <Server className="h-4 w-4 text-brand-main-200" />
-                          <span className="font-medium text-sm text-zinc-200">
+                          <span className="font-medium text-sm text-brand-main-50">
                             Environment
                           </span>
                         </div>
@@ -2123,7 +2134,7 @@ function TraceExecutionSummary({
                       <div className="bg-brand-main-600/10 rounded p-2 border border-brand-main-500">
                         <div className="flex items-center gap-2">
                           <Code className="h-4 w-4 text-brand-main-200" />
-                          <span className="font-medium text-sm text-zinc-200">
+                          <span className="font-medium text-sm text-brand-main-50">
                             Custom Metadata
                           </span>
                         </div>
@@ -2161,7 +2172,7 @@ function TraceExecutionSummary({
                       <div className="bg-brand-main-600/10 rounded p-2 border border-brand-main-500">
                         <div className="flex items-center gap-2">
                           <Gauge className="h-4 w-4 text-brand-main-200" />
-                          <span className="font-medium text-sm text-zinc-200">
+                          <span className="font-medium text-sm text-brand-main-50">
                             Model Parameters
                           </span>
                         </div>
@@ -2192,7 +2203,7 @@ function TraceExecutionSummary({
                       <span className="text-xs text-zinc-400">
                         Input Tokens
                       </span>
-                      <p className="text-lg text-zinc-200">
+                      <p className="text-lg text-brand-main-50">
                         {formatTokens(summary.tokens.inputTokens)}
                       </p>
                     </div>
@@ -2200,7 +2211,7 @@ function TraceExecutionSummary({
                       <span className="text-xs text-zinc-400">
                         Output Tokens
                       </span>
-                      <p className="text-lg text-zinc-200">
+                      <p className="text-lg text-brand-main-50">
                         {formatTokens(summary.tokens.outputTokens)}
                       </p>
                     </div>
@@ -2208,7 +2219,7 @@ function TraceExecutionSummary({
                       <span className="text-xs text-zinc-400">
                         Total Tokens
                       </span>
-                      <p className="text-lg text-zinc-200">
+                      <p className="text-lg text-brand-main-50">
                         {formatTokens(summary.tokens.totalTokens)}
                       </p>
                     </div>
@@ -2216,7 +2227,7 @@ function TraceExecutionSummary({
                       <span className="text-xs text-zinc-400">
                         Estimated Cost
                       </span>
-                      <p className="text-lg text-zinc-200 mt-1">
+                      <p className="text-lg text-brand-main-50 mt-1">
                         {formatCost(summary.cost)}
                       </p>
                     </div>
@@ -2327,7 +2338,7 @@ function AttributeRow({
           <JsonViewer data={parsed} collapsed showControls={false} />
         </div>
       ) : (
-        <span className="text-xs whitespace-pre-wrap text-zinc-200 break-all text-right flex-1 min-w-0">
+        <span className="text-xs whitespace-pre-wrap text-brand-main-50 break-all text-right flex-1 min-w-0">
           {value}
         </span>
       )}
@@ -2665,7 +2676,8 @@ function eventTone(name: string): {
     n.includes('issued') ||
     n.includes('request')
   )
-    return { tint: statusTint.info, Icon: Play }
+    // Neutral: a start is routine, and violet would read as the model colour.
+    return { tint: statusTint.neutral, Icon: Play }
   if (
     n.includes('end') ||
     n.includes('complete') ||
@@ -3000,7 +3012,14 @@ function SpanDetailView({
         </>
       ),
     })
-  if (finishReason) cells.push({ label: 'Finish reason', value: finishReason })
+  if (finishReason) {
+    // An unrecognised reason (pause_turn, ...) carries no meaning, so it keeps the cell's own text tier.
+    const finish = finishMeaning(finishReason)
+    cells.push({
+      label: 'Finish reason',
+      value: <span className={finish === 'neutral' ? undefined : meaningTint[finish].text}>{finishReason}</span>,
+    })
+  }
   for (const f of typeFields) {
     const text = String(f.value ?? '')
     if (!text) continue
@@ -3056,6 +3075,7 @@ function SpanDetailView({
       viewMode={ioViewMode}
       isEmbedding={embedding}
       side={side}
+      outputTone={kind.tone}
       source={payload}
       allSpans={allSpans}
       onSelectSpan={selectSpan}

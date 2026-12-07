@@ -3,8 +3,9 @@
  * provider logo, neutral chips, the span status chip, the metrics card, the
  * error section, the Input/Output section frame and a quiet key/value tree.
  *
- * Colour restraint: hue appears only in the kind tile, the provider logo and
- * failures. Everything here is neutral unless it reports a failure.
+ * Colour follows the trace colour key (`trace-viz.ts`): a chip or section
+ * icon takes a meaning's colour only when it reports one (a role, a side of
+ * the call, a finish, a failure). Everything else stays neutral.
  *
  * Labels on these are string literals on purpose: session replay records
  * attributes, so no title or aria-label may carry span names, models or ids.
@@ -21,6 +22,7 @@ import { canonicalSpanStatus } from '@/utils/span-status'
 import { getAttr } from '@/utils/traces-common'
 import { CopyButton, Segmented } from './trace-detail-parts'
 import { QUIET_ICON_BUTTON } from './saved-views'
+import { meaningBadge, meaningTint, type Meaning } from './trace-viz'
 
 const { Tooltip } = ui
 
@@ -52,15 +54,28 @@ export function ProviderLogo({ provider, size = 14, className }: { provider?: st
 
 // ---- chips ------------------------------------------------------------------
 
-/** A neutral chip: kind, Cached, finish reason, counts, "parsed". */
-export function Chip({ children, className, danger = false }: { children: ReactNode; className?: string; danger?: boolean }) {
+/**
+ * A chip: kind, Cached, finish reason, counts, "parsed". Neutral unless it
+ * carries a meaning from the colour key (`tone`), or reports a failure.
+ */
+export function Chip({
+    children,
+    className,
+    danger = false,
+    tone = 'neutral',
+}: {
+    children: ReactNode
+    className?: string
+    danger?: boolean
+    tone?: Meaning
+}) {
+    const t = danger ? 'error' : tone
     return (
         <span
+            data-tone={t}
             className={cn(
                 'inline-flex h-5 shrink-0 items-center gap-1 self-center rounded-[5px] px-1.5 text-[11.5px] font-medium whitespace-nowrap',
-                danger
-                    ? 'bg-danger-surface text-danger'
-                    : 'bg-[var(--es-control-bg)] text-brand-main-300 shadow-[inset_0_0_0_0.5px_var(--es-edge)]',
+                t === 'neutral' ? `${meaningTint.neutral.soft} text-brand-main-300 shadow-[inset_0_0_0_0.5px_var(--es-edge)]` : meaningBadge(t),
                 className,
             )}
         >
@@ -300,6 +315,7 @@ export type FoldSignal = { open: boolean; n: number }
  */
 export function IOSection({
     icon: Icon,
+    tone = 'neutral',
     title,
     badges,
     source,
@@ -310,6 +326,8 @@ export function IOSection({
     children,
 }: {
     icon: React.ElementType
+    /** The section's meaning (input is the user's, output is its producer's); tints the header icon. */
+    tone?: Meaning
     title: string
     badges?: ReactNode
     source?: ReactNode
@@ -328,7 +346,10 @@ export function IOSection({
                 data-slot='io-section-header'
                 className={cn('flex h-9 min-w-0 items-center gap-2 pr-2 pl-[11px]', open && 'shadow-[inset_0_-0.5px_0_var(--es-edge)]')}
             >
-                <Icon className='size-3.5 shrink-0 self-center text-brand-main-400' aria-hidden />
+                <Icon
+                    className={cn('size-3.5 shrink-0 self-center', tone === 'neutral' ? 'text-brand-main-400' : meaningTint[tone].text)}
+                    aria-hidden
+                />
                 <b className='shrink-0 text-[12.5px] font-medium text-brand-main-50'>{title}</b>
                 {badges}
                 {source && <span className='min-w-0 truncate font-mono text-[11px] text-brand-main-450'>{source}</span>}
