@@ -417,9 +417,18 @@ func (p *Proxy) handleConnection(ctx context.Context, netConn net.Conn) {
 		return
 	}
 
+	// A host-key scan, TCP health probe, or "none" method discovery is not
+	// a rejected credential. Counting those bans innocent clients behind the
+	// same NAT before they have a chance to authenticate.
+	credentialRejected := false
 	sshConfig := &ssh.ServerConfig{
 		PublicKeyCallback:           p.publicKeyCallback,
 		KeyboardInteractiveCallback: p.keyboardInteractiveCallback,
+		AuthLogCallback: func(_ ssh.ConnMetadata, method string, err error) {
+			if method != "none" && err != nil {
+				credentialRejected = true
+			}
+		},
 	}
 	sshConfig.AddHostKey(p.config.HostKeySigner)
 
@@ -427,8 +436,15 @@ func (p *Proxy) handleConnection(ctx context.Context, netConn net.Conn) {
 
 	serverConn, chans, reqs, err := ssh.NewServerConn(netConn, sshConfig)
 	if err != nil {
-		// Handshake failure is a strong signal of probing — count it
-		// against the source IP so a sustained scanner trips the ban.
+		// Count rejected authentication methods, including clients that
+		// disconnect after a rejection. Pre-auth transport failures never
+		// enter the credential-failure budget; connection rate limits still
+		// apply to all connections.
+		if !credentialRejected {
+			logger.WithFields("remote", remoteAddr, "error", err.Error()).Debug("ssh proxy: connection ended without rejected credentials")
+			_ = netConn.Close()
+			return
+		}
 		// Every unauthenticated probe from the internet reaches here. Logging
 		// all of them at Warn is noise by construction: one source produced
 		// 1,649 Warn lines in 14 hours on eu-gra-1-prod without a single one
