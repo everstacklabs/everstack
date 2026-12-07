@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const TOKEN = 'ssht_abcdefghijklmnopqrstuvwxyz012345'
 
-const state: { sshInfo: Record<string, unknown>; created?: Record<string, unknown> } = { sshInfo: {} }
+const state: { sshInfo: Record<string, unknown>; created?: Record<string, unknown>; listed?: unknown[] } = { sshInfo: {} }
 
 vi.mock('@rc-component/qrcode', () => ({
   QRCodeSVG: ({ value }: { value: string }) => <output data-testid="qr">{value}</output>,
@@ -18,9 +18,7 @@ vi.mock('@/hooks/auth/use-permissions', () => ({ usePermissions: () => ({ can: (
 vi.mock('./console-panel', () => ({ ConsoleConfirm: () => null }))
 vi.mock('@/hooks/deployments/use-sandbox-ssh', () => ({
   useSandboxSSHInfo: (id?: string) => ({ data: id ? state.sshInfo : undefined, isLoading: false }),
-  // The created token is listed, as it is once the list refetches; an
-  // unlisted one is treated as revoked and cleared.
-  useSandboxSSHTokens: () => ({ data: { tokens: state.created ? [state.created.token] : [] }, isLoading: false }),
+  useSandboxSSHTokens: () => ({ data: { tokens: state.listed ?? (state.created ? [state.created.token] : []) }, isLoading: false }),
   useCreateSandboxSSHToken: () => ({
     isPending: false,
     mutate: (_vars: unknown, opts: { onSuccess: (d: unknown) => void }) => opts.onSuccess(state.created),
@@ -32,6 +30,7 @@ import { SSHAccessPanel } from './ssh-access'
 
 beforeEach(() => {
   vi.stubGlobal('navigator', { clipboard: { writeText: vi.fn() } })
+  state.listed = undefined
   state.sshInfo = {
     enabled: true,
     host: 'ssh.eu-gra-1.evs.run',
@@ -73,6 +72,21 @@ describe('Connect from phone', () => {
     const url = new URL(screen.getByTestId('qr').textContent!)
     expect(url.search).toBe('')
     expect(new URLSearchParams(url.hash.slice(1)).get('t')).toBe(TOKEN)
+  })
+
+  it('keeps the new token copyable while the active list refreshes, then hides it on revocation', () => {
+    state.listed = [{ id: 'older' }]
+    const panel = <SSHAccessPanel sandboxId="sbx_1" enabled />
+    const { rerender } = render(panel)
+    fireEvent.click(screen.getByRole('button', { name: /create token/i }))
+    fireEvent.click(screen.getByRole('button', { name: /copy temporary ssh token/i }))
+    expect(navigator.clipboard.writeText).toHaveBeenLastCalledWith(TOKEN)
+    state.listed = [state.created!.token]
+    rerender(<SSHAccessPanel sandboxId="sbx_1" enabled />)
+    expect(screen.getAllByRole('button', { name: /connect from phone/i })).toHaveLength(2)
+    state.listed = [{ id: 'tok_1', revokedAt: new Date().toISOString() }]
+    rerender(<SSHAccessPanel sandboxId="sbx_1" enabled />)
+    expect(screen.queryByRole('button', { name: /copy temporary ssh token/i })).toBeNull()
   })
 
   it('has no phone option when the sandbox has no SSH address', () => {
