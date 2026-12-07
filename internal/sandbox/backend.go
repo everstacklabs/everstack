@@ -233,6 +233,7 @@ type BrowserSidecarConfig struct {
 
 // Instance represents a running sandbox environment.
 type Instance struct {
+	Labels map[string]string `json:"labels,omitempty"`
 	// RunnerNode is the remote host identity returned with this allocation.
 	RunnerNode  string         `json:"-"`
 	ID          string         `json:"id"`
@@ -311,10 +312,12 @@ type Instance struct {
 
 // ExecRequest defines a command to run inside a sandbox.
 type ExecRequest struct {
-	Command []string          `json:"command"`
-	WorkDir string            `json:"work_dir,omitempty"`
-	Timeout time.Duration     `json:"timeout"`
-	Env     map[string]string `json:"env,omitempty"`
+	// MaxOutputBytes caps each output stream while draining it. Zero is unlimited.
+	MaxOutputBytes int               `json:"max_output_bytes,omitempty"`
+	Command        []string          `json:"command"`
+	WorkDir        string            `json:"work_dir,omitempty"`
+	Timeout        time.Duration     `json:"timeout"`
+	Env            map[string]string `json:"env,omitempty"`
 	// SilentLog suppresses teeing this exec's command and stdout/stderr
 	// into the per-sandbox log buffer. Set it on internal introspection
 	// and plumbing execs (process-session management, file browser, code

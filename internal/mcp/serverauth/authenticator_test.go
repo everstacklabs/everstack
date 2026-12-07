@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"testing"
 
 	"github.com/everstacklabs/everstack/internal/query"
@@ -20,7 +21,9 @@ func TestMain(m *testing.M) {
 	// apikeylib.HashFromContext succeeds in tests (otherwise auth fails closed
 	// before the lookup, which is itself covered by TestNoSecretFailsClosed-style
 	// behavior in production).
-	_ = os.Setenv("EVS_API_KEY_HASH_SECRET", "test-secret-for-mcp-auth")
+	if os.Getenv("EVS_MCP_AUTH_TEST_NO_SECRET") == "" {
+		_ = os.Setenv("EVS_API_KEY_HASH_SECRET", "test-secret-for-mcp-auth")
+	}
 	os.Exit(m.Run())
 }
 
@@ -195,5 +198,68 @@ func TestDeclaredSurfaces(t *testing.T) {
 		if _, ok := a.Authenticate(req(t, "Authorization", "Bearer sk-test")); ok {
 			t.Fatal("undeclared authenticator accepted bot")
 		}
+	}
+}
+
+func TestAuthenticateKeyContextVerifiedPrincipal(t *testing.T) {
+	a := newWithLookup(fakeLookup{result: apikey.APIKeyReadModel{ID: "key-123", OrgID: strptr("org-A"), Hash: "matched-rotation-hash"}}, nil)
+	ctx, tenant, id, ok := a.AuthenticateKeyContext(req(t, "Authorization", "Bearer sk-test"))
+	if !ok || tenant != "org-A" || id != "key-123" || !contextkeys.HasVerifiedTenantPrincipal(ctx) || contextkeys.GetTenantID(ctx) != tenant || contextkeys.GetAPIKeyHash(ctx) != "matched-rotation-hash" {
+		t.Fatalf("verified principal missing: tenant=%q id=%q ok=%v", tenant, id, ok)
+	}
+}
+
+func TestAuthenticateKeyContextFailuresHaveNoPrincipal(t *testing.T) {
+	tenantlive.SetDeletedCheck(func(id string) bool { return id == "deleted" })
+	tenantlive.SetModerationCheck(func(tenant, _, _ string) bool { return tenant == "suspended" })
+	t.Cleanup(func() { tenantlive.SetDeletedCheck(nil); tenantlive.SetModerationCheck(nil) })
+	valid := apikey.APIKeyReadModel{ID: "key", OrgID: strptr("org-A"), Hash: "matched"}
+	for _, tc := range []struct {
+		name   string
+		lookup fakeLookup
+		header string
+		host   string
+	}{
+		{name: "missing key", lookup: fakeLookup{result: valid}},
+		{name: "malformed", header: "Bearer "},
+		{name: "unknown", header: "Bearer sk-test"},
+		{name: "lookup error", header: "Bearer sk-test", lookup: fakeLookup{err: errors.New("offline")}},
+		{name: "wrong result", header: "Bearer sk-test", lookup: fakeLookup{result: "wrong"}},
+		{name: "no tenant", header: "Bearer sk-test", lookup: fakeLookup{result: apikey.APIKeyReadModel{ID: "key", Hash: "hash"}}},
+		{name: "wrong surface", header: "Bearer sk-test", lookup: fakeLookup{result: apikey.APIKeyReadModel{OrgID: strptr("org-A"), Surfaces: []string{"inference"}}}},
+		{name: "deleted", header: "Bearer sk-test", lookup: fakeLookup{result: apikey.APIKeyReadModel{OrgID: strptr("deleted")}}},
+		{name: "suspended", header: "Bearer sk-test", lookup: fakeLookup{result: apikey.APIKeyReadModel{OrgID: strptr("suspended")}}},
+		{name: "foreign host", header: "Bearer sk-test", lookup: fakeLookup{result: valid}, host: "org-B"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := req(t, "Authorization", tc.header)
+			if tc.host != "" {
+				r = r.WithContext(contextkeys.WithHostSelectedTenant(r.Context(), contextkeys.RequestInstanceScope{InstanceID: tc.host}))
+			}
+			ctx, tenant, id, ok := newWithLookup(tc.lookup, nil).ForSurface(apikeylib.SurfaceMCP).AuthenticateKeyContext(r)
+			if ok || tenant != "" || id != "" || contextkeys.HasVerifiedTenantPrincipal(ctx) || contextkeys.IsTenantAuthenticated(ctx) || contextkeys.GetTenantID(ctx) != "" || contextkeys.GetAPIKeyHash(ctx) != "" {
+				t.Fatalf("failure marked principal: tenant=%q id=%q ok=%v", tenant, id, ok)
+			}
+		})
+	}
+}
+
+func TestAuthenticateKeyContextNoSecretHasNoPrincipal(t *testing.T) {
+	if os.Getenv("EVS_MCP_AUTH_TEST_NO_SECRET") == "" {
+		exe, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(exe, "-test.run=^TestAuthenticateKeyContextNoSecretHasNoPrincipal$")
+		cmd.Env = append(os.Environ(), "EVS_MCP_AUTH_TEST_NO_SECRET=1", "EVS_API_KEY_HASH_SECRET=", "EVS_SERVER_SECURITY_API_KEY_HASH_SECRET=")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("no secret subprocess: %v %s", err, out)
+		}
+		return
+	}
+	a := newWithLookup(fakeLookup{result: apikey.APIKeyReadModel{ID: "key", OrgID: strptr("org-A"), Hash: "hash"}}, nil)
+	ctx, tenant, id, ok := a.AuthenticateKeyContext(req(t, "Authorization", "Bearer sk-test"))
+	if ok || tenant != "" || id != "" || contextkeys.HasVerifiedTenantPrincipal(ctx) || contextkeys.IsTenantAuthenticated(ctx) || contextkeys.GetAPIKeyHash(ctx) != "" {
+		t.Fatal("missing secret marked principal")
 	}
 }

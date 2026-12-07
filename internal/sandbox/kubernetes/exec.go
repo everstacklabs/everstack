@@ -1,7 +1,6 @@
 package kubernetes
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"fmt"
@@ -65,10 +64,10 @@ func (b *KubernetesBackend) Exec(ctx context.Context, id string, req sandbox.Exe
 		return nil, fmt.Errorf("failed to create SPDY executor: %w", err)
 	}
 
-	var stdout, stderr bytes.Buffer
+	stdout, stderr := sandbox.NewCappedWriter(req.MaxOutputBytes), sandbox.NewCappedWriter(req.MaxOutputBytes)
 	err = executor.StreamWithContext(execCtx, remotecommand.StreamOptions{
-		Stdout: &stdout,
-		Stderr: &stderr,
+		Stdout: stdout,
+		Stderr: stderr,
 	})
 
 	duration := time.Since(start).Milliseconds()

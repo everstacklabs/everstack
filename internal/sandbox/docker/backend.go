@@ -2,7 +2,6 @@
 package docker
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -507,10 +506,10 @@ func (b *DockerBackend) Exec(ctx context.Context, id string, req sandbox.ExecReq
 	// Read stdout/stderr in a goroutine so we can enforce the timeout.
 	// stdcopy.StdCopy blocks on the Docker multiplexed stream and does not
 	// respect Go contexts, so we need to close the connection to unblock it.
-	var stdout, stderr bytes.Buffer
+	stdout, stderr := sandbox.NewCappedWriter(req.MaxOutputBytes), sandbox.NewCappedWriter(req.MaxOutputBytes)
 	copyDone := make(chan error, 1)
 	go func() {
-		_, err := stdcopy.StdCopy(&stdout, &stderr, attachResp.Reader)
+		_, err := stdcopy.StdCopy(stdout, stderr, attachResp.Reader)
 		copyDone <- err
 	}()
 
