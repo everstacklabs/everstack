@@ -160,6 +160,7 @@ server:
       - "HEAD"
       - "PATCH"
     allowed_headers:
+      - "x-everstack-client"
       - "Origin"
       - "Content-Type"
       - "Accept"
