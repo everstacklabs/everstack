@@ -26,6 +26,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/database"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/onboarding"
 	"github.com/everstacklabs/everstack/internal/retention"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -117,6 +118,10 @@ func (h *TracesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		logger.WithError(err).WithFields(map[string]interface{}{"tenant_id": tenantID}).Error("otlp/http: failed to insert spans")
 		http.Error(w, "failed to persist spans", http.StatusInternalServerError)
 		return
+	}
+
+	if accepted > 0 {
+		onboarding.Mark(r.Context(), tenantID, onboarding.T1, nil)
 	}
 
 	resp := &coltracepb.ExportTraceServiceResponse{}

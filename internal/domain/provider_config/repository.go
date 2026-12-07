@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/lib/apikey"
+	"github.com/everstacklabs/everstack/internal/onboarding"
 	"github.com/everstacklabs/everstack/internal/services/encryption"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
@@ -873,6 +874,9 @@ func (r *Repository) UpsertForOrg(ctx context.Context, orgID string, config *Con
 	config.CreatedAt = returned.CreatedAt
 	config.UpdatedAt = returned.UpdatedAt
 	config.LastUsedAt = returned.LastUsedAt
+	if !config.IsTrial {
+		onboarding.Mark(ctx, orgID, onboarding.R3, nil)
+	}
 	return nil
 }
 

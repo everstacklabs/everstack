@@ -246,3 +246,27 @@ func TestToolsCallCarriesAPIKeyID(t *testing.T) {
 		t.Fatalf("tool call key id %q, want key-mcp", prov.calledKeyID)
 	}
 }
+
+func TestInitializeHook(t *testing.T) {
+	h := New(&fakeProvider{}, fakeAuth{tenantID: "tenant-A", apiKeyID: "key-A", ok: true}, nil)
+	calls := 0
+	h.OnInitialize = func(ctx context.Context, tenantID, apiKeyID, clientName string) {
+		calls++
+		if tenantID != "tenant-A" || apiKeyID != "key-A" || clientName != "Codex" || contextkeys.GetTenantID(ctx) != tenantID {
+			t.Fatalf("initialize identity: %q %q %q", tenantID, apiKeyID, clientName)
+		}
+	}
+	body := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"Codex","version":"1"}}}`
+	if rr := do(t, h, true, body); rr.Code != http.StatusOK || decode(t, rr).Error != nil {
+		t.Fatalf("initialize failed: %s", rr.Body)
+	}
+	do(t, h, false, body)
+	do(t, h, true, `{"jsonrpc":"2.0","id":2,"method":"ping"}`)
+	if calls != 1 {
+		t.Fatalf("hook calls=%d", calls)
+	}
+	h.OnInitialize = nil
+	if rr := do(t, h, true, body); rr.Code != http.StatusOK {
+		t.Fatalf("optional hook changed initialize: %d", rr.Code)
+	}
+}

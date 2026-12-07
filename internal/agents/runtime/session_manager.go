@@ -14,6 +14,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/functions/toolloop"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/onboarding"
 	"github.com/everstacklabs/everstack/internal/retention"
 	"github.com/jmoiron/sqlx"
 	"github.com/redis/go-redis/v9"
@@ -432,29 +433,32 @@ func (m *SessionManager) LaunchSession(ctx context.Context, sessionID string, in
 		state := runner.State()
 
 		// Update session status based on finish reason
-		if m.db != nil {
-			var newStatus string
-			switch {
-			case runner.config.ForceTerminalStatus:
-				// Request/response callers (e.g. deployment invocations)
-				// don't have a runner waiting for input — force terminal
-				// so the UI doesn't try to live-subscribe.
-				if state.FinishReason == "error" {
-					newStatus = "failed"
-				} else {
-					newStatus = "completed"
-				}
-			case isTerminalFinishReason(state.FinishReason):
-				// Terminal states: error, max_iterations, max_tool_calls, timeout, cancelled, etc.
-				if state.FinishReason == "error" {
-					newStatus = "failed"
-				} else {
-					newStatus = "completed"
-				}
-			default:
-				// Normal turn completion (stop, end_turn) — session can continue
-				newStatus = "waiting_for_input"
+		var newStatus string
+		switch {
+		case runner.config.ForceTerminalStatus:
+			// Request/response callers (e.g. deployment invocations)
+			// don't have a runner waiting for input, so force terminal
+			// so the UI doesn't try to live-subscribe.
+			if state.FinishReason == "error" {
+				newStatus = "failed"
+			} else {
+				newStatus = "completed"
 			}
+		case isTerminalFinishReason(state.FinishReason):
+			// Terminal states: error, max_iterations, max_tool_calls, timeout, cancelled, etc.
+			if state.FinishReason == "error" {
+				newStatus = "failed"
+			} else {
+				newStatus = "completed"
+			}
+		default:
+			// Normal turn completion (stop, end_turn) allows the session to continue
+			newStatus = "waiting_for_input"
+		}
+		if runner.LastError() == nil && (newStatus == "waiting_for_input" || newStatus == "completed") {
+			onboarding.Mark(runCtx, runner.tenantID, onboarding.A2, nil)
+		}
+		if m.db != nil {
 			dbCtx, dbCancel := context.WithTimeout(bgCtxForTenant(runner.tenantSchema), 5*time.Second)
 			if _, err := m.db.ExecContext(dbCtx,
 				`UPDATE agent_sessions SET status = $1, updated_at = NOW() WHERE id = $2`,

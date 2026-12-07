@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/everstacklabs/everstack/internal/onboarding"
 	"github.com/everstacklabs/everstack/internal/services/encryption"
 	"net/http"
 	"strings"
@@ -245,6 +246,7 @@ func (s *Server) CreateAlertRule(ctx context.Context, req *connect.Request[alert
 		return nil, ruleWriteError(err)
 	}
 
+	onboarding.Mark(ctx, tenantID, onboarding.T3, nil)
 	logger.WithFields("rule", record.Name).Info("alerts: created alert rule")
 	return connect.NewResponse(&alertspb.CreateAlertRuleResponse{Rule: ruleRecordToProto(record, msg.TargetIds)}), nil
 }

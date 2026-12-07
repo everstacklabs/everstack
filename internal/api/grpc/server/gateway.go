@@ -148,6 +148,7 @@ func gatewayRequestMetadata(ctx context.Context, req *http.Request) metadata.MD 
 	appendHeader(common.XUserID)
 	appendHeader(common.ForwardedFor)
 	appendHeader("x-real-ip")
+	appendHeader("x-everstack-client")
 	// Forward security headers for same-origin detection in gRPC interceptor
 	appendHeader("sec-fetch-site")
 	appendHeader(common.Origin)

@@ -14,6 +14,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/commands"
 	agentscmd "github.com/everstacklabs/everstack/internal/commands/handlers/agents"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/onboarding"
 	"github.com/everstacklabs/everstack/internal/query"
 	agentsquery "github.com/everstacklabs/everstack/internal/query/handlers/agents"
 	"github.com/everstacklabs/everstack/internal/retention"
@@ -205,6 +206,9 @@ func (e *Executor) executeWithRetries(ctx context.Context, t *Trigger, input str
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		err := e.executeSingle(ctx, t, input, payload, attempt)
 		if err == nil {
+			if t.Type == TriggerWebhook {
+				onboarding.Mark(ctx, t.TenantID, onboarding.A3, nil)
+			}
 			e.cb.RecordSuccess(ctx, t)
 			return
 		}
@@ -432,6 +436,9 @@ func (e *Executor) executeWorkflowWithRetries(ctx context.Context, t *Trigger, i
 	}
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		if err := e.executeWorkflowTrigger(ctx, t, input, payload, attempt); err == nil {
+			if t.Type == TriggerWebhook {
+				onboarding.Mark(ctx, t.TenantID, onboarding.A3, nil)
+			}
 			e.cb.RecordSuccess(ctx, t)
 			return
 		} else {

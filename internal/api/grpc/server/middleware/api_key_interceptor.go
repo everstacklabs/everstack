@@ -794,7 +794,7 @@ func (i *APIKeyConnectInterceptor) applySessionContext(ctx context.Context, toke
 		// at most one cache TTL. Explicit per-resource grants are unaffected.
 		ctx = contextkeys.WithUserRole(ctx, auth.role)
 	}
-	return contextkeys.WithTenantAuthenticated(ctx), true, false
+	return contextkeys.WithTenantAuthenticated(contextkeys.WithOnboardingSession(ctx)), true, false
 }
 
 // sessionAuth is the cached result of a session-cookie lookup.
@@ -850,7 +850,7 @@ func (i *APIKeyConnectInterceptor) WrapUnary(next connect.UnaryFunc) connect.Una
 		endpoint := correlation.DetectEndpointFromProcedure(proc)
 		ctx, correlationID := correlation.EnsureEndpointCorrelationID(ctx, endpoint)
 		// Validate API key — also installs session-derived tenant context.
-		newCtx, err := i.validateAPIKey(ctx, req.Header(), proc, correlationID)
+		newCtx, err := i.validateAPIKey(contextkeys.WithConsoleClient(ctx, req.Header().Get("x-everstack-client")), req.Header(), proc, correlationID)
 		if err != nil {
 			return nil, err
 		}
@@ -893,7 +893,7 @@ func (i *APIKeyConnectInterceptor) WrapStreaming(next connect.StreamingHandlerFu
 		endpoint := correlation.DetectEndpointFromProcedure(proc)
 		ctx, correlationID := correlation.EnsureEndpointCorrelationID(ctx, endpoint)
 		// Validate API key — also installs session-derived tenant context.
-		newCtx, err := i.validateAPIKey(ctx, conn.RequestHeader(), proc, correlationID)
+		newCtx, err := i.validateAPIKey(contextkeys.WithConsoleClient(ctx, conn.RequestHeader().Get("x-everstack-client")), conn.RequestHeader(), proc, correlationID)
 		if err != nil {
 			return err
 		}
@@ -923,7 +923,7 @@ func (i *APIKeyConnectInterceptor) WrapStreamingHandler(next connect.StreamingHa
 		ctx, correlationID := correlation.EnsureEndpointCorrelationID(ctx, endpoint)
 
 		// Validate API key — also installs session-derived tenant context.
-		newCtx, err := i.validateAPIKey(ctx, conn.RequestHeader(), proc, correlationID)
+		newCtx, err := i.validateAPIKey(contextkeys.WithConsoleClient(ctx, conn.RequestHeader().Get("x-everstack-client")), conn.RequestHeader(), proc, correlationID)
 		if err != nil {
 			return err
 		}
