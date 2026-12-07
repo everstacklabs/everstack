@@ -14,6 +14,7 @@ import (
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/cacheexec"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/onboarding"
 	"github.com/everstacklabs/everstack/internal/retention"
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
@@ -407,7 +408,15 @@ func (s *Server) authorizePreviousResponse(ctx context.Context, previousResponse
 }
 
 // CreateResponse implements the Responses API create endpoint.
-func (s *Server) CreateResponse(ctx context.Context, req *connect.Request[gatewaypb.CreateResponseRequest], stream *connect.ServerStream[gatewaypb.CreateResponseResponse]) error {
+func (s *Server) CreateResponse(ctx context.Context, req *connect.Request[gatewaypb.CreateResponseRequest], stream *connect.ServerStream[gatewaypb.CreateResponseResponse]) (retErr error) {
+	if client := req.Header().Get("x-everstack-client"); client != "" {
+		ctx = contextkeys.WithConsoleClient(ctx, client)
+	}
+	defer func() {
+		if retErr == nil {
+			onboarding.MarkModelResponse(ctx, "/v1/responses")
+		}
+	}()
 	logger.Debug("gateway: processing create response request")
 
 	// A function tool the model could never be offered is the caller's

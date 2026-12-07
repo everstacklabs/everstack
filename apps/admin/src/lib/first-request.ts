@@ -479,6 +479,7 @@ export async function sendTestRequest({
       headers: {
         Authorization: `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
+        'x-everstack-client': 'console',
       },
       body: JSON.stringify(body),
     })
@@ -656,6 +657,7 @@ export async function sendAgentTestRequest({
         headers: {
           [API_KEY_HEADER]: apiKey,
           'Content-Type': 'application/json',
+          'x-everstack-client': 'console',
         },
         body: JSON.stringify(body),
       })

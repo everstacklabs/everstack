@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/onboarding"
 )
 
 // EventType constants for sandbox lifecycle events.
@@ -192,4 +193,12 @@ func (m *SandboxManager) recordEvent(sandboxID, sessionID, tenantID string, even
 // Used by subsystems (proxy, scheduler, webhook router) that hold a manager reference.
 func (m *SandboxManager) RecordEvent(sandboxID, sessionID, tenantID string, eventType EventType, message string, metadata map[string]interface{}, durationMs *int64, errStr string) {
 	m.recordEvent(sandboxID, sessionID, tenantID, eventType, message, metadata, durationMs, errStr)
+}
+
+// recordExecDone retains the resolved owner even when execution used a DB fallback.
+func (m *SandboxManager) recordExecDone(inst *Instance, sandboxID, sessionID, tenantID string, message string, metadata map[string]interface{}, durationMs *int64, errStr string) {
+	if errStr == "" && isUserSandbox(inst) && inst.Config.TenantID == tenantID {
+		onboarding.Mark(context.Background(), tenantID, onboarding.S2, nil)
+	}
+	m.recordEvent(sandboxID, sessionID, tenantID, EventExecDone, message, metadata, durationMs, errStr)
 }

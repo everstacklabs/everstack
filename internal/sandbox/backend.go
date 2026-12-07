@@ -183,6 +183,9 @@ type InstanceConfig struct {
 	// with CDP exposed. The agent connects via localhost:<CDPPort>.
 	BrowserSidecar *BrowserSidecarConfig `json:"browser_sidecar,omitempty"`
 
+	// AgentSession identifies ephemeral agent sandboxes for onboarding only.
+	AgentSession bool `json:"agent_session,omitempty"`
+
 	// Persistent trooper fields
 	AgentID string `json:"agent_id,omitempty"`
 

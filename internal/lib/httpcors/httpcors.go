@@ -32,7 +32,7 @@ import (
 // allowedRequestHeaders is the union of what the REST and Connect handlers
 // need. Permitting an extra request header on a preflight is not a security
 // boundary; the origin check is.
-const allowedRequestHeaders = "Content-Type, Authorization, Connect-Protocol-Version, Connect-Timeout-Ms"
+const allowedRequestHeaders = "Content-Type, Authorization, Connect-Protocol-Version, Connect-Timeout-Ms, x-everstack-client"
 
 const allowedMethods = "GET, POST, PUT, DELETE, OPTIONS"
 

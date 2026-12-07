@@ -1084,6 +1084,9 @@ func (s *Server) effectiveKeySource(ctx context.Context) string {
 
 // withKeySourceFromHeaders injects a sticky key into context based on configured key_source.
 func (s *Server) withKeySourceFromHeaders(ctx context.Context, headers http.Header) context.Context {
+	if client := headers.Get("x-everstack-client"); client != "" {
+		ctx = contextkeys.WithConsoleClient(ctx, client)
+	}
 	src := s.effectiveKeySource(ctx)
 	if src == "" {
 		return ctx
@@ -1097,6 +1100,9 @@ func (s *Server) withKeySourceFromHeaders(ctx context.Context, headers http.Head
 
 // withKeySourceFromMetadata injects a sticky key into context from gRPC metadata.
 func (s *Server) withKeySourceFromMetadata(ctx context.Context, md metadata.MD) context.Context {
+	if client := md.Get("x-everstack-client"); len(client) > 0 {
+		ctx = contextkeys.WithConsoleClient(ctx, client[0])
+	}
 	src := s.effectiveKeySource(ctx)
 	if src == "" {
 		return ctx

@@ -23,6 +23,7 @@ import (
 	fpmetrics "github.com/everstacklabs/everstack/internal/lib/handlers/gateway/metrics"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/retrypolicy"
+	"github.com/everstacklabs/everstack/internal/onboarding"
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
@@ -58,6 +59,11 @@ func ProviderLatencyMsEWMA() int64 { return atomic.LoadInt64(&providerLatencyMsE
 
 // Shared handler for ChatCompletion across Connect & gRPC
 func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.ChatCompletionRequest, send func(*gatewaypb.ChatCompletionResponse) error) (err error) {
+	defer func() {
+		if err == nil {
+			onboarding.MarkModelResponse(ctx, "/v1/chat/completions")
+		}
+	}()
 	// Every exit: an upstream provider failure leaves with the matching
 	// status (a provider 400 is the caller's 400, not our 500).
 	defer func() { err = providerErrorToConnect(err) }()
@@ -1705,7 +1711,12 @@ func validateOutputTokenLimits(sampling *gatewaypb.SamplingParams) error {
 }
 
 // Shared handler for Embeddings across Connect & gRPC
-func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.EmbeddingsRequest, send func(*gatewaypb.EmbeddingsResponse) error) error {
+func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.EmbeddingsRequest, send func(*gatewaypb.EmbeddingsResponse) error) (retErr error) {
+	defer func() {
+		if retErr == nil {
+			onboarding.MarkModelResponse(ctx, "/v1/embeddings")
+		}
+	}()
 	// Per-tenant feature gate. The toggle in Settings → Configuration →
 	// Features ("Embeddings") writes to runtime_config.features.enable_embeddings;
 	// this is the consumer that actually enforces it. Fail-open if no

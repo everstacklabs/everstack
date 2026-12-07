@@ -117,7 +117,7 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 		path := r.URL.Path
 		endpoint := correlation.DetectEndpointFromPath(path)
 		corrStart := time.Now()
-		ctx, correlationID := correlation.EnsureEndpointCorrelationID(r.Context(), endpoint)
+		ctx, correlationID := correlation.EnsureEndpointCorrelationID(contextkeys.WithConsoleClient(r.Context(), r.Header.Get("x-everstack-client")), endpoint)
 		r = r.WithContext(ctx)
 		corrDuration := time.Since(corrStart)
 
@@ -848,7 +848,7 @@ func applySessionAuth(r *http.Request, auth sessionAuth) *http.Request {
 	if !auth.valid {
 		return r
 	}
-	ctx := r.Context()
+	ctx := contextkeys.WithOnboardingSession(r.Context())
 	if auth.userID != "" {
 		ctx = contextkeys.WithUserID(ctx, auth.userID)
 	}

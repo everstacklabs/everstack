@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/everstacklabs/everstack/internal/onboarding"
 	"github.com/everstacklabs/everstack/internal/sandbox/loghistory"
 	"github.com/everstacklabs/everstack/internal/sandbox/previewurl"
 	"hash/fnv"
@@ -392,8 +393,11 @@ func (m *SandboxManager) warmInstanceCache() bool {
 		if existing, exists := m.instances[r.SessionID]; exists {
 			// restoreInstances rebuilds config from the backend, which does
 			// not carry the billing ceiling; the DB row does.
-			if existing.ID == r.ID && existing.Config.Metered == nil && cfg.Metered != nil {
-				existing.Config.Metered = cfg.Metered
+			if existing.ID == r.ID {
+				existing.Config.AgentSession = cfg.AgentSession
+				if existing.Config.Metered == nil && cfg.Metered != nil {
+					existing.Config.Metered = cfg.Metered
+				}
 			}
 			continue
 		}
@@ -576,6 +580,7 @@ func (m *SandboxManager) hydrateRestoredInstanceMetadataFromDB() {
 		KeepWarm         bool       `db:"keep_warm"`
 		AgentID          *string    `db:"agent_id"`
 		Persistent       bool       `db:"persistent"`
+		AgentSession     bool       `db:"agent_session"`
 	}
 
 	m.mu.Lock()
@@ -594,6 +599,7 @@ func (m *SandboxManager) hydrateRestoredInstanceMetadataFromDB() {
 			continue
 		}
 
+		inst.Config.AgentSession = r.AgentSession
 		if strings.TrimSpace(inst.Name) == "" && strings.TrimSpace(inst.Config.Name) != "" {
 			inst.Name = strings.TrimSpace(inst.Config.Name)
 		}
@@ -1731,6 +1737,7 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 	}
 
 	instanceConfig := InstanceConfig{
+		AgentSession:      ctx.Value(agentSandboxKey{}) == true,
 		Fork:              config.Fork,
 		OwnerRunID:        uuid.NewString(),
 		Image:             image,
@@ -1932,6 +1939,7 @@ func (m *SandboxManager) finalizeCreate(ctx context.Context, placeholder *Instan
 	inst.GitBranch = instanceConfig.GitBranch
 	inst.GitCommitSHA = instanceConfig.GitCommitSHA
 	inst.KeepWarm = config.KeepWarm
+	inst.Config.AgentSession = instanceConfig.AgentSession
 
 	// Re-acquire lock to replace the placeholder with the real instance.
 	m.mu.Lock()
@@ -1942,6 +1950,9 @@ func (m *SandboxManager) finalizeCreate(ctx context.Context, placeholder *Instan
 	m.persistInstance(inst)
 	m.registryPut(ctx, inst)
 
+	if isUserSandbox(inst) {
+		onboarding.Mark(ctx, tenantID, onboarding.S1, nil)
+	}
 	m.recordEvent(sandboxID, sessionID, tenantID, EventReady, "Sandbox ready", map[string]interface{}{"image": image, "backend": inst.Backend}, &createDuration, "")
 
 	logger.WithFields("session_id", sessionID, "sandbox_id", sandboxID, "image", image).
@@ -2219,7 +2230,7 @@ func (m *SandboxManager) Exec(ctx context.Context, sessionID string, req ExecReq
 		if errors.Is(err, ErrSandboxNotRunning) {
 			m.purgeStaleSandbox(sessionID, inst.ID)
 		}
-		m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventExecDone, "Execution failed", map[string]interface{}{"command": cmdStr, "error": err.Error()}, &durationMs, err.Error())
+		m.recordExecDone(inst, inst.ID, sessionID, inst.Config.TenantID, "Execution failed", map[string]interface{}{"command": cmdStr, "error": err.Error()}, &durationMs, err.Error())
 		return nil, err
 	}
 
@@ -2231,7 +2242,7 @@ func (m *SandboxManager) Exec(ctx context.Context, sessionID string, req ExecReq
 		attribute.Int(attrs.SandboxStderrBytes, len(result.Stderr)),
 	)
 
-	m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventExecDone, "Execution completed", map[string]interface{}{
+	m.recordExecDone(inst, inst.ID, sessionID, inst.Config.TenantID, "Execution completed", map[string]interface{}{
 		"command":   cmdStr,
 		"exit_code": result.ExitCode,
 		"timed_out": result.TimedOut,
@@ -3627,6 +3638,9 @@ func (m *SandboxManager) Shell(ctx context.Context, sessionID string, cmd []stri
 	if err != nil {
 		return nil, err
 	}
+	if isUserSandbox(inst) {
+		onboarding.Mark(ctx, inst.Config.TenantID, onboarding.S3, nil)
+	}
 	sess.Conn = &activityConn{
 		ReadWriteCloser: sess.Conn,
 		touch: func() {
@@ -3653,6 +3667,9 @@ func (m *SandboxManager) ShellBySandboxID(ctx context.Context, sandboxID string,
 	sess, err := m.openShell(ctx, sandboxID, shellSessionID, cmd)
 	if err != nil {
 		return nil, err
+	}
+	if isUserSandbox(inst) {
+		onboarding.Mark(ctx, inst.Config.TenantID, onboarding.S3, nil)
 	}
 	sess.Conn = &activityConn{
 		ReadWriteCloser: sess.Conn,
@@ -5144,6 +5161,9 @@ func (m *SandboxManager) GetOrRecreate(ctx context.Context, sessionID, tenantID 
 		AgentID:           cfg.AgentID,
 	}
 
+	if cfg.AgentSession || cfg.AgentID != "" {
+		ctx = WithAgentSandbox(ctx)
+	}
 	return m.GetOrCreate(ctx, sessionID, tenantID, sandboxCfg)
 }
 

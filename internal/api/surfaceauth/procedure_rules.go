@@ -459,6 +459,8 @@ var procedureRules = map[string]rule{
 	// everstack.onboarding.v1.OnboardingService (see proto/everstack/onboarding/v1/onboarding_service.proto).
 	"/everstack.onboarding.v1.OnboardingService/GetOnboardingState":    {Exempt: "Caller-scoped console bootstrap."},
 	"/everstack.onboarding.v1.OnboardingService/UpdateOnboardingState": {Access: "settings.write"},
+	"/everstack.onboarding.v1.OnboardingService/GetOnboardingProgress": {Exempt: "Caller-scoped console bootstrap."},
+	"/everstack.onboarding.v1.OnboardingService/MarkOnboardingEvent":   {Access: "settings.write"},
 
 	// everstack.openai_agents.v1.OpenAIAgentsService (see proto/everstack/openai_agents/v1/openai_agents_service.proto).
 	"/everstack.openai_agents.v1.OpenAIAgentsService/GetCapabilities":  {Access: "agents.read"},

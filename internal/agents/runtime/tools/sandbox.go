@@ -340,6 +340,7 @@ func NewSandboxHandlers(ctx *SandboxSessionContext) []SyntheticToolHandler {
 // For persistent troopers (Config.Persistent && AgentID != ""), routes to
 // GetOrCreateTrooper which shares a single sandbox across sessions.
 func ensureSandbox(ctx context.Context, sctx *SandboxSessionContext) (*sandbox.Instance, error) {
+	ctx = sandbox.WithAgentSandbox(ctx)
 	var inst *sandbox.Instance
 	var err error
 

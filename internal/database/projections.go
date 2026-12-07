@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/everstacklabs/everstack/internal/billingmeter"
+	"github.com/everstacklabs/everstack/internal/onboarding"
 	"strings"
 	"time"
 
@@ -1373,6 +1374,9 @@ func (pm *ProjectionManager) handleAgentCreated(ctx context.Context, event Event
 		payload["max_concurrent_workers"], workerPoolJSON,
 		payload["created_at"], payload["updated_at"],
 	)
+	if err == nil {
+		onboarding.Mark(ctx, getString(payload, "tenant_id"), onboarding.A1, nil)
+	}
 	return err
 }
 

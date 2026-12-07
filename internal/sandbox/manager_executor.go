@@ -32,6 +32,7 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/onboarding"
 	"github.com/everstacklabs/everstack/internal/sandbox/snapshot"
 )
 
@@ -79,6 +80,9 @@ func (m *SandboxManager) ExecuteCreate(ctx context.Context, sandboxID string, cf
 	inst.BillingEndedAt = time.Time{}
 	m.seedRouteFromInstance(inst)
 	m.registerInstanceInMemory(inst, cfg.SessionID)
+	if cfg.AgentID == "" && !cfg.AgentSession {
+		onboarding.Mark(ctx, cfg.TenantID, onboarding.S1, nil)
+	}
 	m.recordEvent(sandboxID, cfg.SessionID, cfg.TenantID, EventCreated, "Sandbox created", nil, nil, "")
 	return inst, nil
 }
@@ -593,10 +597,10 @@ func (m *SandboxManager) ExecBySandboxID(ctx context.Context, sandboxID string, 
 	cmdStr := strings.Join(req.Command, " ")
 	m.recordExecHistory(inst, req, cmdStr, start, durationMs, result, execErr)
 	if execErr != nil {
-		m.recordEvent(sandboxID, inst.Config.SessionID, inst.Config.TenantID, EventExecDone, "Execution failed", map[string]interface{}{"command": cmdStr, "error": execErr.Error()}, &durationMs, execErr.Error())
+		m.recordExecDone(inst, sandboxID, inst.Config.SessionID, inst.Config.TenantID, "Execution failed", map[string]interface{}{"command": cmdStr, "error": execErr.Error()}, &durationMs, execErr.Error())
 		return nil, execErr
 	}
-	m.recordEvent(sandboxID, inst.Config.SessionID, inst.Config.TenantID, EventExecDone, "Execution completed", map[string]interface{}{
+	m.recordExecDone(inst, sandboxID, inst.Config.SessionID, inst.Config.TenantID, "Execution completed", map[string]interface{}{
 		"command":   cmdStr,
 		"exit_code": result.ExitCode,
 		"timed_out": result.TimedOut,

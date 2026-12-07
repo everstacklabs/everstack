@@ -75,3 +75,22 @@ func TestEnsureSandboxDropsReservedStoredAgentName(t *testing.T) {
 		t.Fatalf("instance name = %q, backend name = %q", inst.Name, backend.created.Name)
 	}
 }
+
+func TestCronSandboxPreservesAgentProvenance(t *testing.T) {
+	backend := &agentSandboxNameBackend{}
+	manager := sandbox.NewManager(backend, sandbox.GlobalSandboxConfig{MaxSandboxes: 4, DefaultImage: sandbox.DefaultDevImage})
+	t.Cleanup(func() {
+		if err := manager.DestroyAll(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
+	cfg := sandbox.DefaultSandboxConfig()
+	cfg.Enabled, cfg.Name = true, "cron-test"
+	h := &SandboxCronHandler{Ctx: &SandboxSessionContext{Manager: manager, SessionID: "session", TenantID: "tenant", Config: cfg}}
+	if _, err := h.resolveSandboxID(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !backend.created.AgentSession {
+		t.Fatal("cron sandbox classified as user sandbox")
+	}
+}

@@ -76,7 +76,7 @@ func (s *SandboxScorer) ensureSandbox(ctx context.Context, sessionID, tenantID s
 		Name:           sessionID,
 	}
 
-	_, err := s.manager.GetOrCreate(ctx, sessionID, tenantID, sbxCfg)
+	_, err := s.manager.GetOrCreate(sandbox.WithAgentSandbox(ctx), sessionID, tenantID, sbxCfg)
 	if err != nil {
 		return err
 	}

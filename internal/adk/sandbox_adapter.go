@@ -74,7 +74,7 @@ func (m *managerSandbox) Create(ctx context.Context, tenantID string) (string, e
 			cfg.AllowedHosts = sandbox.DefaultAllowedHosts()
 		}
 	}
-	if _, err := m.mgr.GetOrCreate(ctx, handle, tenantID, cfg); err != nil {
+	if _, err := m.mgr.GetOrCreate(sandbox.WithAgentSandbox(ctx), handle, tenantID, cfg); err != nil {
 		return "", err
 	}
 	return handle, nil
