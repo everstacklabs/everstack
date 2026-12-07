@@ -4,12 +4,9 @@ package ui
 
 import (
 	"embed"
-	"fmt"
-	"io"
 	"io/fs"
 	"net/http"
 	"strings"
-	"time"
 )
 
 //go:embed all:dist
@@ -28,6 +25,7 @@ func NewSPAHandler() http.Handler {
 		info, err := fs.Stat(uiFS, name)
 		return err == nil && !info.IsDir()
 	}
+	static := newStaticFileServer(uiFS)
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Clean the path
@@ -38,42 +36,16 @@ func NewSPAHandler() http.Handler {
 
 		// 1) Try to serve the exact file
 		if exists(path) {
-			w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
-			w.Header().Set("Pragma", "no-cache")
-			w.Header().Set("Expires", "0")
-
 			if strings.HasSuffix(path, ".html") {
+				w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
+				w.Header().Set("Pragma", "no-cache")
+				w.Header().Set("Expires", "0")
 				if err := writeRuntimeHTML(w, r, uiFS, path); err != nil {
 					http.Error(w, "File not found", http.StatusNotFound)
 				}
 				return
 			}
-
-			file, err := uiFS.Open(path)
-			if err != nil {
-				http.Error(w, "File not found", http.StatusNotFound)
-				return
-			}
-			defer file.Close()
-
-			// Set content type
-			if strings.HasSuffix(path, ".js") {
-				w.Header().Set("Content-Type", "application/javascript")
-			} else if strings.HasSuffix(path, ".css") {
-				w.Header().Set("Content-Type", "text/css")
-			} else if strings.HasSuffix(path, ".html") {
-				w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			}
-
-			if stat, err := file.Stat(); err == nil {
-				w.Header().Set("Content-Length", fmt.Sprintf("%d", stat.Size()))
-			}
-
-			if seeker, ok := file.(io.ReadSeeker); ok {
-				http.ServeContent(w, r, path, time.Time{}, seeker)
-			} else {
-				io.Copy(w, file)
-			}
+			static.serve(w, r, path)
 			return
 		}
 
