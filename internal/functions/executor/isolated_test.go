@@ -103,44 +103,6 @@ func TestIsolatedExecutorStats(t *testing.T) {
 	}
 }
 
-func TestFunctionConfigIsolatedFields(t *testing.T) {
-	config := &FunctionConfig{
-		ID:           "test-function",
-		Name:         "test",
-		Mode:         ModeIsolated,
-		Runtime:      "nodejs20",
-		Code:         "export default () => 42",
-		Packages:     []string{"lodash", "axios"},
-		NetworkMode:  "whitelist",
-		AllowedHosts: []string{"api.example.com", "cdn.example.com"},
-		VCPUs:        2,
-		MemoryMB:     1024,
-		TimeoutMs:    60000,
-	}
-
-	if config.Mode != ModeIsolated {
-		t.Error("expected isolated mode")
-	}
-	if config.Runtime != "nodejs20" {
-		t.Error("unexpected runtime")
-	}
-	if len(config.Packages) != 2 {
-		t.Error("unexpected packages count")
-	}
-	if config.NetworkMode != "whitelist" {
-		t.Error("unexpected network mode")
-	}
-	if len(config.AllowedHosts) != 2 {
-		t.Error("unexpected allowed hosts count")
-	}
-	if config.VCPUs != 2 {
-		t.Error("unexpected vcpus")
-	}
-	if config.MemoryMB != 1024 {
-		t.Error("unexpected memory")
-	}
-}
-
 func TestIsolatedExecutorRejectsPackagesWithoutNetworkBeforeBackend(t *testing.T) {
 	backend := &mockBackend{name: "sandbox"}
 	exec := NewIsolatedExecutor(backend)

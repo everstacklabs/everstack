@@ -6,6 +6,7 @@ import json
 import pytest
 
 from everstack import APIError, AsyncEverstack, Everstack, RateLimitError
+from everstack._transport import _resolve_base_url
 
 
 @pytest.fixture(params=[Everstack, AsyncEverstack], ids=["sync", "async"])
@@ -38,7 +39,11 @@ def clean_env(monkeypatch):
 
 
 @pytest.mark.parametrize("suffix", ["", "/", "/v1", "/v1/", "/openai/v1", "/openai/v1///"])
-async def test_configuration_resolution(client_class, clean_env, monkeypatch, suffix):
+def test_base_url_suffix(suffix):
+    assert _resolve_base_url("https://instance.test" + suffix) == "https://instance.test"
+
+
+async def test_configuration_resolution(client_class, clean_env, monkeypatch):
     message = (
         "everstack: no base URL configured. Pass base_url or set EVERSTACK_BASE_URL "
         "to your gateway URL, e.g. https://<instance>.<region>.everstack.ai"
@@ -47,7 +52,7 @@ async def test_configuration_resolution(client_class, clean_env, monkeypatch, su
         client_class()
     assert str(error.value) == message
 
-    monkeypatch.setenv("EVERSTACK_GATEWAY_URL", "https://legacy.test" + suffix)
+    monkeypatch.setenv("EVERSTACK_GATEWAY_URL", "https://legacy.test/v1")
     monkeypatch.setenv("EVERSTACK_API_KEY", "env_key")
     instance = client_class()
     assert instance._transport._base_url == "https://legacy.test"
@@ -55,12 +60,12 @@ async def test_configuration_resolution(client_class, clean_env, monkeypatch, su
     assert instance._transport._client.headers["x-evs-api-key"] == "env_key"
     await call(instance.close)
 
-    monkeypatch.setenv("EVERSTACK_BASE_URL", "https://env.test" + suffix)
+    monkeypatch.setenv("EVERSTACK_BASE_URL", "https://env.test/openai/v1/")
     instance = client_class()
     assert instance._transport._base_url == "https://env.test"
     await call(instance.close)
 
-    instance = client_class("explicit_key", base_url="https://explicit.test" + suffix)
+    instance = client_class("explicit_key", base_url="https://explicit.test/")
     assert instance._transport._base_url == "https://explicit.test"
     assert instance._api_key == "explicit_key"
     await call(instance.close)

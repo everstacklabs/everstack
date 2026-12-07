@@ -3,28 +3,32 @@ package metrics
 import (
 	"os"
 	"path/filepath"
-	"sort"
+	"sync"
 	"testing"
 
 	"github.com/everstacklabs/everstack/internal/services/catalog"
 )
 
-// newEmbeddedCatalogCalculator prices against the generated embedded catalog
-// the gateway ships with, so these tests break when a published price or the
-// lookup order changes, not only when a fixture does.
-func newEmbeddedCatalogCalculator(t *testing.T) *CostCalculator {
-	t.Helper()
+// These pricing tests only read the published catalog. Parse it once for
+// the package, including when the individual cases run in parallel.
+var loadPricingCatalog = sync.OnceValues(func() (*catalog.Cache, error) {
 	dir := filepath.Join("..", "..", "..", "cmd", "config", "gateway", "defaults")
-	modelsYAML, err := os.ReadFile(filepath.Join(dir, "models.yaml"))
+	models, err := os.ReadFile(filepath.Join(dir, "models.yaml"))
 	if err != nil {
-		t.Fatalf("read embedded models.yaml: %v", err)
+		return nil, err
 	}
-	providersYAML, err := os.ReadFile(filepath.Join(dir, "providers.yaml"))
+	providers, err := os.ReadFile(filepath.Join(dir, "providers.yaml"))
 	if err != nil {
-		t.Fatalf("read embedded providers.yaml: %v", err)
+		return nil, err
 	}
 	cache := catalog.NewCache()
-	if err := cache.Load(modelsYAML, providersYAML); err != nil {
+	return cache, cache.Load(models, providers)
+})
+
+func newEmbeddedCatalogCalculator(t *testing.T) *CostCalculator {
+	t.Helper()
+	cache, err := loadPricingCatalog()
+	if err != nil {
 		t.Fatalf("load embedded catalog: %v", err)
 	}
 	return NewCostCalculatorFromCache(cache)
@@ -232,36 +236,11 @@ providers:
 	}
 }
 
-// Lists every chat-capable model in the embedded catalog that still cannot be
-// priced after the fallback. Run with -v to see the list.
-func TestEmbeddedCatalogUnpriceableChatModels(t *testing.T) {
+func TestEmbeddedCatalogPricesDatedOpenAIChatModels(t *testing.T) {
 	calc := newEmbeddedCatalogCalculator(t)
-	cache := calc.catalogCache
-	var unpriced []string
-	for provider := range cache.GetModelWhitelist() {
-		defs, _ := cache.GetAllModels(provider)
-		for _, def := range defs {
-			chat := false
-			for _, c := range def.Capabilities {
-				if c == "chat" {
-					chat = true
-				}
-			}
-			if chat && !calc.IsPriced(provider, def.Name) {
-				unpriced = append(unpriced, provider+"/"+def.Name)
-			}
-		}
-	}
-	sort.Strings(unpriced)
-	t.Logf("%d unpriceable chat models:", len(unpriced))
-	for _, n := range unpriced {
-		t.Log(n)
-	}
-	for _, n := range unpriced {
-		for _, snap := range []string{"openai/gpt-4o-mini-2024-07-18", "openai/gpt-4.1-2025-04-14", "openai/gpt-5-2025-08-07", "openai/o3-2025-04-16"} {
-			if n == snap {
-				t.Errorf("%s is still unpriceable", n)
-			}
+	for _, model := range []string{"gpt-4o-mini-2024-07-18", "gpt-4.1-2025-04-14", "gpt-5-2025-08-07", "o3-2025-04-16"} {
+		if !calc.IsPriced("openai", model) {
+			t.Errorf("openai/%s is unpriceable", model)
 		}
 	}
 }

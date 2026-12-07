@@ -85,6 +85,10 @@ func TestStreamFinishUsageAndRequest(t *testing.T) {
 	if usage == nil || usage.CacheReadCount() != 5 {
 		t.Fatalf("usage = %+v", usage)
 	}
+	opts, _ := (*got)["stream_options"].(map[string]any)
+	if opts["include_usage"] != true {
+		t.Fatalf("stream must request the final usage chunk: %v", *got)
+	}
 	if (*got)["max_tokens"] != float64(9) || (*got)["stop"] == nil {
 		t.Fatalf("request = %v", *got)
 	}

@@ -229,31 +229,10 @@ func TestSemanticCacheRoundTrip(t *testing.T) {
 	if string(retrieved.Response) != string(resp.Response) {
 		t.Errorf("Retrieved response doesn't match: got %s, want %s", retrieved.Response, resp.Response)
 	}
-	t.Logf("✅ Exact query match: found=%v", found)
-
-	// Check similarity between queries
-	hasher := cache.NewMinHasher(cfg.MinHash)
-	similarQuery := "What is France's capital city?"
-	sim := hasher.EstimateSimilarity(
-		hasher.Signature(originalQuery),
-		hasher.Signature(similarQuery),
-	)
-	t.Logf("Similarity between original and similar query: %.3f (threshold: %.3f)", sim, cfg.MinHash.SimilarityThreshold)
-
-	// Try with similar query
-	retrieved2, found2 := c.Get(benchPartition, similarQuery)
-	t.Logf("Similar query lookup: found=%v", found2)
-	if found2 {
-		t.Logf("✅ Retrieved from similar query: %s", retrieved2.Response)
-	} else {
-		t.Logf("⚠️ Similar query not found in cache (similarity %.3f may be below LSH band threshold)", sim)
-	}
-
 	// Try with completely different query
 	differentQuery := "How does nuclear fusion work?"
 	_, found3 := c.Get(benchPartition, differentQuery)
 	if found3 {
 		t.Errorf("Expected different query NOT to match, but it did")
 	}
-	t.Logf("✅ Different query correctly not matched")
 }

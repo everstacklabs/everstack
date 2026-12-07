@@ -210,14 +210,6 @@ func TestIdentityHandlersRejectEmptyIDs(t *testing.T) {
 	}
 }
 
-// The output is also a reproducible production timing example.
-func TestListSessionsSQLExample(t *testing.T) {
-	end := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
-	w := metricsWindow{TenantID: "t1", Start: end.Add(-24 * time.Hour), End: end}
-	sql, args, count, countArgs := listSessionsSQL(w, NewListSessionsQuery(w.Start, w.End, "", "", "", 50, 0), end)
-	t.Logf("DATA SQL:\n%s\nDATA ARGS: %#v\nCOUNT SQL:\n%s\nCOUNT ARGS: %#v", sql, args, count, countArgs)
-}
-
 func TestTraceListExcludesHeartbeats(t *testing.T) {
 	conn := &recordingConn{}
 	q := NewListTracesQuery("t1", time.Unix(1, 0), time.Unix(2, 0), "", "", "", "", "", "")
