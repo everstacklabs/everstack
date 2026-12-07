@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { nextShell, shellRows, shellsReducer, type Shells } from './shell-set'
+import { closeFallback, nextShell, shellRows, shellsReducer, type Shells } from './shell-set'
 
 const one: Shells = { open: ['a'], activeId: 'a', unread: [] }
 
@@ -63,5 +63,20 @@ describe('the shell offered when one ends', () => {
 
   it('offers nothing when no other shell is left', () => {
     expect(nextShell(shellRows([], ['a']), 'a')).toBeUndefined()
+  })
+})
+
+describe('closeFallback', () => {
+  const row = (id: string, attached_clients: number) => ({ id, attached_clients, idle_seconds: 0, created_unix: 1 })
+
+  it('falls back to a shell nobody is attached to', () => {
+    expect(closeFallback([row('ssh', 1), row('idle', 0)], 'closing')).toBe('idle')
+  })
+
+  it('never takes over a shell in use elsewhere, or the one closing', () => {
+    const id = closeFallback([row('closing', 0), row('ssh', 1)], 'closing')
+    expect(id).not.toBe('ssh')
+    expect(id).not.toBe('closing')
+    expect(id).toMatch(/\S/)
   })
 })

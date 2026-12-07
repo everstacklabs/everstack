@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useReducer } from 'react'
 import { useSandboxContext, SandboxSessionPicker } from './sandbox-context'
 import { isSandboxRunning } from './lifecycle'
 import { ShellRail } from './shell-rail'
-import { mintShellId, nextShell, shellRows, shellsReducer, type Shells } from './shell-set'
+import { closeFallback, mintShellId, nextShell, shellRows, shellsReducer, type Shells } from './shell-set'
 import { TerminalPlaceholder } from './terminal-placeholder'
 import { useNotifyShellSessionCreated, useSandboxShellSessions } from '@/hooks/deployments/use-sandbox'
 
@@ -103,10 +103,10 @@ function ActiveShellPane({ instance }: { instance: NonNullable<ReturnType<typeof
     const { data: sessions = [] } = useSandboxShellSessions(instance.id)
     const handleSelect = useCallback((id: string) => dispatch({ type: 'show', id }), [])
     const handleCreate = useCallback(() => dispatch({ type: 'show', id: mintShellId() }), [])
-    // When the last shell open here closes, fall back to one the sandbox
-    // still has rather than piling up another; failing that, start fresh.
+    // When the last shell open here closes, fall back to an idle one the
+    // sandbox still has rather than piling up another (see closeFallback).
     const handleClose = useCallback((id: string) => {
-        dispatch({ type: 'close', id, fallback: sessions.find((row) => row.id !== id)?.id ?? mintShellId() })
+        dispatch({ type: 'close', id, fallback: closeFallback(sessions, id) })
     }, [sessions])
 
     // Once the sandbox confirms a shell, refresh the list so its tile

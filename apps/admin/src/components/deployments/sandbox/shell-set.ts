@@ -63,3 +63,14 @@ export function nextShell(rows: ShellSessionRow[], id: string): { id: string; or
   const index = rows.findIndex((row) => row.id !== id)
   return index < 0 ? undefined : { id: rows[index]!.id, ordinal: index + 1 }
 }
+
+/**
+ * The shell to show when the last one open here closes: one the sandbox
+ * keeps that no other client is attached to, else a new one. A shell in use
+ * elsewhere (an SSH session, another tab) is never taken over this way:
+ * tmux sizes a shared window to whichever client typed last, so both views
+ * would fight over it. Opening one from the rail stays a deliberate choice.
+ */
+export function closeFallback(sessions: ShellSessionRow[], closing: string): string {
+  return sessions.find((row) => row.id !== closing && row.attached_clients === 0)?.id ?? mintShellId()
+}
