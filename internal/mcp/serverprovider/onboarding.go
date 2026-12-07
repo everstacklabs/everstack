@@ -287,12 +287,13 @@ func (p *Provider) onboardingHandlers(tenant string) []tools.SyntheticToolHandle
 				return nil, err
 			}
 			url := base + res.Msg.GetWebhookUrl()
+			// The HMAC key is the hex SHA-256 of the secret (trigger.WebhookSigningKey).
 			// Sign exactly the raw body bytes sent with --data-binary.
-			curl := "body='{}'\nsignature=$(printf '%s' \"$body\" | openssl dgst -sha256 -hmac \"$EVERSTACK_WEBHOOK_SECRET\" -hex | sed 's/^.* //')\ncurl -X POST " + "'" + strings.ReplaceAll(url, "'", "'\"'\"'") + "'" + " -H 'Content-Type: application/json' -H \"X-Webhook-Signature: sha256=$signature\" --data-binary \"$body\""
+			curl := "body='{}'\nkey=$(printf '%s' \"$EVERSTACK_WEBHOOK_SECRET\" | openssl dgst -sha256 -hex | sed 's/^.* //')\nsignature=$(printf '%s' \"$body\" | openssl dgst -sha256 -hmac \"$key\" -hex | sed 's/^.* //')\ncurl -X POST " + "'" + strings.ReplaceAll(url, "'", "'\"'\"'") + "'" + " -H 'Content-Type: application/json' -H \"X-Webhook-Signature: sha256=$signature\" --data-binary \"$body\""
 			return map[string]interface{}{
 				"id": res.Msg.GetTrigger().GetId(), "webhook_url": url,
 				"webhook_secret": res.Msg.GetWebhookSecret(),
-				"signing":        map[string]string{"header": "X-Webhook-Signature", "format": "sha256=<hex HMAC-SHA256 of the raw body with the secret>", "curl": curl},
+				"signing":        map[string]string{"header": "X-Webhook-Signature", "format": "sha256=<hex HMAC-SHA256 of the raw body, keyed with the hex SHA-256 of the secret>", "curl": curl},
 			}, nil
 		}, "agent_id")
 	}
@@ -360,11 +361,11 @@ type traceMetadata struct {
 }
 
 func truncateOutput(s string) string {
-	if len(s) <= 16*1024 {
-		return s
+	if len(s) > 16*1024 {
+		s = s[:16*1024]
 	}
-	s = s[:16*1024]
-	for !utf8.ValidString(s) {
+	// The backend cap may cut mid-character; drop at most one partial rune.
+	for i := 0; i < utf8.UTFMax && len(s) > 0 && !utf8.ValidString(s); i++ {
 		s = s[:len(s)-1]
 	}
 	return s
@@ -428,7 +429,7 @@ func (p *Provider) check(ctx context.Context, tenant string) (interface{}, error
 	}
 	hints := map[string]string{
 		"agent_connected": "Connect this agent to Everstack over MCP.", "r1": "Send a successful model request from the console playground.", "r2": "Send a successful model request using an Everstack API key.", "r3": "Add your provider key in the console.",
-		"t1": "Send an instrumented trace to the gateway OTLP endpoint.", "t2": "Open a trace in the console.", "t3": "Create an alert in the console.", "s1": "Create a sandbox with sandbox_create.", "s2": "Run a command using sandbox_exec.", "s3": "Open the sandbox terminal in the console.", "a1": "Create an agent using agent_create.", "a2": "Run the agent using run_agent.", "a3": "Call an agent webhook with X-Webhook-Signature signed using its webhook secret and confirm its execution succeeds."}
+		"t1": "Send an instrumented trace to the gateway OTLP endpoint.", "t2": "Open a trace in the console.", "t3": "Create an alert in the console.", "s1": "Create a sandbox with sandbox_create.", "s2": "Run a command using sandbox_exec.", "s3": "Open the sandbox terminal in the console.", "a1": "Create an agent using agent_create.", "a2": "Run the agent using run_agent.", "a3": "Call an agent webhook with X-Webhook-Signature (use the signing example trigger_create_webhook returns, keyed with the hex SHA-256 of the webhook secret) and confirm its execution succeeds."}
 	var next interface{}
 	for _, step := range progress.Steps {
 		if !done[step] {
@@ -500,8 +501,11 @@ func (p *Provider) createSandbox(ctx context.Context, tenant string, args map[st
 			return nil, errors.New("size is not an allowed sandbox machine size")
 		}
 	}
-	// Serialize count + admission across requests, and across gateway replicas
-	// using a PostgreSQL transaction advisory lock when persistence is wired.
+	// Serialize count + admission per tenant. The process lock comes first so a
+	// burst from one tenant holds at most one pooled connection per replica while
+	// waiting; the PostgreSQL advisory lock then serializes across replicas.
+	unlock := p.lockTenantCreate(tenant)
+	defer unlock()
 	if p.d.AgentsDB != nil {
 		// CreateSandbox's sync path deliberately survives client cancellation.
 		// Keep the advisory lock alive until that path has returned as well.
@@ -529,9 +533,7 @@ func (p *Provider) createSandbox(ctx context.Context, tenant string, args map[st
 		}
 		return p.admitSandbox(ctx, req)
 	}
-	// In-memory embedders serialize only this tenant and use explicit owner checks.
-	unlock := p.lockTenantCreate(tenant)
-	defer unlock()
+	// In-memory embedders rely on the tenant lock above and explicit owner checks.
 	limit := int32(100)
 	count := 0
 	for offset := int32(0); ; offset += limit {

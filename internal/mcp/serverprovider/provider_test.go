@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/everstacklabs/everstack/internal/adk"
+	"github.com/everstacklabs/everstack/internal/agents/trigger"
 	"github.com/everstacklabs/everstack/internal/database"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/onboarding"
@@ -28,6 +29,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func names(p *Provider, tenantID string, t *testing.T) []string {
@@ -709,7 +711,7 @@ func TestTenantCreateLocksAreIndependentAndCleaned(t *testing.T) {
 	}
 }
 
-func TestPersistentCreateIgnoresProcessLockAndUsesDetachedContext(t *testing.T) {
+func TestPersistentCreateIsTenantScopedAndUsesDetachedContext(t *testing.T) {
 	p, f := newOnboardingProvider(t)
 	db, mock, err := sqlmock.New()
 	if err != nil {
@@ -718,7 +720,8 @@ func TestPersistentCreateIgnoresProcessLockAndUsesDetachedContext(t *testing.T) 
 	defer db.Close()
 	p.d.AgentsDB = sqlx.NewDb(db, "sqlmock")
 	p.d.WriteTools = writesResolverFake{enabled: true}
-	unlock := p.lockTenantCreate("tenant-A")
+	// Another tenant's in-flight create must not block this one.
+	unlock := p.lockTenantCreate("tenant-B")
 	defer unlock()
 	mock.ExpectBegin()
 	mock.ExpectExec(`SELECT pg_advisory_xact_lock`).WithArgs("mcp-sandbox-create:tenant-A").WillReturnResult(sqlmock.NewResult(0, 1))
@@ -734,7 +737,7 @@ func TestPersistentCreateIgnoresProcessLockAndUsesDetachedContext(t *testing.T) 
 			t.Fatal(err)
 		}
 	case <-time.After(time.Second):
-		t.Fatal("persistent create used process lock")
+		t.Fatal("create blocked on another tenant's lock")
 	}
 	if f.created == nil {
 		t.Fatal("sandbox not created")
@@ -754,7 +757,7 @@ func TestWebhookSigningExample(t *testing.T) {
 		t.Fatal("one-time secret missing")
 	}
 	signing := result["signing"].(map[string]interface{})
-	if signing["header"] != "X-Webhook-Signature" || signing["format"] != "sha256=<hex HMAC-SHA256 of the raw body with the secret>" {
+	if signing["header"] != "X-Webhook-Signature" || signing["format"] != "sha256=<hex HMAC-SHA256 of the raw body, keyed with the hex SHA-256 of the secret>" {
 		t.Fatal(signing)
 	}
 	// Execute the published example, replacing only curl with an argument recorder.
@@ -768,7 +771,8 @@ func TestWebhookSigningExample(t *testing.T) {
 	if err != nil {
 		t.Fatalf("example: %v %s", err, output)
 	}
-	mac := hmac.New(sha256.New, []byte(result["webhook_secret"].(string)))
+	// Key exactly as the webhook handler verifies: on the stored secret hash.
+	mac := hmac.New(sha256.New, []byte(trigger.WebhookSigningKey(result["webhook_secret"].(string))))
 	mac.Write([]byte("{}"))
 	want := "X-Webhook-Signature: sha256=" + hex.EncodeToString(mac.Sum(nil))
 	if !strings.Contains(string(output), want+"\n--data-binary\n{}\n") || !strings.Contains(string(output), result["webhook_url"].(string)) {
@@ -802,5 +806,40 @@ func TestMCPSandboxFallbackIgnoresStoppedAndError(t *testing.T) {
 	callJSON(t, p, "sandbox_create", nil)
 	if f.created == nil {
 		t.Fatal("inactive sandboxes counted toward cap")
+	}
+}
+
+func TestPersistentCreateWaitsOnSameTenantLock(t *testing.T) {
+	p, _ := newOnboardingProvider(t)
+	db, _, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	p.d.AgentsDB = sqlx.NewDb(db, "sqlmock")
+	p.d.WriteTools = writesResolverFake{enabled: true}
+	unlock := p.lockTenantCreate("tenant-A")
+	done := make(chan struct{})
+	go func() {
+		_, _ = p.CallTool(contextkeys.WithAPIKeyID(context.Background(), "key-A"), "tenant-A", "sandbox_create", nil)
+		close(done)
+	}()
+	select {
+	case <-done:
+		t.Fatal("same-tenant create did not wait for the process lock, so it would hold a pooled connection")
+	case <-time.After(150 * time.Millisecond):
+	}
+	unlock()
+	<-done
+}
+
+func TestTruncateOutputDropsPartialRune(t *testing.T) {
+	cut := strings.Repeat("a", 16*1024-1) + "\xe2\x82" // backend cap split a 3-byte rune
+	if got := truncateOutput(cut); !utf8.ValidString(got) || len(got) != 16*1024-1 {
+		t.Fatalf("len=%d valid=%v", len(got), utf8.ValidString(got))
+	}
+	long := strings.Repeat("é", 10000)
+	if got := truncateOutput(long); !utf8.ValidString(got) || len(got) > 16*1024 {
+		t.Fatalf("len=%d valid=%v", len(got), utf8.ValidString(got))
 	}
 }

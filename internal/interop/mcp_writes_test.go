@@ -89,6 +89,10 @@ func TestPostgresMCPWriteDefaultsAndSnapshot(t *testing.T) {
 		`CREATE TABLE api_keys (instance_id text, org_id text, created_at timestamptz NOT NULL, revoked boolean)`,
 		`CREATE TABLE api_key_activity_daily (tenant_id text, surface text, day date)`,
 		`CREATE TABLE onboarding_milestones (tenant_id text, milestone text, detail jsonb)`,
+		`CREATE TABLE agent_definitions (tenant_id uuid, created_at timestamptz NOT NULL)`,
+		`CREATE TABLE sandbox_instances (tenant_id varchar(255), created_at timestamptz NOT NULL)`,
+		`INSERT INTO agent_definitions VALUES ('11111111-1111-1111-1111-111111111111','2026-12-06')`,
+		`INSERT INTO sandbox_instances VALUES ('console-sandbox','2026-12-06')`,
 		`INSERT INTO api_keys VALUES ('old-instance','unused-org','2026-12-06',false), ('','old-org','2026-12-06',false), ('old-revoked',null,'2026-12-06',true)`,
 		`INSERT INTO api_key_activity_daily VALUES ('history','mcp','2026-12-06')`,
 		`INSERT INTO onboarding_milestones VALUES ('backfilled','agent_connected','{"backfilled":true}')`,
@@ -104,7 +108,7 @@ func TestPostgresMCPWriteDefaultsAndSnapshot(t *testing.T) {
 	if _, err = db.Exec(string(raw)); err != nil {
 		t.Fatal(err)
 	}
-	for _, tenant := range []string{"old-instance", "old-org", "old-revoked", "history", "backfilled"} {
+	for _, tenant := range []string{"old-instance", "old-org", "old-revoked", "history", "backfilled", "11111111-1111-1111-1111-111111111111", "console-sandbox"} {
 		var enabled bool
 		if err := db.Get(&enabled, `SELECT enabled FROM mcp_tool_settings WHERE tenant_id=$1 AND tool_name='mcp_write_tools_enabled'`, tenant); err != nil || enabled {
 			t.Fatalf("snapshot %s: %v %v", tenant, enabled, err)
@@ -117,6 +121,8 @@ func TestPostgresMCPWriteDefaultsAndSnapshot(t *testing.T) {
 		`SET TIME ZONE 'America/Los_Angeles'`,
 		`INSERT INTO api_keys VALUES ('new-instance',null,'2026-12-07 00:30:00+00',false)`,
 		`INSERT INTO api_key_activity_daily VALUES ('utc-history','mcp','2026-12-06'), ('same-day','mcp','2026-12-07')`,
+		`INSERT INTO agent_definitions VALUES ('22222222-2222-2222-2222-222222222222','2026-12-07 01:00:00+00')`,
+		`INSERT INTO sandbox_instances VALUES ('new-sandbox','2026-12-07 01:00:00+00')`,
 	} {
 		if _, err := db.Exec(statement); err != nil {
 			t.Fatal(err)
@@ -132,6 +138,8 @@ func TestPostgresMCPWriteDefaultsAndSnapshot(t *testing.T) {
 		enabled bool
 	}{
 		{"old-instance", false}, {"old-org", false}, {"old-revoked", false}, {"history", false}, {"backfilled", false}, {"utc-history", false}, {"new-instance", true}, {"same-day", true}, {"unused-org", true},
+		{"11111111-1111-1111-1111-111111111111", false}, {"console-sandbox", false},
+		{"22222222-2222-2222-2222-222222222222", true}, {"new-sandbox", true},
 	} {
 		if got, err := store.MCPWriteToolsEnabled(context.Background(), tc.tenant); err != nil || got != tc.enabled {
 			t.Fatalf("lazy %s: %v %v", tc.tenant, got, err)
