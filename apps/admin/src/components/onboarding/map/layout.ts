@@ -51,7 +51,9 @@ export interface MapLayout {
 
 export const PROVIDER_ROWS = 5
 
-const G = { x: 380, y: 124, w: 300, h: 230 }
+// The gateway sits far enough right of the callers that the track pills
+// between them clear the ring drawn around a node the open step watches.
+const G = { x: 396, y: 124, w: 292, h: 230 }
 const PY = [124, 180, 236, 292, 348]
 const PX = 816
 
@@ -63,23 +65,23 @@ export const WIDE: MapLayout = {
   width: 1016,
   height: 570,
   title: { x: 0, y: 0, w: 420, h: 96 },
-  cc: { x: 10, y: 102, w: 210, h: 58 },
-  app: { x: 10, y: 186, w: 210, h: 130 },
+  cc: { x: 10, y: 102, w: 200, h: 58 },
+  app: { x: 10, y: 186, w: 200, h: 130 },
   gw: G,
   sand: { x: 350, y: 444, w: 190, h: 74 },
   agent: { x: 555, y: 444, w: 190, h: 74 },
   sandOpenH: 118,
   providers: PY.map((y) => ({ x: PX, y, w: 200, h: 40 })),
   hots: {
-    route: { x: 232, y: 200, w: 0, h: 28 },
-    trace: { x: 232, y: 296, w: 0, h: 28 },
+    route: { x: 222, y: 200, w: 0, h: 28 },
+    trace: { x: 222, y: 296, w: 0, h: 28 },
     sand: { x: 350, y: 406, w: 0, h: 28 },
     agent: { x: 555, y: 406, w: 0, h: 28 },
   },
   wires: {
-    route: `M220 236 L${G.x} 236`,
-    trace: `M220 274 C 290 274, 300 304, ${G.x} 304`,
-    mcp: `M220 131 C 300 131, 300 174, ${G.x} 174`,
+    route: `M210 236 L${G.x} 236`,
+    trace: `M210 274 C 290 274, 310 304, ${G.x} 304`,
+    mcp: `M210 131 C 300 131, 310 174, ${G.x} 174`,
     sand: `M445 ${G.y + G.h} L445 444`,
     agent: `M650 ${G.y + G.h} L650 444`,
     hook: 'M960 481 L745 481',
@@ -103,7 +105,7 @@ const tallProviderWire = (x: number) => {
 export const TALL: MapLayout = {
   id: 'tall',
   width: 358,
-  height: 446,
+  height: 470,
   title: null,
   cc: { x: 0, y: 0, w: 172, h: 52 },
   app: { x: 186, y: 0, w: 172, h: 52 },
@@ -115,10 +117,11 @@ export const TALL: MapLayout = {
     x === null ? null : { x, y: TALL_PROVIDER_Y, w: 112, h: 36 },
   ),
   hots: {
-    route: { x: 0, y: 368, w: 172, h: 34 },
-    trace: { x: 186, y: 368, w: 172, h: 34 },
-    sand: { x: 0, y: 410, w: 172, h: 34 },
-    agent: { x: 186, y: 410, w: 172, h: 34 },
+    // A gap above the first row leaves room for the "Start here" pointer.
+    route: { x: 0, y: 392, w: 172, h: 34 },
+    trace: { x: 186, y: 392, w: 172, h: 34 },
+    sand: { x: 0, y: 434, w: 172, h: 34 },
+    agent: { x: 186, y: 434, w: 172, h: 34 },
   },
   wires: {
     mcp: 'M86 52 L86 78',

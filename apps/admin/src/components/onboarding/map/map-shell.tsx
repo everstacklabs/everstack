@@ -25,7 +25,7 @@ import {
   type TrackId,
 } from '@/lib/onboarding-map/progress'
 import { fitMap, LAYOUTS, RAIL_WIDTH, type Fit } from './layout'
-import { MapCanvas, type Coach, type MapFacts, type RailTarget } from './map-canvas'
+import { INTRO, MapCanvas, type Coach, type MapFacts, type RailTarget } from './map-canvas'
 import { createMomentEngine, type MomentEngine } from './moments'
 import { TrackRail } from './rail'
 import { STEPS, type StepContext } from './steps'
@@ -126,13 +126,20 @@ export function MapShell({
   const locked: ReadonlySet<TrackId> = agentsLocked ? new Set<TrackId>(['agent']) : new Set()
   const suggested = finale ? null : suggestTrack(progress, lit, locked)
 
-  // A first visit opens on the prompt box: the first request is waiting.
-  const opened = useRef(initialOpen !== undefined)
+  // The rail starts closed. A first visit draws the map in, piece by piece,
+  // then points at where to start. It plays once per visit to this screen,
+  // not on every remount of the drawing: opening the rail can swap the wide
+  // drawing for the tall one.
+  const [intro, setIntro] = useState<'waiting' | 'playing' | 'done'>('waiting')
   useEffect(() => {
-    if (!ready || opened.current) return
-    opened.current = true
-    if (total > 0 && !lit.has('r1') && progress.steps.includes('r1')) setOpen('route')
-  }, [ready, lit, total, progress.steps])
+    if (!ready || intro !== 'waiting') return
+    setIntro(nLit === 0 && !reduced && open === null ? 'playing' : 'done')
+  }, [ready, intro, nLit, reduced, open])
+  useEffect(() => {
+    if (intro !== 'playing') return
+    const t = setTimeout(() => setIntro('done'), INTRO.end)
+    return () => clearTimeout(t)
+  }, [intro])
 
   // The finished map closes the rail and shows the whole drawing.
   useEffect(() => {
@@ -140,6 +147,8 @@ export function MapShell({
   }, [finale])
 
   const railOpen = open !== null
+  // A first visit with nothing lit is told where to begin.
+  const pointAt = intro === 'done' && nLit === 0 && !railOpen && !finale ? suggested : null
   const fit: Fit = fitMap(size.width, size.height, railOpen)
   const docked = fit.mode === 'docked'
   const layout = LAYOUTS[fit.layout]
@@ -216,6 +225,7 @@ export function MapShell({
     return step ? { target: step.watch(ctx), label: 'Watch here' } : null
   })()
 
+  const firstName = progress.tracks.find((t) => t.id === suggested)?.name ?? 'Route calls'
   // One lit step has no span to time yet.
   const clock = nLit >= 2 ? clockLabel(progress, lit) : null
   const headline: [string, string] = !ready
@@ -229,8 +239,8 @@ export function MapShell({
         ? [
             'Say hello to your gateway',
             trial
-              ? 'Your first request is on us. Press Enter and watch where it goes.'
-              : 'Send one request and watch where it goes.',
+              ? `Your first request is on us. Start with ${firstName} and watch where it goes.`
+              : `Start with ${firstName}: send one request and watch where it goes.`,
           ]
         : [
             'Your gateway, lighting up',
@@ -385,7 +395,7 @@ export function MapShell({
       className={cn(
         'absolute left-0 top-0 origin-top-left animate-in fade-in-0 duration-200 motion-reduce:animate-none',
         moving && 'transition-transform duration-[600ms] ease-in-out-strong motion-reduce:duration-200 motion-reduce:ease-linear',
-        !ready && 'opacity-60',
+        failed && !ready && 'opacity-60',
       )}
       style={{ transform: `translate(${fit.x}px, ${fit.y}px) scale(${fit.scale})` }}
     >
@@ -400,10 +410,16 @@ export function MapShell({
         locked={locked}
         coach={coach}
         title={title}
+        intro={intro === 'playing'}
+        pointAt={pointAt}
         onOpen={go}
       />
     </div>
   )
+
+  // Nothing is drawn until the first read lands, so the intro starts from an
+  // empty stage rather than a dimmed map.
+  const drawn = ready || failed
 
   const toastNode = toast && (
     <div
@@ -420,7 +436,7 @@ export function MapShell({
   if (docked) {
     return (
       <div ref={rootRef} data-ob-mode="docked" className="relative h-full min-h-0 overflow-hidden bg-brand-main-900">
-        <div className="absolute inset-0">{cam}</div>
+        <div className="absolute inset-0">{drawn && cam}</div>
         {!layout.title && !railOpen && <div className="absolute left-6 top-5 max-w-md">{title}</div>}
         <div className="absolute right-6 top-5 z-10">{hud}</div>
         {rail}
@@ -444,7 +460,7 @@ export function MapShell({
         {hud}
         {/* The coach label sits above the top row of boxes. */}
         <div className="relative mt-3" style={{ height: fit.stageHeight }}>
-          {cam}
+          {drawn && cam}
         </div>
         {handoff}
         {rail}
