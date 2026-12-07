@@ -1043,3 +1043,57 @@ html[data-theme='light'] {
     background: oklch(0.965 0.004 270 / 0.9) !important;
   }
 }
+
+/* ── Onboarding map ───────────────────────────────────────────────────────
+   The three looping marks on the map: a dot that breathes while something
+   is awaited, the ring around the suggested track, and the ring around the
+   node the open step will light. All stop under reduced motion. */
+@keyframes ob-breathe {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.8);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes ob-ring {
+  0% {
+    opacity: 0.9;
+    transform: scale(0.97);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.14);
+  }
+}
+@keyframes ob-coach {
+  0%,
+  100% {
+    opacity: 0.5;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+.ob-breathe {
+  animation: ob-breathe 1.6s cubic-bezier(0.77, 0, 0.175, 1) infinite;
+}
+.ob-ring {
+  animation: ob-ring 1.8s cubic-bezier(0.23, 1, 0.32, 1) infinite;
+}
+.ob-coach {
+  animation: ob-coach 2.2s cubic-bezier(0.77, 0, 0.175, 1) infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ob-breathe,
+  .ob-ring,
+  .ob-coach {
+    animation: none;
+  }
+  .ob-ring {
+    opacity: 0.7;
+  }
+}
