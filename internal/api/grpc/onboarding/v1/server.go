@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"connectrpc.com/connect"
+	"github.com/everstacklabs/everstack/internal/onboarding"
 	onboardingpb "github.com/everstacklabs/everstack/pkg/grpc/everstack/onboarding/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/onboarding/v1/onboardingpbconnect"
 	"github.com/jmoiron/sqlx"
@@ -23,8 +24,9 @@ var _ interface {
 // small, tenant-scoped slice of launch-center UI state to Postgres so it
 // survives a cleared browser cache or a fresh device.
 type Server struct {
-	ctx context.Context
-	db  *sqlx.DB
+	ctx        context.Context
+	db         *sqlx.DB
+	milestones *onboarding.Store
 }
 
 // CreateServer creates an onboarding server without a DB. Handlers return a
@@ -36,7 +38,11 @@ func CreateServer(ctx context.Context) *Server {
 // SetDB wires the PostgreSQL connection used to read and upsert state.
 func (s *Server) SetDB(db *sqlx.DB) {
 	s.db = db
+	s.milestones = onboarding.NewStore(db, nil)
 }
+
+// SetMilestoneStore shares the reader with other onboarding surfaces.
+func (s *Server) SetMilestoneStore(store *onboarding.Store) { s.milestones = store }
 
 // RegisterConnectServer registers the ConnectRPC handler.
 func (s *Server) RegisterConnectServer(opts ...connect.HandlerOption) (string, http.Handler) {

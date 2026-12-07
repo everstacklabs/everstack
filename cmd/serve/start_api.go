@@ -124,6 +124,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/memory"
 	"github.com/everstacklabs/everstack/internal/modelmetrics"
 	internalnet "github.com/everstacklabs/everstack/internal/net"
+	"github.com/everstacklabs/everstack/internal/onboarding"
 	sandboxlc "github.com/everstacklabs/everstack/internal/orchestrator/sandbox"
 	"github.com/everstacklabs/everstack/internal/providers/httpclient"
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
@@ -2036,6 +2037,12 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	onboardingServer := onboardingsvc.CreateServer(ctx)
 	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
 		onboardingServer.SetDB(initRes.Primary.RW)
+		onboardingAlertsGate := grpcmw.NewFeatureGateInterceptor(enterprise.LicenseMonitorFromContext(ctx), "alerts", "Alerts", enterprise.Edition())
+		milestones := onboarding.NewStore(initRes.Primary.RW, func(ctx context.Context) error {
+			return onboardingAlertsGate.CheckWithPlan(ctx, "GetOnboardingProgress")
+		})
+		onboarding.SetDefault(milestones)
+		onboardingServer.SetMilestoneStore(milestones)
 	}
 	if err := apis.RegisterService(ctx, onboardingServer); err != nil {
 		return nil, err
@@ -3821,6 +3828,11 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			})
 			mcpAuth := mcpserverauth.NewAPIKeyAuthenticator(initRes.Primary.RW, nil)
 			mcpInbound := mcpserver.New(mcpToolProvider, mcpAuth.ForSurface(apikeylib.SurfaceMCP), nil)
+			mcpInbound.OnInitialize = func(ctx context.Context, tenantID, apiKeyID, clientName string) {
+				if apiKeyID != "" {
+					onboarding.Mark(ctx, tenantID, onboarding.AgentConnected, map[string]any{"client": clientName})
+				}
+			}
 			apis.HandleFunc("/mcp", mcpInbound.ServeHTTP)
 			logger.Info("mcp: inbound server mounted at /mcp (authenticate with an Everstack API key as a Bearer token)")
 
