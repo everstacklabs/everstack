@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="color-scheme" content="dark light" />
+    <title>SSH to sandbox</title>
+    <link rel="icon" type="image/png" href="./favicon.png" />
+    <link rel="stylesheet" href="./ssh-connect.css" />
+    <script type="module" src="./ssh-connect.js"></script>
+  </head>
+  <body>
+    <main id="ssh-connect" data-state="loading">
+      <header>
+        <p class="eyebrow">Everstack SSH</p>
+        <h1 id="title">Connect to your sandbox</h1>
+        <p id="expiry" class="expiry" hidden></p>
+      </header>
+
+      <section class="show-invalid">
+        <p class="lead">This link is incomplete. Scan the code again from the sandbox's SSH panel.</p>
+      </section>
+
+      <section class="show-expired">
+        <p class="lead">This token has expired. Create a new one from the sandbox's SSH panel and scan its code.</p>
+      </section>
+
+      <section class="show-token">
+        <ol class="steps">
+          <li><span>Copy the token below.</span></li>
+          <li><span>Open the sandbox in your SSH app.</span></li>
+          <li><span>Paste the token when the app asks for a token or password.</span></li>
+        </ol>
+      </section>
+
+      <section class="show-key">
+        <p class="lead">Open the sandbox in your SSH app. It connects with a key, so the app needs a key that's registered to your Everstack account.</p>
+      </section>
+
+      <section class="show-connect">
+        <div class="field token" id="row-token" hidden>
+          <span class="label">Token</span>
+          <code data-value></code>
+          <button type="button">Copy</button>
+        </div>
+
+        <a id="open-app" class="primary" href="#">Open in SSH app</a>
+        <p class="hint">Nothing happens? Add the sandbox to your SSH app by hand with the details below.</p>
+
+        <div class="details">
+          <div class="field" id="row-host" hidden>
+            <span class="label">Host</span>
+            <code data-value></code>
+            <button type="button">Copy</button>
+          </div>
+          <div class="field" id="row-port" hidden>
+            <span class="label">Port</span>
+            <code data-value></code>
+            <button type="button">Copy</button>
+          </div>
+          <div class="field" id="row-user" hidden>
+            <span class="label">Username</span>
+            <code data-value></code>
+            <button type="button">Copy</button>
+          </div>
+          <div class="field" id="row-command" hidden>
+            <span class="label">Terminal</span>
+            <code data-value></code>
+            <button type="button">Copy</button>
+          </div>
+        </div>
+      </section>
+
+      <footer class="show-connect">
+        <p>Only use a code you made yourself from your sandbox's SSH panel.</p>
+        <p class="show-token">Anyone with this page's token can open a shell in the sandbox until it expires. Revoke it from the SSH panel when you're done.</p>
+      </footer>
+    </main>
+  </body>
+</html>

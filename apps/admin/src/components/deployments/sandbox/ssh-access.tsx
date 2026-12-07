@@ -10,12 +10,15 @@ import {
   useSandboxSSHInfo,
   useSandboxSSHTokens,
 } from '@/hooks/deployments/use-sandbox-ssh'
+import { QRCodeSVG } from '@rc-component/qrcode'
 import { toast } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
 import { ui } from '@everstack/ui'
 import { usePermissions } from '@/hooks/auth/use-permissions'
 import { ConsoleConfirm } from './console-panel'
 import { SETTINGS_LINK, SettingsCard, SettingsRow, friendlyTime } from './settings-rows'
+import { parseSSHCommandParts, sshQRTarget, type SSHHandoff } from './ssh-handoff'
+import { replayBlock } from '@/lib/replay-privacy'
 
 const { Button, Input, Label, Dialog, DialogContent, DialogHeader, DialogTitle } = ui
 
@@ -198,7 +201,7 @@ export function useSSHAccess(sandboxId: string, enabled: boolean) {
     sshInfo, isLoading, tokensLoading, canEdit, copied, copyText,
     keyBasedEnabled, temporaryTokensEnabled, connStr,
     expiresInMinutes, setExpiresInMinutes, createToken, handleCreateToken,
-    createdCommand, createdToken, activeTokens,
+    createdCommand, createdToken, createdTokenExpiresAt, activeTokens,
     revoking, setRevoking, revokeToken, confirmRevoke,
   }
 }
@@ -214,7 +217,7 @@ export function SSHAccessPanel({
     sshInfo, isLoading, tokensLoading, canEdit, copied, copyText,
     keyBasedEnabled, temporaryTokensEnabled, connStr,
     expiresInMinutes, setExpiresInMinutes, createToken, handleCreateToken,
-    createdCommand, createdToken, activeTokens,
+    createdCommand, createdToken, createdTokenExpiresAt, activeTokens,
     revoking, setRevoking, revokeToken, confirmRevoke,
   } = useSSHAccess(sandboxId, enabled)
 
@@ -229,6 +232,20 @@ export function SSHAccessPanel({
   if (!sshInfo) {
     return <p className={QUIET}>SSH is unavailable for this sandbox.</p>
   }
+
+  const keyParts = keyBasedEnabled ? parseSSHCommandParts(connStr) : null
+  const keyHandoff: SSHHandoff | null = keyParts
+    ? { ...keyParts, name: sshInfo.name }
+    : null
+  const tokenParts = createdToken ? parseSSHCommandParts(createdCommand) : null
+  const tokenHandoff: SSHHandoff | null = tokenParts
+    ? {
+        ...tokenParts,
+        token: createdToken,
+        expiresAt: createdTokenExpiresAt,
+        name: sshInfo.name,
+      }
+    : null
 
   return (
     // min-w-0: inside a dialog this is a grid item, which otherwise grows to
@@ -251,6 +268,7 @@ export function SSHAccessPanel({
             {sshDisabledMessage(sshInfo.disabledReason, 'Add an SSH key to your account to connect with it.')}
           </p>
         )}
+        {keyHandoff && <ConnectFromPhone key={connStr} handoff={keyHandoff} />}
       </section>
 
       <section className="space-y-2.5">
@@ -319,6 +337,7 @@ export function SSHAccessPanel({
                 onCopy={() => copyText(createdToken, 'Temporary SSH token copied')}
               />
             )}
+            {tokenHandoff && <ConnectFromPhone key={createdToken} handoff={tokenHandoff} />}
           </div>
         )}
       </section>
@@ -379,6 +398,66 @@ export function SSHAccessPanel({
         onCancel={() => setRevoking(undefined)}
         onConfirm={confirmRevoke}
       />
+    </div>
+  )
+}
+
+/**
+ * A QR code a phone scans to connect. With a token it opens the handoff
+ * page, which carries the token for pasting; without one it opens the same
+ * page with just the address. Hidden until asked for, since the token code
+ * lets anyone who scans it connect.
+ */
+function ConnectFromPhone({ handoff }: { handoff: SSHHandoff }) {
+  const [open, setOpen] = useState(false)
+  const target = sshQRTarget(window.location.origin, import.meta.env.BASE_URL ?? '/', handoff)
+  if (target.kind === 'unavailable') return null
+
+  if (!open) {
+    return (
+      <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
+        <Iconify.Icon icon="lucide:qr-code" className="size-3.5" />
+        Connect from phone
+      </Button>
+    )
+  }
+
+  const withToken = !!handoff.token
+  let caption: string
+  if (target.kind === 'page') {
+    caption = withToken
+      ? 'Opens a page with this token, a button for your SSH app, and the details to add the sandbox by hand. Anyone who scans it can connect until the token expires.'
+      : "Opens a page with this sandbox's address and a button for your SSH app. The app needs a key that's registered to your account."
+  } else {
+    caption = withToken
+      ? "Opens your SSH app with this sandbox's address. Your phone can't reach this console, so type the token when the app asks for it."
+      : "Opens your SSH app with this sandbox's address. The app needs a key that's registered to your account."
+  }
+
+  return (
+    <div className="flex flex-col gap-3 rounded-lg border border-[var(--es-edge)] p-3 sm:flex-row sm:items-start">
+      {/* Dark modules on white with a quiet zone, in both themes: phone
+          cameras often fail to read inverted codes. Blocked from session
+          replay: the code is drawn as SVG paths, which text masking doesn't
+          cover, and a recording of it is the token. */}
+      <div {...replayBlock} className="w-fit shrink-0 rounded-md bg-white p-1.5 text-black">
+        <QRCodeSVG
+          value={target.value}
+          size={176}
+          level="L"
+          marginSize={2}
+          bgColor="transparent"
+          fgColor="currentColor"
+          title={withToken ? 'QR code to connect with this token' : 'QR code to connect to this sandbox'}
+        />
+      </div>
+      <div className="min-w-0 space-y-1.5">
+        <p className="text-sm font-medium text-brand-main-50">Scan with your phone's camera</p>
+        <p className="text-sm leading-6 text-brand-main-300">{caption}</p>
+        <button type="button" className={SETTINGS_LINK} onClick={() => setOpen(false)}>
+          Hide code
+        </button>
+      </div>
     </div>
   )
 }
