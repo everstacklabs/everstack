@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import { createFileRoute, Outlet, useLocation } from '@tanstack/react-router'
 import { z } from 'zod'
-import { ui } from '@everstack/ui'
 import { Iconify } from '@everstack/ui/icons'
 import { ConsolePanel, ConsoleStatusSlot, type ConsolePanelKind } from '@/components/deployments/sandbox/console-panel'
-import { SSHAccessPanel } from '@/components/deployments/sandbox/ssh-access'
+import { SSHAccessDialog } from '@/components/deployments/sandbox/ssh-access'
 import { ServerPreview } from '@/components/deployments/sandbox/server-preview'
 import { useSandboxContext } from '@/components/deployments/sandbox/sandbox-context'
 import { isSandboxRunning } from '@/components/deployments/sandbox/lifecycle'
@@ -16,8 +15,6 @@ import { SandboxActions } from '@/components/deployments/sandbox/sandbox-actions
 import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { QuietIconButton, ToolbarDivider } from '@/components/layout/shell/toolbar-controls'
 import { cn } from '@/lib/utils'
-
-const { Dialog, DialogContent, DialogHeader, DialogTitle } = ui
 
 export const Route = createFileRoute('/deployments/sandboxes/$sandboxId')({
   validateSearch: z.object({
@@ -86,14 +83,7 @@ function ConsoleTools({ sandboxId, onFullScreen }: { sandboxId: string; onFullSc
     <QuietIconButton label="SSH access" icon={<Iconify.Icon icon="hugeicons:computer-terminal-01" className="size-4" />} onClick={() => setSsh(true)} />
     <QuietIconButton label="Full screen" icon={<Iconify.Icon icon="lucide:maximize-2" className="size-4" />} onClick={onFullScreen} />
     <ToolbarDivider />
-    <Dialog open={ssh} onOpenChange={setSsh}>
-      <DialogContent aria-describedby={undefined} className="sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle>SSH access</DialogTitle>
-        </DialogHeader>
-        {ssh && <SSHAccessPanel key={sandboxId} sandboxId={sandboxId} enabled />}
-      </DialogContent>
-    </Dialog>
+    <SSHAccessDialog sandboxId={sandboxId} enabled open={ssh} onOpenChange={setSsh} />
   </>
 }
 

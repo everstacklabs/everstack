@@ -72,15 +72,31 @@ export function SSHCard({ sandboxId, running }: { sandboxId: string; running: bo
           </SettingsRow>
         </>
       )}
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent aria-describedby={undefined} className="sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>SSH access</DialogTitle>
-          </DialogHeader>
-          {open && <SSHAccessPanel key={sandboxId} sandboxId={sandboxId} enabled={running} />}
-        </DialogContent>
-      </Dialog>
+      <SSHAccessDialog sandboxId={sandboxId} enabled={running} open={open} onOpenChange={setOpen} />
     </SettingsCard>
+  )
+}
+
+export function SSHAccessDialog({ sandboxId, enabled, open, onOpenChange }: {
+  sandboxId: string
+  enabled: boolean
+  open: boolean
+  onOpenChange: (open: boolean) => void
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        aria-describedby={undefined}
+        className="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden p-0"
+      >
+        <DialogHeader className="shrink-0 px-4 pt-4">
+          <DialogTitle>SSH access</DialogTitle>
+        </DialogHeader>
+        <div className="min-h-0 overflow-y-auto overscroll-y-contain px-4 pb-4 scrollbar-macos">
+          {open && <SSHAccessPanel key={sandboxId} sandboxId={sandboxId} enabled={enabled} />}
+        </div>
+      </DialogContent>
+    </Dialog>
   )
 }
 
@@ -360,7 +376,7 @@ export function SSHAccessPanel({
         ) : activeTokens.length === 0 ? (
           <p className={QUIET}>No active tokens.</p>
         ) : (
-          <ul className="max-h-52 divide-y divide-[var(--es-edge)] overflow-auto rounded-lg border border-[var(--es-edge)] scrollbar-macos">
+          <ul className="divide-y divide-[var(--es-edge)] rounded-lg border border-[var(--es-edge)]">
             {activeTokens.map((token) => (
               <li key={token.id} className="flex items-center gap-3 px-3 py-2">
                 <div className="min-w-0 flex-1">
