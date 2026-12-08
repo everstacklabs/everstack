@@ -117,10 +117,10 @@ function ConfirmDialog({
 }) {
     return (
         <AlertDialog open={open} onOpenChange={(value) => !value && !pending && onCancel()}>
-            <AlertDialogContent className="border border-brand-main-700 bg-brand-main-900 text-brand-main-100 sm:max-w-md">
+            <AlertDialogContent className="sm:max-w-md">
                 <AlertDialogHeader>
-                    <AlertDialogTitle className="text-brand-main-50">{title}</AlertDialogTitle>
-                    <AlertDialogDescription className="text-brand-main-300">{description}</AlertDialogDescription>
+                    <AlertDialogTitle>{title}</AlertDialogTitle>
+                    <AlertDialogDescription>{description}</AlertDialogDescription>
                 </AlertDialogHeader>
                 {error ? (
                     <p role="alert" className="text-sm text-danger">

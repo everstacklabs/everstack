@@ -107,13 +107,7 @@ export function SandboxQuestions({
           <AlertDialogCancel disabled={pending}>Cancel</AlertDialogCancel>
           {/* A plain button, so the dialog stays open until the request settles
               and a failure leaves the choice on screen. */}
-          <Button
-            variant="destructive"
-            // Solid at rest: the variant's resting text is unreadable on its pale fill in light mode.
-            className="border-transparent bg-danger-solid text-danger-solid-foreground light:text-danger-solid-foreground"
-            disabled={pending}
-            onClick={confirm}
-          >
+          <Button variant="destructive" disabled={pending} onClick={confirm}>
             {erase ? (pending ? 'Removing' : 'Remove') : pending ? 'Deleting' : 'Delete sandbox'}
           </Button>
         </AlertDialogFooter>

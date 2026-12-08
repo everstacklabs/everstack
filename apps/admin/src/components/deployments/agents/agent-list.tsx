@@ -339,10 +339,10 @@ export function AgentList({
                 }}
             >
                 <AlertDialogContent className="sm:max-w-md">
-                    <AlertDialogHeader className="sm:text-left">
+                    <AlertDialogHeader>
                         <AlertDialogTitle>Terminate agent</AlertDialogTitle>
-                        <AlertDialogDescription className="text-brand-main-200">
-                            Stops <span className="font-medium text-brand-main-50" {...replayMask}>{terminateTarget?.name}</span> and
+                        <AlertDialogDescription>
+                            Stops <span className="font-medium" {...replayMask}>{terminateTarget?.name}</span> and
                             releases its sandbox.
                         </AlertDialogDescription>
                     </AlertDialogHeader>
@@ -362,7 +362,7 @@ export function AgentList({
                                     onError: (err) => toast.error(`Could not terminate: ${err.message}`),
                                 })
                             }}
-                            className="bg-danger-solid text-white hover:bg-danger-solid/90"
+                            variant="destructive"
                         >
                             {terminateSandboxMutation.isPending ? 'Terminating...' : 'Terminate'}
                         </AlertDialogAction>

@@ -1060,30 +1060,18 @@ function EnvironmentPanel({
       </div>
 
       <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
-        <AlertDialogContent className="bg-brand-main-900 border border-brand-main-700 text-brand-main-100 p-0 gap-0 sm:max-w-md shadow-2xl shadow-black/60">
-          <AlertDialogHeader className="p-5 pb-4 sm:text-left">
-            <div className="flex items-start gap-3">
-              <div className="shrink-0 size-9 rounded-md bg-warning-surface border border-warning-border flex items-center justify-center">
-                <AlertTriangle size={18} className="text-warning" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <AlertDialogTitle className="text-white light:text-brand-main-50 text-[15px] font-semibold leading-tight">
-                  Restart the sandbox?
-                </AlertDialogTitle>
-                <AlertDialogDescription className="mt-1.5 text-sm text-white/55 light:text-black/55 leading-relaxed">
-                  Saving these changes recreates the agent's sandbox with the
-                  new shape. Any in-flight session work running inside the
-                  sandbox will be lost. Linked sandboxes are re-attached
-                  without restart.
-                </AlertDialogDescription>
-              </div>
-            </div>
+        <AlertDialogContent className="sm:max-w-md">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Restart the sandbox?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Saving these changes recreates the agent's sandbox with the
+              new shape. Any in-flight session work running inside the
+              sandbox will be lost. Linked sandboxes are re-attached
+              without restart.
+            </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter className="px-5 py-3 border-t border-brand-main-700 bg-brand-main-950/40 sm:justify-end gap-2">
-            <AlertDialogCancel
-              disabled={updateMutation.isPending}
-              className="mt-0 h-8 px-3.5 text-sm bg-transparent border border-brand-main-600 text-white/75 light:text-black/75 hover:bg-brand-main-800 hover:text-white light:hover:text-brand-main-50"
-            >
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={updateMutation.isPending}>
               Cancel
             </AlertDialogCancel>
             <AlertDialogAction
@@ -1092,7 +1080,6 @@ function EnvironmentPanel({
                 event.preventDefault()
                 handleConfirm()
               }}
-              className="h-8 px-3.5 text-sm bg-warning-solid/90 hover:bg-warning-solid text-warning-solid-foreground border-0 inline-flex items-center gap-1.5 shadow-sm shadow-warning-solid/30"
             >
               <RotateCcw size={14} />
               {updateMutation.isPending ? 'Applying…' : 'Apply & restart'}

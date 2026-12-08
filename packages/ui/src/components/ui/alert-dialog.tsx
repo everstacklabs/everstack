@@ -1,7 +1,14 @@
 import * as React from "react"
 import * as AlertDialogPrimitive from "@radix-ui/react-alert-dialog"
 import { cn } from "../../lib/utils"
-import { buttonVariants } from "./button"
+import { Button } from "./button"
+
+/*
+ * A confirmation: the question, what it costs, then the choice. The finish
+ * (surface, type, the solid destructive action) lives in
+ * @everstack/tailwind-config/console-look.css, keyed on the data-slots here,
+ * so call sites pass content and a variant, never colours.
+ */
 
 function AlertDialog({
     ...props
@@ -111,34 +118,43 @@ function AlertDialogDescription({
     )
 }
 
+type AlertDialogButtonProps = {
+    /** `destructive` renders the solid danger action. */
+    variant?: "default" | "destructive" | "outline" | "ghost"
+}
+
+/**
+ * The confirming action. Rendered through Button so it takes the app's button
+ * finish; Radix's close-on-click still runs after the caller's onClick, so
+ * `event.preventDefault()` keeps the dialog open while work is pending.
+ */
 function AlertDialogAction({
     className,
+    variant = "default",
+    children,
     ...props
-}: React.ComponentProps<typeof AlertDialogPrimitive.Action>) {
+}: React.ComponentProps<typeof AlertDialogPrimitive.Action> & AlertDialogButtonProps) {
     return (
-        <AlertDialogPrimitive.Action
-            data-button=""
-            data-variant="default"
-            className={cn(buttonVariants(), className)}
-            {...props}
-        />
+        <AlertDialogPrimitive.Action asChild {...props}>
+            <Button data-slot="alert-dialog-action" variant={variant} className={className}>
+                {children}
+            </Button>
+        </AlertDialogPrimitive.Action>
     )
 }
 
 function AlertDialogCancel({
     className,
+    variant = "outline",
+    children,
     ...props
-}: React.ComponentProps<typeof AlertDialogPrimitive.Cancel>) {
+}: React.ComponentProps<typeof AlertDialogPrimitive.Cancel> & AlertDialogButtonProps) {
     return (
-        <AlertDialogPrimitive.Cancel
-            data-button=""
-            data-variant="outline"
-            className={cn(
-                buttonVariants({ variant: "outline" }),
-                className
-            )}
-            {...props}
-        />
+        <AlertDialogPrimitive.Cancel asChild {...props}>
+            <Button data-slot="alert-dialog-cancel" variant={variant} className={className}>
+                {children}
+            </Button>
+        </AlertDialogPrimitive.Cancel>
     )
 }
 

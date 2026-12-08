@@ -591,7 +591,7 @@ function EvalRunsPageContent() {
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
               onClick={handleDelete}
-              className="bg-danger-solid hover:bg-danger-solid/90"
+              variant="destructive"
             >
               {deleteMutation.isPending ? 'Deleting...' : 'Delete'}
             </AlertDialogAction>
