@@ -130,7 +130,7 @@ func (r *Repository) InsertFork(ctx context.Context, row Row, a ForkAdmission, l
 	}
 	var id string
 	err = tx.QueryRowxContext(ctx, insertPendingQuery, row.ID, row.SessionID, row.TenantID, row.Backend, row.Image,
-		StatePending, row.Config, StatePending, DesireRunning, row.Name, false, code, []byte("{}"), 7, -1, 15, 10080, nil).Scan(&id)
+		StatePending, row.Config, StatePending, DesireRunning, row.Name, false, code, []byte("{}"), 7, -1, 15, 10080, nil, "").Scan(&id)
 	if err != nil {
 		return nil, err
 	}
