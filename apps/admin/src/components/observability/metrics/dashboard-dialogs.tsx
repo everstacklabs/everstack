@@ -212,7 +212,7 @@ export function ConfirmDialog({
               e.preventDefault()
               onConfirm()
             }}
-            className={destructive ? 'bg-danger-solid hover:bg-danger-solid/90' : undefined}
+            variant={destructive ? 'destructive' : 'default'}
             disabled={pending}
           >
             {pending ? (pendingLabel ?? confirmLabel) : confirmLabel}

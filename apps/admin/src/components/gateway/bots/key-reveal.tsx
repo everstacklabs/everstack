@@ -56,16 +56,17 @@ export function useGuardedClose(onClose: () => void) {
     }
     const confirm: ReactNode = (
         <AlertDialog open={asking} onOpenChange={setAsking}>
-            <AlertDialogContent className="border border-brand-main-700 bg-brand-main-900 text-brand-main-100 sm:max-w-md">
+            <AlertDialogContent className="sm:max-w-md">
                 <AlertDialogHeader>
-                    <AlertDialogTitle className="text-white light:text-brand-main-50">Close without copying the key?</AlertDialogTitle>
-                    <AlertDialogDescription className="text-white/55 light:text-black/55">
+                    <AlertDialogTitle>Close without copying the key?</AlertDialogTitle>
+                    <AlertDialogDescription>
                         You will not see this key again. If you lose it, make a new key from the bot list.
                     </AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
                     <AlertDialogCancel>Keep open</AlertDialogCancel>
                     <AlertDialogAction
+                        variant="destructive"
                         onClick={() => {
                             setAsking(false)
                             onClose()

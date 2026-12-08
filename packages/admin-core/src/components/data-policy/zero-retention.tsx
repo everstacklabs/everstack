@@ -238,10 +238,10 @@ export function ConfirmPolicyChangeDialog({
       open={open}
       onOpenChange={(next) => !next && !saving && onCancel()}
     >
-      <AlertDialogContent className="border border-brand-main-700 bg-brand-main-900 text-brand-main-100 sm:max-w-md">
+      <AlertDialogContent className="sm:max-w-md">
         <AlertDialogHeader>
-          <AlertDialogTitle className={POLICY_HEADING}>{title}</AlertDialogTitle>
-          <AlertDialogDescription className="text-white/55 light:text-black/55">
+          <AlertDialogTitle>{title}</AlertDialogTitle>
+          <AlertDialogDescription>
             {description}
           </AlertDialogDescription>
         </AlertDialogHeader>

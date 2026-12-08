@@ -141,7 +141,7 @@ export function ConsoleConfirm({ open, title, description, confirmLabel, pending
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel disabled={pending}>Cancel</AlertDialogCancel>
-          <Button variant="destructive" size="sm" disabled={pending} onClick={onConfirm}>{confirmLabel}</Button>
+          <Button variant="destructive" disabled={pending} onClick={onConfirm}>{confirmLabel}</Button>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

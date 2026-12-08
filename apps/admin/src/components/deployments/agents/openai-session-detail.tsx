@@ -397,7 +397,7 @@ export function OpenAISessionDetail({
         </div>
       </div>
       <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
-        <AlertDialogContent className="border-brand-main-700 bg-brand-main-900 text-brand-main-100">
+        <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete OpenAI session?</AlertDialogTitle>
             <AlertDialogDescription>
@@ -410,7 +410,7 @@ export function OpenAISessionDetail({
               Cancel
             </AlertDialogCancel>
             <AlertDialogAction
-              className="bg-danger-solid/90 text-white hover:bg-danger-solid"
+              variant="destructive"
               disabled={control.isPending || !controlsAvailable}
               onClick={(event) => {
                 event.preventDefault()

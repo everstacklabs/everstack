@@ -570,6 +570,16 @@ html:not([data-theme="light"]) .es-banner.es-banner-info {
 [data-button][data-variant="destructive"] {
   box-shadow: var(--es-shadow-control);
 }
+/* In light the red button carries red text on its pink fill. The variant
+   asks for it with light:text-danger, but each app's own text-white lands
+   in a later stylesheet and wins, leaving white on pink. Hover fills solid
+   red, so the text turns white there. */
+html[data-theme="light"] [data-button][data-variant="destructive"] {
+  color: var(--color-danger) !important;
+}
+html[data-theme="light"] [data-button][data-variant="destructive"]:hover:not(:disabled) {
+  color: var(--color-danger-solid-foreground) !important;
+}
 [data-button]:focus-visible {
   outline: 2px solid var(--es-focus);
   outline-offset: 2px;
@@ -757,15 +767,47 @@ html[data-theme="dark"] [data-slot="tabs-pill"] {
   font-weight: 500;
   line-height: 1.5rem;
 }
+/* Muted text. The raw 400 is a border grey in dark (0.40 lightness), so
+   descriptions all but vanished; the meta grey is what text-brand-main-400
+   resolves to for text. Light keeps the 400, which is already a text grey. */
 :is([data-slot="dialog-description"], [data-slot="alert-dialog-description"]) {
   margin-top: 0;
-  color: var(--color-brand-main-400) !important;
+  color: var(--es-text-meta) !important;
   font-size: var(--text-sm);
   line-height: 1.375rem;
+}
+html[data-theme="light"] :is([data-slot="dialog-description"], [data-slot="alert-dialog-description"]) {
+  color: var(--color-brand-main-400) !important;
 }
 :is([data-slot="dialog-footer"], [data-slot="alert-dialog-footer"]) {
   margin-top: 0.25rem;
   gap: 0.5rem;
+}
+/* Confirmations sit on the button face: the control fill laid over the
+   raised surface, so the dialog reads as the same grey as the buttons
+   (owner's call, 2026-12-08). In light the face is the paper, so nothing
+   changes there. */
+[data-slot="alert-dialog-content"] {
+  background-image: linear-gradient(var(--es-control-bg), var(--es-control-bg));
+}
+/* A confirmation that destroys something commits on a solid danger button.
+   Unlayered like the rest of the button finish, so the variant's soft fill
+   and its light-theme red text don't show through. */
+html [data-slot="alert-dialog-footer"] [data-button][data-variant="destructive"] {
+  border-color: transparent;
+  background-color: var(--color-danger-solid);
+  color: var(--color-danger-solid-foreground) !important;
+  box-shadow:
+    inset 0 1px 0 0 rgb(255 255 255 / 0.14),
+    0 0 0 0.5px color-mix(in oklab, var(--color-danger-solid) 70%, black),
+    0 1px 2px 0 var(--es-drop);
+}
+html [data-slot="alert-dialog-footer"] [data-button][data-variant="destructive"]:hover:not(:disabled) {
+  background-image: linear-gradient(rgb(255 255 255 / 0.08), rgb(255 255 255 / 0.08));
+  color: var(--color-danger-solid-foreground) !important;
+}
+html [data-slot="alert-dialog-footer"] [data-button][data-variant="destructive"]:focus-visible {
+  outline-color: color-mix(in oklab, var(--color-danger-solid) 60%, transparent);
 }
 /* The close control is a quiet icon button in the title band. */
 [data-slot="dialog-close"] {
