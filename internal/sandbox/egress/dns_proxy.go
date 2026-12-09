@@ -15,6 +15,7 @@ import (
 // DNSProxy is a DNS server that filters queries against an allowlist.
 // Allowed domains are resolved normally via upstream; blocked domains get NXDOMAIN.
 type DNSProxy struct {
+	grantAddresses   func([]AddressGrant) error
 	allowedHosts     map[string]bool // exact matches
 	wildcards        []string        // wildcard patterns (e.g., "*.npmjs.org")
 	upstream         []string        // upstream DNS servers
@@ -29,11 +30,12 @@ type DNSProxy struct {
 
 // DNSProxyConfig configures the DNS proxy.
 type DNSProxyConfig struct {
-	AllowedHosts []string
-	Upstream     []string
-	ListenAddr   string
-	SandboxID    string
-	Audit        AuditSink
+	GrantAddresses func([]AddressGrant) error
+	AllowedHosts   []string
+	Upstream       []string
+	ListenAddr     string
+	SandboxID      string
+	Audit          AuditSink
 
 	// EnforceAllowlist controls whether AllowedHosts gates resolution.
 	// false (default): forward every query upstream — used by the
@@ -62,6 +64,7 @@ func NewDNSProxy(cfg DNSProxyConfig) *DNSProxy {
 	}
 
 	p := &DNSProxy{
+		grantAddresses:   cfg.GrantAddresses,
 		allowedHosts:     make(map[string]bool),
 		upstream:         cfg.Upstream,
 		listenAddr:       cfg.ListenAddr,
@@ -109,7 +112,7 @@ func (p *DNSProxy) Stop() {
 
 // handleDNS processes a single DNS query.
 func (p *DNSProxy) handleDNS(w dns.ResponseWriter, req *dns.Msg) {
-	if len(req.Question) == 0 {
+	if len(req.Question) != 1 || req.Opcode != dns.OpcodeQuery || req.Response {
 		dns.HandleFailed(w, req)
 		return
 	}
@@ -320,6 +323,13 @@ func (p *DNSProxy) forwardUpstream(w dns.ResponseWriter, req *dns.Msg) {
 		resp, _, err := ExchangeUpstream(req, upstream)
 		if err != nil {
 			continue
+		}
+		if p.grantAddresses != nil {
+			grants := addressGrants(req.Question[0], resp)
+			if len(grants) > 0 && p.grantAddresses(grants) != nil {
+				dns.HandleFailed(w, req)
+				return
+			}
 		}
 		w.WriteMsg(resp)
 		return

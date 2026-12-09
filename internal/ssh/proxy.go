@@ -473,6 +473,12 @@ func (p *Proxy) handleConnection(ctx context.Context, netConn net.Conn) {
 	// Use the resolved sandbox ID from auth (handles name-based login)
 	sandboxID := serverConn.Permissions.Extensions["sandbox_id"]
 	logger.WithFields("sandbox_id", sandboxID, "user", serverConn.User(), "remote", remoteAddr).Info("ssh proxy: authenticated")
+	ext := serverConn.Permissions.Extensions
+	credential := ext["key_id"]
+	if credential == "" {
+		credential = ext["token_id"]
+	}
+	ctx = sandbox.WithShellCaller(ctx, sandbox.ShellCaller{Transport: "ssh", UserID: ext["user_id"], CredentialID: credential, PeerIP: host})
 	p.config.Traffic.RecordSSH(serverConn.Permissions.Extensions["sandbox_tenant_id"], sandboxID)
 
 	for newChannel := range chans {
@@ -685,6 +691,7 @@ func (p *Proxy) authorizePublicKeySandbox(
 	return &ssh.Permissions{
 		Extensions: map[string]string{
 			"user_id":    sshKey.UserID,
+			"key_id":     fmt.Sprint(sshKey.ID),
 			"tenant_id":  tenantID,
 			"sandbox_id": sandboxID,
 			// The tenant the sandbox row is stored under, which is what

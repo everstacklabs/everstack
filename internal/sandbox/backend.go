@@ -78,7 +78,10 @@ type NetworkMode string
 const (
 	NetworkDeny      NetworkMode = "deny"
 	NetworkWhitelist NetworkMode = "whitelist"
-	NetworkAllow     NetworkMode = "allow"
+	// Wire modes ensure older fcagents reject managed policies they cannot enforce.
+	NetworkCloudRestricted NetworkMode = "cloud-restricted"
+	NetworkCloudInternet   NetworkMode = "cloud-internet"
+	NetworkAllow           NetworkMode = "allow"
 )
 
 // Backend defines the stateful sandbox interface.

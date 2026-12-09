@@ -231,6 +231,21 @@ func (b *FirecrackerBackend) Recover(ctx context.Context) error {
 			}
 		}
 
+		if s.Network != nil && cloudEgressMode(s.Network.Mode) {
+			if err := installCloudEgress(s.Network); err != nil {
+				// Disconnect the interface before any other recovery or cleanup.
+				cleanupTap(s.Network.TapDevice)
+				if proc, findErr := os.FindProcess(s.PID); findErr == nil {
+					_ = proc.Kill()
+				}
+				CleanupNetwork(s.Network)
+				_ = os.RemoveAll(vmDir)
+				cleaned++
+				logger.WithFields("sandbox_id", id, "error", err.Error()).Error("firecracker_recover: Cloud egress unavailable; stopped VM")
+				continue
+			}
+		}
+
 		// Everything checks out. Rebuild the MicroVM and put it in the
 		// map. We don't re-Wait() the process — we didn't fork it this
 		// time around, so cmd.Wait semantics don't apply. Kill() works

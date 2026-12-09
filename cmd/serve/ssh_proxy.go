@@ -83,6 +83,7 @@ func startSSHProxyOnly(parent context.Context, config *validator.Config, embedde
 	// The gateway owns sandbox lifecycle. A restart of this proxy must not
 	// stop, persist or close anything.
 	sandboxMgr.SetAccessOnly()
+	sandboxMgr.SetCloudAuditMetadata(isManagedGateway(sharedMode) && (sandboxMgr.BackendName() == "firecracker" || sandboxMgr.BackendName() == "firecracker-agent"))
 	sandboxMgr.SetDB(db)
 
 	sshCfg := resolveSSHRuntimeConfig(sandboxCfg)
