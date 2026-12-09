@@ -17,8 +17,9 @@ package tenantstatus
 import (
 	"bufio"
 	"context"
+	"database/sql"
 	"encoding/json"
-	"github.com/lib/pq"
+	"errors"
 	"net"
 	"net/http"
 	"net/url"
@@ -33,6 +34,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/tenantlive"
 	"github.com/jmoiron/sqlx"
+	"github.com/lib/pq"
 )
 
 // DefaultTTL is how stale a cached status may be. It bounds how long a
@@ -172,6 +174,17 @@ func (c *Checker) Refresh(ctx context.Context) error {
 	return err
 }
 
+const tenantSelect = `SELECT host_aliases, instance_id::text AS instance_id,
+		COALESCE(organization_id::text, '') AS organization_id,
+		COALESCE(slug, '') AS slug,
+		COALESCE(org_slug, '') AS org_slug,
+		COALESCE(status, '') AS status,
+		COALESCE(paused_reason, '') AS paused_reason,
+		COALESCE(custom_domain, '') AS custom_domain,
+		COALESCE(custom_domain_status, '') AS custom_domain_status,
+		COALESCE(gateway_url, '') AS gateway_url
+		FROM `
+
 // current returns a snapshot no older than maxAge, reloading if needed. On
 // a reload error the previous snapshot is kept (nil when there never was
 // one, which callers treat as "everyone active").
@@ -193,16 +206,7 @@ func (c *Checker) load(ctx context.Context, maxAge time.Duration) (*snapshot, er
 	defer cancel()
 	var rows []Tenant
 	err := ReadAddressRoutes(func(source string) error {
-		return c.db.SelectContext(qctx, &rows, `SELECT host_aliases, instance_id::text AS instance_id,
-		COALESCE(organization_id::text, '') AS organization_id,
-		COALESCE(slug, '') AS slug,
-		COALESCE(org_slug, '') AS org_slug,
-		COALESCE(status, '') AS status,
-		COALESCE(paused_reason, '') AS paused_reason,
-		COALESCE(custom_domain, '') AS custom_domain,
-		COALESCE(custom_domain_status, '') AS custom_domain_status,
-		COALESCE(gateway_url, '') AS gateway_url
-		FROM `+source)
+		return c.db.SelectContext(qctx, &rows, tenantSelect+source)
 	})
 	if err != nil {
 		prev := c.snap.Load()
@@ -293,18 +297,46 @@ func (c *Checker) ListPaused(ctx context.Context) ([]string, error) {
 // ResolveHost maps a request host to its tenant: the tenant's canonical
 // managed host (first label {slug}-{last 6 hex of the instance id}, the rest
 // matching its gateway_url) or a verified custom domain.
-// Served from memory; arbitrary hosts cost nothing.
+// A managed label created since the snapshot is looked up by its reservation.
 func (c *Checker) ResolveHost(ctx context.Context, host string) (Tenant, bool, error) {
+	if c == nil {
+		return Tenant{}, false, nil
+	}
+	return c.resolveHost(ctx, host, c.ttl)
+}
+
+func (c *Checker) resolveHost(ctx context.Context, host string, maxAge time.Duration) (Tenant, bool, error) {
 	host = normalizeHost(host)
 	if c == nil || c.db == nil || host == "" {
 		return Tenant{}, false, nil
 	}
-	s, err := c.current(ctx, c.ttl)
+	s, err := c.current(ctx, maxAge)
 	if s == nil {
 		return Tenant{}, false, err
 	}
 	t, ok := lookupHost(s, host)
-	return t, ok, err
+	if ok || err != nil || !managedAddressLabel.MatchString(host) {
+		return t, ok, err
+	}
+	label, _, _ := strings.Cut(host, ".")
+	// A known label on the wrong domain stays a miss. Only an unseen
+	// managed label can be a route provisioned since the last snapshot.
+	if _, known := s.byLabel[label]; known {
+		return Tenant{}, false, nil
+	}
+	qctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	err = ReadAddressByLabel(func(source string) error {
+		return c.db.GetContext(qctx, &t, tenantSelect+source+
+			` WHERE slug || '-' || RIGHT(REPLACE(instance_id::text, '-', ''), 6) = $1 OR $1 = ANY(host_aliases)`, label)
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return Tenant{}, false, nil
+	}
+	if err != nil || !HostMatchesInstance(host, t.GatewayURL, t.HostAliases) {
+		return Tenant{}, false, err
+	}
+	return t, true, nil
 }
 
 func lookupHost(s *snapshot, host string) (Tenant, bool) {
@@ -360,11 +392,8 @@ func HostMatchesCanonical(host, gatewayURL string) bool {
 // older than pausedRecheck, so a resume is honoured within seconds instead
 // of a full TTL. Returns the fresh answer.
 func (c *Checker) recheckPaused(ctx context.Context, host string) (Tenant, bool) {
-	s, _ := c.current(ctx, pausedRecheck)
-	if s == nil {
-		return Tenant{}, false
-	}
-	return lookupHost(s, normalizeHost(host))
+	t, found, _ := c.resolveHost(ctx, host, pausedRecheck)
+	return t, found
 }
 
 // TouchLastUsed records an accepted request on managed_instances.last_used_at,

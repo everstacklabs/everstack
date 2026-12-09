@@ -357,3 +357,66 @@ func TestDeletedInstanceIsInactive(t *testing.T) {
 		t.Fatal("an unknown, undeleted tenant must stay active")
 	}
 }
+
+func TestNewManagedHostServesFirstRequestBeforeSnapshotRefresh(t *testing.T) {
+	const host = "prod-d4e5f6.eu-gra-1.everstack.ai"
+	c, mock, _ := newChecker(t)
+	mock.ExpectQuery(loadSQL).WillReturnRows(sqlmock.NewRows([]string{"instance_id"}))
+	if err := c.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, path := range []string{"/auth/cloud-callback?code=fixture", "/start"} {
+		mock.ExpectQuery("FROM everstack.instance_host_labels WHERE label=").WithArgs("prod-d4e5f6").
+			WillReturnRows(sqlmock.NewRows([]string{"instance_id", "organization_id", "slug", "status", "gateway_url"}).
+				AddRow(activeID, "org-2", "prod", "active", "https://"+host))
+		h := HostGuard(c, "", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			scope, ok := contextkeys.HostSelectedTenantFromContext(r.Context())
+			if !ok || scope.InstanceID != activeID || scope.OrganizationID != "org-2" {
+				t.Fatalf("missing provisioned route: %+v", scope)
+			}
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		if rec := serve(h, http.MethodGet, path, host); rec.Code != http.StatusNoContent {
+			t.Fatalf("%s: got %d, want 204", path, rec.Code)
+		}
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestNewManagedHostRequiresMatchingLiveRoute(t *testing.T) {
+	const host = "prod-d4e5f6.eu-gra-1.everstack.ai"
+	for _, tc := range []struct {
+		name, requestHost, status string
+		want                      int
+	}{
+		{"paused", host, "paused", http.StatusServiceUnavailable},
+		{"wrong region", "prod-d4e5f6.other.test", "active", http.StatusNotFound},
+		{"absent", host, "", http.StatusNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, mock, _ := newChecker(t)
+			mock.ExpectQuery(loadSQL).WillReturnRows(sqlmock.NewRows([]string{"instance_id"}))
+			expectLookup := func() {
+				rows := sqlmock.NewRows([]string{"instance_id", "slug", "status", "gateway_url"})
+				if tc.status != "" {
+					rows.AddRow(activeID, "prod", tc.status, "https://"+host)
+				}
+				mock.ExpectQuery("FROM everstack.instance_host_labels WHERE label=").WithArgs("prod-d4e5f6").WillReturnRows(rows)
+			}
+			expectLookup()
+			if tc.status == "paused" {
+				expectLookup()
+			}
+			h := HostGuard(c, "", http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Fatal("reached callback") }))
+			if rec := serve(h, http.MethodGet, "/auth/cloud-callback", tc.requestHost); rec.Code != tc.want {
+				t.Fatalf("got %d, want %d", rec.Code, tc.want)
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
