@@ -35,6 +35,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/tenantlive"
 	"github.com/jmoiron/sqlx"
 	"github.com/lib/pq"
+	"golang.org/x/time/rate"
 )
 
 // DefaultTTL is how stale a cached status may be. It bounds how long a
@@ -116,6 +117,15 @@ type Checker struct {
 	touched  map[string]time.Time
 	touchGap time.Duration
 
+	// unseenRate and unseenSlots bound the database lookups for managed
+	// labels the snapshot has not seen. Those run before authentication, so
+	// unbounded, a flood of made-up labels would cost a query each (host
+	// lookups have exhausted the platform pool before; see
+	// cmd/serve/host_negative_cache.go). Past the bound a label is a plain
+	// miss until the next snapshot.
+	unseenRate  *rate.Limiter
+	unseenSlots chan struct{}
+
 	// viewer reports whether a request comes from a verified member of the
 	// tenant's organization. Only such a caller is shown the org's billing
 	// page (which names the org slug) when the instance is paused. Nil
@@ -149,6 +159,13 @@ func (c *Checker) verifiedViewer(r *http.Request, t Tenant) bool {
 // older than this, at most once per interval.
 const pausedRecheck = 5 * time.Second
 
+// A new instance's first requests (its sign-in callback, then the console)
+// are a handful per second at most; these leave room for several at once.
+const (
+	unseenLookupsPerSecond = 20
+	unseenLookupsInFlight  = 4
+)
+
 // New builds a checker over the platform database (the one that holds
 // everstack.tenant_config). ttl <= 0 uses DefaultTTL.
 func New(db *sqlx.DB, ttl time.Duration) *Checker {
@@ -158,6 +175,8 @@ func New(db *sqlx.DB, ttl time.Duration) *Checker {
 	return &Checker{
 		db: db, ttl: ttl, now: time.Now,
 		touched: map[string]time.Time{}, touchGap: time.Minute,
+		unseenRate:  rate.NewLimiter(unseenLookupsPerSecond, unseenLookupsPerSecond),
+		unseenSlots: make(chan struct{}, unseenLookupsInFlight),
 	}
 }
 
@@ -324,6 +343,10 @@ func (c *Checker) resolveHost(ctx context.Context, host string, maxAge time.Dura
 	if _, known := s.byLabel[label]; known {
 		return Tenant{}, false, nil
 	}
+	if !c.takeUnseenLookup() {
+		return Tenant{}, false, nil
+	}
+	defer c.releaseUnseenLookup()
 	qctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	err = ReadAddressByLabel(func(source string) error {
@@ -338,6 +361,22 @@ func (c *Checker) resolveHost(ctx context.Context, host string, maxAge time.Dura
 	}
 	return t, true, nil
 }
+
+// takeUnseenLookup reports whether an unseen label may be looked up now,
+// without waiting: under the rate and with a free slot.
+func (c *Checker) takeUnseenLookup() bool {
+	if c.unseenRate == nil || c.unseenSlots == nil || !c.unseenRate.Allow() {
+		return false
+	}
+	select {
+	case c.unseenSlots <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+func (c *Checker) releaseUnseenLookup() { <-c.unseenSlots }
 
 func lookupHost(s *snapshot, host string) (Tenant, bool) {
 	if t, ok := s.byDomain[host]; ok {

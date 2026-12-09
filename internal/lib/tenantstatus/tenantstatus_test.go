@@ -13,6 +13,7 @@ import (
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/jmoiron/sqlx"
+	"golang.org/x/time/rate"
 
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/tenantlive"
@@ -416,6 +417,41 @@ func TestNewManagedHostRequiresMatchingLiveRoute(t *testing.T) {
 			}
 			if err := mock.ExpectationsWereMet(); err != nil {
 				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestUnseenManagedHostLookupsAreBounded(t *testing.T) {
+	const host = "prod-d4e5f6.eu-gra-1.everstack.ai"
+	for _, tc := range []struct {
+		name  string
+		bound func(c *Checker)
+	}{
+		{"rate spent", func(c *Checker) { c.unseenRate = rate.NewLimiter(0, 0) }},
+		{"slots busy", func(c *Checker) {
+			for i := 0; i < cap(c.unseenSlots); i++ {
+				c.unseenSlots <- struct{}{}
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, mock, _ := newChecker(t)
+			mock.ExpectQuery(loadSQL).WillReturnRows(sqlmock.NewRows([]string{"instance_id"}))
+			if err := c.Refresh(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			// The database would route it: only the bound can make this a miss.
+			mock.ExpectQuery("FROM everstack.instance_host_labels WHERE label=").WithArgs("prod-d4e5f6").
+				WillReturnRows(sqlmock.NewRows([]string{"instance_id", "organization_id", "slug", "status", "gateway_url"}).
+					AddRow(activeID, "org-2", "prod", "active", "https://"+host))
+			tc.bound(c)
+			h := HostGuard(c, "", http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Fatal("looked up past the bound") }))
+			if rec := serve(h, http.MethodGet, "/auth/cloud-callback", host); rec.Code != http.StatusNotFound {
+				t.Fatalf("got %d, want 404", rec.Code)
+			}
+			if mock.ExpectationsWereMet() == nil {
+				t.Fatal("the label was queried past the bound")
 			}
 		})
 	}
