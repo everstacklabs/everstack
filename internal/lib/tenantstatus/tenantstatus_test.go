@@ -13,6 +13,7 @@ import (
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/jmoiron/sqlx"
+	"golang.org/x/time/rate"
 
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/tenantlive"
@@ -355,5 +356,103 @@ func TestDeletedInstanceIsInactive(t *testing.T) {
 	}
 	if !c.Active(context.Background(), "unknown-self-hosted") {
 		t.Fatal("an unknown, undeleted tenant must stay active")
+	}
+}
+
+func TestNewManagedHostServesFirstRequestBeforeSnapshotRefresh(t *testing.T) {
+	const host = "prod-d4e5f6.eu-gra-1.everstack.ai"
+	c, mock, _ := newChecker(t)
+	mock.ExpectQuery(loadSQL).WillReturnRows(sqlmock.NewRows([]string{"instance_id"}))
+	if err := c.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, path := range []string{"/auth/cloud-callback?code=fixture", "/start"} {
+		mock.ExpectQuery("FROM everstack.instance_host_labels WHERE label=").WithArgs("prod-d4e5f6").
+			WillReturnRows(sqlmock.NewRows([]string{"instance_id", "organization_id", "slug", "status", "gateway_url"}).
+				AddRow(activeID, "org-2", "prod", "active", "https://"+host))
+		h := HostGuard(c, "", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			scope, ok := contextkeys.HostSelectedTenantFromContext(r.Context())
+			if !ok || scope.InstanceID != activeID || scope.OrganizationID != "org-2" {
+				t.Fatalf("missing provisioned route: %+v", scope)
+			}
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		if rec := serve(h, http.MethodGet, path, host); rec.Code != http.StatusNoContent {
+			t.Fatalf("%s: got %d, want 204", path, rec.Code)
+		}
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestNewManagedHostRequiresMatchingLiveRoute(t *testing.T) {
+	const host = "prod-d4e5f6.eu-gra-1.everstack.ai"
+	for _, tc := range []struct {
+		name, requestHost, status string
+		want                      int
+	}{
+		{"paused", host, "paused", http.StatusServiceUnavailable},
+		{"wrong region", "prod-d4e5f6.other.test", "active", http.StatusNotFound},
+		{"absent", host, "", http.StatusNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, mock, _ := newChecker(t)
+			mock.ExpectQuery(loadSQL).WillReturnRows(sqlmock.NewRows([]string{"instance_id"}))
+			expectLookup := func() {
+				rows := sqlmock.NewRows([]string{"instance_id", "slug", "status", "gateway_url"})
+				if tc.status != "" {
+					rows.AddRow(activeID, "prod", tc.status, "https://"+host)
+				}
+				mock.ExpectQuery("FROM everstack.instance_host_labels WHERE label=").WithArgs("prod-d4e5f6").WillReturnRows(rows)
+			}
+			expectLookup()
+			if tc.status == "paused" {
+				expectLookup()
+			}
+			h := HostGuard(c, "", http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Fatal("reached callback") }))
+			if rec := serve(h, http.MethodGet, "/auth/cloud-callback", tc.requestHost); rec.Code != tc.want {
+				t.Fatalf("got %d, want %d", rec.Code, tc.want)
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestUnseenManagedHostLookupsAreBounded(t *testing.T) {
+	const host = "prod-d4e5f6.eu-gra-1.everstack.ai"
+	for _, tc := range []struct {
+		name  string
+		bound func(c *Checker)
+	}{
+		{"rate spent", func(c *Checker) { c.unseenRate = rate.NewLimiter(0, 0) }},
+		{"slots busy", func(c *Checker) {
+			for i := 0; i < cap(c.unseenSlots); i++ {
+				c.unseenSlots <- struct{}{}
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, mock, _ := newChecker(t)
+			mock.ExpectQuery(loadSQL).WillReturnRows(sqlmock.NewRows([]string{"instance_id"}))
+			if err := c.Refresh(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			// The database would route it: only the bound can make this a miss.
+			mock.ExpectQuery("FROM everstack.instance_host_labels WHERE label=").WithArgs("prod-d4e5f6").
+				WillReturnRows(sqlmock.NewRows([]string{"instance_id", "organization_id", "slug", "status", "gateway_url"}).
+					AddRow(activeID, "org-2", "prod", "active", "https://"+host))
+			tc.bound(c)
+			h := HostGuard(c, "", http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Fatal("looked up past the bound") }))
+			if rec := serve(h, http.MethodGet, "/auth/cloud-callback", host); rec.Code != http.StatusNotFound {
+				t.Fatalf("got %d, want 404", rec.Code)
+			}
+			if mock.ExpectationsWereMet() == nil {
+				t.Fatal("the label was queried past the bound")
+			}
+		})
 	}
 }
