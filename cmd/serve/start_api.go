@@ -544,6 +544,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// In shared gateway mode (SharedDB provided), per-tenant API key secrets
 	// come from context so we skip the global secret check.
 	sharedMode := embeddedDefaults != nil && embeddedDefaults.SharedDB != nil
+	// Refuse a Community Edition binary in managed mode before anything starts.
+	if err := managedEditionStartupError(isManagedGateway(sharedMode)); err != nil {
+		return nil, err
+	}
 	if err := apikeylib.ValidateHashConfiguration(); err != nil {
 		return nil, err
 	}
