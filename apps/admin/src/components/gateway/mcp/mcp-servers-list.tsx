@@ -5,6 +5,7 @@ import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { Trash2, Pencil, RefreshCw, ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
 import { SkelRows } from '@everstack/ui/rows'
+import { QuietIconButton } from '@/components/layout/shell/toolbar-controls'
 import { useSearch } from '@tanstack/react-router'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { EditMcpServerDialog } from './edit-mcp-server-dialog'
@@ -116,7 +117,7 @@ export function McpServersList({ onRegister }: { onRegister?: () => void }) {
                         className="h-2.5 w-2.5 shrink-0 rounded-full border border-white/20 light:border-black/20"
                         style={{ backgroundColor: healthColor(server.healthStatus) }}
                     />
-                    <span className="truncate font-medium text-brand-secondary-100 text-xs">
+                    <span className="truncate font-medium text-brand-main-50 text-xs">
                         {server.name}
                     </span>
                 </div>
@@ -203,34 +204,22 @@ export function McpServersList({ onRegister }: { onRegister?: () => void }) {
             resizable: false,
             render: (server: McpServer) => (
                 <div className="flex items-center gap-2 justify-center" data-row-actions>
-                    <button
-                        type="button"
-                        className="p-1 rounded hover:bg-info-surface-strong hover:text-info transition-colors"
+                    <QuietIconButton
+                        label="Refresh tools"
+                        icon={<RefreshCw size={14} />}
                         onClick={() => handleRefreshTools(server)}
                         disabled={discoverMutation.isPending}
-                        title="Refresh tools"
-                    >
-                        <RefreshCw size={14} />
-                    </button>
-                    <button
-                        type="button"
-                        className="p-1 rounded hover:bg-info-surface-strong hover:text-info transition-colors"
-                        onClick={() => setEditServer(server)}
-                        title="Edit server"
-                    >
-                        <Pencil size={14} />
-                    </button>
-                    <button
-                        type="button"
-                        className="p-1 rounded hover:bg-danger-surface-strong hover:text-danger transition-colors"
+                    />
+                    <QuietIconButton label="Edit server" icon={<Pencil size={14} />} onClick={() => setEditServer(server)} />
+                    <QuietIconButton
+                        label="Delete server"
+                        icon={<Trash2 size={14} />}
+                        className="hover:text-danger"
                         onClick={() => {
                             setDeleteConfirmId(server.id)
                             setDeleteConfirmName(server.name)
                         }}
-                        title="Delete server"
-                    >
-                        <Trash2 size={14} />
-                    </button>
+                    />
                 </div>
             ),
         },

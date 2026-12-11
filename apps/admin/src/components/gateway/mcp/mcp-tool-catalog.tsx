@@ -46,7 +46,7 @@ export function McpToolCatalog({ onShowServers }: { onShowServers?: () => void }
             width: 240,
             minWidth: 140,
             render: (tool: McpTool) => (
-                <span className="truncate font-medium text-brand-secondary-100 text-xs font-mono">
+                <span className="truncate font-medium text-brand-main-50 text-xs font-mono">
                     {tool.name}
                 </span>
             ),

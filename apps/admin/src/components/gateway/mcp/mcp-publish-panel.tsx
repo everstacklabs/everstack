@@ -40,7 +40,7 @@ export function McpPublishPanel() {
                 <CopyField value={url} />
                 <p className="text-xs leading-5 text-brand-main-300">
                     External clients authenticate with an Everstack API key as a Bearer token. Create or manage keys in{' '}
-                    <Link to="/vault/api-keys" className="text-brand-secondary-300 hover:text-white light:hover:text-brand-main-50 underline">
+                    <Link to="/vault/api-keys" className="text-brand-main-100 underline hover:text-brand-main-50">
                         Vault → API Keys
                     </Link>
                     .
@@ -81,7 +81,7 @@ export function McpPublishPanel() {
                                 className="flex items-center justify-between rounded bg-brand-main-800/40 px-3 py-2 border border-brand-main-600/40"
                             >
                                 <div className="flex min-w-0 flex-col">
-                                    <span className="font-mono text-xs text-brand-secondary-100">{t.name}</span>
+                                    <span className="font-mono text-xs text-brand-main-50">{t.name}</span>
                                     <span className="text-[11px] text-brand-main-300">
                                         {t.label}
                                         {t.note ? ` - ${t.note}` : ''}
