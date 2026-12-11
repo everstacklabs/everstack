@@ -275,7 +275,14 @@ export function VoiceProfilesList({ query, onQueryChange }: { query: string; onQ
                         className="max-md:w-28"
                     />
                 )}
-                <PrimaryAction label="New voice profile" className="h-7" onClick={create} />
+                {/* Profiles need object storage; until it is set up the empty list
+                    offers Configure storage instead, so this waits too. */}
+                <PrimaryAction
+                    label="New voice profile"
+                    className="h-7"
+                    disabled={!storageLoading && !hasStorage}
+                    onClick={create}
+                />
             </PageTabsTrailing>
 
             {/* Storage warning: profiles keep their reference audio there. */}
