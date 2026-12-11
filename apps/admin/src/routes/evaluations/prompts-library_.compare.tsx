@@ -1,9 +1,9 @@
-import { useMemo } from 'react'
+import { useMemo, type ReactNode } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import { z } from 'zod'
 import { ui } from '@everstack/ui'
-import { Loader } from '@everstack/ui/components'
-import { ArrowLeftRight, GitCompare } from 'lucide-react'
+import { SkelBlock, SkelRows } from '@everstack/ui/rows'
+import { ArrowLeftRight } from 'lucide-react'
 import { cn } from '@everstack/utils/functions/cn'
 import { FeatureKey } from '@/config/features'
 import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
@@ -11,14 +11,11 @@ import { FeatureGateBanner } from '@/components/ee/feature-gate-banner'
 import { usePrompts, usePromptVersions } from '@/hooks/evaluations/use-prompts'
 import { versionConfig, type PromptVersion } from '@/server/prompts'
 import { diffWords, type DiffOp } from '@/lib/diff'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 import { DetailHeading, QUIET_BUTTON } from '@/components/layout/shell/toolbar-controls'
 
 const {
-    Card,
-    CardContent,
-    CardHeader,
-    CardTitle,
     Select,
     SelectContent,
     SelectItem,
@@ -38,10 +35,23 @@ export const Route = createFileRoute('/evaluations/prompts-library_/compare')({
     validateSearch: compareSearchSchema,
 })
 
-const roleStyles: Record<string, string> = {
-    system: 'text-warning/90 border-warning-border bg-warning-surface/60',
-    user: 'text-brand-secondary-300 border-brand-secondary-500/30 bg-brand-secondary-500/5',
-    assistant: 'text-emerald-300/90 light:text-emerald-600/90 border-emerald-400/30 bg-emerald-400/5',
+/** A quiet neutral chip: a message's role is information, not a state. */
+const CHIP = 'rounded bg-[var(--es-hover)] px-1.5 py-0.5 text-[10px] font-medium text-brand-main-300'
+
+/**
+ * A titled section card, as on the settings pages: the title sits above a
+ * raised card, with an optional note at the right of the title line.
+ */
+function Section({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
+    return (
+        <section className="min-w-0">
+            <div className="mb-2.5 flex h-8 items-center justify-between gap-3">
+                <h2 className="text-[13px] font-medium text-brand-main-200">{title}</h2>
+                {aside}
+            </div>
+            <div className="es-raised rounded-[10px] px-4 py-3">{children}</div>
+        </section>
+    )
 }
 
 function PromptComparePage() {
@@ -100,10 +110,9 @@ function PromptCompareContent() {
                 )}
             </PageToolbar>
             {/* Selectors */}
-            <div className="shrink-0 px-4 py-2 border-b border-brand-main-700 grid grid-cols-2 max-md:grid-cols-1 gap-3">
+            <div className="shrink-0 px-4 py-2 border-b border-[var(--es-edge)] grid grid-cols-2 max-md:grid-cols-1 gap-3">
                 <SideSelector
                     label="A"
-                    accent="text-brand-secondary-300"
                     prompts={prompts}
                     promptId={search.lp}
                     versions={leftVersions}
@@ -113,7 +122,6 @@ function PromptCompareContent() {
                 />
                 <SideSelector
                     label="B"
-                    accent="text-warning"
                     prompts={prompts}
                     promptId={search.rp}
                     versions={rightVersions}
@@ -124,21 +132,27 @@ function PromptCompareContent() {
             </div>
 
             {!both ? (
-                <div className="flex-1 flex flex-col items-center justify-center text-brand-main-300 gap-2">
-                    <GitCompare className="size-8 text-brand-main-400" />
-                    <div className="text-sm">Pick a prompt version on each side to compare</div>
-                    <div className="text-xs text-brand-main-400">Message-by-message word diff · config diff</div>
-                </div>
+                <ListEmpty icon="lucide:git-compare" title="Pick a prompt version on each side">
+                    See the messages side by side with a word diff, and how the config changed.
+                </ListEmpty>
             ) : !leftVersions || !rightVersions ? (
-                <div className="flex-1 flex items-center justify-center text-brand-main-300 text-xs">
-                    <Loader loaderText="Loading versions..." />
+                <div role="status" aria-label="Loading versions" className="flex-1 min-h-0 overflow-auto p-4 space-y-4">
+                    <Section title="Config">
+                        <SkelRows count={4} label="Loading config" lead="none" lines={1} meta bare />
+                    </Section>
+                    <Section title="Messages">
+                        <div className="grid grid-cols-2 gap-2">
+                            <SkelBlock className="h-24" />
+                            <SkelBlock className="h-24" />
+                        </div>
+                    </Section>
                 </div>
             ) : !left || !right ? (
-                <div className="flex-1 flex items-center justify-center text-brand-main-300 text-xs">
-                    One side has no versions yet.
-                </div>
+                <ListEmpty icon="lucide:git-branch" title="One side has no versions yet">
+                    Pick a prompt that has at least one version on each side.
+                </ListEmpty>
             ) : (
-                <div className="flex-1 min-h-0 overflow-auto p-3 space-y-3">
+                <div className="flex-1 min-h-0 overflow-auto p-4 space-y-4">
                     <ConfigDiff left={left} right={right} />
                     <MessagesDiff left={left} right={right} />
                 </div>
@@ -160,7 +174,6 @@ function pickVersion(
 
 type SideSelectorProps = {
     label: string
-    accent: string
     prompts: ReturnType<typeof usePrompts>['data']
     promptId?: string
     versions: PromptVersion[] | undefined
@@ -171,7 +184,6 @@ type SideSelectorProps = {
 
 function SideSelector({
     label,
-    accent,
     prompts,
     promptId,
     versions,
@@ -181,14 +193,14 @@ function SideSelector({
 }: SideSelectorProps) {
     return (
         <div className="flex items-center gap-2">
-            <span className={cn('text-xs font-mono shrink-0', accent)}>{label}</span>
+            <span className="text-xs font-mono shrink-0 text-brand-main-300">{label}</span>
             <Select value={promptId ?? ''} onValueChange={onPrompt}>
-                <SelectTrigger className="h-7 flex-1 bg-brand-main-700/60 border-brand-main-500 text-xs">
+                <SelectTrigger className="h-7 flex-1 text-xs">
                     <SelectValue placeholder="Select a prompt" />
                 </SelectTrigger>
-                <SelectContent className="bg-brand-main-900 border-brand-main-500">
+                <SelectContent>
                     {(prompts ?? []).map((p) => (
-                        <SelectItem key={p.id} value={p.id} className="text-xs text-white/80 light:text-black/80">
+                        <SelectItem key={p.id} value={p.id} className="text-xs text-brand-main-100">
                             {p.name}
                         </SelectItem>
                     ))}
@@ -199,12 +211,12 @@ function SideSelector({
                 onValueChange={(v) => onVersion(Number(v))}
                 disabled={!versions || versions.length === 0}
             >
-                <SelectTrigger className="h-7 w-24 bg-brand-main-700/60 border-brand-main-500 text-xs">
+                <SelectTrigger className="h-7 w-24 text-xs">
                     <SelectValue placeholder="version" />
                 </SelectTrigger>
-                <SelectContent className="bg-brand-main-900 border-brand-main-500">
+                <SelectContent>
                     {(versions ?? []).map((v) => (
-                        <SelectItem key={v.id} value={String(v.version)} className="text-xs text-white/80 light:text-black/80">
+                        <SelectItem key={v.id} value={String(v.version)} className="text-xs text-brand-main-100">
                             v{v.version}
                         </SelectItem>
                     ))}
@@ -218,62 +230,58 @@ function ConfigDiff({ left, right }: { left: PromptVersion; right: PromptVersion
     const a = versionConfig(left)
     const b = versionConfig(right)
     const rows: Array<{ k: string; av: string; bv: string }> = [
-        { k: 'Model', av: a.model ?? '—', bv: b.model ?? '—' },
+        { k: 'Model', av: a.model ?? '-', bv: b.model ?? '-' },
         { k: 'Temperature', av: fmt(a.temperature), bv: fmt(b.temperature) },
         { k: 'Top P', av: fmt(a.topP), bv: fmt(b.topP) },
         { k: 'Max tokens', av: fmt(a.maxTokens), bv: fmt(b.maxTokens) },
     ]
     return (
-        <Card className="border-brand-main-500 bg-brand-main-900/40">
-            <CardHeader className="!pb-1.5">
-                <CardTitle className="text-white light:text-brand-main-50 text-sm">Config</CardTitle>
-            </CardHeader>
-            <CardContent className="!pt-0">
-                <table className="w-full text-xs">
-                    <tbody>
-                        {rows.map((r) => {
-                            const differs = r.av !== r.bv
-                            return (
-                                <tr key={r.k} className="border-b border-brand-main-700/30 last:border-0">
-                                    <td className="py-1.5 pr-3 text-white/40 light:text-black/40 w-32">{r.k}</td>
-                                    <td className={cn('py-1.5 px-3 font-mono', differs ? 'text-danger' : 'text-white/80 light:text-black/80')}>
-                                        {r.av}
-                                    </td>
-                                    <td className={cn('py-1.5 px-3 font-mono', differs ? 'text-success' : 'text-white/80 light:text-black/80')}>
-                                        {r.bv}
-                                    </td>
-                                </tr>
-                            )
-                        })}
-                    </tbody>
-                </table>
-            </CardContent>
-        </Card>
+        <Section title="Config">
+            <table className="w-full text-xs">
+                <tbody>
+                    {rows.map((r) => {
+                        const differs = r.av !== r.bv
+                        return (
+                            <tr key={r.k} className="border-b border-[var(--es-edge)] last:border-0">
+                                <td className="py-1.5 pr-3 text-brand-main-400 w-32">{r.k}</td>
+                                <td className={cn('py-1.5 px-3 font-mono', differs ? 'text-danger' : 'text-brand-main-100')}>
+                                    {r.av}
+                                </td>
+                                <td className={cn('py-1.5 px-3 font-mono', differs ? 'text-success' : 'text-brand-main-100')}>
+                                    {r.bv}
+                                </td>
+                            </tr>
+                        )
+                    })}
+                </tbody>
+            </table>
+        </Section>
     )
 }
 
 function fmt(v?: number): string {
-    return v === undefined ? '—' : String(v)
+    return v === undefined ? '-' : String(v)
 }
 
 function MessagesDiff({ left, right }: { left: PromptVersion; right: PromptVersion }) {
     const count = Math.max(left.messages.length, right.messages.length)
     const rows = Array.from({ length: count }, (_, i) => i)
     return (
-        <Card className="border-brand-main-500 bg-brand-main-900/40">
-            <CardHeader className="!pb-1.5 flex flex-row items-center justify-between">
-                <CardTitle className="text-white light:text-brand-main-50 text-sm">Messages</CardTitle>
-                <span className="text-[10px] text-white/30 light:text-black/30">
+        <Section
+            title="Messages"
+            aside={
+                <span className="text-[11px] text-brand-main-400">
                     <span className="text-danger">removed</span> ·{' '}
                     <span className="text-success">added</span>
                 </span>
-            </CardHeader>
-            <CardContent className="!pt-0 space-y-2">
+            }
+        >
+            <div className="space-y-2">
                 {rows.map((i) => (
                     <MessageRow key={i} left={left.messages[i]} right={right.messages[i]} />
                 ))}
-            </CardContent>
-        </Card>
+            </div>
+        </Section>
     )
 }
 
@@ -308,20 +316,13 @@ function DiffPane({
     missing: boolean
 }) {
     return (
-        <div className="rounded border border-brand-main-600 bg-brand-main-800/40">
+        <div className="rounded-md bg-[var(--es-control-bg)]">
             <div className="px-2 pt-1.5">
-                <span
-                    className={cn(
-                        'rounded border px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide',
-                        roleStyles[role ?? ''] ?? 'text-white/40 light:text-black/40 border-brand-main-500',
-                    )}
-                >
-                    {role ?? '(none)'}
-                </span>
+                <span className={CHIP}>{role ?? '(none)'}</span>
             </div>
             <div className="px-2 py-1.5 text-xs font-mono whitespace-pre-wrap leading-relaxed">
                 {missing ? (
-                    <span className="text-white/25 light:text-black/25">(no message)</span>
+                    <span className="text-brand-main-450">(no message)</span>
                 ) : (
                     ops.map((op, i) => {
                         if (side === 'left' && op.type === 'insert') return null
@@ -332,7 +333,7 @@ function DiffPane({
                                 className={cn(
                                     op.type === 'delete' && 'bg-danger-surface-strong text-danger line-through',
                                     op.type === 'insert' && 'bg-success-surface-strong text-success',
-                                    op.type === 'equal' && 'text-zinc-200 light:text-zinc-800',
+                                    op.type === 'equal' && 'text-brand-main-100',
                                 )}
                             >
                                 {op.value}
