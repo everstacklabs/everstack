@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { z } from 'zod'
 import { ui } from '@everstack/ui'
-import { Button } from '@everstack/ui/components'
+import { Button, Input } from '@everstack/ui/components'
 import {
     BookOpen,
     Braces,
@@ -91,12 +91,16 @@ export const Route = createFileRoute('/evaluations/playground')({
     validateSearch: playgroundSearchSchema,
 })
 
-const TASK_META: Record<TaskType, { label: string; icon: typeof MessageSquare; color: string }> = {
-    prompt: { label: 'Prompt', icon: MessageSquare, color: 'text-brand-secondary-300' },
-    workflow: { label: 'Workflow', icon: Workflow, color: 'text-warning' },
-    remote: { label: 'Remote eval', icon: Globe, color: 'text-sky-300' },
-    scorer: { label: 'Scorer', icon: Triangle, color: 'text-emerald-300' },
+const TASK_META: Record<TaskType, { label: string; icon: typeof MessageSquare }> = {
+    prompt: { label: 'Prompt', icon: MessageSquare },
+    workflow: { label: 'Workflow', icon: Workflow },
+    remote: { label: 'Remote eval', icon: Globe },
+    scorer: { label: 'Scorer', icon: Triangle },
 }
+
+/** A pane's header: one 44px line, so the three panes' rules line up. */
+const PANE_HEADER = 'flex min-h-11 shrink-0 items-center gap-2 border-b border-[var(--es-edge)] px-4 py-1.5'
+const PANE_TITLE = 'flex items-center gap-2 text-[13px] font-medium text-brand-main-50'
 
 function EvaluationsPlaygroundPage() {
     const search = Route.useSearch()
@@ -539,13 +543,14 @@ function TaskRail({
     onRemove: (id: string) => void
 }) {
     return (
-        <aside className="flex min-h-0 flex-col border-r border-brand-main-800 bg-brand-main-900/20">
-            <div className="border-b border-brand-main-800 px-3 py-2">
-                <div className="text-[10px] uppercase tracking-wide text-white/35 light:text-black/35">
-                    Tasks
-                </div>
+        <aside className="flex min-h-0 flex-col border-r border-[var(--es-edge)]">
+            <div className={PANE_HEADER}>
+                <h2 className={PANE_TITLE}>Tasks</h2>
+                <span className="font-mono text-[11px] tabular-nums text-brand-main-450">
+                    {variants.length}/{MAX_VARIANTS}
+                </span>
             </div>
-            <div className="min-h-0 flex-1 overflow-auto">
+            <div className="min-h-0 flex-1 space-y-0.5 overflow-auto p-2">
                 {variants.map((variant, index) => {
                     const meta = TASK_META[variant.type]
                     const Icon = meta.icon
@@ -555,31 +560,34 @@ function TaskRail({
                             key={variant.id}
                             type="button"
                             onClick={() => onSelect(variant.id)}
-                            className={`group mx-2 mt-2 flex w-[calc(100%-1rem)] items-start gap-2 rounded border border-l-2 px-2.5 py-2.5 text-left transition-colors ${
+                            aria-current={active || undefined}
+                            className={cn(
+                                'group flex w-full items-start gap-2 rounded-md px-2.5 py-2 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]',
                                 active
-                                    ? 'border-brand-secondary-500/35 border-l-brand-secondary-400 bg-brand-secondary-500/10'
-                                    : 'border-brand-main-800 border-l-transparent bg-brand-main-950/20 hover:border-l-brand-main-600 hover:bg-brand-main-800/40'
-                            }`}
+                                    ? 'bg-[var(--es-press)] shadow-[inset_0_0_0_0.5px_var(--es-edge-strong)]'
+                                    : 'hover:bg-[var(--es-hover)]',
+                            )}
                         >
                             <span
-                                className={`mt-0.5 text-xs font-semibold ${
-                                    active ? 'text-brand-secondary-300' : 'text-white/35 light:text-black/35'
-                                }`}
+                                className={cn(
+                                    'mt-px font-mono text-xs',
+                                    active ? 'text-brand-main-50' : 'text-brand-main-400',
+                                )}
                             >
                                 {taskLabel(index)}
                             </span>
-                            <Icon className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${meta.color}`} />
+                            <Icon className="mt-0.5 size-3.5 shrink-0 text-brand-main-400" aria-hidden />
                             <span className="min-w-0 flex-1">
                                 <span
-                                    className={`block truncate text-sm ${
-                                        active
-                                            ? 'text-white light:text-brand-main-50'
-                                            : 'text-white/70 light:text-black/70'
-                                    }`}
+                                    className={cn(
+                                        'block truncate text-[13px]',
+                                        active ? 'text-brand-main-50' : 'text-brand-main-200',
+                                    )}
+                                    {...replayMask}
                                 >
                                     {taskTitle(variant)}
                                 </span>
-                                <span className="mt-0.5 block truncate text-xs text-white/35 light:text-black/35">
+                                <span className="mt-0.5 block truncate text-xs text-brand-main-400">
                                     {variant.type === 'prompt'
                                         ? `${variant.messages.filter((message) => message.text.trim()).length} messages`
                                         : variant.type === 'workflow'
@@ -604,17 +612,21 @@ function TaskRail({
                                             onRemove(variant.id)
                                         }
                                     }}
-                                    className="mt-0.5 text-white/0 transition-colors group-hover:text-white/35 hover:!text-danger light:text-black/0 light:group-hover:text-black/35"
+                                    className="-mr-1 grid size-5 shrink-0 place-items-center rounded text-brand-main-400 opacity-0 outline-none transition-colors hover:bg-[var(--es-hover)] hover:text-brand-main-50 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] group-hover:opacity-100"
                                     aria-label="Remove task"
                                 >
-                                    <X className="h-3.5 w-3.5" />
+                                    <X className="size-3.5" />
                                 </span>
                             )}
                         </button>
                     )
                 })}
             </div>
-            {variants.length < MAX_VARIANTS && <AddTaskMenu />}
+            {variants.length < MAX_VARIANTS && (
+                <div className="border-t border-[var(--es-edge)] p-2">
+                    <AddTaskMenu />
+                </div>
+            )}
         </aside>
     )
 }
@@ -639,9 +651,9 @@ function PromptStudio({
 
     return (
         <section className="flex min-h-0 min-w-0 flex-col border-r border-[var(--es-edge)]">
-            <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[var(--es-edge)] px-4 py-2.5">
-                <div className="min-w-0">
-                    <div className="flex h-7 items-center gap-2">
+            <div className={cn(PANE_HEADER, 'justify-between gap-3')}>
+                <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
+                    <div className="flex items-center gap-2">
                         <span className="font-mono text-xs text-brand-main-400">{taskLabel(activeIndex)}</span>
                         <Icon className="size-3.5 text-brand-main-400" aria-hidden />
                         <h2 className="truncate text-[13px] font-medium text-brand-main-50">{meta.label}</h2>
@@ -729,11 +741,11 @@ function SettingsRail({
 
     return (
         <aside className="flex min-h-0 flex-col overflow-auto">
-            <div className="border-b border-brand-main-800 bg-brand-main-900/30 px-4 py-3">
-                <div className="flex items-center gap-2 text-sm font-semibold text-white light:text-brand-main-50">
-                    <SlidersHorizontal className="h-3.5 w-3.5 text-brand-secondary-300" />
+            <div className={PANE_HEADER}>
+                <h2 className={PANE_TITLE}>
+                    <SlidersHorizontal className="size-3.5 text-brand-main-400" aria-hidden />
                     Run settings
-                </div>
+                </h2>
             </div>
 
             <div className="space-y-5 px-4 py-4">
@@ -746,15 +758,15 @@ function SettingsRail({
                             value={variant.model}
                             onValueChange={(model) => onChange({ model })}
                         >
-                            <SelectTrigger className="h-8 bg-transparent border-brand-main-700 text-xs">
+                            <SelectTrigger className="h-8 text-xs">
                                 <SelectValue placeholder="Pick a model" />
                             </SelectTrigger>
-                            <SelectContent className="bg-brand-main-900 border-brand-main-500">
+                            <SelectContent>
                                 {modelOptions.map((model) => (
                                     <SelectItem
                                         key={model}
                                         value={model}
-                                        className="text-xs text-white/80 light:text-black/80"
+                                        className="text-xs"
                                     >
                                         {model}
                                     </SelectItem>
@@ -762,12 +774,13 @@ function SettingsRail({
                             </SelectContent>
                         </Select>
                     ) : (
-                        <input
+                        <Input
                             type="text"
                             value={variant.model}
                             onChange={(event) => onChange({ model: event.target.value })}
                             placeholder="@openai/gpt-4o-mini"
-                            className="w-full rounded border border-brand-main-800 bg-brand-main-900/25 px-2 py-1.5 text-sm text-white/85 outline-none placeholder:text-white/25 focus:border-brand-secondary-500/60 light:text-black/85 light:placeholder:text-black/25"
+                            aria-label="Model"
+                            className="h-8 font-mono text-xs text-brand-main-50 md:text-xs"
                         />
                     )}
                 </section>
@@ -793,11 +806,13 @@ function SettingsRail({
                         onChange={(value) => onChange({ topP: value })}
                     />
                     <label className="block">
-                        <span className="flex items-center justify-between text-xs text-white/45 light:text-black/45">
+                        <span className="flex items-center justify-between text-xs text-brand-main-300">
                             Max tokens
-                            <span>{variant.maxTokens ?? 'default'}</span>
+                            <span className="font-mono tabular-nums text-brand-main-400">
+                                {variant.maxTokens ?? 'default'}
+                            </span>
                         </span>
-                        <input
+                        <Input
                             type="number"
                             min={1}
                             value={variant.maxTokens ?? ''}
@@ -809,7 +824,7 @@ function SettingsRail({
                                         : undefined,
                                 })
                             }
-                            className="mt-1 w-full rounded border border-brand-main-800 bg-brand-main-900/25 px-2 py-1.5 text-sm text-white/85 outline-none placeholder:text-white/25 focus:border-brand-secondary-500/60 light:text-black/85 light:placeholder:text-black/25"
+                            className="mt-1.5 h-8 font-mono text-xs text-brand-main-50 md:text-xs"
                         />
                     </label>
                 </section>
@@ -821,16 +836,16 @@ function SettingsRail({
                             value={variant.outputFormat ?? 'text'}
                             onValueChange={(format) => onChange({ outputFormat: format as OutputFormat })}
                         >
-                            <SelectTrigger className="h-8 bg-transparent border-brand-main-700 text-xs">
+                            <SelectTrigger className="h-8 text-xs">
                                 <SelectValue />
                             </SelectTrigger>
-                            <SelectContent className="bg-brand-main-900 border-brand-main-500">
-                                <SelectItem value="text" className="text-xs text-white/80 light:text-black/80">
+                            <SelectContent>
+                                <SelectItem value="text" className="text-xs">
                                     Text
                                 </SelectItem>
                                 <SelectItem
                                     value="json_object"
-                                    className="text-xs text-white/80 light:text-black/80"
+                                    className="text-xs"
                                 >
                                     JSON
                                 </SelectItem>
@@ -845,15 +860,15 @@ function SettingsRail({
                                 onChange({ templating: templating as TemplatingEngine })
                             }
                         >
-                            <SelectTrigger className="h-8 bg-transparent border-brand-main-700 text-xs">
+                            <SelectTrigger className="h-8 text-xs">
                                 <SelectValue />
                             </SelectTrigger>
-                            <SelectContent className="bg-brand-main-900 border-brand-main-500">
+                            <SelectContent>
                                 {(['mustache', 'jinja', 'none'] as TemplatingEngine[]).map((templating) => (
                                     <SelectItem
                                         key={templating}
                                         value={templating}
-                                        className="text-xs text-white/80 light:text-black/80"
+                                        className="text-xs"
                                     >
                                         {templating === 'none' ? 'None' : templating}
                                     </SelectItem>
@@ -866,7 +881,7 @@ function SettingsRail({
                 ) : (
                     <section className="space-y-2">
                         <SectionLabel>Backend task</SectionLabel>
-                        <div className="rounded border border-brand-main-800 bg-brand-main-900/25 px-3 py-2 text-xs leading-relaxed text-white/50 light:text-black/50">
+                        <div className="rounded-lg bg-[var(--es-control-bg)] px-3 py-2 text-xs leading-relaxed text-brand-main-300 shadow-[inset_0_0_0_0.5px_var(--es-edge)]">
                             {taskReadinessError(variant) ?? 'Ready to run from the sample input or dataset grid.'}
                         </div>
                     </section>
@@ -875,13 +890,13 @@ function SettingsRail({
                 <section className="space-y-2">
                     <SectionLabel>Evaluation</SectionLabel>
                     <div className="grid grid-cols-2 gap-3 text-xs">
-                        <div className="border-l border-brand-main-700 pl-3">
-                            <div className="text-white/35 light:text-black/35">Rows</div>
-                            <div className="mt-1 text-white/80 light:text-brand-main-50">{rowsCount}</div>
+                        <div className="border-l border-[var(--es-edge-strong)] pl-3">
+                            <div className="text-brand-main-400">Rows</div>
+                            <div className="mt-1 text-[13px] tabular-nums text-brand-main-50">{rowsCount}</div>
                         </div>
-                        <div className="border-l border-brand-main-700 pl-3">
-                            <div className="text-white/35 light:text-black/35">Scorers</div>
-                            <div className="mt-1 text-white/80 light:text-brand-main-50">{scorerCount}</div>
+                        <div className="border-l border-[var(--es-edge-strong)] pl-3">
+                            <div className="text-brand-main-400">Scorers</div>
+                            <div className="mt-1 text-[13px] tabular-nums text-brand-main-50">{scorerCount}</div>
                         </div>
                     </div>
                     <ScorerPicker />
@@ -890,11 +905,11 @@ function SettingsRail({
                 <section className="space-y-2">
                     <SectionLabel>Variable health</SectionLabel>
                     {unsupportedVariables.length === 0 ? (
-                        <p className="text-xs leading-relaxed text-white/40 light:text-black/40">
+                        <p className="text-xs leading-relaxed text-brand-main-400">
                             Dataset variables are ready for input and expected fields.
                         </p>
                     ) : (
-                        <p className="text-xs leading-relaxed text-warning/85">
+                        <p className="text-xs leading-relaxed text-warning">
                             Unsupported fields: {unsupportedVariables.join(', ')}
                         </p>
                     )}
@@ -906,9 +921,7 @@ function SettingsRail({
 
 function SectionLabel({ children }: { children: React.ReactNode }) {
     return (
-        <div className="text-[10px] uppercase tracking-wide text-white/35 light:text-black/35">
-            {children}
-        </div>
+        <h3 className="text-xs font-medium text-brand-main-300">{children}</h3>
     )
 }
 
@@ -944,29 +957,34 @@ function TryConsole({
 
     return (
         <section className="grid h-full min-h-0 grid-cols-[minmax(0,1fr)_minmax(280px,34%)] overflow-hidden">
-            <div className="min-h-0 overflow-auto border-r border-brand-main-800 px-4 py-3">
-                <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-white light:text-brand-main-50">
-                    <Sparkles className="h-3.5 w-3.5 text-brand-secondary-300" />
+            <div className="min-h-0 overflow-auto border-r border-[var(--es-edge)] px-4 py-3">
+                <h2 className={cn(PANE_TITLE, 'mb-3')}>
+                    <Sparkles className="size-3.5 text-brand-main-400" aria-hidden />
                     Sample run
-                </div>
+                </h2>
                 <TaskTestPanel variant={variant} />
             </div>
             <aside className="min-h-0 overflow-auto px-4 py-3">
-                <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-white light:text-brand-main-50">
-                    <Database className="h-3.5 w-3.5 text-brand-secondary-300" />
+                <h2 className={cn(PANE_TITLE, 'mb-3')}>
+                    <Database className="size-3.5 text-brand-main-400" aria-hidden />
                     Task output
-                </div>
+                </h2>
                 {run?.status === 'error' ? (
-                    <div className="text-sm leading-relaxed text-danger">{run.error}</div>
+                    <div className="text-[13px] leading-relaxed text-danger" {...replayMask}>
+                        {run.error}
+                    </div>
                 ) : run?.text ? (
                     <div className="space-y-3">
-                        <div className="whitespace-pre-wrap text-sm leading-relaxed text-white/85 light:text-black/85">
+                        <div
+                            className="whitespace-pre-wrap text-[13px] leading-relaxed text-brand-main-100"
+                            {...replayMask}
+                        >
                             {run.text}
                             {streaming && (
-                                <span className="ml-0.5 inline-block h-4 w-1.5 animate-pulse bg-brand-secondary-400 align-text-bottom" />
+                                <span aria-hidden className="ml-0.5 inline-block h-4 w-1.5 bg-brand-main-300 align-text-bottom" />
                             )}
                         </div>
-                        <div className="flex flex-wrap items-center gap-3 text-xs text-white/35 light:text-black/35">
+                        <div className="flex flex-wrap items-center gap-3 text-xs tabular-nums text-brand-main-400">
                             {run.ttftMs !== undefined && <span>{run.ttftMs} ms first token</span>}
                             {run.durationMs !== undefined && (
                                 <span>{(run.durationMs / 1000).toFixed(2)} s total</span>
@@ -978,27 +996,23 @@ function TryConsole({
                                         ...params,
                                         trace: run.traceId,
                                     })}
-                                    className="text-brand-secondary-300 hover:text-brand-secondary-200"
+                                    className={LINK}
                                 >
                                     View trace
                                 </Link>
                             )}
                         </div>
                         {!streaming && (
-                            <button
-                                type="button"
-                                onClick={onAddToDataset}
-                                className="inline-flex items-center gap-1.5 rounded border border-brand-main-700 bg-brand-main-950/20 px-2 py-1 text-xs text-white/55 transition-colors hover:border-brand-secondary-500/60 hover:text-white light:text-black/55 light:hover:text-brand-main-50"
-                            >
-                                <Database className="h-3.5 w-3.5" />
+                            <Button variant="outline" className="h-7" onClick={onAddToDataset}>
+                                <Database aria-hidden />
                                 Add output to dataset
-                            </button>
+                            </Button>
                         )}
                     </div>
                 ) : streaming ? (
-                    <div className="text-sm text-white/35 light:text-black/35">Waiting for first token</div>
+                    <div className="text-[13px] text-brand-main-400">Waiting for first token</div>
                 ) : (
-                    <div className="text-sm leading-relaxed text-white/35 light:text-black/35">
+                    <div className="text-[13px] leading-relaxed text-brand-main-400">
                         Run the selected task to keep a raw completion alongside the sample console.
                     </div>
                 )}
