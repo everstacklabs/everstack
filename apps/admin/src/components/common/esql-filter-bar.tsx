@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Code2, Search, X } from 'lucide-react'
 import { Button } from '@everstack/ui/components'
+import { SkelBlock } from '@everstack/ui/rows'
 import { cn } from '@/lib/utils'
 import { LOG_FIELDS, LOG_PRESETS, logQuerySource, parseLogEsql } from '@/utils/esql/logs'
 import { EsqlEditor } from './esql-editor'
@@ -27,7 +28,7 @@ import {
 } from '@/utils/esql'
 
 /**
- * ESQL filter bar (Surface 1 — compact). Committed filters render as neutral
+ * ESQL filter bar (Surface 1, compact). Committed filters render as neutral
  * chips (the literal ESQL token); the trailing input takes freeform ESQL with a
  * grouped Lens/facet autocomplete menu. Everything drives the tested esql engine
  * (parseEsql -> compileToListTracesParams). Chips and text are the same query.
@@ -99,7 +100,6 @@ const PROVIDERS_HREF = '/vault/llm-providers'
 
 // Neutral control surfaces from the console, shared by the AI preview.
 const CONTROL = 'bg-[var(--es-control-bg)] shadow-[inset_0_0_0_0.5px_var(--es-edge)]'
-const PRESSED = 'bg-[var(--es-press)] text-brand-main-50 shadow-[inset_0_0_0_0.5px_var(--es-edge-strong)]'
 const KBD = 'rounded bg-[var(--es-control-bg)] px-1 py-px font-sans text-[10.5px] text-brand-main-450 shadow-[0_0_0_0.5px_var(--es-edge)]'
 
 const PROVIDER_NAMES: Record<string, string> = { anthropic: 'Anthropic', openai: 'OpenAI', google: 'Google', gemini: 'Google', vertex_ai: 'Vertex AI', bedrock: 'Bedrock', azure: 'Azure', mistral: 'Mistral', groq: 'Groq', xai: 'xAI' }
@@ -381,7 +381,7 @@ function UrlEsqlFilterBar({
         return () => document.removeEventListener('pointerdown', onPointerDown)
     }, [aiBusy])
 
-    // Reset highlight to "none" as the draft/menu changes — no preselection.
+    // Reset highlight to "none" as the draft/menu changes: no preselection.
     useEffect(() => setActive(-1), [draft, open])
 
     // Global shortcuts: "/" focuses the search; Cmd/Ctrl+"/" opens the editor.
@@ -502,15 +502,15 @@ function UrlEsqlFilterBar({
                 className={cn(
                     row
                         ? 'flex h-11 min-w-0 items-center gap-1.5 overflow-hidden px-4 text-sm max-md:h-auto max-md:min-h-11 max-md:flex-wrap max-md:py-1'
-                        : 'flex min-h-8 min-w-0 flex-wrap items-center gap-1 rounded border bg-brand-main-950 px-1 py-0.5 text-sm transition-colors focus-within:border-brand-secondary-500/70 focus-within:shadow-[0_0_0_3px_rgba(118,126,255,0.13)] light:bg-white/90',
-                    !row && (error ? 'border-danger-border' : 'border-brand-main-500'),
+                        : 'flex min-h-8 min-w-0 flex-wrap items-center gap-1 rounded-md border bg-[var(--es-control-bg)] px-1 py-0.5 text-sm transition-colors focus-within:ring-2 focus-within:ring-[var(--es-focus)]',
+                    !row && (error ? 'border-danger-border' : 'border-[var(--es-edge-strong)]'),
                 )}
                 onClick={() => inputRef.current?.focus()}
             >
                 <Search
                     className={cn(
                         'shrink-0',
-                        row ? 'mr-1 size-3.5 text-brand-main-450' : 'ml-0.5 size-4 text-white/35 light:text-black/35',
+                        row ? 'mr-1 size-3.5 text-brand-main-450' : 'ml-0.5 size-4 text-brand-main-450',
                     )}
                 />
 
@@ -521,7 +521,7 @@ function UrlEsqlFilterBar({
                             'inline-flex shrink-0 items-center font-mono text-[12px]',
                             row
                                 ? 'h-6 gap-1 rounded-md bg-[var(--es-control-bg)] pr-1 pl-2 text-brand-main-100 shadow-[0_0_0_0.5px_var(--es-edge-strong)]'
-                                : 'gap-1.5 rounded border border-brand-main-500 bg-brand-main-700/60 py-0.5 pl-2 pr-1 text-white/90 light:bg-black/5 light:text-black/80',
+                                : 'gap-1.5 rounded-md bg-[var(--es-control-bg)] py-0.5 pl-2 pr-1 text-brand-main-100 shadow-[0_0_0_0.5px_var(--es-edge-strong)]',
                         )}
                     >
                         <button
@@ -542,7 +542,7 @@ function UrlEsqlFilterBar({
                             className={cn(
                                 row
                                     ? 'grid size-4 place-items-center rounded-sm text-brand-main-450 hover:bg-[var(--es-hover)] hover:text-brand-main-100'
-                                    : 'text-white/35 hover:text-white/80 light:text-black/35 light:hover:text-black/70',
+                                    : 'text-brand-main-450 hover:text-brand-main-100',
                             )}
                             onMouseDown={(e) => e.preventDefault()}
                             onClick={(e) => {
@@ -679,7 +679,7 @@ function UrlEsqlFilterBar({
                             if (phase === 'writing' || phase === 'preview') return
                             if (phase === 'failed') setAi({ phase: 'idle' })
                             setOpen(false)
-                            // Escape already handled this blur — don't re-commit.
+                            // Escape already handled this blur, so don't re-commit.
                             if (escapingRef.current) {
                                 escapingRef.current = false
                                 return
@@ -693,7 +693,7 @@ function UrlEsqlFilterBar({
                         'min-w-[110px] flex-1 bg-transparent px-1 font-mono text-[13px] outline-none placeholder:font-sans',
                         row
                             ? 'h-full text-brand-main-50 placeholder:text-brand-main-450'
-                            : 'pt-0.5 text-white/90 placeholder:text-white/35 light:text-black/90 light:placeholder:text-black/35',
+                            : 'pt-0.5 text-brand-main-50 placeholder:text-brand-main-450',
                     )}
                 />
 
@@ -770,7 +770,7 @@ function UrlEsqlFilterBar({
                 ) : (
                     <>
                         {!hasContent && !open && (
-                            <kbd className="pointer-events-none mr-0.5 hidden rounded border border-brand-main-600 bg-brand-main-800/60 px-1.5 py-0.5 font-mono text-[10px] text-white/35 sm:inline light:border-black/10 light:bg-black/5 light:text-black/35">
+                            <kbd className={cn(KBD, 'pointer-events-none mr-0.5 hidden font-mono sm:inline')}>
                                 /
                             </kbd>
                         )}
@@ -778,7 +778,7 @@ function UrlEsqlFilterBar({
                             <Button
                                 variant="ghost"
                                 aria-label="Clear all filters"
-                                className="text-white/35 hover:text-white/75"
+                                className="text-brand-main-450 hover:text-brand-main-100"
                                 onMouseDown={(e) => e.preventDefault()}
                                 onClick={clearAll}
                             >
@@ -1006,11 +1006,6 @@ function AiPanel({
     onRetry: () => void
     onSearchText: () => void
 }) {
-    const button = (pressed: boolean) =>
-        cn(
-            'inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[13px] whitespace-nowrap outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]',
-            pressed ? PRESSED : cn(CONTROL, 'text-brand-main-200 hover:bg-[var(--es-hover)] hover:text-brand-main-50'),
-        )
     // Buttons keep focus in the input so the blur handler never fires.
     const keep = (e: { preventDefault: () => void }) => e.preventDefault()
 
@@ -1040,8 +1035,8 @@ function AiPanel({
                     </div>
                 </div>
                 <div aria-hidden className="mt-2.5 flex gap-1.5">
-                    {[88, 120, 72].map((w) => (
-                        <span key={w} className={cn('h-6 animate-pulse rounded-md', CONTROL)} style={{ width: w }} />
+                    {['w-22', 'w-30', 'w-18'].map((w) => (
+                        <SkelBlock key={w} className={cn('h-6', w)} />
                     ))}
                 </div>
             </div>
@@ -1058,14 +1053,14 @@ function AiPanel({
                     <span className="text-[13px] text-brand-main-100">{state.message}</span>
                 </div>
                 <div className="mt-2.5 flex flex-wrap gap-1.5">
-                    <button type="button" className={button(true)} onMouseDown={keep} onClick={onSearchText}>
+                    <Button size="xs" className="px-2.5" onMouseDown={keep} onClick={onSearchText}>
                         <Search aria-hidden className="size-3.5" />
                         Search all text instead
                         <kbd className={KBD}>↵</kbd>
-                    </button>
-                    <button type="button" className={button(false)} onMouseDown={keep} onClick={onRetry}>
+                    </Button>
+                    <Button size="xs" variant="outline" className="px-2.5" onMouseDown={keep} onClick={onRetry}>
                         Try again
-                    </button>
+                    </Button>
                 </div>
             </div>
         )
@@ -1090,17 +1085,17 @@ function AiPanel({
                 {describeEsql(state.query)}
             </p>
             <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-                <button type="button" className={button(true)} onMouseDown={keep} onClick={onApply}>
+                <Button size="xs" className="px-2.5" onMouseDown={keep} onClick={onApply}>
                     Apply
                     <kbd className={KBD}>↵</kbd>
-                </button>
-                <button type="button" className={button(false)} onMouseDown={keep} onClick={onEdit}>
+                </Button>
+                <Button size="xs" variant="outline" className="px-2.5" onMouseDown={keep} onClick={onEdit}>
                     Edit
                     <kbd className={KBD}>⇥</kbd>
-                </button>
-                <button type="button" className={button(false)} onMouseDown={keep} onClick={onRetry}>
+                </Button>
+                <Button size="xs" variant="outline" className="px-2.5" onMouseDown={keep} onClick={onRetry}>
                     Try again
-                </button>
+                </Button>
                 <span className="ml-auto whitespace-nowrap text-[11.5px] text-brand-main-450">esc to dismiss</span>
             </div>
             <p data-slot="ai-usage-note" className="mt-2 truncate text-[11.5px] text-brand-main-450">
