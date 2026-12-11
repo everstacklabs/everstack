@@ -9,7 +9,7 @@ import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { Button, toast } from '@everstack/ui/components'
 import { SkelRows } from '@everstack/ui/rows'
 import { formatTimestamp } from '@everstack/utils/functions/index'
-import { Blocks, Plus } from 'lucide-react'
+import { Plus } from 'lucide-react'
 import type { PlaygroundConfig } from '@/server/playgrounds'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
@@ -152,78 +152,32 @@ function PlaygroundsPageContent() {
         },
     ]
 
-    if (!isLoading && !error && all.length === 0) {
-        return (
-            <div className="flex h-full w-full flex-col items-center justify-center px-6 py-10">
-                <div className="relative mb-5">
-                    <div className="absolute inset-0 rounded-full bg-brand-secondary-500/20 blur-xl" />
-                    <div className="relative rounded-lg border border-brand-main-600 bg-brand-main-800/80 p-4 light:bg-white light:border-brand-main-200">
-                        <Blocks className="size-8 text-brand-secondary-400 light:text-brand-secondary-700" />
-                    </div>
-                </div>
-                <h3 className="mb-2 text-base font-medium text-white light:text-brand-main-50">
-                    Get started with playgrounds
-                </h3>
-                <p className="mb-4 max-w-lg text-center text-sm leading-relaxed text-white/50 light:text-black/50">
-                    Playgrounds are a workspace for rapidly iterating on prompts, models, scorers and
-                    datasets, and running full evaluations side by side.
-                </p>
-                <Button
-                    variant="default"
-                    onClick={() => create('Untitled playground', {})}
-                    disabled={createMutation.isPending}
-                >
-                    <Plus className="h-4 w-4" />
-                    Create empty playground
-                </Button>
-
-                <p className="mt-8 mb-3 text-sm text-white/40 light:text-black/40">
-                    Or explore a starter example
-                </p>
-                <div className="grid w-full max-w-4xl grid-cols-1 gap-3 sm:grid-cols-3">
-                    {STARTERS.map((s) => (
-                        <button
-                            key={s.key}
-                            type="button"
-                            disabled={createMutation.isPending}
-                            onClick={() => create(s.name, s.config)}
-                            className="rounded-lg border border-brand-main-600 bg-brand-main-900/40 p-4 text-left transition-colors hover:border-brand-secondary-500/50 disabled:opacity-50"
-                        >
-                            <div className="mb-1 text-sm font-medium text-white light:text-brand-main-50">
-                                {s.title}
-                            </div>
-                            <div className="text-xs leading-relaxed text-white/50 light:text-black/50">
-                                {s.description}
-                            </div>
-                        </button>
-                    ))}
-                </div>
-            </div>
-        )
-    }
-
     return (
         <div className="flex h-full w-full flex-col overflow-hidden">
             {/* One list and no views: its controls sit at the end of the product tabs. */}
             <PageTabsTrailing>
                 <div className="flex items-center gap-1 max-md:w-full">
-                    <ToolbarSearch
-                        label="Search playgrounds"
-                        placeholder="Search playgrounds"
-                        value={search.search ?? ''}
-                        onChange={setQuery}
-                        className="max-md:w-auto max-md:min-w-28 max-md:flex-1"
-                    />
-                    {/* The starters were only reachable before the first playground. */}
-                    <OverflowMenu
-                        label="Start from an example"
-                        actions={STARTERS.map((st) => ({
-                            key: st.key,
-                            label: `${st.title} starter`,
-                            disabled: createMutation.isPending,
-                            onSelect: () => void create(st.name, st.config),
-                        }))}
-                    />
+                    {(all.length > 0 || !!search.search) && (
+                        <ToolbarSearch
+                            label="Search playgrounds"
+                            placeholder="Search playgrounds"
+                            value={search.search ?? ''}
+                            onChange={setQuery}
+                            className="max-md:w-auto max-md:min-w-28 max-md:flex-1"
+                        />
+                    )}
+                    {/* Once there is a playground the starter cards are gone; the menu keeps them reachable. */}
+                    {all.length > 0 && (
+                        <OverflowMenu
+                            label="Start from an example"
+                            actions={STARTERS.map((st) => ({
+                                key: st.key,
+                                label: `${st.title} starter`,
+                                disabled: createMutation.isPending,
+                                onSelect: () => void create(st.name, st.config),
+                            }))}
+                        />
+                    )}
                     <PrimaryAction
                         label="New playground"
                         className="h-7"
@@ -239,6 +193,48 @@ function PlaygroundsPageContent() {
                 <ListEmpty icon="lucide:triangle-alert" title="Could not load playgrounds">
                     {(error as Error).message}
                 </ListEmpty>
+            ) : all.length === 0 ? (
+                <div className="min-h-0 flex-1 overflow-y-auto">
+                    <ListEmpty
+                        icon="lucide:blocks"
+                        title="Get started with playgrounds"
+                        action={
+                            <Button
+                                onClick={() => create('Untitled playground', {})}
+                                disabled={createMutation.isPending}
+                            >
+                                <Plus className="h-4 w-4" />
+                                Create empty playground
+                            </Button>
+                        }
+                    >
+                        Playgrounds are a workspace for rapidly iterating on prompts, models, scorers and
+                        datasets, and running full evaluations side by side.
+                    </ListEmpty>
+                    {/* The starters, full width under the empty state, padded to the row. */}
+                    <div className="px-4 pb-10">
+                        <p className="mb-3 text-sm text-brand-main-400">Or explore a starter example</p>
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                            {STARTERS.map((s) => (
+                                // An example card: its title and description are the button's content.
+                                <button
+                                    key={s.key}
+                                    type="button"
+                                    disabled={createMutation.isPending}
+                                    onClick={() => create(s.name, s.config)}
+                                    className="es-raised rounded-[10px] p-4 text-left outline-none transition-colors hover:bg-[var(--es-hover)] focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] disabled:opacity-50"
+                                >
+                                    <div className="mb-1 text-sm font-medium text-brand-main-50">
+                                        {s.title}
+                                    </div>
+                                    <div className="text-xs leading-relaxed text-brand-main-400">
+                                        {s.description}
+                                    </div>
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+                </div>
             ) : filtered.length === 0 ? (
                 <ListEmpty
                     icon="lucide:search"
