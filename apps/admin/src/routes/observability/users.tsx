@@ -1,8 +1,8 @@
 import { useMemo } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useTraceUsers } from '@/hooks/observability/use-users'
-import { Iconify } from '@everstack/ui/icons'
-import { Loader } from '@everstack/ui/components'
+import { Button } from '@everstack/ui/components'
+import { SkelRows } from '@everstack/ui/rows'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import {
     IDENTITY_LIST_MEMORY_KEYS,
@@ -10,6 +10,7 @@ import {
     identityListSearchSchema,
     type IdentityListSearch,
 } from '@/components/observability/identity-list-toolbar'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { restorePageMemory, useRememberPage } from '@/lib/page-memory'
 
 type ProtoTimestamp = { seconds?: bigint | number; nanos?: number; toDate?: () => Date }
@@ -32,7 +33,7 @@ function UsersPage() {
     const search = Route.useSearch()
     const navigateHere = Route.useNavigate()
     useRememberPage('users', search, IDENTITY_LIST_MEMORY_KEYS)
-    const { data, isLoading, refetch, dataUpdatedAt, isFetching } = useTraceUsers(50, 0, {
+    const { data, isLoading, error, refetch, dataUpdatedAt, isFetching } = useTraceUsers(50, 0, {
         search: search.q,
         range: search.range,
         from: search.from,
@@ -50,7 +51,7 @@ function UsersPage() {
             width: 220,
             minWidth: 140,
             render: (u: any) => (
-                <span className="truncate font-mono font-medium text-brand-secondary-100 text-xs">
+                <span className="truncate font-mono text-xs font-medium text-brand-main-50">
                     {u.userId?.length > 24 ? `${u.userId.substring(0, 24)}...` : u.userId}
                 </span>
             ),
@@ -75,7 +76,7 @@ function UsersPage() {
         },
         {
             id: 'tokens',
-            header: 'Total Tokens',
+            header: 'Total tokens',
             width: 120,
             minWidth: 80,
             render: (u: any) => (
@@ -95,7 +96,7 @@ function UsersPage() {
         },
         {
             id: 'errorRate',
-            header: 'Error Rate',
+            header: 'Error rate',
             width: 100,
             minWidth: 80,
             render: (u: any) => (
@@ -106,7 +107,7 @@ function UsersPage() {
         },
         {
             id: 'lastSeen',
-            header: 'Last Seen',
+            header: 'Last seen',
             width: 160,
             minWidth: 140,
             render: (u: any) => (
@@ -135,26 +136,24 @@ function UsersPage() {
                 onRefresh={() => void refetch()}
             />
             {isLoading ? (
-                <div className="flex-1 flex items-center justify-center text-white/70 light:text-black/70">
-                    <Loader loaderText="Loading users..." />
-                </div>
+                <SkelRows count={8} label="Loading users" lead="none" lines={1} meta trail="text" flush className="es-rule-b" />
+            ) : error && users.length === 0 ? (
+                <ListEmpty icon="lucide:triangle-alert" title="Could not load users">
+                    {(error as Error).message}
+                </ListEmpty>
+            ) : users.length === 0 && search.q ? (
+                <ListEmpty
+                    icon="lucide:search"
+                    title="No users match"
+                    action={<Button variant="outline" onClick={() => update({ q: undefined })}>Clear search</Button>}
+                >
+                    No user ID in this window contains your search.
+                </ListEmpty>
             ) : users.length === 0 ? (
-                <div className="flex-1 flex flex-col items-center justify-center">
-                    <div className="relative mb-6">
-                        <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
-                        <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
-                            <Iconify.Icon icon="lucide:user-plus" className="size-8 text-brand-secondary-400" />
-                        </div>
-                    </div>
-                    <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">
-                        {search.q ? 'No users match' : 'No users found'}
-                    </h3>
-                    <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
-                        {search.q
-                            ? 'No user ID in this window contains your search.'
-                            : 'Users are created automatically when traces include a user_id. Start sending traces with user IDs to track per-user usage, or widen the window.'}
-                    </p>
-                </div>
+                <ListEmpty icon="lucide:users" title="No users in this window">
+                    Users appear when traces carry a user_id. Send traces with user IDs to track usage per user, or widen
+                    the window.
+                </ListEmpty>
             ) : (
                 <ResponsiveTable
                     columns={columns}
