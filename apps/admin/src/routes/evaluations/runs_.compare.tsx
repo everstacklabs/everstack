@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { z } from 'zod'
 import { ui } from '@everstack/ui'
-import { GitCompare, Loader2, ChevronRight, ArrowRight, Flag } from 'lucide-react'
+import { GitCompare, ChevronRight, ArrowRight, Flag } from 'lucide-react'
 import { cn } from '@everstack/utils/functions/cn'
 import { FeatureKey } from '@/config/features'
 import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
@@ -21,6 +21,8 @@ import { evaluationPanelClass } from '@/components/evaluations/evaluation-form'
 import { CompareRunsButton } from '@/components/evaluations/eval-run-select-sheet'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 import { DetailHeading } from '@/components/layout/shell/toolbar-controls'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { SkelRows } from '@everstack/ui/rows'
 import { diffText } from '@/utils/text-diff'
 
 const { Badge, Button, Switch, Label } = ui
@@ -49,11 +51,11 @@ function enterDelay(index: number) {
     return { animationDelay: `${Math.min(index, 10) * 40}ms` }
 }
 
-const mutedText = 'text-white/45 light:text-black/45'
-const faintText = 'text-white/30 light:text-black/30'
-const bodyText = 'text-white/80 light:text-black/80'
+const mutedText = 'text-brand-main-300'
+const faintText = 'text-brand-main-400'
+const bodyText = 'text-brand-main-100'
 
-const neutralChip = 'text-white/45 light:text-black/45 bg-brand-main-600/20 border-brand-main-600'
+const neutralChip = 'text-brand-main-300 bg-brand-main-600/20 border-brand-main-600'
 
 const ROWS_PAGE = 50
 
@@ -201,16 +203,17 @@ function EvalRunsCompare() {
 
 function EmptyState() {
     return (
-        <div className={cn('flex-1 flex flex-col items-center justify-center gap-2', mutedText)}>
-            <GitCompare className="size-8 opacity-30" />
-            <div className="text-sm">Select two eval runs to diff</div>
-            <Link
-                to="/evaluations/runs"
-                className="text-xs text-brand-secondary-300 hover:text-brand-secondary-200"
-            >
-                Back to eval runs
-            </Link>
-        </div>
+        <ListEmpty
+            icon="lucide:git-compare"
+            title="Select two eval runs to diff"
+            action={
+                <Button variant="outline" asChild>
+                    <Link to="/evaluations/runs">Back to eval runs</Link>
+                </Button>
+            }
+        >
+            Pick runs from the toolbar, or start from the runs list.
+        </ListEmpty>
     )
 }
 
@@ -223,7 +226,7 @@ function CompareView({ runIds }: { runIds: string[] }) {
     const ready = pair.length === 2
 
     return (
-        <div className="flex-1 min-h-0 overflow-auto p-3 space-y-3 scrollbar-macos">
+        <div className="min-h-0 flex-1 space-y-4 overflow-auto p-4 scrollbar-macos">
             {runIds.length > 2 && <PairSelector runIds={runIds} pair={pair} onChange={setPair} />}
             {ready ? (
                 <ComparePanel key={pair.join(',')} baselineId={pair[0]} candidateId={pair[1]} />
@@ -262,7 +265,7 @@ function PairSelector({
                 enterClass,
             )}
         >
-            <div className="text-xs text-warning/90">
+            <div className="text-xs text-warning">
                 Select two runs to diff. The typed comparison is pairwise: first pick is the
                 baseline, second is the candidate.
             </div>
@@ -271,17 +274,14 @@ function PairSelector({
                     const idx = pair.indexOf(id)
                     const selected = idx >= 0
                     return (
-                        <button
+                        <Button
                             key={id}
                             type="button"
+                            variant={selected ? 'secondary' : 'outline'}
+                            size="sm"
+                            aria-pressed={selected}
                             onClick={() => toggle(id)}
-                            className={cn(
-                                'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px]',
-                                'transition-colors duration-150 ease-out-strong active:scale-[0.98] motion-reduce:active:scale-100',
-                                selected
-                                    ? 'border-brand-secondary-500/60 bg-brand-secondary-500/15 text-brand-secondary-200 light:text-brand-secondary-700'
-                                    : cn('border-brand-main-600 hover:text-white/85 light:hover:text-black/85', mutedText),
-                            )}
+                            className="h-6 gap-1.5 rounded-full px-2.5 text-[11px] font-normal"
                         >
                             <span className="max-w-48 truncate">{nameOf(id)}</span>
                             {selected && (
@@ -289,7 +289,7 @@ function PairSelector({
                                     {idx === 0 ? 'baseline' : 'candidate'}
                                 </span>
                             )}
-                        </button>
+                        </Button>
                     )
                 })}
             </div>
@@ -315,9 +315,7 @@ function ComparePanel({ baselineId, candidateId }: { baselineId: string; candida
 
     if (isLoading) {
         return (
-            <div className={cn('flex items-center justify-center py-16 text-xs', mutedText)}>
-                <Loader2 className="size-4 animate-spin mr-2" /> Comparing runs…
-            </div>
+            <SkelRows count={4} label="Comparing runs" lead="none" lines={2} meta />
         )
     }
 
@@ -356,7 +354,7 @@ function ComparePanel({ baselineId, candidateId }: { baselineId: string; candida
             {!comparisonId && (
                 <div
                     className={cn(
-                        'rounded border border-warning-border bg-warning-surface px-3 py-2 text-xs text-warning/90',
+                        'rounded border border-warning-border bg-warning-surface px-3 py-2 text-xs text-warning',
                         enterClass,
                     )}
                     style={enterDelay(1)}
@@ -385,7 +383,7 @@ function RunLabel({ run, role }: { run: EvalRun; role: 'baseline' | 'candidate' 
     return (
         <div className="flex min-w-0 items-center gap-1.5">
             <span className={cn('text-[9px] uppercase tracking-wide shrink-0', faintText)}>{role}</span>
-            <span className="truncate text-sm font-medium text-white light:text-brand-main-50">
+            <span className="truncate text-sm font-medium text-brand-main-50">
                 {run.name || run.id}
             </span>
             {r.isBaseline && (
@@ -531,8 +529,8 @@ function ScorerPanel({ results }: { results: ComparisonScorerResult[] }) {
     return (
         <div className={cn(evaluationPanelClass, 'overflow-hidden')}>
             <div className="flex items-center gap-2 px-3 pt-2.5 pb-1.5">
-                <GitCompare className="h-3.5 w-3.5 text-brand-secondary-400" />
-                <span className="text-sm text-white light:text-brand-main-50">Scorers</span>
+                <GitCompare className="h-3.5 w-3.5 text-brand-main-300" />
+                <span className="text-sm text-brand-main-50">Scorers</span>
                 <span className={cn('text-[10px]', faintText)}>
                     paired bootstrap, 95% CI. Green/red only when the CI excludes zero.
                 </span>
@@ -728,7 +726,7 @@ function DiffGridRow({
                 className={cn(
                     'grid w-full items-start gap-x-3 px-3 py-2 text-left text-xs',
                     gridCols,
-                    'transition-colors duration-150 ease-out-strong hover:bg-white/[0.03] light:hover:bg-black/[0.03]',
+                    'transition-colors duration-150 ease-out-strong hover:bg-[var(--es-hover)]',
                 )}
             >
                 <ChevronRight
@@ -765,7 +763,7 @@ function DiffGridRow({
                     {everExpanded && (
                         <div
                             className={cn(
-                                'mx-3 mb-2 rounded border border-brand-main-700/50 bg-brand-main-950/60 light:border-black/10 light:bg-black/[0.02] px-3 py-2',
+                                'mx-3 mb-2 rounded border border-[var(--es-edge)] bg-[var(--es-control-bg)] px-3 py-2',
                                 'transition-opacity duration-150 ease-out-strong',
                                 expanded ? 'opacity-100' : 'opacity-0',
                             )}
