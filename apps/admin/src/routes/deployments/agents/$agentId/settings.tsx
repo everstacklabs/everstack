@@ -45,7 +45,14 @@ import { AgentFormDialog } from '@/components/deployments/agents'
 import { LifecycleStatusBadge } from '@/components/deployments/agents/lifecycle-status-badge'
 import { agentState } from '@/components/deployments/agents/agent-list'
 import { StateWord } from '@/components/deployments/sandbox/status-line'
-import { CARD, SettingsCard, friendlyTime } from '@/components/deployments/sandbox/settings-rows'
+import {
+  CARD,
+  SETTINGS_LINK,
+  SettingsCard,
+  SettingsRow,
+  SettingsSelect,
+  friendlyTime,
+} from '@/components/deployments/sandbox/settings-rows'
 import { usePermissions } from '@/hooks/auth/use-permissions'
 import { replayMask } from '@/lib/replay-privacy'
 import { SkelRows } from '@everstack/ui/rows'
@@ -165,15 +172,17 @@ function SettingsRoute() {
             navigate({ search: (prev) => ({ ...prev, file: nextFile }), replace: true })
           }
         />
-        <section id="runtime" className="scroll-mt-4"><RuntimePolicyPanel agent={agent} /></section>
-        <section id="memory" className="scroll-mt-4"><MemoryPolicyPanel agent={agent} /></section>
-        <section id="environment" className="scroll-mt-4">
-          <EnvironmentPanel agent={agent} onEdit={() => setEditOpen(true)} />
-        </section>
-        <section id="collaboration" className="scroll-mt-4"><CollaborationPanel agent={agent} /></section>
-        <section id="governance" className="scroll-mt-4"><GovernancePanel agent={agent} /></section>
-        <section id="diagnostics" className="scroll-mt-4"><DiagnosticsPanel agent={agent} /></section>
-        <section id="danger" className="scroll-mt-4"><DangerZonePanel agent={agent} /></section>
+        <div className="grid gap-7 lg:grid-cols-2">
+          <RuntimeCard agent={agent} canEdit={canEdit} />
+          <MemoryCard agent={agent} canEdit={canEdit} />
+          <section id="environment" className="scroll-mt-4 lg:col-span-2">
+            <EnvironmentPanel agent={agent} onEdit={() => setEditOpen(true)} />
+          </section>
+          <section id="collaboration" className="scroll-mt-4 lg:col-span-2"><CollaborationPanel agent={agent} /></section>
+          <section id="governance" className="scroll-mt-4 lg:col-span-2"><GovernancePanel agent={agent} /></section>
+          <section id="diagnostics" className="scroll-mt-4 lg:col-span-2"><DiagnosticsPanel agent={agent} /></section>
+          <section id="danger" className="scroll-mt-4 lg:col-span-2"><DangerZonePanel agent={agent} /></section>
+        </div>
       </div>
 
       <AgentFormDialog
@@ -273,9 +282,75 @@ function IdentityCard({
   )
 }
 
-function RuntimePolicyPanel({ agent }: { agent: AgentDefinition }) {
+/** A text or number field on the right of a settings row. */
+function RowInput({
+  id,
+  value,
+  onChange,
+  placeholder,
+  canEdit,
+  type = 'text',
+  mono = false,
+  wide = false,
+}: {
+  /** Matches the row's labelFor, which names the field. */
+  id: string
+  value: string
+  onChange: (value: string) => void
+  placeholder: string
+  canEdit: boolean
+  type?: 'text' | 'number'
+  mono?: boolean
+  wide?: boolean
+}) {
+  return (
+    <Input
+      type={type}
+      min={type === 'number' ? 0 : undefined}
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+      placeholder={placeholder}
+      disabled={!canEdit}
+      id={id}
+      title={canEdit ? undefined : 'Your role can view these settings but not change them.'}
+      className={`h-8 text-xs ${wide ? 'w-64' : 'w-48'} ${mono ? 'font-mono' : ''}`}
+      {...(mono ? replayMask : {})}
+    />
+  )
+}
+
+/** A card's Save, in its title row; hidden for a role that can't edit. */
+function SaveButton({ canEdit, saving, onSave }: { canEdit: boolean; saving: boolean; onSave: () => void }) {
+  if (!canEdit) return null
+  return (
+    <Button type="button" size="sm" variant="outline" disabled={saving} onClick={onSave}>
+      {saving ? 'Saving…' : 'Save'}
+    </Button>
+  )
+}
+
+const PERMISSION_OPTIONS: { value: string; label: string }[] = [
+  { value: 'ask', label: 'Ask first' },
+  { value: 'always', label: 'Always allow' },
+  { value: 'deny', label: 'Always deny' },
+]
+
+const PERMISSION_DETAIL: Record<string, string> = {
+  ask: 'Asks before risky task work.',
+  always: 'Runs configured tasks without asking.',
+  deny: 'Refuses task execution.',
+}
+
+function disabledRuntimeToolsOf(agent: AgentDefinition): string[] {
+  const config = cloneConfig(agent.config)
+  return Array.isArray(config.disabled_runtime_tools)
+    ? (config.disabled_runtime_tools as unknown[]).filter(isString)
+    : []
+}
+
+function RuntimeCard({ agent, canEdit }: { agent: AgentDefinition; canEdit: boolean }) {
   const updateMutation = useUpdateAgent()
-  const config = useMemo(() => cloneConfig(agent.config), [agent.config])
+  const savedDisabledTools = disabledRuntimeToolsOf(agent).join(', ')
   const [permissionMode, setPermissionMode] = useState(
     taskPermissionEnumToValue(agent.taskPermissionMode),
   )
@@ -291,11 +366,26 @@ function RuntimePolicyPanel({ agent }: { agent: AgentDefinition }) {
   const [workingDirectory, setWorkingDirectory] = useState(
     agent.workingDirectory ?? '',
   )
-  const [disabledRuntimeTools, setDisabledRuntimeTools] = useState(
-    Array.isArray(config.disabled_runtime_tools)
-      ? (config.disabled_runtime_tools as unknown[]).filter(isString).join(', ')
-      : '',
-  )
+  const [disabledRuntimeTools, setDisabledRuntimeTools] = useState(savedDisabledTools)
+
+  // Every card stays mounted, so when the agent changes elsewhere (Edit
+  // basic details, another tab) the fields follow the saved values instead
+  // of writing a stale copy back on the next Save.
+  useEffect(() => {
+    setPermissionMode(taskPermissionEnumToValue(agent.taskPermissionMode))
+    setMaxSteps(agent.maxSteps != null && agent.maxSteps > 0 ? String(agent.maxSteps) : '')
+    setMaxTurns(agent.maxTurns > 0 ? String(agent.maxTurns) : '')
+    setMaxToolCalls(agent.maxToolCallsPerTurn > 0 ? String(agent.maxToolCallsPerTurn) : '')
+    setWorkingDirectory(agent.workingDirectory ?? '')
+    setDisabledRuntimeTools(savedDisabledTools)
+  }, [
+    agent.taskPermissionMode,
+    agent.maxSteps,
+    agent.maxTurns,
+    agent.maxToolCallsPerTurn,
+    agent.workingDirectory,
+    savedDisabledTools,
+  ])
 
   const handleSave = async () => {
     const nextConfig = cloneConfig(agent.config)
@@ -330,106 +420,65 @@ function RuntimePolicyPanel({ agent }: { agent: AgentDefinition }) {
     }
   }
 
+  const toolCount = agent.tools?.length ?? 0
   return (
-    <SettingsScroll>
-      <PanelHeader
-        title="Runtime Policy"
-        description="Set how much autonomy this agent has when it is actively working."
-      />
-      <div className="grid gap-3 lg:grid-cols-2">
-        <PanelCard
-          title="Autonomy"
-          description="Approval posture for task execution and tool usage."
-        >
-          <div className="space-y-2">
-            <Label className="text-xs text-white/60 light:text-black/60">
-              Task permission mode
-            </Label>
-            <Select value={permissionMode} onValueChange={setPermissionMode}>
-              <SelectTrigger className={selectTriggerClass}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent className={selectContentClass}>
-                <SelectItem value="ask">Ask before risky task work</SelectItem>
-                <SelectItem value="always">
-                  Always allow configured tasks
-                </SelectItem>
-                <SelectItem value="deny">Deny task execution</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          <FieldGrid>
-            <NumberField
-              label="Max steps"
-              value={maxSteps}
-              onChange={setMaxSteps}
-              placeholder="Default"
-            />
-            <NumberField
-              label="Max turns"
-              value={maxTurns}
-              onChange={setMaxTurns}
-              placeholder="Default"
-            />
-            <NumberField
-              label="Tool calls / turn"
-              value={maxToolCalls}
-              onChange={setMaxToolCalls}
-              placeholder="Default"
-            />
-            <div className="space-y-2">
-              <Label className="text-xs text-white/60 light:text-black/60">Working directory</Label>
-              <Input
-                value={workingDirectory}
-                onChange={(event) => setWorkingDirectory(event.target.value)}
-                placeholder="/workspace"
-                className={inputClass}
-              />
-            </div>
-          </FieldGrid>
-        </PanelCard>
-
-        <PanelCard
-          title="Runtime tool overrides"
-          description="Disable platform-injected runtime tools without changing the agent's basic tool list."
-        >
-          <div className="space-y-2">
-            <Label className="text-xs text-white/60 light:text-black/60">
-              Disabled runtime tools
-            </Label>
-            <Input
-              value={disabledRuntimeTools}
-              onChange={(event) => setDisabledRuntimeTools(event.target.value)}
-              placeholder="shell, browser, memory_store"
-              className={inputClass}
-            />
-            <p className="text-[11px] leading-relaxed text-white/40 light:text-black/40">
-              Comma-separated tool names. The basic enabled tools still live in
-              the Edit panel.
-            </p>
-          </div>
-          <SummaryList
-            rows={[
-              ['Enabled tools', String(agent.tools?.length ?? 0)],
-              ['Model', agent.model || 'Not configured'],
-              ['Lifecycle', lifecycleModeLabel(agent.lifecycleMode)],
-            ]}
-          />
-        </PanelCard>
-      </div>
-      <SaveBar
-        label="Save runtime policy"
-        isSaving={updateMutation.isPending}
-        onSave={handleSave}
-      />
-    </SettingsScroll>
+    <SettingsCard
+      id="runtime"
+      title="Runtime policy"
+      info="How much autonomy the agent has while it works. Empty limits fall back to the defaults for how a run starts. Changes apply when you press Save."
+      action={<SaveButton canEdit={canEdit} saving={updateMutation.isPending} onSave={handleSave} />}
+      headline={permissionLabel(agent.taskPermissionMode)}
+      sub={`${toolCount.toLocaleString()} basic ${toolCount === 1 ? 'tool' : 'tools'} · ${lifecycleModeLabel(agent.lifecycleMode)}`}
+    >
+      <SettingsRow label="Task permission" detail={PERMISSION_DETAIL[permissionMode]}>
+        <SettingsSelect
+          label="Task permission"
+          value={permissionMode}
+          options={PERMISSION_OPTIONS}
+          onChange={setPermissionMode}
+          disabled={!canEdit}
+          title={canEdit ? undefined : 'Your role can view these settings but not change them.'}
+        />
+      </SettingsRow>
+      <SettingsRow label="Max steps" labelFor="agent-max-steps">
+        <RowInput id="agent-max-steps" type="number" value={maxSteps} onChange={setMaxSteps} placeholder="Default" canEdit={canEdit} />
+      </SettingsRow>
+      <SettingsRow label="Max turns" labelFor="agent-max-turns">
+        <RowInput id="agent-max-turns" type="number" value={maxTurns} onChange={setMaxTurns} placeholder="Default" canEdit={canEdit} />
+      </SettingsRow>
+      <SettingsRow label="Tool calls per turn" labelFor="agent-tool-calls-per-turn">
+        <RowInput id="agent-tool-calls-per-turn" type="number" value={maxToolCalls} onChange={setMaxToolCalls} placeholder="Default" canEdit={canEdit} />
+      </SettingsRow>
+      <SettingsRow label="Working directory" labelFor="agent-working-directory">
+        <RowInput id="agent-working-directory" value={workingDirectory} onChange={setWorkingDirectory} placeholder="/workspace" canEdit={canEdit} mono />
+      </SettingsRow>
+      <SettingsRow
+        label="Disabled runtime tools"
+        detail="Comma separated. Turns off tools the platform adds; the basic tools stay in Edit basic details."
+        labelFor="agent-disabled-runtime-tools"
+      >
+        <RowInput
+          id="agent-disabled-runtime-tools"
+          value={disabledRuntimeTools}
+          onChange={setDisabledRuntimeTools}
+          placeholder="shell, browser, memory_store"
+          canEdit={canEdit}
+          mono
+        />
+      </SettingsRow>
+    </SettingsCard>
   )
 }
 
-function MemoryPolicyPanel({ agent }: { agent: AgentDefinition }) {
+const SCOPE_OPTIONS = [
+  { value: 'agent', label: 'Agent' },
+  { value: 'user', label: 'User' },
+  { value: 'global', label: 'Global' },
+]
+
+function MemoryCard({ agent, canEdit }: { agent: AgentDefinition; canEdit: boolean }) {
   const updateMutation = useUpdateAgent()
-  const deactivateMemory = useDeactivateAgentMemory()
-  const { data: memories = [] } = useAgentMemories(agent.id, {
+  const { data: memories = [], isLoading: memoriesLoading } = useAgentMemories(agent.id, {
     activeOnly: true,
     limit: 50,
   })
@@ -447,6 +496,21 @@ function MemoryPolicyPanel({ agent }: { agent: AgentDefinition }) {
       ? String(memoryConfig.autoRetrieveTopK)
       : '10',
   )
+
+  // Follow the saved policy when it changes elsewhere; see RuntimeCard.
+  useEffect(() => {
+    setEnabled(memoryConfig?.enabled ?? false)
+    setScope(memoryConfig?.scope || 'agent')
+    setAutoRetrieve(memoryConfig?.autoRetrieve ?? true)
+    setAutoExtract(memoryConfig?.autoExtract ?? false)
+    setTopK(memoryConfig?.autoRetrieveTopK ? String(memoryConfig.autoRetrieveTopK) : '10')
+  }, [
+    memoryConfig?.enabled,
+    memoryConfig?.scope,
+    memoryConfig?.autoRetrieve,
+    memoryConfig?.autoExtract,
+    memoryConfig?.autoRetrieveTopK,
+  ])
 
   const memoryCounts = useMemo(() => {
     return memories.reduce<Record<string, number>>((acc, memory) => {
@@ -478,122 +542,54 @@ function MemoryPolicyPanel({ agent }: { agent: AgentDefinition }) {
     }
   }
 
-  const handleDeactivateMemories = async () => {
-    if (memories.length === 0) return
-    const confirmed = window.confirm(
-      `Deactivate ${memories.length} active memory entries for this agent?`,
-    )
-    if (!confirmed) return
-    try {
-      await Promise.all(
-        memories.map((memory) =>
-          deactivateMemory.mutateAsync({ memoryId: memory.id }),
-        ),
-      )
-      toast.success('Active memories deactivated')
-    } catch (error) {
-      toast.error(
-        error instanceof Error
-          ? `Failed to deactivate memories: ${error.message}`
-          : 'Failed to deactivate memories',
-      )
-    }
-  }
-
+  const savedScope = memoryConfig?.scope || 'agent'
+  const countWords = [
+    [memoryCounts.fact ?? 0, 'fact', 'facts'],
+    [memoryCounts.instruction ?? 0, 'instruction', 'instructions'],
+    [memoryCounts.session_summary ?? 0, 'summary', 'summaries'],
+    [memoryCounts.document ?? 0, 'document', 'documents'],
+  ] as const
   return (
-    <SettingsScroll>
-      <PanelHeader
-        title="Memory Policy"
-        description="Control what the agent recalls automatically and how memory is curated over time."
-      />
-      <div className="grid gap-3 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
-        <PanelCard
-          title="Automatic memory"
-          description="These controls use the existing persistent memory configuration."
-        >
-          <ToggleRow
-            title="Enable persistent memory"
-            description="Allow this agent to use long-term memory entries."
-            checked={enabled}
-            onCheckedChange={setEnabled}
-          />
-          <ToggleRow
-            title="Auto-retrieve context"
-            description="Inject relevant memories into the prompt before a turn."
-            checked={autoRetrieve}
-            onCheckedChange={setAutoRetrieve}
-          />
-          <ToggleRow
-            title="Auto-extract memories"
-            description="Let completed sessions write useful facts and instructions."
-            checked={autoExtract}
-            onCheckedChange={setAutoExtract}
-          />
-          <FieldGrid>
-            <div className="space-y-2">
-              <Label className="text-xs text-white/60 light:text-black/60">Scope</Label>
-              <Select value={scope} onValueChange={setScope}>
-                <SelectTrigger className={selectTriggerClass}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent className={selectContentClass}>
-                  <SelectItem value="agent">Agent</SelectItem>
-                  <SelectItem value="user">User</SelectItem>
-                  <SelectItem value="global">Global</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <NumberField
-              label="Auto-retrieve top K"
-              value={topK}
-              onChange={setTopK}
-              placeholder="10"
-            />
-          </FieldGrid>
-        </PanelCard>
-
-        <PanelCard
-          title="Memory hygiene"
-          description="Inspect and prune memory without hiding the dedicated Memory tab."
-        >
-          <SummaryList
-            rows={[
-              ['Active entries', String(memories.length)],
-              ['Facts', String(memoryCounts.fact ?? 0)],
-              ['Instructions', String(memoryCounts.instruction ?? 0)],
-              ['Summaries', String(memoryCounts.session_summary ?? 0)],
-              ['Documents', String(memoryCounts.document ?? 0)],
-            ]}
-          />
-          <div className="flex flex-wrap gap-2 pt-2">
-            <Button asChild variant="outline" size="sm">
-              <Link
-                to="/deployments/agents/$agentId/memory"
-                params={{ agentId: agent.id }}
-                className={brandActionButtonClass}
-              >
-                Inspect memory entries
-              </Link>
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={memories.length === 0 || deactivateMemory.isPending}
-              onClick={handleDeactivateMemories}
-              className={`${brandActionButtonClass} border-danger-border text-danger hover:bg-danger-surface`}
-            >
-              {deactivateMemory.isPending ? 'Clearing...' : 'Deactivate active'}
-            </Button>
-          </div>
-        </PanelCard>
-      </div>
-      <SaveBar
-        label="Save memory policy"
-        isSaving={updateMutation.isPending}
-        onSave={handleSave}
-      />
-    </SettingsScroll>
+    <SettingsCard
+      id="memory"
+      title="Memory policy"
+      info="What the agent recalls on its own and what it writes back to long-term memory. Changes apply when you press Save."
+      action={<SaveButton canEdit={canEdit} saving={updateMutation.isPending} onSave={handleSave} />}
+      headline={memoryConfig?.enabled ? `On, ${savedScope} scope` : 'Off'}
+      sub={memoryConfig?.enabled ? 'The agent keeps long-term memory between sessions.' : 'The agent starts each session without long-term memory.'}
+    >
+      <SettingsRow label="Persistent memory" detail="Lets the agent use long-term memory entries.">
+        <Switch checked={enabled} onCheckedChange={setEnabled} disabled={!canEdit} aria-label="Persistent memory" title={canEdit ? undefined : 'Your role can view these settings but not change them.'} />
+      </SettingsRow>
+      <SettingsRow label="Recall before each turn" detail="Adds relevant memories to the prompt before a turn.">
+        <Switch checked={autoRetrieve} onCheckedChange={setAutoRetrieve} disabled={!canEdit} aria-label="Recall before each turn" title={canEdit ? undefined : 'Your role can view these settings but not change them.'} />
+      </SettingsRow>
+      <SettingsRow label="Save from finished sessions" detail="Writes useful facts and instructions when a session completes.">
+        <Switch checked={autoExtract} onCheckedChange={setAutoExtract} disabled={!canEdit} aria-label="Save from finished sessions" title={canEdit ? undefined : 'Your role can view these settings but not change them.'} />
+      </SettingsRow>
+      <SettingsRow label="Scope">
+        <SettingsSelect
+          label="Scope"
+          value={scope}
+          options={SCOPE_OPTIONS}
+          onChange={setScope}
+          disabled={!canEdit}
+          title={canEdit ? undefined : 'Your role can view these settings but not change them.'}
+        />
+      </SettingsRow>
+      <SettingsRow label="Memories recalled per turn" labelFor="agent-memories-recalled-per-turn">
+        <RowInput id="agent-memories-recalled-per-turn" type="number" value={topK} onChange={setTopK} placeholder="10" canEdit={canEdit} />
+      </SettingsRow>
+      <SettingsRow
+        label="Active entries"
+        detail={memoriesLoading ? 'Counting…' : countWords.map(([n, one, many]) => `${n.toLocaleString()} ${n === 1 ? one : many}`).join(', ')}
+      >
+        <span className="tabular-nums text-[13px] text-brand-main-50">{memoriesLoading ? '' : memories.length.toLocaleString()}</span>
+        <Link to="/deployments/agents/$agentId/memory" params={{ agentId: agent.id }} className={SETTINGS_LINK}>
+          Inspect
+        </Link>
+      </SettingsRow>
+    </SettingsCard>
   )
 }
 
