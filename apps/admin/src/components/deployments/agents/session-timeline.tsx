@@ -110,14 +110,13 @@ import {
 } from '@/hooks/vault/use-providers'
 import { cn } from '@/lib/utils'
 import { PageViews } from '@/components/layout/shell/page-views'
-import { COMPOSER_CHIP } from '@/components/home/home-layout'
+import { COMPOSER_CHIP, COMPOSER_FRAME } from '@/components/home/home-layout'
 import {
   AGENT_SESSION_JSON_DOWNLOAD_EVENT,
   getAgentSessionJsonDownloadDetail,
   requestAgentSessionJsonDownload,
 } from './session-json-export-events'
 import {
-  ChatComposerFrame,
   ChatTranscript,
   ChatUserMessage,
 } from './chat-presentation'
@@ -4331,7 +4330,7 @@ export function SessionTimeline({
                         variant="outline"
                         size="sm"
                         onClick={() => handleTemplateSelect(tpl.slug, tpl.name)}
-                        className="gap-1.5 font-normal"
+                        className="h-auto min-h-8 gap-1.5 whitespace-normal py-1 text-left font-normal"
                       >
                         <Iconify.Icon
                           icon={tpl.icon}
@@ -4554,10 +4553,12 @@ export function SessionTimeline({
                   showInlineProviderSetup && (
                     <div className="mb-3">{inlineProviderSetupCard}</div>
                   )}
-                <ChatComposerFrame
+                {/* The home composer's frame. A plain div: ChatComposerFrame's
+                    focus ring is a box-shadow and would wipe es-floating's. */}
+                <div
                   className={cn(
-                    // The home composer's frame (home-layout COMPOSER_FRAME).
-                    'es-floating rounded-xl border-0 bg-brand-main-950 focus-within:outline-2 focus-within:outline-offset-0 focus-within:outline-brand-secondary-500/40 focus-within:ring-0',
+                    COMPOSER_FRAME,
+                    'relative',
                     isHitlMode && 'outline-1 outline-warning-border',
                   )}
                 >
@@ -4803,7 +4804,7 @@ export function SessionTimeline({
                       }
                     </div>
                   </div>
-                </ChatComposerFrame>
+                </div>
                 <div className="mt-2 px-1">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                     <div className="flex flex-wrap items-center gap-1">

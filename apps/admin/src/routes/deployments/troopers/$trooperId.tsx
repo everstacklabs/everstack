@@ -1068,14 +1068,14 @@ function TrooperSessionTab({ trooperId }: { trooperId: string }) {
       </div>
       <div className="shrink-0 border-t border-[var(--es-edge)]">
         <div className="mx-auto max-w-3xl px-4 py-3">
-          <div className={cn(COMPOSER_FRAME, 'relative bg-brand-main-950')}>
+          <div className={cn(COMPOSER_FRAME, 'relative')}>
             <textarea
               value={userInput}
               onChange={(e) => setUserInput(e.target.value)}
               onKeyDown={handleKeyDown}
               placeholder="Start an instance session..."
               rows={1}
-              className="max-h-32 w-full resize-none bg-transparent px-3 pb-1 pt-3 text-sm text-brand-main-50 outline-none scrollbar-thin placeholder:text-brand-main-400"
+              className="max-h-32 w-full resize-none bg-transparent px-3 pb-1 pt-3 text-sm text-brand-main-50 outline-none scrollbar-thin placeholder:text-brand-main-300"
               disabled={isStreaming}
             />
             <div className="flex items-center justify-between px-2 pb-2">

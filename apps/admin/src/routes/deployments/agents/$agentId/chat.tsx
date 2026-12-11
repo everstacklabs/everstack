@@ -184,7 +184,7 @@ function ChatView({
       </div>
       <div className="shrink-0 border-t border-[var(--es-edge)]">
         <div className="mx-auto max-w-3xl px-4 py-3">
-          <div className={cn(COMPOSER_FRAME, 'relative bg-brand-main-950')}>
+          <div className={cn(COMPOSER_FRAME, 'relative')}>
             <MentionComposerInput
               ref={composerRef}
               value={userInput}
