@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Code, ConnectError } from '@everstack/client'
 import {
@@ -7,26 +7,32 @@ import {
 } from '@everstack/proto/everstack/config/v1/config_service_pb'
 import {
   ConfirmPolicyChangeDialog,
-  PolicyCard,
-  PolicyFootnote,
-  PolicyGroup,
-  PolicyLoadProblemCard,
-  PolicyPageShell,
-  PolicySection,
   PolicyStaleNotice,
-  PolicyStatusRow,
-  PolicySwitchRow,
   ZeroRetentionEffects,
-  ZeroRetentionStatus,
   describePolicyLoadError,
   describePolicySaveError,
   describeZeroRetentionChange,
+  type PolicyLoadProblem,
 } from '@everstack/admin-core'
-import { Building2, Database, ExternalLink, Lock, Server } from '@everstack/ui'
-import { Loader, toast } from '@everstack/ui/components'
+import { Check, Database, ExternalLink, ShieldCheck } from '@everstack/ui'
+import { Button, toast } from '@everstack/ui/components'
+import { SkelLine, SkelRows } from '@everstack/ui/rows'
 import { useSession } from '@/hooks/auth'
 import { getDataRetention, updateDataRetention } from '@/server/gateway-config'
 import { getCloudOrganizationUrl, isCloudManaged } from '@/lib/cloud-mode'
+import {
+  CARD,
+  SETTINGS_LINK,
+  SettingsCard,
+  SettingsNote,
+  SettingsRow,
+} from '@/components/deployments/sandbox/settings-rows'
+import { ui } from '@everstack/ui'
+
+const { Switch } = ui
+
+const ZERO_RETENTION_INFO =
+  'Stop storing prompts, responses, agent history and files. The organization policy applies to every instance; this instance can add its own and never weaken the organization’s. Usage, billing and audit records are always kept.'
 
 type PendingChange = { scope: DataRetentionScope; enabled: boolean }
 
@@ -73,6 +79,20 @@ export function DataRetentionPage() {
   })
 
   if (sessionLoading || settings.isLoading)
+    return (
+      <RetentionFrame>
+        <div className={`${CARD} flex items-center gap-4 p-4`} role="status" aria-label="Loading data policies">
+          <span className="size-10 shrink-0 rounded-lg bg-[var(--es-skel)]" aria-hidden="true" />
+          <div className="min-w-0 flex-1 space-y-2">
+            <SkelLine className="w-56 max-w-full" />
+            <SkelLine className="h-2 w-80 max-w-full opacity-70" />
+          </div>
+        </div>
+        <SettingsCard id="zero-retention" title="Zero data retention" info={ZERO_RETENTION_INFO}>
+          <SkelRows count={2} label="Loading policies" bare lead="none" lines={2} trail="icon" />
+        </SettingsCard>
+      </RetentionFrame>
+    )
 
   // Only a failed first load replaces the page. A failed refresh keeps the
   // policy already on screen, so an open dialog and its error are not lost.
@@ -83,13 +103,13 @@ export function DataRetentionPage() {
         : new ConnectError('no organization', Code.FailedPrecondition),
     )
     return (
-      <PolicyPageShell>
-        <PolicyLoadProblemCard
+      <RetentionFrame>
+        <LoadProblem
           problem={problem}
           retrying={settings.isFetching}
           onRetry={orgId ? () => void settings.refetch() : undefined}
         />
-      </PolicyPageShell>
+      </RetentionFrame>
     )
   }
 
@@ -116,6 +136,130 @@ export function DataRetentionPage() {
       })
     : null
 
+  const locked = !policy.canManage || update.isPending
+
+  return (
+    <RetentionFrame>
+      <InstanceStatus policy={policy} />
+      {settings.isError && <PolicyStaleNotice />}
+
+      <SettingsCard id="zero-retention" title="Zero data retention" info={ZERO_RETENTION_INFO}>
+        {cloudManaged ? (
+          <SettingsRow
+            label="Whole organization"
+            detail={`Set for every instance in ${orgName} from organization settings.`}
+          >
+            <span className="text-[13px] text-brand-main-50">{orgOn ? 'On' : 'Off'}</span>
+            <a
+              href={getCloudOrganizationUrl('settings/data-policies', organization?.slug)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={`${SETTINGS_LINK} inline-flex items-center gap-1`}
+            >
+              Manage
+              <ExternalLink className="size-3" aria-hidden />
+            </a>
+          </SettingsRow>
+        ) : (
+          <SettingsRow
+            label="Whole organization"
+            labelFor="retention-organization"
+            detail={
+              <span id="retention-organization-description">
+                {`Every instance in ${orgName}, including ones created later.`}
+              </span>
+            }
+          >
+            <Switch
+              id="retention-organization"
+              aria-describedby="retention-organization-description"
+              checked={orgOn}
+              disabled={locked}
+              onCheckedChange={(enabled) => requestChange(DataRetentionScope.ORGANIZATION, enabled)}
+            />
+          </SettingsRow>
+        )}
+        {policy.instanceId && (
+          <SettingsRow
+            label="This instance"
+            labelFor="retention-instance"
+            detail={
+              <>
+                <span id="retention-instance-description" className="block">
+                  Stays on for this instance even if the organization policy is turned off.
+                </span>
+                {orgOn && (
+                  <span className="mt-1 flex items-center gap-1.5 text-brand-main-300">
+                    <Check className="size-3 shrink-0" aria-hidden />
+                    Already covered by the organization policy
+                  </span>
+                )}
+              </>
+            }
+          >
+            <Switch
+              id="retention-instance"
+              aria-describedby="retention-instance-description"
+              checked={instanceOn}
+              disabled={locked}
+              onCheckedChange={(enabled) => requestChange(DataRetentionScope.INSTANCE, enabled)}
+            />
+          </SettingsRow>
+        )}
+        {!policy.canManage && <SettingsNote>Only an organization owner can change these settings.</SettingsNote>}
+      </SettingsCard>
+
+      {/* Shared with the cloud app; its lists follow the gateway's allowlist. */}
+      <ZeroRetentionEffects subject="The instance" />
+
+      <ConfirmPolicyChangeDialog
+        open={change !== null}
+        enabling={pending?.enabled ?? false}
+        title={change?.title ?? ''}
+        description={change?.description ?? ''}
+        saving={update.isPending}
+        error={update.isError ? describePolicySaveError(update.error) : undefined}
+        onCancel={() => setPending(null)}
+        onConfirm={() => pending && update.mutate(pending)}
+      />
+    </RetentionFrame>
+  )
+}
+
+/** The page's scrolling frame: full width, padded to line up with the toolbar row. */
+function RetentionFrame({ children }: { children: ReactNode }) {
+  return (
+    <div className="h-full min-h-0 w-full flex-1 overflow-auto">
+      <div className="space-y-7 p-4 pb-10 md:p-6">{children}</div>
+    </div>
+  )
+}
+
+/** Replaces the page when no policy could be loaded at all. */
+function LoadProblem({
+  problem,
+  retrying,
+  onRetry,
+}: {
+  problem: PolicyLoadProblem
+  retrying: boolean
+  onRetry?: () => void
+}) {
+  const ProblemIcon = problem.icon
+  return (
+    <div role="alert" className="grid justify-items-center px-6 py-16 text-center">
+      <span className="es-control mb-3 grid size-9 place-items-center rounded-lg text-brand-main-300">
+        <ProblemIcon className="size-4" aria-hidden />
+      </span>
+      <p className="text-sm font-medium text-brand-main-50">{problem.title}</p>
+      <p className="mt-1 max-w-lg text-balance text-sm text-brand-main-200">{problem.detail}</p>
+      {problem.canRetry && onRetry && (
+        <Button variant="outline" className="mt-4" disabled={retrying} onClick={onRetry}>
+          {retrying ? 'Retrying…' : 'Try again'}
+        </Button>
+      )}
+    </div>
+  )
 }
 
 function InstanceStatus({ policy }: { policy: DataRetentionSettings }) {
@@ -131,15 +275,18 @@ function InstanceStatus({ policy }: { policy: DataRetentionSettings }) {
         : fromInstance
           ? 'Set by this instance’s own policy.'
           : 'Set by a policy on one of this organization’s instances.'
+  const StatusIcon = on ? ShieldCheck : Database
   return (
-    <ZeroRetentionStatus
-      on={on}
-      title={
-        on
-          ? 'Zero data retention is on for this instance'
-          : 'Standard retention'
-      }
-      detail={detail}
-    />
+    <section role="status" aria-label="Summary" className={`${CARD} flex flex-wrap items-center gap-x-4 gap-y-2 p-4`}>
+      <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-[var(--es-control-bg)] text-brand-main-300">
+        <StatusIcon className="size-4" aria-hidden="true" />
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="text-[15px] font-medium text-brand-main-50">
+          {on ? 'Zero data retention is on for this instance' : 'Standard retention'}
+        </p>
+        <p className="mt-0.5 text-xs text-brand-main-400">{detail}</p>
+      </div>
+    </section>
   )
 }
