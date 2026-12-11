@@ -62,17 +62,17 @@ export function EvalItemSheet({
         <SheetHeader className="w-full">
           <SheetTitle className="w-full">
             <div className="flex w-full items-center justify-between gap-3">
-              <div className="flex min-w-0 items-center gap-2 py-2.5 text-sm font-semibold text-white light:text-brand-main-50">
+              <div className="flex min-w-0 items-center gap-2 py-2.5 text-sm font-semibold text-brand-main-50">
                 <NavigationButtons
                   canGoPrevious={canGoPrevious}
                   canGoNext={canGoNext}
                   onPrevious={onPrevious}
                   onNext={onNext}
-                  previousLabel="Previous Item"
-                  nextLabel="Next Item"
+                  previousLabel="Previous item"
+                  nextLabel="Next item"
                   iconClassName="size-3"
                 />
-                <span className="text-white/70 text-xs font-mono light:text-black/70">
+                <span className="font-mono text-xs text-brand-main-200">
                   {item.id?.substring(0, 12)}...
                 </span>
               </div>
@@ -85,13 +85,13 @@ export function EvalItemSheet({
         <SheetBody className={evaluationSheetBodyClass}>
           <div className="space-y-4">
             {/* Overview */}
-            <div className="space-y-2 border-b border-dotted border-white/10 pb-4 light:border-black/10">
-              <h3 className="text-sm font-semibold text-white/80 light:text-black/80">
+            <div className="space-y-2 border-b border-[var(--es-edge)] pb-4">
+              <h3 className="text-[13px] font-medium text-brand-main-200">
                 Overview
               </h3>
               <div className="grid grid-cols-3 gap-3 text-sm">
                 <div className="space-y-1">
-                  <div className="text-white/50 text-xs light:text-black/50">
+                  <div className="text-xs text-brand-main-400">
                     Status
                   </div>
                   <Badge variant="secondary" className={status.className}>
@@ -99,37 +99,37 @@ export function EvalItemSheet({
                   </Badge>
                 </div>
                 <div className="space-y-1">
-                  <div className="text-white/50 text-xs light:text-black/50">
+                  <div className="text-xs text-brand-main-400">
                     Latency
                   </div>
-                  <div className="text-white/90 font-mono text-xs light:text-black/90">
+                  <div className="font-mono text-xs text-brand-main-100">
                     {item.latencyMs ? `${item.latencyMs}ms` : '-'}
                   </div>
                 </div>
                 <div className="space-y-1">
-                  <div className="text-white/50 text-xs light:text-black/50">
+                  <div className="text-xs text-brand-main-400">
                     Cost
                   </div>
-                  <div className="text-white/90 font-mono text-xs light:text-black/90">
+                  <div className="font-mono text-xs text-brand-main-100">
                     {item.cost ? `$${Number(item.cost).toFixed(4)}` : '-'}
                   </div>
                 </div>
                 {item.traceId && (
                   <div className="space-y-1">
-                    <div className="text-white/50 text-xs light:text-black/50">
+                    <div className="text-xs text-brand-main-400">
                       Trace ID
                     </div>
-                    <div className="text-white/90 font-mono text-xs break-all light:text-black/90">
+                    <div className="break-all font-mono text-xs text-brand-main-100">
                       {item.traceId}
                     </div>
                   </div>
                 )}
                 {item.datasetItemId && (
                   <div className="space-y-1">
-                    <div className="text-white/50 text-xs light:text-black/50">
-                      Dataset Item
+                    <div className="text-xs text-brand-main-400">
+                      Dataset item
                     </div>
-                    <div className="text-white/90 font-mono text-xs break-all light:text-black/90">
+                    <div className="break-all font-mono text-xs text-brand-main-100">
                       {item.datasetItemId}
                     </div>
                   </div>
@@ -139,9 +139,9 @@ export function EvalItemSheet({
 
             {/* Error */}
             {item.error && (
-              <div className="space-y-2 border-b border-dotted border-white/10 pb-4 light:border-black/10">
+              <div className="space-y-2 border-b border-[var(--es-edge)] pb-4">
                 <h3 className="text-sm font-semibold text-danger">Error</h3>
-                <pre className="text-xs text-danger bg-danger-surface p-3 rounded border border-danger-border whitespace-pre-wrap max-h-[150px] overflow-y-auto scrollbar-macos">
+                <pre className="max-h-[150px] overflow-y-auto whitespace-pre-wrap rounded-md border border-danger-border bg-danger-surface p-3 text-xs text-danger scrollbar-macos">
                   {item.error}
                 </pre>
               </div>
@@ -149,8 +149,8 @@ export function EvalItemSheet({
 
             {/* Scores */}
             {hasScores && (
-              <div className="space-y-2 border-b border-dotted border-white/10 pb-4 light:border-black/10">
-                <h3 className="text-sm font-semibold text-white/80 light:text-black/80">
+              <div className="space-y-2 border-b border-[var(--es-edge)] pb-4">
+                <h3 className="text-[13px] font-medium text-brand-main-200">
                   Scores
                 </h3>
                 <div className="grid grid-cols-3 gap-3">
@@ -169,19 +169,19 @@ export function EvalItemSheet({
                       return (
                         <div
                           key={name}
-                          className="bg-white/5 rounded-md p-3 border border-white/10 light:bg-black/5 light:border-black/10"
+                          className="rounded-md border border-[var(--es-edge)] bg-[var(--es-control-bg)] p-3"
                         >
-                          <div className="text-white/50 text-xs uppercase tracking-wide light:text-black/50">
+                          <div className="truncate text-xs text-brand-main-400">
                             {name}
                           </div>
                           <div
                             className={cn(
-                              'text-lg font-bold mt-1',
+                              'mt-1 text-lg font-semibold tabular-nums',
                               value === true
                                 ? 'text-success'
                                 : value === false
                                   ? 'text-danger'
-                                  : 'text-white light:text-brand-main-50',
+                                  : 'text-brand-main-50',
                             )}
                           >
                             {value === true
@@ -193,12 +193,12 @@ export function EvalItemSheet({
                                   : String(value)}
                           </div>
                           {reason && (
-                            <p className="text-[11px] text-white/40 mt-1.5 leading-relaxed light:text-black/40">
+                            <p className="mt-1.5 text-[11px] leading-relaxed text-brand-main-300">
                               {reason}
                             </p>
                           )}
                           {error && (
-                            <p className="text-[11px] text-danger/70 mt-1.5 leading-relaxed">
+                            <p className="mt-1.5 text-[11px] leading-relaxed text-danger">
                               {error}
                             </p>
                           )}
@@ -209,29 +209,29 @@ export function EvalItemSheet({
               </div>
             )}
 
-            {/* Token Usage */}
+            {/* Token usage */}
             {hasTokenUsage && (
-              <div className="space-y-2 border-b border-dotted border-white/10 pb-4 light:border-black/10">
-                <h3 className="text-sm font-semibold text-white/80 light:text-black/80">
-                  Token Usage
+              <div className="space-y-2 border-b border-[var(--es-edge)] pb-4">
+                <h3 className="text-[13px] font-medium text-brand-main-200">
+                  Token usage
                 </h3>
                 <div className="grid grid-cols-3 gap-3 text-sm">
                   {item.tokenUsage.prompt_tokens != null && (
                     <div className="space-y-1">
-                      <div className="text-white/50 text-xs light:text-black/50">
+                      <div className="text-xs text-brand-main-400">
                         Input
                       </div>
-                      <div className="text-white/90 font-mono light:text-black/90">
+                      <div className="font-mono text-brand-main-100">
                         {Number(item.tokenUsage.prompt_tokens).toLocaleString()}
                       </div>
                     </div>
                   )}
                   {item.tokenUsage.completion_tokens != null && (
                     <div className="space-y-1">
-                      <div className="text-white/50 text-xs light:text-black/50">
+                      <div className="text-xs text-brand-main-400">
                         Output
                       </div>
-                      <div className="text-white/90 font-mono light:text-black/90">
+                      <div className="font-mono text-brand-main-100">
                         {Number(
                           item.tokenUsage.completion_tokens,
                         ).toLocaleString()}
@@ -240,10 +240,10 @@ export function EvalItemSheet({
                   )}
                   {item.tokenUsage.total_tokens != null && (
                     <div className="space-y-1">
-                      <div className="text-white/50 text-xs light:text-black/50">
+                      <div className="text-xs text-brand-main-400">
                         Total
                       </div>
-                      <div className="text-white/90 font-mono light:text-black/90">
+                      <div className="font-mono text-brand-main-100">
                         {Number(item.tokenUsage.total_tokens).toLocaleString()}
                       </div>
                     </div>
@@ -253,12 +253,12 @@ export function EvalItemSheet({
             )}
 
             {/* Input */}
-            <div className="space-y-2 border-b border-dotted border-white/10 pb-4 light:border-black/10">
-              <h3 className="text-sm font-semibold text-white/80 light:text-black/80">
+            <div className="space-y-2 border-b border-[var(--es-edge)] pb-4">
+              <h3 className="text-[13px] font-medium text-brand-main-200">
                 Input
               </h3>
               {hasInput ? (
-                <div className="bg-white/5 p-3 rounded border border-white/10 overflow-x-auto max-h-[300px] overflow-y-auto scrollbar-macos light:bg-black/5 light:border-black/10">
+                <div className="max-h-[300px] overflow-auto rounded-md border border-[var(--es-edge)] bg-[var(--es-control-bg)] p-3 scrollbar-macos">
                   <JsonViewer
                     data={item.input}
                     collapsed={false}
@@ -266,19 +266,19 @@ export function EvalItemSheet({
                   />
                 </div>
               ) : (
-                <div className="text-xs text-white/40 italic light:text-black/40">
+                <div className="text-xs text-brand-main-400">
                   No input data
                 </div>
               )}
             </div>
 
             {/* Output */}
-            <div className="space-y-2 border-b border-dotted border-white/10 pb-4 light:border-black/10">
-              <h3 className="text-sm font-semibold text-white/80 light:text-black/80">
+            <div className="space-y-2 border-b border-[var(--es-edge)] pb-4">
+              <h3 className="text-[13px] font-medium text-brand-main-200">
                 Output
               </h3>
               {hasOutput ? (
-                <div className="bg-white/5 p-3 rounded border border-white/10 overflow-x-auto max-h-[300px] overflow-y-auto scrollbar-macos light:bg-black/5 light:border-black/10">
+                <div className="max-h-[300px] overflow-auto rounded-md border border-[var(--es-edge)] bg-[var(--es-control-bg)] p-3 scrollbar-macos">
                   <JsonViewer
                     data={item.output}
                     collapsed={false}
@@ -286,19 +286,19 @@ export function EvalItemSheet({
                   />
                 </div>
               ) : (
-                <div className="text-xs text-white/40 italic light:text-black/40">
+                <div className="text-xs text-brand-main-400">
                   No output data
                 </div>
               )}
             </div>
 
-            {/* Expected Output */}
+            {/* Expected output */}
             {hasExpectedOutput && (
               <div className="space-y-2 pb-4">
-                <h3 className="text-sm font-semibold text-white/80 light:text-black/80">
-                  Expected Output
+                <h3 className="text-[13px] font-medium text-brand-main-200">
+                  Expected output
                 </h3>
-                <div className="bg-white/5 p-3 rounded border border-white/10 overflow-x-auto max-h-[300px] overflow-y-auto scrollbar-macos light:bg-black/5 light:border-black/10">
+                <div className="max-h-[300px] overflow-auto rounded-md border border-[var(--es-edge)] bg-[var(--es-control-bg)] p-3 scrollbar-macos">
                   <JsonViewer
                     data={item.expectedOutput}
                     collapsed={false}
