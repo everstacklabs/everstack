@@ -61,7 +61,7 @@ export function TopNCard({
           {state === 'ready' &&
             totalGroups !== undefined &&
             Number(totalGroups) > rows.length && (
-              <span className="text-[10px] text-white/35 light:text-black/35">
+              <span className="text-[10px] text-brand-main-450">
                 {Number(totalGroups)} groups
               </span>
             )}
@@ -73,7 +73,7 @@ export function TopNCard({
           <WidgetError height={BODY_HEIGHT} onRetry={onRetry} />
         ) : state === 'empty' || rows.length === 0 ? (
           <div
-            className="flex items-center justify-center text-xs text-white/25 light:text-black/25"
+            className="flex items-center justify-center text-xs text-brand-main-450"
             style={{ height: BODY_HEIGHT }}
           >
             No data in this range
@@ -94,7 +94,7 @@ export function TopNCard({
                   className={cn(
                     'group relative w-full overflow-hidden rounded border border-white/5 bg-white/[0.025] px-2 py-2 text-left light:border-black/5 light:bg-black/[0.025]',
                     onRowClick &&
-                      'cursor-pointer transition-colors hover:border-brand-secondary-500/40 hover:bg-white/[0.05] light:hover:bg-black/[0.04]',
+                      'cursor-pointer transition-colors hover:bg-[var(--es-hover)]',
                   )}
                 >
                   <div
@@ -103,7 +103,7 @@ export function TopNCard({
                   />
                   <div className="relative flex items-center justify-between gap-3">
                     <div className="flex min-w-0 items-center gap-2">
-                      <span className="w-4 shrink-0 text-[10px] text-white/30 light:text-black/30">
+                      <span className="w-4 shrink-0 text-[10px] text-brand-main-450">
                         {index + 1}
                       </span>
                       {row.provider && (
@@ -115,7 +115,7 @@ export function TopNCard({
                           />
                         </span>
                       )}
-                      <span className="truncate font-mono text-xs text-white/85 light:text-black/85">
+                      <span className="truncate font-mono text-xs text-brand-main-100">
                         {labelFormatter ? labelFormatter(row.key) : row.key}
                       </span>
                     </div>

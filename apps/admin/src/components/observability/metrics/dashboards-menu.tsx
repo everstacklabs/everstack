@@ -78,6 +78,115 @@ export function DashboardsMenu({
   // While a dashboard is open no view tab is selected; the menu names it.
   const activeName = activeId ? (list.data?.dashboards ?? []).find((d) => d.id === activeId)?.name || 'Dashboard' : undefined
 
+  return (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            className={cn(QUIET_BUTTON, active && 'bg-[var(--es-press)] text-brand-main-50')}
+          >
+            <LayoutDashboard />
+            {activeName ? (
+              <span className="max-w-48 truncate" {...replayMask}>
+                {activeName}
+              </span>
+            ) : (
+              'Dashboards'
+            )}
+            <ChevronDown />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" sideOffset={6} className="w-72">
+          {list.isPending ? (
+            <DropdownMenuItem disabled>Loading dashboards...</DropdownMenuItem>
+          ) : list.isError ? (
+            <DropdownMenuItem
+              onSelect={(e) => {
+                e.preventDefault()
+                void list.refetch()
+              }}
+            >
+              Could not load dashboards. Retry
+            </DropdownMenuItem>
+          ) : own.length === 0 && others.length === 0 ? (
+            <DropdownMenuItem disabled>No dashboards yet</DropdownMenuItem>
+          ) : (
+            <>
+              {own.length > 0 && (
+                <>
+                  <DropdownMenuLabel className="text-xs text-brand-main-300">
+                    Your dashboards
+                  </DropdownMenuLabel>
+                  {own.map((d) => (
+                    <DashboardItem key={d.id} dashboard={d} active={d.id === activeId} onOpen={onOpen} />
+                  ))}
+                </>
+              )}
+              {others.length > 0 && (
+                <>
+                  {own.length > 0 && <DropdownMenuSeparator />}
+                  <DropdownMenuLabel className="text-xs text-brand-main-300">
+                    Shared by others
+                  </DropdownMenuLabel>
+                  {others.map((d) => (
+                    <DashboardItem key={d.id} dashboard={d} active={d.id === activeId} onOpen={onOpen} />
+                  ))}
+                </>
+              )}
+            </>
+          )}
+
+          {canCreate !== undefined && <DropdownMenuSeparator />}
+          {canCreate === false && (
+            <>
+              <div className="px-2 py-1.5 text-xs text-brand-main-300">{ENTERPRISE_NOTE}</div>
+              <DropdownMenuItem onSelect={() => openUpgrade(upgradeUrl)} className="text-xs">
+                See plans
+              </DropdownMenuItem>
+            </>
+          )}
+          {canCreate === true && (
+            <>
+              <DropdownMenuItem disabled={atCap} onSelect={() => setCreateMode({ kind: 'blank' })}>
+                <Plus className="size-3.5" />
+                New dashboard
+              </DropdownMenuItem>
+              {!active && (
+                <DropdownMenuItem
+                  disabled={atCap}
+                  onSelect={() => setCreateMode({ kind: 'tab', tab: activeTab })}
+                >
+                  <Copy className="size-3.5" />
+                  Save tab as dashboard
+                </DropdownMenuItem>
+              )}
+              {atCap && (
+                <div className="px-2 py-1.5 text-xs text-brand-main-300">
+                  You have {MAX_DASHBOARDS_PER_USER} dashboards, the most allowed. Delete one to add another.
+                </div>
+              )}
+            </>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+
+      <DashboardDetailsDialog
+        open={createMode !== null}
+        onOpenChange={(open) => !open && setCreateMode(null)}
+        heading={createMode?.kind === 'tab' ? 'Save tab as dashboard' : 'New dashboard'}
+        description={
+          createMode?.kind === 'tab'
+            ? `Copies the ${TAB_LABELS[createMode.tab]} widgets into a dashboard you can change. Only you can see it until you share it.`
+            : 'Starts empty. Only you can see it until you share it.'
+        }
+        submitLabel="Create"
+        initialName={createMode?.kind === 'tab' ? TAB_LABELS[createMode.tab] : ''}
+        pending={create.isPending}
+        onSubmit={(values) => void submitCreate(values)}
+      />
+    </>
+  )
 }
 
 function DashboardItem({
@@ -92,7 +201,7 @@ function DashboardItem({
   return (
     <DropdownMenuItem
       onSelect={() => onOpen(dashboard.id)}
-      className={cn('justify-between gap-2', active && 'bg-brand-secondary-600/20 text-brand-secondary-300')}
+      className={cn('justify-between gap-2', active && 'bg-[var(--es-press)] text-brand-main-50')}
     >
       <span className="min-w-0 truncate">{dashboard.name}</span>
       {dashboard.canEdit && dashboard.shared && (

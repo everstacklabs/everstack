@@ -76,7 +76,7 @@ export function MetricsTableCard({
         <div className="mb-2 flex items-center justify-between gap-3">
           <WidgetTitle title={title} info={info} />
           {state === 'ready' && totalGroups !== undefined && totalGroups > rows.length && (
-            <span className="shrink-0 text-[10px] text-white/35 light:text-black/35">
+            <span className="shrink-0 text-[10px] text-brand-main-450">
               Top {rows.length} of {totalGroups}
             </span>
           )}
@@ -88,7 +88,7 @@ export function MetricsTableCard({
           <WidgetError height={bodyHeight} onRetry={onRetry} />
         ) : state === 'empty' || rows.length === 0 ? (
           <div
-            className="flex items-center justify-center text-xs text-white/25 light:text-black/25"
+            className="flex items-center justify-center text-xs text-brand-main-450"
             style={{ height: bodyHeight }}
           >
             No data in this range
@@ -98,7 +98,7 @@ export function MetricsTableCard({
             <Table className="text-xs">
               <TableHeader className="[&_tr]:border-b-white/5 light:[&_tr]:border-b-black/5">
                 <TableRow className="bg-transparent hover:bg-transparent light:bg-transparent">
-                  <TableHead className="h-8 w-full max-w-0 px-2 text-[11px] font-normal text-white/45 light:text-black/45">
+                  <TableHead className="h-8 w-full max-w-0 px-2 text-[11px] font-normal text-brand-main-400">
                     {keyLabel}
                   </TableHead>
                   {metrics.map((m) => {
@@ -120,8 +120,8 @@ export function MetricsTableCard({
                             className={cn(
                               'inline-flex items-center gap-1 whitespace-nowrap text-[11px] font-normal transition-colors',
                               active
-                                ? 'text-white/85 light:text-black/85'
-                                : 'text-white/45 hover:text-white/75 light:text-black/45 light:hover:text-black/75',
+                                ? 'text-brand-main-100'
+                                : 'text-brand-main-400 hover:text-brand-main-200',
                             )}
                           >
                             {active && <Arrow className="size-3" />}
@@ -144,7 +144,7 @@ export function MetricsTableCard({
                       className={cn(
                         'group border-b-white/5 bg-transparent light:border-b-black/5 light:bg-transparent',
                         onRowClick
-                          ? 'cursor-pointer hover:bg-white/[0.04] light:hover:bg-black/[0.03]'
+                          ? 'cursor-pointer hover:bg-[var(--es-hover)]'
                           : 'hover:bg-transparent',
                       )}
                     >
@@ -155,7 +155,7 @@ export function MetricsTableCard({
                               <ProviderDisplay providerName={provider} isActive={false} size="sm" />
                             </span>
                           )}
-                          <span className="truncate font-mono text-white/85 light:text-black/85">
+                          <span className="truncate font-mono text-brand-main-100">
                             {rowLabel(row.key)}
                           </span>
                         </div>
@@ -183,7 +183,7 @@ export function MetricsTableCard({
                       })}
                       {onRowClick && (
                         <TableCell className="w-6 px-0 text-right">
-                          <DrillIcon className="ml-auto size-3.5 text-white/0 transition-colors group-hover:text-white/50 light:group-hover:text-black/50" />
+                          <DrillIcon className="ml-auto size-3.5 text-transparent transition-colors group-hover:text-brand-main-300" />
                         </TableCell>
                       )}
                     </TableRow>
