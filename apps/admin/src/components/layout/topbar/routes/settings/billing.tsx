@@ -4,6 +4,4 @@ export const SettingsBillingActions: ActionGroup[] = [
     {
         title: 'Billing',
     },
-    {
-    }
 ]
