@@ -1,44 +1,57 @@
 import { NotificationTargetSheet } from '@/components/observability/alerts/destination-sheet'
 import { useNotificationTargets, useTestNotificationTarget } from '@/hooks/observability/use-alerts'
-import { toast } from '@everstack/ui/components'
+import { useGitHubInstallations } from '@/hooks/integrations/use-github'
+import { Button, toast } from '@everstack/ui/components'
 import type { NotificationTarget } from '@/server/alerts'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { useEffect, useMemo, useState } from 'react'
 import { ui } from '@everstack/ui'
-import { Iconify } from '@everstack/ui/icons'
+import { RuleIcon, SkelLine, SkelRows } from '@everstack/ui/rows'
 import { cn } from '@/lib/utils'
 import { GitHubIntegration } from '@/components/settings/integrations/github-integration'
 import { integrationsCatalog, type IntegrationCatalogItem } from '@/components/settings/integrations/integrations-catalog'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PageViews } from '@/components/layout/shell/page-views'
+import { FilterChips, FilterMenu, ToolbarSearch, type FilterDimension } from '@/components/layout/shell/toolbar-controls'
+import {
+    CARD,
+    SETTINGS_LINK,
+    SettingsCard,
+    SettingsNote,
+    SettingsRow,
+} from '@/components/deployments/sandbox/settings-rows'
+import { restorePageMemory, searchNamesAny, useRememberPage } from '@/lib/page-memory'
+import { replayMask } from '@/lib/replay-privacy'
 import { z } from 'zod'
-import { Icon } from '@iconify/react'
+
+const INTEGRATION_VIEWS = ['all', 'available', 'planned'] as const
+type IntegrationView = (typeof INTEGRATION_VIEWS)[number]
+
+const integrationsSearchSchema = z.object({
+    integration: z.string().optional(),
+    view: z.enum(INTEGRATION_VIEWS).optional().catch(undefined),
+    category: z.string().optional().catch(undefined),
+    search: z.string().optional().catch(undefined),
+})
+
+/** Only the view is remembered; a search or a category is a one-off. */
+const MEMORY_KEYS = ['view'] as const
+
+const restoreView = restorePageMemory('settings-integrations', MEMORY_KEYS, (s) => integrationsSearchSchema.safeParse(s).success)
 
 export const Route = createFileRoute('/settings/integrations')({
     component: IntegrationsPage,
-    validateSearch: z.object({
-        integration: z.string().optional(),
-    }),
+    validateSearch: integrationsSearchSchema,
+    // A link to one integration opens it in the full list; a remembered view
+    // could hide it and close its sheet.
+    beforeLoad: (ctx) => {
+        if (searchNamesAny(ctx.location.searchStr, ['integration'])) return
+        restoreView(ctx)
+    },
 })
 
-const {
-    Card,
-    CardContent,
-    Input,
-    Button,
-    Badge,
-    Sheet,
-    SheetContent,
-    SheetHeader,
-    SheetBody,
-    SheetTitle,
-} = ui
-
-type IntegrationFilter = 'all' | 'available' | 'coming_soon'
-
-const FILTER_OPTIONS: { value: IntegrationFilter; label: string; icon: string }[] = [
-    { value: 'all', label: 'All', icon: 'lucide:layout-grid' },
-    { value: 'available', label: 'Available', icon: 'lucide:plug-zap' },
-    { value: 'coming_soon', label: 'Coming Soon', icon: 'lucide:clock-3' },
-]
+const { Sheet, SheetContent, SheetHeader, SheetBody, SheetTitle, SheetDescription } = ui
 
 const STATUS_ORDER = {
     live: 0,
@@ -46,94 +59,57 @@ const STATUS_ORDER = {
     coming_soon: 2,
 } as const
 
-const PAGE_SIZE = 12
+function searchable(integration: IntegrationCatalogItem) {
+    return [
+        integration.name,
+        integration.category,
+        integration.description,
+        ...integration.capabilities,
+        ...integration.keywords,
+    ]
+        .join(' ')
+        .toLowerCase()
+}
 
-const STATUS_META: Record<
-    IntegrationCatalogItem['status'],
-    { label: string; className: string }
-> = {
-    live: {
-        label: 'Available',
-        className: 'border-success-border bg-success-surface text-success',
-    },
-    beta: {
-        label: 'Beta',
-        className: 'border-info-border bg-info-surface text-info',
-    },
-    coming_soon: {
-        label: 'Planned',
-        className: 'border-brand-main-500/40 bg-brand-main-700/20 text-white/40 light:text-black/40',
-    },
+function plural(count: number, word: string) {
+    return `${count} ${word}${count === 1 ? '' : 's'}`
 }
 
 function IntegrationsPage() {
     const { data: targets, isLoading: loadingTargets, error: targetsError } = useNotificationTargets()
+    const github = useGitHubInstallations()
     const testDestination = useTestNotificationTarget()
     const [editTarget, setEditTarget] = useState<NotificationTarget>()
     const [addingDestination, setAddingDestination] = useState(false)
     const search = Route.useSearch()
     const navigate = Route.useNavigate()
-    const [query, setQuery] = useState('')
-    const [filter, setFilter] = useState<IntegrationFilter>('all')
-    const [category, setCategory] = useState<string>('all')
+    useRememberPage('settings-integrations', { view: search.view }, MEMORY_KEYS)
+    const view: IntegrationView = search.view ?? 'all'
+    const category = search.category
+    const query = (search.search ?? '').trim().toLowerCase()
+    const update = (patch: Partial<z.infer<typeof integrationsSearchSchema>>) =>
+        navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true })
 
     const categoryOptions = useMemo(
-        () => ['all', ...Array.from(new Set(integrationsCatalog.map((integration) => integration.category)))],
+        () => Array.from(new Set(integrationsCatalog.map((integration) => integration.category))),
         []
     )
 
-    const summary = useMemo(() => {
-        let available = 0
-        let comingSoon = 0
+    // Search and category narrow every view; the views split what is left.
+    const narrowed = useMemo(
+        () =>
+            integrationsCatalog
+                .filter((integration) => {
+                    if (category && integration.category !== category) return false
+                    return !query || searchable(integration).includes(query)
+                })
+                .sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || a.name.localeCompare(b.name)),
+        [category, query]
+    )
+    const planned = narrowed.filter((integration) => integration.status === 'coming_soon')
+    const available = narrowed.filter((integration) => integration.status !== 'coming_soon')
+    const filteredIntegrations = view === 'available' ? available : view === 'planned' ? planned : narrowed
 
-        for (const integration of integrationsCatalog) {
-            if (integration.status === 'coming_soon') {
-                comingSoon += 1
-                continue
-            }
-            available += 1
-        }
-
-        return {
-            total: integrationsCatalog.length,
-            available,
-            comingSoon,
-            categories: categoryOptions.length - 1,
-        }
-    }, [categoryOptions.length])
-
-    const filteredIntegrations = useMemo(() => {
-        const search = query.trim().toLowerCase()
-
-        return integrationsCatalog
-            .filter((integration) => {
-                if (filter === 'available' && integration.status === 'coming_soon') return false
-                if (filter === 'coming_soon' && integration.status !== 'coming_soon') return false
-                if (category !== 'all' && integration.category !== category) return false
-
-                if (!search) return true
-
-                const searchable = [
-                    integration.name,
-                    integration.category,
-                    integration.description,
-                    ...integration.capabilities,
-                    ...integration.keywords,
-                ]
-                    .join(' ')
-                    .toLowerCase()
-
-                return searchable.includes(search)
-            })
-            .sort(
-                (a, b) =>
-                    STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || a.name.localeCompare(b.name)
-            )
-    }, [category, filter, query])
-
-    const activeQuery = query.trim()
-    const hasActiveFilters = filter !== 'all' || category !== 'all' || activeQuery.length > 0
-    const [visibleCount, setVisibleCount] = useState(PAGE_SIZE)
     const selectedIntegrationId = search.integration ?? null
     const selectedIntegration = useMemo(
         () => integrationsCatalog.find((integration) => integration.id === selectedIntegrationId) ?? null,
@@ -150,16 +126,6 @@ function IntegrationsPage() {
         })
     }
 
-    const visibleIntegrations = useMemo(
-        () => filteredIntegrations.slice(0, visibleCount),
-        [filteredIntegrations, visibleCount]
-    )
-    const hasMore = filteredIntegrations.length > visibleCount
-
-    useEffect(() => {
-        setVisibleCount(PAGE_SIZE)
-    }, [query, filter, category])
-
     useEffect(() => {
         if (!selectedIntegrationId) return
         if (filteredIntegrations.some((integration) => integration.id === selectedIntegrationId)) return
@@ -173,15 +139,6 @@ function IntegrationsPage() {
         })
     }, [filteredIntegrations, navigate, selectedIntegrationId])
 
-    useEffect(() => {
-        if (!selectedIntegrationId) return
-
-        const index = filteredIntegrations.findIndex((integration) => integration.id === selectedIntegrationId)
-        if (index < 0 || index < visibleCount) return
-
-        setVisibleCount(Math.max(PAGE_SIZE, index + 1))
-    }, [filteredIntegrations, selectedIntegrationId, visibleCount])
-
     const openDetail = (integrationId: string) => {
         setSelectedIntegration(integrationId)
     }
@@ -191,265 +148,132 @@ function IntegrationsPage() {
         setSelectedIntegration(undefined)
     }
 
-    const showMore = () => {
-        setVisibleCount((current) => Math.min(current + PAGE_SIZE, filteredIntegrations.length))
-    }
+    const resetFilters = () => update({ search: undefined, category: undefined, view: undefined })
 
-    const showLess = () => {
-        setVisibleCount(PAGE_SIZE)
-        if (typeof window !== 'undefined') {
-            window.requestAnimationFrame(() => {
-                window.scrollTo({ top: 0, behavior: 'smooth' })
-            })
-        }
-    }
+    const dimensions: FilterDimension[] = [
+        {
+            key: 'category',
+            label: 'Category',
+            value: category,
+            options: categoryOptions.map((option) => ({
+                value: option,
+                label: option,
+                count: integrationsCatalog.filter((integration) => integration.category === option).length,
+            })),
+            onChange: (value) => update({ category: value }),
+        },
+    ]
 
-    const resetFilters = () => {
-        setQuery('')
-        setFilter('all')
-        setCategory('all')
-    }
-
-    const getFilterCount = (value: IntegrationFilter) => {
-        switch (value) {
-            case 'available':
-                return summary.available
-            case 'coming_soon':
-                return summary.comingSoon
-            default:
-                return summary.total
-        }
-    }
+    const destinationsFor = (integration: IntegrationCatalogItem) =>
+        targets?.filter((target) => target.targetType === integration.targetType) ?? []
 
     return (
         <div className="flex h-full w-full flex-col">
-            <div className="flex-1 space-y-4 overflow-y-auto p-8 px-60 mx-auto w-full">
+            <PageToolbar>
+                <PageViews<IntegrationView>
+                    label="Integration views"
+                    value={view}
+                    onChange={(value) => update({ view: value === 'all' ? undefined : value })}
+                    tabs={[
+                        { key: 'all', label: 'All', count: narrowed.length },
+                        { key: 'available', label: 'Available', count: available.length },
+                        { key: 'planned', label: 'Planned', count: planned.length },
+                    ]}
+                />
+                <span className="ml-auto" />
+                <FilterMenu dimensions={dimensions} />
+                <ToolbarSearch
+                    label="Search integrations"
+                    placeholder="Search integrations"
+                    value={search.search ?? ''}
+                    onChange={(q) => update({ search: q || undefined })}
+                    className="max-md:w-auto max-md:min-w-28 max-md:flex-1"
+                />
+            </PageToolbar>
 
-                {/* ── Metric cards ── */}
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-                    <Card className="border-brand-main-600 bg-brand-main-900/50 rounded">
-                        <CardContent>
-                            <div className="flex items-center justify-between gap-2">
-                                <div className="flex items-center gap-2 min-w-0">
-                                    <div className="p-1.5 rounded bg-brand-secondary-600/20 border border-brand-secondary-500/30">
-                                        <Icon icon="lucide:plug-zap" className="size-4 text-brand-secondary-300" />
-                                    </div>
-                                    <div className="text-xs text-white uppercase tracking-wide light:text-brand-main-50">Available</div>
-                                </div>
-                                <div className="text-sm font-semibold text-white light:text-brand-main-50">{summary.available}</div>
-                            </div>
-                        </CardContent>
-                    </Card>
-                    <Card className="border-brand-main-600 bg-brand-main-900/50 rounded">
-                        <CardContent>
-                            <div className="flex items-center justify-between gap-2">
-                                <div className="flex items-center gap-2 min-w-0">
-                                    <div className="p-1.5 rounded bg-brand-secondary-600/20 border border-brand-secondary-500/30">
-                                        <Icon icon="lucide:clock-3" className="size-4 text-brand-secondary-300" />
-                                    </div>
-                                    <div className="text-xs text-white uppercase tracking-wide light:text-brand-main-50">Planned</div>
-                                </div>
-                                <div className="text-sm font-semibold text-white light:text-brand-main-50">{summary.comingSoon}</div>
-                            </div>
-                        </CardContent>
-                    </Card>
-                    <Card className="border-brand-main-600 bg-brand-main-900/50 rounded">
-                        <CardContent>
-                            <div className="flex items-center justify-between gap-2">
-                                <div className="flex items-center gap-2 min-w-0">
-                                    <div className="p-1.5 rounded bg-brand-secondary-600/20 border border-brand-secondary-500/30">
-                                        <Icon icon="lucide:folder" className="size-4 text-brand-secondary-300" />
-                                    </div>
-                                    <div className="text-xs text-white uppercase tracking-wide light:text-brand-main-50">Categories</div>
-                                </div>
-                                <div className="text-sm font-semibold text-white light:text-brand-main-50">{summary.categories}</div>
-                            </div>
-                        </CardContent>
-                    </Card>
-                    <Card className="border-brand-main-600 bg-brand-main-900/50 rounded">
-                        <CardContent>
-                            <div className="flex items-center justify-between gap-2">
-                                <div className="flex items-center gap-2 min-w-0">
-                                    <div className="p-1.5 rounded bg-brand-secondary-600/20 border border-brand-secondary-500/30">
-                                        <Icon icon="lucide:blocks" className="size-4 text-brand-secondary-300" />
-                                    </div>
-                                    <div className="text-xs text-white uppercase tracking-wide light:text-brand-main-50">Total</div>
-                                </div>
-                                <div className="text-sm font-semibold text-white light:text-brand-main-50">{summary.total}</div>
-                            </div>
-                        </CardContent>
-                    </Card>
-                </div>
+            <FilterChips dimensions={dimensions} className="px-4 py-2 es-rule-b" />
 
-                {/* ── Filters ── */}
-                <div className="space-y-3">
-                    <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-                        <div className="relative w-full lg:max-w-xl">
-                            <Iconify.Icon icon="lucide:search" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-white/30 light:text-black/30" />
-                            <Input
-                                value={query}
-                                onChange={(event) => setQuery(event.target.value)}
-                                placeholder="Search integrations, capabilities, or providers..."
-                                className="h-9 border-brand-main-600 bg-brand-main-800 pl-9 pr-9 text-sm text-white placeholder:text-white/25 light:text-brand-main-50 light:placeholder:text-black/25"
-                            />
-                            {activeQuery ? (
-                                <button
-                                    type="button"
-                                    aria-label="Clear search"
-                                    onClick={() => setQuery('')}
-                                    className="absolute right-3 top-1/2 -translate-y-1/2 text-white/30 transition-colors hover:text-white/60 light:text-black/30 light:hover:text-black/60"
-                                >
-                                    <Iconify.Icon icon="lucide:x" className="h-4 w-4" />
-                                </button>
-                            ) : null}
-                        </div>
-                        <div className="flex items-center gap-2">
-                            <Badge variant="outline" className="border-brand-main-600 bg-brand-main-800/50 text-white/60 light:text-black/60">
-                                {filteredIntegrations.length} result{filteredIntegrations.length === 1 ? '' : 's'}
-                            </Badge>
-                            {hasActiveFilters ? (
-                                <Button variant="outline" size="sm" onClick={resetFilters}>
-                                    <Iconify.Icon icon="lucide:rotate-ccw" className="mr-1 h-4 w-4" />
-                                    Reset
-                                </Button>
-                            ) : null}
-                        </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                        {FILTER_OPTIONS.map((option) => (
-                            <button
-                                type="button"
-                                key={option.value}
-                                onClick={() => setFilter(option.value)}
-                                className={cn(
-                                    'inline-flex items-center gap-2 rounded border px-2.5 py-1 text-xs font-medium transition-colors',
-                                    filter === option.value
-                                        ? 'border-brand-main-400 bg-brand-main-800/60 text-white light:text-brand-main-50'
-                                        : 'border-brand-main-600 bg-brand-main-800/30 text-white/45 hover:border-brand-main-500 hover:text-white/60 light:text-black/45 light:hover:text-black/60'
-                                )}
-                            >
-                                <Iconify.Icon icon={option.icon} className="h-3.5 w-3.5" />
-                                {option.label}
-                                <span className="rounded-sm bg-black/25 px-1.5 py-0.5 text-[10px]">
-                                    {getFilterCount(option.value)}
-                                </span>
-                            </button>
-                        ))}
-
-                        <span className="mx-1 h-4 w-px bg-brand-main-600" />
-
-                        {categoryOptions.map((option) => (
-                            <button
-                                type="button"
-                                key={option}
-                                onClick={() => setCategory(option)}
-                                className={cn(
-                                    'inline-flex items-center rounded border px-2.5 py-1 text-xs transition-colors',
-                                    category === option
-                                        ? 'border-brand-main-400 bg-brand-main-800/60 text-white light:text-brand-main-50'
-                                        : 'border-brand-main-600 bg-brand-main-800/30 text-white/45 hover:border-brand-main-500 hover:text-white/60 light:text-black/45 light:hover:text-black/60'
-                                )}
-                            >
-                                {option === 'all' ? 'All categories' : option}
-                            </button>
-                        ))}
-                    </div>
-
-                    {hasActiveFilters ? (
-                        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-brand-main-600 bg-brand-main-800/30 px-3 py-2">
-                            <span className="text-[11px] uppercase tracking-wide text-white/30 light:text-black/30">Active Filters</span>
-                            {activeQuery ? (
-                                <Badge variant="outline" className="border-brand-main-600 bg-brand-main-800/40 text-white/60 light:text-black/60">
-                                    Search: {activeQuery}
-                                </Badge>
-                            ) : null}
-                            {filter !== 'all' ? (
-                                <Badge variant="outline" className="border-brand-main-600 bg-brand-main-800/40 text-white/60 light:text-black/60">
-                                    Status: {FILTER_OPTIONS.find((option) => option.value === filter)?.label}
-                                </Badge>
-                            ) : null}
-                            {category !== 'all' ? (
-                                <Badge variant="outline" className="border-brand-main-600 bg-brand-main-800/40 text-white/60 light:text-black/60">
-                                    Category: {category}
-                                </Badge>
-                            ) : null}
-                        </div>
-                    ) : null}
-                </div>
-
-                {/* ── Integration grid ── */}
+            <div className="min-h-0 flex-1 overflow-auto">
                 {filteredIntegrations.length === 0 ? (
-                    <div className="rounded-lg border border-dashed border-brand-main-600 bg-brand-main-900/40 py-12 text-center">
-                        <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-full border border-brand-main-600 bg-brand-main-800/60">
-                            <Iconify.Icon icon="lucide:search-x" className="h-5 w-5 text-white/45 light:text-black/45" />
-                        </div>
-                        <p className="text-sm font-medium text-white/80 light:text-black/80">No integrations match your filters</p>
-                        <p className="mt-1 text-sm text-white/45 light:text-black/45">
-                            Try broadening the search, or clear filters to view the full catalog.
-                        </p>
-                        {hasActiveFilters ? (
-                            <Button variant="outline" size="sm" className="mt-4" onClick={resetFilters}>
-                                Clear all filters
+                    <ListEmpty
+                        icon="lucide:search"
+                        title="No integrations match"
+                        action={
+                            <Button variant="outline" onClick={resetFilters}>
+                                Clear search and filters
                             </Button>
-                        ) : null}
-                    </div>
+                        }
+                    />
                 ) : (
-                    <div className="space-y-4">
-                        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                            {visibleIntegrations.map((integration) => (
-                                <button
+                    <ul aria-label="Integrations">
+                        {filteredIntegrations.map((integration) => {
+                            let state: React.ReactNode
+                            let action = 'View'
+                            if (integration.type === 'alert_destination') {
+                                const count = destinationsFor(integration).length
+                                action = count > 0 ? 'Manage' : 'Connect'
+                                state = loadingTargets
+                                    ? null
+                                    : targetsError
+                                        ? 'Couldn’t check destinations'
+                                        : count > 0
+                                            ? plural(count, 'destination')
+                                            : 'Not set up'
+                            } else if (integration.type === 'github') {
+                                const count = github.data?.length ?? 0
+                                action = count > 0 ? 'Manage' : 'Connect'
+                                state = github.isLoading
+                                    ? null
+                                    : github.isError
+                                        ? 'Couldn’t check connections'
+                                        : count > 0
+                                            ? `Connected to ${plural(count, 'account')}`
+                                            : 'Not connected'
+                            } else {
+                                state = 'Planned'
+                            }
+                            const beta = integration.status === 'beta'
+                            return (
+                                <li
                                     key={integration.id}
-                                    type="button"
                                     onClick={() => openDetail(integration.id)}
                                     className={cn(
-                                        'group rounded-lg border border-brand-main-600 bg-brand-main-800/50 p-3 text-left transition-colors hover:bg-brand-main-800/70',
-                                        selectedIntegration?.id === integration.id
-                                            ? 'border-brand-main-400 bg-brand-main-800/70'
-                                            : ''
+                                        'flex cursor-pointer items-center gap-3 px-4 py-3 es-rule-b transition-colors hover:bg-[var(--es-hover)]',
+                                        selectedIntegration?.id === integration.id && 'bg-[var(--es-press)]'
                                     )}
                                 >
-                                    <div className="flex min-w-0 items-center justify-between gap-2">
-                                        <div className="flex min-w-0 items-center gap-2.5">
-                                            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded border border-brand-main-600 bg-brand-main-800/60">
-                                                <Iconify.Icon icon={integration.icon} className="h-4 w-4 text-white light:text-brand-main-50" />
-                                            </div>
-                                            <p className="truncate text-sm font-medium text-white light:text-brand-main-50">{integration.name}</p>
-                                        </div>
-                                        <Badge className={cn('shrink-0', STATUS_META[integration.status].className)}>
-                                            {integration.type === 'alert_destination' && targets?.some(t => t.targetType === integration.targetType) ? 'Configured' : STATUS_META[integration.status].label}
-                                        </Badge>
+                                    <RuleIcon icon={integration.icon} />
+                                    <div className="min-w-0 flex-1">
+                                        <p className="truncate text-sm font-medium text-brand-main-50">
+                                            {integration.name}
+                                            {beta && <span className="ml-2 text-xs font-normal text-brand-main-400">Beta</span>}
+                                        </p>
+                                        {state === null ? (
+                                            <SkelLine className="mt-1.5 h-2 w-40 max-w-full opacity-70" />
+                                        ) : (
+                                            <p className="mt-0.5 truncate text-xs text-brand-main-400">
+                                                <span className="text-brand-main-200">{state}</span>
+                                                {' · '}
+                                                {integration.description}
+                                            </p>
+                                        )}
                                     </div>
-                                    <p className="mt-2 h-8 overflow-hidden text-[11px] leading-4 text-white/45 light:text-black/45">
-                                        {integration.description}
-                                    </p>
-                                    <div className="mt-2 flex items-center justify-between gap-2">
-                                        <span className="truncate rounded border border-brand-main-700 bg-brand-main-800/40 px-1.5 py-0.5 text-[10px] text-white/60 light:text-black/60">
-                                            {integration.category}
-                                        </span>
-                                        <span className="inline-flex items-center gap-1 text-[10px] text-white/30 group-hover:text-white/60 light:text-black/30 light:group-hover:text-black/60">
-                                            {integration.type === 'alert_destination' ? 'Configure' : `${integration.capabilities.length} capabilities`}
-                                            <Iconify.Icon icon="lucide:chevron-right" className="h-3 w-3" />
-                                        </span>
-                                    </div>
-                                </button>
-                            ))}
-                        </div>
-
-                        {filteredIntegrations.length > PAGE_SIZE ? (
-                            <div className="flex justify-center gap-2">
-                                {hasMore ? (
-                                    <Button variant="outline" size="sm" onClick={showMore}>
-                                        Show more
+                                    <span className="hidden shrink-0 text-xs text-brand-main-400 md:inline">{integration.category}</span>
+                                    <Button
+                                        size="sm"
+                                        variant="outline"
+                                        onClick={(event) => {
+                                            event.stopPropagation()
+                                            openDetail(integration.id)
+                                        }}
+                                    >
+                                        {action}
+                                        <span className="sr-only"> {integration.name}</span>
                                     </Button>
-                                ) : (
-                                    <Button variant="outline" size="sm" onClick={showLess}>
-                                        Show less
-                                    </Button>
-                                )}
-                            </div>
-                        ) : null}
-                    </div>
+                                </li>
+                            )
+                        })}
+                    </ul>
                 )}
             </div>
 
@@ -457,34 +281,60 @@ function IntegrationsPage() {
                 <SheetContent side="right" className="w-full sm:max-w-4xl max-h-[100vh] overflow-y-auto scrollbar-macos">
                     <SheetHeader>
                         <SheetTitle className="text-base">
-                            {selectedIntegration ? `${selectedIntegration.name} Integration` : 'Integration'}
+                            {selectedIntegration ? `${selectedIntegration.name} integration` : 'Integration'}
                         </SheetTitle>
-                        <ui.SheetDescription className="sr-only">{selectedIntegration?.description}</ui.SheetDescription>
+                        <SheetDescription className="sr-only">{selectedIntegration?.description}</SheetDescription>
                     </SheetHeader>
                     <SheetBody className="py-4">
                         {selectedIntegration?.type === 'alert_destination' ? (
                             <div className="space-y-5">
-                                <p className="text-sm text-brand-main-200">{selectedIntegration.description}</p>
-                                <div className="space-y-2">
-                                    <h3 className="text-sm font-semibold">Alert destinations</h3>
-                                    {targetsError ? <p role="alert">Could not load destinations.</p> : loadingTargets ? <p>Loading destinations…</p> :
-                                        targets?.some(t => t.targetType === selectedIntegration.targetType) ?
-                                            targets.filter(t => t.targetType === selectedIntegration.targetType).map(t => (
-                                                <div key={t.id} className="flex items-center gap-2 rounded-md border border-brand-main-600 px-3 py-2">
-                                                    <button type="button" onClick={() => setEditTarget(t)} className="min-w-0 flex-1 text-left text-sm">
-                                                        <span className="block truncate font-medium">{t.name}</span>
-                                                        <span className="text-xs text-brand-main-300">{t.enabled ? 'Enabled' : 'Off'}</span>
-                                                    </button>
-                                                    <Button size="sm" variant="outline" disabled={testDestination.isPending}
-                                                        onClick={() => testDestination.mutate(t.id, {
-                                                            onSuccess: result => result.success ? toast.success('Test delivered') : toast.error(result.message),
+                                <IntegrationSummary integration={selectedIntegration} />
+                                <SettingsCard
+                                    id="alert-destinations"
+                                    title="Alert destinations"
+                                    action={
+                                        <Button size="sm" onClick={() => setAddingDestination(true)}>
+                                            Add {selectedIntegration.name} destination
+                                        </Button>
+                                    }
+                                >
+                                    {targetsError ? (
+                                        <SettingsNote tone="bad">Couldn’t load destinations.</SettingsNote>
+                                    ) : loadingTargets ? (
+                                        <SkelRows count={2} label="Loading destinations" bare lead="none" lines={2} trail="button" />
+                                    ) : destinationsFor(selectedIntegration).length > 0 ? (
+                                        destinationsFor(selectedIntegration).map((t) => (
+                                            <SettingsRow
+                                                key={t.id}
+                                                label={<span {...replayMask}>{t.name}</span>}
+                                                detail={t.enabled ? 'Enabled' : 'Off'}
+                                            >
+                                                <Button size="sm" variant="outline" onClick={() => setEditTarget(t)}>
+                                                    Edit
+                                                </Button>
+                                                <Button
+                                                    size="sm"
+                                                    variant="outline"
+                                                    disabled={testDestination.isPending}
+                                                    onClick={() =>
+                                                        testDestination.mutate(t.id, {
+                                                            onSuccess: (result) =>
+                                                                result.success ? toast.success('Test delivered') : toast.error(result.message),
                                                             onError: () => toast.error('Could not send the test'),
-                                                        })}>Send test</Button>
-                                                </div>
-                                            )) : <p className="text-sm text-brand-main-300">No destinations configured.</p>}
-                                </div>
-                                <Button onClick={() => setAddingDestination(true)}>Add {selectedIntegration.name} destination</Button>
-                                <div><Link to="/observability/alerts" search={{ tab: 'destinations' }} className="text-sm underline">Manage destinations in Alerts</Link></div>
+                                                        })
+                                                    }
+                                                >
+                                                    Send test
+                                                </Button>
+                                            </SettingsRow>
+                                        ))
+                                    ) : (
+                                        <SettingsNote>No destinations configured.</SettingsNote>
+                                    )}
+                                </SettingsCard>
+                                <Link to="/observability/alerts" search={{ tab: 'destinations' }} className={SETTINGS_LINK}>
+                                    Manage destinations in Alerts
+                                </Link>
                             </div>
                         ) : selectedIntegration?.id === 'github' ? (
                             <GitHubIntegration
@@ -510,51 +360,35 @@ function IntegrationsPage() {
     )
 }
 
+/** The integration in a few words: its mark, name, category and what it does. */
+function IntegrationSummary({ integration }: { integration: IntegrationCatalogItem }) {
+    return (
+        <section aria-label="Summary" className={`${CARD} flex flex-wrap items-center gap-x-4 gap-y-2 p-4`}>
+            <RuleIcon icon={integration.icon} className="size-10 rounded-lg" />
+            <div className="min-w-0 flex-1">
+                <p className="truncate text-[15px] font-medium text-brand-main-50">{integration.name}</p>
+                <p className="mt-0.5 text-xs text-brand-main-400">
+                    {integration.category} · {integration.description}
+                </p>
+            </div>
+        </section>
+    )
+}
+
 function PlaceholderIntegrationDetail({ integration }: { integration: IntegrationCatalogItem }) {
     return (
-        <div className="space-y-3">
-            <Card className="border-brand-main-600 bg-brand-main-900/50 py-4 gap-3">
-                <CardContent className="space-y-3">
-                    <div className="flex items-start gap-3">
-                        <div className="flex h-10 w-10 items-center justify-center rounded border border-brand-main-600 bg-brand-main-800/60">
-                            <Iconify.Icon icon={integration.icon} className="h-5 w-5 text-white light:text-brand-main-50" />
-                        </div>
-                        <div className="space-y-1">
-                            <div className="flex items-center gap-2">
-                                <h3 className="text-lg font-semibold text-white light:text-brand-main-50">{integration.name}</h3>
-                                <Badge className={STATUS_META[integration.status].className}>
-                                    {STATUS_META[integration.status].label}
-                                </Badge>
-                            </div>
-                            <p className="text-sm text-white/45 light:text-black/45">{integration.description}</p>
-                        </div>
-                    </div>
-                </CardContent>
-            </Card>
-
-            <Card className="border-brand-main-600 bg-brand-main-900/50 py-4 gap-3">
-                <CardContent className="space-y-3">
-                    <div className="rounded border border-brand-main-600 bg-brand-main-800/40 p-3">
-                        <p className="text-sm text-white/80 light:text-black/80">This integration is currently on the roadmap.</p>
-                        <p className="mt-1 text-xs text-white/45 light:text-black/45">
-                            We will activate this panel as soon as backend APIs and auth flows are ready.
-                        </p>
-                    </div>
-                    <div className="space-y-2">
-                        <p className="text-xs uppercase tracking-wide text-white/30 light:text-black/30">Planned Capabilities</p>
-                        <div className="space-y-1.5">
-                            {integration.capabilities.map((capability) => (
-                                <div
-                                    key={capability}
-                                    className="rounded border border-brand-main-700 bg-brand-main-800/30 px-3 py-1.5 text-xs text-white/60 light:text-black/60"
-                                >
-                                    {capability}
-                                </div>
-                            ))}
-                        </div>
-                    </div>
-                </CardContent>
-            </Card>
+        <div className="space-y-5">
+            <IntegrationSummary integration={integration} />
+            <SettingsCard
+                id="planned-capabilities"
+                title="Planned capabilities"
+                headline="On the roadmap"
+                sub="This panel turns on as soon as its APIs and sign-in flow are ready."
+            >
+                {integration.capabilities.map((capability) => (
+                    <SettingsRow key={capability} label={capability} />
+                ))}
+            </SettingsCard>
         </div>
     )
 }

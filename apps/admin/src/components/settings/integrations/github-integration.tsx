@@ -1,6 +1,7 @@
 import { ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
+import { RuleIcon, SkelRows } from '@everstack/ui/rows'
 import {
   useGitHubInstallations,
   useLinkGitHubInstallation,
@@ -9,20 +10,17 @@ import {
 import { getApiBaseUrl } from '@/lib/api-url'
 import { useSession } from '@/hooks/auth'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { IntegrationStatus } from './integration-card'
+import { replayMask } from '@/lib/replay-privacy'
+import {
+  CARD,
+  SettingsCard,
+  SettingsNote,
+  SettingsRow,
+  SettingsSelect,
+} from '@/components/deployments/sandbox/settings-rows'
+import type { IntegrationStatus } from './integrations-catalog'
 
-const {
-  Button,
-  Badge,
-  Card,
-  CardContent,
-  Switch,
-  Select,
-  SelectTrigger,
-  SelectValue,
-  SelectContent,
-  SelectItem,
-} = ui
+const { Button, Switch } = ui
 
 function parseRedirectInstallationId(): number | null {
   if (typeof window === 'undefined') return null
@@ -47,13 +45,6 @@ const STATUS_LABELS: Record<IntegrationStatus, string> = {
   live: 'Enabled',
   beta: 'Beta',
   coming_soon: 'Planned',
-}
-
-const STATUS_TONE: Record<IntegrationStatus, string> = {
-  live: 'border-zinc-500/40 bg-zinc-800/30 light:bg-zinc-200/60 text-zinc-300 light:text-zinc-700',
-  beta: 'border-zinc-500/40 bg-zinc-800/30 light:bg-zinc-200/60 text-zinc-300 light:text-zinc-700',
-  coming_soon:
-    'border-zinc-600/40 bg-zinc-800/20 light:bg-zinc-200/40 text-zinc-400 light:text-zinc-600',
 }
 
 function formatDate(value?: string): string {
@@ -205,5 +196,7 @@ export function GitHubIntegration({
     organizationId,
     redirectInstallationId,
   ])
+
+  const connected = STATUS_LABELS[effectiveStatus].toLocaleLowerCase() === 'enabled'
 
 }
