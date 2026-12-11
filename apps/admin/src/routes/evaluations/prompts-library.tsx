@@ -27,6 +27,7 @@ import {
     FilterMenu,
     PrimaryAction,
     QUIET_BUTTON,
+    QuietIconButton,
     ToolbarSearch,
     type FilterDimension,
 } from '@/components/layout/shell/toolbar-controls'
@@ -197,7 +198,7 @@ function PromptsLibraryContent() {
             width: 220,
             minWidth: 140,
             render: (prompt) => (
-                <span className="truncate font-medium text-brand-secondary-100 text-xs">
+                <span className="truncate font-medium text-white light:text-brand-main-50 text-xs">
                     {prompt.name}
                 </span>
             ),
@@ -208,7 +209,7 @@ function PromptsLibraryContent() {
             width: 260,
             minWidth: 120,
             render: (prompt) => (
-                <span className="truncate text-xs text-brand-main-100">
+                <span className="truncate text-xs text-brand-main-300">
                     {prompt.description || '-'}
                 </span>
             ),
@@ -291,14 +292,11 @@ function PromptsLibraryContent() {
             resizable: false,
             render: (prompt) => (
                 <div className="flex items-center justify-center" data-row-actions>
-                    <button
-                        type="button"
-                        className="p-1 rounded hover:bg-danger-surface-strong hover:text-danger transition-colors"
+                    <QuietIconButton
+                        label="Delete prompt"
+                        icon={<Trash2 className="size-3.5" />}
                         onClick={() => setDeleteConfirm({ id: prompt.id, name: prompt.name })}
-                        title="Delete prompt"
-                    >
-                        <Trash2 size={14} />
-                    </button>
+                    />
                 </div>
             ),
         },
