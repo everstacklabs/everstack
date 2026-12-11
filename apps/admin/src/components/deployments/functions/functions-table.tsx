@@ -1,13 +1,19 @@
+/**
+ * The function list: one row per function with its name, how it runs, what
+ * it calls, when it was made and whether agents can call it. The page's tab
+ * row owns search and New function; this draws the rows and their menu.
+ */
 import { useFunctions, useDeleteFunction, useUpdateFunction } from '@/hooks/deployments/use-functions'
 import { type Function, ExecutionMode } from '@/server/functions'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
-import { Trash2, Pencil, ui } from '@everstack/ui'
+import { ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
 import { formatTimestamp } from '@everstack/utils/functions/index'
-import { useSearch } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import { FunctionModeBadge } from './function-mode-badge'
 import { safeBigIntToNumber } from '@/utils/trace-formatters'
+import { RowMenu, RowMenuItem } from '@/components/layout/shell/row-menu'
+import { replayMask } from '@/lib/replay-privacy'
 
 const { Dialog, DialogContent, DialogTitle, DialogDescription, Button, Switch } = ui
 
@@ -16,71 +22,64 @@ interface FunctionsTableProps {
     onEdit?: (fn: Function) => void
 }
 
-const MethodBadge = ({ method }: { method: string }) => {
-    return (
-        <span className={`px-1 py-0.5 rounded text-[10px] mr-1 font-medium whitespace-nowrap ${method === 'POST' ? 'bg-info-surface-strong text-info' : method === 'GET' ? 'bg-success-surface-strong text-success' : method === 'PUT' ? 'bg-warning-surface-strong text-warning' : method === 'DELETE' ? 'bg-danger-surface-strong text-danger' : 'bg-gray-500/20 text-gray-400 light:text-gray-600'
-            }`}>
-            {method}
-        </span>
-    )
+const RUNTIME_LABELS: Record<string, string> = {
+    nodejs20: 'Node.js 20',
+    deno: 'Deno',
+    python3: 'Python 3',
 }
 
-const RUNTIME_DISPLAY: Record<string, { label: string; className: string }> = {
-    nodejs20: { label: 'Node.js 20', className: 'bg-green-500/20 text-green-300 light:text-green-600' },
-    deno: { label: 'Deno', className: 'bg-blue-500/20 text-blue-300 light:text-blue-600' },
-    python3: { label: 'Python 3', className: 'bg-yellow-500/20 text-yellow-300 light:text-yellow-700' },
+function createdSeconds(fn: Function): number {
+    const seconds = fn.createdAt?.seconds
+    if (!seconds) return 0
+    return typeof seconds === 'bigint' ? safeBigIntToNumber(seconds) : Number(seconds)
 }
 
-const RuntimeBadge = ({ runtime }: { runtime: string }) => {
-    const display = RUNTIME_DISPLAY[runtime] ?? { label: runtime, className: 'bg-gray-500/20 text-gray-400 light:text-gray-600' }
-    return (
-        <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium whitespace-nowrap ${display.className}`}>
-            {display.label}
-        </span>
-    )
+/** What the function calls: a method and URL, or the runtime it runs in. */
+function Target({ fn }: { fn: Function }) {
+    const endpoint =
+        fn.mode === ExecutionMode.WEBHOOK && fn.webhook
+            ? { method: fn.webhook.method, url: fn.webhook.url }
+            : fn.mode === ExecutionMode.PROXY && fn.proxy
+              ? { method: fn.proxy.method, url: `${fn.proxy.baseUrl}${fn.proxy.path}` }
+              : null
+    if (endpoint) {
+        return (
+            <span className="flex min-w-0 items-center gap-2">
+                <span className="shrink-0 font-mono text-xs text-brand-main-300">{endpoint.method}</span>
+                <span className="truncate text-brand-main-200" {...replayMask}>
+                    {endpoint.url}
+                </span>
+            </span>
+        )
+    }
+    if (fn.mode === ExecutionMode.ISOLATED && fn.isolated) {
+        return (
+            <span className="truncate text-brand-main-200">
+                {RUNTIME_LABELS[fn.isolated.runtime] ?? fn.isolated.runtime}
+            </span>
+        )
+    }
+    return <span className="text-brand-main-400">-</span>
 }
 
 export function FunctionsTable({ functions, onEdit }: FunctionsTableProps) {
-    const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null)
-    const [deleteConfirmName, setDeleteConfirmName] = useState<string>('')
+    const [deleteTarget, setDeleteTarget] = useState<Function | null>(null)
     const deleteFunctionMutation = useDeleteFunction()
     const updateFunctionMutation = useUpdateFunction()
     const listFunctionsQuery = useFunctions()
 
-    const search = useSearch({ strict: false })
-
-    const filteredFunctions = useMemo(() => {
-        let filtered = [...functions]
-
-        // Apply search filter
-        const searchTerm = (search as any)?.search?.toLowerCase()
-        if (searchTerm) {
-            filtered = filtered.filter(fn =>
-                fn.name.toLowerCase().includes(searchTerm) ||
-                fn.description.toLowerCase().includes(searchTerm)
-            )
-        }
-
-        // Sort by created date (newest first)
-        filtered.sort((a, b) => {
-            const aTime = a.createdAt?.seconds ? (typeof a.createdAt.seconds === 'bigint' ? safeBigIntToNumber(a.createdAt.seconds) : Number(a.createdAt.seconds)) : 0
-            const bTime = b.createdAt?.seconds ? (typeof b.createdAt.seconds === 'bigint' ? safeBigIntToNumber(b.createdAt.seconds) : Number(b.createdAt.seconds)) : 0
-            return bTime - aTime
-        })
-
-        return filtered
-    }, [functions, search])
+    // Newest first.
+    const rows = useMemo(() => [...functions].sort((a, b) => createdSeconds(b) - createdSeconds(a)), [functions])
 
     const handleDelete = async (id: string) => {
         try {
             await deleteFunctionMutation.mutateAsync(id)
-            setDeleteConfirmId(null)
-            setDeleteConfirmName('')
-            toast.success('Function deleted successfully')
+            setDeleteTarget(null)
+            toast.success('Function deleted')
             listFunctionsQuery.refetch()
         } catch (error) {
             console.error('Failed to delete function:', error)
-            toast.error('Failed to delete function')
+            toast.error('Could not delete the function')
         }
     }
 
@@ -90,11 +89,11 @@ export function FunctionsTable({ functions, onEdit }: FunctionsTableProps) {
                 id: fn.id,
                 enabled: !fn.enabled,
             })
-            toast.success(`Function ${fn.enabled ? 'disabled' : 'enabled'} successfully`)
+            toast.success(fn.enabled ? 'Function disabled' : 'Function enabled')
             listFunctionsQuery.refetch()
         } catch (error) {
             console.error('Failed to toggle function:', error)
-            toast.error('Failed to update function')
+            toast.error('Could not update the function')
         }
     }
 
@@ -102,138 +101,105 @@ export function FunctionsTable({ functions, onEdit }: FunctionsTableProps) {
         {
             id: 'name',
             header: 'Name',
-            width: 220,
-            minWidth: 180,
-            render: (fn: Function) => (
-                <div className='flex flex-col'>
-                    <span className='truncate font-medium'>{fn.name}</span>
+            sizing: 'fluid',
+            minWidth: 200,
+            render: (fn) => (
+                <div className="flex min-w-0 items-center gap-2.5">
+                    <span className="max-w-[24rem] shrink-0 truncate text-sm font-medium text-brand-main-50 max-xl:max-w-full max-xl:shrink" {...replayMask}>
+                        {fn.name}
+                    </span>
                     {fn.description && (
-                        <span className='truncate text-xs text-brand-main-100'>{fn.description}</span>
+                        <span className="hidden min-w-0 truncate text-sm text-brand-main-400 xl:inline" {...replayMask}>
+                            {fn.description}
+                        </span>
                     )}
                 </div>
-            )
+            ),
         },
         {
             id: 'mode',
             header: 'Mode',
-            width: 100,
-            minWidth: 80,
-            render: (fn: Function) => <FunctionModeBadge mode={fn.mode} />
+            width: 104,
+            minWidth: 88,
+            render: (fn) => <FunctionModeBadge mode={fn.mode} />,
         },
         {
-            id: 'config',
-            header: 'Configuration',
-            width: 200,
-            minWidth: 150,
-            render: (fn: Function) => {
-                if (fn.mode === ExecutionMode.WEBHOOK && fn.webhook) {
-                    return (
-                        <span className='truncate text-sm inline-flex items-center space-x-1 text-brand-main-100'>
-                            <MethodBadge method={fn.webhook.method} /> {fn.webhook.url}
-                        </span>
-                    )
-                }
-                if (fn.mode === ExecutionMode.PROXY && fn.proxy) {
-                    return (
-                        <span className='truncate inline-flex items-center space-x-1 text-sm text-brand-main-100'>
-                            <MethodBadge method={fn.proxy.method} /> {fn.proxy.baseUrl}{fn.proxy.path}
-                        </span>
-                    )
-                }
-                if (fn.mode === ExecutionMode.ISOLATED && fn.isolated) {
-                    return (
-                        <span className='truncate inline-flex items-center space-x-1 text-sm text-brand-main-100'>
-                            <RuntimeBadge runtime={fn.isolated.runtime} />
-                        </span>
-                    )
-                }
-                return <span className='text-sm text-brand-main-100'>-</span>
-            }
+            id: 'target',
+            header: 'Target',
+            width: 280,
+            minWidth: 160,
+            render: (fn) => <Target fn={fn} />,
         },
         {
             id: 'createdAt',
             header: 'Created',
-            width: 160,
+            width: 168,
             minWidth: 140,
-            render: (fn: Function) => (
-                <span className='truncate text-sm text-brand-main-100'>{formatTimestamp(fn.createdAt)}</span>
-            )
+            render: (fn) => <span className="truncate text-brand-main-400">{formatTimestamp(fn.createdAt)}</span>,
         },
         {
             id: 'enabled',
             header: 'Enabled',
-            width: 80,
+            width: 88,
             minWidth: 80,
-            render: (fn: Function) => (
-                <Switch
-                    checked={fn.enabled}
-                    onCheckedChange={() => handleToggleEnabled(fn)}
-                    disabled={updateFunctionMutation.isPending}
-                />
-            )
+            render: (fn) => (
+                <div data-row-actions>
+                    <Switch
+                        aria-label="Enabled"
+                        checked={fn.enabled}
+                        onCheckedChange={() => handleToggleEnabled(fn)}
+                        disabled={updateFunctionMutation.isPending}
+                    />
+                </div>
+            ),
         },
         {
             id: 'actions',
             header: '',
-            width: 80,
-            minWidth: 80,
-            maxWidth: 80,
+            width: 56,
+            minWidth: 56,
+            maxWidth: 56,
             resizable: false,
-            render: (fn: Function) => (
-                <div className='flex items-center gap-2 justify-center'>
-                    <button
-                        type='button'
-                        className='p-1 rounded hover:bg-info-surface-strong hover:text-info transition-colors'
-                        onClick={() => onEdit?.(fn)}
-                        title='Edit function'
-                    >
-                        <Pencil size={14} />
-                    </button>
-                    <button
-                        type='button'
-                        className='p-1 rounded hover:bg-danger-surface-strong hover:text-danger transition-colors'
-                        onClick={() => {
-                            setDeleteConfirmId(fn.id)
-                            setDeleteConfirmName(fn.name)
-                        }}
-                        title='Delete function'
-                    >
-                        <Trash2 size={14} />
-                    </button>
+            render: (fn) => (
+                <div data-row-actions className="flex justify-end">
+                    <RowMenu label="Function actions">
+                        <RowMenuItem icon="lucide:square-pen" label="Edit" onSelect={() => onEdit?.(fn)} />
+                        <RowMenuItem icon="lucide:trash-2" label="Delete" danger onSelect={() => setDeleteTarget(fn)} />
+                    </RowMenu>
                 </div>
-            )
-        }
+            ),
+        },
     ]
 
     return (
-        <div className="flex-1 min-h-0 w-full h-full overflow-hidden flex flex-col">
+        <div className="flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden">
             <ResponsiveTable
+                tableId="deployments.functions"
                 columns={columns}
-                data={filteredFunctions}
-                enableResizing={true}
+                data={rows}
+                rowKey={(fn) => fn.id}
+                rowClassName="min-h-11"
                 minTableWidth="100%"
-                emptyMessage={functions.length === 0 ? 'No functions found.' : 'No functions match your search.'}
+                forceLeftAlign
             />
 
-            {/* Delete Confirmation Dialog */}
-            <Dialog open={deleteConfirmId !== null} onOpenChange={(open) => !open && setDeleteConfirmId(null)}>
-                <DialogContent className='w-[500px]'>
-                    <DialogTitle>Delete Function</DialogTitle>
-                    <DialogDescription className='text-brand-main-100'>
-                        Are you sure you want to delete <strong className='text-brand-main-100'>{deleteConfirmName}</strong>? This action cannot be undone and any applications using this function will stop working.
+            <Dialog open={deleteTarget !== null} onOpenChange={(open) => !open && setDeleteTarget(null)}>
+                <DialogContent className="w-[500px]">
+                    <DialogTitle>Delete function</DialogTitle>
+                    <DialogDescription className="text-brand-main-200">
+                        Delete <strong className="font-medium text-brand-main-50" {...replayMask}>{deleteTarget?.name}</strong>? This cannot be undone, and anything that calls this function will stop working.
                     </DialogDescription>
-                    <div className='flex justify-end gap-3 mt-4'>
+                    <div className="mt-4 flex justify-end gap-3">
                         <Button
-                            variant='outline'
-                            onClick={() => setDeleteConfirmId(null)}
+                            variant="outline"
+                            onClick={() => setDeleteTarget(null)}
                             disabled={deleteFunctionMutation.isPending}
                         >
                             Cancel
                         </Button>
                         <Button
-                            variant='destructive'
-                            className='bg-destructive/60 text-brand-main-100 hover:bg-destructive/90'
-                            onClick={() => deleteConfirmId && handleDelete(deleteConfirmId)}
+                            variant="destructive"
+                            onClick={() => deleteTarget && handleDelete(deleteTarget.id)}
                             disabled={deleteFunctionMutation.isPending}
                         >
                             {deleteFunctionMutation.isPending ? 'Deleting...' : 'Delete'}
