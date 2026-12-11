@@ -1,11 +1,15 @@
 import { createFileRoute, Navigate } from '@tanstack/react-router'
 import { LoginForm } from '@/components/auth'
-import { AuthLayout } from '@/components/layout/auth-layout'
+import { AuthHeading } from '@/components/auth/auth-form-ui'
+import { AuthLayout, AuthLoadingScreen } from '@/components/layout/auth-layout'
 import { useAuthMode } from '@/hooks/auth'
+import { ui } from '@everstack/ui'
 import {
     POST_AUTH_RETURN_URL_KEY,
     safeLocalReturnURL,
 } from '@/lib/local-return-url'
+
+const { Button } = ui
 
 export const Route = createFileRoute('/login')({
     component: LoginPage,
@@ -20,11 +24,7 @@ function LoginPage() {
     const postLoginURL = safeLocalReturnURL(returnUrl)
 
     if (authModeLoading) {
-        return (
-            <AuthLayout>
-                <div className="text-zinc-400 light:text-zinc-600">Loading...</div>
-            </AuthLayout>
-        )
+        return <AuthLoadingScreen />
     }
 
     if (authMode?.mode === 'self_hosted' && !authMode?.hasUsers) {
@@ -41,7 +41,7 @@ function LoginPage() {
     //     signed in.
     //   - The proxied AuthService/GetSession on the instance can return
     //     `authenticated: true` based on the parent-domain cloud cookie
-    //     even when there is no instance session — relying on it here
+    //     even when there is no instance session; relying on it here
     //     would auto-navigate the user back to `/` and trigger the relay
     //     loop, defeating signout entirely.
     //   - Users explicitly click "Continue with Everstack" to consent to
@@ -49,25 +49,24 @@ function LoginPage() {
     if (authMode?.mode === 'cloud') {
         return (
             <AuthLayout>
-                <div className="text-center space-y-4">
-                    <h2 className="text-lg font-semibold text-white light:text-brand-main-50">Sign in</h2>
-                    <p className="text-sm text-zinc-400 light:text-zinc-600 max-w-sm mx-auto">
-                        You're signed out of this instance. Sign in again with your Everstack account.
-                    </p>
-                    <button
-                        type="button"
-                        onClick={() => {
-                            window.sessionStorage.setItem(
-                                POST_AUTH_RETURN_URL_KEY,
-                                postLoginURL,
-                            )
-                            window.location.href = '/api/auth/signin'
-                        }}
-                        className="inline-flex items-center justify-center px-4 py-2 rounded-md text-sm font-medium bg-brand-secondary-500 hover:bg-brand-secondary-400 text-white transition-colors"
-                    >
-                        Continue with Everstack
-                    </button>
-                </div>
+                <AuthHeading
+                    title="Sign in"
+                    description="You're signed out of this instance. Sign in again with your Everstack account."
+                />
+                <Button
+                    type="button"
+                    size="lg"
+                    className="w-full"
+                    onClick={() => {
+                        window.sessionStorage.setItem(
+                            POST_AUTH_RETURN_URL_KEY,
+                            postLoginURL,
+                        )
+                        window.location.href = '/api/auth/signin'
+                    }}
+                >
+                    Continue with Everstack
+                </Button>
             </AuthLayout>
         )
     }
