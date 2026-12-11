@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { ui } from '@everstack/ui'
 import { Button, toast } from '@everstack/ui/components'
+import { SkelRows } from '@everstack/ui/rows'
 import {
     useCreatePrompt,
     useCreatePromptVersion,
@@ -79,16 +80,16 @@ export function LoadPromptDialog({ open, onOpenChange }: DialogProps) {
         <Sheet open={open} onOpenChange={onOpenChange}>
             <SheetContent side="right" className="min-w-[400px]">
                 <SheetHeader>
-                    <SheetTitle>Load Prompt</SheetTitle>
-                    <SheetDescription className="text-white/60 mt-1 text-xs light:text-black/60">
+                    <SheetTitle>Load prompt</SheetTitle>
+                    <SheetDescription className="mt-1 text-xs text-brand-main-300">
                         Replace the composer with the latest version of a saved prompt.
                     </SheetDescription>
                 </SheetHeader>
                 <SheetBody>
                     {isLoading ? (
-                        <p className="text-xs text-white/40 light:text-black/40">Loading prompts…</p>
+                        <SkelRows count={4} label="Loading prompts" bare lead="none" lines={2} />
                     ) : list.length === 0 ? (
-                        <p className="text-xs text-white/50 light:text-black/50">
+                        <p className="text-xs text-brand-main-300">
                             No prompts with content yet. Save the current conversation to
                             create one.
                         </p>
@@ -100,27 +101,27 @@ export function LoadPromptDialog({ open, onOpenChange }: DialogProps) {
                                     type="button"
                                     disabled={loadingId !== null}
                                     onClick={() => void load(p.id, p.name)}
-                                    className="w-full text-left rounded border border-brand-main-600 bg-brand-main-800/40 px-3 py-2 hover:border-brand-secondary-500/50 transition-colors disabled:opacity-50"
+                                    className="w-full rounded-lg bg-[var(--es-control-bg)] px-3 py-2 text-left shadow-[inset_0_0_0_0.5px_var(--es-edge)] outline-none transition-colors hover:bg-[var(--es-hover)] focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] disabled:opacity-50"
                                 >
                                     <div className="flex items-center gap-2">
-                                        <span className="text-xs font-medium text-brand-secondary-100">
+                                        <span className="truncate text-[13px] font-medium text-brand-main-50">
                                             {p.name}
                                         </span>
-                                        <span className="text-[10px] font-mono text-white/40 light:text-black/40">
+                                        <span className="font-mono text-[11px] text-brand-main-400">
                                             v{p.latestVersion}
                                         </span>
                                         {Object.keys(p.labels ?? {}).map((label) => (
                                             <Badge
                                                 key={label}
                                                 variant="outline"
-                                                className="text-[10px] border-success-border text-success"
+                                                className="border-[var(--es-edge-strong)] text-[11px] text-brand-main-300"
                                             >
                                                 {label}
                                             </Badge>
                                         ))}
                                     </div>
                                     {p.description && (
-                                        <div className="text-[11px] text-white/40 truncate mt-0.5 light:text-black/40">
+                                        <div className="mt-0.5 truncate text-xs text-brand-main-400">
                                             {p.description}
                                         </div>
                                     )}
@@ -211,8 +212,8 @@ export function SavePromptDialog({ open, onOpenChange, configVariant }: SaveProm
         <Sheet open={open} onOpenChange={onOpenChange}>
             <SheetContent side="right" className="min-w-[400px]">
                 <SheetHeader>
-                    <SheetTitle>Save to Prompt Library</SheetTitle>
-                    <SheetDescription className="text-white/60 mt-1 text-xs light:text-black/60">
+                    <SheetTitle>Save to prompt library</SheetTitle>
+                    <SheetDescription className="mt-1 text-xs text-brand-main-300">
                         Snapshot the conversation{configVariant?.model ? ` and ${configVariant.model}` : ''}{' '}
                         as a versioned prompt.
                     </SheetDescription>
@@ -220,17 +221,17 @@ export function SavePromptDialog({ open, onOpenChange, configVariant }: SaveProm
                 <SheetBody>
                     <form onSubmit={submit} className="space-y-4">
                         <div className="space-y-2">
-                            <Label className="text-white font-medium light:text-brand-main-50">Save as</Label>
+                            <Label className="font-medium text-brand-main-50">Save as</Label>
                             <Select value={target} onValueChange={setTarget}>
-                                <SelectTrigger className="h-8 bg-brand-main-900 border-brand-main-600 text-sm">
+                                <SelectTrigger className="h-8 text-sm">
                                     <SelectValue />
                                 </SelectTrigger>
-                                <SelectContent className="bg-brand-main-900 border-brand-main-500">
-                                    <SelectItem value={NEW_PROMPT} className="text-xs text-white/80 light:text-black/80">
-                                        New prompt…
+                                <SelectContent>
+                                    <SelectItem value={NEW_PROMPT} className="text-xs">
+                                        New prompt
                                     </SelectItem>
                                     {(prompts ?? []).map((p) => (
-                                        <SelectItem key={p.id} value={p.id} className="text-xs text-white/80 light:text-black/80">
+                                        <SelectItem key={p.id} value={p.id} className="text-xs">
                                             {p.name} (new version v{p.latestVersion + 1})
                                         </SelectItem>
                                     ))}
@@ -239,7 +240,7 @@ export function SavePromptDialog({ open, onOpenChange, configVariant }: SaveProm
                         </div>
                         {target === NEW_PROMPT && (
                             <div className="space-y-2">
-                                <Label htmlFor="save-prompt-name" className="text-white font-medium light:text-brand-main-50">
+                                <Label htmlFor="save-prompt-name" className="font-medium text-brand-main-50">
                                     Name
                                 </Label>
                                 <Input
@@ -247,12 +248,12 @@ export function SavePromptDialog({ open, onOpenChange, configVariant }: SaveProm
                                     placeholder="support-triage"
                                     value={name}
                                     onChange={(e) => setName(e.target.value)}
-                                    className="bg-brand-main-900 border-brand-main-600 text-white h-8 text-sm light:text-brand-main-50"
+                                    className="h-8 text-sm text-brand-main-50"
                                 />
                             </div>
                         )}
                         <div className="space-y-2">
-                            <Label htmlFor="save-commit-message" className="text-white font-medium light:text-brand-main-50">
+                            <Label htmlFor="save-commit-message" className="font-medium text-brand-main-50">
                                 Commit message
                             </Label>
                             <Input
@@ -260,15 +261,15 @@ export function SavePromptDialog({ open, onOpenChange, configVariant }: SaveProm
                                 placeholder="What changed?"
                                 value={commitMessage}
                                 onChange={(e) => setCommitMessage(e.target.value)}
-                                className="bg-brand-main-900 border-brand-main-600 text-white h-8 text-sm light:text-brand-main-50"
+                                className="h-8 text-sm text-brand-main-50"
                             />
                         </div>
-                        <div className="flex justify-end gap-3 mt-6 border-t border-brand-main-700/60 pt-4">
+                        <div className="mt-6 flex justify-end gap-3 border-t border-[var(--es-edge)] pt-4">
                             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
                                 Cancel
                             </Button>
                             <Button type="submit" disabled={pending}>
-                                {pending ?'Saving...' : 'Save'}
+                                {pending ? 'Saving...' : 'Save'}
                             </Button>
                         </div>
                     </form>

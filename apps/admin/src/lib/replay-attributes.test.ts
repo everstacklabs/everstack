@@ -40,7 +40,6 @@ const ALLOWED: Allowed[] = [
   { file: 'components/playground/task-test-panel.tsx', attribute: 'title', expression: 'readinessError ?? undefined', reason: READINESS },
   { file: 'components/playground/variant-column.tsx', attribute: 'title', expression: "quickRunError ?? 'Run this variant'", reason: READINESS },
   { file: 'routes/evaluations/playground.tsx', attribute: 'title', expression: "activeVariant ? (taskReadinessError(activeVariant, 'quick') ?? undefined) : undefined", reason: READINESS },
-  { file: 'routes/evaluations/playground.tsx', attribute: 'title', expression: "taskReadinessError(activeVariant, 'quick') ?? undefined", reason: READINESS },
   { file: 'components/layout/shell/sidebar.tsx', attribute: 'href', expression: 'href', reason: 'outside links from code constants (pricing, docs)' },
   { file: 'components/layout/shell/sidebar.tsx', attribute: 'href', expression: 'action.href', reason: 'assistant actions link to code constants (pricing)' },
   { file: 'components/layout/sidebar/help-menu.tsx', attribute: 'title', expression: 'info?.commit || undefined', reason: 'gateway build commit' },

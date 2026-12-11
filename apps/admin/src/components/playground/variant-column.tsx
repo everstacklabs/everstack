@@ -5,7 +5,6 @@ import {
     Check,
     Copy,
     Database,
-    Loader2,
     Play,
     Save,
     SlidersHorizontal,
@@ -29,17 +28,17 @@ import { TaskTestPanel } from './task-test-panel'
 import { TaskTypeEditor } from './task-type-editor'
 
 const TYPE_META: Record<TaskType, { label: string; icon: typeof MessageSquare; cls: string }> = {
-    prompt: { label: 'Prompt', icon: MessageSquare, cls: 'text-brand-secondary-300 bg-brand-secondary-500/10' },
-    workflow: { label: 'Workflow', icon: WorkflowIcon, cls: 'text-warning bg-warning-surface' },
-    remote: { label: 'Remote eval', icon: Globe, cls: 'text-sky-300 bg-sky-400/10' },
-    scorer: { label: 'Scorer', icon: Triangle, cls: 'text-emerald-300 bg-emerald-400/10' },
+    prompt: { label: 'Prompt', icon: MessageSquare, cls: 'text-brand-main-300 bg-[var(--es-control-bg)]' },
+    workflow: { label: 'Workflow', icon: WorkflowIcon, cls: 'text-brand-main-300 bg-[var(--es-control-bg)]' },
+    remote: { label: 'Remote eval', icon: Globe, cls: 'text-brand-main-300 bg-[var(--es-control-bg)]' },
+    scorer: { label: 'Scorer', icon: Triangle, cls: 'text-brand-main-300 bg-[var(--es-control-bg)]' },
 }
 
 function TaskTypeBadge({ type }: { type: TaskType }) {
     const m = TYPE_META[type]
     const Icon = m.icon
     return (
-        <span className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${m.cls}`}>
+        <span className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium ${m.cls}`}>
             <Icon className="h-3 w-3" /> {m.label}
         </span>
     )
@@ -90,7 +89,7 @@ function ParamsPopover({
             <PopoverTrigger asChild>
                 <button
                     type="button"
-                    className="p-1 rounded text-white/40 hover:text-white hover:bg-brand-main-700/60 transition-colors light:text-black/40 light:hover:text-brand-main-50"
+                    className="p-1 rounded text-brand-main-400 hover:text-brand-main-50 hover:bg-[var(--es-control-bg)] transition-colors"
                     title="Sampling parameters"
                 >
                     <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -98,12 +97,12 @@ function ParamsPopover({
             </PopoverTrigger>
             <PopoverContent
                 align="end"
-                className="w-64 bg-brand-main-900 border-brand-main-500 p-3 space-y-3"
+                className="w-64 p-3 space-y-3"
             >
                 <div className="space-y-1">
-                    <label className="text-[10px] text-white/40 uppercase tracking-wide flex justify-between light:text-black/40">
+                    <label className="text-xs text-brand-main-400 flex justify-between">
                         <span>Temperature</span>
-                        <span className="font-mono text-white/70 light:text-black/70">
+                        <span className="font-mono text-brand-main-200">
                             {variant.temperature.toFixed(2)}
                         </span>
                     </label>
@@ -118,9 +117,9 @@ function ParamsPopover({
                     />
                 </div>
                 <div className="space-y-1">
-                    <label className="text-[10px] text-white/40 uppercase tracking-wide flex justify-between light:text-black/40">
+                    <label className="text-xs text-brand-main-400 flex justify-between">
                         <span>Top P</span>
-                        <span className="font-mono text-white/70 light:text-black/70">
+                        <span className="font-mono text-brand-main-200">
                             {variant.topP !== undefined ? variant.topP.toFixed(2) : 'default'}
                         </span>
                     </label>
@@ -135,7 +134,7 @@ function ParamsPopover({
                     />
                 </div>
                 <div className="space-y-1">
-                    <label className="text-[10px] text-white/40 uppercase tracking-wide light:text-black/40">
+                    <label className="text-xs text-brand-main-400">
                         Max tokens
                     </label>
                     <input
@@ -150,7 +149,7 @@ function ParamsPopover({
                                     : undefined,
                             })
                         }
-                        className="w-full bg-brand-main-700/60 text-xs text-zinc-200 rounded px-2 py-1.5 border border-brand-main-500 focus:border-brand-secondary-500 outline-none font-mono"
+                        className="w-full bg-[var(--es-control-bg)] text-xs text-brand-main-100 rounded px-2 py-1.5 border border-[var(--es-edge)] focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] outline-none font-mono"
                     />
                 </div>
             </PopoverContent>
@@ -195,9 +194,9 @@ export function VariantColumn({
     // stay config-only until backend runners exist.
     if (variant.type !== 'prompt') {
         return (
-            <Card className="border-brand-main-500 bg-brand-main-900/40 flex-1 min-w-[300px] overflow-hidden flex flex-col">
-                <div className="flex items-center gap-2 px-3 py-2.5 border-b border-brand-main-700">
-                    <span className="text-[10px] font-mono text-white/30 shrink-0 light:text-black/30">
+            <Card className="border-[var(--es-edge)] bg-[var(--es-raised-bg)] flex-1 min-w-[300px] overflow-hidden flex flex-col">
+                <div className="flex items-center gap-2 px-3 py-2.5 border-b border-[var(--es-edge)]">
+                    <span className="text-[11px] font-mono text-brand-main-450 shrink-0">
                         {String.fromCharCode(65 + index)}
                     </span>
                     <TaskTypeBadge type={variant.type} />
@@ -205,10 +204,10 @@ export function VariantColumn({
                         <button
                             type="button"
                             onClick={() => setShowTest((value) => !value)}
-                            className={`ml-auto inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] transition-colors ${
+                            className={`ml-auto inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition-colors ${
                                 showTest
-                                    ? 'text-brand-secondary-200 bg-brand-secondary-500/10'
-                                    : 'text-white/40 hover:text-white light:text-black/40 light:hover:text-black'
+                                    ? 'text-brand-main-50 bg-[var(--es-press)]'
+                                    : 'text-brand-main-400 hover:text-brand-main-50'
                             }`}
                             title="Test this workflow against a sample input"
                         >
@@ -219,7 +218,7 @@ export function VariantColumn({
                         <button
                             type="button"
                             onClick={onRemove}
-                            className={`${variant.type === 'workflow' ? '' : 'ml-auto'} p-1 rounded text-white/30 hover:text-danger transition-colors light:text-black/30`}
+                            className={`${variant.type === 'workflow' ? '' : 'ml-auto'} p-1 rounded text-brand-main-450 hover:text-danger transition-colors`}
                             title="Remove task"
                         >
                             <X className="h-3.5 w-3.5" />
@@ -229,7 +228,7 @@ export function VariantColumn({
                 <div className="p-3.5 flex-1 overflow-auto">
                     <TaskTypeEditor variant={variant} />
                     {variant.type === 'workflow' && showTest && (
-                        <div className="mt-4 border-t border-brand-main-700 pt-3">
+                        <div className="mt-4 border-t border-[var(--es-edge)] pt-3">
                             <TaskTestPanel variant={variant} />
                         </div>
                     )}
@@ -239,10 +238,10 @@ export function VariantColumn({
     }
 
     return (
-        <Card className="border-brand-main-500 bg-brand-main-900/40 flex-1 min-w-[300px] overflow-hidden flex flex-col">
+        <Card className="border-[var(--es-edge)] bg-[var(--es-raised-bg)] flex-1 min-w-[300px] overflow-hidden flex flex-col">
             {/* Header: model picker + params + run controls */}
-            <div className="flex items-center gap-1.5 px-2.5 py-2 border-b border-brand-main-700">
-                <span className="text-[10px] font-mono text-white/30 shrink-0 light:text-black/30">
+            <div className="flex items-center gap-1.5 px-2.5 py-2 border-b border-[var(--es-edge)]">
+                <span className="text-[11px] font-mono text-brand-main-450 shrink-0">
                     {String.fromCharCode(65 + index)}
                 </span>
                 <TaskTypeBadge type="prompt" />
@@ -252,12 +251,12 @@ export function VariantColumn({
                             value={variant.model}
                             onValueChange={(model) => onChange({ model })}
                         >
-                            <SelectTrigger className="h-7 bg-brand-main-700/60 border-brand-main-500 text-xs">
+                            <SelectTrigger className="h-7 bg-[var(--es-control-bg)] border-[var(--es-edge)] text-xs">
                                 <SelectValue placeholder="Pick a model" />
                             </SelectTrigger>
-                            <SelectContent className="bg-brand-main-900 border-brand-main-500">
+                            <SelectContent>
                                 {modelOptions.map((m) => (
-                                    <SelectItem key={m} value={m} className="text-xs text-white/80 light:text-black/80">
+                                    <SelectItem key={m} value={m} className="text-xs text-brand-main-50">
                                         {m}
                                     </SelectItem>
                                 ))}
@@ -269,7 +268,7 @@ export function VariantColumn({
                             value={variant.model}
                             onChange={(e) => onChange({ model: e.target.value })}
                             placeholder="@openai/gpt-4o-mini"
-                            className="w-full h-7 bg-brand-main-700/60 text-xs text-zinc-200 rounded px-2 border border-brand-main-500 focus:border-brand-secondary-500 outline-none font-mono"
+                            className="w-full h-7 bg-[var(--es-control-bg)] text-xs text-brand-main-100 rounded px-2 border border-[var(--es-edge)] focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] outline-none font-mono"
                         />
                     )}
                 </div>
@@ -288,7 +287,7 @@ export function VariantColumn({
                         type="button"
                         onClick={onRun}
                         disabled={!quickRunReady}
-                        className="p-1 rounded text-brand-secondary-300 hover:bg-brand-secondary-500/10 disabled:text-white/20 disabled:hover:bg-transparent transition-colors light:disabled:text-black/20"
+                        className="p-1 rounded text-brand-main-300 hover:bg-[var(--es-hover)] disabled:text-brand-main-450 disabled:hover:bg-transparent transition-colors"
                         title={quickRunError ?? 'Run this variant'}
                     >
                         <Play className="h-3.5 w-3.5" />
@@ -298,7 +297,7 @@ export function VariantColumn({
                     <button
                         type="button"
                         onClick={onRemove}
-                        className="p-1 rounded text-white/30 hover:text-danger transition-colors light:text-black/30"
+                        className="p-1 rounded text-brand-main-450 hover:text-danger transition-colors"
                         title="Remove variant"
                     >
                         <X className="h-3.5 w-3.5" />
@@ -306,28 +305,28 @@ export function VariantColumn({
                 )}
             </div>
 
-            {/* Messages: this task's prompt — or a read-only YAML diff vs base */}
+            {/* Messages: this task's prompt, or a read-only YAML diff against base */}
             {diffBase ? (
-                <div className="border-b border-brand-main-700 h-[45%] min-h-[160px] overflow-hidden">
+                <div className="border-b border-[var(--es-edge)] h-[45%] min-h-[160px] overflow-hidden">
                     <PromptDiff base={diffBase} variant={variant} />
-                    <div className="px-2.5 py-1 text-[10px] text-white/30 light:text-black/30">
+                    <div className="px-2.5 py-1 text-[11px] text-brand-main-450">
                         Diff vs base task. Turn off Diff to edit.
                     </div>
                 </div>
             ) : (
-                <div className="border-b border-brand-main-700 max-h-[45%] overflow-auto p-2.5">
+                <div className="border-b border-[var(--es-edge)] max-h-[45%] overflow-auto p-2.5">
                     <div className="flex items-center justify-between mb-1.5 gap-2">
-                        <span className="text-[10px] uppercase tracking-wide text-white/40 light:text-black/40">
+                        <span className="text-xs text-brand-main-400">
                             Messages
                         </span>
                         <div className="flex items-center gap-1.5">
                             <button
                                 type="button"
                                 onClick={() => setShowTest((v) => !v)}
-                                className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] transition-colors ${
+                                className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition-colors ${
                                     showTest
-                                        ? 'text-brand-secondary-200 bg-brand-secondary-500/10'
-                                        : 'text-white/40 hover:text-white light:text-black/40 light:hover:text-black'
+                                        ? 'text-brand-main-50 bg-[var(--es-press)]'
+                                        : 'text-brand-main-400 hover:text-brand-main-50'
                                 }`}
                                 title="Test this prompt against a sample input"
                             >
@@ -337,7 +336,7 @@ export function VariantColumn({
                                 <button
                                     type="button"
                                     onClick={onSavePrompt}
-                                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-white/40 hover:text-white light:text-black/40 light:hover:text-black transition-colors"
+                                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-brand-main-400 hover:text-brand-main-50 transition-colors"
                                     title="Save this task's prompt to the library"
                                 >
                                     <Save className="h-3 w-3" /> Save prompt
@@ -347,14 +346,14 @@ export function VariantColumn({
                             value={variant.outputFormat ?? 'text'}
                             onValueChange={(f) => onChange({ outputFormat: f as OutputFormat })}
                         >
-                            <SelectTrigger className="h-6 w-auto gap-1 bg-transparent border-brand-main-600 text-[10px] px-1.5 py-0 text-white/50 light:text-black/50">
+                            <SelectTrigger className="h-6 w-auto gap-1 bg-transparent border-[var(--es-edge)] text-[11px] px-1.5 py-0 text-brand-main-300">
                                 <SelectValue />
                             </SelectTrigger>
-                            <SelectContent className="bg-brand-main-900 border-brand-main-500">
-                                <SelectItem value="text" className="text-xs text-white/80 light:text-black/80">
+                            <SelectContent>
+                                <SelectItem value="text" className="text-xs text-brand-main-50">
                                     Text output
                                 </SelectItem>
-                                <SelectItem value="json_object" className="text-xs text-white/80 light:text-black/80">
+                                <SelectItem value="json_object" className="text-xs text-brand-main-50">
                                     JSON output
                                 </SelectItem>
                             </SelectContent>
@@ -363,12 +362,12 @@ export function VariantColumn({
                             value={variant.templating}
                             onValueChange={(t) => onChange({ templating: t as TemplatingEngine })}
                         >
-                            <SelectTrigger className="h-6 w-auto gap-1 bg-transparent border-brand-main-600 text-[10px] px-1.5 py-0 text-white/50 light:text-black/50">
+                            <SelectTrigger className="h-6 w-auto gap-1 bg-transparent border-[var(--es-edge)] text-[11px] px-1.5 py-0 text-brand-main-300">
                                 <SelectValue />
                             </SelectTrigger>
-                            <SelectContent className="bg-brand-main-900 border-brand-main-500">
+                            <SelectContent>
                                 {(['mustache', 'jinja', 'none'] as TemplatingEngine[]).map((t) => (
-                                    <SelectItem key={t} value={t} className="text-xs text-white/80 light:text-black/80">
+                                    <SelectItem key={t} value={t} className="text-xs text-brand-main-50">
                                         {TEMPLATING_LABELS[t]}
                                     </SelectItem>
                                 ))}
@@ -386,18 +385,18 @@ export function VariantColumn({
                 {status === 'error' ? (
                     <pre className="whitespace-pre-wrap text-danger">{run?.error}</pre>
                 ) : run?.text ? (
-                    <pre className="whitespace-pre-wrap text-zinc-100 leading-relaxed">
+                    <pre className="whitespace-pre-wrap text-brand-main-100 leading-relaxed">
                         {run.text}
                         {streaming && (
-                            <span className="inline-block w-1.5 h-3 bg-brand-secondary-400/70 ml-px align-middle animate-pulse" />
+                            <span aria-hidden className="ml-px inline-block h-3 w-1.5 bg-brand-main-300 align-middle" />
                         )}
                     </pre>
                 ) : streaming ? (
-                    <div className="flex items-center gap-2 text-white/40 light:text-black/40">
-                        <Loader2 className="h-3 w-3 animate-spin" /> Waiting for first token…
+                    <div className="flex items-center gap-2 text-brand-main-400">
+                        Waiting for first token
                     </div>
                 ) : (
-                    <div className="text-white/25 light:text-black/25">
+                    <div className="text-brand-main-450">
                         {quickRunError ?? 'Run to see the response.'}
                     </div>
                 )}
@@ -406,7 +405,7 @@ export function VariantColumn({
             {/* Footer: timings + trace link + copy */}
             <div
                 className={cn(
-                    'flex items-center gap-3 px-2.5 py-1.5 border-t border-brand-main-700 text-[10px] text-white/40 light:text-black/40',
+                    'flex items-center gap-3 px-2.5 py-1.5 border-t border-[var(--es-edge)] text-[11px] text-brand-main-400',
                     status === 'idle' && !run?.text && 'opacity-0 pointer-events-none',
                 )}
             >
@@ -428,16 +427,16 @@ export function VariantColumn({
                                 ...p,
                                 trace: run.traceId,
                             })}
-                            className="font-mono hover:text-white transition-colors light:hover:text-brand-main-50"
+                            className="font-mono hover:text-brand-main-50 transition-colors"
                         >
-                            trace {run.traceId.slice(0, 8)}…
+                            trace {run.traceId.slice(0, 8)}...
                         </Link>
                     )}
                     {run?.text && !streaming && onAddToDataset && (
                         <button
                             type="button"
                             onClick={onAddToDataset}
-                            className="p-0.5 rounded hover:text-white transition-colors light:hover:text-brand-main-50"
+                            className="p-0.5 rounded hover:text-brand-main-50 transition-colors"
                             title="Add this run to a dataset"
                         >
                             <Database className="h-3 w-3" />
@@ -447,7 +446,7 @@ export function VariantColumn({
                         <button
                             type="button"
                             onClick={copyOutput}
-                            className="p-0.5 rounded hover:text-white transition-colors light:hover:text-brand-main-50"
+                            className="p-0.5 rounded hover:text-brand-main-50 transition-colors"
                             title="Copy output"
                         >
                             {copied ? (
