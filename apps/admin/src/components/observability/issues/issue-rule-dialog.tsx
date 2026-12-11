@@ -4,7 +4,7 @@ import { toast } from '@everstack/ui/components'
 import { useNotificationTargets, useUpdateAlertRule } from '@/hooks/observability/use-alerts'
 import { NotificationTargetType, type AlertRule } from '@/server/alerts'
 import { NotificationTargetSheet } from '@/components/observability/alerts/destination-sheet'
-import { TargetMultiSelect } from '@/components/layout/topbar/routes/observability/alerts'
+import { TargetMultiSelect } from '@/components/observability/alerts/alert-rule-sheet'
 import {
   DEFAULT_SPIKE_THRESHOLD,
   DEFAULT_SPIKE_WINDOW,

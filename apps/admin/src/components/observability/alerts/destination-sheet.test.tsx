@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterAll, beforeAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { NotificationTargetSheet } from '@/components/observability/alerts/destination-sheet'
-import { AlertRuleSheet } from '@/components/layout/topbar/routes/observability/alerts'
+import { AlertRuleSheet } from '@/components/observability/alerts/alert-rule-sheet'
 import { destinations } from './destinations'
 import { NotificationTargetType as Type } from '@everstack/proto/everstack/alerts/v1/alerts_pb'
 import type { NotificationTarget } from '@/server/alerts'
