@@ -16,9 +16,9 @@ import {
 } from '@/hooks/evaluations/use-datasets'
 import { usePermissions } from '@/hooks/auth'
 import { usePermissionSet } from '@/hooks/authz/use-permission-set'
-import { Button, Loader, toast } from '@everstack/ui/components'
+import { Button, toast } from '@everstack/ui/components'
+import { SkelRows } from '@everstack/ui/rows'
 import { ui } from '@everstack/ui'
-import { Iconify } from '@everstack/ui/icons'
 import { DatasetJsonEditorDropdown } from '@/components/evaluations/dataset-json-editor-dropdown'
 import {
   evaluationErrorClass,
@@ -42,9 +42,16 @@ import { z } from 'zod'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 import { DetailHeading, ToolbarSearch } from '@/components/layout/shell/toolbar-controls'
 import { AddItemButton, ImportFromTracesButton } from '@/components/evaluations/dataset-item-actions'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { SlidingTabsList, SEGMENTED_LIST_CLASS } from '@/components/layout/shell/sliding-tabs'
 
-const { Sheet, SheetContent, SheetFooter, SheetHeader, SheetTitle, SheetBody } =
+const { Sheet, SheetContent, SheetFooter, SheetHeader, SheetTitle, SheetBody, Tabs, TabsTrigger } =
   ui
+
+/** The raised card the console's pages use. */
+const CARD = 'es-raised rounded-[10px]'
+/** A neutral tag: where an item came from. */
+const SOURCE_TAG = 'shrink-0 rounded border border-[var(--es-edge)] bg-[var(--es-hover)] px-1.5 py-0.5 text-[11px] font-medium text-brand-main-200'
 
 const DATASETS_DOCS_URL =
   'https://docs.everstack.ai/getting-started/evaluations/datasets'
@@ -214,7 +221,7 @@ function ShikiCodeBlock({
   }, [code, language])
 
   return (
-    <pre className="max-h-[340px] overflow-auto rounded border border-brand-main-700 bg-brand-main-900 p-4 text-xs leading-relaxed text-white/65 light:border-brand-main-200 light:bg-white light:text-black/65">
+    <pre className="max-h-[340px] overflow-auto rounded-md border border-[var(--es-edge)] bg-[var(--es-control-bg)] p-4 text-xs leading-relaxed text-brand-main-200">
       {highlighted ? (
         <code
           className={highlighted.codeClass}
@@ -489,7 +496,7 @@ function DatasetDetailPageContent() {
           const index =
             allItems.findIndex((candidate: any) => candidate.id === item.id) + 1
           return (
-            <span className="font-mono text-xs tabular-nums text-white/45 light:text-black/45">
+            <span className="font-mono text-xs tabular-nums text-brand-main-400">
               #{index || '-'}
             </span>
           )
@@ -503,7 +510,7 @@ function DatasetDetailPageContent() {
         kind: 'json',
         copyValue: (item: any) => jsonText(item.input),
         render: (item: any) => (
-          <span className="truncate font-mono text-xs text-white light:text-brand-main-50">
+          <span className="truncate font-mono text-xs text-brand-main-50">
             {jsonPreview(item.input)}
           </span>
         ),
@@ -517,11 +524,11 @@ function DatasetDetailPageContent() {
         copyValue: (item: any) => jsonText(item.expectedOutput),
         render: (item: any) =>
           hasJsonContent(item.expectedOutput) ? (
-            <span className="truncate font-mono text-xs text-white/65 light:text-black/65">
+            <span className="truncate font-mono text-xs text-brand-main-200">
               {jsonPreview(item.expectedOutput)}
             </span>
           ) : (
-            <span className="text-xs text-white/35 light:text-black/35">-</span>
+            <span className="text-xs text-brand-main-400">-</span>
           ),
       },
       {
@@ -531,13 +538,9 @@ function DatasetDetailPageContent() {
         minWidth: 80,
         render: (item: any) =>
           item.sourceTraceId ? (
-            <span className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium bg-info-surface-strong text-info">
-              trace
-            </span>
+            <span className={SOURCE_TAG}>trace</span>
           ) : (
-            <span className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium bg-white/10 light:bg-black/10 text-white/45 light:text-black/45">
-              manual
-            </span>
+            <span className={SOURCE_TAG}>manual</span>
           ),
       },
       {
@@ -608,36 +611,56 @@ function DatasetDetailPageContent() {
 
   if (datasetLoading) {
     return (
-      <div className="flex flex-1 items-center justify-center">
+      <div className="flex h-full w-full flex-col overflow-hidden">
         {toolbar}
-        <Loader loaderText="Loading dataset..." />
+        <SkelRows count={6} label="Loading dataset" lead="none" lines={1} meta trail="icon" flush className="es-rule-b" />
       </div>
     )
   }
 
   if (!dataset) {
+    return (
+      <div className="flex h-full w-full flex-col overflow-hidden">
+        {toolbar}
+        <ListEmpty icon="heroicons:circle-stack" title="Dataset not found">
+          This dataset does not exist or has been deleted.
+        </ListEmpty>
+      </div>
+    )
   }
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden">
       {toolbar}
       {itemsLoading ? (
-        <div className="flex flex-1 items-center justify-center">
-          <Loader loaderText="Loading items..." />
-        </div>
+        <SkelRows count={6} label="Loading items" lead="none" lines={1} meta trail="icon" flush className="es-rule-b" />
       ) : allItems.length === 0 && canEdit ? (
         <EmptyDatasetDropzone
           datasetId={datasetId}
           onAddItem={() => setAddItemOpen(true)}
         />
       ) : allItems.length === 0 ? (
-        <div className="flex flex-1 items-center justify-center text-sm text-brand-main-300">
-          No items yet.
-        </div>
+        <ListEmpty icon="heroicons:inbox" title="No items yet">
+          Items are added by hand, from a file, or from traces.
+        </ListEmpty>
       ) : itemList.length === 0 ? (
-        <div className="flex flex-1 items-center justify-center text-sm text-brand-main-300">
-          No items match this search.
-        </div>
+        <ListEmpty
+          icon="lucide:search"
+          title="No items match"
+          action={
+            <Button
+              variant="outline"
+              onClick={() =>
+                setSearch({
+                  search: (prev) => ({ ...prev, search: undefined }),
+                  replace: true,
+                })
+              }
+            >
+              Clear search
+            </Button>
+          }
+        />
       ) : (
         <ResponsiveTable
           tableId="evaluations-dataset-items"
@@ -648,19 +671,7 @@ function DatasetDetailPageContent() {
           rowKey={(item: any) => item.id}
           rowActions={rowActions}
           enableCellTooltips={true}
-          emptyMessage={
-            <div className="flex flex-col items-center justify-center gap-3">
-              <span className="inline-block rounded-md bg-brand-secondary-200 p-2">
-                <Iconify.Icon
-                  icon="heroicons:inbox"
-                  className="size-8 text-brand-secondary-700"
-                />
-              </span>
-              <p className="text-sm text-brand-main-300">
-                No items yet. Add items manually or import from traces.
-              </p>
-            </div>
-          }
+          emptyMessage="No items yet. Add items manually or import from traces."
         />
       )}
 
