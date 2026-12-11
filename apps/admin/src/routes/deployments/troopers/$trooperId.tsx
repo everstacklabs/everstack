@@ -1,9 +1,9 @@
 import { SlidingTabsList, SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS } from '@/components/layout/shell/sliding-tabs'
 import { useState, useMemo, useCallback, useEffect } from 'react'
-import { createFileRoute, Link } from '@tanstack/react-router'
+import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { Trash2, Sparkles, ArrowUp } from 'lucide-react'
 import { ui } from '@everstack/ui'
-import { Button, toast, Loader } from '@everstack/ui/components'
+import { Button, toast } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
 import { create } from '@everstack/client'
 import { formatTimestamp } from '@everstack/utils/functions/index'
@@ -27,7 +27,16 @@ import {
   useTrooperSession,
 } from '@/hooks/deployments/use-troopers'
 import { useSession_ } from '@/hooks/deployments/use-agents'
-import { SessionTimeline } from '@/components/deployments/agents/session-timeline'
+import {
+  SessionTimeline,
+  TranscriptSkeleton,
+} from '@/components/deployments/agents/session-timeline'
+import { ChatTranscript } from '@/components/deployments/agents/chat-presentation'
+import { StateWord } from '@/components/deployments/sandbox/status-line'
+import type { SandboxTone } from '@/components/deployments/sandbox/sandbox-model'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { cn } from '@/lib/utils'
+import { COMPOSER_FRAME } from '@/components/home/home-layout'
 import {
   SessionStatus,
   AgentSessionSchema,
@@ -56,13 +65,12 @@ const {
   DialogDescription,
 } = ui
 
-const brandSelectTriggerClass =
-  'w-full bg-brand-main-900/60 border-brand-main-600 text-zinc-200 light:text-zinc-800'
-const brandSelectContentClass =
-  'bg-brand-main-900 border-brand-main-600 text-zinc-200 light:text-zinc-800'
-const brandInputClass = 'bg-brand-main-900 border-brand-main-600'
-const brandTextareaClass =
-  'bg-brand-main-900 border-brand-main-600 focus-visible:border-brand-secondary-500 focus-visible:ring-brand-secondary-500 focus-visible:ring-[1px]'
+// Form controls take the design system's own finish; these stay as hooks
+// for layout only.
+const brandSelectTriggerClass = 'w-full'
+const brandSelectContentClass = ''
+const brandInputClass = ''
+const brandTextareaClass = ''
 
 
 const TROOPER_VM_IMAGE = 'ubuntu:22.04'
@@ -94,18 +102,16 @@ function parseGitHubRepo(
   return { owner, repo, fullName: `${owner}/${repo}` }
 }
 
-const STATUS_STYLES: Record<string, string> = {
-  created:
-    'bg-gray-500/20 text-gray-300 light:text-gray-700 border-gray-500/30',
-  provisioning:
-    'bg-info-surface-strong text-info border-info-border',
-  running:
-    'bg-success-surface-strong text-success border-success-border',
-  sleeping:
-    'bg-warning-surface-strong text-warning border-warning-border',
-  waking: 'bg-info-surface-strong text-info border-info-border',
-  failed: 'bg-danger-surface-strong text-danger border-danger-border',
-  terminated: 'bg-danger-surface-strong text-danger border-danger-border',
+// Same tones as the agent list: colour for running, work in flight and
+// failure; idle and ended states read as neutral words.
+const STATUS_TONE: Record<string, { tone: SandboxTone; busy?: boolean }> = {
+  created: { tone: 'idle' },
+  provisioning: { tone: 'warn', busy: true },
+  running: { tone: 'ok' },
+  sleeping: { tone: 'idle' },
+  waking: { tone: 'warn', busy: true },
+  failed: { tone: 'bad' },
+  terminated: { tone: 'idle' },
 }
 
 function formatTrooperStatus(status: string): string {
@@ -126,28 +132,35 @@ function TrooperDetailPage() {
   const wakeMutation = useWakeTrooper()
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
   const [activeTab, setActiveTab] = useState('session')
+  const navigate = useNavigate()
 
   if (isLoading) {
+    // The session tab opens first: hold its shape while the instance loads.
     return (
-      <div className="flex-1 flex items-center justify-center text-white/70 light:text-black/70">
-        <Loader loaderText="Loading instance..." />
+      <div className="flex h-full w-full flex-col overflow-hidden">
+        <ChatTranscript>
+          <TranscriptSkeleton />
+        </ChatTranscript>
       </div>
     )
   }
 
   if (error || !trooper) {
     return (
-      <div className="flex-1 flex flex-col items-center justify-center gap-4">
-        <div className="text-danger">
-          {error?.message ?? 'Instance not found'}
-        </div>
-        <Link
-          to="/deployments/troopers"
-          className="text-sm text-brand-secondary-400 hover:text-brand-secondary-300"
-        >
-          Back to instances
-        </Link>
-      </div>
+      <ListEmpty
+        icon="lucide:triangle-alert"
+        title={error ? 'Could not load this instance' : 'Instance not found'}
+        action={
+          <Button
+            variant="outline"
+            onClick={() => void navigate({ to: '/deployments/troopers' })}
+          >
+            Back to instances
+          </Button>
+        }
+      >
+        {error?.message}
+      </ListEmpty>
     )
   }
 
@@ -172,7 +185,7 @@ function ConfigField({
 }) {
   return (
     <div className="space-y-0.5">
-      <div className="text-[11px] text-white/45 light:text-black/45 uppercase tracking-wider">
+      <div className="text-[11px] text-brand-main-400">
         {label}
       </div>
       <div className={`text-sm text-brand-main-100 ${mono ? 'font-mono' : ''}`}>
@@ -191,7 +204,7 @@ function IdentityPreview({
 }) {
   return (
     <div className="rounded-md bg-brand-main-800/50 p-3">
-      <div className="text-[10px] text-white/40 light:text-black/40 font-medium mb-1">
+      <div className="text-[10px] text-brand-main-400 font-medium mb-1">
         {label}
       </div>
       <div className="text-xs text-brand-main-200 whitespace-pre-wrap line-clamp-4 font-mono">
@@ -339,6 +352,114 @@ function AgentTab({
     )
   }
 
+  return (
+    <div className="space-y-4">
+      <div className="space-y-2">
+        <Label htmlFor="edit-model">Model</Label>
+        {gatewayModels.length > 0 ? (
+          <Select value={model} onValueChange={setModel}>
+            <SelectTrigger id="edit-model" className={brandSelectTriggerClass}>
+              <SelectValue
+                placeholder={
+                  modelsLoading ? 'Loading models...' : 'Select a model'
+                }
+              />
+            </SelectTrigger>
+            <SelectContent className={brandSelectContentClass}>
+              {gatewayModels.map((group) => (
+                <SelectGroup key={group.provider}>
+                  <SelectLabel>{group.provider}</SelectLabel>
+                  {group.models.map((m) => (
+                    <SelectItem key={m} value={m}>
+                      {m}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              ))}
+            </SelectContent>
+          </Select>
+        ) : (
+          <Input
+            id="edit-model"
+            value={model}
+            onChange={(e) => setModel(e.target.value)}
+            placeholder="anthropic/claude-sonnet-4-20250514"
+            className={brandInputClass}
+          />
+        )}
+      </div>
+      <div className="space-y-2">
+        <Label htmlFor="edit-prompt">System Prompt</Label>
+        <Textarea
+          id="edit-prompt"
+          value={systemPrompt}
+          onChange={(e) => setSystemPrompt(e.target.value)}
+          placeholder="You are a helpful assistant..."
+          className={`${brandTextareaClass} h-40 font-mono text-xs`}
+        />
+      </div>
+
+      {functions.length > 0 && (
+        <div className="space-y-2">
+          <Label>
+            Tools
+            {selectedTools.length > 0 && (
+              <span className="ml-1 text-xs text-brand-main-400">
+                ({selectedTools.length})
+              </span>
+            )}
+          </Label>
+          <div className="flex flex-wrap gap-2 max-h-36 overflow-y-auto p-2 rounded-md border border-brand-main-800">
+            {functions.map((fn) => (
+              <Button
+                key={fn.name}
+                type="button"
+                variant="outline"
+                size="xs"
+                aria-pressed={selectedTools.includes(fn.name)}
+                onClick={() => toggleTool(fn.name)}
+                className={cn(
+                  'px-2 font-normal text-brand-main-300',
+                  selectedTools.includes(fn.name) &&
+                    'border-brand-secondary-500/60 bg-[var(--es-press)] text-brand-main-50',
+                )}
+              >
+                {fn.name}
+              </Button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div className="grid grid-cols-2 gap-3">
+        <div className="space-y-2">
+          <Label htmlFor="edit-turns">Max Turns</Label>
+          <Input
+            id="edit-turns"
+            type="number"
+            value={maxTurns}
+            onChange={(e) => setMaxTurns(Number(e.target.value))}
+            className={brandInputClass}
+          />
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor="edit-tcpt">Max Tool Calls/Turn</Label>
+          <Input
+            id="edit-tcpt"
+            type="number"
+            value={maxToolCallsPerTurn}
+            onChange={(e) => setMaxToolCallsPerTurn(Number(e.target.value))}
+            className={brandInputClass}
+          />
+        </div>
+      </div>
+      <div className="flex justify-end">
+        <Button onClick={handleSave} disabled={updateMutation.isPending}>
+          {updateMutation.isPending ? 'Saving...' : 'Save Agent Config'}
+        </Button>
+      </div>
+    </div>
+  )
 }
 
 // ─── Sandbox Tab ─────────────────────────────────────────────────────
@@ -433,11 +554,11 @@ function SandboxTab({
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-2 rounded-md bg-brand-main-900/40 border border-brand-main-700/60 px-3 py-2">
-        <span className="text-[11px] text-white/45 light:text-black/45 uppercase tracking-wider">
+      <div className="es-raised flex items-center gap-2 rounded-md px-3 py-2">
+        <span className="text-[11px] text-brand-main-400">
           Sandbox Image
         </span>
-        <span className="text-xs text-zinc-300 light:text-zinc-700 font-mono">
+        <span className="font-mono text-xs text-brand-main-200">
           {TROOPER_VM_IMAGE}
         </span>
       </div>
@@ -478,31 +599,31 @@ function SandboxTab({
 
       {/* Pricing Estimate */}
       <div className="rounded-md border border-brand-main-700/60 bg-brand-main-900/30 p-3 space-y-2">
-        <div className="text-[11px] font-medium uppercase tracking-wider text-white/50 light:text-black/50">
+        <div className="text-[11px] font-medium text-brand-main-300">
           Estimated Cost
         </div>
         <div className="grid grid-cols-3 gap-2">
           <div className="rounded bg-brand-main-900/40 px-2.5 py-2">
-            <p className="text-[10px] text-white/45 light:text-black/45">
+            <p className="text-[10px] text-brand-main-400">
               Per hour
             </p>
-            <p className="text-sm font-semibold text-white light:text-brand-main-50">
+            <p className="text-sm font-semibold text-brand-main-50">
               {formatCurrency(estimatedPricing.hourly)}
             </p>
           </div>
           <div className="rounded bg-brand-main-900/40 px-2.5 py-2">
-            <p className="text-[10px] text-white/45 light:text-black/45">
+            <p className="text-[10px] text-brand-main-400">
               Per day
             </p>
-            <p className="text-sm font-semibold text-white light:text-brand-main-50">
+            <p className="text-sm font-semibold text-brand-main-50">
               {formatCurrency(estimatedPricing.daily)}
             </p>
           </div>
           <div className="rounded bg-brand-main-900/40 px-2.5 py-2">
-            <p className="text-[10px] text-white/45 light:text-black/45">
+            <p className="text-[10px] text-brand-main-400">
               Per month
             </p>
-            <p className="text-sm font-semibold text-white light:text-brand-main-50">
+            <p className="text-sm font-semibold text-brand-main-50">
               {formatCurrency(estimatedPricing.monthly)}
             </p>
           </div>
@@ -524,10 +645,10 @@ function SandboxTab({
       </div>
       <div className="flex items-center justify-between rounded-md border border-brand-main-800/70 bg-brand-main-900/30 px-3 py-2">
         <div className="space-y-0.5">
-          <Label className="text-xs text-white/75 light:text-black/75">
+          <Label className="text-xs text-brand-main-200">
             SSH Enabled
           </Label>
-          <p className="text-[11px] text-white/40 light:text-black/40">
+          <p className="text-[11px] text-brand-main-400">
             Allow SSH connections into the instance sandbox
           </p>
         </div>
@@ -536,12 +657,12 @@ function SandboxTab({
 
       {/* GitHub Source */}
       <div className="space-y-3 rounded-md border border-brand-main-700/80 bg-brand-main-900/25 p-3">
-        <div className="text-[11px] font-medium uppercase tracking-wider text-white/50 light:text-black/50">
+        <div className="text-[11px] font-medium text-brand-main-300">
           GitHub Source (optional)
         </div>
 
         <div className="space-y-1">
-          <Label className="text-xs text-white/60 light:text-black/60">
+          <Label className="text-xs text-brand-main-300">
             GitHub Installation
           </Label>
           <Select
@@ -572,7 +693,7 @@ function SandboxTab({
             </SelectContent>
           </Select>
           {gitHubInstallations.length === 0 && !gitHubInstallationsLoading && (
-            <p className="text-[11px] text-white/35 light:text-black/35">
+            <p className="text-[11px] text-brand-main-400">
               No linked GitHub installations found. Connect GitHub in Settings.
             </p>
           )}
@@ -580,7 +701,7 @@ function SandboxTab({
 
         {selectedGitInstallationId > 0 && (
           <div className="space-y-1">
-            <Label className="text-xs text-white/60 light:text-black/60">
+            <Label className="text-xs text-brand-main-300">
               Repository
             </Label>
             <Select
@@ -624,7 +745,7 @@ function SandboxTab({
 
         {selectedGitInstallationId > 0 && parsedRepo && (
           <div className="space-y-1">
-            <Label className="text-xs text-white/60 light:text-black/60">
+            <Label className="text-xs text-brand-main-300">
               Branch
             </Label>
             <Select
@@ -657,7 +778,7 @@ function SandboxTab({
         {!selectedGitInstallationId && (
           <>
             <div className="space-y-1">
-              <Label className="text-xs text-white/60 light:text-black/60">
+              <Label className="text-xs text-brand-main-300">
                 Git Repo URL
               </Label>
               <Input
@@ -668,7 +789,7 @@ function SandboxTab({
               />
             </div>
             <div className="space-y-1">
-              <Label className="text-xs text-white/60 light:text-black/60">
+              <Label className="text-xs text-brand-main-300">
                 Git Branch
               </Label>
               <Input
@@ -730,7 +851,7 @@ function LinksTab({ trooperId }: { trooperId: string }) {
 
   return (
     <div className="space-y-4">
-      <div className="text-[11px] text-white/45 light:text-black/45 uppercase tracking-wider">
+      <div className="text-[11px] text-brand-main-400">
         Connections ({links.length})
       </div>
 
@@ -739,21 +860,24 @@ function LinksTab({ trooperId }: { trooperId: string }) {
           {links.map((link) => (
             <div
               key={link.id}
-              className="flex items-center justify-between p-2.5 rounded-md bg-brand-main-900/60 border border-brand-main-600"
+              className="es-raised flex items-center justify-between rounded-md p-2.5"
             >
               <div className="flex items-center gap-2">
-                <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-purple-500/20 text-purple-300 light:text-purple-600">
+                <span className="rounded bg-[var(--es-hover)] px-1.5 py-0.5 text-[11px] font-medium text-brand-main-300">
                   {link.targetType}
                 </span>
-                <span className="text-sm text-zinc-200 light:text-zinc-800 font-medium">
+                <span className="text-sm font-medium text-brand-main-50">
                   {link.targetName || link.targetId}
                 </span>
-                <span className="text-[10px] text-zinc-500 light:text-zinc-600">
+                <span className="text-[11px] text-brand-main-400">
                   {link.linkType}
                 </span>
               </div>
-              <button
+              <Button
                 type="button"
+                variant="transparent"
+                size="icon"
+                aria-label="Remove link"
                 onClick={() =>
                   deleteLinkMutation.mutate(link.id, {
                     onSuccess: () => toast.success('Link removed'),
@@ -761,21 +885,21 @@ function LinksTab({ trooperId }: { trooperId: string }) {
                   })
                 }
                 disabled={deleteLinkMutation.isPending}
-                className="p-1 rounded hover:bg-danger-surface-strong hover:text-danger transition-colors"
+                className="size-7 text-brand-main-300 hover:text-danger"
               >
-                <Trash2 size={14} />
-              </button>
+                <Trash2 className="size-3.5" />
+              </Button>
             </div>
           ))}
         </div>
       ) : (
-        <div className="text-sm text-brand-main-200 py-4 text-center">
+        <div className="py-4 text-center text-sm text-brand-main-400">
           No links yet
         </div>
       )}
 
       <div className="border-t border-brand-main-700/60 pt-4 space-y-3">
-        <div className="text-xs font-medium text-brand-main-400 uppercase tracking-wider">
+        <div className="text-xs font-medium text-brand-main-400">
           Add Link
         </div>
         <div className="grid grid-cols-2 gap-3">
@@ -842,7 +966,7 @@ function LinksTab({ trooperId }: { trooperId: string }) {
 function TrooperSessionTab({ trooperId }: { trooperId: string }) {
   const { sessionId, startSession, isStreaming, events, resetSessionPointer } =
     useTrooperSession(trooperId)
-  // Only query the DB for real session IDs — temp IDs (ws-pending-*) are store-only.
+  // Only query the DB for real session IDs: temp IDs (ws-pending-*) are store-only.
   const isRealSessionId = !!sessionId && !sessionId.startsWith('ws-pending-')
   const sessionQuery = useSession_(isRealSessionId ? sessionId : '')
   const {
@@ -854,7 +978,7 @@ function TrooperSessionTab({ trooperId }: { trooperId: string }) {
   const hasStoreEvents = events.length > 0
 
   // Retry the session query when it fails but we have store events (CQRS lag).
-  // The session was just created — the projection simply hasn't caught up yet.
+  // The session was just created: the projection simply hasn't caught up yet.
   useEffect(() => {
     if (!isSessionError || !hasStoreEvents) return
     const timer = setTimeout(() => {
@@ -866,7 +990,7 @@ function TrooperSessionTab({ trooperId }: { trooperId: string }) {
 
   useEffect(() => {
     if (!sessionId || !isSessionError || isStreaming) return
-    // Don't reset the pointer if we still have SSE events in the store —
+    // Don't reset the pointer if we still have SSE events in the store:
     // the session exists but CQRS projection hasn't caught up yet.
     if (hasStoreEvents) return
     const errorText = String(sessionQuery.error?.message ?? '').toLowerCase()
@@ -935,35 +1059,35 @@ function TrooperSessionTab({ trooperId }: { trooperId: string }) {
     )
   }
 
-  // Initial state — no session yet, show chat input to start one
+  // Initial state: no session yet, show chat input to start one
   return (
     <div className="flex flex-col h-full">
-      <div className="flex-1 flex flex-col items-center justify-center text-brand-main-300">
-        <Sparkles className="w-8 h-8 mb-3 text-brand-secondary-500/30" />
+      <div className="flex flex-1 flex-col items-center justify-center text-brand-main-400">
+        <Sparkles className="mb-3 size-6 text-brand-main-450" />
         <p className="text-sm">Start a conversation with the instance agent</p>
       </div>
-      <div className="shrink-0 border-t border-brand-main-800/30">
-        <div className="max-w-3xl mx-auto px-4 py-3">
-          <div className="relative rounded border border-brand-main-600 bg-brand-main-950 focus-within:ring-1 focus-within:ring-brand-secondary-500 transition-colors">
+      <div className="shrink-0 border-t border-[var(--es-edge)]">
+        <div className="mx-auto max-w-3xl px-4 py-3">
+          <div className={cn(COMPOSER_FRAME, 'relative bg-brand-main-950')}>
             <textarea
               value={userInput}
               onChange={(e) => setUserInput(e.target.value)}
               onKeyDown={handleKeyDown}
               placeholder="Start an instance session..."
               rows={1}
-              className="w-full bg-transparent text-sm text-white light:text-brand-main-50 placeholder:text-white/25 light:placeholder:text-black/25 resize-none outline-none max-h-32 scrollbar-thin px-3 pt-3 pb-1"
+              className="max-h-32 w-full resize-none bg-transparent px-3 pb-1 pt-3 text-sm text-brand-main-50 outline-none scrollbar-thin placeholder:text-brand-main-400"
               disabled={isStreaming}
             />
             <div className="flex items-center justify-between px-2 pb-2">
               <div />
               <div className="flex items-center gap-2">
                 {userInput.trim() && (
-                  <span className="text-[11px] text-brand-main-300 font-light hidden sm:flex items-center gap-1 select-none">
-                    <kbd className="bg-white/10 light:bg-black/10 px-1.5 py-0.5 rounded text-[10px] font-mono opacity-50">
+                  <span className="hidden select-none items-center gap-1 text-[11px] text-brand-main-400 sm:flex">
+                    <kbd className="rounded bg-[var(--es-hover)] px-1.5 py-0.5 font-mono text-[11px] text-brand-main-300">
                       ↵
                     </kbd>
                     to send ·
-                    <kbd className="bg-white/10 light:bg-black/10 px-1.5 py-0.5 rounded text-[10px] font-mono opacity-50">
+                    <kbd className="rounded bg-[var(--es-hover)] px-1.5 py-0.5 font-mono text-[11px] text-brand-main-300">
                       ⇧↵
                     </kbd>
                     for newline
@@ -971,13 +1095,15 @@ function TrooperSessionTab({ trooperId }: { trooperId: string }) {
                 )}
                 {userInput.trim() && (
                   <Button
-                    size="xs"
+                    size="icon"
                     variant="default"
                     type="button"
+                    aria-label="Send"
                     onClick={handleSend}
                     disabled={isStreaming}
+                    className="size-7 rounded-lg"
                   >
-                    <ArrowUp className="w-4 h-4" />
+                    <ArrowUp className="size-4" />
                   </Button>
                 )}
               </div>
@@ -1025,7 +1151,7 @@ function WorkersTab({
           onChange={(e) => setMaxConcurrentWorkers(Number(e.target.value))}
           className={`${brandInputClass} w-40`}
         />
-        <p className="text-[11px] text-white/40 light:text-black/40">
+        <p className="text-[11px] text-brand-main-400">
           Maximum number of parallel worker branches in this instance
         </p>
       </div>

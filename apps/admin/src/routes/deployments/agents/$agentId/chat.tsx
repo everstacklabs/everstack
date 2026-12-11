@@ -84,7 +84,7 @@ function ChatView({
   )
   const hasStoreEvents = (storeEntry?.events?.length ?? 0) > 0
 
-  // Reset pointer ONLY for a stale pointer to a session that never loaded : 
+  // Reset pointer ONLY for a stale pointer to a session that never loaded:
   // e.g. a localStorage id for a session that was deleted server-side. We must
   // never abandon an *active* session: right after a turn completes the store
   // invalidates the session query, and a transient getSession failure (CQRS
