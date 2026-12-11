@@ -58,11 +58,9 @@ const ALLOWED: Allowed[] = [
   { file: 'components/deployments/troopers/trooper-form-sheet.tsx', attribute: 'title', expression: 'c.label', reason: 'colour name from a constant palette' },
   { file: 'components/deployments/agents/deployment-detail-sheet.tsx', attribute: 'title', expression: 'label', reason: 'copy button label; callers pass literals' },
   { file: 'components/deployments/agents/chat-presentation.tsx', attribute: 'aria-label', expression: 'placeholder', reason: 'composer placeholder; callers pass literals' },
-  { file: 'components/deployments/sandbox/processes-tab.tsx', attribute: 'aria-label', expression: '`Delete session ${id}`', reason: 'generated session id' },
   { file: 'components/deployments/sandbox/volumes-tab.tsx', attribute: 'title', expression: 'vol.id', reason: 'generated volume id' },
   { file: 'components/deployments/sandbox/shell-tab-strip.tsx', attribute: 'title', expression: '`${label} · ${row.id}`', reason: '"Shell N" and generated session id' },
   { file: 'components/deployments/sandbox/shell-tab-strip.tsx', attribute: 'title', expression: '`${row.attached_clients} attached`', reason: NUMBERS },
-  { file: 'components/deployments/sandbox/ports-tab.tsx', attribute: 'title', expression: '`Expose port ${dp.port}`', reason: 'port number' },
   { file: 'components/deployments/sandbox/sandboxes-list.tsx', attribute: 'title', expression: 'stops.title || undefined', reason: 'timestamp' },
   { file: 'components/deployments/sandbox/logs-tab.tsx', attribute: 'title', expression: 'row.rawTime', reason: 'timestamp' },
   { file: 'components/common/esql-autocomplete.tsx', attribute: 'href', expression: 'docsHref', reason: 'docs URL constant; the one caller passes SEARCH_DOCS_URL' },
@@ -78,6 +76,10 @@ const ALLOWED: Allowed[] = [
   { file: 'components/layout/shell/toolbar-controls.tsx', attribute: 'aria-label', expression: 'label', reason: 'icon button, overflow menu and search names; callers pass literals' },
   { file: 'components/layout/shell/time-scope-pill.tsx', attribute: 'aria-label', expression: 'label', reason: 'option group name; callers pass literals (Bucket size)' },
   { file: 'components/layout/shell/row-menu.tsx', attribute: 'aria-label', expression: 'label', reason: 'row menu name; callers pass literals (Rule actions, Alert actions, Target actions, Bot actions)' },
+  // Shell controls' `label` props (rendered as aria-label) fed by product text.
+  { file: 'components/evaluations/score-config-editor.tsx', attribute: 'label', expression: 'saveLabel', reason: PRODUCT_LABEL },
+  { file: 'components/layout/topbar/action-components/button-action.tsx', attribute: 'label', expression: 'action.label', reason: PRODUCT_LABEL },
+  { file: 'components/observability/identity-list-toolbar.tsx', attribute: 'label', expression: 'searchLabel', reason: PRODUCT_LABEL },
   { file: 'components/evaluations/create-eval-run-page.tsx', attribute: 'href', expression: 'EVAL_RUNS_DOCS_URL', reason: 'docs URL constant' },
   { file: 'routes/deployments/sandboxes/index.tsx', attribute: 'href', expression: 'SANDBOX_DOCS_URL', reason: 'docs URL constant' },
   { file: 'components/ee/feature-gate-banner.tsx', attribute: 'href', expression: 'upgradeUrl', reason: 'plan upgrade URL from the feature gate response' },
@@ -131,6 +133,14 @@ describe('recorded DOM attributes carry no customer content', () => {
     expect(scan('<a {...replayBlock} href={p.url}>open</a>')).toHaveLength(0)
     expect(scan('<a data-ph-block="" href={p.url}>open</a>')).toHaveLength(0)
     expect(scan('<a href="/docs">docs</a>')).toHaveLength(0)
+    // Shell controls render their `label` prop as aria-label.
+    expect(scan('<QuietIconButton label={`Edit ${a.name}`} icon={null} />')).toHaveLength(1)
+    expect(scan('<RowMenu label={`Actions for ${row.name}`} />')).toHaveLength(1)
+    expect(scan('<PrimaryAction label={name} onClick={go} />')).toHaveLength(1)
+    expect(scan('<ToolbarSearch label={q} value="" onChange={f} placeholder="Search" />')).toHaveLength(1)
+    expect(scan('<QuietIconButton title={err} label="Retry" icon={null} />')).toHaveLength(1)
+    expect(scan('<RowMenu label="Row actions" />')).toHaveLength(0)
+    expect(scan('<FilterMenu label={name} dimensions={[]} />')).toHaveLength(0)
   })
 
   it('treats only literal-valued expressions as static', () => {

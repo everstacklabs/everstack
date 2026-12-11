@@ -76,7 +76,7 @@ describe('AutomationsView', () => {
         render(<AutomationsView />)
         expect(text()).toContain('/wh/p3n8/review-pr')
         expect(text()).toContain('23, none failed')
-        await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Copy path of review-pr' })) })
+        await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Copy path' })) })
         expect(writeText).toHaveBeenCalledWith('/wh/p3n8/review-pr')
     })
     it('counts cron jobs and webhooks and names the next run in the footer', () => {

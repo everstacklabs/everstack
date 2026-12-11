@@ -216,7 +216,7 @@ function CronRow({ cron }: { cron: SandboxCron }) {
                 >
                     {runNow.isPending ? 'Starting…' : 'Run now'}
                 </Button>
-                <RowMenu label={`More for ${cron.name}`}>
+                <RowMenu label="More for this schedule">
                     <DropdownMenuItem
                         onSelect={() => update.mutate({ cronId: cron.id, enabled: !cron.enabled }, {
                             onSuccess: () => toast.success(cron.enabled ? `${cron.name} paused` : `${cron.name} resumed`),
@@ -265,8 +265,8 @@ function WebhookRow({ webhook }: { webhook: SandboxWebhookDef }) {
                     : 'Not called yet'}
             </span>
             <span className="flex items-center justify-end gap-1">
-                <QuietIconButton label={`Copy path of ${webhook.name}`} tooltip="Copy path" icon={<Copy className="size-3.5" />} onClick={copy} />
-                <RowMenu label={`More for ${webhook.name}`}>
+                <QuietIconButton label="Copy path" icon={<Copy className="size-3.5" />} onClick={copy} />
+                <RowMenu label="More for this webhook">
                     <DropdownMenuItem
                         className="text-danger"
                         onSelect={() => remove.mutate(webhook.id, {
