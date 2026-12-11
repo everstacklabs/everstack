@@ -13,6 +13,7 @@ import {
 } from '@/hooks/auth'
 import { ui } from '@everstack/ui'
 import { ROW_DIVIDER, RuleIcon, SkelRows } from '@everstack/ui/rows'
+import { Button } from '@everstack/ui/components'
 import { cn } from '@everstack/utils/functions/cn'
 import { InviteMemberDialog } from '@/components/settings/team/invite-member-dialog'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
@@ -96,7 +97,11 @@ function TeamSettingsPageContent() {
             <section aria-label="Members">
               <SectionHeading title="Members" count={members.length} />
               {members.length === 0 ? (
-                <ListEmpty icon="lucide:users" title="No team members found" />
+                <ListEmpty
+                  icon="lucide:users"
+                  title="No team members found"
+                  action={canManageMembers ? <Button onClick={() => setInviting(true)}>Invite member</Button> : undefined}
+                />
               ) : (
                 <ul className={cn(ROW_DIVIDER, 'es-rule-b')}>
                   {members.map((member) => {

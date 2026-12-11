@@ -9,7 +9,6 @@ import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { Button, toast } from '@everstack/ui/components'
 import { SkelRows } from '@everstack/ui/rows'
 import { formatTimestamp } from '@everstack/utils/functions/index'
-import { Plus } from 'lucide-react'
 import type { PlaygroundConfig } from '@/server/playgrounds'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
@@ -203,8 +202,7 @@ function PlaygroundsPageContent() {
                                 onClick={() => create('Untitled playground', {})}
                                 disabled={createMutation.isPending}
                             >
-                                <Plus className="h-4 w-4" />
-                                Create empty playground
+                                New playground
                             </Button>
                         }
                     >

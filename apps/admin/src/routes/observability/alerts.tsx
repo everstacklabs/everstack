@@ -261,6 +261,7 @@ function AlertsPageContent() {
                         category={search.category}
                         onClearCategory={() => update({ category: undefined })}
                         onAddBuiltins={() => setAddingBuiltins(true)}
+                        onCreateRule={() => setCreatingRule(true)}
                     />
                 )}
                 {tab === 'history' && <HistoryTab status={search.status} onClearStatus={() => update({ status: undefined })} />}
@@ -395,10 +396,12 @@ function RulesTab({
     category,
     onClearCategory,
     onAddBuiltins,
+    onCreateRule,
 }: {
     category: string | undefined
     onClearCategory: () => void
     onAddBuiltins: () => void
+    onCreateRule: () => void
 }) {
     const [editRule, setEditRule] = useState<AlertRule | null>(null)
     const [targetsRule, setTargetsRule] = useState<AlertRule | null>(null)
@@ -486,8 +489,8 @@ function RulesTab({
             )}
 
             {!rules?.length ? (
-                <EmptyCard icon="lucide:bell" title="No alert rules yet" action={seedButton}>
-                    Start from the built-in rules for error rate, latency and cost, or create your own.
+                <EmptyCard icon="lucide:bell" title="No alert rules yet" action={<Button onClick={onCreateRule}>Create alert rule</Button>}>
+                    Create your own, or add the built-in rules for error rate, latency and cost from the menu beside it.
                 </EmptyCard>
             ) : !shown.length ? (
                 <EmptyCard
@@ -832,7 +835,7 @@ function TargetsTab() {
                 <EmptyCard
                     icon="lucide:send"
                     title="No destinations yet"
-                    action={<Button variant="outline" size="sm" onClick={() => setCreating(true)}>New destination</Button>}
+                    action={<Button onClick={() => setCreating(true)}>New destination</Button>}
                 >
                     Choose a destination to receive alerts from your rules.
                 </EmptyCard>

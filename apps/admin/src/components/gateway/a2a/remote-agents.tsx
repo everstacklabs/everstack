@@ -9,6 +9,7 @@ import {
   type RemoteAgent,
 } from '@/hooks/gateway/use-interop'
 import { ExternalRuns, pendingRunRemote } from './external-runs'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 
 const {
   Button,
@@ -41,7 +42,6 @@ const selectTriggerClass =
   'w-full bg-brand-main-900/60 border-brand-main-600 text-white light:text-brand-main-50'
 const selectContentClass =
   'bg-brand-main-900 border-brand-main-600 text-white light:text-brand-main-50'
-const mutedClass = 'text-brand-main-400'
 
 /** Lets a page toolbar open the Add form. */
 export type RemoteAgentsHandle = { add: () => void }
@@ -203,9 +203,13 @@ export const RemoteAgents = forwardRef<
           )
         })}
         {!remotes.isLoading && !remotes.isError && list.length === 0 && (
-          <p className={`text-xs ${mutedClass}`}>
+          <ListEmpty
+            icon="lucide:network"
+            title="No remote agents yet"
+            action={<Button onClick={() => edit(null)}>Add remote agent</Button>}
+          >
             Add a connection to send your first task.
-          </p>
+          </ListEmpty>
         )}
       </div>
       <ExternalRuns remotes={list} selected={selected} onSelect={setSelected} />
