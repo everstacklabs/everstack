@@ -8,13 +8,13 @@ import {
 import {
   ConfirmPolicyChangeDialog,
   PolicyStaleNotice,
-  ZeroRetentionEffects,
+  ZERO_RETENTION_EFFECTS,
   describePolicyLoadError,
   describePolicySaveError,
   describeZeroRetentionChange,
   type PolicyLoadProblem,
 } from '@everstack/admin-core'
-import { Check, Database, ExternalLink, ShieldCheck } from '@everstack/ui'
+import { Check, Database, ExternalLink, ShieldCheck, X, type LucideIcon } from '@everstack/ui'
 import { Button, toast } from '@everstack/ui/components'
 import { SkelLine, SkelRows } from '@everstack/ui/rows'
 import { useSession } from '@/hooks/auth'
@@ -209,8 +209,7 @@ export function DataRetentionPage() {
         {!policy.canManage && <SettingsNote>Only an organization owner can change these settings.</SettingsNote>}
       </SettingsCard>
 
-      {/* Shared with the cloud app; its lists follow the gateway's allowlist. */}
-      <ZeroRetentionEffects subject="The instance" />
+      <ZeroRetentionEffectsCard />
 
       <ConfirmPolicyChangeDialog
         open={change !== null}
@@ -223,6 +222,43 @@ export function DataRetentionPage() {
         onConfirm={() => pending && update.mutate(pending)}
       />
     </RetentionFrame>
+  )
+}
+
+/**
+ * What zero data retention turns off. The lists are shared with the cloud
+ * app (admin-core) and follow the gateway's allowlist; the card is this
+ * page's own.
+ */
+function ZeroRetentionEffectsCard() {
+  return (
+    <SettingsCard
+      id="zero-retention-effects"
+      title="What changes when it’s on"
+      sub={ZERO_RETENTION_EFFECTS.summary('The instance')}
+    >
+      <div className="grid grid-cols-1 gap-5 py-3 sm:grid-cols-2">
+        <EffectList heading="Stays available" icon={Check} items={ZERO_RETENTION_EFFECTS.staysAvailable} />
+        <EffectList heading="Turned off" icon={X} items={ZERO_RETENTION_EFFECTS.turnedOff} />
+      </div>
+      <SettingsNote>{ZERO_RETENTION_EFFECTS.footnote}</SettingsNote>
+    </SettingsCard>
+  )
+}
+
+function EffectList({ heading, icon: ItemIcon, items }: { heading: string; icon: LucideIcon; items: readonly string[] }) {
+  return (
+    <div>
+      <h3 className="text-xs font-medium text-brand-main-400">{heading}</h3>
+      <ul className="mt-2 space-y-1.5">
+        {items.map((item) => (
+          <li key={item} className="flex items-start gap-2 text-[13px] leading-6 text-brand-main-100">
+            <ItemIcon className="mt-[5px] size-3.5 shrink-0 text-brand-main-300" aria-hidden />
+            {item}
+          </li>
+        ))}
+      </ul>
+    </div>
   )
 }
 

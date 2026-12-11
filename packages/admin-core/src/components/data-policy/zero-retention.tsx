@@ -27,21 +27,30 @@ const {
 
 /* What zero data retention does, as enforced by the gateway's allowlist. Keep
  * these in step with internal/retention/http.go when an API is added to or
- * removed from it. */
-const STAYS_AVAILABLE = [
-  "Chat completions, embeddings, moderation, rerank and model listing",
-  "Provider and API key management",
-  "Sign-in, team members and invitations",
-  "Token counts, cost, latency and status for usage and billing",
-];
-const TURNED_OFF = [
-  "Agents, sessions, memory and conversation history",
-  "Sandboxes, checkpoints and SSH access",
-  "Workflows, triggers, MCP and agent-to-agent endpoints",
-  "Response caching",
-  "Prompt and response content in logs and traces",
-  "The rest of the instance dashboard, including data stored earlier",
-];
+ * removed from it. Exported so a page with its own card layout (the instance
+ * dashboard's settings) can draw the same lists. */
+export const ZERO_RETENTION_EFFECTS = {
+  staysAvailable: [
+    "Chat completions, embeddings, moderation, rerank and model listing",
+    "Provider and API key management",
+    "Sign-in, team members and invitations",
+    "Token counts, cost, latency and status for usage and billing",
+  ],
+  turnedOff: [
+    "Agents, sessions, memory and conversation history",
+    "Sandboxes, checkpoints and SSH access",
+    "Workflows, triggers, MCP and agent-to-agent endpoints",
+    "Response caching",
+    "Prompt and response content in logs and traces",
+    "The rest of the instance dashboard, including data stored earlier",
+  ],
+  footnote:
+    "Changes apply to new requests as soon as they are saved. Data stored earlier is not deleted. Requests you send to external providers are still subject to each provider’s own retention terms.",
+  summary: (subject: string) =>
+    `${subject} becomes a stateless inference gateway. Nothing that needs stored customer content is available.`,
+} as const;
+const STAYS_AVAILABLE = ZERO_RETENTION_EFFECTS.staysAvailable;
+const TURNED_OFF = ZERO_RETENTION_EFFECTS.turnedOff;
 
 function EffectList({
   heading,
@@ -52,7 +61,7 @@ function EffectList({
   heading: string;
   icon: LucideIcon;
   iconClass: string;
-  items: string[];
+  items: readonly string[];
 }) {
   return (
     <div>
@@ -87,9 +96,7 @@ export function ZeroRetentionEffects({ subject }: { subject?: string }) {
     <PolicySection
       title="What changes when it’s on"
       description={
-        subject
-          ? `${subject} becomes a stateless inference gateway. Nothing that needs stored customer content is available.`
-          : undefined
+        subject ? ZERO_RETENTION_EFFECTS.summary(subject) : undefined
       }
     >
       <PolicyCard>
@@ -108,9 +115,7 @@ export function ZeroRetentionEffects({ subject }: { subject?: string }) {
           />
         </div>
         <p className={`px-4 py-3 text-xs leading-5 ${POLICY_MUTED}`}>
-          Changes apply to new requests as soon as they are saved. Data stored
-          earlier is not deleted. Requests you send to external providers are
-          still subject to each provider’s own retention terms.
+          {ZERO_RETENTION_EFFECTS.footnote}
         </p>
       </PolicyCard>
     </PolicySection>
