@@ -1,15 +1,7 @@
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { z } from 'zod'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import {
-  AlertTriangle,
-  Bot,
-  CheckCircle2,
-  Loader2,
-  Pencil,
-  RotateCcw,
-  Trash2,
-} from 'lucide-react'
+import { Bot, RotateCcw, Trash2 } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
 import {
@@ -18,7 +10,6 @@ import {
   AgentLinkType,
   TaskPermissionMode,
   type AgentDefinition,
-  type AgentLink,
 } from '@/server/agents'
 import {
   useAgent,
@@ -53,6 +44,7 @@ import {
   SettingsSelect,
   friendlyTime,
 } from '@/components/deployments/sandbox/settings-rows'
+import { ConsoleConfirm } from '@/components/deployments/sandbox/console-panel'
 import { usePermissions } from '@/hooks/auth/use-permissions'
 import { replayMask } from '@/lib/replay-privacy'
 import { SkelRows } from '@everstack/ui/rows'
@@ -66,10 +58,8 @@ const {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-  Badge,
   Button,
   Input,
-  Label,
   Select,
   SelectContent,
   SelectItem,
@@ -115,17 +105,6 @@ type AgentConfig = JsonObject
 // environment, collaboration, governance, diagnostics, danger zone).
 // Each form card keeps its own Save, so a card saves exactly what it
 // shows. Old links that name a section scroll to its card.
-
-const panelClass =
-  'rounded border border-brand-main-600 bg-brand-main-900/50'
-const inputClass = 'bg-brand-main-900/60 border-brand-main-600 text-zinc-200 light:text-zinc-800'
-const selectTriggerClass =
-  'bg-brand-main-900/60 border-brand-main-600 text-zinc-200 light:text-zinc-800'
-const selectContentClass =
-  'bg-brand-main-900 border-brand-main-600 text-zinc-200 light:text-zinc-800'
-const brandActionButtonClass =
-  'h-8 gap-1.5 px-3 text-xs border-brand-main-600 text-zinc-400 light:text-zinc-600 hover:text-white light:hover:text-brand-main-50'
-const brandPrimaryButtonClass = 'h-8 gap-1.5 px-3 text-xs'
 
 /** The cards in page order, for the loading state. */
 const SECTION_TITLES: { id: SettingsSection; title: string; wide?: boolean }[] = [
@@ -179,7 +158,7 @@ function SettingsRoute() {
           <CollaborationCard agent={agent} canEdit={canEdit} />
           <GovernanceCard agent={agent} />
           <DiagnosticsCards agent={agent} />
-          <section id="danger" className="scroll-mt-4 lg:col-span-2"><DangerZonePanel agent={agent} /></section>
+          <DangerCard agent={agent} />
         </div>
       </div>
 
@@ -1177,8 +1156,13 @@ function DiagnosticsCards({ agent }: { agent: AgentDefinition }) {
   )
 }
 
-function DangerZonePanel({ agent }: { agent: AgentDefinition }) {
+type DangerQuestion = 'toggle' | 'memory' | 'delete'
+
+function DangerCard({ agent }: { agent: AgentDefinition }) {
   const navigate = Route.useNavigate()
+  const { can } = usePermissions()
+  const canEdit = can('resource:edit')
+  const canDelete = can('resource:delete')
   const updateMutation = useUpdateAgent()
   const deleteMutation = useDeleteAgent()
   const { data: memories = [] } = useAgentMemories(agent.id, {
@@ -1186,13 +1170,12 @@ function DangerZonePanel({ agent }: { agent: AgentDefinition }) {
     limit: 50,
   })
   const deactivateMemory = useDeactivateAgentMemory()
+  const [question, setQuestion] = useState<DangerQuestion | null>(null)
+
+  if (!canEdit && !canDelete) return null
 
   const handleToggleEnabled = async () => {
     const nextEnabled = !agent.enabled
-    const confirmed = window.confirm(
-      `${nextEnabled ? 'Enable' : 'Disable'} ${agent.name}?`,
-    )
-    if (!confirmed) return
     try {
       await updateMutation.mutateAsync({
         id: agent.id,
@@ -1206,15 +1189,13 @@ function DangerZonePanel({ agent }: { agent: AgentDefinition }) {
           ? `Failed to update agent: ${error.message}`
           : 'Failed to update agent',
       )
+    } finally {
+      setQuestion(null)
     }
   }
 
   const handleClearMemory = async () => {
     if (memories.length === 0) return
-    const confirmed = window.confirm(
-      `Deactivate ${memories.length} active memory entries for ${agent.name}?`,
-    )
-    if (!confirmed) return
     try {
       await Promise.all(
         memories.map((memory) =>
@@ -1228,19 +1209,19 @@ function DangerZonePanel({ agent }: { agent: AgentDefinition }) {
           ? `Failed to clear memory: ${error.message}`
           : 'Failed to clear memory',
       )
+    } finally {
+      setQuestion(null)
     }
   }
 
   const handleDelete = async () => {
-    const confirmed = window.confirm(
-      `Delete ${agent.name}? This cannot be undone.`,
-    )
-    if (!confirmed) return
     try {
       await deleteMutation.mutateAsync(agent.id)
       toast.success('Agent deleted')
+      setQuestion(null)
       navigate({ to: '/deployments/agents' })
     } catch (error) {
+      setQuestion(null)
       toast.error(
         error instanceof Error
           ? `Failed to delete agent: ${error.message}`
@@ -1249,316 +1230,76 @@ function DangerZonePanel({ agent }: { agent: AgentDefinition }) {
     }
   }
 
-  return (
-    <SettingsScroll>
-      <PanelHeader
-        title="Danger Zone"
-        description="Destructive actions that affect the live agent or its retained context."
-      />
-      <div className="space-y-3">
-        <DangerAction
-          title={agent.enabled ? 'Disable agent' : 'Enable agent'}
-          description={
-            agent.enabled
-              ? 'Stop new invocations without deleting configuration or history.'
-              : 'Allow the agent to receive new invocations again.'
-          }
-          action={agent.enabled ? 'Disable' : 'Enable'}
-          onClick={handleToggleEnabled}
-          isPending={updateMutation.isPending}
-        />
-        <DangerAction
-          title="Deactivate active memory"
-          description="Soft-clear active memory entries while preserving the Memory tab audit trail."
-          action="Deactivate active"
-          onClick={handleClearMemory}
-          isPending={deactivateMemory.isPending}
-          disabled={memories.length === 0}
-        />
-        <DangerAction
-          title="Delete agent"
-          description="Remove this agent definition. Existing sessions may remain as historical records."
-          action="Delete"
-          onClick={handleDelete}
-          isPending={deleteMutation.isPending}
-          destructive
-        />
-      </div>
-    </SettingsScroll>
-  )
-}
+  const confirm = {
+    toggle: {
+      title: agent.enabled ? 'Disable this agent?' : 'Enable this agent?',
+      description: agent.enabled
+        ? 'It stops taking new invocations. Its configuration and history are kept.'
+        : 'It starts taking new invocations again.',
+      confirmLabel: agent.enabled ? 'Disable' : 'Enable',
+      pending: updateMutation.isPending,
+      onConfirm: handleToggleEnabled,
+    },
+    memory: {
+      title: 'Deactivate active memory?',
+      description: `${memories.length.toLocaleString()} active ${memories.length === 1 ? 'entry stops' : 'entries stop'} being recalled. The Memory tab keeps the record.`,
+      confirmLabel: 'Deactivate',
+      pending: deactivateMemory.isPending,
+      onConfirm: handleClearMemory,
+    },
+    delete: {
+      title: 'Delete this agent?',
+      description: "This can't be undone. Existing sessions may remain as historical records.",
+      confirmLabel: 'Delete agent',
+      pending: deleteMutation.isPending,
+      onConfirm: handleDelete,
+    },
+  }[question ?? 'toggle']
 
-function PanelHeader({
-  title,
-  description,
-}: {
-  title: string
-  description: string
-}) {
   return (
-    <div className="mb-3 shrink-0 rounded border border-brand-main-600 bg-brand-main-900/50 px-4 py-3">
-      <h1 className="text-base font-semibold text-white light:text-brand-main-50">{title}</h1>
-      <p className="mt-1 max-w-3xl text-xs leading-relaxed text-white/50 light:text-black/50">
-        {description}
-      </p>
-    </div>
-  )
-}
-
-function SettingsScroll({ children }: { children: ReactNode }) {
-  return (
-    <div>{children}</div>
-  )
-}
-
-function PanelCard({
-  title,
-  description,
-  children,
-  className = '',
-}: {
-  title: string
-  description?: string
-  children?: ReactNode
-  className?: string
-}) {
-  return (
-    <section className={`${panelClass} p-4 ${className}`}>
-      <div className="mb-3">
-        <h2 className="text-sm font-medium text-white light:text-brand-main-50">{title}</h2>
-        {description && (
-          <p className="mt-1 text-xs leading-relaxed text-white/50 light:text-black/50">
-            {description}
-          </p>
-        )}
-      </div>
-      <div className="space-y-3">{children}</div>
-    </section>
-  )
-}
-
-function FieldGrid({ children }: { children: ReactNode }) {
-  return <div className="grid gap-3 sm:grid-cols-2">{children}</div>
-}
-
-function NumberField({
-  label,
-  value,
-  onChange,
-  placeholder,
-}: {
-  label: string
-  value: string
-  onChange: (value: string) => void
-  placeholder: string
-}) {
-  return (
-    <div className="space-y-2">
-      <Label className="text-xs text-white/60 light:text-black/60">{label}</Label>
-      <Input
-        type="number"
-        min={0}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        placeholder={placeholder}
-        className={inputClass}
-      />
-    </div>
-  )
-}
-
-function ToggleRow({
-  title,
-  description,
-  checked,
-  onCheckedChange,
-}: {
-  title: string
-  description: string
-  checked: boolean
-  onCheckedChange: (checked: boolean) => void
-}) {
-  return (
-    <div className="flex items-start justify-between gap-4 rounded border border-brand-main-600 bg-brand-main-900/50 px-3 py-2.5">
-      <div>
-        <p className="text-sm text-white/80 light:text-black/80">{title}</p>
-        <p className="mt-1 text-[11px] leading-relaxed text-white/40 light:text-black/40">
-          {description}
-        </p>
-      </div>
-      <Switch checked={checked} onCheckedChange={onCheckedChange} />
-    </div>
-  )
-}
-
-function SaveBar({
-  label,
-  isSaving,
-  onSave,
-}: {
-  label: string
-  isSaving: boolean
-  onSave: () => void
-}) {
-  return (
-    <div className="sticky bottom-0 mt-4 rounded border border-brand-main-600 bg-brand-main-900/95 px-4 py-3 backdrop-blur">
-      <div className="flex justify-end">
-        <Button
-          type="button"
-          size="sm"
-          onClick={onSave}
-          disabled={isSaving}
-          className={brandPrimaryButtonClass}
+    <SettingsCard id="danger" title="Danger zone">
+      {canEdit && (
+        <SettingsRow
+          label={agent.enabled ? 'Disable agent' : 'Enable agent'}
+          detail={agent.enabled
+            ? 'Stops new invocations without deleting configuration or history.'
+            : 'Lets the agent take new invocations again.'}
         >
-          {isSaving && <Loader2 className="size-3.5 animate-spin" />}
-          {label}
-        </Button>
-      </div>
-    </div>
-  )
-}
-
-function SummaryList({ rows }: { rows: [string, string][] }) {
-  return (
-    <dl className="divide-y divide-brand-main-700/50 rounded border border-brand-main-600 bg-brand-main-900/50">
-      {rows.map(([label, value]) => (
-        <div
-          key={label}
-          className="grid grid-cols-[132px_minmax(0,1fr)] gap-3 px-3 py-2"
-        >
-          <dt className="text-[11px] text-white/40 light:text-black/40">{label}</dt>
-          <dd className="min-w-0 truncate text-xs text-white/70 light:text-black/70">{value}</dd>
-        </div>
-      ))}
-    </dl>
-  )
-}
-
-function PostureCard({
-  title,
-  value,
-  tone,
-  description,
-}: {
-  title: string
-  value: string
-  tone: 'good' | 'warn' | 'muted'
-  description: string
-}) {
-  const toneClass =
-    tone === 'good'
-      ? 'border-success-border bg-success-surface text-success'
-      : tone === 'warn'
-        ? 'border-warning-border bg-warning-surface text-warning'
-        : 'border-brand-main-600 bg-brand-main-900/60 text-white/60 light:text-black/60'
-  return (
-    <div className={`${panelClass} p-4`}>
-      <p className="text-xs text-white/50 light:text-black/50">{title}</p>
-      <div className={`mt-3 rounded border px-3 py-2 text-sm ${toneClass}`}>
-        {value}
-      </div>
-      <p className="mt-3 text-[11px] leading-relaxed text-white/40 light:text-black/40">
-        {description}
-      </p>
-    </div>
-  )
-}
-
-function CheckItem({ label }: { label: string }) {
-  return (
-    <div className="flex items-start gap-2 rounded border border-brand-main-600 bg-brand-main-900/50 px-3 py-2">
-      <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-success/80" />
-      <span className="text-xs leading-relaxed text-white/60 light:text-black/60">{label}</span>
-    </div>
-  )
-}
-
-function LinkedAgentRow({
-  link,
-  onDelete,
-  isDeleting,
-}: {
-  link: AgentLink
-  onDelete: () => void
-  isDeleting: boolean
-}) {
-  return (
-    <div className="flex items-center justify-between gap-3 rounded border border-brand-main-600 bg-brand-main-900/50 px-3 py-2.5">
-      <div className="min-w-0">
-        <p className="truncate text-sm text-white/80 light:text-black/80">
-          {link.targetName || link.targetId}
-        </p>
-        <p className="mt-1 flex items-center gap-2 text-[11px] text-white/35 light:text-black/35">
-          <span>{linkTypeLabel(link.linkType)}</span>
-          <span>/</span>
-          <span>{linkProtocolLabel(link.protocol)}</span>
-        </p>
-      </div>
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        disabled={isDeleting}
-        onClick={onDelete}
-        className="h-8 px-2 text-white/45 light:text-black/45 hover:text-danger"
-      >
-        <Trash2 className="size-3.5" />
-      </Button>
-    </div>
-  )
-}
-
-function DangerAction({
-  title,
-  description,
-  action,
-  onClick,
-  isPending,
-  disabled,
-  destructive,
-}: {
-  title: string
-  description: string
-  action: string
-  onClick: () => void
-  isPending: boolean
-  disabled?: boolean
-  destructive?: boolean
-}) {
-  return (
-    <div
-      className={`${panelClass} flex items-center justify-between gap-4 p-4`}
-    >
-      <div>
-        <h2 className="text-sm font-medium text-white light:text-brand-main-50">{title}</h2>
-        <p className="mt-1 text-xs leading-relaxed text-white/50 light:text-black/50">
-          {description}
-        </p>
-      </div>
-      <Button
-        type="button"
-        size="sm"
-        variant={destructive ? 'destructive' : 'outline'}
-        disabled={disabled || isPending}
-        onClick={onClick}
-        className={
-          destructive
-            ? brandPrimaryButtonClass
-            : `${brandActionButtonClass} shrink-0`
-        }
-      >
-        {destructive && <Trash2 className="size-3.5" />}
-        {isPending ? 'Working...' : action}
-      </Button>
-    </div>
-  )
-}
-
-function EmptyState({ label }: { label: string }) {
-  return (
-    <div className="rounded border border-dashed border-brand-main-600 bg-brand-main-900/40 px-3 py-6 text-center text-xs text-white/40 light:text-black/40">
-      {label}
-    </div>
+          <Button type="button" size="sm" variant="outline" disabled={updateMutation.isPending} onClick={() => setQuestion('toggle')}>
+            {agent.enabled ? 'Disable' : 'Enable'}
+          </Button>
+        </SettingsRow>
+      )}
+      {canEdit && (
+        <SettingsRow label="Deactivate active memory" detail="Soft-clears active entries; the Memory tab keeps the record.">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={memories.length === 0 || deactivateMemory.isPending}
+            onClick={() => setQuestion('memory')}
+          >
+            {deactivateMemory.isPending ? 'Clearing…' : 'Deactivate'}
+          </Button>
+        </SettingsRow>
+      )}
+      {canDelete && (
+        <SettingsRow label="Delete agent" detail="Removes this agent definition. Existing sessions may remain as historical records.">
+          <Button type="button" size="sm" variant="outline" className="text-danger" disabled={deleteMutation.isPending} onClick={() => setQuestion('delete')}>
+            Delete
+          </Button>
+        </SettingsRow>
+      )}
+      <ConsoleConfirm
+        open={question !== null}
+        title={confirm.title}
+        description={confirm.description}
+        confirmLabel={confirm.confirmLabel}
+        pending={confirm.pending}
+        onCancel={() => setQuestion(null)}
+        onConfirm={() => void confirm.onConfirm()}
+      />
+    </SettingsCard>
   )
 }
 
