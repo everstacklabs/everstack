@@ -111,10 +111,10 @@ const SECTION_TITLES: { id: SettingsSection; title: string; wide?: boolean }[] =
   { id: 'identity', title: 'Identity', wide: true },
   { id: 'runtime', title: 'Runtime policy' },
   { id: 'memory', title: 'Memory policy' },
-  { id: 'environment', title: 'Environment', wide: true },
+  { id: 'environment', title: 'Environment' },
   { id: 'collaboration', title: 'Collaboration' },
   { id: 'governance', title: 'Governance' },
-  { id: 'diagnostics', title: 'Diagnostics', wide: true },
+  { id: 'diagnostics', title: 'Diagnostics' },
   { id: 'danger', title: 'Danger zone' },
 ]
 
@@ -176,7 +176,7 @@ function SettingsSkeleton() {
   return (
     <div className="h-full min-h-0 overflow-y-auto">
       <div className="space-y-7 p-4 pb-10 md:p-6">
-        <div className={`${CARD} px-4 py-3`}>
+        <div className={`${CARD} p-4`}>
           <SkelRows bare count={1} lead="tile" label="Loading agent" />
         </div>
         <div className="grid gap-7 lg:grid-cols-2">
@@ -828,7 +828,7 @@ function EnvironmentCards({
 
       {mode === 'new' && (
         <SettingsCard
-          id="resources"
+          id="agent-resources"
           title="Resources"
           headline={<span className="font-mono text-[14px]" {...replayMask}>{sandbox?.image || 'Default image'}</span>}
           sub={savedShape.length > 0 ? savedShape.join(' · ') : 'Default size'}
@@ -853,7 +853,7 @@ function EnvironmentCards({
 
       {mode === 'new' && (
         <SettingsCard
-          id="source-control"
+          id="agent-source-control"
           title="Source control"
           headline={sandbox?.gitRepoUrl
             ? <span className="break-all font-mono text-[14px]" {...replayMask}>{sandbox.gitRepoUrl}</span>
@@ -874,7 +874,7 @@ function EnvironmentCards({
 
       {mode === 'new' && (
         <SettingsCard
-          id="network"
+          id="agent-network"
           title="Network"
           headline={NETWORK_OPTIONS.find((option) => option.value === savedNetwork)?.label ?? savedNetwork}
           sub={savedNetwork === 'whitelist' ? `${savedHosts.toLocaleString()} allowed ${savedHosts === 1 ? 'host' : 'hosts'}` : NETWORK_DETAIL[savedNetwork]}
@@ -1137,7 +1137,7 @@ function DiagnosticsCards({ agent }: { agent: AgentDefinition }) {
       </SettingsCard>
 
       <SettingsCard
-        id="effective-prompt"
+        id="agent-effective-prompt"
         title="Effective prompt"
         info="The system prompt followed by the identity files, as the runtime assembles them."
         headline={promptPreview ? `${promptLines.toLocaleString()} ${promptLines === 1 ? 'line' : 'lines'}` : 'No prompt or identity content'}
