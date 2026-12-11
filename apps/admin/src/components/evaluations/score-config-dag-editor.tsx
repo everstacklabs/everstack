@@ -1070,7 +1070,7 @@ function DagNodeInspector({
                 onClick={() => onPatch({ verdictMode: opt.value })}
                 className={`flex-1 rounded px-2 py-1 text-[11px] font-medium ${pressableClass} ${
                   node.verdictMode === opt.value
-                    ? 'bg-brand-main-700 text-brand-main-50 light:bg-brand-main-100'
+                    ? 'bg-brand-main-700 text-brand-main-50 light:bg-brand-main-100 light:text-brand-main-950'
                     : 'text-brand-main-400 hover:text-brand-main-50'
                 }`}
               >
