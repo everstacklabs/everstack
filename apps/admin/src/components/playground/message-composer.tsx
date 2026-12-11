@@ -1,20 +1,21 @@
 import { Plus, X } from 'lucide-react'
-import { cn } from '@everstack/utils/functions/cn'
 import {
     usePlaygroundStore,
     type ComposerMessage,
     type PlaygroundRole,
 } from '@/stores/playground-store'
 import { ui } from '@everstack/ui'
+import { QUIET_BUTTON, QUIET_ICON_BUTTON } from '@/components/layout/shell/toolbar-controls'
+import { cn } from '@everstack/utils/functions/cn'
 
 const { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } = ui
 
 const ROLES: PlaygroundRole[] = ['system', 'user', 'assistant']
 
-const roleStyles: Record<PlaygroundRole, string> = {
-    system: 'text-amber-300/90 border-amber-400/30',
-    user: 'text-brand-secondary-300 border-brand-secondary-500/35',
-    assistant: 'text-emerald-300/90 border-emerald-400/30',
+const ROLE_LABELS: Record<PlaygroundRole, string> = {
+    system: 'System',
+    user: 'User',
+    assistant: 'Assistant',
 }
 
 const rolePlaceholders: Record<PlaygroundRole, string> = {
@@ -29,31 +30,25 @@ function MessageRow({ variantId, message }: { variantId: string; message: Compos
     const removeMessage = usePlaygroundStore((s) => s.removeMessage)
 
     return (
-        <div className="group border-b border-brand-main-800/80 py-3 last:border-b-0 focus-within:border-brand-secondary-500/50 transition-colors">
+        <div className="group border-b border-[var(--es-edge)] py-3 last:border-b-0">
             <div className="mb-2 flex items-center justify-between">
                 <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                         <button
                             type="button"
-                            className={cn(
-                                'rounded border px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide transition-colors hover:border-brand-secondary-500/50',
-                                roleStyles[message.role],
-                            )}
+                            className="inline-flex h-6 items-center rounded-[5px] bg-[var(--es-control-bg)] px-2 text-xs font-medium text-brand-main-200 shadow-[inset_0_0_0_0.5px_var(--es-edge-strong)] outline-none transition-colors hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] data-[state=open]:text-brand-main-50"
                         >
-                            {message.role}
+                            {ROLE_LABELS[message.role]}
                         </button>
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent
-                        align="start"
-                        className="bg-brand-main-900 border-brand-main-500 min-w-[8rem]"
-                    >
+                    <DropdownMenuContent align="start" className="min-w-32">
                         {ROLES.map((role) => (
                             <DropdownMenuItem
                                 key={role}
-                                className="text-xs text-white/80 capitalize light:text-black/80"
+                                className="text-[13px]"
                                 onSelect={() => setMessageRole(variantId, message.id, role)}
                             >
-                                {role}
+                                {ROLE_LABELS[role]}
                             </DropdownMenuItem>
                         ))}
                     </DropdownMenuContent>
@@ -61,10 +56,13 @@ function MessageRow({ variantId, message }: { variantId: string; message: Compos
                 <button
                     type="button"
                     onClick={() => removeMessage(variantId, message.id)}
-                    className="p-0.5 rounded text-white/0 group-hover:text-white/40 hover:!text-danger transition-colors light:text-black/0 light:group-hover:text-black/40"
-                    title="Remove message"
+                    className={cn(
+                        QUIET_ICON_BUTTON,
+                        'size-6 opacity-0 group-hover:opacity-100 focus-visible:opacity-100',
+                    )}
+                    aria-label="Remove message"
                 >
-                    <X className="h-3 w-3" />
+                    <X className="size-3.5" />
                 </button>
             </div>
             <textarea
@@ -72,7 +70,7 @@ function MessageRow({ variantId, message }: { variantId: string; message: Compos
                 onChange={(e) => setMessageText(variantId, message.id, e.target.value)}
                 placeholder={rolePlaceholders[message.role]}
                 rows={message.role === 'system' ? 3 : 4}
-                className="w-full resize-y bg-transparent text-sm leading-relaxed text-zinc-100 outline-none placeholder:text-white/25 light:text-brand-main-50 light:placeholder:text-black/25"
+                className="w-full resize-y bg-transparent text-[13px] leading-relaxed text-brand-main-50 outline-none placeholder:text-brand-main-450"
             />
         </div>
     )
@@ -89,16 +87,12 @@ export function MessageComposer({ variantId }: { variantId: string }) {
     const addMessage = usePlaygroundStore((s) => s.addMessage)
 
     return (
-        <div className="flex flex-col gap-2">
+        <div className="flex flex-col gap-1">
             {messages.map((m) => (
                 <MessageRow key={m.id} variantId={variantId} message={m} />
             ))}
-            <button
-                type="button"
-                onClick={() => addMessage(variantId)}
-                className="inline-flex items-center gap-1 self-start py-1 text-xs text-white/50 transition-colors hover:text-white light:text-black/50 light:hover:text-brand-main-50"
-            >
-                <Plus className="h-3 w-3" /> Message
+            <button type="button" onClick={() => addMessage(variantId)} className={cn(QUIET_BUTTON, '-ml-2 self-start')}>
+                <Plus aria-hidden /> Message
             </button>
         </div>
     )

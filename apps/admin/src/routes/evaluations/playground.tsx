@@ -27,8 +27,10 @@ import {
     DetailHeading,
     OverflowMenu,
     PrimaryAction,
+    QUIET_BUTTON,
     ToolbarDivider,
 } from '@/components/layout/shell/toolbar-controls'
+import { cn } from '@everstack/utils/functions/cn'
 import { replayMask } from '@/lib/replay-privacy'
 import { listGatewayModels } from '@/server/gateway'
 import {
@@ -636,36 +638,31 @@ function PromptStudio({
     const canDiff = Boolean(baseVariant && activeVariant.id !== baseVariant.id)
 
     return (
-        <section className="flex min-h-0 min-w-0 flex-col border-r border-brand-main-800">
-            <div className="flex shrink-0 items-start justify-between gap-3 border-b border-brand-main-800 bg-brand-main-900/30 px-4 py-3">
+        <section className="flex min-h-0 min-w-0 flex-col border-r border-[var(--es-edge)]">
+            <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[var(--es-edge)] px-4 py-2.5">
                 <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                        <span className="text-xs font-semibold text-brand-secondary-300">
-                            {taskLabel(activeIndex)}
-                        </span>
-                        <Icon className={`h-3.5 w-3.5 ${meta.color}`} />
-                        <h2 className="truncate text-sm font-semibold text-white light:text-brand-main-50">
-                            {meta.label}
-                        </h2>
+                    <div className="flex h-7 items-center gap-2">
+                        <span className="font-mono text-xs text-brand-main-400">{taskLabel(activeIndex)}</span>
+                        <Icon className="size-3.5 text-brand-main-400" aria-hidden />
+                        <h2 className="truncate text-[13px] font-medium text-brand-main-50">{meta.label}</h2>
                     </div>
                     <VariableStrip variables={variables} />
                 </div>
-                <div className="flex shrink-0 items-center gap-3">
-                    {canDiff && (
-                        <button
-                            type="button"
-                            onClick={() => setDiffMode(!diffMode)}
-                            className={`inline-flex items-center gap-1.5 rounded border px-2 py-1 text-xs transition-colors ${
-                                diffMode
-                                    ? 'border-brand-secondary-500/40 bg-brand-secondary-500/10 text-brand-secondary-200'
-                                    : 'border-brand-main-700 bg-brand-main-950/20 text-white/55 hover:border-brand-secondary-500/60 hover:text-white light:text-black/55 light:hover:text-brand-main-50'
-                            }`}
-                        >
-                            <GitCompare className="h-3.5 w-3.5" />
-                            Diff
-                        </button>
-                    )}
-                </div>
+                {canDiff && (
+                    <button
+                        type="button"
+                        onClick={() => setDiffMode(!diffMode)}
+                        aria-pressed={diffMode}
+                        className={cn(
+                            QUIET_BUTTON,
+                            'shrink-0',
+                            diffMode && 'bg-[var(--es-press)] text-brand-main-50 shadow-[inset_0_0_0_0.5px_var(--es-edge-strong)]',
+                        )}
+                    >
+                        <GitCompare aria-hidden />
+                        Diff from A
+                    </button>
+                )}
             </div>
 
             <div className="min-h-0 flex-1 overflow-auto px-4 py-2">
@@ -685,22 +682,22 @@ function PromptStudio({
 
 function VariableStrip({ variables }: { variables: string[] }) {
     return (
-        <div className="mt-1 flex min-h-5 flex-wrap items-center gap-2 text-xs">
-            <span className="inline-flex items-center gap-1 text-white/35 light:text-black/35">
-                <Braces className="h-3 w-3" />
+        <div className="flex min-h-5 flex-wrap items-center gap-2 text-xs">
+            <span className="inline-flex items-center gap-1 text-brand-main-400">
+                <Braces className="size-3" aria-hidden />
                 Variables
             </span>
             {variables.length === 0 ? (
-                <span className="text-white/25 light:text-black/25">none detected</span>
+                <span className="text-brand-main-450">None detected</span>
             ) : (
                 variables.map((variable) => (
                     <span
                         key={variable}
-                        className={
-                            variable === 'input' || variable === 'expected'
-                                ? 'text-brand-secondary-300'
-                                : 'text-warning'
-                        }
+                        {...replayMask}
+                        className={cn(
+                            'font-mono',
+                            variable === 'input' || variable === 'expected' ? 'text-brand-main-200' : 'text-warning',
+                        )}
                     >
                         {'{{'}
                         {variable}
