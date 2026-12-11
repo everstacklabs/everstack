@@ -52,7 +52,7 @@ const {
 const CONTROL =
   'h-8 border-brand-main-600 bg-brand-main-800/50 text-sm text-white light:text-brand-main-50'
 
-const HEAD = 'h-8 px-2 text-[11px] font-normal text-white/45 light:text-black/45'
+const HEAD = 'h-8 px-2 text-[11px] font-normal text-brand-main-400'
 const NUM = 'px-2 py-1.5 text-right font-mono tabular-nums whitespace-nowrap'
 
 export function ScoreExplorerTab({
@@ -92,12 +92,12 @@ export function ScoreExplorerTab({
     <div className="space-y-3 p-3">
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative w-64">
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-white/30 light:text-black/30" />
+          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-brand-main-450" />
           <Input
             value={search}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="Find a score"
-            className={cn(CONTROL, 'pl-8 placeholder:text-white/30 light:placeholder:text-black/30')}
+            className={cn(CONTROL, 'pl-8 placeholder:text-brand-main-450')}
           />
         </div>
         <Select value={category} onValueChange={(v) => onCategoryChange(v as OutcomeCategory | 'all')}>
@@ -125,7 +125,7 @@ export function ScoreExplorerTab({
             ))}
           </SelectContent>
         </Select>
-        <span className="text-xs text-white/40 light:text-black/40">
+        <span className="text-xs text-brand-main-400">
           {shown.length === rows.length ? `${rows.length} scores` : `${shown.length} of ${rows.length} scores`}
         </span>
       </div>
@@ -133,12 +133,12 @@ export function ScoreExplorerTab({
       <Card className="rounded border-brand-main-700 bg-brand-main-950/80">
         <CardContent className="px-3">
           {shown.length === 0 ? (
-            <div className="flex h-40 items-center justify-center text-xs text-white/40 light:text-black/40">
+            <div className="flex h-40 items-center justify-center text-xs text-brand-main-400">
               No score matches these filters.
             </div>
           ) : (
             <Table className="text-xs">
-              <TableHeader className="[&_tr]:border-b-white/5 light:[&_tr]:border-b-black/5">
+              <TableHeader className="[&_tr]:border-b-[var(--es-edge)]">
                 <TableRow className="bg-transparent hover:bg-transparent light:bg-transparent">
                   <TableHead className={cn(HEAD, 'w-full max-w-0')}>Score</TableHead>
                   <TableHead className={HEAD}>Category</TableHead>
@@ -158,39 +158,39 @@ export function ScoreExplorerTab({
                     <TableRow
                       key={row.name}
                       onClick={() => onSelect(row.name)}
-                      className="group cursor-pointer border-b-white/5 bg-transparent hover:bg-white/[0.04] light:border-b-black/5 light:bg-transparent light:hover:bg-black/[0.03]"
+                      className="group cursor-pointer border-b-[var(--es-edge)] bg-transparent hover:bg-[var(--es-hover)]"
                     >
                       <TableCell className="w-full max-w-0 px-2 py-1.5">
-                        <div className="truncate text-white/85 light:text-black/85">{row.def.label}</div>
-                        <div className="truncate font-mono text-[10px] text-white/35 light:text-black/35">
+                        <div className="truncate text-brand-main-100">{row.def.label}</div>
+                        <div className="truncate font-mono text-[10px] text-brand-main-450">
                           {row.name}
                         </div>
                       </TableCell>
-                      <TableCell className="px-2 py-1.5 whitespace-nowrap text-white/60 light:text-black/60">
+                      <TableCell className="px-2 py-1.5 whitespace-nowrap text-brand-main-300">
                         {CATEGORY_LABELS[row.def.category]}
                       </TableCell>
                       <TableCell className={cn(NUM, 'text-white light:text-brand-main-50')}>
                         {formatScore(row.def, row.value)}
                       </TableCell>
-                      <TableCell className={cn(NUM, 'text-white/60 light:text-black/60')}>
+                      <TableCell className={cn(NUM, 'text-brand-main-300')}>
                         {formatScore(row.def, row.previousValue)}
                       </TableCell>
                       <TableCell
-                        className={cn(NUM, row.change ? DELTA_TONE_TEXT_CLASS[row.change.tone] : 'text-white/30 light:text-black/30')}
+                        className={cn(NUM, row.change ? DELTA_TONE_TEXT_CLASS[row.change.tone] : 'text-brand-main-450')}
                       >
                         {row.change?.text ?? ''}
                       </TableCell>
-                      <TableCell className={cn(NUM, 'text-white/60 light:text-black/60')}>
+                      <TableCell className={cn(NUM, 'text-brand-main-300')}>
                         {formatCount(row.samples)}
                       </TableCell>
-                      <TableCell className={cn(NUM, 'text-white/60 light:text-black/60')}>
+                      <TableCell className={cn(NUM, 'text-brand-main-300')}>
                         {numeric && row.current ? formatScore(row.def, row.current.p50 ?? 0) : ''}
                       </TableCell>
-                      <TableCell className={cn(NUM, 'text-white/60 light:text-black/60')}>
+                      <TableCell className={cn(NUM, 'text-brand-main-300')}>
                         {numeric && row.current ? formatScore(row.def, row.current.p95 ?? 0) : ''}
                       </TableCell>
                       <TableCell className="w-6 px-0 text-right">
-                        <ChevronRight className="ml-auto size-3.5 text-white/20 transition-colors group-hover:text-white/60 light:text-black/20 light:group-hover:text-black/60" />
+                        <ChevronRight className="ml-auto size-3.5 text-brand-main-450 transition-colors group-hover:text-brand-main-300" />
                       </TableCell>
                     </TableRow>
                   )
@@ -200,7 +200,7 @@ export function ScoreExplorerTab({
           )}
         </CardContent>
       </Card>
-      <p className="px-0.5 text-[11px] text-white/35 light:text-black/35">
+      <p className="px-0.5 text-[11px] text-brand-main-450">
         Booleans read as the share of runs where they were true, so they have no percentiles. Change
         is against the previous period of the same length.
       </p>
@@ -224,8 +224,8 @@ export function ScoreExplorerTab({
 
 function DetailStat({ label, value, children }: { label: string; value: string; children?: React.ReactNode }) {
   return (
-    <div className="rounded border border-white/5 bg-white/[0.025] px-3 py-2 light:border-black/5 light:bg-black/[0.025]">
-      <div className="text-[11px] text-white/45 light:text-black/45">{label}</div>
+    <div className="rounded-md bg-[var(--es-control-bg)] px-3 py-2 shadow-[inset_0_0_0_0.5px_var(--es-edge)]">
+      <div className="text-[11px] text-brand-main-400">{label}</div>
       <div className="mt-0.5 flex items-center gap-2">
         <span className="font-mono text-sm text-white light:text-brand-main-50">{value}</span>
         {children}
@@ -246,7 +246,7 @@ function ScoreDetail({ ctx, row }: { ctx: OutcomesContext; row: ScoreRow }) {
         </div>
       </SheetHeader>
       <SheetBody className="space-y-3 py-3">
-        <p className="text-xs leading-relaxed text-white/70 light:text-black/70">{row.def.description}</p>
+        <p className="text-xs leading-relaxed text-brand-main-200">{row.def.description}</p>
         <div className="flex flex-wrap gap-1.5">
           <Badge variant="secondary">{CATEGORY_LABELS[row.def.category]}</Badge>
           <Badge variant="secondary">{polarityLabel(row.def)}</Badge>
@@ -286,8 +286,8 @@ function ScoreDetail({ ctx, row }: { ctx: OutcomesContext; row: ScoreRow }) {
           />
         </div>
 
-        <div className="flex items-center justify-between gap-3 rounded border border-white/5 px-3 py-2 light:border-black/5">
-          <span className="text-xs text-white/50 light:text-black/50">
+        <div className="flex items-center justify-between gap-3 rounded-md border border-[var(--es-edge)] px-3 py-2">
+          <span className="text-xs text-brand-main-300">
             {ctx.agentName
               ? `Opens runs of ${ctx.agentName} in this range.`
               : ctx.agentId

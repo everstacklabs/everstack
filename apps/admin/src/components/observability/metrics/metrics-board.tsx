@@ -53,7 +53,7 @@ export function MetricsBoard({
         </BoardCell>
       ))}
       {shown.length === 0 && (
-        <div className="col-span-full py-16 text-center text-xs text-white/40 light:text-black/40">
+        <div className="col-span-full py-16 text-center text-xs text-brand-main-400">
           All graphs on this tab are hidden. Turn them back on from the Graphs menu.
         </div>
       )}

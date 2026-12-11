@@ -3,16 +3,24 @@ import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { z } from 'zod'
 import { ui } from '@everstack/ui'
-import { ArrowLeftRight, ArrowRight, ArrowLeft, ArrowDown, Loader2, GitCompare } from 'lucide-react'
+import { ArrowLeftRight, ArrowRight, ArrowLeft } from 'lucide-react'
+import { SkelLine } from '@everstack/ui/rows'
 import { getTrace, getTraceByID, getTraceScores } from '@/server/traces'
 import { formatCost, formatDuration, formatTokens, safeBigIntToNumber } from '@/utils/trace-formatters'
 import { getAttr } from '@/utils/traces-common'
 import { diffWords, diffStats, type DiffOp } from '@/lib/diff'
-import { cn } from '@everstack/utils/functions/cn'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 import { DetailHeading, QuietIconButton } from '@/components/layout/shell/toolbar-controls'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS, SlidingTabsList } from '@/components/layout/shell/sliding-tabs'
+import { SettingsCard, SettingsNote, SettingsRow } from '@/components/deployments/sandbox/settings-rows'
+import { DetailSection, FigureStrip } from '@/components/observability/detail-parts'
 
-const { Card, CardContent, CardHeader, CardTitle, Badge } = ui
+const { Badge, Tabs, TabsTrigger } = ui
+
+/** The diff panes: one mono block, scrolled past a screen of output. */
+const DIFF_PANE =
+    'max-h-[480px] overflow-auto whitespace-pre-wrap rounded-md bg-[var(--es-control-bg)] p-3 font-mono text-[11px] leading-relaxed shadow-[0_0_0_0.5px_var(--es-edge)]'
 
 /** A trace id field in the toolbar row. */
 const TRACE_ID_INPUT =
@@ -72,11 +80,9 @@ function TraceCompare() {
             </PageToolbar>
 
             {(!traceAId || !traceBId) ? (
-                <div className="flex-1 flex flex-col items-center justify-center text-white/40 light:text-black/40 gap-2">
-                    <GitCompare className="size-8 opacity-30" />
-                    <div className="text-sm">Enter two trace IDs to compare</div>
-                    <div className="text-xs text-white/30 light:text-black/30">Output diff · score deltas · latency/cost/token deltas</div>
-                </div>
+                <ListEmpty icon="lucide:git-compare" title="Enter two trace IDs to compare">
+                    See the output diff, the scores and the duration, cost and token deltas side by side.
+                </ListEmpty>
             ) : (
                 <ComparePanels traceAId={traceAId} traceBId={traceBId} />
             )}
@@ -86,13 +92,13 @@ function TraceCompare() {
 
 function ComparePanels({ traceAId, traceBId }: { traceAId: string; traceBId: string }) {
     return (
-        <div className="flex-1 min-h-0 grid grid-cols-2 gap-3 p-3 overflow-auto">
-            <TracePane label="A" traceId={traceAId} accent="text-brand-secondary-300" />
-            <TracePane label="B" traceId={traceBId} accent="text-warning" />
-            <div className="col-span-2">
+        <div className="min-h-0 flex-1 overflow-y-auto">
+            <div className="space-y-7 p-4 pb-10 md:p-6">
+                <div className="grid gap-7 lg:grid-cols-2">
+                    <TracePane label="A" traceId={traceAId} />
+                    <TracePane label="B" traceId={traceBId} />
+                </div>
                 <DeltasBar traceAId={traceAId} traceBId={traceBId} />
-            </div>
-            <div className="col-span-2">
                 <OutputDiff traceAId={traceAId} traceBId={traceBId} />
             </div>
         </div>
@@ -118,23 +124,26 @@ function useTraceBundle(traceId: string) {
     return { trace: trace.data ?? null, spans: spans.data ?? [], scores: scores.data ?? [], isLoading: trace.isLoading || spans.isLoading }
 }
 
-function TracePane({ label, traceId, accent }: { label: string; traceId: string; accent: string }) {
+function TracePane({ label, traceId }: { label: string; traceId: string }) {
     const { trace, spans, scores, isLoading } = useTraceBundle(traceId)
+    const id = `trace-${label.toLowerCase()}`
 
     if (isLoading) {
         return (
-            <Card className="border-brand-main-500 bg-brand-main-900/40">
-                <CardContent className="p-6 flex items-center justify-center text-white/40 light:text-black/40 text-xs">
-                    <Loader2 className="size-4 animate-spin mr-2" /> Loading trace {label}…
-                </CardContent>
-            </Card>
+            <SettingsCard id={id} title={`Trace ${label}`} headline={<SkelLine className="my-1.5 w-40" />}>
+                {['Model', 'Provider', 'Spans', 'Duration', 'Cost'].map((k) => (
+                    <SettingsRow key={k} label={k}>
+                        <SkelLine className="w-20" />
+                    </SettingsRow>
+                ))}
+            </SettingsCard>
         )
     }
     if (!trace) {
         return (
-            <Card className="border-brand-main-500 bg-brand-main-900/40">
-                <CardContent className="p-6 text-white/40 light:text-black/40 text-xs">Trace {label} not found</CardContent>
-            </Card>
+            <SettingsCard id={id} title={`Trace ${label}`}>
+                <SettingsNote>No trace with this ID.</SettingsNote>
+            </SettingsCard>
         )
     }
 
@@ -143,51 +152,38 @@ function TracePane({ label, traceId, accent }: { label: string; traceId: string;
     const provider = rootSpan ? getAttr(rootSpan, 'llm.provider') || trace.provider : trace.provider
 
     return (
-        <Card className="border-brand-main-500 bg-brand-main-900/40">
-            <CardHeader className="!pb-2 flex flex-row items-center justify-between">
-                <CardTitle className={cn('text-sm font-mono', accent)}>
-                    {label}: {trace.traceId.slice(0, 12)}…
-                </CardTitle>
-                <Badge variant="outline" className="text-[10px] text-white/60 light:text-black/60 border-brand-main-500">
-                    {trace.status}
-                </Badge>
-            </CardHeader>
-            <CardContent className="space-y-1.5 text-xs">
-                <Row k="Model" v={model || '—'} />
-                <Row k="Provider" v={provider || '—'} />
-                <Row k="Spans" v={String(trace.spanCount)} />
-                <Row k="Duration" v={formatDuration(Number(trace.totalDuration))} />
-                <Row k="Cost" v={formatCost(trace.totalCost)} />
-                {trace.tokenBreakdown && (
-                    <Row k="Tokens" v={formatTokens(Number(trace.tokenBreakdown.totalTokens))} />
-                )}
-                {scores.length > 0 && (
-                    <div className="pt-1.5 border-t border-brand-main-700/60">
-                        <div className="text-[10px] text-white/40 light:text-black/40 mb-1">Scores</div>
-                        <div className="flex flex-wrap gap-1">
-                            {scores.map((s) => (
-                                <Badge
-                                    key={s.id}
-                                    variant="outline"
-                                    className="text-[10px] text-white/70 light:text-black/70 border-brand-main-500"
-                                >
-                                    {s.name}: {scoreDisplay(s)}
-                                </Badge>
-                            ))}
-                        </div>
+        <SettingsCard
+            id={id}
+            title={`Trace ${label}`}
+            headline={<span className="font-mono text-[14px]">{trace.traceId.slice(0, 12)}...</span>}
+            sub={trace.status}
+        >
+            <Row k="Model" v={model || '-'} />
+            <Row k="Provider" v={provider || '-'} />
+            <Row k="Spans" v={String(trace.spanCount)} />
+            <Row k="Duration" v={formatDuration(Number(trace.totalDuration))} />
+            <Row k="Cost" v={formatCost(trace.totalCost)} />
+            {trace.tokenBreakdown && <Row k="Tokens" v={formatTokens(Number(trace.tokenBreakdown.totalTokens))} />}
+            {scores.length > 0 && (
+                <SettingsRow label="Scores">
+                    <div className="flex flex-wrap justify-end gap-1">
+                        {scores.map((s) => (
+                            <Badge key={s.id} variant="outline" className="text-[11px] text-brand-main-200">
+                                {s.name}: {scoreDisplay(s)}
+                            </Badge>
+                        ))}
                     </div>
-                )}
-            </CardContent>
-        </Card>
+                </SettingsRow>
+            )}
+        </SettingsCard>
     )
 }
 
 function Row({ k, v }: { k: string; v: string }) {
     return (
-        <div className="flex items-center justify-between">
-            <span className="text-white/40 light:text-black/40">{k}</span>
-            <span className="text-white/90 light:text-black/90 font-mono">{v}</span>
-        </div>
+        <SettingsRow label={k}>
+            <span className="font-mono text-xs text-brand-main-100">{v}</span>
+        </SettingsRow>
     )
 }
 
@@ -195,7 +191,7 @@ function scoreDisplay(s: { dataType: string; numericValue?: number; stringValue?
     if (s.dataType === 'NUMERIC' && s.numericValue !== undefined) return s.numericValue.toFixed(2)
     if (s.dataType === 'CATEGORICAL' && s.stringValue) return s.stringValue
     if (s.dataType === 'BOOLEAN' && s.booleanValue !== undefined) return s.booleanValue ? '✓' : '✗'
-    return '—'
+    return '-'
 }
 
 function DeltasBar({ traceAId, traceBId }: { traceAId: string; traceBId: string }) {
@@ -209,31 +205,33 @@ function DeltasBar({ traceAId, traceBId }: { traceAId: string; traceBId: string 
         Number(b.trace.tokenBreakdown?.totalTokens ?? 0) - Number(a.trace.tokenBreakdown?.totalTokens ?? 0)
 
     return (
-        <Card className="border-brand-main-500 bg-brand-main-900/40">
-            <CardHeader className="!pb-1.5">
-                <CardTitle className="text-white light:text-brand-main-50 text-sm">Deltas (B − A)</CardTitle>
-            </CardHeader>
-            <CardContent className="grid grid-cols-3 gap-3 text-xs">
-                <Delta label="Duration" value={formatDuration(Math.abs(dDur))} sign={dDur} />
-                <Delta label="Cost" value={formatCost(Math.abs(dCost))} sign={dCost} />
-                <Delta label="Tokens" value={formatTokens(Math.abs(dTokens))} sign={dTokens} />
-            </CardContent>
-        </Card>
+        <DetailSection id="compare-deltas" title="Deltas, B minus A" bare>
+            <FigureStrip
+                label="Deltas"
+                className="grid-cols-3"
+                figures={[
+                    delta('Duration', formatDuration(Math.abs(dDur)), dDur),
+                    delta('Cost', formatCost(Math.abs(dCost)), dCost),
+                    delta('Tokens', formatTokens(Math.abs(dTokens)), dTokens),
+                ]}
+            />
+        </DetailSection>
     )
 }
 
-function Delta({ label, value, sign }: { label: string; value: string; sign: number }) {
-    const arrow = sign === 0 ? null : sign > 0 ? <ArrowRight className="size-3.5" /> : <ArrowLeft className="size-3.5" />
-    const color = sign === 0 ? 'text-white/50 light:text-black/50' : sign > 0 ? 'text-warning' : 'text-success'
-    return (
-        <div className="flex items-center justify-between rounded border border-brand-main-500/60 px-2 py-1 bg-brand-main-700/30">
-            <span className="text-white/50 light:text-black/50">{label}</span>
-            <span className={cn('font-mono flex items-center gap-1', color)}>
+/** B costing more reads as a warning, B costing less as a gain. */
+function delta(label: string, value: string, sign: number) {
+    const arrow = sign === 0 ? null : sign > 0 ? <ArrowRight className="size-3.5" aria-hidden /> : <ArrowLeft className="size-3.5" aria-hidden />
+    return {
+        label,
+        tone: sign === 0 ? undefined : sign > 0 ? ('warning' as const) : ('success' as const),
+        value: (
+            <span className="inline-flex items-center gap-1 font-mono">
                 {arrow}
-                {sign === 0 ? '—' : (sign > 0 ? '+' : '−') + value}
+                {sign === 0 ? 'No change' : (sign > 0 ? '+' : '-') + value}
             </span>
-        </div>
-    )
+        ),
+    }
 }
 
 function OutputDiff({ traceAId, traceBId }: { traceAId: string; traceBId: string }) {
@@ -248,57 +246,49 @@ function OutputDiff({ traceAId, traceBId }: { traceAId: string; traceBId: string
     const stats = useMemo(() => diffStats(ops), [ops])
 
     return (
-        <Card className="border-brand-main-500 bg-brand-main-900/40">
-            <CardHeader className="!pb-1.5 flex flex-row items-center justify-between">
-                <CardTitle className="text-white light:text-brand-main-50 text-sm flex items-center gap-2">
-                    Output diff
-                    <span className="text-[10px] text-success font-mono">+{stats.adds}</span>
-                    <span className="text-[10px] text-danger font-mono">−{stats.deletes}</span>
-                </CardTitle>
-                <div className="flex items-center bg-brand-main-700 rounded p-0.5 text-[11px]">
-                    {(['unified', 'split'] as const).map((m) => (
-                        <button
-                            key={m}
-                            type="button"
-                            onClick={() => setSide(m)}
-                            className={cn(
-                                'px-2 py-0.5 rounded transition-colors',
-                                side === m ? 'bg-brand-main-500 text-white light:text-brand-main-50' : 'text-zinc-400 light:text-zinc-600 hover:text-zinc-200 light:hover:text-zinc-800'
-                            )}
-                        >
-                            {m}
-                        </button>
-                    ))}
-                </div>
-            </CardHeader>
-            <CardContent className="!pt-0 text-xs">
+        <DetailSection
+            id="compare-output"
+            title="Output diff"
+            meta={
+                <span className="flex items-center gap-1.5 font-mono text-[11px] tabular-nums">
+                    <span className="text-success">+{stats.adds}</span>
+                    <span className="text-danger">-{stats.deletes}</span>
+                </span>
+            }
+            action={
+                <Tabs value={side} onValueChange={(v) => setSide(v as 'unified' | 'split')}>
+                    <SlidingTabsList className={SEGMENTED_LIST_CLASS} aria-label="Diff layout">
+                        <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="unified">Unified</TabsTrigger>
+                        <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="split">Split</TabsTrigger>
+                    </SlidingTabsList>
+                </Tabs>
+            }
+        >
+            <div className="p-4">
                 {!aOutput && !bOutput ? (
-                    <div className="text-white/30 light:text-black/30 text-xs py-4 text-center">
-                        <ArrowDown className="size-4 mx-auto opacity-30 mb-1" />
-                        No outputs to diff on either trace.
-                    </div>
+                    <p className="py-4 text-center text-xs text-brand-main-400">No output on either trace to diff.</p>
                 ) : side === 'unified' ? (
                     <UnifiedDiff ops={ops} />
                 ) : (
                     <SplitDiff aOutput={aOutput} bOutput={bOutput} ops={ops} />
                 )}
-            </CardContent>
-        </Card>
+            </div>
+        </DetailSection>
     )
 }
 
 function UnifiedDiff({ ops }: { ops: DiffOp[] }) {
     return (
-        <pre className="font-mono text-[11px] whitespace-pre-wrap leading-relaxed bg-brand-main-950/60 rounded p-2 border border-brand-main-700/60 max-h-[480px] overflow-auto">
+        <pre className={DIFF_PANE}>
             {ops.map((op, i) => (
                 <span
                     key={i}
                     className={
                         op.type === 'insert'
-                            ? 'bg-success-surface-strong text-success rounded px-px'
+                            ? 'rounded bg-success-surface-strong px-px text-success'
                             : op.type === 'delete'
-                              ? 'bg-danger-surface-strong text-danger line-through rounded px-px'
-                              : 'text-zinc-300 light:text-zinc-700'
+                              ? 'rounded bg-danger-surface-strong px-px text-danger line-through'
+                              : 'text-brand-main-200'
                     }
                 >
                     {op.value}
@@ -311,31 +301,31 @@ function UnifiedDiff({ ops }: { ops: DiffOp[] }) {
 function SplitDiff({ aOutput, bOutput, ops }: { aOutput: string; bOutput: string; ops: DiffOp[] }) {
     return (
         <div className="grid grid-cols-2 gap-2">
-            <pre className="font-mono text-[11px] whitespace-pre-wrap leading-relaxed bg-brand-main-950/60 rounded p-2 border border-brand-main-700/60 max-h-[480px] overflow-auto">
+            <pre className={DIFF_PANE}>
                 {ops.map((op, i) =>
                     op.type === 'insert' ? null : (
                         <span
                             key={`a${i}`}
-                            className={op.type === 'delete' ? 'bg-danger-surface-strong text-danger rounded px-px' : 'text-zinc-300 light:text-zinc-700'}
+                            className={op.type === 'delete' ? 'rounded bg-danger-surface-strong px-px text-danger' : 'text-brand-main-200'}
                         >
                             {op.value}
                         </span>
                     ),
                 )}
-                {!aOutput && <span className="text-white/30 light:text-black/30">(empty)</span>}
+                {!aOutput && <span className="text-brand-main-400">(empty)</span>}
             </pre>
-            <pre className="font-mono text-[11px] whitespace-pre-wrap leading-relaxed bg-brand-main-950/60 rounded p-2 border border-brand-main-700/60 max-h-[480px] overflow-auto">
+            <pre className={DIFF_PANE}>
                 {ops.map((op, i) =>
                     op.type === 'delete' ? null : (
                         <span
                             key={`b${i}`}
-                            className={op.type === 'insert' ? 'bg-success-surface-strong text-success rounded px-px' : 'text-zinc-300 light:text-zinc-700'}
+                            className={op.type === 'insert' ? 'rounded bg-success-surface-strong px-px text-success' : 'text-brand-main-200'}
                         >
                             {op.value}
                         </span>
                     ),
                 )}
-                {!bOutput && <span className="text-white/30 light:text-black/30">(empty)</span>}
+                {!bOutput && <span className="text-brand-main-400">(empty)</span>}
             </pre>
         </div>
     )
@@ -343,7 +333,7 @@ function SplitDiff({ aOutput, bOutput, ops }: { aOutput: string; bOutput: string
 
 function extractOutput(spans: Array<any>): string {
     if (!spans?.length) return ''
-    // Find the root span — trace.output usually lives on it.
+    // Find the root span: trace.output usually lives on it.
     const rootSpan =
         spans.find((s) => !s.parentSpanId || !spans.find((p) => p.spanId === s.parentSpanId)) ?? spans[0]
     if (!rootSpan) return ''
