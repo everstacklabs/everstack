@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import { FeatureKey } from '@/config/features'
 import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
@@ -11,6 +11,9 @@ import {
   useSession,
   usePermissions,
 } from '@/hooks/auth'
+import { InviteMemberDialog } from '@/components/settings/team/invite-member-dialog'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PrimaryAction } from '@/components/layout/shell/toolbar-controls'
 
 const {
   Badge,
@@ -65,6 +68,7 @@ function TeamSettingsPageContent() {
   const canManageMembers = can('org:manage_members')
   const removeMutation = useRemoveTeamMember()
   const revokeMutation = useRevokeInvitation()
+  const [inviting, setInviting] = useState(false)
 
   const handleRemove = async (userId: string) => {
     if (!confirm('Are you sure you want to remove this team member?')) return
@@ -86,6 +90,16 @@ function TeamSettingsPageContent() {
   const adminCount = useMemo(
     () => members.filter((member) => ['owner', 'admin'].includes(getRoleName(member.role).toLowerCase())).length,
     [members],
+  )
+
+  const toolbar = (
+    <>
+      <PageToolbar>
+        <span className="ml-auto" />
+        {canManageMembers && <PrimaryAction label="Invite member" className="h-7" onClick={() => setInviting(true)} />}
+      </PageToolbar>
+      <InviteMemberDialog open={inviting} onOpenChange={setInviting} />
+    </>
   )
 
   if (isLoading) {

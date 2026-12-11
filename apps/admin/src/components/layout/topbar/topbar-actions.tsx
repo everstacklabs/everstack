@@ -1,6 +1,5 @@
 import { useState, useCallback, useMemo } from 'react'
 import { CreateFunctionDialog } from '@/components/deployments/functions/create-function-dialog'
-import { InviteMemberDialog } from '@/components/settings/team/invite-member-dialog'
 import { VoiceProfileSheet } from '@/components/deployments/voice/voice-profile-sheet'
 import { TrooperFormSheet } from '@/components/deployments/troopers/trooper-form-sheet'
 import { type TopbarAction, type ActionGroup } from './types'
@@ -173,14 +172,6 @@ export function TopbarActions({
       {/* Global dialogs */}
       {pathname === '/deployments/functions' && (
         <CreateFunctionDialog
-          open={isCreateDialogOpen}
-          onOpenChange={setIsCreateDialogOpen}
-        />
-      )}
-
-
-      {(pathname === '/settings/team' || pathname === '/settings/members') && (
-        <InviteMemberDialog
           open={isCreateDialogOpen}
           onOpenChange={setIsCreateDialogOpen}
         />
