@@ -1,7 +1,6 @@
 import { useState, useCallback, useMemo } from 'react'
 import { AddSSHKeyDialog } from '@/components/settings/profile/add-ssh-key-dialog'
 import { InviteMemberDialog } from '@/components/settings/team/invite-member-dialog'
-import { VoiceProfileSheet } from '@/components/deployments/voice/voice-profile-sheet'
 import { TrooperFormSheet } from '@/components/deployments/troopers/trooper-form-sheet'
 import { type TopbarAction, type ActionGroup } from './types'
 import {
@@ -14,8 +13,6 @@ import { routeActions } from './routes'
 import { useDisplayedPathname } from '../shell/use-displayed-pathname'
 import { cn } from '@everstack/utils/functions/cn'
 import { isReplayReadableRoute, replayMask } from '@/lib/replay-privacy'
-import { useFeatureSet } from '@/hooks/use-features'
-import { FeatureKey } from '@/config/features'
 import { usePermissions } from '@/hooks/auth'
 
 /**
@@ -39,7 +36,6 @@ export function TopbarActions({
 } = {}) {
   const pathname = useDisplayedPathname()
   const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false)
-  const featureSet = useFeatureSet()
   const { can } = usePermissions()
 
   // Get action groups for current route
@@ -184,15 +180,6 @@ export function TopbarActions({
           onOpenChange={setIsCreateDialogOpen}
         />
       )}
-
-      {pathname === '/deployments/voice' &&
-        featureSet?.has(FeatureKey.VOICE) && (
-          <VoiceProfileSheet
-            open={isCreateDialogOpen}
-            onOpenChange={setIsCreateDialogOpen}
-            profile={null}
-          />
-        )}
 
       {pathname === '/deployments/troopers' && (
         <TrooperFormSheet
