@@ -169,18 +169,10 @@ export const DeploymentsAgentsDetailActions: ActionGroup[] = [
   },
 ]
 
+// The session page draws Download JSON in its own row: see
+// routes/deployments/agents/sessions.$sessionId.tsx.
 export const DeploymentsAgentsSessionDetailActions: ActionGroup[] = [
   {
     title: <SessionBreadcrumb />,
-  },
-  {
-    actions: [
-      {
-        type: 'custom',
-        key: 'download-session-json',
-        label: 'Download JSON',
-        component: DownloadSessionJsonButton,
-      },
-    ],
   },
 ]

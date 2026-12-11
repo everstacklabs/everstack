@@ -24,6 +24,7 @@ import {
   KeyRound,
   Workflow,
   Plus,
+  Download,
 } from 'lucide-react'
 import {
   AgentMode,
@@ -113,6 +114,7 @@ import { COMPOSER_CHIP } from '@/components/home/home-layout'
 import {
   AGENT_SESSION_JSON_DOWNLOAD_EVENT,
   getAgentSessionJsonDownloadDetail,
+  requestAgentSessionJsonDownload,
 } from './session-json-export-events'
 import {
   ChatComposerFrame,
@@ -997,6 +999,26 @@ function ContextWindowIndicator({
         </span>
       </Button>
     </Tooltip>
+  )
+}
+
+/**
+ * Download JSON for a session, for the page's own toolbar row. The mounted
+ * SessionTimeline for that session builds and saves the file.
+ */
+export function DownloadSessionJsonButton({ sessionId }: { sessionId: string }) {
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="xs"
+      title="Download session JSON"
+      onClick={() => requestAgentSessionJsonDownload(sessionId)}
+      className="h-7 gap-1.5 px-2.5"
+    >
+      <Download className="size-3.5" />
+      Download JSON
+    </Button>
   )
 }
 
