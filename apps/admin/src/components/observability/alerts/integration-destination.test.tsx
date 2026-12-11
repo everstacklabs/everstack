@@ -14,10 +14,17 @@ vi.mock('@/hooks/observability/use-alerts', () => ({
     useUpdateNotificationTarget: () => ({}),
     useTestNotificationTarget: () => ({ reset: vi.fn() }),
 }))
+vi.mock('@/hooks/integrations/use-github', () => ({
+    useGitHubInstallations: () => ({ data: [] }),
+}))
 vi.mock('@/hooks/deployments/use-channels', () => ({
     useChannels: () => ({}), usePlatformChannels: () => ({}),
 }))
-beforeAll(() => vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} unobserve() {} }))
+beforeAll(() => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} unobserve() {} })
+    // The page's view tabs slide with a motion check jsdom does not have.
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
+})
 afterAll(() => vi.unstubAllGlobals())
 afterEach(cleanup)
 
@@ -30,7 +37,7 @@ it('creates a Google Chat destination from its Integrations catalog entry', asyn
     await router.load()
     createTarget.mockResolvedValue({ target: { id: 'space' } })
     render(<QueryClientProvider client={new QueryClient()}><RouterProvider router={router} /></QueryClientProvider>)
-    fireEvent.click(await screen.findByRole('button', { name: /Google Chat Available/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect Google Chat' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Add Google Chat destination' }))
     fireEvent.change(screen.getByLabelText('Destination name'), { target: { value: 'Operations' } })
     fireEvent.change(screen.getByLabelText('Incoming webhook URL'), { target: { value: 'space-webhook' } })

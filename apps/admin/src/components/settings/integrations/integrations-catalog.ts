@@ -1,6 +1,7 @@
 import { destinations } from '@/components/observability/alerts/destinations'
 import type { NotificationTargetType } from '@/server/alerts'
-import type { IntegrationStatus } from './integration-card'
+
+export type IntegrationStatus = 'live' | 'beta' | 'coming_soon'
 
 export type IntegrationCatalogItem = {
   id: string
