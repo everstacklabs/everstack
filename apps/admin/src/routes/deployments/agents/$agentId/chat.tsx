@@ -16,6 +16,8 @@ import {
   type MentionComposerInputHandle,
 } from '@/components/deployments/agents/mention-composer-input'
 import { Button } from '@everstack/ui/components'
+import { cn } from '@/lib/utils'
+import { COMPOSER_CHIP, COMPOSER_FRAME } from '@/components/home/home-layout'
 
 export const Route = createFileRoute('/deployments/agents/$agentId/chat')({
   component: ChatRoute,
@@ -27,7 +29,7 @@ function ChatRoute() {
 
   if (!agent) return null
 
-  // Don't render anything while provisioning — the parent layout shows
+  // Don't render anything while provisioning: the parent layout shows
   // the provisioning overlay. Without this guard the session timeline
   // flashes briefly during tab transitions (isOnChatTab is momentarily
   // false in the parent, so <Outlet /> renders before the overlay).
@@ -82,7 +84,7 @@ function ChatView({
   )
   const hasStoreEvents = (storeEntry?.events?.length ?? 0) > 0
 
-  // Reset pointer ONLY for a stale pointer to a session that never loaded —
+  // Reset pointer ONLY for a stale pointer to a session that never loaded : 
   // e.g. a localStorage id for a session that was deleted server-side. We must
   // never abandon an *active* session: right after a turn completes the store
   // invalidates the session query, and a transient getSession failure (CQRS
@@ -134,7 +136,7 @@ function ChatView({
 
     // Continue the existing session whenever we have a pointer to one. Only
     // start a new session when there is genuinely none (fresh chat, or the
-    // user explicitly chose "New Session" — both leave sessionId null). Keying
+    // user explicitly chose "New Session": both leave sessionId null). Keying
     // on the racy effectiveSession could fork a new session mid-conversation.
     if (sessionId) {
       await sendMessage(text)
@@ -168,26 +170,21 @@ function ChatView({
     )
   }
 
-  // Empty state — no session yet, full composer
+  // Empty state: no session yet, full composer
   return (
     <div className="flex h-full flex-col">
-      <div className="flex flex-1 flex-col items-center justify-center text-brand-main-300">
-        <div className="relative mb-6">
-          <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
-          <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
-            <Sparkles className="size-8 text-brand-secondary-400" />
-          </div>
-        </div>
-        <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">
+      <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
+        <Sparkles className="mb-3 size-6 text-brand-main-450" />
+        <h3 className="mb-1 text-base font-medium text-brand-main-50">
           Message {agentName}
         </h3>
-        <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
+        <p className="max-w-sm text-sm leading-relaxed text-brand-main-400">
           Start a conversation below to begin a session.
         </p>
       </div>
-      <div className="shrink-0 border-t border-brand-main-800/30">
+      <div className="shrink-0 border-t border-[var(--es-edge)]">
         <div className="mx-auto max-w-3xl px-4 py-3">
-          <div className="relative rounded border border-brand-main-600 bg-brand-main-950 transition-colors focus-within:ring-1 focus-within:ring-brand-secondary-500">
+          <div className={cn(COMPOSER_FRAME, 'relative bg-brand-main-950')}>
             <MentionComposerInput
               ref={composerRef}
               value={userInput}
@@ -208,9 +205,9 @@ function ChatView({
                   variant="transparent"
                   title="Attach files"
                   onClick={() => fileInputRef.current?.click()}
-                  className="rounded-sm text-white/35 light:text-black/35 transition-colors hover:bg-brand-main-800/50 hover:text-white/60 light:hover:text-black/60"
+                  className={cn(COMPOSER_CHIP, 'w-7 justify-center px-0')}
                 >
-                  <Paperclip className="h-4 w-4" />
+                  <Paperclip className="size-4" />
                 </Button>
                 <Button
                   size="xs"
@@ -223,19 +220,19 @@ function ChatView({
                     input.multiple = true
                     input.click()
                   }}
-                  className="rounded-sm text-white/35 light:text-black/35 transition-colors hover:bg-brand-main-800/50 hover:text-white/60 light:hover:text-black/60"
+                  className={cn(COMPOSER_CHIP, 'w-7 justify-center px-0')}
                 >
-                  <ImageIcon className="h-4 w-4" />
+                  <ImageIcon className="size-4" />
                 </Button>
               </div>
               <div className="flex items-center gap-2">
                 {userInput.trim() && (
-                  <span className="hidden select-none items-center gap-1 text-[11px] font-light text-brand-main-300 sm:flex">
-                    <kbd className="rounded bg-white/10 light:bg-black/10 px-1.5 py-0.5 text-[10px] font-mono opacity-50">
+                  <span className="hidden select-none items-center gap-1 text-[11px] text-brand-main-400 sm:flex">
+                    <kbd className="rounded bg-[var(--es-hover)] px-1.5 py-0.5 font-mono text-[11px] text-brand-main-300">
                       &crarr;
                     </kbd>
                     to send &middot;
-                    <kbd className="rounded bg-white/10 light:bg-black/10 px-1.5 py-0.5 text-[10px] font-mono opacity-50">
+                    <kbd className="rounded bg-[var(--es-hover)] px-1.5 py-0.5 font-mono text-[11px] text-brand-main-300">
                       &uArr;&crarr;
                     </kbd>
                     for newline
@@ -243,13 +240,15 @@ function ChatView({
                 )}
                 {userInput.trim() && (
                   <Button
-                    size="xs"
+                    size="icon"
                     variant="default"
                     type="button"
+                    aria-label="Send"
                     onClick={handleSend}
                     disabled={isStreaming}
+                    className="size-7 rounded-lg"
                   >
-                    <ArrowUp className="h-4 w-4" />
+                    <ArrowUp className="size-4" />
                   </Button>
                 )}
               </div>
