@@ -3,17 +3,11 @@ import { z } from 'zod'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
   AlertTriangle,
-  Brain,
+  Bot,
   CheckCircle2,
-  Cpu,
-  Link2,
   Loader2,
   Pencil,
   RotateCcw,
-  ScrollText,
-  ShieldCheck,
-  SlidersHorizontal,
-  Stethoscope,
   Trash2,
 } from 'lucide-react'
 import { ui } from '@everstack/ui'
@@ -48,7 +42,12 @@ import {
 } from '@/components/deployments/agents/identity-editor'
 import { AgentFormDialog } from '@/components/deployments/agents'
 import { LifecycleStatusBadge } from '@/components/deployments/agents/lifecycle-status-badge'
-import { Loader } from '@everstack/ui/components'
+import { agentState } from '@/components/deployments/agents/agent-list'
+import { StateWord } from '@/components/deployments/sandbox/status-line'
+import { CARD, SettingsCard, friendlyTime } from '@/components/deployments/sandbox/settings-rows'
+import { usePermissions } from '@/hooks/auth/use-permissions'
+import { replayMask } from '@/lib/replay-privacy'
+import { SkelRows } from '@everstack/ui/rows'
 
 const {
   AlertDialog,
@@ -103,61 +102,11 @@ type JsonObject = { [key: string]: JsonValue }
 type JsonValue = number | string | boolean | null | JsonObject | JsonValue[]
 type AgentConfig = JsonObject
 
-const SECTIONS: {
-  value: SettingsSection
-  label: string
-  description: string
-  icon: typeof ScrollText
-}[] = [
-  {
-    value: 'identity',
-    label: 'Identity',
-    description: 'Long-form operating identity',
-    icon: ScrollText,
-  },
-  {
-    value: 'runtime',
-    label: 'Runtime Policy',
-    description: 'Autonomy, limits, and working posture',
-    icon: SlidersHorizontal,
-  },
-  {
-    value: 'memory',
-    label: 'Memory Policy',
-    description: 'Recall, extraction, and memory hygiene',
-    icon: Brain,
-  },
-  {
-    value: 'environment',
-    label: 'Environment',
-    description: 'Sandbox, repo, resources, and network',
-    icon: Cpu,
-  },
-  {
-    value: 'collaboration',
-    label: 'Collaboration',
-    description: 'Peer links and delegation posture',
-    icon: Link2,
-  },
-  {
-    value: 'governance',
-    label: 'Governance',
-    description: 'Approval posture and risk controls',
-    icon: ShieldCheck,
-  },
-  {
-    value: 'diagnostics',
-    label: 'Diagnostics',
-    description: 'Effective prompt and live capability checks',
-    icon: Stethoscope,
-  },
-  {
-    value: 'danger',
-    label: 'Danger Zone',
-    description: 'Disable, delete, or clear active memory',
-    icon: AlertTriangle,
-  },
-]
+// Settings for one agent read like Sandbox settings: a summary of the
+// agent, then a titled card per area (identity, runtime, memory,
+// environment, collaboration, governance, diagnostics, danger zone).
+// Each form card keeps its own Save, so a card saves exactly what it
+// shows. Old links that name a section scroll to its card.
 
 const panelClass =
   'rounded border border-brand-main-600 bg-brand-main-900/50'
@@ -170,110 +119,61 @@ const brandActionButtonClass =
   'h-8 gap-1.5 px-3 text-xs border-brand-main-600 text-zinc-400 light:text-zinc-600 hover:text-white light:hover:text-brand-main-50'
 const brandPrimaryButtonClass = 'h-8 gap-1.5 px-3 text-xs'
 
+/** The cards in page order, for the loading state. */
+const SECTION_TITLES: { id: SettingsSection; title: string; wide?: boolean }[] = [
+  { id: 'identity', title: 'Identity', wide: true },
+  { id: 'runtime', title: 'Runtime policy' },
+  { id: 'memory', title: 'Memory policy' },
+  { id: 'environment', title: 'Environment', wide: true },
+  { id: 'collaboration', title: 'Collaboration' },
+  { id: 'governance', title: 'Governance' },
+  { id: 'diagnostics', title: 'Diagnostics', wide: true },
+  { id: 'danger', title: 'Danger zone' },
+]
+
 function SettingsRoute() {
   const { agentId } = Route.useParams()
-  const { section = 'identity', file } = Route.useSearch()
+  const { section, file } = Route.useSearch()
   const navigate = Route.useNavigate()
-  const { data: agent } = useAgent(agentId)
+  const { data: agent, isLoading, error } = useAgent(agentId)
+  const canEdit = usePermissions().can('resource:edit')
   const [editOpen, setEditOpen] = useState(false)
+  const loaded = !!agent
+
+  // A link that names a section lands on its card.
+  useEffect(() => {
+    if (loaded && section) document.getElementById(section)?.scrollIntoView({ block: 'start' })
+  }, [loaded, section])
 
   if (!agent) {
-    return (
-      <div className="flex-1 flex items-center justify-center h-full">
-        <Loader loaderText="Loading settings..." />
-      </div>
-    )
+    if (!isLoading && error) {
+      return <p role="alert" className="p-4 text-[13px] text-danger">Could not load this agent. {error.message}</p>
+    }
+    return <SettingsSkeleton />
   }
 
-  const activeSection = section as SettingsSection
-
   return (
-    <div className="h-full min-h-0 overflow-hidden px-3 pb-3">
-      <div className="grid h-full min-h-0 grid-cols-1 gap-3 lg:grid-cols-[236px_minmax(0,1fr)]">
-        <aside className="min-h-0 max-h-64 overflow-y-auto rounded border border-brand-main-600 bg-brand-main-900/50 p-2 scrollbar-macos lg:max-h-none">
-          <div className="px-2 pb-2 pt-1">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-semibold text-white light:text-brand-main-50">
-                  Operational Settings
-                </h2>
-                <p className="mt-1 text-[11px] leading-relaxed text-white/50 light:text-black/50">
-                  Tune the live agent without duplicating basic setup.
-                </p>
-              </div>
-            </div>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setEditOpen(true)}
-              className={`${brandActionButtonClass} mt-3 w-full justify-center bg-brand-main-900/60 text-brand-main-100 hover:bg-brand-main-800/80`}
-            >
-              <Pencil className="size-3.5" />
-              Edit basic details
-            </Button>
-          </div>
-          <nav className="space-y-1">
-            {SECTIONS.map((item) => {
-              const Icon = item.icon
-              const isActive = item.value === activeSection
-              return (
-                <button
-                  key={item.value}
-                  type="button"
-                  onClick={() =>
-                    navigate({
-                      search: {
-                        section: item.value,
-                        ...(item.value === 'identity'
-                          ? { file: file ?? 'soulMd' }
-                          : {}),
-                      },
-                    })
-                  }
-                  className={`w-full rounded px-2.5 py-2 text-left transition-colors ${
-                    isActive
-                      ? 'border border-brand-secondary-500/35 bg-brand-secondary-600/15 text-brand-secondary-200'
-                      : 'border border-transparent text-brand-main-200 hover:border-brand-main-600 hover:bg-brand-main-800/60 hover:text-white light:hover:text-brand-main-50'
-                  } light:hover:text-brand-main-50`}
-                >
-                  <span className="flex items-center gap-2 text-xs font-medium">
-                    <Icon className="size-3.5 shrink-0" />
-                    {item.label}
-                  </span>
-                  <span className="mt-1 block pl-5 text-[10px] leading-snug text-white/40 light:text-black/40">
-                    {item.description}
-                  </span>
-                </button>
-              )
-            })}
-          </nav>
-        </aside>
-
-        <main className="min-h-0 overflow-hidden">
-          {activeSection === 'identity' && (
-            <IdentityPanel
-              agent={agent}
-              activeFile={(file ?? 'soulMd') as IdentityKey}
-              onFileChange={(nextFile) =>
-                navigate({ search: { section: 'identity', file: nextFile } })
-              }
-            />
-          )}
-          {activeSection === 'runtime' && <RuntimePolicyPanel agent={agent} />}
-          {activeSection === 'memory' && <MemoryPolicyPanel agent={agent} />}
-          {activeSection === 'environment' && (
-            <EnvironmentPanel agent={agent} onEdit={() => setEditOpen(true)} />
-          )}
-          {activeSection === 'collaboration' && (
-            <CollaborationPanel agent={agent} />
-          )}
-          {activeSection === 'governance' && <GovernancePanel agent={agent} />}
-          {activeSection === 'diagnostics' && (
-            <DiagnosticsPanel agent={agent} />
-          )}
-          {activeSection === 'danger' && <DangerZonePanel agent={agent} />}
-        </main>
+    <div className="h-full min-h-0 overflow-y-auto">
+      <div className="space-y-7 p-4 pb-10 md:p-6">
+        <SummaryCard agent={agent} canEdit={canEdit} onEdit={() => setEditOpen(true)} />
+        <section id="identity" className="scroll-mt-4">
+          <IdentityPanel
+            agent={agent}
+            activeFile={(file ?? 'soulMd') as IdentityKey}
+            onFileChange={(nextFile) =>
+              navigate({ search: (prev) => ({ ...prev, file: nextFile }), replace: true })
+            }
+          />
+        </section>
+        <section id="runtime" className="scroll-mt-4"><RuntimePolicyPanel agent={agent} /></section>
+        <section id="memory" className="scroll-mt-4"><MemoryPolicyPanel agent={agent} /></section>
+        <section id="environment" className="scroll-mt-4">
+          <EnvironmentPanel agent={agent} onEdit={() => setEditOpen(true)} />
+        </section>
+        <section id="collaboration" className="scroll-mt-4"><CollaborationPanel agent={agent} /></section>
+        <section id="governance" className="scroll-mt-4"><GovernancePanel agent={agent} /></section>
+        <section id="diagnostics" className="scroll-mt-4"><DiagnosticsPanel agent={agent} /></section>
+        <section id="danger" className="scroll-mt-4"><DangerZonePanel agent={agent} /></section>
       </div>
 
       <AgentFormDialog
@@ -283,6 +183,61 @@ function SettingsRoute() {
       />
     </div>
   )
+}
+
+/** Real titles over placeholder rows: only the data waits. */
+function SettingsSkeleton() {
+  return (
+    <div className="h-full min-h-0 overflow-y-auto">
+      <div className="space-y-7 p-4 pb-10 md:p-6">
+        <div className={`${CARD} px-4 py-3`}>
+          <SkelRows bare count={1} lead="tile" label="Loading agent" />
+        </div>
+        <div className="grid gap-7 lg:grid-cols-2">
+          {SECTION_TITLES.map((item) => (
+            <div key={item.id} className={item.wide ? 'lg:col-span-2' : undefined}>
+              <SettingsCard id={item.id} title={item.title}>
+                <SkelRows bare count={3} lines={1} lead="none" trail="text" label="Loading settings" className="py-3" />
+              </SettingsCard>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function SummaryCard({ agent, canEdit, onEdit }: { agent: AgentDefinition; canEdit: boolean; onEdit: () => void }) {
+  const state = agentState(agent)
+  const isPersistent = agent.lifecycleMode === AgentLifecycleMode.PERSISTENT
+  const facts = [
+    agent.model || 'Default model',
+    isPersistent ? 'Persistent' : 'Ephemeral',
+    agent.createdAt ? `created ${friendlyTime(timestampDate(agent.createdAt))}` : null,
+  ].filter(Boolean)
+  return (
+    <section aria-label="Summary" className={`${CARD} flex flex-wrap items-center gap-x-4 gap-y-2 p-4`}>
+      <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-[var(--es-control-bg)] text-brand-main-300">
+        <Bot className="size-4" aria-hidden="true" />
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-[15px] font-medium text-brand-main-50" {...replayMask}>{agent.name}</p>
+        <p className="mt-0.5 text-xs text-brand-main-400" {...replayMask}>{facts.join(' · ')}</p>
+      </div>
+      <StateWord tone={state.tone} busy={state.busy} className="text-[13px]">{state.label}</StateWord>
+      {!agent.enabled && <span className="text-[13px] text-brand-main-400">Disabled</span>}
+      {canEdit && (
+        <Button type="button" size="sm" variant="outline" onClick={onEdit}>
+          Edit basic details
+        </Button>
+      )}
+    </section>
+  )
+}
+
+/** A protobuf timestamp as a Date. */
+function timestampDate(ts: { seconds: bigint | number | string; nanos?: number }) {
+  return new Date(Number(ts.seconds) * 1000 + Math.floor((ts.nanos ?? 0) / 1e6))
 }
 
 function IdentityPanel({
@@ -295,7 +250,7 @@ function IdentityPanel({
   onFileChange: (file: IdentityKey) => void
 }) {
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden">
+    <div className="flex h-[560px] min-h-0 flex-col overflow-hidden">
       <PanelHeader
         title="Identity"
         description="A full-page workspace for the agent's long-form self, role, and user context."
@@ -376,7 +331,7 @@ function RuntimePolicyPanel({ agent }: { agent: AgentDefinition }) {
         description="Set how much autonomy this agent has when it is actively working."
       />
       <div className="grid gap-3 lg:grid-cols-2">
-        <SettingsCard
+        <PanelCard
           title="Autonomy"
           description="Approval posture for task execution and tool usage."
         >
@@ -426,9 +381,9 @@ function RuntimePolicyPanel({ agent }: { agent: AgentDefinition }) {
               />
             </div>
           </FieldGrid>
-        </SettingsCard>
+        </PanelCard>
 
-        <SettingsCard
+        <PanelCard
           title="Runtime tool overrides"
           description="Disable platform-injected runtime tools without changing the agent's basic tool list."
         >
@@ -454,7 +409,7 @@ function RuntimePolicyPanel({ agent }: { agent: AgentDefinition }) {
               ['Lifecycle', lifecycleModeLabel(agent.lifecycleMode)],
             ]}
           />
-        </SettingsCard>
+        </PanelCard>
       </div>
       <SaveBar
         label="Save runtime policy"
@@ -546,7 +501,7 @@ function MemoryPolicyPanel({ agent }: { agent: AgentDefinition }) {
         description="Control what the agent recalls automatically and how memory is curated over time."
       />
       <div className="grid gap-3 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
-        <SettingsCard
+        <PanelCard
           title="Automatic memory"
           description="These controls use the existing persistent memory configuration."
         >
@@ -589,9 +544,9 @@ function MemoryPolicyPanel({ agent }: { agent: AgentDefinition }) {
               placeholder="10"
             />
           </FieldGrid>
-        </SettingsCard>
+        </PanelCard>
 
-        <SettingsCard
+        <PanelCard
           title="Memory hygiene"
           description="Inspect and prune memory without hiding the dedicated Memory tab."
         >
@@ -625,7 +580,7 @@ function MemoryPolicyPanel({ agent }: { agent: AgentDefinition }) {
               {deactivateMemory.isPending ? 'Clearing...' : 'Deactivate active'}
             </Button>
           </div>
-        </SettingsCard>
+        </PanelCard>
       </div>
       <SaveBar
         label="Save memory policy"
@@ -809,7 +764,7 @@ function EnvironmentPanel({
         description="Edit the sandbox shape, source binding, and egress posture inline. Changes are staged until you click Apply & restart."
       />
       <div className="grid gap-3 lg:grid-cols-2">
-        <SettingsCard
+        <PanelCard
           title="Sandbox status"
           description="Live persistent runtime"
         >
@@ -832,9 +787,9 @@ function EnvironmentPanel({
               ['Env vars', `${envVarCount} configured`],
             ]}
           />
-        </SettingsCard>
+        </PanelCard>
 
-        <SettingsCard
+        <PanelCard
           title="Sandbox source"
           description="Provision a new sandbox or share an existing one"
         >
@@ -892,10 +847,10 @@ function EnvironmentPanel({
               shape you configure below.
             </p>
           )}
-        </SettingsCard>
+        </PanelCard>
 
         {mode ==='new' && (
-          <SettingsCard
+          <PanelCard
             title="Resources"
             description="Configured sandbox envelope"
           >
@@ -934,11 +889,11 @@ function EnvironmentPanel({
                 placeholder="300"
               />
             </FieldGrid>
-          </SettingsCard>
+          </PanelCard>
         )}
 
         {mode ==='new' && (
-          <SettingsCard
+          <PanelCard
             title="Source control"
             description="Optional repository pre-mounted at /repo"
           >
@@ -966,11 +921,11 @@ function EnvironmentPanel({
               checked={sshEnabled}
               onCheckedChange={setSshEnabled}
             />
-          </SettingsCard>
+          </PanelCard>
         )}
 
         {mode ==='new' && (
-          <SettingsCard
+          <PanelCard
             title="Network"
             description="Egress mode and allowed hosts"
           >
@@ -1008,7 +963,7 @@ function EnvironmentPanel({
                 </p>
               </div>
             )}
-          </SettingsCard>
+          </PanelCard>
         )}
       </div>
 
@@ -1146,7 +1101,7 @@ function CollaborationPanel({ agent }: { agent: AgentDefinition }) {
         description="Manage the live agent graph for messaging, delegation, and shared work."
       />
       <div className="grid gap-3 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
-        <SettingsCard
+        <PanelCard
           title="Add peer link"
           description="Connect this agent to another persistent agent."
         >
@@ -1180,9 +1135,9 @@ function CollaborationPanel({ agent }: { agent: AgentDefinition }) {
           >
             {createLink.isPending ? 'Linking...' : 'Create peer link'}
           </Button>
-        </SettingsCard>
+        </PanelCard>
 
-        <SettingsCard
+        <PanelCard
           title="Linked agents"
           description="Existing connections available to the runtime."
         >
@@ -1200,7 +1155,7 @@ function CollaborationPanel({ agent }: { agent: AgentDefinition }) {
               ))}
             </div>
           )}
-        </SettingsCard>
+        </PanelCard>
       </div>
     </SettingsScroll>
   )
@@ -1257,7 +1212,7 @@ function GovernancePanel({ agent }: { agent: AgentDefinition }) {
           description="Platform-injected tools can be restricted separately."
         />
       </div>
-      <SettingsCard
+      <PanelCard
         title="Policy notes"
         description="Settings summarizes current posture; advanced policy engines can be layered in later."
         className="mt-3"
@@ -1268,7 +1223,7 @@ function GovernancePanel({ agent }: { agent: AgentDefinition }) {
           <CheckItem label="Dangerous destructive actions require confirmation in this UI." />
           <CheckItem label="Audit and trace inspection links remain in dedicated observability surfaces." />
         </div>
-      </SettingsCard>
+      </PanelCard>
     </SettingsScroll>
   )
 }
@@ -1286,16 +1241,16 @@ function DiagnosticsPanel({ agent }: { agent: AgentDefinition }) {
         description="Inspect what the runtime will see without turning Settings into a basic edit form."
       />
       <div className="grid gap-3 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
-        <SettingsCard
+        <PanelCard
           title="Effective prompt preview"
           description="System prompt plus persistent identity files."
         >
           <pre className="max-h-[360px] overflow-auto whitespace-pre-wrap rounded border border-brand-main-600 bg-brand-main-950/70 p-3 text-xs leading-relaxed text-brand-main-100 scrollbar-macos">
             {promptPreview || 'No prompt or identity content configured.'}
           </pre>
-        </SettingsCard>
+        </PanelCard>
         <div className="space-y-3">
-          <SettingsCard title="Capability summary">
+          <PanelCard title="Capability summary">
             <SummaryList
               rows={[
                 ['Model', agent.model || 'Not configured'],
@@ -1307,8 +1262,8 @@ function DiagnosticsPanel({ agent }: { agent: AgentDefinition }) {
                 ['Config keys', String(Object.keys(config).length)],
               ]}
             />
-          </SettingsCard>
-          <SettingsCard title="Recent sessions">
+          </PanelCard>
+          <PanelCard title="Recent sessions">
             {sessions.length === 0 ? (
               <EmptyState label="No recent sessions found." />
             ) : (
@@ -1336,7 +1291,7 @@ function DiagnosticsPanel({ agent }: { agent: AgentDefinition }) {
                 ))}
               </div>
             )}
-          </SettingsCard>
+          </PanelCard>
         </div>
       </div>
     </SettingsScroll>
@@ -1473,13 +1428,11 @@ function PanelHeader({
 
 function SettingsScroll({ children }: { children: ReactNode }) {
   return (
-    <div className="h-full min-h-0 overflow-y-auto pr-1 scrollbar-macos">
-      {children}
-    </div>
+    <div>{children}</div>
   )
 }
 
-function SettingsCard({
+function PanelCard({
   title,
   description,
   children,
