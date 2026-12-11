@@ -1,6 +1,6 @@
-import { toast } from '@everstack/ui/components'
+import { Button, toast } from '@everstack/ui/components'
 import { Check, RotateCcw } from 'lucide-react'
-import { PrimaryAction, QUIET_BUTTON } from '@/components/layout/shell/toolbar-controls'
+import { PrimaryAction } from '@/components/layout/shell/toolbar-controls'
 import {
     useGatewayConfigStore,
     useSectionStates,
@@ -9,6 +9,9 @@ import {
     useHasAnyChanges,
 } from '@/stores/gateway-config-store'
 import { CONFIG_SECTION_LABELS, type ConfigSectionName } from '@/server/gateway-config'
+
+// The Config page's Save and Reset, at the end of its own toolbar row (they
+// used to sit in the topbar). Both stay quiet until a section changes.
 
 // Maps UI section names to their backend API section names.
 const SECTION_API_MAP: Partial<Record<ConfigSectionName, ConfigSectionName>> = {
@@ -119,16 +122,17 @@ export function GatewayConfigSaveActions() {
                     {sectionsWithChanges.length} modified
                 </span>
             )}
-            <button
-                type="button"
-                className={QUIET_BUTTON}
+            <Button
+                variant="transparent"
+                size="xs"
+                className="h-7 gap-1.5 px-2 text-[13px] font-normal text-brand-main-300 hover:text-brand-main-50 [&_svg]:size-3.5"
                 onClick={handleResetAll}
                 disabled={!hasAnyChanges || isResetting || isSaving}
                 title="Reset the modified sections to their defaults"
             >
                 <RotateCcw aria-hidden />
                 <span className="max-md:sr-only">{isResetting ? 'Resetting...' : 'Reset'}</span>
-            </button>
+            </Button>
             <PrimaryAction
                 label={isSaving ? 'Saving...' : 'Save config'}
                 icon={<Check aria-hidden />}

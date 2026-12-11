@@ -57,7 +57,7 @@ export function BotSheet({
                             {shown.title}
                         </SheetTitle>
                         {shown.description && (
-                            <SheetDescription className="mt-0.5 text-xs leading-5 text-white/60 light:text-black/60">
+                            <SheetDescription className="mt-0.5 text-xs leading-5 text-brand-main-300">
                                 {shown.description}
                             </SheetDescription>
                         )}

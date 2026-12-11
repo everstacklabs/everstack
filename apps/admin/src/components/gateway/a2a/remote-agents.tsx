@@ -121,7 +121,7 @@ export const RemoteAgents = forwardRef<
     <div className="space-y-6 p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-sm font-medium text-brand-secondary-100">
+          <h2 className="text-sm font-medium text-brand-main-50">
             External agents
           </h2>
           <p className="mt-1 max-w-xl text-xs leading-5 text-brand-main-300">
@@ -142,13 +142,14 @@ export const RemoteAgents = forwardRef<
       {remotes.isError && (
         <p role="alert" className="text-sm text-danger">
           Unable to load connections.{' '}
-          <button
-            type="button"
-            className="underline"
+          <Button
+            variant="link"
+            size="xs"
+            className="h-auto px-0 text-sm text-danger underline"
             onClick={() => remotes.refetch()}
           >
             Retry
-          </button>
+          </Button>
         </p>
       )}
       <div className="space-y-2">
@@ -157,7 +158,7 @@ export const RemoteAgents = forwardRef<
           return (
             <div
               key={remote.id}
-              className={`flex flex-wrap items-center justify-between gap-3 rounded border px-3 py-2 ${isSelected ? 'border-brand-secondary-500/30 bg-brand-secondary-600/20' : 'border-brand-main-600/40 bg-brand-main-800/40'}`}
+              className={`flex flex-wrap items-center justify-between gap-3 rounded border px-3 py-2 ${isSelected ? 'border-[var(--es-edge-strong)] bg-[var(--es-press)]' : 'border-brand-main-600/40 bg-brand-main-800/40'}`}
             >
               <button
                 type="button"
@@ -166,7 +167,7 @@ export const RemoteAgents = forwardRef<
                 aria-label={`Use ${remote.name}`}
                 aria-pressed={isSelected}
               >
-                <span className="truncate text-sm text-brand-secondary-100">
+                <span className="truncate text-sm text-brand-main-50">
                   {remote.name}
                 </span>
                 <span className="truncate text-[11px] text-brand-main-300">

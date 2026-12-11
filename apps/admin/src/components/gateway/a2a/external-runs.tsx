@@ -31,7 +31,7 @@ const selectTriggerClass =
 const selectContentClass =
   'bg-brand-main-900 border-brand-main-600 text-white light:text-brand-main-50'
 const sectionLabelClass =
-  'text-[11px] uppercase tracking-wider text-white/45 light:text-black/45'
+  'text-[11px] uppercase tracking-wider text-brand-main-400'
 
 // The gateway measures the task in UTF-8 bytes, not characters.
 const MESSAGE_LIMIT_BYTES = 65536
@@ -205,7 +205,7 @@ export function ExternalRuns({
   return (
     <section className="space-y-4 border-t border-brand-main-600/40 pt-5">
       <div>
-        <h2 className="text-sm font-medium text-brand-secondary-100">
+        <h2 className="text-sm font-medium text-brand-main-50">
           Run an external agent
         </h2>
         <p className="mt-1 text-xs leading-5 text-brand-main-300">
@@ -297,7 +297,7 @@ export function ExternalRuns({
             Recent runs · latest 50
           </h3>
           {runs.isLoading && (
-            <p className="p-3 text-xs text-white/45 light:text-black/45">
+            <p className="p-3 text-xs text-brand-main-400">
               Loading runs…
             </p>
           )}
@@ -307,7 +307,7 @@ export function ExternalRuns({
             </p>
           )}
           {!runs.isLoading && !runs.isError && runs.data?.length === 0 && (
-            <p className="p-3 text-xs text-white/45 light:text-black/45">
+            <p className="p-3 text-xs text-brand-main-400">
               No runs yet.
             </p>
           )}
@@ -324,7 +324,7 @@ export function ExternalRuns({
                 aria-pressed={selectedRun === item.id}
               >
                 <span className="flex justify-between gap-2 text-xs">
-                  <span className="truncate font-medium text-brand-secondary-100">
+                  <span className="truncate font-medium text-brand-main-50">
                     {item.remote_name}
                   </span>
                   <span className={`shrink-0 ${stateTone(item.state)}`}>
@@ -346,7 +346,7 @@ export function ExternalRuns({
           aria-live="polite"
         >
           {!selectedRun && (
-            <p className="text-sm text-white/45 light:text-black/45">
+            <p className="text-sm text-brand-main-400">
               Select a run to inspect its status and result.
             </p>
           )}
@@ -362,7 +362,7 @@ export function ExternalRuns({
             <>
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                  <h3 className="text-sm font-medium text-brand-secondary-100">
+                  <h3 className="text-sm font-medium text-brand-main-50">
                     {run.remote_name}
                   </h3>
                   <p className={`mt-1 text-xs ${stateTone(run.state)}`}>
@@ -442,12 +442,12 @@ export function ExternalRuns({
                   <h4 className={`mb-2 ${sectionLabelClass}`}>
                     {run.state === 'completed' ? 'Result' : 'Partial output'}
                   </h4>
-                  <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words text-sm leading-6 text-brand-secondary-100">
+                  <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words text-sm leading-6 text-brand-main-50">
                     {run.output}
                   </pre>
                 </div>
               ) : (
-                <p className="mt-4 text-xs text-white/45 light:text-black/45">
+                <p className="mt-4 text-xs text-brand-main-400">
                   No text output received.
                 </p>
               )}

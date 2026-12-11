@@ -24,7 +24,7 @@ export function Prose({ text }: { text: string }) {
                 i % 2 === 1 ? (
                     <code
                         key={i}
-                        className="rounded bg-brand-main-800/60 px-1 py-px font-mono text-[11px] text-brand-secondary-200"
+                        className="rounded bg-brand-main-800/60 px-1 py-px font-mono text-[11px] text-brand-main-100"
                     >
                         {part}
                     </code>
@@ -189,7 +189,7 @@ function AgentField({ value, onChange }: { value: string; onChange: (value: stri
 function SetupSection({ label, ariaLabel, children }: { label: string; ariaLabel?: string; children: ReactNode }) {
     return (
         <section className="min-w-0 space-y-3 border-t border-brand-main-600/40 pt-5" aria-label={ariaLabel ?? label}>
-            <h3 className="text-sm font-medium text-brand-secondary-100">{label}</h3>
+            <h3 className="text-sm font-medium text-brand-main-50">{label}</h3>
             {children}
         </section>
     )

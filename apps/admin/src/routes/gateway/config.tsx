@@ -6,6 +6,7 @@ import { SkelRows } from '@everstack/ui/rows'
 import { Iconify } from '@everstack/ui/icons'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 import { PageViews } from '@/components/layout/shell/page-views'
+import { GatewayConfigSaveActions } from './-config-save-actions'
 import { restorePageMemory, useRememberPage } from '@/lib/page-memory'
 import { useRuntimeConfigSection } from '@/hooks/gateway/use-runtime-config'
 import { useAuthMode } from '@/hooks/auth/use-auth'
@@ -442,7 +443,7 @@ function GatewayConfigPage() {
                 {CONFIG_SECTION_LABELS[section]}
                 {sectionStates[section].hasChanges && (
                   <>
-                    <span aria-hidden className="size-1.5 self-center rounded-full bg-brand-secondary-400" />
+                    <span aria-hidden className="size-1.5 self-center rounded-full bg-warning-solid" />
                     <span className="sr-only">(modified)</span>
                   </>
                 )}
@@ -450,13 +451,15 @@ function GatewayConfigPage() {
             ),
           }))}
         />
+        <span className="ml-auto" />
+        <GatewayConfigSaveActions />
       </PageToolbar>
 
       {isSelfHosted && (
-        <p className="flex items-start gap-2 bg-brand-secondary-700/20 px-4 py-2 text-xs text-brand-secondary-300 es-rule-b">
-          <Iconify.Icon icon="lucide:info" className="mt-px size-3.5 shrink-0" />
+        <p className="flex items-start gap-2 px-4 py-2 text-xs text-brand-main-300 es-rule-b">
+          <Iconify.Icon icon="lucide:info" className="mt-px size-3.5 shrink-0 text-brand-main-400" />
           <span>
-            <strong className="font-medium">CLI YAML stays the source of truth on self-hosted gateways.</strong>{' '}
+            <strong className="font-medium text-brand-main-100">CLI YAML stays the source of truth on self-hosted gateways.</strong>{' '}
             Changes made here are overridden by the CLI configuration on restart.
           </span>
         </p>

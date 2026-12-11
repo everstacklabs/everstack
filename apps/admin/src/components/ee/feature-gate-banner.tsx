@@ -1,6 +1,7 @@
 import { useLimitPrompt } from '@/hooks/use-limit-prompt'
 import { Button } from '@everstack/ui/components'
-import { Lock, ArrowUpRight } from '@everstack/ui/icons'
+import { ArrowUpRight } from '@everstack/ui/icons'
+import { RuleIcon } from '@everstack/ui/rows'
 
 interface FeatureGateBannerProps {
     featureName: string
@@ -11,8 +12,9 @@ interface FeatureGateBannerProps {
 }
 
 /**
- * Full-page upgrade prompt for EE-gated features.
- * Renders a centered card with feature info and upgrade CTA.
+ * Full-page upgrade prompt for EE-gated features, said in the page's place
+ * the way ListEmpty says an empty list: a lock mark, what the feature is,
+ * the plan it needs, and one upgrade action. No card, no glow.
  */
 export function FeatureGateBanner({
     featureName,
@@ -25,45 +27,32 @@ export function FeatureGateBanner({
     const isExternal = upgradeUrl.startsWith('http')
 
     return (
-        <div className="flex h-full w-full flex-col items-center justify-center">
-            <div className="relative mb-6">
-                <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
-                <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
-                    <Lock className="size-8 text-brand-secondary-400" />
-                </div>
-            </div>
-
-            <h3 className="text-base font-medium text-white mb-2 light:text-brand-main-50">
-                {featureName}
-            </h3>
-
-            <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed mb-4 light:text-black/50">
-                {description}
-            </p>
-
-            <div className="mb-5 rounded-md bg-brand-main-800/60 border border-brand-main-600/40 px-4 py-2.5 text-xs text-white/50 light:text-black/50">
+        <div className="grid h-full w-full content-center justify-items-center px-6 py-16 text-center">
+            <RuleIcon icon="lucide:lock" className="mb-3 size-9 rounded-lg" />
+            <p className="text-sm font-medium text-brand-main-50">{featureName}</p>
+            <p className="mt-1 max-w-lg text-balance text-sm text-brand-main-200">{description}</p>
+            <p className="mt-2 text-xs text-brand-main-400">
                 {isCE ? (
-                    <>This feature is available on <span className="font-medium text-brand-secondary-400">Everstack Cloud</span> ({requiredTier}+ plan).</>
+                    <>
+                        Available on Everstack Cloud, on the <span className="capitalize">{requiredTier}</span> plan
+                        and up.
+                    </>
                 ) : (
-                    <>Requires the <span className="font-medium text-brand-secondary-400 capitalize">{requiredTier}</span> plan or higher.</>
+                    <>
+                        Needs the <span className="capitalize">{requiredTier}</span> plan or higher.
+                    </>
                 )}
-            </div>
-
-            {isExternal ? (
-                <a href={upgradeUrl} onClick={onUpgrade} target="_blank" rel="noopener noreferrer">
-                    <Button className="gap-2">
-                        Upgrade Now
-                        <ArrowUpRight className="size-4" />
-                    </Button>
+            </p>
+            <Button asChild className="mt-4 gap-1.5">
+                <a
+                    href={upgradeUrl}
+                    onClick={onUpgrade}
+                    {...(isExternal ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
+                >
+                    Upgrade plan
+                    <ArrowUpRight className="size-4" />
                 </a>
-            ) : (
-                <a href={upgradeUrl} onClick={onUpgrade}>
-                    <Button className="gap-2">
-                        Upgrade Plan
-                        <ArrowUpRight className="size-4" />
-                    </Button>
-                </a>
-            )}
+            </Button>
         </div>
     )
 }
