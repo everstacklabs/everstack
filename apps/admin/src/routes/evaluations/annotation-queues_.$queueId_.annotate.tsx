@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef } from 'react'
+import { useState, useCallback, useEffect, useRef, type ReactNode } from 'react'
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
 import { FeatureKey } from '@/config/features'
 import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
@@ -13,21 +13,14 @@ import { getNextItem, skipItem } from '@/server/annotations'
 import { useSession } from '@/hooks/auth'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ui } from '@everstack/ui'
-import { Loader, Button } from '@everstack/ui/components'
-import { Iconify } from '@everstack/ui/icons'
+import { Button } from '@everstack/ui/components'
+import { SkelBlock, SkelLine } from '@everstack/ui/rows'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 import { DetailHeading, QuietIconButton } from '@/components/layout/shell/toolbar-controls'
-import {
-  Clock,
-  CheckCircle,
-  SkipForward,
-  ClipboardList,
-  ExternalLink,
-  Timer,
-  Keyboard,
-} from 'lucide-react'
+import { ExternalLink, Keyboard } from 'lucide-react'
 
-const { Card, CardContent, Input, Label, Textarea } = ui
+const { Input, Label, Textarea } = ui
 
 export const Route = createFileRoute(
   '/evaluations/annotation-queues_/$queueId_/annotate',
@@ -35,37 +28,28 @@ export const Route = createFileRoute(
   component: AnnotateTrooperPage,
 })
 
-function MetricCard({
-  icon,
-  label,
-  value,
-}: {
-  icon: React.ReactNode
-  label: string
-  value: React.ReactNode
-}) {
+/**
+ * The queue's counts in one summary card, a figure per cell. While the
+ * stats load only the figures are placeholders; the labels render for real.
+ */
+function QueueFigures({ figures }: { figures: Array<{ label: string; value?: ReactNode }> }) {
   return (
-    <Card className="border-brand-main-600 bg-brand-main-900/50 rounded">
-      <CardContent>
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <div className="p-1.5 rounded bg-brand-secondary-600/20 border border-brand-secondary-500/30">
-              <div className="text-brand-secondary-300">{icon}</div>
-            </div>
-            <div className="min-w-0">
-              <div className="text-xs text-white light:text-brand-main-50 uppercase tracking-wide truncate">
-                {label}
-              </div>
-            </div>
-          </div>
-          <div className="text-sm font-semibold text-white light:text-brand-main-50">
-            {value}
-          </div>
+    <dl className="es-raised grid grid-cols-2 overflow-hidden rounded-[10px] md:grid-cols-5">
+      {figures.map((f) => (
+        <div key={f.label} className="min-w-0 px-4 py-3 shadow-[inset_-0.5px_-0.5px_0_var(--es-edge)]">
+          <dt className="truncate text-xs text-brand-main-400">{f.label}</dt>
+          <dd className="mt-1 text-[15px] font-medium tabular-nums text-brand-main-50">
+            {f.value === undefined ? <SkelLine className="my-1.5 w-10" /> : f.value}
+          </dd>
         </div>
-      </CardContent>
-    </Card>
+      ))}
+    </dl>
   )
 }
+
+/** A link in running text: the same quiet dashed underline as the settings pages. */
+const TEXT_LINK =
+  'inline-flex items-center gap-1 text-brand-main-100 underline decoration-dashed decoration-[var(--es-edge-strong)] underline-offset-4 hover:text-brand-main-50'
 
 function AnnotateTrooperPage() {
   const gate = useFeatureGate(FeatureKey.EVALUATIONS)
@@ -91,7 +75,7 @@ function AnnotateTrooperPageContent() {
   const { data: session } = useSession()
   const orgId = session?.user?.organizations?.[0]?.id ?? ''
   const { data: queue } = useAnnotationQueue(queueId)
-  const { data: stats } = useQueueStats(queueId)
+  const { data: stats, isLoading: statsLoading } = useQueueStats(queueId)
   const { data: scoreConfigs } = useScoreConfigs()
   const submitMutation = useSubmitAnnotation()
   const queryClient = useQueryClient()
@@ -248,9 +232,223 @@ function AnnotateTrooperPageContent() {
     return () => window.removeEventListener('keydown', onKey)
   }, [currentItem, relevantConfigs]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const totalItems = (stats as any)?.totalItems ?? 0
-  const pendingItems = (stats as any)?.pendingItems ?? 0
-  const completedItems = (stats as any)?.completedItems ?? 0
-  const skippedItems = (stats as any)?.skippedItems ?? 0
+  const counts = stats as any
+  const pendingItems = counts?.pendingItems ?? 0
+  const count = (n: number | undefined) => (n ?? (statsLoading ? undefined : 0))?.toLocaleString()
 
+  return (
+    <div className="flex flex-col h-full w-full overflow-hidden">
+      <PageToolbar>
+        <div className="min-w-0 flex-1 basis-0">
+          <DetailHeading
+            backTo={`/evaluations/annotation-queues/${queueId}`}
+            backLabel="Queue"
+            title={(queue as any)?.name ?? queueId}
+            meta={stats ? `${pendingItems.toLocaleString()} remaining` : undefined}
+          />
+        </div>
+        {/* The shortcuts were a faint line under the stats; the row names them on demand. */}
+        <QuietIconButton
+          label="Keyboard shortcuts"
+          icon={<Keyboard className="size-4" />}
+          tooltip={
+            <span>
+              <kbd className="font-mono">Enter</kbd> submit, <kbd className="font-mono">S</kbd> skip,{' '}
+              <kbd className="font-mono">T</kbd> open trace, <kbd className="font-mono">0-9</kbd> set first score
+            </span>
+          }
+        />
+      </PageToolbar>
+      <div className="flex-shrink-0 p-3 pb-0">
+        <QueueFigures
+          figures={[
+            { label: 'Total', value: count(counts?.totalItems) },
+            { label: 'Remaining', value: count(counts?.pendingItems) },
+            { label: 'Completed', value: count(counts?.completedItems) },
+            { label: 'Skipped', value: count(counts?.skippedItems) },
+            { label: 'Time on item', value: currentItem ? `${Math.floor(timeOnItemMs / 1000)}s` : '-' },
+          ]}
+        />
+      </div>
+
+      <div className="flex-1 flex min-h-0 overflow-hidden">
+        {/* Left panel: the item under review */}
+        <div className="flex-1 overflow-auto p-4">
+          {loadingNext ? (
+            <div role="status" aria-label="Loading next item" className="space-y-3">
+              <SkelLine className="w-64" />
+              <SkelBlock className="min-h-[300px] rounded-[10px]" />
+            </div>
+          ) : !currentItem ? (
+            <ListEmpty
+              icon="heroicons:check-circle"
+              title="All items annotated"
+              action={
+                <Button
+                  variant="outline"
+                  onClick={() =>
+                    navigate({
+                      to: '/evaluations/annotation-queues/$queueId',
+                      params: { queueId },
+                    })
+                  }
+                >
+                  Back to queue
+                </Button>
+              }
+            >
+              There are no more pending items in this queue.
+            </ListEmpty>
+          ) : (
+            <div className="space-y-3">
+              <div className="flex items-center gap-4 text-xs">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-brand-main-400">
+                    Trace ID
+                  </span>
+                  <Link
+                    to="/observability/traces"
+                    search={{ trace: currentItem.traceId } as any}
+                    target="_blank"
+                    className={`${TEXT_LINK} font-mono`}
+                  >
+                    {currentItem.traceId}
+                    <ExternalLink className="h-3 w-3" />
+                  </Link>
+                </div>
+                {currentItem.observationId && (
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-brand-main-400">
+                      Observation
+                    </span>
+                    <span className="font-mono text-brand-main-50">
+                      {currentItem.observationId}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              <div className="es-raised min-h-[300px] rounded-[10px] p-4">
+                <p className="text-sm text-brand-main-400">
+                  Trace viewer will be integrated here. The trace data for{' '}
+                  {currentItem.traceId} would be displayed, showing the full
+                  request/response, model used, and any observations.
+                </p>
+                {currentItem.metadata && (
+                  <pre className="mt-4 overflow-auto font-mono text-xs text-brand-main-300">
+                    {JSON.stringify(currentItem.metadata, null, 2)}
+                  </pre>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Right panel: Score form */}
+        <div className="w-[380px] overflow-auto border-l border-[var(--es-edge)] p-4">
+          {currentItem && (
+            <div className="space-y-5">
+              <h3 className="text-[13px] font-medium text-brand-main-200">
+                Scores
+              </h3>
+
+              {relevantConfigs.length === 0 ? (
+                <p className="text-sm text-brand-main-400">
+                  No score configs assigned to this queue.
+                </p>
+              ) : (
+                relevantConfigs.map((config: any) => (
+                  <div key={config.id} className="space-y-2">
+                    <Label className="text-brand-main-100">{config.name}</Label>
+                    {config.description && (
+                      <p className="text-xs text-brand-main-400">
+                        {config.description}
+                      </p>
+                    )}
+
+                    {config.dataType === 'boolean' ? (
+                      <div className="flex gap-2">
+                        <Button
+                          type="button"
+                          variant={
+                            scores[config.id] === 1 ? 'default' : 'outline'
+                          }
+                          aria-pressed={scores[config.id] === 1}
+                          onClick={() => handleScoreChange(config.id, 1)}
+                        >
+                          Yes
+                        </Button>
+                        <Button
+                          type="button"
+                          variant={
+                            scores[config.id] === 0 ? 'default' : 'outline'
+                          }
+                          aria-pressed={scores[config.id] === 0}
+                          onClick={() => handleScoreChange(config.id, 0)}
+                        >
+                          No
+                        </Button>
+                      </div>
+                    ) : (
+                      <Input
+                        type="number"
+                        min={config.minValue ?? 0}
+                        max={config.maxValue ?? 1}
+                        step={0.1}
+                        value={scores[config.id] ?? ''}
+                        onChange={(e) =>
+                          handleScoreChange(config.id, Number(e.target.value))
+                        }
+                        placeholder={`${config.minValue ?? 0} - ${config.maxValue ?? 1}`}
+                        className="w-full"
+                      />
+                    )}
+                  </div>
+                ))
+              )}
+
+              <div className="space-y-2">
+                <Label className="text-brand-main-100">
+                  Comment (optional)
+                </Label>
+                <Textarea
+                  ref={commentRef}
+                  value={comment}
+                  onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
+                    setComment(e.target.value)
+                  }
+                  rows={3}
+                  placeholder="Any additional notes... (Cmd+Enter to submit)"
+                />
+              </div>
+
+              <div className="flex gap-2 pt-2">
+                <Button
+                  variant="outline"
+                  className="flex-1"
+                  onClick={handleSkip}
+                  disabled={isSkipping}
+                >
+                  {isSkipping ? 'Skipping...' : 'Skip'}
+                </Button>
+                <Button
+                  className="flex-1"
+                  onClick={handleSubmit}
+                  disabled={submitMutation.isPending}
+                >
+                  {submitMutation.isPending ? 'Submitting...' : 'Submit'}
+                </Button>
+              </div>
+
+              {submitMutation.error && (
+                <div className="rounded-lg border border-danger-border bg-danger-surface p-3 text-sm text-danger">
+                  {(submitMutation.error as Error).message}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
 }
