@@ -1,8 +1,9 @@
 import { useMemo } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useTraceSessions } from '@/hooks/observability/use-sessions'
-import { Iconify, ui } from '@everstack/ui'
-import { Loader } from '@everstack/ui/components'
+import { ui } from '@everstack/ui'
+import { Button } from '@everstack/ui/components'
+import { SkelRows } from '@everstack/ui/rows'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import {
     IDENTITY_LIST_MEMORY_KEYS,
@@ -10,6 +11,7 @@ import {
     identityListSearchSchema,
     type IdentityListSearch,
 } from '@/components/observability/identity-list-toolbar'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { restorePageMemory, useRememberPage } from '@/lib/page-memory'
 
 const { Badge } = ui
@@ -41,7 +43,7 @@ function SessionsPage() {
     const search = Route.useSearch()
     const navigateHere = Route.useNavigate()
     useRememberPage('sessions', search, IDENTITY_LIST_MEMORY_KEYS)
-    const { sessions, totalCount, isLoading, fetchNextPage, hasNextPage, isFetchingNextPage, refetch, dataUpdatedAt, isFetching } =
+    const { sessions, totalCount, isLoading, error, fetchNextPage, hasNextPage, isFetchingNextPage, refetch, dataUpdatedAt, isFetching } =
         useTraceSessions(50, { search: search.q, range: search.range, from: search.from, to: search.to })
     const update = (patch: Partial<IdentityListSearch>) =>
         navigateHere({ search: (prev) => ({ ...prev, ...patch }), replace: true })
@@ -53,7 +55,7 @@ function SessionsPage() {
             width: 220,
             minWidth: 140,
             render: (s: any) => (
-                <span className="truncate font-mono font-medium text-brand-secondary-100 text-xs">
+                <span className="truncate font-mono text-xs font-medium text-brand-main-50">
                     {s.sessionId?.length > 20 ? `${s.sessionId.substring(0, 20)}...` : s.sessionId}
                 </span>
             ),
@@ -66,7 +68,7 @@ function SessionsPage() {
             render: (s: any) => {
                 const kinds: string[] = s.kinds ?? []
                 if (kinds.length === 0) {
-                    return <span className="text-xs text-brand-main-100/50">-</span>
+                    return <span className="text-xs text-brand-main-400">-</span>
                 }
                 return (
                     <div className="flex items-center gap-1 flex-wrap">
@@ -74,7 +76,7 @@ function SessionsPage() {
                             <Badge
                                 key={k}
                                 variant="outline"
-                                className="text-xs py-0.5 bg-brand-main-700/50 border-brand-main-500 text-white/80 light:text-black/80 capitalize"
+                                className="py-0.5 text-xs capitalize text-brand-main-200"
                             >
                                 {k}
                             </Badge>
@@ -136,7 +138,7 @@ function SessionsPage() {
             width: 80,
             minWidth: 60,
             render: (s: any) => (
-                <span className={`text-xs ${s.errorCount > 0 ? 'text-danger' : 'text-brand-main-100/50'}`}>
+                <span className={`text-xs ${s.errorCount > 0 ? 'text-danger' : 'text-brand-main-400'}`}>
                     {s.errorCount ?? 0}
                 </span>
             ),
@@ -152,7 +154,7 @@ function SessionsPage() {
         },
         {
             id: 'lastActive',
-            header: 'Last Active',
+            header: 'Last active',
             width: 160,
             minWidth: 140,
             render: (s: any) => (
@@ -177,26 +179,24 @@ function SessionsPage() {
                 onRefresh={() => void refetch()}
             />
             {isLoading ? (
-                <div className="flex-1 flex items-center justify-center text-white/70 light:text-black/70">
-                    <Loader loaderText="Loading sessions..." />
-                </div>
+                <SkelRows count={8} label="Loading sessions" lead="none" lines={1} meta trail="text" flush className="es-rule-b" />
+            ) : error && sessions.length === 0 ? (
+                <ListEmpty icon="lucide:triangle-alert" title="Could not load sessions">
+                    {(error as Error).message}
+                </ListEmpty>
+            ) : sessions.length === 0 && search.q ? (
+                <ListEmpty
+                    icon="lucide:search"
+                    title="No sessions match"
+                    action={<Button variant="outline" onClick={() => update({ q: undefined })}>Clear search</Button>}
+                >
+                    No session ID in this window contains your search.
+                </ListEmpty>
             ) : sessions.length === 0 ? (
-                <div className="flex-1 flex flex-col items-center justify-center">
-                    <div className="relative mb-6">
-                        <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
-                        <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
-                            <Iconify.Icon icon="lucide:user-plus" className="size-8 text-brand-secondary-400" />
-                        </div>
-                    </div>
-                    <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">
-                        {search.q ? 'No sessions match' : 'No sessions found'}
-                    </h3>
-                    <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
-                        {search.q
-                            ? 'No session ID in this window contains your search.'
-                            : 'Sessions are created automatically when traces include a session_id. Start sending traces with session IDs to see them here, or widen the window.'}
-                    </p>
-                </div>
+                <ListEmpty icon="lucide:messages-square" title="No sessions in this window">
+                    Sessions appear when traces carry a session_id. Send traces with session IDs to see them here, or
+                    widen the window.
+                </ListEmpty>
             ) : (
                 <ResponsiveTable
                     enableVirtualization
