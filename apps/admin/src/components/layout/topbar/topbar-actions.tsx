@@ -1,5 +1,4 @@
 import { useState, useCallback, useMemo } from 'react'
-import { CreateFunctionDialog } from '@/components/deployments/functions/create-function-dialog'
 import { AddSSHKeyDialog } from '@/components/settings/profile/add-ssh-key-dialog'
 import { InviteMemberDialog } from '@/components/settings/team/invite-member-dialog'
 import { VoiceProfileSheet } from '@/components/deployments/voice/voice-profile-sheet'
@@ -172,14 +171,6 @@ export function TopbarActions({
       )}
 
       {/* Global dialogs */}
-      {pathname === '/deployments/functions' && (
-        <CreateFunctionDialog
-          open={isCreateDialogOpen}
-          onOpenChange={setIsCreateDialogOpen}
-        />
-      )}
-
-
       {pathname === '/settings/ssh-keys' && (
         <AddSSHKeyDialog
           open={isCreateDialogOpen}

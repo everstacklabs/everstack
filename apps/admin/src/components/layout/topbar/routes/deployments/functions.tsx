@@ -1,29 +1,9 @@
 import { type ActionGroup } from '@/components/layout/topbar/types'
 
+// The page draws its own controls (search, New function) in the tab row:
+// see routes/deployments/functions.tsx.
 export const DeploymentsFunctionsActions: ActionGroup[] = [
     {
         title: 'Functions',
-        actions: [
-            {
-                type: 'search',
-                key: 'search-functions',
-                label: 'Search',
-                searchParam: 'search',
-                placeholder: 'Search by name or description...',
-                debounceMs: 300,
-            },
-        ]
     },
-    {
-        actions: [
-            {
-                type: 'button',
-                key: 'create-function',
-                requiredPermission: 'resource:create',
-                label: 'Create Function',
-                variant: 'default',
-                onClick: (setDialogOpen: (open: boolean) => void) => () => setDialogOpen(true),
-            }
-        ]
-    }
 ]
