@@ -33,6 +33,13 @@ import {
   Workflow,
 } from 'lucide-react'
 import { useSidePanelStore } from '@/stores/side-panel-store'
+import { Button } from '@everstack/ui/components'
+import { Spinner, StateWord } from '@/components/deployments/sandbox/status-line'
+import {
+  QUIET_BUTTON,
+  QuietIconButton,
+  ToolbarDivider,
+} from '@/components/layout/shell/toolbar-controls'
 import { useLicenseStatus } from '@/hooks/license/use-license-status'
 import { getCloudBillingUrl, isCloudManaged } from '@/lib/cloud-mode'
 
@@ -40,35 +47,16 @@ export const Route = createFileRoute('/deployments/agents/$agentId')({
   component: AgentDetailLayout,
 })
 
-const STATUS_STYLES: Record<number, { label: string; className: string }> = {
-  [SessionStatus.CREATED]: {
-    label: 'Created',
-    className: 'bg-brand-main-700/40 text-brand-main-200',
-  },
-  [SessionStatus.RUNNING]: {
-    label: 'Running',
-    className: 'bg-brand-secondary-600/20 text-brand-secondary-300',
-  },
-  [SessionStatus.WAITING_FOR_INPUT]: {
-    label: 'Waiting',
-    className: 'bg-warning-surface-strong text-warning',
-  },
-  [SessionStatus.WAITING_FOR_APPROVAL]: {
-    label: 'Approval',
-    className: 'bg-warning-surface-strong text-warning',
-  },
-  [SessionStatus.COMPLETED]: {
-    label: 'Completed',
-    className: 'bg-success-surface-strong text-success',
-  },
-  [SessionStatus.FAILED]: {
-    label: 'Failed',
-    className: 'bg-danger-surface-strong text-danger',
-  },
-  [SessionStatus.CANCELLED]: {
-    label: 'Cancelled',
-    className: 'bg-gray-500/20 text-gray-400 light:text-gray-600',
-  },
+// A session's state as a word. Colour only where someone must act
+// (waiting on input or approval, failed); the rest stay neutral.
+const STATUS_WORD: Record<number, { label: string; tone: 'ok' | 'warn' | 'bad' | 'idle'; busy?: boolean }> = {
+  [SessionStatus.CREATED]: { label: 'Created', tone: 'idle' },
+  [SessionStatus.RUNNING]: { label: 'Running', tone: 'idle', busy: true },
+  [SessionStatus.WAITING_FOR_INPUT]: { label: 'Waiting', tone: 'warn' },
+  [SessionStatus.WAITING_FOR_APPROVAL]: { label: 'Approval', tone: 'warn' },
+  [SessionStatus.COMPLETED]: { label: 'Completed', tone: 'idle' },
+  [SessionStatus.FAILED]: { label: 'Failed', tone: 'bad' },
+  [SessionStatus.CANCELLED]: { label: 'Cancelled', tone: 'idle' },
 }
 
 // ── Sandbox health state for persistent agents ──────────────────────
@@ -168,7 +156,7 @@ function useSandboxHealth(
   // For idle/running agents, verify the sandbox actually exists
   if (!sandboxId) {
     if (billingPaused) return SANDBOX_PAUSED
-    // No sandbox_id — server is likely auto-reprovisioning after restart
+    // No sandbox_id: the server is likely auto-reprovisioning after a restart
     return {
       status: 'reconnecting',
       message: 'Setting up sandbox environment...',
@@ -177,7 +165,7 @@ function useSandboxHealth(
 
   if (isLoading) return { status: 'loading' }
 
-  // Sandbox is gone (404 or error) — server auto-reprovisions, show reconnecting
+  // Sandbox is gone (404 or error): the server auto-reprovisions, show reconnecting
   if (sandboxError) {
     return { status: 'reconnecting', message: 'Reconnecting to sandbox...' }
   }
@@ -200,6 +188,9 @@ function useSandboxHealth(
 
 // ── Sandbox health indicator ────────────────────────────────────────
 
+/** A quiet one-line notice under the chat row. */
+const NOTICE = 'flex items-center gap-2.5 rounded-md border border-[var(--es-edge)] bg-[var(--es-control-bg)] px-3 py-2'
+
 function SandboxHealthIndicator({
   health,
   onRetry,
@@ -211,12 +202,17 @@ function SandboxHealthIndicator({
 }) {
   if (health.status === 'healthy') return null
 
-  if (health.status === 'loading') {
+  // Loading, reconnecting, waking: nothing to do but wait.
+  if (
+    health.status === 'loading' ||
+    health.status === 'reconnecting' ||
+    health.status === 'waking'
+  ) {
     return (
       <div className="mx-4 mt-2">
-        <div className="flex items-center gap-2.5 rounded-md border border-brand-main-600/30 bg-brand-main-800/40 px-3 py-2">
-          <span className="h-3.5 w-3.5 rounded-full border-[1.5px] border-brand-secondary-400 border-t-transparent animate-spin shrink-0" />
-          <span className="text-xs text-white/50 light:text-black/50">
+        <div role="status" className={NOTICE}>
+          <Spinner className="text-brand-main-400" />
+          <span className="text-xs text-brand-main-300">
             {health.message ?? 'Preparing sandbox environment...'}
           </span>
         </div>
@@ -224,56 +220,58 @@ function SandboxHealthIndicator({
     )
   }
 
-  // Reconnecting / waking — subtle inline bar, no action needed
-  if (health.status === 'reconnecting' || health.status === 'waking') {
-    return (
-      <div className="mx-4 mt-2">
-        <div className="flex items-center gap-2.5 rounded-md border border-brand-main-600/30 bg-brand-main-800/40 px-3 py-2">
-          <span className="h-3.5 w-3.5 rounded-full border-[1.5px] border-brand-secondary-400 border-t-transparent animate-spin shrink-0" />
-          <span className="text-xs text-white/50 light:text-black/50">
-            {health.message}
-          </span>
-        </div>
-      </div>
-    )
-  }
-
-  // Sleeping — subtle pill
   if (health.status === 'sleeping') {
     return (
       <div className="mx-4 mt-2">
-        <div className="flex items-center gap-2.5 rounded-md border border-brand-main-600/30 bg-brand-main-800/40 px-3 py-2">
-          <Moon className="w-3.5 h-3.5 text-white/30 light:text-black/30 shrink-0" />
-          <span className="text-xs text-white/50 light:text-black/50">
-            {health.message}
-          </span>
+        <div className={NOTICE}>
+          <Moon className="size-3.5 shrink-0 text-brand-main-400" />
+          <span className="text-xs text-brand-main-300">{health.message}</span>
         </div>
       </div>
     )
   }
 
+  // Paused for billing: retrying will not help, send them to billing.
   if (health.status === 'paused') {
+    return (
+      <div className="mx-4 mt-2">
+        <div role="alert" className="flex items-start gap-3 rounded-md border border-warning-border bg-warning-surface px-3 py-2.5">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" />
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-medium text-brand-main-50">
+              Sandbox compute is paused
+            </p>
+            <p className="mt-1 text-xs text-brand-main-300">{health.message}</p>
+          </div>
+          <Button
+            size="xs"
+            variant="outline"
+            className="shrink-0 px-2"
+            onClick={() => window.open(getCloudBillingUrl(), '_blank')}
+          >
+            Open billing
+          </Button>
+        </div>
+      </div>
+    )
   }
 
-  // Failed / terminated — needs user action
+  // Failed or terminated: needs the user to act.
   return (
     <div className="mx-4 mt-2">
-      <div className="flex items-center gap-3 rounded-md border border-danger-border bg-danger-surface/60 px-3 py-2.5">
-        <AlertTriangle className="w-4 h-4 text-danger/70 shrink-0" />
-        <span className="text-xs text-danger/80 flex-1">{health.message}</span>
-        <button
-          type="button"
+      <div role="alert" className="flex items-center gap-3 rounded-md border border-danger-border bg-danger-surface px-3 py-2.5">
+        <AlertTriangle className="size-4 shrink-0 text-danger" />
+        <span className="min-w-0 flex-1 text-xs text-danger">{health.message}</span>
+        <Button
+          size="xs"
+          variant="outline"
+          className="shrink-0 px-2"
           onClick={onRetry}
           disabled={isRetrying}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-medium transition-colors
-                        border border-brand-main-600/40 bg-brand-main-900/80 hover:bg-brand-main-800 text-white/70 light:text-black/70 hover:text-white light:hover:text-brand-main-50
-                        disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
         >
-          <RefreshCw
-            className={`w-3 h-3 ${isRetrying ? 'animate-spin' : ''}`}
-          />
+          <RefreshCw className={`size-3 ${isRetrying ? 'animate-spin' : ''}`} />
           {isRetrying ? 'Checking' : 'Retry'}
-        </button>
+        </Button>
       </div>
     </div>
   )
@@ -361,6 +359,69 @@ function AgentDetailLayout() {
     sandboxHealth.status !== 'healthy' &&
     sandboxHealth.status !== 'loading'
 
+  // The agent's pages are the shell's frame tabs; the chat tab keeps its
+  // session controls in a slim row under them.
+  return (
+    <div className="flex flex-col h-full w-full">
+      {isOnChatTab && !isProvisioning && (
+        <div className="flex shrink-0 items-center justify-end px-4 py-1.5">
+          <ChatStatusBar
+            agentId={agentId}
+            primarySessionId={agent.primarySessionId}
+          />
+        </div>
+      )}
+
+      {showHealthIndicator && (
+        <SandboxHealthIndicator
+          health={sandboxHealth}
+          onRetry={handleRetry}
+          isRetrying={isRetrying}
+        />
+      )}
+
+      <div className="flex-1 min-h-0 overflow-hidden">
+        {isProvisioning && isOnChatTab ? (
+          sandboxHealth.status === 'paused' ? (
+            <div role="alert" className="flex h-full flex-col items-center justify-center gap-4 px-6 text-center">
+              <AlertTriangle className="size-6 text-warning" />
+              <div className="flex flex-col gap-1.5">
+                <span className="text-sm font-medium text-brand-main-50">
+                  Sandbox compute is paused
+                </span>
+                <p className="max-w-sm text-xs text-brand-main-400">
+                  {sandboxHealth.message} This agent stays in Created until
+                  compute resumes.
+                </p>
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => window.open(getCloudBillingUrl(), '_blank')}
+              >
+                Open billing
+              </Button>
+            </div>
+          ) : (
+            <div role="status" className="flex h-full flex-col items-center justify-center gap-4 px-6 text-center">
+              <div className="flex items-center gap-2.5">
+                <Spinner className="size-4 text-brand-main-300" />
+                <span className="text-sm font-medium text-brand-main-50">
+                  Provisioning agent...
+                </span>
+              </div>
+              <p className="max-w-sm text-xs text-brand-main-400">
+                Setting up the sandbox environment. This may take a moment. Chat
+                will be available once provisioning completes.
+              </p>
+            </div>
+          )
+        ) : (
+          <Outlet />
+        )}
+      </div>
+    </div>
+  )
 }
 
 function ChatStatusBar({
@@ -388,14 +449,11 @@ function ChatStatusBar({
   const workflowPanelVisible = useSidePanelStore((s) => s.workflowPanelVisible)
   const toggleWorkflowPanel = useSidePanelStore((s) => s.toggleWorkflowPanel)
 
-  const effectiveStatus =
-    storeStreaming || isStreaming ? SessionStatus.RUNNING : session?.status
-  const statusStyle =
+  const streaming = isStreaming || storeStreaming
+  const effectiveStatus = streaming ? SessionStatus.RUNNING : session?.status
+  const statusWord =
     effectiveStatus != null
-      ? (STATUS_STYLES[effectiveStatus] ?? {
-          label: 'Unknown',
-          className: 'bg-gray-500/20 text-gray-400 light:text-gray-600',
-        })
+      ? (STATUS_WORD[effectiveStatus] ?? { label: 'Unknown', tone: 'idle' as const })
       : null
 
   const isActive = session ? session.status !== SessionStatus.CANCELLED : false
@@ -403,29 +461,25 @@ function ChatStatusBar({
     ? session.status === SessionStatus.COMPLETED ||
       session.status === SessionStatus.FAILED
     : false
-  const showClose = isActive && !isStreaming && !storeStreaming && !isDormant
+  const showClose = isActive && !streaming && !isDormant
 
   return (
-    <div className="flex items-center gap-2.5">
-      {sessionId && statusStyle && (
-        <span
-          className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${statusStyle.className}`}
+    <div className="flex items-center gap-1">
+      {sessionId && statusWord && (
+        <StateWord
+          tone={statusWord.tone}
+          busy={statusWord.busy}
+          className="px-2 text-xs"
         >
-          {statusStyle.label}
-        </span>
-      )}
-      {sessionId && (isStreaming || storeStreaming) && (
-        <span className="flex items-center gap-1.5 text-[10px] text-info">
-          <span className="inline-block w-1.5 h-1.5 rounded-full bg-info-solid animate-pulse" />
-          Streaming
-        </span>
+          {streaming ? 'Streaming' : statusWord.label}
+        </StateWord>
       )}
       {sessionId && showClose && (
         <button
           type="button"
           onClick={() => completeMutation.mutate(sessionId)}
           disabled={completeMutation.isPending}
-          className="text-[10px] text-white/40 light:text-black/40 hover:text-white/60 light:hover:text-black/60 transition-colors px-2 py-0.5 rounded-md border border-brand-main-700/30 hover:border-brand-main-600/50"
+          className={QUIET_BUTTON}
         >
           {completeMutation.isPending ? 'Closing...' : 'Close'}
         </button>
@@ -439,9 +493,9 @@ function ChatStatusBar({
                 new Event(`session-timeline:open-activity:${sessionId}`),
               )
             }
-            className="inline-flex items-center gap-1.5 rounded border border-brand-main-700/40 bg-brand-main-900/50 px-2 py-1 text-[10px] text-white/55 light:text-black/55 transition-colors hover:border-brand-secondary-500/30 hover:text-white/75 light:hover:text-black/75"
+            className={QUIET_BUTTON}
           >
-            <Terminal className="w-3 h-3 text-brand-secondary-400/75" />
+            <Terminal />
             Activity
           </button>
           <button
@@ -451,27 +505,22 @@ function ChatStatusBar({
                 new Event(`session-timeline:open-sandbox:${sessionId}`),
               )
             }
-            className="inline-flex items-center gap-1.5 rounded border border-brand-main-700/40 bg-brand-main-900/50 px-2 py-1 text-[10px] text-white/55 light:text-black/55 transition-colors hover:border-brand-secondary-500/30 hover:text-brand-secondary-200"
+            className={QUIET_BUTTON}
           >
-            <Box className="w-3 h-3 text-brand-secondary-400/75" />
+            <Box />
             Sandbox
           </button>
         </>
       )}
       {hasWorkflowPanel && (
-        <button
-          type="button"
+        <QuietIconButton
+          label="Toggle Studio preview"
+          icon={<Workflow className="size-3.5" />}
+          pressed={workflowPanelVisible}
           onClick={toggleWorkflowPanel}
-          className={`flex items-center gap-1 text-[10px] px-2 py-1 rounded-md border transition-colors ${
-            workflowPanelVisible
-              ? 'text-violet-300 light:text-violet-600 border-violet-500/30 bg-violet-500/10'
-              : 'text-white/30 light:text-black/30 border-brand-main-700/30 hover:text-white/50 light:hover:text-black/50 hover:border-brand-main-600/50'
-          }`}
-          title="Toggle Studio preview"
-        >
-          <Workflow className="w-3 h-3" />
-        </button>
+        />
       )}
+      {(sessionId || hasWorkflowPanel) && <ToolbarDivider />}
       <ChatSessionSwitcher
         agentId={agentId}
         currentSessionId={sessionId}
