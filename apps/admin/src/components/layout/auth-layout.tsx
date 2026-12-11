@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react'
 import { Icon } from '@iconify/react'
 import { EverstackLogo } from '@/components/brand/everstack-logo'
-import './auth-layout.css'
 
 export interface AuthLayoutProps {
     children: ReactNode
