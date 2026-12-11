@@ -106,6 +106,7 @@ export const DeploymentsAgentsDetailActions: ActionGroup[] = [
       {
         type: 'custom',
         key: 'edit-agent',
+        requiredPermission: 'resource:edit',
         label: 'Edit',
         component: EditAgentButton,
       },
