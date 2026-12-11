@@ -37,6 +37,7 @@ import {
 } from '@/hooks/deployments/use-agent-memories'
 import { useSandboxInstances } from '@/hooks/deployments/use-sandbox'
 import {
+  IDENTITY_FILES,
   IdentityEditor,
   type IdentityKey,
 } from '@/components/deployments/agents/identity-editor'
@@ -156,15 +157,14 @@ function SettingsRoute() {
     <div className="h-full min-h-0 overflow-y-auto">
       <div className="space-y-7 p-4 pb-10 md:p-6">
         <SummaryCard agent={agent} canEdit={canEdit} onEdit={() => setEditOpen(true)} />
-        <section id="identity" className="scroll-mt-4">
-          <IdentityPanel
-            agent={agent}
-            activeFile={(file ?? 'soulMd') as IdentityKey}
-            onFileChange={(nextFile) =>
-              navigate({ search: (prev) => ({ ...prev, file: nextFile }), replace: true })
-            }
-          />
-        </section>
+        <IdentityCard
+          agent={agent}
+          canEdit={canEdit}
+          activeFile={(file ?? 'soulMd') as IdentityKey}
+          onFileChange={(nextFile) =>
+            navigate({ search: (prev) => ({ ...prev, file: nextFile }), replace: true })
+          }
+        />
         <section id="runtime" className="scroll-mt-4"><RuntimePolicyPanel agent={agent} /></section>
         <section id="memory" className="scroll-mt-4"><MemoryPolicyPanel agent={agent} /></section>
         <section id="environment" className="scroll-mt-4">
@@ -240,30 +240,36 @@ function timestampDate(ts: { seconds: bigint | number | string; nanos?: number }
   return new Date(Number(ts.seconds) * 1000 + Math.floor((ts.nanos ?? 0) / 1e6))
 }
 
-function IdentityPanel({
+function IdentityCard({
   agent,
+  canEdit,
   activeFile,
   onFileChange,
 }: {
   agent: AgentDefinition
+  canEdit: boolean
   activeFile: IdentityKey
   onFileChange: (file: IdentityKey) => void
 }) {
+  const written = IDENTITY_FILES.filter((item) => agent.identity?.[item.key]?.trim()).length
   return (
-    <div className="flex h-[560px] min-h-0 flex-col overflow-hidden">
-      <PanelHeader
-        title="Identity"
-        description="A full-page workspace for the agent's long-form self, role, and user context."
-      />
-      <div className="min-h-0 flex-1">
+    <SettingsCard
+      id="identity"
+      title="Identity"
+      info="Long-form files the agent reads as its self, role and user context. Cmd or Ctrl+S saves while the editor has focus."
+      headline={written === 0 ? 'No identity files yet' : `${written} of ${IDENTITY_FILES.length} files written`}
+      sub={canEdit ? undefined : 'Your role can read these files but not change them.'}
+    >
+      <div className="h-[520px] border-t border-[var(--es-edge)] py-3">
         <IdentityEditor
           agentId={agent.id}
           identity={agent.identity}
           activeFile={activeFile}
           onFileChange={onFileChange}
+          canEdit={canEdit}
         />
       </div>
-    </div>
+    </SettingsCard>
   )
 }
 
