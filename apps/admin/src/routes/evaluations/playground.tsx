@@ -3,11 +3,12 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { z } from 'zod'
 import { ui } from '@everstack/ui'
+import { Button } from '@everstack/ui/components'
 import {
     BookOpen,
     Braces,
-    CheckCircle2,
     Database,
+    Eraser,
     GitCompare,
     Globe,
     MessageSquare,
@@ -16,11 +17,19 @@ import {
     SlidersHorizontal,
     Sparkles,
     Square,
-    Table2,
     Triangle,
     Workflow,
     X,
 } from 'lucide-react'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PageViews, type PageView } from '@/components/layout/shell/page-views'
+import {
+    DetailHeading,
+    OverflowMenu,
+    PrimaryAction,
+    ToolbarDivider,
+} from '@/components/layout/shell/toolbar-controls'
+import { replayMask } from '@/lib/replay-privacy'
 import { listGatewayModels } from '@/server/gateway'
 import {
     MAX_VARIANTS,
@@ -58,6 +67,10 @@ import {
 
 const { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } = ui
 
+/** An inline link: quiet text with a hairline underline, as on the other console pages. */
+const LINK =
+    'inline-flex items-center gap-1.5 text-brand-main-200 underline decoration-[var(--es-edge-strong)] underline-offset-4 transition-colors hover:text-brand-main-50'
+
 type WorkbenchMode = 'try' | 'dataset' | 'compare'
 
 const playgroundSearchSchema = z.object({
@@ -75,12 +88,6 @@ export const Route = createFileRoute('/evaluations/playground')({
     component: EvaluationsPlaygroundPage,
     validateSearch: playgroundSearchSchema,
 })
-
-const MODE_META: Array<{ id: WorkbenchMode; label: string; icon: typeof Sparkles }> = [
-    { id: 'try', label: 'Try', icon: Sparkles },
-    { id: 'dataset', label: 'Dataset', icon: Table2 },
-    { id: 'compare', label: 'Compare', icon: GitCompare },
-]
 
 const TASK_META: Record<TaskType, { label: string; icon: typeof MessageSquare; color: string }> = {
     prompt: { label: 'Prompt', icon: MessageSquare, color: 'text-brand-secondary-300' },
@@ -245,8 +252,8 @@ function EvaluationsPlaygroundPage() {
     }
 
     return (
-        <div className="flex h-full w-full flex-col gap-3 overflow-hidden bg-brand-main-950 p-3">
-            <CommandHeader
+        <div className="flex h-full w-full flex-col overflow-hidden">
+            <PlaygroundToolbar
                 mode={mode}
                 setMode={setMode}
                 playgroundId={playgroundId}
@@ -255,7 +262,6 @@ function EvaluationsPlaygroundPage() {
                 saving={updatePlaygroundMutation.isPending}
                 variants={variants}
                 rowsCount={rows.length}
-                scorerCount={scorerConfigIds.length}
                 activeVariant={activeVariant}
                 activeRun={activeRun}
                 canRun={canRun}
@@ -277,8 +283,8 @@ function EvaluationsPlaygroundPage() {
                 />
             )}
 
-            <div className="grid min-h-0 flex-1 grid-rows-[minmax(320px,52%)_minmax(0,1fr)] overflow-hidden rounded-md border border-brand-main-800 bg-brand-main-950/70">
-                <div className="grid min-h-0 grid-cols-[minmax(190px,230px)_minmax(360px,1fr)_minmax(280px,330px)] border-b border-brand-main-800">
+            <div className="grid min-h-0 flex-1 grid-rows-[minmax(320px,52%)_minmax(0,1fr)] overflow-hidden">
+                <div className="grid min-h-0 grid-cols-[minmax(190px,230px)_minmax(360px,1fr)_minmax(280px,330px)] border-b border-[var(--es-edge)]">
                     <TaskRail
                         variants={variants}
                         selectedVariantId={activeVariant?.id}
@@ -296,13 +302,8 @@ function EvaluationsPlaygroundPage() {
                             activeVariant={activeVariant}
                             activeIndex={activeIndex}
                             baseVariant={variants[0]}
-                            run={activeRun}
-                            canRun={activeQuickCanRun}
                             diffMode={diffMode}
                             setDiffMode={setDiffMode}
-                            onSavePrompt={() => setSavePromptVariant(activeVariant)}
-                            onRun={() => void runVariant(activeVariant, metadata)}
-                            onStop={() => stop(activeVariant.id)}
                         />
                     )}
                     {activeVariant && (
@@ -316,7 +317,7 @@ function EvaluationsPlaygroundPage() {
                     )}
                 </div>
 
-                <div className="min-h-0 bg-brand-main-950/55">
+                <div className="min-h-0">
                     {mode === 'try' && activeVariant ? (
                         <TryConsole
                             variant={activeVariant}
@@ -330,11 +331,11 @@ function EvaluationsPlaygroundPage() {
             </div>
 
             {variantTraceIds.length >= 2 && mode === 'compare' && (
-                <div className="shrink-0 rounded-md border border-brand-main-700 bg-brand-main-900/50 px-4 py-2 text-xs text-white/50 light:text-black/50">
+                <div className="shrink-0 border-t border-[var(--es-edge)] px-4 py-2 text-xs">
                     <Link
                         to="/observability/traces/compare"
                         search={{ a: variantTraceIds[0], b: variantTraceIds[1] }}
-                        className="inline-flex items-center gap-1.5 text-brand-secondary-300 hover:text-brand-secondary-200"
+                        className={LINK}
                     >
                         <GitCompare className="h-3.5 w-3.5" />
                         Compare traces from the first two completed tasks
@@ -360,7 +361,13 @@ function EvaluationsPlaygroundPage() {
     )
 }
 
-function CommandHeader({
+/**
+ * The page's one toolbar row: back to Playgrounds with the playground's name
+ * and save state, the workbench views, the rare prompt actions in the overflow
+ * menu, Experiments, the selected task's run control and Run all as the
+ * primary action. Cmd/Ctrl+Enter runs all from anywhere on the page.
+ */
+function PlaygroundToolbar({
     mode,
     setMode,
     playgroundId,
@@ -369,7 +376,6 @@ function CommandHeader({
     saving,
     variants,
     rowsCount,
-    scorerCount,
     activeVariant,
     activeRun,
     canRun,
@@ -391,7 +397,6 @@ function CommandHeader({
     saving: boolean
     variants: PlaygroundVariant[]
     rowsCount: number
-    scorerCount: number
     activeVariant?: PlaygroundVariant
     activeRun?: VariantRunState
     canRun: boolean
@@ -406,123 +411,92 @@ function CommandHeader({
     onClear: () => void
 }) {
     const activeRunning = activeRun?.status === 'running'
+    const views: PageView<WorkbenchMode>[] = [
+        { key: 'try', label: 'Try' },
+        { key: 'dataset', label: 'Dataset', count: rowsCount },
+        { key: 'compare', label: 'Compare', count: variants.length },
+    ]
 
     return (
-        <header className="shrink-0 rounded-md border border-brand-main-700 bg-brand-main-900/60 px-3 py-2 shadow-[0_10px_32px_rgba(0,0,0,0.18)]">
-            <div className="flex flex-wrap items-center gap-4">
-                <div className="min-w-[210px]">
-                    {playgroundId ? (
+        <PageToolbar>
+            <DetailHeading
+                backTo="/evaluations/playgrounds"
+                backLabel="Playgrounds"
+                title={
+                    playgroundId ? (
                         <input
                             value={playgroundName ?? ''}
                             onChange={(event) => setPlaygroundName(event.target.value)}
                             placeholder="Untitled playground"
-                            className="w-full bg-transparent text-base font-semibold text-white outline-none placeholder:text-white/25 light:text-brand-main-50 light:placeholder:text-black/25"
+                            aria-label="Playground name"
+                            className="min-w-24 max-w-64 rounded-sm bg-transparent font-medium text-brand-main-50 outline-none [field-sizing:content] placeholder:text-brand-main-450 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]"
                         />
                     ) : (
-                        <h1 className="text-base font-semibold text-white light:text-brand-main-50">
-                            Playground
-                        </h1>
-                    )}
-                    <div className="mt-0.5 flex items-center gap-2 text-[11px] text-white/35 light:text-black/35">
-                        <CheckCircle2 className="h-3 w-3" />
-                        <span>{saving ? 'Saving' : playgroundId ? 'Saved' : 'Scratch'}</span>
-                    </div>
-                </div>
-
-                <div className="flex items-center gap-4">
-                    {MODE_META.map(({ id, label, icon: Icon }) => (
-                        <button
-                            key={id}
-                            type="button"
-                            onClick={() => setMode(id)}
-                            className={`inline-flex items-center gap-1.5 rounded px-2 py-1 text-sm transition-colors ${
-                                mode === id
-                                    ? 'bg-brand-secondary-500/10 text-brand-secondary-200 ring-1 ring-brand-secondary-500/25'
-                                    : 'text-white/45 hover:bg-brand-main-800/70 hover:text-white light:text-black/45 light:hover:text-brand-main-50'
-                            }`}
-                        >
-                            <Icon className="h-3.5 w-3.5" />
-                            {label}
-                        </button>
-                    ))}
-                </div>
-
-                <div className="hidden items-center gap-4 text-xs text-white/40 light:text-black/40 xl:flex">
-                    <span>{variants.length} tasks</span>
-                    <span>{rowsCount} rows</span>
-                    <span>{scorerCount} scorers</span>
-                </div>
-
-                <div className="ml-auto flex flex-wrap items-center gap-3">
-                    <button
-                        type="button"
-                        onClick={onLoadPrompt}
-                        className="inline-flex items-center gap-1.5 rounded border border-brand-main-700 bg-brand-main-950/20 px-2 py-1 text-xs text-white/65 transition-colors hover:border-brand-secondary-500/60 hover:text-white light:text-black/65 light:hover:text-brand-main-50"
-                    >
-                        <BookOpen className="h-3.5 w-3.5" />
-                        Load
-                    </button>
-                    <button
-                        type="button"
-                        onClick={onSavePrompt}
-                        disabled={!activeVariant}
-                        className="inline-flex items-center gap-1.5 rounded border border-brand-main-700 bg-brand-main-950/20 px-2 py-1 text-xs text-white/65 transition-colors hover:border-brand-secondary-500/60 hover:text-white disabled:text-white/25 light:text-black/65 light:hover:text-brand-main-50 light:disabled:text-black/25"
-                    >
-                        <Save className="h-3.5 w-3.5" />
-                        Save prompt
-                    </button>
-                    <ExperimentsButton />
-                    {anyRunning ? (
-                        <button
-                            type="button"
-                            onClick={onStopAll}
-                            className="inline-flex items-center gap-1.5 rounded border border-danger-border bg-danger-surface px-2 py-1 text-xs text-danger transition-colors"
-                        >
-                            <Square className="h-3.5 w-3.5" />
-                            Stop all
-                        </button>
-                    ) : (
-                        <button
-                            type="button"
-                            onClick={onRunAll}
-                            disabled={!canRun}
-                            className="inline-flex items-center gap-1.5 rounded border border-brand-secondary-500/50 bg-brand-secondary-500/10 px-2 py-1 text-xs text-brand-secondary-200 transition-colors hover:text-brand-secondary-100 disabled:border-brand-main-800 disabled:bg-transparent disabled:text-white/25 light:disabled:text-black/25"
-                        >
-                            <Play className="h-3.5 w-3.5" />
-                            Run all
-                        </button>
-                    )}
-                    {activeRunning ? (
-                        <button
-                            type="button"
-                            onClick={onStopActive}
-                            className="inline-flex items-center gap-1.5 rounded border border-danger-border bg-danger-surface px-2 py-1 text-xs text-danger transition-colors"
-                        >
-                            <Square className="h-3.5 w-3.5" />
-                            Stop task
-                        </button>
-                    ) : (
-                            <button
-                                type="button"
-                                onClick={onRunActive}
-                                disabled={!activeCanRun}
-                                className="inline-flex items-center gap-1.5 rounded border border-brand-main-700 bg-brand-main-950/20 px-2 py-1 text-xs text-white/65 transition-colors hover:border-brand-secondary-500/60 hover:text-white disabled:text-white/25 light:text-black/65 light:hover:text-brand-main-50 light:disabled:text-black/25"
-                                title={activeVariant ? (taskReadinessError(activeVariant, 'quick') ?? undefined) : undefined}
-                            >
-                            <Play className="h-3.5 w-3.5" />
-                            Run task
-                        </button>
-                    )}
-                    <button
-                        type="button"
-                        onClick={onClear}
-                        className="rounded px-2 py-1 text-xs text-white/35 transition-colors hover:bg-brand-main-800/70 hover:text-white/70 light:text-black/35 light:hover:text-black/70"
-                    >
-                        Clear
-                    </button>
-                </div>
-            </div>
-        </header>
+                        'Playground'
+                    )
+                }
+                meta={saving ? 'Saving' : playgroundId ? 'Saved' : 'Scratch'}
+            />
+            <ToolbarDivider />
+            <PageViews<WorkbenchMode> label="Workbench" value={mode} onChange={setMode} tabs={views} />
+            <span className="ml-auto" />
+            <OverflowMenu
+                label="Prompt actions"
+                actions={[
+                    { key: 'load', label: 'Load prompt', icon: <BookOpen />, onSelect: onLoadPrompt },
+                    {
+                        key: 'save',
+                        label: 'Save prompt',
+                        icon: <Save />,
+                        onSelect: onSavePrompt,
+                        disabled: !activeVariant,
+                    },
+                    'separator',
+                    { key: 'clear', label: 'Clear results', icon: <Eraser />, onSelect: onClear },
+                ]}
+            />
+            <ExperimentsButton />
+            {activeRunning ? (
+                <Button variant="outline" className="h-7" onClick={onStopActive}>
+                    <Square aria-hidden />
+                    Stop task
+                </Button>
+            ) : (
+                // A disabled Button takes no pointer events, so its wrapper carries the reason.
+                <span
+                    className="inline-flex"
+                    title={activeVariant ? (taskReadinessError(activeVariant, 'quick') ?? undefined) : undefined}
+                >
+                    <Button variant="outline" className="h-7" onClick={onRunActive} disabled={!activeCanRun}>
+                        <Play aria-hidden />
+                        Run task
+                    </Button>
+                </span>
+            )}
+            {anyRunning ? (
+                <PrimaryAction
+                    label="Stop all"
+                    variant="destructive"
+                    icon={<Square aria-hidden />}
+                    className="h-7"
+                    onClick={onStopAll}
+                >
+                    <Square aria-hidden />
+                    Stop all
+                </PrimaryAction>
+            ) : (
+                <PrimaryAction
+                    label="Run all"
+                    icon={<Play aria-hidden />}
+                    className="h-7"
+                    onClick={onRunAll}
+                    disabled={!canRun}
+                >
+                    <Play aria-hidden />
+                    Run all
+                </PrimaryAction>
+            )}
+        </PageToolbar>
     )
 }
 
@@ -534,15 +508,15 @@ function TraceBanner({
     compareTraceId?: string
 }) {
     return (
-        <div className="flex shrink-0 items-center justify-between gap-3 rounded-md border border-brand-secondary-500/25 bg-brand-secondary-500/5 px-4 py-2 text-xs text-white/55 light:text-black/55">
-            <span>Re-running from trace {fromTrace.slice(0, 12)}...</span>
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--es-edge)] px-4 py-2 text-xs text-brand-main-300">
+            <span {...replayMask}>Re-running from trace {fromTrace.slice(0, 12)}...</span>
             <Link
                 to="/observability/traces/compare"
                 search={{
                     a: fromTrace,
                     ...(compareTraceId ? { b: compareTraceId } : {}),
                 }}
-                className="inline-flex items-center gap-1.5 text-brand-secondary-300 hover:text-brand-secondary-200"
+                className={LINK}
             >
                 <GitCompare className="h-3.5 w-3.5" />
                 Compare with original
@@ -647,29 +621,18 @@ function PromptStudio({
     activeVariant,
     activeIndex,
     baseVariant,
-    run,
-    canRun,
     diffMode,
     setDiffMode,
-    onSavePrompt,
-    onRun,
-    onStop,
 }: {
     activeVariant: PlaygroundVariant
     activeIndex: number
     baseVariant?: PlaygroundVariant
-    run?: VariantRunState
-    canRun: boolean
     diffMode: boolean
     setDiffMode: (on: boolean) => void
-    onSavePrompt: () => void
-    onRun: () => void
-    onStop: () => void
 }) {
     const meta = TASK_META[activeVariant.type]
     const Icon = meta.icon
     const variables = useMemo(() => extractVariables(activeVariant), [activeVariant])
-    const streaming = run?.status === 'running'
     const canDiff = Boolean(baseVariant && activeVariant.id !== baseVariant.id)
 
     return (
@@ -700,35 +663,6 @@ function PromptStudio({
                         >
                             <GitCompare className="h-3.5 w-3.5" />
                             Diff
-                        </button>
-                    )}
-                    <button
-                        type="button"
-                        onClick={onSavePrompt}
-                        className="inline-flex items-center gap-1.5 rounded border border-brand-main-700 bg-brand-main-950/20 px-2 py-1 text-xs text-white/55 transition-colors hover:border-brand-secondary-500/60 hover:text-white light:text-black/55 light:hover:text-brand-main-50"
-                    >
-                        <Save className="h-3.5 w-3.5" />
-                        Save
-                    </button>
-                    {streaming ? (
-                        <button
-                            type="button"
-                            onClick={onStop}
-                            className="inline-flex items-center gap-1.5 rounded border border-danger-border bg-danger-surface px-2 py-1 text-xs text-danger transition-colors"
-                        >
-                            <Square className="h-3.5 w-3.5" />
-                            Stop
-                        </button>
-                    ) : (
-                        <button
-                            type="button"
-                            onClick={onRun}
-                            disabled={!canRun}
-                            className="inline-flex items-center gap-1.5 rounded border border-brand-secondary-500/50 bg-brand-secondary-500/10 px-2 py-1 text-xs text-brand-secondary-200 transition-colors hover:text-brand-secondary-100 disabled:border-brand-main-800 disabled:bg-transparent disabled:text-white/25 light:disabled:text-black/25"
-                            title={taskReadinessError(activeVariant, 'quick') ?? undefined}
-                        >
-                            <Play className="h-3.5 w-3.5" />
-                            Run
                         </button>
                     )}
                 </div>
