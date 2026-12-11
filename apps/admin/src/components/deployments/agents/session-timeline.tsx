@@ -7,7 +7,6 @@ import {
   ChevronDown,
   Sparkles,
   Box,
-  Loader2,
   AlertTriangle,
   ExternalLink,
   MessageCircleQuestion,
@@ -109,6 +108,7 @@ import {
   useProviderCatalog,
 } from '@/hooks/vault/use-providers'
 import { cn } from '@/lib/utils'
+import { PageViews } from '@/components/layout/shell/page-views'
 import { COMPOSER_CHIP } from '@/components/home/home-layout'
 import {
   AGENT_SESSION_JSON_DOWNLOAD_EVENT,
@@ -997,6 +997,23 @@ function ContextWindowIndicator({
         </span>
       </Button>
     </Tooltip>
+  )
+}
+
+/**
+ * A tool, sandbox or sub-agent run's state in the activity sheet: a spinner
+ * while it runs, a danger dot when it failed, a quiet dot when it is done.
+ */
+function ActivityMark({ status }: { status?: string }) {
+  if (status === 'running') return <Spinner className="size-3 text-brand-main-300" />
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        'inline-block size-1.5 shrink-0 rounded-full',
+        status === 'failed' ? 'bg-danger-solid' : 'bg-brand-main-450',
+      )}
+    />
   )
 }
 
@@ -4970,19 +4987,19 @@ export function SessionTimeline({
             >
               <SheetHeader>
                 <SheetTitle className="flex items-center gap-2 text-base">
-                  <Terminal className="w-4 h-4 text-brand-secondary-400" />
-                  Session Activity
-                  <span className="px-1.5 py-0.5 rounded bg-brand-main-800/70 text-brand-main-300 text-xs font-medium">
+                  <Terminal className="size-4 text-brand-main-400" />
+                  Session activity
+                  <span className="rounded bg-[var(--es-hover)] px-1.5 py-0.5 text-xs font-medium text-brand-main-300">
                     {activitySummary.items.length}
                   </span>
                 </SheetTitle>
               </SheetHeader>
               <SheetBody className="py-4">
                 <div className="space-y-4">
-                  <div className="flex flex-wrap gap-2">
+                  <div className="flex flex-wrap items-center gap-3">
                     {activitySummary.totalTools > 0 && (
-                      <span className="inline-flex items-center gap-1.5 rounded border border-brand-main-600/40 bg-brand-main-800/40 px-2.5 py-1 text-[11px] text-brand-main-300">
-                        <Terminal className="w-3 h-3 text-brand-secondary-400/70" />
+                      <span className="inline-flex items-center gap-1.5 text-xs text-brand-main-300">
+                        <Terminal className="size-3 text-brand-main-400" />
                         {activitySummary.totalTools} tools
                       </span>
                     )}
@@ -4993,83 +5010,62 @@ export function SessionTimeline({
                           setActivitySheetOpen(false)
                           setSandboxSheetOpen(true)
                         }}
-                        className="inline-flex items-center gap-1.5 rounded border border-brand-secondary-500/20 bg-brand-secondary-500/5 px-2.5 py-1 text-[11px] text-brand-secondary-300/75"
+                        className={cn(PHRASE, 'inline-flex items-center gap-1.5 text-xs')}
                       >
-                        <Box className="w-3 h-3" />
+                        <Box className="size-3" />
                         {activitySummary.sandboxOps} sandbox ops
                       </button>
                     )}
                     {activitySummary.spawnCount > 0 && (
-                      <span className="inline-flex items-center gap-1.5 rounded border border-violet-500/20 bg-violet-500/5 px-2.5 py-1 text-[11px] text-violet-300/70">
-                        <GitBranch className="w-3 h-3" />
+                      <span className="inline-flex items-center gap-1.5 text-xs text-brand-main-300">
+                        <GitBranch className="size-3 text-brand-main-400" />
                         {activitySummary.spawnCount} sub-agents
                       </span>
                     )}
                   </div>
 
-                  <div className="w-fit rounded border border-brand-main-600 bg-brand-main-800/50 p-1">
-                    {[
+                  <PageViews<'tools' | 'sandbox' | 'spawns'>
+                    label="Activity views"
+                    value={activityPanelTab}
+                    onChange={setActivityPanelTab}
+                    tabs={[
                       {
-                        key: 'tools' as const,
+                        key: 'tools',
                         label: 'Tools',
                         count: activitySummary.tools.length,
                       },
                       {
-                        key: 'sandbox' as const,
+                        key: 'sandbox',
                         label: 'Sandbox',
                         count: activitySummary.sandbox.length,
                       },
                       {
-                        key: 'spawns' as const,
+                        key: 'spawns',
                         label: 'Sub-agents',
                         count: activitySummary.spawns.length,
                       },
-                    ].map((tab) => (
-                      <button
-                        key={tab.key}
-                        type="button"
-                        onClick={() => setActivityPanelTab(tab.key)}
-                        className={`relative inline-flex items-center gap-2 rounded px-3 py-1 text-[11px] transition-colors ${
-                          activityPanelTab === tab.key
-                            ? 'border border-brand-secondary-500/30 bg-brand-secondary-600/20 text-brand-secondary-300'
-                            : 'text-brand-secondary-100 hover:text-brand-main-50'
-                        }`}
-                      >
-                        <span>{tab.label}</span>
-                        <span className="rounded bg-black/20 px-1.5 py-0.5 text-[10px] text-brand-main-400">
-                          {tab.count}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
+                    ]}
+                  />
 
                   {activityPanelTab === 'spawns' &&
                     activitySummary.spawns.length > 0 && (
                       <div>
-                        <div className="px-1 pb-1 text-[10px] font-medium uppercase tracking-wider text-violet-400/40">
+                        <div className="px-1 pb-1.5 text-xs font-medium text-brand-main-300">
                           Sub-agents
                         </div>
                         <div className="space-y-1">
                           {activitySummary.spawns.map((spawn) => (
                             <div
                               key={spawn.id}
-                              className="flex items-center gap-2.5 rounded-md border border-brand-main-800/30 bg-brand-main-900/35 px-3 py-2"
+                              className="es-raised flex items-center gap-2.5 rounded-md px-3 py-2"
                             >
-                              <span
-                                className={`inline-block w-1.5 h-1.5 rounded-full shrink-0 ${
-                                  spawn.status === 'running'
-                                    ? 'bg-info-solid animate-pulse'
-                                    : spawn.status === 'failed'
-                                      ? 'bg-danger-solid'
-                                      : 'bg-success-solid/60'
-                                }`}
-                              />
-                              <span className="flex-1 truncate text-[11px] text-brand-main-300">
+                              <ActivityMark status={spawn.status} />
+                              <span className="flex-1 truncate text-xs text-brand-main-200">
                                 {spawn.task ?? 'Sub-agent'}
                               </span>
                               {spawn.durationMs != null &&
                                 spawn.durationMs > 0 && (
-                                  <span className="text-[10px] tabular-nums text-brand-main-450">
+                                  <span className="text-[11px] tabular-nums text-brand-main-400">
                                     {spawn.durationMs > 1000
                                       ? `${(spawn.durationMs / 1000).toFixed(1)}s`
                                       : `${spawn.durationMs}ms`}
@@ -5084,7 +5080,7 @@ export function SessionTimeline({
                   {activityPanelTab === 'tools' &&
                     activitySummary.tools.length > 0 && (
                       <div>
-                        <div className="px-1 pb-1 text-[10px] font-medium uppercase tracking-wider text-brand-secondary-400/40">
+                        <div className="px-1 pb-1.5 text-xs font-medium text-brand-main-300">
                           Tools
                         </div>
                         <div className="space-y-1">
@@ -5129,43 +5125,39 @@ export function SessionTimeline({
                                           return next
                                         })
                                       }
-                                      className="flex w-full items-center gap-2.5 rounded-md border border-brand-main-800/30 bg-brand-main-900/35 px-3 py-2 text-left"
+                                      aria-expanded={isExpanded}
+                                      className="es-raised flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-left transition-colors hover:bg-[var(--es-hover)]"
                                     >
-                                      <span
-                                        className={`inline-block w-1.5 h-1.5 rounded-full shrink-0 ${
+                                      <ActivityMark
+                                        status={
                                           group.running > 0
-                                            ? 'bg-info-solid animate-pulse'
+                                            ? 'running'
                                             : group.failed > 0
-                                              ? 'bg-danger-solid'
-                                              : 'bg-success-solid/60'
-                                        }`}
+                                              ? 'failed'
+                                              : 'done'
+                                        }
                                       />
-                                      <span className="flex-1 truncate font-mono text-[11px] text-brand-main-300">
+                                      <span className="flex-1 truncate font-mono text-xs text-brand-main-200">
                                         {name}
                                       </span>
-                                      <span className="rounded bg-white/[0.03] px-1.5 py-0.5 text-[10px] tabular-nums text-brand-main-450">
+                                      <span className="rounded bg-[var(--es-hover)] px-1.5 py-0.5 text-[11px] tabular-nums text-brand-main-400">
                                         {group.items.length}
                                       </span>
                                       <ChevronDown
-                                        className={`w-2.5 h-2.5 text-brand-main-450 transition-transform${isExpanded ? 'rotate-180' : ''}`}
+                                        className={cn(
+                                          'size-3 text-brand-main-400 transition-transform',
+                                          isExpanded && 'rotate-180',
+                                        )}
                                       />
                                     </button>
                                     {isExpanded && (
-                                      <div className="ml-5 space-y-1 border-l border-white/[0.04] pl-3 py-1">
+                                      <div className="ml-5 space-y-1 border-l border-[var(--es-edge)] py-1 pl-3">
                                         {group.items.map((t, i) => (
                                           <div
                                             key={t.id}
-                                            className="flex items-center gap-2 text-[10px] text-brand-main-450"
+                                            className="flex items-center gap-2 text-[11px] text-brand-main-400"
                                           >
-                                            <span
-                                              className={`inline-block w-1 h-1 rounded-full shrink-0 ${
-                                                t.status === 'running'
-                                                  ? 'bg-info-solid animate-pulse'
-                                                  : t.status === 'failed'
-                                                    ? 'bg-danger-solid'
-                                                    : 'bg-success-solid/50'
-                                              }`}
-                                            />
+                                            <ActivityMark status={t.status} />
                                             <span>#{i + 1}</span>
                                             {t.turnNumber != null && (
                                               <span className="text-brand-main-450">
@@ -5195,7 +5187,7 @@ export function SessionTimeline({
                   {activityPanelTab === 'sandbox' &&
                     activitySummary.sandbox.length > 0 && (
                       <div>
-                        <div className="px-1 pb-1 text-[10px] font-medium uppercase tracking-wider text-brand-secondary-400/40">
+                        <div className="px-1 pb-1.5 text-xs font-medium text-brand-main-300">
                           Sandbox
                         </div>
                         <button
@@ -5204,13 +5196,13 @@ export function SessionTimeline({
                             setActivitySheetOpen(false)
                             setSandboxSheetOpen(true)
                           }}
-                          className="flex w-full items-center gap-2.5 rounded-md border border-brand-secondary-500/15 bg-brand-secondary-500/5 px-3 py-2 text-left text-[11px] text-brand-secondary-300/75"
+                          className="es-raised flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-left text-xs text-brand-main-200 transition-colors hover:bg-[var(--es-hover)]"
                         >
-                          <Box className="w-3 h-3" />
+                          <Box className="size-3 text-brand-main-400" />
                           <span className="flex-1">
                             Open sandbox operations
                           </span>
-                          <span className="rounded bg-brand-secondary-500/10 px-1.5 py-0.5 text-[10px] font-medium">
+                          <span className="rounded bg-[var(--es-hover)] px-1.5 py-0.5 text-[11px] tabular-nums text-brand-main-400">
                             {activitySummary.sandbox.length}
                           </span>
                         </button>
@@ -5219,19 +5211,19 @@ export function SessionTimeline({
 
                   {activityPanelTab === 'tools' &&
                     activitySummary.tools.length === 0 && (
-                      <div className="rounded-md border border-brand-main-800/30 bg-brand-main-900/30 px-3 py-6 text-center text-sm text-brand-main-450">
+                      <div className="px-3 py-6 text-center text-sm text-brand-main-400">
                         No tool calls yet
                       </div>
                     )}
                   {activityPanelTab === 'sandbox' &&
                     activitySummary.sandbox.length === 0 && (
-                      <div className="rounded-md border border-brand-main-800/30 bg-brand-main-900/30 px-3 py-6 text-center text-sm text-brand-main-450">
+                      <div className="px-3 py-6 text-center text-sm text-brand-main-400">
                         No sandbox operations yet
                       </div>
                     )}
                   {activityPanelTab === 'spawns' &&
                     activitySummary.spawns.length === 0 && (
-                      <div className="rounded-md border border-brand-main-800/30 bg-brand-main-900/30 px-3 py-6 text-center text-sm text-brand-main-450">
+                      <div className="px-3 py-6 text-center text-sm text-brand-main-400">
                         No sub-agent activity yet
                       </div>
                     )}
@@ -5249,10 +5241,10 @@ export function SessionTimeline({
             >
               <SheetHeader>
                 <SheetTitle className="flex items-center gap-2 text-base">
-                  <Terminal className="w-4 h-4 text-brand-secondary-400" />
-                  Sandbox Operations
+                  <Terminal className="size-4 text-brand-main-400" />
+                  Sandbox operations
                   {sandboxToolCalls.length > 0 && (
-                    <span className="px-1.5 py-0.5 rounded-full bg-brand-secondary-500/15 text-brand-secondary-300 text-xs font-medium">
+                    <span className="rounded bg-[var(--es-hover)] px-1.5 py-0.5 text-xs font-medium text-brand-main-300">
                       {sandboxToolCalls.length}
                     </span>
                   )}
@@ -5260,8 +5252,8 @@ export function SessionTimeline({
               </SheetHeader>
               <SheetBody ref={sandboxSheetRef} className="py-4">
                 {sandboxToolCalls.length === 0 ? (
-                  <div className="flex flex-col items-center justify-center py-16 text-white/20 light:text-black/20">
-                    <Terminal className="w-8 h-8 mb-3 text-brand-secondary-500/20" />
+                  <div className="flex flex-col items-center justify-center py-16 text-brand-main-400">
+                    <Terminal className="mb-3 size-6 text-brand-main-450" />
                     <p className="text-sm">No sandbox operations yet</p>
                   </div>
                 ) : (
@@ -5274,7 +5266,7 @@ export function SessionTimeline({
                       return (
                         <div key={tc.key}>
                           {showTurnLabel && (
-                            <div className="text-[10px] text-white/20 mb-1.5 pl-1 light:text-black/20">
+                            <div className="mb-1.5 pl-1 text-[11px] text-brand-main-400">
                               Turn {tc.turnNumber}
                             </div>
                           )}
@@ -5297,9 +5289,9 @@ export function SessionTimeline({
                       )
                     })}
                     {sandboxToolCalls.some((tc) => tc.status === 'running') && (
-                      <div className="flex items-center gap-2 px-3 py-2 rounded-md bg-brand-secondary-500/5 border border-brand-secondary-500/10">
-                        <Loader2 className="w-3.5 h-3.5 text-brand-secondary-400 animate-spin shrink-0" />
-                        <span className="text-xs text-brand-secondary-300/70">
+                      <div className="es-raised flex items-center gap-2 rounded-md px-3 py-2 text-brand-main-300">
+                        <Spinner className="size-3.5" />
+                        <span className="text-xs text-brand-main-300">
                           Executing in sandbox...
                         </span>
                       </div>
@@ -5313,12 +5305,12 @@ export function SessionTimeline({
         {/* Browser side panel — slides in from right when stream is active */}
         {showBrowserPanel && browserStreamSessionId && (
           <div
-            className="shrink-0 border-l border-brand-secondary-500/20 flex flex-col h-full bg-brand-main-950 animate-in slide-in-from-right duration-200 relative"
+            className="relative flex h-full shrink-0 flex-col border-l border-[var(--es-edge)] bg-brand-main-950 animate-in slide-in-from-right duration-200"
             style={{ width: browserPanelWidth }}
           >
             {/* Resize handle on the left edge */}
             <div
-              className="absolute left-0 top-0 bottom-0 w-1 cursor-col-resize z-20 hover:bg-brand-secondary-400/30 active:bg-brand-secondary-400/50 transition-colors"
+              className="absolute inset-y-0 left-0 z-20 w-1 cursor-col-resize transition-colors hover:bg-[var(--es-edge-strong)] active:bg-[var(--es-focus)]"
               onMouseDown={(e) => {
                 e.preventDefault()
                 const startX = e.clientX
@@ -5337,23 +5329,26 @@ export function SessionTimeline({
                 document.addEventListener('mouseup', onMouseUp)
               }}
             />
-            <div className="flex items-center justify-between px-3 py-1.5 border-b border-brand-secondary-500/20 bg-brand-main-900/80 shrink-0">
+            <div className="es-rule-b flex shrink-0 items-center justify-between px-3 py-1">
               <div className="flex items-center gap-2">
                 <Iconify.Icon
                   icon="simple-icons:googlechrome"
-                  className="w-3.5 h-3.5 text-brand-secondary-400"
+                  className="size-3.5 text-brand-main-400"
                 />
-                <span className="text-[11px] font-medium text-brand-secondary-300">
+                <span className="text-xs font-medium text-brand-main-100">
                   Browser
                 </span>
               </div>
-              <button
+              <Button
                 type="button"
+                variant="transparent"
+                size="icon"
+                aria-label="Close browser"
                 onClick={() => setBrowserViewerDismissed(true)}
-                className="text-white/30 hover:text-white/60 transition-colors p-0.5 light:text-black/30 light:hover:text-black/60"
+                className="size-7 text-brand-main-400 hover:text-brand-main-100"
               >
-                <X className="w-3.5 h-3.5" />
-              </button>
+                <X className="size-3.5" />
+              </Button>
             </div>
             <div className="flex-1 min-h-0">
               <BrowserStreamViewer
@@ -5366,12 +5361,12 @@ export function SessionTimeline({
         {/* Workflow studio preview panel */}
         {showWorkflowPanel && workflowPanelData && (
           <div
-            className="shrink-0 border-l border-violet-500/20 flex flex-col h-full bg-brand-main-950 animate-in slide-in-from-right duration-200 relative"
+            className="relative flex h-full shrink-0 flex-col border-l border-[var(--es-edge)] bg-brand-main-950 animate-in slide-in-from-right duration-200"
             style={{ width: workflowPanelWidth }}
           >
             {/* Resize handle */}
             <div
-              className="absolute left-0 top-0 bottom-0 w-1 cursor-col-resize z-20 hover:bg-violet-400/30 active:bg-violet-400/50 transition-colors"
+              className="absolute inset-y-0 left-0 z-20 w-1 cursor-col-resize transition-colors hover:bg-[var(--es-edge-strong)] active:bg-[var(--es-focus)]"
               onMouseDown={(e) => {
                 e.preventDefault()
                 const startX = e.clientX
@@ -5390,20 +5385,23 @@ export function SessionTimeline({
                 document.addEventListener('mouseup', onMouseUp)
               }}
             />
-            <div className="flex items-center justify-between px-3 py-1.5 border-b border-violet-500/20 bg-brand-main-900/80 shrink-0">
+            <div className="es-rule-b flex shrink-0 items-center justify-between px-3 py-1">
               <div className="flex items-center gap-2">
-                <Workflow className="w-3.5 h-3.5 text-violet-400" />
-                <span className="text-[11px] font-medium text-violet-300">
-                  Studio Preview
+                <Workflow className="size-3.5 text-brand-main-400" />
+                <span className="text-xs font-medium text-brand-main-100">
+                  Studio preview
                 </span>
               </div>
-              <button
+              <Button
                 type="button"
+                variant="transparent"
+                size="icon"
+                aria-label="Close studio preview"
                 onClick={() => useSidePanelStore.getState().hideWorkflowPanel()}
-                className="text-white/30 hover:text-white/60 transition-colors p-0.5 light:text-black/30 light:hover:text-black/60"
+                className="size-7 text-brand-main-400 hover:text-brand-main-100"
               >
-                <X className="w-3.5 h-3.5" />
-              </button>
+                <X className="size-3.5" />
+              </Button>
             </div>
             <div className="flex-1 min-h-0">
               <WorkflowPreviewPanel data={workflowPanelData} />
