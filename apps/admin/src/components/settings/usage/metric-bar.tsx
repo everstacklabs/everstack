@@ -58,7 +58,8 @@ export function MeterTrack({ percentage, neutral, className }: { percentage: num
  */
 export function MetricBar({ label, value, limit, unit = '', description, formatter, neutral }: MetricBarProps) {
     const isUnlimited = limit === -1
-    const percentage = isUnlimited || limit <= 0 ? 0 : Math.min((value / limit) * 100, 100)
+    // A positive value against a zero limit is over it, not empty.
+    const percentage = isUnlimited ? 0 : limit <= 0 ? (value > 0 ? 100 : 0) : Math.min((value / limit) * 100, 100)
 
     const format = (val: number) => (formatter ? formatter(val) : unit === '$' ? formatCurrency(val) : formatValue(val))
     const remaining = formatter ? formatter(limit - value) : format(Math.max(0, limit - value))
