@@ -134,3 +134,8 @@ export const DeploymentsAgentsSessionDetailActions: ActionGroup[] = [
     ],
   },
 ]
+
+// The OpenAI session page draws its own row (back to Sessions, the model and
+// state, Cancel turn, Delete): see
+// components/deployments/agents/openai-session-detail.tsx.
+export const DeploymentsAgentsOpenAISessionDetailActions: ActionGroup[] = []
