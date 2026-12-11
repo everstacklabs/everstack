@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { z } from 'zod'
 import { FeatureKey } from '@/config/features'
@@ -6,7 +6,6 @@ import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
 import { FeatureGateBanner } from '@/components/ee/feature-gate-banner'
 import { useEvalRuns, useDeleteEvalRun } from '@/hooks/evaluations/use-evals'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
-import { Iconify } from '@everstack/ui/icons'
 import { Button, toast } from '@everstack/ui/components'
 import { SkelRows } from '@everstack/ui/rows'
 import { formatTimestamp } from '@everstack/utils/functions/index'
@@ -18,13 +17,8 @@ import {
   Trash2,
   Flag,
   TrendingDown,
-  Code2,
-  Copy,
-  ExternalLink,
-  Plus,
 } from 'lucide-react'
 import { ui } from '@everstack/ui'
-import { highlightCode } from '@/lib/shiki'
 import { usePermissions } from '@/hooks/auth'
 import { CompareRunsButton } from '@/components/evaluations/eval-run-select-sheet'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
@@ -72,14 +66,6 @@ export const Route = createFileRoute('/evaluations/runs')({
 const EVAL_RUNS_DOCS_URL =
   'https://docs.everstack.ai/getting-started/evaluations/runs'
 
-type EvalRunSdkExample = {
-  id: 'node' | 'python' | 'go'
-  label: string
-  language: string
-  docsUrl: string
-  code: string
-}
-
 const STATUS_LABELS: Record<(typeof RUN_STATUSES)[number], string> = {
   running: 'Running',
   completed: 'Completed',
@@ -92,101 +78,12 @@ function StatusIcon({ status }: { status?: string }) {
   if (s === 'completed')
     return <Check className="h-4 w-4 text-success" />
   if (s === 'running')
-    return (
-      <Activity className="h-4 w-4 text-info animate-pulse" />
-    )
+    return <Activity className="h-4 w-4 text-info" />
   if (s === 'failed')
     return <X className="h-4 w-4 text-danger" />
   if (s === 'cancelled')
     return <X className="h-4 w-4 text-brand-main-400" />
   return <Clock className="h-4 w-4 text-warning" />
-}
-
-function quotedList(values: string[]) {
-  return values.map((value) => JSON.stringify(value)).join(', ')
-}
-
-function makeEvalRunSdkExamples({
-  datasetId,
-  runName,
-  scorerConfigIds,
-}: {
-  datasetId?: string
-  runName: string
-  scorerConfigIds: string[]
-}): EvalRunSdkExample[] {
-  const safeRunName = runName.trim() || 'support-regression-run'
-  const safeDatasetId = datasetId || 'dataset-id'
-  const scorers = quotedList(scorerConfigIds)
-
-  return [
-    {
-      id: 'node',
-      label: 'Node',
-      language: 'typescript',
-      docsUrl: EVAL_RUNS_DOCS_URL,
-    },
-    {
-      id: 'python',
-      label: 'Python',
-      language: 'python',
-      docsUrl: EVAL_RUNS_DOCS_URL,
-    },
-    {
-      id: 'go',
-      label: 'Go',
-      language: 'go',
-      docsUrl: EVAL_RUNS_DOCS_URL,
-      code: `run, err := client.Evaluations.Runs.Create(ctx, map[string]any{
-  "name": ${JSON.stringify(safeRunName)},
-  "datasetId": ${JSON.stringify(safeDatasetId)},
-  "evalTargetType": "model",
-  "scorerConfigIds": []string{${scorers}},
-})
-if err != nil {
-  return err
-}
-
-fmt.Println(run["evalRun"].(map[string]any)["id"])`,
-    },
-  ]
-}
-
-function ShikiCodeBlock({
-  code,
-  language,
-}: {
-  code: string
-  language: string
-}) {
-  const [highlighted, setHighlighted] = useState<{
-    innerHtml: string
-    codeClass: string
-  } | null>(null)
-
-  useEffect(() => {
-    let cancelled = false
-    setHighlighted(null)
-    void highlightCode(code, language).then((result) => {
-      if (!cancelled) setHighlighted(result)
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [code, language])
-
-  return (
-    <pre className="max-h-[340px] overflow-auto rounded border border-brand-main-700 bg-brand-main-900 p-4 text-xs leading-relaxed text-white/65 light:border-brand-main-200 light:bg-white light:text-black/65">
-      {highlighted ? (
-        <code
-          className={highlighted.codeClass}
-          dangerouslySetInnerHTML={{ __html: highlighted.innerHtml }}
-        />
-      ) : (
-        <code className={`language-${language}`}>{code}</code>
-      )}
-    </pre>
-  )
 }
 
 function EvalRunsPage() {
@@ -221,8 +118,6 @@ function EvalRunsPageContent() {
     id: string
     name: string
   } | null>(null)
-  const [selectedSdk, setSelectedSdk] =
-    useState<EvalRunSdkExample['id']>('node')
   const statusView: RunStatusView = search.status ?? 'all'
   const update = (patch: Partial<z.infer<typeof runsSearchSchema>>) =>
     navigateRuns({ search: (prev) => ({ ...prev, ...patch }), replace: true })
@@ -304,10 +199,10 @@ function EvalRunsPageContent() {
       width: 220,
       minWidth: 140,
       render: (run: any) => (
-        <span className="truncate font-medium text-brand-secondary-100 text-xs flex items-center gap-1.5">
+        <span className="flex items-center gap-1.5 truncate text-xs font-medium text-brand-main-50">
           {run.name}
           {run.isBaseline && (
-            <span className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded text-[10px] font-medium bg-warning-surface-strong text-warning border border-warning-border flex-shrink-0">
+            <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-warning-border bg-warning-surface-strong px-1 py-0.5 text-[10px] font-medium text-warning">
               <Flag className="h-2.5 w-2.5" /> Baseline
             </span>
           )}
@@ -376,20 +271,6 @@ function EvalRunsPageContent() {
     },
   ]
 
-  const evalRunExamples = makeEvalRunSdkExamples({
-    datasetId: undefined,
-    runName: '',
-    scorerConfigIds: [],
-  })
-  const selectedExample =
-    evalRunExamples.find((example) => example.id === selectedSdk) ??
-    evalRunExamples[0]
-
-  const copySdkExample = async () => {
-    await navigator.clipboard.writeText(selectedExample.code)
-    toast.success(`Copied ${selectedExample.label} example`)
-  }
-
   return (
     <div className="flex flex-col h-full w-full overflow-hidden">
       <PageToolbar>
@@ -424,115 +305,33 @@ function EvalRunsPageContent() {
           {(error as Error).message}
         </ListEmpty>
       ) : allRuns.length === 0 ? (
-        <div className="flex flex-1 items-center justify-center overflow-y-auto px-6 py-8 scrollbar-macos">
-          <div className="mx-auto flex max-w-6xl flex-col gap-6">
-            <div className="mx-auto max-w-xl text-center">
-              <div className="mx-auto mb-4 flex h-9 w-9 items-center justify-center rounded border border-brand-main-600 bg-brand-main-800/70">
-                <Iconify.Icon
-                  icon="lucide:flask-conical"
-                  className="size-4 text-brand-secondary-300"
-                />
-              </div>
-              <h3 className="mb-2 text-base font-medium text-white light:text-brand-main-50">
-                Get started with evaluations
-              </h3>
-              <p className="text-sm leading-relaxed text-white/45 light:text-black/50">
-                Create a run from a dataset, attach scorers, and compare model
-                or agent behavior over time.
-              </p>
-            </div>
-
-            <div className="grid gap-4 lg:grid-cols-[minmax(0,1.15fr)_minmax(420px,0.85fr)]">
-              <section className="rounded border border-brand-main-700/70 bg-brand-main-950 p-5 light:border-brand-main-200 light:bg-brand-main-50">
-                <h4 className="mb-4 text-base font-semibold text-white light:text-brand-main-50">
-                  Create evaluation
-                </h4>
-                <p className="mb-5 text-sm leading-relaxed text-white/45 light:text-black/50">
-                  Start a run from a dedicated setup page where dataset,
-                  scorers, target, and retrieval settings can be reviewed
-                  together.
-                </p>
-                <div className="mb-5 grid gap-2 sm:grid-cols-3">
-                  {['Dataset', 'Scorers', 'Target'].map((step) => (
-                    <div
-                      key={step}
-                      className="rounded border border-brand-main-700 bg-brand-main-900 px-3 py-2 text-xs text-white/60 light:border-brand-main-200 light:bg-white light:text-black/60"
-                    >
-                      {step}
-                    </div>
-                  ))}
-                </div>
-                <Button
-                  type="button"
-                  onClick={() => void navigate({ to: '/evaluations/runs/new' })}
-                >
-                  <Plus className="h-4 w-4" />
-                  Create Evaluation
-                </Button>
-              </section>
-
-              <section className="flex flex-col rounded border border-brand-main-700 bg-brand-main-950 light:border-brand-main-200 light:bg-brand-main-50">
-                <div className="flex items-center justify-between gap-3 border-b border-brand-main-700 px-4 py-3 light:border-brand-main-200">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <Code2 className="h-3.5 w-3.5 text-brand-secondary-300 light:text-brand-secondary-700" />
-                    <span className="truncate text-xs font-medium text-white light:text-brand-main-50">
-                      SDK examples
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <a
-                      href={selectedExample.docsUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex h-7 items-center gap-1 rounded border border-brand-main-700 px-2 text-xs text-white/65 transition-colors hover:border-brand-main-500 hover:text-white light:border-brand-main-200 light:text-black/60 light:hover:text-black"
-                    >
-                      <ExternalLink className="h-3 w-3" />
-                      Docs
-                    </a>
-                    <Button
-                      variant="outline"
-                      onClick={copySdkExample}
-                      className="h-7 px-2 text-xs"
-                    >
-                      <Copy className="h-3 w-3" />
-                      Copy
-                    </Button>
-                  </div>
-                </div>
-                <div className="space-y-4 p-4">
-                  <div className="flex rounded border border-brand-main-700 bg-brand-main-900 p-0.5 light:border-brand-main-200 light:bg-white">
-                    {evalRunExamples.map((example) => (
-                      <button
-                        key={example.id}
-                        type="button"
-                        onClick={() => setSelectedSdk(example.id)}
-                        className={`flex-1 rounded px-2 py-1 text-xs font-medium transition-colors ${
-                          selectedSdk === example.id
-                            ? 'bg-brand-main-700 text-white light:bg-brand-main-100 light:text-brand-main-950'
-                            : 'text-white/45 hover:text-white light:text-black/45 light:hover:text-black'
-                        }`}
-                      >
-                        {example.label}
-                      </button>
-                    ))}
-                  </div>
-                  <ShikiCodeBlock
-                    code={selectedExample.code}
-                    language={selectedExample.language}
-                  />
-                  <Button
-                    variant="default"
-                    className="w-full"
-                    onClick={() => void navigate({ to: '/evaluations/runs/new' })}
-                  >
-                    <Plus className="h-4 w-4" />
-                    Start Evaluation Run
-                  </Button>
-                </div>
-              </section>
-            </div>
-          </div>
-        </div>
+        <ListEmpty
+          icon="lucide:flask-conical"
+          title="No eval runs yet"
+          action={
+            newRun ? (
+              <Button onClick={newRun}>New run</Button>
+            ) : (
+              <Button variant="outline" asChild>
+                <a href={EVAL_RUNS_DOCS_URL} target="_blank" rel="noopener noreferrer">
+                  Read the SDK guide
+                </a>
+              </Button>
+            )
+          }
+        >
+          Run a dataset through a model or agent, grade the outputs with your scorers, and compare runs over time. Runs
+          can also start from code:{' '}
+          <a
+            href={EVAL_RUNS_DOCS_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-brand-main-100 underline decoration-dashed decoration-[var(--es-edge-strong)] underline-offset-4 hover:text-brand-main-50"
+          >
+            see the SDK guide
+          </a>
+          .
+        </ListEmpty>
       ) : filteredRuns.length === 0 ? (
         <ListEmpty
           icon="lucide:search"
@@ -580,7 +379,7 @@ function EvalRunsPageContent() {
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete Evaluation Run</AlertDialogTitle>
+            <AlertDialogTitle>Delete evaluation run</AlertDialogTitle>
             <AlertDialogDescription>
               Are you sure you want to delete "{deleteTarget?.name}"? This will
               permanently remove the run and all its items. This action cannot

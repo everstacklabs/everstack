@@ -87,7 +87,7 @@ const ALLOWED: Allowed[] = [
   { file: 'components/layout/sidebar/help-menu.tsx', attribute: 'href', expression: 'link.href', reason: 'help link constants' },
   { file: 'routes/evaluations/runs_.$runId.tsx', attribute: 'href', expression: '`/observability/traces?trace=${encodeURIComponent(tid)}`', reason: 'same-origin path; the query is a generated trace id (and the block selector hides it anyway)' },
   { file: 'routes/evaluations/datasets_.$datasetId.tsx', attribute: 'href', expression: 'selectedExample.docsUrl', reason: 'docs URL constants' },
-  { file: 'routes/evaluations/runs.tsx', attribute: 'href', expression: 'selectedExample.docsUrl', reason: 'docs URL constants' },
+  { file: 'routes/evaluations/runs.tsx', attribute: 'href', expression: 'EVAL_RUNS_DOCS_URL', reason: 'docs URL constant' },
 ]
 
 const SRC = join(__dirname, '..')
