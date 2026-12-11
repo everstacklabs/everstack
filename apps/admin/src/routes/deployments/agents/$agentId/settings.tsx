@@ -626,6 +626,10 @@ function EnvironmentCards({
   const [sshEnabled, setSshEnabled] = useState(sandbox?.sshEnabled ?? false)
   const [confirmOpen, setConfirmOpen] = useState(false)
 
+  // A string, so a refetch that returns the same hosts in a new array
+  // doesn't wipe staged edits.
+  const savedHostsKey = (sandbox?.allowedHosts ?? []).join('\n')
+
   // Re-seed when the underlying agent record changes (e.g. read-model
   // refetch after a successful save). Without this the staged fields keep
   // their pre-save snapshot and look "dirty" forever.
@@ -640,7 +644,7 @@ function EnvironmentCards({
       sandbox?.timeoutSeconds ? String(sandbox.timeoutSeconds) : '',
     )
     setNetworkMode(sandbox?.networkMode || 'whitelist')
-    setAllowedHosts((sandbox?.allowedHosts ?? []).join('\n'))
+    setAllowedHosts(savedHostsKey)
     setGitRepoUrl(sandbox?.gitRepoUrl ?? '')
     setGitBranch(sandbox?.gitBranch ?? '')
     setSshEnabled(sandbox?.sshEnabled ?? false)
@@ -652,7 +656,7 @@ function EnvironmentCards({
     sandbox?.diskMb,
     sandbox?.timeoutSeconds,
     sandbox?.networkMode,
-    sandbox?.allowedHosts,
+    savedHostsKey,
     sandbox?.gitRepoUrl,
     sandbox?.gitBranch,
     sandbox?.sshEnabled,
@@ -773,9 +777,7 @@ function EnvironmentCards({
           </>
         )}
         headline={agent.sandboxId ? <span className="font-mono text-[14px]" {...replayMask}>{agent.sandboxId}</span> : 'No sandbox yet'}
-        sub={dirty
-          ? 'Changes waiting. Apply and restart to use them.'
-          : `${lifecycleStatusLabel(agent.lifecycleStatus)} · ${lifecycleModeLabel(agent.lifecycleMode)} · ${envVarCount} env ${envVarCount === 1 ? 'var' : 'vars'}`}
+        sub={`${lifecycleStatusLabel(agent.lifecycleStatus)} · ${lifecycleModeLabel(agent.lifecycleMode)} · ${envVarCount} env ${envVarCount === 1 ? 'var' : 'vars'}${dirty ? ' · changes waiting, apply and restart to use them' : ''}`}
       >
         <SettingsRow label="Primary session">
           {agent.primarySessionId
