@@ -37,7 +37,6 @@ const ALLOWED: Allowed[] = [
   { file: 'components/traces/trace-overview.tsx', attribute: 'title', expression: '`Text: ${totalOutput - reasoningTokens - audioTokens} tokens`', reason: NUMBERS },
   { file: 'components/playground/run-grid.tsx', attribute: 'title', expression: '`${categoryLabels[config.category]} · ${formatTraceDuration(row.durationNs)}`', reason: NUMBERS },
   { file: 'components/playground/task-test-panel.tsx', attribute: 'title', expression: 'readinessError ?? undefined', reason: READINESS },
-  { file: 'components/playground/variant-column.tsx', attribute: 'title', expression: "quickRunError ?? 'Run this variant'", reason: READINESS },
   { file: 'routes/evaluations/playground.tsx', attribute: 'title', expression: "activeVariant ? (taskReadinessError(activeVariant, 'quick') ?? undefined) : undefined", reason: READINESS },
   { file: 'components/layout/shell/sidebar.tsx', attribute: 'href', expression: 'href', reason: 'outside links from code constants (pricing, docs)' },
   { file: 'components/layout/shell/sidebar.tsx', attribute: 'href', expression: 'action.href', reason: 'assistant actions link to code constants (pricing)' },
