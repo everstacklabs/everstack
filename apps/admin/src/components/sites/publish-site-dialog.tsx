@@ -56,7 +56,7 @@ export function PublishSiteDialog({ open, onOpenChange }: PublishSiteDialogProps
                 Copy
               </Button>
             </div>
-            <p className="mt-1.5 font-mono text-[10px] text-white/35 light:text-black/45">
+            <p className="mt-1.5 font-mono text-[10px] text-brand-main-400">
               Add --slug my-site, --spa, or --noindex when needed.
             </p>
           </PublishStep>
@@ -91,10 +91,10 @@ function PublishStep({
         {number}
       </span>
       <div>
-        <p className="text-sm font-medium text-white light:text-brand-main-50">
+        <p className="text-sm font-medium text-brand-main-50">
           {title}
         </p>
-        <div className="mt-0.5 text-xs leading-relaxed text-white/45 light:text-black/50">
+        <div className="mt-0.5 text-xs leading-relaxed text-brand-main-400">
           {children}
         </div>
       </div>
