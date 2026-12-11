@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
-import { Button, Loader, toast } from '@everstack/ui/components'
+import { Button, toast } from '@everstack/ui/components'
+import { SkelBlock, SkelRows } from '@everstack/ui/rows'
 import { ui } from '@everstack/ui'
 import {
   Check,
@@ -21,8 +22,9 @@ import { scoreOutput, type ScoreMap } from '@/server/scoring'
 import { ModelPicker } from '@/components/providers/model-picker'
 import { CodeEditor } from '@/components/deployments/functions/code-editor'
 import { MustacheTextarea } from './mustache-textarea'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
-import { DetailHeading, PrimaryAction, QUIET_BUTTON } from '@/components/layout/shell/toolbar-controls'
+import { DetailHeading, PrimaryAction, QUIET_BUTTON, QuietIconButton } from '@/components/layout/shell/toolbar-controls'
 import {
   EvaluationField,
   evaluationErrorClass,
@@ -57,7 +59,7 @@ const {
   Switch,
 } = ui
 
-// Implementation type — how the score is computed. Maps to scorer_type on the
+// Implementation type: how the score is computed. Maps to scorer_type on the
 // wire and to a legacy data_type (which the backend command still validates).
 type ScorerType = 'llm_judge' | 'dag' | 'typescript' | 'javascript' | 'python' | 'manual'
 type OutputType = 'numeric' | 'boolean' | 'categorical' | 'choice'
@@ -223,11 +225,11 @@ function Section({
   children: React.ReactNode
 }) {
   return (
-    <section className="rounded-lg border border-brand-main-700 bg-brand-main-950 light:border-brand-main-200 light:bg-white">
-      <div className="flex items-center justify-between gap-3 border-b border-brand-main-700 px-4 py-3 light:border-brand-main-200">
+    <section className="es-raised rounded-[10px]">
+      <div className="flex items-center justify-between gap-3 border-b border-[var(--es-edge)] px-4 py-3">
         <div className="min-w-0">
-          <h3 className="text-xs font-semibold text-white light:text-brand-main-50">{title}</h3>
-          {sub && <p className="mt-0.5 text-[11px] text-white/35 light:text-black/40">{sub}</p>}
+          <h3 className="text-[13px] font-medium text-brand-main-50">{title}</h3>
+          {sub && <p className="mt-0.5 text-xs text-brand-main-400">{sub}</p>}
         </div>
         {action}
       </div>
@@ -266,7 +268,7 @@ export function ScoreConfigEditorPage({ configId }: { configId?: string }) {
     setDagPath(null)
   }, [draft.dag])
   const dagNodeIds = useMemo(() => new Set(draft.dag.nodes.map((n) => n.id)), [draft.dag])
-  // True when the SAVED config is a DAG scorer — switching away must clear the
+  // True when the SAVED config is a DAG scorer: switching away must clear the
   // persisted dag_definition or the runner would keep dispatching to it.
   const hadDagDefinition = useMemo(
     () => decodeDagDefinition(existing?.dagDefinition) != null,
@@ -417,11 +419,11 @@ export function ScoreConfigEditorPage({ configId }: { configId?: string }) {
     return path ? (
       <DagPathBreadcrumb path={path} />
     ) : (
-      <p className="text-xs leading-relaxed text-white/80 light:text-black/75">{reason}</p>
+      <p className="text-xs leading-relaxed text-brand-main-200">{reason}</p>
     )
   }
 
-  // G-Eval lock: write the generated steps into the judge messages — fill the
+  // G-Eval lock: write the generated steps into the judge messages. Fill the
   // trailing empty user turn if there is one, else append a new user turn.
   const lockGeneratedPrompt = (text: string) =>
     setDraft((cur) => {
@@ -475,19 +477,29 @@ export function ScoreConfigEditorPage({ configId }: { configId?: string }) {
     </PageToolbar>
   )
 
-  // In edit mode, never render the form against emptyDraft — that would let a
+  // In edit mode, never render the form against emptyDraft: that would let a
   // Save clobber the config with blank values. Wait for hydration; if the
   // config isn't in the list at all, say so instead of showing a blank form.
   if (isEdit && !hydrated) {
     return (
-      <div className="flex h-full w-full items-center justify-center">
+      <div className="flex h-full w-full flex-col overflow-y-auto scrollbar-macos">
         {toolbar}
         {configs && !existing ? (
-          <div className="text-sm text-brand-main-300">
-            Score config not found.
-          </div>
+          <ListEmpty icon="mynaui:hash-hexagon" title="Score config not found">
+            This score config does not exist or has been deleted.
+          </ListEmpty>
         ) : (
-          <Loader loaderText="Loading score config..." />
+          // Shaped like the form's first sections; only the fields are placeholders.
+          <div role="status" aria-label="Loading score config" className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-5 py-5">
+            {[3, 4].map((rows, i) => (
+              <div key={i} className="es-raised rounded-[10px]">
+                <div className="border-b border-[var(--es-edge)] px-4 py-3">
+                  <SkelBlock className="h-3 w-24" />
+                </div>
+                <SkelRows count={rows} label="Loading fields" lead="none" lines={2} bare className="p-4" />
+              </div>
+            ))}
+          </div>
         )}
       </div>
     )
@@ -501,7 +513,7 @@ export function ScoreConfigEditorPage({ configId }: { configId?: string }) {
       <button type="submit" tabIndex={-1} aria-hidden className="sr-only" disabled={mutation.isPending} />
 
       <div className="flex min-h-0 flex-1">
-        {/* LEFT — definition */}
+        {/* LEFT: definition */}
         <div className="flex-1 overflow-y-auto scrollbar-macos">
           <div
             className={`mx-auto flex ${isDag ? 'max-w-6xl' : 'max-w-3xl'} flex-col gap-4 px-5 py-5`}
@@ -511,16 +523,18 @@ export function ScoreConfigEditorPage({ configId }: { configId?: string }) {
             )}
 
             <Section title="Scorer type" sub="Batteries included · edit anything">
-              <div className="flex flex-wrap gap-1 rounded-lg border border-brand-main-700 bg-brand-main-900 p-0.5 light:border-brand-main-200 light:bg-white">
+              {/* A segmented choice, not a set of actions: its options keep their own element. */}
+              <div className="flex flex-wrap gap-1 rounded-lg bg-[var(--es-control-bg)] p-0.5 shadow-[inset_0_0_0_0.5px_var(--es-edge)]">
                 {TYPE_OPTIONS.map((opt) => (
                   <button
                     key={opt.value}
                     type="button"
+                    aria-pressed={draft.scorerType === opt.value}
                     onClick={() => update('scorerType', opt.value)}
-                    className={`rounded px-2.5 py-1.5 text-xs font-medium transition-[color,background-color,transform] duration-150 ease-out-strong active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 ${
+                    className={`rounded px-2.5 py-1.5 text-xs font-medium outline-none transition-[color,background-color,transform] duration-150 ease-out-strong focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 ${
                       draft.scorerType === opt.value
-                        ? 'bg-brand-main-700 text-white light:text-brand-main-50'
-                        : 'text-brand-main-300 hover:text-white light:hover:text-brand-main-50'
+                        ? 'bg-[var(--es-press)] text-brand-main-50'
+                        : 'text-brand-main-300 hover:text-brand-main-50'
                     }`}
                   >
                     {opt.label}
@@ -528,12 +542,16 @@ export function ScoreConfigEditorPage({ configId }: { configId?: string }) {
                 ))}
               </div>
               <div>
-                <span className="mb-1.5 block text-[10.5px] font-semibold uppercase tracking-wide text-white/40 light:text-black/45">
+                <span className="mb-1.5 block text-xs text-brand-main-400">
                   Start from a template
                 </span>
                 <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-macos">
                   {metricsLoading ? (
-                    <span className="text-xs text-white/40 light:text-black/45">Loading…</span>
+                    <div role="status" aria-label="Loading templates" className="flex gap-2">
+                      {['w-28', 'w-36', 'w-32'].map((w) => (
+                        <SkelBlock key={w} className={`h-12 shrink-0 rounded-lg ${w}`} />
+                      ))}
+                    </div>
                   ) : (
                     (builtinMetrics ?? []).map((metric) => (
                       <button
@@ -543,12 +561,12 @@ export function ScoreConfigEditorPage({ configId }: { configId?: string }) {
                           setDraft(draftFromMetric(metric))
                           setHydrated(true)
                         }}
-                        className="shrink-0 rounded-lg border border-brand-main-700 bg-brand-main-900 px-3 py-2 text-left transition-colors hover:border-brand-secondary-500/60 light:border-brand-main-200 light:bg-white"
+                        className="shrink-0 rounded-lg bg-[var(--es-control-bg)] px-3 py-2 text-left outline-none shadow-[inset_0_0_0_0.5px_var(--es-edge)] transition-colors hover:bg-[var(--es-hover)] focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]"
                       >
-                        <div className="text-xs font-semibold text-white light:text-brand-main-50">
+                        <div className="text-xs font-medium text-brand-main-50">
                           {metric.name}
                         </div>
-                        <div className="text-[10.5px] text-white/40 light:text-black/45">
+                        <div className="text-[11px] text-brand-main-400">
                           {metric.category}
                         </div>
                       </button>
@@ -609,12 +627,9 @@ export function ScoreConfigEditorPage({ configId }: { configId?: string }) {
                           Params
                         </Button>
                       </PopoverTrigger>
-                      <PopoverContent
-                        align="end"
-                        className="w-64 border-brand-main-700 bg-brand-main-950 light:border-brand-main-200 light:bg-white"
-                      >
+                      <PopoverContent align="end" className="w-64">
                         <div className="space-y-3">
-                          <p className="text-xs font-medium text-white light:text-brand-main-50">
+                          <p className="text-xs font-medium text-brand-main-50">
                             Model parameters
                           </p>
                           <ParamRow label="Temperature" value={draft.temperature} step="0.1" onChange={(v) => update('temperature', v)} />
@@ -641,7 +656,7 @@ export function ScoreConfigEditorPage({ configId }: { configId?: string }) {
             {isDag && (
               <Section
                 title="Decision graph"
-                sub="Task and judgement nodes route by label; only a verdict leaf assigns the score — that is what makes the metric reproducible."
+                sub="Task and judgement nodes route by label; only a verdict leaf assigns the score, which is what makes the metric reproducible."
               >
                 {dagErrors.length > 0 && (
                   <ul className="space-y-1 rounded border border-warning-border bg-warning-surface px-3 py-2 text-xs text-warning">
@@ -670,27 +685,29 @@ export function ScoreConfigEditorPage({ configId }: { configId?: string }) {
             )}
 
             {isJudge && (
-              <Section title="Output" sub="Structured — the judge can't return an invalid score">
+              <Section title="Output" sub="Structured, so the judge can't return an invalid score">
                 <div>
-                  <span className="mb-1.5 block text-[10.5px] font-semibold uppercase tracking-wide text-white/40 light:text-black/45">
+                  <span className="mb-1.5 block text-xs text-brand-main-400">
                     Score type
                   </span>
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                     {JUDGE_OUTPUTS.map((o) => (
+                      // An option card: picking one is a choice, so it keeps its own element.
                       <button
                         key={o.value}
                         type="button"
+                        aria-pressed={draft.outputType === o.value}
                         onClick={() => update('outputType', o.value)}
-                        className={`rounded-lg border px-3 py-2 text-left transition-colors ${
+                        className={`rounded-lg px-3 py-2 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] ${
                           draft.outputType === o.value
-                            ? 'border-brand-secondary-500 bg-brand-secondary-500/10'
-                            : 'border-brand-main-700 bg-brand-main-900 hover:border-brand-main-600 light:border-brand-main-200 light:bg-white'
+                            ? 'bg-[var(--es-press)] shadow-[inset_0_0_0_0.5px_var(--es-edge-strong)]'
+                            : 'bg-[var(--es-control-bg)] shadow-[inset_0_0_0_0.5px_var(--es-edge)] hover:bg-[var(--es-hover)]'
                         }`}
                       >
-                        <div className="text-xs font-semibold text-white light:text-brand-main-50">
+                        <div className="text-xs font-medium text-brand-main-50">
                           {o.label}
                         </div>
-                        <div className="text-[10px] text-white/40 light:text-black/45">{o.hint}</div>
+                        <div className="text-[11px] text-brand-main-400">{o.hint}</div>
                       </button>
                     ))}
                   </div>
@@ -762,14 +779,14 @@ export function ScoreConfigEditorPage({ configId }: { configId?: string }) {
             )}
 
             {isDag && (
-              <Section title="Output" sub="The verdict leaf's score is the metric value (0–1)">
+              <Section title="Output" sub="The verdict leaf's score is the metric value (0 to 1)">
                 <PassThreshold value={draft.passThreshold} onChange={(v) => update('passThreshold', v)} />
               </Section>
             )}
           </div>
         </div>
 
-        {/* RIGHT — live test */}
+        {/* RIGHT: live test */}
         <ScorerTestPanel
           configId={configId}
           scorerName={draft.name}
@@ -856,17 +873,17 @@ function ScorerTestPanel({
   const passes = passThreshold != null && hasScore ? scoreNum >= passThreshold : undefined
 
   return (
-    <aside className="flex w-[400px] shrink-0 flex-col border-l border-brand-main-700 bg-brand-main-950 light:border-brand-main-200 light:bg-white max-lg:hidden">
-      <div className="flex shrink-0 items-center justify-between border-b border-brand-main-700 px-4 py-3 light:border-brand-main-200">
-        <h3 className="flex items-center gap-2 text-xs font-semibold text-white light:text-brand-main-50">
-          <FlaskConical className="h-3.5 w-3.5 text-brand-secondary-300 light:text-brand-secondary-700" />
+    <aside className="flex w-[400px] shrink-0 flex-col border-l border-[var(--es-edge)] max-lg:hidden">
+      <div className="flex shrink-0 items-center justify-between border-b border-[var(--es-edge)] px-4 py-3">
+        <h3 className="flex items-center gap-2 text-[13px] font-medium text-brand-main-50">
+          <FlaskConical className="h-3.5 w-3.5 text-brand-main-400" />
           Live test
         </h3>
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 scrollbar-macos">
         {!configId ? (
-          <div className="rounded-lg border border-dashed border-brand-main-700 p-4 text-center text-xs leading-relaxed text-white/45 light:border-brand-main-300 light:text-black/50">
+          <div className="rounded-lg border border-dashed border-[var(--es-edge-strong)] p-4 text-center text-xs leading-relaxed text-brand-main-400">
             Save this scorer to run live tests against real inputs and traces.
           </div>
         ) : (
@@ -876,7 +893,7 @@ function ScorerTestPanel({
             <TestInput label="Expected" value={expected} onChange={setExpected} placeholder="Canberra" />
             <Button type="button" onClick={run} disabled={running} className="w-full">
               <Play className="h-3.5 w-3.5" />
-              {running ? 'Scoring…' : (runLabel ?? 'Run scorer')}
+              {running ? 'Scoring...' : (runLabel ?? 'Run scorer')}
             </Button>
 
             {error && (
@@ -892,17 +909,17 @@ function ScorerTestPanel({
             )}
 
             {result && !runErr && (
-              <div className="overflow-hidden rounded-lg border border-brand-main-700 light:border-brand-main-200">
-                <div className="flex items-center justify-between gap-3 border-b border-brand-main-700 bg-brand-main-900/60 px-4 py-3 light:border-brand-main-200 light:bg-brand-main-50">
+              <div className="es-raised overflow-hidden rounded-[10px]">
+                <div className="flex items-center justify-between gap-3 border-b border-[var(--es-edge)] px-4 py-3">
                   <div className="flex items-center gap-3">
                     <span
                       className={`font-mono text-lg font-bold tabular-nums ${
                         passes === false ? 'text-danger' : 'text-success'
                       }`}
                     >
-                      {hasScore ? scoreNum.toFixed(2) : '—'}
+                      {hasScore ? scoreNum.toFixed(2) : '-'}
                     </span>
-                    <span className="text-[11px] text-white/45 light:text-black/50">
+                    <span className="text-[11px] text-brand-main-400">
                       {scorerName || 'score'}
                     </span>
                   </div>
@@ -914,20 +931,20 @@ function ScorerTestPanel({
                           : 'bg-danger-surface-strong text-danger'
                       }`}
                     >
-                      {passes ? 'PASS' : 'FAIL'} ≥ {passThreshold?.toFixed(2)}
+                      {passes ? 'Pass' : 'Fail'} ≥ {passThreshold?.toFixed(2)}
                     </span>
                   )}
                 </div>
                 <div className="flex flex-col gap-3 p-4">
                   {reason && (
                     <div>
-                      <span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-white/40 light:text-black/45">
+                      <span className="mb-1 block text-xs text-brand-main-400">
                         {renderReason ? 'Path taken' : 'Reasoning'}
                       </span>
                       {renderReason ? (
                         renderReason(reason)
                       ) : (
-                        <p className="text-xs leading-relaxed text-white/80 light:text-black/75">{reason}</p>
+                        <p className="text-xs leading-relaxed text-brand-main-200">{reason}</p>
                       )}
                     </div>
                   )}
@@ -943,7 +960,7 @@ function ScorerTestPanel({
                               className={`rounded border px-2 py-0.5 font-mono text-[10.5px] ${
                                 picked
                                   ? 'border-success-solid bg-success-surface text-success'
-                                  : 'border-brand-main-700 text-white/45 light:border-brand-main-200 light:text-black/45'
+                                  : 'border-[var(--es-edge)] text-brand-main-400'
                               }`}
                             >
                               {c.choice} · {c.score}
@@ -958,9 +975,9 @@ function ScorerTestPanel({
           </>
         )}
 
-        <p className="mt-auto pt-2 text-[10.5px] leading-relaxed text-white/25 light:text-black/35">
+        <p className="mt-auto pt-2 text-[11px] leading-relaxed text-brand-main-450">
           Template variables:{' '}
-          <code className="text-white/45 light:text-black/50">
+          <code className="text-brand-main-400">
             {'{{input}} {{output}} {{expected_output}} {{context}} {{metadata}}'}
           </code>
           . Dataset &amp; Logs test sources are coming next.
@@ -983,7 +1000,7 @@ function TestInput({
 }) {
   return (
     <div>
-      <span className="mb-1 block text-[10.5px] font-semibold uppercase tracking-wide text-white/40 light:text-black/45">
+      <span className="mb-1 block text-xs text-brand-main-400">
         {label}
       </span>
       <textarea
@@ -1010,10 +1027,10 @@ function ToggleRow({
   hint?: string
 }) {
   return (
-    <div className="flex items-center justify-between gap-3 rounded-lg border border-brand-main-700 bg-brand-main-900/50 px-3 py-2.5 light:border-brand-main-200 light:bg-brand-main-50">
+    <div className="flex items-center justify-between gap-3 rounded-lg bg-[var(--es-control-bg)] px-3 py-2.5 shadow-[inset_0_0_0_0.5px_var(--es-edge)]">
       <div className="min-w-0">
-        <div className="text-sm text-white light:text-brand-main-50">{label}</div>
-        {hint && <div className="text-xs text-white/40 light:text-black/45">{hint}</div>}
+        <div className="text-sm text-brand-main-50">{label}</div>
+        {hint && <div className="text-xs text-brand-main-400">{hint}</div>}
       </div>
       <Switch checked={checked} onCheckedChange={onChange} />
     </div>
@@ -1034,8 +1051,8 @@ function PassThreshold({ value, onChange }: { value: string; onChange: (v: strin
           onChange={(e) => onChange(e.target.value)}
           className="flex-1 accent-brand-secondary-500"
         />
-        <span className="w-10 text-right font-mono text-xs tabular-nums text-white/70 light:text-black/70">
-          {value ? Number(value).toFixed(2) : '—'}
+        <span className="w-10 text-right font-mono text-xs tabular-nums text-brand-main-200">
+          {value ? Number(value).toFixed(2) : '-'}
         </span>
       </div>
     </EvaluationField>
@@ -1059,7 +1076,7 @@ function MessagesEditor({
       {messages.map((m, i) => (
         <div
           key={i}
-          className="rounded-lg border border-brand-main-700 bg-brand-main-900 p-2 light:border-brand-main-200 light:bg-white"
+          className="rounded-lg bg-[var(--es-control-bg)] p-2 shadow-[inset_0_0_0_0.5px_var(--es-edge)]"
         >
           <div className="mb-1.5 flex items-center justify-between gap-2">
             <Select value={m.role} onValueChange={(v) => setAt(i, { role: v })}>
@@ -1073,14 +1090,11 @@ function MessagesEditor({
               </SelectContent>
             </Select>
             {messages.length > 1 && (
-              <button
-                type="button"
+              <QuietIconButton
+                label="Remove message"
+                icon={<Trash2 className="h-3.5 w-3.5" />}
                 onClick={() => remove(i)}
-                className="text-white/35 hover:text-danger light:text-black/35"
-                aria-label="Remove message"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
+              />
             )}
           </div>
           <MustacheTextarea
@@ -1113,7 +1127,7 @@ function ParamRow({
 }) {
   return (
     <label className="flex items-center justify-between gap-3">
-      <span className="text-xs text-white/60 light:text-black/60">{label}</span>
+      <span className="text-xs text-brand-main-300">{label}</span>
       <Input
         type="number"
         step={step}
@@ -1140,14 +1154,14 @@ function ChoiceScoresTable({
 
   return (
     <div>
-      <span className="mb-1.5 block text-[10.5px] font-semibold uppercase tracking-wide text-white/40 light:text-black/45">
+      <span className="mb-1.5 block text-xs text-brand-main-400">
         Choice scores
       </span>
       <div className="space-y-1.5">
-        <div className="flex gap-2 px-1 text-[10px] uppercase tracking-wide text-white/35 light:text-black/35">
+        <div className="flex gap-2 px-1 text-[11px] text-brand-main-450">
           <span className="flex-1">Choice</span>
           <span className="w-24">Score (0-1)</span>
-          <span className="w-6" />
+          <span className="w-7" />
         </div>
         {choices.map((c, i) => (
           <div key={i} className="flex items-center gap-2">
@@ -1167,14 +1181,11 @@ function ChoiceScoresTable({
               className={`${evaluationInputClass} w-24 text-right tabular-nums`}
             />
             {choices.length > 1 && (
-              <button
-                type="button"
+              <QuietIconButton
+                label="Remove choice"
+                icon={<Trash2 className="h-3.5 w-3.5" />}
                 onClick={() => remove(i)}
-                className="w-6 text-white/35 hover:text-danger light:text-black/35"
-                aria-label="Remove choice"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
+              />
             )}
           </div>
         ))}

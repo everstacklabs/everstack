@@ -4,55 +4,36 @@ import { FeatureKey } from '@/config/features'
 import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
 import { FeatureGateBanner } from '@/components/ee/feature-gate-banner'
 import { useAnnotationQueue, useQueueItems, useQueueStats } from '@/hooks/evaluations/use-annotations'
-import { ui } from '@everstack/ui'
-import { Loader } from '@everstack/ui/components'
-import { Iconify } from '@everstack/ui/icons'
-import { ClipboardList, Clock, CheckCircle, SkipForward } from 'lucide-react'
+import { Button } from '@everstack/ui/components'
+import { SkelLine, SkelRows } from '@everstack/ui/rows'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { usePermissions } from '@/hooks/auth'
 import { PopulateQueueSheet } from '@/components/evaluations/populate-queue-sheet'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 import { DetailHeading, PrimaryAction, QUIET_BUTTON } from '@/components/layout/shell/toolbar-controls'
 import { ListPlus, PenLine } from 'lucide-react'
-
-const {
-    Card,
-    CardContent,
-} = ui
 
 export const Route = createFileRoute('/evaluations/annotation-queues_/$queueId')({
     component: AnnotationQueueDetailPage,
 })
 
-function MetricCard({
-    icon,
-    label,
-    value,
-}: {
-    icon: React.ReactNode
-    label: string
-    value: string | number
-}) {
+/**
+ * The queue's counts in one summary card, a figure per cell. While the
+ * stats load only the figures are placeholders; the labels render for real.
+ */
+function QueueFigures({ figures }: { figures: Array<{ label: string; value?: ReactNode }> }) {
     return (
-        <Card className="border-brand-main-600 bg-brand-main-900/50 rounded">
-            <CardContent>
-                <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                        <div className="p-1.5 rounded bg-brand-secondary-600/20 border border-brand-secondary-500/30">
-                            <div className="text-brand-secondary-300">{icon}</div>
-                        </div>
-                        <div className="min-w-0">
-                            <div className="text-xs text-white light:text-brand-main-50 uppercase tracking-wide truncate">
-                                {label}
-                            </div>
-                        </div>
-                    </div>
-                    <div className="text-sm font-semibold text-white light:text-brand-main-50">
-                        {value}
-                    </div>
+        <dl className="es-raised grid grid-cols-2 overflow-hidden rounded-[10px] md:grid-cols-4">
+            {figures.map((f) => (
+                <div key={f.label} className="min-w-0 px-4 py-3 shadow-[inset_-0.5px_-0.5px_0_var(--es-edge)]">
+                    <dt className="truncate text-xs text-brand-main-400">{f.label}</dt>
+                    <dd className="mt-1 text-[15px] font-medium tabular-nums text-brand-main-50">
+                        {f.value === undefined ? <SkelLine className="my-1.5 w-10" /> : f.value}
+                    </dd>
                 </div>
-            </CardContent>
-        </Card>
+            ))}
+        </dl>
     )
 }
 
@@ -67,9 +48,9 @@ const ITEM_STATUS_ENUM_TO_KEY: Record<number, string> = {
 function itemStatusBadge(status: string | number) {
     const map: Record<string, { className: string; label: string }> = {
         pending: { className: 'bg-warning-surface-strong text-warning', label: 'Pending' },
-        in_progress: { className: 'bg-info-surface-strong text-info', label: 'In Progress' },
+        in_progress: { className: 'bg-info-surface-strong text-info', label: 'In progress' },
         completed: { className: 'bg-success-surface-strong text-success', label: 'Completed' },
-        skipped: { className: 'bg-white/10 light:bg-black/10 text-white/45 light:text-black/45', label: 'Skipped' },
+        skipped: { className: 'bg-[var(--es-hover)] text-brand-main-300', label: 'Skipped' },
     }
     const key = typeof status === 'number' ? ITEM_STATUS_ENUM_TO_KEY[status] ?? 'pending' : status?.toLowerCase()
     const s = map[key] ?? map.pending
@@ -79,6 +60,8 @@ function itemStatusBadge(status: string | number) {
         </span>
     )
 }
+
+const FIGURE_LABELS = ['Total items', 'Pending', 'Completed', 'Skipped'] as const
 
 function AnnotationQueueDetailPage() {
     const gate = useFeatureGate(FeatureKey.EVALUATIONS)
@@ -102,7 +85,7 @@ function AnnotationQueueDetailPageContent() {
     const { queueId } = Route.useParams()
     const { data: queue, isLoading: queueLoading } = useAnnotationQueue(queueId)
     const { data: items, isLoading: itemsLoading } = useQueueItems(queueId)
-    const { data: stats } = useQueueStats(queueId)
+    const { data: stats, isLoading: statsLoading } = useQueueStats(queueId)
 
     const columns: ColumnConfig<any>[] = useMemo(() => [
         {
@@ -140,7 +123,7 @@ function AnnotationQueueDetailPageContent() {
             width: 220,
             minWidth: 120,
             render: (item: any) => (
-                <span className="text-xs text-white/60 light:text-black/60">
+                <span className="text-xs text-brand-main-300">
                     {item.scores && Object.keys(item.scores).length > 0
                         ? Object.entries(item.scores).map(([k, v]) => `${k}: ${v}`).join(', ')
                         : '-'}
@@ -149,7 +132,7 @@ function AnnotationQueueDetailPageContent() {
         },
         {
             id: 'annotatedAt',
-            header: 'Annotated At',
+            header: 'Annotated at',
             width: 160,
             minWidth: 140,
             render: (item: any) => (
@@ -162,6 +145,7 @@ function AnnotationQueueDetailPageContent() {
 
     const navigate = useNavigate()
     const { can } = usePermissions()
+    const canPopulate = can('resource:edit')
     const [populating, setPopulating] = useState(false)
 
     /** The page's one row: back to the queues, the queue, and its two actions. */
@@ -175,7 +159,7 @@ function AnnotationQueueDetailPageContent() {
                     meta={pending !== undefined ? `${pending.toLocaleString()} to review` : undefined}
                 />
             </div>
-            {queue && can('resource:edit') && (
+            {queue && canPopulate && (
                 <button type="button" className={QUIET_BUTTON} onClick={() => setPopulating(true)}>
                     <ListPlus aria-hidden />
                     <span className="max-md:hidden">Populate</span>
@@ -196,70 +180,55 @@ function AnnotationQueueDetailPageContent() {
 
     if (queueLoading) {
         return (
-            <div className="flex-1 flex items-center justify-center">
+            <div className="flex h-full w-full flex-col overflow-hidden">
                 {toolbar()}
-                <Loader loaderText="Loading annotation queue..." />
+                <div className="flex-shrink-0 p-3">
+                    <QueueFigures figures={FIGURE_LABELS.map((label) => ({ label }))} />
+                </div>
+                <SkelRows count={4} label="Loading annotation queue" lead="none" lines={1} meta flush className="es-rule-b" />
             </div>
         )
     }
 
     if (!queue) {
         return (
-            <div className="flex flex-col flex-1 items-center justify-center text-brand-main-200 gap-4">
+            <div className="flex h-full w-full flex-col overflow-hidden">
                 {toolbar()}
-                <div className="text-center flex flex-col justify-center items-center space-y-2">
-                    <span className="bg-brand-secondary-200 rounded-md p-2 inline-block mb-4">
-                        <Iconify.Icon icon="heroicons:clipboard-document-check" className="size-10 text-brand-secondary-700" />
-                    </span>
-                    <h3 className="text-lg font-medium text-white light:text-brand-main-50">Queue not found</h3>
-                    <p className="text-sm w-2/3 mb-4 text-center text-white/60 light:text-black/60">
-                        The annotation queue you're looking for doesn't exist or has been deleted.
-                    </p>
-                </div>
+                <ListEmpty icon="heroicons:clipboard-document-check" title="Queue not found">
+                    This annotation queue does not exist or has been deleted.
+                </ListEmpty>
             </div>
         )
     }
 
-    const totalItems = (stats as any)?.totalItems ?? 0
-    const pendingItems = (stats as any)?.pendingItems ?? 0
-    const completedItems = (stats as any)?.completedItems ?? 0
-    const skippedItems = (stats as any)?.skippedItems ?? 0
+    const counts = stats as any
+    const count = (n: number | undefined) => (n ?? (statsLoading ? undefined : 0))?.toLocaleString()
+    const figures = [
+        { label: FIGURE_LABELS[0], value: count(counts?.totalItems) },
+        { label: FIGURE_LABELS[1], value: count(counts?.pendingItems) },
+        { label: FIGURE_LABELS[2], value: count(counts?.completedItems) },
+        { label: FIGURE_LABELS[3], value: count(counts?.skippedItems) },
+    ]
+    const pendingItems = counts?.pendingItems ?? 0
 
     return (
         <div className="flex flex-col h-full w-full overflow-hidden">
-            {toolbar(pendingItems)}
+            {toolbar(statsLoading ? undefined : pendingItems)}
             <PopulateQueueSheet queueId={queueId} open={populating} onOpenChange={setPopulating} />
-            <div className="flex-shrink-0 p-3 space-y-3">
-                {/* Metric cards */}
-                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2">
-                    <MetricCard
-                        icon={<ClipboardList className="h-4 w-4" />}
-                        label="Total Items"
-                        value={totalItems}
-                    />
-                    <MetricCard
-                        icon={<Clock className="h-4 w-4" />}
-                        label="Pending"
-                        value={pendingItems}
-                    />
-                    <MetricCard
-                        icon={<CheckCircle className="h-4 w-4" />}
-                        label="Completed"
-                        value={completedItems}
-                    />
-                    <MetricCard
-                        icon={<SkipForward className="h-4 w-4" />}
-                        label="Skipped"
-                        value={skippedItems}
-                    />
-                </div>
+            <div className="flex-shrink-0 p-3">
+                <QueueFigures figures={figures} />
             </div>
 
-            {/* Table */}
             {itemsLoading ? (
-                <div className="flex-1 flex items-center justify-center">
-                    <Loader loaderText="Loading items..." />
-                </div>
+                <SkelRows count={4} label="Loading queue items" lead="none" lines={1} meta trail="text" flush className="es-rule-b" />
+            ) : (items ?? []).length === 0 ? (
+                <ListEmpty
+                    icon="heroicons:inbox"
+                    title="No items in this queue"
+                    action={canPopulate ? <Button onClick={() => setPopulating(true)}>Populate</Button> : undefined}
+                >
+                    Add traces to the queue to start reviewing them.
+                </ListEmpty>
             ) : (
                 <ResponsiveTable
                     columns={columns}
@@ -267,14 +236,6 @@ function AnnotationQueueDetailPageContent() {
                     enableResizing={true}
                     minTableWidth="100%"
                     rowKey={(item: any) => item.id}
-                    emptyMessage={
-                        <div className="flex flex-col items-center justify-center gap-3">
-                            <span className="bg-brand-secondary-200 rounded-md p-2 inline-block">
-                                <Iconify.Icon icon="heroicons:inbox" className="size-8 text-brand-secondary-700" />
-                            </span>
-                            <p className="text-sm text-white/40 light:text-black/40">No items in this queue. Add items from traces to get started.</p>
-                        </div>
-                    }
                 />
             )}
         </div>

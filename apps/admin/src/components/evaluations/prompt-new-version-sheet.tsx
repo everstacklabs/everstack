@@ -8,6 +8,7 @@ import {
   type PromptMessageInput,
   type PromptVersion,
 } from '@/server/prompts'
+import { QuietIconButton } from '@/components/layout/shell/toolbar-controls'
 
 const {
   Input,
@@ -99,8 +100,8 @@ export function NewVersionSheet({
     >
       <SheetContent side="right" className="min-w-[480px]">
         <SheetHeader>
-          <SheetTitle>New Version (v{nextVersion})</SheetTitle>
-          <SheetDescription className="text-white/60 mt-1 text-xs light:text-black/60">
+          <SheetTitle>New version (v{nextVersion})</SheetTitle>
+          <SheetDescription className="mt-1 text-xs text-brand-main-400">
             {baseVersion
               ? `Starting from v${baseVersion.version}. Versions are immutable once created.`
               : 'Versions are immutable once created.'}
@@ -112,7 +113,7 @@ export function NewVersionSheet({
               {effective.map((m, i) => (
                 <div
                   key={i}
-                  className="rounded border border-brand-main-600 bg-brand-main-800/40 p-2 space-y-1.5"
+                  className="rounded-md bg-[var(--es-control-bg)] p-2 space-y-1.5"
                 >
                   <div className="flex items-center justify-between">
                     <Select
@@ -121,15 +122,15 @@ export function NewVersionSheet({
                         update(i, { role: role as PromptMessageInput['role'] })
                       }
                     >
-                      <SelectTrigger className="h-6 w-28 bg-brand-main-700/60 border-brand-main-500 text-[11px]">
+                      <SelectTrigger className="h-7 w-28 text-xs">
                         <SelectValue />
                       </SelectTrigger>
-                      <SelectContent className="bg-brand-main-900 border-brand-main-500">
+                      <SelectContent>
                         {(['system', 'user', 'assistant'] as const).map((r) => (
                           <SelectItem
                             key={r}
                             value={r}
-                            className="text-xs text-white/80 light:text-black/80"
+                            className="text-xs text-brand-main-100"
                           >
                             {r}
                           </SelectItem>
@@ -137,14 +138,11 @@ export function NewVersionSheet({
                       </SelectContent>
                     </Select>
                     {effective.length > 1 && (
-                      <button
-                        type="button"
+                      <QuietIconButton
+                        label="Remove message"
+                        icon={<X className="size-3.5" />}
                         onClick={() => remove(i)}
-                        className="p-0.5 rounded text-white/30 hover:text-danger transition-colors light:text-black/30"
-                        title="Remove message"
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
+                      />
                     )}
                   </div>
                   <Textarea
@@ -153,18 +151,18 @@ export function NewVersionSheet({
                       update(i, { content: e.target.value })
                     }
                     rows={4}
-                    className="bg-brand-main-900 border-brand-main-600 text-white text-xs font-mono light:text-brand-main-50"
+                    className="text-xs font-mono"
                   />
                 </div>
               ))}
               <Button type="button" variant="ghost" onClick={add}>
-                <Plus className="h-3 w-3 mr-1" /> Message
+                <Plus className="size-3" /> Message
               </Button>
             </div>
             <div className="space-y-2">
               <Label
                 htmlFor="commit-message"
-                className="text-white font-medium light:text-brand-main-50"
+                className="font-medium text-brand-main-50"
               >
                 Commit message
               </Label>
@@ -173,10 +171,10 @@ export function NewVersionSheet({
                 placeholder="What changed?"
                 value={commitMessage}
                 onChange={(e) => setCommitMessage(e.target.value)}
-                className="bg-brand-main-900 border-brand-main-600 text-white h-8 text-sm light:text-brand-main-50"
+                className="h-8 text-sm"
               />
             </div>
-            <div className="flex justify-end gap-3 mt-6 border-t border-brand-main-700/60 pt-4">
+            <div className="flex justify-end gap-3 mt-6 border-t border-[var(--es-edge)] pt-4">
               <Button
                 type="button"
                 variant="outline"
@@ -187,7 +185,7 @@ export function NewVersionSheet({
               <Button type="submit" disabled={createVersionMutation.isPending}>
                 {createVersionMutation.isPending
                   ? 'Creating...'
-                  : 'Create Version'}
+                  : 'Create version'}
               </Button>
             </div>
           </form>
