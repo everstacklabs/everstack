@@ -42,13 +42,13 @@ import {
   type IdentityKey,
 } from '@/components/deployments/agents/identity-editor'
 import { AgentFormDialog } from '@/components/deployments/agents'
-import { LifecycleStatusBadge } from '@/components/deployments/agents/lifecycle-status-badge'
 import { agentState } from '@/components/deployments/agents/agent-list'
 import { StateWord } from '@/components/deployments/sandbox/status-line'
 import {
   CARD,
   SETTINGS_LINK,
   SettingsCard,
+  SettingsNote,
   SettingsRow,
   SettingsSelect,
   friendlyTime,
@@ -175,9 +175,7 @@ function SettingsRoute() {
         <div className="grid gap-7 lg:grid-cols-2">
           <RuntimeCard agent={agent} canEdit={canEdit} />
           <MemoryCard agent={agent} canEdit={canEdit} />
-          <section id="environment" className="scroll-mt-4 lg:col-span-2">
-            <EnvironmentPanel agent={agent} onEdit={() => setEditOpen(true)} />
-          </section>
+          <EnvironmentCards agent={agent} canEdit={canEdit} onEdit={() => setEditOpen(true)} />
           <section id="collaboration" className="scroll-mt-4 lg:col-span-2"><CollaborationPanel agent={agent} /></section>
           <section id="governance" className="scroll-mt-4 lg:col-span-2"><GovernancePanel agent={agent} /></section>
           <section id="diagnostics" className="scroll-mt-4 lg:col-span-2"><DiagnosticsPanel agent={agent} /></section>
@@ -595,11 +593,16 @@ function MemoryCard({ agent, canEdit }: { agent: AgentDefinition; canEdit: boole
 
 type SandboxMode = 'new' | 'existing'
 
-function EnvironmentPanel({
+// The sandbox shape is staged across four cards (Environment, Resources,
+// Source control, Network) and applied together from the Environment
+// card, because applying recreates the sandbox.
+function EnvironmentCards({
   agent,
+  canEdit,
   onEdit,
 }: {
   agent: AgentDefinition
+  canEdit: boolean
   onEdit: () => void
 }) {
   const sandbox = agent.sandboxConfig
@@ -748,7 +751,7 @@ function EnvironmentPanel({
     try {
       await updateMutation.mutateAsync(params)
       toast.success(
-        'Sandbox config saved — the runtime will restart the sandbox if infra fields changed.',
+        'Sandbox config saved. The runtime restarts the sandbox if its shape changed.',
       )
     } catch (error) {
       toast.error(
@@ -759,262 +762,175 @@ function EnvironmentPanel({
     }
   }
 
+  const savedShape = [
+    sandbox?.cpuLimit ? `${sandbox.cpuLimit} vCPU` : null,
+    sandbox?.memoryMb ? `${sandbox.memoryMb.toString()} MB memory` : null,
+    sandbox?.diskMb ? `${sandbox.diskMb.toString()} MB disk` : null,
+    sandbox?.timeoutSeconds ? `${sandbox.timeoutSeconds}s timeout` : null,
+  ].filter(Boolean)
+  const savedNetwork = sandbox?.networkMode || 'whitelist'
+  const savedHosts = sandbox?.allowedHosts?.length ?? 0
+  const instances = runningSandboxes?.instances ?? []
+
   return (
-    <SettingsScroll>
-      <PanelHeader
+    <>
+      <SettingsCard
+        id="environment"
         title="Environment"
-        description="Edit the sandbox shape, source binding, and egress posture inline. Changes are staged until you click Apply & restart."
-      />
-      <div className="grid gap-3 lg:grid-cols-2">
-        <PanelCard
-          title="Sandbox status"
-          description="Live persistent runtime"
-        >
-          <div className="flex items-center gap-2">
-            <Badge
-              variant="outline"
-              className="border-brand-main-600 bg-brand-main-800/70 text-brand-main-100"
-            >
-              {agent.sandboxId ? agent.sandboxId : 'No sandbox id'}
-            </Badge>
-            {agent.lifecycleStatus != null && (
-              <LifecycleStatusBadge status={agent.lifecycleStatus} />
-            )}
-          </div>
-          <SummaryList
-            rows={[
-              ['Lifecycle', lifecycleStatusLabel(agent.lifecycleStatus)],
-              ['Mode', lifecycleModeLabel(agent.lifecycleMode)],
-              ['Primary session', agent.primarySessionId || 'Not assigned'],
-              ['Env vars', `${envVarCount} configured`],
-            ]}
-          />
-        </PanelCard>
-
-        <PanelCard
-          title="Sandbox source"
-          description="Provision a new sandbox or share an existing one"
-        >
-          <div className="flex gap-1.5">
-            <button
+        info="Where the agent runs. Changes to the source, resources, repository or network wait until you apply them, and applying recreates the sandbox."
+        action={canEdit && (
+          <>
+            <Button type="button" size="sm" variant="outline" onClick={onEdit}>
+              Env vars and advanced
+            </Button>
+            <Button
               type="button"
-              onClick={() => {
-                setMode('new')
-                setLinkedSessionId('')
-              }}
-              className={modeButtonClass(mode === 'new')}
+              size="sm"
+              disabled={!dirty || updateMutation.isPending || (mode === 'existing' && !linkedSessionId)}
+              onClick={() => setConfirmOpen(true)}
             >
-              New sandbox
-            </button>
-            <button
-              type="button"
-              onClick={() => setMode('existing')}
-              className={modeButtonClass(mode === 'existing')}
-            >
-              Use existing
-            </button>
-          </div>
-          {mode === 'existing' ? (
-            <div className="space-y-2">
-              <Label className="text-xs text-white/60 light:text-black/60">Running sandbox</Label>
-              <Select
-                value={linkedSessionId}
-                onValueChange={setLinkedSessionId}
-              >
-                <SelectTrigger className={selectTriggerClass}>
-                  <SelectValue placeholder="Select a running sandbox…" />
-                </SelectTrigger>
-                <SelectContent className={selectContentClass}>
-                  {(runningSandboxes?.instances ?? []).map((inst) => (
-                    <SelectItem key={inst.sessionId} value={inst.sessionId}>
-                      {inst.name || inst.sessionId} — {inst.image}
-                    </SelectItem>
-                  ))}
-                  {(!runningSandboxes?.instances ||
-                    runningSandboxes.instances.length === 0) && (
-                    <SelectItem value="__none__" disabled>
-                      No running sandboxes
-                    </SelectItem>
-                  )}
-                </SelectContent>
-              </Select>
-              <p className="text-[11px] leading-relaxed text-white/40 light:text-black/40">
-                The agent will share this sandbox instead of creating its own.
-                Resource fields are ignored while linked.
-              </p>
-            </div>
-          ) : (
-            <p className="text-[11px] leading-relaxed text-white/40 light:text-black/40">
-              The agent gets a dedicated sandbox with the resource and network
-              shape you configure below.
-            </p>
-          )}
-        </PanelCard>
-
-        {mode ==='new' && (
-          <PanelCard
-            title="Resources"
-            description="Configured sandbox envelope"
-          >
-            <div className="space-y-2">
-              <Label className="text-xs text-white/60 light:text-black/60">Image</Label>
-              <Input
-                value={image}
-                onChange={(event) => setImage(event.target.value)}
-                placeholder="ghcr.io/everstacklabs/sandbox:base"
-                className={inputClass}
-              />
-            </div>
-            <FieldGrid>
-              <NumberField
-                label="CPU (vCPU)"
-                value={cpuLimit}
-                onChange={setCpuLimit}
-                placeholder="1"
-              />
-              <NumberField
-                label="Memory (MB)"
-                value={memoryMb}
-                onChange={setMemoryMb}
-                placeholder="512"
-              />
-              <NumberField
-                label="Disk (MB)"
-                value={diskMb}
-                onChange={setDiskMb}
-                placeholder="1024"
-              />
-              <NumberField
-                label="Timeout (sec)"
-                value={timeoutSeconds}
-                onChange={setTimeoutSeconds}
-                placeholder="300"
-              />
-            </FieldGrid>
-          </PanelCard>
+              {updateMutation.isPending ? 'Applying…' : 'Apply and restart'}
+            </Button>
+          </>
         )}
-
-        {mode ==='new' && (
-          <PanelCard
-            title="Source control"
-            description="Optional repository pre-mounted at /repo"
-          >
-            <div className="space-y-2">
-              <Label className="text-xs text-white/60 light:text-black/60">Repo URL</Label>
-              <Input
-                value={gitRepoUrl}
-                onChange={(event) => setGitRepoUrl(event.target.value)}
-                placeholder="https://github.com/owner/repo.git"
-                className={inputClass}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label className="text-xs text-white/60 light:text-black/60">Branch</Label>
-              <Input
-                value={gitBranch}
-                onChange={(event) => setGitBranch(event.target.value)}
-                placeholder="main"
-                className={inputClass}
-              />
-            </div>
-            <ToggleRow
-              title="SSH access"
-              description="Allow operators to SSH into the sandbox for diagnostics."
-              checked={sshEnabled}
-              onCheckedChange={setSshEnabled}
-            />
-          </PanelCard>
-        )}
-
-        {mode ==='new' && (
-          <PanelCard
-            title="Network"
-            description="Egress mode and allowed hosts"
-          >
-            <div className="space-y-2">
-              <Label className="text-xs text-white/60 light:text-black/60">Network mode</Label>
-              <Select value={networkMode} onValueChange={setNetworkMode}>
-                <SelectTrigger className={selectTriggerClass}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent className={selectContentClass}>
-                  <SelectItem value="allow">
-                    Allow — unrestricted egress
-                  </SelectItem>
-                  <SelectItem value="whitelist">
-                    Whitelist — gated via DNS allowlist
-                  </SelectItem>
-                  <SelectItem value="deny">Deny — no outbound</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            {networkMode ==='whitelist' && (
-              <div className="space-y-2">
-                <Label className="text-xs text-white/60 light:text-black/60">Allowed hosts</Label>
-                <Textarea
-                  value={allowedHosts}
-                  onChange={(event) => setAllowedHosts(event.target.value)}
-                  placeholder={'registry.npmjs.org\n*.pypi.org\ngithub.com'
-                  }
-                  rows={5}
-                  className={`${inputClass} font-mono text-xs`}
-                />
-                <p className="text-[11px] leading-relaxed text-white/40 light:text-black/40">
-                  One host per line. Wildcards like <code>*.example.com</code>{' '}
-                  are matched at the DNS proxy.
-                </p>
-              </div>
-            )}
-          </PanelCard>
-        )}
-      </div>
-
-      <div
-        className={`${panelClass} mt-3 flex flex-wrap items-center justify-between gap-3 p-3`}
+        headline={agent.sandboxId ? <span className="font-mono text-[14px]" {...replayMask}>{agent.sandboxId}</span> : 'No sandbox yet'}
+        sub={dirty
+          ? 'Changes waiting. Apply and restart to use them.'
+          : `${lifecycleStatusLabel(agent.lifecycleStatus)} · ${lifecycleModeLabel(agent.lifecycleMode)} · ${envVarCount} env ${envVarCount === 1 ? 'var' : 'vars'}`}
       >
-        <div className="flex items-start gap-2">
-          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning/80" />
-          <div>
-            <p className="text-sm font-medium text-white light:text-brand-main-50">
-              Changes restart the sandbox
-            </p>
-            <p className="mt-1 text-xs text-white/50 light:text-black/50">
-              Applying a new resource shape, network mode, repo binding, or
-              source toggle recreates the sandbox. In-flight session work may
-              be interrupted. Environment variables are still managed in the
-              full Edit panel.
-            </p>
-          </div>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={onEdit}
-            className={brandActionButtonClass}
-          >
-            <Pencil className="size-3.5" />
-            Env vars & advanced
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            disabled={
-              !dirty ||
-              updateMutation.isPending ||
-              (mode ==='existing' && !linkedSessionId)
-            }
-            onClick={() => setConfirmOpen(true)}
-            className={brandPrimaryButtonClass}
-          >
-            {updateMutation.isPending && (
-              <Loader2 className="size-3.5 animate-spin" />
-            )}
-            Apply & restart
-          </Button>
-        </div>
-      </div>
+        <SettingsRow label="Primary session">
+          {agent.primarySessionId
+            ? <span className="break-all font-mono text-xs text-brand-main-100" {...replayMask}>{agent.primarySessionId}</span>
+            : <span className="text-[13px] text-brand-main-50">Not assigned</span>}
+        </SettingsRow>
+        <SettingsRow
+          label="Sandbox source"
+          detail={mode === 'existing'
+            ? 'Shares a running sandbox instead of creating its own. Resource fields are ignored while linked.'
+            : 'A dedicated sandbox with the resources and network below.'}
+        >
+          <SettingsSelect
+            label="Sandbox source"
+            value={mode}
+            options={SOURCE_OPTIONS}
+            onChange={(next) => {
+              setMode(next)
+              if (next === 'new') setLinkedSessionId('')
+            }}
+            disabled={!canEdit}
+            title={canEdit ? undefined : 'Your role can view these settings but not change them.'}
+          />
+        </SettingsRow>
+        {mode === 'existing' && (
+          <SettingsRow label="Running sandbox">
+            <Select value={linkedSessionId} onValueChange={setLinkedSessionId} disabled={!canEdit}>
+              <SelectTrigger aria-label="Running sandbox" title={canEdit ? undefined : 'Your role can view these settings but not change them.'} className="h-8 w-64 text-xs">
+                <SelectValue placeholder="Select a running sandbox" />
+              </SelectTrigger>
+              <SelectContent>
+                {instances.map((inst) => (
+                  <SelectItem key={inst.sessionId} value={inst.sessionId} className="text-xs">
+                    <span {...replayMask}>{inst.name || inst.sessionId} · {inst.image}</span>
+                  </SelectItem>
+                ))}
+                {instances.length === 0 && (
+                  <SelectItem value="__none__" disabled className="text-xs">
+                    No running sandboxes
+                  </SelectItem>
+                )}
+              </SelectContent>
+            </Select>
+          </SettingsRow>
+        )}
+        <SettingsNote>
+          Applying recreates the sandbox, so work running inside it may be interrupted. A linked sandbox is attached without a restart.
+        </SettingsNote>
+      </SettingsCard>
+
+      {mode === 'new' && (
+        <SettingsCard
+          id="resources"
+          title="Resources"
+          headline={<span className="font-mono text-[14px]" {...replayMask}>{sandbox?.image || 'Default image'}</span>}
+          sub={savedShape.length > 0 ? savedShape.join(' · ') : 'Default size'}
+        >
+          <SettingsRow label="Image" labelFor="agent-sandbox-image">
+            <RowInput id="agent-sandbox-image" value={image} onChange={setImage} placeholder="ghcr.io/everstacklabs/sandbox:base" canEdit={canEdit} mono wide />
+          </SettingsRow>
+          <SettingsRow label="CPU (vCPU)" labelFor="agent-sandbox-cpu">
+            <RowInput id="agent-sandbox-cpu" type="number" value={cpuLimit} onChange={setCpuLimit} placeholder="1" canEdit={canEdit} />
+          </SettingsRow>
+          <SettingsRow label="Memory (MB)" labelFor="agent-sandbox-memory">
+            <RowInput id="agent-sandbox-memory" type="number" value={memoryMb} onChange={setMemoryMb} placeholder="512" canEdit={canEdit} />
+          </SettingsRow>
+          <SettingsRow label="Disk (MB)" labelFor="agent-sandbox-disk">
+            <RowInput id="agent-sandbox-disk" type="number" value={diskMb} onChange={setDiskMb} placeholder="1024" canEdit={canEdit} />
+          </SettingsRow>
+          <SettingsRow label="Timeout (seconds)" labelFor="agent-sandbox-timeout">
+            <RowInput id="agent-sandbox-timeout" type="number" value={timeoutSeconds} onChange={setTimeoutSeconds} placeholder="300" canEdit={canEdit} />
+          </SettingsRow>
+        </SettingsCard>
+      )}
+
+      {mode === 'new' && (
+        <SettingsCard
+          id="source-control"
+          title="Source control"
+          headline={sandbox?.gitRepoUrl
+            ? <span className="break-all font-mono text-[14px]" {...replayMask}>{sandbox.gitRepoUrl}</span>
+            : 'No repository'}
+          sub={sandbox?.gitRepoUrl ? `Mounted at /repo${sandbox.gitBranch ? `, branch ${sandbox.gitBranch}` : ''}` : 'A repository set here is mounted at /repo.'}
+        >
+          <SettingsRow label="Repository URL" labelFor="agent-sandbox-repo">
+            <RowInput id="agent-sandbox-repo" value={gitRepoUrl} onChange={setGitRepoUrl} placeholder="https://github.com/owner/repo.git" canEdit={canEdit} mono wide />
+          </SettingsRow>
+          <SettingsRow label="Branch" labelFor="agent-sandbox-branch">
+            <RowInput id="agent-sandbox-branch" value={gitBranch} onChange={setGitBranch} placeholder="main" canEdit={canEdit} mono />
+          </SettingsRow>
+          <SettingsRow label="SSH access" detail="Lets operators SSH into the sandbox to diagnose it.">
+            <Switch checked={sshEnabled} onCheckedChange={setSshEnabled} disabled={!canEdit} aria-label="SSH access" title={canEdit ? undefined : 'Your role can view these settings but not change them.'} />
+          </SettingsRow>
+        </SettingsCard>
+      )}
+
+      {mode === 'new' && (
+        <SettingsCard
+          id="network"
+          title="Network"
+          headline={NETWORK_OPTIONS.find((option) => option.value === savedNetwork)?.label ?? savedNetwork}
+          sub={savedNetwork === 'whitelist' ? `${savedHosts.toLocaleString()} allowed ${savedHosts === 1 ? 'host' : 'hosts'}` : NETWORK_DETAIL[savedNetwork]}
+        >
+          <SettingsRow label="Outbound traffic" detail={NETWORK_DETAIL[networkMode]}>
+            <SettingsSelect
+              label="Outbound traffic"
+              value={networkMode}
+              options={NETWORK_OPTIONS}
+              onChange={setNetworkMode}
+              disabled={!canEdit}
+              title={canEdit ? undefined : 'Your role can view these settings but not change them.'}
+            />
+          </SettingsRow>
+          {networkMode === 'whitelist' && (
+            <SettingsRow
+              label="Allowed hosts"
+              detail={<>One host per line. Wildcards like <code>*.example.com</code> are matched at the DNS proxy.</>}
+              labelFor="agent-sandbox-hosts"
+            >
+              <Textarea
+                id="agent-sandbox-hosts"
+                value={allowedHosts}
+                onChange={(event) => setAllowedHosts(event.target.value)}
+                placeholder={'registry.npmjs.org\n*.pypi.org\ngithub.com'}
+                rows={4}
+                disabled={!canEdit}
+                title={canEdit ? undefined : 'Your role can view these settings but not change them.'}
+                className="w-64 font-mono text-xs"
+                {...replayMask}
+              />
+            </SettingsRow>
+          )}
+        </SettingsCard>
+      )}
 
       <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
         <AlertDialogContent className="sm:max-w-md">
@@ -1022,9 +938,8 @@ function EnvironmentPanel({
             <AlertDialogTitle>Restart the sandbox?</AlertDialogTitle>
             <AlertDialogDescription>
               Saving these changes recreates the agent's sandbox with the
-              new shape. Any in-flight session work running inside the
-              sandbox will be lost. Linked sandboxes are re-attached
-              without restart.
+              new shape. Any session work running inside it will be lost.
+              A linked sandbox is attached without a restart.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -1038,22 +953,31 @@ function EnvironmentPanel({
                 handleConfirm()
               }}
             >
-              <RotateCcw size={14} />
-              {updateMutation.isPending ? 'Applying…' : 'Apply & restart'}
+              <RotateCcw className="size-3.5" />
+              {updateMutation.isPending ? 'Applying…' : 'Apply and restart'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </SettingsScroll>
+    </>
   )
 }
 
-function modeButtonClass(active: boolean) {
-  return `inline-flex items-center gap-1.5 rounded-md border px-3 py-1 text-xs transition-colors ${
-    active
-      ? 'border-brand-secondary-500 bg-brand-secondary-500/15 text-brand-secondary-400'
-      : 'border-brand-main-700 bg-brand-main-900/60 text-zinc-400 light:text-zinc-600 hover:border-brand-main-500 hover:text-zinc-200 light:hover:text-zinc-800'
-  }`
+const SOURCE_OPTIONS: { value: SandboxMode; label: string }[] = [
+  { value: 'new', label: 'New sandbox' },
+  { value: 'existing', label: 'A running sandbox' },
+]
+
+const NETWORK_OPTIONS = [
+  { value: 'allow', label: 'Allow all outbound' },
+  { value: 'whitelist', label: 'Allowlist only' },
+  { value: 'deny', label: 'No outbound' },
+]
+
+const NETWORK_DETAIL: Record<string, string> = {
+  allow: 'Any host can be reached.',
+  whitelist: 'Only the hosts listed, checked at the DNS proxy.',
+  deny: 'No outbound connections.',
 }
 
 function parseNumber(value: string): number | undefined {
