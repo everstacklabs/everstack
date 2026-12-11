@@ -4,7 +4,6 @@ import { Iconify } from '@everstack/ui/icons'
 import { copyToClipboard } from '@everstack/utils/functions/clipboard'
 import { type ActionGroup } from '@/components/layout/topbar/types'
 import { SiteStatusBadge } from '@/components/sites/site-status-badge'
-import { PublishSiteDialog } from '@/components/sites/publish-site-dialog'
 import { useSite } from '@/hooks/sites/use-sites'
 
 function useDetailSlug(): string {
@@ -65,29 +64,11 @@ function SiteDetailActions() {
   )
 }
 
+// The page draws its own row (state views, search, Publish site): see
+// routes/sites/index.tsx.
 export const SitesActions: ActionGroup[] = [
   {
     title: 'Sites',
-    actions: [
-      {
-        type: 'search',
-        key: 'search-sites',
-        label: 'Search',
-        searchParam: 'search',
-        placeholder: 'Search sites or domains...',
-        debounceMs: 200,
-      },
-    ],
-  },
-  {
-    actions: [
-      {
-        type: 'custom',
-        key: 'publish-site',
-        label: 'Publish site',
-        component: PublishSiteDialog,
-      },
-    ],
   },
 ]
 
