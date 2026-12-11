@@ -72,7 +72,7 @@ function ChatPage() {
   const orgId = authSession?.user?.organizations?.[0]?.id ?? ''
 
   // Resolve platform agent. Gated on orgId so the request never fires
-  // before `setActiveOrgId` primes the `x-org-id` interceptor — the
+  // before `setActiveOrgId` primes the `x-org-id` interceptor: the
   // gateway requires that header for cookie-authed users post-2026-05-06.
   // Key includes orgId so a multi-org switch refetches per tenant.
   // Failure is non-fatal: NewChatView falls back to a user-agent picker.
@@ -125,12 +125,12 @@ function ChatPage() {
     )
   }
 
-  // Session in URL — load independently of platform agent state.
+  // Session in URL: load independently of platform agent state.
   if (activeSessionId) {
     return <SessionView key={activeSessionId} sessionId={activeSessionId} agentId={platformAgentId} initialModel={urlModel} />
   }
 
-  // Empty state — composer with agent picker. Picker defaults to platform
+  // Empty state: composer with agent picker. Picker defaults to platform
   // agent when available; otherwise lets the user pick any of their agents.
   return (
     <NewChatView
@@ -148,7 +148,7 @@ function ChatPage() {
 
 /**
  * Renders an existing session. Keyed by sessionId so React fully
- * remounts when switching sessions — no stale state.
+ * remounts when switching sessions: no stale state.
  *
  * Handles CQRS lag: if the DB hasn't persisted the session yet but
  * the store has live events (just-created session), shows a stub
@@ -178,7 +178,7 @@ function SessionView({ sessionId, agentId, initialModel }: { sessionId: string; 
   // Build effective session: real DB session > stub during CQRS lag
   const effectiveSession = useMemo(() => {
     if (session) return session
-    // Store has events (just created, DB hasn't caught up) — show stub
+    // Store has events (just created, DB hasn't caught up): show stub
     if (hasStoreEvents || isStreaming) {
       return create(AgentSessionSchema, {
         id: sessionId,

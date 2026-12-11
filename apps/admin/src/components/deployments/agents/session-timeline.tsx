@@ -1275,7 +1275,7 @@ export function SessionTimeline({
 
   // Pull max_context_tokens off the agent config for the context indicator
   // shown next to the model picker. Mirrors parseExistingMonitorConfig in
-  // agent-form.tsx — same default (128k) when the agent has no monitor
+  // agent-form.tsx: same default (128k) when the agent has no monitor
   // block. agent.config is google.protobuf.Struct so values come through
   // as plain JS objects.
   const maxContextTokens = useMemo(() => {
@@ -1650,7 +1650,7 @@ export function SessionTimeline({
     // Clear all pending state when a turn was newly discarded (backend
     // persisted it with both userInput AND assistantOutput). Since both
     // fields are present, the TurnCard will render the full turn in the
-    // same React commit — no flash. Clearing stickyUserMessageRef prevents
+    // same React commit: no flash. Clearing stickyUserMessageRef prevents
     // a duplicate user bubble in the live block (events are gone, but the
     // stale ref would keep currentTurnUserMessage non-null).
     if (didDiscardNew) {
@@ -1687,7 +1687,7 @@ export function SessionTimeline({
     setQueuedMessage(null)
     setPendingMessage(msg)
     // MUST await stopStream() before starting the new turn.
-    // The POST to /turns/stop is async — if we fire-and-forget it,
+    // The POST to /turns/stop is async: if we fire-and-forget it,
     // the stop can arrive at the backend AFTER the new turn starts,
     // killing the new turn instead of the old one.
     void (async () => {
@@ -1994,7 +1994,7 @@ export function SessionTimeline({
     updateAgentMutation,
   ])
 
-  // Auto-save context changes with debounce — steers the session automatically
+  // Auto-save context changes with debounce: steers the session automatically
   useEffect(() => {
     if (contextInitRef.current) return
 
@@ -2062,7 +2062,7 @@ export function SessionTimeline({
   // When events from multiple turns accumulate (e.g. trooper stub sessions
   // where clearEvents doesn't fire until the DB catches up), we must avoid
   // concatenating responses from previous turns into the current one.
-  // Slice from the LAST turn.start boundary — more reliable than turnNumber
+  // Slice from the LAST turn.start boundary: more reliable than turnNumber
   // because synthetic turn.start events may have a different turnNumber
   // than the backend's events.
   const latestTurnEvents = useMemo(() => {
@@ -2075,9 +2075,9 @@ export function SessionTimeline({
         break
       }
     }
-    if (lastTurnStartIdx <= 0) return events // 0 or no boundary — use all
+    if (lastTurnStartIdx <= 0) return events // 0 or no boundary: use all
     // Include session-level events (sandbox.ready, etc.) that came before the turn.
-    // Exclude sandbox.template.select — it's turn-specific (HITL card), not session-level.
+    // Exclude sandbox.template.select: it's turn-specific (HITL card), not session-level.
     const sessionLevelEvents = events
       .slice(0, lastTurnStartIdx)
       .filter(
@@ -2185,7 +2185,7 @@ export function SessionTimeline({
 
   // Build live streaming text from chunk events.
   // Smoothing is handled upstream by the RAF-based drip queue in the store
-  // (createEventBatcher) — chunks arrive at ~60fps instead of in bursts.
+  // (createEventBatcher): chunks arrive at ~60fps instead of in bursts.
   const streamingText = useMemo(() => {
     let text = ''
     let hasText = false
@@ -2196,7 +2196,7 @@ export function SessionTimeline({
         !(e as any).spawn_depth &&
         hasText
       ) {
-        // New LLM iteration in the tool loop — add spacing so sentences
+        // New LLM iteration in the tool loop: add spacing so sentences
         // from separate responses don't run together.
         text += '\n\n'
       }
@@ -2531,7 +2531,7 @@ export function SessionTimeline({
   // pendingMessage for the brief moment before the synthetic event is in the store.
   //
   const currentTurnUserMessage = useMemo(() => {
-    // First try events — the most reliable source
+    // First try events: the most reliable source
     for (let i = latestTurnEvents.length - 1; i >= 0; i--) {
       const e = latestTurnEvents[i]
       if (e.type === 'turn.start' && e.data?.user_input) {
@@ -2609,13 +2609,13 @@ export function SessionTimeline({
     stickyUserMessageRef.current = currentTurnUserMessage
   }
 
-  // For backward compat — thinkingPhase and other code that checked externalUserInput
+  // For backward compat: thinkingPhase and other code that checked externalUserInput
   const externalUserInput =
     currentTurnUserMessage && !pendingMessage ? currentTurnUserMessage : null
 
   // Guard against duplicate user message bubbles during CQRS handoff.
   // If the last persisted turn's userInput matches the live turn's message,
-  // the TurnCard will render it (or already rendered it) — suppress the live copy.
+  // the TurnCard will render it (or already rendered it): suppress the live copy.
   const liveUserMessageAlreadyPersisted = useMemo(() => {
     if (!currentTurnUserMessage) return false
     if (isStreaming) return false // during streaming, live block owns the message
@@ -2664,9 +2664,9 @@ export function SessionTimeline({
     let isProvisioning = false
     let isGitCloning = false
 
-    // Sandbox events are session-level (turn 0) — scan all events, not just latest turn.
+    // Sandbox events are session-level (turn 0): scan all events, not just latest turn.
     // A sandbox.ready AFTER a sandbox.error clears the error (sandbox became available).
-    // A new turn starting after a sandbox.error also clears it — the sandbox was usable
+    // A new turn starting after a sandbox.error also clears it: the sandbox was usable
     // enough to accept the new turn.
     for (const e of events) {
       if (e.type === 'sandbox.create') {
@@ -2689,7 +2689,7 @@ export function SessionTimeline({
       } else if (e.type === 'sandbox.destroy') {
         isReady = false
       } else if (e.type === 'turn.start' && hasError) {
-        // A new turn started after an error — the sandbox recovered
+        // A new turn started after an error: the sandbox recovered
         hasError = false
         errorMsg = ''
       }
@@ -2840,7 +2840,7 @@ export function SessionTimeline({
   }, [sandboxSheetOpen])
 
   const portExposeEvents = useMemo(() => {
-    // Deduplicate by port — keep the latest event per port number
+    // Deduplicate by port: keep the latest event per port number
     const byPort = new Map<number, AgentStreamEvent>()
     for (const e of latestTurnEvents) {
       if (e.type !== 'sandbox.port.expose') continue
@@ -2850,7 +2850,7 @@ export function SessionTimeline({
     return Array.from(byPort.values())
   }, [latestTurnEvents])
 
-  // Template selection cards — persist across event clears so cards remain
+  // Template selection cards: persist across event clears so cards remain
   // visible after the turn is persisted (events are cleared at that point).
   const [pendingTemplates, setPendingTemplates] = useState<
     TemplateCardData[] | null
@@ -2968,13 +2968,13 @@ export function SessionTimeline({
   // Only show the inline provider setup card when the *current* turn
   // actually hit a provider/model error. Previously, `!hasConfiguredProvider`
   // alone would keep the card visible even after the user switched models
-  // and the new turn succeeded — the error state was "sticky".
+  // and the new turn succeeded: the error state was "sticky".
   const showInlineProviderSetup =
     missingProviderOptions.length > 0 && !!missingProviderSessionError
   const shouldReplaceSessionErrorWithProviderSetup =
     showInlineProviderSetup && !!missingProviderSessionError
 
-  // Set initial suggested provider/model — only once, don't override user changes
+  // Set initial suggested provider/model: only once, don't override user changes
   useEffect(() => {
     if (inlineProviderUserChanged.current) return
     if (!suggestedInlineProvider?.name) return
@@ -3217,7 +3217,7 @@ export function SessionTimeline({
         !(e as any).spawnDepth &&
         !(e as any).spawn_depth
       ) {
-        // New LLM iteration — flush previous text as a separate segment
+        // New LLM iteration: flush previous text as a separate segment
         flushText()
       }
       if (
@@ -3311,7 +3311,7 @@ export function SessionTimeline({
     // message then jumping into the Reasoning dropdown.
     //
     // After streaming ends, the last text segment is promoted to a
-    // real response — unless tool calls came after it (turn ended
+    // real response: unless tool calls came after it (turn ended
     // mid-loop with no final text).
     const textSegments = segments.filter((s) => s.kind === 'text')
     const hasToolCalls = latestTurnEvents.some(
@@ -3384,7 +3384,7 @@ export function SessionTimeline({
         result.push(segments[i])
       }
     }
-    // All text is narration (no final response yet) — append as single block
+    // All text is narration (no final response yet): append as single block
     if (narrationParts.length > 0 && (allNarration || lastTextIdx === -1)) {
       result.push({ kind: 'narration', content: narrationParts.join('\n\n') })
     }
@@ -3854,7 +3854,7 @@ export function SessionTimeline({
                              assistantOutput present. Partially-persisted turns are handled
                              by the live turn block below to avoid duplicate/missing content. */}
               {orderedTurns.map((turn) => {
-                // Skip the latest turn if it's not fully persisted — the live block handles it
+                // Skip the latest turn if it's not fully persisted: the live block handles it
                 if (!turn.userInput || !turn.assistantOutput) return null
                 return (
                   <TurnCard
@@ -3921,7 +3921,7 @@ export function SessionTimeline({
                         )
                       })()}
 
-                    {/* Thinking indicator — shown before first meaningful event */}
+                    {/* Thinking indicator: shown before first meaningful event */}
                     {thinkingPhase && (
                       <div className="flex items-center gap-2 text-sm text-brand-main-400">
                         <Spinner className="size-3.5" />
@@ -3942,7 +3942,7 @@ export function SessionTimeline({
                       </div>
                     )}
 
-                    {/* Sandbox error — suppressed when a sandbox is already available (limit error is about
+                    {/* Sandbox error: suppressed when a sandbox is already available (limit error is about
                                    creating additional sandboxes, not about the existing one being broken) */}
                     {sandboxState.hasError &&
                       !sandboxState.isReady &&
@@ -4002,7 +4002,7 @@ export function SessionTimeline({
                     {/* Chronological timeline segments: text + HITL interleaved in order */}
                     {timelineSegments.map((seg, segIdx) => {
                       if (seg.kind === 'narration') {
-                        // Intermediate LLM reasoning between tool calls — collapsed plain text
+                        // Intermediate LLM reasoning between tool calls: collapsed plain text
                         const isActiveReasoning =
                           isStreaming &&
                           !timelineSegments
@@ -4313,7 +4313,7 @@ export function SessionTimeline({
                   </div>
                 )}
 
-              {/* Template selection cards — rendered outside events block
+              {/* Template selection cards: rendered outside events block
                         so they persist after streaming events are cleared */}
               {pendingTemplates && pendingTemplates.length > 0 && (
                 <div className="space-y-2">
@@ -5324,7 +5324,7 @@ export function SessionTimeline({
             </SheetContent>
           </Sheet>
         </div>
-        {/* Browser side panel — slides in from right when stream is active */}
+        {/* Browser side panel: slides in from right when stream is active */}
         {showBrowserPanel && browserStreamSessionId && (
           <div
             className="relative flex h-full shrink-0 flex-col border-l border-[var(--es-edge)] bg-brand-main-950 animate-in slide-in-from-right duration-200"
