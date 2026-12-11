@@ -176,9 +176,9 @@ function SettingsRoute() {
           <RuntimeCard agent={agent} canEdit={canEdit} />
           <MemoryCard agent={agent} canEdit={canEdit} />
           <EnvironmentCards agent={agent} canEdit={canEdit} onEdit={() => setEditOpen(true)} />
-          <section id="collaboration" className="scroll-mt-4 lg:col-span-2"><CollaborationPanel agent={agent} /></section>
-          <section id="governance" className="scroll-mt-4 lg:col-span-2"><GovernancePanel agent={agent} /></section>
-          <section id="diagnostics" className="scroll-mt-4 lg:col-span-2"><DiagnosticsPanel agent={agent} /></section>
+          <CollaborationCard agent={agent} canEdit={canEdit} />
+          <GovernanceCard agent={agent} />
+          <DiagnosticsCards agent={agent} />
           <section id="danger" className="scroll-mt-4 lg:col-span-2"><DangerZonePanel agent={agent} /></section>
         </div>
       </div>
@@ -987,8 +987,8 @@ function parseNumber(value: string): number | undefined {
   return Number.isFinite(n) && n > 0 ? n : undefined
 }
 
-function CollaborationPanel({ agent }: { agent: AgentDefinition }) {
-  const { data: links = [] } = useAgentLinks(agent.id)
+function CollaborationCard({ agent, canEdit }: { agent: AgentDefinition; canEdit: boolean }) {
+  const { data: links = [], isLoading: linksLoading } = useAgentLinks(agent.id)
   const { data: agents = [] } = useAgents({
     lifecycleMode: 'persistent',
     includeHidden: true,
@@ -1021,80 +1021,77 @@ function CollaborationPanel({ agent }: { agent: AgentDefinition }) {
   }
 
   return (
-    <SettingsScroll>
-      <PanelHeader
-        title="Collaboration"
-        description="Manage the live agent graph for messaging, delegation, and shared work."
-      />
-      <div className="grid gap-3 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
-        <PanelCard
-          title="Add peer link"
-          description="Connect this agent to another persistent agent."
+    <SettingsCard
+      id="collaboration"
+      title="Collaboration"
+      info="Linked agents can message this agent, take delegated work and share it. Only persistent agents can be linked."
+      headline={linksLoading ? 'Linked agents' : links.length === 0 ? 'No linked agents' : `${links.length.toLocaleString()} linked ${links.length === 1 ? 'agent' : 'agents'}`}
+    >
+      {linksLoading && <SkelRows bare count={2} lines={2} lead="none" trail="icon" label="Loading linked agents" className="border-t border-[var(--es-edge)] py-3" />}
+      {links.map((link) => (
+        <SettingsRow
+          key={link.id}
+          label={<span {...replayMask}>{link.targetName || link.targetId}</span>}
+          detail={`${linkTypeLabel(link.linkType)} · ${linkProtocolLabel(link.protocol)}`}
         >
-          <div className="space-y-2">
-            <Label className="text-xs text-white/60 light:text-black/60">Target agent</Label>
-            <Select value={targetId} onValueChange={setTargetId}>
-              <SelectTrigger className={selectTriggerClass}>
-                <SelectValue placeholder="Select an agent" />
-              </SelectTrigger>
-              <SelectContent className={selectContentClass}>
-                {candidates.length === 0 ? (
-                  <SelectItem value="_none" disabled>
-                    No other persistent agents
+          {canEdit && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label="Remove link"
+              disabled={deleteLink.isPending}
+              onClick={() => deleteLink.mutate(link.id)}
+              className="size-8 text-brand-main-400 hover:text-danger"
+            >
+              <Trash2 className="size-3.5" />
+            </Button>
+          )}
+        </SettingsRow>
+      ))}
+      {canEdit && (
+        <SettingsRow label="Add a peer" detail="Connect this agent to another persistent agent.">
+          <Select value={targetId} onValueChange={setTargetId}>
+            <SelectTrigger aria-label="Agent to link" className="h-8 w-48 text-xs">
+              <SelectValue placeholder="Select an agent" />
+            </SelectTrigger>
+            <SelectContent>
+              {candidates.length === 0 ? (
+                <SelectItem value="_none" disabled className="text-xs">
+                  No other persistent agents
+                </SelectItem>
+              ) : (
+                candidates.map((candidate) => (
+                  <SelectItem key={candidate.id} value={candidate.id} className="text-xs">
+                    <span {...replayMask}>{candidate.name}</span>
                   </SelectItem>
-                ) : (
-                  candidates.map((candidate) => (
-                    <SelectItem key={candidate.id} value={candidate.id}>
-                      {candidate.name}
-                    </SelectItem>
-                  ))
-                )}
-              </SelectContent>
-            </Select>
-          </div>
+                ))
+              )}
+            </SelectContent>
+          </Select>
           <Button
             type="button"
             size="sm"
+            variant="outline"
             disabled={!targetId || createLink.isPending}
             onClick={handleCreate}
-            className={brandPrimaryButtonClass}
           >
-            {createLink.isPending ? 'Linking...' : 'Create peer link'}
+            {createLink.isPending ? 'Linking…' : 'Link'}
           </Button>
-        </PanelCard>
-
-        <PanelCard
-          title="Linked agents"
-          description="Existing connections available to the runtime."
-        >
-          {links.length === 0 ? (
-            <EmptyState label="No linked agents yet." />
-          ) : (
-            <div className="space-y-2">
-              {links.map((link) => (
-                <LinkedAgentRow
-                  key={link.id}
-                  link={link}
-                  onDelete={() => deleteLink.mutate(link.id)}
-                  isDeleting={deleteLink.isPending}
-                />
-              ))}
-            </div>
-          )}
-        </PanelCard>
-      </div>
-    </SettingsScroll>
+        </SettingsRow>
+      )}
+    </SettingsCard>
   )
 }
 
-function GovernancePanel({ agent }: { agent: AgentDefinition }) {
-  const disabledRuntimeTools = Array.isArray(
-    cloneConfig(agent.config).disabled_runtime_tools,
-  )
-    ? (cloneConfig(agent.config).disabled_runtime_tools as unknown[]).filter(
-        isString,
-      )
-    : []
+/** A read-only value on the right of a settings row. */
+function Value({ children }: { children: ReactNode }) {
+  return <span className="text-[13px] text-brand-main-50">{children}</span>
+}
+
+function GovernanceCard({ agent }: { agent: AgentDefinition }) {
+  const disabledRuntimeTools = disabledRuntimeToolsOf(agent)
+  const toolCount = agent.tools?.length ?? 0
   const hasSandboxTools =
     agent.tools?.some((tool) =>
       ['shell', 'sandbox', 'browser', 'file_write', 'apply_patch'].some(
@@ -1103,124 +1100,80 @@ function GovernancePanel({ agent }: { agent: AgentDefinition }) {
     ) ?? false
 
   return (
-    <SettingsScroll>
-      <PanelHeader
-        title="Governance"
-        description="A readable control posture for approvals, risky capabilities, and audit-facing defaults."
-      />
-      <div className="grid gap-3 lg:grid-cols-3">
-        <PostureCard
-          title="Approval posture"
-          value={permissionLabel(agent.taskPermissionMode)}
-          tone={
-            agent.taskPermissionMode === TaskPermissionMode.ALWAYS
-              ? 'warn'
-              : agent.taskPermissionMode === TaskPermissionMode.DENY
-                ? 'muted'
-                : 'good'
-          }
-          description="Configured through Runtime Policy."
-        />
-        <PostureCard
-          title="Tool risk"
-          value={hasSandboxTools ? 'High-capability tools' : 'Limited tools'}
-          tone={hasSandboxTools ? 'warn' : 'good'}
-          description={`${agent.tools?.length ?? 0} basic tools enabled.`}
-        />
-        <PostureCard
-          title="Runtime overrides"
-          value={
-            disabledRuntimeTools.length
-              ? `${disabledRuntimeTools.length} disabled`
-              : 'No overrides'
-          }
-          tone={disabledRuntimeTools.length ? 'good' : 'muted'}
-          description="Platform-injected tools can be restricted separately."
-        />
-      </div>
-      <PanelCard
-        title="Policy notes"
-        description="Settings summarizes current posture; advanced policy engines can be layered in later."
-        className="mt-3"
+    <SettingsCard
+      id="governance"
+      title="Governance"
+      info="A summary of the current posture. Basic identity edits stay in Edit basic details or the Identity card, approval posture saves through Runtime policy, destructive actions ask first, and audit and traces live in Observability."
+      headline={permissionLabel(agent.taskPermissionMode)}
+      sub="Approval posture, set in Runtime policy."
+    >
+      <SettingsRow label="Approval posture"><Value>{permissionLabel(agent.taskPermissionMode)}</Value></SettingsRow>
+      <SettingsRow label="Tool risk" detail={`${toolCount.toLocaleString()} basic ${toolCount === 1 ? 'tool' : 'tools'} enabled`}>
+        <Value>{hasSandboxTools ? 'High-capability tools' : 'Limited tools'}</Value>
+      </SettingsRow>
+      <SettingsRow
+        label="Runtime overrides"
+        detail={disabledRuntimeTools.length > 0
+          ? <span {...replayMask}>{disabledRuntimeTools.join(', ')}</span>
+          : 'Tools the platform adds can be turned off in Runtime policy.'}
       >
-        <div className="grid gap-2 md:grid-cols-2">
-          <CheckItem label="Basic identity edits stay in the Edit panel or Identity workspace." />
-          <CheckItem label="Approval posture is saved through the existing execution policy fields." />
-          <CheckItem label="Dangerous destructive actions require confirmation in this UI." />
-          <CheckItem label="Audit and trace inspection links remain in dedicated observability surfaces." />
-        </div>
-      </PanelCard>
-    </SettingsScroll>
+        <Value>{disabledRuntimeTools.length > 0 ? `${disabledRuntimeTools.length.toLocaleString()} disabled` : 'No overrides'}</Value>
+      </SettingsRow>
+    </SettingsCard>
   )
 }
 
-function DiagnosticsPanel({ agent }: { agent: AgentDefinition }) {
+function DiagnosticsCards({ agent }: { agent: AgentDefinition }) {
   const { data: capabilities } = useAgentCapabilities()
-  const { data: sessions = [] } = useSessions({ agentId: agent.id, limit: 5 })
+  const { data: sessions = [], isLoading: sessionsLoading } = useSessions({ agentId: agent.id, limit: 5 })
   const config = cloneConfig(agent.config)
   const promptPreview = buildEffectivePromptPreview(agent)
+  const promptLines = promptPreview ? promptPreview.split('\n').filter(Boolean).length : 0
+  const recent = sessions.slice(0, 5)
 
   return (
-    <SettingsScroll>
-      <PanelHeader
+    <>
+      <SettingsCard
+        id="diagnostics"
         title="Diagnostics"
-        description="Inspect what the runtime will see without turning Settings into a basic edit form."
-      />
-      <div className="grid gap-3 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
-        <PanelCard
-          title="Effective prompt preview"
-          description="System prompt plus persistent identity files."
-        >
-          <pre className="max-h-[360px] overflow-auto whitespace-pre-wrap rounded border border-brand-main-600 bg-brand-main-950/70 p-3 text-xs leading-relaxed text-brand-main-100 scrollbar-macos">
-            {promptPreview || 'No prompt or identity content configured.'}
+        info="What the runtime sees for this agent, from its saved settings."
+        headline={<span className="font-mono text-[14px]">{agent.model || 'No model set'}</span>}
+        sub={`${(agent.tools?.length ?? 0).toLocaleString()} tools · ${Object.keys(config).length.toLocaleString()} config keys`}
+      >
+        <SettingsRow label="Web search available">
+          <Value>{capabilities?.web_search_available ? 'Yes' : 'No'}</Value>
+        </SettingsRow>
+        <div className="border-t border-[var(--es-edge)] pt-3 pb-1 text-xs text-brand-main-400">Recent sessions</div>
+        {sessionsLoading && <SkelRows bare count={2} lines={2} lead="none" trail="text" label="Loading recent sessions" className="pb-3" />}
+        {!sessionsLoading && recent.length === 0 && <SettingsNote>No sessions yet.</SettingsNote>}
+        {recent.map((session) => (
+          <SettingsRow
+            key={session.id}
+            label={<span className="font-mono text-xs" {...replayMask}>{session.id}</span>}
+            detail={`${session.turnCount.toLocaleString()} ${session.turnCount === 1 ? 'turn' : 'turns'}`}
+          >
+            <span className="text-xs text-brand-main-400">{sessionStatusLabel(session.status)}</span>
+          </SettingsRow>
+        ))}
+      </SettingsCard>
+
+      <SettingsCard
+        id="effective-prompt"
+        title="Effective prompt"
+        info="The system prompt followed by the identity files, as the runtime assembles them."
+        headline={promptPreview ? `${promptLines.toLocaleString()} ${promptLines === 1 ? 'line' : 'lines'}` : 'No prompt or identity content'}
+        sub={promptPreview ? undefined : "The agent runs on the model's defaults and the context each run passes in."}
+      >
+        {promptPreview && (
+          <pre
+            className="max-h-[360px] overflow-y-auto whitespace-pre-wrap break-words border-t border-[var(--es-edge)] py-3 font-mono text-xs leading-relaxed text-brand-main-100 scrollbar-macos"
+            {...replayMask}
+          >
+            {promptPreview}
           </pre>
-        </PanelCard>
-        <div className="space-y-3">
-          <PanelCard title="Capability summary">
-            <SummaryList
-              rows={[
-                ['Model', agent.model || 'Not configured'],
-                ['Tools', String(agent.tools?.length ?? 0)],
-                [
-                  'Web search available',
-                  capabilities?.web_search_available ? 'Yes' : 'No',
-                ],
-                ['Config keys', String(Object.keys(config).length)],
-              ]}
-            />
-          </PanelCard>
-          <PanelCard title="Recent sessions">
-            {sessions.length === 0 ? (
-              <EmptyState label="No recent sessions found." />
-            ) : (
-              <div className="space-y-2">
-                {sessions.slice(0, 5).map((session) => (
-                  <div
-                    key={session.id}
-                    className="rounded border border-brand-main-600 bg-brand-main-900/50 px-3 py-2"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate font-mono text-[11px] text-white/70 light:text-black/70">
-                        {session.id}
-                      </span>
-                      <Badge
-                        variant="outline"
-                        className="border-brand-main-600 text-[10px] text-white/55 light:text-black/55"
-                      >
-                        {sessionStatusLabel(session.status)}
-                      </Badge>
-                    </div>
-                    <p className="mt-1 text-[11px] text-white/40 light:text-black/40">
-                      {session.turnCount} turns
-                    </p>
-                  </div>
-                ))}
-              </div>
-            )}
-          </PanelCard>
-        </div>
-      </div>
-    </SettingsScroll>
+        )}
+      </SettingsCard>
+    </>
   )
 }
 
