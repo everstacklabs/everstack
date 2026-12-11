@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, Check, Loader2 } from 'lucide-react'
+import { AlertTriangle, Check } from 'lucide-react'
+import { Spinner } from '@/components/deployments/sandbox/status-line'
 import { Button } from '@everstack/ui/components'
 import { AddKeyCard } from '@/components/onboarding/add-key-card'
 import { NoModelProviderError } from '@/server/platform-agent'
@@ -71,9 +72,9 @@ export function AssistantSetupCard({
     return (
       <div
         role="status"
-        className="flex items-center justify-center gap-2 rounded border border-brand-main-600 bg-brand-main-800/40 px-3 py-2 text-xs text-white/60 light:text-black/60"
+        className="es-raised flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs text-brand-main-300"
       >
-        <Loader2 className="size-3.5 animate-spin" />
+        <Spinner className="size-3.5" />
         Starting the assistant
       </div>
     )
@@ -83,14 +84,14 @@ export function AssistantSetupCard({
     return (
       <div
         role="status"
-        className="flex items-start gap-2 rounded border border-brand-main-600 bg-brand-main-800/40 px-3 py-2 text-xs"
+        className="es-raised flex items-start gap-2 rounded-lg px-3 py-2 text-xs"
       >
-        <Check className="mt-0.5 size-3.5 shrink-0 text-success" />
+        <Check className="mt-0.5 size-3.5 shrink-0 text-brand-main-300" />
         <div className="min-w-0 flex-1 space-y-1.5">
-          <p className="font-medium text-white/80 light:text-black/80">
+          <p className="font-medium text-brand-main-100">
             Your key is saved. The assistant is still starting.
           </p>
-          <p className="text-white/50 light:text-black/50">
+          <p className="text-brand-main-300">
             A new provider can take a few seconds to come online.
           </p>
           <Button size="xs" variant="outline" onClick={() => void settle()}>
@@ -118,14 +119,14 @@ export function AssistantSetupCard({
   return (
     <div
       role="alert"
-      className="flex items-start gap-2 rounded border border-warning-border bg-warning-surface/60 px-3 py-2 text-xs"
+      className="flex items-start gap-2 rounded-lg border border-warning-border bg-warning-surface/55 px-3 py-2 text-xs"
     >
       <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-warning" />
       <div className="min-w-0 flex-1 space-y-1.5">
         <p className="font-medium text-warning">
           The assistant could not start.
         </p>
-        <p className="break-words text-warning/70">{error.message}</p>
+        <p className="break-words text-brand-main-300">{error.message}</p>
         <Button size="xs" variant="outline" onClick={() => void settle()}>
           Try again
         </Button>
