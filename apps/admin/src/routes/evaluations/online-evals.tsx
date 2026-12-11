@@ -413,7 +413,7 @@ function OnlineEvalsPageContent() {
               <EvaluationField
                 label="Sample rate"
                 action={
-                  <span className="font-mono text-xs tabular-nums text-brand-secondary-300 light:text-brand-secondary-700">
+                  <span className="font-mono text-xs tabular-nums text-brand-main-200">
                     {Math.round(sampleRate * 100)}%
                   </span>
                 }
@@ -425,7 +425,7 @@ function OnlineEvalsPageContent() {
                   max={1}
                   step={0.05}
                 />
-                <p className="text-[11px] text-white/35 light:text-black/40">
+                <p className="text-[11px] text-brand-main-400">
                   1–10% for high volume, 50–100% for critical paths.
                 </p>
               </EvaluationField>
@@ -438,14 +438,14 @@ function OnlineEvalsPageContent() {
               >
                 <div className={`${evaluationPanelClass} max-h-40 space-y-1 overflow-y-auto p-3`}>
                   {!scoreConfigs || scoreConfigs.length === 0 ? (
-                    <p className="text-sm text-white/45 light:text-black/45">
+                    <p className="text-sm text-brand-main-400">
                       No score configs available. Create some first.
                     </p>
                   ) : (
                     scoreConfigs.map((scoreConfig: any) => (
                       <label
                         key={scoreConfig.id}
-                        className="flex cursor-pointer items-center gap-2 py-1 text-sm text-zinc-300 hover:text-white light:text-zinc-700 light:hover:text-brand-main-50"
+                        className="flex cursor-pointer items-center gap-2 py-1 text-sm text-brand-main-100 hover:text-brand-main-50"
                       >
                         <input
                           type="checkbox"
@@ -454,7 +454,7 @@ function OnlineEvalsPageContent() {
                           className="rounded border-brand-main-700"
                         />
                         <span className="min-w-0 flex-1 truncate">{scoreConfig.name}</span>
-                        <span className="shrink-0 text-xs text-white/35 light:text-black/40">
+                        <span className="shrink-0 text-xs text-brand-main-400">
                           {scoreConfig.dataType}
                         </span>
                       </label>
@@ -483,7 +483,7 @@ function OnlineEvalsPageContent() {
                   />
                 </EvaluationField>
               </div>
-              <p className="-mt-2 text-[11px] text-white/35 light:text-black/40">
+              <p className="-mt-2 text-[11px] text-brand-main-400">
                 Interval 0 = manual only (run with {'"Run now"'}). Lookback bounds how far back each poll scans.
               </p>
 
@@ -514,7 +514,7 @@ function OnlineEvalsPageContent() {
                   {filterError && (
                     <p className="text-[11px] text-danger">{filterError}</p>
                   )}
-                  <p className="text-[11px] text-white/35 light:text-black/40">
+                  <p className="text-[11px] text-brand-main-400">
                     Restrict which traces are eligible. Leave blank to sample all.
                   </p>
                 </EvaluationField>
