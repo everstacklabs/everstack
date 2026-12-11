@@ -26,6 +26,29 @@ export interface MemoryCollection {
     updatedAt: string
 }
 
+type WireCollection = Partial<MemoryCollection>
+
+/**
+ * Connect's JSON leaves out fields at their proto3 default, so an empty
+ * collection arrives without documentCount (0) and the overview summed it to
+ * NaN. Fill the defaults back in once, here, so every caller gets numbers.
+ */
+export function collectionFromWire(c: WireCollection): MemoryCollection {
+    return {
+        id: c.id ?? '',
+        tenantId: c.tenantId ?? '',
+        name: c.name ?? '',
+        description: c.description ?? '',
+        embeddingModel: c.embeddingModel ?? '',
+        embeddingDimension: c.embeddingDimension ?? 0,
+        distanceMetric: c.distanceMetric ?? '',
+        documentCount: c.documentCount ?? 0,
+        metadata: c.metadata ?? {},
+        createdAt: c.createdAt ?? '',
+        updatedAt: c.updatedAt ?? '',
+    }
+}
+
 export interface MemorySearchResult {
     documentId: string
     chunkText: string
@@ -90,11 +113,11 @@ async function connectRPC<TReq, TResp>(method: string, body: TReq): Promise<TRes
 
 export async function listCollections(tenantId: string): Promise<MemoryCollection[]> {
     try {
-        const resp = await connectRPC<{ tenantId: string }, { collections?: MemoryCollection[] }>(
+        const resp = await connectRPC<{ tenantId: string }, { collections?: WireCollection[] }>(
             'ListCollections',
             { tenantId }
         )
-        return resp.collections ?? []
+        return (resp.collections ?? []).map(collectionFromWire)
     } catch (err) {
         // 503 = memory backend not configured on this instance. Treat as
         // "feature off" rather than surfacing a console error.
@@ -106,10 +129,10 @@ export async function listCollections(tenantId: string): Promise<MemoryCollectio
 export async function getCollection(tenantId: string, name: string): Promise<MemoryCollection> {
     const resp = await connectRPC<
         { tenantId: string; name: string },
-        { collection?: MemoryCollection }
+        { collection?: WireCollection }
     >('GetCollection', { tenantId, name })
     if (!resp.collection) throw new Error('Collection not found')
-    return resp.collection
+    return collectionFromWire(resp.collection)
 }
 
 export async function createCollection(params: {
@@ -129,7 +152,7 @@ export async function createCollection(params: {
             embeddingDimension?: number
             distanceMetric?: string
         },
-        { collection?: MemoryCollection }
+        { collection?: WireCollection }
     >('CreateCollection', {
         tenantId: params.tenantId,
         name: params.name,
@@ -139,7 +162,7 @@ export async function createCollection(params: {
         distanceMetric: params.distanceMetric ?? 'cosine',
     })
     if (!resp.collection) throw new Error('Failed to create collection')
-    return resp.collection
+    return collectionFromWire(resp.collection)
 }
 
 export async function deleteCollection(tenantId: string, name: string): Promise<void> {
