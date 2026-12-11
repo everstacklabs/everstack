@@ -1,6 +1,7 @@
 import { createFileRoute, Navigate } from '@tanstack/react-router'
 import { RegisterForm } from '@/components/auth'
-import { AuthLayout } from '@/components/layout/auth-layout'
+import { AuthHeading } from '@/components/auth/auth-form-ui'
+import { AuthLayout, AuthLoadingScreen } from '@/components/layout/auth-layout'
 import { useAuthMode, useSession } from '@/hooks/auth'
 
 export const Route = createFileRoute('/register')({
@@ -13,11 +14,7 @@ function RegisterPage() {
 
   // Show loading state
   if (authModeLoading || sessionLoading) {
-    return (
-      <AuthLayout>
-        <div className="text-zinc-400 light:text-zinc-600">Loading...</div>
-      </AuthLayout>
-    )
+    return <AuthLoadingScreen />
   }
 
   // If already authenticated, redirect to dashboard
@@ -34,10 +31,10 @@ function RegisterPage() {
   if (authMode?.mode === 'cloud') {
     return (
       <AuthLayout>
-        <div className="text-center text-zinc-400 light:text-zinc-600">
-          <p>This instance uses SSO for authentication.</p>
-          <p className="mt-2">Registration is managed by your identity provider.</p>
-        </div>
+        <AuthHeading
+          title="This instance uses SSO for authentication"
+          description="Registration is managed by your identity provider."
+        />
       </AuthLayout>
     )
   }
