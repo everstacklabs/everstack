@@ -1,7 +1,4 @@
 import { useState, useCallback, useMemo } from 'react'
-import { AddSSHKeyDialog } from '@/components/settings/profile/add-ssh-key-dialog'
-import { InviteMemberDialog } from '@/components/settings/team/invite-member-dialog'
-import { TrooperFormSheet } from '@/components/deployments/troopers/trooper-form-sheet'
 import { type TopbarAction, type ActionGroup } from './types'
 import {
   SearchAction,
@@ -35,7 +32,7 @@ export function TopbarActions({
   toolbarClaimed?: boolean
 } = {}) {
   const pathname = useDisplayedPathname()
-  const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false)
+  const [, setIsCreateDialogOpen] = useState(false)
   const { can } = usePermissions()
 
   // Get action groups for current route
@@ -164,28 +161,6 @@ export function TopbarActions({
             </div>
           )}
         </div>
-      )}
-
-      {/* Global dialogs */}
-      {pathname === '/settings/ssh-keys' && (
-        <AddSSHKeyDialog
-          open={isCreateDialogOpen}
-          onOpenChange={setIsCreateDialogOpen}
-        />
-      )}
-
-      {(pathname === '/settings/team' || pathname === '/settings/members') && (
-        <InviteMemberDialog
-          open={isCreateDialogOpen}
-          onOpenChange={setIsCreateDialogOpen}
-        />
-      )}
-
-      {pathname === '/deployments/troopers' && (
-        <TrooperFormSheet
-          open={isCreateDialogOpen}
-          onOpenChange={setIsCreateDialogOpen}
-        />
       )}
     </>
   )
