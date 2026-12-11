@@ -1,11 +1,5 @@
-import { useState } from 'react'
 import { Link, useLocation } from '@tanstack/react-router'
-import { Button } from '@everstack/ui/components'
-import { Download } from '@everstack/ui/icons'
 import { type ActionGroup } from '@/components/layout/topbar/types'
-import { useAgent } from '@/hooks/deployments/use-agents'
-import { AgentFormDialog } from '@/components/deployments/agents'
-import { requestAgentSessionJsonDownload } from '@/components/deployments/agents/session-json-export-events'
 
 function SessionBreadcrumb() {
   const { pathname } = useLocation()
@@ -43,80 +37,12 @@ export const DeploymentsAgentsActions: ActionGroup[] = [
   },
 ]
 
-function EditAgentButton() {
-  const { pathname } = useLocation()
-  const agentId = pathname.split('/').filter(Boolean)[2] ?? ''
-  const { data: agent } = useAgent(agentId)
-  const [editOpen, setEditOpen] = useState(false)
-
-  return (
-    <>
-      <Button
-        variant="outline"
-        size="sm"
-        className="h-7"
-        onClick={() => setEditOpen(true)}
-        disabled={!agent}
-      >
-        Edit
-      </Button>
-      {agent && (
-        <AgentFormDialog
-          open={editOpen}
-          onOpenChange={setEditOpen}
-          agent={agent}
-        />
-      )}
-    </>
-  )
-}
-
-function DownloadSessionJsonButton() {
-  const { pathname } = useLocation()
-  const sessionDetailMatch = pathname.match(
-    /^\/deployments\/agents\/sessions\/([^/]+)$/,
-  )
-  const isAgentChat = /^\/deployments\/agents\/[^/]+\/chat$/.test(pathname)
-
-  if (!sessionDetailMatch && !isAgentChat) return null
-
-  return (
-    <Button
-      variant="outline"
-      size="sm"
-      className="h-7"
-      title="Download session JSON"
-      onClick={() => requestAgentSessionJsonDownload(sessionDetailMatch?.[1])}
-    >
-      <Download />
-      Download JSON
-    </Button>
-  )
-}
-
 // An agent's pages: the shell names the agent in the top bar (with its
-// switcher) and draws these actions at the right of the agent's tabs, so the
-// title is never shown there.
+// switcher). Edit and Download JSON sit at the right of the agent's tabs: see
+// routes/deployments/agents/$agentId.tsx.
 export const DeploymentsAgentsDetailActions: ActionGroup[] = [
   {
     title: 'Agent',
-  },
-  {
-    actions: [
-      {
-        type: 'custom',
-        key: 'edit-agent',
-        requiredPermission: 'resource:edit',
-        label: 'Edit',
-        component: EditAgentButton,
-      },
-      {
-        type: 'custom',
-        key: 'download-session-json',
-        label: 'Download JSON',
-        component: DownloadSessionJsonButton,
-      },
-    ],
   },
 ]
 

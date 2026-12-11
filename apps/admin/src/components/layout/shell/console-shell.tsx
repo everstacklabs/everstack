@@ -457,8 +457,17 @@ function ProductTabs({
   )
 }
 
-/** An open agent's pages as the frame's tabs; its actions (Edit) sit at the right. */
-function AgentTabs({ nav, agentId }: { nav: ConsoleNav; agentId: string }) {
+/** An open agent's pages as the frame's tabs; the page's own actions (Edit) sit at the right. */
+function AgentTabs({
+  nav,
+  agentId,
+  trailingRef,
+}: {
+  nav: ConsoleNav
+  agentId: string
+  /** Mounts the PageTabsTrailing slot at the right of the tabs. */
+  trailingRef?: (node: HTMLElement | null) => void
+}) {
   const { data: agent } = useAgent(agentId)
   const persistent = agent?.lifecycleMode === AgentLifecycleMode.PERSISTENT
   const current = agentTabInPath(nav.pathname, agentId)
@@ -475,7 +484,10 @@ function AgentTabs({ nav, agentId }: { nav: ConsoleNav; agentId: string }) {
       tabs={tabs}
       watch={nav.pathname}
       trailing={
-        <TopbarActions hideTitle rowClassName="w-auto shrink-0" />
+        <>
+          <div ref={trailingRef} className="flex shrink-0 items-center gap-1.5 empty:hidden" />
+          <TopbarActions hideTitle rowClassName="w-auto shrink-0" />
+        </>
       }
     />
   )
@@ -533,7 +545,7 @@ export function ConsoleShell({ children }: PropsWithChildren) {
   const hideTitle =
     showTabs && !!nav.page && nav.pathname.replace(/\/$/, '') === nav.page.href
   const toolbar = usePageToolbarSlot(showActions)
-  const tabsTrailing = usePageTabsTrailingSlot(showTabs || !!nav.sandboxId)
+  const tabsTrailing = usePageTabsTrailingSlot(showTabs || !!nav.sandboxId || !!nav.agentId)
 
   return (
     <div ref={setFrame} className="relative flex h-dvh flex-col overflow-hidden bg-brand-main-950 light:bg-brand-main-900">
@@ -571,7 +583,7 @@ export function ConsoleShell({ children }: PropsWithChildren) {
                 <ProductTabs nav={nav} trailingRef={tabsTrailing.setTarget} />
               )}
               {nav.agentId && !nav.studioEditor && (
-                <AgentTabs nav={nav} agentId={nav.agentId} />
+                <AgentTabs nav={nav} agentId={nav.agentId} trailingRef={tabsTrailing.setTarget} />
               )}
               {showActions && (
                 <TopbarActions

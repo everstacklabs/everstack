@@ -42,6 +42,12 @@ import {
 } from '@/components/layout/shell/toolbar-controls'
 import { useLicenseStatus } from '@/hooks/license/use-license-status'
 import { getCloudBillingUrl, isCloudManaged } from '@/lib/cloud-mode'
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
+import { usePermissions } from '@/hooks/auth'
+import { AgentFormDialog } from '@/components/deployments/agents'
+import { requestAgentSessionJsonDownload } from '@/components/deployments/agents/session-json-export-events'
+import { Download } from '@everstack/ui/icons'
+import type { AgentDefinition } from '@/server/agents'
 
 export const Route = createFileRoute('/deployments/agents/$agentId')({
   component: AgentDetailLayout,
@@ -363,6 +369,7 @@ function AgentDetailLayout() {
   // session controls in a slim row under them.
   return (
     <div className="flex flex-col h-full w-full">
+      <AgentPageActions agent={agent} showDownload={isOnChatTab} />
       {isOnChatTab && !isProvisioning && (
         <div className="flex shrink-0 items-center justify-end px-4 py-1.5">
           <ChatStatusBar
@@ -421,6 +428,51 @@ function AgentDetailLayout() {
         )}
       </div>
     </div>
+  )
+}
+
+/**
+ * Edit and Download JSON at the right of the agent's tabs. Edit keeps the
+ * resource:edit gate it had in the top bar; Download JSON is for the chat tab.
+ */
+function AgentPageActions({
+  agent,
+  showDownload,
+}: {
+  agent: AgentDefinition
+  showDownload: boolean
+}) {
+  const canEdit = usePermissions().can('resource:edit')
+  const [editOpen, setEditOpen] = useState(false)
+  if (!canEdit && !showDownload) return null
+  return (
+    <PageTabsTrailing>
+      {showDownload && (
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-7"
+          title="Download session JSON"
+          onClick={() => requestAgentSessionJsonDownload()}
+        >
+          <Download />
+          Download JSON
+        </Button>
+      )}
+      {canEdit && (
+        <>
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-7"
+            onClick={() => setEditOpen(true)}
+          >
+            Edit
+          </Button>
+          <AgentFormDialog open={editOpen} onOpenChange={setEditOpen} agent={agent} />
+        </>
+      )}
+    </PageTabsTrailing>
   )
 }
 
