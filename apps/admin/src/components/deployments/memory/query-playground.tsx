@@ -32,18 +32,18 @@ export function QueryPlayground({ collectionName }: Props) {
     return (
         <div className="flex flex-col gap-4">
             <div className="text-xs font-medium text-brand-main-400 uppercase tracking-wider">
-                Query Playground
+                Query playground
             </div>
 
             <div className="flex items-end gap-3">
                 <div className="flex-1 space-y-1.5">
-                    <Label className="text-sm text-brand-main-200">Search Query</Label>
+                    <Label className="text-sm text-brand-main-200">Search query</Label>
                     <Input
                         value={query}
                         onChange={(e) => setQuery(e.target.value)}
                         onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
-                        className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
-                        placeholder="Enter a search query..."
+                        className="bg-brand-main-700/50 border-brand-main-500 text-brand-main-50"
+                        placeholder="Enter a search query"
                     />
                 </div>
                 <div className="w-20 space-y-1.5">
@@ -52,19 +52,19 @@ export function QueryPlayground({ collectionName }: Props) {
                         type="number"
                         value={topK}
                         onChange={(e) => setTopK(Number(e.target.value))}
-                        className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
+                        className="bg-brand-main-700/50 border-brand-main-500 text-brand-main-50"
                         min={1}
                         max={100}
                     />
                 </div>
                 <div className="w-24 space-y-1.5">
-                    <Label className="text-sm text-brand-main-200">Min Score</Label>
+                    <Label className="text-sm text-brand-main-200">Min score</Label>
                     <Input
                         type="number"
                         step={0.05}
                         value={minScore}
                         onChange={(e) => setMinScore(Number(e.target.value))}
-                        className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
+                        className="bg-brand-main-700/50 border-brand-main-500 text-brand-main-50"
                         min={0}
                         max={1}
                     />
@@ -86,11 +86,11 @@ export function QueryPlayground({ collectionName }: Props) {
 
             {results !== undefined && (
                 <div className="space-y-1">
-                    <div className="text-sm text-white/50 light:text-black/50 mb-2">
+                    <div className="mb-2 text-sm text-brand-main-300">
                         {results.length} result{results.length !== 1 ? 's' : ''} found
                     </div>
                     {results.length === 0 ? (
-                        <div className="text-sm text-white/40 light:text-black/40 bg-brand-main-800/50 border border-brand-main-700 rounded-lg p-4 text-center">
+                        <div className="rounded-lg border border-brand-main-700 bg-brand-main-800/50 p-4 text-center text-sm text-brand-main-300">
                             No results matched your query
                         </div>
                     ) : (
@@ -119,9 +119,10 @@ export function QueryPlayground({ collectionName }: Props) {
 
 // ── Compact result row ──────────────────────────────────────────────
 
+/** A score is information, not a state to act on: a neutral badge, brighter as it rises. */
 function scoreColor(score: number): string {
-    if (score >= 0.8) return 'bg-brand-secondary-500/20 text-brand-secondary-300 border-brand-secondary-500/30'
-    if (score >= 0.5) return 'bg-brand-secondary-500/10 text-brand-secondary-400 border-brand-secondary-500/20'
+    if (score >= 0.8) return 'bg-[var(--es-hover)] text-brand-main-50 border-[var(--es-edge-strong)]'
+    if (score >= 0.5) return 'bg-[var(--es-hover)] text-brand-main-200 border-[var(--es-edge-strong)]'
     return 'bg-brand-main-700/50 text-brand-main-300 border-brand-main-600'
 }
 
@@ -162,7 +163,7 @@ export function SearchResultRow({ result, rank, onClick }: { result: MemorySearc
 
 // ── Detail sheet ────────────────────────────────────────────────────
 
-function ResultDetailSheet({ result, open, onClose }: { result: MemorySearchResult | null; open: boolean; onClose: () => void }) {
+export function ResultDetailSheet({ result, open, onClose }: { result: MemorySearchResult | null; open: boolean; onClose: () => void }) {
     if (!result) return null
 
     return (
@@ -171,7 +172,7 @@ function ResultDetailSheet({ result, open, onClose }: { result: MemorySearchResu
                 <SheetHeader>
                     <SheetTitle className="text-sm">
                         <div className="flex items-center gap-2">
-                            <span>Search Result</span>
+                            <span>Search result</span>
                             <span className={`text-xs font-mono px-1.5 py-0.5 rounded border ${scoreColor(result.score)}`}>
                                 {result.score.toFixed(4)}
                             </span>
@@ -181,24 +182,24 @@ function ResultDetailSheet({ result, open, onClose }: { result: MemorySearchResu
                 <SheetBody>
                     <div className="space-y-4 mt-4">
                         {/* Document Info */}
-                        <div className="space-y-2 border-b border-dotted border-white/10 light:border-black/10 pb-4">
-                            <h3 className="text-sm font-semibold text-white/80 light:text-black/80">Document Info</h3>
+                        <div className="space-y-2 border-b border-dotted border-[var(--es-edge)] pb-4">
+                            <h3 className="text-sm font-semibold text-brand-main-100">Document info</h3>
                             <div className="grid grid-cols-2 gap-3 text-sm">
                                 <div className="space-y-1">
-                                    <div className="text-white/50 light:text-black/50 text-xs">Document ID</div>
-                                    <div className="text-white/90 light:text-black/90 font-mono text-xs break-all">{result.documentId}</div>
+                                    <div className="text-brand-main-300 text-xs">Document ID</div>
+                                    <div className="text-brand-main-50 font-mono text-xs break-all">{result.documentId}</div>
                                 </div>
                                 <div className="space-y-1">
-                                    <div className="text-white/50 light:text-black/50 text-xs">Chunk Index</div>
-                                    <div className="text-white/90 light:text-black/90 font-mono text-xs">{result.chunkIndex}</div>
+                                    <div className="text-brand-main-300 text-xs">Chunk index</div>
+                                    <div className="text-brand-main-50 font-mono text-xs">{result.chunkIndex}</div>
                                 </div>
                             </div>
                         </div>
 
                         {/* Chunk Content */}
-                        <div className="space-y-2 border-b border-dotted border-white/10 light:border-black/10 pb-4">
-                            <h3 className="text-sm font-semibold text-white/80 light:text-black/80">Chunk Content</h3>
-                            <pre className="text-[13px] text-white/80 light:text-black/80 font-mono whitespace-pre-wrap break-words bg-brand-main-900/40 rounded px-3 py-2 leading-relaxed overflow-x-auto max-h-[60vh] overflow-y-auto scrollbar-macos">
+                        <div className="space-y-2 border-b border-dotted border-[var(--es-edge)] pb-4">
+                            <h3 className="text-sm font-semibold text-brand-main-100">Chunk content</h3>
+                            <pre className="text-[13px] text-brand-main-100 font-mono whitespace-pre-wrap break-words bg-brand-main-900/40 rounded px-3 py-2 leading-relaxed overflow-x-auto max-h-[60vh] overflow-y-auto scrollbar-macos">
                                 {result.chunkText}
                             </pre>
                         </div>
@@ -206,12 +207,12 @@ function ResultDetailSheet({ result, open, onClose }: { result: MemorySearchResu
                         {/* Metadata */}
                         {result.metadata && Object.keys(result.metadata).length > 0 && (
                             <div className="space-y-2">
-                                <h3 className="text-sm font-semibold text-white/80 light:text-black/80">Metadata</h3>
+                                <h3 className="text-sm font-semibold text-brand-main-100">Metadata</h3>
                                 <div className="space-y-1.5">
                                     {Object.entries(result.metadata).map(([k, v]) => (
                                         <div key={k} className="flex items-start gap-2 text-xs">
-                                            <span className="text-white/50 light:text-black/50 font-mono shrink-0 min-w-[80px]">{k}</span>
-                                            <span className="text-white/80 light:text-black/80 font-mono break-all">{v}</span>
+                                            <span className="text-brand-main-300 font-mono shrink-0 min-w-[80px]">{k}</span>
+                                            <span className="text-brand-main-100 font-mono break-all">{v}</span>
                                         </div>
                                     ))}
                                 </div>

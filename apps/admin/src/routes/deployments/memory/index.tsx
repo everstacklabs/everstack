@@ -1,52 +1,80 @@
-import { SlidingTabsList, SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS } from '@/components/layout/shell/sliding-tabs'
+import { useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import { z } from 'zod'
-import { ui } from '@everstack/ui'
 import { OverviewTab, CollectionsTab, QueryTab } from '@/components/deployments/memory'
+import { CreateCollectionDialog } from '@/components/deployments/memory/create-collection-dialog'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PageViews } from '@/components/layout/shell/page-views'
+import { PrimaryAction, ToolbarSearch } from '@/components/layout/shell/toolbar-controls'
+import { useCollections } from '@/hooks/deployments/use-memory'
+import { restorePageMemory, useRememberPage } from '@/lib/page-memory'
 
-const { Tabs, TabsContent, TabsTrigger } = ui
+const MEMORY_TABS = ['overview', 'collections', 'query'] as const
+type MemoryTab = (typeof MEMORY_TABS)[number]
 
 const memorySearchSchema = z.object({
-    tab: z.enum(['overview', 'collections', 'query']).optional().default('overview'),
+    tab: z.enum(MEMORY_TABS).optional().catch(undefined),
+    search: z.string().optional().catch(undefined),
 })
+
+/** Only the view is remembered; a search is a one-off. */
+const MEMORY_KEYS = ['tab'] as const
 
 export const Route = createFileRoute('/deployments/memory/')({
     component: MemoryIndexPage,
     validateSearch: memorySearchSchema,
+    beforeLoad: restorePageMemory('memory', MEMORY_KEYS, (s) => memorySearchSchema.safeParse(s).success),
 })
 
 function MemoryIndexPage() {
-    const { tab } = Route.useSearch()
+    const search = Route.useSearch()
+    const tab: MemoryTab = search.tab ?? 'overview'
     const navigate = Route.useNavigate()
+    const [creating, setCreating] = useState(false)
+    const collections = useCollections()
+    useRememberPage('memory', { tab: search.tab }, MEMORY_KEYS)
+
+    const create = () => setCreating(true)
+    const canSearch = tab === 'collections' && ((collections.data?.length ?? 0) > 0 || !!search.search)
 
     return (
-        <div className="flex flex-col h-full w-full">
-            <Tabs
-                value={tab}
-                onValueChange={(value) => navigate({ search: (prev) => ({ ...prev, tab: value as typeof tab }) })}
-                className="flex-1 flex flex-col overflow-hidden"
-            >
-                <PageToolbar>
-                    <SlidingTabsList className={SEGMENTED_LIST_CLASS}>
-                        <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="overview">Overview</TabsTrigger>
-                        <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="collections">Collections</TabsTrigger>
-                        <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="query">Query</TabsTrigger>
-                    </SlidingTabsList>
-                </PageToolbar>
+        <div className="flex h-full w-full flex-col">
+            <PageToolbar>
+                <PageViews<MemoryTab>
+                    label="Memory views"
+                    value={tab}
+                    // A search belongs to the list it was typed over.
+                    onChange={(value) => navigate({ search: { tab: value }, replace: true })}
+                    tabs={[
+                        { key: 'collections', label: 'Collections', count: collections.data?.length },
+                        { key: 'query', label: 'Query' },
+                    ]}
+                />
+                <span className="ml-auto" />
+                {canSearch && (
+                    <ToolbarSearch
+                        label="Search collections"
+                        placeholder="Search collections"
+                        className="max-md:w-28"
+                        value={search.search ?? ''}
+                        onChange={(q) => navigate({ search: (prev) => ({ ...prev, search: q || undefined }), replace: true })}
+                    />
+                )}
+                <PrimaryAction label="Create collection" className="h-7" onClick={create} />
+            </PageToolbar>
 
-                <div className="flex-1 overflow-hidden">
-                    <TabsContent value="overview" className="h-full overflow-hidden flex flex-col">
-                        <OverviewTab />
-                    </TabsContent>
-                    <TabsContent value="collections" className="h-full overflow-hidden flex flex-col">
-                        <CollectionsTab />
-                    </TabsContent>
-                    <TabsContent value="query" className="h-full overflow-hidden flex flex-col">
-                        <QueryTab />
-                    </TabsContent>
-                </div>
-            </Tabs>
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                {tab === 'overview' && <OverviewTab onCreate={create} />}
+                {tab === 'collections' && (
+                    <CollectionsTab
+                        search={search.search ?? ''}
+                        onCreate={create}
+                        onClearSearch={() => navigate({ search: (prev) => ({ ...prev, search: undefined }), replace: true })}
+                    />
+                )}
+                {tab === 'query' && <QueryTab onCreate={create} />}
+            </div>
+            <CreateCollectionDialog open={creating} onOpenChange={setCreating} />
         </div>
     )
 }

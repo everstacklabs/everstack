@@ -1,7 +1,9 @@
 import { useState, useMemo } from 'react'
 import { useCollections, useMemoryAnalytics } from '@/hooks/deployments/use-memory'
-import { Button, Loader } from '@everstack/ui/components'
-import { Iconify } from '@everstack/ui/icons'
+import { Button } from '@everstack/ui/components'
+import { SkelBlock } from '@everstack/ui/rows'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { PageViews } from '@/components/layout/shell/page-views'
 import { MemoryAnalyticsChart } from './memory-analytics-chart'
 import { MemoryServiceError } from '@/server/memory'
 
@@ -29,7 +31,7 @@ function getTimeRange(range: TimeRange): { from: string; to: string } {
     return { from, to }
 }
 
-export function OverviewTab() {
+export function OverviewTab({ onCreate }: { onCreate: () => void }) {
     const { data: collections, isLoading, error } = useCollections()
     const [timeRange, setTimeRange] = useState<TimeRange>('24h')
 
@@ -38,30 +40,43 @@ export function OverviewTab() {
 
     if (isLoading) {
         return (
-            <div className="flex-1 flex items-center justify-center text-white/70 light:text-black/70 -mt-20">
-                <Loader loaderText="Loading memory overview..." />
+            <div role="status" aria-label="Loading memory overview" className="space-y-6 px-4 py-3">
+                <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+                    {Array.from({ length: 4 }, (_, i) => (
+                        <SkelBlock key={i} className="h-[74px] rounded-lg" />
+                    ))}
+                </div>
+                <SkelBlock className="h-[150px] rounded-lg" />
             </div>
         )
     }
 
     if (error) {
         const isServiceDown = error instanceof MemoryServiceError && error.detail.includes('connection refused')
+        return (
+            <ListEmpty
+                icon={isServiceDown ? 'lucide:cloud-off' : 'lucide:triangle-alert'}
+                title={isServiceDown ? 'Memory service unavailable' : 'Could not load the overview'}
+                action={
+                    <Button variant="outline" onClick={() => window.location.reload()}>
+                        Retry
+                    </Button>
+                }
+            >
+                {error.message}
+            </ListEmpty>
+        )
     }
 
     if (!collections || collections.length === 0) {
         return (
-            <div className="flex-1 flex flex-col items-center justify-center pb-24">
-                <div className="relative mb-6">
-                    <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
-                    <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
-                        <Iconify.Icon icon="lucide:brain" className="size-8 text-brand-secondary-400" />
-                    </div>
-                </div>
-                <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No memory collections yet</h3>
-                <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
-                    Create a collection to start storing vector memories and see stats here.
-                </p>
-            </div>
+            <ListEmpty
+                icon="lucide:brain"
+                title="No collections yet"
+                action={<Button onClick={onCreate}>Create collection</Button>}
+            >
+                Create a collection to start storing vector memories and see its stats here.
+            </ListEmpty>
         )
     }
 
@@ -80,14 +95,83 @@ export function OverviewTab() {
         ? ((analytics.totalErrors / analytics.totalRequests) * 100).toFixed(1)
         : '0.0'
 
+    return (
+        <div className="space-y-6 overflow-y-auto px-4 py-3">
+            {/* Summary Stats */}
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                <StatCard label="Total collections" value={String(collections.length)} />
+                <StatCard label="Total documents" value={totalDocs.toLocaleString()} />
+                <StatCard
+                    label="Embedding models"
+                    value={String(embeddingModels.size)}
+                    subtitle={[...embeddingModels].join(', ')}
+                />
+                <StatCard label="Distance metrics" value={String(Object.keys(metricCounts).length)} subtitle={metricSummary} />
+            </div>
+
+            {/* Usage Analytics */}
+            <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-medium text-brand-main-200">Usage analytics</h3>
+                    <PageViews<TimeRange>
+                        label="Time range"
+                        value={timeRange}
+                        onChange={setTimeRange}
+                        tabs={TIME_RANGES}
+                    />
+                </div>
+
+                <div className="border border-brand-main-600 rounded-lg overflow-hidden">
+                    {analyticsLoading ? (
+                        <div role="status" aria-label="Loading analytics">
+                            <SkelBlock className="h-[150px] rounded-none" />
+                        </div>
+                    ) : (
+                        <MemoryAnalyticsChart buckets={analytics?.buckets ?? []} />
+                    )}
+                </div>
+
+                {/* Analytics stat cards */}
+                <div className="grid grid-cols-3 gap-4">
+                    <StatCard
+                        label="Requests"
+                        value={analytics?.totalRequests?.toLocaleString() ?? '0'}
+                    />
+                    <StatCard
+                        label="Avg latency"
+                        value={analytics ? `${analytics.avgLatencyMs.toFixed(0)}ms` : '-'}
+                    />
+                    <StatCard
+                        label="Error rate"
+                        value={`${errorRate}%`}
+                    />
+                </div>
+            </div>
+
+            {/* Top Collections */}
+            {analytics && analytics.topCollections.length > 0 && (
+                <div className="space-y-2">
+                    <h3 className="text-sm font-medium text-brand-main-200">Top collections</h3>
+                    <div className="bg-brand-main-800/50 border border-brand-main-600 rounded-lg divide-y divide-brand-main-600">
+                        {analytics.topCollections.map((c) => (
+                            <div key={c.collectionName} className="flex items-center justify-between px-3 py-2">
+                                <span className="truncate text-sm text-brand-main-50">{c.collectionName}</span>
+                                <span className="ml-2 shrink-0 text-xs text-brand-main-300">{c.requestCount} requests</span>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            )}
+        </div>
+    )
 }
 
 function StatCard({ label, value, subtitle }: { label: string; value: string; subtitle?: string }) {
     return (
         <div className="bg-brand-main-800/50 border border-brand-main-600 rounded-lg p-3">
-            <p className="text-xs text-white/50 light:text-black/50 mb-1">{label}</p>
-            <p className="text-xl font-bold text-white light:text-brand-main-50 truncate">{value}</p>
-            {subtitle && <p className="text-[11px] text-white/30 light:text-black/30 truncate">{subtitle}</p>}
+            <p className="mb-1 text-xs text-brand-main-300">{label}</p>
+            <p className="truncate text-xl font-bold text-brand-main-50">{value}</p>
+            {subtitle && <p className="truncate text-[11px] text-brand-main-400">{subtitle}</p>}
         </div>
     )
 }
