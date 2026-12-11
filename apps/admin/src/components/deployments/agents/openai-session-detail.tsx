@@ -1,6 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ui } from '@everstack/ui'
+import { SkelLine, SkelRows } from '@everstack/ui/rows'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { DetailHeading } from '@/components/layout/shell/toolbar-controls'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import {
   coalesceOpenAIHistory,
   eventText,
@@ -146,16 +150,26 @@ export function OpenAISessionDetail({
   }, [history])
   if (detail.isPending && !current)
     return (
-      <div className="flex h-full items-center justify-center text-sm text-white/55">
-        Loading session…
+      <div className="flex h-full min-h-0 flex-col">
+        <SessionToolbar />
+        <div className="min-h-0 flex-1 overflow-hidden">
+          <div className="mx-auto max-w-3xl space-y-6 py-6 pl-6 pr-3">
+            <SkelRows count={3} label="Loading session" lead="none" lines={2} bare />
+            <SkelLine className="ml-auto h-8 w-2/5 rounded-md" />
+          </div>
+        </div>
       </div>
     )
   if (!current)
     return (
-      <Failure
-        error={detail.error ?? new Error('Session not found')}
-        onRetry={() => detail.refetch()}
-      />
+      <div className="flex h-full min-h-0 flex-col">
+        <SessionToolbar />
+        <Failure
+          error={detail.error ?? new Error('Session not found')}
+          onRetry={() => detail.refetch()}
+          full
+        />
+      </div>
     )
   const environmentTerminal =
     !!current.environment_cleanup_status &&
@@ -189,41 +203,33 @@ export function OpenAISessionDetail({
   }
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="shrink-0 border-b border-brand-main-800/50 px-4 py-3">
-        <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2">
-              <h2 className="text-sm font-medium">{current.model}</h2>
-              <RuntimeBadge />
-            </div>
-            <p className="mt-0.5 text-xs text-white/45 light:text-black/45">
-              {current.status} ·{' '}
-              {current.environment.type === 'self_hosted'
-                ? 'Everstack sandbox'
-                : 'No sandbox'}{' '}
-              · {current.readiness}
-            </p>
-          </div>
-          <div className="flex gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={control.isPending || !controlsAvailable || !turnActive}
-              onClick={() => control.mutate({ action: 'cancel' })}
-            >
-              Cancel turn
-            </Button>
-            <Button
-              size="sm"
-              variant="destructive"
-              disabled={control.isPending || !controlsAvailable}
-              onClick={() => setDeleteOpen(true)}
-            >
-              Delete
-            </Button>
-          </div>
-        </div>
-      </div>
+      <SessionToolbar
+        title={current.model}
+        meta={`${current.status} · ${
+          current.environment.type === 'self_hosted'
+            ? 'Everstack sandbox'
+            : 'No sandbox'
+        } · ${current.readiness}`}
+      >
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-7"
+          disabled={control.isPending || !controlsAvailable || !turnActive}
+          onClick={() => control.mutate({ action: 'cancel' })}
+        >
+          Cancel turn
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-7"
+          disabled={control.isPending || !controlsAvailable}
+          onClick={() => setDeleteOpen(true)}
+        >
+          Delete
+        </Button>
+      </SessionToolbar>
       <div
         ref={scrollRef}
         onScroll={(event) => {
@@ -249,10 +255,7 @@ export function OpenAISessionDetail({
             <Failure error={events.error} onRetry={() => events.refetch()} />
           )}
           {capabilities.isPending && (
-            <p
-              role="status"
-              className="text-xs text-white/45 light:text-black/45"
-            >
+            <p role="status" className="text-xs text-brand-main-400">
               Checking available session controls…
             </p>
           )}
@@ -304,14 +307,14 @@ export function OpenAISessionDetail({
                 <ChatUserMessage key={event.cursor}>{content}</ChatUserMessage>
               ) : (
                 <ChatAssistantMessage key={event.cursor}>
-                  <div className="py-3 text-sm text-white/90 light:text-black/90">
+                  <div className="py-3 text-sm text-brand-main-100">
                     {content}
                   </div>
                 </ChatAssistantMessage>
               )
             })}
             {!events.isPending && events.data?.length === 0 && (
-              <p className="text-sm text-white/45">No saved events yet.</p>
+              <p className="text-sm text-brand-main-400">No saved events yet.</p>
             )}
           </div>
           {control.error && (
@@ -346,30 +349,30 @@ export function OpenAISessionDetail({
               capabilities={effectiveCapabilities}
             />
           )}
-          <details className="rounded-md border border-brand-main-800/50 bg-brand-main-950/20 p-3 text-xs text-white/55 light:text-black/55">
-            <summary className="cursor-pointer font-medium">
+          <details className="es-raised rounded-[10px] px-4 py-3 text-xs text-brand-main-300">
+            <summary className="cursor-pointer text-[13px] font-medium text-brand-main-200">
               Runtime details
             </summary>
-            <dl className="mt-3 grid gap-2 sm:grid-cols-2">
+            <dl className="mt-3 grid gap-3 sm:grid-cols-2">
               <div>
-                <dt className="text-white/40 light:text-black/40">Readiness</dt>
-                <dd>{current.readiness}</dd>
+                <dt className="text-brand-main-400">Readiness</dt>
+                <dd className="mt-0.5 text-brand-main-100">{current.readiness}</dd>
               </div>
               <div>
-                <dt className="text-white/40 light:text-black/40">Cleanup</dt>
-                <dd>{current.cleanup_status || 'Active'}</dd>
+                <dt className="text-brand-main-400">Cleanup</dt>
+                <dd className="mt-0.5 text-brand-main-100">{current.cleanup_status || 'Active'}</dd>
               </div>
               {current.sandbox_id && (
                 <div>
-                  <dt className="text-white/40 light:text-black/40">Sandbox</dt>
-                  <dd className="break-all font-mono">{current.sandbox_id}</dd>
+                  <dt className="text-brand-main-400">Sandbox</dt>
+                  <dd className="mt-0.5 break-all font-mono text-brand-main-100">{current.sandbox_id}</dd>
                 </div>
               )}
             </dl>
           </details>
         </ChatTranscript>
       </div>
-      <div className="shrink-0 border-t border-brand-main-800/30">
+      <div className="shrink-0 border-t border-[var(--es-edge)]">
         <div className="mx-auto max-w-3xl px-4 py-3">
           <ChatComposer
             id="openai-followup"
@@ -389,7 +392,7 @@ export function OpenAISessionDetail({
             }
           />
           {environmentTerminal && (
-            <p className="mt-2 text-xs text-white/55 light:text-black/55">
+            <p className="mt-2 text-xs text-brand-main-400">
               This session’s sandbox is no longer available. Start a new session
               to continue.
             </p>
@@ -440,27 +443,79 @@ function eventFailure(event: OpenAIEvent): string {
   return ''
 }
 
+/** Which runtime ran the session: informational, so it stays neutral. */
 export function RuntimeBadge() {
   return (
-    <span className="rounded bg-brand-secondary-600/20 px-1.5 py-0.5 text-[10px] font-medium text-brand-secondary-300 light:text-brand-secondary-700">
+    <span className="shrink-0 rounded-sm bg-[var(--es-press)] px-1.5 text-xs leading-5 font-medium text-brand-main-400">
       OpenAI
     </span>
   )
 }
+
+/**
+ * The page's one row: back to the sessions list, the session's model and
+ * state, the runtime, and the session's actions. The title renders for real
+ * while the session loads.
+ */
+function SessionToolbar({
+  title,
+  meta,
+  children,
+}: {
+  title?: string
+  meta?: string
+  children?: ReactNode
+}) {
+  return (
+    <PageToolbar>
+      <div className="flex min-w-0 flex-1 basis-0 items-center gap-2">
+        <DetailHeading
+          backTo="/deployments/agents"
+          backSearch={{ tab: 'sessions' }}
+          backLabel="Sessions"
+          title={title ?? 'Session'}
+          meta={meta}
+        />
+        <RuntimeBadge />
+      </div>
+      {children}
+    </PageToolbar>
+  )
+}
+
 function Failure({
   error,
   onRetry,
+  full = false,
 }: {
   error: unknown
   onRetry: () => unknown
+  /** The session itself could not load: said in the page's place. */
+  full?: boolean
 }) {
+  if (full)
+    return (
+      <div role="alert">
+        <ListEmpty
+          icon="lucide:triangle-alert"
+          title="Could not load this session"
+          action={
+            <Button variant="outline" onClick={() => onRetry()}>
+              Refresh
+            </Button>
+          }
+        >
+          {errorText(error)}
+        </ListEmpty>
+      </div>
+    )
   return (
     <div
       role="alert"
-      className="flex h-full items-center justify-center gap-3 p-6 text-sm text-danger"
+      className="flex items-center justify-between gap-3 rounded-md border border-danger-border bg-danger-surface px-3 py-2 text-sm text-danger"
     >
       <span>{errorText(error)}</span>
-      <Button size="sm" variant="ghost" onClick={() => onRetry()}>
+      <Button size="sm" variant="outline" className="h-7" onClick={() => onRetry()}>
         Refresh
       </Button>
     </div>

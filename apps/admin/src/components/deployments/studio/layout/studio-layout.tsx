@@ -72,7 +72,7 @@ export function StudioLayout({ previewVersion = null }: StudioLayoutProps) {
                     </div>
                 </ResizablePanel>
                 <ResizableHandle />
-                <ResizablePanel defaultSize={30} minSize={20} maxSize={50} className="border-l border-brand-main-700">
+                <ResizablePanel defaultSize={30} minSize={20} maxSize={50} className="border-l border-[var(--es-edge)]">
                     <ChatPanelContent layout="right" />
                 </ResizablePanel>
             </ResizablePanelGroup>
