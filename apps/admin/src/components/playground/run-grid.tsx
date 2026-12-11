@@ -3,24 +3,22 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { ui } from '@everstack/ui'
+import { Button, Textarea } from '@everstack/ui/components'
+import { SkelBlock, SkelRows } from '@everstack/ui/rows'
+import { cn } from '@everstack/utils/functions/cn'
 import {
     Activity,
-    AlertTriangle,
-    BarChart3,
     ChevronLeft,
     ChevronRight,
     Clock3,
     Database,
     FileText,
-    GitCompare,
     LayoutPanelTop,
     ListTree,
-    ListFilter,
     MessageSquare,
     Play,
     Plus,
     Square,
-    Table2,
     ThumbsDown,
     ThumbsUp,
     Trash2,
@@ -47,6 +45,10 @@ import { categoryTimelineColors, categoryLabels } from '@/utils/span-display-hel
 import type { SpanCategory } from '@/utils/traces-common'
 import { getSpanDisplayConfig } from '@/utils/span-title-name-map'
 import { timelineStatusColors, type ChartMode, type TimelineColor } from '@/components/traces/trace-viz'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { PageViews, type PageView } from '@/components/layout/shell/page-views'
+import { QUIET_BUTTON, QUIET_ICON_BUTTON, QuietIconButton } from '@/components/layout/shell/toolbar-controls'
+import { replayMask } from '@/lib/replay-privacy'
 import { ScorerPicker } from './scorer-picker'
 
 const {
@@ -66,12 +68,17 @@ type RunGridProps = {
 
 const IDLE_CELL_VIEW: CellState = { status: 'idle', text: '' }
 
-const VIEWS: Array<{ id: ResultView; label: string; icon: typeof BarChart3 }> = [
-    { id: 'summary', label: 'Summary', icon: BarChart3 },
-    { id: 'grid', label: 'Grid', icon: Table2 },
-    { id: 'failures', label: 'Failures', icon: ListFilter },
-    { id: 'diff', label: 'Diff', icon: GitCompare },
-]
+/** An inline link: quiet text with a hairline underline, as on the other console pages. */
+const LINK =
+    'text-brand-main-200 underline decoration-[var(--es-edge-strong)] underline-offset-4 transition-colors hover:text-brand-main-50'
+
+/** A table's header row and its sticky head, on the frame's own surface. */
+const THEAD = 'sticky top-0 z-10 bg-[var(--es-raised-bg)]'
+const HEAD_ROW = 'border-b border-[var(--es-edge)] text-left text-xs text-brand-main-400'
+const BODY_ROW = 'border-b border-[var(--es-edge)]'
+
+/** The caret after text that is still streaming in: still, in the ink's quiet tier. */
+const CARET = 'ml-0.5 inline-block h-3.5 w-1.5 bg-brand-main-300 align-text-bottom'
 
 const ROW_LAYOUTS: Array<{ id: RowDrawerLayout; label: string; icon: typeof ListTree }> = [
     { id: 'trace', label: 'Trace layout', icon: ListTree },
@@ -119,10 +126,6 @@ function isFailure(cell: CellState) {
     return scoreEntries(cell.scores).some(([, value]) => scoreFailed(value))
 }
 
-function hasPositiveScore(cell: CellState) {
-    return scoreEntries(cell.scores).some(([, value]) => scorePassed(value))
-}
-
 function formatDuration(ms?: number) {
     if (ms === undefined) return 'Pending'
     if (ms < 1000) return `${ms} ms`
@@ -132,7 +135,6 @@ function formatDuration(ms?: number) {
 export function RunGrid({ focus = 'dataset' }: RunGridProps = {}) {
     const rows = usePlaygroundStore((s) => s.rows)
     const variants = usePlaygroundStore((s) => s.variants)
-    const datasetName = usePlaygroundStore((s) => s.datasetName)
     const addRow = usePlaygroundStore((s) => s.addRow)
 
     const cells = usePlaygroundRunStore((s) => s.cells)
@@ -190,78 +192,53 @@ export function RunGrid({ focus = 'dataset' }: RunGridProps = {}) {
         ? rows.findIndex((row) => row.id === selectedRowId)
         : -1
     const selectedRow = selectedRowIndex >= 0 ? rows[selectedRowIndex] : undefined
+    const views: PageView<ResultView>[] = [
+        { key: 'summary', label: 'Summary' },
+        { key: 'grid', label: 'Grid' },
+        {
+            key: 'failures',
+            label: 'Failures',
+            count: failureEntries.length,
+            countTone: failureEntries.length > 0 ? 'alert' : 'muted',
+        },
+        { key: 'diff', label: 'Diff' },
+    ]
 
     return (
         <section className="relative flex h-full min-h-0 flex-col overflow-hidden">
-            <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-brand-main-800 bg-brand-main-900/20 px-4 py-2">
-                <div className="flex items-center gap-3">
-                    {VIEWS.map(({ id, label, icon: Icon }) => (
-                        <button
-                            key={id}
-                            type="button"
-                            onClick={() => setView(id)}
-                            className={`inline-flex items-center gap-1.5 rounded px-2 py-1 text-xs transition-colors ${
-                                view === id
-                                    ? 'bg-brand-secondary-500/10 text-brand-secondary-200 ring-1 ring-brand-secondary-500/25'
-                                    : 'text-white/45 hover:bg-brand-main-800/70 hover:text-white light:text-black/45 light:hover:text-brand-main-50'
-                            }`}
-                        >
-                            <Icon className="h-3.5 w-3.5" />
-                            {label}
-                        </button>
-                    ))}
-                </div>
-
-                <div className="ml-auto flex flex-wrap items-center gap-3">
-                    <DatasetMenu />
-                    <ScorerPicker />
-                    <span className="text-xs text-white/35 light:text-black/35">
-                        {datasetName ?? 'No dataset'} · {rows.length} rows
-                    </span>
-                    <button
-                        type="button"
-                        onClick={addRow}
-                        className="inline-flex items-center gap-1 rounded border border-brand-main-700 bg-brand-main-950/20 px-2 py-1 text-xs text-white/65 transition-colors hover:border-brand-secondary-500/60 hover:text-white light:text-black/65 light:hover:text-brand-main-50"
-                    >
-                        <Plus className="h-3 w-3" />
-                        Row
+            <div className="flex min-h-11 shrink-0 flex-wrap items-center gap-2 border-b border-[var(--es-edge)] px-4 py-1.5">
+                <PageViews<ResultView> label="Results" value={view} onChange={setView} tabs={views} />
+                <span className="ml-auto" />
+                <DatasetMenu />
+                <ScorerPicker />
+                <span className="px-1 text-xs tabular-nums text-brand-main-400">
+                    {rows.length} {rows.length === 1 ? 'row' : 'rows'}
+                </span>
+                <button type="button" onClick={addRow} className={QUIET_BUTTON}>
+                    <Plus aria-hidden />
+                    Add row
+                </button>
+                {rows.length > 0 && (
+                    <button type="button" onClick={clearGrid} className={QUIET_BUTTON} title="Clear all cell results">
+                        <Trash2 aria-hidden />
+                        Clear
                     </button>
-                    {rows.length > 0 && (
-                        <button
-                            type="button"
-                            onClick={clearGrid}
-                            className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-white/35 transition-colors hover:bg-brand-main-800/70 hover:text-white/70 light:text-black/35 light:hover:text-black/70"
-                            title="Clear all cell results"
-                        >
-                            <Trash2 className="h-3 w-3" />
-                            Clear
-                        </button>
-                    )}
-                    {anyRunning ? (
-                        <button
-                            type="button"
-                            onClick={stopGrid}
-                            className="inline-flex items-center gap-1 rounded border border-danger-border bg-danger-surface px-2 py-1 text-xs text-danger transition-colors"
-                        >
-                            <Square className="h-3 w-3" />
-                            Stop
-                        </button>
-                    ) : (
-                        <button
-                            type="button"
-                            onClick={() => void runGrid(metadata)}
-                            disabled={!canRun}
-                            className="inline-flex items-center gap-1 rounded border border-brand-secondary-500/50 bg-brand-secondary-500/10 px-2 py-1 text-xs text-brand-secondary-200 transition-colors hover:text-brand-secondary-100 disabled:border-brand-main-800 disabled:bg-transparent disabled:text-white/25 light:disabled:text-black/25"
-                        >
-                            <Play className="h-3 w-3" />
-                            Run dataset
-                        </button>
-                    )}
-                </div>
+                )}
+                {anyRunning ? (
+                    <Button variant="destructive" className="h-7" onClick={stopGrid}>
+                        <Square aria-hidden />
+                        Stop
+                    </Button>
+                ) : (
+                    <Button variant="outline" className="h-7" onClick={() => void runGrid(metadata)} disabled={!canRun}>
+                        <Play aria-hidden />
+                        Run dataset
+                    </Button>
+                )}
             </div>
 
             {rows.length === 0 ? (
-                <EmptyDataset />
+                <EmptyDataset onAddRow={addRow} />
             ) : view === 'summary' ? (
                 <SummaryView
                     rows={rows}
@@ -339,51 +316,57 @@ function DatasetMenu() {
     return (
         <DropdownMenu>
             <DropdownMenuTrigger asChild>
-                <button
-                    type="button"
-                    className="inline-flex items-center gap-1.5 rounded border border-brand-main-700 bg-brand-main-950/20 px-2 py-1 text-xs text-white/65 transition-colors hover:border-brand-secondary-500/60 hover:text-white light:text-black/65 light:hover:text-brand-main-50"
-                >
-                    <Database className="h-3.5 w-3.5" />
-                    {datasetName ?? 'Dataset'}
+                <button type="button" className={cn(QUIET_BUTTON, 'max-w-56')}>
+                    <Database aria-hidden />
+                    <span className="truncate" {...replayMask}>
+                        {datasetName ?? 'Attach dataset'}
+                    </span>
                 </button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-60">
+            <DropdownMenuContent align="end" sideOffset={6} className="w-60">
                 {(datasets ?? []).length === 0 ? (
-                    <div className="px-2 py-2 text-xs text-white/40 light:text-black/40">No datasets yet</div>
+                    <div className="px-2 py-2 text-[13px] text-brand-main-400">No datasets yet</div>
                 ) : (
-                    (datasets ?? []).map((dataset) => (
-                        <DropdownMenuItem key={dataset.id} onSelect={() => setPendingId(dataset.id)}>
-                            {dataset.name}
-                        </DropdownMenuItem>
-                    ))
+                    <div {...replayMask}>
+                        {(datasets ?? []).map((dataset) => (
+                            <DropdownMenuItem
+                                key={dataset.id}
+                                className="text-[13px]"
+                                onSelect={() => setPendingId(dataset.id)}
+                            >
+                                <span className="truncate">{dataset.name}</span>
+                            </DropdownMenuItem>
+                        ))}
+                    </div>
                 )}
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
+                    className="gap-2 text-[13px]"
                     onSelect={() => {
                         clearDataset()
                         clearGrid()
                     }}
                 >
-                    <X className="mr-1.5 h-3 w-3" /> Clear dataset
+                    <X className="size-3.5 text-brand-main-400" aria-hidden /> Clear dataset
                 </DropdownMenuItem>
             </DropdownMenuContent>
         </DropdownMenu>
     )
 }
 
-function EmptyDataset() {
+function EmptyDataset({ onAddRow }: { onAddRow: () => void }) {
     return (
-        <div className="flex min-h-0 flex-1 items-center justify-center p-8 text-center">
-            <div className="max-w-sm">
-                <Database className="mx-auto mb-3 h-7 w-7 text-white/20 light:text-black/20" />
-                <div className="text-sm font-medium text-white/75 light:text-brand-main-50">
-                    No dataset rows attached
-                </div>
-                <div className="mt-1 text-xs leading-relaxed text-white/35 light:text-black/35">
-                    Attach a dataset or add a row to evaluate tasks across inputs.
-                </div>
-            </div>
-        </div>
+        <ListEmpty
+            icon="lucide:database"
+            title="No dataset rows yet"
+            action={
+                <Button variant="outline" onClick={onAddRow}>
+                    Add row
+                </Button>
+            }
+        >
+            Attach a dataset or add a row to evaluate tasks across inputs.
+        </ListEmpty>
     )
 }
 
@@ -427,20 +410,20 @@ function SummaryView({
     return (
         <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_320px] overflow-hidden">
             <div className="min-w-0 overflow-auto">
-                <div className="grid grid-cols-4 border-b border-brand-main-800">
+                <div className="grid grid-cols-4 border-b border-[var(--es-edge)]">
                     <MetricCell label="Completed" value={`${doneCount}/${total || 0}`} />
                     <MetricCell label="Running" value={String(inFlightCount)} />
                     <MetricCell label="Passes" value={String(passCount)} />
                     <MetricCell label="Avg latency" value={formatDuration(avgLatency)} />
                 </div>
                 <table className="w-full border-collapse text-sm">
-                    <thead className="sticky top-0 z-10 bg-brand-main-950">
-                        <tr className="border-b border-brand-main-800 text-left text-xs text-white/45 light:text-black/45">
-                            <th className="px-4 py-2 font-medium">Task</th>
-                            <th className="px-4 py-2 font-medium">Status</th>
-                            <th className="px-4 py-2 font-medium">Pass rate</th>
-                            <th className="px-4 py-2 font-medium">Latency</th>
-                            <th className="px-4 py-2 font-medium">Trace coverage</th>
+                    <thead className={THEAD}>
+                        <tr className={HEAD_ROW}>
+                            <th className="px-4 py-2 font-normal">Task</th>
+                            <th className="px-4 py-2 font-normal">Status</th>
+                            <th className="px-4 py-2 font-normal">Pass rate</th>
+                            <th className="px-4 py-2 font-normal">Latency</th>
+                            <th className="px-4 py-2 font-normal">Trace coverage</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -470,37 +453,37 @@ function SummaryView({
                             const traced = taskEntries.filter((cell) => cell.traceId)
 
                             return (
-                                <tr key={variant.id} className="border-b border-brand-main-800/70">
+                                <tr key={variant.id} className={BODY_ROW}>
                                     <td className="px-4 py-3">
                                         <div className="flex items-center gap-2">
-                                            <span className="text-xs font-semibold text-brand-secondary-300">
+                                            <span className="font-mono text-xs text-brand-main-400">
                                                 {taskLabel(index)}
                                             </span>
                                             <div className="min-w-0">
-                                                <div className="truncate text-sm text-white/85 light:text-brand-main-50">
+                                                <div className="truncate text-[13px] text-brand-main-50">
                                                     {variant.model || variant.type}
                                                 </div>
-                                                <div className="truncate text-xs text-white/35 light:text-black/35">
+                                                <div className="truncate text-xs text-brand-main-400">
                                                     {variant.type === 'prompt' ? 'Prompt task' : variant.type}
                                                 </div>
                                             </div>
                                         </div>
                                     </td>
-                                    <td className="px-4 py-3 text-xs text-white/60 light:text-black/60">
+                                    <td className="px-4 py-3 text-xs tabular-nums text-brand-main-200">
                                         {done.length}/{rows.length} done
                                         {failed.length > 0 && (
                                             <span className="ml-2 text-danger">{failed.length} fail</span>
                                         )}
                                     </td>
-                                    <td className="px-4 py-3 text-xs text-white/60 light:text-black/60">
+                                    <td className="px-4 py-3 text-xs tabular-nums text-brand-main-200">
                                         {scored.length
                                             ? `${Math.round((passed.length / scored.length) * 100)}%`
                                             : 'No scores'}
                                     </td>
-                                    <td className="px-4 py-3 text-xs text-white/60 light:text-black/60">
+                                    <td className="px-4 py-3 text-xs tabular-nums text-brand-main-200">
                                         {formatDuration(latency)}
                                     </td>
-                                    <td className="px-4 py-3 text-xs text-white/60 light:text-black/60">
+                                    <td className="px-4 py-3 text-xs tabular-nums text-brand-main-200">
                                         {traced.length}/{rows.length}
                                     </td>
                                 </tr>
@@ -510,16 +493,16 @@ function SummaryView({
                 </table>
             </div>
 
-            <aside className="min-h-0 overflow-auto border-l border-brand-main-800">
-                <div className="border-b border-brand-main-800 px-4 py-2 text-xs font-medium text-white/60 light:text-black/60">
+            <aside className="min-h-0 overflow-auto border-l border-[var(--es-edge)]">
+                <h3 className="border-b border-[var(--es-edge)] px-4 py-2 text-xs font-medium text-brand-main-300">
                     Failure stream
-                </div>
+                </h3>
                 {failureEntries.length === 0 ? (
-                    <div className="px-4 py-5 text-xs leading-relaxed text-white/35 light:text-black/35">
+                    <p className="px-4 py-5 text-xs leading-relaxed text-brand-main-400">
                         No failing cells recorded for this run.
-                    </div>
+                    </p>
                 ) : (
-                    <div className="divide-y divide-brand-main-800/70">
+                    <div className="divide-y divide-[var(--es-edge)]">
                         {failureEntries.slice(0, 12).map((entry) => (
                             <FailureItem
                                 key={`${entry.row.id}:${entry.variant.id}`}
@@ -536,13 +519,9 @@ function SummaryView({
 
 function MetricCell({ label, value }: { label: string; value: string }) {
     return (
-        <div className="border-r border-brand-main-800 px-4 py-3 last:border-r-0">
-            <div className="text-[10px] uppercase tracking-wide text-white/35 light:text-black/35">
-                {label}
-            </div>
-            <div className="mt-1 text-lg font-semibold text-white/85 light:text-brand-main-50">
-                {value}
-            </div>
+        <div className="border-r border-[var(--es-edge)] px-4 py-3 last:border-r-0">
+            <div className="text-xs text-brand-main-400">{label}</div>
+            <div className="mt-1 text-lg font-medium tabular-nums text-brand-main-50">{value}</div>
         </div>
     )
 }
@@ -562,18 +541,16 @@ function GridView({
     return (
         <div className="min-h-0 flex-1 overflow-auto">
             <table className="w-full min-w-[760px] border-collapse text-sm">
-                <thead className="sticky top-0 z-10 bg-brand-main-950">
-                    <tr className="border-b border-brand-main-800 text-left text-xs text-white/45 light:text-black/45">
-                        <th className="w-[300px] px-4 py-2 font-medium">Input</th>
+                <thead className={THEAD}>
+                    <tr className={HEAD_ROW}>
+                        <th className="w-[300px] px-4 py-2 font-normal">Input</th>
                         {variants.map((variant, index) => (
                             <th
                                 key={variant.id}
-                                className="min-w-[240px] border-l border-brand-main-800 px-4 py-2 font-medium"
+                                className="min-w-[240px] border-l border-[var(--es-edge)] px-4 py-2 font-normal"
                             >
-                                <span className="text-brand-secondary-300">{taskLabel(index)}</span>
-                                <span className="ml-2 text-white/65 light:text-black/65">
-                                    {variant.model || variant.type}
-                                </span>
+                                <span className="font-mono">{taskLabel(index)}</span>
+                                <span className="ml-2 text-brand-main-200">{variant.model || variant.type}</span>
                             </th>
                         ))}
                     </tr>
@@ -583,11 +560,11 @@ function GridView({
                         <tr
                             key={row.id}
                             onClick={() => onOpenRow(row.id)}
-                            className="group cursor-pointer border-b border-brand-main-800/70 align-top hover:bg-brand-main-900/35"
+                            className={cn(BODY_ROW, 'group cursor-pointer align-top transition-colors hover:bg-[var(--es-hover)]')}
                         >
                             <td className="w-[300px] px-4 py-3">
                                 <div className="flex items-start gap-2">
-                                    <span className="pt-1 text-xs tabular-nums text-white/25 light:text-black/25">
+                                    <span className="pt-0.5 font-mono text-xs tabular-nums text-brand-main-450">
                                         {rowIndex + 1}
                                     </span>
                                     <textarea
@@ -595,8 +572,8 @@ function GridView({
                                         onChange={(event) => setRowInput(row.id, event.target.value)}
                                         onClick={(event) => event.stopPropagation()}
                                         rows={2}
-                                        placeholder="Row input…"
-                                        className="min-h-[2.5rem] flex-1 resize-y bg-transparent text-xs leading-relaxed text-white/85 outline-none placeholder:text-white/25 light:text-black/85 light:placeholder:text-black/25"
+                                        placeholder="Row input"
+                                        className="min-h-10 flex-1 resize-y bg-transparent text-xs leading-relaxed text-brand-main-100 outline-none placeholder:text-brand-main-450"
                                     />
                                     <button
                                         type="button"
@@ -604,17 +581,20 @@ function GridView({
                                             event.stopPropagation()
                                             removeRow(row.id)
                                         }}
-                                        className="pt-1 text-white/0 transition-colors group-hover:text-white/35 hover:!text-danger light:text-black/0 light:group-hover:text-black/35"
+                                        className={cn(
+                                            QUIET_ICON_BUTTON,
+                                            'size-6 opacity-0 group-hover:opacity-100 focus-visible:opacity-100',
+                                        )}
                                         aria-label="Remove row"
                                     >
-                                        <X className="h-3 w-3" />
+                                        <X className="size-3.5" />
                                     </button>
                                 </div>
                             </td>
                             {variants.map((variant) => (
                                 <td
                                     key={variant.id}
-                                    className="min-w-[240px] border-l border-brand-main-800 px-4 py-3"
+                                    className="min-w-[240px] border-l border-[var(--es-edge)] px-4 py-3"
                                 >
                                     <CellView rowId={row.id} variant={variant} />
                                 </td>
@@ -641,21 +621,12 @@ function FailuresView({
     onOpenRow: (rowId: string) => void
 }) {
     if (failureEntries.length === 0) {
-        return (
-            <div className="flex min-h-0 flex-1 items-center justify-center p-8 text-center">
-                <div>
-                    <AlertTriangle className="mx-auto mb-3 h-7 w-7 text-white/20 light:text-black/20" />
-                    <div className="text-sm font-medium text-white/75 light:text-brand-main-50">
-                        No failures in the current results
-                    </div>
-                </div>
-            </div>
-        )
+        return <ListEmpty icon="lucide:circle-check" title="No failures in the current results" />
     }
 
     return (
         <div className="min-h-0 flex-1 overflow-auto">
-            <div className="divide-y divide-brand-main-800/70">
+            <div className="divide-y divide-[var(--es-edge)]">
                 {failureEntries.map((entry) => (
                     <FailureItem
                         key={`${entry.row.id}:${entry.variant.id}`}
@@ -692,20 +663,19 @@ function FailureItem({
         <button
             type="button"
             onClick={() => onOpenRow?.(entry.row.id)}
-            className={`block w-full text-left transition-colors hover:bg-brand-main-900/35 ${
-                wide ? 'px-4 py-3' : 'px-4 py-3'
-            }`}
+            className={cn(
+                'block w-full px-4 py-3 text-left outline-none transition-colors hover:bg-[var(--es-hover)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--es-focus)]',
+                wide && 'md:px-6',
+            )}
         >
             <div className="flex items-center gap-2 text-xs">
-                <span className="font-semibold text-brand-secondary-300">
-                    {taskLabel(entry.variantIndex)}
-                </span>
-                <span className="text-white/65 light:text-black/65">Row {entry.rowIndex + 1}</span>
+                <span className="font-mono text-brand-main-400">{taskLabel(entry.variantIndex)}</span>
+                <span className="text-brand-main-200">Row {entry.rowIndex + 1}</span>
                 <span className="ml-auto text-danger">
                     {entry.cell.status === 'error' ? 'Error' : 'Failed score'}
                 </span>
             </div>
-            <div className="mt-2 line-clamp-2 text-xs leading-relaxed text-white/50 light:text-black/50">
+            <div className="mt-2 line-clamp-2 text-xs leading-relaxed text-brand-main-300" {...replayMask}>
                 {entry.cell.error || scoreText || entry.cell.text || entry.row.input}
             </div>
             {entry.cell.traceId && (
@@ -713,7 +683,7 @@ function FailureItem({
                     to="/observability/traces"
                     search={(params: Record<string, unknown>) => ({ ...params, trace: entry.cell.traceId })}
                     onClick={(event) => event.stopPropagation()}
-                    className="mt-2 inline-flex text-xs text-brand-secondary-300 hover:text-brand-secondary-200"
+                    className={cn(LINK, 'mt-2 inline-flex text-xs')}
                 >
                     View trace
                 </Link>
@@ -737,29 +707,22 @@ function DiffView({
     const compare = variants[1]
 
     if (!base || !compare) {
-        return (
-            <div className="flex min-h-0 flex-1 items-center justify-center p-8 text-center">
-                <div className="max-w-sm">
-                    <GitCompare className="mx-auto mb-3 h-7 w-7 text-white/20 light:text-black/20" />
-                    <div className="text-sm font-medium text-white/75 light:text-brand-main-50">
-                        Add a second task to compare outputs
-                    </div>
-                </div>
-            </div>
-        )
+        return <ListEmpty icon="lucide:git-compare" title="Add a second task to compare outputs" />
     }
 
     return (
         <div className="min-h-0 flex-1 overflow-auto">
             <table className="w-full min-w-[760px] border-collapse text-sm">
-                <thead className="sticky top-0 z-10 bg-brand-main-950">
-                    <tr className="border-b border-brand-main-800 text-left text-xs text-white/45 light:text-black/45">
-                        <th className="w-[240px] px-4 py-2 font-medium">Input</th>
-                        <th className="border-l border-brand-main-800 px-4 py-2 font-medium">
-                            {taskLabel(0)} · {base.model || base.type}
+                <thead className={THEAD}>
+                    <tr className={HEAD_ROW}>
+                        <th className="w-[240px] px-4 py-2 font-normal">Input</th>
+                        <th className="border-l border-[var(--es-edge)] px-4 py-2 font-normal">
+                            <span className="font-mono">{taskLabel(0)}</span>
+                            <span className="ml-2 text-brand-main-200">{base.model || base.type}</span>
                         </th>
-                        <th className="border-l border-brand-main-800 px-4 py-2 font-medium">
-                            {taskLabel(1)} · {compare.model || compare.type}
+                        <th className="border-l border-[var(--es-edge)] px-4 py-2 font-normal">
+                            <span className="font-mono">{taskLabel(1)}</span>
+                            <span className="ml-2 text-brand-main-200">{compare.model || compare.type}</span>
                         </th>
                     </tr>
                 </thead>
@@ -771,20 +734,20 @@ function DiffView({
                             <tr
                                 key={row.id}
                                 onClick={() => onOpenRow(row.id)}
-                                className="cursor-pointer border-b border-brand-main-800/70 align-top hover:bg-brand-main-900/35"
+                                className={cn(BODY_ROW, 'cursor-pointer align-top transition-colors hover:bg-[var(--es-hover)]')}
                             >
                                 <td className="w-[240px] px-4 py-3">
-                                    <div className="text-xs tabular-nums text-white/25 light:text-black/25">
+                                    <div className="font-mono text-xs tabular-nums text-brand-main-450">
                                         Row {rowIndex + 1}
                                     </div>
-                                    <div className="mt-1 text-xs leading-relaxed text-white/65 light:text-black/65">
+                                    <div className="mt-1 text-xs leading-relaxed text-brand-main-200" {...replayMask}>
                                         {row.input || 'Empty input'}
                                     </div>
                                 </td>
-                                <td className="border-l border-brand-main-800 px-4 py-3">
+                                <td className="border-l border-[var(--es-edge)] px-4 py-3">
                                     <DiffOutput cell={baseCell} />
                                 </td>
-                                <td className="border-l border-brand-main-800 px-4 py-3">
+                                <td className="border-l border-[var(--es-edge)] px-4 py-3">
                                     <DiffOutput cell={compareCell} />
                                 </td>
                             </tr>
@@ -798,24 +761,24 @@ function DiffView({
 
 function DiffOutput({ cell }: { cell: CellState }) {
     if (cell.status === 'idle') {
-        return <span className="text-xs text-white/25 light:text-black/25">Not run</span>
+        return <span className="text-xs text-brand-main-450">Not run</span>
     }
     if (cell.status === 'queued') {
-        return <span className="text-xs text-white/35 light:text-black/35">Queued</span>
+        return <span className="text-xs text-brand-main-400">Queued</span>
     }
     if (cell.status === 'running' || cell.status === 'scoring') {
-        return <span className="text-xs text-brand-secondary-300">Running</span>
+        return <span className="text-xs text-brand-main-300">Running</span>
     }
     if (cell.status === 'error') {
         return <span className="text-xs text-danger">{cell.error ?? 'Error'}</span>
     }
     if (cell.status === 'aborted') {
-        return <span className="text-xs text-white/35 light:text-black/35">Stopped</span>
+        return <span className="text-xs text-brand-main-400">Stopped</span>
     }
 
     return (
         <div className="space-y-2">
-            <div className="whitespace-pre-wrap text-xs leading-relaxed text-white/85 light:text-black/85">
+            <div className="whitespace-pre-wrap text-xs leading-relaxed text-brand-main-100" {...replayMask}>
                 {cell.text || 'Empty output'}
             </div>
             <ScoreMarks scores={cell.scores} />
@@ -866,48 +829,30 @@ function RowDetailDrawer({
     }
 
     return (
-        <div className="fixed inset-x-3 bottom-3 top-12 z-50 flex flex-col overflow-hidden rounded-md border border-brand-main-700 bg-brand-main-950 shadow-[0_24px_80px_rgba(0,0,0,0.55)]">
-            <div className="flex h-11 shrink-0 items-center gap-2 border-b border-brand-main-800 bg-brand-main-900/40 px-3">
-                <button
-                    type="button"
+        <div className="fixed inset-x-3 bottom-3 top-12 z-50 flex flex-col overflow-hidden rounded-xl bg-[var(--es-raised-bg)] shadow-[var(--es-shadow-overlay)]">
+            <div className="flex h-11 shrink-0 items-center gap-1 border-b border-[var(--es-edge)] pr-2 pl-2">
+                <QuietIconButton
+                    label="Previous row"
+                    icon={<ChevronLeft className="size-4" />}
                     onClick={onPrevious}
                     disabled={rowIndex <= 0}
-                    className="p-1 text-white/45 transition-colors hover:text-white disabled:text-white/15 light:text-black/45 light:hover:text-brand-main-50 light:disabled:text-black/15"
-                    aria-label="Previous row"
-                >
-                    <ChevronLeft className="h-4 w-4" />
-                </button>
-                <button
-                    type="button"
+                />
+                <QuietIconButton
+                    label="Next row"
+                    icon={<ChevronRight className="size-4" />}
                     onClick={onNext}
                     disabled={rowIndex >= rowCount - 1}
-                    className="p-1 text-white/45 transition-colors hover:text-white disabled:text-white/15 light:text-black/45 light:hover:text-brand-main-50 light:disabled:text-black/15"
-                    aria-label="Next row"
-                >
-                    <ChevronRight className="h-4 w-4" />
-                </button>
-                <div className="text-sm font-semibold text-white light:text-brand-main-50">
+                />
+                <h2 className="px-1 text-[13px] font-medium tabular-nums text-brand-main-50">
                     Row {rowIndex + 1} of {rowCount}
-                </div>
+                </h2>
                 <LayoutMenu layout={layout} onLayoutChange={onLayoutChange} />
-                <div className="ml-auto flex items-center gap-3">
-                    <button
-                        type="button"
-                        onClick={() => void runRow()}
-                        disabled={running}
-                        className="inline-flex items-center gap-1.5 rounded border border-brand-secondary-500/50 bg-brand-secondary-500/10 px-2 py-1 text-xs text-brand-secondary-200 transition-colors hover:text-brand-secondary-100 disabled:border-brand-main-800 disabled:bg-transparent disabled:text-white/25"
-                    >
-                        <Play className="h-3.5 w-3.5" />
+                <div className="ml-auto flex items-center gap-1">
+                    <Button variant="outline" className="h-7" onClick={() => void runRow()} disabled={running}>
+                        <Play aria-hidden />
                         {running ? 'Running' : 'Run row'}
-                    </button>
-                    <button
-                        type="button"
-                        onClick={onClose}
-                        className="p-1 text-white/45 transition-colors hover:text-white light:text-black/45 light:hover:text-brand-main-50"
-                        aria-label="Close row detail"
-                    >
-                        <X className="h-4 w-4" />
-                    </button>
+                    </Button>
+                    <QuietIconButton label="Close row detail" icon={<X className="size-4" />} onClick={onClose} />
                 </div>
             </div>
 
@@ -953,24 +898,21 @@ function LayoutMenu({
     return (
         <DropdownMenu>
             <DropdownMenuTrigger asChild>
-                <button
-                    type="button"
-                    className="ml-2 inline-flex items-center gap-1.5 rounded border border-brand-main-700 bg-brand-main-950/20 px-2 py-1 text-xs text-white/60 transition-colors hover:border-brand-secondary-500/60 hover:text-white light:text-black/60 light:hover:text-brand-main-50"
-                >
-                    <Icon className="h-3.5 w-3.5" />
+                <button type="button" className={cn(QUIET_BUTTON, 'ml-1')}>
+                    <Icon aria-hidden />
                     {active.label}
                 </button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-44">
+            <DropdownMenuContent align="start" sideOffset={6} className="w-44">
                 {ROW_LAYOUTS.map(({ id, label, icon: MenuIcon }) => (
-                    <DropdownMenuItem key={id} onSelect={() => onLayoutChange(id)}>
-                        <MenuIcon className="mr-2 h-3.5 w-3.5" />
+                    <DropdownMenuItem key={id} className="gap-2 text-[13px]" onSelect={() => onLayoutChange(id)}>
+                        <MenuIcon className="size-3.5 text-brand-main-400" aria-hidden />
                         {label}
                     </DropdownMenuItem>
                 ))}
                 <DropdownMenuSeparator />
-                <DropdownMenuItem disabled>Thread</DropdownMenuItem>
-                <DropdownMenuItem disabled>Views</DropdownMenuItem>
+                <DropdownMenuItem disabled className="text-[13px]">Thread</DropdownMenuItem>
+                <DropdownMenuItem disabled className="text-[13px]">Views</DropdownMenuItem>
             </DropdownMenuContent>
         </DropdownMenu>
     )
@@ -982,13 +924,11 @@ function RowEditor({ row, rowIndex }: { row: GridRow; rowIndex: number }) {
     const setRowMetadata = usePlaygroundStore((s) => s.setRowMetadata)
 
     return (
-        <aside className="min-h-0 overflow-auto border-r border-brand-main-800">
-            <div className="border-b border-brand-main-800 px-3 py-3">
-                <div className="text-[10px] uppercase tracking-wide text-white/35 light:text-black/35">
-                    Edit dataset row
-                </div>
-            </div>
-            <div className="space-y-4 px-3 py-3">
+        <aside className="min-h-0 overflow-auto border-r border-[var(--es-edge)]">
+            <h3 className="border-b border-[var(--es-edge)] px-4 py-3 text-xs font-medium text-brand-main-300">
+                Edit dataset row
+            </h3>
+            <div className="space-y-4 px-4 py-3">
                 <DatasetTextArea
                     label="Input"
                     value={row.input}
@@ -1010,7 +950,7 @@ function RowEditor({ row, rowIndex }: { row: GridRow; rowIndex: number }) {
                 />
                 <section className="space-y-2">
                     <DrawerSectionTitle icon={Activity}>Activity</DrawerSectionTitle>
-                    <div className="border-l border-brand-main-700 pl-3 text-xs leading-relaxed text-white/40 light:text-black/40">
+                    <div className="border-l border-[var(--es-edge-strong)] pl-3 text-xs leading-relaxed text-brand-main-400">
                         Row {rowIndex + 1} opened in playground.
                         {row.datasetItemId && (
                             <div className="mt-1 truncate">Dataset item {row.datasetItemId}</div>
@@ -1022,7 +962,7 @@ function RowEditor({ row, rowIndex }: { row: GridRow; rowIndex: number }) {
                                     ...params,
                                     trace: row.sourceTraceId,
                                 })}
-                                className="mt-1 block truncate text-brand-secondary-300 hover:text-brand-secondary-200"
+                                className={cn(LINK, 'mt-1 block truncate')}
                             >
                                 Source trace {row.sourceTraceId.slice(0, 12)}
                             </Link>
@@ -1049,15 +989,13 @@ function DatasetTextArea({
 }) {
     return (
         <label className="block">
-            <div className="mb-1.5 text-[10px] uppercase tracking-wide text-white/35 light:text-black/35">
-                {label}
-            </div>
-            <textarea
+            <div className="mb-1.5 text-xs text-brand-main-400">{label}</div>
+            <Textarea
                 value={value}
                 rows={rows}
                 placeholder={placeholder}
                 onChange={(event) => onChange(event.target.value)}
-                className="w-full resize-y rounded border border-brand-main-800 bg-brand-main-900/25 px-2 py-2 text-xs leading-relaxed text-white/80 outline-none placeholder:text-white/25 focus:border-brand-secondary-500/60 light:text-black/80 light:placeholder:text-black/25"
+                className="min-h-0 resize-y px-2 py-2 text-xs leading-relaxed text-brand-main-100 [field-sizing:fixed] md:text-xs"
             />
         </label>
     )
@@ -1075,11 +1013,11 @@ function TraceRail({
     const totalTraces = rowCells.filter(({ cell }) => cell.traceId).length
 
     return (
-        <aside className="min-h-0 overflow-auto border-r border-brand-main-800 px-3 py-3">
+        <aside className="min-h-0 overflow-auto border-r border-[var(--es-edge)] px-3 py-3">
             <div className="mb-3 flex items-center justify-between gap-2">
                 <DrawerSectionTitle icon={ListTree}>Traces</DrawerSectionTitle>
-                <span className="text-[10px] text-white/30 light:text-black/30">
-                    {totalTraces} traces
+                <span className="text-[11px] tabular-nums text-brand-main-450">
+                    {totalTraces} {totalTraces === 1 ? 'trace' : 'traces'}
                 </span>
             </div>
             <div className="space-y-2.5">
@@ -1118,14 +1056,14 @@ function TraceRailItem({
     const rootConfig = rootSpan ? getSpanDisplayConfig(rootSpan) : undefined
 
     return (
-        <div className="rounded border border-brand-main-800 bg-brand-main-900/25 p-2">
+        <div className="rounded-lg bg-[var(--es-control-bg)] p-2 shadow-[inset_0_0_0_0.5px_var(--es-edge)]">
             <div className="flex items-start gap-2">
-                <span className={`mt-1 h-2 w-2 shrink-0 rounded-full ${taskDotClass(variantIndex)}`} />
+                <span className="font-mono text-xs text-brand-main-400">{taskLabel(variantIndex)}</span>
                 <div className="min-w-0 flex-1">
-                    <div className="truncate text-xs font-medium text-white/75 light:text-brand-main-50">
-                        {taskLabel(variantIndex)} · {rootConfig?.title ?? (variant.model || variant.type)}
+                    <div className="truncate text-xs font-medium text-brand-main-50">
+                        {rootConfig?.title ?? (variant.model || variant.type)}
                     </div>
-                    <div className="mt-0.5 truncate text-[10px] text-white/35 light:text-black/35">
+                    <div className="mt-0.5 truncate text-[11px] text-brand-main-400">
                         {cell.traceId
                             ? `${traceQuery.isLoading ? 'Loading' : spans.length} spans · ${cell.traceId.slice(0, 12)}`
                             : cell.status === 'idle'
@@ -1137,18 +1075,18 @@ function TraceRailItem({
                     <Link
                         to="/observability/traces"
                         search={(params: Record<string, unknown>) => ({ ...params, trace: cell.traceId })}
-                        className="shrink-0 text-[10px] text-brand-secondary-300 hover:text-brand-secondary-200"
+                        className={cn(LINK, 'shrink-0 text-[11px]')}
                     >
                         Open
                     </Link>
                 )}
             </div>
             {traceQuery.isLoading ? (
-                <div className="mt-2 h-8 rounded bg-brand-main-950/50" />
+                <SkelBlock className="mt-2 h-8" />
             ) : spans.length > 0 ? (
                 <MiniTraceWaterfall spans={spans} />
             ) : (
-                <div className="mt-2 text-[10px] leading-relaxed text-white/30 light:text-black/30">
+                <div className="mt-2 text-[11px] leading-relaxed text-brand-main-450">
                     {cell.traceId ? 'Trace returned no spans yet.' : 'Run this row to collect a trace.'}
                 </div>
             )}
@@ -1178,25 +1116,21 @@ function TaskResultPane({
     const spans = spansQuery.data ?? []
 
     return (
-        <section className="min-h-0 overflow-auto border-r border-brand-main-800 px-3 py-3 last:border-r-0">
+        <section className="min-h-0 overflow-auto border-r border-[var(--es-edge)] px-3 py-3 last:border-r-0">
             <div className="mb-3 flex items-start justify-between gap-3">
                 <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                        <span className={`h-2 w-2 rounded-full ${taskDotClass(variantIndex)}`} />
-                        <span className="truncate text-sm font-semibold text-white light:text-brand-main-50">
+                        <span className="font-mono text-xs text-brand-main-400">{taskLabel(variantIndex)}</span>
+                        <span className="truncate text-[13px] font-medium text-brand-main-50">
                             {variant.model || variant.type}
                         </span>
                     </div>
-                    <div className="mt-0.5 text-[10px] text-white/35 light:text-black/35">
+                    <div className="mt-0.5 text-[11px] text-brand-main-400">
                         {variantIndex === 0 ? 'Base' : 'Comparison'}
                     </div>
                 </div>
-                <button
-                    type="button"
-                    className="p-1 text-white/35 transition-colors hover:text-brand-secondary-300"
-                    title="Run this task for the selected row"
-                >
-                    <Play className="h-3.5 w-3.5" />
+                <button type="button" className={QUIET_ICON_BUTTON} title="Run this task for the selected row">
+                    <Play className="size-3.5" />
                 </button>
             </div>
 
@@ -1229,7 +1163,7 @@ function TracePanel({
     return (
         <div className="space-y-4">
             <section className="space-y-2">
-                <div className="flex items-center justify-between gap-2 border-b border-brand-main-800 pb-1">
+                <div className="flex items-center justify-between gap-2 border-b border-[var(--es-edge)] pb-1">
                     <DrawerSectionTitle icon={MessageSquare}>eval</DrawerSectionTitle>
                     {cell.traceId && (
                         <Link
@@ -1238,13 +1172,13 @@ function TracePanel({
                                 ...params,
                                 trace: cell.traceId,
                             })}
-                            className="text-[10px] text-brand-secondary-300 hover:text-brand-secondary-200"
+                            className={cn(LINK, 'text-[11px]')}
                         >
                             Open trace
                         </Link>
                     )}
                 </div>
-                <div className="flex items-center gap-3 text-[10px] text-white/35 light:text-black/35">
+                <div className="flex items-center gap-3 text-[11px] text-brand-main-400">
                     <span>Messages</span>
                     <span>Details</span>
                     <span>Raw</span>
@@ -1253,20 +1187,20 @@ function TracePanel({
 
             <section className="space-y-2">
                 <DrawerSectionTitle icon={ThumbsUp}>Annotations</DrawerSectionTitle>
-                <div className="text-xs text-white/45 light:text-black/45">Rate this span&apos;s output quality</div>
-                <div className="flex items-center gap-2">
-                    <button type="button" className="text-white/45 hover:text-success">
-                        <ThumbsUp className="h-3.5 w-3.5" />
+                <div className="text-xs text-brand-main-300">Rate this span&apos;s output quality</div>
+                <div className="flex items-center gap-1">
+                    <button type="button" aria-label="Good output" className={QUIET_ICON_BUTTON}>
+                        <ThumbsUp className="size-3.5" />
                     </button>
-                    <button type="button" className="text-white/45 hover:text-danger">
-                        <ThumbsDown className="h-3.5 w-3.5" />
+                    <button type="button" aria-label="Bad output" className={QUIET_ICON_BUTTON}>
+                        <ThumbsDown className="size-3.5" />
                     </button>
                 </div>
             </section>
 
             <section className="space-y-2">
                 <DrawerSectionTitle icon={FileText}>Input</DrawerSectionTitle>
-                <div className="whitespace-pre-wrap text-xs leading-relaxed text-white/60 light:text-black/60">
+                <div className="whitespace-pre-wrap text-xs leading-relaxed text-brand-main-200" {...replayMask}>
                     {row.input || 'Empty input'}
                 </div>
             </section>
@@ -1279,11 +1213,11 @@ function TracePanel({
             <section className="space-y-2">
                 <DrawerSectionTitle icon={ListTree}>Trace waterfall</DrawerSectionTitle>
                 {spansLoading ? (
-                    <div className="h-28 rounded border border-brand-main-800 bg-brand-main-900/20" />
+                    <SpanSkeleton count={4} />
                 ) : spans.length > 0 ? (
                     <TraceWaterfall spans={spans} compact />
                 ) : (
-                    <div className="text-xs text-white/35 light:text-black/35">
+                    <div className="text-xs text-brand-main-400">
                         {cell.traceId ? 'No spans returned for this trace yet.' : 'Run this cell to capture a trace.'}
                     </div>
                 )}
@@ -1303,18 +1237,18 @@ function TimelinePanel({
 }) {
     return (
         <div className="space-y-3">
-            <div className="border-b border-brand-main-800 pb-2">
+            <div className="border-b border-[var(--es-edge)] pb-2">
                 <DrawerSectionTitle icon={Clock3}>Trace timeline</DrawerSectionTitle>
-                <div className="mt-1 text-[10px] text-white/35 light:text-black/35">
+                <div className="mt-1 text-[11px] text-brand-main-400">
                     {cell.traceId ? `Trace ${cell.traceId.slice(0, 12)}` : 'No trace captured'}
                 </div>
             </div>
             {spansLoading ? (
-                <div className="h-36 rounded border border-brand-main-800 bg-brand-main-900/20" />
+                <SpanSkeleton count={6} />
             ) : spans.length > 0 ? (
                 <TraceWaterfall spans={spans} />
             ) : (
-                <div className="rounded border border-brand-main-800 bg-brand-main-900/20 px-3 py-4 text-xs leading-relaxed text-white/35 light:text-black/35">
+                <div className={cn(WELL, 'px-3 py-4 text-xs leading-relaxed text-brand-main-400')}>
                     {cell.traceId ? 'No spans returned for this trace yet.' : 'Run this cell to capture trace spans.'}
                 </div>
             )}
@@ -1334,7 +1268,7 @@ function TraceWaterfall({ spans, compact = false }: { spans: Span[]; compact?: b
     const rows = useMemo(() => buildWaterfallRows(spans), [spans])
     if (rows.length === 0) {
         return (
-            <div className="rounded border border-brand-main-800 bg-brand-main-900/20 px-3 py-4 text-xs text-white/35 light:text-black/35">
+            <div className={cn(WELL, 'px-3 py-4 text-xs text-brand-main-400')}>
                 No trace spans available.
             </div>
         )
@@ -1346,13 +1280,13 @@ function TraceWaterfall({ spans, compact = false }: { spans: Span[]; compact?: b
     const visibleRows = compact ? rows.slice(0, 8) : rows
 
     return (
-        <div className="overflow-hidden rounded border border-brand-main-800 bg-brand-main-900/20">
-            <div className="grid grid-cols-[minmax(115px,40%)_minmax(120px,1fr)_54px] border-b border-brand-main-800 bg-brand-main-950/30 px-2 py-1.5 text-[10px] uppercase tracking-wide text-white/35 light:text-black/35">
+        <div className={cn(WELL, 'overflow-hidden')}>
+            <div className="grid grid-cols-[minmax(115px,40%)_minmax(120px,1fr)_54px] border-b border-[var(--es-edge)] px-2 py-1.5 text-[11px] text-brand-main-400">
                 <span>Span</span>
                 <span>Waterfall</span>
                 <span className="text-right">Time</span>
             </div>
-            <div className="divide-y divide-brand-main-800/70">
+            <div className="divide-y divide-[var(--es-edge)]">
                 {visibleRows.map((row) => (
                     <WaterfallSpanRow
                         key={row.span.spanId}
@@ -1364,7 +1298,7 @@ function TraceWaterfall({ spans, compact = false }: { spans: Span[]; compact?: b
                 ))}
             </div>
             {compact && rows.length > visibleRows.length && (
-                <div className="border-t border-brand-main-800 px-2 py-1.5 text-[10px] text-white/30 light:text-black/30">
+                <div className="border-t border-[var(--es-edge)] px-2 py-1.5 text-[11px] text-brand-main-450">
                     +{rows.length - visibleRows.length} more spans in this trace
                 </div>
             )}
@@ -1390,7 +1324,7 @@ function MiniTraceWaterfall({ spans }: { spans: Span[] }) {
 
                 return (
                     <div key={row.span.spanId} className="grid grid-cols-[1fr_42px] items-center gap-2">
-                        <div className="relative h-2 overflow-hidden rounded bg-brand-main-950/60">
+                        <div className="relative h-2 overflow-hidden rounded bg-[var(--es-press)]">
                             <div
                                 className="absolute inset-y-0 rounded"
                                 style={{
@@ -1401,7 +1335,7 @@ function MiniTraceWaterfall({ spans }: { spans: Span[] }) {
                                 }}
                             />
                         </div>
-                        <span className="truncate text-[10px] text-white/30 light:text-black/30">
+                        <span className="truncate text-[11px] tabular-nums text-brand-main-450">
                             {formatTraceDuration(row.durationNs)}
                         </span>
                     </div>
@@ -1442,15 +1376,15 @@ function WaterfallSpanRow({
                     className="h-2 w-2 shrink-0 rounded-full"
                     style={{ backgroundColor: colors.solid }}
                 />
-                <span className="min-w-0 flex-1 truncate text-white/65 light:text-black/65">
+                <span className="min-w-0 flex-1 truncate text-brand-main-200">
                     {config.title}
                 </span>
             </div>
-            <div className="relative h-5 overflow-hidden rounded bg-brand-main-950/55">
+            <div className="relative h-5 overflow-hidden rounded bg-[var(--es-press)]">
                 {[0, 25, 50, 75, 100].map((mark) => (
                     <span
                         key={mark}
-                        className="absolute inset-y-0 border-l border-white/5 light:border-black/5"
+                        className="absolute inset-y-0 border-l border-[var(--es-edge)]"
                         style={{ left: `${mark}%` }}
                     />
                 ))}
@@ -1465,7 +1399,7 @@ function WaterfallSpanRow({
                     title={`${categoryLabels[config.category]} · ${formatTraceDuration(row.durationNs)}`}
                 />
             </div>
-            <span className={errored ? 'text-right text-[10px] text-danger' : 'text-right text-[10px] text-white/35 light:text-black/35'}>
+            <span className={cn('text-right text-[11px] tabular-nums', errored ? 'text-danger' : 'text-brand-main-400')}>
                 {formatTraceDuration(row.durationNs)}
             </span>
         </div>
@@ -1587,19 +1521,19 @@ function spanWaterfallColors(span: Span, category: SpanCategory, mode: ChartMode
 
 function OutputBlock({ cell }: { cell: CellState }) {
     if (cell.status === 'idle') {
-        return <div className="text-xs text-white/35 light:text-black/35">No output yet.</div>
+        return <div className="text-xs text-brand-main-400">No output yet.</div>
     }
     if (cell.status === 'queued' || cell.status === 'running' || cell.status === 'scoring') {
-        return <div className="text-xs text-brand-secondary-300">Running</div>
+        return <div className="text-xs text-brand-main-300">Running</div>
     }
     if (cell.status === 'error') {
         return <div className="text-xs text-danger">{cell.error ?? 'Error'}</div>
     }
     if (cell.status === 'aborted') {
-        return <div className="text-xs text-white/35 light:text-black/35">Stopped</div>
+        return <div className="text-xs text-brand-main-400">Stopped</div>
     }
     return (
-        <div className="whitespace-pre-wrap text-xs leading-relaxed text-white/80 light:text-black/80">
+        <div className="whitespace-pre-wrap text-xs leading-relaxed text-brand-main-100" {...replayMask}>
             {cell.text || 'Empty output'}
         </div>
     )
@@ -1607,7 +1541,7 @@ function OutputBlock({ cell }: { cell: CellState }) {
 
 function CellMetricLine({ cell, spans }: { cell: CellState; spans: Span[] }) {
     return (
-        <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-brand-main-800 pb-2 text-[10px] text-white/35 light:text-black/35">
+        <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-[var(--es-edge)] pb-2 text-[11px] tabular-nums text-brand-main-400">
             <span>{cell.traceId ? 'Trace captured' : 'No trace'}</span>
             <span>{formatDuration(cell.durationMs)}</span>
             <span>{spans.length || (cell.status === 'done' ? 2 : 0)} spans</span>
@@ -1628,23 +1562,23 @@ function DrawerSectionTitle({
     children: React.ReactNode
 }) {
     return (
-        <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wide text-white/40 light:text-black/40">
-            <Icon className="h-3 w-3" />
+        <div className="flex items-center gap-1.5 text-xs font-medium text-brand-main-300">
+            <Icon className="size-3.5 text-brand-main-400" aria-hidden />
             {children}
         </div>
     )
 }
 
-function taskDotClass(index: number): string {
-    const colors = [
-        'bg-brand-secondary-400',
-        'bg-violet-400',
-        'bg-blue-400',
-        'bg-orange-400',
-        'bg-lime-400',
-        'bg-fuchsia-400',
-    ]
-    return colors[index % colors.length]
+/** A recessed well for a trace or a note inside the drawer. */
+const WELL = 'rounded-lg bg-[var(--es-control-bg)] shadow-[inset_0_0_0_0.5px_var(--es-edge)]'
+
+/** Span rows that have not loaded yet, shaped like the waterfall's rows. */
+function SpanSkeleton({ count }: { count: number }) {
+    return (
+        <div className={cn(WELL, 'px-2 py-2')}>
+            <SkelRows count={count} label="Loading trace spans" bare lead="dot" lines={1} meta />
+        </div>
+    )
 }
 
 /** Renders one grid cell's live run + scores. */
@@ -1652,12 +1586,12 @@ function CellView({ rowId, variant }: { rowId: string; variant: PlaygroundVarian
     const cell = useCellState(rowId, variant.id)
 
     if (!variant.model.trim()) {
-        return <span className="text-xs text-white/25 light:text-black/25">No model</span>
+        return <span className="text-xs text-brand-main-450">No model</span>
     }
 
     if (cell.status === 'idle' || cell.status === 'queued') {
         return (
-            <span className="text-xs text-white/25 light:text-black/25">
+            <span className="text-xs text-brand-main-450">
                 {cell.status === 'queued' ? 'Queued' : 'Not run'}
             </span>
         )
@@ -1668,26 +1602,22 @@ function CellView({ rowId, variant }: { rowId: string; variant: PlaygroundVarian
     }
 
     if (cell.status === 'aborted') {
-        return <span className="text-xs text-white/35 light:text-black/35">Stopped</span>
+        return <span className="text-xs text-brand-main-400">Stopped</span>
     }
 
     return (
         <div className="flex flex-col gap-2">
-            <div className="whitespace-pre-wrap text-xs leading-relaxed text-white/85 light:text-black/85">
+            <div className="whitespace-pre-wrap text-xs leading-relaxed text-brand-main-100" {...replayMask}>
                 {cell.text}
-                {cell.status === 'running' && (
-                    <span className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse bg-brand-secondary-400 align-text-bottom" />
-                )}
+                {cell.status === 'running' && <span aria-hidden className={CARET} />}
             </div>
-            {cell.status === 'scoring' && (
-                <span className="text-[10px] text-white/35 light:text-black/35">Scoring</span>
-            )}
+            {cell.status === 'scoring' && <span className="text-[11px] text-brand-main-400">Scoring</span>}
             {cell.status === 'done' && <ScoreMarks scores={cell.scores} />}
             {(cell.status === 'done' || cell.status === 'scoring') && cell.traceId && (
                 <Link
                     to="/observability/traces"
                     search={(params: Record<string, unknown>) => ({ ...params, trace: cell.traceId })}
-                    className="text-[10px] text-white/35 hover:text-brand-secondary-300 light:text-black/35"
+                    className={cn(LINK, 'self-start text-[11px]')}
                 >
                     View trace
                 </Link>
@@ -1701,7 +1631,7 @@ function ScoreMarks({ scores }: { scores: CellState['scores'] }) {
     if (entries.length === 0) return null
 
     return (
-        <div className="flex flex-wrap gap-x-3 gap-y-1 text-[10px]">
+        <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] tabular-nums">
             {entries.map(([name, value]) => {
                 const pass = scorePassed(value)
                 const fail = scoreFailed(value)
@@ -1709,15 +1639,7 @@ function ScoreMarks({ scores }: { scores: CellState['scores'] }) {
                 return (
                     <span
                         key={name}
-                        className={
-                            pass
-                                ? 'text-success'
-                                : fail
-                                  ? 'text-danger'
-                                  : hasPositiveScore({ status: 'done', text: '', scores })
-                                    ? 'text-brand-secondary-200'
-                                    : 'text-white/45 light:text-black/45'
-                        }
+                        className={pass ? 'text-success' : fail ? 'text-danger' : 'text-brand-main-300'}
                     >
                         {name}: {label}
                     </span>
