@@ -70,6 +70,7 @@ import {
   useLatestPromptTokens,
 } from '@/hooks/use-live-token-count'
 import { Iconify } from '@everstack/ui/icons'
+import { SkelBlock, SkelLine } from '@everstack/ui/rows'
 import {
   extractMentionTokens,
   isPathLikeMentionFilter,
@@ -122,6 +123,14 @@ import {
   InlineApprovalCard,
   type InlineApprovalStatus,
 } from './inline-approval-card'
+import {
+  PHRASE,
+  Sep,
+  Spinner,
+  StateWord,
+  Strong,
+} from '@/components/deployments/sandbox/status-line'
+import type { SandboxTone } from '@/components/deployments/sandbox/sandbox-model'
 
 const {
   Checkbox,
@@ -138,6 +147,10 @@ const {
   Popover,
   PopoverTrigger,
   PopoverContent,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
   Input,
   Label,
   Switch,
@@ -467,42 +480,20 @@ function parseAutomationToast(
   return null
 }
 
-const SESSION_STATUS_STYLES: Record<
+// Colour only where the user has to act (waiting, failed) or the work is
+// live; the rest read as neutral words. Same tones as the agent list.
+const SESSION_STATUS: Record<
   number,
-  { label: string; className: string }
+  { label: string; tone: SandboxTone }
 > = {
-  [SessionStatus.CREATED]: {
-    label: 'Created',
-    className: 'bg-brand-main-700/40 text-brand-main-200',
-  },
-  [SessionStatus.RUNNING]: {
-    label: 'Running',
-    className: 'bg-brand-secondary-600/20 text-brand-secondary-300',
-  },
-  [SessionStatus.WAITING_FOR_INPUT]: {
-    label: 'Waiting for Input',
-    className: 'bg-brand-secondary-500/15 text-brand-secondary-200',
-  },
-  [SessionStatus.WAITING_FOR_APPROVAL]: {
-    label: 'Waiting for Approval',
-    className: 'bg-brand-secondary-700/25 text-brand-secondary-300',
-  },
-  [SessionStatus.COMPLETED]: {
-    label: 'Completed',
-    className: 'bg-brand-secondary-400 text-brand-secondary-800',
-  },
-  [SessionStatus.FAILED]: {
-    label: 'Failed',
-    className: 'bg-danger-surface-strong text-danger',
-  },
-  [SessionStatus.CANCELLED]: {
-    label: 'Cancelled',
-    className: 'bg-brand-main-700/30 text-brand-main-300',
-  },
-  [8 /* SessionStatus.HIBERNATED */]: {
-    label: 'Hibernated',
-    className: 'bg-brand-main-700/40 text-brand-main-200',
-  },
+  [SessionStatus.CREATED]: { label: 'Created', tone: 'idle' },
+  [SessionStatus.RUNNING]: { label: 'Running', tone: 'ok' },
+  [SessionStatus.WAITING_FOR_INPUT]: { label: 'Waiting for input', tone: 'warn' },
+  [SessionStatus.WAITING_FOR_APPROVAL]: { label: 'Waiting for approval', tone: 'warn' },
+  [SessionStatus.COMPLETED]: { label: 'Completed', tone: 'idle' },
+  [SessionStatus.FAILED]: { label: 'Failed', tone: 'bad' },
+  [SessionStatus.CANCELLED]: { label: 'Cancelled', tone: 'idle' },
+  [8 /* SessionStatus.HIBERNATED */]: { label: 'Hibernated', tone: 'idle' },
 }
 
 function envFlag(value: unknown, defaultValue: boolean): boolean {
@@ -865,7 +856,7 @@ function LiveTokenCounter({
   return (
     <span
       className={`text-xs font-mono tabular-nums transition-colors duration-300 ${
-        isStreaming ? 'text-info' : 'text-white/30 light:text-black/30'
+        isStreaming ? 'text-brand-main-200' : 'text-brand-main-400'
       }`}
     >
       {displayCount.toLocaleString()} tokens
@@ -924,7 +915,8 @@ function ContextWindowIndicator({
         ? 'var(--color-warning)'
         : tier === 'background'
           ? 'var(--color-warning)'
-          : 'var(--color-brand-secondary-400)'
+          : // Healthy needs nothing from the user: the ring takes the text tier.
+            'currentColor'
 
   const tierLabel =
     tier === 'emergency'
@@ -954,54 +946,60 @@ function ContextWindowIndicator({
       side="top"
       delayDuration={150}
       content={
-        <div className="w-72 p-3 text-xs text-white space-y-2 light:text-brand-main-50">
+        <div className="w-72 space-y-2 p-3 text-xs text-brand-main-50">
           <div className="flex items-center justify-between gap-3">
             <span className="font-medium">Context window</span>
             <span
               className="font-mono tabular-nums"
-              style={{ color: ringStroke }}
+              style={tier === 'ok' ? undefined : { color: ringStroke }}
             >
               {pct.toFixed(1)}%
             </span>
           </div>
           <div className="space-y-1">
-            <div className="flex justify-between text-white/70 light:text-black/70">
+            <div className="flex justify-between text-brand-main-300">
               <span>Used</span>
-              <span className="font-mono tabular-nums text-white light:text-brand-main-50">
+              <span className="font-mono tabular-nums text-brand-main-50">
                 {used.toLocaleString()} tokens
               </span>
             </div>
-            <div className="flex justify-between text-white/70 light:text-black/70">
+            <div className="flex justify-between text-brand-main-300">
               <span>Limit</span>
-              <span className="font-mono tabular-nums text-white light:text-brand-main-50">
+              <span className="font-mono tabular-nums text-brand-main-50">
                 {maxContextTokens.toLocaleString()} tokens
               </span>
             </div>
-            <div className="flex justify-between text-white/70 light:text-black/70">
+            <div className="flex justify-between text-brand-main-300">
               <span>Remaining</span>
-              <span className="font-mono tabular-nums text-white light:text-brand-main-50">
+              <span className="font-mono tabular-nums text-brand-main-50">
                 {Math.max(0, maxContextTokens - used).toLocaleString()} tokens
               </span>
             </div>
           </div>
-          <div className="relative h-1 w-full overflow-hidden rounded-full bg-brand-main-800">
+          <div className="relative h-1 w-full overflow-hidden rounded-full bg-[var(--es-skel)]">
             <div
-              className="absolute inset-y-0 left-0 transition-[width] duration-300"
-              style={{ width: `${pct}%`, backgroundColor: ringStroke }}
+              className={cn(
+                'absolute inset-y-0 left-0 transition-[width] duration-300',
+                tier === 'ok' && 'bg-brand-main-300',
+              )}
+              style={{
+                width: `${pct}%`,
+                backgroundColor: tier === 'ok' ? undefined : ringStroke,
+              }}
             />
             {/* Compaction tier markers */}
             {[0.8, 0.85, 0.95].map((t) => (
               <div
                 key={t}
-                className="absolute inset-y-0 w-px bg-white/30 light:bg-black/30"
+                className="absolute inset-y-0 w-px bg-brand-main-450"
                 style={{ left: `${t * 100}%` }}
               />
             ))}
           </div>
-          <div className="text-[10px] text-white/50 light:text-black/50">
+          <div className="text-[11px] text-brand-main-300">
             {tierLabel}
           </div>
-          <div className="border-t border-white/10 pt-2 text-[10px] text-white/40 leading-relaxed light:border-black/10 light:text-black/40">
+          <div className="border-t border-[var(--es-edge)] pt-2 text-[11px] leading-relaxed text-brand-main-400">
             Compaction tiers: 80% background · 85% aggressive · 95% emergency.
             Counts the most recent LLM call's prompt size, not cumulative
             tokens.
@@ -1009,22 +1007,24 @@ function ContextWindowIndicator({
         </div>
       }
     >
-      <button
+      <Button
         type="button"
+        variant="transparent"
+        size="icon"
         aria-label={`Context window ${pct.toFixed(0)}% used`}
-        className="relative inline-flex items-center justify-center h-7 w-7 shrink-0 rounded hover:bg-white/5 focus:outline-none focus:ring-1 focus:ring-white/20 light:hover:bg-black/5 light:focus:ring-black/20"
+        className="relative size-7 text-brand-main-300"
       >
         <svg
           width={SIZE}
           height={SIZE}
           viewBox={`0 0 ${SIZE} ${SIZE}`}
-          className="-rotate-90"
+          className="size-6 -rotate-90"
         >
           <circle
             cx={SIZE / 2}
             cy={SIZE / 2}
             r={R}
-            stroke="rgba(255,255,255,0.12)"
+            stroke="var(--es-edge-strong)"
             strokeWidth={STROKE}
             fill="none"
           />
@@ -1042,15 +1042,38 @@ function ContextWindowIndicator({
         </svg>
         <span
           className="absolute inset-0 flex items-center justify-center text-[8px] font-mono tabular-nums"
-          style={{ color: ringStroke }}
+          style={tier === 'ok' ? undefined : { color: ringStroke }}
         >
           {pct >= 100 ? '!' : pct < 1 ? '·' : `${Math.round(pct)}`}
         </span>
         <span className="sr-only">
           {fmt(used)} / {fmt(maxContextTokens)}
         </span>
-      </button>
+      </Button>
     </Tooltip>
+  )
+}
+
+/**
+ * A conversation that has not loaded yet: a user message on the right, the
+ * reply's lines on the left. Still and tone-on-tone, like every skeleton.
+ */
+export function TranscriptSkeleton({ turns = 2 }: { turns?: number }) {
+  return (
+    <div role="status" aria-label="Loading conversation" className="space-y-6">
+      {Array.from({ length: turns }, (_, i) => (
+        <div key={i} className="space-y-4">
+          <div className="flex justify-end">
+            <SkelBlock className={cn('h-9 rounded-md', i % 2 ? 'w-48' : 'w-64')} />
+          </div>
+          <div className="space-y-2.5">
+            <SkelLine className="w-11/12" />
+            <SkelLine className={i % 2 ? 'w-3/5' : 'w-4/5'} />
+            <SkelLine className={i % 2 ? 'w-2/3' : 'w-1/2'} />
+          </div>
+        </div>
+      ))}
+    </div>
   )
 }
 
@@ -1224,7 +1247,6 @@ export function SessionTimeline({
   const sandboxSheetRef = useRef<HTMLDivElement>(null)
   const sandboxAutoScroll = useRef(true)
   const prevSandboxCountRef = useRef(0)
-  const [urlDropdownOpen, setUrlDropdownOpen] = useState(false)
   // Web search toggle (sticky per-session)
   const [webSearchEnabled, setWebSearchEnabled] = useState(false)
   const { data: capabilities } = useAgentCapabilities()
@@ -1334,9 +1356,9 @@ export function SessionTimeline({
   const effectiveSessionStatus = isStreaming
     ? SessionStatus.RUNNING
     : session.status
-  const statusStyle = SESSION_STATUS_STYLES[effectiveSessionStatus] ?? {
+  const statusStyle = SESSION_STATUS[effectiveSessionStatus] ?? {
     label: 'Unknown',
-    className: 'bg-gray-500/20 text-gray-400',
+    tone: 'idle' as const,
   }
   const configuredProviders = useMemo(() => {
     const providers = configuredProvidersData?.providers ?? []
@@ -3486,9 +3508,9 @@ export function SessionTimeline({
   const showWorkflowPanel = workflowPanelData !== null && workflowPanelVisible
   const inlineProviderSetupCard =
     shouldReplaceSessionErrorWithProviderSetup || showInlineProviderSetup ? (
-      <div className="rounded border border-danger-border bg-brand-main-900/80 p-4 shadow-[0_0_0_1px_rgba(239,68,68,0.04)] sm:p-5">
-        <div className="flex items-start gap-3.5">
-          <div className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded border border-danger-border bg-danger-surface text-danger">
+      <div className="es-raised rounded-lg p-4 sm:p-5">
+        <div className="flex items-start gap-3">
+          <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md border border-danger-border bg-danger-surface text-danger">
             <KeyRound className="h-4 w-4" />
           </div>
           <div className="min-w-0 flex-1 space-y-4">
@@ -3496,12 +3518,12 @@ export function SessionTimeline({
               <p className="text-sm font-medium text-danger">
                 Missing API key
               </p>
-              <p className="text-sm leading-6 text-white/65 light:text-black/65">
+              <p className="text-sm leading-6 text-brand-main-300">
                 Connect a provider and model here, then I will retry your last
                 message automatically.
               </p>
               {missingProviderModelName && (
-                <p className="text-xs text-white/40 light:text-black/40">
+                <p className="text-xs text-brand-main-400">
                   Requested model: `{missingProviderModelName}`
                 </p>
               )}
@@ -3509,7 +3531,7 @@ export function SessionTimeline({
 
             <div className="grid gap-3 md:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
               <div className="space-y-1.5">
-                <Label className="text-xs uppercase tracking-[0.14em] text-white/40 light:text-black/40">
+                <Label className="text-xs text-brand-main-300">
                   Provider
                 </Label>
                 <Select
@@ -3520,7 +3542,7 @@ export function SessionTimeline({
                     setInlineModelName('')
                   }}
                 >
-                  <SelectTrigger className="h-11 w-full border-brand-main-600 bg-brand-main-950 text-white light:text-brand-main-50">
+                  <SelectTrigger className="w-full">
                     <SelectValue placeholder="Select provider" />
                   </SelectTrigger>
                   <SelectContent className="z-9999">
@@ -3534,7 +3556,7 @@ export function SessionTimeline({
               </div>
 
               <div className="space-y-1.5">
-                <Label className="text-xs uppercase tracking-[0.14em] text-white/40 light:text-black/40">
+                <Label className="text-xs text-brand-main-300">
                   Model
                 </Label>
                 <Select
@@ -3542,7 +3564,7 @@ export function SessionTimeline({
                   onValueChange={setInlineModelName}
                   disabled={selectedInlineProviderModels.length === 0}
                 >
-                  <SelectTrigger className="h-11 w-full border-brand-main-600 bg-brand-main-950 text-white light:text-brand-main-50">
+                  <SelectTrigger className="w-full">
                     <SelectValue placeholder="Select model" />
                   </SelectTrigger>
                   <SelectContent className="z-[9999]">
@@ -3559,9 +3581,9 @@ export function SessionTimeline({
             <div className="space-y-1.5">
               <Label
                 htmlFor="inline-provider-api-key"
-                className="text-xs uppercase tracking-[0.14em] text-white/40 light:text-black/40"
+                className="text-xs text-brand-main-300"
               >
-                API Key
+                API key
               </Label>
               <div className="relative">
                 <Input
@@ -3570,24 +3592,26 @@ export function SessionTimeline({
                   value={inlineApiKey}
                   onChange={(e) => setInlineApiKey(e.target.value)}
                   placeholder="Paste your provider API key"
-                  className="h-11 border-brand-main-600 bg-brand-main-950 pr-12 text-white placeholder:text-white/25 light:text-brand-main-50 light:placeholder:text-black/25"
+                  className="pr-10"
                 />
-                <button
+                <Button
                   type="button"
+                  variant="transparent"
+                  size="icon"
                   onClick={() => setShowInlineApiKey((prev) => !prev)}
-                  className="absolute inset-y-0 right-0 flex items-center px-3 text-white/35 transition-colors hover:text-white/60 light:text-black/35 light:hover:text-black/60"
+                  className="absolute inset-y-0 right-0 my-auto size-8 text-brand-main-400 hover:text-brand-main-100"
                   aria-label={
                     showInlineApiKey ? 'Hide API key' : 'Show API key'
                   }
                 >
                   {showInlineApiKey ? (
-                    <EyeOff className="h-4 w-4" />
+                    <EyeOff className="size-4" />
                   ) : (
-                    <Eye className="h-4 w-4" />
+                    <Eye className="size-4" />
                   )}
-                </button>
+                </Button>
               </div>
-              <p className="text-xs text-white/35 light:text-black/35">
+              <p className="text-xs text-brand-main-400">
                 We will enable `{inlineModelName || 'the selected model'}` and
                 retry the request.
               </p>
@@ -3606,7 +3630,7 @@ export function SessionTimeline({
               >
                 {configureProviderMutation.isPending ? (
                   <>
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    <Spinner className="size-4" />
                     Saving...
                   </>
                 ) : (
@@ -3615,9 +3639,8 @@ export function SessionTimeline({
               </Button>
               <Button
                 type="button"
-                variant="ghost"
+                variant="outline"
                 onClick={() => navigate({ to: '/vault/llm-providers' })}
-                className="text-white/55 hover:text-white light:text-black/55 light:hover:text-brand-main-50"
               >
                 Open Vault
               </Button>
@@ -3632,182 +3655,186 @@ export function SessionTimeline({
       <div className="flex h-full">
         {/* Main chat column */}
         <div className="flex flex-col flex-1 min-w-0 h-full">
-          {/* Status bar */}
+          {/* Status bar: one sentence of facts, the controls underlined. */}
           {!hideStatusBar && (
-            <div className="shrink-0 flex items-center justify-between px-4 py-2.5 border-b border-brand-main-800/30">
-              <div className="flex items-center gap-3">
-                <span
-                  className={`px-2.5 py-0.5 rounded-full text-[10px] font-medium ${statusStyle.className}`}
-                >
-                  {statusStyle.label}
-                </span>
-                <span className="text-xs text-white/30 light:text-black/30">
-                  {session.turnCount} turn{session.turnCount !== 1 ? 's' : ''}
-                </span>
-                <LiveTokenCounter
-                  persistedTokens={persistedSessionTokens}
-                  events={events}
-                  isStreaming={isStreaming}
-                />
-                {isStreaming && (
-                  <span className="flex items-center gap-1.5 text-[10px] text-info">
-                    <span className="inline-block w-1.5 h-1.5 rounded-full bg-info-solid animate-pulse" />
-                    Streaming
-                  </span>
-                )}
-                {sandboxState.isProvisioning && !sandboxState.isReady && (
-                  <span className="flex items-center gap-1.5 text-[10px] text-brand-secondary-400/70">
-                    <Loader2 className="w-3 h-3 animate-spin" />
-                    {sandboxState.isGitCloning
-                      ? 'Cloning repo...'
-                      : 'Provisioning...'}
-                  </span>
-                )}
-                {activitySummary.hasActivity && (
+            <div className="es-rule-b flex min-h-10 shrink-0 items-center gap-x-2.5 overflow-x-auto whitespace-nowrap px-4 py-1.5 text-xs tabular-nums text-brand-main-400">
+              <StateWord tone={statusStyle.tone}>{statusStyle.label}</StateWord>
+              <Sep />
+              <span>
+                <Strong>{session.turnCount}</Strong> turn
+                {session.turnCount !== 1 ? 's' : ''}
+              </span>
+              <LiveTokenCounter
+                persistedTokens={persistedSessionTokens}
+                events={events}
+                isStreaming={isStreaming}
+              />
+              {isStreaming && (
+                <StateWord tone="idle" busy className="font-normal">
+                  Streaming
+                </StateWord>
+              )}
+              {sandboxState.isProvisioning && !sandboxState.isReady && (
+                <StateWord tone="idle" busy className="font-normal">
+                  {sandboxState.isGitCloning
+                    ? 'Cloning repo...'
+                    : 'Provisioning...'}
+                </StateWord>
+              )}
+              {activitySummary.hasActivity && (
+                <>
+                  <Sep />
                   <button
                     type="button"
                     onClick={openActivityPanel}
-                    className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1 text-[10px] transition-colors ${
-                      runningActivityCount > 0
-                        ? 'border-brand-secondary-500/30 bg-brand-secondary-500/10 text-brand-secondary-200'
-                        : 'border-brand-main-700/40 bg-brand-main-900/50 text-white/55 hover:border-brand-secondary-500/30 hover:text-white/75 light:text-black/55 light:hover:text-black/75'
-                    } light:text-black/55`}
+                    className={cn(PHRASE, 'inline-flex items-center gap-1.5')}
                   >
                     {runningActivityCount > 0 ? (
-                      <span className="inline-block h-1.5 w-1.5 rounded-full bg-brand-secondary-300 animate-pulse" />
+                      <Spinner className="size-3" />
                     ) : (
-                      <Terminal className="w-3 h-3 text-brand-secondary-400/75" />
+                      <Terminal className="size-3" />
                     )}
                     {runningActivityCount > 0 ? 'Active tools' : 'Activity'}
-                    <span className="rounded bg-brand-main-800/80 px-1.5 py-0.5 text-[10px] font-medium text-white/45 light:text-black/45">
-                      {activitySummary.items.length}
-                    </span>
+                    <Strong>{activitySummary.items.length}</Strong>
                     {runningActivityCount > 0 && (
-                      <span className="text-[10px] text-brand-secondary-300/80">
+                      <span className="font-normal text-brand-main-400">
                         {runningActivityCount} live
                       </span>
                     )}
                   </button>
-                )}
-                {(sandboxState.isReady || sandboxToolCalls.length > 0) && (
+                </>
+              )}
+              {(sandboxState.isReady || sandboxToolCalls.length > 0) && (
+                <>
+                  <Sep />
                   <button
                     type="button"
                     onClick={() => setSandboxSheetOpen(true)}
-                    className="flex items-center gap-1.5 text-[10px] text-brand-secondary-400 hover:text-brand-secondary-300 transition-colors"
+                    className={cn(PHRASE, 'inline-flex items-center gap-1.5')}
                   >
                     {sandboxToolCalls.some((tc) => tc.status === 'running') ? (
-                      <Loader2 className="w-3 h-3 animate-spin" />
+                      <Spinner className="size-3" />
                     ) : (
-                      <Box className="w-3 h-3" />
+                      <Box className="size-3" />
                     )}
                     Sandbox active
                     {sandboxToolCalls.length > 0 && (
-                      <span className="px-1.5 py-0.5 rounded bg-brand-secondary-500/15 text-brand-secondary-300 font-medium">
-                        {sandboxToolCalls.length}
-                      </span>
+                      <Strong>{sandboxToolCalls.length}</Strong>
                     )}
                   </button>
-                )}
-                {(() => {
-                  const urlEntries = Object.entries(exposedURLs)
-                  if (urlEntries.length === 0) return null
-                  if (urlEntries.length === 1) {
-                    const [, url] = urlEntries[0]
-                    return (
+                </>
+              )}
+              {(() => {
+                const urlEntries = Object.entries(exposedURLs)
+                if (urlEntries.length === 0) return null
+                if (urlEntries.length === 1) {
+                  const [, url] = urlEntries[0]
+                  return (
+                    <>
+                      <Sep />
                       <a
                         {...replayBlock}
                         href={url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="flex items-center gap-1.5 text-[10px] text-brand-secondary-400 hover:text-brand-secondary-300 transition-colors"
+                        className={cn(PHRASE, 'inline-flex items-center gap-1.5')}
                       >
-                        <Globe className="w-3 h-3" />
-                        Open App
-                        <ExternalLink className="w-2.5 h-2.5" />
+                        <Globe className="size-3" />
+                        Open app
+                        <ExternalLink className="size-2.5" />
                       </a>
-                    )
-                  }
-                  return (
-                    <div className="relative">
-                      <button
-                        type="button"
-                        onClick={() => setUrlDropdownOpen((v) => !v)}
-                        className="flex items-center gap-1.5 text-[10px] text-brand-secondary-400 hover:text-brand-secondary-300 transition-colors"
-                      >
-                        <Globe className="w-3 h-3" />
-                        Open App
-                        <ChevronDown className="w-2.5 h-2.5" />
-                      </button>
-                      {urlDropdownOpen && (
-                        <div className="absolute top-full left-0 mt-1 z-50 min-w-[140px] rounded-md border border-brand-main-700/50 bg-brand-main-900 shadow-lg py-1">
-                          {urlEntries.map(([port, url]) => (
+                    </>
+                  )
+                }
+                return (
+                  <>
+                    <Sep />
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <button
+                          type="button"
+                          className={cn(PHRASE, 'inline-flex items-center gap-1.5')}
+                        >
+                          <Globe className="size-3" />
+                          Open app
+                          <ChevronDown className="size-2.5" />
+                        </button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="start" className="min-w-36 p-1">
+                        {urlEntries.map(([port, url]) => (
+                          <DropdownMenuItem key={port} asChild>
                             <a
-                              key={port}
                               {...replayBlock}
                               href={url}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="flex items-center gap-2 px-3 py-1.5 text-[11px] text-brand-secondary-300 hover:bg-brand-main-800 transition-colors"
+                              className="gap-2 text-[13px]"
                             >
                               Port {port}
-                              <ExternalLink className="w-2.5 h-2.5 ml-auto opacity-50" />
+                              <ExternalLink className="ml-auto size-3 text-brand-main-400" />
                             </a>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )
-                })()}
-              </div>
-              <div className="flex items-center gap-3">
+                          </DropdownMenuItem>
+                        ))}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </>
+                )
+              })()}
+              <span className="ml-auto flex items-center gap-x-1.5 pl-6">
                 {/* Panel toggle buttons */}
                 {browserStreamSessionId && (
-                  <button
+                  <Button
                     type="button"
+                    variant="transparent"
+                    size="xs"
+                    aria-pressed={showBrowserPanel}
                     onClick={() => setBrowserViewerDismissed((d) => !d)}
-                    className={`flex items-center gap-1 text-[10px] px-2 py-1 rounded-md border transition-colors ${
-                      showBrowserPanel
-                        ? 'text-brand-secondary-300 border-brand-secondary-500/30 bg-brand-secondary-500/10'
-                        : 'text-white/30 border-brand-main-700/30 hover:text-white/50 hover:border-brand-main-600/50 light:text-black/30 light:hover:text-black/50'
-                    } light:hover:text-black/50`}
+                    className={cn(
+                      'gap-1 px-2 text-xs font-normal text-brand-main-300',
+                      showBrowserPanel && 'bg-[var(--es-press)] text-brand-main-50',
+                    )}
                   >
                     <Iconify.Icon
                       icon="simple-icons:googlechrome"
-                      className="w-3 h-3"
+                      className="size-3"
                     />
                     Browser
-                  </button>
+                  </Button>
                 )}
                 {workflowPanelData && (
-                  <button
+                  <Button
                     type="button"
+                    variant="transparent"
+                    size="xs"
+                    aria-pressed={showWorkflowPanel}
                     onClick={() =>
                       useSidePanelStore.getState().toggleWorkflowPanel()
                     }
-                    className={`flex items-center gap-1 text-[10px] px-2 py-1 rounded-md border transition-colors ${
-                      showWorkflowPanel
-                        ? 'text-violet-300 border-violet-500/30 bg-violet-500/10'
-                        : 'text-white/30 border-brand-main-700/30 hover:text-white/50 hover:border-brand-main-600/50 light:text-black/30 light:hover:text-black/50'
-                    } light:hover:text-black/50`}
+                    className={cn(
+                      'gap-1 px-2 text-xs font-normal text-brand-main-300',
+                      showWorkflowPanel && 'bg-[var(--es-press)] text-brand-main-50',
+                    )}
                   >
-                    <Workflow className="w-3 h-3" />
+                    <Workflow className="size-3" />
                     Studio
-                  </button>
+                  </Button>
                 )}
-                <span className="text-[10px] text-white/20 font-mono light:text-black/20">
+                <span className="px-1 font-mono text-xs text-brand-main-450">
                   {session.id.slice(0, 12)}
                 </span>
                 {isActive && !isStreaming && !sessionDormant && (
-                  <button
+                  <Button
                     type="button"
+                    variant="outline"
+                    size="xs"
                     onClick={handleEndSession}
                     disabled={completeMutation.isPending}
-                    className="text-[10px] text-white/40 hover:text-white/60 transition-colors px-2.5 py-1 rounded-md border border-brand-main-700/30 hover:border-brand-main-600/50 light:text-black/40 light:hover:text-black/60"
+                    className="px-2"
                   >
                     {completeMutation.isPending ? 'Closing...' : 'Close'}
-                  </button>
+                  </Button>
                 )}
-              </div>
+              </span>
             </div>
           )}
 
@@ -3818,13 +3845,19 @@ export function SessionTimeline({
             className="flex-1 overflow-y-auto min-h-0"
           >
             <ChatTranscript>
-              {/* Empty state — only show when hydration is complete */}
+              {/* History still loading: the conversation's shape, not a spinner. */}
+              {!hydrationDone &&
+                orderedTurns.length === 0 &&
+                !currentTurnUserMessage &&
+                events.length === 0 && <TranscriptSkeleton />}
+
+              {/* Empty state: only once hydration is complete */}
               {hydrationDone &&
                 orderedTurns.length === 0 &&
                 !currentTurnUserMessage &&
                 events.length === 0 && (
-                  <div className="flex flex-col items-center justify-center pt-44 text-brand-main-300">
-                    <Sparkles className="w-8 h-8 mb-3 text-brand-secondary-500/30" />
+                  <div className="flex flex-col items-center justify-center pt-44 text-brand-main-400">
+                    <Sparkles className="mb-3 size-6 text-brand-main-450" />
                     <p className="text-sm">
                       Start a conversation with the agent
                     </p>
@@ -3892,7 +3925,7 @@ export function SessionTimeline({
                         return (
                           <ChatUserMessage>
                             {msgText && (
-                              <MentionText className="text-sm text-white/90 whitespace-pre-wrap light:text-black/90">
+                              <MentionText className="whitespace-pre-wrap text-sm text-brand-main-50">
                                 {msgText}
                               </MentionText>
                             )}
@@ -3905,27 +3938,17 @@ export function SessionTimeline({
 
                     {/* Thinking indicator — shown before first meaningful event */}
                     {thinkingPhase && (
-                      <div className="flex gap-3">
-                        <div className="shrink-0 w-6 h-6 rounded-full bg-brand-secondary-500/15 flex items-center justify-center mt-0.5">
-                          <Sparkles className="w-3.5 h-3.5 text-brand-secondary-400" />
-                        </div>
-                        <div className="flex items-center gap-2 text-sm text-white/40 light:text-black/40">
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          <span>{thinkingPhase}</span>
-                          <span className="flex gap-0.5">
-                            <span className="inline-block w-1 h-1 rounded-full bg-white/30 animate-bounce [animation-delay:0ms] light:bg-black/30" />
-                            <span className="inline-block w-1 h-1 rounded-full bg-white/30 animate-bounce [animation-delay:150ms] light:bg-black/30" />
-                            <span className="inline-block w-1 h-1 rounded-full bg-white/30 animate-bounce [animation-delay:300ms] light:bg-black/30" />
-                          </span>
-                        </div>
+                      <div className="flex items-center gap-2 text-sm text-brand-main-400">
+                        <Spinner className="size-3.5" />
+                        <span>{thinkingPhase}</span>
                       </div>
                     )}
                     {/* Sandbox provisioning indicator */}
                     {sandboxState.isProvisioning && (
-                      <div className="flex items-center gap-2.5 rounded-lg px-3 py-2.5 border border-brand-secondary-500/20 bg-brand-secondary-500/5">
-                        <Loader2 className="w-4 h-4 text-brand-secondary-400 animate-spin shrink-0" />
+                      <div className="es-raised flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-brand-main-300">
+                        <Spinner className="size-3.5" />
                         <div className="min-w-0">
-                          <span className="text-xs font-medium text-brand-secondary-300">
+                          <span className="text-xs font-medium text-brand-main-200">
                             {sandboxState.isGitCloning
                               ? 'Cloning repository...'
                               : 'Provisioning sandbox...'}
@@ -3943,23 +3966,25 @@ export function SessionTimeline({
                           sandboxState.errorMsg,
                         )
                         return (
-                          <div className="rounded bg-danger-surface px-4 py-3 border border-danger-border">
+                          <div className="rounded-lg border border-danger-border bg-danger-surface px-4 py-3">
                             <div className="flex items-start gap-2.5">
-                              <AlertTriangle className="w-4 h-4 text-danger shrink-0 mt-0.5" />
+                              <AlertTriangle className="mt-0.5 size-4 shrink-0 text-danger" />
                               <div className="min-w-0 flex-1">
                                 <p className="text-sm font-medium text-danger">
                                   {isLimitError
                                     ? 'Persistent agent limit reached'
                                     : 'Sandbox error'}
                                 </p>
-                                <p className="text-xs text-danger/80 mt-1">
+                                <p className="mt-1 text-xs text-brand-main-200">
                                   {isLimitError
                                     ? "You've reached the maximum number of persistent agents for your plan. Upgrade to add more."
                                     : sandboxState.errorMsg}
                                 </p>
                                 {isLimitError && (
-                                  <button
+                                  <Button
                                     type="button"
+                                    variant="outline"
+                                    size="sm"
                                     onClick={() =>
                                       navigate({
                                         to: '/settings/billing',
@@ -3969,11 +3994,11 @@ export function SessionTimeline({
                                         },
                                       })
                                     }
-                                    className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-brand-main-950 border border-brand-main-500/30 hover:bg-brand-main-900 hover:border-brand-main-500/50 transition-colors text-xs font-medium text-brand-main-50"
+                                    className="mt-3"
                                   >
-                                    Upgrade Plan
-                                    <ExternalLink className="w-3 h-3" />
-                                  </button>
+                                    Upgrade plan
+                                    <ExternalLink className="size-3" />
+                                  </Button>
                                 )}
                               </div>
                             </div>
@@ -4089,7 +4114,7 @@ export function SessionTimeline({
                             </div>
                             <div className="flex justify-end">
                               <div className="max-w-[80%] rounded-2xl bg-brand-secondary-700/15 px-4 py-3">
-                                <MentionText className="text-sm text-white/90 whitespace-pre-wrap light:text-black/90">
+                                <MentionText className="whitespace-pre-wrap text-sm text-brand-main-50">
                                   {seg.response}
                                 </MentionText>
                               </div>
@@ -4131,7 +4156,7 @@ export function SessionTimeline({
                               </div>
                               <div className="flex justify-end">
                                 <div className="max-w-[80%] rounded-2xl bg-brand-secondary-700/15 px-4 py-3">
-                                  <MentionText className="text-sm text-white/90 whitespace-pre-wrap light:text-black/90">
+                                  <MentionText className="whitespace-pre-wrap text-sm text-brand-main-50">
                                     {submittedUserInput.text}
                                   </MentionText>
                                 </div>
