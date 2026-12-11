@@ -24,6 +24,10 @@ import {
 import { restorePageMemory, searchNamesAny, useRememberPage } from '@/lib/page-memory'
 import { replayMask } from '@/lib/replay-privacy'
 import { z } from 'zod'
+import { FeatureKey } from '@/config/features'
+import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
+import { cleanErrorMessage, isFeatureGateError } from '@/lib/feature-gate-error'
+import { NoticeBand } from '@/components/settings/usage/notice-band'
 
 const INTEGRATION_VIEWS = ['all', 'available', 'planned'] as const
 type IntegrationView = (typeof INTEGRATION_VIEWS)[number]
@@ -76,7 +80,19 @@ function plural(count: number, word: string) {
 }
 
 function IntegrationsPage() {
-    const { data: targets, isLoading: loadingTargets, error: targetsError } = useNotificationTargets()
+    const {
+        data: targets,
+        isLoading: loadingTargets,
+        error: targetsError,
+        refetch: refetchTargets,
+        isFetching: refetchingTargets,
+    } = useNotificationTargets()
+    // Alert destinations follow the alerts plan gate. Where alerts are not on
+    // the plan the gateway refuses the list; that refusal is the plan, not a
+    // failure. Only a refused list counts, so nothing flashes while the
+    const alertsGate = useFeatureGate(FeatureKey.ALERTS)
+    const destinationsOffPlan = !!targetsError && (isFeatureGateError(targetsError) || alertsGate.isBlocked)
+    const destinationsFailed = !!targetsError && !destinationsOffPlan
     const github = useGitHubInstallations()
     const testDestination = useTestNotificationTarget()
     const [editTarget, setEditTarget] = useState<NotificationTarget>()
@@ -205,20 +221,38 @@ function IntegrationsPage() {
                         }
                     />
                 ) : (
+                    <>
+                    {destinationsFailed && filteredIntegrations.some((i) => i.type === 'alert_destination') && (
+                        <NoticeBand
+                            tone="danger"
+                            icon="lucide:triangle-alert"
+                            title="Couldn’t check alert destinations"
+                            action={
+                                <Button size="sm" variant="outline" disabled={refetchingTargets} onClick={() => void refetchTargets()}>
+                                    {refetchingTargets ? 'Retrying…' : 'Try again'}
+                                </Button>
+                            }
+                        >
+                            {cleanErrorMessage(targetsError)}
+                        </NoticeBand>
+                    )}
                     <ul aria-label="Integrations">
                         {filteredIntegrations.map((integration) => {
                             let state: React.ReactNode
                             let action = 'View'
                             if (integration.type === 'alert_destination') {
                                 const count = destinationsFor(integration).length
-                                action = count > 0 ? 'Manage' : 'Connect'
-                                state = loadingTargets
-                                    ? null
-                                    : targetsError
-                                        ? 'Couldn’t check destinations'
-                                        : count > 0
-                                            ? plural(count, 'destination')
-                                            : 'Not set up'
+                                action = destinationsOffPlan ? 'View' : count > 0 ? 'Manage' : 'Connect'
+                                // A failed check is said once above the list, not on every row.
+                                state = destinationsOffPlan
+                                    ? 'Not on your plan'
+                                    : loadingTargets
+                                        ? null
+                                        : destinationsFailed
+                                            ? undefined
+                                            : count > 0
+                                                ? plural(count, 'destination')
+                                                : 'Not set up'
                             } else if (integration.type === 'github') {
                                 const count = github.data?.length ?? 0
                                 action = count > 0 ? 'Manage' : 'Connect'
@@ -252,8 +286,12 @@ function IntegrationsPage() {
                                             <SkelLine className="mt-1.5 h-2 w-40 max-w-full opacity-70" />
                                         ) : (
                                             <p className="mt-0.5 truncate text-xs text-brand-main-400">
-                                                <span className="text-brand-main-200">{state}</span>
-                                                {' · '}
+                                                {state !== undefined && (
+                                                    <>
+                                                        <span className="text-brand-main-200">{state}</span>
+                                                        {' · '}
+                                                    </>
+                                                )}
                                                 {integration.description}
                                             </p>
                                         )}
@@ -274,6 +312,7 @@ function IntegrationsPage() {
                             )
                         })}
                     </ul>
+                    </>
                 )}
             </div>
 
@@ -293,12 +332,16 @@ function IntegrationsPage() {
                                     id="alert-destinations"
                                     title="Alert destinations"
                                     action={
-                                        <Button size="sm" onClick={() => setAddingDestination(true)}>
-                                            Add {selectedIntegration.name} destination
-                                        </Button>
+                                        destinationsOffPlan ? undefined : (
+                                            <Button size="sm" onClick={() => setAddingDestination(true)}>
+                                                Add {selectedIntegration.name} destination
+                                            </Button>
+                                        )
                                     }
                                 >
-                                    {targetsError ? (
+                                    {destinationsOffPlan ? (
+                                        <SettingsNote>Alert destinations are not on your plan.</SettingsNote>
+                                    ) : targetsError ? (
                                         <SettingsNote tone="bad">Couldn’t load destinations.</SettingsNote>
                                     ) : loadingTargets ? (
                                         <SkelRows count={2} label="Loading destinations" bare lead="none" lines={2} trail="button" />
