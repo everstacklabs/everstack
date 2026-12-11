@@ -1,14 +1,14 @@
-import { useState } from 'react'
 import { CollectionList } from './collection-list'
-import { CreateCollectionDialog } from './create-collection-dialog'
 
-export function CollectionsTab() {
-    const [createOpen, setCreateOpen] = useState(false)
-
-    return (
-        <>
-            <CollectionList onCreateClick={() => setCreateOpen(true)} />
-            <CreateCollectionDialog open={createOpen} onOpenChange={setCreateOpen} />
-        </>
-    )
+/** The Collections view; the page owns the create dialog and the search. */
+export function CollectionsTab({
+    search,
+    onCreate,
+    onClearSearch,
+}: {
+    search: string
+    onCreate: () => void
+    onClearSearch: () => void
+}) {
+    return <CollectionList search={search} onCreate={onCreate} onClearSearch={onClearSearch} />
 }

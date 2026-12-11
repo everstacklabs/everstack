@@ -2,7 +2,6 @@ import { useState } from 'react'
 import { Link, useLocation, useNavigate } from '@tanstack/react-router'
 import { Button, toast } from '@everstack/ui/components'
 import { type ActionGroup } from '@/components/layout/topbar/types'
-import { PrimaryAction } from '@/components/layout/shell/toolbar-controls'
 import { AddDocumentsDialog } from '@/components/deployments/memory/add-documents-dialog'
 import { useDeleteCollection } from '@/hooks/deployments/use-memory'
 
@@ -83,32 +82,13 @@ function DeleteCollectionButton() {
     )
 }
 
+// The page draws its own row (views, search, Create collection): see
+// routes/deployments/memory/index.tsx.
 export const DeploymentsMemoryActions: ActionGroup[] = [
     {
         title: 'Memory',
-        actions: [],
-    },
-    {
-        actions: [
-            {
-                type: 'custom',
-                key: 'create-collection',
-                label: 'Create Collection',
-                component: CreateCollectionButton,
-            },
-        ],
     },
 ]
-
-function CreateCollectionButton() {
-    const navigate = useNavigate()
-    return (
-        <PrimaryAction
-            label="Create Collection"
-            onClick={() => navigate({ to: '/deployments/memory', search: { tab: 'collections' } })}
-        />
-    )
-}
 
 export const DeploymentsMemoryDetailActions: ActionGroup[] = [
     {
