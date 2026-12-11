@@ -1,8 +1,10 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useState, useEffect } from 'react'
-import { Button, Loader } from '@everstack/ui/components'
+import { Button, toast } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
-import { toast } from '@everstack/ui/components'
+import { SkelRows } from '@everstack/ui/rows'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PrimaryAction } from '@/components/layout/shell/toolbar-controls'
 import { getConfigYAML, saveConfigYAML } from '@/server/providers'
 import { useQueryClient } from '@tanstack/react-query'
 import { providerKeys } from '@/hooks/vault/use-providers'
@@ -65,105 +67,45 @@ function ConfigTab() {
         loadConfig()
     }, [])
 
-    if (isLoading) {
-        return (
-            <div className='flex flex-col w-full px-2'>
-                <div className='flex-1 flex items-center justify-center'>
-                    <Loader loaderText='Loading config...' />
-                </div>
-            </div>
-        )
-    }
-
     return (
-        <div className='flex flex-col w-full px-2'>
-            <div className='space-y-6'>
-                {/* Header */}
-                <div className='flex items-center justify-between'>
-                    <div>
-                        <h1 className='text-2xl font-bold text-white light:text-brand-main-50'>Configuration</h1>
-                        <p className='text-white/60 light:text-black/60 mt-1'>
-                            Edit your gateway configuration as YAML code
-                        </p>
-                    </div>
-                    <div className='flex items-center gap-3'>
-                        {hasChanges && (
-                            <Button
-                                variant='outline'
-                                size='sm'
-                                onClick={handleReset}
-                                disabled={isSaving}
-                            >
-                                <Iconify.Icon icon='mdi:refresh' className='h-4 w-4 mr-2' />
-                                Reset
-                            </Button>
-                        )}
-                        <Button
-                            onClick={saveConfig}
-                            disabled={!hasChanges || isSaving}
-                            size='sm'
-                        >
-                            {isSaving ? (
-                                <>
-                                    <Iconify.Icon icon='mdi:loading' className='h-4 w-4 mr-2 animate-spin' />
-                                    Saving...
-                                </>
-                            ) : (
-                                <>
-                                    <Iconify.Icon icon='mdi:content-save' className='h-4 w-4 mr-2' />
-                                    Save Config
-                                </>
-                            )}
-                        </Button>
-                    </div>
-                </div>
+        <div className='flex h-full w-full flex-col overflow-hidden'>
+            <PageToolbar>
+                <span className='font-mono text-[13px] text-brand-main-100'>gateway.yaml</span>
+                {hasChanges && (
+                    <span className='rounded bg-warning-surface px-1.5 py-0.5 text-[11px] text-warning'>Modified</span>
+                )}
+                <span className='ml-auto' />
+                {hasChanges && (
+                    <Button variant='ghost' size='sm' className='h-7' onClick={handleReset} disabled={isSaving}>
+                        Reset
+                    </Button>
+                )}
+                <PrimaryAction
+                    label='Save config'
+                    className='h-7'
+                    icon={<Iconify.Icon icon='mdi:content-save' aria-hidden />}
+                    onClick={saveConfig}
+                    disabled={!hasChanges || isSaving}
+                >
+                    {isSaving ? 'Saving...' : 'Save config'}
+                </PrimaryAction>
+            </PageToolbar>
 
-                {/* Warning */}
-                <div className='bg-info-surface border border-info-border rounded-lg p-4'>
-                    <div className='flex items-start gap-3'>
-                        <Iconify.Icon icon='mdi:information' className='h-5 w-5 text-info mt-0.5' />
-                        <div className='flex-1'>
-                            <h3 className='text-sm font-medium text-info'>Configuration Editor</h3>
-                            <p className='text-sm text-info/80 mt-1'>
-                                Changes made here will be saved to both the YAML file and the database.
-                                Make sure to validate your YAML syntax before saving.
-                            </p>
-                        </div>
-                    </div>
-                </div>
+            <p className='shrink-0 px-4 py-2 text-xs text-brand-main-300 es-rule-b'>
+                Saving writes this YAML to the gateway config file and the database. Check the syntax before you save.
+            </p>
 
-                {/* Code Editor */}
-                <div className='bg-gray-900/50 light:bg-gray-100/50 border border-gray-700 light:border-gray-300 rounded-lg overflow-hidden'>
-                    <div className='bg-gray-800/50 light:bg-gray-200/50 px-4 py-2 border-b border-gray-700 light:border-gray-300'>
-                        <div className='flex items-center gap-2'>
-                            <Iconify.Icon icon='mdi:file-code' className='h-4 w-4 text-gray-400 light:text-gray-600' />
-                            <span className='text-sm text-gray-300 light:text-gray-700'>gateway.yaml</span>
-                            {hasChanges && (
-                                <span className='text-xs text-warning bg-warning-surface px-2 py-1 rounded'>
-                                    Modified
-                                </span>
-                            )}
-                        </div>
-                    </div>
-                    <div className='p-0'>
-                        <textarea
-                            value={yamlContent}
-                            onChange={(e) => handleContentChange(e.target.value)}
-                            className='w-full h-96 bg-transparent text-gray-100 light:text-gray-900 font-mono text-sm p-4 resize-none focus:outline-none'
-                            placeholder='Loading configuration...'
-                            spellCheck={false}
-                        />
-                    </div>
-                </div>
-
-                {/* Footer Info */}
-                <div className='text-xs text-gray-400 light:text-gray-600 text-center'>
-                    <p>
-                        This editor allows you to modify the gateway configuration directly.
-                        Changes are saved to both the YAML file and synchronized with the database.
-                    </p>
-                </div>
-            </div>
+            {isLoading ? (
+                <SkelRows count={8} label='Loading config' lead='none' lines={1} flush />
+            ) : (
+                <textarea
+                    aria-label='Gateway configuration'
+                    value={yamlContent}
+                    onChange={(e) => handleContentChange(e.target.value)}
+                    className='min-h-0 w-full flex-1 resize-none bg-transparent p-4 font-mono text-sm text-brand-main-100 placeholder:text-brand-main-400 focus:outline-none'
+                    spellCheck={false}
+                />
+            )}
         </div>
     )
 }

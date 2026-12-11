@@ -1,44 +1,84 @@
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import { z } from 'zod'
-import { ui } from '@everstack/ui'
-import { Button, Loader } from '@everstack/ui/components'
+import { Button } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
+import { RuleIcon, SkelRows } from '@everstack/ui/rows'
 import { formatRelativeTime } from '@everstack/utils/functions/index'
 import { useHostingCapabilities, useSites } from '@/hooks/sites/use-sites'
 import type { Site } from '@/server/sites'
 import { SiteStatusBadge } from '@/components/sites/site-status-badge'
 import { PublishSiteDialog } from '@/components/sites/publish-site-dialog'
-import {
-  filterCustomerSites,
-  type CustomerSiteStatusFilter,
-} from '@/components/sites/customer-sites-model'
+import { filterCustomerSites } from '@/components/sites/customer-sites-model'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PageViews, type PageView } from '@/components/layout/shell/page-views'
+import { PrimaryAction, ToolbarSearch } from '@/components/layout/shell/toolbar-controls'
+import { restorePageMemory, useRememberPage } from '@/lib/page-memory'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { formatBytes } from '@/utils/trace-formatters'
 
-const { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } = ui
+/** The states a site can be narrowed to, in the order their views are listed. */
+const STATUS_VIEWS = ['active', 'disabled', 'expired'] as const
+type StatusView = (typeof STATUS_VIEWS)[number]
+const STATUS_LABELS: Record<StatusView, string> = {
+  active: 'Active',
+  disabled: 'Disabled',
+  expired: 'Expired',
+}
 
 const sitesSearchSchema = z.object({
-  search: z.string().optional().default(''),
+  status: z.enum(STATUS_VIEWS).optional().catch(undefined),
+  search: z.string().optional().catch(undefined),
 })
+
+/** Only the status view is remembered; a search is a one-off. */
+const MEMORY_KEYS = ['status'] as const
 
 export const Route = createFileRoute('/sites/')({
   component: SitesPage,
   validateSearch: sitesSearchSchema,
+  beforeLoad: restorePageMemory('sites', MEMORY_KEYS, (s) => sitesSearchSchema.safeParse(s).success),
 })
 
 function SitesPage() {
-  const { search } = Route.useSearch()
+  const search = Route.useSearch()
   const navigate = useNavigate()
-  const { data: sites = [], isLoading, isFetching, error, refetch } = useSites()
+  const navigateSites = Route.useNavigate()
+  useRememberPage('sites', { status: search.status }, MEMORY_KEYS)
+  const update = (patch: Partial<z.infer<typeof sitesSearchSchema>>) =>
+    navigateSites({ search: (prev) => ({ ...prev, ...patch }), replace: true })
+  const { data: sites = [], isLoading, error, refetch } = useSites()
   const { data: capabilities, isLoading: capabilitiesLoading } =
     useHostingCapabilities()
-  const [status, setStatus] = useState<CustomerSiteStatusFilter>('all')
+  const [publishOpen, setPublishOpen] = useState(false)
 
-  const filteredSites = useMemo(
-    () => filterCustomerSites(sites, search, status),
-    [search, sites, status],
+  // Hosting is a per-deployment capability: self-hosted installs and any
+  // environment without the R2/KV configuration register SitesService but
+  // answer Unavailable. That is a switched-off feature, not a failure.
+  const hostingOff = !!capabilities && !capabilities.hostingEnabled
+  const statusView = search.status ?? 'all'
+  const searched = useMemo(
+    () => filterCustomerSites(sites, search.search ?? '', 'all'),
+    [sites, search.search],
   )
+  const filteredSites = useMemo(
+    () => (statusView === 'all' ? searched : searched.filter((site) => site.status === statusView)),
+    [searched, statusView],
+  )
+
+  // One view per state the sites are actually in, plus the open one.
+  const statusTabs: PageView<string>[] = [
+    { key: 'all', label: 'All', count: searched.length },
+    ...STATUS_VIEWS.filter((s) => s === statusView || sites.some((site) => site.status === s)).map((s) => ({
+      key: s,
+      label: STATUS_LABELS[s],
+      count: searched.filter((site) => site.status === s).length,
+    })),
+  ]
+  // Publishing is a CLI command; the dialog shows it. It has nothing to
+  // offer where this deployment cannot host sites.
+  const publish = hostingOff ? undefined : () => setPublishOpen(true)
 
   const columns = useMemo<ColumnConfig<Site>[]>(
     () => [
@@ -49,11 +89,9 @@ function SitesPage() {
         minWidth: 190,
         render: (site) => (
           <div className="flex min-w-0 items-center gap-2.5">
-            <div className="flex size-7 shrink-0 items-center justify-center rounded border border-brand-main-600 bg-brand-main-800/70 text-brand-secondary-300">
-              <Iconify.Icon icon="lucide:globe-2" className="size-3.5" />
-            </div>
+            <RuleIcon icon="lucide:globe-2" className="size-7" />
             <div className="min-w-0">
-              <div className="truncate text-xs font-medium text-brand-secondary-100">
+              <div className="truncate text-xs font-medium text-brand-main-50">
                 {site.slug}
               </div>
               <div className="mt-0.5 truncate font-mono text-[10px] text-brand-main-300">
@@ -161,146 +199,95 @@ function SitesPage() {
     [],
   )
 
-  if (isLoading || capabilitiesLoading) {
-    return (
-      <div className="flex h-full w-full items-center justify-center text-white/70 light:text-black/70">
-        <Loader loaderText="Loading sites..." />
-      </div>
-    )
-  }
-
-  // Hosting is a per-deployment capability: self-hosted installs and any
-  // environment without the R2/KV configuration register SitesService but
-  // answer Unavailable. That is a switched-off feature, not a failure, so it
-  // gets a plain explanation and no Retry, which could never succeed.
-  if (capabilities && !capabilities.hostingEnabled) {
-    return (
-      <div className="flex h-full w-full flex-col items-center justify-center gap-3 px-6 text-center">
-        <div className="relative mb-2">
-          <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
-            <Iconify.Icon
-              icon="lucide:globe"
-              className="size-8 text-white/40 light:text-black/40"
-            />
-          </div>
-        </div>
-        <div>
-          <p className="text-base font-medium text-white light:text-brand-main-50">
-            Site hosting is not enabled on this deployment
-          </p>
-          <p className="mt-1 max-w-lg text-sm text-white/50 light:text-black/50">
-            Publishing static sites requires object storage and edge
-            configuration that this environment does not have. Nothing is
-            wrong with your account.
-          </p>
-        </div>
-      </div>
-    )
-  }
-
-  if (error) {
-    return (
-      <div className="flex h-full w-full flex-col items-center justify-center gap-3 px-6 text-center">
-        <div className="relative mb-2">
-          <div className="absolute inset-0 rounded-full bg-danger-surface-strong blur-xl" />
-          <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
-            <Iconify.Icon
-              icon="lucide:triangle-alert"
-              className="size-8 text-danger"
-            />
-          </div>
-        </div>
-        <div>
-          <p className="text-base font-medium text-white light:text-brand-main-50">
-            Sites could not be loaded
-          </p>
-          <p className="mt-1 max-w-lg text-sm text-white/50 light:text-black/50">
-            {error.message}
-          </p>
-        </div>
-        <Button variant="outline" size="sm" onClick={() => refetch()}>
-          Try again
-        </Button>
-      </div>
-    )
-  }
+  const loading = isLoading || capabilitiesLoading
 
   return (
     <div className="flex h-full min-h-0 w-full flex-col overflow-hidden">
-      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-brand-main-800/40 bg-brand-main-900/20 px-3 py-2">
-        <div className="flex items-center gap-2">
-          <span className="text-[11px] uppercase tracking-wider text-white/45 light:text-black/45">
-            Status
-          </span>
-          <Select
-            value={status}
-            onValueChange={(value) =>
-              setStatus(value as CustomerSiteStatusFilter)
-            }
-          >
-            <SelectTrigger className="h-8 w-[150px] border-brand-main-700 bg-brand-main-900/60 text-xs text-zinc-200">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent className="border-brand-main-600 bg-brand-main-900 text-zinc-200">
-              <SelectItem value="all">All sites</SelectItem>
-              <SelectItem value="active">Active</SelectItem>
-              <SelectItem value="disabled">Disabled</SelectItem>
-              <SelectItem value="expired">Expired</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-
-        <div className="flex items-center gap-2 text-xs text-white/45 light:text-black/45">
-          {isFetching && (
-            <Iconify.Icon
-              icon="lucide:refresh-cw"
-              className="size-3 animate-spin"
+      {!hostingOff && (
+        <PageToolbar>
+          {sites.length > 0 && (
+            <PageViews<string>
+              label="Site states"
+              value={statusView}
+              onChange={(value) => update({ status: value === 'all' ? undefined : (value as StatusView) })}
+              tabs={statusTabs}
             />
           )}
-          <span className="font-mono text-[10px] uppercase tracking-wider">
-            {filteredSites.length}{' '}
-            {filteredSites.length === 1 ? 'site' : 'sites'}
-          </span>
-        </div>
-      </div>
+          <span className="ml-auto" />
+          {(sites.length > 0 || !!search.search) && (
+            <ToolbarSearch
+              label="Search sites"
+              placeholder="Search sites or domains"
+              value={search.search ?? ''}
+              onChange={(q) => update({ search: q || undefined })}
+              className="max-md:w-auto max-md:min-w-28 max-md:flex-1"
+            />
+          )}
+          {publish && (
+            <PrimaryAction
+              label="Publish site"
+              className="h-7"
+              icon={<Iconify.Icon icon="lucide:upload-cloud" aria-hidden />}
+              onClick={publish}
+            />
+          )}
+        </PageToolbar>
+      )}
 
-      <ResponsiveTable
-        tableId="customer-sites"
-        columns={columns}
-        data={filteredSites}
-        enableResizing
-        enableColumnPersistence
-        minTableWidth="100%"
-        emptyMessage={
-          sites.length === 0 ? (
-            <div className="flex flex-col items-center justify-center">
-              <div className="relative mb-6">
-                <div className="absolute inset-0 rounded-full bg-brand-secondary-500/20 blur-xl" />
-                <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
-                  <Iconify.Icon
-                    icon="lucide:panel-top"
-                    className="size-8 text-brand-secondary-400"
-                  />
-                </div>
-              </div>
-              <h3 className="mb-2 text-base font-medium text-white light:text-brand-main-50">
-                No sites yet
-              </h3>
-              <p className="mb-4 max-w-md text-center text-sm leading-relaxed text-white/50 light:text-black/50">
-                Publish a static build to get a production evs.run domain and
-                manage its deployment here.
-              </p>
-              <PublishSiteDialog />
-            </div>
-          ) : (
-            'No sites match your search or status filter.'
-          )
-        }
-        onRowClick={(site) =>
-          navigate({ to: '/sites/$slug', params: { slug: site.slug } })
-        }
-        rowKey={(site) => site.id || site.slug}
-      />
+      {loading ? (
+        <SkelRows count={6} label="Loading sites" lead="tile" lines={2} meta flush className="es-rule-b" />
+      ) : hostingOff ? (
+        <ListEmpty icon="lucide:globe" title="Site hosting is not enabled on this deployment">
+          Publishing static sites needs object storage and edge configuration that this environment does not have.
+          Nothing is wrong with your account.
+        </ListEmpty>
+      ) : error ? (
+        <ListEmpty
+          icon="lucide:triangle-alert"
+          title="Could not load sites"
+          action={
+            <Button variant="outline" onClick={() => refetch()}>
+              Try again
+            </Button>
+          }
+        >
+          {error.message}
+        </ListEmpty>
+      ) : sites.length === 0 ? (
+        <ListEmpty
+          icon="lucide:panel-top"
+          title="No sites yet"
+          action={publish ? <Button onClick={publish}>Publish site</Button> : undefined}
+        >
+          Publish a static build to get a production evs.run domain and manage its deployment here.
+        </ListEmpty>
+      ) : filteredSites.length === 0 ? (
+        <ListEmpty
+          icon="lucide:search"
+          title="No sites match"
+          action={
+            <Button variant="outline" onClick={() => update({ search: undefined, status: undefined })}>
+              Clear search and filters
+            </Button>
+          }
+        />
+      ) : (
+        <ResponsiveTable
+          tableId="customer-sites"
+          columns={columns}
+          data={filteredSites}
+          enableResizing
+          enableColumnPersistence
+          minTableWidth="100%"
+          emptyMessage="No sites match this view."
+          onRowClick={(site) =>
+            navigate({ to: '/sites/$slug', params: { slug: site.slug } })
+          }
+          rowKey={(site) => site.id || site.slug}
+        />
+      )}
+
+      <PublishSiteDialog open={publishOpen} onOpenChange={setPublishOpen} />
     </div>
   )
 }
