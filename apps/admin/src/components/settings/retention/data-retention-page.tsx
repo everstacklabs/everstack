@@ -266,7 +266,7 @@ function EffectList({ heading, icon: ItemIcon, items }: { heading: string; icon:
 function RetentionFrame({ children }: { children: ReactNode }) {
   return (
     <div className="h-full min-h-0 w-full flex-1 overflow-auto">
-      <div className="space-y-7 p-4 pb-10 md:p-6">{children}</div>
+      <div className="space-y-7 p-4 pb-10">{children}</div>
     </div>
   )
 }

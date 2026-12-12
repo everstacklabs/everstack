@@ -44,7 +44,7 @@ function enterDelay(index: number) {
 }
 
 /** The raised card the console's overview pages use. */
-const cardClass = 'es-raised rounded-[10px]'
+const cardClass = 'es-card rounded-[10px]'
 
 /** A card that is a link: the whole card lifts on hover. */
 const linkCardClass = `group ${cardClass} p-4 transition-colors hover:bg-[var(--es-hover)]`

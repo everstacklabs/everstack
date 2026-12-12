@@ -219,7 +219,7 @@ function PlaygroundsPageContent() {
                                     type="button"
                                     disabled={createMutation.isPending}
                                     onClick={() => create(s.name, s.config)}
-                                    className="es-raised rounded-[10px] p-4 text-left outline-none transition-colors hover:bg-[var(--es-hover)] focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] disabled:opacity-50"
+                                    className="es-card rounded-[10px] p-4 text-left outline-none transition-colors hover:bg-[var(--es-hover)] focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] disabled:opacity-50"
                                 >
                                     <div className="mb-1 text-sm font-medium text-brand-main-50">
                                         {s.title}

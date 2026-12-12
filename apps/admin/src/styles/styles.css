@@ -134,7 +134,7 @@ code {
   --color-chart-3: var(--chart-3);
   --color-chart-4: var(--chart-4);
   --color-chart-5: var(--chart-5);
-  /* Design-engineering easing curves (Emil Kowalski lens) — stronger than the
+  /* Design-engineering easing curves (Emil Kowalski lens) , stronger than the
      built-in CSS easings. Generates `ease-out-strong` / `ease-in-out-strong` /
      `ease-drawer` utilities. Never use `ease-in` for UI. */
   --ease-out-strong: cubic-bezier(0.23, 1, 0.32, 1);
@@ -562,7 +562,7 @@ html[data-theme='light'] {
     animation: sd-slideIn 120ms ease-out both;
   }
 
-  /* Streaming cursor — clean thin caret on the last text node */
+  /* Streaming cursor , clean thin caret on the last text node */
   .streaming-cursor > *:last-child::after,
   .streaming-cursor > *:last-child > *:last-child::after {
     content: '';
@@ -575,7 +575,7 @@ html[data-theme='light'] {
     border-radius: 1px;
     animation: sd-cursor-pulse 0.8s ease-in-out infinite;
   }
-  /* Prevent double-cursors — only the deepest last-child shows one */
+  /* Prevent double-cursors , only the deepest last-child shows one */
   .streaming-cursor > *:last-child::after {
     content: none;
   }
@@ -656,7 +656,7 @@ html[data-theme='light'] {
     color: oklch(1 0 0 / 0.78);
   }
 
-  /* Headings — tight tracking, clear hierarchy */
+  /* Headings , tight tracking, clear hierarchy */
   .sd-prose h1 {
     font-size: 1.5em;
     font-weight: 650;
@@ -922,7 +922,7 @@ html[data-theme='light'] {
     background: oklch(0.08 0.005 260 / 0.8) !important;
   }
 
-  /* Shiki-highlighted code — transparent backgrounds */
+  /* Shiki-highlighted code , transparent backgrounds */
   .sd-code-block pre code .shiki,
   .sd-code-block pre code [style*='background-color'] {
     background-color: transparent !important;
@@ -1158,4 +1158,10 @@ html[data-theme='light'] {
   .ob-ring {
     opacity: 0.7;
   }
+}
+
+/* Card edges stay inside their measured box, aligned with list insets. */
+@utility es-card {
+  background-color: var(--es-raised-bg);
+  box-shadow: var(--es-lip), inset 0 0 0 1px var(--es-edge);
 }
