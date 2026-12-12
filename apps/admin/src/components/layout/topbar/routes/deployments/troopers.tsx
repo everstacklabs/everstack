@@ -34,19 +34,11 @@ function TrooperBreadcrumb() {
   )
 }
 
+// The page draws its own row (status views, search, Create instance): see
+// routes/deployments/troopers/index.tsx.
 export const DeploymentsTroopersActions: ActionGroup[] = [
   {
     title: 'Instances',
-    actions: [
-      {
-        type: 'button',
-        key: 'create-trooper',
-        label: 'Create Instance',
-        variant: 'default',
-        onClick: (setDialogOpen: (open: boolean) => void) => () =>
-          setDialogOpen(true),
-      },
-    ],
   },
 ]
 

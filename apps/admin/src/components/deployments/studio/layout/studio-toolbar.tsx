@@ -1,8 +1,17 @@
 import { Icon } from '@iconify/react'
-import { Input, toast } from '@everstack/ui/components'
+import { Button, Input, toast } from '@everstack/ui/components'
 import { Check, ui } from '@everstack/ui'
+import { Link } from '@tanstack/react-router'
+import { ArrowLeft } from 'lucide-react'
 
-import { Route } from '@/routes/deployments/studio/$workflowId'
+import { StateWord } from '@/components/deployments/sandbox/status-line'
+import {
+    QUIET_BUTTON,
+    QUIET_ICON_BUTTON,
+    QuietIconButton,
+    ToolbarDivider,
+} from '@/components/layout/shell/toolbar-controls'
+import { cn } from '@/lib/utils'
 import { useStudioStore } from '@/stores/studio-store'
 import { useExecutionStore } from '@/stores/execution-store'
 import { usePublishWorkflow, useUnpublishWorkflow } from '@/hooks/deployments/use-workflows'
@@ -12,10 +21,9 @@ import { useState } from 'react'
 import { VersionHistorySheet } from './version-history-sheet'
 import { VariablesSheet } from './variables-sheet'
 
-const { Badge, DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } = ui
+const { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, Tooltip, TooltipProvider } = ui
 
 export function StudioToolbar() {
-    const navigate = Route.useNavigate()
     const name = useStudioStore((s) => s.name)
     const setName = useStudioStore((s) => s.setName)
     const enabled = useStudioStore((s) => s.enabled)
@@ -85,9 +93,12 @@ export function StudioToolbar() {
 
     const handleCopy = async (text: string) => {
         await copyToClipboard(text)
-        toast.success(`Workflow link copied to clipboard`)
+        toast.success('Workflow link copied')
         setIsCopied(true)
         setTimeout(() => setIsCopied(false), 2000)
     }
+
+    const busy = publishWorkflow.isPending || unpublishWorkflow.isPending
+    const published = enabled || publishedSnapshot !== null
 
 }

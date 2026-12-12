@@ -77,3 +77,22 @@ func TestEmbeddedCatalogAzureAPITypes(t *testing.T) {
 		}
 	}
 }
+
+func TestEmbeddedAstra63RoutesAndPricing(t *testing.T) {
+	cache := embeddedCache(t)
+	for provider, id := range map[string]string{"openai": "gpt-6.3-astra", "openrouter": "openai/gpt-6.3-astra"} {
+		model, ok := cache.GetModel(provider, id)
+		if !ok {
+			t.Fatalf("%s missing %s", provider, id)
+		}
+		if model.MaxTokens != 1050000 || model.MaxOutputTokens != 128000 || model.InputCostPer1k != 0.008 || model.OutputCostPer1k != 0.04 || model.CacheReadCostPer1k != 0.0004 || model.CacheWriteCostPer1k != 0.01 {
+			t.Errorf("%s has incorrect context limits or token rates: %+v", id, model)
+		}
+		if model.LongContextThresholdTokens != 272000 || model.LongContextInputMultiplier != 2 || model.LongContextCacheMultiplier != 2 || model.LongContextOutputMultiplier != 1.5 {
+			t.Errorf("%s missing long context tier", id)
+		}
+		if provider == "openai" && (model.APIType != "responses" || !model.SupportsParameter("reasoning_effort") || model.CacheWrite1hCostPer1k != 0.02) {
+			t.Errorf("unexpected OpenAI Astra definition: %+v", model)
+		}
+	}
+}

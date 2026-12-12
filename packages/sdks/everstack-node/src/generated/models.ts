@@ -1,7 +1,7 @@
 // AUTO-GENERATED FILE - DO NOT EDIT DIRECTLY
 // Generated from model-catalog/providers
-// Catalog version: 2.14.0
-// Catalog generated: 2026-12-02T11:01:18Z
+// Catalog version: 2.15.0
+// Catalog generated: 2026-12-12T09:05:03Z
 
 /* eslint-disable */
 
@@ -431,7 +431,8 @@ export type MinimaxModel =
   | "@minimax/MiniMax-M2.7"
   | "@minimax/MiniMax-M2.7-highspeed"
   | "@minimax/MiniMax-M3"
-  | "@minimax/MiniMax-M3.1-Flash";
+  | "@minimax/MiniMax-M3.1-Flash"
+  | "@minimax/MiniMax-M4";
 
 /**
  * Mistral AI models
@@ -474,7 +475,8 @@ export type MistralModel =
   | "@mistral/voxtral-small-2507"
   | "@mistral/voxtral-small-latest"
   | "@mistral/zai-glm-5-3"
-  | "@mistral/zai-glm-5-3-flash";
+  | "@mistral/zai-glm-5-3-flash"
+  | "@mistral/zai-glm-5-4";
 
 /**
  * Moonshot AI models
@@ -670,6 +672,7 @@ export type OpenaiModel =
   | "@openai/gpt-6.1-terra"
   | "@openai/gpt-6.2-astra"
   | "@openai/gpt-6.2-sol"
+  | "@openai/gpt-6.3-astra"
   | "@openai/gpt-audio"
   | "@openai/gpt-audio-2025-08-28"
   | "@openai/gpt-audio-mini"
@@ -771,6 +774,7 @@ export type OpenrouterModel =
   | "@openrouter/meta/muse-wonder"
   | "@openrouter/minimax/minimax-m3"
   | "@openrouter/minimax/minimax-m3.1-flash"
+  | "@openrouter/minimax/minimax-m4"
   | "@openrouter/mistralai/mistral-large"
   | "@openrouter/mistralai/mistral-large-4-0"
   | "@openrouter/mistralai/pixtral-large-2502"
@@ -813,6 +817,7 @@ export type OpenrouterModel =
   | "@openrouter/openai/gpt-6.2-astra-pro"
   | "@openrouter/openai/gpt-6.2-sol"
   | "@openrouter/openai/gpt-6.2-sol-pro"
+  | "@openrouter/openai/gpt-6.3-astra"
   | "@openrouter/openai/text-embedding-3-large"
   | "@openrouter/openai/text-embedding-ada-002"
   | "@openrouter/particle-ai/particle-1"
@@ -828,6 +833,7 @@ export type OpenrouterModel =
   | "@openrouter/qwen/qwen3.8-max-0902"
   | "@openrouter/qwen/qwen3.8-max-prime"
   | "@openrouter/qwen/qwen3.8-omni-flash"
+  | "@openrouter/qwen/qwen4-35b-a3b"
   | "@openrouter/qwen/qwen4-max"
   | "@openrouter/radixark/daisyrose-27b"
   | "@openrouter/recursive/flint-v1.0:free"
@@ -865,7 +871,8 @@ export type OpenrouterModel =
   | "@openrouter/z-ai/glm-5.3"
   | "@openrouter/z-ai/glm-5.3-flashx"
   | "@openrouter/z-ai/glm-5.3-flashx-legal"
-  | "@openrouter/z-ai/glm-5.3-prime";
+  | "@openrouter/z-ai/glm-5.3-prime"
+  | "@openrouter/z-ai/glm-5.4";
 
 /**
  * Perplexity models
@@ -934,6 +941,7 @@ export type QwenModel =
   | "@qwen/qwen3.7-text-embedding"
   | "@qwen/qwen3.8-flash"
   | "@qwen/qwen3.8-max"
+  | "@qwen/qwen4-35b-a3b"
   | "@qwen/qwen4-max"
   | "@qwen/qwq-plus"
   | "@qwen/text-embedding-v3";
@@ -946,6 +954,21 @@ export type SambanovaModel =
   | "@sambanova/GLM-5.3"
   | "@sambanova/gpt-oss-120b"
   | "@sambanova/MiniMax-M3.1-Flash";
+
+/**
+ * SiliconFlow models
+ */
+export type SiliconflowModel =
+  | "@siliconflow/deepseek-ai/DeepSeek-V4-Pro-0813"
+  | "@siliconflow/zai-org/GLM-5.3"
+  | "@siliconflow/zai-org/GLM-5.3-Flash";
+
+/**
+ * StepFun models
+ */
+export type StepfunModel =
+  | "@stepfun/step-3.7-flash"
+  | "@stepfun/step-5";
 
 /**
  * Tencent TokenHub models
@@ -997,6 +1020,13 @@ export type TogetherModel =
  */
 export type TypesafeModel =
   | "@typesafe/jev-1.13.0";
+
+/**
+ * Upstage models
+ */
+export type UpstageModel =
+  | "@upstage/solar-mini-4-5"
+  | "@upstage/solar-pro-4";
 
 /**
  * Vertex AI models
@@ -1087,6 +1117,7 @@ export type ZaiModel =
   | "@zai/glm-5.3-flash"
   | "@zai/glm-5.3-flashx"
   | "@zai/glm-5.3-flashx-legal"
+  | "@zai/glm-5.4"
   | "@zai/glm-5v-turbo";
 
 /**
@@ -1120,9 +1151,12 @@ export type AllModels =
   | PerplexityModel
   | QwenModel
   | SambanovaModel
+  | SiliconflowModel
+  | StepfunModel
   | TencentModel
   | TogetherModel
   | TypesafeModel
+  | UpstageModel
   | VertexAiModel
   | VoyageModel
   | XaiModel
@@ -1185,9 +1219,12 @@ export const providers = [
   "perplexity",
   "qwen",
   "sambanova",
+  "siliconflow",
+  "stepfun",
   "tencent",
   "together",
   "typesafe",
+  "upstage",
   "vertex-ai",
   "voyage",
   "xai",
@@ -1543,6 +1580,7 @@ export const allModels: readonly AllModels[] = [
   "@minimax/MiniMax-M2.7-highspeed",
   "@minimax/MiniMax-M3",
   "@minimax/MiniMax-M3.1-Flash",
+  "@minimax/MiniMax-M4",
   "@mistral/codestral-latest",
   "@mistral/deepseek-v4-1-flash-1017",
   "@mistral/devstral-2512",
@@ -1581,6 +1619,7 @@ export const allModels: readonly AllModels[] = [
   "@mistral/voxtral-small-latest",
   "@mistral/zai-glm-5-3",
   "@mistral/zai-glm-5-3-flash",
+  "@mistral/zai-glm-5-4",
   "@moonshot/kimi-k2-0711-preview",
   "@moonshot/kimi-k2-0905-preview",
   "@moonshot/kimi-k2-thinking",
@@ -1751,6 +1790,7 @@ export const allModels: readonly AllModels[] = [
   "@openai/gpt-6.1-terra",
   "@openai/gpt-6.2-astra",
   "@openai/gpt-6.2-sol",
+  "@openai/gpt-6.3-astra",
   "@openai/gpt-audio",
   "@openai/gpt-audio-2025-08-28",
   "@openai/gpt-audio-mini",
@@ -1847,6 +1887,7 @@ export const allModels: readonly AllModels[] = [
   "@openrouter/meta/muse-wonder",
   "@openrouter/minimax/minimax-m3",
   "@openrouter/minimax/minimax-m3.1-flash",
+  "@openrouter/minimax/minimax-m4",
   "@openrouter/mistralai/mistral-large",
   "@openrouter/mistralai/mistral-large-4-0",
   "@openrouter/mistralai/pixtral-large-2502",
@@ -1889,6 +1930,7 @@ export const allModels: readonly AllModels[] = [
   "@openrouter/openai/gpt-6.2-astra-pro",
   "@openrouter/openai/gpt-6.2-sol",
   "@openrouter/openai/gpt-6.2-sol-pro",
+  "@openrouter/openai/gpt-6.3-astra",
   "@openrouter/openai/text-embedding-3-large",
   "@openrouter/openai/text-embedding-ada-002",
   "@openrouter/particle-ai/particle-1",
@@ -1904,6 +1946,7 @@ export const allModels: readonly AllModels[] = [
   "@openrouter/qwen/qwen3.8-max-0902",
   "@openrouter/qwen/qwen3.8-max-prime",
   "@openrouter/qwen/qwen3.8-omni-flash",
+  "@openrouter/qwen/qwen4-35b-a3b",
   "@openrouter/qwen/qwen4-max",
   "@openrouter/radixark/daisyrose-27b",
   "@openrouter/recursive/flint-v1.0:free",
@@ -1942,6 +1985,7 @@ export const allModels: readonly AllModels[] = [
   "@openrouter/z-ai/glm-5.3-flashx",
   "@openrouter/z-ai/glm-5.3-flashx-legal",
   "@openrouter/z-ai/glm-5.3-prime",
+  "@openrouter/z-ai/glm-5.4",
   "@perplexity/sonar",
   "@perplexity/sonar-deep-research",
   "@perplexity/sonar-pro",
@@ -2000,6 +2044,7 @@ export const allModels: readonly AllModels[] = [
   "@qwen/qwen3.7-text-embedding",
   "@qwen/qwen3.8-flash",
   "@qwen/qwen3.8-max",
+  "@qwen/qwen4-35b-a3b",
   "@qwen/qwen4-max",
   "@qwen/qwq-plus",
   "@qwen/text-embedding-v3",
@@ -2007,6 +2052,11 @@ export const allModels: readonly AllModels[] = [
   "@sambanova/MiniMax-M3.1-Flash",
   "@sambanova/gemma-4-31B-it",
   "@sambanova/gpt-oss-120b",
+  "@siliconflow/deepseek-ai/DeepSeek-V4-Pro-0813",
+  "@siliconflow/zai-org/GLM-5.3",
+  "@siliconflow/zai-org/GLM-5.3-Flash",
+  "@stepfun/step-3.7-flash",
+  "@stepfun/step-5",
   "@tencent/hy3",
   "@tencent/hy4",
   "@tencent/hy4-flash",
@@ -2043,6 +2093,8 @@ export const allModels: readonly AllModels[] = [
   "@together/zai-org/GLM-5.1",
   "@together/zai-org/GLM-5.2",
   "@typesafe/jev-1.13.0",
+  "@upstage/solar-mini-4-5",
+  "@upstage/solar-pro-4",
   "@vertex-ai/claude-3-7-sonnet@20250219",
   "@vertex-ai/claude-fable-5-2@default",
   "@vertex-ai/claude-fable-5@default",
@@ -2113,6 +2165,7 @@ export const allModels: readonly AllModels[] = [
   "@zai/glm-5.3-flash",
   "@zai/glm-5.3-flashx",
   "@zai/glm-5.3-flashx-legal",
+  "@zai/glm-5.4",
   "@zai/glm-5v-turbo",
 ] as const;
 
@@ -5228,6 +5281,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     status: "stable" as Status,
   },
   {
+    id: "@minimax/MiniMax-M4" as AllModels,
+    provider: "minimax" as Provider,
+    model: "MiniMax-M4",
+    displayName: "MiniMax-M4",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1000000,
+    status: "stable" as Status,
+  },
+  {
     id: "@mistral/codestral-latest" as AllModels,
     provider: "mistral" as Provider,
     model: "codestral-latest",
@@ -5565,6 +5627,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     provider: "mistral" as Provider,
     model: "zai-glm-5-3-flash",
     displayName: "Z.ai GLM 5.3 Flash",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1048576,
+    status: "stable" as Status,
+  },
+  {
+    id: "@mistral/zai-glm-5-4" as AllModels,
+    provider: "mistral" as Provider,
+    model: "zai-glm-5-4",
+    displayName: "GLM-5.4",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 1048576,
     status: "stable" as Status,
@@ -7100,6 +7171,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     status: "stable" as Status,
   },
   {
+    id: "@openai/gpt-6.3-astra" as AllModels,
+    provider: "openai" as Provider,
+    model: "gpt-6.3-astra",
+    displayName: "GPT-6.3 Astra",
+    capabilities: ["chat", "function_calling", "vision", "reasoning", "coding"],
+    maxTokens: 1050000,
+    status: "stable" as Status,
+  },
+  {
     id: "@openai/gpt-audio" as AllModels,
     provider: "openai" as Provider,
     model: "gpt-audio",
@@ -7964,6 +8044,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     status: "stable" as Status,
   },
   {
+    id: "@openrouter/minimax/minimax-m4" as AllModels,
+    provider: "openrouter" as Provider,
+    model: "minimax/minimax-m4",
+    displayName: "MiniMax-M4 (OpenRouter)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1000000,
+    status: "stable" as Status,
+  },
+  {
     id: "@openrouter/mistralai/mistral-large" as AllModels,
     provider: "openrouter" as Provider,
     model: "mistralai/mistral-large",
@@ -8342,6 +8431,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     status: "stable" as Status,
   },
   {
+    id: "@openrouter/openai/gpt-6.3-astra" as AllModels,
+    provider: "openrouter" as Provider,
+    model: "openai/gpt-6.3-astra",
+    displayName: "GPT-6.3 Astra (OpenRouter)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1050000,
+    status: "stable" as Status,
+  },
+  {
     id: "@openrouter/openai/text-embedding-3-large" as AllModels,
     provider: "openrouter" as Provider,
     model: "openai/text-embedding-3-large",
@@ -8474,6 +8572,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Qwen: Qwen3.8 Omni Flash (OpenRouter)",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 1000000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@openrouter/qwen/qwen4-35b-a3b" as AllModels,
+    provider: "openrouter" as Provider,
+    model: "qwen/qwen4-35b-a3b",
+    displayName: "Qwen4 35B-A3B (OpenRouter)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1048576,
     status: "stable" as Status,
   },
   {
@@ -8816,6 +8923,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Z.ai: GLM 5.3 Prime (OpenRouter)",
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 1000000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@openrouter/z-ai/glm-5.4" as AllModels,
+    provider: "openrouter" as Provider,
+    model: "z-ai/glm-5.4",
+    displayName: "GLM-5.4 (OpenRouter)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1048576,
     status: "stable" as Status,
   },
   {
@@ -9341,6 +9457,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     status: "stable" as Status,
   },
   {
+    id: "@qwen/qwen4-35b-a3b" as AllModels,
+    provider: "qwen" as Provider,
+    model: "qwen4-35b-a3b",
+    displayName: "Qwen4 35B-A3B",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1000000,
+    status: "stable" as Status,
+  },
+  {
     id: "@qwen/qwen4-max" as AllModels,
     provider: "qwen" as Provider,
     model: "qwen4-max",
@@ -9402,6 +9527,51 @@ export const modelMetadata: readonly ModelMetadata[] = [
     capabilities: ["chat", "function_calling", "reasoning"],
     maxTokens: 1048576,
     status: "beta" as Status,
+  },
+  {
+    id: "@siliconflow/deepseek-ai/DeepSeek-V4-Pro-0813" as AllModels,
+    provider: "siliconflow" as Provider,
+    model: "deepseek-ai/DeepSeek-V4-Pro-0813",
+    displayName: "DeepSeek V4 Pro 0813 (SiliconFlow)",
+    capabilities: ["chat", "function_calling", "reasoning"],
+    maxTokens: 1000000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@siliconflow/zai-org/GLM-5.3" as AllModels,
+    provider: "siliconflow" as Provider,
+    model: "zai-org/GLM-5.3",
+    displayName: "GLM-5.3 (SiliconFlow)",
+    capabilities: ["chat", "function_calling", "reasoning"],
+    maxTokens: 1049000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@siliconflow/zai-org/GLM-5.3-Flash" as AllModels,
+    provider: "siliconflow" as Provider,
+    model: "zai-org/GLM-5.3-Flash",
+    displayName: "GLM-5.3-Flash (SiliconFlow)",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1049000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@stepfun/step-3.7-flash" as AllModels,
+    provider: "stepfun" as Provider,
+    model: "step-3.7-flash",
+    displayName: "Step 3.7 Flash",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 256000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@stepfun/step-5" as AllModels,
+    provider: "stepfun" as Provider,
+    model: "step-5",
+    displayName: "Step 5",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1000000,
+    status: "stable" as Status,
   },
   {
     id: "@tencent/hy3" as AllModels,
@@ -9725,6 +9895,24 @@ export const modelMetadata: readonly ModelMetadata[] = [
     displayName: "Jev 1.13",
     capabilities: ["decisions"],
     maxTokens: 64000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@upstage/solar-mini-4-5" as AllModels,
+    provider: "upstage" as Provider,
+    model: "solar-mini-4-5",
+    displayName: "Solar Mini 4.5",
+    capabilities: ["chat", "function_calling", "reasoning"],
+    maxTokens: 524288,
+    status: "stable" as Status,
+  },
+  {
+    id: "@upstage/solar-pro-4" as AllModels,
+    provider: "upstage" as Provider,
+    model: "solar-pro-4",
+    displayName: "Solar Pro 4",
+    capabilities: ["chat", "function_calling", "reasoning"],
+    maxTokens: 524288,
     status: "stable" as Status,
   },
   {
@@ -10353,6 +10541,15 @@ export const modelMetadata: readonly ModelMetadata[] = [
     provider: "zai" as Provider,
     model: "glm-5.3-flashx-legal",
     displayName: "GLM-5.3-FlashX-Legal",
+    capabilities: ["chat", "function_calling", "vision", "reasoning"],
+    maxTokens: 1000000,
+    status: "stable" as Status,
+  },
+  {
+    id: "@zai/glm-5.4" as AllModels,
+    provider: "zai" as Provider,
+    model: "glm-5.4",
+    displayName: "GLM-5.4",
     capabilities: ["chat", "function_calling", "vision", "reasoning"],
     maxTokens: 1000000,
     status: "stable" as Status,

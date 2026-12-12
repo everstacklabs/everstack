@@ -87,7 +87,7 @@ function SurfaceChips({ surfaces }: { surfaces: string[] }) {
             {SURFACES.filter((s) => surfaces.includes(s)).map((s: Surface) => (
                 <span
                     key={s}
-                    className="rounded border border-brand-secondary-500/30 bg-brand-secondary-600/15 px-1.5 py-px text-[10px] text-brand-secondary-200"
+                    className="rounded border border-[var(--es-edge)] bg-[var(--es-hover)] px-1.5 py-px text-[10px] text-brand-main-300"
                 >
                     {SURFACE_INFO[s].label}
                 </span>
@@ -347,9 +347,9 @@ export const BotsPanel = forwardRef<
             {bots.isError && !sessionLost && (
                 <p role="alert" className="px-4 py-3 text-sm text-danger">
                     Unable to load bots. {describeBotError(bots.error)}{' '}
-                    <button type="button" className="underline" onClick={() => bots.refetch()}>
+                    <Button variant="link" size="xs" className="h-auto px-0 text-sm text-danger underline" onClick={() => bots.refetch()}>
                         Retry
-                    </button>
+                    </Button>
                 </p>
             )}
 

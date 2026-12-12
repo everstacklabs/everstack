@@ -106,7 +106,7 @@ export function DashboardDetailsDialog({
         <form onSubmit={submit} className="space-y-4">
           <DialogHeader>
             <DialogTitle>{heading}</DialogTitle>
-            <DialogDescription className="text-xs text-white/50 light:text-black/50">
+            <DialogDescription className="text-xs text-brand-main-300">
               {helpText}
             </DialogDescription>
           </DialogHeader>
@@ -167,7 +167,7 @@ function FieldHint({ error, count, max }: { error: string | null; count: number;
   return (
     <div className="flex items-center justify-between gap-2 text-xs">
       <span className="text-danger">{error ?? ''}</span>
-      <span className={count > max ? 'text-danger' : 'text-white/35 light:text-black/35'}>
+      <span className={count > max ? 'text-danger' : 'text-brand-main-450'}>
         {count}/{max}
       </span>
     </div>

@@ -1,5 +1,5 @@
 import { type RouteActions } from '../types'
-import { VaultApiKeysActions, VaultLlmProvidersActions } from './vault'
+import { VaultApiKeysActions, VaultConfigActions, VaultLlmProvidersActions } from './vault'
 import {
   SettingsEventsActions,
   SettingsBillingActions,
@@ -57,6 +57,7 @@ import {
   DeploymentsSandboxesNewActions,
   DeploymentsAgentsActions,
   DeploymentsAgentsDetailActions,
+  DeploymentsAgentsOpenAISessionDetailActions,
   DeploymentsAgentsSessionDetailActions,
   DeploymentsMemoryActions,
   DeploymentsMemoryDetailActions,
@@ -73,6 +74,7 @@ export const routeActions: RouteActions = {
   },
   '/vault': {
     '/api-keys': VaultApiKeysActions,
+    '/config': VaultConfigActions,
     '/llm-providers': VaultLlmProvidersActions,
   },
   '/observability': {
@@ -140,7 +142,7 @@ export const routeActions: RouteActions = {
     '/agents': DeploymentsAgentsActions,
     '/agents/*': DeploymentsAgentsDetailActions,
     '/agents/sessions/*': DeploymentsAgentsSessionDetailActions,
-    '/agents/openai-sessions/*': DeploymentsAgentsSessionDetailActions,
+    '/agents/openai-sessions/*': DeploymentsAgentsOpenAISessionDetailActions,
     '/studio': DeploymentsStudioActions,
     '/studio/new': DeploymentsStudioNewActions,
     '/sandboxes': DeploymentsSandboxesActions,

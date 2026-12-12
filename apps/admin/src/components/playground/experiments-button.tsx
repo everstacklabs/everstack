@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { toast } from '@everstack/ui/components'
-import { FlaskConical, Loader2 } from 'lucide-react'
+import { FlaskConical } from 'lucide-react'
+import { QUIET_BUTTON } from '@/components/layout/shell/toolbar-controls'
 import { useCreateEvalRun } from '@/hooks/evaluations/use-evals'
 import { usePlaygroundStore, type PlaygroundVariant } from '@/stores/playground-store'
 
-/** Column label (A, B, C…) matching the task order. */
+/** Column label (A, B, C...) matching the task order. */
 const label = (i: number) => String.fromCharCode(65 + i)
 
 /** eval_config that lets the eval runner reproduce this task's prompt exactly. */
@@ -24,7 +25,7 @@ function taskEvalConfig(v: PlaygroundVariant): Record<string, unknown> {
 }
 
 /**
- * Snapshots the current playground into persisted eval runs — one per task —
+ * Snapshots the current playground into persisted eval runs, one per task,
  * so a side-by-side interactive comparison becomes a durable, shareable
  * experiment. Reuses EvalService.CreateEvalRun (eval_target_type=model): the
  * runner renders each task's prompt template against the attached dataset and
@@ -81,11 +82,11 @@ export function ExperimentsButton() {
             type="button"
             onClick={() => void run()}
             disabled={busy}
-            className="inline-flex items-center gap-1.5 rounded border border-brand-main-700 bg-brand-main-950/20 px-2 py-1 text-xs text-white/65 transition-colors hover:border-brand-secondary-500/60 hover:text-white disabled:opacity-50 light:text-black/65 light:hover:text-brand-main-50"
-            title="Snapshot each task into a persisted experiment (eval run) over the attached dataset"
+            className={QUIET_BUTTON}
+            title="Snapshot each task into a saved experiment (eval run) over the attached dataset"
         >
-            {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <FlaskConical className="h-3 w-3" />}
-            Experiments
+            <FlaskConical aria-hidden />
+            {busy ? 'Creating experiments' : 'Experiments'}
         </button>
     )
 }

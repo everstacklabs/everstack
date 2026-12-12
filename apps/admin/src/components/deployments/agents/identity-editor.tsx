@@ -1,5 +1,5 @@
-import { SlidingTabsList, SEGMENTED_LIST_CLASS } from '@/components/layout/shell/sliding-tabs'
-import { useState, useCallback, useEffect } from 'react'
+import { SlidingTabsList, SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS } from '@/components/layout/shell/sliding-tabs'
+import { useState, useCallback, type KeyboardEvent } from 'react'
 import { useUpdateAgent } from '@/hooks/deployments/use-agents'
 import { toast } from '@everstack/ui/components'
 import Editor, { type Monaco } from '@monaco-editor/react'
@@ -47,10 +47,15 @@ interface IdentityEditorProps {
     identity?: { soulMd?: string; identityMd?: string; userMd?: string; roleMd?: string }
     activeFile: IdentityKey
     onFileChange: (file: IdentityKey) => void
+    /** False for a role that can read the files but not change them. */
+    canEdit?: boolean
 }
 
-export function IdentityEditor({ agentId, identity, activeFile, onFileChange }: IdentityEditorProps) {
-    const { Tabs, TabsTrigger } = ui
+// The four identity files in one editor: a row of file tabs, Edit or
+// Preview, and Save. Cmd/Ctrl+S saves while the editor has focus, so the
+// shortcut never fires from elsewhere on the settings page.
+export function IdentityEditor({ agentId, identity, activeFile, onFileChange, canEdit = true }: IdentityEditorProps) {
+    const { Button, Tabs, TabsTrigger } = ui
     const chartMode = ui.useChartMode()
     const updateMutation = useUpdateAgent()
     const [viewMode, setViewMode] = useState<'edit' | 'preview'>('edit')
@@ -72,7 +77,7 @@ export function IdentityEditor({ agentId, identity, activeFile, onFileChange }: 
     }, [])
 
     const handleSave = useCallback(() => {
-        if (updateMutation.isPending) return
+        if (!canEdit || updateMutation.isPending) return
         updateMutation.mutate(
             { id: agentId, identity: values },
             {
@@ -80,19 +85,14 @@ export function IdentityEditor({ agentId, identity, activeFile, onFileChange }: 
                 onError: (e) => toast.error(`Failed: ${e.message}`),
             },
         )
-    }, [agentId, values, updateMutation])
+    }, [agentId, values, updateMutation, canEdit])
 
-    useEffect(() => {
-        const onKeyDown = (event: KeyboardEvent) => {
-            const isSaveShortcut = (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's'
-            if (!isSaveShortcut) return
-            event.preventDefault()
-            handleSave()
-        }
-
-        window.addEventListener('keydown', onKeyDown)
-        return () => window.removeEventListener('keydown', onKeyDown)
-    }, [handleSave])
+    const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+        const isSaveShortcut = (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's'
+        if (!isSaveShortcut) return
+        event.preventDefault()
+        handleSave()
+    }
 
     const activeFileMeta = IDENTITY_FILES.find((f) => f.key === activeFile)
     const previewContent = values[activeFile].trim()
@@ -100,65 +100,63 @@ export function IdentityEditor({ agentId, identity, activeFile, onFileChange }: 
         : activeFileMeta?.placeholder ?? ''
 
     return (
-        <div className="h-full flex gap-0">
-            <div className="flex w-36 shrink-0 bg-brand-main-800/50 border border-brand-main-600 rounded border-r-0">
-                <div className="flex flex-col gap-0.5 p-1.5 flex-1">
-                    {IDENTITY_FILES.map((file) => (
-                        <button
-                            key={file.key}
-                            onClick={() => onFileChange(file.key)}
-                            className={`text-left px-2.5 py-1.5 rounded text-xs font-mono transition-colors ${activeFile === file.key ? 'bg-brand-secondary-600/20 text-brand-secondary-300 border border-brand-secondary-500/30' : 'text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 border border-transparent'}`}
-                        >
-                            {file.label}
-                        </button>
-                    ))}
-                </div>
-            </div>
-            <div className="flex-1 min-h-0 min-w-0 rounded-r-lg overflow-hidden border border-brand-main-600 flex flex-col bg-brand-main-950/40">
-                <div className="shrink-0 border-b border-brand-main-600 px-2 py-1.5 flex items-center justify-between bg-brand-main-900/65">
-                    <span className='pl-2 text-xs font-semibold text-brand-brand-300'>
-                        {activeFileMeta?.label}
-                    </span>
+        <div onKeyDownCapture={onKeyDown} className="flex h-full min-h-0 flex-col overflow-hidden rounded-lg border border-[var(--es-edge)]">
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--es-edge)] px-2 py-1.5">
+                <Tabs value={activeFile} onValueChange={(value) => onFileChange(value as IdentityKey)}>
+                    <SlidingTabsList className={SEGMENTED_LIST_CLASS}>
+                        {IDENTITY_FILES.map((file) => (
+                            <TabsTrigger key={file.key} value={file.key} className={`${SEGMENTED_TRIGGER_CLASS} font-mono text-xs`}>
+                                {file.label}
+                            </TabsTrigger>
+                        ))}
+                    </SlidingTabsList>
+                </Tabs>
+                <div className="flex items-center gap-2">
                     <Tabs value={viewMode} onValueChange={(value) => setViewMode(value as 'edit' | 'preview')}>
                         <SlidingTabsList className={SEGMENTED_LIST_CLASS}>
-                            <TabsTrigger className="text-xs px-1.5 py-0.5 relative flex items-center transition-colors" value="edit">Edit</TabsTrigger>
-                            <TabsTrigger className="text-xs px-1.5 py-0.5 relative flex items-center transition-colors" value="preview">Preview</TabsTrigger>
+                            <TabsTrigger className={`${SEGMENTED_TRIGGER_CLASS} text-xs`} value="edit">{canEdit ? 'Edit' : 'Source'}</TabsTrigger>
+                            <TabsTrigger className={`${SEGMENTED_TRIGGER_CLASS} text-xs`} value="preview">Preview</TabsTrigger>
                         </SlidingTabsList>
                     </Tabs>
-                    <span className="text-[10px] text-white/40 light:text-black/40 font-mono pr-1">Cmd/Ctrl+S</span>
-                </div>
-                <div className="flex-1 min-h-0">
-                    {viewMode === 'edit' ? (
-                        <Editor
-                            key={activeFile}
-                            defaultLanguage="markdown"
-                            language="markdown"
-                            value={values[activeFile]}
-                            onChange={handleChange(activeFile)}
-                            beforeMount={handleEditorWillMount}
-                            theme={chartMode === 'light' ? 'vs' : 'material-ocean'}
-                            options={{
-                                automaticLayout: true,
-                                minimap: { enabled: false },
-                                scrollBeyondLastLine: false,
-                                fontSize: 13,
-                                lineNumbers: 'on',
-                                renderLineHighlight: 'all',
-                                wordWrap: 'on',
-                                wrappingIndent: 'same',
-                                scrollbar: { vertical: 'auto', horizontal: 'auto', useShadows: false },
-                                folding: true,
-                                quickSuggestions: false,
-                                suggestOnTriggerCharacters: false,
-                                padding: { top: 12, bottom: 12 },
-                            }}
-                        />
-                    ) : (
-                        <div className="h-full overflow-y-auto p-4 scrollbar-macos">
-                            <AgentMarkdown variant="chat">{previewContent}</AgentMarkdown>
-                        </div>
+                    {canEdit && (
+                        <Button type="button" size="sm" variant="outline" disabled={updateMutation.isPending} onClick={handleSave}>
+                            {updateMutation.isPending ? 'Saving…' : 'Save files'}
+                        </Button>
                     )}
                 </div>
+            </div>
+            <div className="min-h-0 flex-1">
+                {viewMode === 'edit' ? (
+                    <Editor
+                        key={activeFile}
+                        defaultLanguage="markdown"
+                        language="markdown"
+                        value={values[activeFile]}
+                        onChange={handleChange(activeFile)}
+                        beforeMount={handleEditorWillMount}
+                        theme={chartMode === 'light' ? 'vs' : 'material-ocean'}
+                        options={{
+                            automaticLayout: true,
+                            readOnly: !canEdit,
+                            minimap: { enabled: false },
+                            scrollBeyondLastLine: false,
+                            fontSize: 13,
+                            lineNumbers: 'on',
+                            renderLineHighlight: 'all',
+                            wordWrap: 'on',
+                            wrappingIndent: 'same',
+                            scrollbar: { vertical: 'auto', horizontal: 'auto', useShadows: false },
+                            folding: true,
+                            quickSuggestions: false,
+                            suggestOnTriggerCharacters: false,
+                            padding: { top: 12, bottom: 12 },
+                        }}
+                    />
+                ) : (
+                    <div className="h-full overflow-y-auto p-4 scrollbar-macos">
+                        <AgentMarkdown variant="chat">{previewContent}</AgentMarkdown>
+                    </div>
+                )}
             </div>
         </div>
     )

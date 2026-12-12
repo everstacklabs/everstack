@@ -87,6 +87,9 @@ const mappings: Record<string, string> = {
   'provider.baseten.chat': 'Baseten API Call',
   'provider.sambanova.chat': 'SambaNova API Call',
   'provider.chutes.chat': 'Chutes API Call',
+  'provider.stepfun.chat': 'StepFun API Call',
+  'provider.upstage.chat': 'Upstage API Call',
+  'provider.siliconflow.chat': 'SiliconFlow API Call',
   'provider.meta.chat': 'Meta API Call',
   'provider.tencent.chat': 'Tencent TokenHub API Call',
 

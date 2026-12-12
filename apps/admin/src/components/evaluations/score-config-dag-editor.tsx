@@ -382,7 +382,7 @@ export function DagPathBreadcrumb({ path }: { path: DagPath }) {
     <div className="flex flex-wrap items-center gap-1">
       {path.segments.map((s, i) => (
         <Fragment key={`${s.nodeId}-${i}`}>
-          {i > 0 && <MoveRight className="h-3 w-3 shrink-0 text-white/30 light:text-black/30" />}
+          {i > 0 && <MoveRight className="h-3 w-3 shrink-0 text-brand-main-450" />}
           <span className="rounded border border-brand-secondary-500/40 bg-brand-secondary-500/10 px-1.5 py-0.5 font-mono text-[10.5px] text-brand-secondary-300 light:text-brand-secondary-700">
             {s.nodeId}
             {s.answer != null && (
@@ -523,10 +523,10 @@ function DagCanvasNode({ data }: NodeProps) {
           </span>
         )}
       </div>
-      <div className="mt-1 truncate font-mono text-[11px] font-medium text-white light:text-brand-main-50">
+      <div className="mt-1 truncate font-mono text-[11px] font-medium text-brand-main-50">
         {node.id}
       </div>
-      <div className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-white/45 light:text-black/45">
+      <div className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-brand-main-400">
         {preview}
       </div>
       {node.type !== 'verdict' && (
@@ -798,9 +798,9 @@ export function DagScorerEditor({
               key={opt.value}
               type="button"
               onClick={() => addNode(opt.value)}
-              className={`flex items-center gap-1.5 rounded-lg border border-brand-main-700 bg-brand-main-900 px-2.5 py-1.5 text-xs font-medium text-white/70 hover:border-brand-secondary-500/60 hover:text-white light:border-brand-main-200 light:bg-white light:text-black/60 light:hover:text-black ${pressableClass}`}
+              className={`flex items-center gap-1.5 rounded-lg border border-brand-main-700 bg-brand-main-900 px-2.5 py-1.5 text-xs font-medium text-brand-main-200 hover:border-brand-secondary-500/60 hover:text-brand-main-50 light:border-brand-main-200 light:bg-white ${pressableClass}`}
             >
-              <Plus className="h-3 w-3 text-white/40 light:text-black/40" />
+              <Plus className="h-3 w-3 text-brand-main-400" />
               <Icon className={`h-3 w-3 ${NODE_META[opt.value].chip}`} />
               {opt.label}
             </button>
@@ -809,7 +809,7 @@ export function DagScorerEditor({
         <button
           type="button"
           onClick={applyAutoLayout}
-          className={`ml-auto flex items-center gap-1.5 rounded-lg border border-brand-main-700 bg-brand-main-900 px-2.5 py-1.5 text-xs font-medium text-white/70 hover:text-white light:border-brand-main-200 light:bg-white light:text-black/60 light:hover:text-black ${pressableClass}`}
+          className={`ml-auto flex items-center gap-1.5 rounded-lg border border-brand-main-700 bg-brand-main-900 px-2.5 py-1.5 text-xs font-medium text-brand-main-200 hover:text-brand-main-50 light:border-brand-main-200 light:bg-white ${pressableClass}`}
         >
           <LayoutGrid className="h-3 w-3" />
           Auto-layout
@@ -850,7 +850,7 @@ export function DagScorerEditor({
             </ReactFlow>
             {path && (
               <div className="absolute inset-x-2 bottom-2 z-10 rounded-lg border border-brand-main-700 bg-brand-main-950/90 px-2.5 py-2 backdrop-blur-sm light:border-brand-main-200 light:bg-white/90">
-                <span className="mb-1 block text-[9.5px] font-semibold uppercase tracking-wide text-white/40 light:text-black/45">
+                <span className="mb-1 block text-[9.5px] font-semibold uppercase tracking-wide text-brand-main-400">
                   Path taken
                 </span>
                 <DagPathBreadcrumb path={path} />
@@ -872,7 +872,7 @@ export function DagScorerEditor({
               onDelete={() => deleteNode(selected.id)}
             />
           ) : (
-            <div className="flex h-full min-h-[200px] items-center justify-center rounded-lg border border-dashed border-brand-main-700 p-4 text-center text-xs leading-relaxed text-white/40 light:border-brand-main-300 light:text-black/45">
+            <div className="flex h-full min-h-[200px] items-center justify-center rounded-lg border border-dashed border-brand-main-700 p-4 text-center text-xs leading-relaxed text-brand-main-400 light:border-brand-main-300">
               Select a node to edit its prompt and routes.
               <br />
               Drag from a node&apos;s bottom handle to draw an edge.
@@ -938,7 +938,7 @@ function DagNodeInspector({
               type="button"
               onClick={onSetRoot}
               title="Set as root"
-              className={`flex items-center gap-1 rounded border border-brand-main-700 px-1.5 py-1 text-[10px] font-medium text-white/60 hover:text-white light:border-brand-main-200 light:text-black/55 light:hover:text-black ${pressableClass}`}
+              className={`flex items-center gap-1 rounded border border-brand-main-700 px-1.5 py-1 text-[10px] font-medium text-brand-main-300 hover:text-brand-main-50 light:border-brand-main-200 ${pressableClass}`}
             >
               <Crosshair className="h-3 w-3" />
               Set root
@@ -948,7 +948,7 @@ function DagNodeInspector({
             type="button"
             onClick={onDelete}
             title="Delete node"
-            className={`rounded border border-brand-main-700 p-1 text-white/40 hover:border-danger-border hover:text-danger light:border-brand-main-200 light:text-black/40 ${pressableClass}`}
+            className={`rounded border border-brand-main-700 p-1 text-brand-main-400 hover:border-danger-border hover:text-danger light:border-brand-main-200 ${pressableClass}`}
           >
             <Trash2 className="h-3 w-3" />
           </button>
@@ -1007,7 +1007,7 @@ function DagNodeInspector({
           </EvaluationField>
 
           <div>
-            <span className="mb-1.5 block text-[10.5px] font-semibold uppercase tracking-wide text-white/40 light:text-black/45">
+            <span className="mb-1.5 block text-[10.5px] font-semibold uppercase tracking-wide text-brand-main-400">
               Routes (label → target)
             </span>
             <div className="space-y-1.5">
@@ -1034,7 +1034,7 @@ function DagNodeInspector({
                   <button
                     type="button"
                     onClick={() => removeEdge(i)}
-                    className="shrink-0 text-white/35 hover:text-danger light:text-black/35"
+                    className="shrink-0 text-brand-main-400 hover:text-danger"
                     aria-label="Remove route"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -1046,9 +1046,9 @@ function DagNodeInspector({
                 Add route
               </Button>
             </div>
-            <p className="mt-1.5 text-[10px] leading-relaxed text-white/30 light:text-black/35">
+            <p className="mt-1.5 text-[10px] leading-relaxed text-brand-main-450">
               The judge&apos;s answer routes to the matching label. A route labeled{' '}
-              <code className="text-white/45 light:text-black/50">default</code> catches
+              <code className="text-brand-main-400">default</code> catches
               unmatched answers.
             </p>
           </div>
@@ -1070,8 +1070,8 @@ function DagNodeInspector({
                 onClick={() => onPatch({ verdictMode: opt.value })}
                 className={`flex-1 rounded px-2 py-1 text-[11px] font-medium ${pressableClass} ${
                   node.verdictMode === opt.value
-                    ? 'bg-brand-main-700 text-white light:bg-brand-main-100 light:text-brand-main-950'
-                    : 'text-white/45 hover:text-white light:text-black/45 light:hover:text-black'
+                    ? 'bg-brand-main-700 text-brand-main-50 light:bg-brand-main-100 light:text-brand-main-950'
+                    : 'text-brand-main-400 hover:text-brand-main-50'
                 }`}
               >
                 {opt.label}

@@ -1,7 +1,14 @@
 import { useSession, useSignOut } from '@/hooks/auth'
 import { ui } from '@everstack/ui'
 import { Iconify } from '@everstack/ui/icons'
+import { SkelBlock, SkelLine } from '@everstack/ui/rows'
+import { replayMask } from '@/lib/replay-privacy'
+import { CARD, SettingsCard, SettingsRow } from '@/components/deployments/sandbox/settings-rows'
 
+const { Button } = ui
+
+// Your account on this instance: who you are, then a card per area
+// (profile, session). Each card opens with its state in a few words.
 
 // Helper to format role from proto enum to display string
 function formatRole(role?: number): string {
@@ -13,24 +20,53 @@ function formatRole(role?: number): string {
     }
 }
 
+function initialsFor(name?: string, email?: string): string {
+    const trimmed = name?.trim()
+    if (trimmed) {
+        return trimmed
+            .split(/\s+/)
+            .map((part) => part[0])
+            .join('')
+            .toUpperCase()
+            .slice(0, 2)
+    }
+    return (email?.charAt(0) ?? '?').toUpperCase()
+}
+
+const capitalize = (value: string) => value.charAt(0).toUpperCase() + value.slice(1)
+
 export function AccountSettingsPage() {
     const { data: session, isLoading } = useSession()
     const signOutMutation = useSignOut()
 
     if (isLoading) {
         return (
-            <div className="flex items-center justify-center h-64">
-                <div className="text-zinc-400 light:text-zinc-600">Loading...</div>
+            <div className="min-h-0 flex-1 overflow-auto">
+                <div className="space-y-7 p-4 pb-10 md:p-6" role="status" aria-busy="true" aria-label="Loading account">
+                    <div className={`${CARD} flex items-center gap-4 p-4`}>
+                        <SkelBlock className="size-10 rounded-lg" />
+                        <div className="flex-1 space-y-2">
+                            <SkelLine className="w-40" />
+                            <SkelLine className="w-64" />
+                        </div>
+                    </div>
+                    <div className="grid gap-7 lg:grid-cols-2">
+                        <SettingsCard id="profile" title="Profile">
+                            <SettingsRow label="Name"><SkelLine className="w-32" /></SettingsRow>
+                            <SettingsRow label="Email"><SkelLine className="w-40" /></SettingsRow>
+                            <SettingsRow label="Role"><SkelLine className="w-16" /></SettingsRow>
+                        </SettingsCard>
+                        <SettingsCard id="session" title="Session">
+                            <SettingsRow label="Sign out of your account"><SkelBlock className="h-8 w-24" /></SettingsRow>
+                        </SettingsCard>
+                    </div>
+                </div>
             </div>
         )
     }
 
     if (!session?.authenticated || !session?.user?.user) {
-        return (
-            <div className="flex items-center justify-center h-64">
-                <div className="text-zinc-400 light:text-zinc-600">Not authenticated</div>
-            </div>
-        )
+        return <p className="p-6 text-[13px] text-brand-main-400">You are not signed in.</p>
     }
 
     // UserWithOrganizations structure: { user: User, organizations: Organization[] }
@@ -44,77 +80,60 @@ export function AccountSettingsPage() {
     }
 
     return (
-        <div className="flex flex-col space-y-4 py-6 px-60 w-full">
-            {/* Profile Card */}
-            <Card className=" border-brand-main-600">
-                <CardHeader>
-                    <CardTitle className="text-white light:text-brand-main-50 flex items-center gap-2">
-                        Profile
-                    </CardTitle>
-                    <CardDescription className="text-brand-main-100">
-                        Your personal account information
-                    </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                    <div className="flex items-center border-t border-brand-main-500">
-                        <div className="grid gap-4 pt-4">
-                            <div>
-                                <p className="text-sm text-brand-main-100">Name</p>
-                                <p className="text-white light:text-brand-main-50 capitalize">{userData?.name}</p>
-                            </div>
-                            <div>
-                                <p className="text-sm text-brand-main-100">Email</p>
-                                <p className="text-brand-main-100">{userData?.email}</p>
-                            </div>
-                        </div>
+        <div className="min-h-0 flex-1 overflow-auto">
+            <div className="space-y-7 p-4 pb-10 md:p-6">
+                <section id="summary" aria-label="Summary" className={`${CARD} flex flex-wrap items-center gap-x-4 gap-y-2 p-4`}>
+                    <span
+                        aria-hidden="true"
+                        className="grid size-10 shrink-0 place-items-center rounded-lg bg-[var(--es-control-bg)] text-[13px] font-medium text-brand-main-200"
+                    >
+                        {initialsFor(userData?.name, userData?.email)}
+                    </span>
+                    <div className="min-w-0 flex-1" {...replayMask}>
+                        <p className="truncate text-[15px] font-medium text-brand-main-50 capitalize">{userData?.name || userData?.email}</p>
+                        <p className="mt-0.5 truncate text-xs text-brand-main-400">
+                            {[userData?.email, capitalize(role), primaryOrg?.name].filter(Boolean).join(' · ')}
+                        </p>
                     </div>
+                </section>
 
-                    <div className="grid gap-4 pt-4 border-t border-brand-main-500">
-                        <div className="flex items-center justify-between">
-                            <div>
-                                <p className="text-sm text-zinc-400 light:text-zinc-600">Role</p>
-                                <p className="text-white light:text-brand-main-50 capitalize">{role}</p>
-                            </div>
-                            {role === 'owner' && (
-                                <Badge className="bg-brand-secondary-500/20 text-brand-secondary-400 border-brand-secondary-500/30">
-                                    Owner
-                                </Badge>
-                            )}
-                        </div>
-                    </div>
-                </CardContent>
-            </Card>
+                <div className="grid gap-7 lg:grid-cols-2">
+                    <SettingsCard
+                        id="profile"
+                        title="Profile"
+                        info="Your personal account information on this instance."
+                    >
+                        <SettingsRow label="Name">
+                            <span {...replayMask} className="text-[13px] text-brand-main-50 capitalize">{userData?.name || 'Not set'}</span>
+                        </SettingsRow>
+                        <SettingsRow label="Email">
+                            <span {...replayMask} className="break-all text-[13px] text-brand-main-50">{userData?.email}</span>
+                        </SettingsRow>
+                        <SettingsRow label="Role" detail={role === 'owner' ? 'You own this organization.' : undefined}>
+                            <span className="text-[13px] text-brand-main-50">{capitalize(role)}</span>
+                        </SettingsRow>
+                    </SettingsCard>
 
-            {/* Session Card */}
-            <Card className=" border-brand-main-600">
-                <CardHeader>
-                    <CardTitle className="text-white light:text-brand-main-50 flex items-center gap-2">
-                        Session
-                    </CardTitle>
-                    <CardDescription className="text-brand-main-100">
-                        Manage your current session
-                    </CardDescription>
-                </CardHeader>
-                <CardContent>
-                    <div className="flex items-center justify-between">
-                        <div>
-                            <p className="text-white light:text-brand-main-50">Sign out of your account</p>
-                            <p className="text-sm text-brand-main-100">
-                                You will be redirected to the login page
-                            </p>
-                        </div>
-                        <Button
-                            variant="destructive"
-                            onClick={handleSignOut}
-                            disabled={signOutMutation.isPending}
-                            className="bg-danger-surface-strong text-danger hover:bg-danger-solid/25 border-danger-border"
-                        >
-                            <Iconify.Icon icon="lucide:log-out" className="mr-2 size-4" />
-                            {signOutMutation.isPending ? 'Signing out...' : 'Sign Out'}
-                        </Button>
-                    </div>
-                </CardContent>
-            </Card>
+                    <SettingsCard
+                        id="session"
+                        title="Session"
+                        headline="Signed in"
+                        sub="Signing out takes you back to the sign-in page."
+                    >
+                        <SettingsRow label="Sign out of your account">
+                            <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={handleSignOut}
+                                disabled={signOutMutation.isPending}
+                            >
+                                <Iconify.Icon icon="lucide:log-out" className="size-3.5" />
+                                {signOutMutation.isPending ? 'Signing out...' : 'Sign out'}
+                            </Button>
+                        </SettingsRow>
+                    </SettingsCard>
+                </div>
+            </div>
         </div>
     )
 }

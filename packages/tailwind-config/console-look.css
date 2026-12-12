@@ -862,3 +862,34 @@ html [data-slot="alert-dialog-footer"] [data-button][data-variant="destructive"]
     scrollbar-color: var(--es-scroll-thumb) transparent;
   }
 }
+
+/* The framed artwork on the sign-in pages (admin and cloud), and cloud's
+   terminal pane that shows a request (quickstart). The pages follow the app
+   theme, but these are night-time surfaces, so they keep the canonical
+   Everstack charcoal and violet ramps in light mode too. */
+.everstack-auth,
+.everstack-terminal {
+  color-scheme: dark;
+  --color-brand-main-50: oklch(0.8796 0.0055 275.0906);
+  --color-brand-main-100: oklch(0.7606 0.0088 271.3593);
+  --color-brand-main-200: oklch(0.6383 0.015 276.9631);
+  --color-brand-main-300: oklch(0.5193 0.0207 275.3585);
+  --color-brand-main-400: oklch(0.3988 0.0245 269.7803);
+  --color-brand-main-500: oklch(0.2785 0.0309 268.4584);
+  --color-brand-main-600: oklch(0.254 0.0253 271.2464);
+  --color-brand-main-700: oklch(0.2313 0.0203 267.7859);
+  --color-brand-main-800: oklch(0.2091 0.0147 266.8769);
+  --color-brand-main-900: oklch(0.1823 0.0107 268.1014);
+  --color-brand-main-950: oklch(0.1456 0.0088 273.8726);
+  --color-brand-secondary-50: oklch(0.958 0.02 292.22);
+  --color-brand-secondary-100: oklch(0.925 0.035 289.26);
+  --color-brand-secondary-200: oklch(0.841 0.078 289.54);
+  --color-brand-secondary-300: oklch(0.768 0.118 288.85);
+  --color-brand-secondary-400: oklch(0.694 0.158 287.83);
+  --color-brand-secondary-500: oklch(0.622 0.197 286.55);
+  --color-brand-secondary-600: oklch(0.545 0.239 284.39);
+  --color-brand-secondary-700: oklch(0.453 0.25 281.95);
+  --color-brand-secondary-800: oklch(0.351 0.194 282.15);
+  --color-brand-secondary-900: oklch(0.25 0.138 281.71);
+  --color-brand-secondary-950: oklch(0.203 0.111 282.03);
+}

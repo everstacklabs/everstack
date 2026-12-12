@@ -1,8 +1,10 @@
 import { useState } from 'react'
-import { ChevronRight, ChevronDown, GitBranch } from 'lucide-react'
+import { ChevronDown, GitBranch } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import type { AgentStreamEvent } from '@/hooks/deployments/use-agents'
-import { ToolCallCard } from './tool-call-card'
+import { cn } from '@/lib/utils'
+import { StateWord } from '@/components/deployments/sandbox/status-line'
+import { ToolCallCard, ToolStateMark } from './tool-call-card'
 
 const { Collapsible, CollapsibleContent, CollapsibleTrigger } = ui
 
@@ -25,15 +27,6 @@ export function SpawnCard({
 }: SpawnCardProps) {
     const [open, setOpen] = useState(status === 'running')
 
-    const statusIndicator =
-        status === 'running' ? (
-            <span className="inline-block w-1.5 h-1.5 rounded-full bg-info-solid animate-pulse" />
-        ) : status === 'failed' ? (
-            <span className="inline-block w-1.5 h-1.5 rounded-full bg-danger-solid" />
-        ) : (
-            <span className="inline-block w-1.5 h-1.5 rounded-full bg-success-solid/70" />
-        )
-
     // Collect child text chunks
     const childText = events
         .filter((e) => e.type === 'llm.chunk')
@@ -49,32 +42,34 @@ export function SpawnCard({
             <CollapsibleTrigger asChild>
                 <button
                     type="button"
-                    className="flex items-center gap-2 w-full px-3 py-1.5 rounded-md bg-brand-main-800/30 hover:bg-brand-main-800/50 transition-colors text-left"
+                    aria-expanded={open}
+                    className="es-raised flex w-full items-center gap-2 rounded-md px-3 py-1.5 text-left transition-colors hover:bg-[var(--es-hover)]"
                 >
-                    {statusIndicator}
-                    <GitBranch className="w-3 h-3 text-white/25 light:text-black/25" />
-                    <span className="text-[11px] font-mono text-white/40 light:text-black/40">spawn</span>
+                    <ToolStateMark status={status} />
+                    <GitBranch className="size-3 shrink-0 text-brand-main-400" />
+                    <span className="font-mono text-xs text-brand-main-200">spawn</span>
                     {agentId && (
-                        <span className="text-[10px] text-white/20 light:text-black/20 font-mono">{agentId.slice(0, 8)}</span>
+                        <span className="font-mono text-[11px] text-brand-main-450">{agentId.slice(0, 8)}</span>
                     )}
-                    <span className="text-[10px] text-white/30 light:text-black/30 truncate max-w-[200px]">{task}</span>
-                    <span className="ml-auto flex items-center gap-2">
+                    <span className="min-w-0 max-w-[200px] truncate text-[11px] text-brand-main-300">{task}</span>
+                    <span className="ml-auto flex shrink-0 items-center gap-2 text-[11px] tabular-nums text-brand-main-400">
                         {tokensUsed != null && tokensUsed > 0 && (
-                            <span className="text-[10px] text-white/20 light:text-black/20">{tokensUsed} tok</span>
+                            <span>{tokensUsed} tok</span>
                         )}
                         {durationMs != null && durationMs > 0 && (
-                            <span className="text-[10px] text-white/20 light:text-black/20">{durationMs}ms</span>
+                            <span>{durationMs}ms</span>
                         )}
-                        {open ? (
-                            <ChevronDown className="w-3 h-3 text-white/25 light:text-black/25" />
-                        ) : (
-                            <ChevronRight className="w-3 h-3 text-white/25 light:text-black/25" />
-                        )}
+                        <ChevronDown
+                            className={cn(
+                                'size-3 text-brand-main-400 transition-transform',
+                                open && 'rotate-180',
+                            )}
+                        />
                     </span>
                 </button>
             </CollapsibleTrigger>
             <CollapsibleContent>
-                <div className="ml-4 mt-1 space-y-1.5">
+                <div className="ml-4 mt-1 space-y-1.5 border-l border-[var(--es-edge)] pl-3">
                     {/* Child tool calls */}
                     {childToolStarts.map((tc, i) => {
                         const ended = childToolEnds.find((e) => e.toolCallId === tc.toolCallId)
@@ -94,13 +89,17 @@ export function SpawnCard({
 
                     {/* Child text output */}
                     {childText && (
-                        <div className="rounded-md bg-brand-main-900/40 p-2 text-[12px] text-white/50 light:text-black/50 whitespace-pre-wrap">
+                        <div className="es-raised whitespace-pre-wrap rounded-md p-2 text-xs text-brand-main-300">
                             {childText}
                         </div>
                     )}
 
                     {events.length === 0 && status === 'running' && (
-                        <div className="text-[10px] text-white/25 light:text-black/25 py-1">Starting...</div>
+                        <div className="py-1 text-[11px]">
+                            <StateWord tone="idle" busy className="font-normal">
+                                Starting...
+                            </StateWord>
+                        </div>
                     )}
                 </div>
             </CollapsibleContent>

@@ -16,7 +16,7 @@ import { isReplayReadableRoute, REPLAY_MASK_TEXT_SELECTOR } from './replay-priva
 
 const SECRET = 'victim@example.com'
 
-// jsdom has neither; the login form's sliding tab pill measures with both.
+// jsdom has neither; shared UI parts may measure with both.
 vi.stubGlobal(
   'ResizeObserver',
   class {
@@ -109,10 +109,8 @@ describe('sign-in pages in replay', () => {
         <LoginForm />
       </AuthReplayBoundary>,
     )
-    const tab = screen.getByRole('tab', { name: /magic link/i })
-    fireEvent.mouseDown(tab, { button: 0 })
-    fireEvent.click(tab)
-    const input = container.querySelector<HTMLInputElement>('#magic-email')!
+    fireEvent.click(screen.getByRole('button', { name: 'Email me a sign-in link instead' }))
+    const input = container.querySelector<HTMLInputElement>('#login-email')!
     fireEvent.change(input, { target: { value: 'magic.user@example.com' } })
     await act(async () => {
       fireEvent.submit(input.closest('form')!)

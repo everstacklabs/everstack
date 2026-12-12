@@ -1,4 +1,5 @@
 import { ui } from '@everstack/ui'
+import { Input } from '@everstack/ui/components'
 import { Globe, Workflow as WorkflowIcon } from 'lucide-react'
 import { useScoreConfigs } from '@/hooks/evaluations/use-score-configs'
 import { useWorkflows } from '@/hooks/deployments/use-workflows'
@@ -6,9 +7,11 @@ import { usePlaygroundStore, type PlaygroundVariant } from '@/stores/playground-
 
 const { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } = ui
 
-const fieldCls =
-    'w-full rounded border border-brand-main-600 bg-brand-main-800/40 px-2.5 py-1.5 text-xs text-white/85 light:text-black/85 outline-none focus:border-brand-secondary-500/50'
-const labelCls = 'text-[10px] uppercase tracking-wide text-white/40 light:text-black/40'
+const fieldCls = 'h-8 font-mono text-xs text-brand-main-50 md:text-xs'
+const labelCls = 'text-xs text-brand-main-400'
+/** A note under a task's settings: what it does, or what it still needs. */
+const noteCls =
+    'flex items-center gap-2 rounded-lg bg-[var(--es-control-bg)] px-3 py-2.5 text-xs leading-relaxed text-brand-main-300 shadow-[inset_0_0_0_0.5px_var(--es-edge)]'
 
 /**
  * Config editor for a non-prompt task. Workflow tasks are executable through
@@ -28,44 +31,44 @@ export function TaskTypeEditor({ variant }: { variant: PlaygroundVariant }) {
             <div className="flex flex-col gap-3">
                 <div className="flex flex-col gap-1.5">
                     <span className={labelCls}>Endpoint</span>
-                    <input
+                    <Input
                         value={r.url ?? ''}
                         onChange={(e) => updateTaskConfig(variant.id, { remote: { url: e.target.value } })}
                         placeholder="https://api.your-app.com/v1/run"
-                        className={`${fieldCls} font-mono`}
+                        className={fieldCls}
                     />
                 </div>
                 <div className="flex flex-col gap-1.5">
                     <span className={labelCls}>Auth header</span>
-                    <input
+                    <Input
                         value={r.auth ?? ''}
                         onChange={(e) => updateTaskConfig(variant.id, { remote: { auth: e.target.value } })}
-                        placeholder="Bearer …"
-                        className={`${fieldCls} font-mono`}
+                        placeholder="Bearer ..."
+                        className={fieldCls}
                     />
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                     <div className="flex flex-col gap-1.5">
-                        <span className={labelCls}>Input → body</span>
-                        <input
+                        <span className={labelCls}>Input to body path</span>
+                        <Input
                             value={r.inputPath ?? ''}
                             onChange={(e) => updateTaskConfig(variant.id, { remote: { inputPath: e.target.value } })}
                             placeholder="body.text"
-                            className={`${fieldCls} font-mono`}
+                            className={fieldCls}
                         />
                     </div>
                     <div className="flex flex-col gap-1.5">
-                        <span className={labelCls}>Output ← path</span>
-                        <input
+                        <span className={labelCls}>Output from path</span>
+                        <Input
                             value={r.outputPath ?? ''}
                             onChange={(e) => updateTaskConfig(variant.id, { remote: { outputPath: e.target.value } })}
                             placeholder="choices[0].text"
-                            className={`${fieldCls} font-mono`}
+                            className={fieldCls}
                         />
                     </div>
                 </div>
-                <div className="flex items-center gap-2 rounded-lg border border-dashed border-info-border px-3 py-2 text-[11px] text-white/40 light:text-black/40">
-                    <Globe className="h-4 w-4 shrink-0 text-info/70" />
+                <div className={noteCls}>
+                    <Globe className="size-4 shrink-0 text-brand-main-400" aria-hidden />
                     Remote task execution needs a backend proxy before it can safely run auth headers and avoid CORS.
                 </div>
             </div>
@@ -94,17 +97,17 @@ function WorkflowTaskEditor({ variant }: { variant: PlaygroundVariant }) {
                         })
                     }}
                 >
-                    <SelectTrigger className="h-8 bg-brand-main-800/40 border-brand-main-600 text-xs">
+                    <SelectTrigger className="h-8 text-xs">
                         <SelectValue placeholder={isLoading ? 'Loading workflows...' : 'Pick a workflow'} />
                     </SelectTrigger>
-                    <SelectContent className="bg-brand-main-900 border-brand-main-500">
+                    <SelectContent>
                         {all.length === 0 ? (
-                            <SelectItem value="__none" disabled className="text-xs text-white/40 light:text-black/40">
+                            <SelectItem value="__none" disabled className="text-xs text-brand-main-400">
                                 No enabled workflows
                             </SelectItem>
                         ) : (
                             all.map((workflow) => (
-                                <SelectItem key={workflow.id} value={workflow.id} className="text-xs text-white/80 light:text-black/80">
+                                <SelectItem key={workflow.id} value={workflow.id} className="text-xs">
                                     {workflow.name}
                                 </SelectItem>
                             ))
@@ -112,8 +115,8 @@ function WorkflowTaskEditor({ variant }: { variant: PlaygroundVariant }) {
                     </SelectContent>
                 </Select>
             </div>
-            <div className="flex items-center gap-2 rounded-lg border border-dashed border-warning-border px-3 py-2.5 text-[11px] text-white/40 light:text-black/40">
-                <WorkflowIcon className="h-4 w-4 shrink-0 text-warning/70" />
+            <div className={noteCls}>
+                <WorkflowIcon className="size-4 shrink-0 text-brand-main-400" aria-hidden />
                 Runs the selected backend workflow once per sample input or dataset row.
             </div>
         </div>
@@ -134,12 +137,12 @@ function ScorerTaskEditor({ variant }: { variant: PlaygroundVariant }) {
                     value={ref.scorerConfigId ?? ''}
                     onValueChange={(v) => updateTaskConfig(variant.id, { scorerRef: { scorerConfigId: v } })}
                 >
-                    <SelectTrigger className="h-8 bg-brand-main-800/40 border-brand-main-600 text-xs">
+                    <SelectTrigger className="h-8 text-xs">
                         <SelectValue placeholder="Pick a scorer" />
                     </SelectTrigger>
-                    <SelectContent className="bg-brand-main-900 border-brand-main-500">
+                    <SelectContent>
                         {(configs ?? []).map((c) => (
-                            <SelectItem key={c.id} value={c.id} className="text-xs text-white/80 light:text-black/80">
+                            <SelectItem key={c.id} value={c.id} className="text-xs">
                                 {c.name}
                             </SelectItem>
                         ))}
@@ -152,20 +155,20 @@ function ScorerTaskEditor({ variant }: { variant: PlaygroundVariant }) {
                     value={ref.targetTaskId ?? ''}
                     onValueChange={(v) => updateTaskConfig(variant.id, { scorerRef: { targetTaskId: v } })}
                 >
-                    <SelectTrigger className="h-8 bg-brand-main-800/40 border-brand-main-600 text-xs">
+                    <SelectTrigger className="h-8 text-xs">
                         <SelectValue placeholder="Which task's output" />
                     </SelectTrigger>
-                    <SelectContent className="bg-brand-main-900 border-brand-main-500">
+                    <SelectContent>
                         {targets.map((t, i) => (
-                            <SelectItem key={t.id} value={t.id} className="text-xs text-white/80 light:text-black/80">
+                            <SelectItem key={t.id} value={t.id} className="text-xs">
                                 {String.fromCharCode(65 + i)} · {t.model || t.type}
                             </SelectItem>
                         ))}
                     </SelectContent>
                 </Select>
             </div>
-            <div className="rounded-lg border border-dashed border-brand-main-600 px-3 py-2 text-[11px] text-white/40 light:text-black/40">
-                Grade another task's output as its own column — compare graders or A/B a judge. Execution wiring ships next.
+            <div className={noteCls}>
+                Grade another task's output as its own column to compare graders or A/B a judge. Running it ships next.
             </div>
         </div>
     )

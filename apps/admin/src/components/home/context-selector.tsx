@@ -1,7 +1,17 @@
-import { useState, useRef, useEffect } from 'react'
+import { useState } from 'react'
 import { cn } from '@/lib/utils'
 import { ChevronDown } from 'lucide-react'
+import { ui } from '@everstack/ui'
 import { Iconify } from '@everstack/ui/icons'
+import { COMPOSER_CHIP } from './home-layout'
+
+const {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} = ui
 
 export interface ContextOption {
   id: string
@@ -26,52 +36,27 @@ interface ContextSelectorProps {
 
 export function ContextSelector({ value, onChange }: ContextSelectorProps) {
   const [open, setOpen] = useState(false)
-  const ref = useRef<HTMLDivElement>(null)
-
   const selected = CONTEXT_OPTIONS.find((o) => o.id === value) ?? CONTEXT_OPTIONS[0]
 
-  useEffect(() => {
-    const handleClick = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) {
-        setOpen(false)
-      }
-    }
-    document.addEventListener('mousedown', handleClick)
-    return () => document.removeEventListener('mousedown', handleClick)
-  }, [])
-
   return (
-    <div ref={ref} className="relative">
-      <button
-        onClick={() => setOpen(!open)}
-        className="flex items-center gap-1.5 h-7 rounded px-2 text-[11px] font-medium border border-brand-main-700/70 bg-brand-main-900/55 text-white/70 light:text-black/70 transition-colors hover:text-white/90 light:hover:text-black/90 hover:border-brand-main-600"
-      >
-        <Iconify.Icon icon={selected.icon} className="size-3.5" />
-        {selected.label}
-        <ChevronDown className={cn('size-3 transition-transform', open && 'rotate-180')} />
-      </button>
-
-      {open && (
-        <div className="absolute bottom-full left-0 mb-1 w-40 rounded border border-brand-main-600 bg-brand-main-800 py-1 shadow-xl z-50 p-1">
+    <DropdownMenu open={open} onOpenChange={setOpen}>
+      <DropdownMenuTrigger asChild>
+        <button type="button" className={COMPOSER_CHIP}>
+          <Iconify.Icon icon={selected.icon} className="size-3.5" />
+          {selected.label}
+          <ChevronDown className={cn('size-3 transition-transform', open && 'rotate-180')} />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent side="top" align="start" className="w-40 p-1">
+        <DropdownMenuRadioGroup value={selected.id} onValueChange={onChange}>
           {CONTEXT_OPTIONS.map((option) => (
-            <button
-              key={option.id}
-              onClick={() => {
-                onChange(option.id)
-                setOpen(false)
-              }}
-              className={cn(
-                'flex w-full items-center rounded gap-2.5 px-3 py-2 text-left transition-colors',
-              )}
-            >
-              <Iconify.Icon icon={option.icon} className="size-4 shrink-0" />
-              <div className="min-w-0">
-                <p className="text-xs font-medium">{option.label}</p>
-              </div>
-            </button>
+            <DropdownMenuRadioItem key={option.id} value={option.id} className="gap-2.5 text-xs">
+              <Iconify.Icon icon={option.icon} className="size-4 shrink-0 text-brand-main-400" />
+              {option.label}
+            </DropdownMenuRadioItem>
           ))}
-        </div>
-      )}
-    </div>
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }

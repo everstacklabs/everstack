@@ -73,6 +73,9 @@ const sourceProviders = {
   novita: "novita-ai",
   sambanova: "sambanova",
   tencent: "tencent-tokenhub",
+  siliconflow: "siliconflow",
+  stepfun: "stepfun-ai",
+  upstage: "upstage",
 };
 
 // Direct providers can be reconciled against the complete current
@@ -147,6 +150,9 @@ const qwenStreamingOnlyReasoningModels = new Set([
 
 // Provider-compatible additions for deployment-scoped and meta providers.
 const additions = {
+  siliconflow: ["deepseek-ai/DeepSeek-V4-Pro-0813", "zai-org/GLM-5.3", "zai-org/GLM-5.3-Flash"],
+  stepfun: ["step-5", "step-3.7-flash"],
+  upstage: ["solar-mini-4-5", "solar-pro-4"],
   anthropic: [
     "claude-opus-4-8",
     "claude-fable-5",
@@ -268,6 +274,11 @@ const additions = {
     "gpt-5.6-terra",
   ],
   openrouter: [
+    "openai/gpt-6.3-astra",
+    "minimax/minimax-m4",
+    "qwen/qwen4-35b-a3b",
+    "upstage/solar-mini-4-5",
+    "z-ai/glm-5.4",
     "anthropic/claude-opus-4.8",
     "anthropic/claude-opus-4.8-fast",
     "anthropic/claude-fable-5",
@@ -357,6 +368,12 @@ const additions = {
 // Primary-source overrides for provider entries that have shipped but are not
 // yet represented in the models.dev provider inventory.
 const sourceModelOverrides = {
+  // Upstage renamed solar-pro4, which remains the source inventory key.
+  "upstage/solar-pro-4": {
+    sourceProvider: "upstage",
+    sourceModel: "solar-pro4",
+    releaseDate: "2026-08-06",
+  },
   "vertex-ai/claude-fable-5@default": {
     sourceProvider: "anthropic",
     sourceModel: "claude-fable-5",
@@ -629,6 +646,7 @@ function modelFilename(provider, modelName) {
       "nebius",
       "novita",
       "nvidia-nim",
+      "siliconflow",
       "together",
     ].includes(provider)
   ) {
@@ -655,6 +673,7 @@ function renderModel(provider, modelName, model) {
     "nvidia-nim": "NVIDIA NIM",
     openrouter: "OpenRouter",
     sambanova: "SambaNova",
+    siliconflow: "SiliconFlow",
     together: "Together",
     "vertex-ai": "Vertex",
   }[provider];

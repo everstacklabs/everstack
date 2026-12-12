@@ -31,7 +31,7 @@ function Events() {
     // CE or cloud free/basic: show full-page upgrade prompt
     if (gate.isBlocked) {
         return (
-            <div className="flex flex-col h-screen w-full overflow-hidden">
+            <div className="flex flex-col h-full w-full overflow-hidden">
                 <FeatureGateBanner
                     featureName="Audit Logs"
                     description="Track all system events and actions across your organization. Monitor API calls, configuration changes, and security events in real time."
@@ -97,7 +97,7 @@ function EventsContent({ maxRange, gate }: { maxRange?: string; gate: ReturnType
 
     const queryKey = useMemo(() => ['events', { from: stableFrom, to: stableTo }], [stableFrom, stableTo])
 
-    // Fetch events — stream never closes (server keeps connection open),
+    // Fetch events. The stream never closes (server keeps connection open),
     // so we push data into the cache progressively as it arrives.
     const { data: events = [], refetch, error } = useQuery<Event[]>({
         queryKey,
@@ -133,9 +133,10 @@ function EventsContent({ maxRange, gate }: { maxRange?: string; gate: ReturnType
     }, [events])
 
     const showLoading = events.length === 0 && !error
+    const navigate = Route.useNavigate()
 
     return (
-        <div className="flex flex-col h-screen w-full overflow-hidden">
+        <div className="flex flex-col h-full w-full overflow-hidden">
             {gate.tier === 'pro' && (
                 <FeatureGateInfoBanner
                     featureName={FeatureKey.AUDIT_LOGS}
@@ -144,15 +145,19 @@ function EventsContent({ maxRange, gate }: { maxRange?: string; gate: ReturnType
                 />
             )}
             <EventsControls
+                range={timeRange}
                 isLoading={showLoading}
                 onRefresh={() => { refetch({ cancelRefetch: false }) }}
                 maxRange={maxRange}
+                canSearch={events.length > 0 || !!search.query}
             />
             <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
                 <EventsTable
                     pageEvents={sortedEvents}
                     isLoading={showLoading}
                     error={error}
+                    query={search.query}
+                    onClearSearch={() => navigate({ search: (prev) => ({ ...prev, query: undefined }), replace: true })}
                 />
             </div>
         </div>

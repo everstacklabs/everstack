@@ -1,5 +1,7 @@
 import { ui } from '@everstack/ui'
 import { Plus, MessageSquare, Workflow, Globe, Triangle } from 'lucide-react'
+import { QUIET_BUTTON } from '@/components/layout/shell/toolbar-controls'
+import { cn } from '@everstack/utils/functions/cn'
 import { usePlaygroundStore, type TaskType } from '@/stores/playground-store'
 
 const { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } = ui
@@ -9,35 +11,30 @@ const TYPES: {
     label: string
     hint: string
     icon: typeof Plus
-    color: string
     disabled?: boolean
 }[] = [
-    { type: 'prompt', label: 'Prompt', hint: 'Messages + model', icon: MessageSquare, color: 'text-brand-secondary-300' },
-    { type: 'workflow', label: 'Workflow', hint: 'Runs through workflow execution', icon: Workflow, color: 'text-warning' },
-    { type: 'remote', label: 'Remote eval', hint: 'Backend proxy needed', icon: Globe, color: 'text-info', disabled: true },
-    { type: 'scorer', label: 'Scorer', hint: 'Column runner coming later', icon: Triangle, color: 'text-success', disabled: true },
+    { type: 'prompt', label: 'Prompt', hint: 'Messages and a model', icon: MessageSquare },
+    { type: 'workflow', label: 'Workflow', hint: 'Runs through workflow execution', icon: Workflow },
+    { type: 'remote', label: 'Remote eval', hint: 'Needs a backend proxy', icon: Globe, disabled: true },
+    { type: 'scorer', label: 'Scorer', hint: 'Column runner coming later', icon: Triangle, disabled: true },
 ]
 
 /**
- * Adds a comparison task of any type. A task is any row→output transform the
- * grid can compare — not just a model variant — so the "+" opens a typed menu.
+ * Adds a comparison task of any type. A task is any row-to-output transform
+ * the grid can compare, not just a model variant, so the "+" opens a typed menu.
  */
 export function AddTaskMenu() {
     const addTask = usePlaygroundStore((s) => s.addTask)
     return (
         <DropdownMenu>
             <DropdownMenuTrigger asChild>
-                <button
-                    type="button"
-                    className="flex w-full items-center gap-2 border-t border-brand-main-800 px-3 py-2 text-xs text-white/45 transition-colors hover:text-white light:text-black/45 light:hover:text-brand-main-50"
-                    title="Add a comparison task"
-                >
-                    <Plus className="h-4 w-4" />
-                    <span>Add task</span>
+                <button type="button" className={cn(QUIET_BUTTON, 'w-full')} title="Add a comparison task">
+                    <Plus aria-hidden />
+                    Add task
                 </button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-60 bg-brand-main-900 border-brand-main-500">
-                {TYPES.map(({ type, label, hint, icon: Icon, color, disabled }) => (
+            <DropdownMenuContent align="start" sideOffset={6} className="w-60">
+                {TYPES.map(({ type, label, hint, icon: Icon, disabled }) => (
                     <DropdownMenuItem
                         key={type}
                         disabled={disabled}
@@ -46,10 +43,10 @@ export function AddTaskMenu() {
                         }}
                         className="flex items-start gap-2.5 py-2"
                     >
-                        <Icon className={`h-4 w-4 mt-0.5 shrink-0 ${color}`} />
+                        <Icon className="mt-0.5 size-4 shrink-0 text-brand-main-400" aria-hidden />
                         <span className="flex flex-col">
-                            <span className="text-sm text-white/90 light:text-black/90">{label}</span>
-                            <span className="text-[11px] text-white/40 light:text-black/40">{hint}</span>
+                            <span className="text-[13px] text-brand-main-50">{label}</span>
+                            <span className="text-xs text-brand-main-400">{hint}</span>
                         </span>
                     </DropdownMenuItem>
                 ))}

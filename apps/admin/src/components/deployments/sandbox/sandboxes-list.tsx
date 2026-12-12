@@ -5,8 +5,10 @@
  */
 import { useMemo, type ReactNode } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
-import { Bot, SearchX, TriangleAlert } from 'lucide-react'
+import { Bot, TriangleAlert } from 'lucide-react'
 import { Button } from '@everstack/ui/components'
+import { SkelRows } from '@everstack/ui/rows'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { useAgents } from '@/hooks/deployments/use-agents'
 import {
@@ -43,7 +45,7 @@ import {
 } from './sandbox-model'
 import { SandboxQuestions, SandboxRowActions, useSandboxQuestion } from './sandbox-row-menu'
 import { SandboxesFooter } from './sandboxes-footer'
-import { PHRASE, StateWord } from './status-line'
+import { StateWord } from './status-line'
 import { useSandboxBilled } from './use-sandbox-billed'
 
 /** The agent that keeps a sandbox, by name, as a way to it. */
@@ -60,22 +62,6 @@ function AgentChip({ agentId }: { agentId: string }) {
       <Bot aria-hidden className="size-3 shrink-0 text-brand-main-400" />
       <span className="truncate" {...replayMask}>{name ?? 'agent'}</span>
     </Link>
-  )
-}
-
-/** Rows shaped like the real ones, shown while the first answer is on its way. */
-function ListSkeleton() {
-  return (
-    <div aria-busy className="flex min-h-0 flex-1 flex-col" role="status" aria-label="Loading sandboxes">
-      {[36, 44, 28, 40, 32].map((width, index) => (
-        <div key={index} className="flex h-11 items-center gap-6 border-b border-[var(--es-edge)] px-4">
-          <span className="h-2.5 w-16 rounded-full bg-[var(--es-hover)]" />
-          <span className="h-2.5 rounded-full bg-[var(--es-hover)]" style={{ width: `${width * 4}px` }} />
-          <span className="ml-auto h-2.5 w-24 rounded-full bg-[var(--es-hover)]" />
-          <span className="h-2.5 w-20 rounded-full bg-[var(--es-hover)]" />
-        </div>
-      ))}
-    </div>
   )
 }
 
@@ -120,7 +106,13 @@ export function SandboxesList({
     [all, show, query, templates, sizes],
   )
 
-  if (isLoading) return <ListSkeleton />
+  if (isLoading) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col">
+        <SkelRows count={5} label="Loading sandboxes" lead="dot" lines={1} meta trail="button" flush className="es-rule-b" />
+      </div>
+    )
+  }
 
   if (error && !data) {
     return (
@@ -273,19 +265,25 @@ export function SandboxesList({
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 overflow-hidden">
         {rows.length === 0 ? (
-          <CenterState icon={<SearchX aria-hidden className="size-6" />} title="No sandbox matches">
-            {query.trim() ? 'Nothing here has those words in its name, short code, image or size. ' : 'None are in that group right now. '}
-            <button
-              type="button"
-              className={PHRASE}
-              onClick={() => {
-                onShow(undefined)
-                onClearQuery()
-              }}
-            >
-              Show all sandboxes
-            </button>
-          </CenterState>
+          <ListEmpty
+            icon="lucide:search"
+            title="No sandbox matches"
+            action={
+              <Button
+                variant="outline"
+                onClick={() => {
+                  onShow(undefined)
+                  onClearQuery()
+                }}
+              >
+                Show all sandboxes
+              </Button>
+            }
+          >
+            {query.trim()
+              ? 'Nothing here has those words in its name, short code, image or size.'
+              : 'None are in that group right now.'}
+          </ListEmpty>
         ) : (
           <ResponsiveTable
             tableId="deployments.sandboxes"

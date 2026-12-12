@@ -3,6 +3,8 @@ import { replayMask } from '@/lib/replay-privacy'
 import { Marked } from 'marked'
 import morphdom from 'morphdom'
 import { highlightCode } from '@/lib/shiki'
+import { buttonVariants } from '@everstack/ui/components'
+import { cn } from '@/lib/utils'
 
 // ── Marked instance ─────────────────────────────────────────────────────────
 
@@ -102,6 +104,20 @@ const BLOCK_TAGS = new Set([
 
 // ── Post-processing: add copy buttons, syntax highlighting ──────────────────
 
+const COPY_ICON =
+    '<svg class="size-3.5" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>'
+const COPIED_ICON =
+    '<svg class="size-3.5" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>'
+
+// The code block's copy control is built outside React (the markdown is
+// patched in place by morphdom), so it borrows the design-system button's
+// classes and data attributes instead of rendering <Button>. sd-code-copy
+// keeps the reveal on hover; focus shows it for keyboard users.
+const COPY_BUTTON_CLASS = cn(
+    buttonVariants({ variant: 'transparent', size: 'icon' }),
+    'sd-code-copy size-7 text-brand-main-400 hover:bg-[var(--es-hover)] hover:text-brand-main-100 focus-visible:opacity-100',
+)
+
 function decorateDOM(container: HTMLElement, isStreaming: boolean) {
     // Open links in new tab
     container.querySelectorAll('a').forEach((a) => {
@@ -127,27 +143,31 @@ function decorateDOM(container: HTMLElement, isStreaming: boolean) {
         // Header
         const header = document.createElement('div')
         header.className = 'sd-code-header'
-        header.innerHTML = `
-            <span class="sd-code-lang">${language || 'text'}</span>
-            <button class="sd-code-copy" title="Copy code">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-            </button>
-        `
+        const lang = document.createElement('span')
+        lang.className = 'sd-code-lang'
+        lang.textContent = language || 'text'
 
-        const copyBtn = header.querySelector('.sd-code-copy')
-        if (copyBtn) {
-            copyBtn.addEventListener('click', () => {
-                const text = code.textContent ?? ''
-                navigator.clipboard.writeText(text).then(() => {
-                    copyBtn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>'
-                    copyBtn.classList.add('sd-code-copied')
-                    setTimeout(() => {
-                        copyBtn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>'
-                        copyBtn.classList.remove('sd-code-copied')
-                    }, 2000)
-                })
+        const copyBtn = document.createElement('button')
+        copyBtn.type = 'button'
+        copyBtn.className = COPY_BUTTON_CLASS
+        copyBtn.setAttribute('data-slot', 'button')
+        copyBtn.setAttribute('data-button', '')
+        copyBtn.setAttribute('data-variant', 'transparent')
+        copyBtn.setAttribute('aria-label', 'Copy code')
+        copyBtn.setAttribute('title', 'Copy code')
+        copyBtn.innerHTML = COPY_ICON
+        copyBtn.addEventListener('click', () => {
+            const text = code.textContent ?? ''
+            navigator.clipboard.writeText(text).then(() => {
+                copyBtn.innerHTML = COPIED_ICON
+                copyBtn.classList.add('sd-code-copied')
+                setTimeout(() => {
+                    copyBtn.innerHTML = COPY_ICON
+                    copyBtn.classList.remove('sd-code-copied')
+                }, 2000)
             })
-        }
+        })
+        header.append(lang, copyBtn)
 
         pre.setAttribute('data-decorated', 'true')
         pre.parentNode?.insertBefore(wrapper, pre)
@@ -190,7 +210,7 @@ export function AgentMarkdown({
     const prevContentRef = useRef('')
 
     // Process content: close incomplete syntax during streaming, normalize.
-    // Always apply closeIncompleteMarkdown — it's idempotent on complete text
+    // Always apply closeIncompleteMarkdown: it's idempotent on complete text
     // and avoids a re-render flash when isStreaming flips to false.
     const processedContent = useMemo(() => {
         const content = closeIncompleteMarkdown(children)
@@ -198,7 +218,7 @@ export function AgentMarkdown({
     }, [children, variant])
 
     // Parse markdown → HTML and patch DOM via morphdom.
-    // Only re-runs when content actually changes — NOT when isStreaming flips.
+    // Only re-runs when content actually changes: NOT when isStreaming flips.
     useEffect(() => {
         const container = containerRef.current
         if (!container) return
@@ -234,11 +254,11 @@ export function AgentMarkdown({
             },
         })
 
-        decorateDOM(container, true) // always treat as streaming here — Shiki runs below
+        decorateDOM(container, true) // always treat as streaming here: Shiki runs below
     }, [processedContent])
 
     // When streaming ends, apply Shiki syntax highlighting to code blocks.
-    // This is the only thing that changes on the streaming→done transition —
+    // This is the only thing that changes on the streaming→done transition :
     // no DOM teardown, no re-parse, just additive highlighting in place.
     const wasStreamingRef = useRef(isStreaming)
     useEffect(() => {

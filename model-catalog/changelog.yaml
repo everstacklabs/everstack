@@ -1,4 +1,33 @@
 versions:
+  - version: "2.15.0"
+    date: "2026-12-12"
+    description: "Adds StepFun, SiliconFlow and Upstage, plus GPT-6.3 Astra on OpenAI and OpenRouter, MiniMax M4, Qwen4 35B-A3B and GLM-5.4. The new providers require a gateway with their adapters. Existing provider selections and defaults are unchanged."
+    changes:
+      new_providers:
+        - { name: siliconflow }
+        - { name: stepfun }
+        - { name: upstage }
+      new_models:
+        - { provider: minimax, model: "MiniMax-M4", display_name: "MiniMax-M4" }
+        - { provider: mistral, model: "zai-glm-5-4", display_name: "GLM-5.4" }
+        - { provider: openai, model: "gpt-6.3-astra", display_name: "GPT-6.3 Astra" }
+        - { provider: openrouter, model: "minimax/minimax-m4", display_name: "MiniMax-M4 (OpenRouter)" }
+        - { provider: openrouter, model: "openai/gpt-6.3-astra", display_name: "GPT-6.3 Astra (OpenRouter)" }
+        - { provider: openrouter, model: "qwen/qwen4-35b-a3b", display_name: "Qwen4 35B-A3B (OpenRouter)" }
+        - { provider: openrouter, model: "z-ai/glm-5.4", display_name: "GLM-5.4 (OpenRouter)" }
+        - { provider: qwen, model: "qwen4-35b-a3b", display_name: "Qwen4 35B-A3B" }
+        - { provider: siliconflow, model: "deepseek-ai/DeepSeek-V4-Pro-0813", display_name: "DeepSeek V4 Pro 0813 (SiliconFlow)" }
+        - { provider: siliconflow, model: "zai-org/GLM-5.3-Flash", display_name: "GLM-5.3-Flash (SiliconFlow)" }
+        - { provider: siliconflow, model: "zai-org/GLM-5.3", display_name: "GLM-5.3 (SiliconFlow)" }
+        - { provider: stepfun, model: "step-3.7-flash", display_name: "Step 3.7 Flash" }
+        - { provider: stepfun, model: "step-5", display_name: "Step 5" }
+        - { provider: upstage, model: "solar-mini-4-5", display_name: "Solar Mini 4.5" }
+        - { provider: upstage, model: "solar-pro-4", display_name: "Solar Pro 4" }
+        - { provider: zai, model: "glm-5.4", display_name: "GLM-5.4" }
+      updated_models: []
+      deprecated_models: []
+      pricing_changes: []
+
   - version: "2.14.0"
     date: "2026-12-02"
     description: "Claude Haiku 5.5 on Amazon Bedrock and Google Vertex AI now bills prompts over 100,000 tokens at 5x every rate for the whole request, as both clouds publish; previously these requests were billed at the standard rate. The US and Global Bedrock inference profiles of Claude Haiku 5.5 get their own entries so requests to those ids are priced: Global at 0.10 / 0.50 per million tokens and US at 10 percent more, checked against AWS's price list. Azure prices for GPT-6.1 Terra, GPT-6.2 Sol and GPT-6.2 Astra are now checked against Azure's retail price list and are unchanged; they are the Global Standard rates, and Data Zone deployments cost 10 percent more in the US and 20 percent more in the EU. Azure prices for Claude Haiku 5.5 and Claude Fable 5.2 are still taken from Anthropic's list, because Azure's price list does not include Claude. Gemini 4 Argon and Gemini 4 Carbon move to their standard prices on Google, Vertex AI and OpenRouter (4.00 / 20.00 per million tokens, cached input 0.20), since the introductory pricing ended on November 30, 2026. Claude Sonnet 4.5 is marked deprecated: Anthropic retired it on its own API on November 30, 2026, and Bedrock lists it as deprecated."

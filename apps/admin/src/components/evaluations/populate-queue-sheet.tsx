@@ -145,10 +145,10 @@ export function PopulateQueueSheet({
     tab === 'traces'
       ? populateTraces.isPending
         ? 'Adding...'
-        : 'Add Traces'
+        : 'Add traces'
       : populateDataset.isPending
         ? 'Adding...'
-        : 'Add from Dataset'
+        : 'Add from dataset'
 
   return (
     <Sheet open={open} onOpenChange={setOpen}>
@@ -157,17 +157,17 @@ export function PopulateQueueSheet({
           className={`${evaluationSheetContentClass} sm:max-w-[500px]`}
         >
           <SheetHeader>
-            <SheetTitle>Populate Queue</SheetTitle>
+            <SheetTitle>Populate queue</SheetTitle>
           </SheetHeader>
 
           <SheetBody className={evaluationSheetBodyClass}>
             <Tabs value={tab} onValueChange={setTab}>
               <SlidingTabsList className="grid h-9 w-full grid-cols-2 rounded p-0.5">
                 <TabsTrigger value="traces" className="text-xs">
-                  From Traces
+                  From traces
                 </TabsTrigger>
                 <TabsTrigger value="dataset" className="text-xs">
-                  From Dataset
+                  From dataset
                 </TabsTrigger>
               </SlidingTabsList>
 

@@ -10,6 +10,11 @@ import { StudioEdgeComponent } from '../canvas/studio-edge'
 import { VersionDiffContext } from '../canvas/version-diff-context'
 import type { StudioNode, StudioEdge } from '../types'
 import type { WorkflowVersionEntry, WorkflowChangeDetail } from '@/server/workflows'
+import { ArrowLeft } from 'lucide-react'
+import { SkelLine, SkelRows } from '@everstack/ui/rows'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { QUIET_BUTTON, QuietIconButton, ToolbarDivider } from '@/components/layout/shell/toolbar-controls'
+import { cn } from '@/lib/utils'
 
 const { Badge, Button, Collapsible, CollapsibleTrigger, CollapsibleContent } = ui
 
@@ -85,7 +90,7 @@ function ChangeDetailSection({ detail }: { detail: WorkflowChangeDetail }) {
                 <ul className="ml-5 mt-1 space-y-0.5">
                     {detail.items.map((item, idx) => (
                         <li key={idx} className="text-[11px] text-brand-main-300 flex items-center gap-1.5">
-                            <span className="text-brand-main-500">-</span>
+                            <span className="text-brand-main-400">-</span>
                             {item}
                         </li>
                     ))}
@@ -115,10 +120,10 @@ function SidebarVersionEntry({
             <div className="relative z-10 mt-1.5 flex-shrink-0">
                 <div
                     className={`h-[15px] w-[15px] rounded-full border-2 ${isSelected
-                        ? 'border-brand-secondary-400 bg-brand-secondary-500/40'
+                        ? 'border-brand-main-50 bg-brand-main-50'
                         : isLatest
-                            ? 'border-brand-secondary-500 bg-brand-secondary-500/30'
-                            : 'border-brand-main-600 bg-brand-main-800'
+                            ? 'border-brand-main-200 bg-[var(--es-press)]'
+                            : 'border-[var(--es-edge-strong)] bg-[var(--es-raised-bg)]'
                         }`}
                 />
             </div>
@@ -133,10 +138,10 @@ function SidebarVersionEntry({
                                     <div className="flex items-center gap-2 mb-0.5">
                                         <Badge
                                             className={`text-[10px] px-1.5 py-0 h-4 font-mono font-normal ${isSelected
-                                                ? 'bg-brand-secondary-600/30 text-brand-secondary-200 border border-brand-secondary-400'
+                                                ? 'bg-brand-main-50 text-brand-main-950 border border-brand-main-50'
                                                 : isLatest
-                                                    ? 'bg-brand-secondary-600/20 text-brand-secondary-300 border border-brand-secondary-500'
-                                                    : 'bg-brand-main-600/20 text-brand-main-300 border border-brand-main-500'
+                                                    ? 'bg-[var(--es-press)] text-brand-main-50 border border-[var(--es-edge-strong)]'
+                                                    : 'bg-transparent text-brand-main-300 border border-[var(--es-edge)]'
                                                 }`}
                                         >
                                             v{entry.version}
@@ -151,12 +156,12 @@ function SidebarVersionEntry({
                                 </div>
                                 <Icon
                                     icon={isOpen ? 'lucide:chevron-down' : 'lucide:chevron-right'}
-                                    className="h-3.5 w-3.5 text-brand-main-500 mt-1 flex-shrink-0"
+                                    className="h-3.5 w-3.5 text-brand-main-400 mt-1 flex-shrink-0"
                                 />
                             </div>
                         </CollapsibleTrigger>
                         <CollapsibleContent>
-                            <div className="mt-2 pl-1 border-l border-brand-main-700 ml-1">
+                            <div className="mt-2 pl-1 border-l border-[var(--es-edge)] ml-1">
                                 {hasDetails ? (
                                     entry.details.map((detail, idx) => (
                                         <ChangeDetailSection key={idx} detail={detail} />
@@ -173,10 +178,11 @@ function SidebarVersionEntry({
 
                                 {!isSelected && (
                                     <button
+                                        type="button"
                                         onClick={() => onSelect(entry.version)}
-                                        className="mt-2 flex items-center gap-1.5 text-[11px] rounded px-2 py-1 text-brand-main-400 hover:text-brand-main-200 hover:bg-brand-main-700/50 transition-colors"
+                                        className={cn(QUIET_BUTTON, 'mt-2 text-xs')}
                                     >
-                                        <Icon icon="lucide:eye" className="h-3 w-3" />
+                                        <Icon icon="lucide:eye" />
                                         View version
                                     </button>
                                 )}
@@ -188,10 +194,10 @@ function SidebarVersionEntry({
                         <div className="flex items-center gap-2 mb-1">
                             <Badge
                                 className={`text-[10px] px-1.5 py-0 h-4 font-mono font-normal ${isSelected
-                                    ? 'bg-brand-secondary-600/30 text-brand-secondary-200 border border-brand-secondary-400'
+                                    ? 'bg-brand-main-50 text-brand-main-950 border border-brand-main-50'
                                     : isLatest
-                                        ? 'bg-brand-secondary-600/20 text-brand-secondary-300 border border-brand-secondary-500'
-                                        : 'bg-brand-main-600/20 text-brand-main-300 border border-brand-main-500'
+                                        ? 'bg-[var(--es-press)] text-brand-main-50 border border-[var(--es-edge-strong)]'
+                                        : 'bg-transparent text-brand-main-300 border border-[var(--es-edge)]'
                                     }`}
                             >
                                 v{entry.version}

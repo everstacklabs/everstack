@@ -55,9 +55,9 @@ export function useAgentDeployments(agentId: string): UseQueryResult<AgentDeploy
  * used to gate A2A/MCP publish controls: an agent is only runnable over those
  * protocols when it has an active deployment (see agentrun.Runner).
  */
-export function useActiveDeploymentAgentIds(): Set<string> {
+export function useTenantDeployments() {
     const orgId = useOrganizationId()
-    const { data } = useQuery({
+    return useQuery({
         queryKey: [...DEPLOYMENTS_QUERY_KEY, 'tenant-active', orgId],
         queryFn: async () => {
             const response = await listDeployments({ tenantId: orgId, agentId: '' })
@@ -67,6 +67,10 @@ export function useActiveDeploymentAgentIds(): Set<string> {
         refetchOnWindowFocus: false,
         staleTime: 30_000,
     })
+}
+
+export function useActiveDeploymentAgentIds(): Set<string> {
+    const { data } = useTenantDeployments()
     return useMemo(() => {
         const ids = new Set<string>()
         for (const d of data ?? []) {

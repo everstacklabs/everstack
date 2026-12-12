@@ -1,8 +1,16 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { z } from 'zod'
-import { useConfiguredProviders, useToggleProvider, useDeleteProvider, useSyncStatus, useReloadConfig, providerKeys } from '@/hooks/vault/use-providers'
-import { ConfigureProviderSheet, ProvidersTable } from '@/components/providers'
+import {
+    useConfiguredProviders,
+    useToggleProvider,
+    useDeleteProvider,
+    useSyncStatus,
+    useReloadConfig,
+    providerKeys,
+} from '@/hooks/vault/use-providers'
+import { ConfigureProviderSheet, ProvidersTable, type ProviderView } from '@/components/providers'
+import { catalogMatches } from '@/components/providers/catalog-search'
 import { CatalogUpdateBanner } from '@/components/catalog'
 import { CatalogSyncSettings } from '@/components/catalog/catalog-sync-settings'
 import { Iconify } from '@everstack/ui/icons'
@@ -16,8 +24,10 @@ import { isCloudManaged } from '@/lib/cloud-mode'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 import { PageViews } from '@/components/layout/shell/page-views'
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
+import { replayMask } from '@/lib/replay-privacy'
 import {
-    FilterChips,
+    PrimaryAction,
     FilterMenu,
     OverflowMenu,
     ToolbarSearch,
@@ -30,7 +40,17 @@ const { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Dia
 const PROVIDER_TABS = ['configured', 'available'] as const
 type ProviderTab = (typeof PROVIDER_TABS)[number]
 
+const capabilities = ['chat', 'vision', 'functionCalling', 'embeddings', 'streaming'] as const
+const capabilityLabels = {
+    chat: 'Chat',
+    vision: 'Vision',
+    functionCalling: 'Tools',
+    embeddings: 'Embeddings',
+    streaming: 'Streaming',
+}
+
 const providersSearchSchema = z.object({
+    capability: z.enum(capabilities).optional().catch(undefined),
     tab: z.enum(PROVIDER_TABS).optional().catch(undefined),
     search: z.string().optional().catch(undefined),
     status: z.enum(['enabled', 'disabled']).optional().catch(undefined),
@@ -49,10 +69,11 @@ function LLMProvidersPage() {
     const search = Route.useSearch()
     const navigate = Route.useNavigate()
     useRememberPage('llm-providers', { tab: search.tab }, MEMORY_KEYS)
-    const { data, isLoading, error } = useConfiguredProviders()
+    const { data, isLoading, error, refetch } = useConfiguredProviders()
     const [cloudManaged] = useState(isCloudManaged)
     const providers = data?.providers || []
-    const [configureDialogOpen, setConfigureDialogOpen] = useState(false)
+    const [view, setView] = useState<ProviderView>('connection')
+    const [changingDefault, setChangingDefault] = useState(false)
     const [selectedProviderName, setSelectedProviderName] = useState<string | null>(null)
     const [deleteConfirmProvider, setDeleteConfirmProvider] = useState<string | null>(null)
     const [syncSettingsOpen, setSyncSettingsOpen] = useState(false)
@@ -60,13 +81,13 @@ function LLMProvidersPage() {
     const toggleProviderMutation = useToggleProvider()
     const queryClient = useQueryClient()
 
-    const handleConfigure = (providerName: string) => {
+    const handleConfigure = (providerName: string, initialView: ProviderView) => {
         setSelectedProviderName(providerName)
-        setConfigureDialogOpen(true)
+        setView(initialView)
     }
 
     const handleToggle = async (providerName: string, isActive: boolean) => {
-        const provider = providers.find(p => p.catalog?.name === providerName)
+        const provider = providers.find((p) => p.catalog?.name === providerName)
         if (!provider) return
 
         try {
@@ -79,6 +100,7 @@ function LLMProvidersPage() {
 
     const handleToggleDefault = async (providerName: string, setAsDefault: boolean) => {
         try {
+            setChangingDefault(true)
             // Get current provider config
             const providerResponse = await getProvider(providerName)
             const provider = providerResponse.provider
@@ -97,7 +119,7 @@ function LLMProvidersPage() {
 
             // If trying to remove default and this is the only provider, prevent it
             if (!setAsDefault) {
-                const configuredProviders = providers.filter(p => p.isConfigured)
+                const configuredProviders = providers.filter((p) => p.isConfigured)
                 if (configuredProviders.length === 1) {
                     toast.error('Cannot remove default status from the only configured provider')
                     return
@@ -124,17 +146,20 @@ function LLMProvidersPage() {
             // Refresh providers list
             queryClient.invalidateQueries({ queryKey: providerKeys.all })
 
-            toast.success(setAsDefault
-                ? `${providerName} set as default provider`
-                : `${providerName} removed as default provider`
+            toast.success(
+                setAsDefault
+                    ? `${providerName} set as default provider`
+                    : `${providerName} removed as default provider`,
             )
         } catch (error) {
-            toast.error(`Failed to update default provider: ${error instanceof Error ? error.message : 'Unknown error'}`)
+            toast.error('Could not update the default provider.')
+        } finally {
+            setChangingDefault(false)
         }
     }
 
     const handleDelete = async (providerName: string) => {
-        const provider = providers.find(p => p.catalog?.name === providerName)
+        const provider = providers.find((p) => p.catalog?.name === providerName)
 
         if (!provider) return
 
@@ -150,8 +175,14 @@ function LLMProvidersPage() {
     // Separate providers into configured and unconfigured, sorted alphabetically
     const byName = (a: (typeof providers)[number], b: (typeof providers)[number]) =>
         (a.catalog?.displayName || '').localeCompare(b.catalog?.displayName || '')
-    const configuredProviders = providers.filter(p => p.isConfigured).sort(byName)
-    const unconfiguredProviders = providers.filter(p => !p.isConfigured).sort(byName)
+    const configuredProviders = providers
+        .filter((p) => p.isConfigured)
+        .sort(
+            (a, b) =>
+                Number(b.configuration?.customSettings.default === 'true') -
+                    Number(a.configuration?.customSettings.default === 'true') || byName(a, b),
+        )
+    const catalog = [...providers].sort(byName)
 
     // With no view chosen, open where there is something: configured
     // providers once there are any, the catalog before that.
@@ -159,121 +190,183 @@ function LLMProvidersPage() {
     const update = (patch: Partial<z.infer<typeof providersSearchSchema>>) =>
         navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true })
 
-    const inView = tab === 'configured' ? configuredProviders : unconfiguredProviders
-    const query = (search.search ?? '').trim().toLowerCase()
-    const shown = useMemo(
-        () =>
-            inView.filter((p) => {
-                if (tab === 'configured' && search.status && (search.status === 'enabled') !== p.isActive) return false
-                if (!query) return true
-                return [p.catalog?.displayName, p.catalog?.name].some((v) => v?.toLowerCase().includes(query))
-            }),
-        [inView, tab, search.status, query],
-    )
+    const inView = tab === 'configured' ? configuredProviders : catalog
+    const query = (search.search ?? '').trim()
+    const byProvider = (p: (typeof providers)[number]) =>
+        [p.catalog?.displayName, p.catalog?.name].some((v) => v?.toLowerCase().includes(query.toLowerCase()))
+    const selected = providers.find((p) => p.catalog?.name === selectedProviderName)
+    const shown = inView.filter((p) => {
+        if (tab === 'configured' && search.status && (search.status === 'enabled') !== p.isActive) return false
+        if (tab === 'available' && search.capability && !p.catalog?.capabilities?.[search.capability]) return false
+        return !query || byProvider(p) || catalogMatches(p.catalog?.models, query).length > 0
+    })
+    const switchView = (tab: ProviderTab) => update({ tab, status: undefined, capability: undefined })
+    const showCatalog = () => switchView('available')
 
-    // Only configured providers can be on or off.
-    const filters: FilterDimension[] =
-        tab === 'configured' && configuredProviders.length > 0
-            ? [{
-                  key: 'status',
-                  label: 'Status',
-                  value: search.status,
-                  options: [
-                      { value: 'enabled', label: 'Enabled', count: configuredProviders.filter(p => p.isActive).length },
-                      { value: 'disabled', label: 'Disabled', count: configuredProviders.filter(p => !p.isActive).length },
-                  ],
-                  onChange: (status) => update({ status: status as 'enabled' | 'disabled' | undefined }),
-              }]
-            : []
+    const filters: FilterDimension[] = []
+    if (tab === 'available' && catalog.length) {
+        filters.push({
+            key: 'capability',
+            label: 'Provider capability',
+            value: search.capability,
+            options: capabilities.map((value) => ({
+                value,
+                label: capabilityLabels[value],
+                count: catalog.filter((p) => p.catalog?.capabilities?.[value]).length,
+            })),
+            onChange: (value) =>
+                update({
+                    capability: value as (typeof capabilities)[number] | undefined,
+                }),
+        })
+    } else if (tab === 'configured' && configuredProviders.length) {
+        filters.push({
+            key: 'status',
+            label: 'Status',
+            value: search.status,
+            options: [
+                {
+                    value: 'enabled',
+                    label: 'Enabled',
+                    count: configuredProviders.filter((p) => p.isActive).length,
+                },
+                {
+                    value: 'disabled',
+                    label: 'Disabled',
+                    count: configuredProviders.filter((p) => !p.isActive).length,
+                },
+            ],
+            onChange: (status) => update({ status: status as 'enabled' | 'disabled' | undefined }),
+        })
+    }
 
     return (
-        <div className='flex w-full flex-col'>
+        <div className="flex min-h-0 w-full flex-1 flex-col">
             <PageToolbar>
                 <PageViews<ProviderTab>
-                    label='Provider views'
+                    label="Provider views"
                     value={tab}
-                    // A search and a filter belong to the list they narrowed.
-                    onChange={(value) => navigate({ search: { tab: value }, replace: true })}
+                    onChange={switchView}
                     tabs={[
-                        { key: 'configured', label: 'Configured', count: data ? configuredProviders.length : undefined },
-                        { key: 'available', label: 'Available', count: data ? unconfiguredProviders.length : undefined },
-                    ]}
-                />
-                <span className='ml-auto' />
-                {(inView.length > 0 || !!search.search) && (
-                    <ToolbarSearch
-                        label='Search providers'
-                        placeholder='Search'
-                        value={search.search ?? ''}
-                        onChange={(q) => update({ search: q || undefined })}
-                        className='max-md:w-28'
-                    />
-                )}
-                <FilterMenu dimensions={filters} />
-                <OverflowMenu
-                    actions={[
                         {
-                            key: 'catalog-sync',
-                            label: 'Catalog sync',
-                            icon: <Iconify.Icon icon='ri:refresh-line' />,
-                            onSelect: () => setSyncSettingsOpen(true),
+                            key: 'configured',
+                            label: 'Connected',
+                            count: data ? configuredProviders.length : undefined,
+                        },
+                        {
+                            key: 'available',
+                            label: 'Catalog',
+                            count: data ? catalog.length : undefined,
                         },
                     ]}
                 />
             </PageToolbar>
+            <PageTabsTrailing>
+                <div className="flex items-center gap-1.5 empty:hidden max-sm:gap-0.5" {...replayMask}>
+                    {(inView.length > 0 || !!search.search) && (
+                        <ToolbarSearch
+                            label="Search providers and models"
+                            placeholder="Provider or model…"
+                            value={search.search ?? ''}
+                            onChange={(q) => update({ search: q || undefined })}
+                            compact
+                        />
+                    )}
+                    <FilterMenu compact dimensions={filters} />
+                    {tab === 'configured' && (
+                        <PrimaryAction label="Connect provider" className="h-7" onClick={showCatalog} />
+                    )}
+                    <OverflowMenu
+                        actions={[
+                            {
+                                key: 'catalog-sync',
+                                label: 'Catalog sync',
+                                icon: <Iconify.Icon icon="ri:refresh-line" />,
+                                onSelect: () => setSyncSettingsOpen(true),
+                            },
+                        ]}
+                    />
+                </div>
+            </PageTabsTrailing>
             <CatalogSyncSettings open={syncSettingsOpen} onOpenChange={setSyncSettingsOpen} />
-            <FilterChips dimensions={filters} className='shrink-0 px-4 py-1.5 es-rule-b' />
 
             {isLoading && (
-                <SkelRows count={8} label='Loading providers' lead='tile' lines={2} meta trail='icon' flush className='es-rule-b' />
+                <SkelRows
+                    count={8}
+                    label="Loading providers"
+                    lead="tile"
+                    lines={2}
+                    meta
+                    trail="icon"
+                    flush
+                    className="es-rule-b"
+                />
             )}
 
             {error && (
-                <ListEmpty icon='lucide:triangle-alert' title='Could not load providers'>
-                    {error.message}
+                <ListEmpty
+                    icon="lucide:triangle-alert"
+                    title="Could not load providers"
+                    action={
+                        <Button variant="outline" onClick={() => void refetch()}>
+                            Try again
+                        </Button>
+                    }
+                >
+                    Check your connection and try again.
                 </ListEmpty>
             )}
 
             {!isLoading && !error && (
-                <>
+                <div className="min-h-0 flex-1 overflow-y-auto">
                     <CatalogUpdateBanner />
                     {!cloudManaged && <SelfHostedConfigSyncNotice />}
 
                     {providers.length === 0 ? (
-                        <ListEmpty icon='hugeicons:ai-cloud-01' title='No providers available'>
+                        <ListEmpty icon="hugeicons:ai-cloud-01" title="No providers available">
                             No LLM providers were found in the catalog.
                         </ListEmpty>
                     ) : inView.length === 0 ? (
-                        tab === 'configured' ? (
-                            <ListEmpty
-                                icon='hugeicons:ai-cloud-01'
-                                title='No providers configured'
-                                action={
-                                    <Button variant='outline' onClick={() => navigate({ search: { tab: 'available' }, replace: true })}>
-                                        Browse providers
-                                    </Button>
-                                }
-                            >
-                                Add an API key for a provider to route requests to its models through the gateway.
-                            </ListEmpty>
-                        ) : (
-                            <ListEmpty icon='lucide:circle-check' title='Every provider is configured'>
-                                Each provider in the catalog has a configuration.
-                            </ListEmpty>
-                        )
+                        <ListEmpty
+                            title="No providers connected"
+                            icon="lucide:plug"
+                            action={<Button onClick={showCatalog}>Connect provider</Button>}
+                        >
+                            Choose a provider, add its key and select the models the gateway can use.
+                        </ListEmpty>
                     ) : shown.length === 0 ? (
                         <ListEmpty
-                            icon='lucide:search'
-                            title='No providers match'
+                            icon="lucide:search"
+                            title="No providers match"
                             action={
-                                <Button variant='outline' onClick={() => update({ search: undefined, status: undefined })}>
-                                    Clear search and filters
-                                </Button>
+                                <div className="flex gap-2">
+                                    {tab === 'configured' && query && (
+                                        <Button onClick={showCatalog}>Search catalog</Button>
+                                    )}
+                                    <Button
+                                        variant="outline"
+                                        onClick={() =>
+                                            update({
+                                                search: undefined,
+                                                status: undefined,
+                                                capability: undefined,
+                                            })
+                                        }
+                                    >
+                                        Clear search and filters
+                                    </Button>
+                                </div>
                             }
                         />
                     ) : (
                         <ProvidersTable
                             providers={shown}
+                            query={query}
+                            filtered={tab === 'configured' ? !!search.status : !!search.capability}
+                            busy={
+                                changingDefault || toggleProviderMutation.isPending || deleteProviderMutation.isPending
+                            }
+                            canUnsetDefault={configuredProviders.length > 1}
                             onConfigure={handleConfigure}
                             onToggle={handleToggle}
                             onDelete={(name: string) => setDeleteConfirmProvider(name)}
@@ -281,37 +374,36 @@ function LLMProvidersPage() {
                             isConfiguredTable={tab === 'configured'}
                         />
                     )}
-                </>
+                </div>
             )}
 
             {/* Configure Provider Sheet */}
             <ConfigureProviderSheet
-                open={configureDialogOpen}
+                open={!!selectedProviderName}
                 onOpenChange={(open) => {
-                    setConfigureDialogOpen(open)
                     if (!open) setSelectedProviderName(null)
                 }}
                 providerName={selectedProviderName}
+                initialView={view}
+                initialModelSearch={query && selected && !byProvider(selected) ? query : ''}
             />
 
             {/* Delete Confirmation Dialog */}
             <Dialog open={!!deleteConfirmProvider} onOpenChange={(open) => !open && setDeleteConfirmProvider(null)}>
-                <DialogContent className="bg-brand-main-800 border-brand-main-500">
-                    <DialogHeader className='flex flex-col gap-2 space-y-4'>
-                        <DialogTitle className="text-brand-main-50 text-left">Delete Provider Configuration</DialogTitle>
-                        <DialogDescription className="text-brand-main-300 text-left">
-                            Are you sure you want to delete the configuration for{' '}
-                            <span className="font-semibold text-brand-main-50">
-                                {providers.find(p => p.catalog?.name === deleteConfirmProvider)?.catalog?.displayName}
-                            </span>
-                            ? This will remove the API key and all model configurations.
+                <DialogContent>
+                    <DialogHeader>
+                        <DialogTitle>Delete provider configuration?</DialogTitle>
+                        <DialogDescription>
+                            This removes the keys and model settings for{' '}
+                            {providers.find((p) => p.catalog?.name === deleteConfirmProvider)?.catalog?.displayName}.
+                            Requests using this connection may fail.
                         </DialogDescription>
                     </DialogHeader>
                     <DialogFooter>
                         <Button
-                            variant="ghost"
+                            variant="outline"
+                            disabled={deleteProviderMutation.isPending}
                             onClick={() => setDeleteConfirmProvider(null)}
-                            className="text-brand-main-50 hover:bg-brand-main-700"
                         >
                             Cancel
                         </Button>
@@ -320,17 +412,7 @@ function LLMProvidersPage() {
                             onClick={() => deleteConfirmProvider && handleDelete(deleteConfirmProvider)}
                             disabled={deleteProviderMutation.isPending}
                         >
-                            {deleteProviderMutation.isPending ? (
-                                <>
-                                    <Iconify.Icon icon="heroicons:arrow-path" className="size-4 animate-spin" />
-                                    Deleting...
-                                </>
-                            ) : (
-                                <>
-                                    <Iconify.Icon icon="heroicons:trash" className="size-4" />
-                                    Delete
-                                </>
-                            )}
+                            {deleteProviderMutation.isPending ? 'Deleting…' : 'Delete configuration'}
                         </Button>
                     </DialogFooter>
                 </DialogContent>
@@ -348,19 +430,14 @@ function SelfHostedConfigSyncNotice() {
     }
 
     return (
-        <div className='flex items-center justify-between gap-3 border border-warning-border bg-warning-surface px-3 py-2 text-xs text-warning'>
-            <div className='flex min-w-0 items-center gap-2.5'>
-                <span className='flex size-6 shrink-0 items-center justify-center rounded-sm bg-warning-surface text-warning'>
-                    <Iconify.Icon icon='mdi:file-refresh-outline' className='h-4 w-4' />
-                </span>
-                <div className='min-w-0'>
-                    <p className='font-medium text-warning'>Provider config file changed</p>
-                    <p className='mt-0.5 truncate text-warning'>
-                        Reload to apply the latest YAML provider settings to the database.
-                    </p>
-                </div>
+        <div className="es-rule-b flex items-center justify-between gap-3 px-4 py-3 text-xs text-brand-main-200">
+            <div>
+                <p className="font-medium text-brand-main-50">Provider file changed</p>
+                <p className="mt-0.5">Reload to apply the latest settings from gateway.yaml.</p>
             </div>
-            <button
+            <Button
+                size="sm"
+                variant="outline"
                 onClick={async () => {
                     try {
                         await reloadMutation.mutateAsync()
@@ -370,10 +447,9 @@ function SelfHostedConfigSyncNotice() {
                     }
                 }}
                 disabled={reloadMutation.isPending}
-                className='shrink-0 rounded-xs border border-warning-border px-2 py-1 text-warning hover:bg-warning-surface disabled:cursor-not-allowed disabled:opacity-50'
             >
-                {reloadMutation.isPending ? 'Reloading...' : 'Reload config'}
-            </button>
+                {reloadMutation.isPending ? 'Reloading…' : 'Reload config'}
+            </Button>
         </div>
     )
 }

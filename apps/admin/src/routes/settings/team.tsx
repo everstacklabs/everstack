@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import { FeatureKey } from '@/config/features'
 import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
@@ -11,34 +11,21 @@ import {
   useSession,
   usePermissions,
 } from '@/hooks/auth'
+import { ui } from '@everstack/ui'
+import { ROW_DIVIDER, RuleIcon, SkelRows } from '@everstack/ui/rows'
+import { Button } from '@everstack/ui/components'
+import { cn } from '@everstack/utils/functions/cn'
+import { InviteMemberDialog } from '@/components/settings/team/invite-member-dialog'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { RowMenu, RowMenuItem } from '@/components/layout/shell/row-menu'
+import { PrimaryAction } from '@/components/layout/shell/toolbar-controls'
+import { replayMask } from '@/lib/replay-privacy'
 
-const {
-  Badge,
-  Card,
-  CardContent,
-  Avatar,
-  AvatarFallback,
-  AvatarImage,
-  Progress,
-} = ui
 
 export const Route = createFileRoute('/settings/team')({
   component: TeamSettingsPage,
 })
-
-function roleBadgeClass(role: string | number) {
-  const name = typeof role === 'number' ? getRoleName(role).toLowerCase() : role.toLowerCase()
-  switch (name) {
-    case 'owner':
-      return 'border-brand-secondary-500/30 bg-brand-secondary-500/10 text-brand-secondary-300'
-    case 'admin':
-      return 'border-info-border bg-info-surface text-info'
-    case 'member':
-      return 'border-success-border bg-success-surface text-success'
-    default:
-      return 'border-brand-main-500/40 bg-brand-main-700/40 text-brand-main-200'
-  }
-}
 
 export function TeamSettingsPage() {
   const gate = useFeatureGate(FeatureKey.TEAM_MANAGEMENT)
@@ -59,12 +46,13 @@ export function TeamSettingsPage() {
 }
 
 function TeamSettingsPageContent() {
-  const { data: team, isLoading } = useTeamMembers()
+  const { data: team, isLoading, error } = useTeamMembers()
   const { data: session } = useSession()
   const { can } = usePermissions()
   const canManageMembers = can('org:manage_members')
   const removeMutation = useRemoveTeamMember()
   const revokeMutation = useRevokeInvitation()
+  const [inviting, setInviting] = useState(false)
 
   const handleRemove = async (userId: string) => {
     if (!confirm('Are you sure you want to remove this team member?')) return
@@ -82,13 +70,107 @@ function TeamSettingsPageContent() {
 
   const seatLimit = team?.seatLimit ?? 0
   const seatsUsed = team?.seatsUsed ?? 0
-  const seatPercentage = seatLimit > 0 ? Math.min((seatsUsed / seatLimit) * 100, 100) : 0
-  const adminCount = useMemo(
-    () => members.filter((member) => ['owner', 'admin'].includes(getRoleName(member.role).toLowerCase())).length,
-    [members],
+  // A full plan blocks new invites, so that one state is coloured.
+  const seatsFull = seatLimit > 0 && seatsUsed >= seatLimit
+
+  return (
+    <div className="flex h-full w-full flex-col">
+      <PageToolbar>
+        <span className="ml-auto" />
+        {team && (
+          <span className={cn('shrink-0 text-xs tabular-nums', seatsFull ? 'text-warning' : 'text-brand-main-400')}>
+            {seatLimit > 0 ? `${seatsUsed} of ${seatLimit} seats used` : 'Unlimited seats'}
+          </span>
+        )}
+        {canManageMembers && <PrimaryAction label="Invite member" className="h-7" onClick={() => setInviting(true)} />}
+      </PageToolbar>
+
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {isLoading ? (
+          <SkelRows count={4} label="Loading team" lead="avatar" lines={2} meta trail="icon" flush className="es-rule-b" />
+        ) : error ? (
+          <ListEmpty icon="lucide:triangle-alert" title="Could not load the team">
+            {error.message}
+          </ListEmpty>
+        ) : (
+          <>
+            <section aria-label="Members">
+              <SectionHeading title="Members" count={members.length} />
+              {members.length === 0 ? (
+                <ListEmpty
+                  icon="lucide:users"
+                  title="No team members found"
+                  action={canManageMembers ? <Button onClick={() => setInviting(true)}>Invite member</Button> : undefined}
+                />
+              ) : (
+                <ul className={cn(ROW_DIVIDER, 'es-rule-b')}>
+                  {members.map((member) => {
+                    const isOwner = getRoleName(member.role).toLowerCase() === 'owner'
+                    const isSelf = member.user.id === currentUserId
+                    const canRemove = canManageMembers && !isSelf && !isOwner
+                  })}
+                </ul>
+              )}
+            </section>
+
+            {pendingInvitations.length > 0 && (
+              <section aria-label="Pending invitations">
+                <SectionHeading title="Pending invitations" count={pendingInvitations.length} />
+                <ul className={cn(ROW_DIVIDER, 'es-rule-b')}>
+                  {pendingInvitations.map((invitation) => (
+                    <li key={invitation.id} className="flex items-center gap-3 px-4 py-3">
+                      <RuleIcon icon="lucide:mail" className="rounded-full" />
+
+                      <div className="min-w-0 flex-1">
+                        <span className="block truncate text-sm text-brand-main-200" {...replayMask}>
+                          {invitation.email}
+                        </span>
+                        <span className="flex min-w-0 flex-wrap gap-x-3 text-xs text-brand-main-400">
+                          <span className="min-w-0 truncate" {...replayMask}>
+                            Invited by {invitation.invitedByEmail || 'Unknown'}
+                          </span>
+                          <span>Expires {new Date(invitation.expiresAt).toLocaleDateString()}</span>
+                        </span>
+                      </div>
+
+                      <span className="shrink-0 text-xs capitalize text-brand-main-200">{getRoleName(invitation.role)}</span>
+
+                      {canManageMembers ? (
+                        <RowMenu label="Invitation actions">
+                          <RowMenuItem
+                            icon="lucide:x"
+                            label={revokeMutation.isPending ? 'Revoking...' : 'Revoke invitation'}
+                            danger
+                            onSelect={() => {
+                              if (!revokeMutation.isPending) void handleRevoke(invitation.id)
+                            }}
+                          />
+                        </RowMenu>
+                      ) : (
+                        <span aria-hidden className="size-8 shrink-0" />
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+          </>
+        )}
+      </div>
+
+      <InviteMemberDialog open={inviting} onOpenChange={setInviting} />
+    </div>
   )
+}
 
-  if (isLoading) {
-  }
-
+/** A list's heading inside the page: its name and count. */
+function SectionHeading({ title, count }: { title: string; count: number }) {
+  return (
+    <div className="px-4 pt-4 pb-2 es-rule-b">
+      <h2 className="text-xs font-medium text-brand-main-300">
+        {title}
+        <span className="ml-1.5 font-mono tabular-nums text-brand-main-400">{count}</span>
+      </h2>
+    </div>
+  )
 }

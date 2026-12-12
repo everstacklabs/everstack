@@ -1,3 +1,9 @@
+/**
+ * The voice profile list: one row per cloned voice with its name, provider,
+ * model and reference text, a way to hear the reference and test the voice,
+ * and a menu. Search and New voice profile sit in the product's tab row;
+ * this draws them with the rows, since the list owns the profile sheet.
+ */
 import { useState, useRef, useCallback, useMemo } from 'react'
 import { useVoiceProfiles, useDeleteVoiceProfile } from '@/hooks/deployments/use-voice'
 import { useTextToSpeech } from '@/hooks/deployments/use-audio'
@@ -8,19 +14,26 @@ import { FeatureKey } from '@/config/features'
 import { FeatureGatedError } from '@/components/ee/feature-gated-error'
 import { VoiceProfileSheet } from './voice-profile-sheet'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
-import { Trash2, Pencil, ui } from '@everstack/ui'
-import { Loader, toast } from '@everstack/ui/components'
+import { ui } from '@everstack/ui'
+import { Button, toast } from '@everstack/ui/components'
+import { SkelRows } from '@everstack/ui/rows'
 import { formatTimestamp } from '@everstack/utils/functions/index'
-import { useSearch } from '@tanstack/react-router'
 import { Icon } from '@iconify/react'
-import { Link } from '@tanstack/react-router'
+import { Link, useNavigate } from '@tanstack/react-router'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
+import { PrimaryAction, QuietIconButton, ToolbarSearch } from '@/components/layout/shell/toolbar-controls'
+import { RowMenu, RowMenuItem } from '@/components/layout/shell/row-menu'
+import { Spinner } from '@/components/deployments/sandbox/status-line'
+import { replayMask } from '@/lib/replay-privacy'
 import type { VoiceCloneProfile } from '@/server/voice'
 
-const { Dialog, DialogContent, DialogTitle, DialogDescription, Button } = ui
+const { Dialog, DialogContent, DialogTitle, DialogDescription } = ui
 
 const TEST_PHRASE = 'Hello, this is a test of my cloned voice profile.'
 
-export function VoiceProfilesList() {
+export function VoiceProfilesList({ query, onQueryChange }: { query: string; onQueryChange: (value: string) => void }) {
+    const navigate = useNavigate()
     const { data: profiles, isLoading, error } = useVoiceProfiles()
     const { data: storageConfigs, isLoading: storageLoading } = useStorageConfigs()
     const { data: session } = useSession()
@@ -31,28 +44,21 @@ export function VoiceProfilesList() {
 
     const [sheetOpen, setSheetOpen] = useState(false)
     const [editProfile, setEditProfile] = useState<VoiceCloneProfile | null>(null)
-    const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null)
-    const [deleteConfirmName, setDeleteConfirmName] = useState<string>('')
+    const [deleteTarget, setDeleteTarget] = useState<VoiceCloneProfile | null>(null)
     const [playingId, setPlayingId] = useState<string | null>(null)
     const [playingRefId, setPlayingRefId] = useState<string | null>(null)
     const audioRef = useRef<HTMLAudioElement | null>(null)
     const refAudioRef = useRef<HTMLAudioElement | null>(null)
 
-    const search = useSearch({ strict: false })
     const sourceProfiles = profiles ?? []
 
-    const filteredProfiles = useMemo(() => {
-        let filtered = [...sourceProfiles]
-        const searchTerm = (search as Record<string, unknown>)?.search as string | undefined
-        if (searchTerm) {
-            const term = searchTerm.toLowerCase()
-            filtered = filtered.filter(p =>
-                p.name.toLowerCase().includes(term) ||
-                (p.description ?? '').toLowerCase().includes(term)
-            )
-        }
-        return filtered
-    }, [sourceProfiles, search])
+    const rows = useMemo(() => {
+        const term = query.trim().toLowerCase()
+        if (!term) return sourceProfiles
+        return sourceProfiles.filter(
+            (p) => p.name.toLowerCase().includes(term) || (p.description ?? '').toLowerCase().includes(term),
+        )
+    }, [sourceProfiles, query])
 
     const handleTest = useCallback(async (profileId: string, profileModel?: string) => {
         if (audioRef.current) {
@@ -119,11 +125,10 @@ export function VoiceProfilesList() {
     const handleDelete = async (id: string) => {
         try {
             await deleteProfile.mutateAsync(id)
-            setDeleteConfirmId(null)
-            setDeleteConfirmName('')
+            setDeleteTarget(null)
             toast.success('Voice profile deleted')
         } catch {
-            toast.error('Failed to delete voice profile')
+            toast.error('Could not delete the voice profile')
         }
     }
 
@@ -132,12 +137,11 @@ export function VoiceProfilesList() {
         setSheetOpen(true)
     }, [])
 
-    if (isLoading) {
-        return (
-            <div className="flex-1 flex items-center justify-center text-white/70 light:text-black/70">
-                <Loader loaderText="Loading voice profiles..." />
-            </div>
-        )
+    // Create opens the same sheet with no profile. The page only renders this
+    // list when the Voice feature gate lets it through.
+    const create = () => {
+        setEditProfile(null)
+        setSheetOpen(true)
     }
 
     if (error) {
@@ -155,15 +159,15 @@ export function VoiceProfilesList() {
         {
             id: 'name',
             header: 'Name',
-            width: 240,
-            minWidth: 140,
-            render: (profile: VoiceCloneProfile) => (
-                <div className="flex min-w-0 flex-col gap-0.5">
-                    <span className="truncate font-medium text-brand-secondary-100 text-xs">
+            sizing: 'fluid',
+            minWidth: 180,
+            render: (profile) => (
+                <div className="flex min-w-0 items-center gap-2.5">
+                    <span className="max-w-[24rem] shrink-0 truncate text-sm font-medium text-brand-main-50 max-xl:max-w-full max-xl:shrink" {...replayMask}>
                         {profile.name}
                     </span>
                     {profile.description && (
-                        <span className="truncate text-[10px] text-white/45 light:text-black/45">
+                        <span className="hidden min-w-0 truncate text-sm text-brand-main-400 xl:inline" {...replayMask}>
                             {profile.description}
                         </span>
                     )}
@@ -173,163 +177,170 @@ export function VoiceProfilesList() {
         {
             id: 'provider',
             header: 'Provider',
-            width: 100,
-            minWidth: 80,
-            render: (profile: VoiceCloneProfile) => (
-                <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium bg-success-surface-strong text-success">
-                    {profile.provider}
-                </span>
-            ),
+            width: 112,
+            minWidth: 88,
+            render: (profile) => <span className="truncate text-brand-main-200">{profile.provider}</span>,
         },
         {
             id: 'model',
             header: 'Model',
-            width: 200,
+            width: 216,
             minWidth: 120,
-            render: (profile: VoiceCloneProfile) => (
-                <span className="text-xs text-brand-main-100 font-mono">{profile.model}</span>
-            ),
+            render: (profile) => <span className="truncate font-mono text-xs text-brand-main-200">{profile.model}</span>,
         },
         {
             id: 'referenceText',
-            header: 'Reference Text',
-            width: 200,
+            header: 'Reference text',
+            width: 216,
             minWidth: 100,
-            render: (profile: VoiceCloneProfile) => (
-                <span className="truncate text-xs text-white/45 light:text-black/45">
-                    {profile.referenceText || '\u2014'}
+            render: (profile) => (
+                <span className="truncate text-brand-main-400" {...replayMask}>
+                    {profile.referenceText || '-'}
                 </span>
             ),
         },
         {
             id: 'createdAt',
             header: 'Created',
-            width: 160,
+            width: 168,
             minWidth: 140,
-            render: (profile: VoiceCloneProfile) => (
-                <span className="truncate text-xs text-brand-main-100">{formatTimestamp(profile.createdAt)}</span>
-            ),
+            render: (profile) => <span className="truncate text-brand-main-400">{formatTimestamp(profile.createdAt)}</span>,
         },
         {
             id: 'audio',
             header: '',
-            width: 70,
-            minWidth: 70,
-            maxWidth: 70,
+            width: 72,
+            minWidth: 72,
+            maxWidth: 72,
             resizable: false,
-            render: (profile: VoiceCloneProfile) => (
-                <div className="flex items-center gap-1 justify-center" data-row-actions>
+            render: (profile) => (
+                <div className="flex items-center justify-end gap-0.5" data-row-actions>
                     {profile.referenceAudioObjectId && (
-                        <button
-                            type="button"
-                            className="p-1 rounded hover:bg-brand-main-500/30 transition-colors"
+                        <QuietIconButton
+                            label={playingRefId === profile.id ? 'Stop reference' : 'Play reference audio'}
                             onClick={() => handlePlayReference(profile.id, profile.referenceAudioObjectId)}
-                            title={playingRefId === profile.id ? 'Stop reference' : 'Play reference audio'}
-                        >
-                            {playingRefId === profile.id ? (
-                                <Icon icon="lucide:square" className="h-3.5 w-3.5 text-warning" />
-                            ) : (
-                                <Icon icon="lucide:headphones" className="h-3.5 w-3.5 text-brand-main-200" />
-                            )}
-                        </button>
+                            icon={
+                                playingRefId === profile.id ? (
+                                    <Icon icon="lucide:square" className="size-3.5 text-warning" />
+                                ) : (
+                                    <Icon icon="lucide:headphones" className="size-3.5" />
+                                )
+                            }
+                        />
                     )}
-                    <button
-                        type="button"
-                        className="p-1 rounded hover:bg-brand-main-500/30 transition-colors"
-                        onClick={() =>
-                            playingId === profile.id
-                                ? handleStopPlaying()
-                                : handleTest(profile.id, profile.model)
-                        }
+                    <QuietIconButton
+                        label={playingId === profile.id ? 'Stop' : 'Test voice'}
+                        onClick={() => (playingId === profile.id ? handleStopPlaying() : handleTest(profile.id, profile.model))}
                         disabled={tts.isPending && playingId !== profile.id}
-                        title={playingId === profile.id ? 'Stop' : 'Test voice'}
-                    >
-                        {tts.isPending && playingId === profile.id ? (
-                            <Icon icon="lucide:loader-2" className="h-3.5 w-3.5 animate-spin text-brand-main-200" />
-                        ) : playingId === profile.id ? (
-                            <Icon icon="lucide:square" className="h-3 w-3 text-success" />
-                        ) : (
-                            <Icon icon="lucide:play" className="h-3.5 w-3.5 text-brand-main-200" />
-                        )}
-                    </button>
+                        icon={
+                            tts.isPending && playingId === profile.id ? (
+                                <Spinner />
+                            ) : playingId === profile.id ? (
+                                <Icon icon="lucide:square" className="size-3 text-success" />
+                            ) : (
+                                <Icon icon="lucide:play" className="size-3.5" />
+                            )
+                        }
+                    />
                 </div>
             ),
         },
         {
             id: 'actions',
             header: '',
-            width: 70,
-            minWidth: 70,
-            maxWidth: 70,
+            width: 56,
+            minWidth: 56,
+            maxWidth: 56,
             resizable: false,
-            render: (profile: VoiceCloneProfile) => (
-                <div className="flex items-center gap-2 justify-center" data-row-actions>
-                    <button
-                        type="button"
-                        className="p-1 rounded hover:bg-info-surface-strong hover:text-info transition-colors"
-                        onClick={() => handleEdit(profile)}
-                        title="Edit profile"
-                    >
-                        <Pencil size={14} />
-                    </button>
-                    <button
-                        type="button"
-                        className="p-1 rounded hover:bg-danger-surface-strong hover:text-danger transition-colors"
-                        onClick={() => {
-                            setDeleteConfirmId(profile.id)
-                            setDeleteConfirmName(profile.name)
-                        }}
-                        title="Delete profile"
-                    >
-                        <Trash2 size={14} />
-                    </button>
+            render: (profile) => (
+                <div data-row-actions className="flex justify-end">
+                    <RowMenu label="Voice profile actions">
+                        <RowMenuItem icon="lucide:square-pen" label="Edit" onSelect={() => handleEdit(profile)} />
+                        <RowMenuItem icon="lucide:trash-2" label="Delete" danger onSelect={() => setDeleteTarget(profile)} />
+                    </RowMenu>
                 </div>
             ),
         },
     ]
 
     return (
-        <div className="flex-1 min-h-0 w-full h-full overflow-hidden flex flex-col">
-            {/* Storage warning */}
+        <div className="flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden">
+            <PageTabsTrailing>
+                {(sourceProfiles.length > 0 || query) && (
+                    <ToolbarSearch
+                        value={query}
+                        onChange={onQueryChange}
+                        placeholder="Search voice profiles"
+                        label="Search voice profiles"
+                        className="max-md:w-28"
+                    />
+                )}
+                {/* Profiles need object storage; until it is set up the empty list
+                    offers Configure storage instead, so this waits too. */}
+                <PrimaryAction
+                    label="New voice profile"
+                    className="h-7"
+                    disabled={!storageLoading && !hasStorage}
+                    onClick={create}
+                />
+            </PageTabsTrailing>
+
+            {/* Storage warning: profiles keep their reference audio there. */}
             {!storageLoading && !hasStorage && (
-                <div className="shrink-0 flex items-center gap-3 px-4 py-2.5 border-b border-warning-border bg-warning-surface/60">
-                    <Icon icon="lucide:hard-drive" className="h-4 w-4 text-warning shrink-0" />
-                    <p className="text-xs text-warning/80">
+                <div className="flex shrink-0 items-center gap-3 border-b border-warning-border bg-warning-surface px-4 py-2.5">
+                    <Icon icon="lucide:hard-drive" className="size-4 shrink-0 text-warning" />
+                    <p className="text-xs text-warning">
                         Object storage is required for voice profiles.{' '}
-                        <Link to="/storage/overview" className="underline hover:text-warning">
+                        <Link to="/storage/overview" className="underline">
                             Configure storage
                         </Link>
                     </p>
                 </div>
             )}
 
-            <ResponsiveTable
-                columns={columns}
-                data={filteredProfiles}
-                enableResizing={true}
-                minTableWidth="100%"
-                emptyMessage={
-                    sourceProfiles.length === 0
-                        ? (
-                            <div className="flex flex-col items-center justify-center py-12">
-                                <div className="relative mb-6">
-                                    <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
-                                    <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
-                                        <Icon icon="lucide:mic" className="size-8 text-brand-secondary-400" />
-                                    </div>
-                                </div>
-                                <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No voice profiles yet</h3>
-                                <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
-                                    {hasStorage
-                                        ? 'Create your first voice profile to get started.'
-                                        : 'Configure object storage to start creating voice profiles.'}
-                                </p>
-                            </div>
+            {isLoading ? (
+                <SkelRows count={5} label="Loading voice profiles" lead="none" lines={1} meta trail="icon" flush className="es-rule-b" />
+            ) : sourceProfiles.length === 0 ? (
+                <ListEmpty
+                    icon="lucide:mic"
+                    title="No voice profiles yet"
+                    action={
+                        hasStorage ? (
+                            <Button onClick={create}>New voice profile</Button>
+                        ) : (
+                            <Button variant="outline" onClick={() => void navigate({ to: '/storage/overview' })}>
+                                Configure storage
+                            </Button>
                         )
-                        : 'No voice profiles match your search.'
-                }
-                rowKey={(profile) => profile.id}
-            />
+                    }
+                >
+                    {hasStorage
+                        ? 'A voice profile clones a voice from a short recording, so agents can speak in it.'
+                        : 'Voice profiles keep their reference audio in object storage. Configure storage to start creating them.'}
+                </ListEmpty>
+            ) : rows.length === 0 ? (
+                <ListEmpty
+                    icon="lucide:search-x"
+                    title="No voice profiles match"
+                    action={
+                        <Button variant="outline" onClick={() => onQueryChange('')}>
+                            Show all voice profiles
+                        </Button>
+                    }
+                >
+                    Nothing here has those words in its name or description.
+                </ListEmpty>
+            ) : (
+                <ResponsiveTable
+                    tableId="deployments.voice"
+                    columns={columns}
+                    data={rows}
+                    rowKey={(profile) => profile.id}
+                    rowClassName="min-h-11"
+                    minTableWidth="100%"
+                    forceLeftAlign
+                />
+            )}
 
             <VoiceProfileSheet
                 open={sheetOpen}
@@ -340,20 +351,19 @@ export function VoiceProfilesList() {
                 profile={editProfile}
             />
 
-            <Dialog open={deleteConfirmId !== null} onOpenChange={(open) => !open && setDeleteConfirmId(null)}>
+            <Dialog open={deleteTarget !== null} onOpenChange={(open) => !open && setDeleteTarget(null)}>
                 <DialogContent className="w-[500px]">
-                    <DialogTitle>Delete Voice Profile</DialogTitle>
-                    <DialogDescription className="text-brand-main-100">
-                        Are you sure you want to delete <strong className="text-brand-main-100">{deleteConfirmName}</strong>? This action cannot be undone.
+                    <DialogTitle>Delete voice profile</DialogTitle>
+                    <DialogDescription className="text-brand-main-200">
+                        Delete <strong className="font-medium text-brand-main-50" {...replayMask}>{deleteTarget?.name}</strong>? This cannot be undone.
                     </DialogDescription>
-                    <div className="flex justify-end gap-3 mt-4">
-                        <Button variant="outline" onClick={() => setDeleteConfirmId(null)} disabled={deleteProfile.isPending}>
+                    <div className="mt-4 flex justify-end gap-3">
+                        <Button variant="outline" onClick={() => setDeleteTarget(null)} disabled={deleteProfile.isPending}>
                             Cancel
                         </Button>
                         <Button
                             variant="destructive"
-                            className="bg-destructive/60 text-brand-main-100 hover:bg-destructive/90"
-                            onClick={() => deleteConfirmId && handleDelete(deleteConfirmId)}
+                            onClick={() => deleteTarget && handleDelete(deleteTarget.id)}
                             disabled={deleteProfile.isPending}
                         >
                             {deleteProfile.isPending ? 'Deleting...' : 'Delete'}

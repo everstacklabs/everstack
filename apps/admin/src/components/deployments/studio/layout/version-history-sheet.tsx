@@ -5,6 +5,10 @@ import { Route } from '@/routes/deployments/studio/$workflowId'
 import { useStudioStore } from '@/stores/studio-store'
 import { useWorkflowVersionHistory } from '@/hooks/deployments/use-workflows'
 import type { WorkflowVersionEntry, WorkflowChangeDetail } from '@/server/workflows'
+import { SkelRows } from '@everstack/ui/rows'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { QUIET_BUTTON } from '@/components/layout/shell/toolbar-controls'
+import { cn } from '@/lib/utils'
 
 const { Sheet, SheetContent, SheetHeader, SheetTitle, Badge, Collapsible, CollapsibleTrigger, CollapsibleContent } = ui
 
@@ -73,7 +77,7 @@ function ChangeDetailSection({ detail }: { detail: WorkflowChangeDetail }) {
                 <ul className="ml-5 mt-1 space-y-0.5">
                     {detail.items.map((item, idx) => (
                         <li key={idx} className="text-[11px] text-brand-main-300 flex items-center gap-1.5">
-                            <span className="text-brand-main-500">•</span>
+                            <span className="text-brand-main-400">•</span>
                             {item}
                         </li>
                     ))}
@@ -105,8 +109,8 @@ function VersionEntry({
             <div className="relative z-10 mt-1.5 flex-shrink-0">
                 <div
                     className={`h-[15px] w-[15px] rounded-full border-2 ${isLatest
-                        ? 'border-brand-secondary-500 bg-brand-secondary-500/30'
-                        : 'border-brand-main-600 bg-brand-main-800'
+                        ? 'border-brand-main-200 bg-[var(--es-press)]'
+                        : 'border-[var(--es-edge-strong)] bg-[var(--es-raised-bg)]'
                         }`}
                 />
             </div>
@@ -121,8 +125,8 @@ function VersionEntry({
                                     <div className="flex items-center gap-2 mb-0.5">
                                         <Badge
                                             className={`text-[10px] px-1.5 py-0 h-4 font-mono font-normal ${isLatest
-                                                ? 'bg-brand-secondary-600/20 text-brand-secondary-300 border border-brand-secondary-500'
-                                                : 'bg-brand-main-600/20 text-brand-main-300 border border-brand-main-500'
+                                                ? 'bg-[var(--es-press)] text-brand-main-50 border border-[var(--es-edge-strong)]'
+                                                : 'bg-transparent text-brand-main-300 border border-[var(--es-edge)]'
                                                 }`}
                                         >
                                             v{entry.version}
@@ -137,12 +141,12 @@ function VersionEntry({
                                 </div>
                                 <Icon
                                     icon={isOpen ? 'lucide:chevron-down' : 'lucide:chevron-right'}
-                                    className="h-3.5 w-3.5 text-brand-main-500 mt-1 flex-shrink-0"
+                                    className="h-3.5 w-3.5 text-brand-main-400 mt-1 flex-shrink-0"
                                 />
                             </div>
                         </CollapsibleTrigger>
                         <CollapsibleContent>
-                            <div className="mt-2 pl-1 border-l border-brand-main-700 ml-1">
+                            <div className="mt-2 pl-1 border-l border-[var(--es-edge)] ml-1">
                                 {hasDetails ? (
                                     entry.details.map((detail, idx) => (
                                         <ChangeDetailSection key={idx} detail={detail} />
@@ -159,10 +163,11 @@ function VersionEntry({
 
                                 {/* Preview button */}
                                 <button
+                                    type="button"
                                     onClick={handleVersionClick}
-                                    className="mt-2 flex items-center gap-1.5 text-[11px] rounded px-2 py-1 text-brand-main-400 hover:text-brand-main-200 hover:bg-brand-main-700/50 transition-colors"
+                                    className={cn(QUIET_BUTTON, 'mt-2 text-xs')}
                                 >
-                                    <Icon icon="lucide:eye" className="h-3 w-3" />
+                                    <Icon icon="lucide:eye" />
                                     View version
                                 </button>
                             </div>
@@ -173,8 +178,8 @@ function VersionEntry({
                         <div className="flex items-center gap-2 mb-1">
                             <Badge
                                 className={`text-[10px] px-1.5 py-0 h-4 font-mono font-normal ${isLatest
-                                    ? 'bg-brand-secondary-600/20 text-brand-secondary-300 border border-brand-secondary-500'
-                                    : 'bg-brand-main-600/20 text-brand-main-300 border border-brand-main-500'
+                                    ? 'bg-[var(--es-press)] text-brand-main-50 border border-[var(--es-edge-strong)]'
+                                    : 'bg-transparent text-brand-main-300 border border-[var(--es-edge)]'
                                     }`}
                             >
                                 v{entry.version}
@@ -205,4 +210,55 @@ export function VersionHistorySheet({ open, onOpenChange }: VersionHistorySheetP
 
     const sortedVersions = versions ? [...versions].reverse() : []
 
+    return (
+        <Sheet open={open} onOpenChange={onOpenChange}>
+            <SheetContent
+                overlayClassName="bg-transparent"
+                className="w-full sm:max-w-sm flex flex-col"
+            >
+                <SheetHeader className="flex items-center space-x-2">
+                    <SheetTitle className="text-sm font-medium text-brand-main-50 flex items-center gap-2">
+                        <Icon icon="lucide:clock" className="size-4 text-brand-main-400" />
+                        Version history
+                    </SheetTitle>
+                </SheetHeader>
+
+                <div className="flex-1 overflow-y-auto px-4 py-3">
+                    {isLoading && (
+                        <SkelRows count={4} label="Loading version history" lead="dot" lines={2} bare />
+                    )}
+
+                    {!isLoading && error && (
+                        <ListEmpty icon="lucide:triangle-alert" title="Could not load version history">
+                            {error.message}
+                        </ListEmpty>
+                    )}
+
+                    {!isLoading && !error && sortedVersions.length === 0 && (
+                        <ListEmpty icon="lucide:clock" title="No version history yet">
+                            Changes appear here after saving.
+                        </ListEmpty>
+                    )}
+
+                    {!isLoading && sortedVersions.length > 0 && (
+                        <div className="relative">
+                            {/* Vertical timeline line */}
+                            <div className="absolute left-[7px] top-2 bottom-2 w-px bg-[var(--es-edge)]" />
+
+                            <div className="space-y-4">
+                                {sortedVersions.map((entry, index) => (
+                                    <VersionEntry
+                                        key={entry.version}
+                                        entry={entry}
+                                        isLatest={index === 0}
+                                        onPreview={handlePreviewVersion}
+                                    />
+                                ))}
+                            </div>
+                        </div>
+                    )}
+                </div>
+            </SheetContent>
+        </Sheet>
+    )
 }

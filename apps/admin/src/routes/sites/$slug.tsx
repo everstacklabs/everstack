@@ -1,10 +1,11 @@
 import { SlidingTabsList, SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS } from '@/components/layout/shell/sliding-tabs'
-import { createFileRoute, Link } from '@tanstack/react-router'
+import { createFileRoute } from '@tanstack/react-router'
 import { replayBlock } from '@/lib/replay-privacy'
 import { useState, type ReactNode } from 'react'
 import { z } from 'zod'
 import { ui } from '@everstack/ui'
-import { Loader, toast } from '@everstack/ui/components'
+import { toast } from '@everstack/ui/components'
+import { SkelRows } from '@everstack/ui/rows'
 import { Iconify } from '@everstack/ui/icons'
 import { copyToClipboard } from '@everstack/utils/functions/clipboard'
 import { formatRelativeTime } from '@everstack/utils/functions/index'
@@ -12,7 +13,9 @@ import { useDeleteSite, useSite, useUpdateSite } from '@/hooks/sites/use-sites'
 import type { Site, SiteAccess } from '@/server/sites'
 import { SiteStatusBadge } from '@/components/sites/site-status-badge'
 import { formatBytes } from '@/utils/trace-formatters'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PrimaryAction, QuietIconButton } from '@/components/layout/shell/toolbar-controls'
 
 const {
   Button,
@@ -52,11 +55,11 @@ function StatCard({
 }) {
   return (
     <div className="rounded border border-brand-main-600 bg-brand-main-900/50 px-4 py-3">
-      <div className="text-[10px] uppercase tracking-wide text-white/40 light:text-black/40">
+      <div className="text-[10px] uppercase tracking-wide text-brand-main-400">
         {label}
       </div>
       <div
-        className={`mt-2 text-sm text-white light:text-brand-main-50 ${
+        className={`mt-2 text-sm text-brand-main-50 ${
           mono ? 'font-mono' : 'font-medium'
         }`}
       >
@@ -90,7 +93,7 @@ function SectionCard({
           className={`rounded border p-2 ${
             tone === 'danger'
               ? 'border-danger-border bg-danger-surface text-danger'
-              : 'border-brand-secondary-500/30 bg-brand-secondary-600/15 text-brand-secondary-300'
+              : 'border-brand-main-600 bg-brand-main-800/70 text-brand-main-300'
           }`}
         >
           <Iconify.Icon icon={icon} className="size-4" />
@@ -100,12 +103,12 @@ function SectionCard({
             className={`text-sm font-medium ${
               tone === 'danger'
                 ? 'text-danger'
-                : 'text-white light:text-brand-main-50'
+                : 'text-brand-main-50'
             }`}
           >
             {title}
           </div>
-          <div className="text-xs text-white/50 light:text-black/50">
+          <div className="text-xs text-brand-main-300">
             {description}
           </div>
         </div>
@@ -124,7 +127,7 @@ function ConfigField({
 }) {
   return (
     <div className="flex min-w-0 items-start justify-between gap-3 rounded border border-brand-main-600 bg-brand-main-900/50 px-3 py-2.5">
-      <div className="shrink-0 text-[10px] uppercase tracking-wide text-white/40 light:text-black/40">
+      <div className="shrink-0 text-[10px] uppercase tracking-wide text-brand-main-400">
         {label}
       </div>
       <div className="min-w-0 text-right text-sm text-brand-main-100">
@@ -153,23 +156,22 @@ function SiteOverview({
 }) {
   return (
     <div className="h-full overflow-y-auto px-4 py-4">
-      <div className="mx-auto flex max-w-6xl flex-col gap-4">
+      <div className="flex flex-col gap-4">
         <section className="relative overflow-hidden rounded border border-brand-main-600 bg-brand-main-900/50 p-5">
-          <div className="absolute -right-12 top-0 h-40 w-40 rounded-full bg-brand-secondary-500/10 blur-3xl" />
           <div className="relative flex flex-col gap-6 xl:flex-row xl:items-start xl:justify-between">
             <div className="min-w-0 max-w-2xl space-y-4">
               <div className="flex items-center gap-3">
                 <div className="flex size-12 shrink-0 items-center justify-center rounded border border-brand-main-600 bg-brand-main-800/80">
-                  <div className="flex size-7 items-center justify-center rounded bg-brand-secondary-600/30 text-brand-secondary-200">
+                  <div className="flex size-7 items-center justify-center rounded bg-brand-main-700 text-brand-main-200">
                     <Iconify.Icon icon="lucide:globe-2" className="size-4" />
                   </div>
                 </div>
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2 text-[10px] uppercase tracking-wide text-brand-secondary-300">
+                  <div className="flex items-center gap-2 text-[10px] uppercase tracking-wide text-brand-main-300">
                     <Iconify.Icon icon="lucide:rocket" className="size-3.5" />
                     Site overview
                   </div>
-                  <h1 className="mt-1 truncate text-2xl font-semibold tracking-tight text-white light:text-brand-main-50">
+                  <h1 className="mt-1 truncate text-2xl font-semibold tracking-tight text-brand-main-50">
                     {site.slug}
                   </h1>
                 </div>
@@ -180,7 +182,7 @@ function SiteOverview({
                 href={site.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex max-w-full items-center gap-1.5 font-mono text-sm text-white/50 transition-colors hover:text-white/80 light:text-black/50 light:hover:text-black/80"
+                className="inline-flex max-w-full items-center gap-1.5 font-mono text-sm text-brand-main-300 transition-colors hover:text-brand-main-100"
               >
                 <span className="truncate">{site.url}</span>
                 <Iconify.Icon
@@ -240,7 +242,7 @@ function SiteOverview({
                   href={site.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex max-w-full items-center gap-1 font-mono text-xs text-brand-secondary-200 hover:text-white light:text-brand-secondary-700"
+                  className="inline-flex max-w-full items-center gap-1 font-mono text-xs text-brand-main-100 hover:text-brand-main-50"
                 >
                   <span className="truncate">
                     {site.url.replace(/^https?:\/\//, '')}
@@ -289,7 +291,7 @@ function SiteOverview({
           icon="lucide:upload-cloud"
         >
           <div className="flex items-center gap-2 rounded border border-brand-main-600 bg-brand-main-950/70 p-1.5 pl-3">
-            <code className="min-w-0 flex-1 truncate font-mono text-xs text-brand-secondary-200 light:text-brand-secondary-700">
+            <code className="min-w-0 flex-1 truncate font-mono text-xs text-brand-main-100">
               {publishCommand}
             </code>
             <Button
@@ -302,7 +304,7 @@ function SiteOverview({
               Copy
             </Button>
           </div>
-          <p className="mt-2 text-xs leading-relaxed text-white/45 light:text-black/45">
+          <p className="mt-2 text-xs leading-relaxed text-brand-main-300">
             The new version is activated atomically after every uploaded file
             has been verified.
           </p>
@@ -325,7 +327,7 @@ function SiteSettings({
 }) {
   return (
     <div className="h-full overflow-y-auto px-4 py-4">
-      <div className="mx-auto flex max-w-4xl flex-col gap-4">
+      <div className="flex flex-col gap-4">
         <SectionCard
           title="Serving"
           description="Control routing and crawler behavior at the serving edge."
@@ -334,10 +336,10 @@ function SiteSettings({
           <div className="divide-y divide-brand-main-700/60 rounded border border-brand-main-600 bg-brand-main-950/40">
             <div className="flex items-center justify-between gap-4 px-3 py-3">
               <div>
-                <p className="text-sm text-white/85 light:text-black/85">
+                <p className="text-sm text-brand-main-100">
                   SPA fallback
                 </p>
-                <p className="mt-0.5 text-xs text-white/45 light:text-black/45">
+                <p className="mt-0.5 text-xs text-brand-main-300">
                   Serve index.html for unknown document routes. Missing assets
                   still return 404.
                 </p>
@@ -352,10 +354,10 @@ function SiteSettings({
             </div>
             <div className="flex items-center justify-between gap-4 px-3 py-3">
               <div>
-                <p className="text-sm text-white/85 light:text-black/85">
+                <p className="text-sm text-brand-main-100">
                   Search indexing
                 </p>
-                <p className="mt-0.5 text-xs text-white/45 light:text-black/45">
+                <p className="mt-0.5 text-xs text-brand-main-300">
                   No index adds a crawler directive while keeping the URL
                   public.
                 </p>
@@ -431,37 +433,23 @@ function SiteDetailPage() {
 
   if (isLoading) {
     return (
-      <div className="flex h-full w-full items-center justify-center text-white/70 light:text-black/70">
-        <Loader loaderText="Loading site..." />
-      </div>
+      <SkelRows count={4} label="Loading site" lead="tile" lines={2} meta flush className="es-rule-b" />
     )
   }
 
   if (error || !site) {
     return (
-      <div className="flex h-full w-full flex-col items-center justify-center">
-        <div className="relative mb-6">
-          <div className="absolute inset-0 rounded-full bg-danger-surface-strong blur-xl" />
-          <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
-            <Iconify.Icon
-              icon="lucide:triangle-alert"
-              className="size-8 text-danger"
-            />
-          </div>
-        </div>
-        <h3 className="mb-2 text-base font-medium text-white light:text-brand-main-50">
-          {error?.message ?? 'Site not found'}
-        </h3>
-        <p className="mb-4 max-w-sm text-center text-sm leading-relaxed text-white/50 light:text-black/50">
-          The site may have been deleted or you may not have access.
-        </p>
-        <Link
-          to="/sites"
-          className="text-sm text-brand-secondary-400 hover:text-brand-secondary-300"
-        >
-          Back to sites
-        </Link>
-      </div>
+      <ListEmpty
+        icon="lucide:triangle-alert"
+        title={error ? 'Could not load this site' : 'Site not found'}
+        action={
+          <Button variant="outline" onClick={() => navigate({ to: '/sites' })}>
+            Back to sites
+          </Button>
+        }
+      >
+        {error?.message ?? 'The site may have been deleted or you may not have access.'}
+      </ListEmpty>
     )
   }
 
@@ -488,6 +476,15 @@ function SiteDetailPage() {
     } catch (deleteError) {
       console.error('Failed to delete site:', deleteError)
       toast.error('Failed to delete site')
+    }
+  }
+
+  const copyURL = async () => {
+    try {
+      await copyToClipboard(site.url)
+      toast.success('URL copied to clipboard')
+    } catch {
+      toast.error('Failed to copy URL')
     }
   }
 
