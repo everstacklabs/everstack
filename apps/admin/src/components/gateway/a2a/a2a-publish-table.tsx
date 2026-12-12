@@ -1,3 +1,4 @@
+import { PageSummary } from '@/components/layout/shell/page-summary'
 import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { ToolbarSearch } from '@/components/layout/shell/toolbar-controls'
 import { useState } from 'react'
@@ -81,18 +82,18 @@ export function A2aPublishTable() {
                     />
                 </div>
             </PageTabsTrailing>
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--es-edge)] px-4 py-4">
+            <PageSummary className="es-rule-b">
                 <div>
-                    <h2 className="text-base font-medium text-brand-main-50">
-                        {publishedCount} published
-                        {groups[0].rows.length > 0 && ', ' + groups[0].rows.length + ' without a deployment'}
-                    </h2>
+                    <div>
+                        <strong>{publishedCount}</strong> published
+                        {groups[0].rows.length > 0 && <>, <strong>{groups[0].rows.length}</strong> without a deployment</>}
+                    </div>
                     <p className="mt-1 text-xs text-brand-main-300">
                         Share the Agent Card URL with an A2A client. It also needs an API key for this workspace.
                     </p>
                 </div>
 
-            </div>
+            </PageSummary>
             {!rows.some(matches) && (
                 <ListEmpty
                     icon="lucide:search"

@@ -1,3 +1,4 @@
+import { PageSummary } from '@/components/layout/shell/page-summary'
 // The Integrations page's pieces: a section that opens with one sentence,
 // rows with a lead, a count, the things it reaches and a meta on the right,
 // findings under a row with their fix, and the chips that name a
@@ -23,10 +24,10 @@ export function Section({ label, headline, actions, children, id }: {
 }) {
   return (
     <section aria-labelledby={`${id}-label`} className="es-rule-b">
-      <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-3 px-4 pt-5 pb-3">
+      <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-3 px-4 pt-4 pb-3">
         <div className="min-w-0 flex-1 basis-80">
-          <p id={`${id}-label`} className="text-xs text-brand-main-400">{label}</p>
-          <div className="mt-1 text-[15px] leading-snug font-medium text-brand-main-50">{headline}</div>
+          <PageSummary className="p-0">{headline}</PageSummary>
+          <p id={`${id}-label`} className="mt-3 text-xs text-brand-main-400">{label}</p>
         </div>
         {actions && <div className="flex shrink-0 items-center gap-2 max-md:w-full max-md:[&>*:last-child]:flex-1">{actions}</div>}
       </div>

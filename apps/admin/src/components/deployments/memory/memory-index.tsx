@@ -1,3 +1,4 @@
+import { PageSummary } from '@/components/layout/shell/page-summary'
 import { RelativeTime } from '@everstack/admin-core'
 import { TABLE_HEADER_BAND, TABLE_HEADER_CELL } from '@/ui/table-styles'
 import { ListError } from '@/components/layout/shell/list-error'
@@ -316,18 +317,16 @@ function UnjoinedList({
 function Summary({ health, count }: { health: MemoryHealth; count: number }) {
     const issues = health.attention.length
     return (
-        <p className="px-4 pt-4 pb-3 text-[15px] text-brand-main-200">
+        <PageSummary>
             <strong className="font-medium text-brand-main-50">{plural(count, 'collection')}</strong>{' '}
             {count === 1 ? 'holds' : 'hold'} <strong className="font-medium text-brand-main-50">{plural(health.totalDocuments, 'document')}</strong>.{' '}
             {health.searchedCount === 0
                 ? 'No agent searches them automatically.'
                 : count === 1
                   ? 'Agents search it automatically.'
-                  : `Agents search ${health.searchedCount} of them automatically.`}{' '}
-            <strong className="font-medium text-brand-main-50">
-                {issues === 0 ? 'Nothing needs attention.' : `${plural(issues, 'issue')} ${issues === 1 ? 'needs' : 'need'} attention.`}
-            </strong>
-        </p>
+                  : <>Agents search <strong>{health.searchedCount}</strong> of them automatically.</>}{' '}
+            {issues === 0 ? 'Nothing needs attention.' : <><strong>{plural(issues, 'issue')}</strong> {issues === 1 ? 'needs' : 'need'} attention.</>}
+        </PageSummary>
     )
 }
 

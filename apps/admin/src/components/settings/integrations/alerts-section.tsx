@@ -184,13 +184,13 @@ export function AlertsLive({ adding, onAdding }: { adding: number | undefined; o
         label="Alerts"
         headline={
           <>
-            {plural(routing.destinations.length, 'destination')} configured.{' '}
+            <strong>{plural(routing.destinations.length, 'destination')}</strong> configured.{' '}
             {routing.unroutedCount > 0 ? (
-              <span className="text-warning">{routing.unroutedCount === 1 ? '1 rule has no route.' : `${routing.unroutedCount} rules have no route.`}</span>
+              <span><strong>{plural(routing.unroutedCount, 'rule')}</strong> {routing.unroutedCount === 1 ? 'has' : 'have'} no route.</span>
             ) : routing.enabledRuleCount > 0 ? (
-              <span className="font-normal text-brand-main-300">Every rule reaches someone.</span>
+              <span className="font-normal text-brand-main-200">Every rule reaches someone.</span>
             ) : (
-              <span className="font-normal text-brand-main-300">No alert rule is on.</span>
+              <span className="font-normal text-brand-main-200">No alert rule is on.</span>
             )}
           </>
         }
@@ -230,7 +230,7 @@ function AlertsEmpty({ routing, onAdd }: { routing: Routing; onAdd: (kind: numbe
         <>
           {silent > 0 && silent === routing.enabledRuleCount ? 'Alerts reach nobody yet.' : 'No alert destinations yet.'}{' '}
           {silent > 0 && (
-            <span className="font-normal text-brand-main-300">
+            <span className="font-normal text-brand-main-200">
               {silent === 1 ? '1 rule is on and fires silently.' : `${silent} rules are on and fire silently.`}
             </span>
           )}
