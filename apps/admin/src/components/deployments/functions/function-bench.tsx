@@ -141,6 +141,11 @@ function ModelReads({ fn }: { fn: Function }) {
   )
 }
 
+/** Long previews are cut for reading here; Try it reads the stored run itself. */
+function clip(text: string, max = 280): string {
+  return text.length > max ? `${text.slice(0, max)} …` : text
+}
+
 function RunPair({ label, at, source, durationMs, input, output, bad }: { label: string; at: number; source: string; durationMs: number; input: string; output: string; bad?: boolean }) {
   return (
     <BenchRow label={label}>
@@ -149,10 +154,10 @@ function RunPair({ label, at, source, durationMs, input, output, bad }: { label:
       </p>
       <Payload>
         <span className="text-brand-main-400">input </span>
-        {input || '(none)'}
+        {clip(input) || '(none)'}
         {'\n'}
         <span className="text-brand-main-400">{bad ? 'error  ' : 'result '}</span>
-        <span className={cn(bad && 'text-[var(--es-bad)]')}>{output || '(empty)'}</span>
+        <span className={cn(bad && 'text-[var(--es-bad)]')}>{clip(output) || '(empty)'}</span>
       </Payload>
     </BenchRow>
   )

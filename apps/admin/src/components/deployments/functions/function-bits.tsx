@@ -40,13 +40,18 @@ export function RunTicks({ ticks, className }: { ticks: Tick[]; className?: stri
   )
 }
 
-/** A label on the left, its content on the right; stacks on a phone. */
+/** A label on the left, its content on the right; on a phone the label and its action share a line above the content. */
 export function BenchRow({ label, action, children, className }: { label: string; action?: ReactNode; children: ReactNode; className?: string }) {
   return (
-    <div className={cn('grid gap-x-6 gap-y-1.5 border-t border-[var(--es-edge)] py-3 first:border-t-0 md:grid-cols-[8.5rem_minmax(0,1fr)_auto]', className)}>
-      <div className="pt-px text-xs text-brand-main-400">{label}</div>
-      <div className="min-w-0 text-[13px] text-brand-main-100">{children}</div>
-      {action ? <div className="max-md:-order-1 max-md:col-start-1 max-md:row-start-1 max-md:justify-self-end">{action}</div> : <div className="max-md:hidden" />}
+    <div
+      className={cn(
+        'grid grid-cols-[minmax(0,1fr)_auto] gap-x-6 gap-y-1.5 border-t border-[var(--es-edge)] py-3 first:border-t-0 md:grid-cols-[8.5rem_minmax(0,1fr)_auto]',
+        className,
+      )}
+    >
+      <div className="col-start-1 row-start-1 pt-px text-xs text-brand-main-400">{label}</div>
+      <div className="col-span-2 min-w-0 text-[13px] text-brand-main-100 md:col-span-1 md:col-start-2 md:row-start-1">{children}</div>
+      {action && <div className="col-start-2 row-start-1 md:col-start-3">{action}</div>}
     </div>
   )
 }
@@ -103,7 +108,7 @@ export function Payload({ children, className, tone }: { children: ReactNode; cl
     <pre
       {...replayMask}
       className={cn(
-        'max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-md bg-[var(--es-control-bg)] px-3 py-2.5 font-mono text-xs leading-5 text-brand-main-100',
+        'max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-md border border-[var(--es-edge)] bg-[var(--es-control-bg)] px-3 py-2.5 font-mono text-xs leading-5 text-brand-main-100',
         tone === 'bad' && 'text-[var(--es-bad)]',
         className,
       )}

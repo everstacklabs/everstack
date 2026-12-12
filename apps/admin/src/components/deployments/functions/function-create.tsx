@@ -119,7 +119,7 @@ export function FunctionCreate({
             Saving does not give the function to any agent, so nothing calls it until you choose one. Save and run makes a real call
             {draft.kind === 'code' ? ', running the code once' : ' to the URL'}, and the run is kept in its history.
           </p>
-          <div className="rounded-md bg-[var(--es-control-bg)] px-3 py-2.5 font-mono text-xs text-brand-main-400">The result shows here.</div>
+          <div className="rounded-md border border-[var(--es-edge)] bg-[var(--es-control-bg)] px-3 py-2.5 font-mono text-xs text-brand-main-400">The result shows here.</div>
         </div>
       </div>
     </div>

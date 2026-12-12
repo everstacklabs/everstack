@@ -364,7 +364,7 @@ export function FunctionsPage({ search, onSearch }: { search: string; onSearch: 
             <span>{callable} can be called by an agent</span>
             {totals.runs > 0 && (
               <span>
-                {totals.failed} of the last {totals.runs} runs failed
+                {totals.runs} recent run{totals.runs === 1 ? '' : 's'}, {totals.failed} failed
               </span>
             )}
           </p>
@@ -401,7 +401,7 @@ export function FunctionsPage({ search, onSearch }: { search: string; onSearch: 
                     'No agent can call it, so nothing else changes.'
                   ) : (
                     <>
-                      <span {...replayMask}>{joinNames(deleteAgents)}</span> can call it today. Their calls to it will fail once it is gone.
+                      <span {...replayMask}>{joinNames(deleteAgents)}</span> can call it today. Those calls will fail once it is gone.
                     </>
                   )}
                 </p>
@@ -416,7 +416,7 @@ export function FunctionsPage({ search, onSearch }: { search: string; onSearch: 
                 void confirmDelete()
               }}
               disabled={remove.isPending}
-              className="bg-danger-surface-strong border border-danger-border text-white light:text-danger hover:bg-danger-solid"
+              variant="destructive"
             >
               {remove.isPending ? 'Deleting' : 'Delete'}
             </AlertDialogAction>

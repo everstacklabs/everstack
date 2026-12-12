@@ -273,7 +273,7 @@ export function TryIt({
       {outcome ? (
         <TryResult outcome={outcome} />
       ) : (
-        <div className="rounded-md bg-[var(--es-control-bg)] px-3 py-2.5 font-mono text-xs text-brand-main-400">The result shows here.</div>
+        <div className="rounded-md border border-[var(--es-edge)] bg-[var(--es-control-bg)] px-3 py-2.5 font-mono text-xs text-brand-main-400">The result shows here.</div>
       )}
     </div>
   )
