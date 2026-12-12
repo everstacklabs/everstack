@@ -1,3 +1,4 @@
+import { replayMask } from '@/lib/replay-privacy'
 import { destinationFor, targetTypeLabel } from '@/components/observability/alerts/destinations'
 import { clearRefusedTargetKind, noteRefusedTargetKind, showAlertPlanError } from '@/lib/alert-plan-error'
 import { summarizeAddresses } from '@/lib/alert-email-addresses'
@@ -52,10 +53,11 @@ import {
     DEFAULT_SPIKE_WINDOW,
 } from '@/components/observability/issues/issue-alerts'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { RowMenu, RowMenuItem } from '@/components/layout/shell/row-menu'
 import { PageViews } from '@/components/layout/shell/page-views'
-import { FilterChips, FilterMenu, OverflowMenu, PrimaryAction, type FilterDimension } from '@/components/layout/shell/toolbar-controls'
+import { FilterMenu, OverflowMenu, PrimaryAction, type FilterDimension } from '@/components/layout/shell/toolbar-controls'
 import { restorePageMemory, useRememberPage } from '@/lib/page-memory'
 import {
     InfoTip,
@@ -233,27 +235,33 @@ function AlertsPageContent() {
                         { key: 'destinations', label: 'Destinations', count: targets?.length },
                     ]}
                 />
-                <span className="ml-auto" />
-                <FilterMenu dimensions={filters} />
-                {tab === 'rules' && (
-                    <OverflowMenu
-                        actions={[
-                            {
-                                key: 'seed',
-                                label: 'Add built-in rules',
-                                icon: <Zap />,
-                                onSelect: () => setAddingBuiltins(true),
-                            },
-                        ]}
-                    />
-                )}
-                {tab === 'destinations' ? (
-                    <PrimaryAction label="New destination" className="h-7" onClick={() => setCreatingDestination(true)} />
-                ) : (
-                    <PrimaryAction label="Create alert rule" className="h-7" onClick={() => setCreatingRule(true)} />
-                )}
             </PageToolbar>
-            <FilterChips dimensions={filters} className="shrink-0 px-4 py-1.5 es-rule-b" />
+            <PageTabsTrailing>
+                <div className="flex items-center gap-1.5 empty:hidden max-sm:gap-0.5" {...replayMask}>
+                    <FilterMenu compact dimensions={filters} />
+                    {tab === 'rules' && (
+                        <OverflowMenu
+                            actions={[
+                                {
+                                    key: 'seed',
+                                    label: 'Add built-in rules',
+                                    icon: <Zap />,
+                                    onSelect: () => setAddingBuiltins(true),
+                                },
+                            ]}
+                        />
+                    )}
+                    {tab === 'destinations' ? (
+                        <PrimaryAction
+                            label="New destination"
+                            className="h-7"
+                            onClick={() => setCreatingDestination(true)}
+                        />
+                    ) : (
+                        <PrimaryAction label="Create alert rule" className="h-7" onClick={() => setCreatingRule(true)} />
+                    )}
+                </div>
+            </PageTabsTrailing>
 
             <div className="flex-1 overflow-hidden flex flex-col">
                 {tab === 'rules' && (

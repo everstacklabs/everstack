@@ -1,3 +1,4 @@
+import { replayMask } from '@/lib/replay-privacy'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { useMemo, useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
@@ -17,6 +18,7 @@ import {
 } from '@/stores/esql-queries-store'
 import { describeEsql, esqlToSearchParams, parseEsql } from '@/utils/esql'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { PageViews } from '@/components/layout/shell/page-views'
 import { OverflowMenu, ToolbarSearch } from '@/components/layout/shell/toolbar-controls'
 import { readPageMemory, useRememberPage } from '@/lib/page-memory'
@@ -301,22 +303,28 @@ function SavedQueriesPage() {
                         { key: 'history', label: 'History', count: history.length },
                     ]}
                 />
-                <span className="ml-auto" />
-                {/* Nothing to search in an empty list. */}
-                {list.length > 0 && (
-                    <ToolbarSearch
-                        label="Filter queries"
-                        placeholder={tab === 'saved' ? 'Filter saved queries' : 'Filter history'}
-                        value={search.filter ?? ''}
-                        onChange={(value) =>
-                            navigate({ search: (prev) => ({ ...prev, filter: value || undefined }), replace: true })
-                        }
-                    />
-                )}
-                {tab === 'history' && history.length > 0 && (
-                    <OverflowMenu actions={[{ key: 'clear', label: 'Clear history', icon: <Eraser />, onSelect: clearHistory }]} />
-                )}
             </PageToolbar>
+            <PageTabsTrailing>
+                <div className="flex items-center gap-1.5 empty:hidden max-sm:gap-0.5" {...replayMask}>
+                    {/* Nothing to search in an empty list. */}
+                    {list.length > 0 && (
+                        <ToolbarSearch
+                            compact
+                            label="Filter queries"
+                            placeholder={tab === 'saved' ? 'Filter saved queries' : 'Filter history'}
+                            value={search.filter ?? ''}
+                            onChange={(value) =>
+                                navigate({ search: (prev) => ({ ...prev, filter: value || undefined }), replace: true })
+                            }
+                        />
+                    )}
+                    {tab === 'history' && history.length > 0 && (
+                        <OverflowMenu
+                            actions={[{ key: 'clear', label: 'Clear history', icon: <Eraser />, onSelect: clearHistory }]}
+                        />
+                    )}
+                </div>
+            </PageTabsTrailing>
 
             <div className="min-h-0 flex-1 overflow-hidden" role="tabpanel">
                 {tab === 'saved' ? (

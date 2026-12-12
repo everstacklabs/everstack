@@ -84,17 +84,18 @@ export function DashboardsMenu({
         <DropdownMenuTrigger asChild>
           <button
             type="button"
+            aria-label="Dashboards"
             className={cn(QUIET_BUTTON, active && 'bg-[var(--es-press)] text-brand-main-50')}
           >
             <LayoutDashboard />
             {activeName ? (
-              <span className="max-w-48 truncate" {...replayMask}>
+              <span className="max-w-48 truncate max-xl:sr-only" {...replayMask}>
                 {activeName}
               </span>
             ) : (
-              'Dashboards'
+              <span className="max-xl:sr-only">Dashboards</span>
             )}
-            <ChevronDown />
+            <ChevronDown className="max-xl:hidden" />
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" sideOffset={6} className="w-72">

@@ -126,9 +126,9 @@ export function IssuesViewControls({
           <button
             type="button"
             aria-label="Time range"
-            className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-[var(--es-control-bg)] pr-2 pl-2.5 text-sm tabular-nums text-brand-main-50 shadow-[0_0_0_0.5px_var(--es-edge-strong)] outline-none transition-colors hover:bg-[var(--es-hover)] focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] data-[state=open]:bg-[var(--es-press)]"
+            className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-[var(--es-control-bg)] pr-2 pl-2.5 max-sm:w-7 max-sm:justify-center max-sm:px-0 text-sm tabular-nums text-brand-main-50 shadow-[0_0_0_0.5px_var(--es-edge-strong)] outline-none transition-colors hover:bg-[var(--es-hover)] focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] data-[state=open]:bg-[var(--es-press)]"
           >
-            <span className="whitespace-nowrap">{rangeText(range, from, to)}</span>
+            <span className="whitespace-nowrap max-sm:sr-only">{rangeText(range, from, to)}</span>
             <ChevronDown className="size-3.5 text-brand-main-400" aria-hidden />
           </button>
         </PopoverTrigger>
@@ -205,8 +205,8 @@ export function IssuesSearchInput({
     return () => window.removeEventListener('keydown', onKey)
   }, [])
   return (
-    <div className="group flex h-7 w-56 min-w-0 items-center gap-2 rounded-md pr-1 pl-2 text-brand-main-450 transition-colors focus-within:bg-[var(--es-hover)] hover:bg-[var(--es-hover)] max-md:flex-1">
-      <Search className="size-3.5 shrink-0" aria-hidden />
+    <div className="group relative flex h-7 w-44 min-w-0 items-center gap-2 rounded-md bg-[var(--es-hover)] pr-0.5 pl-2 max-xl:w-36 max-lg:w-7 max-lg:focus-within:w-28 max-lg:has-[button]:w-28 text-brand-main-450 transition-colors focus-within:bg-[var(--es-hover)] hover:bg-[var(--es-hover)]">
+      <Search className="size-3.5 shrink-0 pointer-events-none max-lg:absolute max-lg:left-2" aria-hidden />
       <input
         ref={input}
         value={draft}
@@ -218,7 +218,7 @@ export function IssuesSearchInput({
         }}
         placeholder="Search issues"
         aria-label="Search issues"
-        className="h-full min-w-0 flex-1 bg-transparent text-[13px] text-brand-main-50 outline-none placeholder:text-brand-main-450"
+        className="h-full min-w-0 flex-1 bg-transparent text-[13px] text-brand-main-50 outline-none placeholder:text-brand-main-200 max-lg:-ml-2 max-lg:pl-7 max-lg:cursor-pointer max-lg:focus:cursor-text"
       />
       {draft ? (
         <QuietIconButton
@@ -231,7 +231,7 @@ export function IssuesSearchInput({
           icon={<X className="size-3.5" />}
         />
       ) : (
-        <kbd className="rounded px-1.5 py-px font-mono text-[10.5px] text-brand-main-450 shadow-[0_0_0_0.5px_var(--es-edge-strong)] group-focus-within:hidden">/</kbd>
+        <kbd className="rounded px-1.5 py-px font-mono text-[10.5px] text-brand-main-450 shadow-[0_0_0_0.5px_var(--es-edge-strong)] group-focus-within:hidden max-lg:hidden">/</kbd>
       )}
       {trailing}
     </div>
@@ -279,7 +279,7 @@ export function IssuesSortMenu({ value, onChange }: { value: SortKey; onChange: 
       <DropdownMenuTrigger asChild>
         <button type="button" aria-label="Sort issues" className={QUIET_BUTTON}>
           <ArrowDownWideNarrow aria-hidden />
-          {SORT_LABELS[value]}
+          <span className="max-xl:sr-only">{SORT_LABELS[value]}</span>
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" sideOffset={6} className="min-w-40">

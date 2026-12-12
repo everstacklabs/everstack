@@ -1,3 +1,4 @@
+import { replayMask } from '@/lib/replay-privacy'
 import { useCallback, useMemo, useState } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useQueryClient } from '@tanstack/react-query'
@@ -55,7 +56,6 @@ import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { PageViews } from '@/components/layout/shell/page-views'
 import {
-  FilterChips,
   FilterMenu,
   OverflowChecklist,
   OverflowMenu,
@@ -339,7 +339,7 @@ function MetricsDashboardPageContent() {
 
   useRememberPage('metrics', search, MEMORY_KEYS)
 
-  // Each dimension the page can narrow by; only the set ones show, as chips.
+  // Each dimension the page can narrow by; the menu counts active filters.
   const filterDimensions: ToolbarFilter[] = [
     {
       key: 'env',
@@ -377,45 +377,7 @@ function MetricsDashboardPageContent() {
 
   return (
     <div className="flex flex-col h-full w-full overflow-hidden">
-      <PageTabsTrailing>
-        <TooltipProvider>
-          <ObservabilityTimeControls<Granularity>
-            range={timeRange}
-            from={search.from}
-            to={search.to}
-            onRangeChange={(range) =>
-              updateSearch({
-                range,
-                from: undefined,
-                to: undefined,
-                // A granularity picked for another range rarely suits this one.
-                granularity: undefined,
-              })
-            }
-            onCustomRangeChange={(range) =>
-              updateSearch({
-                range: 'custom',
-                from: range.start.toISOString(),
-                to: range.end.toISOString(),
-                granularity: undefined,
-              })
-            }
-            granularity={{
-              value: granularity,
-              options: granularityOptions.map((g) => ({ value: g, label: GRANULARITY_LABELS[g] })),
-              onChange: (value) => updateSearch({ granularity: value }),
-            }}
-            compare={{
-              value: compare,
-              hint: 'Overlay the previous period on charts and show each change in tables. Headline numbers always compare.',
-              onChange: (value) => updateSearch({ compare: value ? 'true' : 'false' }),
-            }}
-            updatedAt={dashboard.dataUpdatedAt || undefined}
-            isFetching={dashboard.isFetching}
-            onRefresh={refresh}
-          />
-        </TooltipProvider>
-      </PageTabsTrailing>
+
       <PageToolbar>
         <PageViews
           label="Metrics views"
@@ -424,36 +386,84 @@ function MetricsDashboardPageContent() {
           tabs={TABS.map((tab) => ({ key: tab, label: TAB_LABELS[tab] }))}
           onChange={(tab) => updateSearch({ tab, dashboard: undefined })}
         />
-        <DashboardsMenu
-          activeId={dashboardId}
-          activeTab={activeTab}
-          upgradeUrl={dashboardsGate.upgradeUrl}
-          onOpen={(id) => void openDashboard(id)}
-        />
-        <span className="ml-auto" />
-        <FilterMenu dimensions={filterDimensions} />
-        <OverflowMenu
-          actions={[
-            {
-              key: 'csv',
-              label: 'Export CSV',
-              icon: <Download />,
-              onSelect: () => downloadMetricsExport(getExportPayload(), 'csv'),
-            },
-            {
-              key: 'json',
-              label: 'Export JSON',
-              icon: <Download />,
-              onSelect: () => downloadMetricsExport(getExportPayload(), 'json'),
-            },
-          ]}
-        >
-          {!dashboardId && (
-            <OverflowChecklist label="Graphs" items={graphs.map((g) => ({ id: g.id, label: g.label, checked: g.visible }))} onToggle={setGraphVisible} />
-          )}
-        </OverflowMenu>
       </PageToolbar>
-      <FilterChips dimensions={filterDimensions} className="shrink-0 px-4 py-1.5 es-rule-b" />
+      <PageTabsTrailing>
+        <div className="flex items-center gap-1.5 empty:hidden max-sm:gap-0.5" {...replayMask}>
+          <FilterMenu
+            compact
+            dimensions={filterDimensions}
+            onClearAll={() => updateSearch({ env: undefined, kind: undefined, provider: undefined, model: undefined })}
+          />
+
+          <DashboardsMenu
+            activeId={dashboardId}
+            activeTab={activeTab}
+            upgradeUrl={dashboardsGate.upgradeUrl}
+            onOpen={(id) => void openDashboard(id)}
+          />
+          <TooltipProvider>
+            <ObservabilityTimeControls<Granularity>
+              range={timeRange}
+              from={search.from}
+              to={search.to}
+              onRangeChange={(range) =>
+                updateSearch({
+                  range,
+                  from: undefined,
+                  to: undefined,
+                  // A granularity picked for another range rarely suits this one.
+                  granularity: undefined,
+                })
+              }
+              onCustomRangeChange={(range) =>
+                updateSearch({
+                  range: 'custom',
+                  from: range.start.toISOString(),
+                  to: range.end.toISOString(),
+                  granularity: undefined,
+                })
+              }
+              granularity={{
+                value: granularity,
+                options: granularityOptions.map((g) => ({ value: g, label: GRANULARITY_LABELS[g] })),
+                onChange: (value) => updateSearch({ granularity: value }),
+              }}
+              compare={{
+                value: compare,
+                hint: 'Overlay the previous period on charts and show each change in tables. Headline numbers always compare.',
+                onChange: (value) => updateSearch({ compare: value ? 'true' : 'false' }),
+              }}
+              updatedAt={dashboard.dataUpdatedAt || undefined}
+              isFetching={dashboard.isFetching}
+              onRefresh={refresh}
+            />
+          </TooltipProvider>
+          <OverflowMenu
+            actions={[
+              {
+                key: 'csv',
+                label: 'Export CSV',
+                icon: <Download />,
+                onSelect: () => downloadMetricsExport(getExportPayload(), 'csv'),
+              },
+              {
+                key: 'json',
+                label: 'Export JSON',
+                icon: <Download />,
+                onSelect: () => downloadMetricsExport(getExportPayload(), 'json'),
+              },
+            ]}
+          >
+            {!dashboardId && (
+              <OverflowChecklist
+                label="Graphs"
+                items={graphs.map((g) => ({ id: g.id, label: g.label, checked: g.visible }))}
+                onToggle={setGraphVisible}
+              />
+            )}
+          </OverflowMenu>
+        </div>
+      </PageTabsTrailing>
 
       <div className="flex-1 min-h-0 overflow-y-auto">
         {dashboardId ? (
