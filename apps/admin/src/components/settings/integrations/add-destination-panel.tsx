@@ -315,7 +315,7 @@ function DraftForm({ initialKind, rules, targets, onClose, onSaved }: {
                       minSeverity === o.value && 'bg-[var(--es-press)] font-medium text-brand-main-50 shadow-[inset_0_0_0_0.5px_var(--es-edge-strong)]',
                     )}
                   >
-                    {o.label}
+                    {o.short}
                   </button>
                 ))}
               </div>

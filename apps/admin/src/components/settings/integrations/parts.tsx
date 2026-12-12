@@ -139,9 +139,9 @@ export function SeverityLead({ severity }: { severity: number }) {
 
 /** What a destination takes, as a phrase. */
 export const MIN_SEVERITY_OPTIONS = [
-  { value: SEVERITY.CRITICAL, label: 'Critical only', phrase: 'critical only' },
-  { value: SEVERITY.WARNING, label: 'Warning and above', phrase: 'warning and above' },
-  { value: SEVERITY.INFO, label: 'Everything', phrase: 'everything' },
+  { value: SEVERITY.CRITICAL, label: 'Critical only', short: 'Critical only', phrase: 'critical only' },
+  { value: SEVERITY.WARNING, label: 'Warning and above', short: 'Warning and up', phrase: 'warning and above' },
+  { value: SEVERITY.INFO, label: 'Everything', short: 'Everything', phrase: 'everything' },
 ] as const
 
 export function takesPhrase(minSeverity: number) {
