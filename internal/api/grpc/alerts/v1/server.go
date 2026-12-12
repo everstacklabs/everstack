@@ -266,7 +266,12 @@ func (s *Server) GetAlertRule(ctx context.Context, req *connect.Request[alertspb
 	if record == nil {
 		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("alert rule not found"))
 	}
-	targetIDs, _ := s.store.GetRuleTargetIDs(ctx, record.ID)
+	// A failed target read must not look like a rule with no destinations:
+	// clients read this set before writing the full replacement back.
+	targetIDs, err := s.store.GetRuleTargetIDs(ctx, record.ID)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
 	return connect.NewResponse(&alertspb.GetAlertRuleResponse{Rule: ruleRecordToProto(record, targetIDs)}), nil
 }
 
@@ -338,7 +343,10 @@ func (s *Server) UpdateAlertRule(ctx context.Context, req *connect.Request[alert
 		return nil, ruleWriteError(err)
 	}
 
-	targetIDs, _ := s.store.GetRuleTargetIDs(ctx, existing.ID)
+	targetIDs, err := s.store.GetRuleTargetIDs(ctx, existing.ID)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
 	return connect.NewResponse(&alertspb.UpdateAlertRuleResponse{Rule: ruleRecordToProto(existing, targetIDs)}), nil
 }
 
@@ -390,7 +398,10 @@ func (s *Server) ListAlertRules(ctx context.Context, req *connect.Request[alerts
 
 	rules := make([]*alertspb.AlertRule, 0, len(records))
 	for _, r := range records {
-		targetIDs, _ := s.store.GetRuleTargetIDs(ctx, r.ID)
+		targetIDs, err := s.store.GetRuleTargetIDs(ctx, r.ID)
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInternal, err)
+		}
 		rules = append(rules, ruleRecordToProto(r, targetIDs))
 	}
 	return connect.NewResponse(&alertspb.ListAlertRulesResponse{Rules: rules, Total: total}), nil
