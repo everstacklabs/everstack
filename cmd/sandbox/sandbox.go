@@ -45,6 +45,7 @@ func New() *cobra.Command {
 	cmd.AddCommand(newTerminateCmd())
 	cmd.AddCommand(newRecreateCmd())
 	cmd.AddCommand(newPortsCmd())
+	cmd.AddCommand(newAppCmd())
 	cmd.AddCommand(newSSHInfoCmd())
 	cmd.AddCommand(newSSHCmd())
 	cmd.AddCommand(newSSHKeysCmd())

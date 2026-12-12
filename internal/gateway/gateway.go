@@ -164,7 +164,7 @@ func (g *Gateway) buildMiddlewareChain() http.Handler {
 	handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// TimeoutHandler buffers SSE. Preview transports time out only while
 		// waiting for upstream response headers.
-		if g.config.PublicPreviewOnly || g.router.Resolve(r).Type == RouteSubdomain {
+		if g.config.PublicPreviewOnly || g.appLabel(r) != "" || g.router.Resolve(r).Type == RouteSubdomain {
 			routeHandler.ServeHTTP(w, r)
 			return
 		}
@@ -174,13 +174,21 @@ func (g *Gateway) buildMiddlewareChain() http.Handler {
 	// Security headers
 	handler = SecurityHeadersMiddleware(g.config.TLS.Enabled)(handler)
 
-	// CORS
+	// Application hosts own all paths (including /healthz) and CORS.
+	appHandler := handler
 	if g.config.CORS.IsEnabled() {
 		handler = CORSMiddleware(g.config.CORS)(handler)
 	}
 
 	// Health check
-	handler = HealthCheckMiddleware(handler)
+	other := HealthCheckMiddleware(handler)
+	handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if g.appLabel(r) != "" {
+			appHandler.ServeHTTP(w, r)
+			return
+		}
+		other.ServeHTTP(w, r)
+	})
 
 	// Request logging (outermost)
 	handler = LoggingMiddleware(handler)
@@ -199,6 +207,10 @@ func (g *Gateway) serveRoute(w http.ResponseWriter, r *http.Request) {
 		stop := context.AfterFunc(g.ctx, cancel)
 		defer stop()
 		r = r.WithContext(ctx)
+	}
+	if label := g.appLabel(r); label != "" {
+		g.serveApp(w, r, label)
+		return
 	}
 	if g.config.PublicPreviewOnly {
 		host := r.Host

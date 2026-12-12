@@ -28,6 +28,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/memory"
 	sandboxlc "github.com/everstacklabs/everstack/internal/orchestrator/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/everstacklabs/everstack/internal/sandbox/apps"
 	"github.com/everstacklabs/everstack/internal/sandbox/browserpool"
 	"github.com/everstacklabs/everstack/internal/sandbox/lcwebhooks"
 	sandboxmetrics "github.com/everstacklabs/everstack/internal/sandbox/metrics"
@@ -92,6 +93,7 @@ type Server struct {
 	externalRuns             *interop.RunService
 	interopStore             *interop.Store // Interop control plane (saved A2A remotes, etc.; may be nil)
 
+	sandboxApps            *apps.Service
 	portExposureBaseDomain string               // Base domain for sandbox port URLs (e.g., "sandbox.run")
 	portExposureTLSEnabled bool                 // Whether port exposure proxy uses TLS
 	portExposureListenPort string               // Port the sandbox proxy listens on (e.g., "8443"); empty = default 80/443

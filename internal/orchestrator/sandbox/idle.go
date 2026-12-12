@@ -32,7 +32,8 @@ type IdleChecker struct {
 
 	// Tunables.
 	Interval           time.Duration // how often to scan
-	DefaultIdleMinutes int           // tier fallback when row's auto_stop_minutes is NULL
+	AppsEnabled        bool
+	DefaultIdleMinutes int // tier fallback when row's auto_stop_minutes is NULL
 
 	// SpecialCandidates returns candidates whose idle policy the SQL
 	// pass cannot express: persistent troopers (active-session check +
@@ -142,7 +143,7 @@ func (i *IdleChecker) tick(ctx context.Context) {
 	}
 	// The idle conditions are evaluated again here, under the row lock, so
 	// a row used or woken while KeepAwake ran is not put to sleep.
-	q := `SELECT id ` + idleRowsFrom + `
+	q := `SELECT id ` + i.idleRows() + `
 		  AND ($4::text[] IS NULL OR si.id = ANY($4::text[]))
 		ORDER BY last_used_at DESC
 		LIMIT $5 FOR UPDATE OF si SKIP LOCKED`
@@ -165,7 +166,7 @@ func (i *IdleChecker) tick(ctx context.Context) {
 	for _, candidate := range special {
 		// The manager can miss a settings write or activity from another
 		// gateway replica. Check both against the row at the write itself.
-		res, err := tx.ExecContext(ctx, setDesiredStateQuery+` AND auto_stop_minutes IS NULL
+		res, err := tx.ExecContext(ctx, setDesiredStateQuery+i.appSleepGuard("sandbox_instances")+` AND auto_stop_minutes IS NULL
 			AND lifecycle_state = 'running' AND desired_state = 'running'
 			AND (last_used_at IS NULL OR last_used_at < $3)`, candidate.ID, DesireSleeping, candidate.IdleBefore)
 		if err != nil {
@@ -184,6 +185,26 @@ func (i *IdleChecker) tick(ctx context.Context) {
 		logger.WithFields("sandbox_id", id).Info("sandbox_idle_checker: requested sleep after idle interval")
 	}
 }
+
+// Keep manual routes awake for their published run, and managed routes
+// through a pending build or recovery. Preserve the underlying idle policy.
+func (i *IdleChecker) appSleepGuard(alias string) string {
+	if !i.AppsEnabled {
+		return ""
+	}
+	return fmt.Sprintf(` AND NOT EXISTS (SELECT 1 FROM sandbox_apps a
+ WHERE a.sandbox_id=%[1]s.id
+ AND a.incarnation=%[1]s.workspace_incarnation
+ AND a.tenant_id=COALESCE(NULLIF(%[1]s.instance_id,''),%[1]s.tenant_id)
+ AND (a.pending_release IS NOT NULL OR (a.published AND a.keep_running AND a.run_id=%[1]s.workspace_run_id)))
+ AND NOT EXISTS (SELECT 1 FROM sandbox_app_targets t
+ JOIN sandbox_apps a ON a.active_release=t.release_id
+ WHERE t.sandbox_id=%[1]s.id AND t.incarnation=%[1]s.workspace_incarnation
+ AND a.tenant_id=COALESCE(NULLIF(%[1]s.instance_id,''),%[1]s.tenant_id)
+ AND t.wanted AND a.published AND a.keep_running)`, alias)
+}
+
+func (i *IdleChecker) idleRows() string { return idleRowsFrom + i.appSleepGuard("si") }
 
 // idleRowsFrom selects running rows idle past their window ($1 running,
 // $2 desired running, $3 the default window in minutes). Explicit
@@ -215,7 +236,7 @@ func (i *IdleChecker) rowsNotKeptAwake(ctx context.Context, tx *sqlx.Tx, batch i
 	}
 	var candidates []idleRow
 	if err := tx.SelectContext(ctx, &candidates,
-		`SELECT id, last_used_at, COALESCE(auto_stop_minutes, $3) AS idle_minutes `+idleRowsFrom+`
+		`SELECT id, last_used_at, COALESCE(auto_stop_minutes, $3) AS idle_minutes `+i.idleRows()+`
 		ORDER BY last_used_at DESC LIMIT $4`,
 		StateRunning, DesireRunning, i.DefaultIdleMinutes, batch); err != nil {
 		logger.WithFields("error", err.Error()).

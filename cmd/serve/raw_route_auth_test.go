@@ -63,7 +63,7 @@ func TestRawAgentsHandlersAreWiredThroughAnAuthWrapper(t *testing.T) {
 		"sandboxStopVerbHandler", "sandboxArchiveVerbHandler", "sandboxDeleteVerbHandler",
 		"sandboxFSListHandler", "sandboxFSUploadHandler", "sandboxFSDownloadHandler",
 		"sandboxFSMkdirHandler", "sandboxFSDeleteHandler", "sandboxFSMoveHandler",
-		"sandboxFSPermissionsHandler", "sandboxProcessSessionsHandler", "sandboxProcessSessionHandler",
+		"sandboxFSPermissionsHandler", "sandboxAppHandler", "sandboxProcessSessionsHandler", "sandboxProcessSessionHandler",
 		"sandboxProcessExecHandler", "sandboxProcessCommandHandler", "sandboxProcessLogsHandler",
 	} {
 		if !regexp.MustCompile(`(?m)^\s*` + name + ` = rawSandboxOwned\(`).Match(src) {
