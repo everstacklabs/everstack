@@ -155,8 +155,8 @@ function SessionsPage() {
         {
             id: 'lastActive',
             header: 'Last active',
-            width: 160,
-            minWidth: 140,
+            width: 200,
+            minWidth: 200,
             render: (s: any) => (
                 <span className="truncate text-xs text-brand-main-100">
                     {tsToDate(s.lastTraceAt)?.toLocaleString() ?? '-'}

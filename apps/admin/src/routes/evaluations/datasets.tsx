@@ -230,7 +230,7 @@ function DatasetsPageContent() {
     },
     {
       id: 'urlSlug',
-      header: 'url_slug',
+      header: 'Slug',
       width: 170,
       minWidth: 130,
       render: (dataset: any) => (
