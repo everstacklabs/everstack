@@ -47,7 +47,7 @@ export function RateLimitForm({ config, onChange }: RateLimitFormProps) {
       {/* Enable Toggle */}
       <div className="flex items-center justify-between py-2.5">
         <div>
-          <Label className="text-white light:text-brand-main-50 text-sm">Enable Rate Limiting</Label>
+          <Label className="text-white light:text-brand-main-50 text-sm">Enable rate limiting</Label>
           <p className="text-xs text-brand-main-200 mt-0.5">
             Limit the number of requests per minute
           </p>
@@ -60,7 +60,7 @@ export function RateLimitForm({ config, onChange }: RateLimitFormProps) {
 
       {config.enabled && (
         <div className="grid grid-cols-3 gap-4">
-          <Field label="Requests Per Minute" hint="Maximum requests allowed per minute">
+          <Field label="Requests per minute" hint="Maximum requests allowed per minute">
             <Input
               type="number"
               min={1}
@@ -71,7 +71,7 @@ export function RateLimitForm({ config, onChange }: RateLimitFormProps) {
               className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
             />
           </Field>
-          <Field label="Burst Size" hint="Maximum burst above the rate limit">
+          <Field label="Burst size" hint="Maximum burst above the rate limit">
             <Input
               type="number"
               min={1}
@@ -82,7 +82,7 @@ export function RateLimitForm({ config, onChange }: RateLimitFormProps) {
               className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
             />
           </Field>
-          <Field label="Rate Limit Key" hint="How to identify unique clients">
+          <Field label="Rate limit key" hint="How to identify unique clients">
             <Select
               value={config.keySource}
               onValueChange={(value) => updateConfig({ keySource: value })}

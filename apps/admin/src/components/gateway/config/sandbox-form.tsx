@@ -75,7 +75,7 @@ function SectionHeader({
       className="flex items-center justify-between w-full py-2.5 group"
     >
       <div className="text-left">
-        <h4 className="text-sm font-semibold text-white light:text-brand-main-50">{title}</h4>
+        <h4 className="text-[13px] font-medium text-brand-main-200">{title}</h4>
         <p className="text-xs text-brand-main-200 mt-0.5">{description}</p>
       </div>
       <Iconify.Icon
@@ -294,10 +294,10 @@ export function SandboxForm({
         set at deployment time and won&rsquo;t change for a single tenant
         on a shared gateway.
       </DeploymentTimeNote>
-      {/* Enable Toggle — always visible */}
+      {/* Enable Toggle , always visible */}
       <div className="flex items-center justify-between py-2.5">
         <div>
-          <span className="text-sm text-white light:text-brand-main-50">Enable Sandbox</span>
+          <span className="text-sm text-white light:text-brand-main-50">Enable sandbox</span>
           <p className="text-xs text-brand-main-200 mt-0.5">
             Run agent code in isolated sandbox environments
           </p>
@@ -341,12 +341,12 @@ export function SandboxForm({
                       <SelectItem value="docker">Docker</SelectItem>
                     )}
                     <SelectItem value="kubernetes">Kubernetes</SelectItem>
-                    <SelectItem value="firecracker">Isolated Sandbox</SelectItem>
+                    <SelectItem value="firecracker">Isolated sandbox</SelectItem>
                   </SelectContent>
                 </Select>
               </Field>
               <Field
-                label="Default Image"
+                label="Default image"
                 hint="Base container image for new sandboxes"
               >
                 <Input
@@ -380,7 +380,7 @@ export function SandboxForm({
                   </SelectContent>
                 </Select>
               </Field>
-              <Field label="Max Memory" hint="Megabytes">
+              <Field label="Max memory" hint="Megabytes">
                 <Select
                   value={String(maxMemoryMb)}
                   onValueChange={(value) =>
@@ -401,7 +401,7 @@ export function SandboxForm({
                   </SelectContent>
                 </Select>
               </Field>
-              <Field label="Max Disk" hint="Megabytes">
+              <Field label="Max disk" hint="Megabytes">
                 <Select
                   value={String(maxDiskMb)}
                   onValueChange={(value) =>
@@ -422,7 +422,7 @@ export function SandboxForm({
                   </SelectContent>
                 </Select>
               </Field>
-              <Field label="Max Timeout" hint="Seconds">
+              <Field label="Max timeout" hint="Seconds">
                 <Select
                   value={String(maxTimeoutSeconds)}
                   onValueChange={(value) =>
@@ -494,7 +494,7 @@ export function SandboxForm({
                       Additional pricing options
                     </p>
                     <div className="flex items-center gap-2">
-                      <span className="text-[10px] uppercase tracking-wide text-brand-main-300">
+                      <span className="text-[10px] text-brand-main-300">
                         Units
                       </span>
                       <Select
@@ -527,8 +527,8 @@ export function SandboxForm({
                   <CollapsibleContent>
                     <div className="mt-2 space-y-3">
                       <div className="rounded border border-brand-main-600/35 bg-brand-main-800/20 p-2">
-                        <p className="text-[10px] uppercase tracking-wide text-brand-main-300">
-                          Window Totals
+                        <p className="text-[10px] text-brand-main-300">
+                          Window totals
                         </p>
                         <div className="mt-1 grid grid-cols-3 gap-2">
                           <div className="rounded border border-success-border bg-success-surface px-2 py-1.5">
@@ -543,7 +543,7 @@ export function SandboxForm({
                             </p>
                           </div>
                           <div className="rounded border border-info-border bg-info-surface px-2 py-1.5">
-                            <p className="text-[10px] text-info">24 Hours</p>
+                            <p className="text-[10px] text-info">24 hours</p>
                             <p className="text-xs font-semibold text-info">
                               {formatCurrency(
                                 estimatedPricing.daily,
@@ -553,7 +553,7 @@ export function SandboxForm({
                           </div>
                           <div className="rounded border border-violet-500/30 bg-violet-500/10 px-2 py-1.5">
                             <p className="text-[10px] text-violet-200 light:text-violet-600">
-                              30 Days
+                              30 days
                             </p>
                             <p className="text-xs font-semibold text-violet-100 light:text-violet-900">
                               {formatCurrency(
@@ -566,7 +566,7 @@ export function SandboxForm({
                       </div>
 
                       <div className="space-y-1.5">
-                        <div className="grid grid-cols-4 gap-2 text-[10px] uppercase tracking-wide text-brand-main-300">
+                        <div className="grid grid-cols-4 gap-2 text-[10px] text-brand-main-300">
                           <p>Component</p>
                           <p>Usage unit</p>
                           <p>Rate</p>
@@ -707,7 +707,7 @@ export function SandboxForm({
               <CollapsibleContent>
                 <div className="grid grid-cols-2 gap-4">
                   <Field
-                    label="Allowed Images"
+                    label="Allowed images"
                     hint="Comma-separated list of allowed container images"
                   >
                     <Input
@@ -722,7 +722,7 @@ export function SandboxForm({
                     />
                   </Field>
                   <Field
-                    label="DNS Servers"
+                    label="DNS servers"
                     hint="Comma-separated DNS resolver addresses"
                   >
                     <Input
@@ -738,7 +738,7 @@ export function SandboxForm({
 
                 <div className="mt-4 grid grid-cols-2 gap-4">
                   <Field
-                    label="Keep-Warm Idle"
+                    label="Keep-Warm idle"
                     hint="Seconds to keep idle sandboxes warm (0 = disabled)"
                   >
                     <Input
@@ -755,7 +755,7 @@ export function SandboxForm({
                       className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
-                  <Field label="Max Concurrent Creates" hint="0 = unlimited">
+                  <Field label="Max concurrent creates" hint="0 = unlimited">
                     <Input
                       type="number"
                       value={config.sandbox?.maxConcurrentCreates ?? 0}
@@ -795,7 +795,7 @@ export function SandboxForm({
             {backend === 'docker' && (
               <>
                 <Field
-                  label="Docker Host"
+                  label="Docker host"
                   hint="Docker daemon socket or TCP address"
                 >
                   <Input
@@ -809,7 +809,7 @@ export function SandboxForm({
                 </Field>
                 <div className="grid grid-cols-2 gap-4">
                   <SwitchField
-                    label="Auto Pull"
+                    label="Auto pull"
                     hint="Pull images automatically"
                     checked={config.sandbox?.docker?.autoPull ?? true}
                     onCheckedChange={(checked) =>
@@ -817,7 +817,7 @@ export function SandboxForm({
                     }
                   />
                   <SwitchField
-                    label="Auto Build"
+                    label="Auto build"
                     hint="Build images if missing"
                     checked={config.sandbox?.docker?.autoBuild ?? true}
                     onCheckedChange={(checked) =>
@@ -846,7 +846,7 @@ export function SandboxForm({
                       className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
-                  <Field label="Image Pull Policy">
+                  <Field label="Image pull policy">
                     <Input
                       value={config.sandbox?.kubernetes?.imagePullPolicy ?? ''}
                       onChange={(e) =>
@@ -860,7 +860,7 @@ export function SandboxForm({
                   </Field>
                 </div>
                 <div className="grid grid-cols-2 gap-4">
-                  <Field label="Service Account">
+                  <Field label="Service account">
                     <Input
                       value={config.sandbox?.kubernetes?.serviceAccount ?? ''}
                       onChange={(e) =>
@@ -887,7 +887,7 @@ export function SandboxForm({
                   </Field>
                 </div>
                 <Field
-                  label="Node Selector"
+                  label="Node selector"
                   hint="key=value pairs, comma-separated"
                 >
                   <Input
@@ -921,7 +921,7 @@ export function SandboxForm({
               <>
                 <div className="grid grid-cols-2 gap-4">
                   <Field
-                    label="Binary Path"
+                    label="Binary path"
                     hint="Path to the sandbox runtime binary"
                   >
                     <Input
@@ -935,7 +935,7 @@ export function SandboxForm({
                     />
                   </Field>
                   <Field
-                    label="Kernel Path"
+                    label="Kernel path"
                     hint="Path to the guest kernel image"
                   >
                     <Input
@@ -950,7 +950,7 @@ export function SandboxForm({
                   </Field>
                 </div>
                 <div className="grid grid-cols-2 gap-4">
-                  <Field label="Rootfs Directory">
+                  <Field label="Rootfs directory">
                     <Input
                       value={config.sandbox?.firecracker?.rootfsDir ?? ''}
                       onChange={(e) =>
@@ -961,7 +961,7 @@ export function SandboxForm({
                       className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
-                  <Field label="Work Directory">
+                  <Field label="Work directory">
                     <Input
                       value={config.sandbox?.firecracker?.workDir ?? ''}
                       onChange={(e) =>
@@ -975,10 +975,10 @@ export function SandboxForm({
                 </div>
 
                 <h5 className="text-xs font-medium text-brand-main-100 pt-2">
-                  Pool Configuration
+                  Pool configuration
                 </h5>
                 <div className="grid grid-cols-4 gap-4">
-                  <Field label="Min Size">
+                  <Field label="Min size">
                     <Input
                       type="number"
                       value={config.sandbox?.firecracker?.poolMinSize ?? 0}
@@ -990,7 +990,7 @@ export function SandboxForm({
                       className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
-                  <Field label="Max Size">
+                  <Field label="Max size">
                     <Input
                       type="number"
                       value={config.sandbox?.firecracker?.poolMaxSize ?? 0}
@@ -1002,7 +1002,7 @@ export function SandboxForm({
                       className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
-                  <Field label="Max Total">
+                  <Field label="Max total">
                     <Input
                       type="number"
                       value={config.sandbox?.firecracker?.poolMaxTotal ?? 0}
@@ -1014,7 +1014,7 @@ export function SandboxForm({
                       className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
-                  <Field label="Replenish Batch">
+                  <Field label="Replenish batch">
                     <Input
                       type="number"
                       value={config.sandbox?.firecracker?.replenishBatch ?? 0}
@@ -1028,7 +1028,7 @@ export function SandboxForm({
                   </Field>
                 </div>
                 <div className="grid grid-cols-2 gap-4">
-                  <Field label="Replenish Interval" hint="Milliseconds">
+                  <Field label="Replenish interval" hint="Milliseconds">
                     <Input
                       type="number"
                       value={
@@ -1043,7 +1043,7 @@ export function SandboxForm({
                     />
                   </Field>
                   <SwitchField
-                    label="Warmup On Start"
+                    label="Warmup on start"
                     hint="Pre-create VMs at startup"
                     checked={
                       config.sandbox?.firecracker?.warmupOnStart ?? false
@@ -1065,7 +1065,7 @@ export function SandboxForm({
       <Collapsible open={openSections.network} className="w-full">
         <div className="border-t border-brand-main-600/30">
           <SectionHeader
-            title="SSH Access"
+            title="SSH access"
             description="SSH connectivity for sandbox instances"
             open={!!openSections.network}
             onToggle={() => toggle('network')}
@@ -1075,7 +1075,7 @@ export function SandboxForm({
           <div className="pb-4 space-y-4">
             <div className="grid grid-cols-2 gap-4">
               <Field
-                label="Listen Address"
+                label="Listen address"
                 hint="Address the SSH server binds to"
               >
                 <Input
@@ -1105,7 +1105,7 @@ export function SandboxForm({
       <Collapsible open={openSections.portExposure} className="w-full">
         <div className="border-t border-brand-main-600/30">
           <SectionHeader
-            title="Port Exposure"
+            title="Port exposure"
             description="Expose sandbox ports via a reverse proxy with optional TLS and CORS"
             open={!!openSections.portExposure}
             onToggle={() => toggle('portExposure')}
@@ -1115,7 +1115,7 @@ export function SandboxForm({
           <div className="pb-4 space-y-4">
             {/* Enable + core settings */}
             <SwitchField
-              label="Enable Port Exposure"
+              label="Enable port exposure"
               hint="Expose sandbox ports externally"
               checked={config.sandbox?.portExposure?.enabled ?? false}
               onCheckedChange={(checked) =>
@@ -1124,7 +1124,7 @@ export function SandboxForm({
             />
 
             <SwitchField
-              label="Require Signed Preview URLs"
+              label="Require signed preview urls"
               hint="Reject unsigned subdomain previews; users must open signed preview links"
               checked={
                 config.sandbox?.portExposure?.requirePreviewToken ?? false
@@ -1138,7 +1138,7 @@ export function SandboxForm({
 
             <div className="grid grid-cols-3 gap-4">
               <Field
-                label="Base Domain"
+                label="Base domain"
                 hint="Wildcard domain for exposed ports"
               >
                 <Input
@@ -1152,7 +1152,7 @@ export function SandboxForm({
                   className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                 />
               </Field>
-              <Field label="Listen Address">
+              <Field label="Listen address">
                 <Input
                   value={config.sandbox?.portExposure?.listenAddr ?? ''}
                   onChange={(e) =>
@@ -1164,7 +1164,7 @@ export function SandboxForm({
                   className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                 />
               </Field>
-              <Field label="Max Ports / Sandbox">
+              <Field label="Max ports / sandbox">
                 <Input
                   type="number"
                   value={config.sandbox?.portExposure?.maxPortsPerSandbox ?? 5}
@@ -1179,7 +1179,7 @@ export function SandboxForm({
             </div>
 
             <div className="grid grid-cols-2 gap-4">
-              <Field label="Request Timeout" hint="Seconds">
+              <Field label="Request timeout" hint="Seconds">
                 <Input
                   type="number"
                   value={
@@ -1193,7 +1193,7 @@ export function SandboxForm({
                   className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                 />
               </Field>
-              <Field label="Max Request Body" hint="Megabytes">
+              <Field label="Max request body" hint="Megabytes">
                 <Input
                   type="number"
                   value={config.sandbox?.portExposure?.maxRequestBodyMb ?? 50}
@@ -1215,7 +1215,7 @@ export function SandboxForm({
               <div className="space-y-3">
                 <div className="grid grid-cols-2 gap-4">
                   <SwitchField
-                    label="TLS Enabled"
+                    label="TLS enabled"
                     checked={
                       config.sandbox?.portExposure?.tls?.enabled ?? false
                     }
@@ -1239,7 +1239,7 @@ export function SandboxForm({
                   />
                 </div>
                 <div className="grid grid-cols-3 gap-4">
-                  <Field label="Cert Path">
+                  <Field label="Cert path">
                     <Input
                       value={config.sandbox?.portExposure?.tls?.certPath ?? ''}
                       onChange={(e) =>
@@ -1250,7 +1250,7 @@ export function SandboxForm({
                       className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
-                  <Field label="Key Path">
+                  <Field label="Key path">
                     <Input
                       value={config.sandbox?.portExposure?.tls?.keyPath ?? ''}
                       onChange={(e) =>
@@ -1261,7 +1261,7 @@ export function SandboxForm({
                       className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
-                  <Field label="Autocert Directory">
+                  <Field label="Autocert directory">
                     <Input
                       value={
                         config.sandbox?.portExposure?.tls?.autocertDir ?? ''
@@ -1285,7 +1285,7 @@ export function SandboxForm({
               </h5>
               <div className="space-y-3">
                 <SwitchField
-                  label="CORS Enabled"
+                  label="CORS enabled"
                   checked={config.sandbox?.portExposure?.cors?.enabled ?? true}
                   onCheckedChange={(checked) =>
                     updateSandboxPortExposureNested('cors', {
@@ -1294,7 +1294,7 @@ export function SandboxForm({
                   }
                 />
                 <div className="grid grid-cols-2 gap-4">
-                  <Field label="Allowed Origins" hint="Comma-separated">
+                  <Field label="Allowed origins" hint="Comma-separated">
                     <Input
                       value={(
                         config.sandbox?.portExposure?.cors?.allowedOrigins ?? []
@@ -1307,7 +1307,7 @@ export function SandboxForm({
                       className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
-                  <Field label="Allowed Methods" hint="Comma-separated">
+                  <Field label="Allowed methods" hint="Comma-separated">
                     <Input
                       value={(
                         config.sandbox?.portExposure?.cors?.allowedMethods ?? []
@@ -1322,7 +1322,7 @@ export function SandboxForm({
                   </Field>
                 </div>
                 <div className="grid grid-cols-2 gap-4">
-                  <Field label="Allowed Headers" hint="Comma-separated">
+                  <Field label="Allowed headers" hint="Comma-separated">
                     <Input
                       value={(
                         config.sandbox?.portExposure?.cors?.allowedHeaders ?? []
@@ -1335,7 +1335,7 @@ export function SandboxForm({
                       className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
-                  <Field label="Max Age" hint="Seconds">
+                  <Field label="Max age" hint="Seconds">
                     <Input
                       type="number"
                       value={

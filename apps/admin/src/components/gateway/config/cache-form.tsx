@@ -47,7 +47,7 @@ export function CacheForm({ config, onChange }: CacheFormProps) {
       {/* Enable Toggle */}
       <div className="flex items-center justify-between py-2.5">
         <div>
-          <Label className="text-white light:text-brand-main-50 text-sm">Enable Caching</Label>
+          <Label className="text-white light:text-brand-main-50 text-sm">Enable caching</Label>
           <p className="text-xs text-brand-main-200 mt-0.5">
             Cache responses to reduce API costs
           </p>
@@ -61,7 +61,7 @@ export function CacheForm({ config, onChange }: CacheFormProps) {
       {config.enabled && (
         <>
           <div className="grid grid-cols-2 gap-4">
-            <Field label="Cache Type">
+            <Field label="Cache type">
               <Select
                 value={config.type}
                 onValueChange={(value) => updateConfig({ type: value })}
@@ -90,7 +90,7 @@ export function CacheForm({ config, onChange }: CacheFormProps) {
 
           {/* Memory-specific */}
           {config.type === 'memory' && (
-            <Field label="Max Cache Size" hint="Maximum number of items to cache in memory">
+            <Field label="Max cache size" hint="Maximum number of items to cache in memory">
               <Input
                 type="number"
                 min={1000}
@@ -106,7 +106,7 @@ export function CacheForm({ config, onChange }: CacheFormProps) {
           {/* Redis-specific */}
           {config.type === 'redis' && (
             <div className="grid grid-cols-3 gap-4">
-              <Field label="Redis Address" hint="Redis server host:port">
+              <Field label="Redis address" hint="Redis server host:port">
                 <Input
                   value={config.redisAddress ?? ''}
                   onChange={(e) => updateConfig({ redisAddress: e.target.value })}
@@ -126,7 +126,7 @@ export function CacheForm({ config, onChange }: CacheFormProps) {
                   className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                 />
               </Field>
-              <Field label="Pool Size" hint="Redis connection pool size">
+              <Field label="Pool size" hint="Redis connection pool size">
                 <Input
                   type="number"
                   min={1}
