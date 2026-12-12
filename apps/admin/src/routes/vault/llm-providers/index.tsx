@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react'
 import { z } from 'zod'
 import { useConfiguredProviders, useToggleProvider, useDeleteProvider, useSyncStatus, useReloadConfig, providerKeys } from '@/hooks/vault/use-providers'
 import { ConfigureProviderSheet, ProvidersTable } from '@/components/providers'
+import { catalogMatches } from '@/components/providers/catalog-search'
 import { CatalogUpdateBanner } from '@/components/catalog'
 import { CatalogSyncSettings } from '@/components/catalog/catalog-sync-settings'
 import { Iconify } from '@everstack/ui/icons'
@@ -161,12 +162,14 @@ function LLMProvidersPage() {
 
     const inView = tab === 'configured' ? configuredProviders : unconfiguredProviders
     const query = (search.search ?? '').trim().toLowerCase()
+    const selectedCatalog = inView.find((provider) => provider.catalog?.name === selectedProviderName)?.catalog
     const shown = useMemo(
         () =>
             inView.filter((p) => {
                 if (tab === 'configured' && search.status && (search.status === 'enabled') !== p.isActive) return false
                 if (!query) return true
                 return [p.catalog?.displayName, p.catalog?.name].some((v) => v?.toLowerCase().includes(query))
+                    || catalogMatches(p.catalog?.models, query).length > 0
             }),
         [inView, tab, search.status, query],
     )
@@ -202,8 +205,8 @@ function LLMProvidersPage() {
                 <span className='ml-auto' />
                 {(inView.length > 0 || !!search.search) && (
                     <ToolbarSearch
-                        label='Search providers'
-                        placeholder='Search'
+                        label='Search providers and models'
+                        placeholder='Provider or model…'
                         value={search.search ?? ''}
                         onChange={(q) => update({ search: q || undefined })}
                         className='max-md:w-28'
@@ -274,6 +277,7 @@ function LLMProvidersPage() {
                     ) : (
                         <ProvidersTable
                             providers={shown}
+                            query={query}
                             onConfigure={handleConfigure}
                             onToggle={handleToggle}
                             onDelete={(name: string) => setDeleteConfirmProvider(name)}
@@ -292,6 +296,11 @@ function LLMProvidersPage() {
                     if (!open) setSelectedProviderName(null)
                 }}
                 providerName={selectedProviderName}
+                initialModelSearch={
+                    query && ![selectedCatalog?.displayName, selectedCatalog?.name].some((v) => v?.toLowerCase().includes(query))
+                        ? query
+                        : ''
+                }
             />
 
             {/* Delete Confirmation Dialog */}

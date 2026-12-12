@@ -10,6 +10,7 @@ const MONO_PROVIDERS = new Set([
   "moonshot",
   "nebius",
   "baseten",
+  "chutes",
   "cursor",
   "githubcopilot",
 ]);
@@ -128,4 +129,19 @@ export function MetaIcon() {
 }
 export function TencentIcon() {
   return <ProviderImg name="tencent" />;
+}
+export function StepFunIcon() {
+  return <ProviderImg name="stepfun" />;
+}
+export function UpstageIcon() {
+  return <ProviderImg name="upstage" />;
+}
+export function SiliconFlowIcon() {
+  return <ProviderImg name="siliconflow" />;
+}
+export function ChutesIcon() {
+  return <ProviderImg name="chutes" />;
+}
+export function VoyageIcon() {
+  return <ProviderImg name="voyage" />;
 }

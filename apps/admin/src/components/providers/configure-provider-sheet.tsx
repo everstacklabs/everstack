@@ -1,3 +1,4 @@
+import { matchesModel } from './catalog-search'
 import { SlidingTabsList, SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS } from '@/components/layout/shell/sliding-tabs'
 import { useState, useEffect, useCallback } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
@@ -53,6 +54,7 @@ interface ConfigureProviderSheetProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   providerName: string | null
+  initialModelSearch?: string
 }
 
 type ModelParameterValues = Record<string, Record<string, string>>
@@ -158,6 +160,7 @@ export function ConfigureProviderSheet({
   open,
   onOpenChange,
   providerName,
+  initialModelSearch = '',
 }: ConfigureProviderSheetProps) {
   const queryClient = useQueryClient()
   const [activeTab, setActiveTab] = useState('general')
@@ -241,16 +244,14 @@ export function ConfigureProviderSheet({
   const filteredCatalogModels = searchLower
     ? uniqueCatalogModelsList.filter(
         (m) =>
-          m.name.toLowerCase().includes(searchLower) ||
-          m.displayName.toLowerCase().includes(searchLower),
+          matchesModel(m.name, m.displayName, searchLower),
       )
     : uniqueCatalogModelsList
 
   const filteredCustomModels = searchLower
     ? uniqueCustomModelsList.filter(
         (m) =>
-          m.modelName.toLowerCase().includes(searchLower) ||
-          m.displayName.toLowerCase().includes(searchLower),
+          matchesModel(m.modelName, m.displayName, searchLower),
       )
     : uniqueCustomModelsList
 
@@ -285,10 +286,11 @@ export function ConfigureProviderSheet({
       setNewKeyName('')
       setNewKeyValue('')
       setNewKeyWeight(1)
-      setActiveTab('general')
+      setActiveTab(initialModelSearch ? 'models' : 'general')
+      setModelSearchQuery(initialModelSearch)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, providerName, providerConfigId])
+  }, [open, providerName, providerConfigId, !!providerStatus, initialModelSearch])
 
   // Copy Handler
   const handleCopy = useCallback(

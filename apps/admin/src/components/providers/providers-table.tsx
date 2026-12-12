@@ -1,6 +1,7 @@
 import { ResponsiveTable, type ColumnConfig, type RowAction } from '@/ui/table'
 import dayjs from 'dayjs'
 import { type ProviderStatus } from '@/server/providers'
+import { catalogMatches } from './catalog-search'
 import { ProviderDisplay } from './provider-icon'
 import { ui } from '@everstack/ui'
 import { Iconify } from '@everstack/ui/icons'
@@ -13,6 +14,7 @@ dayjs.extend(LocalizedFormat)
 const { Badge } = ui
 
 interface ProvidersTableProps {
+    query?: string
     providers: ProviderStatus[]
     onConfigure: (providerName: string) => void
     onToggle: (providerName: string, isActive: boolean) => void
@@ -23,6 +25,7 @@ interface ProvidersTableProps {
 
 export function ProvidersTable({
     providers,
+    query,
     onConfigure,
     onToggle,
     onDelete,
@@ -130,16 +133,21 @@ export function ProvidersTable({
             id: 'models',
             header: 'Models',
             resizable: false,
-            width: 140,
-            minWidth: 120,
-            render: (provider) => (
-                <span className="text-sm text-brand-main-200">
-                    {isConfiguredTable
-                        ? `${provider.configuredModelsCount} enabled`
-                        : `${provider.availableModelsCount} available`
-                    }
-                </span>
-            )
+            width: 240,
+            minWidth: 170,
+            render: (provider) => {
+                const models = catalogMatches(provider.catalog?.models, query)
+                const first = models[0]
+                return (
+                    <div className="min-w-0 truncate text-sm text-brand-main-200">
+                        {isConfiguredTable ? provider.configuredModelsCount + ' enabled' : provider.availableModelsCount + ' available'}
+                        {first && <span className="mt-0.5 block truncate text-xs text-brand-main-300">
+                            {first.displayName || first.name}
+                            {query && models.length > 1 && ' +' + (models.length - 1) + ' more'}
+                        </span>}
+                    </div>
+                )
+            }
         },
         {
             id: 'baseUrl',

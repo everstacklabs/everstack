@@ -1345,6 +1345,46 @@ providers:
             requests_per_minute: 1200
             tokens_per_minute: 240000
             concurrent_requests: 30
+    siliconflow:
+        api_version: ""
+        auth:
+            type: api_key
+            header_name: Authorization
+            header_format: Bearer {api_key}
+            env_var: SILICONFLOW_API_KEY
+        base_url: https://api.siliconflow.com/v1
+        capabilities:
+            chat: true
+            function_calling: true
+            streaming: true
+            vision: true
+        display_name: SiliconFlow
+        name: siliconflow
+        provider_type: meta
+        rate_limits:
+            requests_per_minute: 0
+            tokens_per_minute: 0
+            concurrent_requests: 0
+    stepfun:
+        api_version: ""
+        auth:
+            type: api_key
+            header_name: Authorization
+            header_format: Bearer {api_key}
+            env_var: STEPFUN_API_KEY
+        base_url: https://api.stepfun.ai/v1
+        capabilities:
+            chat: true
+            function_calling: true
+            streaming: true
+            vision: true
+        display_name: StepFun
+        name: stepfun
+        provider_type: static
+        rate_limits:
+            requests_per_minute: 0
+            tokens_per_minute: 0
+            concurrent_requests: 0
     tencent:
         api_version: "2024-01-01"
         auth:
@@ -1435,6 +1475,26 @@ providers:
             streaming: false
         display_name: TypeSafe AI
         name: typesafe
+        provider_type: static
+        rate_limits:
+            requests_per_minute: 0
+            tokens_per_minute: 0
+            concurrent_requests: 0
+    upstage:
+        api_version: ""
+        auth:
+            type: api_key
+            header_name: Authorization
+            header_format: Bearer {api_key}
+            env_var: UPSTAGE_API_KEY
+        base_url: https://api.upstage.ai/v1
+        capabilities:
+            chat: true
+            function_calling: true
+            streaming: true
+            vision: false
+        display_name: Upstage
+        name: upstage
         provider_type: static
         rate_limits:
             requests_per_minute: 0
