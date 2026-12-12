@@ -40,10 +40,8 @@ const sectionResources: Record<string, string> = {
   'settings/general': 'settings',
   'settings/integrations': 'settings',
   'settings/members': 'members',
-  'settings/team': 'members',
   'storage/overview': 'storage',
   'vault/api-keys': 'api_keys',
-  'vault/config': 'settings',
   'vault/llm-providers': 'providers',
 }
 
