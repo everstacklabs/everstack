@@ -8,8 +8,8 @@ import { ListError } from '@/components/layout/shell/list-error'
 import { useMemo, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { ui } from '@everstack/ui'
-import { SkelBlock, SkelLine } from '@everstack/ui/rows'
-import { ChevronRight, Library, Link2, Plus, TriangleAlert, Unlink } from 'lucide-react'
+import { RuleIcon, SkelBlock, SkelLine } from '@everstack/ui/rows'
+import { ChevronRight, Link2, Plus, TriangleAlert, Unlink } from 'lucide-react'
 import { cn } from '@everstack/utils/functions/cn'
 import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { PrimaryAction, ToolbarSearch } from '@/components/layout/shell/toolbar-controls'
@@ -30,8 +30,8 @@ import { AgentChip, GroupLabel, writtenAgo } from './memory-parts'
 const { Button, toast } = ui
 
 /** The columns every collection row lines up on. */
-const COLS = 'md:grid-cols-[20px_minmax(0,1.3fr)_minmax(0,1.5fr)_8rem_8rem_12rem]'
-const ROW_GRID = `md:grid ${COLS} md:items-center md:gap-4`
+const COLS = 'md:grid-cols-[32px_minmax(0,1.3fr)_minmax(0,1.5fr)_8rem_8rem_12rem]'
+const ROW_GRID = `md:grid ${COLS} md:items-center md:gap-3`
 const ROW_PAD = 'min-h-12 px-4 py-1.5'
 const ACTION = 'h-7 gap-1.5 px-2.5 text-xs'
 
@@ -435,6 +435,7 @@ function HealthList({
                     <GroupLabel count={unread.length} className="px-4 pb-2">
                         <span id="memory-unattached">Not attached</span>
                     </GroupLabel>
+                    <ColumnHeads />
                     <div className="divide-y divide-[var(--es-edge)] border-y border-[var(--es-edge)]">
                         {unread.map((item) => (
                             <CollectionRow
@@ -507,7 +508,7 @@ function CollectionRow({
             className={cn('group flex cursor-pointer items-center gap-3 transition-colors hover:bg-[var(--es-hover)]', ROW_PAD, ROW_GRID)}
             onClick={() => onOpen(collection.name)}
         >
-            <Library className="size-4 shrink-0 text-brand-main-400" aria-hidden />
+            <RuleIcon icon="lucide:library" />
             <div className="min-w-0 flex-1">
                 <CollectionName collection={collection} />
                 <div className="mt-1 md:hidden">{readBy}</div>
@@ -612,7 +613,7 @@ function AttentionRow({
     }
     return (
         <div className={cn('flex flex-wrap items-start gap-3', ROW_PAD, grid)}>
-            <span className="mt-0.5 md:mt-0">{mark}</span>
+            <span className="es-control grid size-8 shrink-0 place-items-center rounded-md">{mark}</span>
             <div className="min-w-0 flex-1">
                 {name}
                 <p className="mt-0.5 text-xs text-brand-main-400 md:hidden">{sentence}</p>

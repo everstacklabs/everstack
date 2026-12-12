@@ -1,7 +1,7 @@
 import { replayMask } from '@/lib/replay-privacy'
 /**
- * The Sessions and Users lists put their search, count and time window
- * at the right of the product tabs.
+ * The Sessions and Users lists put search and the time window at the
+ * right of the product tabs, with the count at the list inset below.
  * Both are what the list API honours (an id search and an activity window);
  * nothing else is offered.
  */
@@ -72,12 +72,7 @@ export function IdentityListToolbar({
                     onChange={(q) => onChange({ q: q || undefined })}
                   />
                 ))}
-              <span
-                className="flex h-7 items-center px-1 text-[13px] text-brand-main-400 tabular-nums"
-                aria-live="polite"
-              >
-                {count}
-              </span>
+
             </>
           )}
           <TooltipProvider>
@@ -96,6 +91,11 @@ export function IdentityListToolbar({
           </TooltipProvider>
         </div>
       </PageTabsTrailing>
+      {count !== undefined && (
+        <div className="flex h-9 shrink-0 items-center px-4 text-[13px] text-brand-main-400 tabular-nums es-rule-b" aria-live="polite">
+          {count}
+        </div>
+      )}
     </>
   )
 }

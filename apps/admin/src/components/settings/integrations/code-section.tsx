@@ -40,7 +40,7 @@ function ConnectButton() {
 }
 
 const PLANNED = (
-  <p className="flex items-center gap-2.5 px-4 py-4 text-[13px] text-brand-main-400 md:px-6">
+  <p className="flex items-center gap-2.5 px-4 py-4 text-[13px] text-brand-main-400">
     <Iconify.Icon icon="lucide:clock" aria-hidden className="size-4 shrink-0" />
     Planned, not available yet: GitLab and Bitbucket for code, Jira and Linear for work tracking.
   </p>
@@ -90,7 +90,7 @@ export function CodeSection({ returning, onRetryReturn }: { returning?: GitHubRe
       <>
         <Section id="code" label="Code" headline={<span className="font-normal text-brand-main-200">Couldn’t load your GitHub accounts.</span>} actions={<ConnectButton />}>
           {banner}
-          <div role="alert" className="flex flex-wrap items-center gap-3 border-t border-[var(--es-edge)] px-4 py-3 md:px-6">
+          <div role="alert" className="flex flex-wrap items-center gap-3 border-t border-[var(--es-edge)] px-4 py-3">
             <Iconify.Icon icon="lucide:circle-alert" aria-hidden className="size-4 shrink-0 text-danger" />
             <p className="min-w-0 flex-1 text-[13px] text-brand-main-300">{redactUrls(cleanErrorMessage(installs.error))}</p>
             <Button size="sm" className="h-7" variant="outline" disabled={installs.isFetching} onClick={() => void installs.refetch()}>
@@ -108,7 +108,7 @@ export function CodeSection({ returning, onRetryReturn }: { returning?: GitHubRe
       <>
         <Section id="code" label="Code" headline="Sandboxes and agents can’t pick from your repositories yet." actions={<ConnectButton />}>
           {banner}
-          <p className="max-w-2xl px-4 pb-5 text-[13px] text-brand-main-300 md:px-6">
+          <p className="max-w-2xl px-4 pb-5 text-[13px] text-brand-main-300">
             Install the Everstack GitHub App on an account and choose which repositories it can see. They appear when you create a sandbox or an agent, and errors can be filed as GitHub issues.
           </p>
         </Section>
@@ -321,7 +321,7 @@ function ReturnBanner({ state, accounts, totalFor, onRetry }: {
   totalFor: (id: number) => number | undefined
   onRetry: () => void
 }) {
-  const base = 'flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-[var(--es-edge)] px-4 py-3 text-[13px] md:px-6'
+  const base = 'flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-[var(--es-edge)] px-4 py-3 text-[13px]'
   if (state.kind === 'linking') {
     return (
       <div role="status" className={cn(base, 'text-brand-main-300')}>

@@ -100,7 +100,7 @@ export function AlertsPlan({ isCE, upgradeUrl }: { isCE: boolean; upgradeUrl: st
         )
       }
     >
-      <div className="flex items-start gap-3 border-t border-[var(--es-edge)] px-4 py-3 text-[13px] text-brand-main-300 md:px-6">
+      <div className="flex items-start gap-3 border-t border-[var(--es-edge)] px-4 py-3 text-[13px] text-brand-main-300">
         <Iconify.Icon icon="lucide:lock" aria-hidden className="mt-0.5 size-4 shrink-0 text-brand-main-400" />
         <p>Alert rules and destinations start on the Build plan. Nothing is sent from this workspace today, and there is nothing to connect here until then.</p>
       </div>
@@ -111,7 +111,7 @@ export function AlertsPlan({ isCE, upgradeUrl }: { isCE: boolean; upgradeUrl: st
 function AlertsError({ error, onRetry, retrying }: { error: unknown; onRetry: () => void; retrying: boolean }) {
   return (
     <Section id="alerts" label="Alerts" headline={<span className="font-normal text-brand-main-200">Couldn’t load where your alerts go.</span>} actions={ALERT_RULES_LINK}>
-      <div role="alert" className="flex flex-wrap items-center gap-3 border-t border-[var(--es-edge)] px-4 py-3 md:px-6">
+      <div role="alert" className="flex flex-wrap items-center gap-3 border-t border-[var(--es-edge)] px-4 py-3">
         <Iconify.Icon icon="lucide:circle-alert" aria-hidden className="size-4 shrink-0 text-danger" />
         <p className="min-w-0 flex-1 basis-60 text-[13px] text-brand-main-200">
           The alerts service didn’t answer, so this view can’t show where alerts go. <span className="text-brand-main-400">{safeErrorMessage(error)}</span>
@@ -237,7 +237,7 @@ function AlertsEmpty({ routing, onAdd }: { routing: Routing; onAdd: (kind: numbe
       }
       actions={ALERT_RULES_LINK}
     >
-      <div className="px-4 pb-5 md:px-6">
+      <div className="px-4 pb-5">
         <p className="mb-3 text-[13px] text-brand-main-300">Pick where your team already is. You can add more places later.</p>
         <div className="flex flex-wrap gap-2">
           {KINDS.map((kind) => (

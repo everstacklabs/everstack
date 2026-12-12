@@ -42,7 +42,7 @@ export function AccountSettingsPage() {
     if (isLoading) {
         return (
             <div className="min-h-0 flex-1 overflow-auto">
-                <div className="space-y-7 p-4 pb-10 md:p-6" role="status" aria-busy="true" aria-label="Loading account">
+                <div className="space-y-7 px-4 py-4 pb-10 [&_section>div:last-child>div]:px-0" role="status" aria-busy="true" aria-label="Loading account">
                     <div className={`${CARD} flex items-center gap-4 p-4`}>
                         <SkelBlock className="size-10 rounded-lg" />
                         <div className="flex-1 space-y-2">
@@ -81,8 +81,8 @@ export function AccountSettingsPage() {
 
     return (
         <div className="min-h-0 flex-1 overflow-auto">
-            <div className="space-y-7 p-4 pb-10 md:p-6">
-                <section id="summary" aria-label="Summary" className={`${CARD} flex flex-wrap items-center gap-x-4 gap-y-2 p-4`}>
+            <div className="space-y-7 px-4 py-4 pb-10 [&_section>div:last-child>div]:px-0">
+                <section id="summary" aria-label="Summary" className={`${CARD} flex flex-wrap items-center gap-x-4 gap-y-2 py-4`}>
                     <span
                         aria-hidden="true"
                         className="grid size-10 shrink-0 place-items-center rounded-lg bg-[var(--es-control-bg)] text-[13px] font-medium text-brand-main-200"

@@ -168,9 +168,9 @@ function TeamSettingsPageContent() {
 function SectionHeading({ title, count }: { title: string; count: number }) {
   return (
     <div className="px-4 pt-4 pb-2 es-rule-b">
-      <h2 className="text-xs font-medium text-brand-main-300">
+      <h2 className="text-[13px] font-medium text-brand-main-50">
         {title}
-        <span className="ml-1.5 font-mono tabular-nums text-brand-main-400">{count}</span>
+        <span className="ml-2 tabular-nums text-brand-main-400">{count}</span>
       </h2>
     </div>
   )

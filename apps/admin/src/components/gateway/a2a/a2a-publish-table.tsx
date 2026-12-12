@@ -109,8 +109,8 @@ export function A2aPublishTable() {
                 if (!visible.length) return null
                 return (
                     <section key={group.title}>
-                        <h3 className="border-b border-[var(--es-edge)] bg-[var(--es-hover)] px-4 py-2 text-xs font-medium text-brand-main-200">
-                            {group.title} · {visible.length}
+                        <h3 className="px-4 pt-4 pb-2 text-[13px] font-medium text-brand-main-50">
+                            {group.title}<span className="ml-2 tabular-nums text-brand-main-400">{visible.length}</span>
                         </h3>
                         <ul>
                             {visible.map(({ agent, on, active }) => (

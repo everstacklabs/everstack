@@ -372,7 +372,7 @@ function GroupHead({ title, count, info }: { title: string; count: number; info?
         <div className="flex items-center gap-1.5 px-4 pt-5 pb-2">
             <h2 className="text-[13px] font-medium text-brand-main-50">{title}</h2>
             {info && <InfoTip label={`About ${title.toLowerCase()}`}>{info}</InfoTip>}
-            <span className={cn('ml-0.5 font-mono text-xs', MUTED_TEXT_CLASS)}>{count}</span>
+            <span className={cn('ml-1 text-[13px] tabular-nums text-brand-main-400')}>{count}</span>
         </div>
     )
 }

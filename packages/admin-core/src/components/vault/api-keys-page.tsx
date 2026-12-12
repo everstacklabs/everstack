@@ -313,8 +313,8 @@ export function ApiKeysPage({
       id: key.id,
       cells: [
         <div className="flex min-w-0 items-center gap-3">
-          <div className="shrink-0 rounded-md border border-brand-main-600 bg-brand-main-900 p-1.5">
-            <KeyRound className="size-3.5 text-brand-main-300" />
+          <div className="es-control grid size-8 shrink-0 place-items-center rounded-md">
+            <KeyRound className="size-4 text-brand-main-300" />
           </div>
           <div className="min-w-0">
             <Button
