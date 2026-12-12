@@ -222,7 +222,7 @@ function PromptsLibraryContent() {
             width: 90,
             minWidth: 70,
             render: (prompt) => (
-                <span className="px-1.5 py-0.5 rounded text-xs font-medium bg-purple-500/20 text-purple-300 light:text-purple-600">
+                <span className="px-1.5 py-0.5 rounded text-[11px] font-medium bg-[var(--es-hover)] text-brand-main-300">
                     {prompt.versionCount > 0 ? `v${prompt.latestVersion}` : 'empty'}
                 </span>
             ),

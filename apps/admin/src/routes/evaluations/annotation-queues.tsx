@@ -175,10 +175,10 @@ function AnnotationQueuesPageContent() {
         minWidth: 170,
         render: (row: any) => (
           <div className="flex gap-1.5">
-            <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium bg-warning-surface-strong text-warning">
+            <span className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium ${Number(row.itemsPending ?? 0) > 0 ? 'bg-warning-surface-strong text-warning' : 'bg-[var(--es-hover)] text-brand-main-300'}`}>
               {countLabel(row.itemsPending, 'pending')}
             </span>
-            <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium bg-success-surface-strong text-success">
+            <span className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium bg-[var(--es-hover)] text-brand-main-300">
               {countLabel(row.itemsCompleted, 'done')}
             </span>
           </div>

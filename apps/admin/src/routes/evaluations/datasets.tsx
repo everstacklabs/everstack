@@ -184,7 +184,7 @@ function DatasetsPageContent() {
     {
       id: 'description',
       header: 'Description',
-      width: 300,
+      width: 220,
       minWidth: 180,
       render: (dataset: any) => (
         <span className="truncate text-xs text-brand-main-400">
@@ -228,7 +228,7 @@ function DatasetsPageContent() {
     {
       id: 'urlSlug',
       header: 'Slug',
-      width: 170,
+      width: 140,
       minWidth: 130,
       render: (dataset: any) => (
         <span className="truncate text-xs text-brand-main-200">

@@ -428,6 +428,24 @@ function PlaygroundToolbar({
     return (
         <>
             <PageToolbar>
+                <DetailHeading
+                    backTo="/evaluations/playgrounds"
+                    backLabel="Playgrounds"
+                    title={
+                        playgroundId ? (
+                            <input
+                                value={playgroundName ?? ''}
+                                onChange={(event) => setPlaygroundName(event.target.value)}
+                                placeholder="Untitled playground"
+                                aria-label="Playground name"
+                                className="min-w-24 max-w-64 rounded-sm bg-transparent font-medium text-brand-main-50 outline-none [field-sizing:content] placeholder:text-brand-main-450 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]"
+                            />
+                        ) : (
+                            'Playground'
+                        )
+                    }
+                    meta={saving ? 'Saving' : playgroundId ? 'Saved' : 'Scratch'}
+                />
                 <PageViews<WorkbenchMode> label="Workbench" value={mode} onChange={setMode} tabs={views} />
             </PageToolbar>
             <PageTabsTrailing>
@@ -461,7 +479,7 @@ function PlaygroundToolbar({
                                 activeVariant ? (taskReadinessError(activeVariant, 'quick') ?? undefined) : undefined
                             }
                         >
-                            <Button variant="outline" className="h-7" onClick={onRunActive} disabled={!activeCanRun}>
+                            <Button variant="transparent" className={QUIET_BUTTON} onClick={onRunActive} disabled={!activeCanRun}>
                                 <Play aria-hidden />
                                 Run task
                             </Button>
@@ -492,26 +510,7 @@ function PlaygroundToolbar({
                     )}
                 </div>
             </PageTabsTrailing>
-            <div className="flex shrink-0 items-center px-4 py-2 es-rule-b">
-                <DetailHeading
-                    backTo="/evaluations/playgrounds"
-                    backLabel="Playgrounds"
-                    title={
-                        playgroundId ? (
-                            <input
-                                value={playgroundName ?? ''}
-                                onChange={(event) => setPlaygroundName(event.target.value)}
-                                placeholder="Untitled playground"
-                                aria-label="Playground name"
-                                className="min-w-24 max-w-64 rounded-sm bg-transparent font-medium text-brand-main-50 outline-none [field-sizing:content] placeholder:text-brand-main-450 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]"
-                            />
-                        ) : (
-                            'Playground'
-                        )
-                    }
-                    meta={saving ? 'Saving' : playgroundId ? 'Saved' : 'Scratch'}
-                />
-            </div>
+
         </>
     )
 }
