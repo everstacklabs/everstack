@@ -263,7 +263,7 @@ function DatasetsPageContent() {
               placeholder="Search datasets"
               value={search.search ?? ''}
               onChange={(q) => update({ search: q || undefined })}
-              className="max-md:w-auto max-md:min-w-28 max-md:flex-1"
+              compact
             />
           )}
           <FilterMenu dimensions={filters} />

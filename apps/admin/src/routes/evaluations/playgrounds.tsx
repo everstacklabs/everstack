@@ -163,7 +163,7 @@ function PlaygroundsPageContent() {
                             placeholder="Search playgrounds"
                             value={search.search ?? ''}
                             onChange={setQuery}
-                            className="max-md:w-auto max-md:min-w-28 max-md:flex-1"
+                            compact
                         />
                     )}
                     {/* Once there is a playground the starter cards are gone; the menu keeps them reachable. */}

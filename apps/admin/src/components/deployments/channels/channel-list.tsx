@@ -214,7 +214,7 @@ export function ChannelList({ query, onQueryChange }: { query: string; onQueryCh
                         onChange={onQueryChange}
                         placeholder="Search channels"
                         label="Search channels"
-                        className="max-md:w-28"
+                        compact
                     />
                 )}
                 {create && <PrimaryAction compact label="Add channel" className="h-7" onClick={create} />}

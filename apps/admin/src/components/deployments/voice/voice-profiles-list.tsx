@@ -273,7 +273,7 @@ export function VoiceProfilesList({ query, onQueryChange }: { query: string; onQ
                         onChange={onQueryChange}
                         placeholder="Search voice profiles"
                         label="Search voice profiles"
-                        className="max-md:w-28"
+                        compact
                     />
                 )}
                 {/* Profiles need object storage; until it is set up the empty list

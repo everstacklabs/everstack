@@ -141,7 +141,7 @@ export function McpServersList({ onRegister }: { onRegister?: () => void }) {
             width: 140,
             minWidth: 100,
             render: (server: McpServer) => (
-                <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium bg-info-surface-strong text-info">
+                <span className="shrink-0 rounded bg-[var(--es-hover)] px-1.5 py-0.5 text-[11px] font-medium text-brand-main-300">
                     {transportLabel(server.transportType)}
                 </span>
             ),

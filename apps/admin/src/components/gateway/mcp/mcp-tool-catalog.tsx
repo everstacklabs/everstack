@@ -69,7 +69,7 @@ export function McpToolCatalog({ onShowServers }: { onShowServers?: () => void }
             width: 180,
             minWidth: 100,
             render: (tool: McpTool) => (
-                <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium bg-info-surface-strong text-info">
+                <span className="shrink-0 rounded bg-[var(--es-hover)] px-1.5 py-0.5 text-[11px] font-medium text-brand-main-300">
                     {serverMap.get(tool.serverId) ?? tool.serverId}
                 </span>
             ),

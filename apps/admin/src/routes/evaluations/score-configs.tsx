@@ -78,19 +78,18 @@ function ScoreConfigsPage() {
 
 function dataTypeBadge(type: string) {
   const normalized = type?.toLowerCase()
-  const map: Record<string, string> = {
-    numeric: 'bg-blue-500/15 text-blue-300 light:text-blue-600',
-    boolean: 'bg-emerald-500/15 text-emerald-300 light:text-emerald-600',
-    categorical: 'bg-fuchsia-500/15 text-fuchsia-300 light:text-fuchsia-700',
-    llm_judge: 'bg-warning-surface-strong text-warning',
-    code_scorer: 'bg-cyan-500/15 text-cyan-300 light:text-cyan-700',
+  const labels: Record<string, string> = {
+    numeric: 'Numeric',
+    boolean: 'Boolean',
+    categorical: 'Categorical',
+    llm_judge: 'LLM judge',
+    code_scorer: 'Code scorer',
   }
 
+  // Informational, so neutral like every other type tag in the console.
   return (
-    <span
-      className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${map[normalized] ?? 'bg-[var(--es-hover)] text-brand-main-300'}`}
-    >
-      {type}
+    <span className="shrink-0 rounded bg-[var(--es-hover)] px-1.5 py-0.5 text-[11px] font-medium text-brand-main-300">
+      {labels[normalized] ?? type}
     </span>
   )
 }
