@@ -1,103 +1,256 @@
-import type { ReactNode } from 'react'
+import { useRef, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { ui } from '@everstack/ui'
-import { Button, toast } from '@everstack/ui/components'
+import { Button } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
-import { copyToClipboard } from '@everstack/utils/functions/clipboard'
+import { usePermissions } from '@/hooks/auth/use-permissions'
+import {
+  inventory,
+  uploadSite,
+  type Asset,
+  type UploadResult,
+} from '@/server/site-upload'
+import { type Site } from '@/server/sites'
+import { replayBlock } from '@/lib/replay-privacy'
 
-const { Dialog, DialogContent, DialogDescription, DialogTitle } = ui
+const { Dialog, DialogContent, DialogDescription, DialogTitle, Input } = ui
 
-type PublishSiteDialogProps = {
-  open: boolean
-  onOpenChange: (open: boolean) => void
+type Props = {
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+  variant?: 'default' | 'outline'
+  size?: 'default' | 'sm'
+  className?: string
+  site?: Site
 }
 
-/**
- * How to publish a site from the CLI. The page owns the open state, so its
- * toolbar action and its empty state open the same dialog.
- */
-export function PublishSiteDialog({ open, onOpenChange }: PublishSiteDialogProps) {
-  const command = 'evs sites publish ./dist'
-
-  const copyCommand = async () => {
+export function PublishSiteDialog({
+  open: controlledOpen,
+  onOpenChange,
+  variant = 'default',
+  size = 'default',
+  className,
+  site,
+}: Props) {
+  const [localOpen, setLocalOpen] = useState(false)
+  const open = controlledOpen ?? localOpen
+  const [assets, setAssets] = useState<Asset[]>([])
+  const [name, setName] = useState('')
+  const [spa, setSpa] = useState(false)
+  const [noindex, setNoindex] = useState(false)
+  const [error, setError] = useState('')
+  const [progress, setProgress] = useState('')
+  const [live, setLive] = useState<UploadResult>()
+  const task = useRef<AbortController | null>(null)
+  const cache = useQueryClient()
+  const allowed = usePermissions().can('resource:edit')
+  if (!allowed || (site && site.status !== 'active')) return null
+  function show(next: boolean) {
+    if (task.current) return
+    if (controlledOpen === undefined) setLocalOpen(next)
+    onOpenChange?.(next)
+    setName(site?.slug ?? '')
+    setSpa(site?.spaFallback ?? false)
+    setNoindex(site?.access === 'noindex')
+    setLive(undefined)
+    setError('')
+    setAssets([])
+  }
+  async function deploy() {
+    if (!assets.length || task.current) return
+    const controller = new AbortController()
+    task.current = controller
+    setProgress('Checking site…')
+    setError('')
     try {
-      await copyToClipboard(command)
-      toast.success('Publish command copied')
-    } catch {
-      toast.error('Could not copy the command')
+      const slug = name.trim().toLowerCase()
+      const result = await uploadSite(
+        assets,
+        { slug, spa, noindex, createOnly: !site },
+        setProgress,
+        controller.signal,
+      )
+      setLive(result)
+      void cache.invalidateQueries({ queryKey: ['sites'] })
+    } catch (e) {
+      setError(
+        controller.signal.aborted
+          ? 'Upload canceled.'
+          : e instanceof Error
+            ? e.message
+            : 'Deployment failed.',
+      )
+    } finally {
+      task.current = null
+      setProgress('')
     }
   }
-
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="w-[min(560px,calc(100vw-2rem))]">
-        <DialogTitle>Publish a static site</DialogTitle>
-        <DialogDescription className="text-brand-main-100">
-          Publish a prebuilt directory from an authenticated Everstack CLI.
-          Every publish creates an immutable version and atomically promotes
-          it to the production URL.
-        </DialogDescription>
-
-        <div className="mt-5 space-y-4">
-          <PublishStep number="1" title="Build your site">
-            Generate a static output directory such as dist, build, or out.
-          </PublishStep>
-          <PublishStep number="2" title="Publish the directory">
-            <div className="mt-2 flex items-center gap-2 rounded border border-brand-main-600 bg-brand-main-950/70 p-1.5 pl-3">
-              <code className="min-w-0 flex-1 truncate font-mono text-xs text-brand-secondary-200 light:text-brand-secondary-700">
-                {command}
-              </code>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-7 shrink-0 px-2"
-                onClick={copyCommand}
+    <>
+      {controlledOpen === undefined && (
+        <Button
+          variant={variant}
+          size={size}
+          className={className}
+          onClick={() => show(true)}
+        >
+          <Iconify.Icon icon="lucide:upload-cloud" className="size-4" />
+          {site ? 'Deploy new version' : 'Publish site'}
+        </Button>
+      )}
+      <Dialog open={open} onOpenChange={show}>
+        <DialogContent className="max-h-[90vh] w-[min(520px,calc(100vw-2rem))] overflow-auto">
+          <DialogTitle>
+            {live
+              ? 'Site published'
+              : site
+                ? 'Deploy a new version'
+                : 'Publish a static site'}
+          </DialogTitle>
+          <DialogDescription>
+            {live
+              ? 'Version ' + live.version + ' is live.'
+              : site
+                ? 'Keep the same address. Traffic switches after all files pass verification.'
+                : 'Choose the built folder from your computer. All included files will be public.'}
+          </DialogDescription>
+          {live ? (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <a
+                {...replayBlock}
+                href={live.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="break-all text-sm text-brand-secondary-300 underline"
               >
-                <Iconify.Icon icon="lucide:copy" className="size-3.5" />
-                Copy
-              </Button>
+                {live.url} ↗
+              </a>
+              <Button onClick={() => show(false)}>Done</Button>
             </div>
-            <p className="mt-1.5 font-mono text-[10px] text-brand-main-400">
-              Add --slug my-site, --spa, or --noindex when needed.
-            </p>
-          </PublishStep>
-          <PublishStep number="3" title="Open the production URL">
-            The CLI prints the live evs.run domain. This page picks up the
-            deployment automatically.
-          </PublishStep>
-        </div>
-
-        <div className="mt-5 flex justify-end">
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
-            Done
-          </Button>
-        </div>
-      </DialogContent>
-    </Dialog>
-  )
-}
-
-function PublishStep({
-  number,
-  title,
-  children,
-}: {
-  number: string
-  title: string
-  children: ReactNode
-}) {
-  return (
-    <div className="grid grid-cols-[24px_minmax(0,1fr)] gap-3">
-      <span className="flex size-6 items-center justify-center rounded border border-brand-main-600 bg-brand-main-800 text-[10px] font-semibold text-brand-secondary-200">
-        {number}
-      </span>
-      <div>
-        <p className="text-sm font-medium text-brand-main-50">
-          {title}
-        </p>
-        <div className="mt-0.5 text-xs leading-relaxed text-brand-main-400">
-          {children}
-        </div>
-      </div>
-    </div>
+          ) : (
+            <form
+              className="space-y-4"
+              onSubmit={(e) => {
+                e.preventDefault()
+                void deploy()
+              }}
+            >
+              <fieldset disabled={!!progress} className="space-y-4 text-sm">
+                <label className="relative flex cursor-pointer flex-col items-center gap-2 rounded-lg border border-dashed border-brand-main-500 px-3 py-6 hover:bg-brand-main-800/40 focus-within:ring-2">
+                  <Iconify.Icon
+                    icon={
+                      assets.length ? 'lucide:folder-check' : 'lucide:folder-up'
+                    }
+                    className="size-6 text-brand-secondary-300"
+                  />
+                  <strong>
+                    {assets.length
+                      ? assets.length +
+                        ' files · ' +
+                        (
+                          assets.reduce((n, a) => n + a.file.size, 0) /
+                          1024 ** 2
+                        ).toFixed(2) +
+                        ' MiB'
+                      : 'Choose build folder'}
+                  </strong>
+                  <span className="text-xs text-brand-main-300">
+                    {assets.length
+                      ? 'Choose a different folder'
+                      : 'Select dist, build, or out with an index.html'}
+                  </span>
+                  <input
+                    type="file"
+                    multiple
+                    {...{ webkitdirectory: '' }}
+                    aria-label="Build folder"
+                    className="absolute inset-0 size-full cursor-pointer opacity-0"
+                    onChange={(event) => {
+                      const files = Array.from(event.currentTarget.files ?? [])
+                      event.currentTarget.value = ''
+                      setAssets([])
+                      setError('')
+                      try {
+                        setAssets(inventory(files))
+                      } catch (e) {
+                        setError((e as Error).message)
+                      }
+                    }}
+                  />
+                </label>
+                {!!assets.length && (
+                  <details className="text-xs">
+                    <summary className="cursor-pointer">
+                      Review public files
+                    </summary>
+                    <ul
+                      {...replayBlock}
+                      className="mt-2 max-h-32 overflow-auto font-mono"
+                    >
+                      {assets.map((a) => (
+                        <li key={a.path}>{a.path}</li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+                <label className="grid gap-1.5">
+                  Site name
+                  <Input
+                    value={name}
+                    readOnly={!!site}
+                    placeholder="Generate automatically"
+                    pattern="[a-z0-9][a-z0-9\-]{0,61}[a-z0-9]"
+                    onChange={(e) => setName(e.target.value.toLowerCase())}
+                  />
+                </label>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={spa}
+                    onChange={(e) => setSpa(e.target.checked)}
+                  />
+                  Use index.html for single-page app routes
+                </label>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={noindex}
+                    onChange={(e) => setNoindex(e.target.checked)}
+                  />
+                  Ask search engines to skip this site
+                </label>
+              </fieldset>
+              {error && (
+                <p role="alert" className="text-sm text-danger">
+                  {error}
+                </p>
+              )}
+              <div className="flex items-center justify-end gap-2">
+                <span role="status" className="mr-auto text-xs">
+                  {progress}
+                </span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={progress === 'Verifying deployment…'}
+                  onClick={() =>
+                    task.current ? task.current.abort() : show(false)
+                  }
+                >
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={!!progress || !assets.length}>
+                  {progress
+                    ? 'Deploying…'
+                    : site
+                      ? 'Deploy version'
+                      : 'Publish site'}
+                </Button>
+              </div>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
+    </>
   )
 }

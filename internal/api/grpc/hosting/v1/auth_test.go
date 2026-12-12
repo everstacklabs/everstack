@@ -105,6 +105,7 @@ func TestVerifyCodeDoesNotIssueKeyWhenQuotaCheckedClaimFails(t *testing.T) {
 			"site-1", "demo", nil, nil, "active", false, "noindex",
 			int32(1), "sites/demo/manifest.json", 10, 1, hashToken("claim-token"), nil, false, 0, expiresAt, now, now,
 		))
+	mock.ExpectExec("UPDATE sites SET manifest_repair_at").WithArgs("site-1").WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectBegin()
 	mock.ExpectQuery("SELECT COALESCE\\(SUM\\(total_bytes\\), 0\\)::bigint").
 		WithArgs("site-1").
@@ -280,6 +281,7 @@ func TestFailedClaimRestoresAnonymousManifest(t *testing.T) {
 	}
 
 	mock.ExpectQuery("SELECT id, slug, tenant_id").WithArgs("demo").WillReturnRows(siteRows())
+	mock.ExpectExec("UPDATE sites SET manifest_repair_at").WithArgs("site-1").WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectBegin()
 	mock.ExpectQuery("SELECT COALESCE\\(SUM\\(total_bytes\\), 0\\)::bigint").
 		WithArgs("site-1").
@@ -374,6 +376,7 @@ func TestAmbiguousClaimManifestWriteRestoresAfterRequestCancellation(t *testing.
 	}
 
 	mock.ExpectQuery("SELECT id, slug, tenant_id").WithArgs("demo").WillReturnRows(siteRows())
+	mock.ExpectExec("UPDATE sites SET manifest_repair_at").WithArgs("site-1").WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectBegin()
 	mock.ExpectQuery("SELECT COALESCE\\(SUM\\(total_bytes\\), 0\\)::bigint").
 		WithArgs("site-1").

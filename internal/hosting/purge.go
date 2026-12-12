@@ -14,8 +14,8 @@ type Purger interface {
 	PurgeSlug(ctx context.Context, slug string) error
 }
 
-// NoopPurger is used when Cloudflare credentials are not configured; the
-// sites-worker's short manifest TTL bounds staleness instead.
+// NoopPurger is used when Cloudflare credentials are not configured.
+// The Sites Worker checks the current manifest on each request.
 type NoopPurger struct{}
 
 func (NoopPurger) PurgeSlug(context.Context, string) error { return nil }

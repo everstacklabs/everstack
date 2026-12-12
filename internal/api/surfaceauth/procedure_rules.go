@@ -386,6 +386,9 @@ var procedureRules = map[string]rule{
 	// everstack.hosting.v1.SitesService (see proto/everstack/hosting/v1/hosting_service.proto).
 	"/everstack.hosting.v1.SitesService/PublishSite":            {Access: "sites.write"},
 	"/everstack.hosting.v1.SitesService/FinalizeSite":           {Access: "sites.write"},
+	"/everstack.hosting.v1.SitesService/ListSiteVersions":       {Access: "sites.read"},
+	"/everstack.hosting.v1.SitesService/RollbackSite":           {Access: "sites.write"},
+	"/everstack.hosting.v1.SitesService/DeleteSiteVersion":      {Access: "sites.delete"},
 	"/everstack.hosting.v1.SitesService/GetSite":                {Access: "sites.read"},
 	"/everstack.hosting.v1.SitesService/ListSites":              {Access: "sites.read"},
 	"/everstack.hosting.v1.SitesService/UpdateSite":             {Access: "sites.write"},

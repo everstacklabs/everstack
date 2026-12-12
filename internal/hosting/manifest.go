@@ -10,7 +10,7 @@ import (
 // Manifest is the per-site pointer document the sites-worker reads from
 // R2 at sites/{slug}/manifest.json. Finalize swaps it in a single PUT, so
 // readers always see a complete version. Field names are part of the
-// contract with infra/cloudflare/sites-worker.
+// contract with infra/cloudflare/publish-worker/src/sites.ts.
 type Manifest struct {
 	SiteID               string                   `json:"siteId"`
 	Slug                 string                   `json:"slug"`

@@ -62,11 +62,12 @@ func buildHostingServer(ctx context.Context, initRes *database.InitResult, embed
 	}
 
 	hostingStore, err := s3pkg.New(ctx, s3pkg.Config{
-		Endpoint:        endpoint,
-		Region:          os.Getenv("EVS_HOSTING_R2_REGION"), // "auto" for R2
-		Bucket:          hostingCfg.Bucket,
-		AccessKeyID:     os.Getenv("EVS_HOSTING_R2_ACCESS_KEY"),
-		SecretAccessKey: os.Getenv("EVS_HOSTING_R2_SECRET_KEY"),
+		Endpoint:          endpoint,
+		CreateOnlyUploads: true,
+		Region:            os.Getenv("EVS_HOSTING_R2_REGION"), // "auto" for R2
+		Bucket:            hostingCfg.Bucket,
+		AccessKeyID:       os.Getenv("EVS_HOSTING_R2_ACCESS_KEY"),
+		SecretAccessKey:   os.Getenv("EVS_HOSTING_R2_SECRET_KEY"),
 		// Path-style addressing for local MinIO (and any S3 endpoint
 		// without wildcard-subdomain buckets). R2 works either way.
 		ForcePathStyle: os.Getenv("EVS_HOSTING_R2_FORCE_PATH_STYLE") == "true",
@@ -116,6 +117,9 @@ func buildHostingServer(ctx context.Context, initRes *database.InitResult, embed
 	}
 	go func() {
 		reap := func() {
+			if _, err := hostingServer.ReconcileSiteManifests(ctx, 100); err != nil {
+				logger.WithError(err).Warn("hosting: manifest repair failed")
+			}
 			if completed, err := hostingServer.ReconcileDeletingSites(ctx, 100); err != nil {
 				logger.WithError(err).Warn("hosting: site deletion reconciliation failed")
 			} else if completed > 0 {

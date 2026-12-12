@@ -289,6 +289,11 @@ func (s *Server) bindClaimedSiteLocked(ctx context.Context, slug, claimToken, or
 	if err != nil {
 		return connect.NewError(connect.CodeInternal, err)
 	}
+	if site.CurrentVersion != nil {
+		if err := s.markManifestWrite(ctx, site.ID); err != nil {
+			return connect.NewError(connect.CodeInternal, err)
+		}
+	}
 	// Keep the transaction lifetime independent from request cancellation. The
 	// individual queries still use ctx, so cancellation stops active work, but
 	// database/sql cannot race its automatic rollback against failClaim's
@@ -349,6 +354,7 @@ func (s *Server) bindClaimedSiteLocked(ctx context.Context, slug, claimToken, or
 			tenant_id = $2,
 			owner_user_id = $3,
 			claimed_at = NOW(),
+			manifest_repair_at = NULL,
 			expires_at = NULL,
 			updated_at = NOW()
 		WHERE id = $1 AND tenant_id IS NULL`,

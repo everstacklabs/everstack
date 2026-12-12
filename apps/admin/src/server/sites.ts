@@ -4,6 +4,9 @@ import { getApiBaseUrl } from '@/lib/api-url'
 import { SitesService } from '@everstack/proto/everstack/hosting/v1/hosting_service_pb'
 import {
   DeleteSiteRequestSchema,
+  DeleteSiteVersionRequestSchema,
+  ListSiteVersionsRequestSchema,
+  RollbackSiteRequestSchema,
   GetSiteRequestSchema,
   HostingCapabilitiesRequestSchema,
   ListSitesRequestSchema,
@@ -119,7 +122,7 @@ const transport = createServerTransport(undefined, {
   baseUrl: `${baseUrl}${connectBase}`,
   interceptors: [],
 })
-const sitesClient = createClientFor(SitesService)(transport)
+export const sitesClient = createClientFor(SitesService)(transport)
 
 export type ListSitesParams = {
   pageSize?: number
@@ -210,4 +213,46 @@ export async function updateSite(params: UpdateSiteParams): Promise<Site> {
 
 export async function deleteSite(slug: string): Promise<void> {
   await sitesClient.deleteSite(create(DeleteSiteRequestSchema, { slug }))
+}
+
+export async function listSiteVersions(slug: string, beforeVersion: number) {
+  const page = await sitesClient.listSiteVersions(
+    create(ListSiteVersionsRequestSchema, { slug, beforeVersion }),
+  )
+  return {
+    current: page.currentVersion,
+    next: page.nextBeforeVersion,
+    versions: page.versions.map((v) => ({
+      version: v.version,
+      bytes: Number(v.totalBytes),
+      files: v.fileCount,
+      created: v.finalizedAt ? toDate(v.finalizedAt) : undefined,
+      deleting: v.deletionPending,
+    })),
+  }
+}
+
+export async function restoreSiteVersion(
+  slug: string,
+  version: number,
+  expectedCurrentVersion: number,
+) {
+  const response = await sitesClient.rollbackSite(
+    create(RollbackSiteRequestSchema, {
+      slug,
+      version,
+      expectedCurrentVersion,
+    }),
+  )
+  if (!response.site || response.site.currentVersion !== version)
+    throw new Error(
+      'Could not confirm which version is live. Refresh deployments.',
+    )
+  return normalizeSite(response.site)
+}
+
+export async function deleteSiteVersion(slug: string, version: number) {
+  await sitesClient.deleteSiteVersion(
+    create(DeleteSiteVersionRequestSchema, { slug, version }),
+  )
 }
