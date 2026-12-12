@@ -14,6 +14,8 @@ import (
 // Config holds the unified gateway configuration.
 // It backward-compatibly absorbs the old PortExposureConfig fields.
 type Config struct {
+	// AppLookup is set only for explicitly enabled public deployments.
+	AppLookup AppLookup `json:"-" mapstructure:"-"`
 	// PublicPreviewOnly serves signed sandbox subdomains on a public ingress.
 	PublicPreviewOnly bool
 	// ListenAddr is the address the gateway listens on (e.g., ":8443").

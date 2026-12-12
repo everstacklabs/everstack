@@ -1,0 +1,87 @@
+package v1
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+
+	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/everstacklabs/everstack/internal/sandbox/apps"
+)
+
+func (s *Server) SetSandboxApps(service *apps.Service) { s.sandboxApps = service }
+
+// HandleSandboxApp is registered behind rawSandboxOwned, just like the process
+// session API. Never accept a tenant, sandbox ID or forwarding target in JSON.
+func (s *Server) HandleSandboxApp(w http.ResponseWriter, r *http.Request) {
+	tenant, ok := s.requireVerifiedTenantHTTP(w, r)
+	if !ok {
+		return
+	}
+	inst, ok := ResolvedSandboxFromContext(r.Context())
+	if !ok || inst == nil || !(sandbox.TenantInstanceScope{TenantID: tenant}).MatchesInstance(inst) {
+		writeJSONError(w, http.StatusNotFound, "sandbox not found")
+		return
+	}
+	service := s.sandboxApps
+	// A capability lookup must never trigger a health request against a guest.
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method == http.MethodGet && r.URL.Query().Get("capabilities") == "1" {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]bool{"enabled": service != nil})
+		return
+	}
+	if service == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "sandbox app hosting is not enabled")
+		return
+	}
+	var d apps.Deployment
+	var err error
+	switch r.Method {
+	case http.MethodGet:
+		d, err = service.Status(r.Context(), tenant, inst.ID)
+		if err == nil && d.Published && s.sandboxMgr.TenantActive(r.Context(), tenant) {
+			service.CheckHealth(r.Context(), inst.ID, &d)
+		}
+	case http.MethodDelete:
+		err = service.Unpublish(r.Context(), tenant, inst.ID)
+	case http.MethodPost:
+		var req apps.Request
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+		dec.DisallowUnknownFields()
+		if dec.Decode(&req) != nil || dec.Decode(new(any)) != io.EOF {
+			writeJSONError(w, 400, "invalid app deployment")
+			return
+		}
+		if req.Domain != nil && (req.Source != nil || req.Public || req.Rollback != "") {
+			writeJSONError(w, 400, "send domain changes separately")
+			return
+		}
+		if inst.Config.NetworkMode == sandbox.NetworkDeny {
+			writeJSONError(w, 403, "network policy does not allow hosting")
+			return
+		}
+		if err := s.sandboxMgr.RequireSandboxBilling(tenant); err != nil {
+			writeJSONError(w, 403, err.Error())
+			return
+		}
+		d, err = service.Deploy(r.Context(), tenant, inst.ID, req)
+	default:
+		writeJSONError(w, 405, "method not allowed")
+		return
+	}
+	switch {
+	case errors.Is(err, apps.ErrInvalid), errors.Is(err, apps.ErrSpec), errors.Is(err, apps.ErrDomain), errors.Is(err, apps.ErrDNS):
+		writeJSONError(w, 400, err.Error())
+	case errors.Is(err, apps.ErrBusy), errors.Is(err, apps.ErrUnavailable), errors.Is(err, apps.ErrChanged):
+		writeJSONError(w, 409, err.Error())
+	case errors.Is(err, apps.ErrUnhealthy):
+		writeJSONError(w, 422, err.Error())
+	case err != nil:
+		writeJSONError(w, 503, "app hosting unavailable")
+	default:
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(d)
+	}
+}

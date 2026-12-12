@@ -283,75 +283,7 @@ func newExecCmd() *cobra.Command {
 		Short: "Run a command in a sandbox",
 		Args:  cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) (runErr error) {
-			if err := requireScaffoldScope(cmd); err != nil {
-				return err
-			}
-			env, err := parseEnvPairs(envPairs)
-			if err != nil {
-				return err
-			}
-
-			client := newClient(cmd)
-			sandboxID := args[0]
-			command := shellQuoteArgs(args[1:])
-			sessionID, err := client.CreateProcessSession(sandboxID)
-			if err != nil {
-				return err
-			}
-			defer func() {
-				cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(cmd.Context()), 5*time.Second)
-				defer cancel()
-				if err := client.DeleteProcessSession(cleanupCtx, sandboxID, sessionID); err != nil && runErr == nil {
-					runErr = fmt.Errorf("delete process session %s: %w", sessionID, err)
-				}
-			}()
-
-			started := time.Now()
-			resp, err := client.ExecProcessSessionCommand(sandboxID, sessionID, command, workDir, timeoutSeconds, env)
-			if err != nil {
-				return err
-			}
-			resp, err = waitForProcessCommand(cmd.Context(), client, sandboxID, sessionID, timeoutSeconds, resp)
-			if err != nil {
-				return err
-			}
-			if _, ok := mapField(resp, "duration_ms", "durationMs"); !ok {
-				resp["duration_ms"] = time.Since(started).Milliseconds()
-			}
-
-			stdout, stderr := processCommandOutput(resp)
-			exitCode := int(integerField(resp, "exit_code", "exitCode"))
-			timedOut := boolField(resp, "timed_out", "timedOut")
-			result := map[string]interface{}{
-				"command":     command,
-				"exit_code":   exitCode,
-				"stdout":      stdout,
-				"stderr":      stderr,
-				"timed_out":   timedOut,
-				"duration_ms": integerField(resp, "duration_ms", "durationMs"),
-			}
-
-			handled, err := cmdutil.PrintStructured(cmd, result)
-			if err != nil {
-				return err
-			}
-			if !handled {
-				fmt.Fprint(cmd.OutOrStdout(), stdout)
-				fmt.Fprint(cmd.ErrOrStderr(), stderr)
-				fmt.Fprintf(cmd.ErrOrStderr(), "exit_code=%d timed_out=%v duration_ms=%d\n",
-					exitCode, timedOut, integerField(resp, "duration_ms", "durationMs"))
-			}
-			if timedOut {
-				return &cmdutil.ExitCodeError{Code: 124}
-			}
-			if exitCode != 0 {
-				code := exitCode
-				if code < 0 || code > 255 {
-					code = 1
-				}
-				return &cmdutil.ExitCodeError{Code: code}
-			}
-			return nil
+			return runGuestCommand(cmd, args, workDir, timeoutSeconds, envPairs)
 		},
 	}
 
@@ -359,6 +291,78 @@ func newExecCmd() *cobra.Command {
 	cmd.Flags().IntVar(&timeoutSeconds, "timeout-seconds", 0, "command timeout in seconds")
 	cmd.Flags().StringArrayVar(&envPairs, "env", nil, "environment variables (KEY=VALUE)")
 	return cmd
+}
+
+func runGuestCommand(cmd *cobra.Command, args []string, workDir string, timeoutSeconds int, envPairs []string) (runErr error) {
+	if err := requireScaffoldScope(cmd); err != nil {
+		return err
+	}
+	env, err := parseEnvPairs(envPairs)
+	if err != nil {
+		return err
+	}
+
+	client := newClient(cmd)
+	sandboxID := args[0]
+	command := shellQuoteArgs(args[1:])
+	sessionID, err := client.CreateProcessSession(sandboxID)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(cmd.Context()), 5*time.Second)
+		defer cancel()
+		if err := client.DeleteProcessSession(cleanupCtx, sandboxID, sessionID); err != nil && runErr == nil {
+			runErr = fmt.Errorf("delete process session %s: %w", sessionID, err)
+		}
+	}()
+
+	started := time.Now()
+	resp, err := client.ExecProcessSessionCommand(sandboxID, sessionID, command, workDir, timeoutSeconds, env)
+	if err != nil {
+		return err
+	}
+	resp, err = waitForProcessCommand(cmd.Context(), client, sandboxID, sessionID, timeoutSeconds, resp)
+	if err != nil {
+		return err
+	}
+	if _, ok := mapField(resp, "duration_ms", "durationMs"); !ok {
+		resp["duration_ms"] = time.Since(started).Milliseconds()
+	}
+
+	stdout, stderr := processCommandOutput(resp)
+	exitCode := int(integerField(resp, "exit_code", "exitCode"))
+	timedOut := boolField(resp, "timed_out", "timedOut")
+	result := map[string]interface{}{
+		"command":     command,
+		"exit_code":   exitCode,
+		"stdout":      stdout,
+		"stderr":      stderr,
+		"timed_out":   timedOut,
+		"duration_ms": integerField(resp, "duration_ms", "durationMs"),
+	}
+
+	handled, err := cmdutil.PrintStructured(cmd, result)
+	if err != nil {
+		return err
+	}
+	if !handled {
+		fmt.Fprint(cmd.OutOrStdout(), stdout)
+		fmt.Fprint(cmd.ErrOrStderr(), stderr)
+		fmt.Fprintf(cmd.ErrOrStderr(), "exit_code=%d timed_out=%v duration_ms=%d\n",
+			exitCode, timedOut, integerField(resp, "duration_ms", "durationMs"))
+	}
+	if timedOut {
+		return &cmdutil.ExitCodeError{Code: 124}
+	}
+	if exitCode != 0 {
+		code := exitCode
+		if code < 0 || code > 255 {
+			code = 1
+		}
+		return &cmdutil.ExitCodeError{Code: code}
+	}
+	return nil
 }
 
 func shellQuoteArgs(args []string) string {
