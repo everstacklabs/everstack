@@ -37,7 +37,6 @@ export type Product = {
 
 export type ProductFlags = {
   guardrails: boolean
-  promptsLibrary: boolean
   customDomain: boolean
   catalog: boolean
   canManageBilling: boolean
@@ -45,6 +44,7 @@ export type ProductFlags = {
     metrics?: string
     alerts?: string
     evaluations?: string
+    prompts?: string
     voice?: string
     sshKeys?: string
     team?: string
@@ -156,6 +156,13 @@ export function buildProducts(f: ProductFlags): {
           badge: b.evaluations,
         },
         {
+          label: 'Prompts',
+          href: '/evaluations/prompts-library',
+          inlineActions: true,
+          icon: 'solar:library-line-duotone',
+          badge: b.prompts,
+        },
+        {
           label: 'Datasets',
           href: '/evaluations/datasets',
           icon: 'lucide:database',
@@ -189,16 +196,6 @@ export function buildProducts(f: ProductFlags): {
           icon: 'lucide:activity',
           badge: b.evaluations,
         },
-        ...(f.promptsLibrary
-          ? [
-              {
-                label: 'Prompts',
-                href: '/evaluations/prompts-library',
-                inlineActions: true,
-                icon: 'solar:library-line-duotone',
-              },
-            ]
-          : []),
       ],
     },
     {
@@ -402,9 +399,6 @@ export function productForPath(
 // These top-level pages are reachable by URL without adding navigation tabs.
 // Exact matching keeps the title and inline controls policy off detail pages.
 const UNLISTED_PRODUCT_PAGES: ProductPage[] = [
-  { label: 'Prompts', href: '/evaluations/prompts-library', exact: true, inlineActions: true, icon: 'solar:library-line-duotone' },
-  { label: 'Team', href: '/settings/team', exact: true, inlineActions: true, icon: 'lucide:users' },
-  { label: 'Config', href: '/vault/config', exact: true, inlineActions: true, icon: 'lucide:file-code' },
   { label: 'Playground', href: '/evaluations/playground', exact: true, inlineActions: true, icon: 'lucide:play' },
 ]
 
@@ -432,13 +426,10 @@ export function activeTab(product: Product | null, pathname: string): ProductPag
     .sort((a, b) => strip(b.href).length - strip(a.href).length)[0]
   if (direct) return direct
   const parents: Array<[string, string[]]> = [
-    ['/settings/team', ['/settings/members']],
-    ['/vault/config', ['/gateway/config']],
     ['/gateway/guardrails', ['/gateway/config']],
     ['/settings/catalog', ['/settings/general']],
     ['/settings/domain', ['/settings/general']],
-    ['/evaluations/prompt-partials', ['/evaluations/prompts-library', '/evaluations/playgrounds']],
-    ['/evaluations/prompts-library', ['/evaluations/playgrounds']],
+    ['/evaluations/prompt-partials', ['/evaluations/prompts-library']],
     ['/evaluations/playground', ['/evaluations/playgrounds']],
   ]
   for (const [prefix, hrefs] of parents) {
