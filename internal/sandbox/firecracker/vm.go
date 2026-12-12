@@ -217,9 +217,12 @@ func createVMFromRootfs(parentCtx context.Context, cfg FirecrackerConfig, id str
 		vcpus++
 	}
 
-	if memoryMB < 2048 {
+	// The managed guest disables Docker at boot and supports Nano (512 MiB).
+	// Custom sizes below that floor can starve the guest during boot.
+	// Never silently increase a billing-visible allocation.
+	if memoryMB < 512 {
 		logger.WithFields("sandbox_id", id, "memory_mb", memoryMB).
-			Warn("firecracker: guest memory below 2048MB, the default Ubuntu rootfs (systemd+dockerd) may OOM under load")
+			Warn("firecracker: guest memory below the minimum managed size of 512 MiB")
 	}
 
 	// Launch firecracker via the dispatcher. Goes through the
