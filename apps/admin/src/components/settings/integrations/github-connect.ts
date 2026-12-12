@@ -8,6 +8,7 @@ import { getApiBaseUrl } from '@/lib/api-url'
 import { useSession } from '@/hooks/auth'
 import { useGitHubInstallations, useLinkGitHubInstallation } from '@/hooks/integrations/use-github'
 import { cleanErrorMessage } from '@/lib/feature-gate-error'
+import { redactUrls } from './destination-test'
 import type { GitHubInstallation } from '@/server/github'
 
 export const RETURN_PATH = '/settings/integrations'
@@ -73,7 +74,7 @@ export function useGitHubReturn(installationId: number | undefined, setupAction:
         const installation = await link.mutateAsync({ installationId: id })
         setState({ kind: 'linked', installationId: id, installation })
       } catch (error) {
-        setState({ kind: 'failed', installationId: id, message: cleanErrorMessage(error).replace(/^linkGitHubInstallation:\s*/, '') })
+        setState({ kind: 'failed', installationId: id, message: redactUrls(cleanErrorMessage(error)).replace(/^linkGitHubInstallation:\s*/, '') })
       }
     },
     [link],

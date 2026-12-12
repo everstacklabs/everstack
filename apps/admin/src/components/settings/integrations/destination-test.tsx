@@ -49,6 +49,11 @@ export function testErrorMessage(error: unknown): string {
  * Provider answers can quote the destination's URL, which is its secret
  * (a Slack or Discord webhook URL is the credential). Only the host stays.
  */
+/** A server error message with any URL cut to its host, safe to show or toast. */
+export function safeErrorMessage(error: unknown): string {
+  return redactUrls(cleanErrorMessage(error))
+}
+
 export function redactUrls(text: string): string {
   return text.replace(/https?:\/\/[^\s"'<>]+/gi, (url) => {
     try {

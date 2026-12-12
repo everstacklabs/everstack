@@ -15,7 +15,6 @@ import {
   useUpdateNotificationTarget,
 } from '@/hooks/observability/use-alerts'
 import { clearRefusedTargetKind, noteRefusedTargetKind, showAlertPlanError } from '@/lib/alert-plan-error'
-import { cleanErrorMessage } from '@/lib/feature-gate-error'
 import { QUIET_BUTTON, QUIET_ICON_BUTTON } from '@/components/layout/shell/toolbar-controls'
 import { NotificationTargetType, type NotificationTarget } from '@/server/alerts'
 import { cn } from '@/lib/utils'
@@ -30,7 +29,7 @@ import {
 import { Chip, ChipSkeletons, Finding, MIN_SEVERITY_OPTIONS, MetaSkeleton, Row, Section, SeverityLead, ago, joinNames, plural, severityLabel, shortDate, takesPhrase } from './parts'
 import { toRoutingEvent, toRoutingRule, toRoutingTarget, useAlertRoutingData, useRuleLinker } from './use-alert-routing'
 import { AddDestinationPanel } from './add-destination-panel'
-import { TestResultLine, testEffect, useSendTest, type TestResult } from './destination-test'
+import { TestResultLine, safeErrorMessage, testEffect, useSendTest, type TestResult } from './destination-test'
 
 const { Popover, PopoverTrigger, PopoverContent, Switch, Select, SelectTrigger, SelectValue, SelectContent, SelectItem } = ui
 
@@ -95,7 +94,7 @@ function AlertsError({ error, onRetry, retrying }: { error: unknown; onRetry: ()
       <div role="alert" className="flex flex-wrap items-center gap-3 border-t border-[var(--es-edge)] px-4 py-3 md:px-6">
         <Iconify.Icon icon="lucide:circle-alert" aria-hidden className="size-4 shrink-0 text-danger" />
         <p className="min-w-0 flex-1 basis-60 text-[13px] text-brand-main-200">
-          The alerts service didn’t answer, so this view can’t show where alerts go. <span className="text-brand-main-400">{cleanErrorMessage(error)}</span>
+          The alerts service didn’t answer, so this view can’t show where alerts go. <span className="text-brand-main-400">{safeErrorMessage(error)}</span>
         </p>
         <Button variant="outline" size="sm" disabled={retrying} onClick={onRetry}>
           <Iconify.Icon icon="lucide:refresh-cw" aria-hidden className={cn('size-3.5', retrying && 'animate-spin')} />
@@ -312,7 +311,7 @@ function UnusedLine({ target, ctx }: { target: RoutingTarget; ctx: RowContext })
             onClick={() =>
               del.mutate(target.id, {
                 onSuccess: () => toast.success('Destination deleted'),
-                onError: (e) => toast.error(`Could not delete it: ${cleanErrorMessage(e)}`),
+                onError: (e) => toast.error(`Could not delete it: ${safeErrorMessage(e)}`),
               })
             }
           >
@@ -358,7 +357,7 @@ function GapView({ gap, ctx }: { gap: Gap; ctx: RowContext }) {
       else {
         const first = failed[0]
         toast.error(`${plural(failed.length, 'rule')} could not be linked`, {
-          description: !first.ok ? cleanErrorMessage(first.error) : undefined,
+          description: !first.ok ? safeErrorMessage(first.error) : undefined,
         })
       }
     } finally {
@@ -374,7 +373,7 @@ function GapView({ gap, ctx }: { gap: Gap; ctx: RowContext }) {
       toast.success(`${target.name} is on`)
     } catch (error) {
       noteRefusedTargetKind(error, target.targetType, NotificationTargetType.EMAIL, orgId)
-      if (!showAlertPlanError(error, 'target')) toast.error(`Could not turn it on: ${cleanErrorMessage(error)}`)
+      if (!showAlertPlanError(error, 'target')) toast.error(`Could not turn it on: ${safeErrorMessage(error)}`)
     } finally {
       setPending(false)
     }
@@ -486,7 +485,7 @@ function DestinationInspect({ target, ctx, onEdit, onDeleted }: { target: Notifi
       toast.success(done)
     } catch (error) {
       noteRefusedTargetKind(error, target.targetType, NotificationTargetType.EMAIL, orgId)
-      if (!showAlertPlanError(error, 'target')) toast.error(`Could not save it: ${cleanErrorMessage(error)}`)
+      if (!showAlertPlanError(error, 'target')) toast.error(`Could not save it: ${safeErrorMessage(error)}`)
     }
   }
 
@@ -581,7 +580,7 @@ function DestinationInspect({ target, ctx, onEdit, onDeleted }: { target: Notifi
                       toast.success('Destination deleted')
                       onDeleted()
                     },
-                    onError: (e) => toast.error(`Could not delete it: ${cleanErrorMessage(e)}`),
+                    onError: (e) => toast.error(`Could not delete it: ${safeErrorMessage(e)}`),
                   })
                 }
               >

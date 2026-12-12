@@ -16,6 +16,7 @@ import { listGitHubRepositories, type GitHubInstallation } from '@/server/github
 import { GitHubIssueAccess } from '@everstack/proto/everstack/issues/v1/issues_pb'
 import { safeGitHubURL } from '@/components/observability/issues/github'
 import { cleanErrorMessage } from '@/lib/feature-gate-error'
+import { redactUrls } from './destination-test'
 import { QUIET_BUTTON } from '@/components/layout/shell/toolbar-controls'
 import { cn } from '@/lib/utils'
 import { Chip, ChipSkeletons, Finding, MetaSkeleton, Row, Section, plural, shortDate } from './parts'
@@ -91,7 +92,7 @@ export function CodeSection({ returning, onRetryReturn }: { returning?: GitHubRe
           {banner}
           <div role="alert" className="flex flex-wrap items-center gap-3 border-t border-[var(--es-edge)] px-4 py-3 md:px-6">
             <Iconify.Icon icon="lucide:circle-alert" aria-hidden className="size-4 shrink-0 text-danger" />
-            <p className="min-w-0 flex-1 text-[13px] text-brand-main-300">{cleanErrorMessage(installs.error)}</p>
+            <p className="min-w-0 flex-1 text-[13px] text-brand-main-300">{redactUrls(cleanErrorMessage(installs.error))}</p>
             <Button size="sm" variant="outline" disabled={installs.isFetching} onClick={() => void installs.refetch()}>
               {installs.isFetching ? 'Trying again…' : 'Try again'}
             </Button>
@@ -214,7 +215,7 @@ function AccountChip({ account, meta }: { account: GitHubInstallation; meta: str
                 onClick={() =>
                   remove.mutate(
                     { installationId: account.installationId },
-                    { onSuccess: () => toast.success('GitHub account removed'), onError: (e) => toast.error(`Could not remove it: ${cleanErrorMessage(e)}`) },
+                    { onSuccess: () => toast.success('GitHub account removed'), onError: (e) => toast.error(`Could not remove it: ${redactUrls(cleanErrorMessage(e))}`) },
                   )
                 }
               >
@@ -294,7 +295,7 @@ function IssuesRow({ accounts }: { accounts: GitHubInstallation[] }) {
                 >
                   <strong data-ph-mask="" className="font-medium text-brand-main-50">{i.accountLogin}</strong>
                   {': '}
-                  <span data-ph-mask="">{i.message || 'cannot file issues yet.'}</span>
+                  <span data-ph-mask="">{i.message ? redactUrls(i.message) : 'cannot file issues yet.'}</span>
                 </Finding>
               )
             })

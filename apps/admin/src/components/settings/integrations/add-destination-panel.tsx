@@ -22,12 +22,11 @@ import {
   useLockedTargetKinds,
 } from '@/lib/alert-plan-error'
 import { useCreateNotificationTarget, useOrganizationId, useTestNotificationTarget } from '@/hooks/observability/use-alerts'
-import { cleanErrorMessage } from '@/lib/feature-gate-error'
 import { AlertSeverity, NotificationTargetType, type AlertRule, type NotificationTarget } from '@/server/alerts'
 import { cn } from '@/lib/utils'
 import { rulesForNewDestination } from './alert-routing'
 import { MIN_SEVERITY_OPTIONS, joinNames, plural } from './parts'
-import { TestResultLine, testEffect, testErrorMessage, useSendTest, type TestResult } from './destination-test'
+import { TestResultLine, safeErrorMessage, testEffect, testErrorMessage, useSendTest, type TestResult } from './destination-test'
 import { toRoutingRule, toRoutingTarget, useRuleLinker } from './use-alert-routing'
 import type { RuleLinkResult } from './routing-writes'
 
@@ -220,7 +219,7 @@ function DraftForm({ initialKind, rules, targets, onClose, onSaved }: {
           <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-8">
             {create.error && !isAlertPlanRefusal(create.error, 'target') && (
               <p role="alert" className="mt-4 rounded-md bg-danger-surface px-3 py-2 text-[13px] text-danger">
-                Couldn’t add it. {cleanErrorMessage(create.error)}
+                Couldn’t add it. {safeErrorMessage(create.error)}
               </p>
             )}
             <div className={SECTION}>
@@ -459,7 +458,7 @@ function SavedView({ target, ruleIds, results, rules, onResults, onClose }: {
                     <p className="text-xs text-brand-main-400">
                       {r.ok
                         ? r.outcome === 'already' ? 'Already sent here' : <>Connected to <span data-ph-mask="">{target.name}</span></>
-                        : <>The rule update failed. {cleanErrorMessage(r.error)}</>}
+                        : <>The rule update failed. {safeErrorMessage(r.error)}</>}
                     </p>
                   </div>
                 </li>
