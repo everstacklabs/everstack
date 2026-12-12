@@ -21,6 +21,7 @@ import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { RowMenu, RowMenuItem } from '@/components/layout/shell/row-menu'
 import { PrimaryAction } from '@/components/layout/shell/toolbar-controls'
 import { replayMask } from '@/lib/replay-privacy'
+import { getInitials, memberDate } from '@/lib/member-display'
 
 
 export const Route = createFileRoute('/settings/team')({
@@ -130,7 +131,7 @@ function TeamSettingsPageContent() {
                           <span className="min-w-0 truncate" {...replayMask}>
                             Invited by {invitation.invitedByEmail || 'Unknown'}
                           </span>
-                          <span>Expires {new Date(invitation.expiresAt).toLocaleDateString()}</span>
+                          <span>Expires {memberDate(invitation.expiresAt)}</span>
                         </span>
                       </div>
 

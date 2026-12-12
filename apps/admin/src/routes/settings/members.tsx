@@ -20,6 +20,7 @@ import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { RowMenu, RowMenuItem } from '@/components/layout/shell/row-menu'
 import { PrimaryAction } from '@/components/layout/shell/toolbar-controls'
 import { replayMask } from '@/lib/replay-privacy'
+import { getInitials, memberDate } from '@/lib/member-display'
 
 const { Avatar, AvatarFallback, AvatarImage, Button } = ui
 
@@ -186,7 +187,7 @@ function MemberRow({
       <Avatar className="size-8 shrink-0">
         <AvatarImage src={member.avatarUrl} />
         <AvatarFallback className="es-control text-xs text-brand-main-200">
-          {(member.name || member.email).charAt(0).toUpperCase()}
+          {getInitials(member.name, member.email)}
         </AvatarFallback>
       </Avatar>
 
@@ -206,7 +207,7 @@ function MemberRow({
       {isImplicit && <span className="shrink-0 text-xs text-brand-main-400">Via org</span>}
 
       <span className="hidden w-24 shrink-0 text-right text-xs tabular-nums text-brand-main-400 sm:block">
-        {new Date(member.createdAt).toLocaleDateString()}
+        {memberDate(member.createdAt)}
       </span>
 
       {canRemove ? (
