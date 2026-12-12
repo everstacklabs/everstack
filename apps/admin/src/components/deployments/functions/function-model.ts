@@ -398,6 +398,11 @@ export function runSource(source: string): string {
   return source || 'Unknown'
 }
 
+/** Lowercases a label's first word for use mid-sentence, keeping acronyms such as "API". */
+export function midSentence(label: string): string {
+  return /^[A-Z][a-z]/.test(label) ? label[0].toLowerCase() + label.slice(1) : label
+}
+
 /** "14:39" today, "5 Dec 14:39" before. */
 export function runTime(ms: number, now = new Date()): string {
   if (!ms) return 'unknown'

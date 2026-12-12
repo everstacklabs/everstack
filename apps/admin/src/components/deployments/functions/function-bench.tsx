@@ -24,6 +24,7 @@ import {
   joinNames,
   kindOf,
   maskHeader,
+  midSentence,
   runSource,
   runTime,
   runtimeOption,
@@ -150,7 +151,7 @@ function RunPair({ label, at, source, durationMs, input, output, bad }: { label:
   return (
     <BenchRow label={label}>
       <p className="mb-1.5 text-xs text-brand-main-400">
-        {runTime(at)}, {runSource(source).toLowerCase()}, {durationMs} ms
+        {runTime(at)}, {midSentence(runSource(source))}, {durationMs} ms
       </p>
       <Payload>
         <span className="text-brand-main-400">input </span>

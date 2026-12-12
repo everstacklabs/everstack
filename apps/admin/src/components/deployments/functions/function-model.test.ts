@@ -220,3 +220,11 @@ describe('words', () => {
     expect(maskHeader('Bearer abc')).toBe('Bearer ••••••••')
   })
 })
+
+describe('midSentence', () => {
+  it('lowercases a word but keeps acronyms', async () => {
+    const { midSentence } = await import('./function-model')
+    expect(midSentence('An agent')).toBe('an agent')
+    expect(midSentence('API or console')).toBe('API or console')
+  })
+})
