@@ -84,7 +84,6 @@ export function DashboardsMenu({
         <DropdownMenuTrigger asChild>
           <button
             type="button"
-            aria-label="Dashboards"
             className={cn(QUIET_BUTTON, active && 'bg-[var(--es-press)] text-brand-main-50')}
           >
             <LayoutDashboard />
