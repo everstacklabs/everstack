@@ -1,3 +1,4 @@
+import { useTabControlsFit } from './use-tab-controls-fit'
 /**
  * The admin console's shell, matched to the cloud console: a slim top bar
  * (sidebar toggle, the organization, where you are, help and the account
@@ -390,8 +391,9 @@ function FrameTabs({
 }) {
   const ref = useRef<HTMLElement>(null)
   useActiveTabVisible(ref, watch)
+  useTabControlsFit(ref, watch)
   return (
-    <div className={cn("relative z-10 flex shrink-0 items-center gap-4 px-4 es-rule-b", compact ? "max-sm:gap-1 max-sm:px-1.5" : "max-md:flex-wrap max-md:gap-y-0")}>
+    <div className={cn("es-frame-tabs relative z-10 flex shrink-0 items-center gap-4 px-4 es-rule-b", compact ? "max-sm:gap-1 max-sm:px-1.5" : "max-md:flex-wrap max-md:gap-y-0")}>
       <nav
         ref={ref}
         aria-label="Pages"

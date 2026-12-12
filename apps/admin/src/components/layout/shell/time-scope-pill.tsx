@@ -54,7 +54,7 @@ export function TimeScopePill({
           aria-label="Time range"
           className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-[var(--es-control-bg)] pr-2 pl-2.5 text-sm tabular-nums text-brand-main-50 shadow-[0_0_0_0.5px_var(--es-edge-strong)] outline-none transition-colors hover:bg-[var(--es-hover)] focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] data-[state=open]:bg-[var(--es-press)]"
         >
-          <span className="whitespace-nowrap">{label}</span>
+          <span data-tab-label className="whitespace-nowrap">{label}</span>
           <ChevronDown className="size-3.5 text-brand-main-400" aria-hidden />
         </button>
       </PopoverTrigger>

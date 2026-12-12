@@ -122,7 +122,7 @@ export function PrimaryAction({
 }) {
   return (
     <>
-      <Button variant={variant} onClick={onClick} disabled={disabled} className={cn(compact ? 'max-xl:hidden' : 'max-md:hidden', className)}>
+      <Button variant={variant} onClick={onClick} disabled={disabled} data-tab-primary="full" className={cn('h-7', compact ? 'max-xl:hidden' : 'max-md:hidden', className)}>
         {children ?? label}
       </Button>
       <TooltipProvider>
@@ -132,6 +132,7 @@ export function PrimaryAction({
             onClick={onClick}
             disabled={disabled}
             aria-label={label}
+            data-tab-primary="icon"
             className={cn('size-7 shrink-0 p-0 [&_svg]:size-4', compact ? 'xl:hidden' : 'md:hidden')}
           >
             {icon ?? <Plus aria-hidden />}
@@ -328,7 +329,7 @@ export function FilterMenu({
               className={cn(QUIET_BUTTON, active.length > 0 && 'bg-[var(--es-press)] text-brand-main-50')}
             >
               <ListFilter />
-              <span className={compact ? 'max-xl:sr-only' : undefined}>
+              <span data-tab-label className={compact ? 'max-xl:sr-only' : undefined}>
                 {label}
               </span>
               {active.length > 0 && (
@@ -473,6 +474,7 @@ export function ToolbarSearch({
   }, [draft, onChange])
   return (
     <div
+      data-tab-search
       className={cn(
         'group flex h-7 w-56 min-w-0 items-center gap-2 rounded-md pr-0.5 pl-2 text-brand-main-450 transition-colors focus-within:bg-[var(--es-hover)] hover:bg-[var(--es-hover)]',
         compact &&

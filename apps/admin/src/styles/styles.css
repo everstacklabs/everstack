@@ -1165,3 +1165,43 @@ html[data-theme='light'] {
   background-color: var(--es-raised-bg);
   box-shadow: var(--es-lip), inset 0 0 0 1px var(--es-edge);
 }
+
+/* Product tabs retain their space before page controls keep their labels. */
+.es-frame-tabs[data-controls-folded] [data-tab-primary='full'] { display: none; }
+.es-frame-tabs[data-controls-folded] [data-tab-primary='icon'] { display: inline-flex; }
+.es-frame-tabs[data-controls-folded] [data-tab-label] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.es-frame-tabs[data-controls-folded] [data-tab-search] {
+  position: relative;
+  width: 28px;
+  flex-shrink: 0;
+}
+.es-frame-tabs[data-controls-folded] [data-tab-search]:focus-within,
+.es-frame-tabs[data-controls-folded] [data-tab-search]:has(button) { width: 112px; }
+.es-frame-tabs[data-controls-folded] [data-tab-search] > svg {
+  position: absolute;
+  left: 8px;
+  pointer-events: none;
+}
+.es-frame-tabs[data-controls-folded] [data-tab-search] input {
+  margin-left: -8px;
+  padding-left: 28px;
+  cursor: pointer;
+}
+.es-frame-tabs[data-controls-folded] [data-tab-search] input:focus { cursor: text; }
+.es-frame-tabs[data-controls-folded] button:has(> svg) > [data-button-label] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
