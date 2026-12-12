@@ -16,7 +16,7 @@ export type { ColumnDef, Row } from '@tanstack/react-table';
 export type ColumnSizing = 'fixed' | 'content' | 'fluid';
 export type CellKind = 'text' | 'code' | 'number' | 'date' | 'status' | 'json' | 'money';
 export type CellAlign = 'left' | 'center' | 'right';
-export type TableDensity = 'compact' | 'comfortable';
+export type TableDensity = 'compact' | 'comfortable' | 'stream';
 export type ColumnSummary<T = any> = (rows: T[], column: ColumnConfig<T>) => ReactNode | string | number | false | null | undefined;
 
 type ColumnValue = unknown;
@@ -415,7 +415,7 @@ function DataCellInner<T>({
         <div
             className={cn(
                 'group/cell flex min-w-0 items-center gap-2 overflow-hidden text-sm text-brand-main-50 light:text-black/90',
-                density === 'compact' ? 'px-3 py-1.5' : 'px-4 py-2',
+                density === 'compact' ? 'px-3 py-1.5' : density === 'stream' ? 'px-4 py-2' : 'px-4 py-1.5',
                 forceLeftAlign ? alignClass('left') : alignClass(column.align),
                 column.className,
             )}
@@ -495,7 +495,7 @@ export function ResponsiveTable<T = any>({
     forceLeftAlign = false,
     density = 'comfortable',
     enableVirtualization = false,
-    estimatedRowHeight = 40,
+    estimatedRowHeight = density === 'comfortable' ? 49 : 40,
     onScrollNearEnd,
     isLoadingMore = false,
     loadingState,

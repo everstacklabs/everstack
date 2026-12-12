@@ -49,8 +49,8 @@ const purposes: Record<number, string> = {
     [ObjectPurpose.VOICE_AUDIO]: 'Voice audio',
 }
 const purposeName = (id: number) => purposes[id] ?? 'Other'
-const row = 'flex items-center gap-3 border-b border-[var(--es-edge)] px-4 py-3 text-sm text-brand-main-50'
-const sub = 'mt-0.5 block truncate text-xs font-normal text-brand-main-300'
+const row = 'flex items-center gap-3 border-b border-[var(--es-edge)] min-h-[49px] px-4 py-1.5 text-sm text-brand-main-50'
+const sub = 'block truncate text-xs font-normal text-brand-main-400'
 const link = 'text-xs text-brand-main-200 hover:text-brand-main-50 hover:underline'
 function fileCount(count: number, partial = false) {
     return count.toLocaleString() + (partial ? ' loaded ' : ' ') + (count === 1 ? 'file' : 'files')

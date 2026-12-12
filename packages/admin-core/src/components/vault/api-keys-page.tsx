@@ -324,7 +324,7 @@ export function ApiKeysPage({
             >
               {key.name}
             </Button>
-            <div className="truncate text-xs text-brand-main-200">
+            <div className="truncate text-xs text-brand-main-400">
               <span className="font-mono">{key.sensitiveId}</span>
               {" · "}
               {keyTypeLabel(key.type)}
@@ -346,7 +346,7 @@ export function ApiKeysPage({
             {summary.label}
           </Badge>
           {summary.detail && (
-            <div className="mt-1 truncate text-xs text-brand-main-200">
+            <div className="truncate text-xs text-brand-main-400">
               {summary.detail}
             </div>
           )}

@@ -119,7 +119,7 @@ function TeamSettingsPageContent() {
                 <SectionHeading title="Pending invitations" count={pendingInvitations.length} />
                 <ul className={cn(ROW_DIVIDER, 'es-rule-b')}>
                   {pendingInvitations.map((invitation) => (
-                    <li key={invitation.id} className="flex items-center gap-3 px-4 py-3">
+                    <li key={invitation.id} className="flex min-h-12 items-center gap-3 px-4 py-1.5">
                       <RuleIcon icon="lucide:mail" className="rounded-full" />
 
                       <div className="min-w-0 flex-1">

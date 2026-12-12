@@ -349,7 +349,7 @@ function ruleSentence(rule: AlertRule): Seg[] {
 function Meta({ parts, className }: { parts: ReactNode[]; className?: string }) {
     const shown = parts.filter(p => p !== null && p !== undefined && p !== false && p !== '')
     return (
-        <p className={cn('mt-0.5 text-xs', MUTED_TEXT_CLASS, className)}>
+        <p className={cn('text-xs text-brand-main-400', className)}>
             {shown.map((p, i) => (
                 <Fragment key={i}>
                     {i > 0 && <span aria-hidden> · </span>}
@@ -624,7 +624,7 @@ function RuleRow({
         </div>
     )
     return (
-        <li className="flex items-center gap-3 px-4 py-3">
+        <li className="flex min-h-12 items-center gap-3 px-4 py-1.5">
             <RuleIcon icon={CATEGORY_ICON[category] ?? 'lucide:bell'} className={cn(firing && 'text-danger')} />
             <div className="min-w-0 flex-1">
                 <p className="text-sm">
@@ -735,7 +735,7 @@ function HistoryRow({ event, onAcknowledge, onResolve }: {
     const canAct = !issueHeadline && (status === 'firing' || status === 'acknowledged')
 
     return (
-        <li className="flex items-center gap-3 px-4 py-3">
+        <li className="flex min-h-12 items-center gap-3 px-4 py-1.5">
             <RuleIcon icon={SEVERITY_ICON[severity] ?? 'lucide:bell'} className={SEVERITY_TONE[severity]} />
             <div className="min-w-0 flex-1">
                 <p className="text-sm">
@@ -866,7 +866,7 @@ function TargetsTab() {
                                     ? [plain(' to '), strong(emails.first)]
                                     : []
                         return (
-                            <li key={target.id} className="flex items-center gap-3 px-4 py-3">
+                            <li key={target.id} className="flex min-h-12 items-center gap-3 px-4 py-1.5">
                                 <RuleIcon icon={plat?.icon ?? provider?.icon ?? 'lucide:send'} />
                                 <div className="min-w-0 flex-1">
                                     <p className="flex min-w-0 items-baseline gap-1.5 text-sm">

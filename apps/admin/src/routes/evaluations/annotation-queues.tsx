@@ -141,7 +141,7 @@ function AnnotationQueuesPageContent() {
         width: 240,
         minWidth: 180,
         render: (row: any) => (
-          <span className="truncate text-xs font-medium text-brand-main-50">
+          <span className="truncate text-sm font-medium text-brand-main-50">
             {row.name}
           </span>
         ),
@@ -152,7 +152,7 @@ function AnnotationQueuesPageContent() {
         width: 320,
         minWidth: 170,
         render: (row: any) => (
-          <span className="truncate text-xs text-brand-main-300">
+          <span className="truncate text-xs text-brand-main-400">
             {row.description || '-'}
           </span>
         ),

@@ -305,7 +305,7 @@ export function AgentList({
                 data={rows}
                 rowKey={(agent) => agent.id}
                 onRowClick={(agent) => navigate({ to: '/deployments/agents/$agentId', params: { agentId: agent.id } })}
-                rowClassName="group min-h-11 cursor-pointer transition-colors hover:bg-[var(--es-hover)]"
+                rowClassName="group cursor-pointer transition-colors hover:bg-[var(--es-hover)]"
                 minTableWidth="100%"
                 forceLeftAlign
             />

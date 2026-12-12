@@ -102,7 +102,7 @@ function ContextLine({
   if (wide && row.github) parts.push(<GitHubRowMark key="github" link={row.github} />)
 
   return (
-    <span className="mt-[3px] block truncate text-xs leading-[17px] text-brand-main-450">
+    <span className="block truncate text-xs leading-4 text-brand-main-400">
       {parts.map((p, i) => (
         <span key={i}>
           {i > 0 && <Dot />}

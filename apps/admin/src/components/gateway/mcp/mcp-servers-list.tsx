@@ -118,7 +118,7 @@ export function McpServersList({ onRegister }: { onRegister?: () => void }) {
                         className="h-2.5 w-2.5 shrink-0 rounded-full border border-white/20 light:border-black/20"
                         style={{ backgroundColor: healthColor(server.healthStatus) }}
                     />
-                    <span className="truncate font-medium text-brand-main-50 text-xs">
+                    <span className="truncate font-medium text-brand-main-50 text-sm">
                         {server.name}
                     </span>
                 </div>

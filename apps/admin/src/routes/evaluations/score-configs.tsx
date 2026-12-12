@@ -172,7 +172,7 @@ function ScoreConfigsPageContent() {
         width: 240,
         minWidth: 180,
         render: (row: any) => (
-          <span className="truncate text-xs font-medium text-white light:text-brand-main-50">
+          <span className="truncate text-sm font-medium text-brand-main-50">
             {row.name}
           </span>
         ),
@@ -190,7 +190,7 @@ function ScoreConfigsPageContent() {
         width: 340,
         minWidth: 180,
         render: (row: any) => (
-          <span className="truncate text-xs text-brand-main-300">
+          <span className="truncate text-xs text-brand-main-400">
             {row.description || '-'}
           </span>
         ),
@@ -212,7 +212,7 @@ function ScoreConfigsPageContent() {
         width: 130,
         minWidth: 110,
         render: (row: any) => (
-          <span className="truncate text-xs text-brand-main-300">
+          <span className="truncate text-xs text-brand-main-400">
             {row.useSandbox ? 'Sandbox' : row.evalModel || '-'}
           </span>
         ),

@@ -176,7 +176,7 @@ function DatasetsPageContent() {
       width: 260,
       minWidth: 220,
       render: (dataset: any) => (
-        <span className="truncate text-xs font-medium text-brand-main-50">
+        <span className="truncate text-sm font-medium text-brand-main-50">
           {dataset.name}
         </span>
       ),
@@ -187,7 +187,7 @@ function DatasetsPageContent() {
       width: 300,
       minWidth: 180,
       render: (dataset: any) => (
-        <span className="truncate text-xs text-brand-main-300">
+        <span className="truncate text-xs text-brand-main-400">
           {dataset.description || '-'}
         </span>
       ),
@@ -224,7 +224,7 @@ function DatasetsPageContent() {
       width: 120,
       minWidth: 100,
       render: (dataset: any) => (
-        <span className="truncate text-xs text-brand-main-300">
+        <span className="truncate text-xs text-brand-main-400">
           {metadataCount(dataset) > 0 ? metadataCount(dataset) : '-'}
         </span>
       ),

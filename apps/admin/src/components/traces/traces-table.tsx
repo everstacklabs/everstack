@@ -1379,6 +1379,7 @@ export const TracesTable = ({
                 <SkelRows count={12} label='Loading traces' lead='none' lines={1} meta trail='text' flush className='es-rule-b' />
             ) : (
             <ResponsiveTable
+                density="stream"
                 tableId="observability.traces"
                 enableColumnReorder
                 forceLeftAlign

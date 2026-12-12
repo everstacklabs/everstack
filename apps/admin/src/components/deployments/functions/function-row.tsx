@@ -142,7 +142,7 @@ export function FunctionRow({
     <div
       onClick={rowClick}
       className={cn(
-        'cursor-pointer border-b border-[var(--es-edge)] py-2.5 transition-colors hover:bg-[var(--es-hover)] [&>div]:px-4',
+        'cursor-pointer border-b border-[var(--es-edge)] min-h-[49px] py-1.5 transition-colors hover:bg-[var(--es-hover)] [&>div]:px-4',
         ROW_GRID,
         open && 'bg-[var(--es-hover)]',
       )}
@@ -161,14 +161,14 @@ export function FunctionRow({
           <div className="md:hidden">{controls}</div>
         </div>
         {firstLine ? (
-          <p className="mt-0.5 truncate text-xs text-brand-main-400">
+          <p className="truncate text-xs text-brand-main-400">
             <span className="text-[var(--es-bad)]" {...replayMask}>
               {firstLine}
             </span>
             {state.lastWorked && <> · last worked {runTime(state.lastWorked.startedAtMs)}</>}
           </p>
         ) : (
-          <p className={cn('mt-0.5 truncate text-xs', fn.description ? 'text-brand-main-300' : 'text-brand-main-400')} {...replayMask}>
+          <p className={cn('truncate text-xs', 'text-brand-main-400')} {...replayMask}>
             {fn.description || 'No description yet'}
           </p>
         )}

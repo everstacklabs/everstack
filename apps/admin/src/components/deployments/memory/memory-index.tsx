@@ -32,7 +32,7 @@ const { Button, toast } = ui
 /** The columns every collection row lines up on. */
 const COLS = 'md:grid-cols-[20px_minmax(0,1.3fr)_minmax(0,1.5fr)_8rem_8rem_12rem]'
 const ROW_GRID = `md:grid ${COLS} md:items-center md:gap-4`
-const ROW_PAD = 'px-4 py-2.5'
+const ROW_PAD = 'min-h-12 px-4 py-1.5'
 const ACTION = 'h-7 gap-1.5 px-2.5 text-xs'
 
 export function MemoryIndex({ search, onSearch }: { search: string; onSearch: (q: string) => void }) {
@@ -482,7 +482,7 @@ function CollectionName({ collection }: { collection: MemoryCollection }) {
                 to="/deployments/memory/$collectionName"
                 params={{ collectionName: collection.name }}
                 onClick={(e) => e.stopPropagation()}
-                className="block truncate text-[13px] font-medium text-brand-main-50 hover:underline focus-visible:underline focus-visible:outline-none"
+                className="block truncate text-sm leading-5 font-medium text-brand-main-50 hover:underline focus-visible:underline focus-visible:outline-none"
             >
                 {collection.name}
             </Link>
@@ -553,7 +553,7 @@ function AttentionRow({
             <Link
                 to="/deployments/agents/$agentId"
                 params={{ agentId: item.agent.id }}
-                className="flex min-w-0 items-center gap-1.5 text-[13px] font-medium text-brand-main-50 hover:underline"
+                className="flex min-w-0 items-center gap-1.5 text-sm leading-5 font-medium text-brand-main-50 hover:underline"
                 {...replayMask}
             >
                 <span className="truncate">{item.agent.name}</span>
@@ -615,9 +615,9 @@ function AttentionRow({
             <span className="mt-0.5 md:mt-0">{mark}</span>
             <div className="min-w-0 flex-1">
                 {name}
-                <p className="mt-0.5 text-xs text-brand-main-200 md:hidden">{sentence}</p>
+                <p className="mt-0.5 text-xs text-brand-main-400 md:hidden">{sentence}</p>
             </div>
-            <p className="hidden text-[13px] text-brand-main-200 md:col-span-3 md:block">{sentence}</p>
+            <p className="hidden truncate text-[13px] text-brand-main-400 md:col-span-3 md:block">{sentence}</p>
             <div className="flex items-center justify-end gap-1 max-md:basis-full max-md:justify-start max-md:pl-7">
                 {action}
                 {menu}

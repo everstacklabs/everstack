@@ -52,7 +52,7 @@ function UsersPage() {
             width: 220,
             minWidth: 140,
             render: (u: any) => (
-                <span className="truncate font-mono text-xs font-medium text-brand-main-50">
+                <span className="truncate font-mono text-sm font-medium text-brand-main-50">
                     {u.userId?.length > 24 ? `${u.userId.substring(0, 24)}...` : u.userId}
                 </span>
             ),

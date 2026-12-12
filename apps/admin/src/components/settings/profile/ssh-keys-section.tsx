@@ -65,9 +65,9 @@ export function SSHKeysSection({ onAdd }: { onAdd?: () => void }) {
         <>
             <ul className={cn(ROW_DIVIDER, 'es-rule-b')} aria-label="SSH keys">
                 {keys.map((key) => (
-                    <li key={key.id} className="flex items-center gap-3 px-4 py-3">
+                    <li key={key.id} className="flex min-h-12 items-center gap-3 px-4 py-1.5">
                         <RuleIcon icon="heroicons:key" />
-                        <div className="flex min-w-0 flex-1 flex-col gap-1">
+                        <div className="flex min-w-0 flex-1 flex-col">
                             <span className="flex min-w-0 items-center gap-2">
                                 <span className="truncate text-sm text-brand-main-50" {...replayMask}>
                                     {key.name}

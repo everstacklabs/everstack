@@ -169,6 +169,7 @@ export const EventsTable = ({
     return (
         <>
             <ResponsiveTable
+                density="stream"
                 tableId='settings-events'
                 columns={columns}
                 data={shownEvents}

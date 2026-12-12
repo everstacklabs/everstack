@@ -200,7 +200,7 @@ function PromptsLibraryContent() {
             width: 220,
             minWidth: 140,
             render: (prompt) => (
-                <span className="truncate font-medium text-white light:text-brand-main-50 text-xs">
+                <span className="truncate font-medium text-white light:text-brand-main-50 text-sm">
                     {prompt.name}
                 </span>
             ),
@@ -211,7 +211,7 @@ function PromptsLibraryContent() {
             width: 260,
             minWidth: 120,
             render: (prompt) => (
-                <span className="truncate text-xs text-brand-main-300">
+                <span className="truncate text-xs text-brand-main-400">
                     {prompt.description || '-'}
                 </span>
             ),

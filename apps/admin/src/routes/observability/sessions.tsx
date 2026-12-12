@@ -56,7 +56,7 @@ function SessionsPage() {
             width: 220,
             minWidth: 140,
             render: (s: any) => (
-                <span className="truncate font-mono text-xs font-medium text-brand-main-50">
+                <span className="truncate font-mono text-sm font-medium text-brand-main-50">
                     {s.sessionId?.length > 20 ? `${s.sessionId.substring(0, 20)}...` : s.sessionId}
                 </span>
             ),

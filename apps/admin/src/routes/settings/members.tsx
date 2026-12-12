@@ -182,7 +182,7 @@ function MemberRow({
   const role = displayRole(member)
 
   return (
-    <li className="flex items-center gap-3 px-4 py-3">
+    <li className="flex min-h-12 items-center gap-3 px-4 py-1.5">
       <Avatar className="size-8 shrink-0">
         <AvatarImage src={member.avatarUrl} />
         <AvatarFallback className="es-control text-xs text-brand-main-200">
