@@ -531,6 +531,11 @@ export function ResponsiveTable<T = any>({
 
     // Container width tracking for auto-stretch
     const viewportRef = useRef<HTMLDivElement>(null);
+    const [viewport, setViewport] = useState<HTMLDivElement | null>(null);
+    const attachViewport = useCallback((node: HTMLDivElement | null) => {
+        viewportRef.current = node;
+        setViewport(node);
+    }, []);
     const headerRef = useRef<HTMLDivElement>(null);
     const [containerWidth, setContainerWidth] = useState(0);
 
@@ -567,6 +572,7 @@ export function ResponsiveTable<T = any>({
 
     // Track container width
     useEffect(() => {
+        const el = viewport;
         if (!el) return;
 
         const ro = new ResizeObserver(() => setContainerWidth(el.clientWidth || 0));
@@ -574,7 +580,7 @@ export function ResponsiveTable<T = any>({
         setContainerWidth(el.clientWidth || 0);
 
         return () => ro.disconnect();
-    }, []);
+    }, [viewport]);
 
     // Set up virtualizer for row virtualization
     const rowVirtualizer = useVirtualizer({
