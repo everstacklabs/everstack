@@ -48,7 +48,7 @@ export function useSearchModels(
     }
 ) {
     return useQuery({
-        queryKey: modelDiscoveryKeys.search(providerName, query, options?.customBaseUrl),
+        queryKey: [...modelDiscoveryKeys.search(providerName, query, options?.customBaseUrl), options?.useProviderApiKey ?? true],
         queryFn: async () => {
             try {
                 return await searchModels({

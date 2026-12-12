@@ -22,8 +22,9 @@ import { openAIRequest, type OpenAISession } from '@/server/openai-agents'
 import { OpenAIPendingApprovals } from '@/components/deployments/agents/openai-pending-approvals'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 import { PageViews } from '@/components/layout/shell/page-views'
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
+import { replayMask } from '@/lib/replay-privacy'
 import {
-  FilterChips,
   FilterMenu,
   PrimaryAction,
   ToolbarSearch,
@@ -151,9 +152,15 @@ function AgentsPage() {
     },
   ]
 
-  const clearFilters = () =>
+  const clearFilters = (keepSearch = false) =>
     navigate({
-      search: (prev) => ({ ...prev, search: undefined, mode: 'all', role: undefined, hidden: undefined }),
+      search: (prev) => ({
+        ...prev,
+        search: keepSearch ? prev.search : undefined,
+        mode: 'all',
+        role: undefined,
+        hidden: undefined,
+      }),
       replace: true,
     })
 
@@ -165,9 +172,7 @@ function AgentsPage() {
         <PageViews<AgentView>
           label="Agent views"
           value={view}
-          onChange={(value) =>
-            navigate({ search: { tab: value, mode: 'all' }, replace: true })
-          }
+          onChange={(value) => navigate({ search: { tab: value, mode: 'all' }, replace: true })}
           tabs={[
             { key: 'agents', label: 'Agents', count: allAgents.data?.length },
             { key: 'runtime', label: 'Runtime' },
@@ -175,45 +180,37 @@ function AgentsPage() {
             { key: 'approvals', label: 'Approvals' },
           ]}
         />
-        <span className="ml-auto" />
-        {/* Filter stays even with no agents listed: hidden agents are only
+      </PageToolbar>
+      <PageTabsTrailing>
+        <div className="flex items-center gap-1.5 empty:hidden max-sm:gap-0.5" {...replayMask}>
+          {/* Filter stays even with no agents listed: hidden agents are only
             reachable through it. */}
-        {view === 'agents' && (hasAgents || !!search.search) && (
-          <>
+          {view === 'agents' && (hasAgents || !!search.search) && (
             <ToolbarSearch
               label="Search agents"
               placeholder="Search agents"
-              className="max-md:w-28"
+              compact
               value={search.search ?? ''}
-              onChange={(q) =>
-                navigate({ search: (prev) => ({ ...prev, search: q || undefined }), replace: true })
-              }
+              onChange={(q) => navigate({ search: (prev) => ({ ...prev, search: q || undefined }), replace: true })}
             />
-          </>
-        )}
-        {view === 'agents' && <FilterMenu dimensions={filters} />}
-        {view === 'agents' && openCreate && (
-          <PrimaryAction label="New agent" className="h-7" onClick={openCreate} />
-        )}
-        {view === 'sessions' && <FilterMenu dimensions={sessionFilters} />}
-        {view === 'sessions' && (
-          <PrimaryAction label="Start session" className="h-7" onClick={() => setStartSessionOpen(true)} />
-        )}
-      </PageToolbar>
-
-      {view === 'agents' && (
-        <FilterChips dimensions={filters} onClearAll={clearFilters} className="shrink-0 px-4 py-1.5 es-rule-b" />
-      )}
-      {view === 'sessions' && (
-        <FilterChips dimensions={sessionFilters} className="shrink-0 px-4 py-1.5 es-rule-b" />
-      )}
+          )}
+          {view === 'agents' && (
+            <FilterMenu compact dimensions={filters} onClearAll={() => clearFilters(true)} />
+          )}
+          {view === 'agents' && openCreate && <PrimaryAction label="New agent" className="h-7" onClick={openCreate} />}
+          {view === 'sessions' && <FilterMenu compact dimensions={sessionFilters} />}
+          {view === 'sessions' && (
+            <PrimaryAction label="Start session" className="h-7" onClick={() => setStartSessionOpen(true)} />
+          )}
+        </div>
+      </PageTabsTrailing>
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {view === 'agents' && (
           <AgentList
             onEdit={setEditingAgent}
             onCreate={openCreate}
-            onClearFilters={clearFilters}
+            onClearFilters={() => clearFilters()}
             search={search.search}
             role={role}
             runtime={runtime}

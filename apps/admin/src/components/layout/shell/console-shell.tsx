@@ -2,8 +2,8 @@
  * The admin console's shell, matched to the cloud console: a slim top bar
  * (sidebar toggle, the organization, where you are, help and the account
  * menu), the sidebar on the ground colour, and the page in a raised frame
- * whose header is the open product's tabs. Page actions (search, filters,
- * create buttons) sit in a row under the tabs.
+ * whose header is the open product's tabs. Pages can place their controls
+ * alongside the tabs or claim a separate toolbar.
  */
 import {
   useEffect,
@@ -394,7 +394,7 @@ function FrameTabs({
       <nav
         ref={ref}
         aria-label="Pages"
-        className={cn("relative flex min-w-0 flex-1 items-end gap-5 overflow-x-auto scrollbar-hide", compact ? "max-sm:gap-2.5" : "max-md:-mx-4 max-md:w-[calc(100%+2rem)] max-md:flex-none max-md:px-4 max-md:es-rule-b")}
+        className={cn("relative flex min-w-0 flex-1 items-end gap-5 overflow-x-auto scrollbar-hide", compact ? "max-xl:gap-3 max-sm:gap-2.5" : "max-md:-mx-4 max-md:w-[calc(100%+2rem)] max-md:flex-none max-md:px-4 max-md:es-rule-b")}
       >
         {tabs.map((tab) => (
           <Link
@@ -433,6 +433,7 @@ function ProductTabs({
   /** Mounts the PageTabsTrailing slot at the right of the tabs. */
   trailingRef?: (node: HTMLElement | null) => void
 }) {
+  const inline = nav.page?.inlineActions && nav.pathname.replace(/\/$/, '') === nav.page.href
   const tabs = nav.current!.pages.map((page) => ({
     href: page.href,
     label: page.label,
@@ -444,12 +445,16 @@ function ProductTabs({
   return (
     <FrameTabs
       tabs={tabs}
+      compact={inline}
       watch={`${nav.pathname}|${nav.page?.href ?? ''}`}
       trailing={
         trailingRef && (
           <div
             ref={trailingRef}
-            className="flex shrink-0 items-center gap-1.5 py-1.5 empty:hidden max-md:w-full max-md:justify-end"
+            className={cn(
+              'flex shrink-0 items-center gap-1.5 py-1.5 empty:hidden',
+              !inline && 'max-md:w-full max-md:justify-end',
+            )}
           />
         )
       }

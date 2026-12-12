@@ -27,7 +27,6 @@ const ALLOWED: Allowed[] = [
   { file: 'components/providers/model-picker.tsx', attribute: 'alt', expression: 'provider', reason: PROVIDER },
   { file: 'components/gateway/config/load-balancer-form.tsx', attribute: 'alt', expression: 'provider', reason: PROVIDER },
   { file: 'components/providers/provider-icon.tsx', attribute: 'alt', expression: '`${providerName} logo`', reason: PROVIDER },
-  { file: 'components/providers/configure-provider-sheet.tsx', attribute: 'title', expression: "model.variants .map((variant) => variant.description) .join('\\n')", reason: 'model catalog descriptions' },
   { file: 'components/traces/trace-sheet-skeleton.tsx', attribute: 'aria-label', expression: 'label', reason: 'loading label; every caller passes a literal' },
   { file: 'components/traces/trace-overview.tsx', attribute: 'title', expression: "`${cachedTokens > 0 ? 'Fresh input' : 'Input'}: ${totalInput - cachedTokens} tokens`", reason: NUMBERS },
   { file: 'components/traces/trace-overview.tsx', attribute: 'title', expression: '`Output: ${totalOutput} tokens`', reason: NUMBERS },

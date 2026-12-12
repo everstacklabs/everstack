@@ -24,6 +24,8 @@ export type ProductPage = {
   badge?: string
   /** Only this exact path, not its children. */
   exact?: boolean
+  /** Keep page actions alongside the product tabs even on phones. */
+  inlineActions?: boolean
 }
 
 export type Product = {
@@ -112,6 +114,7 @@ export function buildProducts(f: ProductFlags): {
         {
           label: 'Providers',
           href: '/vault/llm-providers',
+          inlineActions: true,
           icon: 'hugeicons:ai-lock',
         },
         { label: 'API keys', href: '/vault/api-keys', icon: 'ph:key-bold' },
@@ -201,6 +204,7 @@ export function buildProducts(f: ProductFlags): {
         {
           label: 'Agents',
           href: '/deployments/agents',
+          inlineActions: true,
           icon: 'ri:apps-ai-line',
         },
         {
