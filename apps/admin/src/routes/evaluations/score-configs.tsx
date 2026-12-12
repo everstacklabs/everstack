@@ -1,4 +1,4 @@
-import { ListError } from '@/components/layout/shell/list-error'
+import { FeatureGatedError } from '@/components/ee/feature-gated-error'
 import { replayMask } from '@/lib/replay-privacy'
 import { useMemo, useState } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
@@ -251,7 +251,7 @@ function ScoreConfigsPageContent() {
       {isLoading ? (
         <SkelRows count={6} label="Loading score configs" lead="none" lines={1} meta trail="icon" flush className="es-rule-b" />
       ) : error ? (
-        <ListError title="Couldn't load score configs" error={error} onRetry={refetch} />
+        <FeatureGatedError featureKey={FeatureKey.EVALUATIONS} featureName="Score configs" error={error} onRetry={refetch} />
       ) : allConfigs.length === 0 ? (
         <ListEmpty
           icon="mynaui:hash-hexagon"

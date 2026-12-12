@@ -1,4 +1,4 @@
-import { ListError } from '@/components/layout/shell/list-error'
+import { FeatureGatedError } from '@/components/ee/feature-gated-error'
 import { useMemo } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { z } from 'zod'
@@ -190,7 +190,7 @@ function PlaygroundsPageContent() {
             {isLoading ? (
                 <SkelRows count={6} label="Loading playgrounds" lead="none" lines={1} meta flush className="es-rule-b" />
             ) : error ? (
-                <ListError title="Couldn't load playgrounds" error={error} onRetry={refetch} />
+                <FeatureGatedError featureKey={FeatureKey.EVALUATIONS} featureName="Playgrounds" error={error} onRetry={refetch} />
             ) : all.length === 0 ? (
                 <div className="min-h-0 flex-1 overflow-y-auto">
                     <ListEmpty

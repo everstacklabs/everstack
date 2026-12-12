@@ -1,5 +1,5 @@
 import { RelativeTime } from '@everstack/admin-core'
-import { ListError } from '@/components/layout/shell/list-error'
+import { FeatureGatedError } from '@/components/ee/feature-gated-error'
 import { useMemo, useState } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { z } from 'zod'
@@ -275,7 +275,7 @@ function DatasetsPageContent() {
       {isLoading ? (
         <SkelRows count={6} label="Loading datasets" lead="none" lines={1} meta flush className="es-rule-b" />
       ) : error ? (
-        <ListError title="Couldn't load datasets" error={error} onRetry={refetch} />
+        <FeatureGatedError featureKey={FeatureKey.EVALUATIONS} featureName="Datasets" error={error} onRetry={refetch} />
       ) : allDatasets.length === 0 ? (
         <ListEmpty
           icon="lucide:database"

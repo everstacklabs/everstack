@@ -45,7 +45,7 @@ export function FeatureGatedError({
                 featureName={featureName}
                 description={
                     description ??
-                    `${featureName} isn't included in your current plan.`
+                    "Your current plan doesn't include this feature."
                 }
                 requiredTier={requiredTier}
                 upgradeUrl={gate.upgradeUrl}

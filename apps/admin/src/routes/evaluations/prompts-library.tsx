@@ -1,6 +1,6 @@
 import { RelativeTime } from '@everstack/admin-core'
 import { RowMenu, RowMenuItem } from '@/components/layout/shell/row-menu'
-import { ListError } from '@/components/layout/shell/list-error'
+import { FeatureGatedError } from '@/components/ee/feature-gated-error'
 import { replayMask } from '@/lib/replay-privacy'
 import { useMemo, useState } from 'react'
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'

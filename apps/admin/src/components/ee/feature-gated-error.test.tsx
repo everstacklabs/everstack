@@ -4,15 +4,17 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { FeatureGatedError } from './feature-gated-error'
 import { FeatureKey } from '@/config/features'
 
+vi.mock('@/hooks/auth', () => ({ useSignOut: () => ({ mutate: vi.fn(), isPending: false }) }))
 vi.mock('@/hooks/ee/use-feature-gate', () => ({ useFeatureGate: () => ({ upgradeUrl: '/settings/billing', isCE: false }) }))
-vi.mock('./feature-gate-banner', () => ({ FeatureGateBanner: () => <div>Upgrade required</div> }))
+vi.mock('./feature-gate-banner', () => ({ FeatureGateBanner: ({ description }: { description: string }) => <div><span>Upgrade required</span><p>{description}</p></div> }))
 vi.mock('@everstack/ui/components', () => ({ Button: ({ children, variant: _variant, ...props }: any) => <button {...props}>{children}</button> }))
 vi.mock('@everstack/ui/rows', () => ({ RuleIcon: () => <span /> }))
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
-it('keeps plan denials behind the existing upgrade banner', () => {
-  render(<FeatureGatedError error={new Error('[failed_precondition] Voice requires a higher plan')} featureKey={FeatureKey.VOICE} featureName="Voice" onRetry={vi.fn()} />)
+it.each([FeatureKey.VOICE, FeatureKey.EVALUATIONS, FeatureKey.PROMPT_MANAGEMENT])('keeps plan denials for %s behind the existing upgrade banner', (featureKey) => {
+  render(<FeatureGatedError error={new Error('[failed_precondition] Voice requires a higher plan')} featureKey={featureKey} featureName="Voice" onRetry={vi.fn()} />)
   expect(screen.getByText('Upgrade required')).toBeTruthy()
+  expect(screen.getByText("Your current plan doesn't include this feature.")).toBeTruthy()
   expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
 })
 

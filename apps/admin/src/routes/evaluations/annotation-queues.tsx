@@ -1,5 +1,5 @@
 import { RelativeTime } from '@everstack/admin-core'
-import { ListError } from '@/components/layout/shell/list-error'
+import { FeatureGatedError } from '@/components/ee/feature-gated-error'
 import { replayMask } from '@/lib/replay-privacy'
 import { useMemo, useState } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
@@ -233,7 +233,7 @@ function AnnotationQueuesPageContent() {
       {isLoading ? (
         <SkelRows count={6} label="Loading annotation queues" lead="none" lines={1} meta trail="icon" flush className="es-rule-b" />
       ) : error ? (
-        <ListError title="Couldn't load annotation queues" error={error} onRetry={refetch} />
+        <FeatureGatedError featureKey={FeatureKey.EVALUATIONS} featureName="Annotation queues" error={error} onRetry={refetch} />
       ) : allQueues.length === 0 ? (
         <ListEmpty
           icon="hugeicons:queue-02"

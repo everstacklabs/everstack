@@ -1,4 +1,4 @@
-import { ListError } from '@/components/layout/shell/list-error'
+import { FeatureGatedError } from '@/components/ee/feature-gated-error'
 import { replayMask } from '@/lib/replay-privacy'
 import { useMemo, useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
@@ -341,7 +341,7 @@ function OnlineEvalsPageContent() {
       {isLoading ? (
         <SkelRows count={6} label="Loading rules" lead="none" lines={1} meta trail="icon" flush className="es-rule-b" />
       ) : error ? (
-        <ListError title="Couldn't load rules" error={error} onRetry={refetch} />
+        <FeatureGatedError featureKey={FeatureKey.EVALUATIONS} featureName="Rules" error={error} onRetry={refetch} />
       ) : allRules.length === 0 ? (
         <ListEmpty
           icon="lucide:activity"
