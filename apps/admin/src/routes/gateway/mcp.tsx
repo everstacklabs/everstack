@@ -1,3 +1,4 @@
+import { replayMask } from '@/lib/replay-privacy'
 import { useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import { z } from 'zod'
@@ -6,6 +7,7 @@ import { McpToolCatalog } from '@/components/gateway/mcp/mcp-tool-catalog'
 import { McpPublishPanel } from '@/components/gateway/mcp/mcp-publish-panel'
 import { RegisterMcpServerDialog } from '@/components/gateway/mcp/register-mcp-server-dialog'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { PageViews } from '@/components/layout/shell/page-views'
 import { PrimaryAction, ToolbarSearch } from '@/components/layout/shell/toolbar-controls'
 import { useFederatedTools, useMcpServers } from '@/hooks/gateway/use-mcp'
@@ -60,20 +62,37 @@ function McpGatewayPage() {
                         { key: 'publish', label: 'Publish' },
                     ]}
                 />
-                <span className="ml-auto" />
-                {tab !== 'publish' && canSearch && (
-                    <ToolbarSearch
-                        label={tab === 'servers' ? 'Search servers' : 'Search tools'}
-                        placeholder={tab === 'servers' ? 'Search servers' : 'Search tools'}
-                        className="max-md:w-28"
-                        value={search.search ?? ''}
-                        onChange={(q) => navigate({ search: (prev) => ({ ...prev, search: q || undefined }), replace: true })}
-                    />
-                )}
-                {tab !== 'publish' && register && (
-                    <PrimaryAction label="Register server" className="h-7" onClick={register} />
-                )}
             </PageToolbar>
+            <PageTabsTrailing>
+                <div className="flex items-center gap-1.5 empty:hidden max-sm:gap-0.5" {...replayMask}>
+                    {tab !== 'publish' &&
+                        canSearch &&
+                        (tab === 'servers' ? (
+                            <ToolbarSearch
+                                compact
+                                label="Search servers"
+                                placeholder="Search servers"
+                                value={search.search ?? ''}
+                                onChange={(q) =>
+                                    navigate({ search: (prev) => ({ ...prev, search: q || undefined }), replace: true })
+                                }
+                            />
+                        ) : (
+                            <ToolbarSearch
+                                compact
+                                label="Search tools"
+                                placeholder="Search tools"
+                                value={search.search ?? ''}
+                                onChange={(q) =>
+                                    navigate({ search: (prev) => ({ ...prev, search: q || undefined }), replace: true })
+                                }
+                            />
+                        ))}
+                    {tab !== 'publish' && register && (
+                        <PrimaryAction label="Register server" className="h-7" onClick={register} />
+                    )}
+                </div>
+            </PageTabsTrailing>
 
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
                 {tab === 'servers' && <McpServersList onRegister={register} />}

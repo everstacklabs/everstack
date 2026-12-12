@@ -118,8 +118,8 @@ export function buildProducts(f: ProductFlags): {
           icon: 'hugeicons:ai-lock',
         },
         { label: 'API keys', href: '/vault/api-keys', icon: 'ph:key-bold' },
-        { label: 'MCP servers', href: '/gateway/mcp', icon: 'octicon:mcp-16' },
-        { label: 'A2A', href: '/gateway/a2a', icon: 'lucide:waypoints' },
+        { label: 'MCP servers', href: '/gateway/mcp', inlineActions: true, icon: 'octicon:mcp-16' },
+        { label: 'A2A', href: '/gateway/a2a', inlineActions: true, icon: 'lucide:waypoints' },
         { label: 'Bots', href: '/gateway/bots', icon: 'lucide:bot' },
         ...(f.guardrails
           ? [

@@ -63,8 +63,8 @@ it('enables publishing only on active deployments and copies the gateway URL aft
     fireEvent.click(publish)
     expect(await screen.findByText('https://gateway.example.test/a2a/agents/one/.well-known/agent.json')).toBeTruthy()
     expect(client.getQueryData(other)).toEqual({ one: false })
-    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'PLAN' } })
-    expect(screen.queryByText('Tester')).toBeNull()
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search agents' }), { target: { value: 'PLAN' } })
+    await waitFor(() => expect(screen.queryByText('Tester')).toBeNull())
     expect(screen.getByText('Planner')).toBeTruthy()
 })
 

@@ -1,3 +1,5 @@
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
+import { ToolbarSearch } from '@/components/layout/shell/toolbar-controls'
 import { useState } from 'react'
 import { ui } from '@everstack/ui'
 import { RuleIcon, SkelRows } from '@everstack/ui/rows'
@@ -10,7 +12,7 @@ import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { a2aAgentCardUrl } from '@/lib/interop/client-config'
 import { replayMask } from '@/lib/replay-privacy'
 
-const { Button, Input } = ui
+const { Button } = ui
 
 export function A2aPublishTable() {
     const agents = useAgents()
@@ -68,6 +70,17 @@ export function A2aPublishTable() {
         [agent.name, agent.description].some((v) => v?.toLowerCase().includes(q))
     return (
         <div {...replayMask}>
+            <PageTabsTrailing>
+                <div className="flex items-center gap-1.5 empty:hidden max-sm:gap-0.5" {...replayMask}>
+                    <ToolbarSearch
+                        compact
+                        label="Search agents"
+                        placeholder="Search agents"
+                        value={search}
+                        onChange={setSearch}
+                    />
+                </div>
+            </PageTabsTrailing>
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--es-edge)] px-4 py-4">
                 <div>
                     <h2 className="text-base font-medium text-brand-main-50">
@@ -78,14 +91,7 @@ export function A2aPublishTable() {
                         Share the Agent Card URL with an A2A client. It also needs an API key for this workspace.
                     </p>
                 </div>
-                <Input
-                    type="search"
-                    className="h-8 w-full sm:w-56"
-                    placeholder="Search agents…"
-                    aria-label="Search agents"
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                />
+
             </div>
             {!rows.some(matches) && (
                 <ListEmpty
