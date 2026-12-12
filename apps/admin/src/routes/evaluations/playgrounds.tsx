@@ -211,7 +211,7 @@ function PlaygroundsPageContent() {
                     {/* The starters, full width under the empty state, padded to the row. */}
                     <div className="px-4 pb-10">
                         <p className="mb-3 text-sm text-brand-main-400">Or explore a starter example</p>
-                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                        <div className="flex flex-col gap-3 sm:flex-row">
                             {STARTERS.map((s) => (
                                 // An example card: its title and description are the button's content.
                                 <button
@@ -219,7 +219,7 @@ function PlaygroundsPageContent() {
                                     type="button"
                                     disabled={createMutation.isPending}
                                     onClick={() => create(s.name, s.config)}
-                                    className="es-card rounded-[10px] p-4 text-left outline-none transition-colors hover:bg-[var(--es-hover)] focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] disabled:opacity-50"
+                                    className="es-card min-w-0 flex-1 rounded-[10px] p-4 text-left outline-none transition-colors hover:bg-[var(--es-hover)] focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] disabled:opacity-50"
                                 >
                                     <div className="mb-1 text-sm font-medium text-brand-main-50">
                                         {s.title}

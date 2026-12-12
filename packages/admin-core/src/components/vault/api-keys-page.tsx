@@ -386,12 +386,7 @@ export function ApiKeysPage({
     <div className="flex h-full min-h-0 w-full flex-1 flex-col text-brand-main-50">
       <div className="min-h-0 flex-1 space-y-6 overflow-y-auto py-4">
         {keys.data && allKeys.length > 0 && (
-          <div
-            className={cn(
-              "grid grid-cols-1 gap-3 px-4",
-              showSpend ? "sm:grid-cols-3" : "sm:grid-cols-2",
-            )}
-          >
+          <div className="flex flex-col gap-3 px-4 sm:flex-row">
             <StatTile icon={KeyRound} label="Active keys">
               {(allKeys.length - expiredCount).toLocaleString()}
               {expiredCount > 0 && (
@@ -931,7 +926,7 @@ function StatTile({
   children: ReactNode;
 }) {
   return (
-    <div className="flex items-center gap-3 rounded-md border border-brand-main-600 bg-brand-main-800/40 p-3">
+    <div className="flex min-w-0 flex-1 items-center gap-3 rounded-md border border-brand-main-600 bg-brand-main-800/40 p-3">
       <div className="shrink-0 rounded-md border border-brand-main-600 bg-brand-main-900 p-2">
         <Icon className="size-4 text-brand-main-300" />
       </div>
