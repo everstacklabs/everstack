@@ -104,6 +104,13 @@ func TestPGSandboxApp(t *testing.T) {
 		return d
 	}
 	const deploy = `{"port":3000,"health_path":"/ready","public":true,"keep_running":true}`
+	svc.CanaryTenant = "another"
+	capability("tenant", 200, false)
+	for _, method := range []string{"POST", "GET", "DELETE"} {
+		call("tenant", method, deploy, 503)
+	}
+	svc.CanaryTenant = "tenant"
+	capability("tenant", 200, true)
 	call("", "POST", deploy, 401)
 	call("tenant", "POST", `{"port":3000}`, 400)
 	call("tenant", "POST", `{"port":8080,"public":true}`, 400)

@@ -99,7 +99,7 @@ func (s *Service) renew(ctx context.Context) {
 		case <-timer.C:
 		}
 		var due []struct{ Label, Host string }
-		if err := s.DB.SelectContext(ctx, &due, `SELECT label,custom_domain AS host FROM sandbox_apps WHERE custom_domain IS NOT NULL AND published AND verified_until<now()+interval '12 hours' ORDER BY random() LIMIT 25`); err != nil {
+		if err := s.DB.SelectContext(ctx, &due, `SELECT label,custom_domain AS host FROM sandbox_apps WHERE ($1::text='' OR tenant_id=$1) AND custom_domain IS NOT NULL AND published AND verified_until<now()+interval '12 hours' ORDER BY random() LIMIT 25`, s.CanaryTenant); err != nil {
 			logError("domain lookup", err)
 			continue
 		}
