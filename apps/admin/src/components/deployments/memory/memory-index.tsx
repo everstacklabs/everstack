@@ -9,7 +9,7 @@ import { ui } from '@everstack/ui'
 import { SkelBlock, SkelLine } from '@everstack/ui/rows'
 import { ChevronRight, Library, Link2, Plus, TriangleAlert, Unlink } from 'lucide-react'
 import { cn } from '@everstack/utils/functions/cn'
-import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { PrimaryAction, ToolbarSearch } from '@/components/layout/shell/toolbar-controls'
 import { RowMenu, RowMenuItem } from '@/components/layout/shell/row-menu'
 import { usePermissions } from '@/hooks/auth'
@@ -68,19 +68,37 @@ export function MemoryIndex({ search, onSearch }: { search: string; onSearch: (q
 
     const hasCollections = (collections.data?.length ?? 0) > 0
     const toolbar = (
-        <PageToolbar>
-            {turnedOff ? (
-                <span className="px-1 text-[13px] text-brand-main-200">Memory is turned off</span>
-            ) : hasCollections || search ? (
-                <ToolbarSearch label="Search collections" placeholder="Search collections" className="max-md:w-40" value={search} onChange={onSearch} />
-            ) : collections.isSuccess ? (
-                <span className="px-1 text-[13px] text-brand-main-200">No collections yet</span>
-            ) : (
-                <ToolbarSearch label="Search collections" placeholder="Search collections" className="max-md:w-40" value={search} onChange={onSearch} />
-            )}
-            <span className="ml-auto" />
-            <PrimaryAction label="Create collection" className="h-7" onClick={() => setCreating(true)} disabled={turnedOff || collections.isError} />
-        </PageToolbar>
+        <PageTabsTrailing>
+            <div className="flex items-center gap-1.5 empty:hidden max-sm:gap-0.5" {...replayMask}>
+                {turnedOff ? (
+                    <span className="px-1 text-[13px] text-brand-main-200">Memory is turned off</span>
+                ) : hasCollections || search ? (
+                    <ToolbarSearch
+                        compact
+                        label="Search collections"
+                        placeholder="Search collections"
+                        value={search}
+                        onChange={onSearch}
+                    />
+                ) : collections.isSuccess ? (
+                    <span className="px-1 text-[13px] text-brand-main-200">No collections yet</span>
+                ) : (
+                    <ToolbarSearch
+                        compact
+                        label="Search collections"
+                        placeholder="Search collections"
+                        value={search}
+                        onChange={onSearch}
+                    />
+                )}
+                <PrimaryAction
+                    label="Create collection"
+                    className="h-7"
+                    onClick={() => setCreating(true)}
+                    disabled={turnedOff || collections.isError}
+                />
+            </div>
+        </PageTabsTrailing>
     )
 
     let body: ReactNode

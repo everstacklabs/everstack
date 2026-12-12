@@ -255,7 +255,7 @@ export function buildProducts(f: ProductFlags): {
       label: 'Memory',
       icon: 'lucide:library',
       pages: [
-        { label: 'Memory', href: '/deployments/memory', icon: 'lucide:brain' },
+        { label: 'Memory', href: '/deployments/memory', inlineActions: true, icon: 'lucide:brain' },
       ],
     },
   ]
@@ -382,6 +382,12 @@ export function productForPath(
   return null
 }
 
+// These top-level pages are reachable by URL without adding navigation tabs.
+// Exact matching keeps the title and inline controls policy off detail pages.
+const UNLISTED_PRODUCT_PAGES: ProductPage[] = [
+  { label: 'Instances', href: '/deployments/troopers', exact: true, inlineActions: true, icon: 'lucide:server' },
+]
+
 /** The tab shown for a path: the longest page href that contains it. */
 export function activePage(
   product: Product | null,
@@ -396,7 +402,7 @@ export function activePage(
     )
       best = page
   }
-  return best
+  return best ?? UNLISTED_PRODUCT_PAGES.find((page) => pageIsOn(page, pathname)) ?? null
 }
 
 /** Studio's canvas pages, which collapse the sidebar and keep their own toolbar. */
