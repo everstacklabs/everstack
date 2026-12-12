@@ -93,6 +93,17 @@ describe('admin products', () => {
     expect(activePage(evals, '/evaluations/datasets')?.label).toBe('Datasets')
   })
 
+  it('recognizes unlisted top-level pages without claiming their detail routes', () => {
+    for (const path of ['/deployments/troopers', '/settings/team', '/vault/config', '/evaluations/playground']) {
+      const product = productForPath(all, path)
+      expect(activePage(product, path)).toMatchObject({ href: path, exact: true, inlineActions: true })
+      expect(activePage(product, `${path}/detail`)).toBeNull()
+    }
+    const hidden = buildProducts({ ...ALL_ON, promptsLibrary: false })
+    const product = productForPath([...hidden.products, hidden.settings], '/evaluations/prompts-library')
+    expect(activePage(product, '/evaluations/prompts-library')).toMatchObject({ inlineActions: true })
+  })
+
   it('drops gated pages when their feature is off', () => {
     const off = buildProducts({
       ...ALL_ON,

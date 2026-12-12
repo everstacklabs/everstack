@@ -18,6 +18,7 @@ import {
 import { useFileUpload } from '@/hooks/storage/use-file-upload'
 import { ObjectPurpose, type StorageConfig, type StorageObject } from '@/server/storage'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { PageViews } from '@/components/layout/shell/page-views'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { PrimaryAction, QuietIconButton } from '@/components/layout/shell/toolbar-controls'
@@ -154,19 +155,25 @@ function StoragePage() {
                         { key: 'usage', label: 'Usage' },
                     ]}
                 />
-                <span className="ml-auto" />
-                {tab === 'buckets' && manage && <PrimaryAction label="Connect bucket" onClick={openBucket} />}
-                {tab === 'files' && write && !noConfig && (
-                    <PrimaryAction
-                        label="Upload to default storage"
-                        disabled={isUploading}
-                        icon={<Upload className="size-3.5" />}
-                        onClick={() => input.current?.click()}
-                    >
-                        {isUploading ? 'Uploading…' : 'Upload'}
-                    </PrimaryAction>
-                )}
             </PageToolbar>
+            <PageTabsTrailing>
+                <div className="flex items-center gap-1.5 empty:hidden max-sm:gap-0.5" {...replayMask}>
+                    {tab === 'buckets' && manage && (
+                        <PrimaryAction label="Connect bucket" className="h-7" onClick={openBucket} />
+                    )}
+                    {tab === 'files' && write && !noConfig && (
+                        <PrimaryAction
+                            label="Upload to default storage"
+                            className="h-7"
+                            disabled={isUploading}
+                            icon={<Upload className="size-3.5" />}
+                            onClick={() => input.current?.click()}
+                        >
+                            {isUploading ? 'Uploading…' : 'Upload'}
+                        </PrimaryAction>
+                    )}
+                </div>
+            </PageTabsTrailing>
             <input
                 ref={input}
                 hidden

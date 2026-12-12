@@ -16,7 +16,7 @@ import { ROW_DIVIDER, RuleIcon, SkelRows } from '@everstack/ui/rows'
 import { Button } from '@everstack/ui/components'
 import { cn } from '@everstack/utils/functions/cn'
 import { InviteMemberDialog } from '@/components/settings/team/invite-member-dialog'
-import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { RowMenu, RowMenuItem } from '@/components/layout/shell/row-menu'
 import { PrimaryAction } from '@/components/layout/shell/toolbar-controls'
@@ -75,15 +75,16 @@ function TeamSettingsPageContent() {
 
   return (
     <div className="flex h-full w-full flex-col">
-      <PageToolbar>
-        <span className="ml-auto" />
-        {team && (
-          <span className={cn('shrink-0 text-xs tabular-nums', seatsFull ? 'text-warning' : 'text-brand-main-400')}>
-            {seatLimit > 0 ? `${seatsUsed} of ${seatLimit} seats used` : 'Unlimited seats'}
-          </span>
-        )}
-        {canManageMembers && <PrimaryAction label="Invite member" className="h-7" onClick={() => setInviting(true)} />}
-      </PageToolbar>
+      <PageTabsTrailing>
+        <div className="flex items-center gap-1.5 empty:hidden max-sm:gap-0.5" {...replayMask}>
+          {team && (
+            <span className={cn('shrink-0 text-xs tabular-nums', seatsFull ? 'text-warning' : 'text-brand-main-400')}>
+              {seatLimit > 0 ? `${seatsUsed} of ${seatLimit} seats used` : 'Unlimited seats'}
+            </span>
+          )}
+          {canManageMembers && <PrimaryAction label="Invite member" className="h-7" onClick={() => setInviting(true)} />}
+        </div>
+      </PageTabsTrailing>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         {isLoading ? (

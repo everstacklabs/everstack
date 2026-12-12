@@ -1,9 +1,10 @@
+import { replayMask } from '@/lib/replay-privacy'
 import { createFileRoute } from '@tanstack/react-router'
 import { useState, useEffect } from 'react'
 import { Button, toast } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
 import { SkelRows } from '@everstack/ui/rows'
-import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { PrimaryAction } from '@/components/layout/shell/toolbar-controls'
 import { getConfigYAML, saveConfigYAML } from '@/server/providers'
 import { useQueryClient } from '@tanstack/react-query'
@@ -69,27 +70,28 @@ function ConfigTab() {
 
     return (
         <div className='flex h-full w-full flex-col overflow-hidden'>
-            <PageToolbar>
-                <span className='font-mono text-[13px] text-brand-main-100'>gateway.yaml</span>
-                {hasChanges && (
-                    <span className='rounded bg-warning-surface px-1.5 py-0.5 text-[11px] text-warning'>Modified</span>
-                )}
-                <span className='ml-auto' />
-                {hasChanges && (
-                    <Button variant='ghost' size='sm' className='h-7' onClick={handleReset} disabled={isSaving}>
-                        Reset
-                    </Button>
-                )}
-                <PrimaryAction
-                    label='Save config'
-                    className='h-7'
-                    icon={<Iconify.Icon icon='mdi:content-save' aria-hidden />}
-                    onClick={saveConfig}
-                    disabled={!hasChanges || isSaving}
-                >
-                    {isSaving ? 'Saving...' : 'Save config'}
-                </PrimaryAction>
-            </PageToolbar>
+            <PageTabsTrailing>
+                <div className="flex items-center gap-1.5 empty:hidden max-sm:gap-0.5" {...replayMask}>
+                    <span className="font-mono text-[13px] text-brand-main-100">gateway.yaml</span>
+                    {hasChanges && (
+                        <span className="rounded bg-warning-surface px-1.5 py-0.5 text-[11px] text-warning">Modified</span>
+                    )}
+                    {hasChanges && (
+                        <Button variant="ghost" size="sm" className="h-7" onClick={handleReset} disabled={isSaving}>
+                            Reset
+                        </Button>
+                    )}
+                    <PrimaryAction
+                        label="Save config"
+                        className="h-7"
+                        icon={<Iconify.Icon icon="mdi:content-save" aria-hidden />}
+                        onClick={saveConfig}
+                        disabled={!hasChanges || isSaving}
+                    >
+                        {isSaving ? 'Saving...' : 'Save config'}
+                    </PrimaryAction>
+                </div>
+            </PageTabsTrailing>
 
             <p className='shrink-0 px-4 py-2 text-xs text-brand-main-300 es-rule-b'>
                 Saving writes this YAML to the gateway config file and the database. Check the syntax before you save.

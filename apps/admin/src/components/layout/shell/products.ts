@@ -240,10 +240,11 @@ export function buildProducts(f: ProductFlags): {
           href: '/deployments/sandboxes',
           icon: 'lucide:box',
         },
-        { label: 'Sites', href: '/sites', icon: 'lucide:globe' },
+        { label: 'Sites', href: '/sites', inlineActions: true, icon: 'lucide:globe' },
         {
           label: 'Storage',
           href: '/storage/overview',
+          inlineActions: true,
           icon: 'lucide:hard-drive',
         },
       ],
@@ -283,6 +284,7 @@ export function buildProducts(f: ProductFlags): {
       {
         label: 'Members',
         href: '/settings/members',
+        inlineActions: true,
         icon: 'ph:users-bold',
         badge: b.team,
       },
@@ -291,6 +293,7 @@ export function buildProducts(f: ProductFlags): {
             {
               label: 'Billing',
               href: '/settings/billing',
+              inlineActions: true,
               icon: 'stash:billing-info-duotone',
             },
           ]
@@ -298,11 +301,13 @@ export function buildProducts(f: ProductFlags): {
       {
         label: 'License',
         href: '/license/status-and-usage',
+        inlineActions: true,
         icon: 'lucide:shield-check',
       },
       {
         label: 'SSH keys',
         href: '/settings/ssh-keys',
+        inlineActions: true,
         icon: 'heroicons:key',
         badge: b.sshKeys,
       },
@@ -331,6 +336,7 @@ export function buildProducts(f: ProductFlags): {
       {
         label: 'Events',
         href: '/settings/events',
+        inlineActions: true,
         icon: 'solar:list-outline',
         badge: b.auditLogs,
       },
@@ -397,6 +403,8 @@ export function productForPath(
 const UNLISTED_PRODUCT_PAGES: ProductPage[] = [
   { label: 'Prompts', href: '/evaluations/prompts-library', exact: true, inlineActions: true, icon: 'solar:library-line-duotone' },
   { label: 'Instances', href: '/deployments/troopers', exact: true, inlineActions: true, icon: 'lucide:server' },
+  { label: 'Team', href: '/settings/team', exact: true, inlineActions: true, icon: 'lucide:users' },
+  { label: 'Config', href: '/vault/config', exact: true, inlineActions: true, icon: 'lucide:file-code' },
   { label: 'Playground', href: '/evaluations/playground', exact: true, inlineActions: true, icon: 'lucide:play' },
 ]
 

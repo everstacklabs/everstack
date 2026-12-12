@@ -16,7 +16,7 @@ import { ui } from '@everstack/ui'
 import { ROW_DIVIDER, SkelRows } from '@everstack/ui/rows'
 import { cn } from '@everstack/utils/functions/cn'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
-import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { RowMenu, RowMenuItem } from '@/components/layout/shell/row-menu'
 import { PrimaryAction } from '@/components/layout/shell/toolbar-controls'
 import { replayMask } from '@/lib/replay-privacy'
@@ -69,15 +69,16 @@ function MembersSettingsPage() {
 
   return (
     <div className="flex h-full w-full flex-col">
-      <PageToolbar>
-        <span className="ml-auto" />
-        {addMember && (
-          <Button variant="outline" className="h-7" onClick={addMember}>
-            Add member
-          </Button>
-        )}
-        {canInvite && <PrimaryAction label="Invite member" className="h-7" onClick={() => setInviting(true)} />}
-      </PageToolbar>
+      <PageTabsTrailing>
+        <div className="flex items-center gap-1.5 empty:hidden max-sm:gap-0.5" {...replayMask}>
+          {addMember && (
+            <Button variant="outline" className="h-7" onClick={addMember}>
+              Add member
+            </Button>
+          )}
+          {canInvite && <PrimaryAction label="Invite member" className="h-7" onClick={() => setInviting(true)} />}
+        </div>
+      </PageTabsTrailing>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         {isLoading ? (
