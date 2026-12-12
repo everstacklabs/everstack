@@ -27,7 +27,7 @@ import { AlertSeverity, NotificationTargetType, type AlertRule, type Notificatio
 import { cn } from '@/lib/utils'
 import { rulesForNewDestination } from './alert-routing'
 import { MIN_SEVERITY_OPTIONS, joinNames, plural } from './parts'
-import { TestResultLine, testEffect, useSendTest, type TestResult } from './destination-test'
+import { TestResultLine, testEffect, testErrorMessage, useSendTest, type TestResult } from './destination-test'
 import { toRoutingRule, toRoutingTarget, useRuleLinker } from './use-alert-routing'
 import type { RuleLinkResult } from './routing-writes'
 
@@ -47,6 +47,11 @@ const DRAFT_TESTABLE = new Set<number>([
 ])
 
 type RuleChoice = 'unrouted' | 'all' | 'none'
+
+/** "Webhook URL" as it reads mid-sentence: "webhook URL". */
+function fieldPhrase(field: string) {
+  return field.charAt(0).toLowerCase() + field.slice(1)
+}
 
 export function AddDestinationPanel({ initialKind, rules, targets, onClose }: {
   initialKind?: number
@@ -125,7 +130,7 @@ function DraftForm({ initialKind, rules, targets, onClose, onSaved }: {
       { draftType: kind as NotificationTargetType, destinationCredential: credential.trim() },
       {
         onSuccess: (r) => setTest({ ok: r.success, message: r.message, at: new Date() }),
-        onError: (e) => setTest({ ok: false, message: cleanErrorMessage(e), at: new Date() }),
+        onError: (e) => setTest({ ok: false, failed: true, message: testErrorMessage(e), at: new Date() }),
       },
     )
   }
@@ -306,7 +311,7 @@ function DraftForm({ initialKind, rules, targets, onClose, onSaved }: {
                     aria-checked={minSeverity === o.value}
                     onClick={() => setMinSeverity(o.value)}
                     className={cn(
-                      'h-7 rounded px-2 text-[13px] text-brand-main-300 outline-none hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]',
+                      'h-7 truncate whitespace-nowrap rounded px-1 text-xs text-brand-main-300 outline-none hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]',
                       minSeverity === o.value && 'bg-[var(--es-press)] font-medium text-brand-main-50 shadow-[inset_0_0_0_0.5px_var(--es-edge-strong)]',
                     )}
                   >
@@ -354,14 +359,14 @@ function DraftForm({ initialKind, rules, targets, onClose, onSaved }: {
                     <span className="text-xs text-brand-main-400">{testEffect(kind)}</span>
                   </div>
                   <TestResultLine result={test} kind={provider.label} />
-                  {testFailed && <p className="text-xs text-brand-main-400">Check the {provider.field.toLowerCase()} and try again. Your choices above are kept.</p>}
+                  {testFailed && <p className="text-xs text-brand-main-400">Check the {fieldPhrase(provider.field)} and try again. Your choices above are kept.</p>}
                 </>
               ) : (
                 <p className="text-xs text-brand-main-400">
                   {grant
                     ? 'A Slack channel authorized this way can be tested once the destination is saved.'
                     : native
-                      ? `Enter the ${provider.field.toLowerCase()} to send a test before saving.`
+                      ? `Enter the ${fieldPhrase(provider.field)} to send a test before saving.`
                       : `${provider.label} tests run from the saved destination. Add it first, then send a test.`}
                 </p>
               )}

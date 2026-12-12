@@ -73,7 +73,7 @@ export function useGitHubReturn(installationId: number | undefined, setupAction:
         const installation = await link.mutateAsync({ installationId: id })
         setState({ kind: 'linked', installationId: id, installation })
       } catch (error) {
-        setState({ kind: 'failed', installationId: id, message: cleanErrorMessage(error) })
+        setState({ kind: 'failed', installationId: id, message: cleanErrorMessage(error).replace(/^linkGitHubInstallation:\s*/, '') })
       }
     },
     [link],

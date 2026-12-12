@@ -49,13 +49,13 @@ export function Row({ lead, count, children, meta, findings }: {
 }) {
   return (
     <div className="border-t border-[var(--es-edge)] px-4 py-2.5 md:px-6">
-      <div className="grid grid-cols-[1fr_auto] items-center gap-x-4 gap-y-1.5 md:grid-cols-[minmax(0,220px)_88px_minmax(0,1fr)_auto]">
+      <div className="grid grid-cols-[1fr_auto] items-center gap-x-4 gap-y-1.5 md:grid-cols-[minmax(0,252px)_88px_minmax(0,1fr)_auto]">
         <div className="min-w-0 text-[13px] font-medium text-brand-main-50">{lead}</div>
         <div className="text-[13px] text-brand-main-400 max-md:text-right">{count}</div>
         <div className="col-span-2 flex min-w-0 flex-wrap items-center gap-1.5 md:col-span-1">{children}</div>
         <div className="col-span-2 text-xs text-brand-main-400 md:col-span-1 md:text-right">{meta}</div>
       </div>
-      {findings && <div className="mt-2 space-y-2 md:ml-[calc(220px+88px+2rem)]">{findings}</div>}
+      {findings && <div className="mt-2 space-y-2 md:ml-[calc(252px+88px+2rem)]">{findings}</div>}
     </div>
   )
 }
@@ -69,11 +69,11 @@ export function Finding({ children, note, actions, tone = 'warn' }: {
 }) {
   const icon = tone === 'warn' ? 'lucide:triangle-alert' : tone === 'ok' ? 'lucide:check' : 'lucide:info'
   return (
-    <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
       <Iconify.Icon
         icon={icon}
         aria-hidden
-        className={cn('mt-0.5 size-4 shrink-0', tone === 'warn' ? 'text-warning' : tone === 'ok' ? 'text-success' : 'text-brand-main-400')}
+        className={cn('size-4 shrink-0 self-start mt-0.5', tone === 'warn' ? 'text-warning' : tone === 'ok' ? 'text-success' : 'text-brand-main-400')}
       />
       <div className="min-w-0 flex-1 basis-60 text-[13px] text-brand-main-200">
         <p>{children}</p>

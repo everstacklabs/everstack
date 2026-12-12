@@ -95,7 +95,7 @@ function AlertsError({ error, onRetry, retrying }: { error: unknown; onRetry: ()
       <div role="alert" className="flex flex-wrap items-center gap-3 border-t border-[var(--es-edge)] px-4 py-3 md:px-6">
         <Iconify.Icon icon="lucide:circle-alert" aria-hidden className="size-4 shrink-0 text-danger" />
         <p className="min-w-0 flex-1 basis-60 text-[13px] text-brand-main-200">
-          The alerts service didn’t answer, so this view is missing. Rules and destinations are unchanged. <span className="text-brand-main-400">{cleanErrorMessage(error)}</span>
+          The alerts service didn’t answer, so this view can’t show where alerts go. <span className="text-brand-main-400">{cleanErrorMessage(error)}</span>
         </p>
         <Button variant="outline" size="sm" disabled={retrying} onClick={onRetry}>
           <Iconify.Icon icon="lucide:refresh-cw" aria-hidden className={cn('size-3.5', retrying && 'animate-spin')} />
@@ -383,7 +383,7 @@ function GapView({ gap, ctx }: { gap: Gap; ctx: RowContext }) {
   const fixButton = (fix: Suggestion | undefined, verb: 'Send to' | 'Also send to') =>
     fix ? (
       <Button size="sm" variant="outline" disabled={pending} onClick={() => void send(fix)}>
-        {pending ? 'Linking…' : <>{verb} <span data-ph-mask="">{fix.target.name}</span></>}
+        {pending ? 'Linking…' : <span>{verb} <span data-ph-mask="">{fix.target.name}</span></span>}
       </Button>
     ) : (
       <Button size="sm" variant="outline" onClick={ctx.onAdd}>Add destination</Button>
@@ -413,7 +413,7 @@ function GapView({ gap, ctx }: { gap: Gap; ctx: RowContext }) {
         actions={
           gap.turnOn ? (
             <Button size="sm" variant="outline" disabled={pending} onClick={() => void turnOn(gap.turnOn!)}>
-              {pending ? 'Turning on…' : <>Turn on <span data-ph-mask="">{gap.turnOn.name}</span></>}
+              {pending ? 'Turning on…' : <span>Turn on <span data-ph-mask="">{gap.turnOn.name}</span></span>}
             </Button>
           ) : (
             fixButton(gap.fix, 'Also send to')
