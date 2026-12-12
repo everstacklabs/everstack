@@ -19,6 +19,7 @@ import {
   evaluationTextareaClass,
 } from './evaluation-form'
 import { PlanLimitNotice } from '@/components/billing/plan-limit-notice'
+import { SlidingTabsList, SEGMENTED_LIST_CLASS } from '@/components/layout/shell/sliding-tabs'
 import { isPlanLimitError } from '@/lib/plan-limit-error'
 
 const {
@@ -28,8 +29,15 @@ const {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  Tabs,
+  TabsTrigger,
   Textarea,
 } = ui
+
+/** The raised card the console's pages use. */
+const CARD = 'es-raised rounded-[10px]'
+/** A quiet inset inside a card: the run preview's fields. */
+const INSET = 'rounded-md border border-[var(--es-edge)] bg-[var(--es-control-bg)] p-3'
 
 const EVAL_RUNS_DOCS_URL =
   'https://docs.everstack.ai/getting-started/evaluations/running-evals/'
@@ -193,11 +201,11 @@ export function CreateEvalRunPage() {
   }
 
   return (
-    <div className="flex h-full w-full justify-center overflow-y-auto px-6 py-8 scrollbar-macos">
-      <div className="grid w-full max-w-6xl gap-4 lg:grid-cols-[minmax(0,1.08fr)_minmax(360px,0.92fr)]">
-        <section className="rounded border border-brand-main-700 bg-brand-main-950">
-          <div className="border-b border-brand-main-700 px-5 py-4">
-            <h3 className="text-sm font-semibold text-white light:text-brand-main-50">
+    <div className="h-full w-full overflow-y-auto p-4 pb-10 scrollbar-macos md:p-6">
+      <div className="mx-auto grid w-full max-w-6xl gap-4 lg:grid-cols-[minmax(0,1.08fr)_minmax(360px,0.92fr)]">
+        <section className={CARD}>
+          <div className="border-b border-[var(--es-edge)] px-5 py-4">
+            <h3 className="text-sm font-semibold text-brand-main-50">
               Create evaluation run
             </h3>
           </div>
@@ -262,14 +270,14 @@ export function CreateEvalRunPage() {
                 className={`${evaluationPanelClass} max-h-40 space-y-1 overflow-y-auto p-3`}
               >
                 {!scoreConfigs || scoreConfigs.length === 0 ? (
-                  <p className="text-sm text-white/45 light:text-black/45">
+                  <p className="text-sm text-brand-main-300">
                     No score configs available. Create some first.
                   </p>
                 ) : (
                   scoreConfigs.map((scoreConfig: any) => (
                     <label
                       key={scoreConfig.id}
-                      className="flex cursor-pointer items-center gap-2 py-1 text-sm text-zinc-300 hover:text-white light:text-zinc-700 light:hover:text-brand-main-50"
+                      className="flex cursor-pointer items-center gap-2 py-1 text-sm text-brand-main-100 hover:text-brand-main-50"
                     >
                       <input
                         type="checkbox"
@@ -280,7 +288,7 @@ export function CreateEvalRunPage() {
                       <span className="min-w-0 flex-1 truncate">
                         {scoreConfig.name}
                       </span>
-                      <span className="shrink-0 text-xs text-white/35 light:text-black/40">
+                      <span className="shrink-0 text-xs text-brand-main-400">
                         {scoreConfig.dataType}
                       </span>
                     </label>
@@ -351,7 +359,7 @@ export function CreateEvalRunPage() {
               )}
 
               <div className="space-y-3">
-                <label className="flex items-center gap-2 text-sm text-white light:text-brand-main-50">
+                <label className="flex items-center gap-2 text-sm text-brand-main-50">
                   <input
                     type="checkbox"
                     checked={retrievalEnabled}
@@ -363,7 +371,7 @@ export function CreateEvalRunPage() {
                   Context retrieval
                 </label>
                 {retrievalEnabled && (
-                  <div className="space-y-4 border-l border-brand-main-700/70 pl-4 light:border-black/10">
+                  <div className="space-y-4 border-l border-[var(--es-edge)] pl-4">
                     <EvaluationField label="Vector collection IDs">
                       <Input
                         placeholder="collection-id-1, collection-id-2"
@@ -383,7 +391,7 @@ export function CreateEvalRunPage() {
                         className={`${evaluationInputClass} w-24`}
                       />
                     </EvaluationField>
-                    <label className="flex items-center gap-2 text-sm text-white/80 light:text-black/80">
+                    <label className="flex items-center gap-2 text-sm text-brand-main-100">
                       <input
                         type="checkbox"
                         checked={retrievalIncludeTrace}
@@ -399,7 +407,7 @@ export function CreateEvalRunPage() {
               </div>
             </EvaluationDisclosure>
 
-            <div className="flex items-center justify-between gap-3 border-t border-brand-main-700 pt-5">
+            <div className="flex items-center justify-between gap-3 border-t border-[var(--es-edge)] pt-5">
               <Button
                 type="button"
                 variant="outline"
@@ -420,27 +428,27 @@ export function CreateEvalRunPage() {
         </section>
 
         <aside className="flex flex-col gap-4">
-          <section className="rounded border border-brand-main-700 bg-brand-main-950 p-5">
+          <section className={`${CARD} p-5`}>
             <div className="mb-4 flex items-center gap-2">
-              <Flag className="h-4 w-4 text-brand-secondary-300 light:text-brand-secondary-700" />
-              <h3 className="text-sm font-semibold text-white light:text-brand-main-50">
+              <Flag className="h-4 w-4 text-brand-main-300" />
+              <h3 className="text-sm font-semibold text-brand-main-50">
                 Run preview
               </h3>
             </div>
             <div className="grid gap-3 text-xs">
-              <div className="rounded border border-brand-main-700 bg-brand-main-900 p-3 light:bg-white">
-                <div className="mb-1 text-white/35 light:text-black/40">
+              <div className={INSET}>
+                <div className="mb-1 text-brand-main-400">
                   Dataset
                 </div>
-                <div className="flex min-w-0 items-center gap-2 text-white light:text-brand-main-50">
-                  <Database className="h-3.5 w-3.5 shrink-0 text-brand-secondary-300 light:text-brand-secondary-700" />
+                <div className="flex min-w-0 items-center gap-2 text-brand-main-50">
+                  <Database className="h-3.5 w-3.5 shrink-0 text-brand-main-300" />
                   <span className="truncate">
                     {selectedDataset?.name ?? 'No dataset selected'}
                   </span>
                 </div>
               </div>
-              <div className="rounded border border-brand-main-700 bg-brand-main-900 p-3 light:bg-white">
-                <div className="mb-2 text-white/35 light:text-black/40">
+              <div className={INSET}>
+                <div className="mb-2 text-brand-main-400">
                   Scorers
                 </div>
                 {selectedScorerConfigs.length > 0 ? (
@@ -448,14 +456,14 @@ export function CreateEvalRunPage() {
                     {selectedScorerConfigs.map((scoreConfig: any) => (
                       <span
                         key={scoreConfig.id}
-                        className="rounded bg-brand-main-700 px-2 py-1 text-white/70 light:bg-brand-main-100 light:text-brand-main-800"
+                        className="rounded border border-[var(--es-edge)] bg-[var(--es-hover)] px-2 py-1 text-brand-main-100"
                       >
                         {scoreConfig.name}
                       </span>
                     ))}
                   </div>
                 ) : (
-                  <div className="text-white/45 light:text-black/45">
+                  <div className="text-brand-main-300">
                     No scorers selected
                   </div>
                 )}
@@ -463,24 +471,21 @@ export function CreateEvalRunPage() {
             </div>
           </section>
 
-          <section className="flex min-h-0 flex-col rounded border border-brand-main-700 bg-brand-main-950">
-            <div className="flex items-center justify-between gap-3 border-b border-brand-main-700 px-4 py-3">
+          <section className={`${CARD} flex min-h-0 flex-col`}>
+            <div className="flex items-center justify-between gap-3 border-b border-[var(--es-edge)] px-4 py-3">
               <div className="flex min-w-0 items-center gap-2">
-                <Code2 className="h-3.5 w-3.5 text-brand-secondary-300 light:text-brand-secondary-700" />
-                <span className="truncate text-xs font-medium text-white light:text-brand-main-50">
+                <Code2 className="h-3.5 w-3.5 text-brand-main-300" />
+                <span className="truncate text-xs font-medium text-brand-main-50">
                   SDK example
                 </span>
               </div>
               <div className="flex items-center gap-2">
-                <a
-                  href={EVAL_RUNS_DOCS_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex h-7 items-center gap-1 rounded border border-brand-main-700 px-2 text-xs text-brand-main-200 transition-colors hover:border-brand-main-500 hover:text-white light:hover:text-brand-main-50"
-                >
-                  <ExternalLink className="h-3 w-3" />
-                  Docs
-                </a>
+                <Button variant="outline" asChild>
+                  <a href={EVAL_RUNS_DOCS_URL} target="_blank" rel="noopener noreferrer">
+                    <ExternalLink className="h-3 w-3" />
+                    Docs
+                  </a>
+                </Button>
                 <Button variant="outline" onClick={copySdkExample}>
                   <Copy className="h-3 w-3" />
                   Copy
@@ -488,23 +493,16 @@ export function CreateEvalRunPage() {
               </div>
             </div>
             <div className="space-y-4 p-4">
-              <div className="flex rounded border border-brand-main-700 bg-brand-main-900 p-0.5 light:bg-white">
-                {sdkExamples.map((example) => (
-                  <button
-                    key={example.id}
-                    type="button"
-                    onClick={() => setSelectedSdk(example.id)}
-                    className={`flex-1 rounded px-2 py-1 text-xs font-medium transition-colors ${
-                      selectedSdk === example.id
-                        ? 'bg-brand-main-700 text-white light:text-brand-main-50'
-                        : 'text-brand-main-300 hover:text-white light:hover:text-brand-main-50'
-                    }`}
-                  >
-                    {example.label}
-                  </button>
-                ))}
-              </div>
-              <pre className="max-h-[260px] overflow-auto rounded border border-brand-main-700 bg-brand-main-900 p-4 text-xs leading-relaxed text-brand-main-200 light:bg-white">
+              <Tabs value={selectedSdk} onValueChange={(value) => setSelectedSdk(value as EvalRunSdkExample['id'])}>
+                <SlidingTabsList className={`${SEGMENTED_LIST_CLASS} grid w-full grid-cols-3`}>
+                  {sdkExamples.map((example) => (
+                    <TabsTrigger key={example.id} value={example.id} className="py-1 text-xs transition-colors">
+                      {example.label}
+                    </TabsTrigger>
+                  ))}
+                </SlidingTabsList>
+              </Tabs>
+              <pre className="max-h-[260px] overflow-auto rounded-md border border-[var(--es-edge)] bg-[var(--es-control-bg)] p-4 text-xs leading-relaxed text-brand-main-200">
                 <code className={`language-${selectedExample.language}`}>
                   {selectedExample.code}
                 </code>

@@ -54,6 +54,7 @@ func TestDirectSandboxHandlersRequireOwnership(t *testing.T) {
 		"sandboxFSDeleteHandler":            false,
 		"sandboxFSMoveHandler":              false,
 		"sandboxFSPermissionsHandler":       false,
+		"sandboxAppHandler":                 false,
 		"sandboxProcessSessionsHandler":     false,
 		"sandboxProcessSessionHandler":      false,
 		"sandboxProcessExecHandler":         false,

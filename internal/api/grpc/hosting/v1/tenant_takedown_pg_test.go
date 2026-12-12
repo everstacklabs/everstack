@@ -18,7 +18,7 @@ const (
 func takedownScratch(t *testing.T) *Server {
 	t.Helper()
 	db := pgscratch.New(t, "hosting_takedown")
-	for _, glob := range []string{"hosting_sites_init_*", "hosting_moderation_*"} {
+	for _, glob := range []string{"hosting_sites_init_*", "hosting_moderation_*", "hosting_cleanup_*", "hosting_versions_*"} {
 		matches, _ := filepath.Glob(filepath.Join("..", "..", "..", "..", "database", "migrations", "sql", "postgres", glob, "up.sql"))
 		if len(matches) != 1 {
 			t.Fatalf("migration %s: found %v", glob, matches)

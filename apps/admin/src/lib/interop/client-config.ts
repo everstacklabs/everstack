@@ -1,3 +1,5 @@
+import { getApiBaseUrl } from '@/lib/api-url'
+
 // Builders for the copy-paste configs that connect external clients (Claude
 // Desktop, Cursor, Google ADK) to Everstack's MCP server. Pure functions — the
 // endpoint URL is derived from the admin's own origin (the /mcp endpoint is on
@@ -63,12 +65,11 @@ export function buildMcpClientConfig(client: McpClient, url: string, apiKey: str
 
 /** Agent Card URL for a published A2A agent. */
 export function a2aAgentCardUrl(agentId: string): string {
-    const origin = typeof window === 'undefined' ? '' : window.location.origin
-    return `${origin}/a2a/agents/${agentId}/.well-known/agent.json`
+    return `${a2aEndpointUrl(agentId)}/.well-known/agent.json`
 }
 
 /** A2A service endpoint for a published agent. */
 export function a2aEndpointUrl(agentId: string): string {
-    const origin = typeof window === 'undefined' ? '' : window.location.origin
-    return `${origin}/a2a/agents/${agentId}`
+    const path = `${getApiBaseUrl()}/a2a/agents/${encodeURIComponent(agentId)}`
+    return typeof window === 'undefined' ? path : new URL(path, window.location.origin).href
 }

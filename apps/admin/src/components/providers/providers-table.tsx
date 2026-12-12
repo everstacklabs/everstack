@@ -1,233 +1,217 @@
-import { ResponsiveTable, type ColumnConfig, type RowAction } from '@/ui/table'
-import dayjs from 'dayjs'
-import { type ProviderStatus } from '@/server/providers'
+import { Button } from '@everstack/ui/components'
+import { ChevronRight } from 'lucide-react'
+import { OverflowMenu } from '@/components/layout/shell/toolbar-controls'
+import { replayMask } from '@/lib/replay-privacy'
+import type { ProviderStatus } from '@/server/providers'
+import { catalogMatches } from './catalog-search'
 import { ProviderDisplay } from './provider-icon'
-import { ui } from '@everstack/ui'
-import { Iconify } from '@everstack/ui/icons'
-import { useProviderAPIKeys } from '@/hooks/vault'
-import { cn } from '@everstack/utils/functions/cn'
-import LocalizedFormat from 'dayjs/plugin/localizedFormat'
 
-dayjs.extend(LocalizedFormat)
-
-const { Badge } = ui
+export type ProviderView = 'connection' | 'models' | 'parameters'
 
 interface ProvidersTableProps {
+    query?: string
     providers: ProviderStatus[]
-    onConfigure: (providerName: string) => void
-    onToggle: (providerName: string, isActive: boolean) => void
-    onDelete: (providerName: string) => void
-    onToggleDefault: (providerName: string, setAsDefault: boolean) => void
+    onConfigure: (name: string, view: ProviderView) => void
+    onToggle: (name: string, active: boolean) => void
+    onDelete: (name: string) => void
+    onToggleDefault: (name: string, makeDefault: boolean) => void
     isConfiguredTable?: boolean
+    busy?: boolean
+    canUnsetDefault?: boolean
+    filtered?: boolean
 }
+
+export function providerHost(url = '') {
+    // A custom endpoint can include credentials or query parameters. Only display its hostname.
+    try {
+        return new URL(url).host
+    } catch {
+        return ''
+    }
+}
+
+const sub = 'mt-0.5 block truncate text-xs font-normal text-brand-main-300'
+const heading = 'text-xs font-medium text-brand-main-300'
 
 export function ProvidersTable({
     providers,
+    query = '',
     onConfigure,
     onToggle,
     onDelete,
     onToggleDefault,
-    isConfiguredTable = false
+    isConfiguredTable,
+    busy,
+    canUnsetDefault,
+    filtered,
 }: ProvidersTableProps) {
+    const enabled = providers.filter((p) => p.isActive)
+    const fallback = enabled.find((p) => p.configuration?.customSettings.default === 'true')
+    const groups = isConfiguredTable
+        ? [
+              { label: 'Enabled', items: enabled },
+              { label: 'Disabled', items: providers.filter((p) => !p.isActive) },
+          ]
+        : [{ label: '', items: providers }]
 
-    const columns: ColumnConfig<ProviderStatus>[] = [
-        {
-            id: 'provider',
-            header: 'Provider',
-            width: 280,
-            minWidth: 250,
-            resizable: false,
-            render: (provider) => (
-                <div className="flex items-center gap-3">
-                    <div className={cn(
-                        'p-1.5 rounded-md flex-shrink-0',
-                        provider.isActive ? 'bg-brand-secondary-500/10' : 'bg-brand-main-800'
-                    )}>
-                        <ProviderDisplay
-                            providerName={provider.catalog?.name || ''}
-                            isActive={provider.isActive}
-                            useImage={true}
-                        />
-                    </div>
-                    <div className="flex flex-col min-w-0">
-                        <span className="text-sm font-medium text-brand-main-50 truncate">
-                            {provider.catalog?.displayName}
-                        </span>
-                        <div className="flex items-center gap-2">
-                            <span className="text-xs text-brand-main-400 truncate">
-                                {provider.catalog?.name}
-                            </span>
-                        </div>
-                    </div>
-                </div>
-            )
-        },
-        ...(isConfiguredTable ? [
-            {
-                id: 'status',
-                header: 'Status',
-                resizable: false,
-                width: 140,
-                minWidth: 120,
-                render: (provider: ProviderStatus) => {
-                    const isDefault = provider.configuration?.customSettings?.default === 'true'
-                    return (
-                        <div className="flex items-center gap-2 flex-wrap">
-                            {isDefault && (
-                                <Badge className="text-xs rounded-sm px-1.5 py-0.5 bg-info-surface-strong text-info border border-info-border">
-                                    Default
-                                </Badge>
-                            )}
-                            <Badge variant={provider.isActive ? "active" : "secondary"} className="text-xs rounded-sm px-1.5 py-0.5 border-brand-main-400">
-                                {provider.isActive ? 'Active' : 'Inactive'}
-                            </Badge>
-                        </div>
-                    )
-                }
-            },
-            {
-                id: 'apiKeys',
-                header: 'API Keys',
-                resizable: false,
-                width: 120,
-                minWidth: 100,
-                render: (provider: ProviderStatus) => <APIKeysCell provider={provider} />
-            },
-            {
-                id: 'configuredAt',
-                header: 'Configured At',
-                resizable: false,
-                width: 150,
-                minWidth: 130,
-                render: (provider: ProviderStatus) => {
-                    const date = provider.configuration?.createdAt
-                    if (!date) return <span className="text-brand-main-450 text-xs">-</span>
-                    return (
-                        <span className="text-sm text-brand-main-200">
-                            {dayjs(date).format('MMM D, YYYY')}
-                        </span>
-                    )
-                }
-            },
-            {
-                id: 'lastUsedAt',
-                header: 'Last Used At',
-                resizable: false,
-                width: 160,
-                minWidth: 140,
-                render: (provider: ProviderStatus) => {
-                    const date = (provider as any).lastUsedAt || provider.configuration?.lastUsedAt
-                    if (!date) return <span className="text-brand-main-450 text-xs">-</span>
-                    return (
-                        <span className="text-sm text-brand-main-200">
-                            {dayjs(date).format('MMM D, YYYY LT')}
-                        </span>
-                    )
-                }
-            }
-        ] : []),
-        {
-            id: 'models',
-            header: 'Models',
-            resizable: false,
-            width: 140,
-            minWidth: 120,
-            render: (provider) => (
-                <span className="text-sm text-brand-main-200">
-                    {isConfiguredTable
-                        ? `${provider.configuredModelsCount} enabled`
-                        : `${provider.availableModelsCount} available`
-                    }
-                </span>
-            )
-        },
-        {
-            id: 'baseUrl',
-            header: 'Base URL',
-            resizable: false,
-            width: 200,
-            minWidth: 150,
-            render: (provider) => {
-                const baseUrl = provider.configuration?.customBaseUrl || provider.catalog?.baseUrl
-                if (!baseUrl) return <span className="text-brand-main-450 text-xs">-</span>
-                return (
-                    <span className="text-xs text-brand-main-400 truncate block max-w-[200px]">
-                        {baseUrl}
+    return (
+        <div {...replayMask}>
+            <div className="es-rule-b flex items-center justify-between gap-3 px-4 py-4 text-sm text-brand-main-100">
+                {query ? (
+                    <span>
+                        {providers.length} {providers.length === 1 ? 'provider matches' : 'providers match'} “{query}”.
                     </span>
-                )
-            }
-        }
-    ]
-
-    const rowActions: RowAction<ProviderStatus>[] = [
-        {
-            label: isConfiguredTable ? 'Configure' : 'Set Up',
-            icon: <Iconify.Icon icon="heroicons:cog-6-tooth" className="w-4 h-4" />,
-            onClick: (provider) => onConfigure(provider.catalog?.name || '')
-        },
-        ...(isConfiguredTable ? [
-            {
-                label: 'Set as Default',
-                icon: <Iconify.Icon icon="heroicons:star" className="w-4 h-4" />,
-                onClick: (provider: ProviderStatus) => onToggleDefault(provider.catalog?.name || '', true),
-                disabled: (provider: ProviderStatus) => !provider.isActive || provider.configuration?.customSettings?.default === 'true'
-            },
-            {
-                label: 'Unset Default',
-                icon: <Iconify.Icon icon="heroicons:star-solid" className="w-4 h-4" />,
-                onClick: (provider: ProviderStatus) => onToggleDefault(provider.catalog?.name || '', false),
-                disabled: (provider: ProviderStatus) => provider.configuration?.customSettings?.default !== 'true'
-            },
-            {
-                label: 'Enable',
-                icon: <Iconify.Icon icon="heroicons:eye" className="w-4 h-4" />,
-                onClick: (provider: ProviderStatus) => onToggle(provider.catalog?.name || '', true),
-                disabled: (provider: ProviderStatus) => provider.isActive
-            },
-            {
-                label: 'Disable',
-                icon: <Iconify.Icon icon="heroicons:eye-slash" className="w-4 h-4" />,
-                onClick: (provider: ProviderStatus) => onToggle(provider.catalog?.name || '', false),
-                disabled: (provider: ProviderStatus) => !provider.isActive
-            },
-            {
-                label: 'Delete',
-                icon: <Iconify.Icon icon="heroicons:trash" className="w-4 h-4" />,
-                variant: 'destructive' as const,
-                onClick: (provider: ProviderStatus) => onDelete(provider.catalog?.name || '')
-            }
-        ] : [])
-    ]
-
-    return (
-        <div className="w-full border-y border-brand-main-600 overflow-hidden bg-brand-main-900/20">
-            <ResponsiveTable
-                columns={columns}
-                data={providers}
-                rowActions={rowActions}
-                enableResizing={false}
-                minTableWidth="100%"
-                onRowClick={(provider) => onConfigure(provider.catalog?.name || '')}
-            />
+                ) : filtered ? (
+                    <span>
+                        {providers.length} {providers.length === 1 ? 'provider matches' : 'providers match'} this
+                        filter.
+                    </span>
+                ) : isConfiguredTable ? (
+                    <span>
+                        {enabled.length} {enabled.length === 1 ? 'provider' : 'providers'} enabled.
+                        {fallback && <> {fallback.catalog?.displayName} is the default.</>}
+                    </span>
+                ) : (
+                    <span>Choose a provider or search for a model to see who offers it.</span>
+                )}
+            </div>
+            {groups.map(
+                ({ label, items }) =>
+                    items.length > 0 && (
+                        <section key={label}>
+                            {label && (
+                                <h3 className={heading + ' px-4 pt-5 pb-2'}>
+                                    {label} <span className="ml-1.5 tabular-nums">{items.length}</span>
+                                </h3>
+                            )}
+                            {items.map((p) => {
+                                const { catalog, configuration: config } = p
+                                if (!catalog) return null
+                                const name = catalog.name
+                                const isDefault = config?.customSettings.default === 'true'
+                                const alias = config?.customSettings.default_alias
+                                const defaultName = catalog.models.find((m) => m.name === alias)?.displayName || alias
+                                const endpoint = providerHost(config?.customBaseUrl || catalog.baseUrl)
+                                const matches = catalogMatches(catalog.models, query)
+                                const matched = query && matches[0]
+                                const count = isConfiguredTable ? p.configuredModelsCount : matches.length
+                                const sample = matched || (!isConfiguredTable && matches[0])
+                                const open = (view: ProviderView) => onConfigure(name, view)
+                                const blurb = sample
+                                    ? sample.displayName || sample.name
+                                    : isConfiguredTable
+                                      ? defaultName || 'No default model'
+                                      : 'Discover models'
+                                return (
+                                    <div
+                                        className="es-rule-b flex min-w-0 items-center gap-2 px-4 py-3 text-[13px] text-brand-main-100 hover:bg-[var(--es-hover)] md:gap-4"
+                                        key={name}
+                                    >
+                                        <button
+                                            className="flex min-w-0 flex-[1.15] items-center gap-3 text-left"
+                                            onClick={() => open(matched ? 'models' : 'connection')}
+                                        >
+                                            <span className="grid size-8 shrink-0 place-items-center">
+                                                <ProviderDisplay providerName={name} isActive={p.isActive} size="lg" />
+                                            </span>
+                                            <span className="min-w-0">
+                                                <span className="block truncate text-sm font-medium text-brand-main-50">
+                                                    {catalog.displayName || name}
+                                                </span>
+                                                <span className={sub}>
+                                                    {isDefault
+                                                        ? 'Default provider'
+                                                        : p.isConfigured && !isConfiguredTable
+                                                          ? p.isActive
+                                                              ? 'Connected'
+                                                              : 'Disabled'
+                                                          : endpoint || name}
+                                                </span>
+                                                <span className={sub + ' md:hidden'}>{blurb}</span>
+                                            </span>
+                                        </button>
+                                        <button
+                                            className="hidden min-w-0 flex-1 text-left md:block"
+                                            onClick={() => open('models')}
+                                        >
+                                            <span className="block truncate">{blurb}</span>
+                                            <span className={sub}>
+                                                {sample
+                                                    ? matched
+                                                        ? sample.name
+                                                        : count + (count === 1 ? ' model' : ' models')
+                                                    : isConfiguredTable
+                                                      ? 'Default model'
+                                                      : 'Custom catalog'}
+                                                {matched && matches.length > 1 && ' +' + (matches.length - 1) + ' more'}
+                                            </span>
+                                        </button>
+                                        {isConfiguredTable ? (
+                                            <>
+                                                <Button size="sm" variant="outline" onClick={() => open('models')}>
+                                                    {count} {count === 1 ? 'model' : 'models'}
+                                                    <ChevronRight className="size-3.5" />
+                                                </Button>
+                                                <button
+                                                    className="hidden h-7 px-1 text-brand-main-200 hover:text-brand-main-50 sm:block"
+                                                    onClick={() => open('connection')}
+                                                >
+                                                    Keys
+                                                </button>
+                                                <OverflowMenu
+                                                    label="Provider actions"
+                                                    actions={[
+                                                        {
+                                                            key: 'connection',
+                                                            label: 'Connection and keys',
+                                                            onSelect: () => open('connection'),
+                                                        },
+                                                        {
+                                                            key: 'parameters',
+                                                            label: 'Parameters',
+                                                            onSelect: () => open('parameters'),
+                                                        },
+                                                        {
+                                                            key: 'default',
+                                                            label: isDefault ? 'Unset default' : 'Make default',
+                                                            onSelect: () => onToggleDefault(name, !isDefault),
+                                                            disabled:
+                                                                busy || !p.isActive || (isDefault && !canUnsetDefault),
+                                                        },
+                                                        {
+                                                            key: 'power',
+                                                            label: p.isActive ? 'Disable provider' : 'Enable provider',
+                                                            onSelect: () => onToggle(name, !p.isActive),
+                                                            disabled: busy,
+                                                        },
+                                                        'separator',
+                                                        {
+                                                            key: 'delete',
+                                                            label: 'Delete configuration',
+                                                            onSelect: () => onDelete(name),
+                                                            disabled: busy,
+                                                        },
+                                                    ]}
+                                                />
+                                            </>
+                                        ) : (
+                                            <Button
+                                                size="sm"
+                                                variant="outline"
+                                                onClick={() =>
+                                                    open(p.isConfigured || matched ? 'models' : 'connection')
+                                                }
+                                            >
+                                                {p.isConfigured ? 'Manage models' : 'Set up'}
+                                                <ChevronRight className="size-3.5" />
+                                            </Button>
+                                        )}
+                                    </div>
+                                )
+                            })}
+                        </section>
+                    ),
+            )}
         </div>
-    )
-}
-
-function APIKeysCell({ provider }: { provider: ProviderStatus }) {
-    const { data: apiKeysData } = useProviderAPIKeys(provider.configuration?.id || '')
-    const apiKeys = apiKeysData?.keys || []
-
-    if (apiKeys.length > 0) {
-        return (
-            <Badge className="text-xs rounded-sm px-1.5 py-0.5 bg-info-surface-strong text-info border border-info-border">
-                {apiKeys.length} Keys
-            </Badge>
-        )
-    }
-
-    return (
-        <Badge variant="outline" className="text-xs rounded-sm px-1.5 py-0.5 bg-warning-surface-strong text-warning border border-warning-border">
-            No Keys
-        </Badge>
     )
 }

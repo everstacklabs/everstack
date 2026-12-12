@@ -1000,6 +1000,25 @@ func (r *Repository) SetDesiredStateWithLimit(
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if err := lockReviveSlot(ctx, tx, id, limit, scope); err != nil {
+		return err
+	}
+
+	res, err := tx.ExecContext(ctx, setDesiredStateQuery, id, desired)
+	if err != nil {
+		return fmt.Errorf("SetDesiredStateWithLimit: update: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("SetDesiredStateWithLimit: commit: %w", err)
+	}
+	return nil
+}
+
+// lockReviveSlot serializes revivals and creates for a tenant until commit.
+func lockReviveSlot(ctx context.Context, tx *sqlx.Tx, id string, limit int, scope runtimesandbox.TenantScope) error {
 	var tenantID string
 	if err := tx.GetContext(ctx, &tenantID, `SELECT tenant_id FROM sandbox_instances WHERE id = $1`, id); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -1047,16 +1066,6 @@ func (r *Repository) SetDesiredStateWithLimit(
 		}
 	}
 
-	res, err := tx.ExecContext(ctx, setDesiredStateQuery, id, desired)
-	if err != nil {
-		return fmt.Errorf("SetDesiredStateWithLimit: update: %w", err)
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrNotFound
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("SetDesiredStateWithLimit: commit: %w", err)
-	}
 	return nil
 }
 

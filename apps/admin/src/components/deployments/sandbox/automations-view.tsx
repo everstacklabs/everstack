@@ -1,19 +1,21 @@
 import { useState, type ReactNode } from 'react'
 import { ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
-import { CalendarClock, Copy, MoreHorizontal, Plus, Webhook } from 'lucide-react'
+import { CalendarClock, Copy, Plus, Webhook } from 'lucide-react'
+import { SkelRows } from '@everstack/ui/rows'
 import {
     useDeleteCron, useDeleteWebhook, useRunCronNow, useSandboxCrons, useSandboxWebhooks, useUpdateCron,
 } from '@/hooks/deployments/use-sandbox'
 import type { SandboxCron, SandboxWebhookDef } from '@/server/sandbox'
-import { QUIET_BUTTON, QUIET_ICON_BUTTON } from '@/components/layout/shell/toolbar-controls'
+import { QuietIconButton } from '@/components/layout/shell/toolbar-controls'
+import { RowMenu } from '@/components/layout/shell/row-menu'
 import { useSandboxContext } from './sandbox-context'
 import { describeCron } from './cron-schedule'
 import { CreateCronDialog } from './create-cron-dialog'
 import { CreateWebhookDialog } from './create-webhook-dialog'
 import { at, relative } from './activity-view'
 
-const { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Tooltip, TooltipProvider } = ui
+const { Button, DropdownMenuItem, TooltipProvider } = ui
 
 // Automations for one sandbox: commands it runs on a schedule (cron jobs)
 // and when something calls it (webhooks). What they did shows on Activity.
@@ -21,8 +23,7 @@ const { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMen
 // Name · when · runs · next/calls · last · actions. Phones keep name, when and actions.
 const ROW = 'grid items-center gap-x-4 px-4 grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_auto] md:grid-cols-[150px_minmax(0,1.3fr)_minmax(0,1.2fr)_110px_minmax(0,1fr)_auto]'
 const WIDE = 'hidden md:block'
-const TEXT_LINK = 'text-[13px] text-brand-main-100 underline decoration-[var(--es-edge-strong)] underline-offset-4 hover:text-brand-main-50 disabled:opacity-50'
-const ICON_TILE = 'grid shrink-0 place-items-center rounded-lg bg-[var(--es-control-bg)] text-brand-secondary-300 shadow-[var(--es-shadow-control)]'
+const ICON_TILE = 'grid shrink-0 place-items-center rounded-lg bg-[var(--es-control-bg)] text-brand-main-300 shadow-[var(--es-shadow-control)]'
 
 const KINDS = {
     cron: {
@@ -69,7 +70,7 @@ export function AutomationsView() {
                         </p>
                     )}
                     {loading ? (
-                        <p className="px-4 py-3 text-[13px] text-brand-main-400">Loading automations…</p>
+                        <SkelRows count={4} label="Loading automations" lead="none" lines={1} meta trail="icon" flush className="es-rule-b" />
                     ) : none ? (
                         <Starters onAdd={add} />
                     ) : (
@@ -154,10 +155,10 @@ function Section({ kind, count, onAdd, children }: {
                 <span className="text-xs text-brand-main-400">{lead.toLowerCase()}</span>
                 <span className="flex-1" />
                 {onAdd && (
-                    <button type="button" className={QUIET_BUTTON} onClick={() => onAdd(kind)}>
-                        <Plus aria-hidden />
+                    <Button variant="outline" size="sm" onClick={() => onAdd(kind)}>
+                        <Plus aria-hidden className="size-3.5" />
                         {add}
-                    </button>
+                    </Button>
                 )}
             </div>
             {count === 0 ? (
@@ -198,14 +199,15 @@ function CronRow({ cron }: { cron: SandboxCron }) {
                 {!cron.enabled && <span className="ml-2 text-xs text-brand-main-400">paused</span>}
             </span>
             <span className={`${WIDE} truncate font-mono text-xs text-brand-main-300`} title={cron.command}>{cron.command}</span>
-            <span className={`${WIDE} text-[13px] text-brand-main-100`}>{cron.enabled && cron.nextRunAt ? relative(cron.nextRunAt) : '—'}</span>
+            <span className={`${WIDE} text-[13px] text-brand-main-100`}>{cron.enabled && cron.nextRunAt ? relative(cron.nextRunAt) : '-'}</span>
             <span className={`${WIDE} truncate text-[13px] ${failed ? 'text-danger' : 'text-brand-main-100'}`} title={cron.lastError || undefined}>
                 {cron.lastRunAt ? (failed ? `failed ${at(cron.lastRunAt)}: ${cron.lastError}` : at(cron.lastRunAt)) : 'Not run yet'}
             </span>
             <span className="flex items-center justify-end gap-1">
-                <button
-                    type="button"
-                    className={`${TEXT_LINK} mr-1 whitespace-nowrap`}
+                <Button
+                    variant="outline"
+                    size="xs"
+                    className="mr-1 px-2"
                     disabled={runNow.isPending}
                     onClick={() => runNow.mutate(cron.id, {
                         onSuccess: () => toast.success(`Running ${cron.name}`),
@@ -213,8 +215,8 @@ function CronRow({ cron }: { cron: SandboxCron }) {
                     })}
                 >
                     {runNow.isPending ? 'Starting…' : 'Run now'}
-                </button>
-                <RowMenu label={`More for ${cron.name}`}>
+                </Button>
+                <RowMenu label="More for this schedule">
                     <DropdownMenuItem
                         onSelect={() => update.mutate({ cronId: cron.id, enabled: !cron.enabled }, {
                             onSuccess: () => toast.success(cron.enabled ? `${cron.name} paused` : `${cron.name} resumed`),
@@ -263,12 +265,8 @@ function WebhookRow({ webhook }: { webhook: SandboxWebhookDef }) {
                     : 'Not called yet'}
             </span>
             <span className="flex items-center justify-end gap-1">
-                <Tooltip content="Copy path">
-                    <button type="button" aria-label={`Copy path of ${webhook.name}`} onClick={copy} className={QUIET_ICON_BUTTON}>
-                        <Copy className="size-3.5" />
-                    </button>
-                </Tooltip>
-                <RowMenu label={`More for ${webhook.name}`}>
+                <QuietIconButton label="Copy path" icon={<Copy className="size-3.5" />} onClick={copy} />
+                <RowMenu label="More for this webhook">
                     <DropdownMenuItem
                         className="text-danger"
                         onSelect={() => remove.mutate(webhook.id, {
@@ -281,19 +279,6 @@ function WebhookRow({ webhook }: { webhook: SandboxWebhookDef }) {
                 </RowMenu>
             </span>
         </li>
-    )
-}
-
-function RowMenu({ label, children }: { label: string; children: ReactNode }) {
-    return (
-        <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-                <button type="button" aria-label={label} className={QUIET_ICON_BUTTON}>
-                    <MoreHorizontal className="size-3.5" />
-                </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-40">{children}</DropdownMenuContent>
-        </DropdownMenu>
     )
 }
 

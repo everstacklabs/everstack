@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { Icon } from '@iconify/react'
 import { ui } from '@everstack/ui'
 import { useStudioStore } from '@/stores/studio-store'
+import { QUIET_BUTTON, QuietIconButton } from '@/components/layout/shell/toolbar-controls'
+import { cn } from '@/lib/utils'
 
 const { Sheet, SheetContent, SheetHeader, SheetTitle, Input } = ui
 
@@ -25,6 +27,29 @@ function VariableRow({
     onRemove: () => void
     onBlur?: () => void
 }) {
+    return (
+        <div className="flex items-center gap-2">
+            <Input
+                value={entryKey}
+                onChange={(e) => onKeyChange(e.target.value)}
+                onBlur={onBlur}
+                placeholder="Key"
+                className="h-8 flex-1 text-[13px]"
+            />
+            <Input
+                value={value}
+                onChange={(e) => onValueChange(e.target.value)}
+                onBlur={onBlur}
+                placeholder="Value"
+                className="h-8 flex-1 text-[13px]"
+            />
+            <QuietIconButton
+                label="Remove variable"
+                icon={<Icon icon="lucide:x" className="size-4" />}
+                onClick={onRemove}
+            />
+        </div>
+    )
 }
 
 export function VariablesSheet({ open, onOpenChange }: VariablesSheetProps) {
@@ -87,10 +112,10 @@ export function VariablesSheet({ open, onOpenChange }: VariablesSheetProps) {
 
     return (
         <Sheet open={open} onOpenChange={onOpenChange}>
-            <SheetContent className="bg-brand-main-900 border-l-brand-main-500 w-full sm:max-w-sm flex flex-col">
+            <SheetContent className="w-full sm:max-w-sm flex flex-col">
                 <SheetHeader className="flex items-center space-x-2">
-                    <SheetTitle className="text-white light:text-brand-main-50 text-base font-semibold flex items-center gap-2">
-                        <Icon icon="lucide:braces" className="h-4 w-4 text-brand-main-300" />
+                    <SheetTitle className="text-sm font-medium text-brand-main-50 flex items-center gap-2">
+                        <Icon icon="lucide:braces" className="size-4 text-brand-main-400" />
                         Variables
                     </SheetTitle>
                 </SheetHeader>
@@ -98,16 +123,16 @@ export function VariablesSheet({ open, onOpenChange }: VariablesSheetProps) {
                 <div className="flex-1 overflow-y-auto px-4 py-3 space-y-6">
                     {/* Workflow Variables Section */}
                     <div>
-                        <h3 className="text-sm font-medium text-brand-main-200 mb-3">
-                            Workflow Variables
+                        <h3 className="text-[13px] font-medium text-brand-main-200 mb-1">
+                            Workflow variables
                         </h3>
                         <p className="text-xs text-brand-main-400 mb-3">
                             Persisted with the workflow and available across sessions.
                         </p>
 
                         {workflowEntries.length === 0 && draftWorkflowRows.length === 0 && (
-                            <div className="text-xs text-brand-main-500 py-4 text-center border border-dashed border-brand-main-700 rounded">
-                                No workflow variables defined
+                            <div className="text-xs text-brand-main-400 py-4 text-center border border-dashed border-[var(--es-edge-strong)] rounded-md">
+                                No workflow variables yet
                             </div>
                         )}
 
@@ -147,27 +172,29 @@ export function VariablesSheet({ open, onOpenChange }: VariablesSheetProps) {
                         </div>
 
                         <button
+                            type="button"
                             onClick={handleAddWorkflowRow}
-                            className="mt-2 flex items-center gap-1.5 text-xs text-brand-main-400 hover:text-white light:hover:text-brand-main-50 transition-colors"
+                            className={cn(QUIET_BUTTON, '-ml-2 mt-2 text-xs')}
                         >
-                            <Icon icon="lucide:plus" className="h-3.5 w-3.5" />
+                            <Icon icon="lucide:plus" />
                             Add variable
                         </button>
                     </div>
 
                     {/* Divider */}
-                    <div className="border-t border-brand-main-700" />
+                    <div className="border-t border-[var(--es-edge)]" />
 
                     {/* Session Overrides Section */}
                     <div>
-                        <div className="flex items-center justify-between mb-3">
-                            <h3 className="text-sm font-medium text-brand-main-200">
-                                Session Overrides
+                        <div className="flex h-7 items-center justify-between mb-1">
+                            <h3 className="text-[13px] font-medium text-brand-main-200">
+                                Session overrides
                             </h3>
                             {sessionEntries.length > 0 && (
                                 <button
+                                    type="button"
                                     onClick={clearSessionVariables}
-                                    className="text-xs text-brand-main-400 hover:text-danger transition-colors"
+                                    className={cn(QUIET_BUTTON, 'text-xs')}
                                 >
                                     Clear all
                                 </button>
@@ -178,8 +205,8 @@ export function VariablesSheet({ open, onOpenChange }: VariablesSheetProps) {
                         </p>
 
                         {sessionEntries.length === 0 && draftSessionRows.length === 0 && (
-                            <div className="text-xs text-brand-main-500 py-4 text-center border border-dashed border-brand-main-700 rounded">
-                                No session overrides defined
+                            <div className="text-xs text-brand-main-400 py-4 text-center border border-dashed border-[var(--es-edge-strong)] rounded-md">
+                                No session overrides yet
                             </div>
                         )}
 
@@ -219,10 +246,11 @@ export function VariablesSheet({ open, onOpenChange }: VariablesSheetProps) {
                         </div>
 
                         <button
+                            type="button"
                             onClick={handleAddSessionRow}
-                            className="mt-2 flex items-center gap-1.5 text-xs text-brand-main-400 hover:text-white light:hover:text-brand-main-50 transition-colors"
+                            className={cn(QUIET_BUTTON, '-ml-2 mt-2 text-xs')}
                         >
-                            <Icon icon="lucide:plus" className="h-3.5 w-3.5" />
+                            <Icon icon="lucide:plus" />
                             Add override
                         </button>
                     </div>

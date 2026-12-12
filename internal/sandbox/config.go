@@ -48,11 +48,8 @@ const DefaultDevImage = DefaultImageBase + ":fullstack"
 // DefaultBrowserImage is the default browser sidecar image.
 const DefaultBrowserImage = DefaultImageBase + ":browser"
 
-// Per-template images. The template catalog references these so the
-// FE and lifecycle layer carry distinct image identities even on
-// backends that currently flatten everything to a single rootfs
-// (firecracker-agent). When the per-template rootfs pipeline lands
-// these become real and the existing wiring just works.
+// The catalog keeps distinct image identities. Managed Firecracker nodes
+// share a verified multi-runtime guest unless a dedicated tag is installed.
 const (
 	NodeImage      = DefaultImageBase + ":node"
 	DenoImage      = DefaultImageBase + ":deno"

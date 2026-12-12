@@ -248,7 +248,7 @@ func stripPreviewCookies(r *http.Request) {
 		for _, pair := range strings.Split(line, ";") {
 			pair = strings.TrimSpace(pair)
 			name, _, _ := strings.Cut(pair, "=")
-			if pair == "" || strings.HasPrefix(strings.TrimSpace(name), previewtoken.CookiePrefix) {
+			if pair == "" || strings.TrimSpace(name) == routeCookieName || strings.HasPrefix(strings.TrimSpace(name), previewtoken.CookiePrefix) {
 				continue
 			}
 			kept = append(kept, pair)

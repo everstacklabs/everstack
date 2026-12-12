@@ -12,15 +12,11 @@ import {
   useRetryEvalRun,
 } from '@/hooks/evaluations/use-evals'
 import { ui } from '@everstack/ui'
-import { Loader, toast } from '@everstack/ui/components'
-import { Iconify } from '@everstack/ui/icons'
+import { toast } from '@everstack/ui/components'
+import { SkelLine, SkelRows } from '@everstack/ui/rows'
 import {
   Activity,
-  CheckCircle,
-  XCircle,
   Clock,
-  BarChart3,
-  Target,
   Check,
   X,
   Download,
@@ -35,17 +31,15 @@ import { CompareRunsButton } from '@/components/evaluations/eval-run-select-shee
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 import { DetailHeading, OverflowMenu, QUIET_BUTTON } from '@/components/layout/shell/toolbar-controls'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { EvalItemSheet } from '@/components/evaluations/eval-item-sheet'
 import { useFileUpload } from '@/hooks/storage/use-file-upload'
 import { ObjectPurpose } from '@/server/storage'
 
-const {
-  Card,
-  CardHeader,
-  CardTitle,
-  CardContent,
-  Progress,
-} = ui
+const { Progress } = ui
+
+/** The raised card the console's detail pages use. */
+const CARD = 'es-raised rounded-[10px]'
 
 export const Route = createFileRoute('/evaluations/runs_/$runId')({
   component: EvalRunDetailPage,
@@ -56,45 +50,40 @@ function StatusIcon({ status }: { status?: string }) {
   if (s === 'completed')
     return <Check className="h-4 w-4 text-success" />
   if (s === 'running')
-    return (
-      <Activity className="h-4 w-4 text-info animate-pulse" />
-    )
+    return <Activity className="h-4 w-4 text-info" />
   if (s === 'failed')
     return <X className="h-4 w-4 text-danger" />
   if (s === 'cancelled')
-    return <X className="h-4 w-4 text-white/40 light:text-black/40" />
+    return <X className="h-4 w-4 text-brand-main-400" />
   return <Clock className="h-4 w-4 text-warning" />
 }
 
-function MetricCard({
-  icon,
-  label,
-  value,
-}: {
-  icon: React.ReactNode
-  label: string
-  value: React.ReactNode
-}) {
+/** One figure in the run summary: a quiet label over its value. */
+function Stat({ label, value }: { label: string; value: React.ReactNode }) {
   return (
-    <Card className="border-brand-main-600 bg-brand-main-900/50 rounded">
-      <CardContent>
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <div className="p-1.5 rounded bg-brand-secondary-600/20 border border-brand-secondary-500/30">
-              <div className="text-brand-secondary-300">{icon}</div>
-            </div>
-            <div className="min-w-0">
-              <div className="text-xs text-white light:text-brand-main-50 uppercase tracking-wide truncate">
-                {label}
-              </div>
-            </div>
-          </div>
-          <div className="text-sm font-semibold text-white light:text-brand-main-50">
-            {value}
-          </div>
-        </div>
-      </CardContent>
-    </Card>
+    <div className="min-w-0 px-4 py-3">
+      <div className="truncate text-xs text-brand-main-400">{label}</div>
+      <div className="mt-1 flex h-5 items-center text-[15px] font-medium tabular-nums text-brand-main-50">{value}</div>
+    </div>
+  )
+}
+
+const STAT_LABELS = ['Status', 'Total items', 'Completed', 'Failed', 'Progress', 'Evaluated'] as const
+const SUMMARY_GRID = 'grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6'
+
+/** While the run loads: the summary's labels for real, its figures and the items as placeholders. */
+function RunDetailSkeleton() {
+  return (
+    <>
+      <div className="shrink-0 p-4">
+        <section aria-label="Run summary" className={`${CARD} ${SUMMARY_GRID}`}>
+          {STAT_LABELS.map((label) => (
+            <Stat key={label} label={label} value={<SkelLine className="w-10" />} />
+          ))}
+        </section>
+      </div>
+      <SkelRows count={6} label="Loading eval run" lead="none" lines={1} meta trail="text" flush className="es-rule-b" />
+    </>
   )
 }
 
@@ -121,7 +110,7 @@ function EvalRunDetailPageContent() {
   const { data: run, isLoading: runLoading } = useEvalRun(runId)
   const runStatus = (run as any)?.status?.toLowerCase()
   const isActive = runStatus === 'pending' || runStatus === 'running'
-  const { data: items } = useEvalRunItems(runId, isActive)
+  const { data: items, isLoading: itemsLoading } = useEvalRunItems(runId, isActive)
   const { data: summary } = useEvalRunSummary(runId, isActive)
 
   const { upload: uploadToStorage, isUploading: isExportingToStorage } =
@@ -237,7 +226,7 @@ function EvalRunDetailPageContent() {
               ? JSON.stringify(item.input)
               : null
           return (
-            <span className="truncate font-mono text-xs text-white light:text-brand-main-50">
+            <span className="truncate font-mono text-xs text-brand-main-50">
               {val ?? '-'}
             </span>
           )
@@ -254,7 +243,7 @@ function EvalRunDetailPageContent() {
               ? JSON.stringify(item.output)
               : null
           return (
-            <span className="truncate font-mono text-xs text-white/60 light:text-black/60">
+            <span className="truncate font-mono text-xs text-brand-main-200">
               {val ?? '-'}
             </span>
           )
@@ -286,9 +275,7 @@ function EvalRunDetailPageContent() {
         render: (item: any) => {
           if (!item.scores || Object.keys(item.scores).length === 0) {
             return (
-              <span className="text-xs text-white/60 light:text-black/60">
-                -
-              </span>
+              <span className="text-xs text-brand-main-400">-</span>
             )
           }
           const entries = Object.entries(item.scores).filter(
@@ -296,13 +283,11 @@ function EvalRunDetailPageContent() {
           )
           if (entries.length === 0) {
             return (
-              <span className="text-xs text-white/60 light:text-black/60">
-                -
-              </span>
+              <span className="text-xs text-brand-main-400">-</span>
             )
           }
           return (
-            <span className="text-xs text-white/60 light:text-black/60">
+            <span className="text-xs text-brand-main-200">
               {entries
                 .map(([k, v]) => {
                   const display =
@@ -326,7 +311,7 @@ function EvalRunDetailPageContent() {
         width: 100,
         minWidth: 80,
         render: (item: any) => (
-          <span className="p-0.5 text-xs text-white/60 light:text-black/60">
+          <span className="p-0.5 text-xs tabular-nums text-brand-main-300">
             {item.latencyMs ? `${item.latencyMs}ms` : '-'}
           </span>
         ),
@@ -340,15 +325,13 @@ function EvalRunDetailPageContent() {
           const tid: string | undefined = item.traceId || item.trace_id
           if (!tid)
             return (
-              <span className="text-xs text-white/30 light:text-black/30">
-                -
-              </span>
+              <span className="text-xs text-brand-main-400">-</span>
             )
           return (
             <a
               href={`/observability/traces?trace=${encodeURIComponent(tid)}`}
               onClick={(e) => e.stopPropagation()}
-              className="text-[11px] font-mono text-brand-secondary-300 hover:text-brand-secondary-200 hover:underline"
+              className="font-mono text-[11px] text-brand-main-100 hover:text-brand-main-50 hover:underline"
               title={`Open trace ${tid}`}
             >
               {tid.slice(0, 8)}…
@@ -362,16 +345,26 @@ function EvalRunDetailPageContent() {
 
   if (runLoading) {
     return (
-      <div className="flex-1 flex items-center justify-center">
+      <div className="flex h-full w-full flex-col overflow-hidden">
         <PageToolbar>
           <DetailHeading backTo="/evaluations/runs" backLabel="Runs" title={runId} mono />
         </PageToolbar>
-        <Loader loaderText="Loading eval run..." />
+        <RunDetailSkeleton />
       </div>
     )
   }
 
   if (!run) {
+    return (
+      <div className="flex h-full w-full flex-col overflow-hidden">
+        <PageToolbar>
+          <DetailHeading backTo="/evaluations/runs" backLabel="Runs" title={runId} mono />
+        </PageToolbar>
+        <ListEmpty icon="heroicons:beaker" title="Eval run not found">
+          This run does not exist or has been deleted.
+        </ListEmpty>
+      </div>
+    )
   }
 
   const totalItems = (run as any).totalItems ?? 0
@@ -490,7 +483,7 @@ function EvalRunDetailPageContent() {
             },
             {
               key: 'export-storage',
-              label: isExportingToStorage ? 'Exporting...' : 'Export to Storage',
+              label: isExportingToStorage ? 'Exporting...' : 'Export to storage',
               icon: <Download />,
               disabled: !items?.length || isExportingToStorage,
               onSelect: () => exportResults('storage'),
@@ -499,170 +492,105 @@ function EvalRunDetailPageContent() {
         />
       </PageToolbar>
 
-      {/* Fixed header section */}
-      <div className="flex-shrink-0 p-3 space-y-3">
-        {/* Metric cards */}
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2">
-          <MetricCard
-            icon={<Activity className="h-4 w-4" />}
-            label="Status"
-            value={<StatusIcon status={(run as any).status} />}
-          />
-          <MetricCard
-            icon={<Target className="h-4 w-4" />}
-            label="Total Items"
-            value={totalItems}
-          />
-          <MetricCard
-            icon={<CheckCircle className="h-4 w-4" />}
-            label="Completed"
-            value={completedItems}
-          />
-          <MetricCard
-            icon={<XCircle className="h-4 w-4" />}
-            label="Failed"
-            value={failedItems}
-          />
-          <MetricCard
-            icon={<Clock className="h-4 w-4" />}
-            label="Progress"
-            value={`${Math.round(progressPercent)}%`}
-          />
-          <MetricCard
-            icon={<BarChart3 className="h-4 w-4" />}
-            label="Evaluated"
-            value={items?.length ?? 0}
-          />
-        </div>
-
-        {/* Progress bar */}
-        {(isRunning || isPending) && (
-          <Card className="border-brand-main-600 bg-brand-main-900/50">
-            <CardContent className="!py-3">
-              <div className="space-y-2">
-                <div className="flex justify-between text-xs">
-                  <span className="text-white/40 light:text-black/40">
-                    {processedItems} of {totalItems} items processed (
-                    {completedItems} passed, {failedItems} failed)
-                  </span>
-                  <span className="text-white/40 light:text-black/40">
-                    {Math.round(progressPercent)}%
-                  </span>
-                </div>
-                <Progress value={progressPercent} className="h-1.5" />
+      {/* The summary stays put; the items scroll under it. */}
+      <div className="shrink-0 space-y-4 p-4">
+        <section aria-label="Run summary" className={CARD}>
+          <div className={SUMMARY_GRID}>
+            <Stat label="Status" value={<StatusIcon status={(run as any).status} />} />
+            <Stat label="Total items" value={totalItems} />
+            <Stat label="Completed" value={completedItems} />
+            <Stat label="Failed" value={failedItems} />
+            <Stat label="Progress" value={`${Math.round(progressPercent)}%`} />
+            <Stat label="Evaluated" value={items?.length ?? 0} />
+          </div>
+          {(isRunning || isPending) && (
+            <div className="space-y-2 border-t border-[var(--es-edge)] px-4 py-3">
+              <div className="flex justify-between gap-3 text-xs text-brand-main-300">
+                <span>
+                  {processedItems} of {totalItems} items processed ({completedItems} passed, {failedItems} failed)
+                </span>
+                <span className="tabular-nums">{Math.round(progressPercent)}%</span>
               </div>
-            </CardContent>
-          </Card>
-        )}
+              <Progress value={progressPercent} className="h-1.5" />
+            </div>
+          )}
+        </section>
 
-        {/* Score Summary */}
         {summary && (summary as any).scores?.length > 0 && (
-          <Card className="border-brand-main-600 bg-brand-main-900/50">
-            <CardHeader className="!pb-2">
-              <CardTitle className="text-white light:text-brand-main-50 text-sm font-medium">
-                Score Summary
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="!pt-0">
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-                {(summary as any).scores.map((score: any) => (
-                  <div
-                    key={score.name}
-                    className="bg-brand-main-800/50 rounded-md p-3 border border-brand-main-600"
-                  >
-                    <div className="text-white/40 light:text-black/40 text-xs uppercase tracking-wide">
-                      {score.name}
-                    </div>
-                    <div className="text-xl font-bold text-white light:text-brand-main-50 mt-1">
-                      {typeof score.avgScore === 'number'
-                        ? score.avgScore.toFixed(2)
-                        : (score.avgScore ?? '-')}
-                    </div>
-                    {score.minScore !== undefined && (
-                      <div className="text-[10px] text-white/30 light:text-black/30 mt-1">
-                        min: {score.minScore?.toFixed?.(2) ?? score.minScore} /
-                        max: {score.maxScore?.toFixed?.(2) ?? score.maxScore}
-                      </div>
-                    )}
+          <section aria-labelledby="run-scores-title">
+            <h2 id="run-scores-title" className="mb-2.5 text-[13px] font-medium text-brand-main-200">
+              Score summary
+            </h2>
+            <div className={`${CARD} grid grid-cols-2 md:grid-cols-4`}>
+              {(summary as any).scores.map((score: any) => (
+                <div key={score.name} className="min-w-0 px-4 py-3">
+                  <div className="truncate text-xs text-brand-main-400">{score.name}</div>
+                  <div className="mt-1 text-[15px] font-medium tabular-nums text-brand-main-50">
+                    {typeof score.avgScore === 'number' ? score.avgScore.toFixed(2) : (score.avgScore ?? '-')}
                   </div>
-                ))}
-              </div>
-            </CardContent>
-          </Card>
+                  {score.minScore !== undefined && (
+                    <div className="mt-0.5 text-xs tabular-nums text-brand-main-400">
+                      min {score.minScore?.toFixed?.(2) ?? score.minScore}, max{' '}
+                      {score.maxScore?.toFixed?.(2) ?? score.maxScore}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </section>
         )}
 
-        {/* Regression Result */}
         {hasRegression && regressedScores.length > 0 && (
-          <Card className="border-danger-border bg-danger-surface">
-            <CardHeader className="!pb-2">
-              <CardTitle className="text-danger text-sm font-medium flex items-center gap-2">
-                <TrendingDown className="h-4 w-4" /> Regression Detected
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="!pt-0">
-              <p className="text-xs text-white/50 light:text-black/50 mb-3">
-                {regressedScores.length} score
-                {regressedScores.length > 1 ? 's' : ''} regressed compared to
-                baseline run
-              </p>
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-                {regressedScores.map((score: any) => (
-                  <div
-                    key={score.scoreName}
-                    className="bg-danger-surface rounded-md p-3 border border-danger-border"
-                  >
-                    <div className="text-white/40 light:text-black/40 text-xs uppercase tracking-wide">
-                      {score.scoreName}
-                    </div>
-                    <div className="flex items-center gap-2 mt-1">
-                      <span className="text-white/50 light:text-black/50 text-sm">
-                        {score.baselineAvg?.toFixed(2)}
-                      </span>
-                      <ArrowDown className="h-3 w-3 text-danger" />
-                      <span className="text-danger text-sm font-bold">
-                        {score.currentAvg?.toFixed(2)}
-                      </span>
-                    </div>
-                    <div className="text-[10px] text-danger/60 mt-1">
-                      {(score.deltaPercent * -100)?.toFixed(1)}% drop
-                    </div>
+          <section role="alert" className="rounded-[10px] border border-danger-border bg-danger-surface p-4">
+            <h2 className="flex items-center gap-2 text-[13px] font-medium text-danger">
+              <TrendingDown className="h-4 w-4" aria-hidden /> Regression detected
+            </h2>
+            <p className="mt-0.5 text-xs text-brand-main-300">
+              {regressedScores.length} score{regressedScores.length > 1 ? 's' : ''} regressed compared to the baseline
+              run
+            </p>
+            <div className="mt-3 grid grid-cols-2 gap-2 md:grid-cols-4">
+              {regressedScores.map((score: any) => (
+                <div key={score.scoreName} className="min-w-0 rounded-md border border-danger-border px-3 py-2.5">
+                  <div className="truncate text-xs text-brand-main-400">{score.scoreName}</div>
+                  <div className="mt-1 flex items-center gap-2 tabular-nums">
+                    <span className="text-[13px] text-brand-main-300">{score.baselineAvg?.toFixed(2)}</span>
+                    <ArrowDown className="h-3 w-3 text-danger" aria-hidden />
+                    <span className="text-[13px] font-medium text-danger">{score.currentAvg?.toFixed(2)}</span>
                   </div>
-                ))}
-              </div>
-            </CardContent>
-          </Card>
+                  <div className="mt-0.5 text-xs text-danger">{(score.deltaPercent * -100)?.toFixed(1)}% drop</div>
+                </div>
+              ))}
+            </div>
+          </section>
         )}
       </div>
 
-      {/* Table */}
-      <ResponsiveTable
-        columns={columns}
-        data={itemsList}
-        enableResizing={true}
-        minTableWidth="100%"
-        rowKey={(item: any) => item.id ?? item.datasetItemId}
-        onRowClick={handleRowClick}
-        rowClassName={(item: any) =>
-          (item.id ?? item.datasetItemId) === selectedItemId
-            ? 'bg-brand-secondary-500/20'
-            : ''
-        }
-        emptyMessage={
-          <div className="flex flex-col items-center justify-center gap-3">
-            <span className="bg-brand-secondary-200 rounded-md p-2 inline-block">
-              <Iconify.Icon
-                icon="heroicons:beaker"
-                className="size-8 text-brand-secondary-700"
-              />
-            </span>
-            <p className="text-sm text-white/40 light:text-black/40">
-              {isRunning || isPending
-                ? 'Evaluation in progress...'
-                : 'No items evaluated.'}
-            </p>
-          </div>
-        }
-      />
+      {itemsLoading ? (
+        <SkelRows count={6} label="Loading run items" lead="none" lines={1} meta trail="text" flush className="es-rule-b" />
+      ) : itemsList.length === 0 ? (
+        <ListEmpty
+          icon="heroicons:beaker"
+          title={isRunning || isPending ? 'Evaluation in progress' : 'No items evaluated'}
+        >
+          {isRunning || isPending ? 'Items appear here as they are graded.' : undefined}
+        </ListEmpty>
+      ) : (
+        <ResponsiveTable
+          columns={columns}
+          data={itemsList}
+          enableResizing={true}
+          minTableWidth="100%"
+          rowKey={(item: any) => item.id ?? item.datasetItemId}
+          onRowClick={handleRowClick}
+          rowClassName={(item: any) =>
+            (item.id ?? item.datasetItemId) === selectedItemId
+              ? 'bg-[var(--es-press)]'
+              : 'transition-colors hover:bg-[var(--es-hover)]'
+          }
+          emptyMessage="No items evaluated."
+        />
+      )}
 
       <EvalItemSheet
         item={selectedItem}

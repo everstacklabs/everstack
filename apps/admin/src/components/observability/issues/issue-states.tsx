@@ -65,10 +65,10 @@ export function IssuesListSkeleton({ rows = 9 }: { rows?: number }) {
       {Array.from({ length: rows }, (_, i) => (
         <div key={i} className="flex items-start gap-3.5 py-2.5 pr-2.5 pl-3">
           <div className="min-w-0 flex-1 space-y-2">
-            <div className="h-3.5 animate-pulse rounded bg-[var(--es-skel)]" style={{ width: `${72 - (i % 4) * 11}%` }} />
-            <div className="h-3 w-2/5 animate-pulse rounded bg-[var(--es-skel)]" />
+            <div className="h-3.5 rounded bg-[var(--es-skel)]" style={{ width: `${72 - (i % 4) * 11}%` }} />
+            <div className="h-3 w-2/5 rounded bg-[var(--es-skel)]" />
           </div>
-          <div className="h-3.5 w-7 animate-pulse rounded bg-[var(--es-skel)]" />
+          <div className="h-3.5 w-7 rounded bg-[var(--es-skel)]" />
         </div>
       ))}
     </div>

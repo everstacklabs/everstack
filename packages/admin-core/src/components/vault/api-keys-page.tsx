@@ -29,7 +29,6 @@ import {
   Check,
   Copy,
   KeyRound,
-  Loader2,
   Plus,
   Wallet,
   ui,
@@ -103,9 +102,12 @@ const errorMessage = (e: unknown) =>
 const keyTypeLabel = (type: ApiKeyType) =>
   type === ApiKeyType.ORG ? "Service account" : "User account";
 
+// Shared type scale, matching the Cloud settings pages.
+const eyebrow =
+  "text-[11px] uppercase tracking-wider text-brand-main-400";
 const muted = "text-xs text-brand-main-200";
 const fieldInput =
-  "border-brand-main-600 bg-brand-main-950/70 text-brand-main-50 placeholder:text-white/25 light:placeholder:text-black/25";
+  "border-brand-main-600 bg-brand-main-950/70 text-brand-main-50 placeholder:text-brand-main-450";
 
 export function ApiKeysPage({
   client: suppliedClient,
@@ -283,6 +285,604 @@ export function ApiKeysPage({
   const sheetOpen = editing !== null && editing !== "new" && secret === null;
   const dialogOpen = editing === "new" || secret !== null;
 
+  return (
+    <div className="flex h-full min-h-0 w-full flex-1 flex-col text-brand-main-50">
+      <div className="min-h-0 flex-1 space-y-6 overflow-y-auto p-4">
+        {keys.data && allKeys.length > 0 && (
+          <div
+            className={cn(
+              "grid grid-cols-1 gap-3",
+              showSpend ? "sm:grid-cols-3" : "sm:grid-cols-2",
+            )}
+          >
+            <StatTile icon={KeyRound} label="Active keys">
+              {(allKeys.length - expiredCount).toLocaleString()}
+              {expiredCount > 0 && (
+                <span className="ml-2 text-xs font-normal text-danger">
+                  {expiredCount.toLocaleString()} expired
+                </span>
+              )}
+            </StatTile>
+            <StatTile icon={Activity} label="Calls this month">
+              {totalCalls.toLocaleString()}
+            </StatTile>
+            {showSpend && (
+              <StatTile icon={Wallet} label="Inference spend this month">
+                {billing && spend.isPending
+                  ? "…"
+                  : spendKnown
+                    ? money(totalSpend)
+                    : "Unavailable"}
+              </StatTile>
+            )}
+          </div>
+        )}
+
+        {(spend.error || limits.error) && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning-border bg-warning-surface px-3 py-2 text-sm text-warning"
+          >
+            <span className="flex items-center gap-2">
+              <AlertTriangle className="size-4 shrink-0" />
+              Spending information is unavailable. Existing limits still apply.
+            </span>
+            <Button
+              variant="link"
+              size="xs"
+              onClick={() => {
+                void spend.refetch();
+                void limits.refetch();
+              }}
+              className="h-auto px-0 text-xs font-medium text-warning underline underline-offset-2"
+            >
+              Retry
+            </Button>
+          </div>
+        )}
+
+        {keys.isPending && <ApiKeysSkeleton />}
+        {keys.error && (
+          <LoadFailed
+            error={keys.error}
+            retrying={keys.isFetching}
+            onRetry={() => keys.refetch()}
+          />
+        )}
+
+        {keys.data && allKeys.length === 0 && (
+          <div className="rounded-lg border border-brand-main-600 bg-brand-main-800/50 px-4 py-10 text-center">
+            <div className="mb-3 inline-flex items-center justify-center rounded-md border border-brand-main-600 bg-brand-main-900 p-2">
+              <KeyRound className="size-6 text-brand-main-300" />
+            </div>
+            <p className="text-sm font-medium text-brand-main-50">
+              No API keys yet
+            </p>
+            <p className="mx-auto mt-1 max-w-sm text-xs text-brand-main-200">
+              Create a separate API key for each application to track its usage
+              and control access.
+            </p>
+            {canManage && (
+              <Button
+                className="mx-auto mt-4 flex items-center gap-1.5"
+                onClick={() => open("new")}
+              >
+                <Plus className="size-4" />
+                Create API key
+              </Button>
+            )}
+          </div>
+        )}
+
+        {keys.data && allKeys.length > 0 && (
+          <div className="space-y-3">
+            <div className={eyebrow}>
+              {rows.length === allKeys.length
+                ? `${allKeys.length} key${allKeys.length === 1 ? "" : "s"}`
+                : `${rows.length} of ${allKeys.length} keys`}
+            </div>
+            <div className="overflow-x-auto">
+              <div className="min-w-[860px] space-y-1.5">
+                <div className={cn("grid gap-3 px-3 py-1.5", columns)}>
+                  {[
+                    "Key",
+                    "Permissions",
+                    "Expires",
+                    "Last used",
+                    "Calls this month",
+                    ...(showSpend ? ["Spend this month"] : []),
+                  ].map((text) => (
+                    <span key={text} className={eyebrow}>
+                      {text}
+                    </span>
+                  ))}
+                  <span />
+                </div>
+                {rows.map((key) => {
+                  const summary = permissionSummary(key.permissions);
+                  const keyMonth = keySpend(key);
+                  return (
+                    <div
+                      key={key.id}
+                      className={cn(
+                        "grid items-center gap-3 rounded-lg border border-brand-main-600 bg-brand-main-800/50 px-3 py-2.5 transition-colors hover:border-brand-main-500",
+                        columns,
+                      )}
+                    >
+                      <div className="flex min-w-0 items-center gap-3">
+                        <div className="shrink-0 rounded-md border border-brand-main-600 bg-brand-main-900 p-1.5">
+                          <KeyRound className="size-3.5 text-brand-main-300" />
+                        </div>
+                        <div className="min-w-0">
+                          <Button
+                            variant="link"
+                            className="block h-auto max-w-full truncate p-0 text-left text-sm font-medium text-brand-main-50 hover:underline"
+                            onClick={() => open(key)}
+                          >
+                            {key.name}
+                          </Button>
+                          <div className="truncate text-xs text-brand-main-200">
+                            <span className="font-mono">{key.sensitiveId}</span>
+                            {" · "}
+                            {keyTypeLabel(key.type)}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="min-w-0">
+                        <Badge
+                          variant={
+                            summary.empty
+                              ? "warning"
+                              : summary.label === "All"
+                                ? "default"
+                                : summary.label === "Read only"
+                                  ? "secondary"
+                                  : "outline"
+                          }
+                        >
+                          {summary.label}
+                        </Badge>
+                        {summary.detail && (
+                          <div className="mt-1 truncate text-xs text-brand-main-200">
+                            {summary.detail}
+                          </div>
+                        )}
+                      </div>
+                      <div>
+                        <ExpiryText expiresAt={key.expiresAt} />
+                      </div>
+                      <span
+                        className="text-xs text-brand-main-200"
+                        title={date(key.lastUsedAt)}
+                      >
+                        {relative(key.lastUsedAt)}
+                      </span>
+                      <span className="font-mono text-xs tabular-nums text-brand-main-50">
+                        {key.requestsMonth.toLocaleString()}
+                      </span>
+                      {showSpend && (
+                        <span className="font-mono text-xs tabular-nums text-brand-main-50">
+                          {keyMonth === undefined
+                            ? "Unavailable"
+                            : money(keyMonth)}
+                        </span>
+                      )}
+                      <div className="text-right">
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          className="px-2.5"
+                          onClick={() => open(key)}
+                        >
+                          Details
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })}
+                {rows.length === 0 && (
+                  <div className="rounded-lg border border-dashed border-brand-main-600 p-8 text-center text-sm text-brand-main-200">
+                    No matching API keys.
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+        <p className="text-xs text-brand-main-300">
+          Call counts are approximate and update in the background. Usage
+          windows reset at midnight UTC. Permission changes can take up to 30
+          seconds across gateways.
+        </p>
+      </div>
+
+      {/* Create a key, then reveal its secret once. */}
+      <Dialog
+        open={dialogOpen}
+        onOpenChange={(open) => {
+          if (!open) close();
+        }}
+      >
+        <DialogContent className="max-h-[90vh] gap-0 overflow-hidden p-0 sm:max-w-2xl">
+          <div className="flex max-h-[90vh] flex-col bg-gradient-to-b from-brand-main-900 to-brand-main-950">
+            <DialogHeader className="border-b border-brand-main-700/60 px-6 py-5">
+              <DialogTitle className="flex items-center gap-2 text-brand-main-50">
+                {secret && (
+                  <span className="flex size-8 items-center justify-center rounded-md border border-success-border bg-success-surface">
+                    <Check className="size-4 text-success" />
+                  </span>
+                )}
+                {secret ? "Save your new API key" : "Create API key"}
+              </DialogTitle>
+              <DialogDescription
+                className={cn(
+                  "mt-3 rounded-lg border px-3 py-2 text-xs",
+                  secret
+                    ? "border-warning-border bg-warning-surface text-warning"
+                    : "border-brand-main-600 bg-brand-main-800/50 text-brand-main-200",
+                )}
+              >
+                {secret
+                  ? "This secret is shown once. Copy it before closing this dialog."
+                  : "Configure the operations this key can call. Existing tenant and resource restrictions still apply."}
+              </DialogDescription>
+            </DialogHeader>
+            {secret ? (
+              <div className="space-y-5 px-6 py-5">
+                <div className="rounded-lg border border-brand-main-700/70 bg-brand-main-950/70 p-4">
+                  <div className={cn(eyebrow, "mb-2")}>Your API key</div>
+                  <div className="flex items-center gap-2">
+                    <code className="flex-1 break-all rounded-md border border-brand-main-700/60 bg-brand-main-900 px-3 py-2 font-mono text-sm text-brand-main-50">
+                      {secret}
+                    </code>
+                    <Button
+                      variant="outline"
+                      className="flex shrink-0 items-center gap-1.5"
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText(secret);
+                          setCopied(true);
+                          setError(null);
+                        } catch {
+                          setError(
+                            "Copy failed. Select and copy the key manually.",
+                          );
+                        }
+                      }}
+                    >
+                      {copied ? (
+                        <Check className="size-3.5 text-success" />
+                      ) : (
+                        <Copy className="size-3.5" />
+                      )}
+                      {copied ? "Copied" : "Copy key"}
+                    </Button>
+                  </div>
+                  <p className="mt-3 text-xs text-brand-main-200">
+                    {createdKey?.expiresAt
+                      ? `${expiryStatus(createdKey.expiresAt).title}.`
+                      : "This key never expires."}
+                  </p>
+                </div>
+                {expiryIgnored && (
+                  <p
+                    role="alert"
+                    className="rounded-lg border border-warning-border bg-warning-surface px-3 py-2 text-xs text-warning"
+                  >
+                    This gateway does not support key expiry yet, so the key was
+                    created without one. Revoke it when it is no longer needed.
+                  </p>
+                )}
+                <ErrorText error={error} />
+                <DialogFooter className="border-t border-brand-main-700/60 pt-4">
+                  <Button variant="outline" onClick={() => setSecret(null)}>
+                    Continue to settings
+                  </Button>
+                  <Button onClick={close}>Done</Button>
+                </DialogFooter>
+              </div>
+            ) : (
+              <>
+                <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 py-5">
+                  <Field label="Name" htmlFor="api-key-name">
+                    <Input
+                      id="api-key-name"
+                      value={name}
+                      disabled={busy}
+                      onChange={(e) => setName(e.target.value)}
+                      maxLength={200}
+                      placeholder="e.g. Production backend"
+                      className={fieldInput}
+                    />
+                  </Field>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <Field label="Owned by">
+                      <div
+                        role="radiogroup"
+                        aria-label="Key type"
+                        onKeyDown={onRadioGroupKeyDown}
+                        className="grid grid-cols-2 rounded-md border border-brand-main-600 bg-brand-main-950/70 p-0.5"
+                      >
+                        {[ApiKeyType.USER, ApiKeyType.ORG].map((type) => (
+                          <button
+                            key={type}
+                            type="button"
+                            role="radio"
+                            aria-checked={keyType === type}
+                            tabIndex={keyType === type ? 0 : -1}
+                            disabled={busy}
+                            onClick={() => setKeyType(type)}
+                            className={cn(
+                              "rounded-sm px-2 py-1.5 text-xs transition-colors",
+                              keyType === type
+                                ? "bg-brand-main-600 text-brand-main-50"
+                                : "text-brand-main-200 hover:text-brand-main-50",
+                            )}
+                          >
+                            {keyTypeLabel(type)}
+                          </button>
+                        ))}
+                      </div>
+                    </Field>
+                    <Field label="User ID (optional)" htmlFor="api-key-user">
+                      <Input
+                        id="api-key-user"
+                        value={userId}
+                        disabled={busy}
+                        onChange={(e) => setUserId(e.target.value)}
+                        placeholder="Defaults to your user"
+                        className={fieldInput}
+                      />
+                    </Field>
+                  </div>
+                  <Field label="Expiration">
+                    <ExpirationPicker
+                      value={expiry}
+                      onChange={(value) => {
+                        setExpiry(value);
+                        setError(null);
+                      }}
+                      disabled={busy}
+                    />
+                  </Field>
+                  <ApiKeyPermissionsEditor
+                    value={permissions}
+                    onChange={setPermissions}
+                    disabled={busy}
+                  />
+                  <ErrorText error={error} />
+                </div>
+                <DialogFooter className="border-t border-brand-main-700/60 px-6 py-4">
+                  <Button variant="ghost" disabled={busy} onClick={close}>
+                    Cancel
+                  </Button>
+                  <Button
+                    disabled={
+                      busy || !name.trim() || expiryDate(expiry) === undefined
+                    }
+                    onClick={save}
+                  >
+                    {busy ? "Creating…" : "Create key"}
+                  </Button>
+                </DialogFooter>
+              </>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Inspect usage, permissions and budgets for one key. */}
+      <Sheet
+        open={sheetOpen}
+        onOpenChange={(open) => {
+          if (!open) close();
+        }}
+      >
+        <SheetContent
+          side="right"
+          className="w-full gap-0 bg-brand-main-900 sm:max-w-xl light:bg-background"
+        >
+          {selectedKey && (
+            <>
+              <SheetHeader className="min-w-0 py-2">
+                <SheetTitle className="truncate text-sm font-medium">
+                  {selectedKey.name || "API key details"}
+                </SheetTitle>
+              </SheetHeader>
+              <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-4 py-4">
+                <div>
+                  <SheetDescription className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-brand-main-200">
+                    <span className="font-mono">{selectedKey.sensitiveId}</span>
+                    <span aria-hidden>·</span>
+                    <span>{keyTypeLabel(selectedKey.type)}</span>
+                    {selectedKey.createdAt && (
+                      <>
+                        <span aria-hidden>·</span>
+                        <span>Created {date(selectedKey.createdAt)}</span>
+                      </>
+                    )}
+                  </SheetDescription>
+                  {selectedExpiry?.state === "expired" && (
+                    <div
+                      role="alert"
+                      className="mt-3 flex items-start gap-2 rounded-lg border border-danger-border bg-danger-surface px-3 py-2 text-xs text-danger"
+                    >
+                      <AlertTriangle className="mt-px size-3.5 shrink-0" />
+                      <span>
+                        {selectedExpiry.title}. Requests with this key are
+                        refused. Create a new key to replace it, then revoke
+                        this one.
+                      </span>
+                    </div>
+                  )}
+                  <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    <MiniStat label="Calls today">
+                      {selectedKey.requestsToday.toLocaleString()}
+                    </MiniStat>
+                    <MiniStat label="Calls this month">
+                      {selectedKey.requestsMonth.toLocaleString()}
+                    </MiniStat>
+                    <MiniStat label="Last used" title={date(selectedKey.lastUsedAt)}>
+                      {relative(selectedKey.lastUsedAt)}
+                    </MiniStat>
+                    <MiniStat label="Expires" title={selectedExpiry?.title}>
+                      <span
+                        className={cn(
+                          selectedExpiry?.state === "expired" && "text-danger",
+                          selectedExpiry?.state === "soon" && "text-warning",
+                        )}
+                      >
+                        {selectedExpiry?.label}
+                      </span>
+                    </MiniStat>
+                  </div>
+                </div>
+
+                <Field label="Name" htmlFor="api-key-edit-name">
+                  <Input
+                    id="api-key-edit-name"
+                    value={name}
+                    disabled={!canManage || busy}
+                    onChange={(e) => setName(e.target.value)}
+                    maxLength={200}
+                    className={fieldInput}
+                  />
+                </Field>
+
+                <ApiKeyPermissionsEditor
+                  value={permissions}
+                  onChange={setPermissions}
+                  disabled={!canManage || busy}
+                />
+
+                {!billing && selectedKey.localSpend && (
+                  <LocalKeySpend
+                    apiKey={selectedKey}
+                    client={client}
+                    canManage={canManage}
+                  />
+                )}
+                {billing && organizationId && (
+                  <KeySpend
+                    key={selectedKey.id}
+                    apiKey={selectedKey}
+                    billing={billing}
+                    organizationId={organizationId}
+                    canManage={canManage}
+                    available={spend.data?.apiKeyLimitsAvailable === true}
+                    loaded={Boolean(
+                      spend.data &&
+                      limits.data &&
+                      !spend.error &&
+                      !limits.error,
+                    )}
+                    today={
+                      spend.data?.apiKeys.find(
+                        (item) => item.apiKeyId === selectedKey.id,
+                      )?.today
+                    }
+                    month={
+                      spend.data?.apiKeys.find(
+                        (item) => item.apiKeyId === selectedKey.id,
+                      )?.month
+                    }
+                    limits={
+                      limits.data?.spendLimits.filter(
+                        (l) => l.apiKeyId === selectedKey.id,
+                      ) ?? []
+                    }
+                  />
+                )}
+              </div>
+              {(canManage || error) && (
+                <div className="space-y-2 border-t border-brand-main-600 px-4 py-3">
+                  <ErrorText error={error} />
+                  {canManage && (
+                    <div className="flex items-center justify-between gap-2">
+                      <Button
+                        variant="destructive"
+                        disabled={busy}
+                        onClick={() => {
+                          setDeleting(selectedKey);
+                          setError(null);
+                        }}
+                      >
+                        Revoke key
+                      </Button>
+                      <div className="flex gap-2">
+                        <Button variant="ghost" disabled={busy} onClick={close}>
+                          Cancel
+                        </Button>
+                        <Button disabled={busy || !name.trim()} onClick={save}>
+                          {busy ? "Saving…" : "Save permissions"}
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+        </SheetContent>
+      </Sheet>
+
+      <Dialog
+        open={deleting !== null}
+        onOpenChange={(open) => {
+          if (!open && !busy) {
+            setDeleting(null);
+            setError(null);
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-brand-main-50">
+              Revoke {deleting?.name}?
+            </DialogTitle>
+            <DialogDescription className="text-brand-main-200">
+              Applications using this key will lose access. You can create a
+              new key, but cannot restore this secret.
+            </DialogDescription>
+          </DialogHeader>
+          <ErrorText error={deleting ? error : null} />
+          <DialogFooter className="mt-2">
+            <Button
+              variant="ghost"
+              disabled={busy}
+              onClick={() => {
+                setDeleting(null);
+                setError(null);
+              }}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={busy}
+              onClick={async () => {
+                if (!deleting) return;
+                setBusy(true);
+                setError(null);
+                try {
+                  await client.deleteApiKey({ id: deleting.id });
+                  setDeleting(null);
+                  setEditing(null);
+                  await cache.invalidateQueries({ queryKey: ["api-keys"] });
+                } catch (e) {
+                  setError(errorMessage(e));
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              Revoke key
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
 }
 
 function StatTile({
@@ -294,6 +894,19 @@ function StatTile({
   label: string;
   children: ReactNode;
 }) {
+  return (
+    <div className="flex items-center gap-3 rounded-md border border-brand-main-600 bg-brand-main-800/40 p-3">
+      <div className="shrink-0 rounded-md border border-brand-main-600 bg-brand-main-900 p-2">
+        <Icon className="size-4 text-brand-main-300" />
+      </div>
+      <div className="min-w-0">
+        <div className={eyebrow}>{label}</div>
+        <div className="mt-0.5 text-lg leading-tight font-semibold text-brand-main-50 tabular-nums">
+          {children}
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function MiniStat({
@@ -553,7 +1166,6 @@ function LoadFailed({
         <p className="mx-auto max-w-md text-sm text-brand-main-300">{loadFailureText(error)}</p>
       </div>
       <Button variant="outline" size="sm" disabled={retrying} onClick={onRetry}>
-        {retrying && <Loader2 aria-hidden className="size-3.5 animate-spin" />}
         Try again
       </Button>
     </div>

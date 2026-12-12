@@ -1,0 +1,161 @@
+package v1
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	"github.com/everstacklabs/everstack/internal/lib/pgscratch"
+	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/everstacklabs/everstack/internal/sandbox/apps"
+	"github.com/everstacklabs/everstack/internal/sandbox/previewurl"
+	"github.com/gorilla/mux"
+)
+
+type appDialer func(context.Context, string, int) (net.Conn, error)
+
+func (d appDialer) DialPort(ctx context.Context, id string, port int) (net.Conn, error) {
+	return d(ctx, id, port)
+}
+
+func TestPGSandboxApp(t *testing.T) {
+	db := pgscratch.New(t, "app")
+	for _, file := range []string{"orchestrator/sandbox/testdata/sandbox_instances.sql", "database/migrations/sql/postgres/sandbox_apps_20261212000200/up.sql", "database/migrations/sql/postgres/sandbox_app_releases_20261212000300/up.sql"} {
+		b, err := os.ReadFile("../../../../" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pgscratch.MustExec(t, db, string(b))
+	}
+	pgscratch.MustExec(t, db, `INSERT INTO sandbox_instances (id,tenant_id,session_id,backend,image,status) VALUES ('sbx','tenant','s','fcagent','img','running')`)
+	mgr := &sandbox.SandboxManager{}
+	mgr.SeedLiveInstancesForTest(map[string]*sandbox.Instance{"sbx": {ID: "sbx", LifecycleState: sandbox.LifecycleRunning, Config: sandbox.InstanceConfig{TenantID: "tenant", SessionID: "s"}}})
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/ready" || !strings.HasSuffix(r.Host, ".preview.test") || r.Header.Get("X-Forwarded-Proto") != "https" {
+			t.Errorf("unexpected readiness request: %v", r)
+		}
+		w.WriteHeader(204)
+	}))
+	defer app.Close()
+	var svc *apps.Service
+	svc = &apps.Service{DB: db, Domain: previewurl.Config{BaseDomain: "preview.test", TLSEnabled: true}, Dialer: appDialer(func(ctx context.Context, id string, port int) (net.Conn, error) {
+		if id != "sbx" {
+			t.Fatal("wrong tenant")
+		}
+		if port == 3001 {
+			return nil, errors.New("no listener")
+		}
+		if port == 3004 {
+			if err := svc.Unpublish(ctx, "tenant", id); err != nil {
+				t.Error(err)
+			}
+		}
+		if port == 3003 {
+			pgscratch.MustExec(t, db, `UPDATE sandbox_instances SET workspace_run_id='replacement'`)
+		}
+		return (&net.Dialer{}).DialContext(ctx, "tcp", app.Listener.Addr().String())
+	})}
+	s := &Server{sandboxMgr: mgr, sandboxApps: svc}
+	h := s.RequireSandboxOwnership(http.HandlerFunc(s.HandleSandboxApp))
+	capability := func(tenant string, want int, enabled bool) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/app?capabilities=1", nil)
+		ctx := contextkeys.WithTenantID(req.Context(), tenant)
+		ctx = contextkeys.WithTenantAuthenticated(contextkeys.WithAPIKeyHash(ctx, "hash"))
+		req = mux.SetURLVars(req.WithContext(ctx), map[string]string{"sandbox_id": "sbx"})
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != want || (want == 200 && (w.Header().Get("Cache-Control") != "no-store" || strings.TrimSpace(w.Body.String()) != fmt.Sprintf(`{"enabled":%t}`, enabled))) {
+			t.Fatalf("capability response: %d %s", w.Code, w.Body.String())
+		}
+	}
+	s.SetSandboxApps(nil)
+	capability("tenant", 200, false)
+	capability("other", 404, false)
+	s.SetSandboxApps(svc)
+	capability("tenant", 200, true)
+	call := func(tenant, method, body string, want int) apps.Deployment {
+		t.Helper()
+		req := httptest.NewRequest(method, "/app", strings.NewReader(body))
+		ctx := contextkeys.WithTenantID(req.Context(), tenant)
+		if tenant != "" {
+			ctx = contextkeys.WithTenantAuthenticated(contextkeys.WithAPIKeyHash(ctx, "hash"))
+		}
+		req = mux.SetURLVars(req.WithContext(ctx), map[string]string{"sandbox_id": "sbx"})
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("%s %s got %d %s want %d", method, body, w.Code, w.Body.String(), want)
+		}
+		var d apps.Deployment
+		if want == 200 {
+			if err := json.Unmarshal(w.Body.Bytes(), &d); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return d
+	}
+	const deploy = `{"port":3000,"health_path":"/ready","public":true,"keep_running":true}`
+	call("", "POST", deploy, 401)
+	call("tenant", "POST", `{"port":3000}`, 400)
+	call("tenant", "POST", `{"port":8080,"public":true}`, 400)
+	call("tenant", "POST", `{"port":3000,"public":true,"health_path":"//other"}`, 400)
+	call("tenant", "POST", `{"port":3000,"public":true,"tenant":"x"}`, 400)
+	d := call("tenant", "POST", deploy, 200)
+	if !d.Published || d.Revision != 1 || !d.KeepRunning {
+		t.Fatalf("unexpected deployment %+v", d)
+	}
+	label := strings.TrimSuffix(strings.TrimPrefix(d.URL, "https://"), ".preview.test")
+	check := func(port int) {
+		t.Helper()
+		m, err := svc.Resolve(t.Context(), label)
+		if port == 0 {
+			if err == nil {
+				t.Fatal("route still available")
+			}
+			return
+		}
+		if err != nil || m.Port != port || m.SandboxID != "sbx" || m.TenantID != "tenant" {
+			t.Fatalf("route %+v %v", m, err)
+		}
+	}
+	check(3000)
+	if status := call("tenant", "GET", "", 200); status.Healthy == nil || !*status.Healthy {
+		t.Fatal("missing app health")
+	}
+	call("other", "DELETE", "", 404)
+	call("tenant", "POST", strings.Replace(deploy, "3000", "3001", 1), 422)
+	check(3000)
+	d2 := call("tenant", "POST", strings.Replace(deploy, "3000", "3002", 1), 200)
+	if d.URL != d2.URL || d2.Revision != 2 {
+		t.Fatal("unstable URL", d2)
+	}
+	check(3002)
+	call("tenant", "POST", strings.Replace(deploy, "3000", "3003", 1), 409)
+	check(0)
+	if call("tenant", "GET", "", 200).Published {
+		t.Fatal("old run still published")
+	}
+	if call("tenant", "POST", deploy, 200).URL != d.URL {
+		t.Fatal("redeploy lost URL")
+	}
+	call("tenant", "DELETE", "", 200)
+	check(0)
+	pgscratch.MustExec(t, db, `UPDATE sandbox_instances SET workspace_incarnation='new'`)
+	call("tenant", "POST", strings.Replace(deploy, "3000", "3004", 1), 409)
+	if call("tenant", "GET", "", 200).Published {
+		t.Fatal("concurrent unpublish lost")
+	}
+	if call("tenant", "POST", deploy, 200).URL == d.URL {
+		t.Fatal("new incarnation inherited origin")
+	}
+	check(0)
+}

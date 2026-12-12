@@ -299,7 +299,18 @@ function FilterValues({ dimension }: { dimension: FilterDimension }) {
  * submenu per dimension when there are several); the button counts the
  * active filters. Draws nothing when the page has no dimensions to offer.
  */
-export function FilterMenu({ dimensions, label = 'Filter' }: { dimensions: FilterDimension[]; label?: string }) {
+export function FilterMenu({
+  dimensions,
+  label = 'Filter',
+  compact = false,
+  onClearAll,
+}: {
+  dimensions: FilterDimension[]
+  label?: string
+  compact?: boolean
+  /** Clear several URL-backed dimensions in a single navigation. */
+  onClearAll?: () => void
+}) {
   if (dimensions.length === 0) return null
   const active = activeFilterDimensions(dimensions)
   const single = dimensions.length === 1 ? dimensions[0] : undefined
@@ -313,7 +324,7 @@ export function FilterMenu({ dimensions, label = 'Filter' }: { dimensions: Filte
               className={cn(QUIET_BUTTON, active.length > 0 && 'bg-[var(--es-press)] text-brand-main-50')}
             >
               <ListFilter />
-              {label}
+              <span className={compact ? 'max-xl:sr-only' : undefined}>{label}</span>
               {active.length > 0 && (
                 <span className="font-mono text-[11px] tabular-nums text-brand-main-200">{active.length}</span>
               )}
@@ -351,7 +362,7 @@ export function FilterMenu({ dimensions, label = 'Filter' }: { dimensions: Filte
             <>
               <DropdownMenuSeparator />
               <DropdownMenuItem
-                onSelect={() => active.forEach((d) => d.onChange(undefined))}
+                onSelect={onClearAll ?? (() => active.forEach((d) => d.onChange(undefined)))}
                 className="text-[13px] text-brand-main-300"
               >
                 Clear filters
@@ -425,11 +436,13 @@ export function ToolbarSearch({
   onChange,
   placeholder,
   label,
+  compact = false,
   className,
 }: {
   value: string
   onChange: (value: string) => void
   placeholder: string
+  compact?: boolean
   /** The accessible name; a literal, since session replay records it. */
   label: string
   className?: string
@@ -454,10 +467,15 @@ export function ToolbarSearch({
     <div
       className={cn(
         'group flex h-7 w-56 min-w-0 items-center gap-2 rounded-md pr-0.5 pl-2 text-brand-main-450 transition-colors focus-within:bg-[var(--es-hover)] hover:bg-[var(--es-hover)]',
+        compact &&
+          'relative w-44 bg-[var(--es-hover)] text-brand-main-300 focus-within:ring-2 focus-within:ring-[var(--es-focus)] max-xl:w-36 max-lg:w-7 max-lg:focus-within:w-28 max-lg:has-[button]:w-28',
         className,
       )}
     >
-      <Search className="size-3.5 shrink-0" aria-hidden />
+      <Search
+        className={cn('size-3.5 shrink-0', compact && 'pointer-events-none max-lg:absolute max-lg:left-2')}
+        aria-hidden
+      />
       <input
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
@@ -466,7 +484,12 @@ export function ToolbarSearch({
         }}
         placeholder={placeholder}
         aria-label={label}
-        className="h-full min-w-0 flex-1 bg-transparent text-[13px] text-brand-main-50 outline-none placeholder:text-brand-main-450"
+        className={cn(
+          'h-full min-w-0 flex-1 bg-transparent text-[13px] text-brand-main-50 outline-none',
+          compact
+            ? 'placeholder:text-brand-main-200 max-lg:-ml-2 max-lg:pl-7 max-lg:cursor-pointer max-lg:focus:cursor-text'
+            : 'placeholder:text-brand-main-450',
+        )}
       />
       {draft && (
         <button

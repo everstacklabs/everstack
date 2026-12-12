@@ -11,7 +11,7 @@ import { ui } from '@everstack/ui'
 import { ArrowDownWideNarrow, Check, ChevronDown, Link as LinkIcon, RefreshCw, Search, X } from 'lucide-react'
 import { cn } from '@everstack/utils/functions/cn'
 import { RANGE_PRESETS, type RangeKey, type RangePreset } from '@/components/observability/metrics/time-window'
-import { QUIET_BUTTON, QUIET_ICON_BUTTON, type FilterDimension } from '@/components/layout/shell/toolbar-controls'
+import { QUIET_BUTTON, QuietIconButton, type FilterDimension } from '@/components/layout/shell/toolbar-controls'
 import { categoryLabel } from '@/components/observability/issue-status-badge'
 import { IssueConnectSheet } from '@/components/observability/issue-connect-sheet'
 import {
@@ -44,7 +44,6 @@ const {
   Popover,
   PopoverContent,
   PopoverTrigger,
-  Tooltip,
 } = ui
 
 // ─── View controls (the product tabs' trailing slot) ─────────────────
@@ -81,11 +80,12 @@ function CopyLinkButton() {
     )
   }
   return (
-    <Tooltip content={copied ? 'Copied' : 'Copy link'}>
-      <button type="button" aria-label="Copy link" onClick={copy} className={QUIET_ICON_BUTTON}>
-        {copied ? <Check className="size-3.5 text-success" /> : <LinkIcon className="size-3.5" />}
-      </button>
-    </Tooltip>
+    <QuietIconButton
+      label="Copy link"
+      tooltip={copied ? 'Copied' : 'Copy link'}
+      onClick={copy}
+      icon={copied ? <Check className="size-3.5 text-success" /> : <LinkIcon className="size-3.5" />}
+    />
   )
 }
 
@@ -115,11 +115,11 @@ export function IssuesViewControls({
   const custom = range === 'custom' && from && to ? { start: new Date(from), end: new Date(to) } : null
   return (
     <>
-      <Tooltip content="Refresh">
-        <button type="button" aria-label="Refresh" onClick={onRefresh} className={QUIET_ICON_BUTTON}>
-          <RefreshCw className={cn('size-3.5', isFetching && 'animate-spin')} />
-        </button>
-      </Tooltip>
+      <QuietIconButton
+        label="Refresh"
+        onClick={onRefresh}
+        icon={<RefreshCw className={cn('size-3.5', isFetching && 'animate-spin')} />}
+      />
 
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
@@ -221,17 +221,15 @@ export function IssuesSearchInput({
         className="h-full min-w-0 flex-1 bg-transparent text-[13px] text-brand-main-50 outline-none placeholder:text-brand-main-450"
       />
       {draft ? (
-        <button
-          type="button"
-          aria-label="Clear search"
+        <QuietIconButton
+          label="Clear search"
           onClick={() => {
             setDraft('')
             input.current?.focus()
           }}
-          className={cn(QUIET_ICON_BUTTON, 'size-6')}
-        >
-          <X className="size-3.5" />
-        </button>
+          className="size-6"
+          icon={<X className="size-3.5" />}
+        />
       ) : (
         <kbd className="rounded px-1.5 py-px font-mono text-[10.5px] text-brand-main-450 shadow-[0_0_0_0.5px_var(--es-edge-strong)] group-focus-within:hidden">/</kbd>
       )}

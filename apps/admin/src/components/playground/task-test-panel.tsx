@@ -1,6 +1,9 @@
 import { useMemo, useRef, useState } from 'react'
 import { ui } from '@everstack/ui'
+import { Button, Input } from '@everstack/ui/components'
 import { Play, Square, Timer } from 'lucide-react'
+import { cn } from '@everstack/utils/functions/cn'
+import { replayMask } from '@/lib/replay-privacy'
 import { scoreOutput, type ScoreMap } from '@/server/scoring'
 import {
     executePlaygroundTask,
@@ -13,11 +16,15 @@ import { usePlaygroundStore, type PlaygroundVariant } from '@/stores/playground-
 
 const { Badge } = ui
 
+/** A recessed well for the rendered prompt and the output. */
+const WELL = 'rounded-lg bg-[var(--es-control-bg)] px-2.5 py-2 shadow-[inset_0_0_0_0.5px_var(--es-edge)]'
+const FIELD_LABEL = 'inline-flex items-center gap-1 text-xs text-brand-main-400'
+
 type Status = 'idle' | 'running' | 'scoring' | 'done' | 'error'
 
 /**
  * Live test for a single task: type a sample input, see the templated prompt,
- * run one generation, and get the output + scores immediately — the "play"
+ * run one generation, and get the output and scores at once: the "play"
  * half of the play area. Reuses the exact generation + scoring path the grid
  * uses (renderTaskMessages -> task executor -> ScoreOutput), so what you test
  * is what a full run produces.
@@ -120,84 +127,78 @@ export function TaskTestPanel({ variant }: { variant: PlaygroundVariant }) {
     )
 
     return (
-        <div className="flex flex-col gap-2.5 border-t border-brand-main-700 pt-2.5 mt-1">
+        <div className="flex flex-col gap-3">
             <div className="flex items-center justify-between">
-                <span className="text-[10px] uppercase tracking-wide text-white/40 light:text-black/40">
-                    Test run
-                </span>
+                <span className="text-xs font-medium text-brand-main-300">Test run</span>
                 {running ? (
-                    <button
-                        type="button"
-                        onClick={() => ctrlRef.current?.abort()}
-                        className="inline-flex items-center gap-1 rounded border border-brand-main-600 px-2 py-0.5 text-[11px] text-danger hover:border-danger-border"
-                    >
-                        <Square className="h-2.5 w-2.5" /> Stop
-                    </button>
+                    <Button variant="destructive" className="h-7" onClick={() => ctrlRef.current?.abort()}>
+                        <Square aria-hidden /> Stop
+                    </Button>
                 ) : (
-                    <button
-                        type="button"
-                        onClick={() => void run()}
-                        disabled={!runnable}
-                        className="inline-flex items-center gap-1 rounded border border-brand-secondary-500/40 bg-brand-secondary-500/10 px-2 py-0.5 text-[11px] text-brand-secondary-200 hover:bg-brand-secondary-500/20 disabled:opacity-40"
-                        title={readinessError ?? undefined}
-                    >
-                        <Play className="h-2.5 w-2.5" /> Run row
-                    </button>
+                    // A disabled Button takes no pointer events, so its wrapper carries the reason.
+                    <span className="inline-flex" title={readinessError ?? undefined}>
+                        <Button variant="outline" className="h-7" onClick={() => void run()} disabled={!runnable}>
+                            <Play aria-hidden /> Run row
+                        </Button>
+                    </span>
                 )}
             </div>
 
             <label className="flex flex-col gap-1">
-                <span className="text-[10px] text-white/35 light:text-black/35 inline-flex items-center gap-1">
+                <span className={FIELD_LABEL}>
                     Sample input
-                    <span className="font-mono text-brand-secondary-300">{'{{input}}'}</span>
+                    <span className="font-mono text-brand-main-300">{'{{input}}'}</span>
                 </span>
-                <input
+                <Input
                     value={input}
                     onChange={(e) => setInput(e.target.value)}
-                    placeholder="green"
-                    className="rounded border border-brand-main-600 bg-brand-main-800/40 px-2 py-1.5 text-xs font-mono text-white/85 light:text-black/85 outline-none focus:border-brand-secondary-500/50"
+                    placeholder="A sample input"
+                    className="h-8 font-mono text-xs text-brand-main-50 md:text-xs"
                 />
             </label>
 
             <label className="flex flex-col gap-1">
-                <span className="text-[10px] text-white/35 light:text-black/35">Expected (optional)</span>
-                <input
+                <span className={FIELD_LABEL}>Expected (optional)</span>
+                <Input
                     value={expected}
                     onChange={(e) => setExpected(e.target.value)}
-                    placeholder="#008000"
-                    className="rounded border border-brand-main-600 bg-brand-main-800/40 px-2 py-1.5 text-xs font-mono text-white/85 light:text-black/85 outline-none focus:border-brand-secondary-500/50"
+                    placeholder="The output you expect"
+                    className="h-8 font-mono text-xs text-brand-main-50 md:text-xs"
                 />
             </label>
 
             {rendered && (
-                <div className="rounded border border-dashed border-brand-main-600 px-2.5 py-2 text-[11px] leading-relaxed text-white/55 light:text-black/55">
+                <div className={cn(WELL, 'text-xs leading-relaxed text-brand-main-300')} {...replayMask}>
                     {rendered}
                 </div>
             )}
 
             {(output || running || status === 'error') && (
                 <div className="flex flex-col gap-1.5">
-                    <span className="text-[10px] text-white/35 light:text-black/35">Output</span>
+                    <span className={FIELD_LABEL}>Output</span>
                     {status === 'error' ? (
-                        <div className="rounded border border-danger-border bg-danger-surface px-2.5 py-2 text-[11px] text-danger">
+                        <div className="es-alert es-tone-bad rounded-lg px-2.5 py-2 text-xs text-danger" {...replayMask}>
                             {error}
                         </div>
                     ) : (
-                        <div className="rounded border border-brand-main-600 bg-brand-main-800/40 px-2.5 py-2 text-xs font-mono text-white/90 light:text-black/90 whitespace-pre-wrap break-words">
+                        <div
+                            className={cn(WELL, 'whitespace-pre-wrap break-words font-mono text-xs text-brand-main-50')}
+                            {...replayMask}
+                        >
                             {output}
                             {status === 'running' && (
-                                <span className="inline-block w-1.5 h-3.5 bg-brand-secondary-400 ml-0.5 animate-pulse align-text-bottom" />
+                                <span aria-hidden className="ml-0.5 inline-block h-3.5 w-1.5 bg-brand-main-300 align-text-bottom" />
                             )}
                             {status === 'scoring' && (
-                                <span className="block text-[10px] text-white/30 mt-1">scoring…</span>
+                                <span className="mt-1 block font-sans text-[11px] text-brand-main-400">Scoring</span>
                             )}
                         </div>
                     )}
                     {(ttftMs !== undefined || durationMs !== undefined) && status !== 'error' && (
-                        <div className="flex items-center gap-3 text-[10px] font-mono text-white/30 light:text-black/30">
+                        <div className="flex items-center gap-3 font-mono text-[11px] tabular-nums text-brand-main-400">
                             {ttftMs !== undefined && (
                                 <span className="inline-flex items-center gap-1">
-                                    <Timer className="h-2.5 w-2.5" />
+                                    <Timer className="size-3" aria-hidden />
                                     {ttftMs}ms
                                 </span>
                             )}
@@ -216,10 +217,10 @@ export function TaskTestPanel({ variant }: { variant: PlaygroundVariant }) {
                                         variant="outline"
                                         className={
                                             pass
-                                                ? 'border-success-border bg-success-surface text-success text-[10px]'
+                                                ? 'border-success-border bg-success-surface text-[11px] text-success'
                                                 : fail
-                                                  ? 'border-danger-border bg-danger-surface text-danger text-[10px]'
-                                                  : 'border-brand-secondary-500/40 bg-brand-secondary-500/10 text-brand-secondary-200 text-[10px]'
+                                                  ? 'border-danger-border bg-danger-surface text-[11px] text-danger'
+                                                  : 'border-[var(--es-edge-strong)] text-[11px] text-brand-main-300'
                                         }
                                     >
                                         {name}: {label}

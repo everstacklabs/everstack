@@ -7,7 +7,7 @@ import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 import { PageViews } from '@/components/layout/shell/page-views'
 import { PrimaryAction } from '@/components/layout/shell/toolbar-controls'
 import { useAgents } from '@/hooks/deployments/use-agents'
-import { useA2aPublished, useRemoteAgents } from '@/hooks/gateway/use-interop'
+import { useRemoteAgents } from '@/hooks/gateway/use-interop'
 import { restorePageMemory, useRememberPage } from '@/lib/page-memory'
 
 const A2A_TABS = ['publish', 'remotes'] as const
@@ -29,7 +29,6 @@ function A2aPage() {
     const search = Route.useSearch()
     const navigate = Route.useNavigate()
     const agents = useAgents()
-    const published = useA2aPublished()
     const remotes = useRemoteAgents()
     const remotesRef = useRef<RemoteAgentsHandle>(null)
     useRememberPage('a2a', { tab: search.tab }, MEMORY_KEYS)
@@ -39,10 +38,6 @@ function A2aPage() {
     const tab: A2aTab =
         search.tab ??
         (agents.isSuccess && (agents.data?.length ?? 0) === 0 && (remotes.data?.length ?? 0) > 0 ? 'remotes' : 'publish')
-    // Only agents that still exist: the published map can outlive an agent.
-    const publishedCount =
-        agents.data && published.data ? agents.data.filter((a) => published.data[a.id]).length : undefined
-
     return (
         <div className="flex h-full w-full flex-col">
             <PageToolbar>
@@ -51,7 +46,7 @@ function A2aPage() {
                     value={tab}
                     onChange={(value) => navigate({ search: { tab: value }, replace: true })}
                     tabs={[
-                        { key: 'publish', label: 'Published', count: publishedCount },
+                        { key: 'publish', label: 'Your agents', count: agents.data?.length },
                         { key: 'remotes', label: 'Remote agents', count: remotes.data?.length },
                     ]}
                 />

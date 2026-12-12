@@ -20,8 +20,10 @@ vi.mock('@/components/observability/identity-list-toolbar', async (importOrigina
   IdentityListToolbar: ({ count }: { count?: string }) => <span>{count}</span>,
 }))
 vi.mock('@/hooks/observability/use-sessions', () => ({ useTraceSessions: vi.fn() }))
-vi.mock('@everstack/ui', () => ({ Iconify: { Icon: () => null }, ui: { Badge: () => null } }))
-vi.mock('@everstack/ui/components', () => ({ Loader: () => null }))
+vi.mock('@everstack/ui', () => ({ ui: { Badge: () => null } }))
+vi.mock('@everstack/ui/components', () => ({ Button: () => null }))
+vi.mock('@everstack/ui/rows', () => ({ SkelRows: () => null }))
+vi.mock('@/components/layout/shell/list-empty', () => ({ ListEmpty: () => null }))
 vi.mock('@/ui/table', () => ({
   ResponsiveTable: ({ enableVirtualization, onScrollNearEnd, isLoadingMore }: {
     enableVirtualization?: boolean; onScrollNearEnd?: () => void; isLoadingMore?: boolean

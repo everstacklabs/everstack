@@ -8,6 +8,7 @@ import { useStudioStore } from '@/stores/studio-store'
 import { InputWithIcon } from '@everstack/ui/components'
 import { useCallback, useMemo } from 'react'
 import { useConfiguredProviders } from '@/hooks/vault/use-providers'
+import { QuietIconButton } from '@/components/layout/shell/toolbar-controls'
 
 export function NodePalette() {
     const isPaletteCollapsed = useStudioStore((s) => s.isPaletteCollapsed)
@@ -31,47 +32,42 @@ export function NodePalette() {
 
     return (
         <div
-            className="flex h-full flex-col border-r border-brand-main-700 bg-brand-main-950 transition-all duration-200"
+            className="flex h-full flex-col border-r border-[var(--es-edge)] transition-all duration-200"
             style={{ width: isPaletteCollapsed ? 40 : 340 }}
         >
             {isPaletteCollapsed ? (
                 <div className="flex flex-col items-center pt-3">
-                    <button
+                    <QuietIconButton
+                        label="Expand palette"
+                        icon={<Icon icon="lucide:panel-right" className="size-4" />}
                         onClick={handleCollapse}
-                        className="rounded p-1.5 text-brand-main-400 hover:bg-brand-main-800 hover:text-white light:hover:text-brand-main-50 transition-colors"
-                        title="Expand palette"
-                    >
-                        <Icon icon="lucide:panel-right" className="text-brand-main-400 h-4 w-4" />
-                    </button>
+                    />
                 </div>
             ) : (
                 <>
-                    <div className="flex items-center justify-between border-b border-brand-main-700 px-3 py-3 gap-2.5">
+                    <div className="flex items-center justify-between px-3 py-2 gap-1.5 es-rule-b">
                         <InputWithIcon
                             onChange={(e) => handleSearch(e.target.value)}
                             placeholder="Search nodes"
                             className="w-full"
-                            icon={<Search className="text-brand-main-400 h-5 w-5" />}
+                            icon={<Search className="text-brand-main-400 size-4" />}
                         />
-                        <button
+                        <QuietIconButton
+                            label="Collapse palette"
+                            icon={<Icon icon="lucide:panel-left" className="size-4" />}
                             onClick={handleCollapse}
-                            className="rounded p-1.5 text-brand-main-400 hover:bg-brand-main-800 hover:text-white light:hover:text-brand-main-50 transition-colors"
-                            title="Collapse palette"
-                        >
-                            <Icon icon="lucide:panel-left" className="text-brand-main-400 h-4 w-4" />
-                        </button>
+                        />
                     </div>
                     {pendingEdgeInsertId && (
-                        <div className="flex items-center justify-between gap-2 border-b border-brand-secondary-500/30 bg-brand-secondary-500/10 px-3 py-2">
-                            <span className="text-xs text-brand-secondary-300">
-                                Select a node to insert on edge
+                        <div className="flex items-center justify-between gap-2 bg-[var(--es-press)] px-3 py-1.5 es-rule-b">
+                            <span className="text-xs text-brand-main-100">
+                                Select a node to insert on the edge
                             </span>
-                            <button
+                            <QuietIconButton
+                                label="Cancel insert"
+                                icon={<Icon icon="lucide:x" className="size-3.5" />}
                                 onClick={() => setPendingEdgeInsert(null)}
-                                className="text-brand-main-400 hover:text-white light:hover:text-brand-main-50 transition-colors"
-                            >
-                                <Icon icon="lucide:x" className="h-3.5 w-3.5" />
-                            </button>
+                            />
                         </div>
                     )}
                     <div className="flex-1 overflow-y-auto">
@@ -83,9 +79,9 @@ export function NodePalette() {
                                 <AccordionItem
                                     key={cat.category}
                                     value={cat.category}
-                                    className="border-b border-brand-main-700 last:border-b-0"
+                                    className="border-b border-[var(--es-edge)] last:border-b-0"
                                 >
-                                    <AccordionTrigger className="px-4 py-2 text-xs font-medium text-brand-main-400 uppercase tracking-wider hover:no-underline hover:text-brand-main-300">
+                                    <AccordionTrigger className="px-4 py-2 text-xs font-medium text-brand-main-300 hover:no-underline hover:text-brand-main-100">
                                         {cat.label}
                                     </AccordionTrigger>
                                     <AccordionContent className="pb-0">
@@ -97,8 +93,8 @@ export function NodePalette() {
                                                 />
                                             ))}
                                             {cat.category === 'ai' && !hasActiveProviders && (
-                                                <p className="px-4 py-2 text-xs text-brand-main-500">
-                                                    No providers configured. Add providers in Vault → LLM Providers.
+                                                <p className="px-4 py-2 text-xs text-brand-main-400">
+                                                    No providers configured. Add one in Vault, under LLM providers.
                                                 </p>
                                             )}
                                         </div>

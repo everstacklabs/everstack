@@ -132,6 +132,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/retention"
 	retentionsettings "github.com/everstacklabs/everstack/internal/retention/settings"
 	"github.com/everstacklabs/everstack/internal/sandbox"
+	sandboxapps "github.com/everstacklabs/everstack/internal/sandbox/apps"
 	"github.com/everstacklabs/everstack/internal/sandbox/browserpool"
 	sandboxdocker "github.com/everstacklabs/everstack/internal/sandbox/docker"
 	sandboxfcagent "github.com/everstacklabs/everstack/internal/sandbox/fcagent"
@@ -141,6 +142,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/sandbox/loghistory"
 	sandboxmetrics "github.com/everstacklabs/everstack/internal/sandbox/metrics"
 	"github.com/everstacklabs/everstack/internal/sandbox/previewtoken"
+	"github.com/everstacklabs/everstack/internal/sandbox/previewurl"
 	"github.com/everstacklabs/everstack/internal/sandbox/snapshot"
 	sandboxsnapshots "github.com/everstacklabs/everstack/internal/sandbox/snapshots"
 	"github.com/everstacklabs/everstack/internal/sandbox/volstore"
@@ -544,6 +546,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// In shared gateway mode (SharedDB provided), per-tenant API key secrets
 	// come from context so we skip the global secret check.
 	sharedMode := embeddedDefaults != nil && embeddedDefaults.SharedDB != nil
+	// Refuse a Community Edition binary in managed mode before anything starts.
+	if err := managedEditionStartupError(isManagedGateway(sharedMode)); err != nil {
+		return nil, err
+	}
 	if err := apikeylib.ValidateHashConfiguration(); err != nil {
 		return nil, err
 	}
@@ -1144,6 +1150,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	var sandboxShellSessionsHandler, sandboxKillShellSessionHandler, sandboxRestoreHandler, sandboxRecoverHandler http.Handler
 	var sandboxStartVerbHandler, sandboxStopVerbHandler, sandboxArchiveVerbHandler, sandboxDeleteVerbHandler http.Handler
 	var sandboxFSListHandler, sandboxFSUploadHandler, sandboxFSDownloadHandler, sandboxFSMkdirHandler, sandboxFSDeleteHandler, sandboxFSMoveHandler, sandboxFSPermissionsHandler http.Handler
+	var sandboxAppHandler http.Handler
 	var sandboxProcessSessionsHandler, sandboxProcessSessionHandler, sandboxProcessExecHandler, sandboxProcessCommandHandler, sandboxProcessLogsHandler http.Handler
 	// Snapshot handlers (POR-75: named sandbox snapshots)
 	var snapshotListHandler, snapshotCreateHandler, snapshotGetHandler, snapshotDeleteHandler http.Handler
@@ -1409,6 +1416,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			}
 		}).Methods(method)
 	}
+	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/app", "POST", "sandboxes.write", &sandboxAppHandler)
+	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/app", "GET", "sandboxes.read", &sandboxAppHandler)
+	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/app", "DELETE", "sandboxes.delete", &sandboxAppHandler)
 	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/fs/list", "GET", "sandboxes.view", &sandboxFSListHandler)
 	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/fs/upload", "POST", "sandboxes.write", &sandboxFSUploadHandler)
 	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/fs/download", "GET", "sandboxes.read", &sandboxFSDownloadHandler)
@@ -2567,6 +2577,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		// through creating → running. See docs/design/sandbox-reconciler.md.
 		// Existing sync sandboxMgr.GetOrCreate path stays as the fallback
 		// until phase 3 cutover.
+		appsEnabled, _ := envBoolValue("EVS_SANDBOX_APPS_ENABLED")
+		if appsEnabled && (!reconcilerEnabled() || agentsDB == nil || sandboxMgr.PortDialer() == nil) {
+			return nil, errors.New("sandbox apps require the lifecycle reconciler, database and guest tunnel")
+		}
 		if reconcilerEnabled() && agentsDB != nil {
 			repo := sandboxlc.NewRepository(agentsDB)
 			// The reconciler drives the MANAGER's executor methods, not
@@ -2623,6 +2637,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			// 'sleeping' on idle ones, and lets the reconciler converge.
 			// Decoupled so policy changes don't touch the state machine.
 			idle := sandboxlc.NewIdleChecker(agentsDB)
+			idle.AppsEnabled = appsEnabled
 			// Persistent troopers and keep-warm sandboxes have idle
 			// policy the SQL pass can't express (active-session and
 			// trigger checks); the manager supplies those candidates.
@@ -2779,6 +2794,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		sandboxFSDeleteHandler = rawSandboxOwned(agentsServer.HandleSandboxFSDelete)
 		sandboxFSMoveHandler = rawSandboxOwned(agentsServer.HandleSandboxFSMove)
 		sandboxFSPermissionsHandler = rawSandboxOwned(agentsServer.HandleSandboxFSPermissions)
+		sandboxAppHandler = rawSandboxOwned(agentsServer.HandleSandboxApp)
 		sandboxProcessSessionsHandler = rawSandboxOwned(agentsServer.HandleProcessSessions)
 		sandboxProcessSessionHandler = rawSandboxOwned(agentsServer.HandleProcessSessionDelete)
 		sandboxProcessExecHandler = rawSandboxOwned(agentsServer.HandleProcessSessionExec)
@@ -2953,13 +2969,31 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				logger.WithError(pvErr).Warn("gateway: preview token signer failed; signed preview URLs disabled")
 			}
 
+			var appService *sandboxapps.Service
+			if appsEnabled {
+				if !gatewayCfg.PublicPreviewOnly || !gatewayCfg.TLS.Enabled || gatewayCfg.PreviewSigner == nil {
+					return nil, errors.New("sandbox apps require the signed public preview listener with TLS")
+				}
+				appService = &sandboxapps.Service{
+					DB: agentsDB, Dialer: sandboxMgr.PortDialer(), Runtime: sandboxMgr,
+					Domain: previewurl.Config{BaseDomain: gatewayCfg.BaseDomain, TLSEnabled: true, ListenPort: publicPort},
+				}
+				gatewayCfg.AppLookup = appService.Resolve
+			}
 			gw, err := ingressgw.New(gatewayCfg, lookup, webhookHandler, nil)
 			if err != nil {
+				if appsEnabled {
+					return nil, fmt.Errorf("create public app gateway: %w", err)
+				}
 				logger.WithError(err).Error("gateway: failed to create")
 			} else {
 				gw.Proxy().SetPortDialer(sandboxMgr.PortDialer())
 				if managedGateway && (sandboxMgr.BackendName() == "firecracker" || sandboxMgr.BackendName() == "firecracker-agent") {
 					gw.Proxy().EnableAccessLog()
+				}
+				agentsServer.SetSandboxApps(appService)
+				if appService != nil {
+					go appService.Run(ctx)
 				}
 				if pausedTenants != nil {
 					gw.SetTenantActiveFn(pausedTenants.ActiveFn())

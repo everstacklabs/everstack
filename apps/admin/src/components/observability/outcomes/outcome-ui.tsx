@@ -1,3 +1,4 @@
+import { SkelBlock } from '@everstack/ui/rows'
 import type { ReactNode } from 'react'
 import { RotateCw, Target, TriangleAlert } from 'lucide-react'
 import { ui } from '@everstack/ui'
@@ -55,7 +56,7 @@ export function StatTile({
         <WidgetTitle title={label} info={info} />
         <div className="mt-1 flex min-h-6 flex-wrap items-center gap-x-2 gap-y-1">
           {state === 'loading' ? (
-            <div className="h-5 w-16 animate-pulse rounded bg-brand-main-800/60" />
+            <SkelBlock className="h-5 w-16" />
           ) : state === 'error' ? (
             <WidgetError compact onRetry={onRetry} />
           ) : (
@@ -64,7 +65,7 @@ export function StatTile({
                 {value}
               </span>
               <DeltaPill badge={badge} />
-              {sub && <span className="text-[10px] text-white/35 light:text-black/35">{sub}</span>}
+              {sub && <span className="text-[10px] text-brand-main-450">{sub}</span>}
             </>
           )}
         </div>
@@ -112,11 +113,11 @@ function PageMessage({
 }) {
   return (
     <div className="flex h-full min-h-80 flex-col items-center justify-center px-4 py-16 text-center">
-      <div className="mb-4 rounded border border-brand-main-600 bg-brand-main-800/60 p-3 text-brand-secondary-300">
+      <div className="mb-3 grid size-9 place-items-center rounded-lg bg-[var(--es-control-bg)] text-brand-main-300 shadow-[inset_0_0_0_0.5px_var(--es-edge)]">
         {icon}
       </div>
-      <h3 className="mb-1.5 text-sm font-medium text-white light:text-brand-main-50">{title}</h3>
-      <div className="max-w-md text-xs leading-relaxed text-white/50 light:text-black/50">{children}</div>
+      <h3 className="mb-1 text-sm font-medium text-brand-main-50">{title}</h3>
+      <div className="max-w-lg text-balance text-sm text-brand-main-200">{children}</div>
       {action && <div className="mt-4">{action}</div>}
     </div>
   )
@@ -176,9 +177,11 @@ export function OutcomesError({ onRetry }: { onRetry: () => void }) {
 
 export function SkeletonGrid({ count, height }: { count: number; height: number }) {
   return (
-    <div className="grid grid-cols-1 gap-3 p-3 md:grid-cols-2 xl:grid-cols-3">
+    <div role="status" aria-label="Loading outcomes" className="grid grid-cols-1 gap-3 p-3 md:grid-cols-2 xl:grid-cols-3">
       {Array.from({ length: count }, (_, i) => (
-        <div key={i} className="animate-pulse rounded bg-brand-main-800/40" style={{ height }} />
+        <div key={i} style={{ height }}>
+          <SkelBlock className="size-full rounded-lg" />
+        </div>
       ))}
     </div>
   )

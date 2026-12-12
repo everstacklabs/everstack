@@ -3,11 +3,12 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { z } from 'zod'
 import { ui } from '@everstack/ui'
+import { Button, Input } from '@everstack/ui/components'
 import {
     BookOpen,
     Braces,
-    CheckCircle2,
     Database,
+    Eraser,
     GitCompare,
     Globe,
     MessageSquare,
@@ -16,11 +17,21 @@ import {
     SlidersHorizontal,
     Sparkles,
     Square,
-    Table2,
     Triangle,
     Workflow,
     X,
 } from 'lucide-react'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PageViews, type PageView } from '@/components/layout/shell/page-views'
+import {
+    DetailHeading,
+    OverflowMenu,
+    PrimaryAction,
+    QUIET_BUTTON,
+    ToolbarDivider,
+} from '@/components/layout/shell/toolbar-controls'
+import { cn } from '@everstack/utils/functions/cn'
+import { replayMask } from '@/lib/replay-privacy'
 import { listGatewayModels } from '@/server/gateway'
 import {
     MAX_VARIANTS,
@@ -58,6 +69,10 @@ import {
 
 const { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } = ui
 
+/** An inline link: quiet text with a hairline underline, as on the other console pages. */
+const LINK =
+    'inline-flex items-center gap-1.5 text-brand-main-200 underline decoration-[var(--es-edge-strong)] underline-offset-4 transition-colors hover:text-brand-main-50'
+
 type WorkbenchMode = 'try' | 'dataset' | 'compare'
 
 const playgroundSearchSchema = z.object({
@@ -76,18 +91,16 @@ export const Route = createFileRoute('/evaluations/playground')({
     validateSearch: playgroundSearchSchema,
 })
 
-const MODE_META: Array<{ id: WorkbenchMode; label: string; icon: typeof Sparkles }> = [
-    { id: 'try', label: 'Try', icon: Sparkles },
-    { id: 'dataset', label: 'Dataset', icon: Table2 },
-    { id: 'compare', label: 'Compare', icon: GitCompare },
-]
-
-const TASK_META: Record<TaskType, { label: string; icon: typeof MessageSquare; color: string }> = {
-    prompt: { label: 'Prompt', icon: MessageSquare, color: 'text-brand-secondary-300' },
-    workflow: { label: 'Workflow', icon: Workflow, color: 'text-warning' },
-    remote: { label: 'Remote eval', icon: Globe, color: 'text-sky-300' },
-    scorer: { label: 'Scorer', icon: Triangle, color: 'text-emerald-300' },
+const TASK_META: Record<TaskType, { label: string; icon: typeof MessageSquare }> = {
+    prompt: { label: 'Prompt', icon: MessageSquare },
+    workflow: { label: 'Workflow', icon: Workflow },
+    remote: { label: 'Remote eval', icon: Globe },
+    scorer: { label: 'Scorer', icon: Triangle },
 }
+
+/** A pane's header: one 44px line, so the three panes' rules line up. */
+const PANE_HEADER = 'flex min-h-11 shrink-0 items-center gap-2 border-b border-[var(--es-edge)] px-4 py-1.5'
+const PANE_TITLE = 'flex items-center gap-2 text-[13px] font-medium text-brand-main-50'
 
 function EvaluationsPlaygroundPage() {
     const search = Route.useSearch()
@@ -245,8 +258,8 @@ function EvaluationsPlaygroundPage() {
     }
 
     return (
-        <div className="flex h-full w-full flex-col gap-3 overflow-hidden bg-brand-main-950 p-3">
-            <CommandHeader
+        <div className="flex h-full w-full flex-col overflow-hidden">
+            <PlaygroundToolbar
                 mode={mode}
                 setMode={setMode}
                 playgroundId={playgroundId}
@@ -255,7 +268,6 @@ function EvaluationsPlaygroundPage() {
                 saving={updatePlaygroundMutation.isPending}
                 variants={variants}
                 rowsCount={rows.length}
-                scorerCount={scorerConfigIds.length}
                 activeVariant={activeVariant}
                 activeRun={activeRun}
                 canRun={canRun}
@@ -277,8 +289,8 @@ function EvaluationsPlaygroundPage() {
                 />
             )}
 
-            <div className="grid min-h-0 flex-1 grid-rows-[minmax(320px,52%)_minmax(0,1fr)] overflow-hidden rounded-md border border-brand-main-800 bg-brand-main-950/70">
-                <div className="grid min-h-0 grid-cols-[minmax(190px,230px)_minmax(360px,1fr)_minmax(280px,330px)] border-b border-brand-main-800">
+            <div className="grid min-h-0 flex-1 grid-rows-[minmax(320px,52%)_minmax(0,1fr)] overflow-hidden">
+                <div className="grid min-h-0 grid-cols-[minmax(190px,230px)_minmax(360px,1fr)_minmax(280px,330px)] border-b border-[var(--es-edge)]">
                     <TaskRail
                         variants={variants}
                         selectedVariantId={activeVariant?.id}
@@ -296,13 +308,8 @@ function EvaluationsPlaygroundPage() {
                             activeVariant={activeVariant}
                             activeIndex={activeIndex}
                             baseVariant={variants[0]}
-                            run={activeRun}
-                            canRun={activeQuickCanRun}
                             diffMode={diffMode}
                             setDiffMode={setDiffMode}
-                            onSavePrompt={() => setSavePromptVariant(activeVariant)}
-                            onRun={() => void runVariant(activeVariant, metadata)}
-                            onStop={() => stop(activeVariant.id)}
                         />
                     )}
                     {activeVariant && (
@@ -316,7 +323,7 @@ function EvaluationsPlaygroundPage() {
                     )}
                 </div>
 
-                <div className="min-h-0 bg-brand-main-950/55">
+                <div className="min-h-0">
                     {mode === 'try' && activeVariant ? (
                         <TryConsole
                             variant={activeVariant}
@@ -330,11 +337,11 @@ function EvaluationsPlaygroundPage() {
             </div>
 
             {variantTraceIds.length >= 2 && mode === 'compare' && (
-                <div className="shrink-0 rounded-md border border-brand-main-700 bg-brand-main-900/50 px-4 py-2 text-xs text-white/50 light:text-black/50">
+                <div className="shrink-0 border-t border-[var(--es-edge)] px-4 py-2 text-xs">
                     <Link
                         to="/observability/traces/compare"
                         search={{ a: variantTraceIds[0], b: variantTraceIds[1] }}
-                        className="inline-flex items-center gap-1.5 text-brand-secondary-300 hover:text-brand-secondary-200"
+                        className={LINK}
                     >
                         <GitCompare className="h-3.5 w-3.5" />
                         Compare traces from the first two completed tasks
@@ -360,7 +367,13 @@ function EvaluationsPlaygroundPage() {
     )
 }
 
-function CommandHeader({
+/**
+ * The page's one toolbar row: back to Playgrounds with the playground's name
+ * and save state, the workbench views, the rare prompt actions in the overflow
+ * menu, Experiments, the selected task's run control and Run all as the
+ * primary action. Cmd/Ctrl+Enter runs all from anywhere on the page.
+ */
+function PlaygroundToolbar({
     mode,
     setMode,
     playgroundId,
@@ -369,7 +382,6 @@ function CommandHeader({
     saving,
     variants,
     rowsCount,
-    scorerCount,
     activeVariant,
     activeRun,
     canRun,
@@ -391,7 +403,6 @@ function CommandHeader({
     saving: boolean
     variants: PlaygroundVariant[]
     rowsCount: number
-    scorerCount: number
     activeVariant?: PlaygroundVariant
     activeRun?: VariantRunState
     canRun: boolean
@@ -406,123 +417,92 @@ function CommandHeader({
     onClear: () => void
 }) {
     const activeRunning = activeRun?.status === 'running'
+    const views: PageView<WorkbenchMode>[] = [
+        { key: 'try', label: 'Try' },
+        { key: 'dataset', label: 'Dataset', count: rowsCount },
+        { key: 'compare', label: 'Compare', count: variants.length },
+    ]
 
     return (
-        <header className="shrink-0 rounded-md border border-brand-main-700 bg-brand-main-900/60 px-3 py-2 shadow-[0_10px_32px_rgba(0,0,0,0.18)]">
-            <div className="flex flex-wrap items-center gap-4">
-                <div className="min-w-[210px]">
-                    {playgroundId ? (
+        <PageToolbar>
+            <DetailHeading
+                backTo="/evaluations/playgrounds"
+                backLabel="Playgrounds"
+                title={
+                    playgroundId ? (
                         <input
                             value={playgroundName ?? ''}
                             onChange={(event) => setPlaygroundName(event.target.value)}
                             placeholder="Untitled playground"
-                            className="w-full bg-transparent text-base font-semibold text-white outline-none placeholder:text-white/25 light:text-brand-main-50 light:placeholder:text-black/25"
+                            aria-label="Playground name"
+                            className="min-w-24 max-w-64 rounded-sm bg-transparent font-medium text-brand-main-50 outline-none [field-sizing:content] placeholder:text-brand-main-450 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]"
                         />
                     ) : (
-                        <h1 className="text-base font-semibold text-white light:text-brand-main-50">
-                            Playground
-                        </h1>
-                    )}
-                    <div className="mt-0.5 flex items-center gap-2 text-[11px] text-white/35 light:text-black/35">
-                        <CheckCircle2 className="h-3 w-3" />
-                        <span>{saving ? 'Saving' : playgroundId ? 'Saved' : 'Scratch'}</span>
-                    </div>
-                </div>
-
-                <div className="flex items-center gap-4">
-                    {MODE_META.map(({ id, label, icon: Icon }) => (
-                        <button
-                            key={id}
-                            type="button"
-                            onClick={() => setMode(id)}
-                            className={`inline-flex items-center gap-1.5 rounded px-2 py-1 text-sm transition-colors ${
-                                mode === id
-                                    ? 'bg-brand-secondary-500/10 text-brand-secondary-200 ring-1 ring-brand-secondary-500/25'
-                                    : 'text-white/45 hover:bg-brand-main-800/70 hover:text-white light:text-black/45 light:hover:text-brand-main-50'
-                            }`}
-                        >
-                            <Icon className="h-3.5 w-3.5" />
-                            {label}
-                        </button>
-                    ))}
-                </div>
-
-                <div className="hidden items-center gap-4 text-xs text-white/40 light:text-black/40 xl:flex">
-                    <span>{variants.length} tasks</span>
-                    <span>{rowsCount} rows</span>
-                    <span>{scorerCount} scorers</span>
-                </div>
-
-                <div className="ml-auto flex flex-wrap items-center gap-3">
-                    <button
-                        type="button"
-                        onClick={onLoadPrompt}
-                        className="inline-flex items-center gap-1.5 rounded border border-brand-main-700 bg-brand-main-950/20 px-2 py-1 text-xs text-white/65 transition-colors hover:border-brand-secondary-500/60 hover:text-white light:text-black/65 light:hover:text-brand-main-50"
-                    >
-                        <BookOpen className="h-3.5 w-3.5" />
-                        Load
-                    </button>
-                    <button
-                        type="button"
-                        onClick={onSavePrompt}
-                        disabled={!activeVariant}
-                        className="inline-flex items-center gap-1.5 rounded border border-brand-main-700 bg-brand-main-950/20 px-2 py-1 text-xs text-white/65 transition-colors hover:border-brand-secondary-500/60 hover:text-white disabled:text-white/25 light:text-black/65 light:hover:text-brand-main-50 light:disabled:text-black/25"
-                    >
-                        <Save className="h-3.5 w-3.5" />
-                        Save prompt
-                    </button>
-                    <ExperimentsButton />
-                    {anyRunning ? (
-                        <button
-                            type="button"
-                            onClick={onStopAll}
-                            className="inline-flex items-center gap-1.5 rounded border border-danger-border bg-danger-surface px-2 py-1 text-xs text-danger transition-colors"
-                        >
-                            <Square className="h-3.5 w-3.5" />
-                            Stop all
-                        </button>
-                    ) : (
-                        <button
-                            type="button"
-                            onClick={onRunAll}
-                            disabled={!canRun}
-                            className="inline-flex items-center gap-1.5 rounded border border-brand-secondary-500/50 bg-brand-secondary-500/10 px-2 py-1 text-xs text-brand-secondary-200 transition-colors hover:text-brand-secondary-100 disabled:border-brand-main-800 disabled:bg-transparent disabled:text-white/25 light:disabled:text-black/25"
-                        >
-                            <Play className="h-3.5 w-3.5" />
-                            Run all
-                        </button>
-                    )}
-                    {activeRunning ? (
-                        <button
-                            type="button"
-                            onClick={onStopActive}
-                            className="inline-flex items-center gap-1.5 rounded border border-danger-border bg-danger-surface px-2 py-1 text-xs text-danger transition-colors"
-                        >
-                            <Square className="h-3.5 w-3.5" />
-                            Stop task
-                        </button>
-                    ) : (
-                            <button
-                                type="button"
-                                onClick={onRunActive}
-                                disabled={!activeCanRun}
-                                className="inline-flex items-center gap-1.5 rounded border border-brand-main-700 bg-brand-main-950/20 px-2 py-1 text-xs text-white/65 transition-colors hover:border-brand-secondary-500/60 hover:text-white disabled:text-white/25 light:text-black/65 light:hover:text-brand-main-50 light:disabled:text-black/25"
-                                title={activeVariant ? (taskReadinessError(activeVariant, 'quick') ?? undefined) : undefined}
-                            >
-                            <Play className="h-3.5 w-3.5" />
-                            Run task
-                        </button>
-                    )}
-                    <button
-                        type="button"
-                        onClick={onClear}
-                        className="rounded px-2 py-1 text-xs text-white/35 transition-colors hover:bg-brand-main-800/70 hover:text-white/70 light:text-black/35 light:hover:text-black/70"
-                    >
-                        Clear
-                    </button>
-                </div>
-            </div>
-        </header>
+                        'Playground'
+                    )
+                }
+                meta={saving ? 'Saving' : playgroundId ? 'Saved' : 'Scratch'}
+            />
+            <ToolbarDivider />
+            <PageViews<WorkbenchMode> label="Workbench" value={mode} onChange={setMode} tabs={views} />
+            <span className="ml-auto" />
+            <OverflowMenu
+                label="Prompt actions"
+                actions={[
+                    { key: 'load', label: 'Load prompt', icon: <BookOpen />, onSelect: onLoadPrompt },
+                    {
+                        key: 'save',
+                        label: 'Save prompt',
+                        icon: <Save />,
+                        onSelect: onSavePrompt,
+                        disabled: !activeVariant,
+                    },
+                    'separator',
+                    { key: 'clear', label: 'Clear results', icon: <Eraser />, onSelect: onClear },
+                ]}
+            />
+            <ExperimentsButton />
+            {activeRunning ? (
+                <Button variant="outline" className="h-7" onClick={onStopActive}>
+                    <Square aria-hidden />
+                    Stop task
+                </Button>
+            ) : (
+                // A disabled Button takes no pointer events, so its wrapper carries the reason.
+                <span
+                    className="inline-flex"
+                    title={activeVariant ? (taskReadinessError(activeVariant, 'quick') ?? undefined) : undefined}
+                >
+                    <Button variant="outline" className="h-7" onClick={onRunActive} disabled={!activeCanRun}>
+                        <Play aria-hidden />
+                        Run task
+                    </Button>
+                </span>
+            )}
+            {anyRunning ? (
+                <PrimaryAction
+                    label="Stop all"
+                    variant="destructive"
+                    icon={<Square aria-hidden />}
+                    className="h-7"
+                    onClick={onStopAll}
+                >
+                    <Square aria-hidden />
+                    Stop all
+                </PrimaryAction>
+            ) : (
+                <PrimaryAction
+                    label="Run all"
+                    icon={<Play aria-hidden />}
+                    className="h-7"
+                    onClick={onRunAll}
+                    disabled={!canRun}
+                >
+                    <Play aria-hidden />
+                    Run all
+                </PrimaryAction>
+            )}
+        </PageToolbar>
     )
 }
 
@@ -534,15 +514,15 @@ function TraceBanner({
     compareTraceId?: string
 }) {
     return (
-        <div className="flex shrink-0 items-center justify-between gap-3 rounded-md border border-brand-secondary-500/25 bg-brand-secondary-500/5 px-4 py-2 text-xs text-white/55 light:text-black/55">
-            <span>Re-running from trace {fromTrace.slice(0, 12)}...</span>
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--es-edge)] px-4 py-2 text-xs text-brand-main-300">
+            <span {...replayMask}>Re-running from trace {fromTrace.slice(0, 12)}...</span>
             <Link
                 to="/observability/traces/compare"
                 search={{
                     a: fromTrace,
                     ...(compareTraceId ? { b: compareTraceId } : {}),
                 }}
-                className="inline-flex items-center gap-1.5 text-brand-secondary-300 hover:text-brand-secondary-200"
+                className={LINK}
             >
                 <GitCompare className="h-3.5 w-3.5" />
                 Compare with original
@@ -563,13 +543,14 @@ function TaskRail({
     onRemove: (id: string) => void
 }) {
     return (
-        <aside className="flex min-h-0 flex-col border-r border-brand-main-800 bg-brand-main-900/20">
-            <div className="border-b border-brand-main-800 px-3 py-2">
-                <div className="text-[10px] uppercase tracking-wide text-white/35 light:text-black/35">
-                    Tasks
-                </div>
+        <aside className="flex min-h-0 flex-col border-r border-[var(--es-edge)]">
+            <div className={PANE_HEADER}>
+                <h2 className={PANE_TITLE}>Tasks</h2>
+                <span className="font-mono text-[11px] tabular-nums text-brand-main-450">
+                    {variants.length}/{MAX_VARIANTS}
+                </span>
             </div>
-            <div className="min-h-0 flex-1 overflow-auto">
+            <div className="min-h-0 flex-1 space-y-0.5 overflow-auto p-2">
                 {variants.map((variant, index) => {
                     const meta = TASK_META[variant.type]
                     const Icon = meta.icon
@@ -579,31 +560,34 @@ function TaskRail({
                             key={variant.id}
                             type="button"
                             onClick={() => onSelect(variant.id)}
-                            className={`group mx-2 mt-2 flex w-[calc(100%-1rem)] items-start gap-2 rounded border border-l-2 px-2.5 py-2.5 text-left transition-colors ${
+                            aria-current={active || undefined}
+                            className={cn(
+                                'group flex w-full items-start gap-2 rounded-md px-2.5 py-2 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]',
                                 active
-                                    ? 'border-brand-secondary-500/35 border-l-brand-secondary-400 bg-brand-secondary-500/10'
-                                    : 'border-brand-main-800 border-l-transparent bg-brand-main-950/20 hover:border-l-brand-main-600 hover:bg-brand-main-800/40'
-                            }`}
+                                    ? 'bg-[var(--es-press)] shadow-[inset_0_0_0_0.5px_var(--es-edge-strong)]'
+                                    : 'hover:bg-[var(--es-hover)]',
+                            )}
                         >
                             <span
-                                className={`mt-0.5 text-xs font-semibold ${
-                                    active ? 'text-brand-secondary-300' : 'text-white/35 light:text-black/35'
-                                }`}
+                                className={cn(
+                                    'mt-px font-mono text-xs',
+                                    active ? 'text-brand-main-50' : 'text-brand-main-400',
+                                )}
                             >
                                 {taskLabel(index)}
                             </span>
-                            <Icon className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${meta.color}`} />
+                            <Icon className="mt-0.5 size-3.5 shrink-0 text-brand-main-400" aria-hidden />
                             <span className="min-w-0 flex-1">
                                 <span
-                                    className={`block truncate text-sm ${
-                                        active
-                                            ? 'text-white light:text-brand-main-50'
-                                            : 'text-white/70 light:text-black/70'
-                                    }`}
+                                    className={cn(
+                                        'block truncate text-[13px]',
+                                        active ? 'text-brand-main-50' : 'text-brand-main-200',
+                                    )}
+                                    {...replayMask}
                                 >
                                     {taskTitle(variant)}
                                 </span>
-                                <span className="mt-0.5 block truncate text-xs text-white/35 light:text-black/35">
+                                <span className="mt-0.5 block truncate text-xs text-brand-main-400">
                                     {variant.type === 'prompt'
                                         ? `${variant.messages.filter((message) => message.text.trim()).length} messages`
                                         : variant.type === 'workflow'
@@ -628,17 +612,21 @@ function TaskRail({
                                             onRemove(variant.id)
                                         }
                                     }}
-                                    className="mt-0.5 text-white/0 transition-colors group-hover:text-white/35 hover:!text-danger light:text-black/0 light:group-hover:text-black/35"
+                                    className="-mr-1 grid size-5 shrink-0 place-items-center rounded text-brand-main-400 opacity-0 outline-none transition-colors hover:bg-[var(--es-hover)] hover:text-brand-main-50 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] group-hover:opacity-100"
                                     aria-label="Remove task"
                                 >
-                                    <X className="h-3.5 w-3.5" />
+                                    <X className="size-3.5" />
                                 </span>
                             )}
                         </button>
                     )
                 })}
             </div>
-            {variants.length < MAX_VARIANTS && <AddTaskMenu />}
+            {variants.length < MAX_VARIANTS && (
+                <div className="border-t border-[var(--es-edge)] p-2">
+                    <AddTaskMenu />
+                </div>
+            )}
         </aside>
     )
 }
@@ -647,91 +635,46 @@ function PromptStudio({
     activeVariant,
     activeIndex,
     baseVariant,
-    run,
-    canRun,
     diffMode,
     setDiffMode,
-    onSavePrompt,
-    onRun,
-    onStop,
 }: {
     activeVariant: PlaygroundVariant
     activeIndex: number
     baseVariant?: PlaygroundVariant
-    run?: VariantRunState
-    canRun: boolean
     diffMode: boolean
     setDiffMode: (on: boolean) => void
-    onSavePrompt: () => void
-    onRun: () => void
-    onStop: () => void
 }) {
     const meta = TASK_META[activeVariant.type]
     const Icon = meta.icon
     const variables = useMemo(() => extractVariables(activeVariant), [activeVariant])
-    const streaming = run?.status === 'running'
     const canDiff = Boolean(baseVariant && activeVariant.id !== baseVariant.id)
 
     return (
-        <section className="flex min-h-0 min-w-0 flex-col border-r border-brand-main-800">
-            <div className="flex shrink-0 items-start justify-between gap-3 border-b border-brand-main-800 bg-brand-main-900/30 px-4 py-3">
-                <div className="min-w-0">
+        <section className="flex min-h-0 min-w-0 flex-col border-r border-[var(--es-edge)]">
+            <div className={cn(PANE_HEADER, 'justify-between gap-3')}>
+                <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
                     <div className="flex items-center gap-2">
-                        <span className="text-xs font-semibold text-brand-secondary-300">
-                            {taskLabel(activeIndex)}
-                        </span>
-                        <Icon className={`h-3.5 w-3.5 ${meta.color}`} />
-                        <h2 className="truncate text-sm font-semibold text-white light:text-brand-main-50">
-                            {meta.label}
-                        </h2>
+                        <span className="font-mono text-xs text-brand-main-400">{taskLabel(activeIndex)}</span>
+                        <Icon className="size-3.5 text-brand-main-400" aria-hidden />
+                        <h2 className="truncate text-[13px] font-medium text-brand-main-50">{meta.label}</h2>
                     </div>
                     <VariableStrip variables={variables} />
                 </div>
-                <div className="flex shrink-0 items-center gap-3">
-                    {canDiff && (
-                        <button
-                            type="button"
-                            onClick={() => setDiffMode(!diffMode)}
-                            className={`inline-flex items-center gap-1.5 rounded border px-2 py-1 text-xs transition-colors ${
-                                diffMode
-                                    ? 'border-brand-secondary-500/40 bg-brand-secondary-500/10 text-brand-secondary-200'
-                                    : 'border-brand-main-700 bg-brand-main-950/20 text-white/55 hover:border-brand-secondary-500/60 hover:text-white light:text-black/55 light:hover:text-brand-main-50'
-                            }`}
-                        >
-                            <GitCompare className="h-3.5 w-3.5" />
-                            Diff
-                        </button>
-                    )}
+                {canDiff && (
                     <button
                         type="button"
-                        onClick={onSavePrompt}
-                        className="inline-flex items-center gap-1.5 rounded border border-brand-main-700 bg-brand-main-950/20 px-2 py-1 text-xs text-white/55 transition-colors hover:border-brand-secondary-500/60 hover:text-white light:text-black/55 light:hover:text-brand-main-50"
+                        onClick={() => setDiffMode(!diffMode)}
+                        aria-pressed={diffMode}
+                        className={cn(
+                            QUIET_BUTTON,
+                            'shrink-0',
+                            diffMode && 'bg-[var(--es-press)] text-brand-main-50 shadow-[inset_0_0_0_0.5px_var(--es-edge-strong)]',
+                        )}
                     >
-                        <Save className="h-3.5 w-3.5" />
-                        Save
+                        <GitCompare aria-hidden />
+                        Diff from A
                     </button>
-                    {streaming ? (
-                        <button
-                            type="button"
-                            onClick={onStop}
-                            className="inline-flex items-center gap-1.5 rounded border border-danger-border bg-danger-surface px-2 py-1 text-xs text-danger transition-colors"
-                        >
-                            <Square className="h-3.5 w-3.5" />
-                            Stop
-                        </button>
-                    ) : (
-                        <button
-                            type="button"
-                            onClick={onRun}
-                            disabled={!canRun}
-                            className="inline-flex items-center gap-1.5 rounded border border-brand-secondary-500/50 bg-brand-secondary-500/10 px-2 py-1 text-xs text-brand-secondary-200 transition-colors hover:text-brand-secondary-100 disabled:border-brand-main-800 disabled:bg-transparent disabled:text-white/25 light:disabled:text-black/25"
-                            title={taskReadinessError(activeVariant, 'quick') ?? undefined}
-                        >
-                            <Play className="h-3.5 w-3.5" />
-                            Run
-                        </button>
-                    )}
-                </div>
+                )}
             </div>
 
             <div className="min-h-0 flex-1 overflow-auto px-4 py-2">
@@ -751,22 +694,22 @@ function PromptStudio({
 
 function VariableStrip({ variables }: { variables: string[] }) {
     return (
-        <div className="mt-1 flex min-h-5 flex-wrap items-center gap-2 text-xs">
-            <span className="inline-flex items-center gap-1 text-white/35 light:text-black/35">
-                <Braces className="h-3 w-3" />
+        <div className="flex min-h-5 flex-wrap items-center gap-2 text-xs">
+            <span className="inline-flex items-center gap-1 text-brand-main-400">
+                <Braces className="size-3" aria-hidden />
                 Variables
             </span>
             {variables.length === 0 ? (
-                <span className="text-white/25 light:text-black/25">none detected</span>
+                <span className="text-brand-main-450">None detected</span>
             ) : (
                 variables.map((variable) => (
                     <span
                         key={variable}
-                        className={
-                            variable === 'input' || variable === 'expected'
-                                ? 'text-brand-secondary-300'
-                                : 'text-warning'
-                        }
+                        {...replayMask}
+                        className={cn(
+                            'font-mono',
+                            variable === 'input' || variable === 'expected' ? 'text-brand-main-200' : 'text-warning',
+                        )}
                     >
                         {'{{'}
                         {variable}
@@ -798,11 +741,11 @@ function SettingsRail({
 
     return (
         <aside className="flex min-h-0 flex-col overflow-auto">
-            <div className="border-b border-brand-main-800 bg-brand-main-900/30 px-4 py-3">
-                <div className="flex items-center gap-2 text-sm font-semibold text-white light:text-brand-main-50">
-                    <SlidersHorizontal className="h-3.5 w-3.5 text-brand-secondary-300" />
+            <div className={PANE_HEADER}>
+                <h2 className={PANE_TITLE}>
+                    <SlidersHorizontal className="size-3.5 text-brand-main-400" aria-hidden />
                     Run settings
-                </div>
+                </h2>
             </div>
 
             <div className="space-y-5 px-4 py-4">
@@ -815,15 +758,15 @@ function SettingsRail({
                             value={variant.model}
                             onValueChange={(model) => onChange({ model })}
                         >
-                            <SelectTrigger className="h-8 bg-transparent border-brand-main-700 text-xs">
+                            <SelectTrigger className="h-8 text-xs">
                                 <SelectValue placeholder="Pick a model" />
                             </SelectTrigger>
-                            <SelectContent className="bg-brand-main-900 border-brand-main-500">
+                            <SelectContent>
                                 {modelOptions.map((model) => (
                                     <SelectItem
                                         key={model}
                                         value={model}
-                                        className="text-xs text-white/80 light:text-black/80"
+                                        className="text-xs"
                                     >
                                         {model}
                                     </SelectItem>
@@ -831,12 +774,13 @@ function SettingsRail({
                             </SelectContent>
                         </Select>
                     ) : (
-                        <input
+                        <Input
                             type="text"
                             value={variant.model}
                             onChange={(event) => onChange({ model: event.target.value })}
                             placeholder="@openai/gpt-4o-mini"
-                            className="w-full rounded border border-brand-main-800 bg-brand-main-900/25 px-2 py-1.5 text-sm text-white/85 outline-none placeholder:text-white/25 focus:border-brand-secondary-500/60 light:text-black/85 light:placeholder:text-black/25"
+                            aria-label="Model"
+                            className="h-8 font-mono text-xs text-brand-main-50 md:text-xs"
                         />
                     )}
                 </section>
@@ -862,11 +806,13 @@ function SettingsRail({
                         onChange={(value) => onChange({ topP: value })}
                     />
                     <label className="block">
-                        <span className="flex items-center justify-between text-xs text-white/45 light:text-black/45">
+                        <span className="flex items-center justify-between text-xs text-brand-main-300">
                             Max tokens
-                            <span>{variant.maxTokens ?? 'default'}</span>
+                            <span className="font-mono tabular-nums text-brand-main-400">
+                                {variant.maxTokens ?? 'default'}
+                            </span>
                         </span>
-                        <input
+                        <Input
                             type="number"
                             min={1}
                             value={variant.maxTokens ?? ''}
@@ -878,7 +824,7 @@ function SettingsRail({
                                         : undefined,
                                 })
                             }
-                            className="mt-1 w-full rounded border border-brand-main-800 bg-brand-main-900/25 px-2 py-1.5 text-sm text-white/85 outline-none placeholder:text-white/25 focus:border-brand-secondary-500/60 light:text-black/85 light:placeholder:text-black/25"
+                            className="mt-1.5 h-8 font-mono text-xs text-brand-main-50 md:text-xs"
                         />
                     </label>
                 </section>
@@ -890,16 +836,16 @@ function SettingsRail({
                             value={variant.outputFormat ?? 'text'}
                             onValueChange={(format) => onChange({ outputFormat: format as OutputFormat })}
                         >
-                            <SelectTrigger className="h-8 bg-transparent border-brand-main-700 text-xs">
+                            <SelectTrigger className="h-8 text-xs">
                                 <SelectValue />
                             </SelectTrigger>
-                            <SelectContent className="bg-brand-main-900 border-brand-main-500">
-                                <SelectItem value="text" className="text-xs text-white/80 light:text-black/80">
+                            <SelectContent>
+                                <SelectItem value="text" className="text-xs">
                                     Text
                                 </SelectItem>
                                 <SelectItem
                                     value="json_object"
-                                    className="text-xs text-white/80 light:text-black/80"
+                                    className="text-xs"
                                 >
                                     JSON
                                 </SelectItem>
@@ -914,15 +860,15 @@ function SettingsRail({
                                 onChange({ templating: templating as TemplatingEngine })
                             }
                         >
-                            <SelectTrigger className="h-8 bg-transparent border-brand-main-700 text-xs">
+                            <SelectTrigger className="h-8 text-xs">
                                 <SelectValue />
                             </SelectTrigger>
-                            <SelectContent className="bg-brand-main-900 border-brand-main-500">
+                            <SelectContent>
                                 {(['mustache', 'jinja', 'none'] as TemplatingEngine[]).map((templating) => (
                                     <SelectItem
                                         key={templating}
                                         value={templating}
-                                        className="text-xs text-white/80 light:text-black/80"
+                                        className="text-xs"
                                     >
                                         {templating === 'none' ? 'None' : templating}
                                     </SelectItem>
@@ -935,7 +881,7 @@ function SettingsRail({
                 ) : (
                     <section className="space-y-2">
                         <SectionLabel>Backend task</SectionLabel>
-                        <div className="rounded border border-brand-main-800 bg-brand-main-900/25 px-3 py-2 text-xs leading-relaxed text-white/50 light:text-black/50">
+                        <div className="rounded-lg bg-[var(--es-control-bg)] px-3 py-2 text-xs leading-relaxed text-brand-main-300 shadow-[inset_0_0_0_0.5px_var(--es-edge)]">
                             {taskReadinessError(variant) ?? 'Ready to run from the sample input or dataset grid.'}
                         </div>
                     </section>
@@ -944,13 +890,13 @@ function SettingsRail({
                 <section className="space-y-2">
                     <SectionLabel>Evaluation</SectionLabel>
                     <div className="grid grid-cols-2 gap-3 text-xs">
-                        <div className="border-l border-brand-main-700 pl-3">
-                            <div className="text-white/35 light:text-black/35">Rows</div>
-                            <div className="mt-1 text-white/80 light:text-brand-main-50">{rowsCount}</div>
+                        <div className="border-l border-[var(--es-edge-strong)] pl-3">
+                            <div className="text-brand-main-400">Rows</div>
+                            <div className="mt-1 text-[13px] tabular-nums text-brand-main-50">{rowsCount}</div>
                         </div>
-                        <div className="border-l border-brand-main-700 pl-3">
-                            <div className="text-white/35 light:text-black/35">Scorers</div>
-                            <div className="mt-1 text-white/80 light:text-brand-main-50">{scorerCount}</div>
+                        <div className="border-l border-[var(--es-edge-strong)] pl-3">
+                            <div className="text-brand-main-400">Scorers</div>
+                            <div className="mt-1 text-[13px] tabular-nums text-brand-main-50">{scorerCount}</div>
                         </div>
                     </div>
                     <ScorerPicker />
@@ -959,11 +905,11 @@ function SettingsRail({
                 <section className="space-y-2">
                     <SectionLabel>Variable health</SectionLabel>
                     {unsupportedVariables.length === 0 ? (
-                        <p className="text-xs leading-relaxed text-white/40 light:text-black/40">
+                        <p className="text-xs leading-relaxed text-brand-main-400">
                             Dataset variables are ready for input and expected fields.
                         </p>
                     ) : (
-                        <p className="text-xs leading-relaxed text-warning/85">
+                        <p className="text-xs leading-relaxed text-warning">
                             Unsupported fields: {unsupportedVariables.join(', ')}
                         </p>
                     )}
@@ -975,9 +921,7 @@ function SettingsRail({
 
 function SectionLabel({ children }: { children: React.ReactNode }) {
     return (
-        <div className="text-[10px] uppercase tracking-wide text-white/35 light:text-black/35">
-            {children}
-        </div>
+        <h3 className="text-xs font-medium text-brand-main-300">{children}</h3>
     )
 }
 
@@ -1013,29 +957,34 @@ function TryConsole({
 
     return (
         <section className="grid h-full min-h-0 grid-cols-[minmax(0,1fr)_minmax(280px,34%)] overflow-hidden">
-            <div className="min-h-0 overflow-auto border-r border-brand-main-800 px-4 py-3">
-                <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-white light:text-brand-main-50">
-                    <Sparkles className="h-3.5 w-3.5 text-brand-secondary-300" />
+            <div className="min-h-0 overflow-auto border-r border-[var(--es-edge)] px-4 py-3">
+                <h2 className={cn(PANE_TITLE, 'mb-3')}>
+                    <Sparkles className="size-3.5 text-brand-main-400" aria-hidden />
                     Sample run
-                </div>
+                </h2>
                 <TaskTestPanel variant={variant} />
             </div>
             <aside className="min-h-0 overflow-auto px-4 py-3">
-                <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-white light:text-brand-main-50">
-                    <Database className="h-3.5 w-3.5 text-brand-secondary-300" />
+                <h2 className={cn(PANE_TITLE, 'mb-3')}>
+                    <Database className="size-3.5 text-brand-main-400" aria-hidden />
                     Task output
-                </div>
+                </h2>
                 {run?.status === 'error' ? (
-                    <div className="text-sm leading-relaxed text-danger">{run.error}</div>
+                    <div className="text-[13px] leading-relaxed text-danger" {...replayMask}>
+                        {run.error}
+                    </div>
                 ) : run?.text ? (
                     <div className="space-y-3">
-                        <div className="whitespace-pre-wrap text-sm leading-relaxed text-white/85 light:text-black/85">
+                        <div
+                            className="whitespace-pre-wrap text-[13px] leading-relaxed text-brand-main-100"
+                            {...replayMask}
+                        >
                             {run.text}
                             {streaming && (
-                                <span className="ml-0.5 inline-block h-4 w-1.5 animate-pulse bg-brand-secondary-400 align-text-bottom" />
+                                <span aria-hidden className="ml-0.5 inline-block h-4 w-1.5 bg-brand-main-300 align-text-bottom" />
                             )}
                         </div>
-                        <div className="flex flex-wrap items-center gap-3 text-xs text-white/35 light:text-black/35">
+                        <div className="flex flex-wrap items-center gap-3 text-xs tabular-nums text-brand-main-400">
                             {run.ttftMs !== undefined && <span>{run.ttftMs} ms first token</span>}
                             {run.durationMs !== undefined && (
                                 <span>{(run.durationMs / 1000).toFixed(2)} s total</span>
@@ -1047,27 +996,23 @@ function TryConsole({
                                         ...params,
                                         trace: run.traceId,
                                     })}
-                                    className="text-brand-secondary-300 hover:text-brand-secondary-200"
+                                    className={LINK}
                                 >
                                     View trace
                                 </Link>
                             )}
                         </div>
                         {!streaming && (
-                            <button
-                                type="button"
-                                onClick={onAddToDataset}
-                                className="inline-flex items-center gap-1.5 rounded border border-brand-main-700 bg-brand-main-950/20 px-2 py-1 text-xs text-white/55 transition-colors hover:border-brand-secondary-500/60 hover:text-white light:text-black/55 light:hover:text-brand-main-50"
-                            >
-                                <Database className="h-3.5 w-3.5" />
+                            <Button variant="outline" className="h-7" onClick={onAddToDataset}>
+                                <Database aria-hidden />
                                 Add output to dataset
-                            </button>
+                            </Button>
                         )}
                     </div>
                 ) : streaming ? (
-                    <div className="text-sm text-white/35 light:text-black/35">Waiting for first token</div>
+                    <div className="text-[13px] text-brand-main-400">Waiting for first token</div>
                 ) : (
-                    <div className="text-sm leading-relaxed text-white/35 light:text-black/35">
+                    <div className="text-[13px] leading-relaxed text-brand-main-400">
                         Run the selected task to keep a raw completion alongside the sample console.
                     </div>
                 )}

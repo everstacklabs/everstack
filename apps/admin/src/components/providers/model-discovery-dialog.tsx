@@ -1,12 +1,14 @@
-import { SlidingTabsList } from '@/components/layout/shell/sliding-tabs'
-import { useState, useEffect } from 'react'
-import { Iconify, ui } from '@everstack/ui'
-import { Search, Plus, Loader2, RefreshCw } from 'lucide-react'
-import { useSearchModels, useAddCustomModel, useCustomModels } from '../../hooks/use-model-discovery'
-import { useDebounce } from '../../hooks/use-debounce'
-import { InputWithIcon, toast } from '@everstack/ui/components'
+import { useState } from 'react'
+import { ui } from '@everstack/ui'
+import { SkelRows } from '@everstack/ui/rows'
+import { RefreshCw } from 'lucide-react'
+import { useSearchModels, useAddCustomModel, useCustomModels } from '@/hooks/use-model-discovery'
+import { useDebounce } from '@/hooks/use-debounce'
+import { replayMask } from '@/lib/replay-privacy'
+import { PageViews } from '@/components/layout/shell/page-views'
+import { QuietIconButton } from '@/components/layout/shell/toolbar-controls'
 
-const { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Button, Input, Label, Tabs, TabsContent, TabsTrigger, Badge } = ui
+const { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Button, Input, Label } = ui
 
 interface ModelDiscoveryDialogProps {
     open: boolean
@@ -14,355 +16,214 @@ interface ModelDiscoveryDialogProps {
     providerName: string
     providerDisplayName: string
     supportsDiscovery: boolean
-    customBaseUrl?: string // Optional custom base URL (for Ollama, etc.)
+    customBaseUrl?: string
+    useStoredKey?: boolean
+    onAdded?: (modelName: string) => void
+    catalogIds?: string[]
 }
 
-export function ModelDiscoveryDialog({
-    open,
+export function ModelDiscoveryDialog(props: ModelDiscoveryDialogProps) {
+    return props.open ? <DiscoverModels {...props} /> : null
+}
+
+function DiscoverModels({
     onOpenChange,
     providerName,
     providerDisplayName,
     supportsDiscovery,
     customBaseUrl,
+    useStoredKey = false,
+    onAdded,
+    catalogIds = [],
 }: ModelDiscoveryDialogProps) {
-    const [searchQuery, setSearchQuery] = useState('')
-    const [manualModel, setManualModel] = useState({
-        name: '',
-        displayName: '',
-        metadata: {} as Record<string, string>,
+    const [view, setView] = useState<'search' | 'manual'>(supportsDiscovery ? 'search' : 'manual')
+    const [query, setQuery] = useState('')
+    const [id, setId] = useState('')
+    const [label, setLabel] = useState('')
+    const search = useDebounce(query, 300)
+    const results = useSearchModels(providerName, search, {
+        enabled: view === 'search' && supportsDiscovery,
+        useProviderApiKey: useStoredKey,
+        customBaseUrl,
     })
-    const [isRefreshing, setIsRefreshing] = useState(false)
-
-    const debouncedSearch = useDebounce(searchQuery, 300)
-
-    // Search for models if provider supports discovery
-    const { data: searchResults, isLoading: isSearching, error: searchError, refetch } = useSearchModels(
-        providerName,
-        debouncedSearch,
-        {
-            enabled: supportsDiscovery && open,
-            useProviderApiKey: true,
-            customBaseUrl: customBaseUrl, // Pass custom base URL if provided
-        }
-    )
-
-    // Manual refresh handler
-    const handleRefresh = async () => {
-        setIsRefreshing(true)
-        try {
-            await refetch()
-            toast.success('Models refreshed', { duration: 2000 })
-        } catch (error) {
-            // Error is already handled by the query
-        } finally {
-            // Keep spinning for at least 500ms for better UX
-            setTimeout(() => setIsRefreshing(false), 500)
-        }
+    const custom = useCustomModels(providerName)
+    const add = useAddCustomModel()
+    const existing = new Set([...catalogIds, ...(custom.data?.models.map((m) => m.modelName) ?? [])])
+    const manualId = id.trim()
+    const duplicate = existing.has(manualId)
+    const choose = (modelName: string, displayName: string, metadata?: Record<string, string>) => {
+        if (!modelName || add.isPending || existing.has(modelName)) return
+        add.mutate(
+            {
+                providerName,
+                modelName,
+                displayName: displayName || modelName,
+                modelMetadata: metadata ?? {},
+                source: view === 'manual' ? 'manual' : 'discovered',
+            },
+            {
+                onSuccess: () => {
+                    onAdded?.(modelName)
+                    onOpenChange(false)
+                },
+            },
+        )
     }
-
-    // Get existing custom models for this provider
-    const { data: customModelsData } = useCustomModels(providerName)
-    const existingModels = new Set(customModelsData?.models?.map(m => m.modelName) || [])
-
-    // Mutation to add custom model
-    const addModelMutation = useAddCustomModel()
-
-    const handleAddDiscoveredModel = async (model: any) => {
-        await addModelMutation.mutateAsync({
-            providerName,
-            modelName: model.name,
-            displayName: model.displayName,
-            modelMetadata: model.metadata || {},
-            source: 'discovered',
-        })
-    }
-
-    const handleAddManualModel = async () => {
-        if (!manualModel.name || !manualModel.displayName) {
-            return
-        }
-
-        await addModelMutation.mutateAsync({
-            providerName,
-            modelName: manualModel.name,
-            displayName: manualModel.displayName,
-            modelMetadata: manualModel.metadata,
-            source: 'manual',
-        })
-
-        // Reset form
-        setManualModel({ name: '', displayName: '', metadata: {} })
-    }
-
-    useEffect(() => {
-        if (!open) {
-            setSearchQuery('')
-            setManualModel({ name: '', displayName: '', metadata: {} })
-        } else {
-            // Clear search when opening to show all models
-            setSearchQuery('')
-        }
-    }, [open])
-
+    const muted = 'text-xs leading-5 text-brand-main-300'
+    const button = onAdded ? 'Add and select' : 'Add model'
     return (
-        <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent className="max-w-4xl max-h-[80vh] overflow-hidden flex flex-col bg-brand-main-900 border-brand-main-500">
+        <Dialog
+            open
+            onOpenChange={(open) => {
+                if (!add.isPending) onOpenChange(open)
+            }}
+        >
+            <DialogContent className="flex max-h-[85dvh] flex-col gap-4 overflow-hidden sm:max-w-xl" {...replayMask}>
                 <DialogHeader>
-                    <DialogTitle>Discover Models - {providerDisplayName}</DialogTitle>
+                    <DialogTitle>Add a model to {providerDisplayName}</DialogTitle>
                     <DialogDescription>
-                        Search for available models or manually add a custom model
+                        Adding a model saves it in the catalog immediately. Save the provider settings to enable it.
                     </DialogDescription>
                 </DialogHeader>
-
-                <Tabs defaultValue={supportsDiscovery ? "search" : "manual"} className="flex-1 flex flex-col overflow-hidden">
-                    <SlidingTabsList className="grid w-full" style={{ gridTemplateColumns: supportsDiscovery ? '1fr 1fr' : '1fr' }}>
-                        {supportsDiscovery && <TabsTrigger value="search">Search Models</TabsTrigger>}
-                        <TabsTrigger value="manual">Manual Entry</TabsTrigger>
-                    </SlidingTabsList>
-
-                    {supportsDiscovery && (
-                        <TabsContent value="search" className="flex-1 overflow-auto mt-4 space-y-4">
-                            <div className="flex gap-2">
-                                <div className="relative flex-1">
-                                    <InputWithIcon
-                                        placeholder="Search models..."
-                                        value={searchQuery}
-                                        icon={<Search className="text-white/50 light:text-black/50 size-4" />}
-                                        onChange={(e) => setSearchQuery(e.target.value)}
-                                    />
-                                </div>
-                                <Button
-                                    variant="outline"
-                                    size="icon"
-                                    onClick={handleRefresh}
-                                    disabled={isRefreshing || isSearching}
-                                    title="Refresh models"
-                                    className="shrink-0"
-                                >
-                                    <RefreshCw className={`h-4 w-4 ${isRefreshing || isSearching ? 'animate-spin' : ''}`} />
-                                </Button>
-                            </div>
-
-                            {isSearching && (
-                                <div className="flex items-center justify-center py-8">
-                                    <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-                                </div>
-                            )}
-
-                            {/* Show warning from response (e.g., local Ollama down but showing cloud models) */}
-                            {!isSearching && !searchError && searchResults?.warning && (
-                                <div className="bg-brand-secondary-500/10 border border-brand-secondary-500/50 rounded-md py-2 px-4">
-                                    <div className="flex items-start gap-2">
-                                        {/* <div className="text-warning mt-0.5 text-xl">ℹ️</div> */}
-                                        <Iconify.Icon icon="mdi:warning-outline" className="text-brand-secondary-500 size-4 mt-0.5" />
-                                        <div className="flex-1">
-                                            <h4 className="text-sm font-semibold text-brand-secondary-500 mb-1">
-                                                {providerName === 'ollama' && searchResults.warning.toLowerCase().includes('connect')
-                                                    ? 'Local Ollama Not Running'
-                                                    : 'Notice'}
-                                            </h4>
-                                            {providerName === 'ollama' && searchResults.warning.toLowerCase().includes('connect') ? (
-                                                <>
-                                                    <p className="text-sm text-brand-secondary-500/90">
-                                                        Your local Ollama instance is not running. Showing cloud models below.
-                                                    </p>
-                                                </>
-                                            ) : (
-                                                <p className="text-sm text-brand-secondary-500/90">{searchResults.warning}</p>
-                                            )}
-                                        </div>
-                                    </div>
-                                </div>
-                            )}
-
-                            {searchError && (
-                                <div className="bg-warning-surface border border-warning-border rounded-lg p-4 my-4">
-                                    <div className="flex items-start gap-3">
-                                        <div className="text-warning mt-0.5 text-xl">ℹ️</div>
-                                        <div className="flex-1">
-                                            <h4 className="text-sm font-semibold text-warning mb-1">
-                                                {providerName === 'ollama' && searchError.message.toLowerCase().includes('connect')
-                                                    ? 'Local Ollama Not Running'
-                                                    : searchError.message.toLowerCase().includes('connect')
-                                                        ? `Cannot Connect to ${providerDisplayName}`
-                                                        : 'Discovery Error'}
-                                            </h4>
-                                            {providerName === 'ollama' && searchError.message.toLowerCase().includes('connect') ? (
-                                                <>
-                                                    <p className="text-sm text-warning/90 mb-3">
-                                                        Your local Ollama instance is not running. You can still browse and add cloud models below.
-                                                    </p>
-                                                    <div className="mt-3 pt-3 border-t border-warning-border">
-                                                        <p className="text-sm text-warning/90 mb-2 font-medium">Options:</p>
-                                                        <div className="space-y-2">
-                                                            <div className="text-sm">
-                                                                <span className="text-warning/90 font-medium">Option 1:</span>
-                                                                <span className="text-warning/70 ml-1">Use cloud models directly</span>
-                                                                <div className="ml-4 mt-1 text-warning/70">
-                                                                    • Change Base URL to <code className="bg-black/40 text-warning px-1.5 py-0.5 rounded font-mono text-xs">https://ollama.com</code>
-                                                                </div>
-                                                                <div className="ml-4 text-warning/70">
-                                                                    • Add your Ollama API key
-                                                                </div>
-                                                            </div>
-                                                            <div className="text-sm">
-                                                                <span className="text-warning/90 font-medium">Option 2:</span>
-                                                                <span className="text-warning/70 ml-1">Run cloud models locally</span>
-                                                                <div className="ml-4 mt-1 text-warning/70">
-                                                                    • Pull any cloud model: <code className="bg-black/40 text-warning px-1.5 py-0.5 rounded font-mono text-xs">ollama pull model-name</code>
-                                                                </div>
-                                                                <div className="ml-4 text-warning/70">
-                                                                    • Start Ollama: <code className="bg-black/40 text-warning px-1.5 py-0.5 rounded font-mono text-xs">ollama serve</code>
-                                                                </div>
-                                                            </div>
-                                                        </div>
-                                                    </div>
-                                                </>
-                                            ) : (
-                                                <>
-                                                    <p className="text-sm text-warning/90">{searchError.message}</p>
-                                                    {searchError.message.toLowerCase().includes('connect') && (
-                                                        <div className="mt-3 pt-3 border-t border-warning-border">
-                                                            <p className="text-sm text-warning/90 mb-2">Possible solutions:</p>
-                                                            <div className="text-sm">
-                                                                <span className="text-warning/70">• Check your network connection</span>
-                                                            </div>
-                                                            <div className="text-sm mt-1">
-                                                                <span className="text-warning/70">• Verify the provider service is running</span>
-                                                            </div>
-                                                            {customBaseUrl && (
-                                                                <div className="text-sm mt-1">
-                                                                    <span className="text-warning/70">• Verify custom URL is correct:</span>
-                                                                    <code className="bg-black/40 text-warning px-2 py-1 rounded font-mono text-xs ml-2">
-                                                                        {customBaseUrl}
-                                                                    </code>
-                                                                </div>
-                                                            )}
-                                                        </div>
-                                                    )}
-                                                </>
-                                            )}
-                                        </div>
-                                    </div>
-                                </div>
-                            )}
-
-                            {!isSearching && !searchError && searchResults?.models && searchResults.models.length === 0 && (
-                                <div className="text-center py-8 text-muted-foreground">
-                                    No models found. Try a different search query.
-                                </div>
-                            )}
-
-                            <div className="space-y-2 overflow-y-auto max-h-96 scrollbar-macos">
-                                {searchResults?.models?.map((model) => {
-                                    const isAdded = existingModels.has(model.name)
-                                    const modelBadge = model.metadata?.badge || ''
-                                    const isCloudAvailable = model.metadata?.source === 'cloud-available'
-
-                                    return (
-                                        <div
-                                            key={model.id}
-                                            className="flex items-center justify-between p-3 rounded-lg border border-brand-main-600 transition-colors"
-                                        >
-                                            <div className="flex-1 min-w-0 flex items-center gap-3">
-                                                <div className="flex-1 min-w-0">
-                                                    <div className="flex items-center gap-2 mb-1 max-w-full">
-                                                        <h4 className="text-sm font-medium truncate ellipses">{model.displayName}</h4>
-                                                        {modelBadge && (
-                                                            <Badge
-                                                                variant={isCloudAvailable ? "default" : "secondary"}
-                                                                className="text-xs shrink-0"
-                                                            >
-                                                                {modelBadge}
-                                                            </Badge>
-                                                        )}
-                                                        {model.capabilities && model.capabilities.length > 0 && (
-                                                            <div className="flex gap-1">
-                                                                {model.capabilities.slice(0, 2).map((cap) => (
-                                                                    <Badge key={cap} variant="outline" className="text-xs cursor-pointer">
-                                                                        {cap}
-                                                                    </Badge>
-                                                                ))}
-                                                            </div>
-                                                        )}
-                                                    </div>
-                                                    <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                                                        <span className="truncate">{model.name}</span>
-                                                        {model.metadata?.parameter_size && (
-                                                            <>
-                                                                <span>•</span>
-                                                                <span>{model.metadata.parameter_size}</span>
-                                                            </>
-                                                        )}
-                                                    </div>
-                                                    {isCloudAvailable && (
-                                                        <p className="text-xs text-info mt-1">
-                                                            Run <code className="bg-brand-main-700 px-1 rounded">ollama pull {model.name}</code> to use locally
-                                                        </p>
-                                                    )}
-                                                </div>
-                                            </div>
-                                            <Button
-                                                size="sm"
-                                                variant={isAdded ? "secondary" : "default"}
-                                                disabled={isAdded || addModelMutation.isPending}
-                                                onClick={() => handleAddDiscoveredModel(model)}
-                                                className="ml-3"
-                                            >
-                                                {isAdded ? 'Added' : <><Plus className="h-4 w-4 mr-1" /> Add</>}
-                                            </Button>
-                                        </div>
-                                    )
-                                })}
-                            </div>
-                        </TabsContent>
-                    )}
-
-                    <TabsContent value="manual" className="mt-4 space-y-4">
-                        <div className="space-y-4">
-                            <div className="space-y-2">
-                                <Label htmlFor="model-name">Model Name *</Label>
-                                <Input
-                                    id="model-name"
-                                    placeholder="e.g., llama2:13b"
-                                    value={manualModel.name}
-                                    onChange={(e) => setManualModel({ ...manualModel, name: e.target.value })}
-                                />
-                                <p className="text-xs text-muted-foreground">
-                                    The exact model identifier as used in API calls
-                                </p>
-                            </div>
-
-                            <div className="space-y-2">
-                                <Label htmlFor="display-name">Display Name *</Label>
-                                <Input
-                                    id="display-name"
-                                    placeholder="e.g., Llama 2 13B"
-                                    value={manualModel.displayName}
-                                    onChange={(e) => setManualModel({ ...manualModel, displayName: e.target.value })}
-                                />
-                                <p className="text-xs text-muted-foreground">
-                                    A human-readable name for the model
-                                </p>
-                            </div>
-
-                            <div className="flex justify-end gap-2 pt-4">
-                                <Button variant="outline" onClick={() => onOpenChange(false)}>
-                                    Cancel
-                                </Button>
-                                <Button
-                                    onClick={handleAddManualModel}
-                                    disabled={!manualModel.name || !manualModel.displayName || addModelMutation.isPending}
-                                >
-                                    {addModelMutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                                    Add Model
-                                </Button>
-                            </div>
+                {supportsDiscovery && (
+                    <PageViews<'search' | 'manual'>
+                        label="Find models"
+                        value={view}
+                        onChange={setView}
+                        tabs={[
+                            { key: 'search', label: 'Discover' },
+                            { key: 'manual', label: 'Enter model ID' },
+                        ]}
+                    />
+                )}
+                {view === 'search' ? (
+                    <>
+                        <div className="flex items-center gap-2">
+                            <Input
+                                type="search"
+                                aria-label="Search provider models"
+                                placeholder="Search provider models…"
+                                value={query}
+                                onChange={(event) => setQuery(event.target.value)}
+                            />
+                            <QuietIconButton
+                                label="Refresh models"
+                                disabled={results.isFetching}
+                                icon={<RefreshCw className="size-4" />}
+                                onClick={() => void results.refetch()}
+                            />
                         </div>
-                    </TabsContent>
-                </Tabs>
+                        {results.isError && (
+                            <p className={muted} role="alert">
+                                Could not reach {providerDisplayName}. Check the endpoint and credentials, or enter the
+                                model ID manually.
+                            </p>
+                        )}
+                        {results.data?.warning && (
+                            <p className={muted}>
+                                {providerName === 'ollama' && results.data.warning.toLowerCase().includes('connect')
+                                    ? 'Local Ollama is unavailable. Showing cloud models.'
+                                    : results.data.warning}
+                            </p>
+                        )}
+                        <div className="min-h-0 overflow-y-auto">
+                            {results.isLoading && <SkelRows label="Looking up models" count={3} lines={2} />}
+                            {results.isSuccess && !results.data.models.length && (
+                                <p className={muted}>No matching models. Try another name or enter a model ID.</p>
+                            )}
+                            {results.data?.models.map((model) => {
+                                const saved = existing.has(model.name)
+                                const meta = [
+                                    model.metadata.badge,
+                                    model.metadata.parameter_size,
+                                    ...model.capabilities.slice(0, 2),
+                                ]
+                                    .filter(Boolean)
+                                    .join(' · ')
+                                return (
+                                    <div
+                                        key={model.name}
+                                        className="es-rule-b flex items-center justify-between gap-3 py-3"
+                                    >
+                                        <div className="min-w-0">
+                                            <p className="truncate text-sm font-medium text-brand-main-50">
+                                                {model.displayName || model.name}
+                                            </p>
+                                            <p className="break-all font-mono text-xs text-brand-main-300">
+                                                {model.name}
+                                            </p>
+                                            {meta && <p className={muted}>{meta}</p>}
+                                            {model.metadata.source === 'cloud-available' && (
+                                                <p className={muted}>
+                                                    To run locally, use <code>ollama pull {model.name}</code>.
+                                                </p>
+                                            )}
+                                        </div>
+                                        <Button
+                                            size="sm"
+                                            variant="outline"
+                                            disabled={saved || add.isPending || search !== query}
+                                            onClick={() => choose(model.name, model.displayName, model.metadata)}
+                                        >
+                                            {saved ? 'In catalog' : button}
+                                        </Button>
+                                    </div>
+                                )
+                            })}
+                        </div>
+                    </>
+                ) : (
+                    <form
+                        className="grid gap-4 overflow-y-auto"
+                        onSubmit={(e) => {
+                            e.preventDefault()
+                            if (manualId.toLowerCase() !== 'config') choose(manualId, label.trim())
+                        }}
+                    >
+                        <Label className="grid gap-2">
+                            Model ID
+                            <Input
+                                value={id}
+                                placeholder="Exact ID used in API requests"
+                                required
+                                onChange={(e) => setId(e.target.value)}
+                            />
+                        </Label>
+                        {duplicate && (
+                            <p className={muted}>This model is already in the catalog. Select it from Models.</p>
+                        )}
+                        {manualId.toLowerCase() === 'config' && (
+                            <p className={muted}>This ID is reserved for configuration.</p>
+                        )}
+                        <Label className="grid gap-2">
+                            Display name (optional)
+                            <Input
+                                value={label}
+                                placeholder="Use the model ID"
+                                onChange={(e) => setLabel(e.target.value)}
+                            />
+                        </Label>
+                        <div className="flex justify-end gap-2">
+                            <Button
+                                type="button"
+                                variant="outline"
+                                disabled={add.isPending}
+                                onClick={() => onOpenChange(false)}
+                            >
+                                Cancel
+                            </Button>
+                            <Button
+                                type="submit"
+                                disabled={
+                                    !manualId || duplicate || manualId.toLowerCase() === 'config' || add.isPending
+                                }
+                            >
+                                {add.isPending ? 'Adding…' : button}
+                            </Button>
+                        </div>
+                    </form>
+                )}
             </DialogContent>
         </Dialog>
     )
 }
-

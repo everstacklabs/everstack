@@ -42,7 +42,7 @@ function iso(ms: number | null): string | undefined {
 function PaneSkeleton({ withHeader }: { withHeader: boolean }) {
   const bar = 'rounded bg-[var(--es-skel)]'
   return (
-    <div aria-busy="true" aria-label="Loading issue" className="w-full animate-pulse motion-reduce:animate-none">
+    <div aria-busy="true" aria-label="Loading issue" className="w-full">
       {withHeader && (
         <div className="mt-2.5 space-y-3">
           <div className={cn(bar, 'h-6 w-2/3')} />
@@ -146,7 +146,7 @@ export function IssuePane({
     <header data-slot="sheet-toolbar" className="flex shrink-0 items-center gap-2 border-b border-[var(--es-edge)] px-4">
       {headerIssue ? <IssueEyebrow issue={headerIssue} /> : (
         <div className="min-w-0 flex-1">
-          {view === 'loading' && <div aria-hidden className="h-3 w-1/3 animate-pulse rounded bg-[var(--es-skel)] motion-reduce:animate-none" />}
+          {view === 'loading' && <div aria-hidden className="h-3 w-1/3 rounded bg-[var(--es-skel)]" />}
         </div>
       )}
       {nav && <IssuePanelNavigation fingerprint={fingerprint} context={context} nav={nav} />}

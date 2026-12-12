@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useAgent } from '@/hooks/deployments/use-agents'
 import { useWorkflows } from '@/hooks/deployments/use-workflows'
 import { Link } from '@tanstack/react-router'
@@ -20,7 +20,7 @@ import { SandboxCronDetailSheet } from './sandbox-cron-detail-sheet'
 import { TriggerDetailSheet } from './trigger-detail-sheet'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { ui } from '@everstack/ui'
-import { toast } from '@everstack/ui/components'
+import { Button, toast } from '@everstack/ui/components'
 import { SkelRows } from '@everstack/ui/rows'
 import { PageViews } from '@/components/layout/shell/page-views'
 import { PrimaryAction, ToolbarSearch } from '@/components/layout/shell/toolbar-controls'
@@ -488,13 +488,15 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
           onChange={setViewFilter}
         />
         <span className="flex-1" />
-        <ToolbarSearch
-          value={search}
-          onChange={setSearch}
-          placeholder="Search automations"
-          label="Search automations"
-          className="max-md:w-28"
-        />
+        {(triggers.length + crons.length > 0 || !!search) && (
+          <ToolbarSearch
+            value={search}
+            onChange={setSearch}
+            placeholder="Search automations"
+            label="Search automations"
+            className="max-md:w-28"
+          />
+        )}
         <PrimaryAction label="New trigger" className="h-7" onClick={() => setCreateOpen(true)} />
       </div>
 
@@ -511,6 +513,13 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
                   triggers.length === 0
                     ? 'A trigger runs this agent on a cron schedule, a webhook call or an event.'
                     : 'Nothing here has those words in its name, schedule or path.'
+                }
+                action={
+                  triggers.length === 0 ? (
+                    <Button size="sm" className="h-7" onClick={() => setCreateOpen(true)}>New trigger</Button>
+                  ) : (
+                    <Button variant="outline" size="sm" className="h-7" onClick={() => setSearch('')}>Clear search</Button>
+                  )
                 }
               />
             ) : (
@@ -631,6 +640,11 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
                   crons.length === 0
                     ? 'Cron jobs the agent creates in its sandbox show up here.'
                     : 'Nothing here has those words in its name, schedule or command.'
+                }
+                action={
+                  crons.length > 0 ? (
+                    <Button variant="outline" size="sm" className="h-7" onClick={() => setSearch('')}>Clear search</Button>
+                  ) : undefined
                 }
               />
             ) : (
@@ -831,11 +845,15 @@ function SectionHeader({ title, count, tone }: { title: string; count?: number; 
 }
 
 /** A quiet sentence in place of a section's rows. */
-function EmptyAutomationState({ title, description }: { title: string; description: string }) {
+/** A section's empty row: what is missing, and at most one action (create, or clear the search). */
+function EmptyAutomationState({ title, description, action }: { title: string; description: string; action?: ReactNode }) {
   return (
-    <div className="border-b border-[var(--es-edge)] px-4 py-3 text-[13px]">
-      <span className="text-brand-main-100">{title}.</span>{' '}
-      <span className="text-brand-main-400">{description}</span>
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-[var(--es-edge)] px-4 py-3 text-[13px]">
+      <p className="min-w-0 flex-1">
+        <span className="text-brand-main-100">{title}.</span>{' '}
+        <span className="text-brand-main-400">{description}</span>
+      </p>
+      {action}
     </div>
   )
 }

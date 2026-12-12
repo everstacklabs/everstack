@@ -11,17 +11,18 @@ func TestValidSlug(t *testing.T) {
 	}
 
 	invalid := []string{
-		"",            // empty
-		"a",           // too short
-		"-abc",        // leading hyphen
-		"abc-",        // trailing hyphen
-		"UPPER",       // uppercase
-		"has_under",   // underscore
-		"has.dot",     // dot
-		"api",         // reserved
-		"eu-gra-1",    // reserved region
-		"ssh",         // reserved infra
-		"everstack",   // reserved brand
+		"",          // empty
+		"a",         // too short
+		"-abc",      // leading hyphen
+		"abc-",      // trailing hyphen
+		"UPPER",     // uppercase
+		"has_under", // underscore
+		"has.dot",   // dot
+		"api",       // reserved
+		"eu-gra-1",  // reserved region
+		"ssh",       // reserved infra
+		"sites", "publish-control",
+		"everstack",              // reserved brand
 		string(make([]byte, 70)), // too long
 	}
 	for _, s := range invalid {

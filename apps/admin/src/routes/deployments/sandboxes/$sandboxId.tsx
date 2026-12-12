@@ -1,3 +1,4 @@
+import { DeployAppDialog } from '@/components/deployments/sandbox/app-dialog'
 import { useCallback, useEffect, useState } from 'react'
 import { createFileRoute, Outlet, useLocation } from '@tanstack/react-router'
 import { z } from 'zod'
@@ -58,6 +59,7 @@ function SandboxWorkspace({ sandboxId }: { sandboxId: string }) {
       <PageTabsTrailing>
         <div className="flex items-center gap-1">
           {onConsole && <ConsoleTools sandboxId={sandboxId} onFullScreen={() => setFullScreen(true)} />}
+          <DeployAppDialog sandboxId={sandboxId} />
           <SandboxActions sandboxId={sandboxId} />
         </div>
       </PageTabsTrailing>

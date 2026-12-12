@@ -102,6 +102,9 @@ const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
     fireworks: 'Fireworks',
     'fireworks-ai': 'Fireworks',
     ollama: 'Ollama',
+    siliconflow: 'SiliconFlow',
+    stepfun: 'StepFun',
+    voyage: 'Voyage AI',
     vllm: 'vLLM',
     litellm: 'LiteLLM',
 }

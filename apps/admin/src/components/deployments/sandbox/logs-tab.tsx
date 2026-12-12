@@ -5,6 +5,9 @@ import { useSandboxLogHistory, useSandboxLogHistoryInfo, type HistoryError } fro
 import { useActiveInstance, useSandboxContext, SandboxSessionPicker } from './sandbox-context'
 import { isSandboxRunning } from './lifecycle'
 import { Iconify } from '@everstack/ui/icons'
+import { Button } from '@everstack/ui/components'
+import { SkelBlock, SkelLine } from '@everstack/ui/rows'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { formatRelativeTime } from '@everstack/utils/functions/datetime'
 import { EsqlFilterBar } from '@/components/common/esql-filter-bar'
 import type { EsqlQuickFilter, EsqlSchemaField } from '@/components/common/esql-autocomplete'
@@ -446,28 +449,25 @@ export function LogsTab() {
                     <ul className="divide-y divide-[var(--es-edge)]">
                         {hiddenCount > 0 ? (
                             <li className="px-3 py-2 text-center">
-                                <button onClick={() => setShowAll(true)} className="text-xs text-brand-main-400 hover:text-brand-main-200">
+                                <Button variant="transparent" size="xs" className="px-2 text-brand-main-400" onClick={() => setShowAll(true)}>
                                     Show {hiddenCount.toLocaleString()} earlier {hiddenCount === 1 ? 'row' : 'rows'}
-                                </button>
+                                </Button>
                             </li>
+                        ) : enabled && backfill && !(older.status === 'error' && older.error) && (older.status === 'loading' || older.loadingOlder) ? (
+                            <SkeletonRows count={3} bare />
                         ) : enabled ? (
                             <TopRow>
                                 {backfill && older.status === 'error' && older.error ? (
                                     <span className="text-xs text-danger">{older.error.message}</span>
-                                ) : backfill && (older.status === 'loading' || older.loadingOlder) ? (
-                                    <span className="inline-flex items-center gap-1.5 text-xs text-brand-main-400">
-                                        <Iconify.Icon icon="heroicons:arrow-path" className="size-3 motion-safe:animate-spin" />
-                                        Loading earlier logs
-                                    </span>
                                 ) : backfill && older.status === 'ready' && !older.hasMore ? (
                                     <span className="text-xs text-brand-main-450">
                                         {retentionDays != null ? `Start of history. This plan keeps ${plural(retentionDays, 'day')}.` : 'Start of history'}
                                     </span>
                                 ) : (
-                                    <button type="button" onClick={loadOlderFromLive} className={TOP_PILL}>
+                                    <Button variant="outline" size="xs" className={TOP_PILL} onClick={loadOlderFromLive}>
                                         <Iconify.Icon icon="heroicons:arrow-up" className="size-3" />
                                         {backfill ? 'Load older' : 'Load earlier logs'}
-                                    </button>
+                                    </Button>
                                 )}
                             </TopRow>
                         ) : enabled === false ? (
@@ -487,24 +487,25 @@ export function LogsTab() {
             </div>
 
             {!autoScroll && visibleRows.length > 0 && (
-                <button
+                <Button
+                    variant="outline"
+                    size="xs"
                     onClick={() => {
                         setAutoScroll(true)
                         logsEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
                     }}
-                    className="absolute bottom-4 right-4 flex items-center gap-1 rounded-full border border-[var(--es-edge-strong)] bg-[var(--es-raised-bg)] px-3 py-1 text-xs text-brand-main-100 shadow-[var(--es-shadow-floating)] hover:bg-[var(--es-hover)]"
+                    className="absolute bottom-4 right-4 gap-1 rounded-full bg-[var(--es-raised-bg)] px-3 shadow-[var(--es-shadow-floating)]"
                 >
                     <Iconify.Icon icon="heroicons:arrow-down" className="size-3" />
                     Jump to latest
-                </button>
+                </Button>
             )}
         </div>
     )
 }
 
-/** The quiet pill at the top of a list that pages further back. */
-const TOP_PILL =
-    'inline-flex h-6 items-center gap-1.5 rounded-full px-2.5 text-xs text-brand-main-300 shadow-[inset_0_0_0_0.5px_var(--es-edge-strong)] outline-none transition-colors hover:bg-[var(--es-hover)] hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]'
+/** The quiet pill at the top of a list that pages further back: a Button, rounded. */
+const TOP_PILL = 'h-6 gap-1.5 rounded-full px-2.5 font-normal text-brand-main-300'
 
 function TopRow({ children }: { children: ReactNode }) {
     return <li className="flex min-h-10 items-center justify-center px-3 py-2">{children}</li>
@@ -639,16 +640,16 @@ function HistoryBody({
             ) : olderError ? (
                 <TopRow>
                     <span className="text-xs text-brand-main-400">{olderError.kind === 'busy' ? 'History is busy.' : olderError.message}</span>
-                    <button type="button" onClick={onLoadOlder} className="ml-2 h-6 rounded-md px-2 text-xs text-brand-main-200 hover:bg-[var(--es-hover)]">
+                    <Button variant="transparent" size="xs" className="ml-2 h-6 px-2 text-brand-main-200" onClick={onLoadOlder}>
                         Retry
-                    </button>
+                    </Button>
                 </TopRow>
             ) : hasMore ? (
                 <TopRow>
-                    <button type="button" onClick={onLoadOlder} className={TOP_PILL}>
+                    <Button variant="outline" size="xs" className={TOP_PILL} onClick={onLoadOlder}>
                         <Iconify.Icon icon="heroicons:arrow-up" className="size-3" />
                         Load older
-                    </button>
+                    </Button>
                 </TopRow>
             ) : (
                 <TopRow>
@@ -694,14 +695,23 @@ function SkeletonRows({ count, bare }: { count: number; bare?: boolean }) {
             aria-hidden
             className="grid grid-cols-[12px_minmax(0,auto)_1fr_auto] items-center gap-x-2.5 px-3 py-2 sm:grid-cols-[12px_92px_52px_1fr_auto]"
         >
-            <span className="size-3 rounded-sm bg-[var(--es-control-bg)]" />
-            <span className="h-3 w-[78px] rounded bg-[var(--es-control-bg)] motion-safe:animate-pulse" />
-            <span className="hidden h-4 w-10 rounded bg-[var(--es-control-bg)] motion-safe:animate-pulse sm:block" />
-            <span className={`h-3 rounded bg-[var(--es-control-bg)] motion-safe:animate-pulse ${SKELETON_WIDTHS[i % SKELETON_WIDTHS.length]}`} />
-            <span className="h-3 w-12 rounded bg-[var(--es-control-bg)] motion-safe:animate-pulse" />
+            <SkelBlock className="size-3 rounded-sm" />
+            <SkelLine className="w-[78px]" />
+            <SkelBlock className="hidden h-4 w-10 sm:block" />
+            <SkelLine className={SKELETON_WIDTHS[i % SKELETON_WIDTHS.length]} />
+            <SkelLine className="w-12" />
         </li>
     ))
-    if (bare) return <>{rows}</>
+    if (bare) {
+        return (
+            <>
+                <li role="status" className="sr-only">
+                    Loading earlier logs
+                </li>
+                {rows}
+            </>
+        )
+    }
     return (
         <ul aria-busy="true" aria-label="Loading logs" className="divide-y divide-[var(--es-edge)]">
             {rows}
@@ -965,14 +975,15 @@ function CopyText({ label, text }: { label: string; text: string }) {
         return () => clearTimeout(t)
     }, [copied])
     return (
-        <button
-            type="button"
+        <Button
+            variant="outline"
+            size="xs"
             onClick={() => {
                 void navigator.clipboard
                     ?.writeText(text)
                     .then(() => setCopied(true))
             }}
-            className="flex h-6 items-center gap-1 rounded-md px-2 text-[11px] text-brand-main-300 shadow-[inset_0_0_0_0.5px_var(--es-edge-strong)] hover:bg-[var(--es-hover)] hover:text-brand-main-100"
+            className="h-6 gap-1 px-2 text-[11px] font-normal text-brand-main-300"
         >
             <Iconify.Icon
                 icon={
@@ -981,7 +992,7 @@ function CopyText({ label, text }: { label: string; text: string }) {
                 className="size-3"
             />
             {copied ? 'Copied' : label}
-        </button>
+        </Button>
     )
 }
 
@@ -1003,34 +1014,27 @@ function EmptyState({
     secondary?: EmptyAction
 }) {
     return (
-        <div className="flex h-full flex-col items-center justify-center px-6 pb-16 pt-12">
-            <div className="mb-4 rounded-xl bg-[var(--es-control-bg)] p-3 shadow-[inset_0_0_0_0.5px_var(--es-edge)]">
-                <Iconify.Icon icon={icon} className="size-6 text-brand-main-400" />
-            </div>
-            <h3 className="mb-1.5 text-center text-sm font-medium text-brand-main-50">{title}</h3>
-            <p className="max-w-md text-center text-xs leading-relaxed text-brand-main-400">{body}</p>
-            {(action || secondary) && (
-                <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-                    {action && (
-                        <button
-                            type="button"
-                            onClick={action.onClick}
-                            className="h-7 rounded-md bg-[var(--es-control-bg)] px-2.5 text-xs text-brand-main-100 shadow-[inset_0_0_0_0.5px_var(--es-edge-strong)] hover:bg-[var(--es-hover)]"
-                        >
-                            {action.label}
-                        </button>
-                    )}
-                    {secondary && (
-                        <button
-                            type="button"
-                            onClick={secondary.onClick}
-                            className="h-7 rounded-md px-2.5 text-xs text-brand-main-300 hover:bg-[var(--es-hover)] hover:text-brand-main-100"
-                        >
-                            {secondary.label}
-                        </button>
-                    )}
-                </div>
-            )}
-        </div>
+        <ListEmpty
+            icon={icon}
+            title={title}
+            action={
+                action || secondary ? (
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                        {action && (
+                            <Button variant="outline" size="sm" onClick={action.onClick}>
+                                {action.label}
+                            </Button>
+                        )}
+                        {secondary && (
+                            <Button variant="transparent" size="sm" className="text-brand-main-300" onClick={secondary.onClick}>
+                                {secondary.label}
+                            </Button>
+                        )}
+                    </div>
+                ) : undefined
+            }
+        >
+            {body}
+        </ListEmpty>
     )
 }

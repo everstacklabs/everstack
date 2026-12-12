@@ -12,6 +12,7 @@ export {
 export {
   ConfirmPolicyChangeDialog,
   PolicyStaleNotice,
+  ZERO_RETENTION_EFFECTS,
   ZeroRetentionEffects,
   ZeroRetentionStatus,
   describeZeroRetentionChange,

@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useRef, type ReactNode } from 'react'
 import { Info, RotateCw } from 'lucide-react'
 import { ui } from '@everstack/ui'
+import { SkelBlock } from '@everstack/ui/rows'
 import { cn } from '@everstack/utils/functions/cn'
 import type { Unit } from './catalog'
 import { buildTimeChartOption, type DrawnLine } from './chart-option'
@@ -86,10 +87,9 @@ export function TimeChart({
 
 export function WidgetSkeleton({ height }: { height: number }) {
   return (
-    <div
-      className="w-full animate-pulse rounded bg-brand-main-800/40"
-      style={{ height }}
-    />
+    <div aria-hidden className="w-full" style={{ height }}>
+      <SkelBlock className="size-full" />
+    </div>
   )
 }
 
@@ -129,7 +129,7 @@ export function WidgetError({
 export function WidgetTitle({ title, info }: { title: string; info?: string }) {
   return (
     <div className="flex min-w-0 items-center gap-1">
-      <span className="truncate text-[11px] uppercase text-white/45 light:text-black/45">
+      <span className="truncate text-[11px] uppercase text-brand-main-400">
         {title}
       </span>
       {info && (
@@ -140,7 +140,7 @@ export function WidgetTitle({ title, info }: { title: string; info?: string }) {
             </span>
           }
         >
-          <Info className="size-3 shrink-0 text-white/30 transition-colors hover:text-white/60 light:text-black/30 light:hover:text-black/60" />
+          <Info className="size-3 shrink-0 text-brand-main-450 transition-colors hover:text-brand-main-300" />
         </Tooltip>
       )}
     </div>
@@ -190,7 +190,7 @@ export function Legend({
               className="inline-block size-2 rounded-full"
               style={{ background: s.color }}
             />
-            <span className="font-mono text-white/70 light:text-black/70">{s.name}</span>
+            <span className="font-mono text-brand-main-200">{s.name}</span>
           </button>
         )
       })}

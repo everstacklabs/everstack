@@ -1,17 +1,12 @@
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { useTraceSession } from '@/hooks/observability/use-sessions'
-import { ui } from '@everstack/ui'
+import { SkelLine } from '@everstack/ui/rows'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 import { DetailHeading, QUIET_BUTTON } from '@/components/layout/shell/toolbar-controls'
 import { LinkedTracesTable } from '@/components/observability/linked-traces-table'
-
-const {
-    Card,
-    CardHeader,
-    CardTitle,
-    CardDescription,
-    CardContent,
-} = ui
+import { DetailSection, FigureStrip } from '@/components/observability/detail-parts'
+import { SettingsCard, SettingsRow } from '@/components/deployments/sandbox/settings-rows'
 
 export const Route = createFileRoute('/observability/sessions_/$sessionId')({
     component: SessionDetailPage,
@@ -26,7 +21,7 @@ function formatDuration(ns: number): string {
 
 function SessionDetailPage() {
     const { sessionId } = Route.useParams()
-    const { data, isLoading } = useTraceSession(sessionId)
+    const { data, isLoading, error } = useTraceSession(sessionId)
     const userId = data?.session?.userId
     const header = (
         <PageToolbar>
@@ -45,89 +40,63 @@ function SessionDetailPage() {
         </PageToolbar>
     )
 
-    if (isLoading) {
-        return (
-            <div className="flex flex-col h-full w-full">
-                {header}
-                <div className="flex flex-1 items-center justify-center text-sm text-white/60 light:text-black/60">
-                    Loading session...
-                </div>
-            </div>
-        )
-    }
-
     const session = data?.session
 
-    if (!session) {
+    if (!isLoading && !session) {
         return (
-            <div className="flex flex-col h-full w-full">
+            <div className="flex h-full w-full flex-col">
                 {header}
-                <div className="flex flex-1 items-center justify-center text-sm text-white/60 light:text-black/60">
-                    Session not found.
-                </div>
+                {error ? (
+                    <ListEmpty icon="lucide:triangle-alert" title="Could not load this session">
+                        {(error as Error).message}
+                    </ListEmpty>
+                ) : (
+                    <ListEmpty icon="lucide:search-x" title="Session not found">
+                        No session with this ID in the stored traces.
+                    </ListEmpty>
+                )}
             </div>
         )
     }
 
-    const totalTokens = Number(session.totalInputTokens ?? 0) + Number(session.totalOutputTokens ?? 0)
+    const totalTokens = Number(session?.totalInputTokens ?? 0) + Number(session?.totalOutputTokens ?? 0)
+    const errorCount = session?.errorCount ?? 0
 
     return (
-        <div className="flex flex-col h-full w-full overflow-hidden">
+        <div className="flex h-full w-full flex-col overflow-hidden">
             {header}
 
-            <div className="flex-1 min-h-0 overflow-y-auto px-6 py-4 space-y-4">
-                <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-                    <Card className="border-brand-main-500 rounded-md">
-                        <CardContent className="pt-4 pb-4">
-                            <div className="text-white/60 light:text-black/60 text-sm">Traces</div>
-                            <div className="text-2xl font-bold text-white light:text-brand-main-50 mt-1">{session.traceCount}</div>
-                        </CardContent>
-                    </Card>
-                    <Card className="border-brand-main-500 rounded-md">
-                        <CardContent className="pt-4 pb-4">
-                            <div className="text-white/60 light:text-black/60 text-sm">Duration</div>
-                            <div className="text-2xl font-bold text-white light:text-brand-main-50 mt-1">{formatDuration(Number(session.totalDurationNs))}</div>
-                        </CardContent>
-                    </Card>
-                    <Card className="border-brand-main-500 rounded-md">
-                        <CardContent className="pt-4 pb-4">
-                            <div className="text-white/60 light:text-black/60 text-sm">Total Tokens</div>
-                            <div className="text-2xl font-bold text-white light:text-brand-main-50 mt-1">{totalTokens.toLocaleString()}</div>
-                        </CardContent>
-                    </Card>
-                    <Card className="border-brand-main-500 rounded-md">
-                        <CardContent className="pt-4 pb-4">
-                            <div className="text-white/60 light:text-black/60 text-sm">Total Cost</div>
-                            <div className="text-2xl font-bold text-white light:text-brand-main-50 mt-1">${session.totalCost?.toFixed(4) ?? '0.0000'}</div>
-                        </CardContent>
-                    </Card>
-                    <Card className="border-brand-main-500 rounded-md">
-                        <CardContent className="pt-4 pb-4">
-                            <div className="text-white/60 light:text-black/60 text-sm">Errors</div>
-                            <div className={`text-2xl font-bold mt-1 ${(session.errorCount ?? 0) > 0 ? 'text-danger' : 'text-white light:text-brand-main-50'}`}>
-                                {session.errorCount ?? 0}
-                            </div>
-                        </CardContent>
-                    </Card>
-                </div>
+            <div className="min-h-0 flex-1 overflow-y-auto">
+                <div className="space-y-7 p-4 pb-10 md:p-6">
+                    <FigureStrip
+                        label="Session figures"
+                        loading={isLoading}
+                        figures={[
+                            { label: 'Traces', value: (session?.traceCount ?? 0).toLocaleString() },
+                            { label: 'Duration', value: formatDuration(Number(session?.totalDurationNs ?? 0)) },
+                            { label: 'Total tokens', value: totalTokens.toLocaleString() },
+                            { label: 'Total cost', value: `$${session?.totalCost?.toFixed(4) ?? '0.0000'}` },
+                            { label: 'Errors', value: errorCount.toLocaleString(), tone: errorCount > 0 ? 'danger' : undefined },
+                        ]}
+                    />
 
-                <Card className="border-brand-main-500 rounded-md">
-                    <CardHeader>
-                        <CardTitle className="text-white light:text-brand-main-50 text-lg">Session Details</CardTitle>
-                        <CardDescription className="text-white/40 light:text-black/40">
-                            Models: {session.models?.join(', ') || 'N/A'} | Environment: {session.environment || 'N/A'}
-                        </CardDescription>
-                    </CardHeader>
-                </Card>
+                    <SettingsCard id="session-details" title="Details">
+                        <SettingsRow label="Models">
+                            {isLoading ? <SkelLine className="w-32" /> : (
+                                <span className="text-[13px] text-brand-main-100">{session?.models?.join(', ') || 'None recorded'}</span>
+                            )}
+                        </SettingsRow>
+                        <SettingsRow label="Environment">
+                            {isLoading ? <SkelLine className="w-20" /> : (
+                                <span className="text-[13px] text-brand-main-100">{session?.environment || 'None recorded'}</span>
+                            )}
+                        </SettingsRow>
+                    </SettingsCard>
 
-                <Card className="border-brand-main-500 rounded-md">
-                    <CardHeader>
-                        <CardTitle className="text-white light:text-brand-main-50 text-base">Traces in this session</CardTitle>
-                    </CardHeader>
-                    <CardContent className="p-0">
+                    <DetailSection id="session-traces" title="Traces in this session">
                         <LinkedTracesTable sessionId={sessionId} />
-                    </CardContent>
-                </Card>
+                    </DetailSection>
+                </div>
             </div>
         </div>
     )

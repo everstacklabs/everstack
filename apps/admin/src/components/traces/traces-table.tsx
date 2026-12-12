@@ -4,13 +4,15 @@ import { isSpanError } from '@/utils/span-status'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import type { Trace } from '@everstack/proto/everstack/traces/v1/traces_pb'
 import type { CustomColumnDef } from '@everstack/proto/everstack/traces/v1/traces_service_pb'
-import { Iconify, Loader2, ui } from '@everstack/ui'
-import { toast } from '@everstack/ui/components'
+import { ui } from '@everstack/ui'
+import { SkelRows } from '@everstack/ui/rows'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { Button, toast } from '@everstack/ui/components'
 import { copyToClipboard } from '@everstack/utils/functions/clipboard'
 import { formatRelativeTime, formatTimestamp } from '@everstack/utils/functions/datetime'
 import { lazy, Suspense, startTransition, useState, useRef, useEffect, useMemo } from 'react'
 import type { ReactNode } from 'react'
-import { AlertCircle, GitBranch, Layers, Zap, User, Hash, Database, Brain } from 'lucide-react'
+import { GitBranch, Layers, Zap, User, Hash, Database, Brain } from 'lucide-react'
 import { Route } from '@/routes/observability/traces'
 import { TIME_RANGE_LABELS } from '@/lib/time-ranges'
 import type { TimeRangePreset } from '@/stores/logs-store'
@@ -58,29 +60,23 @@ function SearchEmptyState({
     )
     const rangeLabel = TIME_RANGE_LABELS[currentRange as TimeRangePreset] ?? 'this range'
     return (
-        <div className='flex flex-col items-center justify-center space-y-3 text-center px-4'>
-            <Iconify.Icon icon='tabler:search-off' className='size-10 text-brand-main-50 light:text-black' />
-            <div className='space-y-1'>
-                <div className='text-brand-main-50 font-semibold light:text-black'>No matches in {rangeLabel.replace('Last ', 'the last ')}</div>
-                <div className='text-brand-main-50 text-sm max-w-md light:text-black'>
-                    Your filters match no traces in this window. The trace you want may be further back.
-                </div>
-            </div>
-            {wider.length > 0 && (
-                <div className='flex items-center gap-2 pt-1'>
-                    {wider.map((r) => (
-                        <button
-                            key={r}
-                            type='button'
-                            onClick={() => onWiden(r)}
-                            className='rounded border border-brand-main-600 bg-brand-main-800/60 px-3 py-1.5 text-sm text-brand-main-50 transition-colors hover:border-brand-secondary-500/40 hover:text-brand-main-50 light:bg-black/5 light:text-black'
-                        >
-                            Search {(TIME_RANGE_LABELS[r] ?? r).replace('Last ', '')}
-                        </button>
-                    ))}
-                </div>
-            )}
-        </div>
+        <ListEmpty
+            icon='tabler:search-off'
+            title={`No matches in ${rangeLabel.replace('Last ', 'the last ')}`}
+            action={
+                wider.length > 0 ? (
+                    <div className='flex items-center gap-2'>
+                        {wider.map((r) => (
+                            <Button key={r} variant='outline' onClick={() => onWiden(r)}>
+                                Search {(TIME_RANGE_LABELS[r] ?? r).replace('Last ', '')}
+                            </Button>
+                        ))}
+                    </div>
+                ) : undefined
+            }
+        >
+            Your filters match no traces in this window. The trace you want may be further back.
+        </ListEmpty>
     )
 }
 
@@ -325,10 +321,10 @@ function PayloadPreview({ title, raw }: { title: string; raw: string }) {
 
     return (
         <div>
-            <div className="mb-1 text-xs font-medium uppercase tracking-wide text-brand-main-50 light:text-black">
+            <div className="mb-1 text-xs font-medium uppercase tracking-wide text-brand-main-50">
                 {title}
             </div>
-            <pre className="max-h-72 overflow-auto rounded border border-brand-main-600 bg-black/30 p-2 text-xs whitespace-pre-wrap break-words text-brand-main-50 light:bg-white/60 light:text-black">
+            <pre className="max-h-72 overflow-auto rounded border border-brand-main-600 bg-black/30 p-2 text-xs whitespace-pre-wrap break-words text-brand-main-50 light:bg-white/60">
                 {value || '-'}
             </pre>
         </div>
@@ -340,10 +336,10 @@ function ObjectPreview({ title, value }: { title: string; value: Record<string, 
 
     return (
         <div>
-            <div className="mb-1 text-xs font-medium uppercase tracking-wide text-brand-main-50 light:text-black">
+            <div className="mb-1 text-xs font-medium uppercase tracking-wide text-brand-main-50">
                 {title}
             </div>
-            <pre className="max-h-72 overflow-auto rounded border border-brand-main-600 bg-black/30 p-2 text-xs whitespace-pre-wrap break-words text-brand-main-50 light:bg-white/60 light:text-black">
+            <pre className="max-h-72 overflow-auto rounded border border-brand-main-600 bg-black/30 p-2 text-xs whitespace-pre-wrap break-words text-brand-main-50 light:bg-white/60">
                 {hasValue ? JSON.stringify(value, null, 2) : '-'}
             </pre>
         </div>
@@ -353,8 +349,8 @@ function ObjectPreview({ title, value }: { title: string; value: Record<string, 
 function MetricSummary({ value, label }: { value: string; label?: string }) {
     return (
         <span className="inline-flex min-w-0 items-baseline gap-1">
-            <span className="truncate font-semibold text-brand-main-50 light:text-black">{value}</span>
-            {label && <span className="text-xs uppercase tracking-wide text-brand-main-50 light:text-black">{label}</span>}
+            <span className="truncate font-semibold text-brand-main-50">{value}</span>
+            {label && <span className="text-xs uppercase tracking-wide text-brand-main-50">{label}</span>}
         </span>
     )
 }
@@ -424,16 +420,16 @@ function getLocalTimezoneLabel(date: Date): string {
 function TimestampConversionTooltip({ value }: { value: unknown }) {
     const date = timestampToDate(value)
     if (!date) {
-        return <div className="px-3 py-2 text-sm text-brand-main-50 light:text-black">No timestamp</div>
+        return <div className="px-3 py-2 text-sm text-brand-main-50">No timestamp</div>
     }
 
     return (
         <div className="min-w-72 px-3 py-2">
             <div className="mb-2 flex items-center justify-between gap-4 border-b border-white/10 pb-2 text-sm light:border-black/10">
-                <span className="text-brand-main-50 light:text-black">Time conversion</span>
-                <span className="text-brand-main-50 light:text-black">{formatRelativeTime(date)}</span>
+                <span className="text-brand-main-50">Time conversion</span>
+                <span className="text-brand-main-50">{formatRelativeTime(date)}</span>
             </div>
-            <div className="grid grid-cols-[76px_1fr_1.2fr] gap-x-4 gap-y-2 text-sm text-brand-main-50 light:text-black">
+            <div className="grid grid-cols-[76px_1fr_1.2fr] gap-x-4 gap-y-2 text-sm text-brand-main-50">
                 <span>{getLocalTimezoneLabel(date)}</span>
                 <span>{formatTimeInZone(date)}</span>
                 <span>{formatDateInZone(date)}</span>
@@ -687,7 +683,7 @@ export const TracesTable = ({
             sortable: true,
             tooltip: (trace) => trace.startTime ? <TimestampConversionTooltip value={trace.startTime} /> : false,
             render: (trace: Trace) => (
-                <span className='text-sm text-brand-main-50 tabular-nums light:text-black'>
+                <span className='text-sm text-brand-main-50 tabular-nums'>
                     {rememberTimestampFormat(trace.startTime)}
                 </span>
             ),
@@ -703,7 +699,7 @@ export const TracesTable = ({
             sortable: true,
             tooltip: (trace) => trace.endTime ? <TimestampConversionTooltip value={trace.endTime} /> : false,
             render: (trace: Trace) => (
-                <span className='text-sm text-brand-main-50 tabular-nums light:text-black'>
+                <span className='text-sm text-brand-main-50 tabular-nums'>
                     {rememberTimestampFormat(trace.endTime)}
                 </span>
             ),
@@ -751,7 +747,7 @@ export const TracesTable = ({
             summary: (rows) => <MetricSummary value={rows.length.toLocaleString()} label="visible" />,
             tooltip: (trace) => <TimestampConversionTooltip value={getTraceCreatedTimestamp(trace)} />,
             render: (trace: Trace) => (
-                <span className='text-sm text-brand-main-50 tabular-nums light:text-black'>
+                <span className='text-sm text-brand-main-50 tabular-nums'>
                     {rememberTimestampFormat(getTraceCreatedTimestamp(trace))}
                 </span>
             ),
@@ -773,7 +769,7 @@ export const TracesTable = ({
                 const name =
                     trace.customColumns?.[RESERVED_TRACE_NAME_KEY] || client
                 if (!name) {
-                    return <span className='text-brand-main-50 light:text-black'>—</span>
+                    return <span className='text-brand-main-50'>-</span>
                 }
                 const kind = traceKindStyle(String(name), trace.traceKinds)
                 const KindIcon = kind.icon
@@ -793,7 +789,7 @@ export const TracesTable = ({
                                 <KindIcon className='size-3' strokeWidth={2} aria-hidden />
                             </span>
                         )}
-                        <span className='text-sm text-brand-main-50 truncate light:text-black'>
+                        <span className='text-sm text-brand-main-50 truncate'>
                             {name}
                         </span>
                     </span>
@@ -812,7 +808,7 @@ export const TracesTable = ({
             render: (trace: Trace) =>
                 trace.traceId ? (
                     <span
-                        className='text-sm text-brand-main-50 truncate block cursor-pointer hover:text-brand-main-50 light:text-black light:hover:text-black'
+                        className='text-sm text-brand-main-50 truncate block cursor-pointer hover:text-brand-main-50 light:hover:text-black'
                         onClick={(e) => {
                             e.stopPropagation()
                             copyToClipboard(trace.traceId)
@@ -822,7 +818,7 @@ export const TracesTable = ({
                         {trace.traceId.slice(0, 12)}
                     </span>
                 ) : (
-                    <span className='text-sm text-brand-main-50 light:text-black'>-</span>
+                    <span className='text-sm text-brand-main-50'>-</span>
                 ),
         },
         {
@@ -839,7 +835,7 @@ export const TracesTable = ({
             },
             render: (trace: Trace) => {
                 return (
-                    <span className={cn('text-sm tabular-nums text-brand-main-50 light:text-black')}>
+                    <span className={cn('text-sm tabular-nums text-brand-main-50')}>
                         {formatDuration(trace.totalDuration)}
                     </span>
                 )
@@ -859,7 +855,7 @@ export const TracesTable = ({
             render: (trace: Trace) => {
                 const duration = getTraceLlmDurationNs(trace)
                 return (
-                    <span className='text-sm tabular-nums text-brand-main-50 light:text-black'>
+                    <span className='text-sm tabular-nums text-brand-main-50'>
                         {duration === undefined ? '-' : formatDuration(duration)}
                     </span>
                 )
@@ -879,7 +875,7 @@ export const TracesTable = ({
             render: (trace: Trace) => {
                 const ttft = getTraceTtftNs(trace)
                 return (
-                    <span className='text-sm tabular-nums text-brand-main-50 light:text-black'>
+                    <span className='text-sm tabular-nums text-brand-main-50'>
                         {ttft === undefined ? '-' : formatDuration(ttft)}
                     </span>
                 )
@@ -896,7 +892,7 @@ export const TracesTable = ({
             render: (trace: Trace) => {
                 const calls = getTraceLlmCalls(trace)
                 return (
-                    <span className='text-sm tabular-nums text-brand-main-50 light:text-black'>
+                    <span className='text-sm tabular-nums text-brand-main-50'>
                         {calls === undefined ? '-' : calls.toLocaleString()}
                     </span>
                 )
@@ -913,7 +909,7 @@ export const TracesTable = ({
             render: (trace: Trace) => {
                 const calls = getTraceToolCalls(trace)
                 return (
-                    <span className='text-sm tabular-nums text-brand-main-50 light:text-black'>
+                    <span className='text-sm tabular-nums text-brand-main-50'>
                         {calls === undefined ? '-' : calls.toLocaleString()}
                     </span>
                 )
@@ -953,8 +949,8 @@ export const TracesTable = ({
                                 size='sm'
                             />
                         </div>
-                        <span className='text-sm text-brand-main-50 font-medium light:text-black'>
-                            {provider ? capitalize(provider) : '—'}
+                        <span className='text-sm text-brand-main-50 font-medium'>
+                            {provider ? capitalize(provider) : '-'}
                         </span>
                     </div>
                 )
@@ -978,7 +974,7 @@ export const TracesTable = ({
             render: (trace: Trace) => (
                 <div className='flex items-center gap-2 py-1'>
                     <span className='break-words text-sm truncate'>
-                        {trace.servedModel || trace.llmModel || trace.requestedModel || '—'}
+                        {trace.servedModel || trace.llmModel || trace.requestedModel || '-'}
                     </span>
                 </div>
             ),
@@ -998,7 +994,7 @@ export const TracesTable = ({
                     return (
                         <Badge
                             variant='outline'
-                            className='text-sm py-0.5 bg-brand-main-700/40 border-brand-main-500 text-brand-main-50 light:text-black'
+                            className='text-sm py-0.5 bg-brand-main-700/40 border-brand-main-500 text-brand-main-50'
                         >
                             {getMethod(trace)}
                         </Badge>
@@ -1010,7 +1006,7 @@ export const TracesTable = ({
                             <Badge
                                 key={k}
                                 variant='outline'
-                                className='text-sm py-0.5 bg-brand-main-700/50 border-brand-main-500 text-brand-main-50 capitalize light:text-black'
+                                className='text-sm py-0.5 bg-brand-main-700/50 border-brand-main-500 text-brand-main-50 capitalize'
                             >
                                 {k}
                             </Badge>
@@ -1030,12 +1026,12 @@ export const TracesTable = ({
             tooltip: (trace) => trace.userId || false,
             render: (trace: Trace) =>
                 trace.userId ? (
-                    <span className='flex items-center gap-1 text-sm text-brand-main-50 truncate light:text-black'>
-                        <User className='w-3 h-3 text-brand-main-50 shrink-0 light:text-black' />
+                    <span className='flex items-center gap-1 text-sm text-brand-main-50 truncate'>
+                        <User className='w-3 h-3 text-brand-main-50 shrink-0' />
                         <span className='truncate'>{trace.userId}</span>
                     </span>
                 ) : (
-                    <span className='text-sm text-brand-main-50 light:text-black'>-</span>
+                    <span className='text-sm text-brand-main-50'>-</span>
                 ),
         },
         {
@@ -1049,12 +1045,12 @@ export const TracesTable = ({
             tooltip: (trace) => trace.sessionId || false,
             render: (trace: Trace) =>
                 trace.sessionId ? (
-                    <span className='flex items-center gap-1 text-sm text-brand-main-50 truncate light:text-black'>
-                        <Hash className='w-3 h-3 text-brand-main-50 shrink-0 light:text-black' />
+                    <span className='flex items-center gap-1 text-sm text-brand-main-50 truncate'>
+                        <Hash className='w-3 h-3 text-brand-main-50 shrink-0' />
                         <span className='truncate'>{trace.sessionId}</span>
                     </span>
                 ) : (
-                    <span className='text-sm text-brand-main-50 light:text-black'>-</span>
+                    <span className='text-sm text-brand-main-50'>-</span>
                 ),
         },
         {
@@ -1068,12 +1064,12 @@ export const TracesTable = ({
             tooltip: (trace) => trace.threadId || false,
             render: (trace: Trace) =>
                 trace.threadId ? (
-                    <span className='flex items-center gap-1 text-sm text-brand-main-50 truncate light:text-black'>
-                        <GitBranch className='w-3 h-3 text-brand-main-50 shrink-0 light:text-black' />
+                    <span className='flex items-center gap-1 text-sm text-brand-main-50 truncate'>
+                        <GitBranch className='w-3 h-3 text-brand-main-50 shrink-0' />
                         <span className='truncate'>{trace.threadId}</span>
                     </span>
                 ) : (
-                    <span className='text-sm text-brand-main-50 light:text-black'>-</span>
+                    <span className='text-sm text-brand-main-50'>-</span>
                 ),
         },
         {
@@ -1093,7 +1089,7 @@ export const TracesTable = ({
             render: (trace: Trace) => {
                 const preview = getInputPreview(trace.traceInput)
                 return (
-                    <span className='text-sm text-brand-main-50 truncate block light:text-black'>{preview}</span>
+                    <span className='text-sm text-brand-main-50 truncate block'>{preview}</span>
                 )
             },
         },
@@ -1114,7 +1110,7 @@ export const TracesTable = ({
             render: (trace: Trace) => {
                 const preview = getOutputPreview(trace.traceOutput)
                 return (
-                    <span className='text-sm text-brand-main-50 truncate block light:text-black'>{preview}</span>
+                    <span className='text-sm text-brand-main-50 truncate block'>{preview}</span>
                 )
             },
         },
@@ -1135,7 +1131,7 @@ export const TracesTable = ({
             render: (trace: Trace) => {
                 const expected = getTraceExpected(trace)
                 return (
-                    <span className='text-sm text-brand-main-50 truncate block light:text-black'>
+                    <span className='text-sm text-brand-main-50 truncate block'>
                         {expected ? truncateText(expected, 100) : '-'}
                     </span>
                 )
@@ -1155,20 +1151,20 @@ export const TracesTable = ({
             },
             render: (trace: Trace) => {
                 const tags = getTraceTags(trace)
-                if (tags.length === 0) return <span className='text-sm text-brand-main-50 light:text-black'>-</span>
+                if (tags.length === 0) return <span className='text-sm text-brand-main-50'>-</span>
                 return (
                     <span className='flex min-w-0 items-center gap-1 overflow-hidden'>
                         {tags.slice(0, 2).map((tag) => (
                             <Badge
                                 key={tag}
                                 variant='outline'
-                                className='max-w-24 truncate px-1.5 py-0 text-xs text-brand-main-50 border-brand-main-500 bg-brand-main-700/40 light:text-black'
+                                className='max-w-24 truncate px-1.5 py-0 text-xs text-brand-main-50 border-brand-main-500 bg-brand-main-700/40'
                             >
                                 {tag}
                             </Badge>
                         ))}
                         {tags.length > 2 && (
-                            <span className='text-xs text-brand-main-50 light:text-black'>+{tags.length - 2}</span>
+                            <span className='text-xs text-brand-main-50'>+{tags.length - 2}</span>
                         )}
                     </span>
                 )
@@ -1184,7 +1180,7 @@ export const TracesTable = ({
             align: 'right',
             summary: (rows) => <MetricSummary value={formatCost(rows.reduce((sum, trace) => sum + trace.totalCost, 0))} label="sum" />,
             render: (trace: Trace) => (
-                <span className='text-sm text-brand-main-50 light:text-black'>
+                <span className='text-sm text-brand-main-50'>
                     {formatCost(trace.totalCost)}
                 </span>
             ),
@@ -1200,10 +1196,10 @@ export const TracesTable = ({
             render: (trace: Trace) => {
                 const total = trace.tokenBreakdown?.totalTokens
                 const formatted = formatTokensCompact(total)
-                if (formatted === '-') return <span className='text-sm text-brand-main-50 light:text-black'>-</span>
+                if (formatted === '-') return <span className='text-sm text-brand-main-50'>-</span>
                 return (
-                    <span className='text-sm text-brand-main-50 flex items-center gap-1 light:text-black'>
-                        <Zap className='w-3 h-3 text-brand-main-50 light:text-black' />
+                    <span className='text-sm text-brand-main-50 flex items-center gap-1'>
+                        <Zap className='w-3 h-3 text-brand-main-50' />
                         {formatted}
                     </span>
                 )
@@ -1219,9 +1215,9 @@ export const TracesTable = ({
             summary: (rows) => <MetricSummary value={formatTokensCompact(sumTraceNumbers(rows, (trace) => trace.tokenBreakdown?.inputTokens))} label="sum" />,
             render: (trace: Trace) => {
                 const v = trace.tokenBreakdown?.inputTokens
-                if (!v || Number(v) <= 0) return <span className='text-sm text-brand-main-50 light:text-black'>-</span>
+                if (!v || Number(v) <= 0) return <span className='text-sm text-brand-main-50'>-</span>
                 return (
-                    <span className='text-sm text-brand-main-50 light:text-black'>
+                    <span className='text-sm text-brand-main-50'>
                         {formatTokensCompact(v)}
                     </span>
                 )
@@ -1237,9 +1233,9 @@ export const TracesTable = ({
             summary: (rows) => <MetricSummary value={formatTokensCompact(sumTraceNumbers(rows, (trace) => trace.tokenBreakdown?.outputTokens))} label="sum" />,
             render: (trace: Trace) => {
                 const v = trace.tokenBreakdown?.outputTokens
-                if (!v || Number(v) <= 0) return <span className='text-sm text-brand-main-50 light:text-black'>-</span>
+                if (!v || Number(v) <= 0) return <span className='text-sm text-brand-main-50'>-</span>
                 return (
-                    <span className='text-sm text-brand-main-50 light:text-black'>
+                    <span className='text-sm text-brand-main-50'>
                         {formatTokensCompact(v)}
                     </span>
                 )
@@ -1256,11 +1252,11 @@ export const TracesTable = ({
             render: (trace: Trace) => {
                 const cached = trace.tokenBreakdown?.promptDetails?.cachedTokens
                 if (!cached || Number(cached) <= 0) {
-                    return <span className='text-sm text-brand-main-50 light:text-black'>-</span>
+                    return <span className='text-sm text-brand-main-50'>-</span>
                 }
                 return (
-                    <span className='text-sm text-brand-main-50 flex items-center gap-1 light:text-black'>
-                        <Database className='w-3 h-3 text-brand-main-50 light:text-black' />
+                    <span className='text-sm text-brand-main-50 flex items-center gap-1'>
+                        <Database className='w-3 h-3 text-brand-main-50' />
                         {formatTokensCompact(cached)}
                     </span>
                 )
@@ -1277,11 +1273,11 @@ export const TracesTable = ({
             render: (trace: Trace) => {
                 const reasoning = trace.tokenBreakdown?.completionDetails?.reasoningTokens
                 if (!reasoning || Number(reasoning) <= 0) {
-                    return <span className='text-sm text-brand-main-50 light:text-black'>-</span>
+                    return <span className='text-sm text-brand-main-50'>-</span>
                 }
                 return (
-                    <span className='text-sm text-brand-main-50 flex items-center gap-1 light:text-black'>
-                        <Brain className='w-3 h-3 text-brand-main-50 light:text-black' />
+                    <span className='text-sm text-brand-main-50 flex items-center gap-1'>
+                        <Brain className='w-3 h-3 text-brand-main-50' />
                         {formatTokensCompact(reasoning)}
                     </span>
                 )
@@ -1297,7 +1293,7 @@ export const TracesTable = ({
             summary: (rows) => <MetricSummary value={sumTraceNumbers(rows, (trace) => trace.errorCount).toLocaleString()} label="sum" />,
             render: (trace: Trace) => {
                 const n = trace.errorCount || 0
-                if (n <= 0) return <span className='text-sm text-brand-main-50 light:text-black'>-</span>
+                if (n <= 0) return <span className='text-sm text-brand-main-50'>-</span>
                 return (
                     <Badge
                         variant='outline'
@@ -1320,11 +1316,11 @@ export const TracesTable = ({
             preview: (trace) => trace.metadata ? <ObjectPreview title="Metadata" value={trace.metadata as Record<string, unknown>} /> : false,
             render: (trace: Trace) => {
                 const count = trace.metadata ? Object.keys(trace.metadata).length : 0
-                if (count === 0) return <span className='text-sm text-brand-main-50 light:text-black'>-</span>
+                if (count === 0) return <span className='text-sm text-brand-main-50'>-</span>
                 return (
                     <Badge
                         variant='outline'
-                        className='text-sm py-0.5 bg-brand-main-700/50 border-brand-main-500 text-brand-main-50 light:text-black'
+                        className='text-sm py-0.5 bg-brand-main-700/50 border-brand-main-500 text-brand-main-50'
                     >
                         {count} {count === 1 ? 'key' : 'keys'}
                     </Badge>
@@ -1340,8 +1336,8 @@ export const TracesTable = ({
             align: 'center',
             summary: (rows) => <MetricSummary value={sumTraceNumbers(rows, (trace) => trace.spanCount).toLocaleString()} label="sum" />,
             render: (trace: Trace) => (
-                <span className='text-sm text-brand-main-50 flex items-center gap-1 light:text-black'>
-                    <Layers className='w-3 h-3 text-brand-main-50 light:text-black' />
+                <span className='text-sm text-brand-main-50 flex items-center gap-1'>
+                    <Layers className='w-3 h-3 text-brand-main-50' />
                     {trace.spanCount || '-'}
                 </span>
             ),
@@ -1364,7 +1360,7 @@ export const TracesTable = ({
             copyValue: (trace) => trace.customColumns?.[def.key] || false,
             tooltip: (trace) => trace.customColumns?.[def.key] || false,
             render: (trace: Trace) => (
-                <span className='text-sm text-brand-main-50 truncate block light:text-black'>
+                <span className='text-sm text-brand-main-50 truncate block'>
                     {formatCustomColumnValue(trace.customColumns?.[def.key], def.valueType)}
                 </span>
             ),
@@ -1376,6 +1372,9 @@ export const TracesTable = ({
 
     return (
         <div className='flex-1 min-h-0 flex flex-col overflow-auto antialiased scrollbar-macos'>
+            {isLoading && pageTraces.length === 0 ? (
+                <SkelRows count={12} label='Loading traces' lead='none' lines={1} meta trail='text' flush className='es-rule-b' />
+            ) : (
             <ResponsiveTable
                 tableId="observability.traces"
                 enableColumnReorder
@@ -1399,91 +1398,48 @@ export const TracesTable = ({
                 enableCellTooltips={!tableTooltipsSuspended}
                 enableVirtualization={true}
                 estimatedRowHeight={41}
-                loadingState={
-                    <div className='flex text-sm items-center justify-center'>
-                        <div className='flex items-center justify-center space-x-2'>
-                            <Loader2 className='size-4 animate-spin text-brand-main-100' />
-                            <span className='text-brand-main-100 font-normal'>Loading traces...</span>
-                        </div>
-                    </div>
-                }
                 emptyMessage={
-                    <div className='flex text-sm items-center justify-center'>
-                        {/* State 1: Error State */}
-                        {error ? (
-                            <div className='flex flex-col items-center justify-center space-y-3 text-center px-4'>
-                                <AlertCircle className='size-12 text-danger' />
-                                <div className='space-y-1'>
-                                    <div className='text-brand-main-50 font-semibold light:text-black'>Error Loading Traces</div>
-                                    <div className='text-brand-main-50 text-sm max-w-md light:text-black'>
-                                        {error.message || 'An unexpected error occurred while loading traces.'}
-                                    </div>
-                                </div>
-                            </div>
-                        ) : /* State 2: Empty/Onboarding State - First time user, no data yet */
-                            hasInstanceData === false && pageTraces.length === 0 && !isLoading ? (
-                                <div className='flex flex-col items-center justify-center'>
-                                    <div className='relative mb-6'>
-                                        <div className='absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl' />
-                                        <div className='relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4'>
-                                            <Iconify.Icon icon='lucide:list-tree' className='size-8 text-brand-secondary-400' />
-                                        </div>
-                                    </div>
-                                    <h3 className='text-base font-medium text-brand-main-50 mb-2 light:text-brand-main-50'>Welcome to Everstack Traces</h3>
-                                    <p className='text-sm text-brand-main-50 max-w-sm text-center leading-relaxed mb-4 light:text-black'>
-                                        Start sending requests through your gateway to see traces appear here in real-time.
-                                    </p>
-                                    <div className='p-3 bg-brand-main-900/50 rounded-lg border border-brand-main-600/30 max-w-lg'>
-                                        <div className='text-brand-main-50 text-sm text-left space-y-2 light:text-black'>
-                                            <div className='font-semibold text-brand-main-50 light:text-black'>Getting Started:</div>
-                                            <ol className='list-decimal list-inside space-y-1 text-brand-main-50 light:text-black'>
-                                                <li>Configure your API key in the gateway settings</li>
-                                                <li>Send your first request through the gateway</li>
-                                                <li>Watch your traces appear here automatically</li>
-                                            </ol>
-                                        </div>
-                                    </div>
-                                </div>
-                            ) : /* State 3: Listening State - Waiting for traces */
-                                pageTraces.length === 0 ? (
-                                    isLiveMode ? (
-                                        <div className='flex items-center justify-center space-x-2'>
-                                            <Loader2 className='size-4 animate-spin text-brand-main-100' />
-                                            <span className='text-brand-main-100 font-normal'>Listening for traces...</span>
-                                        </div>
-                                    ) : hasActiveFilters ? (
-                                        <SearchEmptyState
-                                            currentRange={(search.range as string) || '7d'}
-                                            onWiden={(range) =>
-                                                navigate({
-                                                    search: (prev) => ({
-                                                        ...prev,
-                                                        range,
-                                                        from: undefined,
-                                                        to: undefined,
-                                                        live: 'false',
-                                                    }),
-                                                    replace: true,
-                                                })
-                                            }
-                                        />
-                                    ) : (
-                                        <div className='flex flex-col items-center justify-center space-y-3 text-center px-4'>
-                                            <Iconify.Icon icon="tabler:search-off" className='size-10 text-brand-main-50 light:text-black' />
-                                            <div className='space-y-1'>
-                                                <div className='text-brand-main-50 font-semibold light:text-black'>No traces found</div>
-                                                <div className='text-brand-main-50 text-sm max-w-md light:text-black'>
-                                                    No traces found for the selected time range.
-                                                </div>
-                                            </div>
-                                        </div>
-                                    )
-                                ) : null}
-                    </div>
+                    error ? (
+                        <ListEmpty icon='lucide:triangle-alert' title='Could not load traces'>
+                            {error.message || 'An unexpected error occurred while loading traces.'}
+                        </ListEmpty>
+                    ) : hasInstanceData === false && pageTraces.length === 0 && !isLoading ? (
+                        <ListEmpty icon='lucide:list-tree' title='No traces yet'>
+                            Configure an API key in the gateway settings and send a request through the gateway. Its
+                            trace appears here as it arrives.
+                        </ListEmpty>
+                    ) : pageTraces.length === 0 ? (
+                        isLiveMode ? (
+                            <ListEmpty icon='lucide:radio' title='Listening for traces'>
+                                New traces appear here as they arrive.
+                            </ListEmpty>
+                        ) : hasActiveFilters ? (
+                            <SearchEmptyState
+                                currentRange={(search.range as string) || '7d'}
+                                onWiden={(range) =>
+                                    navigate({
+                                        search: (prev) => ({
+                                            ...prev,
+                                            range,
+                                            from: undefined,
+                                            to: undefined,
+                                            live: 'false',
+                                        }),
+                                        replace: true,
+                                    })
+                                }
+                            />
+                        ) : (
+                            <ListEmpty icon='tabler:search-off' title='No traces in this time range'>
+                                Widen the range to look further back.
+                            </ListEmpty>
+                        )
+                    ) : null
                 }
                 onScrollNearEnd={fetchNextPage}
                 isLoadingMore={isFetchingMore}
             />
+            )}
             <TraceSidePanel
                 open={isExpanded}
                 onClose={handleSheetClose}
@@ -1516,15 +1472,9 @@ export const TracesTable = ({
                             <TraceSheetOpeningState />
                         )
                     ) : selectedTraceId ? (
-                        <div className="flex h-64 items-center justify-center">
-                            <div className="flex flex-col items-center gap-2 text-center px-4">
-                                <Iconify.Icon icon="tabler:alert-circle" className="size-12 text-brand-main-50 light:text-black" />
-                                <div className="text-brand-main-50 font-semibold light:text-black">Trace not found</div>
-                                <div className="text-brand-main-50 text-sm light:text-black">
-                                    Trace ID: <span className="">{selectedTraceId}</span>
-                                </div>
-                            </div>
-                        </div>
+                        <ListEmpty icon='tabler:alert-circle' title='Trace not found'>
+                            Trace ID: <span className='font-mono'>{selectedTraceId}</span>
+                        </ListEmpty>
                     ) : null}
                 </div>
             </TraceSidePanel>

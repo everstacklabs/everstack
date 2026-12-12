@@ -1,0 +1,281 @@
+package apps
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strconv"
+	"strings"
+	"time"
+
+	lifecycle "github.com/everstacklabs/everstack/internal/orchestrator/sandbox"
+	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/everstacklabs/everstack/internal/sandbox/previewurl"
+)
+
+func logError(op string, err error) { slog.Warn("sandbox apps", "operation", op, "error", err) }
+func (s *Service) process(parent context.Context, j job) {
+	ctx, cancel := context.WithTimeout(parent, 6*time.Minute)
+	defer cancel()
+	detail := ""
+	defer func() {
+		if parent.Err() != nil {
+			return
+		}
+		if err := s.finish(parent, j, detail); err != nil {
+			logError("finish", err)
+		}
+	}()
+	if err := s.Runtime.RequireSandboxBilling(j.Tenant); err != nil {
+		detail = "Compute is paused or unavailable."
+		return
+	}
+	if !j.Pending {
+		s.reconcile(ctx, j)
+		return
+	}
+	_, err := s.DB.ExecContext(ctx, `UPDATE sandbox_app_releases SET state='building' WHERE id=$1 AND state='queued'`, j.Key)
+	if err != nil {
+		detail = "Cannot claim this release."
+		return
+	}
+	run, err := s.currentRun(ctx, j, j.Config.Machines[0])
+	if err != nil {
+		detail = "The primary sandbox is unavailable."
+		return
+	}
+	if detail = s.launch(ctx, &j, j.ID); detail != "" {
+		return
+	}
+	if err = s.promote(ctx, j, run); err != nil {
+		detail = "The sandbox or release changed during deployment."
+		logError("promote", err)
+		// A transaction can fail after the unit bound its port. Only stop
+		// an unpromoted candidate on the very same primary and lease. A
+		// commit with an ambiguous result must never stop a live service.
+		var pending bool
+		if err := s.DB.GetContext(ctx, &pending, `SELECT EXISTS(
+ SELECT 1 FROM sandbox_apps a JOIN sandbox_instances s ON `+sameApp+`
+ WHERE a.lease=$1 AND a.pending_release=$2 AND s.workspace_run_id=$3
+ AND a.tenant_id=$4 AND `+live+`)`, j.Lease, j.Key, run, j.Tenant); err == nil && pending {
+			_, _ = s.guest(ctx, j.ID, 12*time.Second, "systemctl", "stop", "evs-release-"+j.Key+".service")
+		}
+	}
+}
+
+func (s *Service) currentRun(ctx context.Context, j job, m machine) (string, error) {
+	var run string
+	err := s.DB.GetContext(ctx, &run, `SELECT s.workspace_run_id FROM sandbox_instances s
+ WHERE s.id=$1 AND s.workspace_incarnation=$2 AND `+owner+`=$3 AND `+live+`
+ AND EXISTS(SELECT 1 FROM sandbox_apps WHERE label=$4 AND lease=$5 AND (active_release=$6 OR pending_release=$6)
+ AND (sandbox_id=s.id OR (s.agent_id IS NULL AND NOT s.persistent)))`, m.ID, m.Incarnation, j.Tenant, j.Label, j.Lease, j.Key)
+	return run, err
+}
+
+func (s *Service) guest(ctx context.Context, id string, timeout time.Duration, args ...string) (string, error) {
+	result, err := s.Runtime.ExecBySandboxID(ctx, id, sandbox.ExecRequest{Command: args, WorkDir: "/workspace", Timeout: timeout, SilentLog: true, MaxOutputBytes: 8192})
+	if err != nil || result == nil || result.ExitCode != 0 || result.TimedOut {
+		return "", errors.New("guest command failed")
+	}
+	return strings.TrimSpace(result.Stdout), nil
+}
+
+func (s *Service) ready(ctx context.Context, j job, id string) bool {
+	return s.probe(ctx, id, Deployment{URL: previewurl.SubdomainURL(s.Domain, j.Label), Port: j.Config.Port, HealthPath: j.Config.Health}) == nil
+}
+
+// All git, build and app commands run as the guest sandbox user. Only the
+// guest's service manager sees the launch request. The gateway never shells out.
+func (s *Service) launch(ctx context.Context, j *job, id string) string {
+	cfg := j.Config
+	unit := "evs-release-" + j.Key + ".service"
+	if _, err := s.guest(ctx, id, 5*time.Second, "systemctl", "is-active", "--quiet", unit); err == nil {
+		if s.ready(ctx, *j, id) {
+			return ""
+		}
+		// Give systemd a chance to recover between failed probes. Do not
+		// mutate a running checkout while it serves requests.
+		return "Service is running but not ready."
+	}
+	dir := "/workspace"
+	if cfg.Repo != "" {
+		dir += "/.evs-releases/" + j.Key
+		ref := cfg.Ref
+		if j.Commit != "" {
+			ref = j.Commit
+		}
+		sha, err := s.guest(ctx, id, 90*time.Second, "runuser", "-u", "sandbox", "--", "env", "GIT_TERMINAL_PROMPT=0", "sh", "-ec",
+			`mkdir -p "$1" && cd "$1"
+git init -q
+git -c credential.helper= fetch -q --depth=1 "$2" "$3"
+git checkout -q --detach FETCH_HEAD
+git rev-parse HEAD`, "checkout", dir, cfg.Repo, ref)
+		if err != nil || !commitPattern.MatchString(sha) || (j.Commit != "" && sha != j.Commit) {
+			return "Git checkout failed. Check the public repository and ref."
+		}
+		j.Commit = sha
+		if j.Pending {
+			if _, err = s.DB.ExecContext(ctx, `UPDATE sandbox_app_releases SET commit_sha=$2 WHERE id=$1 AND state='building'`, j.Key, sha); err != nil {
+				return "Could not save the source revision."
+			}
+		}
+	}
+	if cfg.Build != "" {
+		if _, err := s.guest(ctx, id, 3*time.Minute, "runuser", "-u", "sandbox", "--", "sh", "-ec", `cd "$1" && exec /bin/sh -ec "$2"`, "build", dir, cfg.Build); err != nil {
+			return "Build failed. Check the build command and dependencies."
+		}
+	}
+	if err := s.Runtime.RequireSandboxBilling(j.Tenant); err != nil {
+		return "Compute unavailable."
+	}
+	var selected machine
+	for _, m := range cfg.Machines {
+		if m.ID == id {
+			selected = m
+		}
+	}
+	if _, err := s.currentRun(ctx, *j, selected); err != nil {
+		return "Deployment canceled."
+	}
+	// The unit name identifies the release. Never adopt an arbitrary listener
+	// that happens to have come up on the requested port.
+	port := strconv.Itoa(cfg.Port)
+	if _, err := s.guest(ctx, id, 5*time.Second, "python3", "-c", `import socket,sys
+s=socket.socket()
+s.bind(("0.0.0.0",int(sys.argv[1])))`, port); err != nil {
+		return "Port unavailable. Choose an unused port."
+	}
+	if _, err := s.guest(ctx, id, 15*time.Second, "systemd-run", "--unit="+unit, "--collect", "--uid=sandbox", "--property=Type=exec", "--property=Restart=always", "--property=RestartSec=3s", "--property=TimeoutStopSec=8s", "--working-directory="+dir, "--setenv=PORT="+port, "--", "/bin/sh", "-ec", strings.ReplaceAll(cfg.Start, "$", "$$")); err != nil {
+		return "Could not start the guest service."
+	}
+	for attempt := 0; attempt < 20; attempt++ {
+		if s.ready(ctx, *j, id) {
+			return ""
+		}
+		select {
+		case <-ctx.Done():
+			return "Readiness timed out."
+		case <-time.After(time.Second):
+		}
+	}
+	_, _ = s.guest(ctx, id, 10*time.Second, "systemctl", "stop", unit)
+	return "Readiness failed. Check the port and health path."
+}
+
+func desired(c spec, requests, previous int, canShrink bool) int {
+	n := max(c.Minimum, min(len(c.Machines), (requests+c.RPM-1)/c.RPM))
+	if n < previous && !canShrink {
+		return previous
+	}
+	return n
+}
+
+func (s *Service) reconcile(ctx context.Context, j job) {
+	var previous int
+	var shrink bool
+	err := s.DB.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE t.wanted),a.last_scale<now()-interval '5 minutes'
+ FROM sandbox_apps a JOIN sandbox_app_targets t ON t.release_id=a.active_release
+ WHERE a.lease=$1 GROUP BY a.last_scale`, j.Lease).Scan(&previous, &shrink)
+	if err != nil {
+		return
+	}
+	n := previous
+	if len(j.Config.Machines) > 1 {
+		var requests int
+		err = s.DB.GetContext(ctx, &requests, `SELECT COALESCE(sum(h.count),0) FROM sandbox_network_activity h JOIN sandbox_app_targets t ON h.sandbox_id=t.sandbox_id
+   WHERE h.tenant_id=$1 AND t.release_id=$2 AND h.direction='in' AND h.target=$3
+   AND h.minute=date_trunc('minute',now())-interval '1 minute'`, j.Tenant, j.Key, strconv.Itoa(j.Config.Port))
+		if err == nil {
+			n = desired(j.Config, requests, previous, shrink)
+		}
+	}
+	repo := lifecycle.NewRepository(s.DB)
+	healthy := 0
+	for i, m := range j.Config.Machines {
+		if ctx.Err() != nil {
+			return
+		}
+		var state, goal, priorRun string
+		err := s.DB.QueryRowContext(ctx, `SELECT s.lifecycle_state,s.desired_state,t.run_id FROM sandbox_app_targets t
+   JOIN sandbox_instances s ON s.id=t.sandbox_id AND s.workspace_incarnation=t.incarnation
+   JOIN sandbox_apps a ON a.active_release=t.release_id AND a.lease=$1
+   WHERE t.sandbox_id=$2 AND t.release_id=$3 AND `+owner+`=$4
+   AND `+eligibleTarget+`
+   AND COALESCE(s.config->>'network_mode','') IN ('','allow','whitelist')`, j.Lease, m.ID, j.Key, j.Tenant).Scan(&state, &goal, &priorRun)
+		if err != nil {
+			continue
+		}
+		peer := lifecycle.AppReplica{ID: m.ID, Incarnation: m.Incarnation, Tenant: j.Tenant, Release: j.Key, Lease: j.Lease}
+		need := i < n || healthy < j.Config.Minimum
+		if !need {
+			if i > 0 && state == "running" && goal == "running" {
+				if err = repo.ScaleAppReplica(ctx, peer, lifecycle.DesireSleeping, 0, sandbox.TenantScope{}); err != nil {
+					continue
+				}
+			}
+			s.target(ctx, j, m, "", false, "Standby")
+			continue
+		}
+		if i > 0 && state == "sleeping" && goal == "sleeping" {
+			err = repo.ScaleAppReplica(ctx, peer, lifecycle.DesireRunning, s.Runtime.ConcurrentSandboxLimit(j.Tenant), s.Runtime.ConcurrencyScope(ctx, j.Tenant))
+			detail := "Starting"
+			if err != nil {
+				detail = "Capacity unavailable"
+			}
+			s.target(ctx, j, m, "", true, detail)
+			continue
+		}
+		run, err := s.currentRun(ctx, j, m)
+		if err != nil {
+			s.target(ctx, j, m, "", true, "Waiting for sandbox")
+			continue
+		}
+		if priorRun != "" && priorRun == run && s.ready(ctx, j, m.ID) {
+			s.target(ctx, j, m, run, true, "Healthy")
+			healthy++
+			continue
+		}
+		s.target(ctx, j, m, "", true, "Recovering")
+		if detail := s.launch(ctx, &j, m.ID); detail != "" {
+			s.target(ctx, j, m, "", true, detail)
+			continue
+		}
+		s.target(ctx, j, m, run, true, "Healthy")
+		healthy++
+	}
+	if previous != n {
+		_, _ = s.DB.ExecContext(ctx, `UPDATE sandbox_apps SET last_scale=now() WHERE lease=$1`, j.Lease)
+	}
+}
+
+func (s *Service) target(ctx context.Context, j job, m machine, run string, wanted bool, detail string) {
+	_, err := s.DB.ExecContext(ctx, `UPDATE sandbox_app_targets t SET wanted=$1,run_id=$2,detail=$3,
+ ready_until=CASE WHEN $2<>'' THEN now()+interval '60 seconds' END FROM sandbox_apps a
+ WHERE a.lease=$4 AND a.active_release=t.release_id AND t.sandbox_id=$5 AND t.incarnation=$6`, wanted, run, detail, j.Lease, m.ID, m.Incarnation)
+	if err != nil {
+		logError(fmt.Sprintf("record target %d", j.Config.Port), err)
+	}
+}
+
+// Stop only units created by this controller, after the routing transaction
+// commits. Never select processes by port or run cleanup on a reused ID.
+func (s *Service) stopRetired(ctx context.Context, j job, old string) {
+	var raw []byte
+	if err := s.DB.GetContext(ctx, &raw, `SELECT spec FROM sandbox_app_releases WHERE id=$1 AND app_label=$2 AND state='retired'`, old, j.Label); err != nil {
+		return
+	}
+	var cfg spec
+	if json.Unmarshal(raw, &cfg) != nil {
+		return
+	}
+	for _, m := range cfg.Machines {
+		var owned bool
+		if err := s.DB.GetContext(ctx, &owned, `SELECT EXISTS(SELECT 1 FROM sandbox_instances s WHERE s.id=$1 AND s.workspace_incarnation=$2
+        AND `+owner+`=$3 AND `+live+`)`, m.ID, m.Incarnation, j.Tenant); err != nil || !owned {
+			continue
+		}
+		_, _ = s.guest(ctx, m.ID, 10*time.Second, "systemctl", "stop", "evs-release-"+old+".service")
+	}
+}

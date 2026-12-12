@@ -360,13 +360,9 @@ EOF
 # disable) because the generator would re-create it; masking silences the stall.
 RUN systemctl mask serial-getty@ttyS0.service
 
-# Docker is installed but not auto-started. dockerd and containerd can block
-# systemd startup or exhaust guest memory in the default 1024MB sandbox.
-# Masking the units keeps guest startup independent of those services. A user
-# who needs Docker can `sudo systemctl unmask --now docker.service` inside the
-# sandbox and should size the sandbox above 1GB first.
-RUN systemctl disable docker.service docker.socket containerd.service 2>/dev/null || true \
-    && systemctl mask docker.service docker.socket
+# Install the managed template runtimes and keep idle guest RAM bounded.
+COPY services/sandbox-rootfs/prepare-templates.sh /tmp/prepare-templates.sh
+RUN sh /tmp/prepare-templates.sh && rm /tmp/prepare-templates.sh
 
 # Disable services we don't need inside a microVM. snapd, multipathd,
 # and the random-seed/entropy waits all add boot latency or memory in a

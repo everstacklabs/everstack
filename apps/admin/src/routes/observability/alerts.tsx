@@ -36,7 +36,7 @@ import {
 } from '@/server/alerts'
 import type { AlertRule, AlertEvent, NotificationTarget } from '@/server/alerts'
 import { NotificationTargetSheet } from '@/components/observability/alerts/destination-sheet'
-import { AlertRuleSheet } from '@/components/layout/topbar/routes/observability/alerts'
+import { AlertRuleSheet } from '@/components/observability/alerts/alert-rule-sheet'
 import { useChannels } from '@/hooks/deployments/use-channels'
 import { IssueTargetsDialog, SpikeThresholdPopover } from '@/components/observability/issues/issue-rule-dialog'
 import { BuiltinRulesDialog } from '@/components/observability/alerts/builtin-rules-dialog'
@@ -55,7 +55,7 @@ import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { RowMenu, RowMenuItem } from '@/components/layout/shell/row-menu'
 import { PageViews } from '@/components/layout/shell/page-views'
-import { FilterChips, FilterMenu, OverflowMenu, type FilterDimension } from '@/components/layout/shell/toolbar-controls'
+import { FilterChips, FilterMenu, OverflowMenu, PrimaryAction, type FilterDimension } from '@/components/layout/shell/toolbar-controls'
 import { restorePageMemory, useRememberPage } from '@/lib/page-memory'
 import {
     InfoTip,
@@ -173,6 +173,12 @@ function AlertsPageContent() {
     const { data: events } = useAlertEvents()
     const { data: targets } = useNotificationTargets()
     const [addingBuiltins, setAddingBuiltins] = useState(false)
+    // The row's one primary action follows the open view, as it did in the
+    // topbar: a destination on Destinations, a rule everywhere else. The page
+    // only renders past the Alerts feature gate (AlertsPage), which is the
+    // gate the topbar action checked.
+    const [creatingRule, setCreatingRule] = useState(false)
+    const [creatingDestination, setCreatingDestination] = useState(false)
     useRememberPage('alerts', search, MEMORY_KEYS)
 
     const update = (patch: Partial<z.infer<typeof alertsSearchSchema>>) =>
@@ -241,6 +247,11 @@ function AlertsPageContent() {
                         ]}
                     />
                 )}
+                {tab === 'destinations' ? (
+                    <PrimaryAction label="New destination" className="h-7" onClick={() => setCreatingDestination(true)} />
+                ) : (
+                    <PrimaryAction label="Create alert rule" className="h-7" onClick={() => setCreatingRule(true)} />
+                )}
             </PageToolbar>
             <FilterChips dimensions={filters} className="shrink-0 px-4 py-1.5 es-rule-b" />
 
@@ -250,12 +261,15 @@ function AlertsPageContent() {
                         category={search.category}
                         onClearCategory={() => update({ category: undefined })}
                         onAddBuiltins={() => setAddingBuiltins(true)}
+                        onCreateRule={() => setCreatingRule(true)}
                     />
                 )}
                 {tab === 'history' && <HistoryTab status={search.status} onClearStatus={() => update({ status: undefined })} />}
                 {tab === 'destinations' && <TargetsTab />}
             </div>
             <BuiltinRulesDialog open={addingBuiltins} onOpenChange={setAddingBuiltins} />
+            <AlertRuleSheet mode="create" open={creatingRule} onOpenChange={setCreatingRule} />
+            <NotificationTargetSheet mode="create" open={creatingDestination} onOpenChange={setCreatingDestination} />
         </div>
     )
 }
@@ -382,10 +396,12 @@ function RulesTab({
     category,
     onClearCategory,
     onAddBuiltins,
+    onCreateRule,
 }: {
     category: string | undefined
     onClearCategory: () => void
     onAddBuiltins: () => void
+    onCreateRule: () => void
 }) {
     const [editRule, setEditRule] = useState<AlertRule | null>(null)
     const [targetsRule, setTargetsRule] = useState<AlertRule | null>(null)
@@ -473,8 +489,8 @@ function RulesTab({
             )}
 
             {!rules?.length ? (
-                <EmptyCard icon="lucide:bell" title="No alert rules yet" action={seedButton}>
-                    Start from the built-in rules for error rate, latency and cost, or create your own.
+                <EmptyCard icon="lucide:bell" title="No alert rules yet" action={<Button onClick={onCreateRule}>Create alert rule</Button>}>
+                    Create your own, or add the built-in rules for error rate, latency and cost from the menu beside it.
                 </EmptyCard>
             ) : !shown.length ? (
                 <EmptyCard
@@ -819,7 +835,7 @@ function TargetsTab() {
                 <EmptyCard
                     icon="lucide:send"
                     title="No destinations yet"
-                    action={<Button variant="outline" size="sm" onClick={() => setCreating(true)}>New destination</Button>}
+                    action={<Button onClick={() => setCreating(true)}>New destination</Button>}
                 >
                     Choose a destination to receive alerts from your rules.
                 </EmptyCard>

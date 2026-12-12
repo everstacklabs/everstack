@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { ui } from '@everstack/ui'
+import { SkelBlock } from '@everstack/ui/rows'
 import { cn } from '@everstack/utils/functions/cn'
 import {
   useMetricSeries,
@@ -604,7 +605,7 @@ function StatTile({
         <WidgetTitle title={label} info={info} />
         <div className="mt-1 flex min-h-6 flex-wrap items-center gap-x-2 gap-y-1">
           {state === 'loading' ? (
-            <div className="h-5 w-16 bg-brand-main-800/60 rounded animate-pulse" />
+            <SkelBlock className="h-5 w-16" />
           ) : state === 'error' ? (
             <WidgetError compact onRetry={onRetry} />
           ) : (
@@ -614,7 +615,7 @@ function StatTile({
               </span>
               <DeltaPill badge={badge} />
               {sub && (
-                <span className="text-[10px] text-white/35 light:text-black/35">{sub}</span>
+                <span className="text-[10px] text-brand-main-450">{sub}</span>
               )}
             </>
           )}

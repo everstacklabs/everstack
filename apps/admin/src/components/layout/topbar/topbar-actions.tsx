@@ -1,9 +1,4 @@
 import { useState, useCallback, useMemo } from 'react'
-import { CreateFunctionDialog } from '@/components/deployments/functions/create-function-dialog'
-import { AddSSHKeyDialog } from '@/components/settings/profile/add-ssh-key-dialog'
-import { InviteMemberDialog } from '@/components/settings/team/invite-member-dialog'
-import { VoiceProfileSheet } from '@/components/deployments/voice/voice-profile-sheet'
-import { TrooperFormSheet } from '@/components/deployments/troopers/trooper-form-sheet'
 import { type TopbarAction, type ActionGroup } from './types'
 import {
   SearchAction,
@@ -15,8 +10,6 @@ import { routeActions } from './routes'
 import { useDisplayedPathname } from '../shell/use-displayed-pathname'
 import { cn } from '@everstack/utils/functions/cn'
 import { isReplayReadableRoute, replayMask } from '@/lib/replay-privacy'
-import { useFeatureSet } from '@/hooks/use-features'
-import { FeatureKey } from '@/config/features'
 import { usePermissions } from '@/hooks/auth'
 
 /**
@@ -39,8 +32,7 @@ export function TopbarActions({
   toolbarClaimed?: boolean
 } = {}) {
   const pathname = useDisplayedPathname()
-  const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false)
-  const featureSet = useFeatureSet()
+  const [, setIsCreateDialogOpen] = useState(false)
   const { can } = usePermissions()
 
   // Get action groups for current route
@@ -169,45 +161,6 @@ export function TopbarActions({
             </div>
           )}
         </div>
-      )}
-
-      {/* Global dialogs */}
-      {pathname === '/deployments/functions' && (
-        <CreateFunctionDialog
-          open={isCreateDialogOpen}
-          onOpenChange={setIsCreateDialogOpen}
-        />
-      )}
-
-
-      {pathname === '/settings/ssh-keys' && (
-        <AddSSHKeyDialog
-          open={isCreateDialogOpen}
-          onOpenChange={setIsCreateDialogOpen}
-        />
-      )}
-
-      {(pathname === '/settings/team' || pathname === '/settings/members') && (
-        <InviteMemberDialog
-          open={isCreateDialogOpen}
-          onOpenChange={setIsCreateDialogOpen}
-        />
-      )}
-
-      {pathname === '/deployments/voice' &&
-        featureSet?.has(FeatureKey.VOICE) && (
-          <VoiceProfileSheet
-            open={isCreateDialogOpen}
-            onOpenChange={setIsCreateDialogOpen}
-            profile={null}
-          />
-        )}
-
-      {pathname === '/deployments/troopers' && (
-        <TrooperFormSheet
-          open={isCreateDialogOpen}
-          onOpenChange={setIsCreateDialogOpen}
-        />
       )}
     </>
   )

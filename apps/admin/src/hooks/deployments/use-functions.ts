@@ -1,4 +1,4 @@
-import { useQuery, useMutation, useQueryClient, type UseMutationResult, type UseQueryResult } from '@tanstack/react-query'
+import { useQuery, useQueries, useMutation, useQueryClient, type UseMutationResult, type UseQueryResult } from '@tanstack/react-query'
 import {
     listFunctions,
     getFunction,
@@ -6,6 +6,12 @@ import {
     updateFunction,
     deleteFunction,
     getIsolationStatus,
+    invokeFunction,
+    listFunctionExecutions,
+    getFunctionExecution,
+    type FunctionRun,
+    type InvokeResult,
+    type JsonObject,
     type CreateFunctionParams,
     type UpdateFunctionParams,
     type ListFunctionsParams,
@@ -104,5 +110,68 @@ export function useIsolationStatus(): UseQueryResult<GetIsolationStatusResponse,
         queryFn: () => getIsolationStatus(),
         staleTime: 30_000, // 30 seconds
         refetchOnWindowFocus: false,
+    })
+}
+
+// ─── Runs ───────────────────────────────────────────────────────────
+
+/** How many recent runs each row shows as ticks, and the page size asked for. */
+export const RUNS_PER_FUNCTION = 20
+
+const RUNS_QUERY_KEY = [...FUNCTIONS_QUERY_KEY, 'runs']
+
+/**
+ * The last runs of every listed function, one ListFunctionExecutions call
+ * each (no list-level run state exists yet). Returned in the order of `ids`;
+ * an entry is undefined while its call is in flight, and `error` is set when
+ * that function's history could not be read.
+ */
+export function useFunctionsRuns(ids: string[]): { runs: (FunctionRun[] | undefined)[]; errors: (Error | null)[]; settled: boolean } {
+    const orgId = useOrganizationId()
+    const results = useQueries({
+        queries: ids.map((id) => ({
+            queryKey: [...RUNS_QUERY_KEY, orgId, id],
+            queryFn: () => listFunctionExecutions(id, RUNS_PER_FUNCTION),
+            enabled: !!orgId && !!id,
+            staleTime: 15_000,
+            refetchOnWindowFocus: true,
+            retry: 1,
+        })),
+    })
+    return {
+        runs: results.map((r) => r.data),
+        errors: results.map((r) => (r.error as Error | null) ?? null),
+        settled: results.every((r) => !r.isPending || r.isError),
+    }
+}
+
+/**
+ * One stored run, read only when someone asks to review its input. Reading
+ * it never calls the function.
+ */
+export function useFunctionRun(id: string | undefined): UseQueryResult<FunctionRun, Error> {
+    const orgId = useOrganizationId()
+    return useQuery({
+        queryKey: [...RUNS_QUERY_KEY, orgId, 'detail', id],
+        queryFn: () => getFunctionExecution(id!),
+        enabled: !!orgId && !!id,
+        staleTime: 5 * 60_000,
+        retry: false,
+    })
+}
+
+/**
+ * Calls the function for real. Always a mutation, so nothing (a refetch, a
+ * focus, a remount) can fire it: only an explicit Run does. The run lands in
+ * that function's history, which is refreshed after.
+ */
+export function useInvokeFunction(): UseMutationResult<InvokeResult, Error, { id: string; input: JsonObject }> {
+    const queryClient = useQueryClient()
+    const orgId = useOrganizationId()
+    return useMutation({
+        mutationFn: ({ id, input }) => invokeFunction(id, input),
+        onSettled: (_data, _error, { id }) => {
+            queryClient.invalidateQueries({ queryKey: [...RUNS_QUERY_KEY, orgId, id] })
+        },
     })
 }

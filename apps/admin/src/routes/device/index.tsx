@@ -1,19 +1,21 @@
 import { createFileRoute } from '@tanstack/react-router'
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-  type ReactNode,
-} from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createAuthClient } from '@everstack/admin-core'
 import { ui } from '@everstack/ui'
 import { Icon } from '@iconify/react'
-import { AuthLayout } from '@/components/layout/auth-layout'
-import { EverstackLogo } from '@/components/brand/everstack-logo'
+import {
+  AuthActions,
+  AuthBadgeIcon,
+  AuthField,
+  AuthHeading,
+  AuthNotice,
+  AuthSpinner,
+  AuthStrong,
+} from '@/components/auth/auth-form-ui'
+import { AuthLayout, AuthLoadingScreen } from '@/components/layout/auth-layout'
 import { useSession } from '@/hooks/auth'
 
-const { Button, Input, Label } = ui
+const { Button } = ui
 
 export const Route = createFileRoute('/device/')({
   component: DeviceAuthorizationPage,
@@ -126,49 +128,119 @@ function DeviceAuthorizationPage() {
     }
   }, [authClient, selectedOrgId, userCode])
 
-  if (
-    sessionLoading ||
-    (!authenticated && !sessionLoading) ||
-    (deviceLoading && !deviceState)
-  ) {
+  if (sessionLoading || (!authenticated && !sessionLoading)) {
+    return <AuthLoadingScreen label="Checking authorization" />
+  }
+
+  // Checking a code keeps the shell, so the page does not jump to a
+  // full-screen loader and back between Continue and the answer.
+  if (deviceLoading && !deviceState) {
     return (
-      <DeviceShell>
-        <div className="flex items-center justify-center py-16 text-zinc-400">
-          <Icon icon="lucide:loader-circle" className="h-5 w-5 animate-spin" />
-          <span className="ml-2 text-sm">Checking authorization…</span>
+      <AuthLayout>
+        <AuthHeading
+          badge={<AuthBadgeIcon icon="lucide:terminal" />}
+          title="Connect the Everstack CLI"
+        />
+        <div
+          role="status"
+          className="flex items-center gap-2 text-sm text-brand-main-200"
+        >
+          <AuthSpinner />
+          Checking authorization
         </div>
-      </DeviceShell>
+      </AuthLayout>
     )
   }
 
   if (approved || deviceState?.status === 'authorized') {
     return (
-      <DeviceShell>
-        <ResultState
-          icon="lucide:circle-check"
+      <AuthLayout>
+        <AuthHeading
+          badge={<AuthBadgeIcon icon="lucide:circle-check" />}
           title="CLI connected"
           description="Authorization is complete. Return to your terminal; this window can be closed."
-          tone="success"
         />
-      </DeviceShell>
+      </AuthLayout>
     )
   }
 
   if (deviceState?.status === 'denied') {
     return (
-      <DeviceShell>
-        <ResultState
-          icon="lucide:circle-x"
+      <AuthLayout>
+        <AuthHeading
+          badge={<AuthBadgeIcon icon="lucide:circle-x" tone="danger" />}
           title="Request denied"
           description="This request can no longer be approved. Run evs login again to start a new one."
-          tone="danger"
         />
-      </DeviceShell>
+      </AuthLayout>
     )
   }
 
   if (!deviceState?.valid) {
     const expired = deviceState?.expired === true
+    return (
+      <AuthLayout>
+        <AuthHeading
+          badge={
+            <AuthBadgeIcon icon={expired ? 'lucide:clock' : 'lucide:terminal'} />
+          }
+          title={
+            expired
+              ? 'Authorization code expired'
+              : hasValidated
+                ? 'Code not recognized'
+                : 'Connect the Everstack CLI'
+          }
+          description={
+            expired
+              ? 'Run evs login again in your terminal to generate a fresh code.'
+              : 'Enter the code shown by evs login. Codes expire after 15 minutes.'
+          }
+        />
+
+        {!expired && (
+          <form
+            className="grid gap-5"
+            onSubmit={(event) => {
+              event.preventDefault()
+              void validateCode(userCode)
+            }}
+          >
+            <AuthField
+              id="device-code"
+              label="Authorization code"
+              value={userCode}
+              onChange={(event) =>
+                setUserCode(formatUserCode(event.target.value))
+              }
+              autoComplete="one-time-code"
+              autoCapitalize="characters"
+              spellCheck={false}
+              autoFocus
+              placeholder="XXXX-XXXX"
+              className="text-center font-mono uppercase tracking-widest"
+            />
+
+            {error && (
+              <AuthNotice tone="error" focusOnShow>
+                {error}
+              </AuthNotice>
+            )}
+
+            <Button
+              type="submit"
+              size="lg"
+              className="w-full"
+              disabled={deviceLoading || userCode.length !== 9}
+              aria-busy={deviceLoading || undefined}
+            >
+              {deviceLoading ? <AuthSpinner /> : null}
+              Continue
+            </Button>
+          </form>
+        )}
+      </AuthLayout>
+    )
   }
 
   const clientLabel =
@@ -182,61 +254,16 @@ function DeviceAuthorizationPage() {
 
 }
 
-function DeviceShell({ children }: { children: ReactNode }) {
-}
-
 function PermissionRow({ label }: { label: string }) {
   return (
-    <div className="flex items-start gap-2.5 text-sm leading-5 text-zinc-300 light:text-zinc-700">
+    <li className="flex items-start gap-2.5 text-sm leading-5 text-brand-main-100">
       <Icon
         icon="lucide:check"
-        className="mt-0.5 h-4 w-4 shrink-0 text-brand-secondary-400"
+        className="mt-0.5 size-4 shrink-0 text-brand-main-200"
+        aria-hidden="true"
       />
       <span>{label}</span>
-    </div>
-  )
-}
-
-function ResultState({
-  icon,
-  title,
-  description,
-  tone,
-}: {
-  icon: string
-  title: string
-  description: string
-  tone: 'success' | 'danger'
-}) {
-  return (
-    <div className="space-y-4 py-5 text-center">
-      <div
-        className={`mx-auto flex h-11 w-11 items-center justify-center rounded-full ${
-          tone === 'success'
-            ? 'bg-success-surface text-success'
-            : 'bg-danger-surface text-danger'
-        }`}
-      >
-        <Icon icon={icon} className="h-6 w-6" />
-      </div>
-      <div className="space-y-2">
-        <h1 className="text-xl font-semibold text-white light:text-zinc-950">
-          {title}
-        </h1>
-        <p className="text-sm leading-6 text-zinc-400 light:text-zinc-600">
-          {description}
-        </p>
-      </div>
-    </div>
-  )
-}
-
-function ErrorMessage({ children }: { children: ReactNode }) {
-  return (
-    <div className="flex items-start gap-2 rounded-lg bg-danger-surface px-3 py-2.5 text-sm text-danger">
-      <Icon icon="lucide:triangle-alert" className="mt-0.5 h-4 w-4 shrink-0" />
-      <span>{children}</span>
-    </div>
+    </li>
   )
 }
 

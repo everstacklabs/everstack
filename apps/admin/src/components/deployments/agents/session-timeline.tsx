@@ -7,7 +7,6 @@ import {
   ChevronDown,
   Sparkles,
   Box,
-  Loader2,
   AlertTriangle,
   ExternalLink,
   MessageCircleQuestion,
@@ -24,8 +23,8 @@ import {
   EyeOff,
   KeyRound,
   Workflow,
-  Check,
   Plus,
+  Download,
 } from 'lucide-react'
 import {
   AgentMode,
@@ -70,6 +69,7 @@ import {
   useLatestPromptTokens,
 } from '@/hooks/use-live-token-count'
 import { Iconify } from '@everstack/ui/icons'
+import { SkelBlock, SkelLine } from '@everstack/ui/rows'
 import {
   extractMentionTokens,
   isPathLikeMentionFilter,
@@ -109,12 +109,14 @@ import {
   useProviderCatalog,
 } from '@/hooks/vault/use-providers'
 import { cn } from '@/lib/utils'
+import { PageViews } from '@/components/layout/shell/page-views'
+import { COMPOSER_CHIP, COMPOSER_FRAME } from '@/components/home/home-layout'
 import {
   AGENT_SESSION_JSON_DOWNLOAD_EVENT,
   getAgentSessionJsonDownloadDetail,
+  requestAgentSessionJsonDownload,
 } from './session-json-export-events'
 import {
-  ChatComposerFrame,
   ChatTranscript,
   ChatUserMessage,
 } from './chat-presentation'
@@ -122,6 +124,14 @@ import {
   InlineApprovalCard,
   type InlineApprovalStatus,
 } from './inline-approval-card'
+import {
+  PHRASE,
+  Sep,
+  Spinner,
+  StateWord,
+  Strong,
+} from '@/components/deployments/sandbox/status-line'
+import type { SandboxTone } from '@/components/deployments/sandbox/sandbox-model'
 
 const {
   Checkbox,
@@ -138,14 +148,21 @@ const {
   Popover,
   PopoverTrigger,
   PopoverContent,
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
   Input,
   Label,
-  Switch,
 } = ui
 
 /**
- * Reusable popover dropdown for the composer bar.
- * Matches the brand styling of ContextSelector and ModelPicker.
+ * A picker in the composer's context row (path, permissions): the home
+ * composer's chip, opening the shared menu.
  */
 function ComposerDropdown({
   label,
@@ -161,62 +178,41 @@ function ComposerDropdown({
   mono?: boolean
 }) {
   const [open, setOpen] = useState(false)
-  const ref = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    const handleClick = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
-    }
-    document.addEventListener('mousedown', handleClick)
-    return () => document.removeEventListener('mousedown', handleClick)
-  }, [])
-
   const selected = options.find((o) => o.value === value)
 
   return (
-    <div ref={ref} className="relative">
-      <button
-        onClick={() => setOpen(!open)}
-        className="flex items-center gap-1.5 h-7 rounded px-2 text-[11px] font-medium border border-brand-main-700/70 bg-brand-main-900/55 text-white/70 light:text-black/70 transition-colors hover:text-white/90 light:hover:text-black/90 hover:border-brand-main-600"
-      >
-        <span className="text-white/45 light:text-black/45 text-[11px]">
-          {label}
-        </span>
-        <span className={mono ? 'font-mono' : ''}>
-          {selected?.label ?? value}
-        </span>
-        <ChevronDown
-          className={cn('size-3 transition-transform', open && 'rotate-180')}
-        />
-      </button>
-      {open && (
-        <div className="absolute bottom-full left-0 mb-1 min-w-[120px] rounded border border-brand-main-600 bg-brand-main-800 shadow-xl z-50 p-1">
+    <DropdownMenu open={open} onOpenChange={setOpen}>
+      <DropdownMenuTrigger asChild>
+        <button type="button" className={COMPOSER_CHIP}>
+          <span className="font-normal text-brand-main-400">{label}</span>
+          <span className={mono ? 'font-mono' : ''}>
+            {selected?.label ?? value}
+          </span>
+          <ChevronDown
+            className={cn('size-3 transition-transform', open && 'rotate-180')}
+          />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent side="top" align="start" className="min-w-32 p-1">
+        <DropdownMenuRadioGroup value={value} onValueChange={onChange}>
           {options.map((option) => (
-            <button
+            <DropdownMenuRadioItem
               key={option.value}
-              onClick={() => {
-                onChange(option.value)
-                setOpen(false)
-              }}
-              className={cn(
-                'flex w-full items-center gap-2 px-2 py-1.5 rounded text-left text-xs transition-colors',
-              )}
+              value={option.value}
+              className={cn('text-xs', mono && 'font-mono')}
             >
               {option.label}
-              {option.value === value && (
-                <Check className="size-3 shrink-0 text-brand-secondary-400 ml-auto" />
-              )}
-            </button>
+            </DropdownMenuRadioItem>
           ))}
-        </div>
-      )}
-    </div>
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 
 /**
- * Popover for file attach, image attach, and web search toggle.
- * Replaces the three separate icon buttons in the composer.
+ * File attach, image attach and the web search toggle, behind one "+" chip
+ * in the composer.
  */
 function ComposerToolsPopover({
   onAttachFiles,
@@ -231,78 +227,44 @@ function ComposerToolsPopover({
   webSearchAvailable: boolean
   onToggleWebSearch: () => void
 }) {
-  const [open, setOpen] = useState(false)
-  const popoverRef = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    const handleClick = (e: MouseEvent) => {
-      if (popoverRef.current && !popoverRef.current.contains(e.target as Node))
-        setOpen(false)
-    }
-    document.addEventListener('mousedown', handleClick)
-    return () => document.removeEventListener('mousedown', handleClick)
-  }, [])
-
   return (
-    <div ref={popoverRef} className="relative">
-      <button
-        onClick={() => setOpen(!open)}
-        className="flex items-center justify-center h-7 w-7 rounded border border-brand-main-700/70 bg-brand-main-900/55 text-white/50 light:text-black/50 transition-colors hover:text-white/80 light:hover:text-black/80 hover:border-brand-main-600"
-      >
-        <Plus className="size-3.5" />
-      </button>
-      {open && (
-        <div className="absolute bottom-full left-0 mb-1 w-52 rounded border border-brand-main-600 bg-brand-main-800 shadow-xl z-50 p-1">
-          <button
-            onClick={() => {
-              onAttachFiles()
-              setOpen(false)
-            }}
-            className="flex w-full items-center gap-2.5 px-2.5 py-2 rounded text-left text-xs text-white/60 light:text-black/60 hover:bg-brand-main-700 hover:text-white/80 light:hover:text-black/80 transition-colors"
-          >
-            <Paperclip className="size-3.5 shrink-0" />
-            Attach files
-          </button>
-          <button
-            onClick={() => {
-              onAttachImages()
-              setOpen(false)
-            }}
-            className="flex w-full items-center gap-2.5 px-2.5 py-2 rounded text-left text-xs text-white/60 light:text-black/60 hover:bg-brand-main-700 hover:text-white/80 light:hover:text-black/80 transition-colors"
-          >
-            <ImageIcon className="size-3.5 shrink-0" />
-            Attach images
-          </button>
-          <div className="my-1 h-px bg-brand-main-700" />
-          <button
-            onClick={onToggleWebSearch}
-            disabled={!webSearchAvailable}
-            className={cn(
-              'flex w-full items-center justify-between px-2.5 py-2 rounded text-left text-xs transition-colors',
-              !webSearchAvailable
-                ? 'text-white/25 light:text-black/25 cursor-not-allowed'
-                : 'text-white/60 light:text-black/60 hover:bg-brand-main-700 hover:text-white/80 light:hover:text-black/80',
-            )}
-          >
-            <span className="flex items-center gap-2.5">
-              <Globe className="size-3.5 shrink-0" />
-              Web search
-            </span>
-            <Switch
-              checked={webSearchEnabled}
-              onCheckedChange={onToggleWebSearch}
-              disabled={!webSearchAvailable}
-              className="scale-75"
-            />
-          </button>
-          {!webSearchAvailable && (
-            <p className="px-2.5 pb-1 text-[10px] text-white/20 light:text-black/20">
-              Set EVS_SEARXNG_URL to enable
-            </p>
-          )}
-        </div>
-      )}
-    </div>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          aria-label="Attach and tools"
+          className={cn(COMPOSER_CHIP, 'w-7 justify-center px-0')}
+        >
+          <Plus className="size-3.5" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent side="top" align="start" className="w-52 p-1">
+        <DropdownMenuItem onSelect={onAttachFiles} className="gap-2.5 text-xs">
+          <Paperclip className="size-3.5 shrink-0" />
+          Attach files
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={onAttachImages} className="gap-2.5 text-xs">
+          <ImageIcon className="size-3.5 shrink-0" />
+          Attach images
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuCheckboxItem
+          checked={webSearchEnabled}
+          disabled={!webSearchAvailable}
+          onCheckedChange={onToggleWebSearch}
+          onSelect={(e) => e.preventDefault()}
+          className="gap-2.5 text-xs"
+        >
+          <Globe className="size-3.5 shrink-0" />
+          Web search
+        </DropdownMenuCheckboxItem>
+        {!webSearchAvailable && (
+          <p className="px-2 pb-1 pt-0.5 text-[11px] text-brand-main-450">
+            Set EVS_SEARXNG_URL to enable
+          </p>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 
@@ -467,42 +429,20 @@ function parseAutomationToast(
   return null
 }
 
-const SESSION_STATUS_STYLES: Record<
+// Colour only where the user has to act (waiting, failed) or the work is
+// live; the rest read as neutral words. Same tones as the agent list.
+const SESSION_STATUS: Record<
   number,
-  { label: string; className: string }
+  { label: string; tone: SandboxTone }
 > = {
-  [SessionStatus.CREATED]: {
-    label: 'Created',
-    className: 'bg-brand-main-700/40 text-brand-main-200',
-  },
-  [SessionStatus.RUNNING]: {
-    label: 'Running',
-    className: 'bg-brand-secondary-600/20 text-brand-secondary-300',
-  },
-  [SessionStatus.WAITING_FOR_INPUT]: {
-    label: 'Waiting for Input',
-    className: 'bg-brand-secondary-500/15 text-brand-secondary-200',
-  },
-  [SessionStatus.WAITING_FOR_APPROVAL]: {
-    label: 'Waiting for Approval',
-    className: 'bg-brand-secondary-700/25 text-brand-secondary-300',
-  },
-  [SessionStatus.COMPLETED]: {
-    label: 'Completed',
-    className: 'bg-brand-secondary-400 text-brand-secondary-800',
-  },
-  [SessionStatus.FAILED]: {
-    label: 'Failed',
-    className: 'bg-danger-surface-strong text-danger',
-  },
-  [SessionStatus.CANCELLED]: {
-    label: 'Cancelled',
-    className: 'bg-brand-main-700/30 text-brand-main-300',
-  },
-  [8 /* SessionStatus.HIBERNATED */]: {
-    label: 'Hibernated',
-    className: 'bg-brand-main-700/40 text-brand-main-200',
-  },
+  [SessionStatus.CREATED]: { label: 'Created', tone: 'idle' },
+  [SessionStatus.RUNNING]: { label: 'Running', tone: 'ok' },
+  [SessionStatus.WAITING_FOR_INPUT]: { label: 'Waiting for input', tone: 'warn' },
+  [SessionStatus.WAITING_FOR_APPROVAL]: { label: 'Waiting for approval', tone: 'warn' },
+  [SessionStatus.COMPLETED]: { label: 'Completed', tone: 'idle' },
+  [SessionStatus.FAILED]: { label: 'Failed', tone: 'bad' },
+  [SessionStatus.CANCELLED]: { label: 'Cancelled', tone: 'idle' },
+  [8 /* SessionStatus.HIBERNATED */]: { label: 'Hibernated', tone: 'idle' },
 }
 
 function envFlag(value: unknown, defaultValue: boolean): boolean {
@@ -527,9 +467,7 @@ function CyclingReasoningIcon({ active }: { active: boolean }) {
   }, [active])
   const Icon = REASONING_ICONS[active ? idx : 0]
   return (
-    <Icon
-      className={`w-3 h-3 transition-opacity duration-300 ${active ? 'animate-pulse' : ''}`}
-    />
+    <Icon className="size-3 transition-opacity duration-300" />
   )
 }
 
@@ -865,7 +803,7 @@ function LiveTokenCounter({
   return (
     <span
       className={`text-xs font-mono tabular-nums transition-colors duration-300 ${
-        isStreaming ? 'text-info' : 'text-white/30 light:text-black/30'
+        isStreaming ? 'text-brand-main-200' : 'text-brand-main-400'
       }`}
     >
       {displayCount.toLocaleString()} tokens
@@ -924,7 +862,8 @@ function ContextWindowIndicator({
         ? 'var(--color-warning)'
         : tier === 'background'
           ? 'var(--color-warning)'
-          : 'var(--color-brand-secondary-400)'
+          : // Healthy needs nothing from the user: the ring takes the text tier.
+            'currentColor'
 
   const tierLabel =
     tier === 'emergency'
@@ -954,54 +893,60 @@ function ContextWindowIndicator({
       side="top"
       delayDuration={150}
       content={
-        <div className="w-72 p-3 text-xs text-white space-y-2 light:text-brand-main-50">
+        <div className="w-72 space-y-2 p-3 text-xs text-brand-main-50">
           <div className="flex items-center justify-between gap-3">
             <span className="font-medium">Context window</span>
             <span
               className="font-mono tabular-nums"
-              style={{ color: ringStroke }}
+              style={tier === 'ok' ? undefined : { color: ringStroke }}
             >
               {pct.toFixed(1)}%
             </span>
           </div>
           <div className="space-y-1">
-            <div className="flex justify-between text-white/70 light:text-black/70">
+            <div className="flex justify-between text-brand-main-300">
               <span>Used</span>
-              <span className="font-mono tabular-nums text-white light:text-brand-main-50">
+              <span className="font-mono tabular-nums text-brand-main-50">
                 {used.toLocaleString()} tokens
               </span>
             </div>
-            <div className="flex justify-between text-white/70 light:text-black/70">
+            <div className="flex justify-between text-brand-main-300">
               <span>Limit</span>
-              <span className="font-mono tabular-nums text-white light:text-brand-main-50">
+              <span className="font-mono tabular-nums text-brand-main-50">
                 {maxContextTokens.toLocaleString()} tokens
               </span>
             </div>
-            <div className="flex justify-between text-white/70 light:text-black/70">
+            <div className="flex justify-between text-brand-main-300">
               <span>Remaining</span>
-              <span className="font-mono tabular-nums text-white light:text-brand-main-50">
+              <span className="font-mono tabular-nums text-brand-main-50">
                 {Math.max(0, maxContextTokens - used).toLocaleString()} tokens
               </span>
             </div>
           </div>
-          <div className="relative h-1 w-full overflow-hidden rounded-full bg-brand-main-800">
+          <div className="relative h-1 w-full overflow-hidden rounded-full bg-[var(--es-skel)]">
             <div
-              className="absolute inset-y-0 left-0 transition-[width] duration-300"
-              style={{ width: `${pct}%`, backgroundColor: ringStroke }}
+              className={cn(
+                'absolute inset-y-0 left-0 transition-[width] duration-300',
+                tier === 'ok' && 'bg-brand-main-300',
+              )}
+              style={{
+                width: `${pct}%`,
+                backgroundColor: tier === 'ok' ? undefined : ringStroke,
+              }}
             />
             {/* Compaction tier markers */}
             {[0.8, 0.85, 0.95].map((t) => (
               <div
                 key={t}
-                className="absolute inset-y-0 w-px bg-white/30 light:bg-black/30"
+                className="absolute inset-y-0 w-px bg-brand-main-450"
                 style={{ left: `${t * 100}%` }}
               />
             ))}
           </div>
-          <div className="text-[10px] text-white/50 light:text-black/50">
+          <div className="text-[11px] text-brand-main-300">
             {tierLabel}
           </div>
-          <div className="border-t border-white/10 pt-2 text-[10px] text-white/40 leading-relaxed light:border-black/10 light:text-black/40">
+          <div className="border-t border-[var(--es-edge)] pt-2 text-[11px] leading-relaxed text-brand-main-400">
             Compaction tiers: 80% background · 85% aggressive · 95% emergency.
             Counts the most recent LLM call's prompt size, not cumulative
             tokens.
@@ -1009,22 +954,24 @@ function ContextWindowIndicator({
         </div>
       }
     >
-      <button
+      <Button
         type="button"
+        variant="transparent"
+        size="icon"
         aria-label={`Context window ${pct.toFixed(0)}% used`}
-        className="relative inline-flex items-center justify-center h-7 w-7 shrink-0 rounded hover:bg-white/5 focus:outline-none focus:ring-1 focus:ring-white/20 light:hover:bg-black/5 light:focus:ring-black/20"
+        className="relative size-7 text-brand-main-300"
       >
         <svg
           width={SIZE}
           height={SIZE}
           viewBox={`0 0 ${SIZE} ${SIZE}`}
-          className="-rotate-90"
+          className="size-6 -rotate-90"
         >
           <circle
             cx={SIZE / 2}
             cy={SIZE / 2}
             r={R}
-            stroke="rgba(255,255,255,0.12)"
+            stroke="var(--es-edge-strong)"
             strokeWidth={STROKE}
             fill="none"
           />
@@ -1042,15 +989,75 @@ function ContextWindowIndicator({
         </svg>
         <span
           className="absolute inset-0 flex items-center justify-center text-[8px] font-mono tabular-nums"
-          style={{ color: ringStroke }}
+          style={tier === 'ok' ? undefined : { color: ringStroke }}
         >
           {pct >= 100 ? '!' : pct < 1 ? '·' : `${Math.round(pct)}`}
         </span>
         <span className="sr-only">
           {fmt(used)} / {fmt(maxContextTokens)}
         </span>
-      </button>
+      </Button>
     </Tooltip>
+  )
+}
+
+/**
+ * Download JSON for a session, for the page's own toolbar row. The mounted
+ * SessionTimeline for that session builds and saves the file.
+ */
+export function DownloadSessionJsonButton({ sessionId }: { sessionId: string }) {
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="xs"
+      title="Download session JSON"
+      onClick={() => requestAgentSessionJsonDownload(sessionId)}
+      className="h-7 gap-1.5 px-2.5"
+    >
+      <Download className="size-3.5" />
+      Download JSON
+    </Button>
+  )
+}
+
+/**
+ * A tool, sandbox or sub-agent run's state in the activity sheet: a spinner
+ * while it runs, a danger dot when it failed, a quiet dot when it is done.
+ */
+function ActivityMark({ status }: { status?: string }) {
+  if (status === 'running') return <Spinner className="size-3 text-brand-main-300" />
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        'inline-block size-1.5 shrink-0 rounded-full',
+        status === 'failed' ? 'bg-danger-solid' : 'bg-brand-main-450',
+      )}
+    />
+  )
+}
+
+/**
+ * A conversation that has not loaded yet: a user message on the right, the
+ * reply's lines on the left. Still and tone-on-tone, like every skeleton.
+ */
+export function TranscriptSkeleton({ turns = 2 }: { turns?: number }) {
+  return (
+    <div role="status" aria-label="Loading conversation" className="space-y-6">
+      {Array.from({ length: turns }, (_, i) => (
+        <div key={i} className="space-y-4">
+          <div className="flex justify-end">
+            <SkelBlock className={cn('h-9 rounded-md', i % 2 ? 'w-48' : 'w-64')} />
+          </div>
+          <div className="space-y-2.5">
+            <SkelLine className="w-11/12" />
+            <SkelLine className={i % 2 ? 'w-3/5' : 'w-4/5'} />
+            <SkelLine className={i % 2 ? 'w-2/3' : 'w-1/2'} />
+          </div>
+        </div>
+      ))}
+    </div>
   )
 }
 
@@ -1224,7 +1231,6 @@ export function SessionTimeline({
   const sandboxSheetRef = useRef<HTMLDivElement>(null)
   const sandboxAutoScroll = useRef(true)
   const prevSandboxCountRef = useRef(0)
-  const [urlDropdownOpen, setUrlDropdownOpen] = useState(false)
   // Web search toggle (sticky per-session)
   const [webSearchEnabled, setWebSearchEnabled] = useState(false)
   const { data: capabilities } = useAgentCapabilities()
@@ -1268,7 +1274,7 @@ export function SessionTimeline({
 
   // Pull max_context_tokens off the agent config for the context indicator
   // shown next to the model picker. Mirrors parseExistingMonitorConfig in
-  // agent-form.tsx — same default (128k) when the agent has no monitor
+  // agent-form.tsx: same default (128k) when the agent has no monitor
   // block. agent.config is google.protobuf.Struct so values come through
   // as plain JS objects.
   const maxContextTokens = useMemo(() => {
@@ -1334,9 +1340,9 @@ export function SessionTimeline({
   const effectiveSessionStatus = isStreaming
     ? SessionStatus.RUNNING
     : session.status
-  const statusStyle = SESSION_STATUS_STYLES[effectiveSessionStatus] ?? {
+  const statusStyle = SESSION_STATUS[effectiveSessionStatus] ?? {
     label: 'Unknown',
-    className: 'bg-gray-500/20 text-gray-400',
+    tone: 'idle' as const,
   }
   const configuredProviders = useMemo(() => {
     const providers = configuredProvidersData?.providers ?? []
@@ -1643,7 +1649,7 @@ export function SessionTimeline({
     // Clear all pending state when a turn was newly discarded (backend
     // persisted it with both userInput AND assistantOutput). Since both
     // fields are present, the TurnCard will render the full turn in the
-    // same React commit — no flash. Clearing stickyUserMessageRef prevents
+    // same React commit: no flash. Clearing stickyUserMessageRef prevents
     // a duplicate user bubble in the live block (events are gone, but the
     // stale ref would keep currentTurnUserMessage non-null).
     if (didDiscardNew) {
@@ -1680,7 +1686,7 @@ export function SessionTimeline({
     setQueuedMessage(null)
     setPendingMessage(msg)
     // MUST await stopStream() before starting the new turn.
-    // The POST to /turns/stop is async — if we fire-and-forget it,
+    // The POST to /turns/stop is async: if we fire-and-forget it,
     // the stop can arrive at the backend AFTER the new turn starts,
     // killing the new turn instead of the old one.
     void (async () => {
@@ -1987,7 +1993,7 @@ export function SessionTimeline({
     updateAgentMutation,
   ])
 
-  // Auto-save context changes with debounce — steers the session automatically
+  // Auto-save context changes with debounce: steers the session automatically
   useEffect(() => {
     if (contextInitRef.current) return
 
@@ -2055,7 +2061,7 @@ export function SessionTimeline({
   // When events from multiple turns accumulate (e.g. trooper stub sessions
   // where clearEvents doesn't fire until the DB catches up), we must avoid
   // concatenating responses from previous turns into the current one.
-  // Slice from the LAST turn.start boundary — more reliable than turnNumber
+  // Slice from the LAST turn.start boundary: more reliable than turnNumber
   // because synthetic turn.start events may have a different turnNumber
   // than the backend's events.
   const latestTurnEvents = useMemo(() => {
@@ -2068,9 +2074,9 @@ export function SessionTimeline({
         break
       }
     }
-    if (lastTurnStartIdx <= 0) return events // 0 or no boundary — use all
+    if (lastTurnStartIdx <= 0) return events // 0 or no boundary: use all
     // Include session-level events (sandbox.ready, etc.) that came before the turn.
-    // Exclude sandbox.template.select — it's turn-specific (HITL card), not session-level.
+    // Exclude sandbox.template.select: it's turn-specific (HITL card), not session-level.
     const sessionLevelEvents = events
       .slice(0, lastTurnStartIdx)
       .filter(
@@ -2178,7 +2184,7 @@ export function SessionTimeline({
 
   // Build live streaming text from chunk events.
   // Smoothing is handled upstream by the RAF-based drip queue in the store
-  // (createEventBatcher) — chunks arrive at ~60fps instead of in bursts.
+  // (createEventBatcher): chunks arrive at ~60fps instead of in bursts.
   const streamingText = useMemo(() => {
     let text = ''
     let hasText = false
@@ -2189,7 +2195,7 @@ export function SessionTimeline({
         !(e as any).spawn_depth &&
         hasText
       ) {
-        // New LLM iteration in the tool loop — add spacing so sentences
+        // New LLM iteration in the tool loop: add spacing so sentences
         // from separate responses don't run together.
         text += '\n\n'
       }
@@ -2524,7 +2530,7 @@ export function SessionTimeline({
   // pendingMessage for the brief moment before the synthetic event is in the store.
   //
   const currentTurnUserMessage = useMemo(() => {
-    // First try events — the most reliable source
+    // First try events: the most reliable source
     for (let i = latestTurnEvents.length - 1; i >= 0; i--) {
       const e = latestTurnEvents[i]
       if (e.type === 'turn.start' && e.data?.user_input) {
@@ -2602,13 +2608,13 @@ export function SessionTimeline({
     stickyUserMessageRef.current = currentTurnUserMessage
   }
 
-  // For backward compat — thinkingPhase and other code that checked externalUserInput
+  // For backward compat: thinkingPhase and other code that checked externalUserInput
   const externalUserInput =
     currentTurnUserMessage && !pendingMessage ? currentTurnUserMessage : null
 
   // Guard against duplicate user message bubbles during CQRS handoff.
   // If the last persisted turn's userInput matches the live turn's message,
-  // the TurnCard will render it (or already rendered it) — suppress the live copy.
+  // the TurnCard will render it (or already rendered it): suppress the live copy.
   const liveUserMessageAlreadyPersisted = useMemo(() => {
     if (!currentTurnUserMessage) return false
     if (isStreaming) return false // during streaming, live block owns the message
@@ -2657,9 +2663,9 @@ export function SessionTimeline({
     let isProvisioning = false
     let isGitCloning = false
 
-    // Sandbox events are session-level (turn 0) — scan all events, not just latest turn.
+    // Sandbox events are session-level (turn 0): scan all events, not just latest turn.
     // A sandbox.ready AFTER a sandbox.error clears the error (sandbox became available).
-    // A new turn starting after a sandbox.error also clears it — the sandbox was usable
+    // A new turn starting after a sandbox.error also clears it: the sandbox was usable
     // enough to accept the new turn.
     for (const e of events) {
       if (e.type === 'sandbox.create') {
@@ -2682,7 +2688,7 @@ export function SessionTimeline({
       } else if (e.type === 'sandbox.destroy') {
         isReady = false
       } else if (e.type === 'turn.start' && hasError) {
-        // A new turn started after an error — the sandbox recovered
+        // A new turn started after an error: the sandbox recovered
         hasError = false
         errorMsg = ''
       }
@@ -2833,7 +2839,7 @@ export function SessionTimeline({
   }, [sandboxSheetOpen])
 
   const portExposeEvents = useMemo(() => {
-    // Deduplicate by port — keep the latest event per port number
+    // Deduplicate by port: keep the latest event per port number
     const byPort = new Map<number, AgentStreamEvent>()
     for (const e of latestTurnEvents) {
       if (e.type !== 'sandbox.port.expose') continue
@@ -2843,7 +2849,7 @@ export function SessionTimeline({
     return Array.from(byPort.values())
   }, [latestTurnEvents])
 
-  // Template selection cards — persist across event clears so cards remain
+  // Template selection cards: persist across event clears so cards remain
   // visible after the turn is persisted (events are cleared at that point).
   const [pendingTemplates, setPendingTemplates] = useState<
     TemplateCardData[] | null
@@ -2961,13 +2967,13 @@ export function SessionTimeline({
   // Only show the inline provider setup card when the *current* turn
   // actually hit a provider/model error. Previously, `!hasConfiguredProvider`
   // alone would keep the card visible even after the user switched models
-  // and the new turn succeeded — the error state was "sticky".
+  // and the new turn succeeded: the error state was "sticky".
   const showInlineProviderSetup =
     missingProviderOptions.length > 0 && !!missingProviderSessionError
   const shouldReplaceSessionErrorWithProviderSetup =
     showInlineProviderSetup && !!missingProviderSessionError
 
-  // Set initial suggested provider/model — only once, don't override user changes
+  // Set initial suggested provider/model: only once, don't override user changes
   useEffect(() => {
     if (inlineProviderUserChanged.current) return
     if (!suggestedInlineProvider?.name) return
@@ -3210,7 +3216,7 @@ export function SessionTimeline({
         !(e as any).spawnDepth &&
         !(e as any).spawn_depth
       ) {
-        // New LLM iteration — flush previous text as a separate segment
+        // New LLM iteration: flush previous text as a separate segment
         flushText()
       }
       if (
@@ -3304,7 +3310,7 @@ export function SessionTimeline({
     // message then jumping into the Reasoning dropdown.
     //
     // After streaming ends, the last text segment is promoted to a
-    // real response — unless tool calls came after it (turn ended
+    // real response: unless tool calls came after it (turn ended
     // mid-loop with no final text).
     const textSegments = segments.filter((s) => s.kind === 'text')
     const hasToolCalls = latestTurnEvents.some(
@@ -3377,7 +3383,7 @@ export function SessionTimeline({
         result.push(segments[i])
       }
     }
-    // All text is narration (no final response yet) — append as single block
+    // All text is narration (no final response yet): append as single block
     if (narrationParts.length > 0 && (allNarration || lastTextIdx === -1)) {
       result.push({ kind: 'narration', content: narrationParts.join('\n\n') })
     }
@@ -3486,9 +3492,9 @@ export function SessionTimeline({
   const showWorkflowPanel = workflowPanelData !== null && workflowPanelVisible
   const inlineProviderSetupCard =
     shouldReplaceSessionErrorWithProviderSetup || showInlineProviderSetup ? (
-      <div className="rounded border border-danger-border bg-brand-main-900/80 p-4 shadow-[0_0_0_1px_rgba(239,68,68,0.04)] sm:p-5">
-        <div className="flex items-start gap-3.5">
-          <div className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded border border-danger-border bg-danger-surface text-danger">
+      <div className="es-raised rounded-lg p-4 sm:p-5">
+        <div className="flex items-start gap-3">
+          <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md border border-danger-border bg-danger-surface text-danger">
             <KeyRound className="h-4 w-4" />
           </div>
           <div className="min-w-0 flex-1 space-y-4">
@@ -3496,12 +3502,12 @@ export function SessionTimeline({
               <p className="text-sm font-medium text-danger">
                 Missing API key
               </p>
-              <p className="text-sm leading-6 text-white/65 light:text-black/65">
+              <p className="text-sm leading-6 text-brand-main-300">
                 Connect a provider and model here, then I will retry your last
                 message automatically.
               </p>
               {missingProviderModelName && (
-                <p className="text-xs text-white/40 light:text-black/40">
+                <p className="text-xs text-brand-main-400">
                   Requested model: `{missingProviderModelName}`
                 </p>
               )}
@@ -3509,7 +3515,7 @@ export function SessionTimeline({
 
             <div className="grid gap-3 md:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
               <div className="space-y-1.5">
-                <Label className="text-xs uppercase tracking-[0.14em] text-white/40 light:text-black/40">
+                <Label className="text-xs text-brand-main-300">
                   Provider
                 </Label>
                 <Select
@@ -3520,7 +3526,7 @@ export function SessionTimeline({
                     setInlineModelName('')
                   }}
                 >
-                  <SelectTrigger className="h-11 w-full border-brand-main-600 bg-brand-main-950 text-white light:text-brand-main-50">
+                  <SelectTrigger className="w-full">
                     <SelectValue placeholder="Select provider" />
                   </SelectTrigger>
                   <SelectContent className="z-9999">
@@ -3534,7 +3540,7 @@ export function SessionTimeline({
               </div>
 
               <div className="space-y-1.5">
-                <Label className="text-xs uppercase tracking-[0.14em] text-white/40 light:text-black/40">
+                <Label className="text-xs text-brand-main-300">
                   Model
                 </Label>
                 <Select
@@ -3542,7 +3548,7 @@ export function SessionTimeline({
                   onValueChange={setInlineModelName}
                   disabled={selectedInlineProviderModels.length === 0}
                 >
-                  <SelectTrigger className="h-11 w-full border-brand-main-600 bg-brand-main-950 text-white light:text-brand-main-50">
+                  <SelectTrigger className="w-full">
                     <SelectValue placeholder="Select model" />
                   </SelectTrigger>
                   <SelectContent className="z-[9999]">
@@ -3559,9 +3565,9 @@ export function SessionTimeline({
             <div className="space-y-1.5">
               <Label
                 htmlFor="inline-provider-api-key"
-                className="text-xs uppercase tracking-[0.14em] text-white/40 light:text-black/40"
+                className="text-xs text-brand-main-300"
               >
-                API Key
+                API key
               </Label>
               <div className="relative">
                 <Input
@@ -3570,24 +3576,26 @@ export function SessionTimeline({
                   value={inlineApiKey}
                   onChange={(e) => setInlineApiKey(e.target.value)}
                   placeholder="Paste your provider API key"
-                  className="h-11 border-brand-main-600 bg-brand-main-950 pr-12 text-white placeholder:text-white/25 light:text-brand-main-50 light:placeholder:text-black/25"
+                  className="pr-10"
                 />
-                <button
+                <Button
                   type="button"
+                  variant="transparent"
+                  size="icon"
                   onClick={() => setShowInlineApiKey((prev) => !prev)}
-                  className="absolute inset-y-0 right-0 flex items-center px-3 text-white/35 transition-colors hover:text-white/60 light:text-black/35 light:hover:text-black/60"
+                  className="absolute inset-y-0 right-0 my-auto size-8 text-brand-main-400 hover:text-brand-main-100"
                   aria-label={
                     showInlineApiKey ? 'Hide API key' : 'Show API key'
                   }
                 >
                   {showInlineApiKey ? (
-                    <EyeOff className="h-4 w-4" />
+                    <EyeOff className="size-4" />
                   ) : (
-                    <Eye className="h-4 w-4" />
+                    <Eye className="size-4" />
                   )}
-                </button>
+                </Button>
               </div>
-              <p className="text-xs text-white/35 light:text-black/35">
+              <p className="text-xs text-brand-main-400">
                 We will enable `{inlineModelName || 'the selected model'}` and
                 retry the request.
               </p>
@@ -3606,7 +3614,7 @@ export function SessionTimeline({
               >
                 {configureProviderMutation.isPending ? (
                   <>
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    <Spinner className="size-4" />
                     Saving...
                   </>
                 ) : (
@@ -3615,9 +3623,8 @@ export function SessionTimeline({
               </Button>
               <Button
                 type="button"
-                variant="ghost"
+                variant="outline"
                 onClick={() => navigate({ to: '/vault/llm-providers' })}
-                className="text-white/55 hover:text-white light:text-black/55 light:hover:text-brand-main-50"
               >
                 Open Vault
               </Button>
@@ -3632,182 +3639,186 @@ export function SessionTimeline({
       <div className="flex h-full">
         {/* Main chat column */}
         <div className="flex flex-col flex-1 min-w-0 h-full">
-          {/* Status bar */}
+          {/* Status bar: one sentence of facts, the controls underlined. */}
           {!hideStatusBar && (
-            <div className="shrink-0 flex items-center justify-between px-4 py-2.5 border-b border-brand-main-800/30">
-              <div className="flex items-center gap-3">
-                <span
-                  className={`px-2.5 py-0.5 rounded-full text-[10px] font-medium ${statusStyle.className}`}
-                >
-                  {statusStyle.label}
-                </span>
-                <span className="text-xs text-white/30 light:text-black/30">
-                  {session.turnCount} turn{session.turnCount !== 1 ? 's' : ''}
-                </span>
-                <LiveTokenCounter
-                  persistedTokens={persistedSessionTokens}
-                  events={events}
-                  isStreaming={isStreaming}
-                />
-                {isStreaming && (
-                  <span className="flex items-center gap-1.5 text-[10px] text-info">
-                    <span className="inline-block w-1.5 h-1.5 rounded-full bg-info-solid animate-pulse" />
-                    Streaming
-                  </span>
-                )}
-                {sandboxState.isProvisioning && !sandboxState.isReady && (
-                  <span className="flex items-center gap-1.5 text-[10px] text-brand-secondary-400/70">
-                    <Loader2 className="w-3 h-3 animate-spin" />
-                    {sandboxState.isGitCloning
-                      ? 'Cloning repo...'
-                      : 'Provisioning...'}
-                  </span>
-                )}
-                {activitySummary.hasActivity && (
+            <div className="es-rule-b flex min-h-10 shrink-0 items-center gap-x-2.5 overflow-x-auto whitespace-nowrap px-4 py-1.5 text-xs tabular-nums text-brand-main-400">
+              <StateWord tone={statusStyle.tone}>{statusStyle.label}</StateWord>
+              <Sep />
+              <span>
+                <Strong>{session.turnCount}</Strong> turn
+                {session.turnCount !== 1 ? 's' : ''}
+              </span>
+              <LiveTokenCounter
+                persistedTokens={persistedSessionTokens}
+                events={events}
+                isStreaming={isStreaming}
+              />
+              {isStreaming && (
+                <StateWord tone="idle" busy className="font-normal">
+                  Streaming
+                </StateWord>
+              )}
+              {sandboxState.isProvisioning && !sandboxState.isReady && (
+                <StateWord tone="idle" busy className="font-normal">
+                  {sandboxState.isGitCloning
+                    ? 'Cloning repo...'
+                    : 'Provisioning...'}
+                </StateWord>
+              )}
+              {activitySummary.hasActivity && (
+                <>
+                  <Sep />
                   <button
                     type="button"
                     onClick={openActivityPanel}
-                    className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1 text-[10px] transition-colors ${
-                      runningActivityCount > 0
-                        ? 'border-brand-secondary-500/30 bg-brand-secondary-500/10 text-brand-secondary-200'
-                        : 'border-brand-main-700/40 bg-brand-main-900/50 text-white/55 hover:border-brand-secondary-500/30 hover:text-white/75 light:text-black/55 light:hover:text-black/75'
-                    } light:text-black/55`}
+                    className={cn(PHRASE, 'inline-flex items-center gap-1.5')}
                   >
                     {runningActivityCount > 0 ? (
-                      <span className="inline-block h-1.5 w-1.5 rounded-full bg-brand-secondary-300 animate-pulse" />
+                      <Spinner className="size-3" />
                     ) : (
-                      <Terminal className="w-3 h-3 text-brand-secondary-400/75" />
+                      <Terminal className="size-3" />
                     )}
                     {runningActivityCount > 0 ? 'Active tools' : 'Activity'}
-                    <span className="rounded bg-brand-main-800/80 px-1.5 py-0.5 text-[10px] font-medium text-white/45 light:text-black/45">
-                      {activitySummary.items.length}
-                    </span>
+                    <Strong>{activitySummary.items.length}</Strong>
                     {runningActivityCount > 0 && (
-                      <span className="text-[10px] text-brand-secondary-300/80">
+                      <span className="font-normal text-brand-main-400">
                         {runningActivityCount} live
                       </span>
                     )}
                   </button>
-                )}
-                {(sandboxState.isReady || sandboxToolCalls.length > 0) && (
+                </>
+              )}
+              {(sandboxState.isReady || sandboxToolCalls.length > 0) && (
+                <>
+                  <Sep />
                   <button
                     type="button"
                     onClick={() => setSandboxSheetOpen(true)}
-                    className="flex items-center gap-1.5 text-[10px] text-brand-secondary-400 hover:text-brand-secondary-300 transition-colors"
+                    className={cn(PHRASE, 'inline-flex items-center gap-1.5')}
                   >
                     {sandboxToolCalls.some((tc) => tc.status === 'running') ? (
-                      <Loader2 className="w-3 h-3 animate-spin" />
+                      <Spinner className="size-3" />
                     ) : (
-                      <Box className="w-3 h-3" />
+                      <Box className="size-3" />
                     )}
                     Sandbox active
                     {sandboxToolCalls.length > 0 && (
-                      <span className="px-1.5 py-0.5 rounded bg-brand-secondary-500/15 text-brand-secondary-300 font-medium">
-                        {sandboxToolCalls.length}
-                      </span>
+                      <Strong>{sandboxToolCalls.length}</Strong>
                     )}
                   </button>
-                )}
-                {(() => {
-                  const urlEntries = Object.entries(exposedURLs)
-                  if (urlEntries.length === 0) return null
-                  if (urlEntries.length === 1) {
-                    const [, url] = urlEntries[0]
-                    return (
+                </>
+              )}
+              {(() => {
+                const urlEntries = Object.entries(exposedURLs)
+                if (urlEntries.length === 0) return null
+                if (urlEntries.length === 1) {
+                  const [, url] = urlEntries[0]
+                  return (
+                    <>
+                      <Sep />
                       <a
                         {...replayBlock}
                         href={url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="flex items-center gap-1.5 text-[10px] text-brand-secondary-400 hover:text-brand-secondary-300 transition-colors"
+                        className={cn(PHRASE, 'inline-flex items-center gap-1.5')}
                       >
-                        <Globe className="w-3 h-3" />
-                        Open App
-                        <ExternalLink className="w-2.5 h-2.5" />
+                        <Globe className="size-3" />
+                        Open app
+                        <ExternalLink className="size-2.5" />
                       </a>
-                    )
-                  }
-                  return (
-                    <div className="relative">
-                      <button
-                        type="button"
-                        onClick={() => setUrlDropdownOpen((v) => !v)}
-                        className="flex items-center gap-1.5 text-[10px] text-brand-secondary-400 hover:text-brand-secondary-300 transition-colors"
-                      >
-                        <Globe className="w-3 h-3" />
-                        Open App
-                        <ChevronDown className="w-2.5 h-2.5" />
-                      </button>
-                      {urlDropdownOpen && (
-                        <div className="absolute top-full left-0 mt-1 z-50 min-w-[140px] rounded-md border border-brand-main-700/50 bg-brand-main-900 shadow-lg py-1">
-                          {urlEntries.map(([port, url]) => (
+                    </>
+                  )
+                }
+                return (
+                  <>
+                    <Sep />
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <button
+                          type="button"
+                          className={cn(PHRASE, 'inline-flex items-center gap-1.5')}
+                        >
+                          <Globe className="size-3" />
+                          Open app
+                          <ChevronDown className="size-2.5" />
+                        </button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="start" className="min-w-36 p-1">
+                        {urlEntries.map(([port, url]) => (
+                          <DropdownMenuItem key={port} asChild>
                             <a
-                              key={port}
                               {...replayBlock}
                               href={url}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="flex items-center gap-2 px-3 py-1.5 text-[11px] text-brand-secondary-300 hover:bg-brand-main-800 transition-colors"
+                              className="gap-2 text-[13px]"
                             >
                               Port {port}
-                              <ExternalLink className="w-2.5 h-2.5 ml-auto opacity-50" />
+                              <ExternalLink className="ml-auto size-3 text-brand-main-400" />
                             </a>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )
-                })()}
-              </div>
-              <div className="flex items-center gap-3">
+                          </DropdownMenuItem>
+                        ))}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </>
+                )
+              })()}
+              <span className="ml-auto flex items-center gap-x-1.5 pl-6">
                 {/* Panel toggle buttons */}
                 {browserStreamSessionId && (
-                  <button
+                  <Button
                     type="button"
+                    variant="transparent"
+                    size="xs"
+                    aria-pressed={showBrowserPanel}
                     onClick={() => setBrowserViewerDismissed((d) => !d)}
-                    className={`flex items-center gap-1 text-[10px] px-2 py-1 rounded-md border transition-colors ${
-                      showBrowserPanel
-                        ? 'text-brand-secondary-300 border-brand-secondary-500/30 bg-brand-secondary-500/10'
-                        : 'text-white/30 border-brand-main-700/30 hover:text-white/50 hover:border-brand-main-600/50 light:text-black/30 light:hover:text-black/50'
-                    } light:hover:text-black/50`}
+                    className={cn(
+                      'gap-1 px-2 text-xs font-normal text-brand-main-300',
+                      showBrowserPanel && 'bg-[var(--es-press)] text-brand-main-50',
+                    )}
                   >
                     <Iconify.Icon
                       icon="simple-icons:googlechrome"
-                      className="w-3 h-3"
+                      className="size-3"
                     />
                     Browser
-                  </button>
+                  </Button>
                 )}
                 {workflowPanelData && (
-                  <button
+                  <Button
                     type="button"
+                    variant="transparent"
+                    size="xs"
+                    aria-pressed={showWorkflowPanel}
                     onClick={() =>
                       useSidePanelStore.getState().toggleWorkflowPanel()
                     }
-                    className={`flex items-center gap-1 text-[10px] px-2 py-1 rounded-md border transition-colors ${
-                      showWorkflowPanel
-                        ? 'text-violet-300 border-violet-500/30 bg-violet-500/10'
-                        : 'text-white/30 border-brand-main-700/30 hover:text-white/50 hover:border-brand-main-600/50 light:text-black/30 light:hover:text-black/50'
-                    } light:hover:text-black/50`}
+                    className={cn(
+                      'gap-1 px-2 text-xs font-normal text-brand-main-300',
+                      showWorkflowPanel && 'bg-[var(--es-press)] text-brand-main-50',
+                    )}
                   >
-                    <Workflow className="w-3 h-3" />
+                    <Workflow className="size-3" />
                     Studio
-                  </button>
+                  </Button>
                 )}
-                <span className="text-[10px] text-white/20 font-mono light:text-black/20">
+                <span className="px-1 font-mono text-xs text-brand-main-450">
                   {session.id.slice(0, 12)}
                 </span>
                 {isActive && !isStreaming && !sessionDormant && (
-                  <button
+                  <Button
                     type="button"
+                    variant="outline"
+                    size="xs"
                     onClick={handleEndSession}
                     disabled={completeMutation.isPending}
-                    className="text-[10px] text-white/40 hover:text-white/60 transition-colors px-2.5 py-1 rounded-md border border-brand-main-700/30 hover:border-brand-main-600/50 light:text-black/40 light:hover:text-black/60"
+                    className="px-2"
                   >
                     {completeMutation.isPending ? 'Closing...' : 'Close'}
-                  </button>
+                  </Button>
                 )}
-              </div>
+              </span>
             </div>
           )}
 
@@ -3818,13 +3829,19 @@ export function SessionTimeline({
             className="flex-1 overflow-y-auto min-h-0"
           >
             <ChatTranscript>
-              {/* Empty state — only show when hydration is complete */}
+              {/* History still loading: the conversation's shape, not a spinner. */}
+              {!hydrationDone &&
+                orderedTurns.length === 0 &&
+                !currentTurnUserMessage &&
+                events.length === 0 && <TranscriptSkeleton />}
+
+              {/* Empty state: only once hydration is complete */}
               {hydrationDone &&
                 orderedTurns.length === 0 &&
                 !currentTurnUserMessage &&
                 events.length === 0 && (
-                  <div className="flex flex-col items-center justify-center pt-44 text-brand-main-300">
-                    <Sparkles className="w-8 h-8 mb-3 text-brand-secondary-500/30" />
+                  <div className="flex flex-col items-center justify-center pt-44 text-brand-main-400">
+                    <Sparkles className="mb-3 size-6 text-brand-main-450" />
                     <p className="text-sm">
                       Start a conversation with the agent
                     </p>
@@ -3836,7 +3853,7 @@ export function SessionTimeline({
                              assistantOutput present. Partially-persisted turns are handled
                              by the live turn block below to avoid duplicate/missing content. */}
               {orderedTurns.map((turn) => {
-                // Skip the latest turn if it's not fully persisted — the live block handles it
+                // Skip the latest turn if it's not fully persisted: the live block handles it
                 if (!turn.userInput || !turn.assistantOutput) return null
                 return (
                   <TurnCard
@@ -3892,7 +3909,7 @@ export function SessionTimeline({
                         return (
                           <ChatUserMessage>
                             {msgText && (
-                              <MentionText className="text-sm text-white/90 whitespace-pre-wrap light:text-black/90">
+                              <MentionText className="whitespace-pre-wrap text-sm text-brand-main-50">
                                 {msgText}
                               </MentionText>
                             )}
@@ -3903,29 +3920,19 @@ export function SessionTimeline({
                         )
                       })()}
 
-                    {/* Thinking indicator — shown before first meaningful event */}
+                    {/* Thinking indicator: shown before first meaningful event */}
                     {thinkingPhase && (
-                      <div className="flex gap-3">
-                        <div className="shrink-0 w-6 h-6 rounded-full bg-brand-secondary-500/15 flex items-center justify-center mt-0.5">
-                          <Sparkles className="w-3.5 h-3.5 text-brand-secondary-400" />
-                        </div>
-                        <div className="flex items-center gap-2 text-sm text-white/40 light:text-black/40">
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          <span>{thinkingPhase}</span>
-                          <span className="flex gap-0.5">
-                            <span className="inline-block w-1 h-1 rounded-full bg-white/30 animate-bounce [animation-delay:0ms] light:bg-black/30" />
-                            <span className="inline-block w-1 h-1 rounded-full bg-white/30 animate-bounce [animation-delay:150ms] light:bg-black/30" />
-                            <span className="inline-block w-1 h-1 rounded-full bg-white/30 animate-bounce [animation-delay:300ms] light:bg-black/30" />
-                          </span>
-                        </div>
+                      <div className="flex items-center gap-2 text-sm text-brand-main-400">
+                        <Spinner className="size-3.5" />
+                        <span>{thinkingPhase}</span>
                       </div>
                     )}
                     {/* Sandbox provisioning indicator */}
                     {sandboxState.isProvisioning && (
-                      <div className="flex items-center gap-2.5 rounded-lg px-3 py-2.5 border border-brand-secondary-500/20 bg-brand-secondary-500/5">
-                        <Loader2 className="w-4 h-4 text-brand-secondary-400 animate-spin shrink-0" />
+                      <div className="es-raised flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-brand-main-300">
+                        <Spinner className="size-3.5" />
                         <div className="min-w-0">
-                          <span className="text-xs font-medium text-brand-secondary-300">
+                          <span className="text-xs font-medium text-brand-main-200">
                             {sandboxState.isGitCloning
                               ? 'Cloning repository...'
                               : 'Provisioning sandbox...'}
@@ -3934,7 +3941,7 @@ export function SessionTimeline({
                       </div>
                     )}
 
-                    {/* Sandbox error — suppressed when a sandbox is already available (limit error is about
+                    {/* Sandbox error: suppressed when a sandbox is already available (limit error is about
                                    creating additional sandboxes, not about the existing one being broken) */}
                     {sandboxState.hasError &&
                       !sandboxState.isReady &&
@@ -3943,23 +3950,25 @@ export function SessionTimeline({
                           sandboxState.errorMsg,
                         )
                         return (
-                          <div className="rounded bg-danger-surface px-4 py-3 border border-danger-border">
+                          <div className="rounded-lg border border-danger-border bg-danger-surface px-4 py-3">
                             <div className="flex items-start gap-2.5">
-                              <AlertTriangle className="w-4 h-4 text-danger shrink-0 mt-0.5" />
+                              <AlertTriangle className="mt-0.5 size-4 shrink-0 text-danger" />
                               <div className="min-w-0 flex-1">
                                 <p className="text-sm font-medium text-danger">
                                   {isLimitError
                                     ? 'Persistent agent limit reached'
                                     : 'Sandbox error'}
                                 </p>
-                                <p className="text-xs text-danger/80 mt-1">
+                                <p className="mt-1 text-xs text-brand-main-200">
                                   {isLimitError
                                     ? "You've reached the maximum number of persistent agents for your plan. Upgrade to add more."
                                     : sandboxState.errorMsg}
                                 </p>
                                 {isLimitError && (
-                                  <button
+                                  <Button
                                     type="button"
+                                    variant="outline"
+                                    size="sm"
                                     onClick={() =>
                                       navigate({
                                         to: '/settings/billing',
@@ -3969,11 +3978,11 @@ export function SessionTimeline({
                                         },
                                       })
                                     }
-                                    className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-brand-main-950 border border-brand-main-500/30 hover:bg-brand-main-900 hover:border-brand-main-500/50 transition-colors text-xs font-medium text-brand-main-50"
+                                    className="mt-3"
                                   >
-                                    Upgrade Plan
-                                    <ExternalLink className="w-3 h-3" />
-                                  </button>
+                                    Upgrade plan
+                                    <ExternalLink className="size-3" />
+                                  </Button>
                                 )}
                               </div>
                             </div>
@@ -3992,7 +4001,7 @@ export function SessionTimeline({
                     {/* Chronological timeline segments: text + HITL interleaved in order */}
                     {timelineSegments.map((seg, segIdx) => {
                       if (seg.kind === 'narration') {
-                        // Intermediate LLM reasoning between tool calls — collapsed plain text
+                        // Intermediate LLM reasoning between tool calls: collapsed plain text
                         const isActiveReasoning =
                           isStreaming &&
                           !timelineSegments
@@ -4003,7 +4012,7 @@ export function SessionTimeline({
                             key={`seg-narration-${segIdx}`}
                             className="min-w-0 group/narration"
                           >
-                            <summary className="flex cursor-pointer items-center gap-2 rounded px-3 py-1.5 text-xs text-white/30 hover:text-white/40 transition-colors select-none list-none [&::-webkit-details-marker]:hidden light:text-black/30 light:hover:text-black/40">
+                            <summary className="flex cursor-pointer list-none items-center gap-2 rounded px-3 py-1.5 text-xs text-brand-main-400 transition-colors select-none hover:text-brand-main-200 [&::-webkit-details-marker]:hidden">
                               <CyclingReasoningIcon
                                 active={isActiveReasoning}
                               />
@@ -4016,10 +4025,10 @@ export function SessionTimeline({
                                   ? 'Reasoning...'
                                   : 'Reasoning'}
                               </span>
-                              <ChevronDown className="w-3 h-3 ml-auto transition-transform group-open/narration:rotate-180" />
+                              <ChevronDown className="ml-auto size-3 transition-transform group-open/narration:rotate-180" />
                             </summary>
                             <div
-                              className={`mt-1 px-3 text-xs whitespace-pre-wrap leading-relaxed ${isActiveReasoning ? 'text-white/40 reasoning-shimmer light:text-black/40' : 'text-white/30 light:text-black/30'}`}
+                              className={`mt-1 whitespace-pre-wrap px-3 text-xs leading-relaxed ${isActiveReasoning ? 'reasoning-shimmer text-brand-main-400' : 'text-brand-main-450'}`}
                             >
                               {seg.content}
                             </div>
@@ -4033,7 +4042,9 @@ export function SessionTimeline({
                           .some((s) => s.kind === 'text')
                         return (
                           <div key={`seg-text-${segIdx}`} className="min-w-0">
-                            <div className="w-full rounded-2xl border border-brand-main-700/40 px-4 py-3 text-sm text-white/90 light:text-black/90">
+                            {/* Same frame as a persisted reply (TurnCard), so
+                                nothing shifts when the turn is saved. */}
+                            <div className="w-full py-3 pr-20 text-sm text-brand-main-50">
                               <AgentMarkdown
                                 variant="chat"
                                 isStreaming={isStreaming && isLastTextSegment}
@@ -4081,19 +4092,17 @@ export function SessionTimeline({
                             key={`seg-hitl-resolved-${seg.inputId}`}
                             className="space-y-2"
                           >
-                            <div className="flex items-start gap-2.5 rounded px-3 py-2.5 border border-brand-secondary-500/20 bg-brand-secondary-500/5">
-                              <MessageCircleQuestion className="w-4 h-4 text-brand-secondary-400 shrink-0 mt-0.5" />
-                              <div className="text-sm text-white/80 light:text-black/80">
+                            <div className="es-raised flex items-start gap-2.5 rounded-lg px-3 py-2.5">
+                              <MessageCircleQuestion className="mt-0.5 size-4 shrink-0 text-brand-main-400" />
+                              <div className="text-sm text-brand-main-100">
                                 {seg.question}
                               </div>
                             </div>
-                            <div className="flex justify-end">
-                              <div className="max-w-[80%] rounded-2xl bg-brand-secondary-700/15 px-4 py-3">
-                                <MentionText className="text-sm text-white/90 whitespace-pre-wrap light:text-black/90">
-                                  {seg.response}
-                                </MentionText>
-                              </div>
-                            </div>
+                            <ChatUserMessage>
+                              <MentionText className="whitespace-pre-wrap text-sm text-brand-main-50">
+                                {seg.response}
+                              </MentionText>
+                            </ChatUserMessage>
                           </div>
                         )
                       }
@@ -4101,14 +4110,14 @@ export function SessionTimeline({
                         return (
                           <div
                             key={`seg-hitl-cancelled-${seg.inputId}`}
-                            className="flex items-start gap-2.5 rounded px-3 py-2.5 border border-warning-border bg-warning-surface/60"
+                            className="es-raised flex items-start gap-2.5 rounded-lg px-3 py-2.5"
                           >
-                            <Clock className="w-4 h-4 text-warning shrink-0 mt-0.5" />
+                            <Clock className="mt-0.5 size-4 shrink-0 text-brand-main-400" />
                             <div>
-                              <div className="text-sm text-white/70 light:text-black/70">
+                              <div className="text-sm text-brand-main-200">
                                 {seg.question}
                               </div>
-                              <div className="text-xs text-warning/70 mt-1">
+                              <div className="mt-1 text-xs text-brand-main-400">
                                 No response received ({seg.reason})
                               </div>
                             </div>
@@ -4123,19 +4132,17 @@ export function SessionTimeline({
                               key={`seg-hitl-submitted-${seg.inputId}`}
                               className="space-y-2"
                             >
-                              <div className="flex items-start gap-2.5 rounded px-3 py-2.5 border border-brand-secondary-500/20 bg-brand-secondary-500/5">
-                                <MessageCircleQuestion className="w-4 h-4 text-brand-secondary-400 shrink-0 mt-0.5" />
-                                <div className="text-sm text-white/80 light:text-black/80">
+                              <div className="es-raised flex items-start gap-2.5 rounded-lg px-3 py-2.5">
+                                <MessageCircleQuestion className="mt-0.5 size-4 shrink-0 text-brand-main-400" />
+                                <div className="text-sm text-brand-main-100">
                                   {seg.question}
                                 </div>
                               </div>
-                              <div className="flex justify-end">
-                                <div className="max-w-[80%] rounded-2xl bg-brand-secondary-700/15 px-4 py-3">
-                                  <MentionText className="text-sm text-white/90 whitespace-pre-wrap light:text-black/90">
-                                    {submittedUserInput.text}
-                                  </MentionText>
-                                </div>
-                              </div>
+                              <ChatUserMessage>
+                                <MentionText className="whitespace-pre-wrap text-sm text-brand-main-50">
+                                  {submittedUserInput.text}
+                                </MentionText>
+                              </ChatUserMessage>
                             </div>
                           )
                         }
@@ -4148,15 +4155,15 @@ export function SessionTimeline({
                           return (
                             <div
                               key={`seg-hitl-pending-${seg.inputId}`}
-                              className="flex items-start gap-2.5 rounded-lg px-3 py-2.5 border border-brand-secondary-500/20 bg-brand-secondary-500/5"
+                              className="flex items-start gap-2.5 rounded-lg border border-warning-border bg-warning-surface/55 px-3 py-2.5"
                             >
-                              <MessageCircleQuestion className="w-4 h-4 text-brand-secondary-400 shrink-0 mt-0.5" />
-                              <div className="flex-1 min-w-0">
-                                <div className="text-sm text-white/80 light:text-black/80">
+                              <MessageCircleQuestion className="mt-0.5 size-4 shrink-0 text-warning" />
+                              <div className="min-w-0 flex-1">
+                                <div className="text-sm text-brand-main-50">
                                   {seg.question}
                                 </div>
-                                <div className="flex items-center gap-1.5 mt-1.5 text-[10px] text-brand-secondary-400/50">
-                                  <ChevronDown className="w-3 h-3" />
+                                <div className="mt-1.5 flex items-center gap-1.5 text-xs text-brand-main-400">
+                                  <ChevronDown className="size-3" />
                                   Answer using the question card below
                                 </div>
                               </div>
@@ -4176,15 +4183,16 @@ export function SessionTimeline({
                         return (
                           <div
                             key={`seg-fallback-${segIdx}`}
-                            className={`flex items-center gap-2 rounded px-3 py-2 text-xs border ${
-                              fe.type === 'fallback.succeeded'
-                                ? 'bg-success-surface text-success border-success-border'
-                                : fe.type === 'fallback.failed'
-                                  ? 'bg-danger-surface text-danger border-danger-border'
-                                  : 'bg-warning-surface text-warning border-warning-border'
-                            }`}
+                            className={cn(
+                              'flex items-center gap-2 rounded-lg px-3 py-2 text-xs',
+                              // Only a failed fallback needs the user; a switch
+                              // the gateway made on its own is a neutral note.
+                              fe.type === 'fallback.failed'
+                                ? 'border border-danger-border bg-danger-surface text-danger'
+                                : 'es-raised text-brand-main-300',
+                            )}
                           >
-                            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                            <AlertTriangle className="size-3.5 shrink-0" />
                             <span>
                               {fe.type === 'fallback.triggered' && (
                                 <>
@@ -4224,23 +4232,21 @@ export function SessionTimeline({
                         return (
                           <div
                             key={`seg-session-error-${segIdx}`}
-                            className={`rounded px-4 py-3 border ${isMaxTurns ? 'bg-warning-surface border-warning-border' : 'bg-danger-surface border-danger-border'}`}
+                            className={`rounded-lg border px-4 py-3 ${isMaxTurns ? 'border-warning-border bg-warning-surface' : 'border-danger-border bg-danger-surface'}`}
                           >
                             <div className="flex items-start gap-2.5">
                               <AlertTriangle
-                                className={`w-4 h-4 shrink-0 mt-0.5 ${isMaxTurns ? 'text-warning' : 'text-danger'}`}
+                                className={`mt-0.5 size-4 shrink-0 ${isMaxTurns ? 'text-warning' : 'text-danger'}`}
                               />
                               <div className="min-w-0">
                                 <p
                                   className={`text-sm font-medium ${isMaxTurns ? 'text-warning' : 'text-danger'}`}
                                 >
                                   {isMaxTurns
-                                    ? 'Session Limit Reached'
-                                    : 'Session Error'}
+                                    ? 'Session limit reached'
+                                    : 'Session error'}
                                 </p>
-                                <p
-                                  className={`text-sm mt-1 break-all ${isMaxTurns ? 'text-warning/90' : 'text-danger/90'}`}
-                                >
+                                <p className="mt-1 break-all text-sm text-brand-main-200">
                                   {isMaxTurns
                                     ? 'This session has reached its maximum number of turns. Please start a new session to continue.'
                                     : se.error}
@@ -4273,16 +4279,14 @@ export function SessionTimeline({
                       return (
                         <div
                           key={`port-${port}`}
-                          className="rounded-md border border-brand-secondary-500/20 bg-brand-secondary-500/[0.06] overflow-hidden"
+                          className="es-raised overflow-hidden rounded-lg"
                         >
                           <div className="flex items-center gap-2.5 px-3 py-2">
-                            <span className="flex items-center justify-center w-6 h-6 rounded-md bg-brand-secondary-500/15 shrink-0">
-                              <Globe className="w-3.5 h-3.5 text-brand-secondary-400" />
-                            </span>
-                            <span className="text-xs font-medium text-brand-secondary-200">
+                            <Globe className="size-3.5 shrink-0 text-brand-main-400" />
+                            <span className="text-xs font-medium text-brand-main-100">
                               Port {port} exposed
                             </span>
-                            <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-medium bg-brand-secondary-500/15 text-brand-secondary-300">
+                            <span className="rounded bg-[var(--es-hover)] px-1.5 py-0.5 font-mono text-[11px] text-brand-main-300">
                               :{port}
                             </span>
                           </div>
@@ -4292,10 +4296,10 @@ export function SessionTimeline({
                               href={url}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="flex items-center gap-2 px-3 py-2 border-t border-brand-secondary-500/10 bg-black/20 group min-w-0"
+                              className="group flex min-w-0 items-center gap-2 border-t border-[var(--es-edge)] px-3 py-2 transition-colors hover:bg-[var(--es-hover)]"
                             >
-                              <ExternalLink className="w-3 h-3 text-brand-secondary-400/60 group-hover:text-brand-secondary-300 shrink-0 transition-colors" />
-                              <code className="text-[11px] font-mono text-brand-secondary-300/80 group-hover:text-brand-secondary-200 truncate transition-colors">
+                              <ExternalLink className="size-3 shrink-0 text-brand-main-400 transition-colors group-hover:text-brand-main-100" />
+                              <code className="truncate font-mono text-[11px] text-brand-main-300 transition-colors group-hover:text-brand-main-50">
                                 {url}
                               </code>
                             </a>
@@ -4308,36 +4312,38 @@ export function SessionTimeline({
                   </div>
                 )}
 
-              {/* Template selection cards — rendered outside events block
+              {/* Template selection cards: rendered outside events block
                         so they persist after streaming events are cleared */}
               {pendingTemplates && pendingTemplates.length > 0 && (
                 <div className="space-y-2">
                   <div className="flex items-center gap-2">
-                    <Box className="w-3 h-3 text-brand-secondary-400/70" />
-                    <span className="text-[11px] text-white/50 light:text-black/50">
+                    <Box className="size-3 text-brand-main-400" />
+                    <span className="text-xs text-brand-main-300">
                       Pick an environment
                     </span>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {pendingTemplates.map((tpl) => (
-                      <button
+                      <Button
                         key={tpl.id}
                         type="button"
+                        variant="outline"
+                        size="sm"
                         onClick={() => handleTemplateSelect(tpl.slug, tpl.name)}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-brand-main-600 bg-brand-main-800/40 hover:border-brand-secondary-500/60 hover:bg-brand-main-700/50 transition-colors text-left"
+                        className="h-auto min-h-8 gap-1.5 whitespace-normal py-1 text-left font-normal"
                       >
                         <Iconify.Icon
                           icon={tpl.icon}
-                          className="w-3.5 h-3.5 shrink-0"
+                          className="size-3.5 shrink-0"
                           style={{ color: tpl.iconColor }}
                         />
-                        <span className="text-xs font-medium text-white/90 light:text-black/90">
+                        <span className="text-xs font-medium text-brand-main-50">
                           {tpl.name}
                         </span>
-                        <span className="text-[10px] text-white/35 light:text-black/35">
+                        <span className="text-xs text-brand-main-400">
                           {tpl.description}
                         </span>
-                      </button>
+                      </Button>
                     ))}
                   </div>
                 </div>
@@ -4346,62 +4352,66 @@ export function SessionTimeline({
 
             {/* Scroll-to-bottom button */}
             {!autoScroll && (
-              <button
+              <Button
                 type="button"
+                variant="outline"
+                size="xs"
                 onClick={scrollToBottom}
-                className="sticky bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-brand-main-800/90 border border-brand-main-700/50 text-xs text-white/50 hover:text-white/70 transition-colors shadow-lg backdrop-blur-sm light:text-black/50 light:hover:text-black/70"
+                className="sticky bottom-4 left-1/2 -translate-x-1/2 gap-1.5 rounded-full px-3 font-normal shadow-[var(--es-shadow-floating)]"
               >
-                <ChevronDown className="w-3 h-3" />
+                <ChevronDown className="size-3" />
                 New messages
-              </button>
+              </Button>
             )}
           </div>
 
           {/* Input area */}
           {isActive && (
-            <div className="shrink-0 border-t border-brand-main-800/30">
-              <div className="max-w-3xl mx-auto px-4 py-3">
+            <div className="shrink-0 border-t border-[var(--es-edge)]">
+              <div className="mx-auto max-w-3xl px-4 py-3">
                 {/* Queued message banner */}
                 {queuedMessage && (
-                  <div className="mb-2 flex items-start gap-2 rounded border border-brand-main-700/40 bg-brand-main-900/60 px-3 py-2">
-                    <div className="flex items-center gap-1.5 shrink-0 mt-0.5">
-                      <Loader2 className="w-3 h-3 animate-spin text-white/30 light:text-black/30" />
-                      <span className="text-[10px] font-medium uppercase tracking-wider text-white/30 light:text-black/30">
-                        Queued
-                      </span>
-                    </div>
-                    <MentionText className="text-sm text-white/50 whitespace-pre-wrap wrap-break-words min-w-0 flex-1 light:text-black/50">
+                  <div className="es-raised mb-2 flex items-center gap-2 rounded-lg px-3 py-2">
+                    <span className="flex shrink-0 items-center gap-1.5 text-xs text-brand-main-400">
+                      <Spinner className="size-3" />
+                      Queued
+                    </span>
+                    <MentionText className="wrap-break-words min-w-0 flex-1 whitespace-pre-wrap text-sm text-brand-main-200">
                       {queuedMessage}
                     </MentionText>
-                    <button
+                    <Button
                       type="button"
+                      variant="outline"
+                      size="xs"
                       onClick={() => forceSendQueuedRef.current?.()}
-                      className="shrink-0 px-2 py-0.5 rounded text-[10px] font-medium text-brand-secondary-300/70 hover:text-brand-secondary-200 border border-brand-secondary-500/20 hover:border-brand-secondary-500/40 bg-brand-secondary-500/5 hover:bg-brand-secondary-500/10 transition-colors"
+                      className="shrink-0 px-2"
                       title="Stop current response and send this message now"
                     >
                       Send now
-                    </button>
-                    <button
+                    </Button>
+                    <Button
                       type="button"
+                      variant="transparent"
+                      size="icon"
                       onClick={() => setQueuedMessage(null)}
-                      className="shrink-0 p-0.5 rounded text-white/20 hover:text-white/50 transition-colors light:text-black/20 light:hover:text-black/50"
+                      className="size-7 shrink-0 text-brand-main-400 hover:text-brand-main-100"
                       title="Cancel queued message"
                     >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
+                      <X className="size-3.5" />
+                    </Button>
                   </div>
                 )}
 
                 {/* HITL question banner in composer */}
                 {pendingUserInput && !submittedUserInput && (
-                  <div className="mb-2 rounded-lg border border-brand-secondary-500/30 bg-brand-secondary-500/5 p-2.5 space-y-2">
+                  <div className="mb-2 space-y-2 rounded-lg border border-warning-border bg-warning-surface/55 p-2.5">
                     <div className="flex items-start gap-2">
-                      <MessageCircleQuestion className="mt-0.5 h-4 w-4 shrink-0 text-brand-secondary-400" />
-                      <div className="flex-1 min-w-0">
-                        <div className="mb-1 text-[10px] font-medium uppercase tracking-wider text-brand-secondary-400/70">
+                      <MessageCircleQuestion className="mt-0.5 size-4 shrink-0 text-warning" />
+                      <div className="min-w-0 flex-1">
+                        <div className="mb-1 text-xs font-medium text-warning">
                           Agent needs your input
                         </div>
-                        <div className="text-sm leading-5 text-white/85 light:text-black/85">
+                        <div className="text-sm leading-5 text-brand-main-50">
                           {pendingUserInput.question}
                         </div>
                       </div>
@@ -4415,28 +4425,30 @@ export function SessionTimeline({
                                 opt.value,
                               )
                               return (
-                                <button
+                                <Button
                                   key={opt.value}
                                   type="button"
+                                  variant="outline"
+                                  aria-pressed={selected}
                                   onClick={() =>
                                     setStructuredSelections([opt.value])
                                   }
                                   disabled={userInputSubmitting}
-                                  className={`w-full rounded-md border px-2.5 py-2 text-left transition-colors ${
-                                    selected
-                                      ? 'border-brand-secondary-400/60 bg-brand-secondary-500/15 text-white light:text-brand-main-50'
-                                      : 'border-brand-secondary-500/20 bg-brand-main-950/60 text-white/80 hover:border-brand-secondary-500/50 hover:bg-brand-secondary-500/10 light:text-black/80'
-                                  } disabled:opacity-50 light:text-black/80`}
+                                  className={cn(
+                                    'h-auto w-full flex-col items-start justify-start gap-0.5 whitespace-normal rounded-md px-2.5 py-2 text-left font-normal',
+                                    selected &&
+                                      'border-brand-secondary-500/60 bg-[var(--es-press)]',
+                                  )}
                                 >
-                                  <div className="text-xs font-medium leading-4">
+                                  <div className="text-xs font-medium leading-4 text-brand-main-50">
                                     {opt.label}
                                   </div>
                                   {opt.description && (
-                                    <div className="mt-0.5 text-[11px] leading-4 text-white/45 light:text-black/45">
+                                    <div className="text-[11px] leading-4 text-brand-main-400">
                                       {opt.description}
                                     </div>
                                   )}
-                                </button>
+                                </Button>
                               )
                             })}
                           </div>
@@ -4444,11 +4456,11 @@ export function SessionTimeline({
 
                       {pendingUserInput.inputType === 'multi_select' &&
                         pendingUserInput.options.length > 0 && (
-                          <div className="space-y-1.5 rounded-md border border-brand-main-700/40 bg-brand-main-950/50 p-2.5">
+                          <div className="es-raised space-y-1.5 rounded-md p-2.5">
                             {pendingUserInput.options.map((opt) => (
                               <label
                                 key={opt.value}
-                                className="flex items-start gap-2 text-sm text-white/85 light:text-black/85"
+                                className="flex items-start gap-2 text-sm text-brand-main-100"
                               >
                                 <Checkbox
                                   checked={structuredSelections.includes(
@@ -4469,14 +4481,14 @@ export function SessionTimeline({
                                       structuredSelections.length >=
                                         pendingUserInput.maxSelections)
                                   }
-                                  className="mt-0.5 border-brand-secondary-500/40 data-[state=checked]:bg-brand-secondary-500 data-[state=checked]:text-brand-main-950"
+                                  className="mt-0.5"
                                 />
                                 <span className="min-w-0">
                                   <span className="block text-xs font-medium leading-4">
                                     {opt.label}
                                   </span>
                                   {opt.description && (
-                                    <span className="mt-0.5 block text-[11px] leading-4 text-white/45 light:text-black/45">
+                                    <span className="mt-0.5 block text-[11px] leading-4 text-brand-main-400">
                                       {opt.description}
                                     </span>
                                   )}
@@ -4485,7 +4497,7 @@ export function SessionTimeline({
                             ))}
                             {(pendingUserInput.minSelections > 0 ||
                               pendingUserInput.maxSelections > 0) && (
-                              <div className="pt-0.5 text-[11px] text-white/40 light:text-black/40">
+                              <div className="pt-0.5 text-[11px] text-brand-main-400">
                                 {pendingUserInput.minSelections > 0
                                   ? `Choose at least ${pendingUserInput.minSelections}. `
                                   : ''}
@@ -4509,12 +4521,12 @@ export function SessionTimeline({
                             'Type your response...'
                           }
                           disabled={userInputSubmitting}
-                          className="h-9 border-brand-main-700 bg-brand-main-950/70 text-sm text-white placeholder:text-white/30 light:text-brand-main-50 light:placeholder:text-black/30"
+                          className="h-9 text-sm"
                         />
                       )}
 
                       <div className="flex items-center justify-between gap-2 pt-0.5">
-                        <div className="text-[11px] text-white/35 light:text-black/35">
+                        <div className="text-[11px] text-brand-main-400">
                           {pendingUserInput.inputType === 'multi_select'
                             ? 'Select options and submit'
                             : pendingUserInput.inputType === 'single_select'
@@ -4530,7 +4542,6 @@ export function SessionTimeline({
                             (!structuredCustomResponse.trim() &&
                               structuredSelections.length === 0)
                           }
-                          className="h-8 px-3 text-xs"
                         >
                           Submit answer
                         </Button>
@@ -4542,14 +4553,20 @@ export function SessionTimeline({
                   showInlineProviderSetup && (
                     <div className="mb-3">{inlineProviderSetupCard}</div>
                   )}
-                <ChatComposerFrame
-                  className={`relative rounded border bg-brand-main-950 transition-colors focus-within:ring-1 ${isHitlMode ? 'border-brand-secondary-500/40 focus-within:ring-brand-secondary-500/60' : 'border-brand-main-600 focus-within:ring-brand-secondary-500'}`}
+                {/* The home composer's frame. A plain div: ChatComposerFrame's
+                    focus ring is a box-shadow and would wipe es-floating's. */}
+                <div
+                  className={cn(
+                    COMPOSER_FRAME,
+                    'relative',
+                    isHitlMode && 'outline-1 outline-warning-border',
+                  )}
                 >
                   {mentionOpen && showAgentMentionDropdown && (
-                    <div className="absolute bottom-full left-0 right-0 mb-1 z-50 bg-brand-main-900 border border-brand-main-600 rounded shadow-xl overflow-hidden">
-                      <div className="flex items-center gap-2 px-3 py-1.5 border-b border-brand-main-700/50 text-[11px] text-white/40 light:text-black/40">
+                    <div className="es-floating absolute bottom-full left-0 right-0 z-50 mb-1 overflow-hidden rounded-lg">
+                      <div className="es-rule-b flex items-center gap-2 px-3 py-1.5 text-xs text-brand-main-400">
                         <span>Subagents</span>
-                        <span className="text-white/25 light:text-black/25">
+                        <span className="text-brand-main-450">
                           ({agentMentionSuggestions.length})
                         </span>
                       </div>
@@ -4562,27 +4579,33 @@ export function SessionTimeline({
                             onMouseEnter={() =>
                               setSelectedAgentMentionIndex(index)
                             }
-                            className={`flex w-full items-center gap-2 px-3 py-2 text-left text-xs transition-colors ${
+                            className={cn(
+                              'flex w-full items-center gap-2 px-3 py-2 text-left text-xs transition-colors',
                               index === selectedAgentMentionIndex
-                                ? 'bg-brand-main-700/50'
-                                : 'hover:bg-brand-main-800/50'
-                            }`}
+                                ? 'bg-[var(--es-press)]'
+                                : 'hover:bg-[var(--es-hover)]',
+                            )}
                           >
                             <span
-                              className="h-2 w-2 shrink-0 rounded-full border border-white/20 light:border-black/20"
-                              style={{
-                                backgroundColor: item.agent.color || '#64748b',
-                              }}
+                              className={cn(
+                                'size-2 shrink-0 rounded-full',
+                                !item.agent.color && 'bg-brand-main-450',
+                              )}
+                              style={
+                                item.agent.color
+                                  ? { backgroundColor: item.agent.color }
+                                  : undefined
+                              }
                             />
-                            <span className="truncate text-white/85 light:text-black/85">
+                            <span className="truncate text-brand-main-100">
                               {item.agent.name}
                             </span>
                             {item.agent.mentionAlias && (
-                              <span className="rounded bg-brand-main-800/80 px-1 py-0.5 text-[10px] text-white/50 light:text-black/50">
+                              <span className="rounded bg-[var(--es-hover)] px-1 py-0.5 text-[11px] text-brand-main-300">
                                 @{item.agent.mentionAlias}
                               </span>
                             )}
-                            <span className="ml-auto text-[10px] text-white/30 light:text-black/30">
+                            <span className="ml-auto text-[11px] text-brand-main-450">
                               insert
                             </span>
                           </button>
@@ -4619,39 +4642,42 @@ export function SessionTimeline({
                   />
                   {/* Attached files preview */}
                   {attachedFiles.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5 px-3 py-1.5 border-t border-brand-main-700/40">
+                    <div className="flex flex-wrap gap-1.5 border-t border-[var(--es-edge)] px-3 py-1.5">
                       {attachedFiles.map((af, idx) => {
                         const isImage = af.file.type.startsWith('image/')
                         return (
                           <Popover key={idx}>
                             <PopoverTrigger asChild>
-                              <span className="inline-flex items-center gap-1 rounded bg-brand-main-800 px-2 py-0.5 text-xs text-white/70 cursor-pointer hover:bg-brand-main-700 transition-colors light:text-black/70">
+                              <span className="inline-flex cursor-pointer items-center gap-1 rounded bg-[var(--es-hover)] px-2 py-0.5 text-xs text-brand-main-200 transition-colors hover:bg-[var(--es-press)]">
                                 {af.uploading ? (
-                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                  <Spinner className="size-3" />
                                 ) : isImage ? (
-                                  <ImageIcon className="w-3 h-3 text-white/40 light:text-black/40" />
+                                  <ImageIcon className="size-3 text-brand-main-400" />
                                 ) : (
-                                  <Paperclip className="w-3 h-3 text-white/40 light:text-black/40" />
+                                  <Paperclip className="size-3 text-brand-main-400" />
                                 )}
                                 <span className="truncate max-w-[120px]">
                                   {af.file.name}
                                 </span>
-                                <button
+                                <Button
                                   type="button"
+                                  variant="transparent"
+                                  size="icon"
+                                  aria-label="Remove attachment"
                                   onClick={(e) => {
                                     e.stopPropagation()
                                     removeAttachedFile(af.file)
                                   }}
-                                  className="text-white/30 hover:text-danger light:text-black/30"
+                                  className="size-4 rounded-sm text-brand-main-450 hover:bg-transparent hover:text-danger"
                                 >
-                                  <X className="w-3 h-3" />
-                                </button>
+                                  <X className="size-3" />
+                                </Button>
                               </span>
                             </PopoverTrigger>
                             <PopoverContent
                               side="top"
                               align="start"
-                              className="w-auto max-w-xs p-2 bg-brand-main-900 border border-brand-main-700 rounded-lg"
+                              className="w-auto max-w-xs rounded-lg p-2"
                             >
                               {isImage ? (
                                 <img
@@ -4666,13 +4692,13 @@ export function SessionTimeline({
                                 />
                               ) : (
                                 <div className="space-y-1">
-                                  <div className="flex items-center gap-2 text-xs text-white/70 light:text-black/70">
-                                    <Paperclip className="w-3.5 h-3.5 text-white/40 light:text-black/40" />
+                                  <div className="flex items-center gap-2 text-xs text-brand-main-200">
+                                    <Paperclip className="size-3.5 text-brand-main-400" />
                                     <span className="font-medium truncate">
                                       {af.file.name}
                                     </span>
                                   </div>
-                                  <div className="text-[10px] text-white/40 light:text-black/40">
+                                  <div className="text-[11px] text-brand-main-400">
                                     {af.file.type || 'Unknown type'} &middot;{' '}
                                     {(af.file.size / 1024).toFixed(1)} KB
                                   </div>
@@ -4716,22 +4742,22 @@ export function SessionTimeline({
                       {isStreaming && (
                         <Button
                           size="xs"
-                          variant="default"
+                          variant="outline"
                           type="button"
                           onClick={handleStop}
-                          className="bg-danger-surface-strong hover:bg-danger-solid/25 text-danger border-danger-border"
+                          className="px-2"
                         >
-                          <Square className="w-3.5 h-3.5" />
-                          <span className="ml-1 text-xs">Stop</span>
+                          <Square className="size-3.5" />
+                          Stop
                         </Button>
                       )}
                       {!isStreaming && userInput.trim() && (
-                        <span className="text-[11px] text-brand-main-300 font-light hidden sm:flex items-center gap-1 select-none">
-                          <kbd className="bg-white/10 px-1.5 py-0.5 rounded text-[10px] font-mono opacity-50 light:bg-black/10">
+                        <span className="hidden select-none items-center gap-1 text-[11px] text-brand-main-400 sm:flex">
+                          <kbd className="rounded bg-[var(--es-hover)] px-1.5 py-0.5 font-mono text-[11px] text-brand-main-300">
                             ↵
                           </kbd>
                           to {isHitlMode ? 'respond' : 'send'} ·
-                          <kbd className="bg-white/10 px-1.5 py-0.5 rounded text-[10px] font-mono opacity-50 light:bg-black/10">
+                          <kbd className="rounded bg-[var(--es-hover)] px-1.5 py-0.5 font-mono text-[11px] text-brand-main-300">
                             ⇧↵
                           </kbd>
                           for newline
@@ -4766,27 +4792,24 @@ export function SessionTimeline({
                                 ? 'Queue message for after this turn'
                                 : undefined
                           }
-                          className={cn(
-                            isHitlMode
-                              ? 'bg-brand-secondary-500/20 hover:bg-brand-secondary-500/30 text-brand-secondary-400 border-brand-secondary-500/30'
-                              : undefined,
-                          )}
+                          aria-label="Send"
+                          className="size-7 rounded-lg px-0"
                         >
                           {userInputSubmitting ? (
-                            <Loader2 className="w-4 h-4 animate-spin" />
+                            <Spinner className="size-4" />
                           ) : (
-                            <ArrowUp className="w-4 h-4" />
+                            <ArrowUp className="size-4" />
                           )}
                         </Button>
                       }
                     </div>
                   </div>
-                </ChatComposerFrame>
+                </div>
                 <div className="mt-2 px-1">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="inline-flex items-center gap-1.5 h-7 rounded border border-brand-main-700/70 bg-brand-main-900/55 px-2 text-[11px] text-white/70 light:text-black/70">
-                        <Box className="w-3 h-3 text-white/50 light:text-black/50" />
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex flex-wrap items-center gap-1">
+                      <span className="inline-flex h-7 items-center gap-1.5 px-2 text-xs font-medium text-brand-main-300">
+                        <Box className="size-3 text-brand-main-400" />
                         Local
                       </span>
                       <ComposerDropdown
@@ -4813,37 +4836,41 @@ export function SessionTimeline({
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
+                        aria-expanded={contextEditorOpen}
                         onClick={() => setContextEditorOpen((v) => !v)}
-                        className="inline-flex items-center gap-1.5 h-7 rounded border border-brand-main-700/70 bg-brand-main-900/55 px-2 text-[11px] text-white/70 hover:text-white/90 hover:border-brand-main-600 transition-colors light:text-black/70 light:hover:text-black/90"
+                        className={COMPOSER_CHIP}
                       >
-                        <GitBranch className="w-3 h-3 text-white/50 light:text-black/50" />
-                        <span className="font-mono text-[11px]">
+                        <GitBranch className="size-3 text-brand-main-400" />
+                        <span className="font-mono text-xs">
                           {branchInput.trim() ||
                             sessionRepoContext.branch ||
                             'default'}
                         </span>
                         <ChevronDown
-                          className={`w-3 h-3 text-white/40 transition-transform light:text-black/40${contextEditorOpen ? 'rotate-180' : ''} light:text-black/40`}
+                          className={cn(
+                            'size-3 text-brand-main-400 transition-transform',
+                            contextEditorOpen && 'rotate-180',
+                          )}
                         />
                       </button>
                       {contextSaveStatus === 'saving' && (
-                        <Loader2 className="w-3 h-3 text-white/30 animate-spin light:text-black/30" />
+                        <Spinner className="size-3 text-brand-main-400" />
                       )}
                       {contextSaveStatus === 'saved' && (
-                        <span className="text-[10px] text-brand-secondary-400">
+                        <span className="text-xs text-brand-main-400">
                           Saved
                         </span>
                       )}
                       {contextSaveStatus === 'error' && (
-                        <span className="text-[10px] text-danger">Failed</span>
+                        <span className="text-xs text-danger">Failed</span>
                       )}
                     </div>
                   </div>
                   {contextEditorOpen &&
                     (isGitHubConnected ? (
-                      <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-md border border-brand-main-700/50 bg-brand-main-900/35 p-2">
+                      <div className="es-raised mt-2 grid grid-cols-1 gap-2 rounded-lg p-2 sm:grid-cols-2">
                         <div className="space-y-1">
-                          <span className="text-[10px] text-white/40 light:text-black/40">
+                          <span className="text-xs text-brand-main-300">
                             Repository
                           </span>
                           {gitInstallationId > 0 && gitHubRepos.length > 0 ? (
@@ -4864,7 +4891,7 @@ export function SessionTimeline({
                             >
                               <SelectTrigger
                                 size="sm"
-                                className="h-8 w-full border-brand-main-700/70 bg-brand-main-950/70 text-[11px] font-mono text-white/80 light:text-black/80"
+                                className="h-8 w-full font-mono text-xs"
                               >
                                 <SelectValue placeholder="Select repository" />
                               </SelectTrigger>
@@ -4883,7 +4910,7 @@ export function SessionTimeline({
                             <Select disabled>
                               <SelectTrigger
                                 size="sm"
-                                className="h-8 w-full border-brand-main-700/70 bg-brand-main-950/70 text-[11px] font-mono text-white/80 opacity-50 light:text-black/80"
+                                className="h-8 w-full font-mono text-xs"
                               >
                                 <SelectValue placeholder="Select repository" />
                               </SelectTrigger>
@@ -4892,7 +4919,7 @@ export function SessionTimeline({
                           )}
                         </div>
                         <div className="space-y-1">
-                          <span className="text-[10px] text-white/40 light:text-black/40">
+                          <span className="text-xs text-brand-main-300">
                             Branch
                           </span>
                           {gitInstallationId > 0 &&
@@ -4908,7 +4935,7 @@ export function SessionTimeline({
                             >
                               <SelectTrigger
                                 size="sm"
-                                className="h-8 w-full border-brand-main-700/70 bg-brand-main-950/70 text-[11px] font-mono text-white/80 light:text-black/80"
+                                className="h-8 w-full font-mono text-xs"
                               >
                                 <SelectValue placeholder="Select branch" />
                               </SelectTrigger>
@@ -4930,7 +4957,7 @@ export function SessionTimeline({
                             <Select disabled>
                               <SelectTrigger
                                 size="sm"
-                                className="h-8 w-full border-brand-main-700/70 bg-brand-main-950/70 text-[11px] font-mono text-white/80 opacity-50 light:text-black/80"
+                                className="h-8 w-full font-mono text-xs"
                               >
                                 <SelectValue placeholder="Select branch" />
                               </SelectTrigger>
@@ -4940,20 +4967,20 @@ export function SessionTimeline({
                         </div>
                       </div>
                     ) : (
-                      <div className="mt-2 flex items-center gap-3 rounded-md border border-brand-main-700/50 bg-brand-main-900/35 p-3">
+                      <div className="es-raised mt-2 flex items-center gap-3 rounded-lg p-3">
                         <Iconify.Icon
                           icon="mdi:github"
-                          className="w-5 h-5 text-white/40 shrink-0 light:text-black/40"
+                          className="size-5 shrink-0 text-brand-main-400"
                         />
                         <div className="flex-1 min-w-0">
-                          <p className="text-[11px] text-white/60 light:text-black/60">
+                          <p className="text-[11px] text-brand-main-300">
                             Connect GitHub to select repositories and branches.
                           </p>
                         </div>
                         <Button
                           size="sm"
                           variant="outline"
-                          className="h-7 text-[11px] shrink-0"
+                          className="h-7 shrink-0 text-xs"
                           onClick={() =>
                             navigate({
                               to: '/settings/integrations',
@@ -4965,7 +4992,7 @@ export function SessionTimeline({
                         </Button>
                       </div>
                     ))}
-                  {/* <div className="mt-1.5 text-[10px] text-white/35 light:text-black/35">
+                  {/* <div className="mt-1.5 text-[10px] text-brand-main-400">
                     {sessionRepoContext.repo
                       ? `Using repo ${sessionRepoContext.repo} at ${contextPath}.`
                       : `Using ${contextPath}.`}
@@ -4983,19 +5010,19 @@ export function SessionTimeline({
             >
               <SheetHeader>
                 <SheetTitle className="flex items-center gap-2 text-base">
-                  <Terminal className="w-4 h-4 text-brand-secondary-400" />
-                  Session Activity
-                  <span className="px-1.5 py-0.5 rounded bg-brand-main-800/70 text-white/50 text-xs font-medium light:text-black/50">
+                  <Terminal className="size-4 text-brand-main-400" />
+                  Session activity
+                  <span className="rounded bg-[var(--es-hover)] px-1.5 py-0.5 text-xs font-medium text-brand-main-300">
                     {activitySummary.items.length}
                   </span>
                 </SheetTitle>
               </SheetHeader>
               <SheetBody className="py-4">
                 <div className="space-y-4">
-                  <div className="flex flex-wrap gap-2">
+                  <div className="flex flex-wrap items-center gap-3">
                     {activitySummary.totalTools > 0 && (
-                      <span className="inline-flex items-center gap-1.5 rounded border border-brand-main-600/40 bg-brand-main-800/40 px-2.5 py-1 text-[11px] text-white/55 light:text-black/55">
-                        <Terminal className="w-3 h-3 text-brand-secondary-400/70" />
+                      <span className="inline-flex items-center gap-1.5 text-xs text-brand-main-300">
+                        <Terminal className="size-3 text-brand-main-400" />
                         {activitySummary.totalTools} tools
                       </span>
                     )}
@@ -5006,83 +5033,62 @@ export function SessionTimeline({
                           setActivitySheetOpen(false)
                           setSandboxSheetOpen(true)
                         }}
-                        className="inline-flex items-center gap-1.5 rounded border border-brand-secondary-500/20 bg-brand-secondary-500/5 px-2.5 py-1 text-[11px] text-brand-secondary-300/75"
+                        className={cn(PHRASE, 'inline-flex items-center gap-1.5 text-xs')}
                       >
-                        <Box className="w-3 h-3" />
+                        <Box className="size-3" />
                         {activitySummary.sandboxOps} sandbox ops
                       </button>
                     )}
                     {activitySummary.spawnCount > 0 && (
-                      <span className="inline-flex items-center gap-1.5 rounded border border-violet-500/20 bg-violet-500/5 px-2.5 py-1 text-[11px] text-violet-300/70">
-                        <GitBranch className="w-3 h-3" />
+                      <span className="inline-flex items-center gap-1.5 text-xs text-brand-main-300">
+                        <GitBranch className="size-3 text-brand-main-400" />
                         {activitySummary.spawnCount} sub-agents
                       </span>
                     )}
                   </div>
 
-                  <div className="w-fit rounded border border-brand-main-600 bg-brand-main-800/50 p-1">
-                    {[
+                  <PageViews<'tools' | 'sandbox' | 'spawns'>
+                    label="Activity views"
+                    value={activityPanelTab}
+                    onChange={setActivityPanelTab}
+                    tabs={[
                       {
-                        key: 'tools' as const,
+                        key: 'tools',
                         label: 'Tools',
                         count: activitySummary.tools.length,
                       },
                       {
-                        key: 'sandbox' as const,
+                        key: 'sandbox',
                         label: 'Sandbox',
                         count: activitySummary.sandbox.length,
                       },
                       {
-                        key: 'spawns' as const,
+                        key: 'spawns',
                         label: 'Sub-agents',
                         count: activitySummary.spawns.length,
                       },
-                    ].map((tab) => (
-                      <button
-                        key={tab.key}
-                        type="button"
-                        onClick={() => setActivityPanelTab(tab.key)}
-                        className={`relative inline-flex items-center gap-2 rounded px-3 py-1 text-[11px] transition-colors ${
-                          activityPanelTab === tab.key
-                            ? 'border border-brand-secondary-500/30 bg-brand-secondary-600/20 text-brand-secondary-300'
-                            : 'text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50'
-                        }`}
-                      >
-                        <span>{tab.label}</span>
-                        <span className="rounded bg-black/20 px-1.5 py-0.5 text-[10px] text-white/35 light:text-black/35">
-                          {tab.count}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
+                    ]}
+                  />
 
                   {activityPanelTab === 'spawns' &&
                     activitySummary.spawns.length > 0 && (
                       <div>
-                        <div className="px-1 pb-1 text-[10px] font-medium uppercase tracking-wider text-violet-400/40">
+                        <div className="px-1 pb-1.5 text-xs font-medium text-brand-main-300">
                           Sub-agents
                         </div>
                         <div className="space-y-1">
                           {activitySummary.spawns.map((spawn) => (
                             <div
                               key={spawn.id}
-                              className="flex items-center gap-2.5 rounded-md border border-brand-main-800/30 bg-brand-main-900/35 px-3 py-2"
+                              className="es-raised flex items-center gap-2.5 rounded-md px-3 py-2"
                             >
-                              <span
-                                className={`inline-block w-1.5 h-1.5 rounded-full shrink-0 ${
-                                  spawn.status === 'running'
-                                    ? 'bg-info-solid animate-pulse'
-                                    : spawn.status === 'failed'
-                                      ? 'bg-danger-solid'
-                                      : 'bg-success-solid/60'
-                                }`}
-                              />
-                              <span className="flex-1 truncate text-[11px] text-white/55 light:text-black/55">
+                              <ActivityMark status={spawn.status} />
+                              <span className="flex-1 truncate text-xs text-brand-main-200">
                                 {spawn.task ?? 'Sub-agent'}
                               </span>
                               {spawn.durationMs != null &&
                                 spawn.durationMs > 0 && (
-                                  <span className="text-[10px] tabular-nums text-white/25 light:text-black/25">
+                                  <span className="text-[11px] tabular-nums text-brand-main-400">
                                     {spawn.durationMs > 1000
                                       ? `${(spawn.durationMs / 1000).toFixed(1)}s`
                                       : `${spawn.durationMs}ms`}
@@ -5097,7 +5103,7 @@ export function SessionTimeline({
                   {activityPanelTab === 'tools' &&
                     activitySummary.tools.length > 0 && (
                       <div>
-                        <div className="px-1 pb-1 text-[10px] font-medium uppercase tracking-wider text-brand-secondary-400/40">
+                        <div className="px-1 pb-1.5 text-xs font-medium text-brand-main-300">
                           Tools
                         </div>
                         <div className="space-y-1">
@@ -5142,52 +5148,48 @@ export function SessionTimeline({
                                           return next
                                         })
                                       }
-                                      className="flex w-full items-center gap-2.5 rounded-md border border-brand-main-800/30 bg-brand-main-900/35 px-3 py-2 text-left"
+                                      aria-expanded={isExpanded}
+                                      className="es-raised flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-left transition-colors hover:bg-[var(--es-hover)]"
                                     >
-                                      <span
-                                        className={`inline-block w-1.5 h-1.5 rounded-full shrink-0 ${
+                                      <ActivityMark
+                                        status={
                                           group.running > 0
-                                            ? 'bg-info-solid animate-pulse'
+                                            ? 'running'
                                             : group.failed > 0
-                                              ? 'bg-danger-solid'
-                                              : 'bg-success-solid/60'
-                                        }`}
+                                              ? 'failed'
+                                              : 'done'
+                                        }
                                       />
-                                      <span className="flex-1 truncate font-mono text-[11px] text-white/55 light:text-black/55">
+                                      <span className="flex-1 truncate font-mono text-xs text-brand-main-200">
                                         {name}
                                       </span>
-                                      <span className="rounded bg-white/[0.03] px-1.5 py-0.5 text-[10px] tabular-nums text-white/25 light:text-black/25">
+                                      <span className="rounded bg-[var(--es-hover)] px-1.5 py-0.5 text-[11px] tabular-nums text-brand-main-400">
                                         {group.items.length}
                                       </span>
                                       <ChevronDown
-                                        className={`w-2.5 h-2.5 text-white/15 transition-transform light:text-black/15${isExpanded ? 'rotate-180' : ''} light:text-black/15`}
+                                        className={cn(
+                                          'size-3 text-brand-main-400 transition-transform',
+                                          isExpanded && 'rotate-180',
+                                        )}
                                       />
                                     </button>
                                     {isExpanded && (
-                                      <div className="ml-5 space-y-1 border-l border-white/[0.04] pl-3 py-1">
+                                      <div className="ml-5 space-y-1 border-l border-[var(--es-edge)] py-1 pl-3">
                                         {group.items.map((t, i) => (
                                           <div
                                             key={t.id}
-                                            className="flex items-center gap-2 text-[10px] text-white/28 light:text-black/28"
+                                            className="flex items-center gap-2 text-[11px] text-brand-main-400"
                                           >
-                                            <span
-                                              className={`inline-block w-1 h-1 rounded-full shrink-0 ${
-                                                t.status === 'running'
-                                                  ? 'bg-info-solid animate-pulse'
-                                                  : t.status === 'failed'
-                                                    ? 'bg-danger-solid'
-                                                    : 'bg-success-solid/50'
-                                              }`}
-                                            />
+                                            <ActivityMark status={t.status} />
                                             <span>#{i + 1}</span>
                                             {t.turnNumber != null && (
-                                              <span className="text-white/15 light:text-black/15">
+                                              <span className="text-brand-main-450">
                                                 T{t.turnNumber}
                                               </span>
                                             )}
                                             {t.durationMs != null &&
                                               t.durationMs > 0 && (
-                                                <span className="ml-auto tabular-nums text-white/15 light:text-black/15">
+                                                <span className="ml-auto tabular-nums text-brand-main-450">
                                                   {t.durationMs > 1000
                                                     ? `${(t.durationMs / 1000).toFixed(1)}s`
                                                     : `${t.durationMs}ms`}
@@ -5208,7 +5210,7 @@ export function SessionTimeline({
                   {activityPanelTab === 'sandbox' &&
                     activitySummary.sandbox.length > 0 && (
                       <div>
-                        <div className="px-1 pb-1 text-[10px] font-medium uppercase tracking-wider text-brand-secondary-400/40">
+                        <div className="px-1 pb-1.5 text-xs font-medium text-brand-main-300">
                           Sandbox
                         </div>
                         <button
@@ -5217,13 +5219,13 @@ export function SessionTimeline({
                             setActivitySheetOpen(false)
                             setSandboxSheetOpen(true)
                           }}
-                          className="flex w-full items-center gap-2.5 rounded-md border border-brand-secondary-500/15 bg-brand-secondary-500/5 px-3 py-2 text-left text-[11px] text-brand-secondary-300/75"
+                          className="es-raised flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-left text-xs text-brand-main-200 transition-colors hover:bg-[var(--es-hover)]"
                         >
-                          <Box className="w-3 h-3" />
+                          <Box className="size-3 text-brand-main-400" />
                           <span className="flex-1">
                             Open sandbox operations
                           </span>
-                          <span className="rounded bg-brand-secondary-500/10 px-1.5 py-0.5 text-[10px] font-medium">
+                          <span className="rounded bg-[var(--es-hover)] px-1.5 py-0.5 text-[11px] tabular-nums text-brand-main-400">
                             {activitySummary.sandbox.length}
                           </span>
                         </button>
@@ -5232,19 +5234,19 @@ export function SessionTimeline({
 
                   {activityPanelTab === 'tools' &&
                     activitySummary.tools.length === 0 && (
-                      <div className="rounded-md border border-brand-main-800/30 bg-brand-main-900/30 px-3 py-6 text-center text-sm text-white/30 light:text-black/30">
+                      <div className="px-3 py-6 text-center text-sm text-brand-main-400">
                         No tool calls yet
                       </div>
                     )}
                   {activityPanelTab === 'sandbox' &&
                     activitySummary.sandbox.length === 0 && (
-                      <div className="rounded-md border border-brand-main-800/30 bg-brand-main-900/30 px-3 py-6 text-center text-sm text-white/30 light:text-black/30">
+                      <div className="px-3 py-6 text-center text-sm text-brand-main-400">
                         No sandbox operations yet
                       </div>
                     )}
                   {activityPanelTab === 'spawns' &&
                     activitySummary.spawns.length === 0 && (
-                      <div className="rounded-md border border-brand-main-800/30 bg-brand-main-900/30 px-3 py-6 text-center text-sm text-white/30 light:text-black/30">
+                      <div className="px-3 py-6 text-center text-sm text-brand-main-400">
                         No sub-agent activity yet
                       </div>
                     )}
@@ -5262,10 +5264,10 @@ export function SessionTimeline({
             >
               <SheetHeader>
                 <SheetTitle className="flex items-center gap-2 text-base">
-                  <Terminal className="w-4 h-4 text-brand-secondary-400" />
-                  Sandbox Operations
+                  <Terminal className="size-4 text-brand-main-400" />
+                  Sandbox operations
                   {sandboxToolCalls.length > 0 && (
-                    <span className="px-1.5 py-0.5 rounded-full bg-brand-secondary-500/15 text-brand-secondary-300 text-xs font-medium">
+                    <span className="rounded bg-[var(--es-hover)] px-1.5 py-0.5 text-xs font-medium text-brand-main-300">
                       {sandboxToolCalls.length}
                     </span>
                   )}
@@ -5273,8 +5275,8 @@ export function SessionTimeline({
               </SheetHeader>
               <SheetBody ref={sandboxSheetRef} className="py-4">
                 {sandboxToolCalls.length === 0 ? (
-                  <div className="flex flex-col items-center justify-center py-16 text-white/20 light:text-black/20">
-                    <Terminal className="w-8 h-8 mb-3 text-brand-secondary-500/20" />
+                  <div className="flex flex-col items-center justify-center py-16 text-brand-main-400">
+                    <Terminal className="mb-3 size-6 text-brand-main-450" />
                     <p className="text-sm">No sandbox operations yet</p>
                   </div>
                 ) : (
@@ -5287,7 +5289,7 @@ export function SessionTimeline({
                       return (
                         <div key={tc.key}>
                           {showTurnLabel && (
-                            <div className="text-[10px] text-white/20 mb-1.5 pl-1 light:text-black/20">
+                            <div className="mb-1.5 pl-1 text-[11px] text-brand-main-400">
                               Turn {tc.turnNumber}
                             </div>
                           )}
@@ -5310,9 +5312,9 @@ export function SessionTimeline({
                       )
                     })}
                     {sandboxToolCalls.some((tc) => tc.status === 'running') && (
-                      <div className="flex items-center gap-2 px-3 py-2 rounded-md bg-brand-secondary-500/5 border border-brand-secondary-500/10">
-                        <Loader2 className="w-3.5 h-3.5 text-brand-secondary-400 animate-spin shrink-0" />
-                        <span className="text-xs text-brand-secondary-300/70">
+                      <div className="es-raised flex items-center gap-2 rounded-md px-3 py-2 text-brand-main-300">
+                        <Spinner className="size-3.5" />
+                        <span className="text-xs text-brand-main-300">
                           Executing in sandbox...
                         </span>
                       </div>
@@ -5323,15 +5325,15 @@ export function SessionTimeline({
             </SheetContent>
           </Sheet>
         </div>
-        {/* Browser side panel — slides in from right when stream is active */}
+        {/* Browser side panel: slides in from right when stream is active */}
         {showBrowserPanel && browserStreamSessionId && (
           <div
-            className="shrink-0 border-l border-brand-secondary-500/20 flex flex-col h-full bg-brand-main-950 animate-in slide-in-from-right duration-200 relative"
+            className="relative flex h-full shrink-0 flex-col border-l border-[var(--es-edge)] bg-brand-main-950 animate-in slide-in-from-right duration-200"
             style={{ width: browserPanelWidth }}
           >
             {/* Resize handle on the left edge */}
             <div
-              className="absolute left-0 top-0 bottom-0 w-1 cursor-col-resize z-20 hover:bg-brand-secondary-400/30 active:bg-brand-secondary-400/50 transition-colors"
+              className="absolute inset-y-0 left-0 z-20 w-1 cursor-col-resize transition-colors hover:bg-[var(--es-edge-strong)] active:bg-[var(--es-focus)]"
               onMouseDown={(e) => {
                 e.preventDefault()
                 const startX = e.clientX
@@ -5350,23 +5352,26 @@ export function SessionTimeline({
                 document.addEventListener('mouseup', onMouseUp)
               }}
             />
-            <div className="flex items-center justify-between px-3 py-1.5 border-b border-brand-secondary-500/20 bg-brand-main-900/80 shrink-0">
+            <div className="es-rule-b flex shrink-0 items-center justify-between px-3 py-1">
               <div className="flex items-center gap-2">
                 <Iconify.Icon
                   icon="simple-icons:googlechrome"
-                  className="w-3.5 h-3.5 text-brand-secondary-400"
+                  className="size-3.5 text-brand-main-400"
                 />
-                <span className="text-[11px] font-medium text-brand-secondary-300">
+                <span className="text-xs font-medium text-brand-main-100">
                   Browser
                 </span>
               </div>
-              <button
+              <Button
                 type="button"
+                variant="transparent"
+                size="icon"
+                aria-label="Close browser"
                 onClick={() => setBrowserViewerDismissed(true)}
-                className="text-white/30 hover:text-white/60 transition-colors p-0.5 light:text-black/30 light:hover:text-black/60"
+                className="size-7 text-brand-main-400 hover:text-brand-main-100"
               >
-                <X className="w-3.5 h-3.5" />
-              </button>
+                <X className="size-3.5" />
+              </Button>
             </div>
             <div className="flex-1 min-h-0">
               <BrowserStreamViewer
@@ -5379,12 +5384,12 @@ export function SessionTimeline({
         {/* Workflow studio preview panel */}
         {showWorkflowPanel && workflowPanelData && (
           <div
-            className="shrink-0 border-l border-violet-500/20 flex flex-col h-full bg-brand-main-950 animate-in slide-in-from-right duration-200 relative"
+            className="relative flex h-full shrink-0 flex-col border-l border-[var(--es-edge)] bg-brand-main-950 animate-in slide-in-from-right duration-200"
             style={{ width: workflowPanelWidth }}
           >
             {/* Resize handle */}
             <div
-              className="absolute left-0 top-0 bottom-0 w-1 cursor-col-resize z-20 hover:bg-violet-400/30 active:bg-violet-400/50 transition-colors"
+              className="absolute inset-y-0 left-0 z-20 w-1 cursor-col-resize transition-colors hover:bg-[var(--es-edge-strong)] active:bg-[var(--es-focus)]"
               onMouseDown={(e) => {
                 e.preventDefault()
                 const startX = e.clientX
@@ -5403,20 +5408,23 @@ export function SessionTimeline({
                 document.addEventListener('mouseup', onMouseUp)
               }}
             />
-            <div className="flex items-center justify-between px-3 py-1.5 border-b border-violet-500/20 bg-brand-main-900/80 shrink-0">
+            <div className="es-rule-b flex shrink-0 items-center justify-between px-3 py-1">
               <div className="flex items-center gap-2">
-                <Workflow className="w-3.5 h-3.5 text-violet-400" />
-                <span className="text-[11px] font-medium text-violet-300">
-                  Studio Preview
+                <Workflow className="size-3.5 text-brand-main-400" />
+                <span className="text-xs font-medium text-brand-main-100">
+                  Studio preview
                 </span>
               </div>
-              <button
+              <Button
                 type="button"
+                variant="transparent"
+                size="icon"
+                aria-label="Close studio preview"
                 onClick={() => useSidePanelStore.getState().hideWorkflowPanel()}
-                className="text-white/30 hover:text-white/60 transition-colors p-0.5 light:text-black/30 light:hover:text-black/60"
+                className="size-7 text-brand-main-400 hover:text-brand-main-100"
               >
-                <X className="w-3.5 h-3.5" />
-              </button>
+                <X className="size-3.5" />
+              </Button>
             </div>
             <div className="flex-1 min-h-0">
               <WorkflowPreviewPanel data={workflowPanelData} />

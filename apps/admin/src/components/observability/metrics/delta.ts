@@ -46,14 +46,13 @@ export function formatDelta(delta: number): string {
 export const DELTA_TONE_CLASS: Record<DeltaTone | 'new', string> = {
   good: 'border-success-border bg-success-surface text-success',
   bad: 'border-danger-border bg-danger-surface text-danger',
-  neutral:
-    'border-white/10 bg-white/5 text-white/45 light:border-black/10 light:bg-black/5 light:text-black/45',
-  new: 'border-white/10 bg-white/5 text-white/45 light:border-black/10 light:bg-black/5 light:text-black/45',
+  neutral: 'border-[var(--es-edge)] bg-[var(--es-control-bg)] text-brand-main-400',
+  new: 'border-[var(--es-edge)] bg-[var(--es-control-bg)] text-brand-main-400',
 }
 
 /** Text-only tone, for deltas inside table cells where a pill is too loud. */
 export const DELTA_TONE_TEXT_CLASS: Record<DeltaTone, string> = {
   good: 'text-success',
   bad: 'text-danger',
-  neutral: 'text-white/40 light:text-black/40',
+  neutral: 'text-brand-main-400',
 }

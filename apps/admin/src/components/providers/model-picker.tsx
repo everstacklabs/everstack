@@ -14,7 +14,7 @@ function ProviderLogo({ provider, className }: { provider: string; className?: s
       <img
         src={asset.value}
         alt={provider}
-        className={cn('object-contain', asset.light && 'brightness-0 invert', className)}
+        className={cn('object-contain', asset.light && 'brightness-0 invert light:invert-0', className)}
       />
     )
   }

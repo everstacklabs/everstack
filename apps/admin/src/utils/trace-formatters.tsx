@@ -429,6 +429,9 @@ export function getProviderAbbrev(provider: string | null | undefined): string {
     baseten: 'BST',
     sambanova: 'SBN',
     chutes: 'CHT',
+    siliconflow: 'SFL',
+    stepfun: 'STP',
+    upstage: 'UPS',
     meta: 'MTA',
     tencent: 'TCT',
   }

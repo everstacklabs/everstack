@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"mime"
 	"path"
@@ -20,10 +21,12 @@ import (
 	"connectrpc.com/connect"
 	"github.com/jmoiron/sqlx"
 	"github.com/lib/pq"
+	"golang.org/x/sync/errgroup"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/everstacklabs/everstack/internal/hosting"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	"github.com/everstacklabs/everstack/internal/storage"
 	hostingpb "github.com/everstacklabs/everstack/pkg/grpc/everstack/hosting/v1"
 )
 
@@ -94,14 +97,22 @@ func (s *Server) PublishSite(ctx context.Context, req *connect.Request[hostingpb
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 
-	access := accessToString(req.Msg.GetAccess())
+	var access string
+	switch req.Msg.GetAccess() {
+	case hostingpb.SiteAccess_SITE_ACCESS_UNSPECIFIED:
+		// Keep the current policy on republish. New sites default to public.
+	case hostingpb.SiteAccess_SITE_ACCESS_PUBLIC, hostingpb.SiteAccess_SITE_ACCESS_NOINDEX:
+		access = accessToString(req.Msg.GetAccess())
+	default:
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid site access"))
+	}
 
 	finalizeToken, err := hosting.NewToken()
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to generate token"))
 	}
 
-	slug, version, err := s.resolveAndRegister(ctx, tenantID, ip, req.Msg.GetSlug(), access, req.Msg.GetSpaFallback(), files, totalBytes, hashToken(finalizeToken))
+	slug, version, err := s.resolveAndRegister(ctx, tenantID, ip, req.Msg.GetSlug(), access, req.Msg.GetSpaFallback(), files, totalBytes, hashToken(finalizeToken), req.Msg.GetCreateOnly())
 	if err != nil {
 		return nil, err
 	}
@@ -140,7 +151,7 @@ type manifestFile struct {
 // can never target an existing slug — the claim flow is the upgrade path)
 // and registers the pending version. Retries absorb generated-slug
 // collisions and concurrent version races. Returns connect errors.
-func (s *Server) resolveAndRegister(ctx context.Context, tenantID, ip, requestedSlug, access string, spa bool, files []manifestFile, totalBytes int64, finalizeTokenHash string) (string, int32, error) {
+func (s *Server) resolveAndRegister(ctx context.Context, tenantID, ip, requestedSlug, access string, spa bool, files []manifestFile, totalBytes int64, finalizeTokenHash string, createOnly bool) (string, int32, error) {
 	slug := strings.ToLower(strings.TrimSpace(requestedSlug))
 	var site *siteRow
 	if slug != "" {
@@ -155,13 +166,22 @@ func (s *Server) resolveAndRegister(ctx context.Context, tenantID, ip, requested
 			if existing.Status == "deleted" || existing.Status == "deleting" {
 				return "", 0, connect.NewError(connect.CodeAlreadyExists, errors.New("slug is retained after deletion and cannot be reused"))
 			}
-			if tenantID == "" || existing.TenantID == nil || *existing.TenantID != tenantID {
+			if createOnly || tenantID == "" || existing.TenantID == nil || *existing.TenantID != tenantID {
 				return "", 0, connect.NewError(connect.CodeAlreadyExists, errors.New("slug already in use"))
 			}
+			if existing.Status != "active" || existing.KillSwitch {
+				return "", 0, connect.NewError(connect.CodeFailedPrecondition, errors.New("site is not active"))
+			}
 			site = existing
+			if access == "" {
+				access = existing.Access
+			}
 		}
 	}
 
+	if access == "" {
+		access = "public"
+	}
 	var version int32
 	var err error
 	for attempt := 0; ; attempt++ {
@@ -233,10 +253,13 @@ func validateManifest(entries []*hostingpb.FileManifestEntry) ([]manifestFile, i
 		}
 
 		sum := strings.ToLower(strings.TrimSpace(e.GetSha256()))
-		if sum != "" && len(sum) != 64 {
+		if _, err := hex.DecodeString(sum); sum != "" && (len(sum) != 64 || err != nil) {
 			return nil, 0, fmt.Errorf("invalid sha256 for %q", p)
 		}
 
+		if err := validateContentType(e.GetContentType()); err != nil {
+			return nil, 0, err
+		}
 		files = append(files, manifestFile{
 			path:        p,
 			sizeBytes:   size,
@@ -255,7 +278,7 @@ func normalizeSitePath(raw string) (string, error) {
 	if p == "" {
 		return "", errors.New("file path is required")
 	}
-	if strings.Contains(p, "\\") || strings.Contains(p, "//") {
+	if strings.HasPrefix(p, "/") || strings.ContainsAny(p, "\x00\r\n") || strings.Contains(p, "\\") || strings.Contains(p, "//") {
 		return "", fmt.Errorf("invalid path %q", raw)
 	}
 	cleaned := path.Clean(p)
@@ -266,6 +289,17 @@ func normalizeSitePath(raw string) (string, error) {
 		return "", fmt.Errorf("path too long: %q", raw)
 	}
 	return cleaned, nil
+}
+
+func validateContentType(value string) error {
+	if value == "" {
+		return nil
+	}
+	media, _, err := mime.ParseMediaType(value)
+	if err != nil || !strings.Contains(media, "/") || strings.ContainsAny(value, "\r\n\x00") || len(value) > 512 {
+		return errors.New("invalid content type")
+	}
+	return nil
 }
 
 func contentTypeFor(p, provided string) string {
@@ -328,6 +362,15 @@ func (s *Server) insertPublish(ctx context.Context, site *siteRow, slug, tenantI
 		// this version is finalized (activateVersion). An abandoned publish
 		// therefore leaves the live site unchanged.
 		siteID = site.ID
+		// Serialize version allocation with rollback and deletion. Any publish
+		// already registered when rollback commits is superseded by it.
+		var active bool
+		if err := tx.GetContext(ctx, &active, `SELECT status='active' AND NOT kill_switch FROM sites WHERE id=$1 AND tenant_id=$2 FOR UPDATE`, siteID, tenantID); err != nil {
+			return 0, err
+		}
+		if !active {
+			return 0, connect.NewError(connect.CodeFailedPrecondition, errors.New("site is not active"))
+		}
 		err = tx.QueryRowContext(ctx,
 			`SELECT COALESCE(MAX(version), 0) + 1 FROM site_versions WHERE site_id = $1`,
 			siteID,
@@ -427,24 +470,15 @@ func (s *Server) FinalizeSite(ctx context.Context, req *connect.Request[hostingp
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to load files: %w", err))
 	}
 
-	// Verify every registered object actually landed in R2 before the
-	// pointer swap. Bounded retry absorbs eventual-consistency lag.
-	var missing []string
-	for i := range files {
-		if err := s.verifyUploaded(ctx, &files[i]); err != nil {
-			missing = append(missing, files[i].Path)
-			if len(missing) >= 10 {
-				break
-			}
-		}
-	}
-	if len(missing) > 0 {
-		return nil, connect.NewError(connect.CodeFailedPrecondition,
-			fmt.Errorf("uploads missing or incomplete for: %s (re-upload and retry finalize)", strings.Join(missing, ", ")))
+	if err := s.verifyFiles(ctx, files); err != nil {
+		return nil, err
 	}
 
 	expiresAt, claimToken, err := s.activateVersion(ctx, site, versionID, version, files)
 	if err != nil {
+		if connect.CodeOf(err) == connect.CodeFailedPrecondition {
+			return nil, err
+		}
 		repairErr := s.repairFailedActivation(ctx, slug)
 		if errors.Is(err, errSiteDeletedDuringActivation) {
 			// Presigned URLs can remain valid for 15 minutes. Keep this pending
@@ -489,33 +523,28 @@ func (s *Server) FinalizeSite(ctx context.Context, req *connect.Request[hostingp
 // The manifest carries the version's own spa/access settings (stored at
 // publish time), so a republish cannot change the live site until it finalizes.
 func (s *Server) activateVersion(ctx context.Context, site *siteRow, versionID string, version int32, files []siteFileRow) (*time.Time, string, error) {
-	return s.activateVersionTx(ctx, site, versionID, version, files, true)
+	var expires *time.Time
+	var token string
+	err := s.withModerationProjectionLock(ctx, site.Slug, func(locked context.Context) error {
+		var err error
+		expires, token, err = s.activateVersionLocked(locked, site, versionID, version, files)
+		return err
+	})
+	return expires, token, err
 }
 
-// activateVersionLocked is used while the caller holds the per-slug session
-// lock. It must not try to take the same advisory lock from its separate DB
-// transaction connection or it would deadlock against its caller.
+// All manifest writes and the durable repair intent share the per-slug lock.
 func (s *Server) activateVersionLocked(ctx context.Context, site *siteRow, versionID string, version int32, files []siteFileRow) (*time.Time, string, error) {
-	return s.activateVersionTx(ctx, site, versionID, version, files, false)
-}
-
-func (s *Server) activateVersionTx(ctx context.Context, site *siteRow, versionID string, version int32, files []siteFileRow, acquireSlugLock bool) (*time.Time, string, error) {
 	slug := site.Slug
 	anonymous := site.TenantID == nil
-
+	if err := s.markManifestWrite(ctx, site.ID); err != nil {
+		return nil, "", err
+	}
 	tx, err := s.db.BeginTxx(ctx, nil)
 	if err != nil {
 		return nil, "", connect.NewError(connect.CodeInternal, fmt.Errorf("finalize failed: %w", err))
 	}
 	defer func() { _ = tx.Rollback() }()
-
-	// Serialize activation for this site across replicas unless the direct
-	// publish path already holds the equivalent session lock.
-	if acquireSlugLock {
-		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, slug); err != nil {
-			return nil, "", connect.NewError(connect.CodeInternal, fmt.Errorf("finalize failed: %w", err))
-		}
-	}
 
 	// Re-read live state under the lock. The version's spa/access are the
 	// source of truth for the manifest.
@@ -528,9 +557,11 @@ func (s *Server) activateVersionTx(ctx context.Context, site *siteRow, versionID
 	var moderationGeneration int64
 	if err := tx.QueryRowContext(ctx, `
 		SELECT s.current_version, v.spa_fallback, v.access, s.expires_at, s.claim_token_hash,
-			s.status, s.moderation_generation
+			CASE WHEN s.status <> 'active' THEN s.status
+			     WHEN s.kill_switch OR v.status <> 'pending' OR v.retire_requested_at IS NOT NULL THEN 'blocked'
+			     ELSE s.status END, s.moderation_generation
 		FROM site_versions v JOIN sites s ON s.id = v.site_id
-		WHERE v.id = $1`, versionID,
+		WHERE v.id = $1 FOR UPDATE OF s, v`, versionID,
 	).Scan(&curVersion, &spa, &access, &existingExpiry, &existingClaimHash, &desiredStatus, &moderationGeneration); err != nil {
 		return nil, "", connect.NewError(connect.CodeInternal, fmt.Errorf("finalize failed: %w", err))
 	}
@@ -538,11 +569,12 @@ func (s *Server) activateVersionTx(ctx context.Context, site *siteRow, versionID
 		return nil, "", errSiteDeletedDuringActivation
 	}
 
-	// Stale finalize: a newer version is already live. Skip the manifest
-	// PUT and DB bump so the edge is never regressed; report the current
-	// live expiry so the caller still gets a coherent response.
+	// An out-of-order deploy must not report a version as live when it lost.
 	if curVersion != nil && version <= *curVersion {
-		return existingExpiry, "", nil
+		return nil, "", connect.NewError(connect.CodeFailedPrecondition, errors.New("this deployment has already been activated or superseded"))
+	}
+	if desiredStatus != "active" {
+		return nil, "", connect.NewError(connect.CodeFailedPrecondition, errors.New("site is not active"))
 	}
 
 	var expiresAt *time.Time
@@ -592,7 +624,7 @@ func (s *Server) activateVersionTx(ctx context.Context, site *siteRow, versionID
 	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE sites SET
-			current_version = $2,
+			current_version = $2, manifest_repair_at = NULL,
 			manifest_key = $3,
 			spa_fallback = $4,
 			access = $5,
@@ -617,6 +649,34 @@ func (s *Server) activateVersionTx(ctx context.Context, site *siteRow, versionID
 	return expiresAt, claimToken, nil
 }
 
+func (s *Server) verifyFiles(ctx context.Context, files []siteFileRow) error {
+	// Bound object-store concurrency even for a 2,000-file deployment.
+	if len(files) == 0 {
+		return connect.NewError(connect.CodeFailedPrecondition, errors.New("no registered uploads"))
+	}
+	group, verifyCtx := errgroup.WithContext(ctx)
+	group.SetLimit(8)
+	for i := range files {
+		if verifyCtx.Err() != nil {
+			break
+		}
+		group.Go(func() error {
+			if err := s.verifyUploaded(verifyCtx, &files[i]); err != nil {
+				return fmt.Errorf("upload missing or invalid for %q", files[i].Path)
+			}
+			return nil
+		})
+	}
+	if err := group.Wait(); err != nil {
+		return connect.NewError(connect.CodeFailedPrecondition, err)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	return nil
+}
+
 func (s *Server) verifyUploaded(ctx context.Context, f *siteFileRow) error {
 	var lastErr error
 	for attempt := 0; attempt < 3; attempt++ {
@@ -626,6 +686,30 @@ func (s *Server) verifyUploaded(ctx context.Context, f *siteFileRow) error {
 				return ctx.Err()
 			case <-time.After(250 * time.Millisecond):
 			}
+		}
+		if f.SHA256 != nil && *f.SHA256 != "" {
+			reader, ok := s.store.(interface {
+				Get(context.Context, string, string) (*storage.ObjectReader, error)
+			})
+			if !ok {
+				return errors.New("object reader unavailable")
+			}
+			obj, err := reader.Get(ctx, s.cfg.Bucket, f.R2Key)
+			if err != nil {
+				lastErr = err
+				continue
+			}
+			digest := sha256.New()
+			n, err := io.Copy(digest, io.LimitReader(obj.Body, f.SizeBytes+1))
+			_ = obj.Body.Close()
+			if err != nil {
+				lastErr = err
+				continue
+			}
+			if n != f.SizeBytes || hex.EncodeToString(digest.Sum(nil)) != *f.SHA256 {
+				return errors.New("size or digest mismatch")
+			}
+			return nil
 		}
 		size, _, err := s.store.Head(ctx, s.cfg.Bucket, f.R2Key)
 		if err != nil {
@@ -653,6 +737,9 @@ func (s *Server) buildManifest(site *siteRow, version int32, files []siteFileRow
 		NoIndex:              anonymous || site.Access == "noindex",
 		ExpiresAt:            expiresAt,
 		Files:                make(map[string]hosting.ManifestEntry, len(files)),
+	}
+	if site.KillSwitch && m.Status == "active" {
+		m.Status = "disabled"
 	}
 	if m.Status == "" {
 		m.Status = "active"
@@ -758,25 +845,40 @@ func (s *Server) UpdateSite(ctx context.Context, req *connect.Request[hostingpb.
 			current.Access = accessToString(req.Msg.GetAccess())
 		}
 
-		if _, err := s.db.ExecContext(lockCtx,
-			`UPDATE sites SET spa_fallback = $2, access = $3, updated_at = NOW() WHERE id = $1 AND status NOT IN ('deleted', 'deleting')`,
-			current.ID, current.SPAFallback, current.Access,
-		); err != nil {
+		if current.CurrentVersion != nil {
+			if err := s.markManifestWrite(lockCtx, current.ID); err != nil {
+				return err
+			}
+		}
+		tx, err := s.db.BeginTxx(lockCtx, nil)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = tx.Rollback() }()
+		result, err := tx.ExecContext(lockCtx,
+			`UPDATE sites SET spa_fallback = $2, access = $3, updated_at = NOW(), manifest_repair_at = NULL WHERE id = $1 AND status NOT IN ('deleted', 'deleting')`,
+			current.ID, current.SPAFallback, current.Access)
+		if err != nil {
 			return fmt.Errorf("update site settings: %w", err)
 		}
-
-		// Settings live in the manifest. Serialize this PUT with finalize,
-		// claim, delete, and moderation so it cannot regress their projection.
+		if n, err := result.RowsAffected(); err != nil || n != 1 {
+			return errors.New("site is no longer available")
+		}
 		if current.CurrentVersion != nil {
-			if err := s.rewriteManifest(lockCtx, current); err != nil {
-				slog.Warn("hosting: manifest rewrite failed", "slug", current.Slug, "error", err)
-			} else {
-				manifestRewritten = true
+			if err := s.rewriteManifestWith(lockCtx, tx, current); err != nil {
+				return connect.NewError(connect.CodeUnavailable, errors.New("could not publish site settings, retry the update"))
 			}
+			manifestRewritten = true
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("commit settings: %w", err)
 		}
 		site = current
 		return nil
 	}); err != nil {
+		if manifestRewritten {
+			err = errors.Join(err, s.repairFailedActivation(ctx, ownedSite.Slug))
+		}
 		var connectErr *connect.Error
 		if errors.As(err, &connectErr) {
 			return nil, connectErr
