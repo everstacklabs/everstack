@@ -38,7 +38,6 @@ import { HelpMenu } from '../sidebar/help-menu'
 import { ExpandedSidebar, RailSidebar } from './sidebar'
 import { AskPalette } from './ask-palette'
 import { SidebarResizer } from './sidebar-resizer'
-import { pageIsOn } from './products'
 import { useConsoleNav, type ConsoleNav } from './use-console-nav'
 import { PanelFrame } from './floating-panel'
 import { sandboxPages, SandboxSwitcherTarget } from '@/components/deployments/sandbox/sandbox-switcher'
@@ -404,9 +403,9 @@ function FrameTabs({
             activeOptions={{ exact: true }}
             data-tab-on={tab.on || undefined}
             className={cn(
-              'relative flex items-center gap-1.5 whitespace-nowrap pb-3 pt-3.5 text-sm outline-none transition-colors focus-visible:text-brand-main-50',
+              'relative flex items-center gap-1.5 whitespace-nowrap pb-3 pt-3.5 text-sm font-medium outline-none transition-colors focus-visible:text-brand-main-50',
               tab.on
-                ? 'font-medium text-brand-main-50'
+                ? 'text-brand-main-50'
                 : 'text-brand-main-300 hover:text-brand-main-50 light:text-brand-main-450',
             )}
           >
@@ -438,9 +437,7 @@ function ProductTabs({
     href: page.href,
     label: page.label,
     badge: page.badge,
-    on:
-      nav.page?.href === page.href ||
-      (!nav.page && pageIsOn(page, nav.pathname)),
+    on: nav.tab?.href === page.href,
   }))
   return (
     <FrameTabs

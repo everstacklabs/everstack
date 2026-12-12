@@ -426,6 +426,34 @@ export function activePage(
   return best ?? UNLISTED_PRODUCT_PAGES.find((page) => pageIsOn(page, pathname)) ?? null
 }
 
+/** Unlisted pages select their visible parent without changing feature gates. */
+export function activeTab(product: Product | null, pathname: string): ProductPage | null {
+  if (!product) return null
+  const direct = product.pages.filter((page) => pageIsOn(page, pathname))
+    .sort((a, b) => strip(b.href).length - strip(a.href).length)[0]
+  if (direct) return direct
+  const parents: Array<[string, string[]]> = [
+    ['/deployments/troopers', ['/deployments/agents']],
+    ['/settings/team', ['/settings/members']],
+    ['/vault/config', ['/gateway/config']],
+    ['/gateway/guardrails', ['/gateway/config']],
+    ['/settings/catalog', ['/settings/general']],
+    ['/settings/domain', ['/settings/general']],
+    ['/evaluations/prompt-partials', ['/evaluations/prompts-library', '/evaluations/playgrounds']],
+    ['/evaluations/prompts-library', ['/evaluations/playgrounds']],
+    ['/evaluations/playground', ['/evaluations/playgrounds']],
+  ]
+  for (const [prefix, hrefs] of parents) {
+    if (pathname === prefix || pathname.startsWith(`${prefix}/`)) {
+      for (const href of hrefs) {
+        const page = product.pages.find((page) => page.href === href)
+        if (page) return page
+      }
+    }
+  }
+  return null
+}
+
 /** Studio's canvas pages, which collapse the sidebar and keep their own toolbar. */
 export function isStudioEditor(pathname: string): boolean {
   return /^\/deployments\/studio\/(?!$).+/.test(pathname)

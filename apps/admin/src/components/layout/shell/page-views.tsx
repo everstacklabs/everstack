@@ -18,7 +18,7 @@ import { SlidingMark } from './sliding-tabs'
 
 /** A text tab: see PageViews. */
 export const VIEW_TAB =
-  'relative inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-[13px] text-brand-main-400 outline-none transition-colors hover:text-brand-main-100 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] aria-selected:text-brand-main-50'
+  'relative inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-[13px] font-medium text-brand-main-400 outline-none transition-colors hover:text-brand-main-100 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] aria-selected:text-brand-main-50'
 
 /** The tab the arrow keys move to, or null for a key the tabs ignore. */
 export function tabKeyTarget(key: string, index: number, count: number): number | null {

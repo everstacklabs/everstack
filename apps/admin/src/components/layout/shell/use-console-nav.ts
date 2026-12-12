@@ -12,6 +12,7 @@ import {
 } from '@/hooks/license/use-license-status'
 import {
   activePage,
+  activeTab,
   agentInPath,
   sandboxInPath,
   buildProducts,
@@ -127,6 +128,7 @@ export function useConsoleNav() {
     settings,
     current,
     page,
+    tab: activeTab(current, pathname),
     agentId: agentInPath(pathname),
     sandboxId: sandboxInPath(pathname),
     studioEditor: isStudioEditor(pathname),
