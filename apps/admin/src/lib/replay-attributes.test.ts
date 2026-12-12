@@ -23,6 +23,7 @@ const ALLOWED: Allowed[] = [
   { file: 'components/onboarding/map/rail.tsx', attribute: 'aria-label', expression: 'label', reason: 'static track name or coding-agent kit label' },
   { file: 'components/onboarding/map/step-actions.tsx', attribute: 'href', expression: '`/deployments/sandboxes/${encodeURIComponent(sandbox.id)}`', reason: 'same-origin sandbox path with a generated resource id only' },
   { file: 'components/observability/alerts/destination-sheet.tsx', attribute: 'href', expression: 'provider.setup', reason: 'provider documentation URL from the static alert destination catalog' },
+  { file: 'components/settings/integrations/add-destination-panel.tsx', attribute: 'href', expression: 'provider.setup', reason: 'provider documentation URL from the static alert destination catalog' },
   { file: 'components/providers/model-picker.tsx', attribute: 'alt', expression: 'provider', reason: PROVIDER },
   { file: 'components/gateway/config/load-balancer-form.tsx', attribute: 'alt', expression: 'provider', reason: PROVIDER },
   { file: 'components/providers/provider-icon.tsx', attribute: 'alt', expression: '`${providerName} logo`', reason: PROVIDER },
