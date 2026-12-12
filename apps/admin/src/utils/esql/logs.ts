@@ -110,3 +110,13 @@ export function compileLogQuery(query: EsqlQuery) {
     const predicates = query.nodes.map(compileNode)
     return (log: RequestLog) => predicates.every(matches => matches(log))
 }
+
+// Only narrow on positive predicates over raw event fields. Free text can
+// also match derived status, formatted payloads and tenant custom columns.
+export function logSearchTerm(query: EsqlQuery): string | undefined {
+    for (const node of query.nodes) {
+        if (node.kind !== 'predicate' || node.op === '!=') continue
+        if (['correlation', 'trace', 'span', 'provider', 'command', 'event'].includes(node.field))
+            return String(node.value)
+    }
+}

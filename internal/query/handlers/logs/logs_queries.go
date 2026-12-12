@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/everstacklabs/everstack/internal/query"
+	"github.com/google/uuid"
 )
 
 // CustomAttrColumn is one user-defined attribute-sourced log column. The
@@ -20,9 +20,11 @@ type CustomAttrColumn struct {
 // ListLogsQuery retrieves gateway request logs from ClickHouse OTEL logs
 type ListLogsQuery struct {
 	query.BaseQuery
-	From   time.Time `json:"from,omitempty"`
-	To     time.Time `json:"to,omitempty"`
-	Offset int       `json:"offset,omitempty"`
+	From        time.Time `json:"from,omitempty"`
+	To          time.Time `json:"to,omitempty"`
+	Offset      int       `json:"offset,omitempty"`
+	ActiveSince time.Time `json:"active_since,omitempty"`
+	Search      string    `json:"search,omitempty"`
 
 	// CustomAttrColumns are tenant-defined columns sourced from a LogAttributes
 	// key. Projected as a map column in the list query and resolved into the

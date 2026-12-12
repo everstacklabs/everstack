@@ -1,6 +1,6 @@
 import type { RequestLog } from '@everstack/proto/everstack/logs/v1/logs_pb'
 import { describe, expect, it } from 'vitest'
-import { compileLogQuery, LOG_EXAMPLES, logQuerySource, parseLogEsql } from './logs'
+import { compileLogQuery, logSearchTerm, LOG_EXAMPLES, logQuerySource, parseLogEsql } from './logs'
 import { serializeEsql } from './serialize'
 
 const log: RequestLog = {
@@ -43,4 +43,15 @@ describe('Logs ESQL', () => {
         expect(matches({ ...log, status: 'error', requestText: query })).toBe(true)
         expect(matches({ ...log, status: 'success', requestText: query })).toBe(false)
     })
+})
+
+it.each([
+    ['failed provider:openai duration>2s', 'openai'],
+    ['provider!=openai trace:abcdef', 'abcdef'],
+    ['status:error @region:eu', undefined],
+    ['success', undefined],
+] as const)('only sends safe search terms for %s', (source, term) => {
+    const parsed = parseLogEsql(source)
+    if (!parsed.ok) throw new Error(parsed.errors.join(', '))
+    expect(logSearchTerm(parsed.query)).toBe(term)
 })
