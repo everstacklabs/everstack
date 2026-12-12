@@ -218,6 +218,7 @@ func (s *Server) ListTraces(
 		"", // userID
 		"", // traceID for tracking
 	)
+	listQuery.ExcludeOperational = !includeOperational
 	listQuery.Limit = limit
 	listQuery.Offset = offset
 	listQuery.CustomAttrColumns = ccAttrCols
@@ -265,8 +266,10 @@ func (s *Server) ListTraces(
 		response, ok := result.(*query.Response)
 		if !ok {
 			logger.WithFields("result_type", result).Error("invalid result type from ListTracesQuery")
+			return connect.NewError(connect.CodeInternal, errors.New("invalid trace query response"))
 		} else if traces, ok := response.Data.([]query.TraceReadModel); !ok {
 			logger.WithFields("result_type", response.Data).Error("invalid data type in query response")
+			return connect.NewError(connect.CodeInternal, errors.New("invalid trace query response"))
 		} else {
 			logger.WithFields("trace_count", len(traces)).Debug("sending initial traces batch to client")
 			ccScores := s.scoresByTraceForPage(ctx, traces, ccDefs)
@@ -297,6 +300,7 @@ func (s *Server) ListTraces(
 			return connect.NewError(connect.CodeInvalidArgument, err)
 		}
 		logger.WithError(err).Error("failed to fetch initial traces")
+		return connect.NewError(connect.CodeInternal, errors.New("could not load traces"))
 	}
 
 	// Tail loop: poll every 1s for new traces (matching batch timeout)
@@ -314,86 +318,55 @@ func (s *Server) ListTraces(
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
-			// Keep buffer size manageable
-			if len(sent) > 500 {
-				// Clear half the oldest entries
-				count := 0
-				for k := range sent {
-					delete(sent, k)
-					count++
-					if count >= 250 {
-						break
+			// Preserve all filters and aggregate over the original range. Freeze
+			// the upper bound while draining the pages of this activity window.
+			tail := *listQuery
+			tail.EndTime = time.Now()
+			tail.ActiveSince = tail.EndTime.Add(-time.Minute)
+			tail.Limit = 500
+			next := make(map[string]uint64)
+			for ; ctx.Err() == nil; tail.Offset += tail.Limit {
+				result, err := sys.QueryBus.Execute(ctx, &tail)
+				if err != nil {
+					if ctx.Err() != nil {
+						return nil
+					}
+					return connect.NewError(connect.CodeInternal, errors.New("could not refresh traces"))
+				}
+				response, ok := result.(*query.Response)
+				if !ok || response == nil {
+					return connect.NewError(connect.CodeInternal, errors.New("invalid trace query response"))
+				}
+				traces, ok := response.Data.([]query.TraceReadModel)
+				if !ok {
+					return connect.NewError(connect.CodeInternal, errors.New("invalid trace query response"))
+				}
+
+				ccScores := s.scoresByTraceForPage(ctx, traces, ccDefs)
+				for _, trace := range traces {
+					id := trace.TraceID
+					if id == "" {
+						continue
+					}
+					fp := traceFingerprint(&trace)
+					next[id] = fp
+					if prev, ok := sent[id]; ok && prev == fp {
+						continue
+					}
+					pbTrace := toProtoTrace(&trace)
+					if pbTrace.IsOperational && !includeOperational {
+						continue
+					}
+					resolveCustomColumns(ccDefs, pbTrace, ccScores[id])
+					if err := stream.Send(pbTrace); err != nil {
+						return err
 					}
 				}
-			}
-
-			// Aggregate over the SAME range as the initial batch, restricted to
-			// traces touched in the last 60s. Passing the 60s mark as the range
-			// start instead would re-aggregate long-running traces over only
-			// their most recent spans, so a live row's span count and duration
-			// would shrink on every tick. See ListTracesQuery.ActiveSince.
-			correlationID := req.Msg.GetCorrelationId()
-			tailQuery := traceshandler.NewListTracesQuery(
-				contextkeys.GetTenantID(ctx),
-				from,
-				time.Time{}, // no 'to' for live mode
-				req.Msg.GetModel(),
-				req.Msg.GetProvider(),
-				req.Msg.GetStatusCode(),
-				correlationID,
-				"",
-				"",
-			)
-			tailQuery.Limit = 100
-			tailQuery.ActiveSince = time.Now().Add(-60 * time.Second)
-			tailQuery.CustomAttrColumns = ccAttrCols
-			tailQuery.SemanticMappings = semMappings
-			tailQuery.ClassificationRules = classRules
-			applyTraceFilterClauses(tailQuery, req.Msg.GetFilters())
-
-			result, err := sys.QueryBus.Execute(ctx, tailQuery)
-			if err != nil {
-				if len(req.Msg.GetFilters()) > 0 {
-					return connect.NewError(connect.CodeInvalidArgument, err)
+				if len(traces) < tail.Limit {
+					break
 				}
-				continue
 			}
-
-			response, ok := result.(*query.Response)
-			if !ok {
-				continue
-			}
-
-			traces, ok := response.Data.([]query.TraceReadModel)
-			if !ok {
-				continue
-			}
-
-			ccScores := s.scoresByTraceForPage(ctx, traces, ccDefs)
-
-			for _, trace := range traces {
-				if trace.TraceID == "" {
-					continue
-				}
-
-				// Skip only if nothing about the trace has changed since we
-				// last sent it. The client upserts by trace id, so a re-send is
-				// an update of the existing row, not a duplicate.
-				fp := traceFingerprint(&trace)
-				if prev, ok := sent[trace.TraceID]; ok && prev == fp {
-					continue
-				}
-
-				pbTrace := toProtoTrace(&trace)
-				if pbTrace.IsOperational && !includeOperational {
-					continue
-				}
-				resolveCustomColumns(ccDefs, pbTrace, ccScores[trace.TraceID])
-				if err := stream.Send(pbTrace); err != nil {
-					return err
-				}
-				sent[trace.TraceID] = fp
-			}
+			sent = next
 		}
 	}
 }

@@ -95,13 +95,13 @@ func TestClauseCompilerFields(t *testing.T) {
 		{
 			name:          "tokens total numeric",
 			clause:        TraceFilterClause{Scope: ScopeAny, Field: "tokens.total", Op: OpGte, Value: "42"},
-			wantCondition: wantAny(fmt.Sprintf("toInt64OrZero(%s) >= ?", totalTokensSQL())),
+			wantCondition: wantAny(fmt.Sprintf("%s >= ?", totalTokensSQL())),
 			wantArgs:      []any{tenantID, tenantID, int64(42)},
 		},
 		{
 			name:          "tokens alias numeric",
 			clause:        TraceFilterClause{Scope: ScopeAny, Field: "tokens", Op: OpLt, Value: "100"},
-			wantCondition: wantAny(fmt.Sprintf("toInt64OrZero(%s) < ?", totalTokensSQL())),
+			wantCondition: wantAny(fmt.Sprintf("%s < ?", totalTokensSQL())),
 			wantArgs:      []any{tenantID, tenantID, int64(100)},
 		},
 	}
@@ -315,7 +315,7 @@ func TestClauseCompilerBespokeFields(t *testing.T) {
 		{
 			name:          "ttft numeric",
 			clause:        TraceFilterClause{Scope: ScopeAny, Field: "ttft", Op: OpGt, Value: "5000"},
-			wantCondition: wantAny(fmt.Sprintf("toInt64OrZero(%s) > ?", ttftSQL())),
+			wantCondition: wantAny(fmt.Sprintf("toInt64OrNull(%s) > ?", ttftSQL())),
 			wantArgs:      []any{tenantID, tenantID, int64(5000)},
 		},
 	}

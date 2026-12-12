@@ -18,13 +18,15 @@ const (
 type ClauseOp string
 
 const (
-	OpEq     ClauseOp = "="
-	OpNe     ClauseOp = "!="
-	OpGt     ClauseOp = ">"
-	OpGte    ClauseOp = ">="
-	OpLt     ClauseOp = "<"
-	OpLte    ClauseOp = "<="
-	OpExists ClauseOp = "exists"
+	OpEq        ClauseOp = "="
+	OpNe        ClauseOp = "!="
+	OpGt        ClauseOp = ">"
+	OpGte       ClauseOp = ">="
+	OpLt        ClauseOp = "<"
+	OpLte       ClauseOp = "<="
+	OpExists    ClauseOp = "exists"
+	OpNotExists ClauseOp = "!exists"
+	OpContains  ClauseOp = "contains"
 )
 
 type TraceFilterClause struct {
@@ -47,6 +49,13 @@ const metadataFieldPrefix = "metadata."
 // compileClauses turns span-scoped trace filter clauses into trace-membership
 // subqueries. Every subquery is tenant-scoped independently.
 func compileClauses(clauses []TraceFilterClause, tenantID string) (conditions []string, args []any, err error) {
+	tenantClause, tenantArgs := tenantBridgeFilter(tenantID)
+	return compileClausesInRange(clauses, tenantClause, tenantArgs)
+}
+
+// Restrict membership to the same tenant and time range as the outer query.
+// An older span outside the selected window must not satisfy a filter.
+func compileClausesInRange(clauses []TraceFilterClause, window string, windowArgs []any) (conditions []string, args []any, err error) {
 	conditions = make([]string, 0, len(clauses))
 	args = make([]any, 0, len(clauses)*3)
 
@@ -56,23 +65,27 @@ func compileClauses(clauses []TraceFilterClause, tenantID string) (conditions []
 			return nil, nil, err
 		}
 
+		membership := "IN"
+		if clause.Op == OpNotExists {
+			membership = "NOT IN"
+			clause.Op = OpExists
+		}
 		predicate, predicateArgs, err := compileClausePredicate(clause)
 		if err != nil {
 			return nil, nil, err
 		}
 
-		tenantClause, tenantArgs := tenantBridgeFilter(tenantID)
-		subqueryParts := []string{tenantClause}
+		subqueryParts := []string{window}
 		if scope == ScopeRoot {
 			subqueryParts = append(subqueryParts, "ParentSpanId = ''")
 		}
 		subqueryParts = append(subqueryParts, predicate)
 
 		conditions = append(conditions, fmt.Sprintf(
-			"TraceId IN (SELECT DISTINCT TraceId FROM otel_traces WHERE %s)",
+			"TraceId %s (SELECT DISTINCT TraceId FROM otel_traces WHERE %s)", membership,
 			strings.Join(subqueryParts, " AND "),
 		))
-		args = append(args, tenantArgs...)
+		args = append(args, windowArgs...)
 		args = append(args, predicateArgs...)
 	}
 
@@ -109,11 +122,17 @@ func compileClausePredicate(clause TraceFilterClause) (string, []any, error) {
 	// attribute presence): "tool.error exists" means a tool call failed.
 	if clause.Op == OpExists {
 		switch clause.Field {
+		case "fallback.attempt":
+			return "(SpanAttributes['fallback.attempt'] != '' OR toInt64OrZero(SpanAttributes['fallback.attempts']) > 0)", nil, nil
 		case "tool.error":
 			return toolErrorExistsSQL(), nil, nil
 		case "cache.hit":
 			return cacheHitExistsSQL(), nil, nil
 		}
+	}
+
+	if clause.Field == "output" && clause.Op == OpContains {
+		return "positionCaseInsensitiveUTF8(" + traceOutputSQL() + ", ?) > 0", []any{clause.Value}, nil
 	}
 
 	expr, kind, err := traceClauseFieldExpr(clause.Field)
@@ -141,7 +160,7 @@ func compileClausePredicate(clause TraceFilterClause) (string, []any, error) {
 		if err != nil {
 			return "", nil, fmt.Errorf("numeric trace filter field %q requires an integer value: %w", clause.Field, err)
 		}
-		return fmt.Sprintf("toInt64OrZero(%s) %s ?", expr, sqlOp), []any{value}, nil
+		return fmt.Sprintf("%s %s ?", expr, sqlOp), []any{value}, nil
 	case clauseFieldStatus:
 		predicate, err := statusCodePredicate(expr, clause.Op, clause.Value)
 		if err != nil {
@@ -173,6 +192,8 @@ func compileMetadataClausePredicate(clause TraceFilterClause) (string, []any, er
 
 func traceClauseFieldExpr(field string) (string, clauseFieldKind, error) {
 	switch field {
+	case "output":
+		return traceOutputSQL(), clauseFieldString, nil
 	case "trace":
 		return "TraceId", clauseFieldString, nil
 	case "agent":
@@ -196,7 +217,7 @@ func traceClauseFieldExpr(field string) (string, clauseFieldKind, error) {
 	case "tokens", "tokens.total":
 		return totalTokensSQL(), clauseFieldNumber, nil
 	case "ttft":
-		return ttftSQL(), clauseFieldNumber, nil
+		return "toInt64OrNull(" + ttftSQL() + ")", clauseFieldNumber, nil
 	default:
 		return "", 0, fmt.Errorf("unknown trace filter field %q", field)
 	}

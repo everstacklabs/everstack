@@ -26,7 +26,7 @@ func TestLinkedTracesFilterTheReturnedRootPreferredIdentity(t *testing.T) {
 		rootPreferred(sessionSQL()) + " as session_id",
 		rootPreferred(userSQL()) + " as user_id",
 		"GROUP BY TraceId\n\t\tHAVING " + rootPreferred(userSQL()) + " = ? AND " + rootPreferred(sessionSQL()) + " = ?",
-		"Timestamp >= ? AND Timestamp <= ?",
+		"Timestamp >= fromUnixTimestamp64Nano(?) AND Timestamp <= fromUnixTimestamp64Nano(?)",
 	} {
 		if !strings.Contains(sql, fragment) {
 			t.Fatalf("missing %q in:\n%s", fragment, sql)
@@ -42,7 +42,7 @@ func TestLinkedTracesFilterTheReturnedRootPreferredIdentity(t *testing.T) {
 		t.Fatalf("unexpected raw read or interpolated identity:\n%s", sql)
 	}
 	want := []interface{}{
-		"tenant-a", "tenant-a", from, to,
+		"tenant-a", "tenant-a", from.UnixNano(), to.UnixNano(),
 		"tenant-a", "tenant-a", q.FilterUserID,
 		"tenant-a", "tenant-a", q.FilterSessionID,
 		q.FilterUserID, q.FilterSessionID, 2, 4,

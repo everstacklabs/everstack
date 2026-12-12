@@ -11,20 +11,17 @@ import { LogsSummary } from '@/components/logs/logs-summary'
 import { EsqlFilterBar, useEsqlQuery } from '@/components/common/esql-filter-bar'
 import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { useNow, useTimelinePreference } from '@/hooks/use-timeline-preference'
-import {
-  TIME_RANGE_LABELS,
-  calculateTimeRange,
-  shouldBeLiveMode,
-} from '@/lib/time-ranges'
+import { TIME_RANGE_LABELS } from '@/lib/time-ranges'
 import { ui } from '@everstack/ui'
-import { safeBigIntToNumber } from '@/utils/trace-formatters'
+import { timestampMs, useObservabilityRange } from '@/hooks/use-observability-range'
 
 const { TooltipProvider } = ui
 import { z } from 'zod'
 import type { TimeRangePreset } from '@/stores/logs-store'
 import { timestampFromDate, create } from '@everstack/client'
 import { ListTracesRequestSchema } from '@everstack/proto/everstack/traces/v1/traces_service_pb'
-import { compileToClauses, parseEsql, type PresetId } from '@/utils/esql'
+import { traceListFilters } from '@/utils/esql/list-filters'
+import type { PresetId } from '@/utils/esql'
 import { useStreamingQuery } from '@/hooks/use-streaming-query'
 import { useInstanceHasData } from '@/hooks/use-instance-has-data'
 
@@ -33,11 +30,7 @@ const PAGE_SIZE = 100
 const QUICK_FILTERS: PresetId[] = ['failed', 'slow', 'expensive', 'tool_error']
 
 function traceMs(trace: Trace): number {
-  const ts = trace.startTime
-  if (!ts) return 0
-  const seconds =
-    typeof ts.seconds === 'bigint' ? safeBigIntToNumber(ts.seconds) : Number(ts.seconds || 0)
-  return seconds * 1000 + Math.floor(Number(ts.nanos || 0) / 1_000_000)
+  return timestampMs(trace.startTime)
 }
 
 function money(v: number): string {
@@ -90,21 +83,6 @@ export const Route = createFileRoute('/observability/traces')({
   validateSearch: tracesSearchSchema,
 })
 
-/** Tier-2 span clauses parsed from the canonical ESQL `?q=` param. */
-function esqlSpanClauses(
-  q: string | undefined,
-): { scope: string; field: string; op: string; value: string }[] {
-  if (!q) return []
-  const parsed = parseEsql(q)
-  if (!parsed.ok) return []
-  return compileToClauses(parsed.query).clauses.map((c) => ({
-    scope: c.scope,
-    field: c.field,
-    op: c.op,
-    value: c.value,
-  }))
-}
-
 function Traces() {
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
@@ -113,144 +91,14 @@ function Traces() {
   const timeRange = (search.range ||
     (search.from && search.to ? 'custom' : '15m')) as TimeRangePreset
 
-  // Calculate custom range
-  const customRange = useMemo(() => {
-    if (search.from && search.to) {
-      return {
-        start: new Date(search.from),
-        end: new Date(search.to),
-      }
-    }
-    return null
-  }, [search.from, search.to])
-
-  // Auto-switch between live and paused mode based on time range
-  // Only auto-switch when time range changes, not when user manually toggles
-  const prevTimeRangeRef = useRef(timeRange)
-  const prevCustomRangeRef = useRef(customRange)
-
-  useEffect(() => {
-    // Check if time range actually changed (not just mode toggle)
-    const timeRangeChanged = prevTimeRangeRef.current !== timeRange
-    const customRangeChanged =
-      JSON.stringify(prevCustomRangeRef.current) !== JSON.stringify(customRange)
-
-    if (timeRangeChanged || customRangeChanged) {
-      const shouldBeLive = shouldBeLiveMode(timeRange, customRange)
-
-      // Only navigate if there's a mismatch
-      if (isLiveMode !== shouldBeLive) {
-        navigate({
-          search: (prev) => ({
-            ...prev,
-            live: shouldBeLive ? 'true' : 'false',
-          }),
-          replace: true, // Use replace to avoid cluttering history
-        })
-      }
-
-      // Update refs
-      prevTimeRangeRef.current = timeRange
-      prevCustomRangeRef.current = customRange
-    }
-  }, [timeRange, customRange, isLiveMode, navigate])
-
-  // Real-time current time state for live mode (only for client-side filtering/display)
-  const [currentTime, setCurrentTime] = useState(() => new Date())
-
-  // Calculate stable time range for query key - for presets, round to nearest minute to ensure cache stability
-  // This should NOT change in live mode to prevent query key changes and cancellations
-  const { stableFrom, stableTo } = useMemo(() => {
-    if (customRange) {
-      // Custom range: use exact timestamps from URL
-      return {
-        stableFrom: customRange.start.toISOString(),
-        stableTo: customRange.end.toISOString(),
-      }
-    }
-
-    // Preset range: round to nearest minute for cache stability across route switches
-    const now = new Date()
-    now.setSeconds(0, 0) // Round to minute
-    const result = calculateTimeRange(timeRange, null)
-
-    return {
-      stableFrom: result.from,
-      stableTo: now.toISOString(), // Use rounded 'now' for consistent cache key
-    }
-  }, [timeRange, customRange])
-
-  // Calculate dynamic time range for client-side filtering (uses currentTime in live mode)
-  const { from, to } = useMemo(() => {
-    if (customRange) {
-      // Custom range: use exact timestamps from URL, or current time if live mode
-      if (isLiveMode) {
-        return {
-          from: customRange.start.toISOString(),
-          to: currentTime.toISOString(),
-        }
-      }
-      return {
-        from: customRange.start.toISOString(),
-        to: customRange.end.toISOString(),
-      }
-    }
-
-    // Preset range: use current time if live mode, otherwise calculate
-    const now = isLiveMode ? currentTime : new Date()
-    now.setSeconds(0, 0) // Round to minute
-    const result = calculateTimeRange(timeRange, null)
-
-    return {
-      from: result.from,
-      to: now.toISOString(),
-    }
-  }, [timeRange, customRange, isLiveMode, currentTime])
-
-  // Check if instance has any historical data (for empty state messaging)
-  const { hasInstanceData } = useInstanceHasData('traces')
-
-  // Use streaming query hook
-  // Use stableFrom/stableTo for query key to prevent cancellations in live mode
-  // Memoize filter params for stable query key
-  const filterParams = useMemo(
-    () => ({
-      statusCode: search.statusCode,
-      model: search.model,
-      provider: search.provider,
-      userId: search.userId,
-      sessionId: search.sessionId,
-      threadId: search.threadId,
-      query: search.query,
-      environment: search.environment,
-      tags: search.tags,
-      metadata: search.metadata,
-      minCost: search.minCost,
-      maxCost: search.maxCost,
-      minDuration: search.minDuration,
-      maxDuration: search.maxDuration,
-      showOperational: search.showOperational,
-      q: search.q,
-    }),
-    [
-      search.q,
-      search.statusCode,
-      search.model,
-      search.provider,
-      search.userId,
-      search.sessionId,
-      search.threadId,
-      search.query,
-      search.environment,
-      search.tags,
-      search.metadata,
-      search.minCost,
-      search.maxCost,
-      search.minDuration,
-      search.maxDuration,
-      search.showOperational,
-    ],
+  const { stableFrom, stableTo, from, to, refresh } = useObservabilityRange(
+    timeRange,
+    isLiveMode,
+    search.from,
+    search.to,
   )
+  const { hasInstanceData } = useInstanceHasData('traces')
+  const filterParams = useMemo(() => traceListFilters(search), [search])
 
   const {
     data: traces = [],
@@ -259,6 +107,7 @@ function Traces() {
     error,
     refetch,
     fetchNextPage,
+    pageError,
     hasMore,
     isFetchingMore,
   } = useStreamingQuery<Trace>({
@@ -270,55 +119,21 @@ function Traces() {
     pageSize: PAGE_SIZE,
     queryKeyExtra: filterParams,
     streamFn: async function* (signal, offset = 0, limit = PAGE_SIZE) {
-      // Always respect the specified time range
-      // Don't pass correlationId to backend - we'll filter client-side to show all traces in range
-      // For direct trace links, the TracesTable component uses getTrace() fallback
-      // Capture current values to avoid closure issues
-      const currentFrom = stableFrom
-      const currentTo = stableTo
-
-      const fromTime = timestampFromDate(new Date(currentFrom))
-      const toTimestamp = isLiveMode
-        ? undefined
-        : timestampFromDate(new Date(currentTo))
-
+      if (filterParams.error) throw new Error(filterParams.error)
       const request = create(ListTracesRequestSchema, {
-        from: fromTime,
-        to: toTimestamp,
+        ...filterParams.fields,
+        from: timestampFromDate(new Date(stableFrom)),
+        to: isLiveMode ? undefined : timestampFromDate(new Date(stableTo)),
         limit,
         offset,
-        tenantId: '',
-        model: search.model || '',
-        provider: search.provider || '',
-        statusCode: search.statusCode || '',
-        correlationId: '', // Don't filter by correlationId - fetch all traces in range
-        userId: search.userId || '',
-        sessionId: search.sessionId || '',
-        threadId: search.threadId || '',
-        query: search.query || '',
-        environment: search.environment || '',
-        tags: search.tags
-          ? search.tags
-            .split(',')
-            .map((t) => t.trim())
-            .filter(Boolean)
-          : [],
-        metadata: search.metadata
-          ? search.metadata
-            .split(',')
-            .map((m) => m.trim())
-            .filter(Boolean)
-          : [],
-        minCost: search.minCost ? parseFloat(search.minCost) : undefined,
-        maxCost: search.maxCost ? parseFloat(search.maxCost) : undefined,
-        minDurationNs: search.minDuration
-          ? BigInt(Math.round(parseFloat(search.minDuration) * 1_000_000))
-          : undefined,
-        maxDurationNs: search.maxDuration
-          ? BigInt(Math.round(parseFloat(search.maxDuration) * 1_000_000))
-          : undefined,
-        includeOperational: search.showOperational === 'true',
-        filters: esqlSpanClauses(search.q),
+        minDurationNs:
+          filterParams.minDurationNs == null
+            ? undefined
+            : BigInt(filterParams.minDurationNs),
+        maxDurationNs:
+          filterParams.maxDurationNs == null
+            ? undefined
+            : BigInt(filterParams.maxDurationNs),
       })
 
       for await (const trace of streamTraces(request, { signal })) {
@@ -328,80 +143,28 @@ function Traces() {
       }
     },
     getItemId: (trace) => trace.traceId,
-    getItemTimestamp: (trace) => {
-      if (!trace.startTime) return 0
-      // Convert protobuf timestamp to milliseconds
-      const seconds =
-        typeof trace.startTime.seconds === 'bigint'
-          ? safeBigIntToNumber(trace.startTime.seconds)
-          : Number(trace.startTime.seconds || 0)
-      const nanos =
-        typeof trace.startTime.nanos === 'bigint'
-          ? safeBigIntToNumber(trace.startTime.nanos)
-          : Number(trace.startTime.nanos || 0)
-      return seconds * 1000 + Math.floor(nanos / 1000000)
-    },
+    getItemTimestamp: (trace) => timestampMs(trace.startTime),
     queryOptions: {
       staleTime: isLiveMode ? 0 : 30000,
     },
   })
 
-  // Update current time only when new traces arrive in live mode
-  useEffect(() => {
-    if (!isLiveMode || traces.length === 0) return
-
-    // Update to current time only once per new trace batch
-    setCurrentTime(new Date())
-  }, [traces.length, isLiveMode])
-
-  // Client-side sorting + time filtering
   const sortedTraces = useMemo(() => {
-    const fromTime = new Date(from).getTime()
-    const toTime = new Date(to).getTime()
-
-    // Helper to convert Timestamp to milliseconds
-    const timestampToMs = (ts: any): number => {
-      if (!ts) return 0
-      if (typeof ts.toDate === 'function') return ts.toDate().getTime()
-      if (ts.seconds !== undefined) {
-        // Protobuf timestamp with seconds and nanos
-        const seconds =
-          typeof ts.seconds === 'bigint'
-            ? safeBigIntToNumber(ts.seconds)
-            : Number(ts.seconds || 0)
-        const nanos =
-          typeof ts.nanos === 'bigint'
-            ? safeBigIntToNumber(ts.nanos)
-            : Number(ts.nanos || 0)
-        return seconds * 1000 + Math.floor(nanos / 1000000)
-      }
-      return new Date(ts).getTime()
-    }
-
-    return [...traces]
+    const start = Date.parse(from)
+    const end = Date.parse(to)
+    return traces
       .filter((trace) => {
-        if (!trace.startTime) return false
-        const traceTime = timestampToMs(trace.startTime)
-
-        // In live mode, only filter by 'from' to allow new traces to appear
-        // In paused mode, filter by both 'from' and 'to' to prevent stale data
-        if (isLiveMode) {
-          return traceTime >= fromTime
-        } else {
-          return traceTime >= fromTime && traceTime <= toTime
-        }
+        const time = timestampMs(trace.startTime)
+        return time >= start && (isLiveMode || time <= end)
       })
-      .sort((a, b) => {
-        const aTime = timestampToMs(a.startTime)
-        const bTime = timestampToMs(b.startTime)
-        return bTime - aTime
-      })
+      .sort((a, b) => timestampMs(b.startTime) - timestampMs(a.startTime))
   }, [traces, from, to, isLiveMode])
 
   // Auto-select matching trace when correlationId is provided
   // We need to fetch the trace separately since we don't filter by correlationId in the main query
   useEffect(() => {
-    if (search.correlationId && !search.trace && !isLoading) {
+    if (!search.q && search.correlationId && !search.trace && !isLoading) {
+      const controller = new AbortController()
       // Make a separate request to find the trace by correlationId
       const findTraceByCorrelationId = async () => {
         try {
@@ -421,8 +184,10 @@ function Traces() {
           })
 
           // Get just the first trace that matches
-          for await (const trace of streamTraces(request)) {
-            if (trace?.traceId) {
+          for await (const trace of streamTraces(request, {
+            signal: controller.signal,
+          })) {
+            if (trace?.traceId && !controller.signal.aborted) {
               navigate({
                 search: (prev) => ({
                   ...prev,
@@ -435,13 +200,16 @@ function Traces() {
             }
           }
         } catch (error) {
-          console.error('Error finding trace by correlationId:', error)
+          if (!controller.signal.aborted)
+            console.error('Error finding trace by correlationId:', error)
         }
       }
 
-      findTraceByCorrelationId()
+      void findTraceByCorrelationId()
+      return () => controller.abort()
     }
   }, [
+    search.q,
     search.correlationId,
     search.trace,
     isLoading,
@@ -531,7 +299,7 @@ function Traces() {
             }
             isLive={isLiveMode}
             isLoading={isFetching && !isLiveMode}
-            onRefresh={() => refetch({ cancelRefetch: false })}
+            onRefresh={() => refresh(refetch)}
             timelineOpen={timelineOpen}
             onTimelineToggle={toggleTimeline}
             rangeOpen={rangeOpen}
@@ -558,11 +326,11 @@ function Traces() {
           <LogTimeline
             noun={['trace', 'traces']}
             points={points}
-            from={new Date(stableFrom).getTime()}
+            from={Date.parse(from)}
             to={
               isLiveMode
                 ? Math.max(clock, Date.now())
-                : new Date(stableTo).getTime()
+                : Date.parse(to)
             }
             isLive={isLiveMode}
             partial={partial}
@@ -577,6 +345,19 @@ function Traces() {
           />
         )}
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          {(pageError || (error && sortedTraces.length > 0)) && (
+            <div role="alert" className="px-3 py-2 text-sm text-rose-400">
+              {pageError
+                ? 'Could not load older traces.'
+                : 'Could not load traces.'}{' '}
+              <button
+                className="underline"
+                onClick={() => (pageError ? fetchNextPage() : refetch())}
+              >
+                Retry
+              </button>
+            </div>
+          )}
           <TracesTable
             onRetry={() => refetch({ cancelRefetch: false })}
             pageTraces={sortedTraces}
@@ -584,7 +365,7 @@ function Traces() {
             isLoading={showLoading}
             selectedTraceId={search.trace}
             hasInstanceData={hasInstanceData}
-            fetchNextPage={fetchNextPage}
+            fetchNextPage={pageError ? undefined : fetchNextPage}
             hasMore={hasMore}
             isFetchingMore={isFetchingMore}
             error={error}

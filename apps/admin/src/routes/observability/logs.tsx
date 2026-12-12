@@ -1,5 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useMemo, useRef, useEffect, useState } from 'react'
+import { useMemo, useEffect, useState } from 'react'
 import { streamLogs } from '@/server/logs'
 import type { RequestLog } from '@everstack/proto/everstack/logs/v1/logs_pb'
 import { LogsConsole } from '@/components/logs/logs-console'
@@ -7,14 +7,14 @@ import { LogsViewControls, rangePhrase } from '@/components/logs/logs-view-contr
 import { LogTimeline } from '@/components/logs/log-timeline'
 import { LogsSummary } from '@/components/logs/logs-summary'
 import { EsqlFilterBar, useEsqlQuery } from '@/components/common/esql-filter-bar'
-import { compileLogQuery } from '@/utils/esql/logs'
+import { compileLogQuery, logSearchTerm } from '@/utils/esql/logs'
 import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
-import { TIME_RANGE_LABELS, calculateTimeRange, shouldBeLiveMode } from '@/lib/time-ranges'
+import { TIME_RANGE_LABELS } from '@/lib/time-ranges'
 import { z } from 'zod'
 import type { TimeRangePreset } from '@/stores/logs-store'
 import { useStreamingQuery } from '@/hooks/use-streaming-query'
 import { useInstanceHasData } from '@/hooks/use-instance-has-data'
-import { safeBigIntToNumber } from '@/utils/trace-formatters'
+import { timestampMs, useObservabilityRange } from '@/hooks/use-observability-range'
 import { useNow, useTimelinePreference } from '@/hooks/use-timeline-preference'
 
 // URL search params schema
@@ -33,9 +33,7 @@ const PAGE_SIZE = 500
 const TIMELINE_KEY = 'evs.logs.timeline'
 
 function logMs(log: RequestLog): number {
-    const s = log.timestamp?.seconds
-    if (!s) return 0
-    return (typeof s === 'bigint' ? safeBigIntToNumber(s) : Number(s)) * 1000
+    return timestampMs(log.timestamp)
 }
 
 export const Route = createFileRoute('/observability/logs')({
@@ -50,150 +48,70 @@ function Logs() {
     const isLiveMode = search.live === 'true'
     const timeRange = (search.range || '15m') as TimeRangePreset
 
-    const customRange = useMemo(() => {
-        if (search.from && search.to) {
-            return {
-                start: new Date(search.from),
-                end: new Date(search.to)
-            }
-        }
-        return null
-    }, [search.from, search.to])
-
-    // Auto-switch between live and paused mode based on time range
-    // Only auto-switch when time range changes, not when user manually toggles
-    const prevTimeRangeRef = useRef(timeRange)
-    const prevCustomRangeRef = useRef(customRange)
-
-    useEffect(() => {
-        // Check if time range actually changed (not just mode toggle)
-        const timeRangeChanged = prevTimeRangeRef.current !== timeRange
-        const customRangeChanged = JSON.stringify(prevCustomRangeRef.current) !== JSON.stringify(customRange)
-
-        if (timeRangeChanged || customRangeChanged) {
-            const shouldBeLive = shouldBeLiveMode(timeRange, customRange)
-
-            // Only navigate if there's a mismatch
-            if (isLiveMode !== shouldBeLive) {
-                navigate({
-                    search: (prev) => ({
-                        ...prev,
-                        live: shouldBeLive ? 'true' : 'false'
-                    }),
-                    replace: true, // Use replace to avoid cluttering history
-                })
-            }
-
-            // Update refs
-            prevTimeRangeRef.current = timeRange
-            prevCustomRangeRef.current = customRange
-        }
-    }, [timeRange, customRange, isLiveMode, navigate])
-
-    // Calculate time range - for presets, round to nearest minute to ensure cache stability
-    const { stableFrom, stableTo } = useMemo(() => {
-        if (customRange) {
-            // Custom range: use exact timestamps from URL
-            return {
-                stableFrom: customRange.start.toISOString(),
-                stableTo: customRange.end.toISOString()
-            }
-        }
-
-        // Preset range: round to nearest minute for cache stability across route switches
-        const now = new Date()
-        now.setSeconds(0, 0) // Round to minute
-        const result = calculateTimeRange(timeRange, null)
-
-        return {
-            stableFrom: result.from,
-            stableTo: now.toISOString() // Use rounded 'now' for consistent cache key
-        }
-    }, [timeRange, customRange])
+    const { stableFrom, stableTo, from, to, refresh } = useObservabilityRange(
+        timeRange,
+        isLiveMode,
+        search.from,
+        search.to,
+    )
+    const { committed, parsed, source: query, apply, hasPreset, togglePreset } = useEsqlQuery(search, navigate, 'logs')
+    const searchTerm = logSearchTerm(committed)
 
     // Check if instance has any historical data (for empty state messaging)
     const { hasInstanceData } = useInstanceHasData('logs')
 
     // Use streaming query hook
-    const { data: logs = [], isLoading, isFetching, refetch, fetchNextPage, isFetchingMore, hasMore } = useStreamingQuery<RequestLog>({
+    const {
+        data: logs = [],
+        isLoading,
+        isFetching,
+        error,
+        refetch,
+        fetchNextPage,
+        isFetchingMore,
+        pageError,
+        hasMore,
+    } = useStreamingQuery<RequestLog>({
         queryKeyPrefix: 'logs',
         from: stableFrom,
         to: stableTo,
         isLiveMode,
         enableInfiniteScroll: true,
         pageSize: PAGE_SIZE,
+        queryKeyExtra: { query },
         streamFn: async function* (signal, offset = 0, limit = PAGE_SIZE) {
-            // Capture current values to avoid closure issues
-            const currentFrom = stableFrom
-            const currentTo = stableTo
-
-            for await (const log of streamLogs({
-                pageSize: limit,
-                offset: offset,
-                from: currentFrom,
-                to: isLiveMode ? undefined : currentTo, // Don't send 'to' in live mode to enable tail loop
-            }, { signal })) {
+            for await (const log of streamLogs(
+                {
+                    pageSize: limit,
+                    query: searchTerm,
+                    offset,
+                    from: stableFrom,
+                    to: isLiveMode ? undefined : stableTo, // Don't send 'to' in live mode to enable tail loop
+                },
+                { signal },
+            )) {
                 if (log) {
                     yield log
                 }
             }
         },
         getItemId: (log) => log.correlationId,
-        getItemTimestamp: (log) => log.timestamp?.seconds ? (typeof log.timestamp.seconds === 'bigint' ? safeBigIntToNumber(log.timestamp.seconds) : Number(log.timestamp.seconds)) * 1000 : 0,
+        getItemTimestamp: (log) => timestampMs(log.timestamp),
         queryOptions: {
             staleTime: isLiveMode ? 0 : 30000, // In live mode, always refetch; in historical mode, cache for 30s
-        }
+        },
     })
 
-    // Track newly arrived ids to highlight for a short time
-    const initializedRef = useRef(false)
-    const seenRef = useRef<Set<string>>(new Set())
-    const addedAtRef = useRef<Map<string, number>>(new Map())
-    const now = Date.now()
-
-    // Reset tracking refs when time range or mode changes (prevents stale data)
-    useEffect(() => {
-        initializedRef.current = false
-        seenRef.current.clear()
-        addedAtRef.current.clear()
-    }, [stableFrom, stableTo, isLiveMode])
-
-    if (logs.length > 0) {
-        if (!initializedRef.current) {
-            for (const log of logs) {
-                if (log.correlationId) seenRef.current.add(log.correlationId)
-            }
-            initializedRef.current = true
-        } else {
-            for (const log of logs) {
-                if (log.correlationId && !seenRef.current.has(log.correlationId)) {
-                    seenRef.current.add(log.correlationId)
-                    addedAtRef.current.set(log.correlationId, now)
-                }
-            }
-        }
-    }
-
     const sortedLogs = useMemo(() => {
-        const fromTime = new Date(stableFrom).getTime()
-        const toTime = new Date(stableTo).getTime()
-
-        return [...logs]
-            .filter(log => {
-                if (!log.timestamp?.seconds) return false
-                const logTime = (typeof log.timestamp.seconds === 'bigint' ? safeBigIntToNumber(log.timestamp.seconds) : Number(log.timestamp.seconds)) * 1000
-                if (isLiveMode) {
-                    return logTime >= fromTime
-                } else {
-                    return logTime >= fromTime && logTime <= toTime
-                }
+        const start = Date.parse(from)
+        const end = Date.parse(to)
+        return logs
+            .filter((log) => {
+                const time = timestampMs(log.timestamp)
+                return time >= start && (isLiveMode || time <= end)
             })
-            .sort((a, b) => {
-                const aTime = a.timestamp?.seconds ? (typeof a.timestamp.seconds === 'bigint' ? safeBigIntToNumber(a.timestamp.seconds) : Number(a.timestamp.seconds)) * 1000 : 0
-                const bTime = b.timestamp?.seconds ? (typeof b.timestamp.seconds === 'bigint' ? safeBigIntToNumber(b.timestamp.seconds) : Number(b.timestamp.seconds)) * 1000 : 0
-                return bTime - aTime
-            })
-    }, [logs, stableFrom, stableTo, isLiveMode])
+            .sort((a, b) => timestampMs(b.timestamp) - timestampMs(a.timestamp))
+    }, [logs, from, to, isLiveMode])
 
     // Only show loading if we're fetching AND don't have any data (prevents flash with cached data)
     const showLoading = !isLiveMode && (isLoading || isFetching) && logs.length === 0
@@ -201,7 +119,6 @@ function Logs() {
     const [timelineOpen, toggleTimeline] = useTimelinePreference(TIMELINE_KEY)
     const [rangeOpen, setRangeOpen] = useState(false)
     const clock = useNow(isLiveMode && timelineOpen)
-    const { committed, parsed, source: query, apply, hasPreset, togglePreset } = useEsqlQuery(search, navigate, 'logs')
 
     // Older logs in the window are still to load (the live tail never
     // reports the end, so a short first page counts as complete).
@@ -212,6 +129,13 @@ function Logs() {
         if (!query) return sortedLogs
         return matches ? sortedLogs.filter(matches) : []
     }, [sortedLogs, query, matches])
+
+    // A structured filter can miss every request in a full page. Keep
+    // looking until the first match, then let the footer load older rows.
+    const searchingHistory = Boolean(query && matches && !matchingLogs.length && hasMore && !pageError && !error)
+    useEffect(() => {
+        if (searchingHistory && !isFetchingMore) void fetchNextPage()
+    }, [searchingHistory, isFetchingMore, fetchNextPage])
 
     const summary = useMemo(() => {
         let failed = 0
@@ -244,7 +168,7 @@ function Logs() {
                     navigate={(o) => navigate({ search: () => o.search as never, replace: o.replace })}
                     isLive={isLiveMode}
                     isLoading={isFetching && !isLiveMode}
-                    onRefresh={() => refetch({ cancelRefetch: false })}
+                    onRefresh={() => refresh(refetch)}
                     timelineOpen={timelineOpen}
                     onTimelineToggle={toggleTimeline}
                     rangeOpen={rangeOpen}
@@ -262,8 +186,8 @@ function Logs() {
             {timelineOpen && (
                 <LogTimeline
                     points={points}
-                    from={new Date(stableFrom).getTime()}
-                    to={isLiveMode ? Math.max(clock, Date.now()) : new Date(stableTo).getTime()}
+                    from={Date.parse(from)}
+                    to={isLiveMode ? Math.max(clock, Date.now()) : Date.parse(to)}
                     isLive={isLiveMode}
                     partial={partial}
                     onZoom={(r) =>
@@ -272,19 +196,30 @@ function Logs() {
                 />
             )}
             <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
-                <LogsConsole
+                {(error || pageError) && (
+                    <div role="alert" className="px-3 py-2 text-sm text-rose-400">
+                        {pageError ? 'Could not load older logs.' : 'Could not load logs.'}{' '}
+                        <button
+                            className="underline"
+                            onClick={() => (pageError ? fetchNextPage() : refetch())}
+                        >
+                            Retry
+                        </button>
+                    </div>
+                )}
+                {(!error || matchingLogs.length > 0) && <LogsConsole
                     pageLogs={matchingLogs}
                     isLiveMode={isLiveMode}
-                    isLoading={showLoading}
+                    isLoading={showLoading || searchingHistory}
                     selectedLogId={search.log}
                     hasInstanceData={hasInstanceData}
                     searching={Boolean(query)}
                     // A filter that leaves few rows would page through the
                     // whole window on its own; while filtered, older logs
                     // load from the footer instead.
-                    fetchNextPage={query ? undefined : fetchNextPage}
+                    fetchNextPage={query || pageError ? undefined : fetchNextPage}
                     isFetchingMore={isFetchingMore}
-                />
+                />}
             </div>
             {(sortedLogs.length > 0 || (!showLoading && hasInstanceData !== false)) && (
                 <LogsSummary

@@ -97,7 +97,9 @@ func (s *Server) ListLogs(
 		"offset", req.Msg.GetOffset(),
 	).Debug("ListLogs request received")
 
-	sent := make(map[string]string, 1024) // Track correlation_id -> status
+	// A request can gain a terminal event or payload without changing status.
+	type revision struct{ timestamp, status, event string }
+	sent := make(map[string]revision)
 
 	// Resolve the tenant's custom log columns once; project them into both the
 	// backfill and tail queries so the list surfaces the LogAttributes fields
@@ -125,7 +127,12 @@ func (s *Server) ListLogs(
 	}
 
 	// Send initial batch
-	logs, err := logshandler.ListLogs(ctx, sys.QueryBus, from, to, "", "", pageSize, offset, customCols...)
+	listQuery := logshandler.NewListLogsQuery(from, to, "", "")
+	listQuery.Limit = pageSize
+	listQuery.Offset = offset
+	listQuery.Search = req.Msg.GetQuery()
+	listQuery.CustomAttrColumns = customCols
+	logs, err := logshandler.ExecuteListLogs(ctx, sys.QueryBus, listQuery)
 	if err == nil {
 		logger.WithFields("log_count", len(logs)).Debug("sending initial logs batch to client")
 		for _, log := range logs {
@@ -142,7 +149,7 @@ func (s *Server) ListLogs(
 				logger.WithError(err).Error("failed to send log to client")
 				return err
 			}
-			sent[log.CorrelationID] = log.Status
+			sent[log.CorrelationID] = revision{log.Timestamp, log.Status, log.LogEvent}
 		}
 		logger.WithFields("sent_count", len(sent)).Debug("initial logs batch sent successfully")
 	} else {
@@ -157,9 +164,10 @@ func (s *Server) ListLogs(
 				fmt.Errorf("logs functionality requires ClickHouse in hybrid mode. Please configure database.mode=hybrid and provide a ClickHouse DSN"))
 		}
 		logger.WithError(err).Error("failed to fetch initial logs")
+		return connect.NewError(connect.CodeInternal, fmt.Errorf("could not load request logs"))
 	}
 
-	// Tail loop: poll every 500ms for new logs and status updates (max 500 buffer like events)
+	// Tail loop: poll every 500ms for new logs and status updates
 	// Skip tail loop if 'to' is provided (historical/paused mode) OR if offset > 0 (pagination request)
 	if !to.IsZero() || offset > 0 {
 		logger.WithFields("to_provided", !to.IsZero(), "offset", offset).Debug("skipping tail loop (historical mode or pagination)")
@@ -174,52 +182,40 @@ func (s *Server) ListLogs(
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
-			// Keep buffer size manageable (max 500 like events page)
-			if len(sent) > 500 {
-				// Clear half the oldest entries
-				count := 0
-				for k := range sent {
-					delete(sent, k)
-					count++
-					if count >= 250 {
-						break
+			// Freeze the upper bound while paging this poll. Retain only the
+			// current overlap window for deduplication, never evict random IDs.
+			tail := *listQuery
+			tail.To = time.Now()
+			tail.ActiveSince = tail.To.Add(-time.Minute)
+			tail.Limit = 500
+			next := make(map[string]revision)
+			for ; ctx.Err() == nil; tail.Offset += tail.Limit {
+				rows, err := logshandler.ExecuteListLogs(ctx, sys.QueryBus, &tail)
+				if err != nil {
+					if ctx.Err() != nil {
+						return nil
+					}
+					return connect.NewError(connect.CodeInternal, fmt.Errorf("could not refresh request logs"))
+				}
+				for _, log := range rows {
+					id := log.CorrelationID
+					if id == "" {
+						continue
+					}
+					version := revision{log.Timestamp, log.Status, log.LogEvent}
+					next[id] = version
+					if prev, ok := sent[id]; ok && prev == version {
+						continue
+					}
+					if err := stream.Send(&logspb.ListLogsResponse{Logs: []*logspb.RequestLog{toProtoLog(&log)}}); err != nil {
+						return err
 					}
 				}
-			}
-
-			// In tail loop, don't use 'to' parameter to get latest logs
-			// Use smaller page size for tail loop, no offset needed (always get latest)
-			lookbackFrom := time.Now().Add(-60 * time.Second)
-			logs, err := logshandler.ListLogs(ctx, sys.QueryBus, lookbackFrom, time.Time{}, "", "", 100, 0, customCols...)
-			if err != nil {
-				continue
-			}
-
-			for _, log := range logs {
-				if log.CorrelationID == "" {
-					continue
+				if len(rows) < tail.Limit {
+					break
 				}
-
-				// Check if we've sent this log before
-				if prevStatus, ok := sent[log.CorrelationID]; ok {
-					// Re-send if status changed (e.g., processing → success/error)
-					if prevStatus == log.Status {
-						continue // Same status, skip
-					}
-					// Status changed, send update
-					logger.WithFields(
-						"correlation_id", log.CorrelationID,
-						"old_status", prevStatus,
-						"new_status", log.Status,
-					).Debug("log status changed, sending update")
-				}
-
-				pbLog := toProtoLog(&log)
-				if err := stream.Send(&logspb.ListLogsResponse{Logs: []*logspb.RequestLog{pbLog}}); err != nil {
-					return err
-				}
-				sent[log.CorrelationID] = log.Status
 			}
+			sent = next
 		}
 	}
 }

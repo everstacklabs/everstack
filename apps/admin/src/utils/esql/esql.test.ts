@@ -225,7 +225,7 @@ describe('compileToListTracesParams', () => {
 
     expect(compileToListTracesParams(query)).toEqual({
       params: {
-        query: 'checkout refund',
+        query: 'checkout',
         statusCode: 'OK',
         minDurationMs: 30_000,
         minCost: 0.1,
@@ -241,7 +241,7 @@ describe('compileToListTracesParams', () => {
         maxDurationMs: 60_000,
         maxCost: 2,
       },
-      unsupported: [],
+      unsupported: [{ kind: 'predicate', scope: 'any', field: 'output', op: 'contains', value: 'refund' }],
     })
   })
 
