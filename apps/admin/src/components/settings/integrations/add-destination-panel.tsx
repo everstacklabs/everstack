@@ -310,7 +310,7 @@ function DraftForm({ initialKind, rules, targets, onClose, onSaved }: {
                     aria-checked={minSeverity === o.value}
                     onClick={() => setMinSeverity(o.value)}
                     className={cn(
-                      'h-7 truncate whitespace-nowrap rounded px-1 text-xs text-brand-main-300 outline-none hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]',
+                      'min-h-7 rounded px-1 py-1 text-xs leading-tight text-brand-main-300 outline-none hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]',
                       minSeverity === o.value && 'bg-[var(--es-press)] font-medium text-brand-main-50 shadow-[inset_0_0_0_0.5px_var(--es-edge-strong)]',
                     )}
                   >
