@@ -8,6 +8,9 @@
 import type { ReactNode } from 'react'
 import { RuleIcon } from '@everstack/ui/rows'
 
+// List density may tighten rows, but empty pages keep the same spacing.
+export const LIST_EMPTY_CLASS = 'grid justify-items-center px-6 py-16 text-center [--spacing:0.25rem]'
+
 export function ListEmpty({
   icon,
   title,
