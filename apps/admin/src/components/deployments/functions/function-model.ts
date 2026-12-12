@@ -73,10 +73,20 @@ function requiredSet(parameters: JsonObject | undefined): Set<string> {
   return new Set(Array.isArray(req) ? req.filter((r): r is string => typeof r === 'string') : [])
 }
 
+/**
+ * Properties with the required ones first. The schema travels as a protobuf
+ * Struct, which does not keep key order, so this is the stable order shown.
+ */
+function orderedEntries(parameters: JsonObject | undefined): [string, Record<string, unknown>][] {
+  const required = requiredSet(parameters)
+  const entries = propertyEntries(parameters)
+  return [...entries.filter(([n]) => required.has(n)), ...entries.filter(([n]) => !required.has(n))]
+}
+
 /** The inputs in signature order: `lookup_customer(email, include_orders?)`. */
 export function signatureParams(parameters: JsonObject | undefined): { name: string; optional: boolean }[] {
   const required = requiredSet(parameters)
-  return propertyEntries(parameters).map(([name]) => ({ name, optional: !required.has(name) }))
+  return orderedEntries(parameters).map(([name]) => ({ name, optional: !required.has(name) }))
 }
 
 /**
@@ -91,7 +101,7 @@ export function schemaToRows(parameters: JsonObject | undefined): InputRow[] | n
   if (schema.type !== undefined && schema.type !== 'object') return null
   const required = requiredSet(parameters)
   const rows: InputRow[] = []
-  for (const [name, prop] of propertyEntries(parameters)) {
+  for (const [name, prop] of orderedEntries(parameters)) {
     if (Object.keys(prop).some((k) => k !== 'type' && k !== 'description')) return null
     if (!INPUT_TYPES.includes(prop.type as InputType)) return null
     if (prop.description !== undefined && typeof prop.description !== 'string') return null
@@ -157,7 +167,7 @@ export type TryField = { name: string; type: FieldType; required: boolean; descr
 /** One Try it field per input; anything rows cannot type is entered as JSON. */
 export function tryFields(parameters: JsonObject | undefined): TryField[] {
   const required = requiredSet(parameters)
-  return propertyEntries(parameters).map(([name, prop]) => ({
+  return orderedEntries(parameters).map(([name, prop]) => ({
     name,
     type: INPUT_TYPES.includes(prop.type as InputType) ? (prop.type as InputType) : 'json',
     required: required.has(name),
