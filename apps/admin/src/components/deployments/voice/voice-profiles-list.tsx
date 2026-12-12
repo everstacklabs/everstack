@@ -286,6 +286,15 @@ export function VoiceProfilesList({ query, onQueryChange }: { query: string; onQ
                 />
             </PageTabsTrailing>
 
+            {!storageLoading && !hasStorage && sourceProfiles.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 px-4 py-2 text-xs text-brand-main-400">
+                    <span>Object storage is required to create voice profiles.</span>
+                    <Button variant="outline" size="sm" className="h-7" onClick={() => void navigate({ to: '/storage/overview' })}>
+                        Configure storage
+                    </Button>
+                </div>
+            )}
+
             {isLoading ? (
                 <SkelRows count={5} label="Loading voice profiles" lead="none" lines={1} meta trail="icon" flush className="es-rule-b" />
             ) : sourceProfiles.length === 0 ? (
