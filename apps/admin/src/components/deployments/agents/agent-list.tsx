@@ -1,3 +1,4 @@
+import { ListError } from '@/components/layout/shell/list-error'
 /**
  * The agent list: one row per agent with its state, name, model, tools and
  * age. The page's toolbar row owns search, filters and New agent; this draws
@@ -124,9 +125,7 @@ export function AgentList({
 
     if (listAgentsQuery.error) {
         return (
-            <ListEmpty icon="lucide:triangle-alert" title="Could not load agents">
-                {listAgentsQuery.error.message}
-            </ListEmpty>
+            <ListError title="Couldn't load agents" error={listAgentsQuery.error} onRetry={listAgentsQuery.refetch} />
         )
     }
 

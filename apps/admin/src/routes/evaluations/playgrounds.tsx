@@ -1,3 +1,4 @@
+import { ListError } from '@/components/layout/shell/list-error'
 import { useMemo } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { z } from 'zod'
@@ -91,7 +92,7 @@ function PlaygroundsPageContent() {
     const navigate = useNavigate()
     const search = Route.useSearch()
     const navigatePlaygrounds = Route.useNavigate()
-    const { data: playgrounds, isLoading, error } = usePlaygrounds()
+    const { data: playgrounds, isLoading, error, refetch } = usePlaygrounds()
     const createMutation = useCreatePlayground()
 
     const all = playgrounds ?? []
@@ -189,9 +190,7 @@ function PlaygroundsPageContent() {
             {isLoading ? (
                 <SkelRows count={6} label="Loading playgrounds" lead="none" lines={1} meta flush className="es-rule-b" />
             ) : error ? (
-                <ListEmpty icon="lucide:triangle-alert" title="Could not load playgrounds">
-                    {(error as Error).message}
-                </ListEmpty>
+                <ListError title="Couldn't load playgrounds" error={error} onRetry={refetch} />
             ) : all.length === 0 ? (
                 <div className="min-h-0 flex-1 overflow-y-auto">
                     <ListEmpty

@@ -1,3 +1,4 @@
+import { ListError } from '@/components/layout/shell/list-error'
 import { useMemo } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import { z } from 'zod'
@@ -27,7 +28,7 @@ function StudioListPage() {
     const { q = '' } = Route.useSearch()
     const navigate = Route.useNavigate()
     const { can } = usePermissions()
-    const { data: workflows = [], isLoading, error } = useWorkflows()
+    const { data: workflows = [], isLoading, error, refetch } = useWorkflows()
     const create = can('resource:create') ? () => void navigate({ to: '/deployments/studio/new' }) : undefined
     const setQuery = (value: string) => void navigate({ search: (prev) => ({ ...prev, q: value || undefined }), replace: true })
 
@@ -52,9 +53,7 @@ function StudioListPage() {
                 {isLoading ? (
                     <SkelRows count={5} label="Loading workflows" lead="dot" lines={1} meta trail="icon" flush className="es-rule-b" />
                 ) : error ? (
-                    <ListEmpty icon="lucide:triangle-alert" title="Could not load workflows">
-                        {error.message}
-                    </ListEmpty>
+                    <ListError title="Couldn't load workflows" error={error} onRetry={refetch} />
                 ) : workflows.length === 0 ? (
                     <ListEmpty
                         icon="lucide:workflow"

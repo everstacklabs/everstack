@@ -1,3 +1,4 @@
+import { ListError } from '@/components/layout/shell/list-error'
 import { useMemo } from 'react'
 import { useFederatedTools, useMcpServers } from '@/hooks/gateway/use-mcp'
 import type { McpTool } from '@/server/mcp'
@@ -11,7 +12,7 @@ const { Button } = ui
 
 /** Every tool the registered servers offer; `onShowServers` leads to them when there are none. */
 export function McpToolCatalog({ onShowServers }: { onShowServers?: () => void }) {
-    const { data: tools, isLoading, error } = useFederatedTools()
+    const { data: tools, isLoading, error, refetch } = useFederatedTools()
     const { data: servers } = useMcpServers()
 
     const search = useSearch({ strict: false })
@@ -93,9 +94,7 @@ export function McpToolCatalog({ onShowServers }: { onShowServers?: () => void }
     return (
         <div className="flex-1 min-h-0 w-full h-full overflow-hidden flex flex-col">
             {error ? (
-                <ListEmpty icon="lucide:triangle-alert" title="Could not load MCP tools">
-                    {error.message}
-                </ListEmpty>
+                <ListError title="Couldn't load MCP tools" error={error} onRetry={refetch} />
             ) : sourceTools.length === 0 ? (
                 <ListEmpty
                     icon="lucide:wrench"

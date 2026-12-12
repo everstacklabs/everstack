@@ -1,3 +1,4 @@
+import { ListError } from '@/components/layout/shell/list-error'
 import { useMemo, useState } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { z } from 'zod'
@@ -102,7 +103,7 @@ function DatasetsPageContent() {
   const navigateDatasets = Route.useNavigate()
   const update = (patch: Partial<z.infer<typeof datasetsSearchSchema>>) =>
     navigateDatasets({ search: (prev) => ({ ...prev, ...patch }), replace: true })
-  const { data: datasets, isLoading, error } = useDatasets()
+  const { data: datasets, isLoading, error, refetch } = useDatasets()
   const createMutation = useCreateDataset()
   const { can } = usePermissions()
   const canCreate = can('resource:create')
@@ -278,9 +279,7 @@ function DatasetsPageContent() {
       {isLoading ? (
         <SkelRows count={6} label="Loading datasets" lead="none" lines={1} meta flush className="es-rule-b" />
       ) : error ? (
-        <ListEmpty icon="lucide:triangle-alert" title="Could not load datasets">
-          {(error as Error).message}
-        </ListEmpty>
+        <ListError title="Couldn't load datasets" error={error} onRetry={refetch} />
       ) : allDatasets.length === 0 ? (
         <ListEmpty
           icon="lucide:database"

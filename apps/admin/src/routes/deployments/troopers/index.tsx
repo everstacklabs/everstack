@@ -1,3 +1,4 @@
+import { ListError } from '@/components/layout/shell/list-error'
 import { replayMask } from '@/lib/replay-privacy'
 import { useMemo, useState } from 'react'
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
@@ -74,7 +75,7 @@ function TroopersPage() {
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null)
   const [deleteConfirmName, setDeleteConfirmName] = useState('')
 
-  const { data, isLoading, error } = useTroopers()
+  const { data, isLoading, error, refetch } = useTroopers()
   const allTroopers = data?.troopers ?? EMPTY_TROOPERS
   const statusView = search.status ?? 'all'
   const query = (search.search ?? '').trim().toLowerCase()

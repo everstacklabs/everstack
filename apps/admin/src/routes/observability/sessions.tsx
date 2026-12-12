@@ -1,3 +1,4 @@
+import { ListError } from '@/components/layout/shell/list-error'
 import { useMemo } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useTraceSessions } from '@/hooks/observability/use-sessions'
@@ -181,9 +182,7 @@ function SessionsPage() {
             {isLoading ? (
                 <SkelRows count={8} label="Loading sessions" lead="none" lines={1} meta trail="text" flush className="es-rule-b" />
             ) : error && sessions.length === 0 ? (
-                <ListEmpty icon="lucide:triangle-alert" title="Could not load sessions">
-                    {(error as Error).message}
-                </ListEmpty>
+                <ListError title="Couldn't load sessions" error={error} onRetry={refetch} />
             ) : sessions.length === 0 && search.q ? (
                 <ListEmpty
                     icon="lucide:search"

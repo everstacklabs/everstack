@@ -114,11 +114,13 @@ export function ApiKeysPage({
   billing,
   organizationId,
   canManage = true,
+  renderLoadError,
 }: {
   client?: ApiKeysClient;
   billing?: BillingClient;
   organizationId?: string;
   canManage?: boolean;
+  renderLoadError?: (state: { error: unknown; retrying: boolean; onRetry: () => unknown }) => ReactNode;
 }) {
   const config = useApiConfig();
   const client = useMemo(
@@ -342,12 +344,9 @@ export function ApiKeysPage({
         )}
 
         {keys.isPending && <ApiKeysSkeleton />}
-        {keys.error && (
-          <LoadFailed
-            error={keys.error}
-            retrying={keys.isFetching}
-            onRetry={() => keys.refetch()}
-          />
+        {keys.error && (renderLoadError
+          ? renderLoadError({ error: keys.error, retrying: keys.isFetching, onRetry: () => keys.refetch() })
+          : <LoadFailed error={keys.error} retrying={keys.isFetching} onRetry={() => keys.refetch()} />
         )}
 
         {keys.data && allKeys.length === 0 && (

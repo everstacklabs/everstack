@@ -1,3 +1,4 @@
+import { ListError } from '@/components/layout/shell/list-error'
 import { replayMask } from '@/lib/replay-privacy'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
@@ -249,17 +250,7 @@ function SitesPage() {
           Nothing is wrong with your account.
         </ListEmpty>
       ) : error ? (
-        <ListEmpty
-          icon="lucide:triangle-alert"
-          title="Could not load sites"
-          action={
-            <Button variant="outline" onClick={() => refetch()}>
-              Try again
-            </Button>
-          }
-        >
-          {error.message}
-        </ListEmpty>
+        <ListError title="Couldn't load sites" error={error} onRetry={refetch} />
       ) : sites.length === 0 ? (
         <ListEmpty
           icon="lucide:panel-top"

@@ -1,3 +1,4 @@
+import { ListError } from '@/components/layout/shell/list-error'
 import { createFileRoute } from '@tanstack/react-router'
 import { ApiKeysPage } from '@everstack/admin-core'
 import { apiKeysClient } from '@/server/api-keys'
@@ -14,7 +15,11 @@ function Vault() {
       <PageTabsTrailing>
         <ApiKeysToolbar canManage={canManage} />
       </PageTabsTrailing>
-      <ApiKeysPage client={apiKeysClient} canManage={canManage} />
+      <ApiKeysPage
+        client={apiKeysClient}
+        canManage={canManage}
+        renderLoadError={(state) => <ListError title="Couldn't load API keys" {...state} />}
+      />
     </>
   )
 }

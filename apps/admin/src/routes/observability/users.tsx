@@ -1,3 +1,4 @@
+import { ListError } from '@/components/layout/shell/list-error'
 import { useMemo } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useTraceUsers } from '@/hooks/observability/use-users'
@@ -138,9 +139,7 @@ function UsersPage() {
             {isLoading ? (
                 <SkelRows count={8} label="Loading users" lead="none" lines={1} meta trail="text" flush className="es-rule-b" />
             ) : error && users.length === 0 ? (
-                <ListEmpty icon="lucide:triangle-alert" title="Could not load users">
-                    {(error as Error).message}
-                </ListEmpty>
+                <ListError title="Couldn't load users" error={error} onRetry={refetch} />
             ) : users.length === 0 && search.q ? (
                 <ListEmpty
                     icon="lucide:search"

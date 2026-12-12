@@ -1,3 +1,5 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { ListError } from '@/components/layout/shell/list-error'
 import { useState } from 'react'
 import { useVolumes, useCreateVolume, useDeleteVolume } from '@/hooks/deployments/use-sandbox'
 import { Loader, toast } from '@everstack/ui/components'
@@ -28,7 +30,7 @@ export function VolumesTab() {
     const [newName, setNewName] = useState('')
     const [newSizeGb, setNewSizeGb] = useState('')
 
-    const { data, isLoading, error } = useVolumes()
+    const { data, isLoading, error, refetch } = useVolumes()
     const volumes = data?.volumes ?? []
     const createMutation = useCreateVolume()
     const deleteMutation = useDeleteVolume()
@@ -85,22 +87,11 @@ export function VolumesTab() {
                         <Loader loaderText="Loading volumes..." />
                     </div>
                 ) : error ? (
-                    <div className="flex items-center justify-center h-full text-danger text-sm">
-                        Error loading volumes: {error.message}
-                    </div>
+                    <ListError title="Couldn't load volumes" error={error} onRetry={refetch} />
                 ) : volumes.length === 0 ? (
-                    <div className="flex flex-col items-center justify-center h-full pb-16">
-                        <div className="relative mb-6">
-                            <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
-                            <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
-                                <Iconify.Icon icon="heroicons:circle-stack" className="size-8 text-brand-secondary-400" />
-                            </div>
-                        </div>
-                        <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No volumes</h3>
-                        <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
-                            Create a persistent volume to share data across sandboxes and survive restarts.
-                        </p>
-                    </div>
+                    <ListEmpty icon="heroicons:circle-stack" title="No volumes">
+                        Create a persistent volume to share data across sandboxes and survive restarts.
+                    </ListEmpty>
                 ) : (
                     <div className="p-4">
                         <table className="w-full text-sm">

@@ -1,3 +1,5 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { ListError } from '@/components/layout/shell/list-error'
 import { useMemo, useState } from 'react'
 import { useQueries } from '@tanstack/react-query'
 import Editor, { type Monaco } from '@monaco-editor/react'
@@ -197,7 +199,7 @@ function FileTree({
 }
 
 export function AgentWorkspace() {
-  const { data: agents = [], isLoading, error } = useAgents()
+  const { data: agents = [], isLoading, error, refetch } = useAgents()
   const orgId = useOrganizationId()
   const [agentId, setAgentId] = useState<string>('')
   const [selectedPath, setSelectedPath] = useState<string | null>(null)
@@ -311,37 +313,21 @@ export function AgentWorkspace() {
   }
 
   if (error || revisionError) {
-    const loadError = error ?? revisionError
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
-        <Iconify.Icon
-          icon="lucide:triangle-alert"
-          className="size-6 text-danger"
-        />
-        <p className="text-sm text-white light:text-brand-main-50">
-          Agent workspace could not be loaded
-        </p>
-        <p className="text-xs text-white/45 light:text-black/45">
-          {loadError instanceof Error ? loadError.message : String(loadError)}
-        </p>
-      </div>
+      <ListError
+        title="Couldn't load the agent runtime"
+        error={error ?? revisionError}
+        onRetry={() => Promise.all([refetch(), ...revisionQueries.map((query) => query.refetch())])}
+      />
     )
   }
 
   if (!rootAgent || !workspace) {
     return (
-      <div className="flex h-full flex-col items-center justify-center px-6 text-center">
-        <div className="mb-4 flex size-11 items-center justify-center rounded border border-brand-main-600 bg-brand-main-800/80 text-brand-secondary-300">
-          <Iconify.Icon icon="lucide:folder-tree" className="size-5" />
-        </div>
-        <p className="text-sm font-medium text-white light:text-brand-main-50">
-          No agents yet
-        </p>
-        <p className="mt-1 max-w-sm text-xs text-white/45 light:text-black/45">
-          Scaffold one with <code className="font-mono">evs init</code>, then{' '}
-          <code className="font-mono">evs deploy</code> to see its project here.
-        </p>
-      </div>
+      <ListEmpty icon="lucide:folder-tree" title="No agents yet">
+        Scaffold one with <code className="font-mono">evs init</code>, then{' '}
+        <code className="font-mono">evs deploy</code> to see its project here.
+      </ListEmpty>
     )
   }
 

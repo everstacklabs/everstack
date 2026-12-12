@@ -1,3 +1,4 @@
+import { ListError } from '@/components/layout/shell/list-error'
 import { useMemo, useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import {
@@ -19,8 +20,8 @@ import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { RowMenu, RowMenuItem } from '@/components/layout/shell/row-menu'
 import { PrimaryAction } from '@/components/layout/shell/toolbar-controls'
-import { replayMask } from '@/lib/replay-privacy'
 import { getInitials, memberDate } from '@/lib/member-display'
+import { replayMask } from '@/lib/replay-privacy'
 
 const { Avatar, AvatarFallback, AvatarImage, Button } = ui
 
@@ -38,7 +39,7 @@ function displayRole(member: WorkspaceMemberInfo): string {
 function MembersSettingsPage() {
   const { data: workspace, isLoading: loadingWorkspace } = useCurrentWorkspace()
   const workspaceId = workspace?.id
-  const { data: members, isLoading: loadingMembers, error } = useWorkspaceMembers(workspaceId)
+  const { data: members, isLoading: loadingMembers, error, refetch } = useWorkspaceMembers(workspaceId)
   const { data: session } = useSession()
   const removeMutation = useRemoveWorkspaceMember(workspaceId)
   const { can } = usePermissions()
@@ -85,9 +86,7 @@ function MembersSettingsPage() {
         {isLoading ? (
           <SkelRows count={4} label="Loading members" lead="avatar" lines={2} meta trail="icon" flush className="es-rule-b" />
         ) : error ? (
-          <ListEmpty icon="lucide:triangle-alert" title="Could not load members">
-            {error.message}
-          </ListEmpty>
+          <ListError title="Couldn't load members" error={error} onRetry={refetch} />
         ) : (
           <>
             {/* Organization admins and owners reach every instance. */}

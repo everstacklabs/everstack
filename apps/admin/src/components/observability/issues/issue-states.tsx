@@ -1,10 +1,8 @@
+import { ListError } from '@/components/layout/shell/list-error'
 import type { ReactNode } from 'react'
-import { ui } from '@everstack/ui'
 import { Iconify } from '@everstack/ui/icons'
-import { RotateCw } from 'lucide-react'
 import { cn } from '@everstack/utils/functions/cn'
 
-const { Button } = ui
 
 /** A centred state for the list or the pane: empty, filtered to nothing, failed, unknown. */
 export function IssuesPageState({
@@ -43,18 +41,9 @@ export function IssuesErrorState({
   children?: ReactNode
 }) {
   return (
-    <IssuesPageState
-      icon="lucide:circle-alert"
-      tone="danger"
-      title={title}
-      body={error?.message ? <span className="font-mono text-xs">{error.message}</span> : 'The request failed.'}
-    >
-      <Button variant="outline" size="sm" className="h-8 gap-1.5" onClick={onRetry}>
-        <RotateCw className="size-3.5" />
-        Retry
-      </Button>
+    <ListError title={title} error={error} onRetry={onRetry}>
       {children}
-    </IssuesPageState>
+    </ListError>
   )
 }
 

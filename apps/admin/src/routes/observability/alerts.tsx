@@ -387,10 +387,11 @@ function TabBody({ children }: { children: ReactNode }) {
     )
 }
 
-function LoadError({ error }: { error: unknown }) {
+function LoadError({ error, onRetry }: { error: unknown; onRetry: () => unknown }) {
     return (
         <FeatureGatedError
             error={error}
+            onRetry={onRetry}
             featureKey={FeatureKey.ALERTS}
             featureName="Alerts"
             description="Alert evaluation and routing for production monitoring."
@@ -415,7 +416,7 @@ function RulesTab({
     const [targetsRule, setTargetsRule] = useState<AlertRule | null>(null)
     const [deleting, setDeleting] = useState<AlertRule | null>(null)
     const [addingTarget, setAddingTarget] = useState(false)
-    const { data: rules, isLoading, error } = useAlertRules()
+    const { data: rules, isLoading, error, refetch } = useAlertRules()
     const updateRule = useUpdateAlertRule()
     const deleteRuleMutation = useDeleteAlertRule()
     const { data: events } = useAlertEvents()
@@ -443,7 +444,7 @@ function RulesTab({
             </TabBody>
         )
     }
-    if (error) return <LoadError error={error} />
+    if (error) return <LoadError error={error} onRetry={refetch} />
 
     const handleDelete = async (rule: AlertRule) => {
         try {
@@ -661,7 +662,7 @@ const SEVERITY_ICON: Record<string, string> = {
 }
 
 function HistoryTab({ status, onClearStatus }: { status: EventStatus | undefined; onClearStatus: () => void }) {
-    const { data: events, isLoading, error } = useAlertEvents()
+    const { data: events, isLoading, error, refetch } = useAlertEvents()
     const acknowledgeAlert = useAcknowledgeAlert()
     const resolveAlert = useResolveAlert()
 
@@ -678,7 +679,7 @@ function HistoryTab({ status, onClearStatus }: { status: EventStatus | undefined
             </TabBody>
         )
     }
-    if (error) return <LoadError error={error} />
+    if (error) return <LoadError error={error} onRetry={refetch} />
 
     return (
         <TabBody>
@@ -787,7 +788,7 @@ function TargetsTab() {
     const [editTarget, setEditTarget] = useState<NotificationTarget | null>(null)
     const [deleting, setDeleting] = useState<NotificationTarget | null>(null)
     const [creating, setCreating] = useState(false)
-    const { data: targets, isLoading, error } = useNotificationTargets()
+    const { data: targets, isLoading, error, refetch } = useNotificationTargets()
     const { data: channels } = useChannels({}, targets?.some(t => t.targetType === NotificationTargetType.CHANNEL) ?? false)
     const updateTarget = useUpdateNotificationTarget()
     const deleteTargetMutation = useDeleteNotificationTarget()
@@ -801,7 +802,7 @@ function TargetsTab() {
             </TabBody>
         )
     }
-    if (error) return <LoadError error={error} />
+    if (error) return <LoadError error={error} onRetry={refetch} />
 
     const handleToggleEnabled = async (target: NotificationTarget) => {
         try {

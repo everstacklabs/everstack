@@ -1,3 +1,4 @@
+import { ListError } from '@/components/layout/shell/list-error'
 import { useMemo, useRef, useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import { ChevronRight, Download, File, Folder, Pencil, RefreshCw, Trash2, Upload } from 'lucide-react'
@@ -190,7 +191,7 @@ function StoragePage() {
                         {usage.isLoading ? (
                             <SkelRows count={1} label="Loading usage" lines={2} />
                         ) : usage.isError ? (
-                            <Retry label="Storage usage unavailable" retry={usage.refetch} />
+                            <Retry label="Couldn't load storage usage" error={usage.error} retry={usage.refetch} />
                         ) : (
                             usage.data && (
                                 <>
@@ -232,7 +233,7 @@ function StoragePage() {
                         )}
                     </div>
                 )}
-                {tab !== 'usage' && configs.isError && <Retry label="Could not load buckets" retry={configs.refetch} />}
+                {tab !== 'usage' && configs.isError && <Retry label="Couldn't load buckets" error={configs.error} retry={configs.refetch} />}
                 {tab === 'buckets' && (
                     <>
                         {configs.isLoading && <SkelRows count={3} label="Loading buckets" lines={2} lead="tile" />}
@@ -522,7 +523,7 @@ function StoragePage() {
                     <>
                         {pages.isLoading && <SkelRows count={4} label="Loading files" lines={2} />}
                         {pages.isError && !pages.isFetchNextPageError && (
-                            <Retry label="Could not load files" retry={pages.refetch} />
+                            <Retry label="Couldn't load files" error={pages.error} retry={pages.refetch} />
                         )}
                         {loadMore}
                     </>
@@ -571,13 +572,6 @@ function StoragePage() {
     )
 }
 
-function Retry({ label, retry }: { label: string; retry: () => void }) {
-    return (
-        <div role="alert" className={row}>
-            <span className="flex-1">{label}</span>
-            <Button size="sm" variant="outline" onClick={retry}>
-                Try again
-            </Button>
-        </div>
-    )
+function Retry({ label, error, retry }: { label: string; error: unknown; retry: () => unknown }) {
+    return <ListError title={label} error={error} onRetry={retry} />
 }

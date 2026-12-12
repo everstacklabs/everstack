@@ -1,3 +1,4 @@
+import { ListError } from '@/components/layout/shell/list-error'
 import { createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
 import { z } from 'zod'
@@ -304,17 +305,7 @@ function LLMProvidersPage() {
             )}
 
             {error && (
-                <ListEmpty
-                    icon="lucide:triangle-alert"
-                    title="Could not load providers"
-                    action={
-                        <Button variant="outline" onClick={() => void refetch()}>
-                            Try again
-                        </Button>
-                    }
-                >
-                    Check your connection and try again.
-                </ListEmpty>
+                <ListError title="Couldn't load providers" error={error} onRetry={refetch} />
             )}
 
             {!isLoading && !error && (

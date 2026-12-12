@@ -34,7 +34,7 @@ const TEST_PHRASE = 'Hello, this is a test of my cloned voice profile.'
 
 export function VoiceProfilesList({ query, onQueryChange }: { query: string; onQueryChange: (value: string) => void }) {
     const navigate = useNavigate()
-    const { data: profiles, isLoading, error } = useVoiceProfiles()
+    const { data: profiles, isLoading, error, refetch } = useVoiceProfiles()
     const { data: storageConfigs, isLoading: storageLoading } = useStorageConfigs()
     const { data: session } = useSession()
     const orgId = session?.user?.organizations?.[0]?.id ?? ''
@@ -148,6 +148,7 @@ export function VoiceProfilesList({ query, onQueryChange }: { query: string; onQ
         return (
             <FeatureGatedError
                 error={error}
+                onRetry={refetch}
                 featureKey={FeatureKey.VOICE}
                 featureName="Voice"
                 description="Voice cloning, text-to-speech, and speech-to-text capabilities for your agents and workflows."

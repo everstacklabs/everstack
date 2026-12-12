@@ -1,3 +1,4 @@
+import { ListError } from '@/components/layout/shell/list-error'
 import { replayMask } from '@/lib/replay-privacy'
 import { useMemo, useState } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
@@ -112,7 +113,7 @@ function ScoreConfigsPageContent() {
     navigateConfigs({ search: (prev) => ({ ...prev, ...patch }), replace: true })
   const { can } = usePermissions()
   const canCreate = can('resource:create')
-  const { data: configs, isLoading, error } = useScoreConfigs()
+  const { data: configs, isLoading, error, refetch } = useScoreConfigs()
   const deleteMutation = useDeleteScoreConfig()
   const [deleteTarget, setDeleteTarget] = useState<{
     id: string
@@ -250,9 +251,7 @@ function ScoreConfigsPageContent() {
       {isLoading ? (
         <SkelRows count={6} label="Loading score configs" lead="none" lines={1} meta trail="icon" flush className="es-rule-b" />
       ) : error ? (
-        <ListEmpty icon="lucide:triangle-alert" title="Could not load score configs">
-          {(error as Error).message}
-        </ListEmpty>
+        <ListError title="Couldn't load score configs" error={error} onRetry={refetch} />
       ) : allConfigs.length === 0 ? (
         <ListEmpty
           icon="mynaui:hash-hexagon"

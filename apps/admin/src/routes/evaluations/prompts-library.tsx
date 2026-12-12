@@ -1,3 +1,4 @@
+import { ListError } from '@/components/layout/shell/list-error'
 import { replayMask } from '@/lib/replay-privacy'
 import { useMemo, useState } from 'react'
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
@@ -112,7 +113,7 @@ function PromptsLibraryContent() {
     const update = (patch: Partial<z.infer<typeof promptsSearchSchema>>) =>
         navigatePrompts({ search: (prev) => ({ ...prev, ...patch }), replace: true })
     const view: PromptsView = search.view ?? 'prompts'
-    const { data: prompts, isLoading, error } = usePrompts()
+    const { data: prompts, isLoading, error, refetch } = usePrompts()
     const createMutation = useCreatePrompt()
     const deleteMutation = useDeletePrompt()
 

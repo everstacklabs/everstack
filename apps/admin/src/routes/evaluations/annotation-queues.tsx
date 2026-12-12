@@ -1,3 +1,4 @@
+import { ListError } from '@/components/layout/shell/list-error'
 import { replayMask } from '@/lib/replay-privacy'
 import { useMemo, useState } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
@@ -91,7 +92,7 @@ function AnnotationQueuesPageContent() {
     navigateQueues({ search: (prev) => ({ ...prev, ...patch }), replace: true })
   const { can } = usePermissions()
   const canCreate = can('resource:create')
-  const { data: queues, isLoading, error } = useAnnotationQueues()
+  const { data: queues, isLoading, error, refetch } = useAnnotationQueues()
   const deleteMutation = useDeleteQueue()
   const [deleteTarget, setDeleteTarget] = useState<{
     id: string
@@ -232,9 +233,7 @@ function AnnotationQueuesPageContent() {
       {isLoading ? (
         <SkelRows count={6} label="Loading annotation queues" lead="none" lines={1} meta trail="icon" flush className="es-rule-b" />
       ) : error ? (
-        <ListEmpty icon="lucide:triangle-alert" title="Could not load annotation queues">
-          {(error as Error).message}
-        </ListEmpty>
+        <ListError title="Couldn't load annotation queues" error={error} onRetry={refetch} />
       ) : allQueues.length === 0 ? (
         <ListEmpty
           icon="hugeicons:queue-02"

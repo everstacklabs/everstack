@@ -1,3 +1,4 @@
+import { ListError } from '@/components/layout/shell/list-error'
 import { useMemo, useState } from 'react'
 import { useMcpServers, useDeleteMcpServer, useUpdateMcpServer, useDiscoverTools } from '@/hooks/gateway/use-mcp'
 import type { McpServer } from '@/server/mcp'
@@ -49,7 +50,7 @@ export function McpServersList({ onRegister }: { onRegister?: () => void }) {
     const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null)
     const [deleteConfirmName, setDeleteConfirmName] = useState<string>('')
     const [editServer, setEditServer] = useState<McpServer | null>(null)
-    const { data: servers, isLoading, error } = useMcpServers()
+    const { data: servers, isLoading, error, refetch } = useMcpServers()
     const deleteMutation = useDeleteMcpServer()
     const updateMutation = useUpdateMcpServer()
     const discoverMutation = useDiscoverTools()
@@ -232,9 +233,7 @@ export function McpServersList({ onRegister }: { onRegister?: () => void }) {
     return (
         <div className="flex-1 min-h-0 w-full h-full overflow-hidden flex flex-col">
             {error ? (
-                <ListEmpty icon="lucide:triangle-alert" title="Could not load MCP servers">
-                    {error.message}
-                </ListEmpty>
+                <ListError title="Couldn't load MCP servers" error={error} onRetry={refetch} />
             ) : sourceServers.length === 0 ? (
                 <ListEmpty
                     icon="octicon:mcp-16"

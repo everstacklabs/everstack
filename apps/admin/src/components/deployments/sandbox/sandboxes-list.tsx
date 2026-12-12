@@ -1,3 +1,4 @@
+import { ListError } from '@/components/layout/shell/list-error'
 /**
  * The sandbox list: one row per sandbox with its state, name, size, image,
  * when it stops and what it has cost since it started. Rows change as the
@@ -5,7 +6,7 @@
  */
 import { useMemo, type ReactNode } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
-import { Bot, TriangleAlert } from 'lucide-react'
+import { Bot } from 'lucide-react'
 import { Button } from '@everstack/ui/components'
 import { SkelRows } from '@everstack/ui/rows'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
@@ -19,11 +20,9 @@ import {
   useSandboxTemplates,
 } from '@/hooks/deployments/use-sandbox'
 import { usePermissions } from '@/hooks/auth/use-permissions'
-import { cleanErrorMessage } from '@/lib/feature-gate-error'
 import { replayMask } from '@/lib/replay-privacy'
 import { cn } from '@/lib/utils'
 import type { SandboxInstance } from '@/server/sandbox'
-import { CenterState } from './console-state'
 import {
   costWords,
   errorSentence,
@@ -116,18 +115,7 @@ export function SandboxesList({
 
   if (error && !data) {
     return (
-      <CenterState
-        icon={<TriangleAlert aria-hidden className="size-6" />}
-        tone="bad"
-        title="The sandbox list did not load"
-        actions={
-          <Button size="sm" variant="outline" disabled={isFetching} onClick={() => void refetch()}>
-            Try again
-          </Button>
-        }
-      >
-        {cleanErrorMessage(error) || 'Something went wrong on the way.'}
-      </CenterState>
+      <ListError title="Couldn't load sandboxes" error={error} onRetry={refetch} retrying={isFetching} />
     )
   }
 

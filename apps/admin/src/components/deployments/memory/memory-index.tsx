@@ -1,3 +1,4 @@
+import { ListError } from '@/components/layout/shell/list-error'
 /**
  * Memory, organised by collection health: what needs a look, what agents
  * read before every reply, and what nothing reads. Collections joined to
@@ -23,7 +24,7 @@ import { CreateCollectionSheet } from './create-collection-sheet'
 import { DeleteCollectionDialog } from './delete-collection-dialog'
 import { buildMemoryHealth, joinNames, plural, type Attention, type CollectionHealth, type MemoryHealth } from './memory-health'
 import { MemoryOff } from './memory-off'
-import { AgentChip, ErrorBand, GroupLabel, writtenAgo } from './memory-parts'
+import { AgentChip, GroupLabel, writtenAgo } from './memory-parts'
 
 const { Button, toast } = ui
 
@@ -106,11 +107,7 @@ export function MemoryIndex({ search, onSearch }: { search: string; onSearch: (q
         body = <MemoryOff onCheckAgain={() => void collections.refetch()} checking={collections.isFetching} />
     } else if (collections.isError) {
         body = (
-            <div className="px-4 py-3">
-                <ErrorBand title="Collections did not load." onRetry={() => void collections.refetch()} retrying={collections.isFetching}>
-                    {collections.error.message}
-                </ErrorBand>
-            </div>
+            <ListError title="Couldn't load collections" error={collections.error} onRetry={collections.refetch} retrying={collections.isFetching} />
         )
     } else if (collections.isLoading || (agents.isLoading && hasCollections)) {
         body = <IndexLoading />
@@ -124,7 +121,7 @@ export function MemoryIndex({ search, onSearch }: { search: string; onSearch: (q
                 collections={collections.data!}
                 search={search}
                 onOpen={open}
-                error={agents.error?.message}
+                error={agents.error}
                 onRetry={() => void agents.refetch()}
                 retrying={agents.isFetching}
             />
@@ -293,7 +290,7 @@ function UnjoinedList({
     collections: MemoryCollection[]
     search: string
     onOpen: (name: string) => void
-    error?: string
+    error?: unknown
     onRetry: () => void
     retrying: boolean
 }) {
@@ -301,11 +298,7 @@ function UnjoinedList({
     const rows = collections.filter((c) => matches(c, q))
     return (
         <div>
-            <div className="px-4 py-3">
-                <ErrorBand title="Could not check which agents read these collections" onRetry={onRetry} retrying={retrying}>
-                    {error ?? 'The agent list did not load.'} The collections are listed below without that.
-                </ErrorBand>
-            </div>
+            <ListError title="Couldn't load agents for these collections" error={error} onRetry={onRetry} retrying={retrying} />
             <ColumnHeads />
             <div className="divide-y divide-[var(--es-edge)] border-b border-[var(--es-edge)]">
                 {rows.map((c) => (

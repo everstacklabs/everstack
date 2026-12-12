@@ -1,3 +1,4 @@
+import { ListError } from '@/components/layout/shell/list-error'
 import { useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import { FeatureKey } from '@/config/features'
@@ -20,8 +21,8 @@ import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { RowMenu, RowMenuItem } from '@/components/layout/shell/row-menu'
 import { PrimaryAction } from '@/components/layout/shell/toolbar-controls'
-import { replayMask } from '@/lib/replay-privacy'
 import { getInitials, memberDate } from '@/lib/member-display'
+import { replayMask } from '@/lib/replay-privacy'
 
 
 export const Route = createFileRoute('/settings/team')({
@@ -47,7 +48,7 @@ export function TeamSettingsPage() {
 }
 
 function TeamSettingsPageContent() {
-  const { data: team, isLoading, error } = useTeamMembers()
+  const { data: team, isLoading, error, refetch } = useTeamMembers()
   const { data: session } = useSession()
   const { can } = usePermissions()
   const canManageMembers = can('org:manage_members')
@@ -91,9 +92,7 @@ function TeamSettingsPageContent() {
         {isLoading ? (
           <SkelRows count={4} label="Loading team" lead="avatar" lines={2} meta trail="icon" flush className="es-rule-b" />
         ) : error ? (
-          <ListEmpty icon="lucide:triangle-alert" title="Could not load the team">
-            {error.message}
-          </ListEmpty>
+          <ListError title="Couldn't load the team" error={error} onRetry={refetch} />
         ) : (
           <>
             <section aria-label="Members">

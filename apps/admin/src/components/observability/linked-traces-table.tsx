@@ -1,9 +1,10 @@
+import { ListError } from '@/components/layout/shell/list-error'
 import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { listRichTraces } from '@/server/traces'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
-import { InlineError, SkelRows } from '@everstack/ui/rows'
+import { SkelRows } from '@everstack/ui/rows'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 
 type ProtoTimestamp = { seconds?: bigint | number; nanos?: number; toDate?: () => Date }
@@ -103,7 +104,7 @@ export function LinkedTracesTable({ sessionId, userId, limit = 100 }: LinkedTrac
     }
 
     if (error && traces.length === 0) {
-        return <InlineError card={false} className="p-4" message={`Could not load traces. ${(error as Error).message}`} onRetry={() => void refetch()} />
+        return <ListError title="Couldn't load traces" error={error} onRetry={refetch} />
     }
 
     if (traces.length === 0) {

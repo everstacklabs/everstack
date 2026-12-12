@@ -1,3 +1,4 @@
+import { ListError } from '@/components/layout/shell/list-error'
 import { replayMask } from '@/lib/replay-privacy'
 import { useMemo, useState } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
@@ -112,7 +113,7 @@ function EvalRunsPageContent() {
   useRememberPage('eval-runs', { status: search.status }, MEMORY_KEYS)
   const { can } = usePermissions()
   const canCreate = can('resource:create')
-  const { data: runs, isLoading, error } = useEvalRuns()
+  const { data: runs, isLoading, error, refetch } = useEvalRuns()
   const deleteMutation = useDeleteEvalRun()
 
   const [deleteTarget, setDeleteTarget] = useState<{
@@ -304,9 +305,7 @@ function EvalRunsPageContent() {
       {isLoading ? (
         <SkelRows count={6} label="Loading runs" lead="dot" lines={1} meta trail="icon" flush className="es-rule-b" />
       ) : error ? (
-        <ListEmpty icon="lucide:triangle-alert" title="Could not load runs">
-          {(error as Error).message}
-        </ListEmpty>
+        <ListError title="Couldn't load runs" error={error} onRetry={refetch} />
       ) : allRuns.length === 0 ? (
         <ListEmpty
           icon="lucide:flask-conical"

@@ -1,3 +1,4 @@
+import { ListError } from '@/components/layout/shell/list-error'
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -279,7 +280,7 @@ function SessionsView({
   const navigate = Route.useNavigate()
   const { authenticated, scope } = useOpenAIAgentsScope()
   const [openAIFormOpen, setOpenAIFormOpen] = useState(false)
-  const { data: sessions = [], isLoading, error } = useSessions()
+  const { data: sessions = [], isLoading, error, refetch } = useSessions()
   const openAI = useQuery({
     queryKey: ['openai-agents', scope, 'sessions'],
     queryFn: () => openAIRequest<{ data: OpenAISession[] }>('/sessions'),
@@ -291,9 +292,7 @@ function SessionsView({
   return (
     <div className="flex h-full min-h-0 flex-col">
       {error && (
-        <div role="alert" className="shrink-0 px-4 py-2 text-xs text-danger es-rule-b">
-          Everstack sessions could not load: {error.message}
-        </div>
+        <ListError title="Couldn't load Everstack sessions" error={error} onRetry={refetch} />
       )}
       {openAI.error && (
         <div role="alert" className="shrink-0 px-4 py-2 text-xs text-warning es-rule-b">

@@ -1,3 +1,4 @@
+import { ListError } from '@/components/layout/shell/list-error'
 /**
  * The channel list: one row per channel with whether it is connected, its
  * name, platform, the agent it routes to and how it groups conversations.
@@ -50,7 +51,7 @@ function platformOf(channel: ChannelConfig) {
 }
 
 export function ChannelList({ query, onQueryChange }: { query: string; onQueryChange: (value: string) => void }) {
-    const { data: channels, isLoading, error } = useChannels()
+    const { data: channels, isLoading, error, refetch } = useChannels()
     const { data: statuses } = useChannelStatuses()
     const { data: agents } = useAgents()
     const deleteMutation = useDeleteChannel()
@@ -239,9 +240,7 @@ export function ChannelList({ query, onQueryChange }: { query: string; onQueryCh
             {isLoading ? (
                 <SkelRows count={5} label="Loading channels" lead="dot" lines={1} meta trail="icon" flush className="es-rule-b" />
             ) : error ? (
-                <ListEmpty icon="lucide:triangle-alert" title="Could not load channels">
-                    {(error as Error).message}
-                </ListEmpty>
+                <ListError title="Couldn't load channels" error={error} onRetry={refetch} />
             ) : sourceChannels.length === 0 ? (
                 <ListEmpty
                     icon="lucide:message-square"

@@ -1,3 +1,4 @@
+import { ListError } from '@/components/layout/shell/list-error'
 import { useState } from 'react'
 import { Button, toast } from '@everstack/ui/components'
 import { ui } from '@everstack/ui'
@@ -21,7 +22,7 @@ const {
 
 /** The signed-in user's SSH keys for sandbox access, one row each. */
 export function SSHKeysSection({ onAdd }: { onAdd?: () => void }) {
-    const { data, isLoading, error } = useSSHKeys()
+    const { data, isLoading, error, refetch } = useSSHKeys()
     const deleteMutation = useDeleteSSHKey()
     const [confirmDelete, setConfirmDelete] = useState<{ id: number; name: string } | null>(null)
 
@@ -43,9 +44,7 @@ export function SSHKeysSection({ onAdd }: { onAdd?: () => void }) {
 
     if (error) {
         return (
-            <ListEmpty icon="lucide:triangle-alert" title="Could not load SSH keys">
-                {error.message}
-            </ListEmpty>
+            <ListError title="Couldn't load SSH keys" error={error} onRetry={refetch} />
         )
     }
 

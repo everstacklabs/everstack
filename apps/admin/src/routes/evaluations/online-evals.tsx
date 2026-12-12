@@ -1,3 +1,4 @@
+import { ListError } from '@/components/layout/shell/list-error'
 import { replayMask } from '@/lib/replay-privacy'
 import { useMemo, useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
@@ -99,7 +100,7 @@ function OnlineEvalsPageContent() {
     navigateRules({ search: (prev) => ({ ...prev, ...patch }), replace: true })
   const { can } = usePermissions()
   const canCreate = can('resource:create')
-  const { data: rules, isLoading, error } = useSamplingEvalRules()
+  const { data: rules, isLoading, error, refetch } = useSamplingEvalRules()
   const { data: scoreConfigs } = useScoreConfigs()
   const createMutation = useCreateSamplingEvalRule()
   const updateMutation = useUpdateSamplingEvalRule()
@@ -340,9 +341,7 @@ function OnlineEvalsPageContent() {
       {isLoading ? (
         <SkelRows count={6} label="Loading rules" lead="none" lines={1} meta trail="icon" flush className="es-rule-b" />
       ) : error ? (
-        <ListEmpty icon="lucide:triangle-alert" title="Could not load rules">
-          {(error as Error).message}
-        </ListEmpty>
+        <ListError title="Couldn't load rules" error={error} onRetry={refetch} />
       ) : allRules.length === 0 ? (
         <ListEmpty
           icon="lucide:activity"

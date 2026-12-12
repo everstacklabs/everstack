@@ -1,3 +1,4 @@
+import { ListError } from '@/components/layout/shell/list-error'
 import { SlidingTabsList, SEGMENTED_LIST_CLASS } from '@/components/layout/shell/sliding-tabs'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
@@ -89,7 +90,7 @@ export function HitlReviewQueue() {
   const [agentFilter, setAgentFilter] = useState(ALL_AGENTS)
   const [toolFilter, setToolFilter] = useState(ALL_TOOLS)
   const [riskFilter, setRiskFilter] = useState(ALL_RISKS)
-  const { data: reviews = [], isLoading, error } = useReviews()
+  const { data: reviews = [], isLoading, error, refetch } = useReviews()
   const { data: agents = [] } = useAgents({ includeHidden: true, limit: 200 })
   const { data: sessions = [] } = useSessions({ limit: 200 })
   const authSession = useSession()
@@ -228,9 +229,7 @@ export function HitlReviewQueue() {
 
   if (error) {
     return (
-      <div className="flex flex-1 items-center justify-center text-danger">
-        Error loading approvals: {error.message}
-      </div>
+      <ListError title="Couldn't load approvals" error={error} onRetry={refetch} />
     )
   }
 
