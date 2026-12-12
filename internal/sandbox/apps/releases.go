@@ -178,12 +178,12 @@ func (s *Service) claim(ctx context.Context) (job, error) {
 	err := s.DB.QueryRowContext(ctx, `WITH candidate AS (
  SELECT a.label FROM sandbox_apps a JOIN sandbox_instances s ON `+sameApp+`
  WHERE (a.pending_release IS NOT NULL OR a.active_release IS NOT NULL)
- AND a.next_check<=now() AND (a.lease_until IS NULL OR a.lease_until<now()) AND s.desired_state='running'
+ AND ($2::text='' OR a.tenant_id=$2) AND a.next_check<=now() AND (a.lease_until IS NULL OR a.lease_until<now()) AND s.desired_state='running'
  AND COALESCE(s.config->>'network_mode','') IN ('','allow','whitelist')
  ORDER BY a.next_check LIMIT 1 FOR UPDATE OF a SKIP LOCKED)
  UPDATE sandbox_apps a SET lease=$1,lease_until=now()+interval '7 minutes'
  FROM candidate c,sandbox_app_releases r WHERE a.label=c.label AND r.id=COALESCE(a.pending_release,a.active_release)
- RETURNING a.label,a.tenant_id,a.sandbox_id,r.id,r.spec,r.commit_sha,a.pending_release IS NOT NULL`, j.Lease).Scan(&j.Label, &j.Tenant, &j.ID, &j.Key, &raw, &j.Commit, &j.Pending)
+ RETURNING a.label,a.tenant_id,a.sandbox_id,r.id,r.spec,r.commit_sha,a.pending_release IS NOT NULL`, j.Lease, s.CanaryTenant).Scan(&j.Label, &j.Tenant, &j.ID, &j.Key, &raw, &j.Commit, &j.Pending)
 	if err == nil {
 		err = json.Unmarshal(raw, &j.Config)
 	}

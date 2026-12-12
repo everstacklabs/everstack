@@ -25,6 +25,9 @@ func (s *Server) HandleSandboxApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	service := s.sandboxApps
+	if service != nil && service.CanaryTenant != "" && service.CanaryTenant != tenant {
+		service = nil
+	}
 	// A capability lookup must never trigger a health request against a guest.
 	w.Header().Set("Cache-Control", "no-store")
 	if r.Method == http.MethodGet && r.URL.Query().Get("capabilities") == "1" {

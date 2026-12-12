@@ -29,11 +29,14 @@ var (
 )
 
 type Service struct {
-	DB      *sqlx.DB
-	Dialer  sandbox.PortDialer
-	Domain  previewurl.Config
-	Runtime Runtime
-	DNS     DNSResolver
+	// CanaryTenant limits both public routing and background work to one instance.
+	// Empty means the operator explicitly enabled hosting for all tenants.
+	CanaryTenant string
+	DB           *sqlx.DB
+	Dialer       sandbox.PortDialer
+	Domain       previewurl.Config
+	Runtime      Runtime
+	DNS          DNSResolver
 }
 
 type Request struct {
@@ -83,12 +86,12 @@ func (s *Service) Resolve(ctx context.Context, label string) (*sandbox.PortMappi
         LEFT JOIN sandbox_app_targets t ON t.release_id=a.active_release AND t.wanted AND t.ready_until>now()
         JOIN sandbox_instances s ON s.id=COALESCE(t.sandbox_id,a.sandbox_id)
         WHERE (a.label=$1 OR (a.custom_domain=$1 AND a.verified_until>now()))
-          AND a.published AND origin.desired_state='running'
+          AND ($2::text='' OR a.tenant_id=$2) AND a.published AND origin.desired_state='running'
           AND COALESCE(origin.config->>'network_mode','') IN ('','allow','whitelist')
           AND a.tenant_id=`+owner+` AND `+live+`
           AND ((a.active_release IS NULL AND a.run_id=s.workspace_run_id)
             OR (t.incarnation=s.workspace_incarnation AND t.run_id=s.workspace_run_id AND `+eligibleTarget+`))
-        ORDER BY random() LIMIT 1`, label)
+        ORDER BY random() LIMIT 1`, label, s.CanaryTenant)
 	if err != nil {
 		return nil, err
 	}

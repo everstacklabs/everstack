@@ -2576,6 +2576,13 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		// Existing sync sandboxMgr.GetOrCreate path stays as the fallback
 		// until phase 3 cutover.
 		appsEnabled, _ := envBoolValue("EVS_SANDBOX_APPS_ENABLED")
+		appCanary := strings.TrimSpace(os.Getenv("EVS_SANDBOX_APPS_CANARY_TENANT"))
+		if appCanary != "" {
+			if appsEnabled {
+				return nil, errors.New("set either sandbox app canary tenant or global app enablement, not both")
+			}
+			appsEnabled = true
+		}
 		if appsEnabled && (!reconcilerEnabled() || agentsDB == nil || sandboxMgr.PortDialer() == nil) {
 			return nil, errors.New("sandbox apps require the lifecycle reconciler, database and guest tunnel")
 		}
@@ -2636,6 +2643,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			// Decoupled so policy changes don't touch the state machine.
 			idle := sandboxlc.NewIdleChecker(agentsDB)
 			idle.AppsEnabled = appsEnabled
+			idle.AppCanaryTenant = appCanary
 			// Persistent troopers and keep-warm sandboxes have idle
 			// policy the SQL pass can't express (active-session and
 			// trigger checks); the manager supplies those candidates.
@@ -2973,7 +2981,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					return nil, errors.New("sandbox apps require the signed public preview listener with TLS")
 				}
 				appService = &sandboxapps.Service{
-					DB: agentsDB, Dialer: sandboxMgr.PortDialer(), Runtime: sandboxMgr,
+					CanaryTenant: appCanary,
+					DB:           agentsDB, Dialer: sandboxMgr.PortDialer(), Runtime: sandboxMgr,
 					Domain: previewurl.Config{BaseDomain: gatewayCfg.BaseDomain, TLSEnabled: true, ListenPort: publicPort},
 				}
 				gatewayCfg.AppLookup = appService.Resolve
