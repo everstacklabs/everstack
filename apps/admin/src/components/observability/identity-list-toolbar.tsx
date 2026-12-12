@@ -1,3 +1,4 @@
+import { PageSummary } from '@/components/layout/shell/page-summary'
 import { replayMask } from '@/lib/replay-privacy'
 /**
  * The Sessions and Users lists put search and the time window at the
@@ -92,9 +93,7 @@ export function IdentityListToolbar({
         </div>
       </PageTabsTrailing>
       {count !== undefined && (
-        <div className="flex h-9 shrink-0 items-center px-4 text-[13px] text-brand-main-400 tabular-nums es-rule-b" aria-live="polite">
-          {count}
-        </div>
+        <PageSummary className="es-rule-b"><span aria-live="polite">Showing <strong>{count}</strong> in this time range.</span></PageSummary>
       )}
     </>
   )

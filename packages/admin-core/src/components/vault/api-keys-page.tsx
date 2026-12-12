@@ -116,11 +116,13 @@ export function ApiKeysPage({
   canManage = true,
   renderLoadError,
   renderTable,
+  renderSummary,
 }: {
   client?: ApiKeysClient;
   billing?: BillingClient;
   organizationId?: string;
   canManage?: boolean;
+  renderSummary?: (state: { count: string; active: number; calls: string; spend?: string }) => ReactNode;
   renderTable?: (state: {
     headers: string[];
     rows: { id: string; cells: ReactNode[] }[];
@@ -334,15 +336,8 @@ export function ApiKeysPage({
         </div>,
         <div className="min-w-0">
           <Badge
-            variant={
-              summary.empty
-                ? "warning"
-                : summary.label === "All"
-                  ? "default"
-                  : summary.label === "Read only"
-                    ? "secondary"
-                    : "outline"
-            }
+            variant={summary.empty ? "warning" : "secondary"}
+            className={summary.empty ? undefined : "bg-[var(--es-hover)] text-brand-main-300 text-[11px]"}
           >
             {summary.label}
           </Badge>
@@ -372,7 +367,7 @@ export function ApiKeysPage({
           <Button
             variant="outline"
             size="xs"
-            className="h-7 px-2.5"
+            className="h-7 gap-1.5 px-2.5 text-xs"
             onClick={() => open(key)}
           >
             Details
@@ -384,8 +379,13 @@ export function ApiKeysPage({
 
   return (
     <div className="flex h-full min-h-0 w-full flex-1 flex-col text-brand-main-50">
-      <div className="min-h-0 flex-1 space-y-6 overflow-y-auto py-4">
-        {keys.data && allKeys.length > 0 && (
+      <div className={cn("min-h-0 flex-1 overflow-y-auto", renderSummary ? "" : "space-y-6 py-4")}>
+        {keys.data && allKeys.length > 0 && (renderSummary ? renderSummary({
+          count: rows.length === allKeys.length ? `${allKeys.length} key${allKeys.length === 1 ? "" : "s"}` : `${rows.length} of ${allKeys.length} keys`,
+          active: allKeys.length - expiredCount,
+          calls: totalCalls.toLocaleString(),
+          spend: showSpend ? (billing && spend.isPending ? "…" : spendKnown ? money(totalSpend) : "Unavailable") : undefined,
+        }) : (
           <div className="flex flex-col gap-3 px-4 sm:flex-row">
             <StatTile icon={KeyRound} label="Active keys">
               {(allKeys.length - expiredCount).toLocaleString()}
@@ -408,7 +408,7 @@ export function ApiKeysPage({
               </StatTile>
             )}
           </div>
-        )}
+        ))}
 
         {(spend.error || limits.error) && (
           <div
@@ -474,12 +474,14 @@ export function ApiKeysPage({
         )}
 
         {keys.data && allKeys.length > 0 && (
-          <div className="space-y-3">
-            <div className={cn(eyebrow, "px-4")}>
-              {rows.length === allKeys.length
-                ? `${allKeys.length} key${allKeys.length === 1 ? "" : "s"}`
-                : `${rows.length} of ${allKeys.length} keys`}
-            </div>
+          <div className={renderSummary ? undefined : "space-y-3"}>
+            {!renderSummary && (
+              <div className={cn(eyebrow, "px-4")}>
+                {rows.length === allKeys.length
+                  ? `${allKeys.length} key${allKeys.length === 1 ? "" : "s"}`
+                  : `${rows.length} of ${allKeys.length} keys`}
+              </div>
+            )}
             {renderTable ? (
               renderTable({ headers: tableHeaders, rows: tableRows })
             ) : (

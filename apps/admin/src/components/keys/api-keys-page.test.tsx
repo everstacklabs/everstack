@@ -52,6 +52,7 @@ function setup(
   canManage = true,
   billing?: ReturnType<typeof billingFixture>,
   key = existing,
+  renderSummary?: React.ComponentProps<typeof ApiKeysPage>['renderSummary'],
 ) {
   const client = {
     listApiKeys: vi.fn().mockResolvedValue({ apiKeys: [key] }),
@@ -74,6 +75,7 @@ function setup(
       <ApiKeysPage
         client={client as never}
         canManage={canManage}
+        renderSummary={renderSummary}
         billing={billing as never}
         organizationId={billing ? 'org-a' : undefined}
       />
@@ -508,4 +510,13 @@ describe('API key expiry', () => {
     )
     expect(await screen.findByText('in 3d')).toBeTruthy()
   })
+})
+
+it('replaces duplicate count and stat bands with the supplied summary and preserves usage', async () => {
+  const summary = vi.fn(({ count, active, calls }) => <p>{count}, {active} active, {calls} calls</p>)
+  setup(true, undefined, existing, summary)
+  expect(await screen.findByText('1 key, 1 active, 7 calls')).toBeTruthy()
+  expect(screen.queryByText('Active keys')).toBeNull()
+  expect(screen.queryByText('Showing')).toBeNull()
+  expect(screen.getByRole('button', { name: 'Details' })).toBeTruthy()
 })

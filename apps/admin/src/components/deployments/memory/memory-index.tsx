@@ -34,6 +34,7 @@ const { Button, toast } = ui
 /** The columns every collection row lines up on. */
 const COLS = 'md:grid-cols-[32px_minmax(0,1.3fr)_minmax(0,1.5fr)_8rem_8rem_12rem]'
 const ROW_GRID = `md:grid ${COLS} md:items-center md:gap-3`
+const COLLECTION_GRID = 'md:grid md:grid-cols-[minmax(0,1.3fr)_minmax(0,1.5fr)_8rem_8rem_12rem] md:items-center md:gap-3'
 const ROW_PAD = 'min-h-12 px-4 py-1.5'
 const ACTION = 'h-7 gap-1.5 px-2.5 text-xs'
 
@@ -465,8 +466,7 @@ function HealthList({
 
 function ColumnHeads() {
     return (
-        <div className={cn('hidden md:grid [&>span]:px-0', TABLE_HEADER_BAND, ROW_GRID, 'px-4')}>
-            <span className={TABLE_HEADER_CELL} />
+        <div className={cn('hidden md:grid [&>span]:px-0', TABLE_HEADER_BAND, COLLECTION_GRID, 'px-4 [&>span]:bg-transparent')}>
             <span className={TABLE_HEADER_CELL}>Collection</span>
             <span className={TABLE_HEADER_CELL}>Read by</span>
             <span className={TABLE_HEADER_CELL}>Holds</span>
@@ -505,13 +505,15 @@ function CollectionRow({
 }) {
     return (
         <div
-            className={cn('group flex cursor-pointer items-center gap-3 transition-colors hover:bg-[var(--es-hover)]', ROW_PAD, ROW_GRID)}
+            className={cn('group flex cursor-pointer items-center gap-3 transition-colors hover:bg-[var(--es-hover)]', ROW_PAD, COLLECTION_GRID)}
             onClick={() => onOpen(collection.name)}
         >
-            <RuleIcon icon="lucide:library" />
-            <div className="min-w-0 flex-1">
-                <CollectionName collection={collection} />
-                <div className="mt-1 md:hidden">{readBy}</div>
+            <div className="flex min-w-0 flex-1 items-center gap-3">
+                <RuleIcon icon="lucide:library" />
+                <div className="min-w-0">
+                    <CollectionName collection={collection} />
+                    <div className="mt-1 md:hidden">{readBy}</div>
+                </div>
             </div>
             <div className="hidden min-w-0 md:block">{readBy}</div>
             <span className="shrink-0 text-xs text-brand-main-200 tabular-nums max-md:text-right">

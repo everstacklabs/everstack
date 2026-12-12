@@ -46,7 +46,7 @@ function SessionsPage() {
         {
             id: 'sessionId',
             header: 'Session ID',
-            width: 220,
+            width: 200,
             minWidth: 140,
             render: (s: any) => (
                 <span className="truncate font-mono text-sm font-medium text-brand-main-50">
@@ -57,7 +57,7 @@ function SessionsPage() {
         {
             id: 'kind',
             header: 'Kind',
-            width: 160,
+            width: 120,
             minWidth: 100,
             render: (s: any) => {
                 const kinds: string[] = s.kinds ?? []
@@ -149,8 +149,8 @@ function SessionsPage() {
         {
             id: 'lastActive',
             header: 'Last active',
-            width: 200,
-            minWidth: 200,
+            width: 140,
+            minWidth: 128,
             render: (s: any) => (
                 <span className="truncate text-xs text-brand-main-100">
                     <RelativeTime value={s.lastTraceAt} />

@@ -1,3 +1,4 @@
+import { PageSummary } from '@/components/layout/shell/page-summary'
 import { ResponsiveTable } from '@/ui/table'
 import { ListError } from '@/components/layout/shell/list-error'
 import { createFileRoute } from '@tanstack/react-router'
@@ -19,6 +20,11 @@ function Vault() {
       <ApiKeysPage
         client={apiKeysClient}
         canManage={canManage}
+        renderSummary={({ count, active, calls, spend }) => (
+          <PageSummary className="es-rule-b">
+            <strong>{count}</strong>, {active} active. {calls} calls this month{spend ? `, ${spend} inference spend` : ''}.
+          </PageSummary>
+        )}
         renderTable={({ headers, rows }) => (
           <ResponsiveTable
             tableId="vault.api-keys"
@@ -29,6 +35,7 @@ function Vault() {
               minWidth: index === 0 ? 220 : index === headers.length - 1 ? 104 : 128,
               sizing: index === 0 ? 'fluid' : 'fixed',
               align: index === headers.length - 1 ? 'right' : 'left',
+              truncate: index !== headers.length - 1,
               render: (row) => row.cells[index],
             }))}
             data={rows}

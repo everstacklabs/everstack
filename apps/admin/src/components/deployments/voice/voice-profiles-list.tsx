@@ -305,7 +305,7 @@ export function VoiceProfilesList({ query, onQueryChange }: { query: string; onQ
                         hasStorage ? (
                             <Button onClick={create}>New voice profile</Button>
                         ) : (
-                            <Button variant="outline" onClick={() => void navigate({ to: '/storage/overview' })}>
+                            <Button className="h-7" onClick={() => void navigate({ to: '/storage/overview' })}>
                                 Configure storage
                             </Button>
                         )

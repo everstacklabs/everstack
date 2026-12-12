@@ -197,6 +197,7 @@ export function ProvidersTable({
                                         ) : (
                                             <Button
                                                 size="sm"
+                                                className="h-7"
                                                 variant="outline"
                                                 onClick={() =>
                                                     open(p.isConfigured || matched ? 'models' : 'connection')

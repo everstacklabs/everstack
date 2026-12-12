@@ -214,7 +214,7 @@ export function AgentList({
                     {agent.mode === AgentMode.SUBAGENT && <span className="shrink-0 text-xs text-brand-main-400">Subagent</span>}
                     {agent.hidden && <span className="shrink-0 text-xs text-brand-main-400">Hidden</span>}
                     {agent.description && (
-                        <span className="hidden min-w-0 truncate text-sm text-brand-main-400 xl:inline" {...replayMask}>
+                        <span className="hidden min-w-0 truncate text-xs text-brand-main-400 xl:inline" {...replayMask}>
                             {agent.description}
                         </span>
                     )}
@@ -226,7 +226,7 @@ export function AgentList({
             header: 'Model',
             width: 200,
             minWidth: 140,
-            render: (agent) => <span className="truncate font-mono text-xs text-brand-main-200">{agent.model || 'Default'}</span>,
+            render: (agent) => <span className="truncate font-mono text-xs text-brand-main-400">{agent.model || 'Default'}</span>,
         },
         {
             id: 'tools',
@@ -243,7 +243,7 @@ export function AgentList({
             width: 128,
             minWidth: 112,
             render: (agent) => (
-                <span className="truncate text-brand-main-400" title={formatTimestamp(agent.createdAt)}>
+                <span className="truncate text-xs text-brand-main-400" title={formatTimestamp(agent.createdAt)}>
                     {formatRelativeTime(agent.createdAt)}
                 </span>
             ),

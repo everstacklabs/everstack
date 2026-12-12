@@ -428,6 +428,7 @@ function SelfHostedConfigSyncNotice() {
             </div>
             <Button
                 size="sm"
+                className="h-7"
                 variant="outline"
                 onClick={async () => {
                     try {

@@ -83,16 +83,9 @@ export function A2aPublishTable() {
                 </div>
             </PageTabsTrailing>
             <PageSummary className="es-rule-b">
-                <div>
-                    <div>
-                        <strong>{publishedCount}</strong> published
-                        {groups[0].rows.length > 0 && <>, <strong>{groups[0].rows.length}</strong> without a deployment</>}
-                    </div>
-                    <p className="mt-1 text-xs text-brand-main-300">
-                        Share the Agent Card URL with an A2A client. It also needs an API key for this workspace.
-                    </p>
-                </div>
-
+                <strong>{publishedCount} published</strong>
+                {groups[0].rows.length > 0 && <>, <strong>{groups[0].rows.length}</strong> without a deployment</>}.
+                {' '}Share the Agent Card URL and a workspace API key with an A2A client.
             </PageSummary>
             {!rows.some(matches) && (
                 <ListEmpty
