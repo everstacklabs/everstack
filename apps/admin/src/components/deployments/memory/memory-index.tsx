@@ -1,3 +1,4 @@
+import { TABLE_HEADER_BAND, TABLE_HEADER_CELL } from '@/ui/table-styles'
 import { ListError } from '@/components/layout/shell/list-error'
 /**
  * Memory, organised by collection health: what needs a look, what agents
@@ -463,13 +464,13 @@ function HealthList({
 
 function ColumnHeads() {
     return (
-        <div className={cn('hidden border-b border-[var(--es-edge)] px-4 pb-1.5 text-[11px] text-brand-main-400 md:grid', ROW_GRID)}>
-            <span />
-            <span>Collection</span>
-            <span>Read by</span>
-            <span>Holds</span>
-            <span>Last written</span>
-            <span />
+        <div className={cn('hidden md:grid [&>span]:px-0', TABLE_HEADER_BAND, ROW_GRID, 'px-4')}>
+            <span className={TABLE_HEADER_CELL} />
+            <span className={TABLE_HEADER_CELL}>Collection</span>
+            <span className={TABLE_HEADER_CELL}>Read by</span>
+            <span className={TABLE_HEADER_CELL}>Holds</span>
+            <span className={TABLE_HEADER_CELL}>Last written</span>
+            <span className={TABLE_HEADER_CELL} />
         </div>
     )
 }

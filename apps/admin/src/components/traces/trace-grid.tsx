@@ -1,3 +1,4 @@
+import { TABLE_HEADER_BAND, TABLE_HEADER_CELL } from '@/ui/table-styles'
 /**
  * The traces list: one CSS grid template, built once from the column list
  * and shared by the header and every row, so cells line up by construction.
@@ -406,16 +407,16 @@ export function TraceGrid({
                     style={{ ...pad, height: HEADER_H }}
                     className={cn(
                         rowGrid,
-                        'sticky top-0 z-10 border-b border-[var(--es-edge)] bg-[var(--es-raised-bg)] text-[12.5px] text-brand-main-400',
+                        'sticky top-0 z-10', TABLE_HEADER_BAND,
                     )}
                 >
                     {columns.map((c) => (
                         <span
                             key={c.id}
                             role='columnheader'
-                            className={cn('flex min-w-0 items-baseline gap-1.5 whitespace-nowrap', c.align === 'right' && 'justify-end')}
+                            className={cn(TABLE_HEADER_CELL, 'gap-1.5 whitespace-nowrap px-0', c.align === 'right' && 'justify-end')}
                         >
-                            <span className='truncate font-medium'>{c.label}</span>
+                            <span className='truncate font-semibold'>{c.label}</span>
                             {c.total && <span className='shrink-0 text-[11.5px] text-brand-main-450'>{c.total}</span>}
                         </span>
                     ))}

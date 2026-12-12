@@ -1,3 +1,4 @@
+import { TABLE_HEADER_BAND, TABLE_HEADER_CELL } from '@/ui/table-styles'
 import { ListError } from '@/components/layout/shell/list-error'
 /**
  * The Functions page: the list is the workbench. Each row is a function's
@@ -43,12 +44,12 @@ type Handoff = { values: TryValues; outcome?: TryOutcome }
 
 function ListHead() {
   return (
-    <div className={cn('hidden border-b border-[var(--es-edge)] px-4 py-2 text-xs text-brand-main-400 md:grid', ROW_GRID)}>
-      <span>Function</span>
-      <span>What it does</span>
-      <span>Agents that can call it</span>
-      <span>Last {RUNS_PER_FUNCTION} runs</span>
-      <span className="w-[10.5rem]" />
+    <div className={cn('hidden md:grid', TABLE_HEADER_BAND, ROW_GRID)}>
+      <span className={TABLE_HEADER_CELL}>Function</span>
+      <span className={TABLE_HEADER_CELL}>What it does</span>
+      <span className={TABLE_HEADER_CELL}>Agents that can call it</span>
+      <span className={TABLE_HEADER_CELL}>Last {RUNS_PER_FUNCTION} runs</span>
+      <span className={TABLE_HEADER_CELL} />
     </div>
   )
 }

@@ -22,7 +22,7 @@ const { Switch } = ui
 
 /** The list's columns, shared by the header and every row (desktop). */
 export const ROW_GRID =
-  'md:grid md:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)_minmax(0,0.75fr)_minmax(0,1.05fr)_auto] md:items-center md:gap-x-6'
+  'md:grid md:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)_minmax(0,0.75fr)_minmax(0,1.05fr)_200px] md:items-center '
 
 /** What the function calls: a method and URL, or the code it runs. */
 export function Target({ fn, short }: { fn: Function; short?: boolean }) {
@@ -142,7 +142,7 @@ export function FunctionRow({
     <div
       onClick={rowClick}
       className={cn(
-        'cursor-pointer border-b border-[var(--es-edge)] px-4 py-2.5 transition-colors hover:bg-[var(--es-hover)]',
+        'cursor-pointer border-b border-[var(--es-edge)] py-2.5 transition-colors hover:bg-[var(--es-hover)] [&>div]:px-4',
         ROW_GRID,
         open && 'bg-[var(--es-hover)]',
       )}
@@ -213,7 +213,7 @@ export function FunctionRow({
         )}
       </div>
 
-      <div className="hidden w-[10.5rem] justify-end md:flex">{controls}</div>
+      <div className="hidden justify-end md:flex">{controls}</div>
     </div>
   )
 }

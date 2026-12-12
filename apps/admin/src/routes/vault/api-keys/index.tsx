@@ -1,3 +1,4 @@
+import { ResponsiveTable } from '@/ui/table'
 import { ListError } from '@/components/layout/shell/list-error'
 import { createFileRoute } from '@tanstack/react-router'
 import { ApiKeysPage } from '@everstack/admin-core'
@@ -18,6 +19,24 @@ function Vault() {
       <ApiKeysPage
         client={apiKeysClient}
         canManage={canManage}
+        renderTable={({ headers, rows }) => (
+          <ResponsiveTable
+            tableId="vault.api-keys"
+            columns={headers.map((header, index) => ({
+              id: String(index),
+              header,
+              width: index === 0 ? 280 : index === 1 ? 180 : index === headers.length - 1 ? 88 : 140,
+              minWidth: index === 0 ? 220 : index === headers.length - 1 ? 88 : 128,
+              sizing: index === 0 ? 'fluid' : 'fixed',
+              render: (row) => row.cells[index],
+            }))}
+            data={rows}
+            rowKey={(row) => row.id}
+            minTableWidth="100%"
+            forceLeftAlign
+            emptyMessage="No matching API keys."
+          />
+        )}
         renderLoadError={(state) => <ListError title="Couldn't load API keys" {...state} />}
       />
     </>

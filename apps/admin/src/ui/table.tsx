@@ -1,3 +1,4 @@
+import { TABLE_HEADER_BAND, TABLE_HEADER_CELL } from './table-styles';
 import { cn } from '@/lib/utils';
 import { replayMask } from '@/lib/replay-privacy';
 import { ArrowUpDown, ArrowUp, ArrowDown, MoreVertical, ui } from '@everstack/ui';
