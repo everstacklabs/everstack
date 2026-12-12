@@ -8,6 +8,7 @@ import { formatRelativeTime } from '@everstack/utils/functions/index'
 import { useHostingCapabilities, useSites } from '@/hooks/sites/use-sites'
 import type { Site } from '@/server/sites'
 import { SiteStatusBadge } from '@/components/sites/site-status-badge'
+import { usePermissions } from '@/hooks/auth/use-permissions'
 import { PublishSiteDialog } from '@/components/sites/publish-site-dialog'
 import { filterCustomerSites } from '@/components/sites/customer-sites-model'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
@@ -76,9 +77,8 @@ function SitesPage() {
       count: searched.filter((site) => site.status === s).length,
     })),
   ]
-  // Publishing is a CLI command; the dialog shows it. It has nothing to
-  // offer where this deployment cannot host sites.
-  const publish = hostingOff ? undefined : () => setPublishOpen(true)
+  const canPublish = usePermissions().can('resource:edit')
+  const publish = hostingOff || !canPublish ? undefined : () => setPublishOpen(true)
 
   const columns = useMemo<ColumnConfig<Site>[]>(
     () => [

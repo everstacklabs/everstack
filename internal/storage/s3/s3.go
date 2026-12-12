@@ -42,8 +42,11 @@ type Config struct {
 	SecretAccessKey string
 	PathPrefix      string
 	ForcePathStyle  bool // true for MinIO
-	HTTPClient      *http.Client
-	DebugHTTP       bool
+	// CreateOnlyUploads signs If-None-Match on presigned PUTs, leaving
+	// server-side writes (including the live manifest pointer) mutable.
+	CreateOnlyUploads bool
+	HTTPClient        *http.Client
+	DebugHTTP         bool
 	// EnforceManagedEgress applies the managed-cloud endpoint and dial policy.
 	// It rejects caller-injected clients so the policy cannot be bypassed.
 	EnforceManagedEgress bool
@@ -73,6 +76,7 @@ type Store struct {
 	bucket            string
 	pathPrefix        string
 	redactor          *secretRedactor
+	createOnlyUploads bool
 	disableNativeCopy bool
 	wireChecksum      WireChecksumMode
 	maxStagingBytes   int64
@@ -277,6 +281,7 @@ func New(ctx context.Context, cfg Config) (*Store, error) {
 		bucket:            cfg.Bucket,
 		pathPrefix:        cfg.PathPrefix,
 		redactor:          redactor,
+		createOnlyUploads: cfg.CreateOnlyUploads,
 		disableNativeCopy: cfg.DisableNativeCopy,
 		wireChecksum:      wireChecksum,
 		maxStagingBytes:   maxStagingBytes,
@@ -327,6 +332,9 @@ func (s *Store) PutPresignedURL(ctx context.Context, bucket, key, contentType st
 		Bucket:      aws.String(b),
 		Key:         aws.String(s.fullKey(key)),
 		ContentType: aws.String(contentType),
+	}
+	if s.createOnlyUploads {
+		input.IfNoneMatch = aws.String("*")
 	}
 	if sizeBytes > 0 {
 		input.ContentLength = aws.Int64(sizeBytes)

@@ -529,9 +529,7 @@ func TestUploadRefusesCrossHostRedirect(t *testing.T) {
 	defer redirect.Close()
 	dir := t.TempDir()
 	writeTestFile(t, dir, "index.html", "hello")
-	cmd := &cobra.Command{}
-	cmd.SetContext(context.Background())
-	err := uploadFile(cmd, &hostingv1.FileUpload{Path: "index.html", UploadUrl: redirect.URL}, localFile{relative: "index.html", absolute: filepath.Join(dir, "index.html"), size: 5})
+	err := uploadFile(t.Context(), &hostingv1.FileUpload{Path: "index.html", UploadUrl: redirect.URL}, localFile{relative: "index.html", absolute: filepath.Join(dir, "index.html"), size: 5})
 	if err == nil || !strings.Contains(err.Error(), "another host") {
 		t.Fatalf("err=%v", err)
 	}
@@ -953,5 +951,79 @@ func TestLinkWithAnAbsoluteDirectoryIsRejected(t *testing.T) {
 	}
 	if handler.published != nil {
 		t.Fatalf("published=%v", handler.published)
+	}
+}
+
+func TestStagedSiteUploads(t *testing.T) {
+	source := t.TempDir()
+	writeTestFile(t, source, "index.html", "hello")
+	writeTestFile(t, source, "app.js", "world")
+	files, _, _, err := collectFiles(source, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := append([]localFile(nil), files...)
+	if err := stageFiles(t.Context(), t.TempDir(), files); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, source, "index.html", "other")
+	if err := stageFiles(t.Context(), t.TempDir(), original); err == nil {
+		t.Fatal("staged changed bytes")
+	}
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		data, _ := io.ReadAll(r.Body)
+		if r.Header.Get("If-None-Match") != "*" || (r.URL.Path == "/index.html" && string(data) != "hello") {
+			t.Error("invalid object upload")
+		}
+	}))
+	defer server.Close()
+	byPath := map[string]localFile{}
+	var uploads []*hostingv1.FileUpload
+	for _, f := range files {
+		byPath[f.relative] = f
+		uploads = append(uploads, &hostingv1.FileUpload{Path: f.relative, UploadUrl: server.URL + "/" + f.relative, Headers: map[string]string{"If-None-Match": "*"}})
+	}
+	for _, bad := range [][]*hostingv1.FileUpload{uploads[:1], {uploads[0], uploads[0]}, {uploads[0], nil}, {uploads[0], {Path: uploads[1].Path, UploadUrl: "broken"}}} {
+		if err := uploadSite(t.Context(), bad, byPath); err == nil || calls.Load() != 0 {
+			t.Fatal("invalid plan caused writes")
+		}
+	}
+	if err := uploadSite(t.Context(), uploads, byPath); err != nil || calls.Load() != 2 {
+		t.Fatalf("upload: %v, %d calls", err, calls.Load())
+	}
+}
+
+func (h *sitesHandler) ListSiteVersions(_ context.Context, req *connect.Request[hostingv1.ListSiteVersionsRequest]) (*connect.Response[hostingv1.ListSiteVersionsResponse], error) {
+	if req.Msg.BeforeVersion == 0 {
+		return connect.NewResponse(&hostingv1.ListSiteVersionsResponse{CurrentVersion: 3, Versions: []*hostingv1.SiteVersion{{Version: 3}}, NextBeforeVersion: 3}), nil
+	}
+	return connect.NewResponse(&hostingv1.ListSiteVersionsResponse{CurrentVersion: 3, Versions: []*hostingv1.SiteVersion{{Version: 1, DeletionPending: true}}}), nil
+}
+func (h *sitesHandler) RollbackSite(_ context.Context, req *connect.Request[hostingv1.RollbackSiteRequest]) (*connect.Response[hostingv1.RollbackSiteResponse], error) {
+	if req.Msg.ExpectedCurrentVersion != 3 || req.Msg.Version != 2 || req.Msg.Slug != "demo" {
+		return nil, errors.New("wrong rollback request")
+	}
+	return connect.NewResponse(&hostingv1.RollbackSiteResponse{Site: &hostingv1.Site{Slug: req.Msg.Slug, CurrentVersion: req.Msg.Version}}), nil
+}
+func (h *sitesHandler) DeleteSiteVersion(_ context.Context, req *connect.Request[hostingv1.DeleteSiteVersionRequest]) (*connect.Response[hostingv1.DeleteSiteVersionResponse], error) {
+	if req.Msg.Version != 1 || req.Msg.Slug != "demo" {
+		return nil, errors.New("wrong version")
+	}
+	return connect.NewResponse(&hostingv1.DeleteSiteVersionResponse{}), nil
+}
+func TestSiteVersionCommands(t *testing.T) {
+	handler := &sitesHandler{getSite: &hostingv1.Site{Slug: "demo", CurrentVersion: 3}}
+	server := newSitesServer(t, handler)
+	out, _, err := executeSites(t, server.URL, "versions", "demo")
+	if err != nil || !strings.Contains(out, "current") || !strings.Contains(out, "deleting") {
+		t.Fatal(out, err)
+	}
+	if _, _, err := executeSites(t, server.URL, "--yes", "rollback", "demo", "2"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := executeSites(t, server.URL, "--yes", "delete-version", "demo", "1"); err != nil || handler.deleted != "" {
+		t.Fatal(err, handler.deleted)
 	}
 }

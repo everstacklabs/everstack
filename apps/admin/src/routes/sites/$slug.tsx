@@ -1,3 +1,5 @@
+import { SiteVersions } from '@/components/sites/site-versions'
+import { PublishSiteDialog } from '@/components/sites/publish-site-dialog'
 import { SlidingTabsList, SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS } from '@/components/layout/shell/sliding-tabs'
 import { createFileRoute } from '@tanstack/react-router'
 import { replayBlock } from '@/lib/replay-privacy'
@@ -35,7 +37,7 @@ const {
 } = ui
 
 const siteDetailSearchSchema = z.object({
-  tab: z.enum(['overview', 'settings']).optional().default('overview'),
+  tab: z.enum(['overview', 'versions', 'settings']).optional().default('overview'),
 })
 
 export const Route = createFileRoute('/sites/$slug')({
@@ -488,7 +490,7 @@ function SiteDetailPage() {
     }
   }
 
-  const publishCommand = `evs sites publish ./dist --slug ${site.slug}${
+  const publishCommand = `evs sites deploy ./dist --name ${site.slug}${
     site.spaFallback ? ' --spa' : ''
   }${site.access === 'noindex' ? ' --noindex' : ''}`
 

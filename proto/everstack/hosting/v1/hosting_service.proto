@@ -50,6 +50,21 @@ service SitesService {
     option (google.api.http) = {get: "/v1/sites/{slug}"};
   }
 
+  rpc ListSiteVersions(ListSiteVersionsRequest) returns (ListSiteVersionsResponse) {
+    option (google.api.http) = {get: "/v1/sites/{slug}/versions"};
+  }
+
+  rpc RollbackSite(RollbackSiteRequest) returns (RollbackSiteResponse) {
+    option (google.api.http) = {
+      post: "/v1/sites/{slug}/rollback"
+      body: "*"
+    };
+  }
+
+  rpc DeleteSiteVersion(DeleteSiteVersionRequest) returns (DeleteSiteVersionResponse) {
+    option (google.api.http) = {delete: "/v1/sites/{slug}/versions/{version}"};
+  }
+
   rpc ListSites(ListSitesRequest) returns (ListSitesResponse) {
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
       responses: {
