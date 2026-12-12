@@ -119,9 +119,11 @@ function serialised<T>(agentId: string, run: () => Promise<T>): Promise<T> {
     const previous = agentWrites.get(agentId) ?? Promise.resolve()
     const next = previous.catch(() => undefined).then(run)
     agentWrites.set(agentId, next)
-    void next.finally(() => {
+    const cleanup = () => {
         if (agentWrites.get(agentId) === next) agentWrites.delete(agentId)
-    })
+    }
+    // finally() produces a second rejected promise on a failed edit.
+    void next.then(cleanup, cleanup)
     return next
 }
 
@@ -144,7 +146,7 @@ export function useCollectionLink(): UseMutationResult<AgentDefinition, Error, C
 
     return useMutation({
         mutationFn: ({ agentId, collectionId, linked }) =>
-            serialised(agentId, async () => {
+            serialised(JSON.stringify([orgId, agentId]), async () => {
                 const fresh = (await getAgent(agentId, orgId)).agent
                 if (!fresh) throw new Error('This agent no longer exists.')
                 const config = withCollectionLink(fresh.config, collectionId, linked)
@@ -158,13 +160,13 @@ export function useCollectionLink(): UseMutationResult<AgentDefinition, Error, C
         onSuccess: (agent) => {
             // The list is read from a projection that lags the write, so
             // show the new link now and refetch once it has caught up.
-            queryClient.setQueriesData({ queryKey: AGENTS_QUERY_KEY }, (data: unknown) => {
+            queryClient.setQueriesData({ queryKey: [...AGENTS_QUERY_KEY, orgId] }, (data: unknown) => {
                 if (Array.isArray(data)) return data.map((a: AgentDefinition) => (a.id === agent.id ? { ...a, config: agent.config } : a))
                 if (data && typeof data === 'object' && (data as AgentDefinition).id === agent.id) return { ...(data as AgentDefinition), config: agent.config }
                 return data
             })
             setTimeout(() => {
-                queryClient.invalidateQueries({ queryKey: AGENTS_QUERY_KEY })
+                queryClient.invalidateQueries({ queryKey: [...AGENTS_QUERY_KEY, orgId] })
             }, 800)
         },
     })

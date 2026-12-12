@@ -13,23 +13,25 @@ const { Switch } = ui
  * ADK and others) as a remote sub-agent. Requires an active deployment.
  */
 export function AgentA2aCard({ agentId, hasDeployment }: { agentId: string; hasDeployment: boolean }) {
-    const { data: published } = useA2aPublished()
+    const { data: published, isError, refetch } = useA2aPublished()
     const setPublished = useSetA2aPublished()
     const isPublished = published?.[agentId] ?? false
+
+    if (isError) return <p role="alert" className="p-4 text-sm text-brand-main-200">Could not load A2A settings. <button className="underline" onClick={() => void refetch()}>Try again</button></p>
 
     return (
         <SettingsCard
             id="a2a"
             title="A2A (Agent2Agent)"
             info="Publishing lets external A2A clients, such as Google ADK, use this agent as a remote sub-agent. It needs an active deployment."
-            headline={isPublished ? 'Published' : 'Private'}
+            headline={!published ? 'Loading…' : isPublished ? 'Published' : 'Private'}
             sub="Let external A2A clients use this agent as a remote sub-agent."
         >
             <SettingsRow label="Publish via A2A" labelFor="a2a-publish">
                 <Switch
                     id="a2a-publish"
                     checked={isPublished}
-                    disabled={!hasDeployment && !isPublished}
+                    disabled={!published || setPublished.isPending || (!hasDeployment && !isPublished)}
                     onCheckedChange={(checked) => setPublished.mutate({ agentId, enabled: checked })}
                 />
             </SettingsRow>

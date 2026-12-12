@@ -1,893 +1,576 @@
-import { SlidingTabsList, SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS } from '@/components/layout/shell/sliding-tabs'
-import { useState, useMemo } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
+import { ChevronRight, Download, File, Folder, Pencil, RefreshCw, Trash2, Upload } from 'lucide-react'
+import { ui } from '@everstack/ui'
+import { Button, toast } from '@everstack/ui/components'
+import { RuleIcon, SkelRows } from '@everstack/ui/rows'
+import { formatTimestamp } from '@everstack/utils/functions/index'
+import { usePermissions } from '@/hooks/auth'
 import {
     useStorageConfigs,
+    useStoragePages,
     useStorageUsage,
-    useUpdateStorageConfig,
     useDeleteStorageConfig,
-    useStorageObjects,
     useDeleteObject,
     useDownloadObject,
     useSyncObjects,
 } from '@/hooks/settings/use-storage'
-import { StorageProvider, ObjectPurpose } from '@/server/storage'
-import type { StorageConfig, StorageObject } from '@/server/storage'
-import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
-import { ui } from '@everstack/ui'
-import { Iconify } from '@everstack/ui/icons'
-import { Button, toast } from '@everstack/ui/components'
-import { SkelRows } from '@everstack/ui/rows'
-import { Trash2, Download, Folder, File, ChevronRight, Pencil } from 'lucide-react'
-import { formatTimestamp } from '@everstack/utils/functions/index'
-import { storageConfigActionPolicy } from './-storage-config-view-model'
+import { useFileUpload } from '@/hooks/storage/use-file-upload'
+import { ObjectPurpose, type StorageConfig, type StorageObject } from '@/server/storage'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PageViews } from '@/components/layout/shell/page-views'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { PrimaryAction, QuietIconButton } from '@/components/layout/shell/toolbar-controls'
-import { usePermissions } from '@/hooks/auth'
-import { AddStorageConfigSheet } from './-add-storage-config-sheet'
+import { replayMask } from '@/lib/replay-privacy'
+import { storageConfigActionPolicy } from './-storage-config-view-model'
+import { BucketSheet, providerNames } from './-bucket-sheet'
+import { byPurpose, formatBytes, storageEntries, uniqueFiles, visibleKey } from './-files'
 
 const {
+    Dialog,
+    DialogContent,
+    DialogTitle,
+    DialogDescription,
     Input,
-    Label,
     Select,
-    SelectContent,
-    SelectItem,
     SelectTrigger,
     SelectValue,
-    Badge,
-    Progress,
-    Tabs,
-    TabsTrigger,
-    TabsContent,
-    Sheet,
-    SheetContent,
-    SheetDescription,
-    SheetHeader,
-    SheetTitle,
-    SheetBody,
+    SelectContent,
+    SelectItem,
 } = ui
-
-export const Route = createFileRoute('/storage/overview')({
-    component: StoragePage,
-})
-
-function formatBytes(bytes: number | bigint): string {
-    const b = typeof bytes === 'bigint' ? Number(bytes) : bytes
-    if (b === 0) return '0 B'
-    const units = ['B', 'KB', 'MB', 'GB', 'TB']
-    const i = Math.floor(Math.log(b) / Math.log(1024))
-    return `${(b / Math.pow(1024, i)).toFixed(1)} ${units[i]}`
+export const Route = createFileRoute('/storage/overview')({ component: StoragePage })
+const purposes: Record<number, string> = {
+    [ObjectPurpose.DATASET]: 'Dataset',
+    [ObjectPurpose.ARTIFACT]: 'Artifact',
+    [ObjectPurpose.UPLOAD]: 'Upload',
+    [ObjectPurpose.EVAL_RESULT]: 'Eval result',
+    [ObjectPurpose.VOICE_AUDIO]: 'Voice audio',
+}
+const purposeName = (id: number) => purposes[id] ?? 'Other'
+const row = 'flex items-center gap-3 border-b border-[var(--es-edge)] px-4 py-3 text-sm text-brand-main-50'
+const sub = 'mt-0.5 block truncate text-xs font-normal text-brand-main-300'
+const link = 'text-xs text-brand-main-200 hover:text-brand-main-50 hover:underline'
+function fileCount(count: number, partial = false) {
+    return count.toLocaleString() + (partial ? ' loaded ' : ' ') + (count === 1 ? 'file' : 'files')
 }
 
-const PROVIDER_LABELS: Record<number, string> = {
-    [StorageProvider.S3]: 'S3',
-    [StorageProvider.GCS]: 'GCS',
-    [StorageProvider.R2]: 'R2',
-    [StorageProvider.MINIO]: 'MINIO',
-    [StorageProvider.EVERSTACK]: 'Everstack Storage',
-}
-
-/** Purpose is informational, so every purpose badge stays neutral. */
-const PURPOSE_BADGE = 'bg-[var(--es-hover)] text-brand-main-300'
-
-const PURPOSE_LABELS: Record<number, string> = {
-    [ObjectPurpose.DATASET]: 'dataset',
-    [ObjectPurpose.ARTIFACT]: 'artifact',
-    [ObjectPurpose.UPLOAD]: 'upload',
-    [ObjectPurpose.EVAL_RESULT]: 'eval result',
-}
-
-
-
-// ─── Folder hierarchy types & helpers ────────────────────────────────
-
-type FolderEntry = { type: 'folder'; name: string }
-type FileEntry = { type: 'file'; name: string; object: StorageObject }
-type DirEntry = FolderEntry | FileEntry
-
-const TENANT_PREFIX_RE = /^tenants\/[^/]+\//
-
-function stripTenantPrefix(key: string): string {
-    return key.replace(TENANT_PREFIX_RE, '')
-}
-
-function getEntriesForPath(objects: StorageObject[], path: string[]): DirEntry[] {
-    const prefix = path.length > 0 ? path.join('/') + '/' : ''
-    const folders = new Set<string>()
-    const files: FileEntry[] = []
-
-    for (const obj of objects) {
-        const key = stripTenantPrefix(obj.key)
-        if (!key.startsWith(prefix)) continue
-
-        const rest = key.slice(prefix.length)
-        if (!rest) continue
-
-        const slashIdx = rest.indexOf('/')
-        if (slashIdx === -1) {
-            files.push({ type: 'file', name: rest, object: obj })
-        } else {
-            folders.add(rest.slice(0, slashIdx))
-        }
-    }
-
-    const folderEntries: FolderEntry[] = Array.from(folders)
-        .sort()
-        .map((name) => ({ type: 'folder', name }))
-
-    files.sort((a, b) => a.name.localeCompare(b.name))
-
-    return [...folderEntries, ...files]
-}
-
-// ─── Main page ───────────────────────────────────────────────────────
+type Tab = 'buckets' | 'files' | 'usage'
+type Removal = { kind: 'bucket'; item: StorageConfig } | { kind: 'file'; item: StorageObject }
 
 function StoragePage() {
     const { can } = usePermissions()
-    // The topbar's Add storage config asked for resource:create; the row keeps it.
-    const canCreate = can('resource:create')
-    const [adding, setAdding] = useState(false)
-    const onAdd = canCreate ? () => setAdding(true) : undefined
-
+    const manage = can('storage:manage')
+    const write = can('storage:write')
+    const [tab, setTab] = useState<Tab>('buckets')
+    const [editing, setEditing] = useState<StorageConfig | 'new' | null>(null)
+    const [removal, setRemoval] = useState<Removal | null>(null)
+    const [bucket, setBucket] = useState('')
+    const [path, setPath] = useState<string[]>([])
+    const [search, setSearch] = useState('')
+    const [purpose, setPurpose] = useState<number | undefined>()
+    const [detail, setDetail] = useState('')
+    const input = useRef<HTMLInputElement>(null)
+    const configs = useStorageConfigs()
+    const usage = useStorageUsage()
+    const pages = useStoragePages(tab !== 'buckets', tab === 'files' ? purpose : undefined)
+    const removeBucket = useDeleteStorageConfig()
+    const removeFile = useDeleteObject()
+    const sync = useSyncObjects()
+    const download = useDownloadObject()
+    const { upload, isUploading } = useFileUpload()
+    const files = useMemo(() => uniqueFiles(pages.data?.pages ?? []), [pages.data])
+    const entries = useMemo(() => storageEntries(files, bucket, path, search), [files, bucket, path, search])
+    const groups = useMemo(() => byPurpose(files), [files])
+    const buckets = configs.data ?? []
+    const bucketName = (id: string) => buckets.find((c) => c.id === id)?.bucket || 'Unknown bucket'
+    const browse = (id = '', filter?: number) => {
+        setBucket(id)
+        setPurpose(filter)
+        setPath([])
+        setSearch('')
+        setDetail('')
+        setTab('files')
+    }
+    const openBucket = () => setEditing('new')
+    const remove = removal?.kind === 'bucket' ? removeBucket : removeFile
+    const confirm = async () => {
+        if (!removal || remove.isPending) return
+        try {
+            if (removal.kind === 'bucket') {
+                if (!manage || removal.item.systemManaged) return
+                await removeBucket.mutateAsync(removal.item.id)
+                if (bucket === removal.item.id) {
+                    setBucket('')
+                    setPath([])
+                }
+                toast.success('Bucket disconnected')
+            } else {
+                if (!write) return
+                await removeFile.mutateAsync(removal.item.id)
+                setDetail('')
+                toast.success('File deleted')
+            }
+            setRemoval(null)
+        } catch {
+            /* The confirmation stays open for another attempt. */
+        }
+    }
+    const quota = usage.data?.bytesQuota ?? 0n
+    const used = usage.data?.bytesUsed ?? 0n
+    const partial = pages.hasNextPage || pages.isFetchNextPageError
+    const noConfig = configs.isSuccess && !buckets.length
+    const uploadFile = async (file: File) => {
+        if (!write || isUploading) return
+        try {
+            await upload(file, ObjectPurpose.UPLOAD)
+            browse('', ObjectPurpose.UPLOAD)
+            toast.success('Uploaded to default storage')
+        } catch {
+            toast.error('Upload failed. Check your storage connection and try again.')
+        }
+    }
+    const loadMore = partial && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs text-brand-main-300">
+            <span>
+                {pages.isFetchNextPageError
+                    ? 'Could not load more files.'
+                    : 'Showing the first ' + fileCount(files.length) + '. Folders and totals may be incomplete.'}
+            </span>
+            <Button size="sm" variant="outline" disabled={pages.isFetching} onClick={() => void pages.fetchNextPage()}>
+                {pages.isFetchingNextPage ? 'Loading…' : pages.isFetchNextPageError ? 'Try again' : 'Load more files'}
+            </Button>
+        </div>
+    )
     return (
-        <div className="flex h-full w-full flex-col">
-            <div className="flex flex-1 flex-col space-y-4 overflow-y-auto">
-                <Tabs defaultValue="configurations" className="flex h-full w-full flex-1 flex-col">
-                    <PageToolbar>
-                        <SlidingTabsList className={SEGMENTED_LIST_CLASS}>
-                            <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="configurations">Configurations</TabsTrigger>
-                            <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="objects">Objects</TabsTrigger>
-                            <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="usage">Usage</TabsTrigger>
-                        </SlidingTabsList>
-                        <span className="ml-auto" />
-                        {onAdd && <PrimaryAction label="Add storage config" className="h-7" onClick={onAdd} />}
-                    </PageToolbar>
-
-                    <TabsContent value="configurations" className="mt-4 flex flex-1 flex-col space-y-6">
-                        <ConfigurationsTab onAdd={onAdd} />
-                    </TabsContent>
-
-                    <TabsContent value="objects" className="mt-4 flex flex-1 flex-col space-y-6">
-                        <ObjectsTab />
-                    </TabsContent>
-
-                    <TabsContent value="usage" className="mt-4 flex flex-1 flex-col space-y-6">
-                        <UsageTab />
-                    </TabsContent>
-                </Tabs>
+        <div className="flex min-h-0 flex-1 flex-col">
+            <PageToolbar>
+                <PageViews<Tab>
+                    label="Storage views"
+                    value={tab}
+                    onChange={setTab}
+                    tabs={[
+                        { key: 'buckets', label: 'Buckets', count: configs.data?.length },
+                        { key: 'files', label: 'Files' },
+                        { key: 'usage', label: 'Usage' },
+                    ]}
+                />
+                <span className="ml-auto" />
+                {tab === 'buckets' && manage && <PrimaryAction label="Connect bucket" onClick={openBucket} />}
+                {tab === 'files' && write && !noConfig && (
+                    <PrimaryAction
+                        label="Upload to default storage"
+                        disabled={isUploading}
+                        icon={<Upload className="size-3.5" />}
+                        onClick={() => input.current?.click()}
+                    >
+                        {isUploading ? 'Uploading…' : 'Upload'}
+                    </PrimaryAction>
+                )}
+            </PageToolbar>
+            <input
+                ref={input}
+                hidden
+                type="file"
+                onChange={(e) => {
+                    const file = e.target.files?.[0]
+                    e.target.value = ''
+                    if (file) void uploadFile(file)
+                }}
+            />
+            <div className="min-h-0 flex-1 overflow-auto" {...replayMask}>
+                {tab !== 'files' && !(tab === 'buckets' && noConfig && usage.data?.objectCount === 0) && (
+                    <div className="space-y-3 border-b border-[var(--es-edge)] px-4 py-5">
+                        {usage.isLoading ? (
+                            <SkelRows count={1} label="Loading usage" lines={2} />
+                        ) : usage.isError ? (
+                            <Retry label="Storage usage unavailable" retry={usage.refetch} />
+                        ) : (
+                            usage.data && (
+                                <>
+                                    <div className="flex items-center justify-between gap-3">
+                                        <div>
+                                            <h2 className="text-base font-medium text-brand-main-50">
+                                                {formatBytes(used)}
+                                                {quota > 0n ? ' of ' + formatBytes(quota) : ''} used
+                                            </h2>
+                                            <span className={sub}>
+                                                {fileCount(usage.data.objectCount)}
+                                                {quota > 0n
+                                                    ? used > quota
+                                                        ? ' · ' + formatBytes(used - quota) + ' over quota'
+                                                        : ' · ' + formatBytes(quota - used) + ' available'
+                                                    : ' · No quota reported'}
+                                            </span>
+                                        </div>
+                                        <Button
+                                            variant="outline"
+                                            size="sm"
+                                            onClick={() => (tab === 'buckets' ? setTab('usage') : browse())}
+                                        >
+                                            {tab === 'buckets' ? 'View usage' : 'Browse files'}
+                                        </Button>
+                                    </div>
+                                    {quota > 0n && (
+                                        <div className="h-2 overflow-hidden rounded-full bg-[var(--es-press)]">
+                                            <div
+                                                className="h-full rounded-full bg-brand-secondary-400"
+                                                style={{
+                                                    width: Math.min(100, (Number(used) / Number(quota)) * 100) + '%',
+                                                }}
+                                            />
+                                        </div>
+                                    )}
+                                </>
+                            )
+                        )}
+                    </div>
+                )}
+                {tab !== 'usage' && configs.isError && <Retry label="Could not load buckets" retry={configs.refetch} />}
+                {tab === 'buckets' && (
+                    <>
+                        {configs.isLoading && <SkelRows count={3} label="Loading buckets" lines={2} lead="tile" />}
+                        {noConfig && (
+                            <ListEmpty
+                                title="Connect your first bucket"
+                                icon="lucide:database"
+                                action={manage && <Button onClick={openBucket}>Connect bucket</Button>}
+                            >
+                                Store datasets, uploads and agent artifacts in your own storage.
+                            </ListEmpty>
+                        )}
+                        {buckets.map((config) => {
+                            const policy = storageConfigActionPolicy(config.systemManaged)
+                            return (
+                                <div className={row} key={config.id}>
+                                    <RuleIcon icon="lucide:database" />
+                                    <button className="min-w-0 flex-1 text-left" onClick={() => browse(config.id)}>
+                                        <span className="block truncate font-medium">
+                                            {config.bucket || providerNames[config.provider]}
+                                        </span>
+                                        <span className={sub + ' max-sm:whitespace-normal max-sm:break-all'}>
+                                            {[
+                                                providerNames[config.provider],
+                                                config.region,
+                                                config.pathPrefix,
+                                                policy.label,
+                                                config.isDefault ? 'Default' : '',
+                                                !config.enabled ? 'Disabled' : '',
+                                            ]
+                                                .filter(Boolean)
+                                                .join(' · ')}
+                                        </span>
+                                    </button>
+                                    <button className={link + ' hidden sm:block'} onClick={() => browse(config.id)}>
+                                        Browse →
+                                    </button>
+                                    {manage && policy.canEdit && (
+                                        <QuietIconButton
+                                            label="Edit bucket"
+                                            icon={<Pencil className="size-3.5" />}
+                                            onClick={() => setEditing(config)}
+                                        />
+                                    )}
+                                    {manage && policy.canDelete && (
+                                        <QuietIconButton
+                                            label="Disconnect bucket"
+                                            icon={<Trash2 className="size-3.5" />}
+                                            onClick={() => {
+                                                removeBucket.reset()
+                                                setRemoval({ kind: 'bucket', item: config })
+                                            }}
+                                        />
+                                    )}
+                                </div>
+                            )
+                        })}
+                    </>
+                )}
+                {tab === 'files' && (
+                    <>
+                        <div className="flex flex-wrap items-center gap-2 border-b border-[var(--es-edge)] px-4 py-3">
+                            <Select
+                                value={bucket || 'all'}
+                                onValueChange={(v) => {
+                                    if (v) browse(v === 'all' ? '' : v, purpose)
+                                }}
+                            >
+                                <SelectTrigger aria-label="Bucket" className="h-8 max-w-56">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="all">All buckets</SelectItem>
+                                    {buckets.map((b) => (
+                                        <SelectItem key={b.id} value={b.id}>
+                                            {bucketName(b.id)}
+                                        </SelectItem>
+                                    ))}
+                                    {bucket && !buckets.some((b) => b.id === bucket) && (
+                                        <SelectItem value={bucket}>Unknown bucket</SelectItem>
+                                    )}
+                                </SelectContent>
+                            </Select>
+                            <Select
+                                value={String(purpose ?? 'all')}
+                                onValueChange={(v) => {
+                                    if (v) browse(bucket, v === 'all' ? undefined : Number(v))
+                                }}
+                            >
+                                <SelectTrigger aria-label="File purpose" className="h-8 w-40">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="all">All purposes</SelectItem>
+                                    {Object.entries(purposes).map(([id, name]) => (
+                                        <SelectItem key={id} value={id}>
+                                            {name}
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                            <Input
+                                type="search"
+                                aria-label="Search files"
+                                placeholder="Search loaded files…"
+                                className="h-8 min-w-40 flex-1 md:ml-auto md:max-w-64"
+                                value={search}
+                                onChange={(e) => setSearch(e.target.value)}
+                            />
+                            {manage && !noConfig && (
+                                <QuietIconButton
+                                    label="Sync storage"
+                                    disabled={sync.isPending}
+                                    icon={<RefreshCw className="size-3.5" />}
+                                    onClick={() =>
+                                        sync.mutate(bucket || undefined, {
+                                            onSuccess: (r) => toast.success('Synced ' + r.synced + ' files'),
+                                            onError: () => toast.error('Could not sync storage'),
+                                        })
+                                    }
+                                />
+                            )}
+                        </div>
+                        {write && !noConfig && (
+                            <p className="px-4 pt-2 text-xs text-brand-main-300">
+                                Uploads go to default storage, regardless of the current folder.
+                            </p>
+                        )}
+                        <div className="flex flex-wrap items-center gap-1.5 px-4 py-3 text-xs text-brand-main-200">
+                            <button className={link} onClick={() => browse('', purpose)}>
+                                All buckets
+                            </button>
+                            {bucket && (
+                                <>
+                                    <ChevronRight className="size-3" />
+                                    <button className={link} onClick={() => browse(bucket, purpose)}>
+                                        {bucketName(bucket)}
+                                    </button>
+                                </>
+                            )}
+                            {path.map((segment, i) => (
+                                <span key={i} className="flex min-w-0 items-center gap-1.5">
+                                    <ChevronRight className="size-3" />
+                                    <button
+                                        className="truncate hover:underline"
+                                        onClick={() => {
+                                            setPath(path.slice(0, i + 1))
+                                            setSearch('')
+                                        }}
+                                    >
+                                        {segment || '/'}
+                                    </button>
+                                </span>
+                            ))}
+                        </div>
+                        {entries.map((entry) =>
+                            entry.kind === 'folder' ? (
+                                <button
+                                    key={entry.id}
+                                    className={row + ' w-full text-left hover:bg-[var(--es-hover)]'}
+                                    onClick={() => {
+                                        setBucket(entry.configId)
+                                        setPath([...path, entry.name])
+                                        setDetail('')
+                                    }}
+                                >
+                                    <Folder className="size-4 shrink-0 text-brand-secondary-400" />
+                                    <span className="min-w-0 flex-1 truncate">
+                                        {entry.name || '/'}
+                                        <span className={sub}>
+                                            {!bucket && bucketName(entry.configId) + ' · '}
+                                            {fileCount(entry.count, partial)}
+                                        </span>
+                                    </span>
+                                    <span className="text-xs tabular-nums text-brand-main-300">
+                                        {formatBytes(entry.bytes)}
+                                    </span>
+                                    <ChevronRight className="size-4" />
+                                </button>
+                            ) : (
+                                <div key={entry.id}>
+                                    <div className={row}>
+                                        <File className="size-4 shrink-0 text-brand-main-300" />
+                                        <button
+                                            className="min-w-0 flex-1 text-left"
+                                            aria-expanded={detail === entry.id}
+                                            onClick={() => setDetail(detail === entry.id ? '' : entry.id)}
+                                        >
+                                            <span className="block truncate">{entry.name}</span>
+                                            <span className={sub}>
+                                                {[
+                                                    !bucket && bucketName(entry.configId),
+                                                    purposeName(entry.file.purpose),
+                                                    entry.file.createdAt && formatTimestamp(entry.file.createdAt),
+                                                ]
+                                                    .filter(Boolean)
+                                                    .join(' · ')}
+                                            </span>
+                                        </button>
+                                        <span className="text-xs tabular-nums text-brand-main-300">
+                                            {formatBytes(entry.file.sizeBytes)}
+                                        </span>
+                                        <QuietIconButton
+                                            label="Download file"
+                                            icon={<Download className="size-3.5" />}
+                                            onClick={() =>
+                                                void download(entry.id).catch(() =>
+                                                    toast.error('Could not download file'),
+                                                )
+                                            }
+                                        />
+                                        {write && (
+                                            <QuietIconButton
+                                                label="Delete file"
+                                                icon={<Trash2 className="size-3.5" />}
+                                                onClick={() => {
+                                                    removeFile.reset()
+                                                    setRemoval({ kind: 'file', item: entry.file })
+                                                }}
+                                            />
+                                        )}
+                                    </div>
+                                    {detail === entry.id && (
+                                        <div className="space-y-1 bg-[var(--es-hover)] px-4 py-3 text-xs break-all text-brand-main-200">
+                                            <p>
+                                                {entry.file.contentType || 'Unknown file type'} ·{' '}
+                                                {bucketName(entry.configId)}
+                                            </p>
+                                            <p className="font-mono">{visibleKey(entry.file.key)}</p>
+                                            {entry.file.checksumSha256 && <p>SHA-256 · {entry.file.checksumSha256}</p>}
+                                        </div>
+                                    )}
+                                </div>
+                            ),
+                        )}
+                        {pages.isSuccess && !entries.length && (
+                            <ListEmpty
+                                icon="lucide:folder-open"
+                                title={
+                                    partial
+                                        ? 'No matches in loaded files'
+                                        : search || purpose || path.length
+                                          ? 'No matching files'
+                                          : 'No files here'
+                                }
+                                action={
+                                    search || purpose || path.length ? (
+                                        <Button variant="outline" onClick={() => browse(bucket)}>
+                                            Clear filters
+                                        </Button>
+                                    ) : noConfig && manage ? (
+                                        <Button onClick={openBucket}>Connect bucket</Button>
+                                    ) : undefined
+                                }
+                            />
+                        )}
+                    </>
+                )}
+                {tab === 'usage' && (
+                    <>
+                        <h3 className="px-4 pt-4 pb-2 text-sm font-medium text-brand-main-100">
+                            {partial ? 'Loaded files by purpose' : 'Files by purpose'}
+                        </h3>
+                        {groups.map(([id, group]) => (
+                            <div key={id} className={row}>
+                                <RuleIcon icon="lucide:files" />
+                                <div className="flex-1">
+                                    {purposeName(id)}
+                                    <span className={sub}>{fileCount(group.count)}</span>
+                                </div>
+                                <span className="text-xs tabular-nums text-brand-main-200">
+                                    {formatBytes(group.bytes)}
+                                </span>
+                                {!!purposes[id] && (
+                                    <button className={link} onClick={() => browse('', id)}>
+                                        Browse →
+                                    </button>
+                                )}
+                            </div>
+                        ))}
+                        {pages.isSuccess && !groups.length && (
+                            <ListEmpty icon="lucide:files" title="No files to break down" />
+                        )}
+                    </>
+                )}
+                {tab !== 'buckets' && (
+                    <>
+                        {pages.isLoading && <SkelRows count={4} label="Loading files" lines={2} />}
+                        {pages.isError && !pages.isFetchNextPageError && (
+                            <Retry label="Could not load files" retry={pages.refetch} />
+                        )}
+                        {loadMore}
+                    </>
+                )}
             </div>
-            {canCreate && <AddStorageConfigSheet open={adding} onOpenChange={setAdding} />}
+            {editing && manage && (
+                <BucketSheet config={editing === 'new' ? undefined : editing} close={() => setEditing(null)} />
+            )}
+            {removal && (
+                <Dialog
+                    open
+                    onOpenChange={(open) => {
+                        if (!open && !remove.isPending) setRemoval(null)
+                    }}
+                >
+                    <DialogContent {...replayMask}>
+                        <DialogTitle>{removal.kind === 'bucket' ? 'Disconnect bucket?' : 'Delete file?'}</DialogTitle>
+                        <DialogDescription className="break-words">
+                            {removal.kind === 'bucket'
+                                ? 'Disconnect ' +
+                                  removal.item.bucket +
+                                  ' from Everstack? Files using this connection may become inaccessible.'
+                                : 'Permanently delete ' +
+                                  visibleKey(removal.item.key) +
+                                  ' from ' +
+                                  bucketName(removal.item.configId) +
+                                  '?'}
+                        </DialogDescription>
+                        {remove.isError && (
+                            <p role="alert" className="text-sm text-danger">
+                                Could not complete the request. Check your access and try again.
+                            </p>
+                        )}
+                        <div className="flex justify-end gap-2">
+                            <Button variant="outline" disabled={remove.isPending} onClick={() => setRemoval(null)}>
+                                Cancel
+                            </Button>
+                            <Button variant="destructive" disabled={remove.isPending} onClick={confirm}>
+                                {removal.kind === 'bucket' ? 'Disconnect' : 'Delete file'}
+                            </Button>
+                        </div>
+                    </DialogContent>
+                </Dialog>
+            )}
         </div>
     )
 }
 
-// ─── Configurations Tab ─────────────────────────────────────────────
-
-function ConfigurationsTab({ onAdd }: { onAdd?: () => void }) {
-    const { data: configs, isLoading } = useStorageConfigs()
-    const { data: usage } = useStorageUsage()
-    const deleteMutation = useDeleteStorageConfig()
-    const updateMutation = useUpdateStorageConfig()
-
-    const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null)
-    const [deleteConfirmBucket, setDeleteConfirmBucket] = useState('')
-    const [editConfig, setEditConfig] = useState<StorageConfig | null>(null)
-    const [editBucket, setEditBucket] = useState('')
-    const [editRegion, setEditRegion] = useState('')
-    const [editEndpoint, setEditEndpoint] = useState('')
-    const [editAccessKeyId, setEditAccessKeyId] = useState('')
-    const [editSecretAccessKey, setEditSecretAccessKey] = useState('')
-    const [editPathPrefix, setEditPathPrefix] = useState('')
-
-    const openEdit = (config: StorageConfig) => {
-        setEditConfig(config)
-        setEditBucket(config.bucket)
-        setEditRegion(config.region)
-        setEditEndpoint(config.endpoint)
-        setEditAccessKeyId('')
-        setEditSecretAccessKey('')
-        setEditPathPrefix(config.pathPrefix)
-    }
-
-    const handleUpdate = async (e: React.FormEvent) => {
-        e.preventDefault()
-        if (!editConfig) return
-        try {
-            await updateMutation.mutateAsync({
-                id: editConfig.id,
-                bucket: editBucket || undefined,
-                region: editRegion || undefined,
-                endpoint: editEndpoint || undefined,
-                accessKeyId: editAccessKeyId || undefined,
-                secretAccessKey: editSecretAccessKey || undefined,
-                pathPrefix: editPathPrefix || undefined,
-            })
-            setEditConfig(null)
-            toast.success('Storage configuration updated')
-        } catch {
-            toast.error('Failed to update storage configuration')
-        }
-    }
-
-    const handleDelete = async (id: string) => {
-        try {
-            await deleteMutation.mutateAsync(id)
-            setDeleteConfirmId(null)
-            setDeleteConfirmBucket('')
-            toast.success('Storage configuration deleted')
-        } catch {
-            toast.error('Failed to delete storage configuration')
-        }
-    }
-
-    if (isLoading) {
-        return (
-            <SkelRows count={4} label="Loading storage configurations" lead="none" lines={1} meta trail="icon" flush className="es-rule-b" />
-        )
-    }
-
-    const configCount = configs?.length ?? 0
-    const bytesUsed = usage?.bytesUsed ? Number(usage.bytesUsed) : 0
-    const objectCount = usage?.objectCount ?? 0
-
-    if (configCount === 0) {
-        return (
-            <ListEmpty
-                icon="heroicons:cloud-arrow-up"
-                title="No storage configurations"
-                action={onAdd ? <Button onClick={onAdd}>Add storage config</Button> : undefined}
-            >
-                Configure object storage backends (S3, GCS, R2, MinIO) for datasets, uploads, and artifacts.
-            </ListEmpty>
-        )
-    }
-
-    const providerSet = new Set((configs ?? []).map((c) => PROVIDER_LABELS[c.provider] ?? 'Unknown'))
-
-    const configColumns: ColumnConfig<StorageConfig>[] = [
-        {
-            id: 'provider',
-            header: 'Provider',
-            width: 120,
-            minWidth: 80,
-            render: (config) => (
-                <Badge variant="secondary">
-                    {PROVIDER_LABELS[config.provider] ?? 'S3'}
-                </Badge>
-            ),
-        },
-        {
-            id: 'bucket',
-            header: 'Bucket',
-            width: 180,
-            minWidth: 120,
-            render: (config) => (
-                <span className="font-mono text-sm text-brand-main-50">{config.bucket}</span>
-            ),
-        },
-        {
-            id: 'region',
-            header: 'Region',
-            width: 120,
-            minWidth: 80,
-            render: (config) => (
-                <span className="text-brand-main-300">{config.region || '-'}</span>
-            ),
-        },
-        {
-            id: 'endpoint',
-            header: 'Endpoint',
-            width: 200,
-            minWidth: 100,
-            render: (config) => (
-                <span className="max-w-[200px] truncate text-sm text-brand-main-300">
-                    {config.endpoint || '-'}
-                </span>
-            ),
-        },
-        {
-            id: 'pathPrefix',
-            header: 'Prefix',
-            width: 140,
-            minWidth: 80,
-            render: (config) => (
-                <span className="font-mono text-sm text-brand-main-300">{config.pathPrefix || '-'}</span>
-            ),
-        },
-        {
-            id: 'actions',
-            header: '',
-            width: 90,
-            minWidth: 90,
-            maxWidth: 90,
-            resizable: false,
-            render: (config) => {
-                const policy = storageConfigActionPolicy(config.systemManaged)
-                if (policy.label) {
-                    return (
-                        <Badge variant="secondary" className="text-brand-main-300">
-                            {policy.label}
-                        </Badge>
-                    )
-                }
-
-                return (
-                    <div className="flex items-center justify-end gap-1" data-row-actions>
-                        {policy.canEdit && (
-                            <QuietIconButton
-                                label="Edit configuration"
-                                icon={<Pencil className="size-3.5" />}
-                                onClick={() => openEdit(config)}
-                            />
-                        )}
-                        {policy.canDelete && (
-                            <QuietIconButton
-                                label="Delete configuration"
-                                icon={<Trash2 className="size-3.5" />}
-                                onClick={() => {
-                                    setDeleteConfirmId(config.id)
-                                    setDeleteConfirmBucket(config.bucket)
-                                }}
-                                disabled={deleteMutation.isPending}
-                                className="hover:text-danger"
-                            />
-                        )}
-                    </div>
-                )
-            },
-        },
-    ]
-
+function Retry({ label, retry }: { label: string; retry: () => void }) {
     return (
-        <>
-            <div className='px-4'>
-                <h2 className="text-sm font-medium text-brand-main-50">Storage backends</h2>
-                <p className="text-sm text-brand-main-200 mt-1">Configure storage backends for datasets, uploads, and artifacts.</p>
-            </div>
-
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3 px-4">
-                <MetricCard label="Backends" value={String(configCount)} subtext={`${configCount} configured`} />
-                <MetricCard label="Providers" value={String(providerSet.size)} subtext={Array.from(providerSet).join(', ') || '-'} />
-                <MetricCard label="Objects" value={String(objectCount)} subtext="total stored" />
-                <MetricCard label="Storage used" value={formatBytes(bytesUsed)} subtext="across all backends" />
-            </div>
-
-            <div className="flex-1 min-h-0 w-full h-full overflow-hidden flex flex-col">
-                <ResponsiveTable
-                    columns={configColumns}
-                    data={configs ?? []}
-                    enableResizing={true}
-                    minTableWidth="100%"
-                    emptyMessage="No configurations found."
-                    rowKey={(c) => c.id}
-                />
-            </div>
-
-            {/* Edit Configuration Sheet */}
-            <Sheet
-                open={editConfig !== null}
-                onOpenChange={(open) => !open && setEditConfig(null)}
-            >
-                <SheetContent side="right" className="min-w-[480px]">
-                    <SheetHeader>
-                        <SheetTitle>Edit storage configuration</SheetTitle>
-                    </SheetHeader>
-
-                    {updateMutation.error && (
-                        <div className="rounded-lg border border-danger-border bg-danger-surface p-3 text-sm text-danger mx-4">
-                            {(updateMutation.error as Error).message}
-                        </div>
-                    )}
-
-                    <SheetBody className='py-2'>
-                        <SheetDescription className="mb-4 rounded-md border border-[var(--es-edge)] p-2 text-xs text-brand-main-300">
-                            Update the configuration for{' '}
-                            <strong className="font-medium text-brand-main-50">{editConfig?.bucket}</strong>.
-                            Leave credential fields blank to keep existing values.
-                        </SheetDescription>
-                        <form onSubmit={handleUpdate} className="space-y-4">
-                            <div className="space-y-2">
-                                <Label className="text-brand-main-200">Bucket</Label>
-                                <Input
-                                    placeholder="my-bucket"
-                                    value={editBucket}
-                                    onChange={(e) => setEditBucket(e.target.value)}
-                                   
-                                />
-                            </div>
-                            <div className="grid grid-cols-2 gap-4">
-                                <div className="space-y-2">
-                                    <Label className="text-brand-main-200">Region</Label>
-                                    <Input
-                                        placeholder="us-east-1"
-                                        value={editRegion}
-                                        onChange={(e) => setEditRegion(e.target.value)}
-                                       
-                                    />
-                                </div>
-                                <div className="space-y-2">
-                                    <Label className="text-brand-main-200">Endpoint</Label>
-                                    <Input
-                                        placeholder="https://s3.amazonaws.com"
-                                        value={editEndpoint}
-                                        onChange={(e) => setEditEndpoint(e.target.value)}
-                                       
-                                    />
-                                </div>
-                            </div>
-                            <div className="grid grid-cols-2 gap-4">
-                                <div className="space-y-2">
-                                    <Label className="text-brand-main-200">Access key ID</Label>
-                                    <Input
-                                        placeholder="Leave blank to keep existing"
-                                        value={editAccessKeyId}
-                                        onChange={(e) => setEditAccessKeyId(e.target.value)}
-                                       
-                                    />
-                                </div>
-                                <div className="space-y-2">
-                                    <Label className="text-brand-main-200">Secret access key</Label>
-                                    <Input
-                                        type="password"
-                                        placeholder="Leave blank to keep existing"
-                                        value={editSecretAccessKey}
-                                        onChange={(e) => setEditSecretAccessKey(e.target.value)}
-                                       
-                                    />
-                                </div>
-                            </div>
-                            <div className="space-y-2">
-                                <Label className="text-brand-main-200">Path prefix (optional)</Label>
-                                <Input
-                                    placeholder="data/"
-                                    value={editPathPrefix}
-                                    onChange={(e) => setEditPathPrefix(e.target.value)}
-                                   
-                                />
-                            </div>
-                            <div className="flex justify-end gap-3 mt-6 border-t border-[var(--es-edge)] pt-4">
-                                <Button type="button" variant="outline" onClick={() => setEditConfig(null)}>
-                                    Cancel
-                                </Button>
-                                <Button type="submit" disabled={updateMutation.isPending}>
-                                    {updateMutation.isPending ? 'Saving...' : 'Save changes'}
-                                </Button>
-                            </div>
-                        </form>
-                    </SheetBody>
-                </SheetContent>
-            </Sheet>
-
-            {/* Delete Confirmation Sheet */}
-            <Sheet
-                open={deleteConfirmId !== null}
-                onOpenChange={(open) => !open && setDeleteConfirmId(null)}
-            >
-                <SheetContent side="right" className="min-w-[400px]">
-                    <SheetHeader>
-                        <SheetTitle>Delete storage configuration</SheetTitle>
-                        <SheetDescription className="mt-1 text-xs text-brand-main-300">
-                            Are you sure you want to delete the storage configuration for bucket{' '}
-                            <strong className="text-brand-main-100">{deleteConfirmBucket}</strong>?
-                            This action cannot be undone.
-                        </SheetDescription>
-                    </SheetHeader>
-                    <SheetBody>
-                        <div className="flex justify-end gap-3 mt-6 border-t border-[var(--es-edge)] pt-4">
-                            <Button
-                                variant="outline"
-                                onClick={() => setDeleteConfirmId(null)}
-                                disabled={deleteMutation.isPending}
-                            >
-                                Cancel
-                            </Button>
-                            <Button
-                                variant="destructive"
-                                onClick={() => deleteConfirmId && handleDelete(deleteConfirmId)}
-                                disabled={deleteMutation.isPending}
-                            >
-                                {deleteMutation.isPending ? 'Deleting...' : 'Delete'}
-                            </Button>
-                        </div>
-                    </SheetBody>
-                </SheetContent>
-            </Sheet>
-        </>
-    )
-}
-
-// ─── Objects Tab ────────────────────────────────────────────────────
-
-function ObjectsTab() {
-    const [purposeFilter, setPurposeFilter] = useState<string>('all')
-    const [currentPath, setCurrentPath] = useState<string[]>([])
-    const { data: objects, isLoading } = useStorageObjects(purposeFilter === 'all' ? undefined : Number(purposeFilter) as ObjectPurpose)
-    const { data: configs } = useStorageConfigs()
-    const { data: usage } = useStorageUsage()
-    const deleteMutation = useDeleteObject()
-    const downloadObject = useDownloadObject()
-    const syncMutation = useSyncObjects()
-
-    const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null)
-    const [deleteConfirmName, setDeleteConfirmName] = useState('')
-
-    const handleDelete = async (id: string) => {
-        try {
-            await deleteMutation.mutateAsync(id)
-            setDeleteConfirmId(null)
-            setDeleteConfirmName('')
-            toast.success('Object deleted successfully')
-        } catch {
-            toast.error('Failed to delete object')
-        }
-    }
-
-    const handleDownload = async (objectId: string) => {
-        try {
-            await downloadObject(objectId)
-        } catch {
-            toast.error('Failed to get download URL')
-        }
-    }
-
-    const configMap = useMemo(() => {
-        const map = new Map<string, StorageConfig>()
-        for (const c of configs ?? []) map.set(c.id, c)
-        return map
-    }, [configs])
-
-    const multipleConfigs = (configs?.length ?? 0) > 1
-
-    const entries = useMemo(() => {
-        const allObjects = objects ?? []
-        if (allObjects.length === 0) return []
-
-        if (multipleConfigs && currentPath.length === 0) {
-            const bucketNames = new Set<string>()
-            for (const obj of allObjects) {
-                const cfg = configMap.get(obj.configId)
-                if (cfg) bucketNames.add(cfg.bucket)
-            }
-            return Array.from(bucketNames)
-                .sort()
-                .map((name): DirEntry => ({ type: 'folder', name }))
-        }
-
-        let filteredObjects = allObjects
-        let keyPath = currentPath
-
-        if (multipleConfigs) {
-            const bucketName = currentPath[0]
-            filteredObjects = allObjects.filter((obj) => {
-                const cfg = configMap.get(obj.configId)
-                return cfg?.bucket === bucketName
-            })
-            keyPath = currentPath.slice(1)
-        }
-
-        return getEntriesForPath(filteredObjects, keyPath)
-    }, [objects, currentPath, multipleConfigs, configMap])
-
-    const columns: ColumnConfig<DirEntry>[] = [
-        {
-            id: 'name',
-            header: 'Name',
-            width: 280,
-            minWidth: 180,
-            render: (entry) => {
-                if (entry.type === 'folder') {
-                    return (
-                        <Button
-                            variant="transparent"
-                            size="xs"
-                            className="h-auto max-w-full justify-start gap-2 px-0 font-normal has-[>svg]:px-0"
-                            onClick={() => setCurrentPath([...currentPath, entry.name])}
-                        >
-                            <Folder size={15} className="shrink-0 text-brand-main-400" />
-                            <span className="truncate font-mono text-xs text-brand-main-50">{entry.name}</span>
-                        </Button>
-                    )
-                }
-                return (
-                    <div className="flex items-center gap-2">
-                        <File size={15} className="shrink-0 text-brand-main-400" />
-                        <span className="truncate font-mono text-xs text-brand-main-50">{entry.name}</span>
-                    </div>
-                )
-            },
-        },
-        {
-            id: 'purpose',
-            header: 'Purpose',
-            width: 120,
-            minWidth: 80,
-            render: (entry) => {
-                if (entry.type === 'folder') return null
-                const purpose = entry.object.purpose ?? 0
-                const label = PURPOSE_LABELS[purpose] || '-'
-                return (
-                    <span className={`rounded px-1.5 py-0.5 text-xs font-medium ${PURPOSE_BADGE}`}>
-                        {label}
-                    </span>
-                )
-            },
-        },
-        {
-            id: 'contentType',
-            header: 'Type',
-            width: 140,
-            minWidth: 100,
-            render: (entry) => (
-                <span className="truncate text-xs text-brand-main-100">
-                    {entry.type === 'file' ? (entry.object.contentType || '-') : '-'}
-                </span>
-            ),
-        },
-        {
-            id: 'size',
-            header: 'Size',
-            width: 100,
-            minWidth: 70,
-            render: (entry) => (
-                <span className="text-xs text-brand-main-100">
-                    {entry.type === 'file' && entry.object.sizeBytes ? formatBytes(entry.object.sizeBytes) : '-'}
-                </span>
-            ),
-        },
-        {
-            id: 'createdAt',
-            header: 'Created',
-            width: 160,
-            minWidth: 140,
-            render: (entry) => (
-                <span className="truncate text-xs text-brand-main-100">
-                    {entry.type === 'file' && entry.object.createdAt ? formatTimestamp(entry.object.createdAt) : '-'}
-                </span>
-            ),
-        },
-        {
-            id: 'actions',
-            header: '',
-            width: 80,
-            minWidth: 80,
-            maxWidth: 80,
-            resizable: false,
-            render: (entry) => {
-                if (entry.type === 'folder') return null
-                const obj = entry.object
-                return (
-                    <div className="flex items-center justify-center gap-1" data-row-actions>
-                        <QuietIconButton label="Download" icon={<Download className="size-3.5" />} onClick={() => handleDownload(obj.id)} />
-                        <QuietIconButton
-                            label="Delete object"
-                            icon={<Trash2 className="size-3.5" />}
-                            className="hover:text-danger"
-                            onClick={() => {
-                                setDeleteConfirmId(obj.id)
-                                setDeleteConfirmName(obj.filename || 'this object')
-                            }}
-                        />
-                    </div>
-                )
-            },
-        },
-    ]
-
-    if (isLoading) {
-        return (
-            <SkelRows count={6} label="Loading objects" lead="none" lines={1} meta trail="icon" flush className="es-rule-b" />
-        )
-    }
-
-    const objectCount = objects?.length ?? 0
-    const totalBytes = usage?.bytesUsed ? Number(usage.bytesUsed) : 0
-    const purposeCounts: Record<string, number> = {}
-    for (const obj of objects ?? []) {
-        const p = PURPOSE_LABELS[obj.purpose ?? 0] || 'unknown'
-        purposeCounts[p] = (purposeCounts[p] ?? 0) + 1
-    }
-    const uniquePurposes = Object.keys(purposeCounts).length
-
-    return (
-        <>
-            <div className='px-4'>
-                <h2 className="text-sm font-medium text-brand-main-50">Stored objects</h2>
-                <p className="text-sm text-brand-main-200 mt-1">Files uploaded through datasets, evaluations, and the presigned upload API.</p>
-            </div>
-
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3 px-4">
-                <MetricCard label="Total objects" value={String(objectCount)} subtext={purposeFilter !== 'all' ? `filtered by ${PURPOSE_LABELS[Number(purposeFilter)] ?? purposeFilter}` : 'across all purposes'} />
-                <MetricCard label="Storage used" value={formatBytes(totalBytes)} subtext="total size" />
-                <MetricCard label="Purposes" value={String(uniquePurposes)} subtext={Object.keys(purposeCounts).join(', ') || '-'} />
-                <MetricCard label="Filtered" value={purposeFilter === 'all' ? 'All' : (PURPOSE_LABELS[Number(purposeFilter)] ?? purposeFilter)} subtext={purposeFilter === 'all' ? 'showing everything' : `${objectCount} matching`} />
-            </div>
-
-            <div className="flex items-center gap-3 px-4">
-                <Select value={purposeFilter} onValueChange={setPurposeFilter}>
-                    <SelectTrigger className="h-8 w-[180px] text-sm">
-                        <SelectValue placeholder="Filter by purpose" />
-                    </SelectTrigger>
-                    <SelectContent>
-                        <SelectItem value="all">All purposes</SelectItem>
-                        <SelectItem value={String(ObjectPurpose.DATASET)}>Dataset</SelectItem>
-                        <SelectItem value={String(ObjectPurpose.ARTIFACT)}>Artifact</SelectItem>
-                        <SelectItem value={String(ObjectPurpose.UPLOAD)}>Upload</SelectItem>
-                        <SelectItem value={String(ObjectPurpose.EVAL_RESULT)}>Eval result</SelectItem>
-                    </SelectContent>
-                </Select>
-                <Button
-                    variant="outline"
-                    className="gap-1.5"
-                    disabled={syncMutation.isPending}
-                    onClick={() => {
-                        syncMutation.mutate(undefined, {
-                            onSuccess: (data) => {
-                                if (data.synced > 0) {
-                                    toast.success(`Synced ${data.synced} new object${data.synced === 1 ? '' : 's'} from bucket`)
-                                } else {
-                                    toast.info('Bucket is already in sync')
-                                }
-                            },
-                            onError: () => {
-                                toast.error('Failed to sync objects from bucket')
-                            },
-                        })
-                    }}
-                >
-                    <Iconify.Icon icon="solar:refresh-bold" />
-                    {syncMutation.isPending ? 'Syncing...' : 'Sync buckets'}
-                </Button>
-            </div>
-
-            {/* Breadcrumb */}
-            <nav aria-label="Folder path" className="flex flex-wrap items-center gap-1 px-4 text-sm">
-                <Button
-                    variant="transparent"
-                    size="xs"
-                    className={`px-1 text-sm ${currentPath.length === 0 ? 'font-medium text-brand-main-50' : 'font-normal text-brand-main-300'}`}
-                    onClick={() => setCurrentPath([])}
-                >
-                    Objects
-                </Button>
-                {currentPath.map((segment, i) => (
-                    <span key={i} className="flex items-center gap-1">
-                        <ChevronRight size={14} className="text-brand-main-450" />
-                        <Button
-                            variant="transparent"
-                            size="xs"
-                            className={`px-1 text-sm ${i === currentPath.length - 1 ? 'font-medium text-brand-main-50' : 'font-normal text-brand-main-300'}`}
-                            onClick={() => setCurrentPath(currentPath.slice(0, i + 1))}
-                        >
-                            {segment}
-                        </Button>
-                    </span>
-                ))}
-            </nav>
-
-            {objectCount === 0 ? (
-                purposeFilter !== 'all' ? (
-                    <ListEmpty
-                        icon="lucide:search"
-                        title="No matching objects"
-                        action={
-                            <Button variant="outline" onClick={() => setPurposeFilter('all')}>
-                                Show all purposes
-                            </Button>
-                        }
-                    >
-                        {`No objects with purpose "${PURPOSE_LABELS[Number(purposeFilter)] ?? purposeFilter}" found.`}
-                    </ListEmpty>
-                ) : (
-                    <ListEmpty icon="heroicons:archive-box" title="No objects yet">
-                        Objects appear here when uploaded through datasets, evaluations, or the presigned upload API.
-                    </ListEmpty>
-                )
-            ) : entries.length === 0 ? (
-                <ListEmpty icon="heroicons:folder-open" title="Empty folder">
-                    This folder has no files or subfolders.
-                </ListEmpty>
-            ) : (
-                <div className="flex-1 min-h-0 w-full h-full overflow-hidden flex flex-col">
-                    <ResponsiveTable
-                        columns={columns}
-                        data={entries}
-                        enableResizing={true}
-                        minTableWidth="100%"
-                        emptyMessage="No objects found."
-                        rowKey={(entry) => entry.type === 'file' ? entry.object.id : `folder-${entry.name}`}
-                        onRowClick={(entry) => {
-                            if (entry.type === 'folder') {
-                                setCurrentPath([...currentPath, entry.name])
-                            }
-                        }}
-                    />
-                </div>
-            )}
-
-            {/* Delete Confirmation Sheet */}
-            <Sheet
-                open={deleteConfirmId !== null}
-                onOpenChange={(open) => !open && setDeleteConfirmId(null)}
-            >
-                <SheetContent side="right" className="min-w-[400px]">
-                    <SheetHeader>
-                        <SheetTitle>Delete Object</SheetTitle>
-                        <SheetDescription className="mt-1 text-xs text-brand-main-300">
-                            Are you sure you want to delete{' '}
-                            <strong className="text-brand-main-100">{deleteConfirmName}</strong>?
-                            This action cannot be undone.
-                        </SheetDescription>
-                    </SheetHeader>
-                    <SheetBody>
-                        <div className="flex justify-end gap-3 mt-6 border-t border-[var(--es-edge)] pt-4">
-                            <Button
-                                variant="outline"
-                                onClick={() => setDeleteConfirmId(null)}
-                                disabled={deleteMutation.isPending}
-                            >
-                                Cancel
-                            </Button>
-                            <Button
-                                variant="destructive"
-                                onClick={() => deleteConfirmId && handleDelete(deleteConfirmId)}
-                                disabled={deleteMutation.isPending}
-                            >
-                                {deleteMutation.isPending ? 'Deleting...' : 'Delete'}
-                            </Button>
-                        </div>
-                    </SheetBody>
-                </SheetContent>
-            </Sheet>
-        </>
-    )
-}
-
-// ─── Usage Tab ──────────────────────────────────────────────────────
-
-function UsageTab() {
-    const { data: usage, isLoading } = useStorageUsage()
-
-    const bytesUsed = usage?.bytesUsed ? Number(usage.bytesUsed) : 0
-    const bytesQuota = usage?.bytesQuota ? Number(usage.bytesQuota) : 0
-    const usagePercent = bytesQuota > 0 ? (bytesUsed / bytesQuota) * 100 : 0
-
-    if (isLoading) {
-        return (
-            <SkelRows count={3} label="Loading usage" lead="none" lines={2} flush className="es-rule-b" />
-        )
-    }
-
-    return (
-        <>
-            <div className="px-4">
-                <h2 className="text-sm font-medium text-brand-main-50">Current usage</h2>
-                <p className="text-sm text-brand-main-200 mt-1">Storage consumption and quota limits.</p>
-            </div>
-
-            <div className="grid grid-cols-2 md:grid-cols-3 gap-3 px-4">
-                <MetricCard label="Bytes used" value={formatBytes(bytesUsed)} subtext={bytesQuota > 0 ? `of ${formatBytes(bytesQuota)} quota` : 'no quota set'} />
-                <MetricCard label="Quota" value={bytesQuota > 0 ? formatBytes(bytesQuota) : 'Unlimited'} subtext={bytesQuota > 0 ? `${Math.round(usagePercent)}% used` : 'no limit configured'} />
-                <MetricCard label="Objects" value={String(usage?.objectCount ?? 0)} subtext="total stored objects" />
-            </div>
-
-            {bytesQuota > 0 && (
-                <div className="es-raised mx-4 space-y-2 rounded-lg p-4">
-                    <div className="flex justify-between text-sm">
-                        <span className="text-brand-main-300">
-                            {formatBytes(bytesUsed)} of {formatBytes(bytesQuota)} used
-                        </span>
-                        <span className="tabular-nums text-brand-main-300">{Math.round(usagePercent)}%</span>
-                    </div>
-                    <Progress value={usagePercent} className="h-2" />
-                </div>
-            )}
-
-            {!usage && (
-                <ListEmpty icon="lucide:hard-drive" title="No usage data">
-                    Configure a storage backend to start tracking usage and quota consumption.
-                </ListEmpty>
-            )}
-        </>
+        <div role="alert" className={row}>
+            <span className="flex-1">{label}</span>
+            <Button size="sm" variant="outline" onClick={retry}>
+                Try again
+            </Button>
+        </div>
     )
 }

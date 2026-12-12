@@ -1,4 +1,4 @@
-import { useQuery, useMutation, useQueryClient, type UseQueryResult, type UseMutationResult } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery, useMutation, useQueryClient, type UseQueryResult, type UseMutationResult } from '@tanstack/react-query'
 import {
     listStorageConfigs,
     configureStorage,
@@ -43,7 +43,7 @@ export function useStorageUsage(): UseQueryResult<{ bytesUsed: bigint; bytesQuot
     const orgId = useOrganizationId()
     const { data: licenseData } = useLicenseStatus()
 
-    // Resolve quota from the plan's STORAGE_BYTES usage limit
+    // Older gateways omit the quota. Prefer the effective limit returned with usage, including -1 (unlimited).
     const storageLimit = licenseData?.license?.usage_limits?.find(
         (l) => l.type === 'STORAGE_BYTES',
     )
@@ -54,9 +54,10 @@ export function useStorageUsage(): UseQueryResult<{ bytesUsed: bigint; bytesQuot
         queryKey: [...STORAGE_USAGE_KEY, orgId, quotaBytes],
         queryFn: async () => {
             const response = await getStorageUsage(orgId)
+            const effectiveQuota = response.usage?.quotaBytes || BigInt(quotaBytes)
             return {
                 bytesUsed: BigInt(response.usage?.totalBytes ?? 0),
-                bytesQuota: quotaBytes > 0 ? BigInt(quotaBytes) : BigInt(0),
+                bytesQuota: effectiveQuota > 0n ? effectiveQuota : 0n,
                 objectCount: Number(response.usage?.objectCount ?? 0),
             }
         },
@@ -99,18 +100,16 @@ export function useDeleteStorageConfig(): UseMutationResult<unknown, Error, stri
     })
 }
 
-export function useStorageObjects(purpose?: ObjectPurpose): UseQueryResult<StorageObject[], Error> {
+/** ListObjects.totalCount is the size of one page. Only the cursor tells us
+ * whether we can show a complete folder or usage breakdown. */
+export function useStoragePages(enabled: boolean, purpose?: ObjectPurpose) {
     const orgId = useOrganizationId()
-    return useQuery({
-        queryKey: [...STORAGE_OBJECTS_KEY, orgId, purpose ?? 'all'],
-        queryFn: async () => {
-            const response = await listObjects({
-                tenantId: orgId,
-                purpose: purpose || undefined,
-            })
-            return (response.objects ?? []) as StorageObject[]
-        },
-        enabled: !!orgId,
+    return useInfiniteQuery({
+        queryKey: [...STORAGE_OBJECTS_KEY, orgId, 'pages', purpose ?? 'all'],
+        initialPageParam: '',
+        queryFn: ({ pageParam }) => listObjects({ tenantId: orgId, purpose, pageToken: pageParam, pageSize: 100 }),
+        getNextPageParam: (last) => last.nextPageToken || undefined,
+        enabled: !!orgId && enabled,
     })
 }
 
@@ -149,9 +148,8 @@ export function useDownloadObject() {
     const orgId = useOrganizationId()
     return async (objectId: string) => {
         const response = await getPresignedDownloadURL({ tenantId: orgId, objectId })
-        if (response.downloadUrl) {
-            window.open(response.downloadUrl, '_blank')
-        }
+        if (!response.downloadUrl) throw new Error('Download unavailable')
+        window.open(response.downloadUrl, '_blank', 'noopener,noreferrer')
     }
 }
 

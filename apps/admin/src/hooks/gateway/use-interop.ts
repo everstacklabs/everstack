@@ -59,26 +59,20 @@ export function useA2aPublished(): UseQueryResult<Record<string, boolean>, Error
 
 type FlagSnapshot = { previous: [readonly unknown[], unknown][] }
 
-export function useSetA2aPublished(): UseMutationResult<
-    unknown,
-    Error,
-    { agentId: string; enabled: boolean },
-    FlagSnapshot
-> {
+export function useSetA2aPublished() {
     const qc = useQueryClient()
+    const orgId = useOrganizationId()
+    const key = [...A2A_PUBLISHED_KEY, orgId]
     return useMutation({
-        mutationFn: ({ agentId, enabled }) =>
+        mutationFn: ({ agentId, enabled }: { agentId: string; enabled: boolean }) =>
             apiSend('PUT', `/api/interop/a2a/published/${encodeURIComponent(agentId)}`, { enabled }),
-        // Optimistically flip the toggle so it responds instantly; the switch is
-        // a controlled component, so without this it wouldn't move until the
-        // round-trip + refetch completed (which reads as "the switch doesn't work").
-        onMutate: async ({ agentId, enabled }) => {
-            return { previous }
+        // Only update the current workspace and only after the gateway accepts
+        // the change. A failed publish must never expose a seemingly live URL.
+        onSuccess: (_response, { agentId, enabled }) => {
+            qc.setQueryData<Record<string, boolean>>(key, (old) => old && { ...old, [agentId]: enabled })
         },
-        onError: (_err, _vars, ctx) => {
-            ctx?.previous.forEach(([key, data]) => qc.setQueryData(key, data))
-            toast.error('Failed to update A2A publish setting')
-        },
+        onError: () => toast.error('Failed to update A2A publish setting'),
+        onSettled: () => qc.invalidateQueries({ queryKey: key, exact: true }),
     })
 }
 
