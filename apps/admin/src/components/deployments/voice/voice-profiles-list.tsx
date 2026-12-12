@@ -19,7 +19,7 @@ import { Button, toast } from '@everstack/ui/components'
 import { SkelRows } from '@everstack/ui/rows'
 import { formatTimestamp } from '@everstack/utils/functions/index'
 import { Icon } from '@iconify/react'
-import { Link, useNavigate } from '@tanstack/react-router'
+import { useNavigate } from '@tanstack/react-router'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { PrimaryAction, QuietIconButton, ToolbarSearch } from '@/components/layout/shell/toolbar-controls'
@@ -285,19 +285,6 @@ export function VoiceProfilesList({ query, onQueryChange }: { query: string; onQ
                     onClick={create}
                 />
             </PageTabsTrailing>
-
-            {/* Storage warning: profiles keep their reference audio there. */}
-            {!storageLoading && !hasStorage && (
-                <div className="flex shrink-0 items-center gap-3 border-b border-warning-border bg-warning-surface px-4 py-2.5">
-                    <Icon icon="lucide:hard-drive" className="size-4 shrink-0 text-warning" />
-                    <p className="text-xs text-warning">
-                        Object storage is required for voice profiles.{' '}
-                        <Link to="/storage/overview" className="underline">
-                            Configure storage
-                        </Link>
-                    </p>
-                </div>
-            )}
 
             {isLoading ? (
                 <SkelRows count={5} label="Loading voice profiles" lead="none" lines={1} meta trail="icon" flush className="es-rule-b" />
