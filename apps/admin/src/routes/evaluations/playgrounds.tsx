@@ -178,7 +178,7 @@ function PlaygroundsPageContent() {
                             }))}
                         />
                     )}
-                    <PrimaryAction
+                    <PrimaryAction compact
                         label="New playground"
                         className="h-7"
                         disabled={createMutation.isPending}

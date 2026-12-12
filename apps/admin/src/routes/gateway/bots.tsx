@@ -17,7 +17,7 @@ function BotsPage() {
     return (
         <div className="flex h-full w-full flex-col overflow-auto">
             <PageTabsTrailing>
-                <PrimaryAction label="Connect a bot" className="h-7" onClick={() => panel.current?.connect()} />
+                <PrimaryAction compact label="Connect a bot" className="h-7" onClick={() => panel.current?.connect()} />
             </PageTabsTrailing>
             <BotsPanel ref={panel} inlineConnect={false} />
         </div>

@@ -198,10 +198,10 @@ function AgentsPage() {
           {view === 'agents' && (
             <FilterMenu compact dimensions={filters} onClearAll={() => clearFilters(true)} />
           )}
-          {view === 'agents' && openCreate && <PrimaryAction label="New agent" className="h-7" onClick={openCreate} />}
+          {view === 'agents' && openCreate && <PrimaryAction compact label="New agent" className="h-7" onClick={openCreate} />}
           {view === 'sessions' && <FilterMenu compact dimensions={sessionFilters} />}
           {view === 'sessions' && (
-            <PrimaryAction label="Start session" className="h-7" onClick={() => setStartSessionOpen(true)} />
+            <PrimaryAction compact label="Start session" className="h-7" onClick={() => setStartSessionOpen(true)} />
           )}
         </div>
       </PageTabsTrailing>

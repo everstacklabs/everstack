@@ -92,8 +92,9 @@ export const QuietIconButton = forwardRef<HTMLButtonElement, QuietIconButtonProp
 // ─── Primary action ──────────────────────────────────────────────────
 
 /**
- * The row's one primary action (Create alert rule). On a phone it folds to
- * an icon-only button the height of the quiet controls, named by its
+ * The row's one primary action (Create alert rule). Below xl in compact rows,
+ * or on a phone elsewhere, it folds to an icon-only button the height of
+ * the quiet controls, named by its
  * tooltip, so the views and controls keep one line.
  */
 export function PrimaryAction({
@@ -104,21 +105,24 @@ export function PrimaryAction({
   disabled,
   className,
   children,
+  compact = false,
 }: {
-  /** The accessible name and tooltip on a phone; a literal, since session replay records it. */
+  /** The accessible name and tooltip when folded; a literal, since session replay records it. */
   label: string
   onClick: () => void
-  /** The phone button's mark; a plus by default. */
+  /** The folded button's mark; a plus by default. */
   icon?: ReactNode
   variant?: string
   disabled?: boolean
   className?: string
   /** The full button's content, when it is more than the label. */
   children?: ReactNode
+  /** Give product tabs room by folding the label below xl. */
+  compact?: boolean
 }) {
   return (
     <>
-      <Button variant={variant} onClick={onClick} disabled={disabled} className={cn('max-md:hidden', className)}>
+      <Button variant={variant} onClick={onClick} disabled={disabled} className={cn(compact ? 'max-xl:hidden' : 'max-md:hidden', className)}>
         {children ?? label}
       </Button>
       <TooltipProvider>
@@ -128,7 +132,7 @@ export function PrimaryAction({
             onClick={onClick}
             disabled={disabled}
             aria-label={label}
-            className="size-7 shrink-0 p-0 md:hidden [&_svg]:size-4"
+            className={cn('size-7 shrink-0 p-0 [&_svg]:size-4', compact ? 'xl:hidden' : 'md:hidden')}
           >
             {icon ?? <Plus aria-hidden />}
           </Button>
@@ -468,12 +472,12 @@ export function ToolbarSearch({
       className={cn(
         'group flex h-7 w-56 min-w-0 items-center gap-2 rounded-md pr-0.5 pl-2 text-brand-main-450 transition-colors focus-within:bg-[var(--es-hover)] hover:bg-[var(--es-hover)]',
         compact &&
-          'relative w-44 bg-[var(--es-hover)] text-brand-main-300 focus-within:ring-2 focus-within:ring-[var(--es-focus)] max-xl:w-36 max-lg:w-7 max-lg:focus-within:w-28 max-lg:has-[button]:w-28',
+          'relative w-44 bg-[var(--es-hover)] text-brand-main-300 focus-within:ring-2 focus-within:ring-[var(--es-focus)] max-xl:w-7 max-xl:focus-within:w-28 max-xl:has-[button]:w-28',
         className,
       )}
     >
       <Search
-        className={cn('size-3.5 shrink-0', compact && 'pointer-events-none max-lg:absolute max-lg:left-2')}
+        className={cn('size-3.5 shrink-0', compact && 'pointer-events-none max-xl:absolute max-xl:left-2')}
         aria-hidden
       />
       <input
@@ -487,7 +491,7 @@ export function ToolbarSearch({
         className={cn(
           'h-full min-w-0 flex-1 bg-transparent text-[13px] text-brand-main-50 outline-none',
           compact
-            ? 'placeholder:text-brand-main-200 max-lg:-ml-2 max-lg:pl-7 max-lg:cursor-pointer max-lg:focus:cursor-text'
+            ? 'placeholder:text-brand-main-200 max-xl:-ml-2 max-xl:pl-7 max-xl:cursor-pointer max-xl:focus:cursor-text'
             : 'placeholder:text-brand-main-450',
         )}
       />

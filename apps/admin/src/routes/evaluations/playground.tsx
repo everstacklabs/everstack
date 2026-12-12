@@ -468,7 +468,7 @@ function PlaygroundToolbar({
                         </span>
                     )}
                     {anyRunning ? (
-                        <PrimaryAction
+                        <PrimaryAction compact
                             label="Stop all"
                             variant="destructive"
                             icon={<Square aria-hidden />}
@@ -479,7 +479,7 @@ function PlaygroundToolbar({
                             Stop all
                         </PrimaryAction>
                     ) : (
-                        <PrimaryAction
+                        <PrimaryAction compact
                             label="Run all"
                             icon={<Play aria-hidden />}
                             className="h-7"

@@ -94,7 +94,7 @@ function SandboxPage() {
                         ]}
                     />
                     {can('resource:create') && (
-                        <PrimaryAction
+                        <PrimaryAction compact
                             className="h-7 text-[13px]"
                             label="New sandbox"
                             onClick={() => void navigate({ to: '/deployments/sandboxes/new' })}

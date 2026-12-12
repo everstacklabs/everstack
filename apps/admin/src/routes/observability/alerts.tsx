@@ -252,13 +252,13 @@ function AlertsPageContent() {
                         />
                     )}
                     {tab === 'destinations' ? (
-                        <PrimaryAction
+                        <PrimaryAction compact
                             label="New destination"
                             className="h-7"
                             onClick={() => setCreatingDestination(true)}
                         />
                     ) : (
-                        <PrimaryAction label="Create alert rule" className="h-7" onClick={() => setCreatingRule(true)} />
+                        <PrimaryAction compact label="Create alert rule" className="h-7" onClick={() => setCreatingRule(true)} />
                     )}
                 </div>
             </PageTabsTrailing>

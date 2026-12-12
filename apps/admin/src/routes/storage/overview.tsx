@@ -161,10 +161,10 @@ function StoragePage() {
             <PageTabsTrailing>
                 <div className="flex items-center gap-1.5 empty:hidden max-sm:gap-0.5" {...replayMask}>
                     {tab === 'buckets' && manage && (
-                        <PrimaryAction label="Connect bucket" className="h-7" onClick={openBucket} />
+                        <PrimaryAction compact label="Connect bucket" className="h-7" onClick={openBucket} />
                     )}
                     {tab === 'files' && write && !noConfig && (
-                        <PrimaryAction
+                        <PrimaryAction compact
                             label="Upload to default storage"
                             className="h-7"
                             disabled={isUploading}

@@ -278,7 +278,7 @@ export function VoiceProfilesList({ query, onQueryChange }: { query: string; onQ
                 )}
                 {/* Profiles need object storage; until it is set up the empty list
                     offers Configure storage instead, so this waits too. */}
-                <PrimaryAction
+                <PrimaryAction compact
                     label="New voice profile"
                     className="h-7"
                     disabled={!storageLoading && !hasStorage}

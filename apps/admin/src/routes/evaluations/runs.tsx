@@ -298,7 +298,7 @@ function EvalRunsPageContent() {
           )}
           <FilterMenu compact dimensions={filters} onClearAll={() => update({ target: undefined, dataset: undefined })} />
           {allRuns.length > 1 && <CompareRunsButton appearance="quiet" />}
-          {newRun && <PrimaryAction label="New run" className="h-7" onClick={newRun} />}
+          {newRun && <PrimaryAction compact label="New run" className="h-7" onClick={newRun} />}
         </div>
       </PageTabsTrailing>
 

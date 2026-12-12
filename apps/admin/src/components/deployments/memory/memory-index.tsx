@@ -95,7 +95,7 @@ export function MemoryIndex({ search, onSearch }: { search: string; onSearch: (q
                         onChange={onSearch}
                     />
                 )}
-                <PrimaryAction
+                <PrimaryAction compact
                     label="Create collection"
                     className="h-7"
                     onClick={() => setCreating(true)}

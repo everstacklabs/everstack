@@ -371,7 +371,7 @@ export function FunctionsPage({ search, onSearch }: { search: string; onSearch: 
         {showSearch && (
           <ToolbarSearch value={search} onChange={onSearch} placeholder="Search functions" label="Search functions" className="max-md:w-28" />
         )}
-        {startCreate && <PrimaryAction label="New function" className="h-7" onClick={() => startCreate('url')} />}
+        {startCreate && <PrimaryAction compact label="New function" className="h-7" onClick={() => startCreate('url')} />}
       </PageTabsTrailing>
 
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">{body}</div>

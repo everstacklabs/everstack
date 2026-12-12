@@ -334,7 +334,7 @@ function OnlineEvalsPageContent() {
               onChange={(q) => update({ search: q || undefined })}
             />
           )}
-          {newRule && <PrimaryAction label="New rule" className="h-7" onClick={newRule} />}
+          {newRule && <PrimaryAction compact label="New rule" className="h-7" onClick={newRule} />}
         </div>
       </PageTabsTrailing>
 

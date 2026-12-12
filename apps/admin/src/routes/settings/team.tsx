@@ -85,7 +85,7 @@ function TeamSettingsPageContent() {
               {seatLimit > 0 ? `${seatsUsed} of ${seatLimit} seats used` : 'Unlimited seats'}
             </span>
           )}
-          {canManageMembers && <PrimaryAction label="Invite member" className="h-7" onClick={() => setInviting(true)} />}
+          {canManageMembers && <PrimaryAction compact label="Invite member" className="h-7" onClick={() => setInviting(true)} />}
         </div>
       </PageTabsTrailing>
 

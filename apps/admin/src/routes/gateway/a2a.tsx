@@ -56,7 +56,7 @@ function A2aPage() {
             <PageTabsTrailing>
                 <div className="flex items-center gap-1.5 empty:hidden max-sm:gap-0.5" {...replayMask}>
                     {tab === 'remotes' && (
-                        <PrimaryAction label="Add remote agent" className="h-7" onClick={() => remotesRef.current?.add()} />
+                        <PrimaryAction compact label="Add remote agent" className="h-7" onClick={() => remotesRef.current?.add()} />
                     )}
                 </div>
             </PageTabsTrailing>

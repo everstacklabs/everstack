@@ -226,7 +226,7 @@ function AnnotationQueuesPageContent() {
               onChange={(q) => update({ search: q || undefined })}
             />
           )}
-          {newQueue && <PrimaryAction label="New queue" className="h-7" onClick={newQueue} />}
+          {newQueue && <PrimaryAction compact label="New queue" className="h-7" onClick={newQueue} />}
         </div>
       </PageTabsTrailing>
 

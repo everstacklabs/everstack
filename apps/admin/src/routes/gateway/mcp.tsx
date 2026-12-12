@@ -89,7 +89,7 @@ function McpGatewayPage() {
                             />
                         ))}
                     {tab !== 'publish' && register && (
-                        <PrimaryAction label="Register server" className="h-7" onClick={register} />
+                        <PrimaryAction compact label="Register server" className="h-7" onClick={register} />
                     )}
                 </div>
             </PageTabsTrailing>

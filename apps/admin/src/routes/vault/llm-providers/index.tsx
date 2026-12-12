@@ -275,7 +275,7 @@ function LLMProvidersPage() {
                     )}
                     <FilterMenu compact dimensions={filters} />
                     {tab === 'configured' && (
-                        <PrimaryAction label="Connect provider" className="h-7" onClick={showCatalog} />
+                        <PrimaryAction compact label="Connect provider" className="h-7" onClick={showCatalog} />
                     )}
                     <OverflowMenu
                         actions={[

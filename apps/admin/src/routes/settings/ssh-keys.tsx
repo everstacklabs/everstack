@@ -39,7 +39,7 @@ function SSHKeysPage() {
         <div className="flex h-full w-full flex-col">
             <PageTabsTrailing>
                 <div className="flex items-center gap-1.5 empty:hidden max-sm:gap-0.5" {...replayMask}>
-                    <PrimaryAction label="Add SSH key" className="h-7" onClick={add} />
+                    <PrimaryAction compact label="Add SSH key" className="h-7" onClick={add} />
                 </div>
             </PageTabsTrailing>
             <div className="min-h-0 flex-1 overflow-y-auto">

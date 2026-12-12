@@ -217,7 +217,7 @@ export function ChannelList({ query, onQueryChange }: { query: string; onQueryCh
                         className="max-md:w-28"
                     />
                 )}
-                {create && <PrimaryAction label="Add channel" className="h-7" onClick={create} />}
+                {create && <PrimaryAction compact label="Add channel" className="h-7" onClick={create} />}
             </PageTabsTrailing>
 
             {showChannelLimitBanner && (

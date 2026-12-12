@@ -99,7 +99,7 @@ function EvaluationsHomeContent() {
   // run, sits at the end of the product tabs.
   const actions = can('resource:create') && (
     <PageTabsTrailing>
-      <PrimaryAction label="New run" className="h-7" onClick={() => void navigate({ to: '/evaluations/runs/new' })} />
+      <PrimaryAction compact label="New run" className="h-7" onClick={() => void navigate({ to: '/evaluations/runs/new' })} />
     </PageTabsTrailing>
   )
 

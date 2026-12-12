@@ -81,7 +81,7 @@ function ConfigTab() {
                             Reset
                         </Button>
                     )}
-                    <PrimaryAction
+                    <PrimaryAction compact
                         label="Save config"
                         className="h-7"
                         icon={<Iconify.Icon icon="mdi:content-save" aria-hidden />}

@@ -267,7 +267,7 @@ function DatasetsPageContent() {
             />
           )}
           <FilterMenu dimensions={filters} />
-          {canCreate && <PrimaryAction label="New dataset" className="h-7" onClick={() => setDialogOpen(true)} />}
+          {canCreate && <PrimaryAction compact label="New dataset" className="h-7" onClick={() => setDialogOpen(true)} />}
         </div>
       </PageTabsTrailing>
       <FilterChips dimensions={filters} className="shrink-0 px-4 py-1.5 es-rule-b" />

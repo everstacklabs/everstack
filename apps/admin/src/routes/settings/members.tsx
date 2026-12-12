@@ -79,7 +79,7 @@ function MembersSettingsPage() {
               Add member
             </Button>
           )}
-          {canInvite && <PrimaryAction label="Invite member" className="h-7" onClick={() => setInviting(true)} />}
+          {canInvite && <PrimaryAction compact label="Invite member" className="h-7" onClick={() => setInviting(true)} />}
         </div>
       </PageTabsTrailing>
 

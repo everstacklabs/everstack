@@ -230,7 +230,7 @@ function SitesPage() {
                   />
                 )}
                 {publish && (
-                  <PrimaryAction
+                  <PrimaryAction compact
                     label="Publish site"
                     className="h-7"
                     icon={<Iconify.Icon icon="lucide:upload-cloud" aria-hidden />}

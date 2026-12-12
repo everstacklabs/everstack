@@ -46,7 +46,7 @@ function StudioListPage() {
                 {(workflows.length > 0 || q) && (
                     <ToolbarSearch value={q} onChange={setQuery} placeholder="Search workflows" label="Search workflows" className="max-md:w-28" />
                 )}
-                {create && <PrimaryAction label="New workflow" className="h-7" onClick={create} />}
+                {create && <PrimaryAction compact label="New workflow" className="h-7" onClick={create} />}
             </PageTabsTrailing>
 
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden">

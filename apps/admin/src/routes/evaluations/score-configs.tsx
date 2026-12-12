@@ -244,7 +244,7 @@ function ScoreConfigsPageContent() {
               onChange={(q) => update({ search: q || undefined })}
             />
           )}
-          {newConfig && <PrimaryAction label="New score config" className="h-7" onClick={newConfig} />}
+          {newConfig && <PrimaryAction compact label="New score config" className="h-7" onClick={newConfig} />}
         </div>
       </PageTabsTrailing>
 

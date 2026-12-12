@@ -54,7 +54,7 @@ export function UsagePage() {
                     onClick={handleRefresh}
                     disabled={refreshMutation.isPending}
                 />
-                <PrimaryAction
+                <PrimaryAction compact
                     label="Manage subscription"
                     className="h-7"
                     icon={<Icon icon="stash:billing-info-duotone" aria-hidden />}
