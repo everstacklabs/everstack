@@ -8,7 +8,7 @@ import { useDatasets } from '@/hooks/evaluations/use-datasets'
 import { useScoreConfigs } from '@/hooks/evaluations/use-score-configs'
 import { Button } from '@everstack/ui/components'
 import { RuleIcon, SkelLine, SkelRows } from '@everstack/ui/rows'
-import { formatTimestamp } from '@everstack/utils/functions/index'
+import { RelativeTime } from '@everstack/admin-core'
 import {
   Activity,
   ArrowRight,
@@ -438,7 +438,7 @@ function Overview({
                 {run.completedItems ?? 0}/{run.totalItems ?? 0}
               </span>
               <span className="hidden shrink-0 text-xs text-brand-main-400 md:block">
-                {run.createdAt ? formatTimestamp(run.createdAt) : '-'}
+                <RelativeTime value={run.createdAt} />
               </span>
             </Link>
           ))}

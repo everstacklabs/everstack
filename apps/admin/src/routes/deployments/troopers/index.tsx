@@ -1,3 +1,4 @@
+import { RelativeTime } from '@everstack/admin-core'
 import { ListError } from '@/components/layout/shell/list-error'
 import { replayMask } from '@/lib/replay-privacy'
 import { useMemo, useState } from 'react'
@@ -163,7 +164,7 @@ function TroopersPage() {
       minWidth: 140,
       render: (ws) => (
         <span className="text-xs text-brand-main-300">
-          {ws.createdAt ? new Date(ws.createdAt).toLocaleString() : '-'}
+          <RelativeTime value={ws.createdAt} />
         </span>
       ),
     },

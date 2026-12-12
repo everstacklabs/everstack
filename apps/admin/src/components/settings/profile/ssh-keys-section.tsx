@@ -1,3 +1,4 @@
+import { RelativeTime } from '@everstack/admin-core'
 import { ListError } from '@/components/layout/shell/list-error'
 import { useState } from 'react'
 import { Button, toast } from '@everstack/ui/components'
@@ -78,8 +79,8 @@ export function SSHKeysSection({ onAdd }: { onAdd?: () => void }) {
                                 <span className="min-w-0 truncate font-mono" {...replayMask}>
                                     {key.fingerprint}
                                 </span>
-                                {key.lastUsedAt && <span>Last used {new Date(key.lastUsedAt).toLocaleDateString()}</span>}
-                                {key.createdAt && <span>Added {new Date(key.createdAt).toLocaleDateString()}</span>}
+                                {key.lastUsedAt && <span>Last used <RelativeTime value={key.lastUsedAt} /></span>}
+                                {key.createdAt && <span>Added <RelativeTime value={key.createdAt} /></span>}
                             </span>
                         </div>
                         <RowMenu label="SSH key actions">

@@ -1,3 +1,4 @@
+import { RelativeTime } from '@everstack/admin-core'
 // What Everstack can do with your code: clone into sandboxes and agents,
 // and file issues from Observability, per GitHub account. GitHub is not plan
 // gated on the gateway (the RPCs check the caller's role only), so it works
@@ -19,7 +20,7 @@ import { cleanErrorMessage } from '@/lib/feature-gate-error'
 import { redactUrls } from './destination-test'
 import { QUIET_BUTTON } from '@/components/layout/shell/toolbar-controls'
 import { cn } from '@/lib/utils'
-import { Chip, ChipSkeletons, Finding, MetaSkeleton, Row, Section, plural, shortDate } from './parts'
+import { Chip, ChipSkeletons, Finding, MetaSkeleton, Row, Section, plural } from './parts'
 import { installationSettingsUrl, startGitHubInstall, type GitHubReturn } from './github-connect'
 
 const { Popover, PopoverTrigger, PopoverContent } = ui
@@ -185,7 +186,6 @@ function CloneRow({ accounts, totalFor }: { accounts: GitHubInstallation[]; tota
 function AccountChip({ account, meta }: { account: GitHubInstallation; meta: string }) {
   const remove = useRemoveGitHubInstallation()
   const [confirm, setConfirm] = useState(false)
-  const installed = shortDate(account.createdAt)
   const inactive = account.status && account.status !== 'active'
   return (
     <Popover onOpenChange={(open) => !open && setConfirm(false)}>
@@ -200,7 +200,7 @@ function AccountChip({ account, meta }: { account: GitHubInstallation; meta: str
         </p>
         <p data-ph-mask="" className="mt-1 text-xs text-brand-main-400">
           {account.installedBy ? `Installed by ${account.installedBy}` : 'Installed'}
-          {installed ? ` on ${installed}` : ''}
+          {account.createdAt && <> <RelativeTime value={account.createdAt} /></>}
           {' · '}
           {account.repositorySelection === 'all' ? 'all repositories' : 'selected repositories'}
         </p>

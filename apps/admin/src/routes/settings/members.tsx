@@ -1,3 +1,4 @@
+import { RelativeTime } from '@everstack/admin-core'
 import { ListError } from '@/components/layout/shell/list-error'
 import { useMemo, useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
@@ -20,7 +21,7 @@ import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { RowMenu, RowMenuItem } from '@/components/layout/shell/row-menu'
 import { PrimaryAction } from '@/components/layout/shell/toolbar-controls'
-import { getInitials, memberDate } from '@/lib/member-display'
+import { getInitials } from '@/lib/member-display'
 import { replayMask } from '@/lib/replay-privacy'
 
 const { Avatar, AvatarFallback, AvatarImage, Button } = ui
@@ -206,7 +207,7 @@ function MemberRow({
       {isImplicit && <span className="shrink-0 text-xs text-brand-main-400">Via org</span>}
 
       <span className="hidden w-24 shrink-0 text-right text-xs tabular-nums text-brand-main-400 sm:block">
-        {memberDate(member.createdAt)}
+        <RelativeTime value={member.createdAt} />
       </span>
 
       {canRemove ? (

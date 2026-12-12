@@ -1,3 +1,4 @@
+import { RelativeTime } from '@everstack/admin-core'
 /**
  * One function as a row: its signature the way the model sees it, what it
  * does, which agents can call it, and its last runs as ticks. The row opens
@@ -15,7 +16,7 @@ import { RowMenu, RowMenuItem } from '@/components/layout/shell/row-menu'
 import { RUNS_PER_FUNCTION } from '@/hooks/deployments/use-functions'
 import { AgentChip } from './agent-chips'
 import { RunTicks, Signature } from './function-bits'
-import { ago, kindOf, runTicks, runTime, runtimeOption, type RunState } from './function-model'
+import { kindOf, runTicks, runtimeOption, type RunState } from './function-model'
 
 const { Switch, Button } = ui
 
@@ -69,16 +70,16 @@ function RunWords({ fn, state, error }: { fn: Function; state: RunState; error: 
   if (state.failing) {
     return (
       <span className="text-[var(--es-bad)]">
-        {state.streakFillsWindow ? `Failing, all last ${state.failStreak} runs` : `Failing since ${runTime(state.failingSinceMs ?? 0)}`}
+        {state.streakFillsWindow ? `Failing, all last ${state.failStreak} runs` : <>Failing since <RelativeTime value={state.failingSinceMs} /></>}
       </span>
     )
   }
   if (!state.lastRun) return <span className="text-brand-main-400">Not run yet</span>
   const n = state.runs.length
   return (
-    <span className="text-brand-main-200">
+    <span className="text-brand-main-400">
       {n < RUNS_PER_FUNCTION ? `${n} run${n === 1 ? '' : 's'} · ` : 'Last run '}
-      {ago(state.lastRun.startedAtMs)}
+      <RelativeTime value={state.lastRun.startedAtMs} />
     </span>
   )
 }
@@ -165,7 +166,7 @@ export function FunctionRow({
             <span className="text-[var(--es-bad)]" {...replayMask}>
               {firstLine}
             </span>
-            {state.lastWorked && <> · last worked {runTime(state.lastWorked.startedAtMs)}</>}
+            {state.lastWorked && <> · last worked <RelativeTime value={state.lastWorked.startedAtMs} /></>}
           </p>
         ) : (
           <p className={cn('truncate text-xs', 'text-brand-main-400')} {...replayMask}>

@@ -1,5 +1,5 @@
 import { RowMenu, RowMenuItem } from '@/components/layout/shell/row-menu'
-import { formatTimestamp } from '@everstack/utils/functions/index'
+import { RelativeTime } from '@everstack/admin-core'
 import { ListError } from '@/components/layout/shell/list-error'
 import { useMemo, useRef, useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
@@ -420,10 +420,10 @@ function StoragePage() {
                                                 {[
                                                     !bucket && bucketName(entry.configId),
                                                     purposeName(entry.file.purpose),
-                                                    entry.file.createdAt && formatTimestamp(entry.file.createdAt),
                                                 ]
                                                     .filter(Boolean)
                                                     .join(' · ')}
+                                                {entry.file.createdAt && <> · <RelativeTime value={entry.file.createdAt} /></>}
                                             </span>
                                         </button>
                                         <span className="text-xs tabular-nums text-brand-main-300">

@@ -460,17 +460,18 @@ describe('API key expiry', () => {
     expect(days).toBeGreaterThan(29.99)
     expect(days).toBeLessThan(30.01)
   })
-  it('refuses a custom date that is not after today', async () => {
+  it('prevents choosing a past custom date in the calendar', async () => {
     const client = setup()
     await openCreate()
     fireEvent.click(expiryOption('Custom'))
-    fireEvent.change(screen.getByLabelText('Expiration date'), {
-      target: { value: '2020-01-01' },
-    })
-    expect(screen.getByText('Choose a date after today.')).toBeTruthy()
-    expect(
-      (screen.getByRole('button', { name: 'Create key' }) as HTMLButtonElement).disabled,
-    ).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Expiration date' }))
+    const today = new Date()
+    const shown = new Date(Date.now() + 60 * 86_400_000)
+    const months = (shown.getFullYear() - today.getFullYear()) * 12 + shown.getMonth() - today.getMonth()
+    for (let i = 0; i < months; i++) fireEvent.click(screen.getByRole('button', { name: 'Go to the Previous Month' }))
+    const todayButton = document.querySelector<HTMLButtonElement>('button[data-today="true"]')
+    expect(todayButton).not.toBeNull()
+    expect(todayButton!.disabled).toBe(true)
     expect(client.createApiKey).not.toHaveBeenCalled()
   })
   it('warns when the gateway drops the requested expiry', async () => {
@@ -505,6 +506,6 @@ describe('API key expiry', () => {
       undefined,
       expiringKey(Date.now() + 3 * 86_400_000),
     )
-    expect(await screen.findByText('in 3 days')).toBeTruthy()
+    expect(await screen.findByText('in 3d')).toBeTruthy()
   })
 })

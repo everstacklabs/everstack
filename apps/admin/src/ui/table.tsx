@@ -264,7 +264,8 @@ function alignClass(align?: CellAlign) {
 
 function kindClass(kind?: CellKind) {
     if (kind === 'code' || kind === 'json') return 'font-mono text-xs';
-    if (kind === 'number' || kind === 'money') return 'font-mono tabular-nums';
+    if (kind === 'money') return 'font-mono tabular-nums';
+    if (kind === 'number') return 'tabular-nums';
     if (kind === 'date') return 'font-mono text-xs tabular-nums';
     return '';
 }

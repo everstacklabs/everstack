@@ -1,3 +1,4 @@
+import { RelativeTime } from '@everstack/admin-core'
 import { ListError } from '@/components/layout/shell/list-error'
 import { useMemo } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
@@ -17,20 +18,12 @@ import { restorePageMemory, useRememberPage } from '@/lib/page-memory'
 
 const { Badge } = ui
 
-type ProtoTimestamp = { seconds?: bigint | number; nanos?: number; toDate?: () => Date }
-
 export const Route = createFileRoute('/observability/sessions')({
     component: SessionsPage,
     validateSearch: identityListSearchSchema,
     beforeLoad: restorePageMemory('sessions', IDENTITY_LIST_MEMORY_KEYS, (s) => identityListSearchSchema.safeParse(s).success),
 })
 
-function tsToDate(ts: ProtoTimestamp | undefined): Date | null {
-    if (!ts) return null
-    if (typeof (ts as any).toDate === 'function') return (ts as any).toDate()
-    const seconds = typeof ts.seconds === 'bigint' ? Number(ts.seconds) : Number(ts.seconds ?? 0)
-    return new Date(seconds * 1000 + Math.floor((ts.nanos ?? 0) / 1_000_000))
-}
 
 function formatDuration(ns: number): string {
     const ms = ns / 1_000_000
@@ -92,7 +85,7 @@ function SessionsPage() {
             width: 160,
             minWidth: 100,
             render: (s: any) => (
-                <span className="truncate text-xs text-brand-main-100">{s.userId || '-'}</span>
+                <span className="truncate font-mono text-xs text-brand-main-100">{s.userId || '-'}</span>
             ),
         },
         {
@@ -101,7 +94,7 @@ function SessionsPage() {
             width: 80,
             minWidth: 60,
             render: (s: any) => (
-                <span className="text-xs text-brand-main-100">{s.traceCount}</span>
+                <span className="text-xs tabular-nums text-brand-main-100">{s.traceCount}</span>
             ),
         },
         {
@@ -110,7 +103,7 @@ function SessionsPage() {
             width: 100,
             minWidth: 80,
             render: (s: any) => (
-                <span className="text-xs text-brand-main-100">{formatDuration(Number(s.totalDurationNs))}</span>
+                <span className="text-xs tabular-nums text-brand-main-100">{formatDuration(Number(s.totalDurationNs))}</span>
             ),
         },
         {
@@ -119,7 +112,7 @@ function SessionsPage() {
             width: 100,
             minWidth: 80,
             render: (s: any) => (
-                <span className="text-xs text-brand-main-100">
+                <span className="text-xs tabular-nums text-brand-main-100">
                     {(Number(s.totalInputTokens) + Number(s.totalOutputTokens)).toLocaleString()}
                 </span>
             ),
@@ -130,7 +123,7 @@ function SessionsPage() {
             width: 90,
             minWidth: 70,
             render: (s: any) => (
-                <span className="text-xs text-brand-main-100">${s.totalCost?.toFixed(4) ?? '0.0000'}</span>
+                <span className="font-mono text-xs tabular-nums text-brand-main-100">${s.totalCost?.toFixed(4) ?? '0.0000'}</span>
             ),
         },
         {
@@ -150,7 +143,7 @@ function SessionsPage() {
             width: 110,
             minWidth: 80,
             render: (s: any) => (
-                <span className="text-xs text-brand-main-100">{s.environment || '-'}</span>
+                <span className="text-xs tabular-nums text-brand-main-100">{s.environment || '-'}</span>
             ),
         },
         {
@@ -160,7 +153,7 @@ function SessionsPage() {
             minWidth: 200,
             render: (s: any) => (
                 <span className="truncate text-xs text-brand-main-100">
-                    {tsToDate(s.lastTraceAt)?.toLocaleString() ?? '-'}
+                    <RelativeTime value={s.lastTraceAt} />
                 </span>
             ),
         },

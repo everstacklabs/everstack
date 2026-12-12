@@ -1,3 +1,4 @@
+import { RelativeTime } from "../common/relative-time";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -317,14 +318,14 @@ export function ApiKeysPage({
             <KeyRound className="size-4 text-brand-main-300" />
           </div>
           <div className="min-w-0">
-            <Button
-              variant="link"
-              className="block h-auto max-w-full truncate p-0 text-left text-sm font-medium text-brand-main-50 hover:underline"
+            <button
+              type="button"
+              className="block h-5 max-w-full truncate p-0 text-left text-sm font-medium text-brand-main-50 hover:underline"
               onClick={() => open(key)}
             >
               {key.name}
-            </Button>
-            <div className="truncate text-xs text-brand-main-400">
+            </button>
+            <div className="h-4 truncate text-xs leading-4 text-brand-main-400">
               <span className="font-mono">{key.sensitiveId}</span>
               {" · "}
               {keyTypeLabel(key.type)}
@@ -354,13 +355,10 @@ export function ApiKeysPage({
         <div>
           <ExpiryText expiresAt={key.expiresAt} />
         </div>,
-        <span
-          className="text-xs text-brand-main-200"
-          title={date(key.lastUsedAt)}
-        >
-          {relative(key.lastUsedAt)}
+        <span className="text-xs text-brand-main-400">
+          <RelativeTime value={key.lastUsedAt} fallback="Never" />
         </span>,
-        <span className="font-mono text-xs tabular-nums text-brand-main-50">
+        <span className="text-xs tabular-nums text-brand-main-50">
           {key.requestsMonth.toLocaleString()}
         </span>,
         ...(showSpend
@@ -524,7 +522,7 @@ export function ApiKeysPage({
             )}
           </div>
         )}
-        <p className="text-xs text-brand-main-300">
+        <p className="px-4 text-xs text-brand-main-400">
           Call counts are approximate and update in the background. Usage
           windows reset at midnight UTC. Permission changes can take up to 30
           seconds across gateways.

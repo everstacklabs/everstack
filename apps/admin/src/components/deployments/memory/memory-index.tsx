@@ -1,3 +1,4 @@
+import { RelativeTime } from '@everstack/admin-core'
 import { TABLE_HEADER_BAND, TABLE_HEADER_CELL } from '@/ui/table-styles'
 import { ListError } from '@/components/layout/shell/list-error'
 /**
@@ -25,7 +26,7 @@ import { CreateCollectionSheet } from './create-collection-sheet'
 import { DeleteCollectionDialog } from './delete-collection-dialog'
 import { buildMemoryHealth, joinNames, plural, type Attention, type CollectionHealth, type MemoryHealth } from './memory-health'
 import { MemoryOff } from './memory-off'
-import { AgentChip, GroupLabel, writtenAgo } from './memory-parts'
+import { AgentChip, GroupLabel } from './memory-parts'
 
 const { Button, toast } = ui
 
@@ -518,7 +519,7 @@ function CollectionRow({
                 <span className="text-brand-main-50">{collection.documentCount.toLocaleString()}</span>{' '}
                 {collection.documentCount === 1 ? 'document' : 'documents'}
             </span>
-            <span className="hidden text-xs text-brand-main-300 md:block">{writtenAgo(collection.updatedAt)}</span>
+            <span className="hidden text-xs text-brand-main-300 md:block"><RelativeTime value={collection.updatedAt} /></span>
             <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
                 {trailing}
             </div>

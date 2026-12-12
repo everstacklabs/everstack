@@ -1,3 +1,4 @@
+import { RelativeTime } from '@everstack/admin-core'
 import { ListError } from '@/components/layout/shell/list-error'
 import { useMemo } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
@@ -14,20 +15,12 @@ import {
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { restorePageMemory, useRememberPage } from '@/lib/page-memory'
 
-type ProtoTimestamp = { seconds?: bigint | number; nanos?: number; toDate?: () => Date }
-
 export const Route = createFileRoute('/observability/users')({
     component: UsersPage,
     validateSearch: identityListSearchSchema,
     beforeLoad: restorePageMemory('users', IDENTITY_LIST_MEMORY_KEYS, (s) => identityListSearchSchema.safeParse(s).success),
 })
 
-function tsToDate(ts: ProtoTimestamp | undefined): Date | null {
-    if (!ts) return null
-    if (typeof (ts as any).toDate === 'function') return (ts as any).toDate()
-    const seconds = typeof ts.seconds === 'bigint' ? Number(ts.seconds) : Number(ts.seconds ?? 0)
-    return new Date(seconds * 1000 + Math.floor((ts.nanos ?? 0) / 1_000_000))
-}
 
 function UsersPage() {
     const navigate = useNavigate()
@@ -63,7 +56,7 @@ function UsersPage() {
             width: 90,
             minWidth: 60,
             render: (u: any) => (
-                <span className="text-xs text-brand-main-100">{u.sessionCount}</span>
+                <span className="text-xs tabular-nums text-brand-main-100">{u.sessionCount}</span>
             ),
         },
         {
@@ -72,7 +65,7 @@ function UsersPage() {
             width: 80,
             minWidth: 60,
             render: (u: any) => (
-                <span className="text-xs text-brand-main-100">{u.traceCount}</span>
+                <span className="text-xs tabular-nums text-brand-main-100">{u.traceCount}</span>
             ),
         },
         {
@@ -81,7 +74,7 @@ function UsersPage() {
             width: 120,
             minWidth: 80,
             render: (u: any) => (
-                <span className="text-xs text-brand-main-100">
+                <span className="text-xs tabular-nums text-brand-main-100">
                     {Number(u.totalTokens).toLocaleString()}
                 </span>
             ),
@@ -92,7 +85,7 @@ function UsersPage() {
             width: 90,
             minWidth: 70,
             render: (u: any) => (
-                <span className="text-xs text-brand-main-100">${u.totalCost?.toFixed(4) ?? '0.0000'}</span>
+                <span className="font-mono text-xs tabular-nums text-brand-main-100">${u.totalCost?.toFixed(4) ?? '0.0000'}</span>
             ),
         },
         {
@@ -113,7 +106,7 @@ function UsersPage() {
             minWidth: 140,
             render: (u: any) => (
                 <span className="truncate text-xs text-brand-main-100">
-                    {tsToDate(u.lastSeen)?.toLocaleString() ?? '-'}
+                    <RelativeTime value={u.lastSeen} />
                 </span>
             ),
         },

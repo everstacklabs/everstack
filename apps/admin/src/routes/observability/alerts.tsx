@@ -1,3 +1,4 @@
+import { RelativeTime } from '@everstack/admin-core'
 import { replayMask } from '@/lib/replay-privacy'
 import { destinationFor, targetTypeLabel } from '@/components/observability/alerts/destinations'
 import { clearRefusedTargetKind, noteRefusedTargetKind, showAlertPlanError } from '@/lib/alert-plan-error'
@@ -14,7 +15,6 @@ import { Button, toast } from '@everstack/ui/components'
 import { Zap } from 'lucide-react'
 import { cn } from '@everstack/utils/functions/cn'
 import { z } from 'zod'
-import { formatTimestamp } from '@everstack/utils/functions/index'
 import {
     useAlertRules,
     useAlertEvents,
@@ -730,8 +730,8 @@ function HistoryRow({ event, onAcknowledge, onResolve }: {
         : status === 'firing'
             ? <span className="text-danger">firing</span>
             : status === 'acknowledged'
-                ? `acknowledged${event.acknowledgedAt ? ` ${formatTimestamp(event.acknowledgedAt)}` : ''}`
-                : `resolved${event.resolvedAt ? ` ${formatTimestamp(event.resolvedAt)}` : ''}`
+                ? <>acknowledged {event.acknowledgedAt && <RelativeTime value={event.acknowledgedAt} />}</>
+                : <>resolved {event.resolvedAt && <RelativeTime value={event.resolvedAt} />}</>
     const canAct = !issueHeadline && (status === 'firing' || status === 'acknowledged')
 
     return (
@@ -743,7 +743,7 @@ function HistoryRow({ event, onAcknowledge, onResolve }: {
                 </p>
                 <Meta
                     parts={[
-                        <span className="tabular-nums">{formatTimestamp(event.firedAt)}</span>,
+                        <span className="tabular-nums"><RelativeTime value={event.firedAt} /></span>,
                         state,
                         event.notificationCount > 1 && `notified ${event.notificationCount}×`,
                     ]}

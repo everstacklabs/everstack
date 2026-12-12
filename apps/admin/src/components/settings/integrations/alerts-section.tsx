@@ -1,3 +1,4 @@
+import { RelativeTime } from '@everstack/admin-core'
 import { RowMenu, RowMenuItem } from '@/components/layout/shell/row-menu'
 // Where alerts go: one row per severity with who hears about it, the rules
 // that reach nobody with the reason and a one-click fix, and the
@@ -277,7 +278,7 @@ function SeverityRowView({ row, ctx }: { row: Routing['rows'][number]; ctx: RowC
           {row.offRuleCount > 0 && <span className="text-brand-main-450"> · {row.offRuleCount} off</span>}
         </>
       }
-      meta={row.lastFiredAt ? `Last fired ${ago(row.lastFiredAt)}` : null}
+      meta={row.lastFiredAt ? <>Last fired <RelativeTime value={row.lastFiredAt} /></> : null}
       findings={row.gaps.length > 0 ? row.gaps.map((gap, i) => <GapView key={i} gap={gap} ctx={ctx} />) : undefined}
     >
       {row.ruleCount === 0 ? (

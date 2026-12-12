@@ -1,3 +1,4 @@
+import { RelativeTime } from '@everstack/admin-core'
 import { ListError } from '@/components/layout/shell/list-error'
 import { useMemo, useState } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
@@ -10,7 +11,6 @@ import { usePermissions } from '@/hooks/auth'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { Button, toast } from '@everstack/ui/components'
 import { SkelRows } from '@everstack/ui/rows'
-import { formatTimestamp } from '@everstack/utils/functions/index'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import {
@@ -199,11 +199,7 @@ function DatasetsPageContent() {
       minWidth: 150,
       render: (dataset: any) => (
         <span className="truncate text-xs text-brand-main-100">
-          {dataset.updatedAt
-            ? formatTimestamp(dataset.updatedAt)
-            : dataset.createdAt
-              ? formatTimestamp(dataset.createdAt)
-              : '-'}
+          <RelativeTime value={dataset.updatedAt ?? dataset.createdAt} />
         </span>
       ),
     },
@@ -213,7 +209,7 @@ function DatasetsPageContent() {
       width: 100,
       minWidth: 80,
       render: (dataset: any) => (
-        <span className="font-mono text-xs tabular-nums text-brand-main-100">
+        <span className="text-xs tabular-nums text-brand-main-100">
           {getItemCount(dataset).toLocaleString()}
         </span>
       ),

@@ -7,3 +7,5 @@ export const ObservabilityControls = () => null
 
 
 
+
+export { RelativeTime } from './relative-time'

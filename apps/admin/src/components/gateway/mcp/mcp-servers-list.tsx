@@ -152,7 +152,7 @@ export function McpServersList({ onRegister }: { onRegister?: () => void }) {
             width: 80,
             minWidth: 60,
             render: (server: McpServer) => (
-                <span className="font-mono text-xs tabular-nums text-brand-main-100">
+                <span className="text-xs tabular-nums text-brand-main-100">
                     {server.toolCount}
                 </span>
             ),

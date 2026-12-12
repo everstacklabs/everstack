@@ -1,3 +1,4 @@
+import { RelativeTime } from '@everstack/admin-core'
 import { RowMenu, RowMenuItem } from '@/components/layout/shell/row-menu'
 import { ListError } from '@/components/layout/shell/list-error'
 import { replayMask } from '@/lib/replay-privacy'
@@ -17,7 +18,6 @@ import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { Button, toast } from '@everstack/ui/components'
 import { SkelRows } from '@everstack/ui/rows'
 import { GitCompare } from 'lucide-react'
-import { formatTimestamp } from '@everstack/utils/functions/index'
 import { ui } from '@everstack/ui'
 import { useOutcomeDashboard } from '@/hooks/observability/use-outcomes'
 import type { Prompt } from '@/server/prompts'
@@ -200,7 +200,7 @@ function PromptsLibraryContent() {
             width: 220,
             minWidth: 140,
             render: (prompt) => (
-                <span className="truncate font-medium text-white light:text-brand-main-50 text-sm">
+                <span className="truncate text-sm font-medium text-brand-main-50">
                     {prompt.name}
                 </span>
             ),
@@ -281,7 +281,7 @@ function PromptsLibraryContent() {
             minWidth: 140,
             render: (prompt) => (
                 <span className="truncate text-xs text-brand-main-100">
-                    {prompt.updatedAt ? formatTimestamp(prompt.updatedAt) : '-'}
+                    <RelativeTime value={prompt.updatedAt} />
                 </span>
             ),
         },

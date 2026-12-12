@@ -1,3 +1,4 @@
+import { RelativeTime } from '@everstack/admin-core'
 import { ListError } from '@/components/layout/shell/list-error'
 import { replayMask } from '@/lib/replay-privacy'
 import { useMemo, useState } from 'react'
@@ -14,7 +15,6 @@ import { Button, toast } from '@everstack/ui/components'
 import { ui } from '@everstack/ui'
 import { SkelRows } from '@everstack/ui/rows'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
-import { formatTimestamp } from '@everstack/utils/functions/index'
 import { Trash2 } from 'lucide-react'
 import { usePermissions } from '@/hooks/auth'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
@@ -163,7 +163,7 @@ function AnnotationQueuesPageContent() {
         width: 110,
         minWidth: 90,
         render: (row: any) => (
-          <span className="font-mono text-xs tabular-nums text-brand-main-200">
+          <span className="text-xs tabular-nums text-brand-main-200">
             {(row.scoreConfigIds?.length ?? 0).toLocaleString()}
           </span>
         ),
@@ -191,7 +191,7 @@ function AnnotationQueuesPageContent() {
         minWidth: 140,
         render: (row: any) => (
           <span className="truncate text-xs text-brand-main-100">
-            {row.createdAt ? formatTimestamp(row.createdAt) : '-'}
+            <RelativeTime value={row.createdAt} />
           </span>
         ),
       },

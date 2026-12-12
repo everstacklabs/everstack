@@ -1,3 +1,4 @@
+import { RelativeTime } from '@everstack/admin-core'
 import { ListError } from '@/components/layout/shell/list-error'
 import { useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
@@ -21,7 +22,7 @@ import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { RowMenu, RowMenuItem } from '@/components/layout/shell/row-menu'
 import { PrimaryAction } from '@/components/layout/shell/toolbar-controls'
-import { getInitials, memberDate } from '@/lib/member-display'
+import { getInitials } from '@/lib/member-display'
 import { replayMask } from '@/lib/replay-privacy'
 
 
@@ -130,7 +131,7 @@ function TeamSettingsPageContent() {
                           <span className="min-w-0 truncate" {...replayMask}>
                             Invited by {invitation.invitedByEmail || 'Unknown'}
                           </span>
-                          <span>Expires {memberDate(invitation.expiresAt)}</span>
+                          <span>Expires <RelativeTime value={invitation.expiresAt} /></span>
                         </span>
                       </div>
 
