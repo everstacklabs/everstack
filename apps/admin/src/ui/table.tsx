@@ -870,6 +870,10 @@ export function ResponsiveTable<T = any>({
     };
     const stateMessage = data.length === 0 ? (isLoading ? loadingState : emptyMessage) : null;
 
+    if (data.length === 0 && !isLoading) {
+        return <div className="h-full w-full overflow-auto" aria-live="polite">{emptyMessage}</div>;
+    }
+
 }
 
 // Use the same trigger and menu surface as the Agents list.

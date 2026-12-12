@@ -90,6 +90,15 @@ function MembersSettingsPage() {
           <ListError title="Couldn't load members" error={error} onRetry={refetch} />
         ) : (
           <>
+            {explicitMembers.length === 0 && (
+                <ListEmpty
+                  icon="lucide:users"
+                  title="No instance members yet"
+                  action={addMember ? <Button onClick={addMember}>Add member</Button> : undefined}
+                >
+                  Add organization members to give them access to this instance.
+                </ListEmpty>
+            )}
             {/* Organization admins and owners reach every instance. */}
             {implicitMembers.length > 0 && (
               <section aria-label="Organization admins">
@@ -110,17 +119,9 @@ function MembersSettingsPage() {
             )}
 
             {/* Members added to this instance itself. */}
-            <section aria-label="Instance members">
-              <SectionHeading title="Instance members" count={explicitMembers.length} />
-              {explicitMembers.length === 0 ? (
-                <ListEmpty
-                  icon="lucide:users"
-                  title="No instance members yet"
-                  action={addMember ? <Button onClick={addMember}>Add member</Button> : undefined}
-                >
-                  Add organization members to give them access to this instance.
-                </ListEmpty>
-              ) : (
+            {explicitMembers.length > 0 && (
+              <section aria-label="Instance members">
+                <SectionHeading title="Instance members" count={explicitMembers.length} />
                 <ul className={cn(ROW_DIVIDER, 'es-rule-b')}>
                   {explicitMembers.map((member) => (
                     <MemberRow
@@ -133,8 +134,8 @@ function MembersSettingsPage() {
                     />
                   ))}
                 </ul>
-              )}
-            </section>
+              </section>
+            )}
           </>
         )}
       </div>

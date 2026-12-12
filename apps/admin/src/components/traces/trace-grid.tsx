@@ -87,7 +87,7 @@ export const toolCalls = (t: Trace) =>
 export const modelOf = (t: Trace) => t.servedModel || t.llmModel || t.requestedModel || ''
 
 export function fmtDuration(ms: number): string {
-    if (ms <= 0) return '—'
+    if (ms <= 0) return '-'
     if (ms < 1000) return `${Math.round(ms)}ms`
     if (ms < 10_000) return `${(ms / 1000).toFixed(2)}s`
     if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`
@@ -97,14 +97,14 @@ export function fmtDuration(ms: number): string {
 }
 
 export function fmtTokens(n: number): string {
-    if (n <= 0) return '—'
+    if (n <= 0) return '-'
     if (n < 1000) return String(n)
     if (n < 1_000_000) return `${(n / 1000).toFixed(1)}k`
     return `${(n / 1_000_000).toFixed(1)}M`
 }
 
 export function fmtCost(v: number): string {
-    if (!v || v <= 0) return '—'
+    if (!v || v <= 0) return '-'
     if (v < 0.0001) return '<$0.0001'
     return `$${v.toFixed(4)}`
 }
@@ -115,7 +115,7 @@ function fmtTotal(v: number): string {
 }
 
 function fmtCustom(raw: string | undefined, valueType: string): string {
-    if (raw === undefined || raw === '') return '—'
+    if (raw === undefined || raw === '') return '-'
     if (valueType === 'number') {
         const n = Number(raw)
         return Number.isFinite(n) ? n.toLocaleString(undefined, { maximumFractionDigits: 4 }) : raw
@@ -144,7 +144,7 @@ type Column = {
 }
 
 const MUTED = 'text-brand-main-450'
-const DASH = <span className={MUTED}>—</span>
+const DASH = <span className={MUTED}>-</span>
 
 function NameCell({ trace }: { trace: Trace }) {
     const client = trace.customColumns?.[RESERVED_CLIENT_KEY]
@@ -399,6 +399,10 @@ export function TraceGrid({
     const rowGrid = 'grid content-center items-baseline [grid-template-columns:var(--trace-cols)]'
     const pad = { paddingLeft: GUTTER, paddingRight: GUTTER, columnGap: COL_GAP }
 
+    if (traces.length === 0) {
+        return <div className="min-h-0 flex-1 overflow-auto">{placeholder}</div>
+    }
+
     return (
         <div ref={scrollRef} className='min-h-0 flex-1 overflow-auto scrollbar-macos' role='table' aria-label='Traces'>
             <div style={gridStyle} className='relative w-full text-[13.5px] tabular-nums'>
@@ -422,9 +426,6 @@ export function TraceGrid({
                     ))}
                 </div>
 
-                {traces.length === 0 ? (
-                    <div className='sticky left-0 flex min-h-[320px] w-full items-center justify-center px-4 py-10'>{placeholder}</div>
-                ) : (
                     <div role='rowgroup' className='relative w-full' style={{ height: virtualizer.getTotalSize() }}>
                         {items.map((item) => {
                             const trace = traces[item.index]
@@ -464,7 +465,6 @@ export function TraceGrid({
                             )
                         })}
                     </div>
-                )}
                 {isFetchingMore && (
                     <div className='sticky left-0 py-3 text-center text-xs text-brand-main-450'>Loading older traces…</div>
                 )}

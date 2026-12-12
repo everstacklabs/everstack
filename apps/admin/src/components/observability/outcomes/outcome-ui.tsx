@@ -112,7 +112,7 @@ function PageMessage({
   action?: ReactNode
 }) {
   return (
-    <div className="flex h-full min-h-80 flex-col items-center justify-center px-4 py-16 text-center">
+    <div className="grid justify-items-center px-6 py-16 text-center">
       <div className="mb-3 grid size-9 place-items-center rounded-lg bg-[var(--es-control-bg)] text-brand-main-300 shadow-[inset_0_0_0_0.5px_var(--es-edge)]">
         {icon}
       </div>
@@ -134,7 +134,7 @@ export function OutcomesEmpty({
 }) {
   return (
     <PageMessage
-      icon={<Target className="size-6" />}
+      icon={<Target className="size-4" />}
       title={agentLabel ? `No outcome scores for ${agentLabel} in this range` : 'No outcome scores in this range'}
       action={
         agentLabel ? (
