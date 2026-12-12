@@ -166,7 +166,7 @@ function Row({
           <span
             className={cn(
               'block text-right font-mono text-[13px] leading-[19px] tabular-nums',
-              number.value ? 'text-brand-main-100' : 'text-brand-main-450/60',
+              number.value ? 'text-brand-main-100' : 'text-brand-main-400',
             )}
           >
             {number.value === null ? '-' : formatCount(number.value)}
