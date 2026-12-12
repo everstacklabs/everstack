@@ -62,29 +62,45 @@ function SandboxPage() {
 
     return (
         <div className="flex h-full w-full flex-col">
-            <PageTabsTrailing>
-                <ToolbarSearch
-                    value={q}
-                    onChange={(value) => void navigate({ search: (prev) => ({ ...prev, q: value || undefined }), replace: true })}
-                    placeholder="Search sandboxes"
-                    label="Search sandboxes"
-                />
-                <ToolbarDivider />
-                <a href={SANDBOX_DOCS_URL} target="_blank" rel="noreferrer" className={`${QUIET_BUTTON} max-md:hidden`}>
-                    <BookOpen aria-hidden className="size-3.5" />
-                    Docs
-                </a>
-                {can('resource:create') && (
-                    <PrimaryAction label="New sandbox" onClick={() => void navigate({ to: '/deployments/sandboxes/new' })} />
-                )}
-                <OverflowMenu
-                    label="More"
-                    actions={[
-                        { key: 'snapshots', label: 'Snapshots', onSelect: () => void navigate({ search: { view: 'snapshots' } }) },
-                        { key: 'volumes', label: 'Volumes', onSelect: () => void navigate({ search: { view: 'volumes' } }) },
-                    ]}
-                />
-            </PageTabsTrailing>
+                <PageTabsTrailing>
+                    <ToolbarSearch
+                        compact
+                        value={q}
+                        onChange={(value) =>
+                            void navigate({ search: (prev) => ({ ...prev, q: value || undefined }), replace: true })
+                        }
+                        placeholder="Search sandboxes"
+                        label="Search sandboxes"
+                    />
+                    <ToolbarDivider />
+                    <a href={SANDBOX_DOCS_URL} target="_blank" rel="noreferrer" className={`${QUIET_BUTTON} max-md:hidden`}>
+                        <BookOpen aria-hidden className="size-3.5" />
+                        Docs
+                    </a>
+
+                    <OverflowMenu
+                        label="More"
+                        actions={[
+                            {
+                                key: 'snapshots',
+                                label: 'Snapshots',
+                                onSelect: () => void navigate({ search: { view: 'snapshots' } }),
+                            },
+                            {
+                                key: 'volumes',
+                                label: 'Volumes',
+                                onSelect: () => void navigate({ search: { view: 'volumes' } }),
+                            },
+                        ]}
+                    />
+                    {can('resource:create') && (
+                        <PrimaryAction
+                            className="h-7 text-[13px]"
+                            label="New sandbox"
+                            onClick={() => void navigate({ to: '/deployments/sandboxes/new' })}
+                        />
+                    )}
+                </PageTabsTrailing>
             <SandboxesList
                 query={q}
                 show={show}

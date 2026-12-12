@@ -238,6 +238,7 @@ export function buildProducts(f: ProductFlags): {
         {
           label: 'Sandboxes',
           href: '/deployments/sandboxes',
+          inlineActions: true,
           icon: 'lucide:box',
         },
         { label: 'Sites', href: '/sites', inlineActions: true, icon: 'lucide:globe' },
