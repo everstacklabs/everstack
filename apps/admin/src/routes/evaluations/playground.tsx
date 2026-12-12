@@ -289,8 +289,8 @@ function EvaluationsPlaygroundPage() {
                 />
             )}
 
-            <div className="grid min-h-0 flex-1 grid-rows-[minmax(320px,52%)_minmax(0,1fr)] overflow-hidden">
-                <div className="grid min-h-0 grid-cols-[minmax(190px,230px)_minmax(360px,1fr)_minmax(280px,330px)] border-b border-[var(--es-edge)]">
+            <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_280px] min-[1280px]:grid-cols-[minmax(0,1fr)_330px] grid-rows-[minmax(280px,52%)_minmax(0,1fr)] overflow-hidden">
+                <div className="grid min-h-0 grid-cols-[160px_minmax(0,1fr)] min-[1280px]:grid-cols-[230px_minmax(0,1fr)] border-b border-[var(--es-edge)]">
                     <TaskRail
                         variants={variants}
                         selectedVariantId={activeVariant?.id}
@@ -312,6 +312,8 @@ function EvaluationsPlaygroundPage() {
                             setDiffMode={setDiffMode}
                         />
                     )}
+                </div>
+                <div className="col-start-2 row-span-2 row-start-1 grid min-h-0 border-l border-[var(--es-edge)]">
                     {activeVariant && (
                         <SettingsRail
                             variant={activeVariant}
@@ -323,7 +325,7 @@ function EvaluationsPlaygroundPage() {
                     )}
                 </div>
 
-                <div className="min-h-0">
+                <div className="col-start-1 row-start-2 min-h-0">
                     {mode === 'try' && activeVariant ? (
                         <TryConsole
                             variant={activeVariant}
@@ -748,7 +750,7 @@ function SettingsRail({
     )
 
     return (
-        <aside className="flex min-h-0 flex-col overflow-auto">
+        <aside className="flex min-h-0 min-w-0 flex-col overflow-hidden">
             <div className={PANE_HEADER}>
                 <h2 className={PANE_TITLE}>
                     <SlidersHorizontal className="size-3.5 text-brand-main-400" aria-hidden />
@@ -756,7 +758,7 @@ function SettingsRail({
                 </h2>
             </div>
 
-            <div className="space-y-5 px-4 py-4">
+            <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4 [scrollbar-color:var(--es-scroll-thumb)_transparent] [scrollbar-gutter:stable]">
                 {variant.type === 'prompt' ? (
                     <>
                 <section className="space-y-2">
@@ -964,7 +966,7 @@ function TryConsole({
     const streaming = run?.status === 'running'
 
     return (
-        <section className="grid h-full min-h-0 grid-cols-[minmax(0,1fr)_minmax(280px,34%)] overflow-hidden">
+        <section className="grid h-full min-h-0 grid-cols-1 grid-rows-[minmax(0,1fr)_minmax(0,1fr)] overflow-hidden min-[1280px]:grid-cols-[minmax(0,1fr)_minmax(280px,34%)] min-[1280px]:grid-rows-1">
             <div className="min-h-0 overflow-auto border-r border-[var(--es-edge)] px-4 py-3">
                 <h2 className={cn(PANE_TITLE, 'mb-3')}>
                     <Sparkles className="size-3.5 text-brand-main-400" aria-hidden />
