@@ -328,9 +328,13 @@ export function FilterMenu({
               className={cn(QUIET_BUTTON, active.length > 0 && 'bg-[var(--es-press)] text-brand-main-50')}
             >
               <ListFilter />
-              <span className={compact ? 'max-xl:sr-only' : undefined}>{label}</span>
+              <span className={compact ? 'max-xl:sr-only' : undefined}>
+                {label}
+              </span>
               {active.length > 0 && (
-                <span className="font-mono text-[11px] tabular-nums text-brand-main-200">{active.length}</span>
+                <span className="shrink-0 font-mono text-[11px] tabular-nums text-brand-main-200">
+                  {active.length}<span className="sr-only"> active</span>
+                </span>
               )}
             </button>
           </DropdownMenuTrigger>
