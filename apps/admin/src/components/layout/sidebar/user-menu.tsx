@@ -1,3 +1,4 @@
+import { getInitials } from '@/lib/member-display'
 import { SlidingMark } from '@/components/layout/shell/sliding-tabs'
 import { useEffect, useRef, useState } from 'react'
 import { ui } from '@everstack/ui'
@@ -25,19 +26,6 @@ const themeOptions = [
 
 const MENU_ITEM =
   'cursor-pointer gap-2.5 rounded-md px-2 py-1.5 text-sm text-brand-main-50 focus:bg-[var(--es-hover)]'
-
-function getInitials(name?: string, email?: string) {
-  if (name) {
-    return name
-      .split(' ')
-      .map((n) => n[0])
-      .join('')
-      .toUpperCase()
-      .slice(0, 2)
-  }
-  if (email) return email[0].toUpperCase()
-  return 'U'
-}
 
 /** The account menu, from the avatar at the right of the top bar. */
 export function UserMenu() {

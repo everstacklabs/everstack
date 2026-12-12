@@ -1,3 +1,4 @@
+import { replayMask } from '@/lib/replay-privacy'
 import { FloatingPanelContent } from '@/components/layout/shell/floating-panel'
 import { startTransition, useCallback, useEffect, useMemo, useRef } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
@@ -18,7 +19,7 @@ import {
   issueFilterDimensions,
 } from '@/components/observability/issues/issues-toolbar'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
-import { FilterChips, FilterMenu } from '@/components/layout/shell/toolbar-controls'
+import { FilterMenu } from '@/components/layout/shell/toolbar-controls'
 import { IssuesErrorState, IssuesListSkeleton, IssuesPageState } from '@/components/observability/issues/issue-states'
 import { shortcutBlocked } from '@/components/observability/issues/shortcuts'
 import { useIssuesWindow } from '@/components/observability/issues/use-issues-window'
@@ -235,17 +236,7 @@ function IssuesPage() {
   return (
     <TooltipProvider>
       <div className="flex h-full min-h-0 w-full flex-col overflow-hidden">
-        <PageTabsTrailing>
-          <IssuesViewControls
-            range={search.range}
-            from={search.from}
-            to={search.to}
-            isFetching={list.isFetching && !list.isPending}
-            onRangeChange={(range) => filter({ range, from: undefined, to: undefined })}
-            onCustomRangeChange={(r) => filter({ range: 'custom', from: r.start.toISOString(), to: r.end.toISOString() })}
-            onRefresh={refresh}
-          />
-        </PageTabsTrailing>
+
         <PageToolbar>
           <IssuesStatusTabs
             status={search.status}
@@ -253,17 +244,28 @@ function IssuesPage() {
             truncated={truncated}
             onChange={(status) => filter({ status })}
           />
-          <span className="ml-auto" />
-          <IssuesSearchInput value={search.q ?? ''} onChange={(q) => filter({ q: q || undefined })} />
-          <FilterMenu dimensions={filterDimensions} />
-          <IssuesSortMenu value={search.sort} onChange={(sort) => filter({ sort })} />
         </PageToolbar>
-        <FilterChips
-          dimensions={filterDimensions}
-          onClearAll={() => filter({ ...CLEARED_FILTERS, q: search.q })}
-          className="shrink-0 px-4 py-1.5 es-rule-b"
-        />
-        <div className="flex min-h-0 flex-1">
+        <PageTabsTrailing>
+          <div className="flex items-center gap-1.5 empty:hidden max-sm:gap-0.5" {...replayMask}>
+            <IssuesSearchInput value={search.q ?? ''} onChange={(q) => filter({ q: q || undefined })} />
+            <FilterMenu
+              compact
+              dimensions={filterDimensions}
+              onClearAll={() => filter({ ...CLEARED_FILTERS, q: search.q })}
+            />
+            <IssuesSortMenu value={search.sort} onChange={(sort) => filter({ sort })} />
+            <IssuesViewControls
+              range={search.range}
+              from={search.from}
+              to={search.to}
+              isFetching={list.isFetching && !list.isPending}
+              onRangeChange={(range) => filter({ range, from: undefined, to: undefined })}
+              onCustomRangeChange={(r) => filter({ range: 'custom', from: r.start.toISOString(), to: r.end.toISOString() })}
+              onRefresh={refresh}
+            />
+          </div>
+        </PageTabsTrailing>
+                <div className="flex min-h-0 flex-1">
           <IssueList
             issues={issues}
             selected={selected}

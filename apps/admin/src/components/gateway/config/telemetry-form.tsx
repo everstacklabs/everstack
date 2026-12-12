@@ -23,7 +23,7 @@ export function TelemetryForm(_: TelemetryFormProps) {
         />
         <div className="flex flex-col gap-1.5">
           <h3 className="text-white light:text-brand-main-50 text-sm font-medium">
-            Telemetry export — coming soon
+            Telemetry export, coming soon
           </h3>
           <p className="text-xs text-brand-main-200 leading-relaxed">
             Your traces and logs are already captured by Everstack and shown

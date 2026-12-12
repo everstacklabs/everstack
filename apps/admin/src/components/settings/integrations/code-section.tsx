@@ -1,3 +1,4 @@
+import { RelativeTime } from '@everstack/admin-core'
 // What Everstack can do with your code: clone into sandboxes and agents,
 // and file issues from Observability, per GitHub account. GitHub is not plan
 // gated on the gateway (the RPCs check the caller's role only), so it works
@@ -19,7 +20,7 @@ import { cleanErrorMessage } from '@/lib/feature-gate-error'
 import { redactUrls } from './destination-test'
 import { QUIET_BUTTON } from '@/components/layout/shell/toolbar-controls'
 import { cn } from '@/lib/utils'
-import { Chip, ChipSkeletons, Finding, MetaSkeleton, Row, Section, plural, shortDate } from './parts'
+import { Chip, ChipSkeletons, Finding, MetaSkeleton, Row, Section, plural } from './parts'
 import { installationSettingsUrl, startGitHubInstall, type GitHubReturn } from './github-connect'
 
 const { Popover, PopoverTrigger, PopoverContent } = ui
@@ -32,7 +33,7 @@ function ConnectButton() {
   const { data: session } = useSession()
   const orgId = session?.user?.organizations?.[0]?.id
   return (
-    <Button variant="outline" size="sm" onClick={() => startGitHubInstall(orgId)}>
+    <Button variant="outline" size="sm" className="h-7" onClick={() => startGitHubInstall(orgId)}>
       <Iconify.Icon icon="lucide:plus" aria-hidden className="size-3.5" />
       Connect GitHub account
     </Button>
@@ -40,7 +41,7 @@ function ConnectButton() {
 }
 
 const PLANNED = (
-  <p className="flex items-center gap-2.5 px-4 py-4 text-[13px] text-brand-main-400 md:px-6">
+  <p className="flex items-center gap-2.5 px-4 py-4 text-[13px] text-brand-main-400">
     <Iconify.Icon icon="lucide:clock" aria-hidden className="size-4 shrink-0" />
     Planned, not available yet: GitLab and Bitbucket for code, Jira and Linear for work tracking.
   </p>
@@ -90,10 +91,10 @@ export function CodeSection({ returning, onRetryReturn }: { returning?: GitHubRe
       <>
         <Section id="code" label="Code" headline={<span className="font-normal text-brand-main-200">Couldn’t load your GitHub accounts.</span>} actions={<ConnectButton />}>
           {banner}
-          <div role="alert" className="flex flex-wrap items-center gap-3 border-t border-[var(--es-edge)] px-4 py-3 md:px-6">
+          <div role="alert" className="flex flex-wrap items-center gap-3 border-t border-[var(--es-edge)] px-4 py-3">
             <Iconify.Icon icon="lucide:circle-alert" aria-hidden className="size-4 shrink-0 text-danger" />
             <p className="min-w-0 flex-1 text-[13px] text-brand-main-300">{redactUrls(cleanErrorMessage(installs.error))}</p>
-            <Button size="sm" variant="outline" disabled={installs.isFetching} onClick={() => void installs.refetch()}>
+            <Button size="sm" className="h-7" variant="outline" disabled={installs.isFetching} onClick={() => void installs.refetch()}>
               {installs.isFetching ? 'Trying again…' : 'Try again'}
             </Button>
           </div>
@@ -108,7 +109,7 @@ export function CodeSection({ returning, onRetryReturn }: { returning?: GitHubRe
       <>
         <Section id="code" label="Code" headline="Sandboxes and agents can’t pick from your repositories yet." actions={<ConnectButton />}>
           {banner}
-          <p className="max-w-2xl px-4 pb-5 text-[13px] text-brand-main-300 md:px-6">
+          <p className="max-w-2xl px-4 pb-5 text-[13px] text-brand-main-300">
             Install the Everstack GitHub App on an account and choose which repositories it can see. They appear when you create a sandbox or an agent, and errors can be filed as GitHub issues.
           </p>
         </Section>
@@ -185,7 +186,6 @@ function CloneRow({ accounts, totalFor }: { accounts: GitHubInstallation[]; tota
 function AccountChip({ account, meta }: { account: GitHubInstallation; meta: string }) {
   const remove = useRemoveGitHubInstallation()
   const [confirm, setConfirm] = useState(false)
-  const installed = shortDate(account.createdAt)
   const inactive = account.status && account.status !== 'active'
   return (
     <Popover onOpenChange={(open) => !open && setConfirm(false)}>
@@ -200,7 +200,7 @@ function AccountChip({ account, meta }: { account: GitHubInstallation; meta: str
         </p>
         <p data-ph-mask="" className="mt-1 text-xs text-brand-main-400">
           {account.installedBy ? `Installed by ${account.installedBy}` : 'Installed'}
-          {installed ? ` on ${installed}` : ''}
+          {account.createdAt && <> <RelativeTime value={account.createdAt} /></>}
           {' · '}
           {account.repositorySelection === 'all' ? 'all repositories' : 'selected repositories'}
         </p>
@@ -209,7 +209,7 @@ function AccountChip({ account, meta }: { account: GitHubInstallation; meta: str
             <p className="text-brand-main-200">Remove this account? Sandboxes and agents stop seeing its repositories. The app stays installed on GitHub until you uninstall it there.</p>
             <div className="flex gap-2">
               <Button
-                size="sm"
+                size="sm" className="h-7"
                 variant="destructive"
                 disabled={remove.isPending}
                 onClick={() =>
@@ -221,12 +221,12 @@ function AccountChip({ account, meta }: { account: GitHubInstallation; meta: str
               >
                 {remove.isPending ? 'Removing…' : 'Remove'}
               </Button>
-              <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>Cancel</Button>
+              <Button size="sm" className="h-7" variant="ghost" onClick={() => setConfirm(false)}>Cancel</Button>
             </div>
           </div>
         ) : (
           <div className="mt-3 flex items-center gap-2">
-            <Button size="sm" variant="outline" onClick={() => openOutside(installationSettingsUrl(account))}>
+            <Button size="sm" className="h-7" variant="outline" onClick={() => openOutside(installationSettingsUrl(account))}>
               Choose repositories
               <Iconify.Icon icon="lucide:arrow-up-right" aria-hidden className="size-3.5" />
             </Button>
@@ -285,7 +285,7 @@ function IssuesRow({ accounts }: { accounts: GitHubInstallation[] }) {
                         {recheck.isPending ? 'Checking…' : 'Check again'}
                       </button>
                       {fix && (
-                        <Button size="sm" variant="outline" onClick={() => openOutside(fix)}>
+                        <Button size="sm" className="h-7" variant="outline" onClick={() => openOutside(fix)}>
                           {i.access === GitHubIssueAccess.GITHUB_ISSUE_ACCESS_APP_LACKS_PERMISSION ? 'Fix on GitHub' : 'Approve on GitHub'}
                           <Iconify.Icon icon="lucide:arrow-up-right" aria-hidden className="size-3.5" />
                         </Button>
@@ -321,7 +321,7 @@ function ReturnBanner({ state, accounts, totalFor, onRetry }: {
   totalFor: (id: number) => number | undefined
   onRetry: () => void
 }) {
-  const base = 'flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-[var(--es-edge)] px-4 py-3 text-[13px] md:px-6'
+  const base = 'flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-[var(--es-edge)] px-4 py-3 text-[13px]'
   if (state.kind === 'linking') {
     return (
       <div role="status" className={cn(base, 'text-brand-main-300')}>
@@ -343,7 +343,7 @@ function ReturnBanner({ state, accounts, totalFor, onRetry }: {
       <div role="alert" className={cn(base, 'text-brand-main-200')}>
         <Iconify.Icon icon="lucide:circle-alert" aria-hidden className="size-4 text-danger" />
         <span className="min-w-0 flex-1">Couldn’t link the GitHub installation you just made. <span className="text-brand-main-400">{state.message}</span></span>
-        <Button size="sm" variant="outline" onClick={onRetry}>Try again</Button>
+        <Button size="sm" className="h-7" variant="outline" onClick={onRetry}>Try again</Button>
       </div>
     )
   }
@@ -359,7 +359,7 @@ function ReturnBanner({ state, accounts, totalFor, onRetry }: {
       <span className="min-w-0 flex-1">
         <strong data-ph-mask="" className="font-medium text-brand-main-50">{account.accountLogin}</strong> is connected. {what} Linked just now, on your return from GitHub.
       </span>
-      <Button size="sm" variant="outline" onClick={() => openOutside(installationSettingsUrl(account))}>
+      <Button size="sm" className="h-7" variant="outline" onClick={() => openOutside(installationSettingsUrl(account))}>
         Choose repositories
         <Iconify.Icon icon="lucide:arrow-up-right" aria-hidden className="size-3.5" />
       </Button>

@@ -86,7 +86,7 @@ export function ExperimentsButton() {
             title="Snapshot each task into a saved experiment (eval run) over the attached dataset"
         >
             <FlaskConical aria-hidden />
-            {busy ? 'Creating experiments' : 'Experiments'}
+            <span data-tab-label>{busy ? 'Creating experiments' : 'Experiments'}</span>
         </button>
     )
 }

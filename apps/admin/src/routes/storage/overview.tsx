@@ -1,10 +1,12 @@
+import { RowMenu, RowMenuItem } from '@/components/layout/shell/row-menu'
+import { RelativeTime } from '@everstack/admin-core'
+import { ListError } from '@/components/layout/shell/list-error'
 import { useMemo, useRef, useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
-import { ChevronRight, Download, File, Folder, Pencil, RefreshCw, Trash2, Upload } from 'lucide-react'
+import { ChevronRight, RefreshCw, Upload } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import { Button, toast } from '@everstack/ui/components'
 import { RuleIcon, SkelRows } from '@everstack/ui/rows'
-import { formatTimestamp } from '@everstack/utils/functions/index'
 import { usePermissions } from '@/hooks/auth'
 import {
     useStorageConfigs,
@@ -18,6 +20,7 @@ import {
 import { useFileUpload } from '@/hooks/storage/use-file-upload'
 import { ObjectPurpose, type StorageConfig, type StorageObject } from '@/server/storage'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { PageViews } from '@/components/layout/shell/page-views'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { PrimaryAction, QuietIconButton } from '@/components/layout/shell/toolbar-controls'
@@ -47,8 +50,8 @@ const purposes: Record<number, string> = {
     [ObjectPurpose.VOICE_AUDIO]: 'Voice audio',
 }
 const purposeName = (id: number) => purposes[id] ?? 'Other'
-const row = 'flex items-center gap-3 border-b border-[var(--es-edge)] px-4 py-3 text-sm text-brand-main-50'
-const sub = 'mt-0.5 block truncate text-xs font-normal text-brand-main-300'
+const row = 'flex items-center gap-3 border-b border-[var(--es-edge)] min-h-[49px] px-4 py-1.5 text-sm text-brand-main-50'
+const sub = 'block truncate text-xs font-normal text-brand-main-400'
 const link = 'text-xs text-brand-main-200 hover:text-brand-main-50 hover:underline'
 function fileCount(count: number, partial = false) {
     return count.toLocaleString() + (partial ? ' loaded ' : ' ') + (count === 1 ? 'file' : 'files')
@@ -154,19 +157,25 @@ function StoragePage() {
                         { key: 'usage', label: 'Usage' },
                     ]}
                 />
-                <span className="ml-auto" />
-                {tab === 'buckets' && manage && <PrimaryAction label="Connect bucket" onClick={openBucket} />}
-                {tab === 'files' && write && !noConfig && (
-                    <PrimaryAction
-                        label="Upload to default storage"
-                        disabled={isUploading}
-                        icon={<Upload className="size-3.5" />}
-                        onClick={() => input.current?.click()}
-                    >
-                        {isUploading ? 'Uploading…' : 'Upload'}
-                    </PrimaryAction>
-                )}
             </PageToolbar>
+            <PageTabsTrailing>
+                <div className="flex items-center gap-1.5 empty:hidden max-sm:gap-0.5" {...replayMask}>
+                    {tab === 'buckets' && manage && (
+                        <PrimaryAction compact label="Connect bucket" className="h-7" onClick={openBucket} />
+                    )}
+                    {tab === 'files' && write && !noConfig && (
+                        <PrimaryAction compact
+                            label="Upload to default storage"
+                            className="h-7"
+                            disabled={isUploading}
+                            icon={<Upload className="size-3.5" />}
+                            onClick={() => input.current?.click()}
+                        >
+                            {isUploading ? 'Uploading…' : 'Upload'}
+                        </PrimaryAction>
+                    )}
+                </div>
+            </PageTabsTrailing>
             <input
                 ref={input}
                 hidden
@@ -183,7 +192,7 @@ function StoragePage() {
                         {usage.isLoading ? (
                             <SkelRows count={1} label="Loading usage" lines={2} />
                         ) : usage.isError ? (
-                            <Retry label="Storage usage unavailable" retry={usage.refetch} />
+                            <Retry label="Couldn't load storage usage" error={usage.error} retry={usage.refetch} />
                         ) : (
                             usage.data && (
                                 <>
@@ -225,7 +234,7 @@ function StoragePage() {
                         )}
                     </div>
                 )}
-                {tab !== 'usage' && configs.isError && <Retry label="Could not load buckets" retry={configs.refetch} />}
+                {tab !== 'usage' && configs.isError && <Retry label="Couldn't load buckets" error={configs.error} retry={configs.refetch} />}
                 {tab === 'buckets' && (
                     <>
                         {configs.isLoading && <SkelRows count={3} label="Loading buckets" lines={2} lead="tile" />}
@@ -263,22 +272,14 @@ function StoragePage() {
                                     <button className={link + ' hidden sm:block'} onClick={() => browse(config.id)}>
                                         Browse →
                                     </button>
-                                    {manage && policy.canEdit && (
-                                        <QuietIconButton
-                                            label="Edit bucket"
-                                            icon={<Pencil className="size-3.5" />}
-                                            onClick={() => setEditing(config)}
-                                        />
-                                    )}
-                                    {manage && policy.canDelete && (
-                                        <QuietIconButton
-                                            label="Disconnect bucket"
-                                            icon={<Trash2 className="size-3.5" />}
-                                            onClick={() => {
+                                    {manage && (policy.canEdit || policy.canDelete) && (
+                                        <RowMenu label="Bucket actions">
+                                            {policy.canEdit && <RowMenuItem icon="lucide:pencil" label="Edit" onSelect={() => setEditing(config)} />}
+                                            {policy.canDelete && <RowMenuItem icon="lucide:trash-2" label="Disconnect" danger onSelect={() => {
                                                 removeBucket.reset()
                                                 setRemoval({ kind: 'bucket', item: config })
-                                            }}
-                                        />
+                                            }} />}
+                                        </RowMenu>
                                     )}
                                 </div>
                             )
@@ -392,7 +393,7 @@ function StoragePage() {
                                         setDetail('')
                                     }}
                                 >
-                                    <Folder className="size-4 shrink-0 text-brand-secondary-400" />
+                                    <RuleIcon icon="lucide:folder" className="text-brand-secondary-400" />
                                     <span className="min-w-0 flex-1 truncate">
                                         {entry.name || '/'}
                                         <span className={sub}>
@@ -408,7 +409,7 @@ function StoragePage() {
                             ) : (
                                 <div key={entry.id}>
                                     <div className={row}>
-                                        <File className="size-4 shrink-0 text-brand-main-300" />
+                                        <RuleIcon icon="lucide:file" />
                                         <button
                                             className="min-w-0 flex-1 text-left"
                                             aria-expanded={detail === entry.id}
@@ -419,34 +420,24 @@ function StoragePage() {
                                                 {[
                                                     !bucket && bucketName(entry.configId),
                                                     purposeName(entry.file.purpose),
-                                                    entry.file.createdAt && formatTimestamp(entry.file.createdAt),
                                                 ]
                                                     .filter(Boolean)
                                                     .join(' · ')}
+                                                {entry.file.createdAt && <> · <RelativeTime value={entry.file.createdAt} /></>}
                                             </span>
                                         </button>
                                         <span className="text-xs tabular-nums text-brand-main-300">
                                             {formatBytes(entry.file.sizeBytes)}
                                         </span>
-                                        <QuietIconButton
-                                            label="Download file"
-                                            icon={<Download className="size-3.5" />}
-                                            onClick={() =>
-                                                void download(entry.id).catch(() =>
-                                                    toast.error('Could not download file'),
-                                                )
-                                            }
-                                        />
-                                        {write && (
-                                            <QuietIconButton
-                                                label="Delete file"
-                                                icon={<Trash2 className="size-3.5" />}
-                                                onClick={() => {
-                                                    removeFile.reset()
-                                                    setRemoval({ kind: 'file', item: entry.file })
-                                                }}
-                                            />
-                                        )}
+                                        <RowMenu label="File actions">
+                                            <RowMenuItem icon="lucide:download" label="Download" onSelect={() => {
+                                                void download(entry.id).catch(() => toast.error('Could not download file'))
+                                            }} />
+                                            {write && <RowMenuItem icon="lucide:trash-2" label="Delete" danger onSelect={() => {
+                                                removeFile.reset()
+                                                setRemoval({ kind: 'file', item: entry.file })
+                                            }} />}
+                                        </RowMenu>
                                     </div>
                                     {detail === entry.id && (
                                         <div className="space-y-1 bg-[var(--es-hover)] px-4 py-3 text-xs break-all text-brand-main-200">
@@ -515,7 +506,7 @@ function StoragePage() {
                     <>
                         {pages.isLoading && <SkelRows count={4} label="Loading files" lines={2} />}
                         {pages.isError && !pages.isFetchNextPageError && (
-                            <Retry label="Could not load files" retry={pages.refetch} />
+                            <Retry label="Couldn't load files" error={pages.error} retry={pages.refetch} />
                         )}
                         {loadMore}
                     </>
@@ -564,13 +555,6 @@ function StoragePage() {
     )
 }
 
-function Retry({ label, retry }: { label: string; retry: () => void }) {
-    return (
-        <div role="alert" className={row}>
-            <span className="flex-1">{label}</span>
-            <Button size="sm" variant="outline" onClick={retry}>
-                Try again
-            </Button>
-        </div>
-    )
+function Retry({ label, error, retry }: { label: string; error: unknown; retry: () => unknown }) {
+    return <ListError title={label} error={error} onRetry={retry} />
 }

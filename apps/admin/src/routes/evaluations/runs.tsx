@@ -1,3 +1,5 @@
+import { FeatureGatedError } from '@/components/ee/feature-gated-error'
+import { replayMask } from '@/lib/replay-privacy'
 import { useMemo, useState } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { z } from 'zod'
@@ -22,9 +24,9 @@ import { ui } from '@everstack/ui'
 import { usePermissions } from '@/hooks/auth'
 import { CompareRunsButton } from '@/components/evaluations/eval-run-select-sheet'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { PageViews, type PageView } from '@/components/layout/shell/page-views'
 import {
-  FilterChips,
   FilterMenu,
   PrimaryAction,
   ToolbarSearch,
@@ -111,7 +113,7 @@ function EvalRunsPageContent() {
   useRememberPage('eval-runs', { status: search.status }, MEMORY_KEYS)
   const { can } = usePermissions()
   const canCreate = can('resource:create')
-  const { data: runs, isLoading, error } = useEvalRuns()
+  const { data: runs, isLoading, error, refetch } = useEvalRuns()
   const deleteMutation = useDeleteEvalRun()
 
   const [deleteTarget, setDeleteTarget] = useState<{
@@ -273,37 +275,37 @@ function EvalRunsPageContent() {
 
   return (
     <div className="flex flex-col h-full w-full overflow-hidden">
-      <PageToolbar>
-        {allRuns.length > 0 && (
+      {allRuns.length > 0 && (
+        <PageToolbar>
           <PageViews<RunStatusView>
             label="Run status"
             value={statusView}
             onChange={(value) => update({ status: value === 'all' ? undefined : value })}
             tabs={statusTabs}
           />
-        )}
-        <span className="ml-auto" />
-        {(allRuns.length > 0 || !!search.search) && (
-          <ToolbarSearch
-            label="Search runs"
-            placeholder="Search runs"
-            value={search.search ?? ''}
-            onChange={(q) => update({ search: q || undefined })}
-            className="max-md:w-auto max-md:min-w-28 max-md:flex-1"
-          />
-        )}
-        <FilterMenu dimensions={filters} />
-        {allRuns.length > 1 && <CompareRunsButton appearance="quiet" />}
-        {newRun && <PrimaryAction label="New run" className="h-7" onClick={newRun} />}
-      </PageToolbar>
-      <FilterChips dimensions={filters} className="shrink-0 px-4 py-1.5 es-rule-b" />
+        </PageToolbar>
+      )}
+      <PageTabsTrailing>
+        <div className="flex items-center gap-1.5 empty:hidden max-sm:gap-0.5" {...replayMask}>
+          {(allRuns.length > 0 || !!search.search) && (
+            <ToolbarSearch
+              compact
+              label="Search runs"
+              placeholder="Search runs"
+              value={search.search ?? ''}
+              onChange={(q) => update({ search: q || undefined })}
+            />
+          )}
+          <FilterMenu compact dimensions={filters} onClearAll={() => update({ target: undefined, dataset: undefined })} />
+          {allRuns.length > 1 && <CompareRunsButton appearance="quiet" />}
+          {newRun && <PrimaryAction compact label="New run" className="h-7" onClick={newRun} />}
+        </div>
+      </PageTabsTrailing>
 
       {isLoading ? (
         <SkelRows count={6} label="Loading runs" lead="dot" lines={1} meta trail="icon" flush className="es-rule-b" />
       ) : error ? (
-        <ListEmpty icon="lucide:triangle-alert" title="Could not load runs">
-          {(error as Error).message}
-        </ListEmpty>
+        <FeatureGatedError featureKey={FeatureKey.EVALUATIONS} featureName="Runs" error={error} onRetry={refetch} />
       ) : allRuns.length === 0 ? (
         <ListEmpty
           icon="lucide:flask-conical"

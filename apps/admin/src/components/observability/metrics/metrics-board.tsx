@@ -22,7 +22,7 @@ const SIZE_CLASS: Record<WidgetSize, string> = {
 export function BoardGrid({ children }: { children: ReactNode }) {
   return (
     <TooltipProvider>
-      <div className="grid grid-cols-1 gap-3 p-3 md:grid-cols-12">{children}</div>
+      <div className="grid grid-cols-1 gap-4 p-4 md:grid-cols-12">{children}</div>
     </TooltipProvider>
   )
 }

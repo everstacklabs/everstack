@@ -1,3 +1,7 @@
+import { PageSummary } from '@/components/layout/shell/page-summary'
+import { RelativeTime } from '@everstack/admin-core'
+import { TABLE_HEADER_BAND, TABLE_HEADER_CELL } from '@/ui/table-styles'
+import { ListError } from '@/components/layout/shell/list-error'
 /**
  * Memory, organised by collection health: what needs a look, what agents
  * read before every reply, and what nothing reads. Collections joined to
@@ -6,10 +10,10 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { ui } from '@everstack/ui'
-import { SkelBlock, SkelLine } from '@everstack/ui/rows'
-import { ChevronRight, Library, Link2, Plus, TriangleAlert, Unlink } from 'lucide-react'
+import { RuleIcon, SkelBlock, SkelLine } from '@everstack/ui/rows'
+import { ChevronRight, Link2, Plus, TriangleAlert, Unlink } from 'lucide-react'
 import { cn } from '@everstack/utils/functions/cn'
-import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { PrimaryAction, ToolbarSearch } from '@/components/layout/shell/toolbar-controls'
 import { RowMenu, RowMenuItem } from '@/components/layout/shell/row-menu'
 import { usePermissions } from '@/hooks/auth'
@@ -23,14 +27,15 @@ import { CreateCollectionSheet } from './create-collection-sheet'
 import { DeleteCollectionDialog } from './delete-collection-dialog'
 import { buildMemoryHealth, joinNames, plural, type Attention, type CollectionHealth, type MemoryHealth } from './memory-health'
 import { MemoryOff } from './memory-off'
-import { AgentChip, ErrorBand, GroupLabel, writtenAgo } from './memory-parts'
+import { AgentChip, GroupLabel } from './memory-parts'
 
 const { Button, toast } = ui
 
 /** The columns every collection row lines up on. */
-const COLS = 'md:grid-cols-[20px_minmax(0,1.3fr)_minmax(0,1.5fr)_8rem_8rem_12rem]'
-const ROW_GRID = `md:grid ${COLS} md:items-center md:gap-4`
-const ROW_PAD = 'px-4 py-2.5'
+const COLS = 'md:grid-cols-[32px_minmax(0,1.3fr)_minmax(0,1.5fr)_8rem_8rem_12rem]'
+const ROW_GRID = `md:grid ${COLS} md:items-center md:gap-3`
+const COLLECTION_GRID = 'md:grid md:grid-cols-[minmax(0,1.3fr)_minmax(0,1.5fr)_8rem_8rem_12rem] md:items-center md:gap-3'
+const ROW_PAD = 'min-h-12 px-4 py-1.5'
 const ACTION = 'h-7 gap-1.5 px-2.5 text-xs'
 
 export function MemoryIndex({ search, onSearch }: { search: string; onSearch: (q: string) => void }) {
@@ -68,19 +73,37 @@ export function MemoryIndex({ search, onSearch }: { search: string; onSearch: (q
 
     const hasCollections = (collections.data?.length ?? 0) > 0
     const toolbar = (
-        <PageToolbar>
-            {turnedOff ? (
-                <span className="px-1 text-[13px] text-brand-main-200">Memory is turned off</span>
-            ) : hasCollections || search ? (
-                <ToolbarSearch label="Search collections" placeholder="Search collections" className="max-md:w-40" value={search} onChange={onSearch} />
-            ) : collections.isSuccess ? (
-                <span className="px-1 text-[13px] text-brand-main-200">No collections yet</span>
-            ) : (
-                <ToolbarSearch label="Search collections" placeholder="Search collections" className="max-md:w-40" value={search} onChange={onSearch} />
-            )}
-            <span className="ml-auto" />
-            <PrimaryAction label="Create collection" className="h-7" onClick={() => setCreating(true)} disabled={turnedOff || collections.isError} />
-        </PageToolbar>
+        <PageTabsTrailing>
+            <div className="flex items-center gap-1.5 empty:hidden max-sm:gap-0.5" {...replayMask}>
+                {turnedOff ? (
+                    <span className="px-1 text-[13px] text-brand-main-200">Memory is turned off</span>
+                ) : hasCollections || search ? (
+                    <ToolbarSearch
+                        compact
+                        label="Search collections"
+                        placeholder="Search collections"
+                        value={search}
+                        onChange={onSearch}
+                    />
+                ) : collections.isSuccess ? (
+                    <span className="px-1 text-[13px] text-brand-main-200">No collections yet</span>
+                ) : (
+                    <ToolbarSearch
+                        compact
+                        label="Search collections"
+                        placeholder="Search collections"
+                        value={search}
+                        onChange={onSearch}
+                    />
+                )}
+                <PrimaryAction compact
+                    label="Create collection"
+                    className="h-7"
+                    onClick={() => setCreating(true)}
+                    disabled={turnedOff || collections.isError}
+                />
+            </div>
+        </PageTabsTrailing>
     )
 
     let body: ReactNode
@@ -88,11 +111,7 @@ export function MemoryIndex({ search, onSearch }: { search: string; onSearch: (q
         body = <MemoryOff onCheckAgain={() => void collections.refetch()} checking={collections.isFetching} />
     } else if (collections.isError) {
         body = (
-            <div className="px-4 py-3">
-                <ErrorBand title="Collections did not load." onRetry={() => void collections.refetch()} retrying={collections.isFetching}>
-                    {collections.error.message}
-                </ErrorBand>
-            </div>
+            <ListError title="Couldn't load collections" error={collections.error} onRetry={collections.refetch} retrying={collections.isFetching} />
         )
     } else if (collections.isLoading || (agents.isLoading && hasCollections)) {
         body = <IndexLoading />
@@ -106,7 +125,7 @@ export function MemoryIndex({ search, onSearch }: { search: string; onSearch: (q
                 collections={collections.data!}
                 search={search}
                 onOpen={open}
-                error={agents.error?.message}
+                error={agents.error}
                 onRetry={() => void agents.refetch()}
                 retrying={agents.isFetching}
             />
@@ -275,7 +294,7 @@ function UnjoinedList({
     collections: MemoryCollection[]
     search: string
     onOpen: (name: string) => void
-    error?: string
+    error?: unknown
     onRetry: () => void
     retrying: boolean
 }) {
@@ -283,11 +302,7 @@ function UnjoinedList({
     const rows = collections.filter((c) => matches(c, q))
     return (
         <div>
-            <div className="px-4 py-3">
-                <ErrorBand title="Could not check which agents read these collections" onRetry={onRetry} retrying={retrying}>
-                    {error ?? 'The agent list did not load.'} The collections are listed below without that.
-                </ErrorBand>
-            </div>
+            <ListError title="Couldn't load agents for these collections" error={error} onRetry={onRetry} retrying={retrying} />
             <ColumnHeads />
             <div className="divide-y divide-[var(--es-edge)] border-b border-[var(--es-edge)]">
                 {rows.map((c) => (
@@ -303,18 +318,16 @@ function UnjoinedList({
 function Summary({ health, count }: { health: MemoryHealth; count: number }) {
     const issues = health.attention.length
     return (
-        <p className="px-4 pt-4 pb-3 text-[15px] text-brand-main-200">
+        <PageSummary>
             <strong className="font-medium text-brand-main-50">{plural(count, 'collection')}</strong>{' '}
             {count === 1 ? 'holds' : 'hold'} <strong className="font-medium text-brand-main-50">{plural(health.totalDocuments, 'document')}</strong>.{' '}
             {health.searchedCount === 0
                 ? 'No agent searches them automatically.'
                 : count === 1
                   ? 'Agents search it automatically.'
-                  : `Agents search ${health.searchedCount} of them automatically.`}{' '}
-            <strong className="font-medium text-brand-main-50">
-                {issues === 0 ? 'Nothing needs attention.' : `${plural(issues, 'issue')} ${issues === 1 ? 'needs' : 'need'} attention.`}
-            </strong>
-        </p>
+                  : <>Agents search <strong>{health.searchedCount}</strong> of them automatically.</>}{' '}
+            {issues === 0 ? 'Nothing needs attention.' : <><strong>{plural(issues, 'issue')}</strong> {issues === 1 ? 'needs' : 'need'} attention.</>}
+        </PageSummary>
     )
 }
 
@@ -423,6 +436,7 @@ function HealthList({
                     <GroupLabel count={unread.length} className="px-4 pb-2">
                         <span id="memory-unattached">Not attached</span>
                     </GroupLabel>
+                    <ColumnHeads />
                     <div className="divide-y divide-[var(--es-edge)] border-y border-[var(--es-edge)]">
                         {unread.map((item) => (
                             <CollectionRow
@@ -452,13 +466,12 @@ function HealthList({
 
 function ColumnHeads() {
     return (
-        <div className={cn('hidden border-b border-[var(--es-edge)] px-4 pb-1.5 text-[11px] text-brand-main-400 md:grid', ROW_GRID)}>
-            <span />
-            <span>Collection</span>
-            <span>Read by</span>
-            <span>Holds</span>
-            <span>Last written</span>
-            <span />
+        <div className={cn('hidden md:grid [&>span]:px-0', TABLE_HEADER_BAND, COLLECTION_GRID, 'px-4 [&>span]:bg-transparent')}>
+            <span className={TABLE_HEADER_CELL}>Collection</span>
+            <span className={TABLE_HEADER_CELL}>Read by</span>
+            <span className={TABLE_HEADER_CELL}>Holds</span>
+            <span className={TABLE_HEADER_CELL}>Last written</span>
+            <span className={TABLE_HEADER_CELL} />
         </div>
     )
 }
@@ -470,7 +483,7 @@ function CollectionName({ collection }: { collection: MemoryCollection }) {
                 to="/deployments/memory/$collectionName"
                 params={{ collectionName: collection.name }}
                 onClick={(e) => e.stopPropagation()}
-                className="block truncate text-[13px] font-medium text-brand-main-50 hover:underline focus-visible:underline focus-visible:outline-none"
+                className="block truncate text-sm leading-5 font-medium text-brand-main-50 hover:underline focus-visible:underline focus-visible:outline-none"
             >
                 {collection.name}
             </Link>
@@ -492,20 +505,22 @@ function CollectionRow({
 }) {
     return (
         <div
-            className={cn('group flex cursor-pointer items-center gap-3 transition-colors hover:bg-[var(--es-hover)]', ROW_PAD, ROW_GRID)}
+            className={cn('group flex cursor-pointer items-center gap-3 transition-colors hover:bg-[var(--es-hover)]', ROW_PAD, COLLECTION_GRID)}
             onClick={() => onOpen(collection.name)}
         >
-            <Library className="size-4 shrink-0 text-brand-main-400" aria-hidden />
-            <div className="min-w-0 flex-1">
-                <CollectionName collection={collection} />
-                <div className="mt-1 md:hidden">{readBy}</div>
+            <div className="flex min-w-0 flex-1 items-center gap-3">
+                <RuleIcon icon="lucide:library" />
+                <div className="min-w-0">
+                    <CollectionName collection={collection} />
+                    <div className="mt-1 md:hidden">{readBy}</div>
+                </div>
             </div>
             <div className="hidden min-w-0 md:block">{readBy}</div>
             <span className="shrink-0 text-xs text-brand-main-200 tabular-nums max-md:text-right">
                 <span className="text-brand-main-50">{collection.documentCount.toLocaleString()}</span>{' '}
                 {collection.documentCount === 1 ? 'document' : 'documents'}
             </span>
-            <span className="hidden text-xs text-brand-main-300 md:block">{writtenAgo(collection.updatedAt)}</span>
+            <span className="hidden text-xs text-brand-main-300 md:block"><RelativeTime value={collection.updatedAt} /></span>
             <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
                 {trailing}
             </div>
@@ -541,7 +556,7 @@ function AttentionRow({
             <Link
                 to="/deployments/agents/$agentId"
                 params={{ agentId: item.agent.id }}
-                className="flex min-w-0 items-center gap-1.5 text-[13px] font-medium text-brand-main-50 hover:underline"
+                className="flex min-w-0 items-center gap-1.5 text-sm leading-5 font-medium text-brand-main-50 hover:underline"
                 {...replayMask}
             >
                 <span className="truncate">{item.agent.name}</span>
@@ -600,12 +615,12 @@ function AttentionRow({
     }
     return (
         <div className={cn('flex flex-wrap items-start gap-3', ROW_PAD, grid)}>
-            <span className="mt-0.5 md:mt-0">{mark}</span>
+            <span className="es-control grid size-8 shrink-0 place-items-center rounded-md">{mark}</span>
             <div className="min-w-0 flex-1">
                 {name}
-                <p className="mt-0.5 text-xs text-brand-main-200 md:hidden">{sentence}</p>
+                <p className="mt-0.5 text-xs text-brand-main-400 md:hidden">{sentence}</p>
             </div>
-            <p className="hidden text-[13px] text-brand-main-200 md:col-span-3 md:block">{sentence}</p>
+            <p className="hidden truncate text-[13px] text-brand-main-400 md:col-span-3 md:block">{sentence}</p>
             <div className="flex items-center justify-end gap-1 max-md:basis-full max-md:justify-start max-md:pl-7">
                 {action}
                 {menu}

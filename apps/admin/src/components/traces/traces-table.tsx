@@ -1,3 +1,4 @@
+import { ListError } from '@/components/layout/shell/list-error'
 import { shortcutBlocked } from '@/components/observability/issues/shortcuts'
 import { FloatingPanelContent } from '@/components/layout/shell/floating-panel'
 import { isSpanError } from '@/utils/span-status'
@@ -521,6 +522,7 @@ export const TracesTable = ({
     fetchNextPage,
     isFetchingMore,
     error,
+    onRetry,
 }: {
     pageTraces: Trace[],
     isLoading?: boolean,
@@ -531,6 +533,7 @@ export const TracesTable = ({
     hasMore?: boolean,
     isFetchingMore?: boolean,
     error?: Error | null,
+    onRetry: () => unknown,
 }) => {
     const navigate = Route.useNavigate()
     const search = Route.useSearch()
@@ -1376,6 +1379,7 @@ export const TracesTable = ({
                 <SkelRows count={12} label='Loading traces' lead='none' lines={1} meta trail='text' flush className='es-rule-b' />
             ) : (
             <ResponsiveTable
+                density="stream"
                 tableId="observability.traces"
                 enableColumnReorder
                 forceLeftAlign
@@ -1400,9 +1404,7 @@ export const TracesTable = ({
                 estimatedRowHeight={41}
                 emptyMessage={
                     error ? (
-                        <ListEmpty icon='lucide:triangle-alert' title='Could not load traces'>
-                            {error.message || 'An unexpected error occurred while loading traces.'}
-                        </ListEmpty>
+                        <ListError title="Couldn't load traces" error={error} onRetry={onRetry} />
                     ) : hasInstanceData === false && pageTraces.length === 0 && !isLoading ? (
                         <ListEmpty icon='lucide:list-tree' title='No traces yet'>
                             Configure an API key in the gateway settings and send a request through the gateway. Its

@@ -1,11 +1,12 @@
+import { ListError } from '@/components/layout/shell/list-error'
 import { useMemo, useState } from 'react'
 import { useMcpServers, useDeleteMcpServer, useUpdateMcpServer, useDiscoverTools } from '@/hooks/gateway/use-mcp'
 import type { McpServer } from '@/server/mcp'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
-import { Trash2, Pencil, RefreshCw, ui } from '@everstack/ui'
+import { ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
 import { SkelRows } from '@everstack/ui/rows'
-import { QuietIconButton } from '@/components/layout/shell/toolbar-controls'
+import { RowMenu, RowMenuItem } from '@/components/layout/shell/row-menu'
 import { useSearch } from '@tanstack/react-router'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { EditMcpServerDialog } from './edit-mcp-server-dialog'
@@ -49,7 +50,7 @@ export function McpServersList({ onRegister }: { onRegister?: () => void }) {
     const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null)
     const [deleteConfirmName, setDeleteConfirmName] = useState<string>('')
     const [editServer, setEditServer] = useState<McpServer | null>(null)
-    const { data: servers, isLoading, error } = useMcpServers()
+    const { data: servers, isLoading, error, refetch } = useMcpServers()
     const deleteMutation = useDeleteMcpServer()
     const updateMutation = useUpdateMcpServer()
     const discoverMutation = useDiscoverTools()
@@ -117,7 +118,7 @@ export function McpServersList({ onRegister }: { onRegister?: () => void }) {
                         className="h-2.5 w-2.5 shrink-0 rounded-full border border-white/20 light:border-black/20"
                         style={{ backgroundColor: healthColor(server.healthStatus) }}
                     />
-                    <span className="truncate font-medium text-brand-main-50 text-xs">
+                    <span className="truncate font-medium text-brand-main-50 text-sm">
                         {server.name}
                     </span>
                 </div>
@@ -140,7 +141,7 @@ export function McpServersList({ onRegister }: { onRegister?: () => void }) {
             width: 140,
             minWidth: 100,
             render: (server: McpServer) => (
-                <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium bg-info-surface-strong text-info">
+                <span className="shrink-0 rounded bg-[var(--es-hover)] px-1.5 py-0.5 text-[11px] font-medium text-brand-main-300">
                     {transportLabel(server.transportType)}
                 </span>
             ),
@@ -151,7 +152,7 @@ export function McpServersList({ onRegister }: { onRegister?: () => void }) {
             width: 80,
             minWidth: 60,
             render: (server: McpServer) => (
-                <span className="font-mono text-xs tabular-nums text-brand-main-100">
+                <span className="text-xs tabular-nums text-brand-main-100">
                     {server.toolCount}
                 </span>
             ),
@@ -198,28 +199,20 @@ export function McpServersList({ onRegister }: { onRegister?: () => void }) {
         {
             id: 'actions',
             header: '',
-            width: 110,
-            minWidth: 110,
-            maxWidth: 110,
+            width: 56,
+            minWidth: 56,
+            maxWidth: 56,
             resizable: false,
             render: (server: McpServer) => (
-                <div className="flex items-center gap-2 justify-center" data-row-actions>
-                    <QuietIconButton
-                        label="Refresh tools"
-                        icon={<RefreshCw size={14} />}
-                        onClick={() => handleRefreshTools(server)}
-                        disabled={discoverMutation.isPending}
-                    />
-                    <QuietIconButton label="Edit server" icon={<Pencil size={14} />} onClick={() => setEditServer(server)} />
-                    <QuietIconButton
-                        label="Delete server"
-                        icon={<Trash2 size={14} />}
-                        className="hover:text-danger"
-                        onClick={() => {
+                <div className="flex justify-end" data-row-actions>
+                    <RowMenu label="MCP server actions">
+                        <RowMenuItem icon="lucide:refresh-cw" label="Refresh tools" disabled={discoverMutation.isPending} onSelect={() => handleRefreshTools(server)} />
+                        <RowMenuItem icon="lucide:pencil" label="Edit" onSelect={() => setEditServer(server)} />
+                        <RowMenuItem icon="lucide:trash-2" label="Delete" danger onSelect={() => {
                             setDeleteConfirmId(server.id)
                             setDeleteConfirmName(server.name)
-                        }}
-                    />
+                        }} />
+                    </RowMenu>
                 </div>
             ),
         },
@@ -232,9 +225,7 @@ export function McpServersList({ onRegister }: { onRegister?: () => void }) {
     return (
         <div className="flex-1 min-h-0 w-full h-full overflow-hidden flex flex-col">
             {error ? (
-                <ListEmpty icon="lucide:triangle-alert" title="Could not load MCP servers">
-                    {error.message}
-                </ListEmpty>
+                <ListError title="Couldn't load MCP servers" error={error} onRetry={refetch} />
             ) : sourceServers.length === 0 ? (
                 <ListEmpty
                     icon="octicon:mcp-16"

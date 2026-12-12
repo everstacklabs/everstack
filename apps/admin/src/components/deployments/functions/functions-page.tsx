@@ -1,3 +1,5 @@
+import { TABLE_HEADER_BAND, TABLE_HEADER_CELL } from '@/ui/table-styles'
+import { ListError } from '@/components/layout/shell/list-error'
 /**
  * The Functions page: the list is the workbench. Each row is a function's
  * signature with what it does, which agents can call it and its last runs;
@@ -42,12 +44,12 @@ type Handoff = { values: TryValues; outcome?: TryOutcome }
 
 function ListHead() {
   return (
-    <div className={cn('hidden border-b border-[var(--es-edge)] px-4 py-2 text-xs text-brand-main-400 md:grid', ROW_GRID)}>
-      <span>Function</span>
-      <span>What it does</span>
-      <span>Agents that can call it</span>
-      <span>Last {RUNS_PER_FUNCTION} runs</span>
-      <span className="w-[10.5rem]" />
+    <div className={cn('hidden md:grid', TABLE_HEADER_BAND, ROW_GRID)}>
+      <span className={TABLE_HEADER_CELL}>Function</span>
+      <span className={TABLE_HEADER_CELL}>What it does</span>
+      <span className={TABLE_HEADER_CELL}>Agents that can call it</span>
+      <span className={TABLE_HEADER_CELL}>Last {RUNS_PER_FUNCTION} runs</span>
+      <span className={TABLE_HEADER_CELL} />
     </div>
   )
 }
@@ -260,17 +262,7 @@ export function FunctionsPage({ search, onSearch }: { search: string; onSearch: 
     )
   } else if (error) {
     body = (
-      <div className="px-4 pt-8">
-        <h2 className="text-lg font-medium text-brand-main-50">Could not load your functions</h2>
-        <p className="mt-1.5 max-w-xl text-[13px] leading-5 text-brand-main-200">
-          The request for the list failed, so there is nothing to show yet. Nothing about your functions has changed.
-        </p>
-        <ErrorBlock message={error.message} />
-        <Button variant="outline" size="sm" className="mt-4" onClick={() => void refetch()} disabled={isRefetching}>
-          <Iconify.Icon icon="lucide:refresh-cw" className={cn('size-3.5', isRefetching && 'animate-spin')} />
-          Try again
-        </Button>
-      </div>
+      <ListError title="Couldn't load functions" error={error} onRetry={refetch} retrying={isRefetching} />
     )
   } else if (functions.length === 0 && !creating) {
     body = <FirstUse onStart={startCreate} codeAvailable={codeAvailable} />
@@ -377,9 +369,9 @@ export function FunctionsPage({ search, onSearch }: { search: string; onSearch: 
     <div className="flex h-full w-full flex-col">
       <PageTabsTrailing>
         {showSearch && (
-          <ToolbarSearch value={search} onChange={onSearch} placeholder="Search functions" label="Search functions" className="max-md:w-28" />
+          <ToolbarSearch value={search} onChange={onSearch} placeholder="Search functions" label="Search functions" compact />
         )}
-        {startCreate && <PrimaryAction label="New function" className="h-7" onClick={() => startCreate('url')} />}
+        {startCreate && <PrimaryAction compact label="New function" className="h-7" onClick={() => startCreate('url')} />}
       </PageTabsTrailing>
 
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">{body}</div>
@@ -455,13 +447,5 @@ export function FunctionsPage({ search, onSearch }: { search: string; onSearch: 
         </AlertDialogContent>
       </AlertDialog>
     </div>
-  )
-}
-
-function ErrorBlock({ message }: { message: string }) {
-  return (
-    <pre className="mt-4 max-w-xl overflow-auto whitespace-pre-wrap rounded-md border border-[var(--es-edge)] px-3 py-2.5 font-mono text-xs text-brand-main-200">
-      {message}
-    </pre>
   )
 }

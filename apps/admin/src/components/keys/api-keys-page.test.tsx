@@ -52,6 +52,7 @@ function setup(
   canManage = true,
   billing?: ReturnType<typeof billingFixture>,
   key = existing,
+  renderSummary?: React.ComponentProps<typeof ApiKeysPage>['renderSummary'],
 ) {
   const client = {
     listApiKeys: vi.fn().mockResolvedValue({ apiKeys: [key] }),
@@ -74,6 +75,7 @@ function setup(
       <ApiKeysPage
         client={client as never}
         canManage={canManage}
+        renderSummary={renderSummary}
         billing={billing as never}
         organizationId={billing ? 'org-a' : undefined}
       />
@@ -460,17 +462,18 @@ describe('API key expiry', () => {
     expect(days).toBeGreaterThan(29.99)
     expect(days).toBeLessThan(30.01)
   })
-  it('refuses a custom date that is not after today', async () => {
+  it('prevents choosing a past custom date in the calendar', async () => {
     const client = setup()
     await openCreate()
     fireEvent.click(expiryOption('Custom'))
-    fireEvent.change(screen.getByLabelText('Expiration date'), {
-      target: { value: '2020-01-01' },
-    })
-    expect(screen.getByText('Choose a date after today.')).toBeTruthy()
-    expect(
-      (screen.getByRole('button', { name: 'Create key' }) as HTMLButtonElement).disabled,
-    ).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Expiration date' }))
+    const today = new Date()
+    const shown = new Date(Date.now() + 60 * 86_400_000)
+    const months = (shown.getFullYear() - today.getFullYear()) * 12 + shown.getMonth() - today.getMonth()
+    for (let i = 0; i < months; i++) fireEvent.click(screen.getByRole('button', { name: 'Go to the Previous Month' }))
+    const todayButton = document.querySelector<HTMLButtonElement>('button[data-today="true"]')
+    expect(todayButton).not.toBeNull()
+    expect(todayButton!.disabled).toBe(true)
     expect(client.createApiKey).not.toHaveBeenCalled()
   })
   it('warns when the gateway drops the requested expiry', async () => {
@@ -505,6 +508,15 @@ describe('API key expiry', () => {
       undefined,
       expiringKey(Date.now() + 3 * 86_400_000),
     )
-    expect(await screen.findByText('in 3 days')).toBeTruthy()
+    expect(await screen.findByText('in 3d')).toBeTruthy()
   })
+})
+
+it('replaces duplicate count and stat bands with the supplied summary and preserves usage', async () => {
+  const summary = vi.fn(({ count, active, calls }) => <p>{count}, {active} active, {calls} calls</p>)
+  setup(true, undefined, existing, summary)
+  expect(await screen.findByText('1 key, 1 active, 7 calls')).toBeTruthy()
+  expect(screen.queryByText('Active keys')).toBeNull()
+  expect(screen.queryByText('Showing')).toBeNull()
+  expect(screen.getByRole('button', { name: 'Details' })).toBeTruthy()
 })

@@ -578,6 +578,7 @@ function Traces() {
         )}
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           <TracesTable
+            onRetry={() => refetch({ cancelRefetch: false })}
             pageTraces={sortedTraces}
             isLiveMode={isLiveMode}
             isLoading={showLoading}

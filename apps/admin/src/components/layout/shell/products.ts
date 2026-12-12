@@ -69,36 +69,41 @@ export function buildProducts(f: ProductFlags): {
           href: '/observability/traces',
           icon: 'lucide:list-tree',
         },
-        { label: 'Issues', href: '/observability/issues', icon: 'lucide:bug' },
+        { label: 'Issues', href: '/observability/issues', inlineActions: true, icon: 'lucide:bug' },
         {
           label: 'Queries',
           href: '/observability/saved-queries',
+          inlineActions: true,
           icon: 'lucide:bookmark',
         },
         {
           label: 'Metrics',
           href: '/observability/metrics',
+          inlineActions: true,
           icon: 'solar:chart-square-broken',
           badge: b.metrics,
         },
         {
           label: 'Outcomes',
           href: '/observability/outcomes',
+          inlineActions: true,
           icon: 'lucide:target',
           badge: b.metrics,
         },
         {
           label: 'Alerts',
           href: '/observability/alerts',
+          inlineActions: true,
           icon: 'solar:bell-linear',
           badge: b.alerts,
         },
         {
           label: 'Sessions',
           href: '/observability/sessions',
+          inlineActions: true,
           icon: 'lucide:messages-square',
         },
-        { label: 'Users', href: '/observability/users', icon: 'lucide:users' },
+        { label: 'Users', href: '/observability/users', inlineActions: true, icon: 'lucide:users' },
       ],
     },
     {
@@ -118,8 +123,8 @@ export function buildProducts(f: ProductFlags): {
           icon: 'hugeicons:ai-lock',
         },
         { label: 'API keys', href: '/vault/api-keys', icon: 'ph:key-bold' },
-        { label: 'MCP servers', href: '/gateway/mcp', icon: 'octicon:mcp-16' },
-        { label: 'A2A', href: '/gateway/a2a', icon: 'lucide:waypoints' },
+        { label: 'MCP servers', href: '/gateway/mcp', inlineActions: true, icon: 'octicon:mcp-16' },
+        { label: 'A2A', href: '/gateway/a2a', inlineActions: true, icon: 'lucide:waypoints' },
         { label: 'Bots', href: '/gateway/bots', icon: 'lucide:bot' },
         ...(f.guardrails
           ? [
@@ -159,24 +164,28 @@ export function buildProducts(f: ProductFlags): {
         {
           label: 'Runs',
           href: '/evaluations/runs',
+          inlineActions: true,
           icon: 'lucide:play-circle',
           badge: b.evaluations,
         },
         {
           label: 'Annotation queues',
           href: '/evaluations/annotation-queues',
+          inlineActions: true,
           icon: 'hugeicons:queue-02',
           badge: b.evaluations,
         },
         {
           label: 'Score configs',
           href: '/evaluations/score-configs',
+          inlineActions: true,
           icon: 'mynaui:hash-hexagon',
           badge: b.evaluations,
         },
         {
           label: 'Online evals',
           href: '/evaluations/online-evals',
+          inlineActions: true,
           icon: 'lucide:activity',
           badge: b.evaluations,
         },
@@ -185,6 +194,7 @@ export function buildProducts(f: ProductFlags): {
               {
                 label: 'Prompts',
                 href: '/evaluations/prompts-library',
+                inlineActions: true,
                 icon: 'solar:library-line-duotone',
               },
             ]
@@ -228,12 +238,14 @@ export function buildProducts(f: ProductFlags): {
         {
           label: 'Sandboxes',
           href: '/deployments/sandboxes',
+          inlineActions: true,
           icon: 'lucide:box',
         },
-        { label: 'Sites', href: '/sites', icon: 'lucide:globe' },
+        { label: 'Sites', href: '/sites', inlineActions: true, icon: 'lucide:globe' },
         {
           label: 'Storage',
           href: '/storage/overview',
+          inlineActions: true,
           icon: 'lucide:hard-drive',
         },
       ],
@@ -255,7 +267,7 @@ export function buildProducts(f: ProductFlags): {
       label: 'Memory',
       icon: 'lucide:library',
       pages: [
-        { label: 'Memory', href: '/deployments/memory', icon: 'lucide:brain' },
+        { label: 'Memory', href: '/deployments/memory', inlineActions: true, icon: 'lucide:brain' },
       ],
     },
   ]
@@ -273,6 +285,7 @@ export function buildProducts(f: ProductFlags): {
       {
         label: 'Members',
         href: '/settings/members',
+        inlineActions: true,
         icon: 'ph:users-bold',
         badge: b.team,
       },
@@ -281,6 +294,7 @@ export function buildProducts(f: ProductFlags): {
             {
               label: 'Billing',
               href: '/settings/billing',
+              inlineActions: true,
               icon: 'stash:billing-info-duotone',
             },
           ]
@@ -288,11 +302,13 @@ export function buildProducts(f: ProductFlags): {
       {
         label: 'License',
         href: '/license/status-and-usage',
+        inlineActions: true,
         icon: 'lucide:shield-check',
       },
       {
         label: 'SSH keys',
         href: '/settings/ssh-keys',
+        inlineActions: true,
         icon: 'heroicons:key',
         badge: b.sshKeys,
       },
@@ -321,6 +337,7 @@ export function buildProducts(f: ProductFlags): {
       {
         label: 'Events',
         href: '/settings/events',
+        inlineActions: true,
         icon: 'solar:list-outline',
         badge: b.auditLogs,
       },
@@ -382,6 +399,16 @@ export function productForPath(
   return null
 }
 
+// These top-level pages are reachable by URL without adding navigation tabs.
+// Exact matching keeps the title and inline controls policy off detail pages.
+const UNLISTED_PRODUCT_PAGES: ProductPage[] = [
+  { label: 'Prompts', href: '/evaluations/prompts-library', exact: true, inlineActions: true, icon: 'solar:library-line-duotone' },
+  { label: 'Instances', href: '/deployments/troopers', exact: true, inlineActions: true, icon: 'lucide:server' },
+  { label: 'Team', href: '/settings/team', exact: true, inlineActions: true, icon: 'lucide:users' },
+  { label: 'Config', href: '/vault/config', exact: true, inlineActions: true, icon: 'lucide:file-code' },
+  { label: 'Playground', href: '/evaluations/playground', exact: true, inlineActions: true, icon: 'lucide:play' },
+]
+
 /** The tab shown for a path: the longest page href that contains it. */
 export function activePage(
   product: Product | null,
@@ -396,7 +423,35 @@ export function activePage(
     )
       best = page
   }
-  return best
+  return best ?? UNLISTED_PRODUCT_PAGES.find((page) => pageIsOn(page, pathname)) ?? null
+}
+
+/** Unlisted pages select their visible parent without changing feature gates. */
+export function activeTab(product: Product | null, pathname: string): ProductPage | null {
+  if (!product) return null
+  const direct = product.pages.filter((page) => pageIsOn(page, pathname))
+    .sort((a, b) => strip(b.href).length - strip(a.href).length)[0]
+  if (direct) return direct
+  const parents: Array<[string, string[]]> = [
+    ['/deployments/troopers', ['/deployments/agents']],
+    ['/settings/team', ['/settings/members']],
+    ['/vault/config', ['/gateway/config']],
+    ['/gateway/guardrails', ['/gateway/config']],
+    ['/settings/catalog', ['/settings/general']],
+    ['/settings/domain', ['/settings/general']],
+    ['/evaluations/prompt-partials', ['/evaluations/prompts-library', '/evaluations/playgrounds']],
+    ['/evaluations/prompts-library', ['/evaluations/playgrounds']],
+    ['/evaluations/playground', ['/evaluations/playgrounds']],
+  ]
+  for (const [prefix, hrefs] of parents) {
+    if (pathname === prefix || pathname.startsWith(`${prefix}/`)) {
+      for (const href of hrefs) {
+        const page = product.pages.find((page) => page.href === href)
+        if (page) return page
+      }
+    }
+  }
+  return null
 }
 
 /** Studio's canvas pages, which collapse the sidebar and keep their own toolbar. */

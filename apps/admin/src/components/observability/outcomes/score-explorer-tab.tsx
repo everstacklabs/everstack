@@ -1,7 +1,8 @@
+import { FilterMenu, ToolbarSearch, QUIET_ICON_BUTTON, type FilterDimension } from '@/components/layout/shell/toolbar-controls'
 import { FloatingPanelContent, PanelNavigation } from '@/components/layout/shell/floating-panel'
 import { useMemo } from 'react'
 import { shortcutBlocked } from '../issues/shortcuts'
-import { ArrowUpRight, ChevronRight, Search } from 'lucide-react'
+import { ArrowUpRight, ChevronRight, ArrowDownWideNarrow } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import { cn } from '@everstack/utils/functions/cn'
 import { DELTA_TONE_TEXT_CLASS } from '../metrics/delta'
@@ -30,12 +31,10 @@ const {
   Button,
   Card,
   CardContent,
-  Input,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
   Sheet,
   SheetBody,
   SheetDescription,
@@ -49,9 +48,6 @@ const {
   TableRow,
 } = ui
 
-const CONTROL =
-  'h-8 border-brand-main-600 bg-brand-main-800/50 text-sm text-white light:text-brand-main-50'
-
 const HEAD = 'h-8 px-2 text-[11px] font-normal text-brand-main-400'
 const NUM = 'px-2 py-1.5 text-right font-mono tabular-nums whitespace-nowrap'
 
@@ -62,9 +58,6 @@ export function ScoreExplorerTab({
   category,
   sort,
   selected,
-  onSearchChange,
-  onCategoryChange,
-  onSortChange,
   onSelect,
 }: {
   ctx: OutcomesContext
@@ -73,16 +66,12 @@ export function ScoreExplorerTab({
   category: OutcomeCategory | 'all'
   sort: ScoreSort
   selected: string | undefined
-  onSearchChange: (value: string) => void
-  onCategoryChange: (value: OutcomeCategory | 'all') => void
-  onSortChange: (value: ScoreSort) => void
   onSelect: (name: string | undefined) => void
 }) {
   const shown = useMemo(
     () => sortRows(filterRows(rows, search, category), sort),
     [rows, search, category, sort],
   )
-  const categories = CATEGORY_ORDER.filter((c) => rows.some((r) => r.def.category === c))
   const index = shown.findIndex((row) => row.name === selected)
   const previous = shown[index - 1]
   const next = shown[index + 1]
@@ -91,40 +80,6 @@ export function ScoreExplorerTab({
   return (
     <div className="space-y-3 p-3">
       <div className="flex flex-wrap items-center gap-2">
-        <div className="relative w-64">
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-brand-main-450" />
-          <Input
-            value={search}
-            onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Find a score"
-            className={cn(CONTROL, 'pl-8 placeholder:text-brand-main-450')}
-          />
-        </div>
-        <Select value={category} onValueChange={(v) => onCategoryChange(v as OutcomeCategory | 'all')}>
-          <SelectTrigger className={cn(CONTROL, 'w-auto [&>div]:gap-2')}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent className="border-brand-main-600 bg-brand-main-900">
-            <SelectItem value="all">All categories</SelectItem>
-            {categories.map((c) => (
-              <SelectItem key={c} value={c}>
-                {CATEGORY_LABELS[c]}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Select value={sort} onValueChange={(v) => onSortChange(v as ScoreSort)}>
-          <SelectTrigger className={cn(CONTROL, 'w-auto [&>div]:gap-2')}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent className="border-brand-main-600 bg-brand-main-900">
-            {(Object.keys(SCORE_SORT_LABELS) as ScoreSort[]).map((s) => (
-              <SelectItem key={s} value={s}>
-                {SCORE_SORT_LABELS[s]}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
         <span className="text-xs text-brand-main-400">
           {shown.length === rows.length ? `${rows.length} scores` : `${shown.length} of ${rows.length} scores`}
         </span>
@@ -306,6 +261,64 @@ function ScoreDetail({ ctx, row }: { ctx: OutcomesContext; row: ScoreRow }) {
           </Button>
         </div>
       </SheetBody>
+    </>
+  )
+}
+
+/** The score explorer shares the page's trailing controls and URL state. */
+export function ScoreExplorerControls({
+  rows,
+  search,
+  category,
+  sort,
+  onSearchChange,
+  onCategoryChange,
+  onSortChange,
+  dimensions,
+  onClearAll,
+}: {
+  rows: ScoreRow[]
+  search: string
+  category: OutcomeCategory | 'all'
+  sort: ScoreSort
+  onSearchChange: (value: string) => void
+  onCategoryChange: (value: OutcomeCategory | 'all') => void
+  onSortChange: (value: ScoreSort) => void
+  dimensions: FilterDimension[]
+  onClearAll: () => void
+}) {
+  const categories = CATEGORY_ORDER.filter((c) => rows.some((r) => r.def.category === c))
+  return (
+    <>
+      <ToolbarSearch compact label="Find a score" placeholder="Find a score" value={search} onChange={onSearchChange} />
+      <FilterMenu
+        compact
+        onClearAll={onClearAll}
+        dimensions={[
+          ...dimensions,
+          {
+            key: 'category',
+            label: 'Category',
+            value: category === 'all' ? undefined : category,
+            options: categories.map((c) => ({ value: c, label: CATEGORY_LABELS[c] })),
+            onChange: (value) => onCategoryChange((value as OutcomeCategory) || 'all'),
+          },
+        ]}
+      />
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button type="button" aria-label="Sort scores" className={QUIET_ICON_BUTTON}>
+            <ArrowDownWideNarrow className="size-3.5" />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          {(Object.keys(SCORE_SORT_LABELS) as ScoreSort[]).map((value) => (
+            <DropdownMenuItem key={value} onSelect={() => onSortChange(value)} aria-selected={sort === value}>
+              {SCORE_SORT_LABELS[value]}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
     </>
   )
 }

@@ -102,7 +102,7 @@ function ContextLine({
   if (wide && row.github) parts.push(<GitHubRowMark key="github" link={row.github} />)
 
   return (
-    <span className="mt-[3px] block truncate text-xs leading-[17px] text-brand-main-450">
+    <span className="block truncate text-xs leading-4 text-brand-main-400">
       {parts.map((p, i) => (
         <span key={i}>
           {i > 0 && <Dot />}
@@ -149,7 +149,7 @@ function Row({
         aria-current={selected ? 'true' : undefined}
         onClick={onSelect}
         className={cn(
-          'grid w-full grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3.5 rounded-lg pt-2.5 pr-2.5 pb-[11px] pl-3 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] focus-visible:ring-inset',
+          'grid w-full grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 pt-2 pr-4 pb-2 pl-4 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] focus-visible:ring-inset',
           selected ? 'bg-[var(--es-press)]' : 'hover:bg-[var(--es-hover)]',
         )}
       >
@@ -166,7 +166,7 @@ function Row({
           <span
             className={cn(
               'block text-right font-mono text-[13px] leading-[19px] tabular-nums',
-              number.value ? 'text-brand-main-100' : 'text-brand-main-450/60',
+              number.value ? 'text-brand-main-100' : 'text-brand-main-400',
             )}
           >
             {number.value === null ? '-' : formatCount(number.value)}
@@ -230,8 +230,8 @@ export function IssueList({
         wide ? 'flex-1' : 'w-[416px] shrink-0 shadow-[0.5px_0_0_0_var(--es-edge)] max-lg:hidden',
       )}
     >
-      {header && <div className="shrink-0 px-2.5 pt-2.5 pb-1.5">{header}</div>}
-      <div className="min-h-0 flex-1 overflow-auto px-1.5 py-1">
+      {header && <div className="shrink-0 px-4 pt-2 pb-2">{header}</div>}
+      <div className="min-h-0 flex-1 overflow-auto py-1">
         {state ?? (
           <ul className={'space-y-px'}>
             {issues.map((row) => (
@@ -255,7 +255,7 @@ export function IssueList({
       </div>
       {!state && (
         <div
-          className="flex h-[38px] shrink-0 items-center justify-between gap-3 pr-2.5 pl-[18px] text-xs text-brand-main-450 tabular-nums"
+          className="flex h-[38px] shrink-0 items-center justify-between gap-3 px-4 text-xs text-brand-main-450 tabular-nums"
         >
           <span className="min-w-0 truncate">
             {usersUnavailable

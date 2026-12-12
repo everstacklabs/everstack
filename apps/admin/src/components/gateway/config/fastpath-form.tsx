@@ -38,7 +38,7 @@ function SectionHeader({
       className="flex items-center justify-between w-full py-2.5 group"
     >
       <div className="text-left">
-        <h4 className="text-sm font-semibold text-white light:text-brand-main-50">{title}</h4>
+        <h4 className="text-[13px] font-medium text-brand-main-200">{title}</h4>
         <p className="text-xs text-brand-main-200 mt-0.5">{description}</p>
       </div>
       <Iconify.Icon
@@ -149,14 +149,14 @@ export function FastpathForm({ config, onChange }: FastpathFormProps) {
     <div>
       <DeploymentTimeNote>
         FastPath tuning (bloom-filter sizes, cache max entries, TTLs,
-        connection-pool sizing) is set at deployment time — these are
+        connection-pool sizing) is set at deployment time , these are
         global engine knobs and can&rsquo;t safely vary per tenant on a
         shared gateway. The Enable toggle still takes effect per tenant.
       </DeploymentTimeNote>
       {/* Enable toggle */}
       <div className="flex items-center justify-between py-2.5">
         <div>
-          <Label className="text-sm text-white light:text-brand-main-50">Enable FastPath</Label>
+          <Label className="text-sm text-white light:text-brand-main-50">Enable Fastpath</Label>
           <p className="text-xs text-brand-main-200 mt-0.5">
             Low-latency optimized request path
           </p>
@@ -179,7 +179,7 @@ export function FastpathForm({ config, onChange }: FastpathFormProps) {
           <CollapsibleContent>
             <div className="pb-4 space-y-4">
               <div className="grid grid-cols-3 gap-4">
-                <Field label="Bloom Filter Size" hint="Number of entries in the bloom filter">
+                <Field label="Bloom filter size" hint="Number of entries in the bloom filter">
                   <Input
                     type="number"
                     value={config.fastpath?.auth?.bloomFilterSize ?? 100000}
@@ -191,7 +191,7 @@ export function FastpathForm({ config, onChange }: FastpathFormProps) {
                     className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                   />
                 </Field>
-                <Field label="False Positive Rate" hint="Acceptable bloom filter FP rate">
+                <Field label="False positive rate" hint="Acceptable bloom filter FP rate">
                   <Input
                     type="number"
                     step="0.0001"
@@ -223,7 +223,7 @@ export function FastpathForm({ config, onChange }: FastpathFormProps) {
       <Collapsible open={openSections.exactCache} className="w-full">
         <div className="border-t border-brand-main-600/30">
           <SectionHeader
-            title="Exact Cache"
+            title="Exact cache"
             description="Cache responses by exact request match"
             open={!!openSections.exactCache}
             onToggle={() => toggle('exactCache')}
@@ -239,7 +239,7 @@ export function FastpathForm({ config, onChange }: FastpathFormProps) {
                     updateFastpathCache('exact', { enabled: checked })
                   }
                 />
-                <Field label="Max Entries" hint="Maximum cached items">
+                <Field label="Max entries" hint="Maximum cached items">
                   <Input
                     type="number"
                     value={config.fastpath?.cache?.exact?.maxEntries ?? 50000}
@@ -270,7 +270,7 @@ export function FastpathForm({ config, onChange }: FastpathFormProps) {
       <Collapsible open={openSections.semanticCache} className="w-full">
         <div className="border-t border-brand-main-600/30">
           <SectionHeader
-            title="Semantic Cache"
+            title="Semantic cache"
             description="Cache responses by semantic similarity"
             open={!!openSections.semanticCache}
             onToggle={() => toggle('semanticCache')}
@@ -286,7 +286,7 @@ export function FastpathForm({ config, onChange }: FastpathFormProps) {
                     updateFastpathCache('semantic', { enabled: checked })
                   }
                 />
-                <Field label="Max Entries" hint="Maximum cached items">
+                <Field label="Max entries" hint="Maximum cached items">
                   <Input
                     type="number"
                     value={config.fastpath?.cache?.semantic?.maxEntries ?? 50000}
@@ -309,7 +309,7 @@ export function FastpathForm({ config, onChange }: FastpathFormProps) {
                 </Field>
               </div>
               <div className="grid grid-cols-4 gap-4">
-                <Field label="Similarity Threshold" hint="0.0 to 1.0">
+                <Field label="Similarity threshold" hint="0.0 to 1.0">
                   <Input
                     type="number"
                     step="0.01"
@@ -338,7 +338,7 @@ export function FastpathForm({ config, onChange }: FastpathFormProps) {
                     </SelectContent>
                   </Select>
                 </Field>
-                <Field label="Num Hashes" hint="MinHash permutation count">
+                <Field label="Num hashes" hint="MinHash permutation count">
                   <Input
                     type="number"
                     value={config.fastpath?.cache?.semantic?.numHashes ?? 128}
@@ -350,7 +350,7 @@ export function FastpathForm({ config, onChange }: FastpathFormProps) {
                     className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                   />
                 </Field>
-                <Field label="Shingle Size" hint="Token window size">
+                <Field label="Shingle size" hint="Token window size">
                   <Input
                     type="number"
                     value={config.fastpath?.cache?.semantic?.shingleSize ?? 2}
@@ -380,7 +380,7 @@ export function FastpathForm({ config, onChange }: FastpathFormProps) {
           <CollapsibleContent>
             <div className="pb-4 space-y-4">
               <div className="grid grid-cols-2 gap-4">
-                <Field label="Buffer Size" hint="Bytes per stream buffer">
+                <Field label="Buffer size" hint="Bytes per stream buffer">
                   <Input
                     type="number"
                     value={config.fastpath?.streaming?.bufferSize ?? 32768}
@@ -392,7 +392,7 @@ export function FastpathForm({ config, onChange }: FastpathFormProps) {
                     className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                   />
                 </Field>
-                <Field label="Pool Size" hint="Number of pooled buffers">
+                <Field label="Pool size" hint="Number of pooled buffers">
                   <Input
                     type="number"
                     value={config.fastpath?.streaming?.poolSize ?? 1024}
@@ -414,7 +414,7 @@ export function FastpathForm({ config, onChange }: FastpathFormProps) {
       <Collapsible open={openSections.connectionPool} className="w-full">
         <div className="border-t border-brand-main-600/30">
           <SectionHeader
-            title="Connection Pool"
+            title="Connection pool"
             description="Pre-warmed connection pool for upstream providers"
             open={!!openSections.connectionPool}
             onToggle={() => toggle('connectionPool')}
@@ -422,7 +422,7 @@ export function FastpathForm({ config, onChange }: FastpathFormProps) {
           <CollapsibleContent>
             <div className="pb-4 space-y-4">
               <div className="grid grid-cols-3 gap-4">
-                <Field label="Max Idle Per Host" hint="Idle connections per upstream">
+                <Field label="Max idle per host" hint="Idle connections per upstream">
                   <Input
                     type="number"
                     value={config.fastpath?.connectionPool?.maxIdlePerHost ?? 256}
@@ -434,7 +434,7 @@ export function FastpathForm({ config, onChange }: FastpathFormProps) {
                     className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                   />
                 </Field>
-                <Field label="Prewarm Connections" hint="Connections to open on start">
+                <Field label="Prewarm connections" hint="Connections to open on start">
                   <Input
                     type="number"
                     value={config.fastpath?.connectionPool?.prewarmConnections ?? 10}
@@ -447,7 +447,7 @@ export function FastpathForm({ config, onChange }: FastpathFormProps) {
                   />
                 </Field>
                 <SwitchField
-                  label="Prewarm On Startup"
+                  label="Prewarm on startup"
                   hint="Open connections at boot"
                   checked={config.fastpath?.connectionPool?.prewarmOnStartup ?? true}
                   onCheckedChange={(checked) =>

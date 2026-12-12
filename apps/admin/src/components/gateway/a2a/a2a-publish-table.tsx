@@ -1,3 +1,6 @@
+import { PageSummary } from '@/components/layout/shell/page-summary'
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
+import { ToolbarSearch } from '@/components/layout/shell/toolbar-controls'
 import { useState } from 'react'
 import { ui } from '@everstack/ui'
 import { RuleIcon, SkelRows } from '@everstack/ui/rows'
@@ -10,7 +13,7 @@ import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { a2aAgentCardUrl } from '@/lib/interop/client-config'
 import { replayMask } from '@/lib/replay-privacy'
 
-const { Button, Input } = ui
+const { Button } = ui
 
 export function A2aPublishTable() {
     const agents = useAgents()
@@ -68,25 +71,22 @@ export function A2aPublishTable() {
         [agent.name, agent.description].some((v) => v?.toLowerCase().includes(q))
     return (
         <div {...replayMask}>
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--es-edge)] px-4 py-4">
-                <div>
-                    <h2 className="text-base font-medium text-brand-main-50">
-                        {publishedCount} published
-                        {groups[0].rows.length > 0 && ', ' + groups[0].rows.length + ' without a deployment'}
-                    </h2>
-                    <p className="mt-1 text-xs text-brand-main-300">
-                        Share the Agent Card URL with an A2A client. It also needs an API key for this workspace.
-                    </p>
+            <PageTabsTrailing>
+                <div className="flex items-center gap-1.5 empty:hidden max-sm:gap-0.5" {...replayMask}>
+                    <ToolbarSearch
+                        compact
+                        label="Search agents"
+                        placeholder="Search agents"
+                        value={search}
+                        onChange={setSearch}
+                    />
                 </div>
-                <Input
-                    type="search"
-                    className="h-8 w-full sm:w-56"
-                    placeholder="Search agents…"
-                    aria-label="Search agents"
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                />
-            </div>
+            </PageTabsTrailing>
+            <PageSummary className="es-rule-b">
+                <strong>{publishedCount} published</strong>
+                {groups[0].rows.length > 0 && <>, <strong>{groups[0].rows.length}</strong> without a deployment</>}.
+                {' '}Share the Agent Card URL and a workspace API key with an A2A client.
+            </PageSummary>
             {!rows.some(matches) && (
                 <ListEmpty
                     icon="lucide:search"
@@ -101,6 +101,82 @@ export function A2aPublishTable() {
             {groups.map((group) => {
                 const visible = group.rows.filter(matches)
                 if (!visible.length) return null
+                return (
+                    <section key={group.title}>
+                        <h3 className="px-4 pt-4 pb-2 text-[13px] font-medium text-brand-main-50">
+                            {group.title}<span className="ml-2 tabular-nums text-brand-main-400">{visible.length}</span>
+                        </h3>
+                        <ul>
+                            {visible.map(({ agent, on, active }) => (
+                                <li key={agent.id} className="min-h-[49px] space-y-2 border-b border-[var(--es-edge)] px-4 py-1.5">
+                                    <div className="flex flex-wrap items-center gap-3">
+                                        <RuleIcon icon="lucide:bot" />
+                                        <div className="min-w-0 flex-1 basis-[calc(100%-4rem)] sm:basis-0">
+                                            <p className="truncate text-sm font-medium text-brand-main-50">
+                                                {agent.name}
+                                            </p>
+                                            {!active ? (
+                                                <p
+                                                    className={
+                                                        'text-xs ' + (on ? 'text-danger' : 'text-brand-main-400')
+                                                    }
+                                                >
+                                                    {on
+                                                        ? 'Calls will fail until you deploy this agent.'
+                                                        : 'Deploy this agent before publishing it.'}
+                                                </p>
+                                            ) : (
+                                                agent.description && (
+                                                    <p className="truncate text-xs text-brand-main-400">
+                                                        {agent.description}
+                                                    </p>
+                                                )
+                                            )}
+                                        </div>
+                                        <div className="flex flex-wrap items-center gap-2 max-sm:pl-11">
+                                            {!active && (
+                                                <Button variant="outline" size="sm" className="h-7" asChild>
+                                                    <Link
+                                                        to="/deployments/agents/$agentId/api"
+                                                        params={{ agentId: agent.id }}
+                                                    >
+                                                        Deployments
+                                                    </Link>
+                                                </Button>
+                                            )}
+                                            {(on || active) && (
+                                                <Button
+                                                    size="sm" className="h-7"
+                                                    variant={on ? 'outline' : 'default'}
+                                                    disabled={setPublished.isPending}
+                                                    onClick={() =>
+                                                        setPublished.mutate({ agentId: agent.id, enabled: !on })
+                                                    }
+                                                >
+                                                    {setPublished.isPending &&
+                                                    setPublished.variables.agentId === agent.id
+                                                        ? 'Saving…'
+                                                        : on
+                                                          ? 'Unpublish'
+                                                          : 'Publish'}
+                                                </Button>
+                                            )}
+                                        </div>
+                                    </div>
+                                    {on && (
+                                        <div className="sm:pl-11">
+                                            <CopyField
+                                                value={a2aAgentCardUrl(agent.id)}
+                                                label="Copy URL"
+                                                ariaLabel="Copy Agent Card URL"
+                                            />
+                                        </div>
+                                    )}
+                                </li>
+                            ))}
+                        </ul>
+                    </section>
+                )
             })}
         </div>
     )

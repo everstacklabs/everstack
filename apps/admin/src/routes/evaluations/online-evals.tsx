@@ -1,3 +1,5 @@
+import { FeatureGatedError } from '@/components/ee/feature-gated-error'
+import { replayMask } from '@/lib/replay-privacy'
 import { useMemo, useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import { z } from 'zod'
@@ -20,6 +22,7 @@ import { Pause, Play, Trash2, Zap } from 'lucide-react'
 import { usePermissions } from '@/hooks/auth'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { PageViews } from '@/components/layout/shell/page-views'
 import { PrimaryAction, ToolbarSearch } from '@/components/layout/shell/toolbar-controls'
 import { restorePageMemory, useRememberPage } from '@/lib/page-memory'
@@ -97,7 +100,7 @@ function OnlineEvalsPageContent() {
     navigateRules({ search: (prev) => ({ ...prev, ...patch }), replace: true })
   const { can } = usePermissions()
   const canCreate = can('resource:create')
-  const { data: rules, isLoading, error } = useSamplingEvalRules()
+  const { data: rules, isLoading, error, refetch } = useSamplingEvalRules()
   const { data: scoreConfigs } = useScoreConfigs()
   const createMutation = useCreateSamplingEvalRule()
   const updateMutation = useUpdateSamplingEvalRule()
@@ -306,8 +309,8 @@ function OnlineEvalsPageContent() {
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden">
-      <PageToolbar>
-        {allRules.length > 0 && (
+      {allRules.length > 0 && (
+        <PageToolbar>
           <PageViews<RuleView>
             label="Rule views"
             value={view}
@@ -318,26 +321,27 @@ function OnlineEvalsPageContent() {
               { key: 'paused', label: 'Paused', count: searched.length - activeCount },
             ]}
           />
-        )}
-        <span className="ml-auto" />
-        {(allRules.length > 0 || !!search.search) && (
-          <ToolbarSearch
-            label="Search rules"
-            placeholder="Search rules"
-            value={search.search ?? ''}
-            onChange={(q) => update({ search: q || undefined })}
-            className="max-md:w-auto max-md:min-w-28 max-md:flex-1"
-          />
-        )}
-        {newRule && <PrimaryAction label="New rule" className="h-7" onClick={newRule} />}
-      </PageToolbar>
+        </PageToolbar>
+      )}
+      <PageTabsTrailing>
+        <div className="flex items-center gap-1.5 empty:hidden max-sm:gap-0.5" {...replayMask}>
+          {(allRules.length > 0 || !!search.search) && (
+            <ToolbarSearch
+              compact
+              label="Search rules"
+              placeholder="Search rules"
+              value={search.search ?? ''}
+              onChange={(q) => update({ search: q || undefined })}
+            />
+          )}
+          {newRule && <PrimaryAction compact label="New rule" className="h-7" onClick={newRule} />}
+        </div>
+      </PageTabsTrailing>
 
       {isLoading ? (
         <SkelRows count={6} label="Loading rules" lead="none" lines={1} meta trail="icon" flush className="es-rule-b" />
       ) : error ? (
-        <ListEmpty icon="lucide:triangle-alert" title="Could not load rules">
-          {(error as Error).message}
-        </ListEmpty>
+        <FeatureGatedError featureKey={FeatureKey.EVALUATIONS} featureName="Rules" error={error} onRetry={refetch} />
       ) : allRules.length === 0 ? (
         <ListEmpty
           icon="lucide:activity"

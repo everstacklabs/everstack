@@ -1,3 +1,4 @@
+import { ListError } from '@/components/layout/shell/list-error'
 import { type Event } from '@everstack/proto/everstack/events/v1/events_service_pb'
 import { Maximize2, ui } from '@everstack/ui';
 import { Button, JsonBlock } from '@everstack/ui/components';
@@ -14,12 +15,14 @@ export const EventsTable = ({
     pageEvents,
     isLoading,
     error,
+    onRetry,
     query = '',
     onClearSearch,
 }: {
     pageEvents: Event[],
     isLoading?: boolean,
     error?: Error | null,
+    onRetry: () => unknown,
     /** The page's search; rows match on type, message or payload. */
     query?: string,
     onClearSearch?: () => void,
@@ -127,9 +130,7 @@ export const EventsTable = ({
     // The stream can fail after rows arrived; keep what loaded.
     if (error && userEvents.length === 0) {
         return (
-            <ListEmpty icon='lucide:triangle-alert' title='Could not load events'>
-                {error.message || 'An unexpected error occurred while loading events.'}
-            </ListEmpty>
+            <ListError title="Couldn't load events" error={error} onRetry={onRetry} />
         );
     }
 
@@ -168,6 +169,7 @@ export const EventsTable = ({
     return (
         <>
             <ResponsiveTable
+                density="stream"
                 tableId='settings-events'
                 columns={columns}
                 data={shownEvents}

@@ -20,7 +20,7 @@ const SERVER_FLAGS: {
 }[] = [
   {
     key: 'enableNewLoadBalancer',
-    label: 'New Load Balancer',
+    label: 'New load balancer',
     description: 'Use the next-generation load balancer implementation',
   },
   {
@@ -30,7 +30,7 @@ const SERVER_FLAGS: {
   },
   {
     key: 'enableDebugEndpoints',
-    label: 'Debug Endpoints',
+    label: 'Debug endpoints',
     description: 'Expose /debug/* endpoints for diagnostics',
   },
   {
@@ -55,8 +55,8 @@ export function FeaturesForm({ config, onChange }: FeaturesFormProps) {
     <div>
       {/* Gateway Runtime Toggles */}
       <div className="space-y-0">
-        <h4 className="text-xs font-medium text-brand-main-300 uppercase tracking-wider mb-2">
-          Gateway Runtime Toggles
+        <h4 className="mb-2 text-[13px] font-medium text-brand-main-200">
+          Gateway runtime toggles
         </h4>
         {FEATURE_KEYS.map((key) => {
           const metadata = FEATURES_FIELD_METADATA[key]
@@ -84,8 +84,8 @@ export function FeaturesForm({ config, onChange }: FeaturesFormProps) {
 
       {/* Server Feature Flags */}
       <div className="border-t border-brand-main-600/30 pt-4 mt-2 space-y-0">
-        <h4 className="text-xs font-medium text-brand-main-300 uppercase tracking-wider mb-2">
-          Server Feature Flags
+        <h4 className="mb-2 text-[13px] font-medium text-brand-main-200">
+          Server feature flags
         </h4>
         {SERVER_FLAGS.map(({ key, label, description }) => (
           <div

@@ -1,9 +1,11 @@
+import { replayMask } from '@/lib/replay-privacy'
 import { useRef } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import { z } from 'zod'
 import { A2aPublishTable } from '@/components/gateway/a2a/a2a-publish-table'
 import { RemoteAgents, type RemoteAgentsHandle } from '@/components/gateway/a2a/remote-agents'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { PageViews } from '@/components/layout/shell/page-views'
 import { PrimaryAction } from '@/components/layout/shell/toolbar-controls'
 import { useAgents } from '@/hooks/deployments/use-agents'
@@ -50,11 +52,14 @@ function A2aPage() {
                         { key: 'remotes', label: 'Remote agents', count: remotes.data?.length },
                     ]}
                 />
-                <span className="ml-auto" />
-                {tab === 'remotes' && (
-                    <PrimaryAction label="Add remote agent" className="h-7" onClick={() => remotesRef.current?.add()} />
-                )}
             </PageToolbar>
+            <PageTabsTrailing>
+                <div className="flex items-center gap-1.5 empty:hidden max-sm:gap-0.5" {...replayMask}>
+                    {tab === 'remotes' && (
+                        <PrimaryAction compact label="Add remote agent" className="h-7" onClick={() => remotesRef.current?.add()} />
+                    )}
+                </div>
+            </PageTabsTrailing>
             <div className="min-h-0 flex-1 overflow-auto">
                 {tab === 'publish' && <A2aPublishTable />}
                 {tab === 'remotes' && <RemoteAgents ref={remotesRef} inlineAdd={false} />}

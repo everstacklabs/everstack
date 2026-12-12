@@ -8,7 +8,7 @@ import { useDatasets } from '@/hooks/evaluations/use-datasets'
 import { useScoreConfigs } from '@/hooks/evaluations/use-score-configs'
 import { Button } from '@everstack/ui/components'
 import { RuleIcon, SkelLine, SkelRows } from '@everstack/ui/rows'
-import { formatTimestamp } from '@everstack/utils/functions/index'
+import { RelativeTime } from '@everstack/admin-core'
 import {
   Activity,
   ArrowRight,
@@ -44,7 +44,7 @@ function enterDelay(index: number) {
 }
 
 /** The raised card the console's overview pages use. */
-const cardClass = 'es-raised rounded-[10px]'
+const cardClass = 'es-card rounded-[10px]'
 
 /** A card that is a link: the whole card lifts on hover. */
 const linkCardClass = `group ${cardClass} p-4 transition-colors hover:bg-[var(--es-hover)]`
@@ -99,7 +99,7 @@ function EvaluationsHomeContent() {
   // run, sits at the end of the product tabs.
   const actions = can('resource:create') && (
     <PageTabsTrailing>
-      <PrimaryAction label="New run" className="h-7" onClick={() => void navigate({ to: '/evaluations/runs/new' })} />
+      <PrimaryAction compact label="New run" className="h-7" onClick={() => void navigate({ to: '/evaluations/runs/new' })} />
     </PageTabsTrailing>
   )
 
@@ -180,7 +180,7 @@ function GuidedStart({
   const currentIndex = steps.findIndex((step) => !step.done)
 
   return (
-    <div className="flex flex-col gap-4 p-4 pb-10 md:p-6">
+    <div className="flex flex-col gap-4 px-4 py-4 pb-10">
       <div className={`flex items-start gap-3 ${enterClass}`} style={enterDelay(0)}>
         <RuleIcon icon="lucide:flask-conical" className="size-9 shrink-0 rounded-lg" />
         <div className="min-w-0">
@@ -198,7 +198,7 @@ function GuidedStart({
           return (
             <div
               key={step.key}
-              className={`flex items-start gap-4 p-4 ${index > 0 ? 'border-t border-[var(--es-edge)]' : ''}`}
+              className={`flex items-start gap-4 px-4 py-4 ${index > 0 ? 'border-t border-[var(--es-edge)]' : ''}`}
             >
               <div
                 className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-xs font-medium ${
@@ -220,11 +220,11 @@ function GuidedStart({
               </div>
               <div className="shrink-0 pt-0.5">
                 {step.done ? (
-                  <Button variant="ghost" size="sm" onClick={step.onClick}>
+                  <Button variant="outline" size="sm" className="h-7" onClick={step.onClick}>
                     View
                   </Button>
                 ) : (
-                  <Button variant={isCurrent ? 'default' : 'outline'} size="sm" onClick={step.onClick}>
+                  <Button variant="outline" size="sm" className="h-7" onClick={step.onClick}>
                     {step.cta}
                   </Button>
                 )}
@@ -255,7 +255,7 @@ function GuidedStart({
 /** The overview's shape while runs, datasets and scorers load: real titles, placeholder figures. */
 function OverviewSkeleton() {
   return (
-    <div className="flex flex-col gap-4 p-4 pb-10 md:p-6">
+    <div className="flex flex-col gap-4 px-4 py-4 pb-10">
       <div className="grid gap-4 sm:grid-cols-3">
         {['Eval runs', 'Datasets', 'Scorers'].map((label) => (
           <div key={label} className={`${cardClass} p-4`}>
@@ -380,7 +380,7 @@ function Overview({
   ]
 
   return (
-    <div className="flex flex-col gap-4 p-4 pb-10 md:p-6">
+    <div className="flex flex-col gap-4 px-4 py-4 pb-10">
       <div className="grid gap-4 sm:grid-cols-3">
         {summaries.map((summary, index) => (
           <Link
@@ -438,7 +438,7 @@ function Overview({
                 {run.completedItems ?? 0}/{run.totalItems ?? 0}
               </span>
               <span className="hidden shrink-0 text-xs text-brand-main-400 md:block">
-                {run.createdAt ? formatTimestamp(run.createdAt) : '-'}
+                <RelativeTime value={run.createdAt} />
               </span>
             </Link>
           ))}

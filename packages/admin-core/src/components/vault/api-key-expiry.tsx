@@ -1,21 +1,24 @@
+import { formatRelativeTime } from "@everstack/utils/functions/datetime";
 import { useState } from "react";
 import { CalendarDays } from "@everstack/ui";
 import { ui } from "@everstack/ui";
 import { cn } from "@everstack/utils/functions/cn";
 import { onRadioGroupKeyDown } from "./api-key-permissions";
 
-const { Button, Calendar, Popover, PopoverContent, PopoverTrigger } = ui;
+const {
+  Button,
+  Calendar,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  Tooltip,
+  TooltipProvider,
+} = ui;
 
 type Timestamp = { seconds: bigint };
 const DAY = 86_400_000;
 
-export type ExpiryChoice =
-  | "never"
-  | "7d"
-  | "30d"
-  | "90d"
-  | "1y"
-  | "custom";
+export type ExpiryChoice = "never" | "7d" | "30d" | "90d" | "1y" | "custom";
 
 const choices: { value: ExpiryChoice; label: string; days?: number }[] = [
   { value: "never", label: "Never" },
@@ -76,7 +79,11 @@ export function expiryStatus(
   now = Date.now(),
 ): ExpiryStatus {
   if (!expiresAt)
-    return { state: "never", label: "Never", title: "This key does not expire" };
+    return {
+      state: "never",
+      label: "Never",
+      title: "This key does not expire",
+    };
   const ms = Number(expiresAt.seconds) * 1000;
   const when = new Date(ms).toLocaleString();
   if (ms <= now)
@@ -102,29 +109,25 @@ export const isExpired = (expiresAt?: Timestamp, now = Date.now()) =>
 /** Expiry cell for the keys list. */
 export function ExpiryText({ expiresAt }: { expiresAt?: Timestamp }) {
   const status = expiryStatus(expiresAt);
-  if (status.state === "expired")
-    return (
-      <span
-        title={status.title}
-        className="inline-flex rounded border border-danger-border bg-danger-surface px-1.5 py-px text-[11px] font-medium text-danger"
-      >
-        Expired
-      </span>
-    );
   return (
-    <span
-      title={status.title}
-      className={cn(
-        "text-xs",
-        status.state === "soon"
-          ? "font-medium text-warning"
-          : status.state === "never"
-            ? "text-brand-main-300"
-            : "text-brand-main-200",
-      )}
-    >
-      {status.label}
-    </span>
+    <TooltipProvider>
+      <Tooltip content={status.title}>
+        <span
+          className={cn(
+            "text-xs",
+            status.state === "expired"
+              ? "inline-flex rounded border border-danger-border bg-danger-surface px-1.5 py-px text-[11px] font-medium text-danger"
+              : status.state === "soon"
+                ? "font-medium text-warning"
+                : "text-brand-main-400",
+          )}
+        >
+          {status.state === "never" || status.state === "expired"
+            ? status.label
+            : formatRelativeTime(expiresAt)}
+        </span>
+      </Tooltip>
+    </TooltipProvider>
   );
 }
 
@@ -237,7 +240,9 @@ function ExpiryDateField({
           aria-label="Expiration date"
           className="w-48 justify-between font-normal"
         >
-          <span className={selected ? "text-brand-main-50" : "text-brand-main-300"}>
+          <span
+            className={selected ? "text-brand-main-50" : "text-brand-main-300"}
+          >
             {selected ? longDate(selected.getTime()) : "Pick a date"}
           </span>
           <CalendarDays aria-hidden className="size-4 text-brand-main-300" />

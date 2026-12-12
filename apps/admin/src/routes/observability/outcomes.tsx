@@ -1,3 +1,4 @@
+import { replayMask } from '@/lib/replay-privacy'
 import { useCallback, useMemo } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { z } from 'zod'
@@ -22,7 +23,7 @@ import {
 import { downloadText } from '@/components/observability/outcomes/outcomes-export'
 import { OverviewTab } from '@/components/observability/outcomes/overview-tab'
 import { TrendsTab } from '@/components/observability/outcomes/trends-tab'
-import { ScoreExplorerTab } from '@/components/observability/outcomes/score-explorer-tab'
+import { ScoreExplorerTab, ScoreExplorerControls } from '@/components/observability/outcomes/score-explorer-tab'
 import {
   CATEGORY_ORDER,
   buildScoreRows,
@@ -41,7 +42,7 @@ import { Download } from 'lucide-react'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { PageViews } from '@/components/layout/shell/page-views'
-import { FilterChips, FilterMenu, OverflowMenu, type FilterDimension } from '@/components/layout/shell/toolbar-controls'
+import { FilterMenu, OverflowMenu, type FilterDimension } from '@/components/layout/shell/toolbar-controls'
 import { ObservabilityTimeControls } from '@/components/observability/time-scope'
 import { restorePageMemory, useRememberPage } from '@/lib/page-memory'
 
@@ -203,37 +204,7 @@ function OutcomesPage() {
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden">
-      <PageTabsTrailing>
-        <TooltipProvider>
-          <ObservabilityTimeControls<OutcomeGranularity>
-            range={search.range}
-            from={search.from}
-            to={search.to}
-            onRangeChange={(range) => updateSearch({ range, from: undefined, to: undefined, granularity: undefined })}
-            onCustomRangeChange={(range) =>
-              updateSearch({
-                range: 'custom',
-                from: range.start.toISOString(),
-                to: range.end.toISOString(),
-                granularity: undefined,
-              })
-            }
-            granularity={{
-              value: granularity,
-              options: granularityOptions.map((g) => ({ value: g, label: GRANULARITY_LABELS[g] })),
-              onChange: (value) => updateSearch({ granularity: value }),
-            }}
-            compare={{
-              value: compare,
-              hint: 'Overlay the previous period on charts. Values always compare.',
-              onChange: (value) => updateSearch({ compare: value ? 'true' : 'false' }),
-            }}
-            updatedAt={summary.dataUpdatedAt || undefined}
-            isFetching={summary.isFetching}
-            onRefresh={refresh}
-          />
-        </TooltipProvider>
-      </PageTabsTrailing>
+
       <PageToolbar>
         <PageViews
           label="Outcomes views"
@@ -241,16 +212,80 @@ function OutcomesPage() {
           tabs={TABS.map((t) => ({ key: t, label: TAB_LABELS[t] }))}
           onChange={(value) => updateSearch({ tab: value })}
         />
-        <span className="ml-auto" />
-        <FilterMenu dimensions={filterDimensions} />
-        <OverflowMenu
-          actions={[
-            { key: 'csv', label: 'Export scores as CSV', icon: <Download />, disabled: !data, onSelect: () => exportData('csv') },
-            { key: 'json', label: 'Export JSON', icon: <Download />, disabled: !data, onSelect: () => exportData('json') },
-          ]}
-        />
       </PageToolbar>
-      <FilterChips dimensions={filterDimensions} className="shrink-0 px-4 py-1.5 es-rule-b" />
+      <PageTabsTrailing>
+        <div className="flex items-center gap-1.5 empty:hidden max-sm:gap-0.5" {...replayMask}>
+          {tab === 'scores' && valueState === 'ready' && !empty ? (
+            <ScoreExplorerControls
+              rows={rows}
+              search={search.q ?? ''}
+              category={search.category as Parameters<typeof ScoreExplorerTab>[0]['category']}
+              sort={search.sort}
+              onSearchChange={(value) => updateSearch({ q: value || undefined })}
+              onCategoryChange={(value) => updateSearch({ category: value })}
+              onSortChange={(value) => updateSearch({ sort: value })}
+              dimensions={filterDimensions}
+              onClearAll={() => updateSearch({ agent: 'all', category: 'all', score: undefined })}
+            />
+          ) : (
+            <FilterMenu compact dimensions={filterDimensions} />
+          )}
+
+          <TooltipProvider>
+            <div
+              className={
+                tab === 'scores' ? 'contents max-sm:[&_button]:max-w-28 max-sm:[&_button>span]:truncate' : 'contents'
+              }
+            >
+              <ObservabilityTimeControls<OutcomeGranularity>
+                range={search.range}
+                from={search.from}
+                to={search.to}
+                onRangeChange={(range) => updateSearch({ range, from: undefined, to: undefined, granularity: undefined })}
+                onCustomRangeChange={(range) =>
+                  updateSearch({
+                    range: 'custom',
+                    from: range.start.toISOString(),
+                    to: range.end.toISOString(),
+                    granularity: undefined,
+                  })
+                }
+                granularity={{
+                  value: granularity,
+                  options: granularityOptions.map((g) => ({ value: g, label: GRANULARITY_LABELS[g] })),
+                  onChange: (value) => updateSearch({ granularity: value }),
+                }}
+                compare={{
+                  value: compare,
+                  hint: 'Overlay the previous period on charts. Values always compare.',
+                  onChange: (value) => updateSearch({ compare: value ? 'true' : 'false' }),
+                }}
+                updatedAt={summary.dataUpdatedAt || undefined}
+                isFetching={summary.isFetching}
+                onRefresh={refresh}
+              />
+            </div>
+          </TooltipProvider>
+          <OverflowMenu
+            actions={[
+              {
+                key: 'csv',
+                label: 'Export scores as CSV',
+                icon: <Download />,
+                disabled: !data,
+                onSelect: () => exportData('csv'),
+              },
+              {
+                key: 'json',
+                label: 'Export JSON',
+                icon: <Download />,
+                disabled: !data,
+                onSelect: () => exportData('json'),
+              },
+            ]}
+          />
+        </div>
+      </PageTabsTrailing>
 
       <TooltipProvider>
         <div className="min-h-0 flex-1 overflow-y-auto">
@@ -276,9 +311,6 @@ function OutcomesPage() {
               category={search.category as Parameters<typeof ScoreExplorerTab>[0]['category']}
               sort={search.sort}
               selected={search.score}
-              onSearchChange={(value) => updateSearch({ q: value || undefined })}
-              onCategoryChange={(value) => updateSearch({ category: value })}
-              onSortChange={(value) => updateSearch({ sort: value })}
               onSelect={(name) => updateSearch({ score: name })}
             />
           )}

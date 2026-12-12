@@ -1,3 +1,6 @@
+import { PageSummary } from '@/components/layout/shell/page-summary'
+import { ResponsiveTable } from '@/ui/table'
+import { ListError } from '@/components/layout/shell/list-error'
 import { createFileRoute } from '@tanstack/react-router'
 import { ApiKeysPage } from '@everstack/admin-core'
 import { apiKeysClient } from '@/server/api-keys'
@@ -14,7 +17,35 @@ function Vault() {
       <PageTabsTrailing>
         <ApiKeysToolbar canManage={canManage} />
       </PageTabsTrailing>
-      <ApiKeysPage client={apiKeysClient} canManage={canManage} />
+      <ApiKeysPage
+        client={apiKeysClient}
+        canManage={canManage}
+        renderSummary={({ count, active, calls, spend }) => (
+          <PageSummary className="es-rule-b">
+            <strong>{count}</strong>, {active} active. {calls} calls this month{spend ? `, ${spend} inference spend` : ''}.
+          </PageSummary>
+        )}
+        renderTable={({ headers, rows }) => (
+          <ResponsiveTable
+            tableId="vault.api-keys"
+            columns={headers.map((header, index) => ({
+              id: String(index),
+              header,
+              width: index === 0 ? 280 : index === 1 ? 180 : index === headers.length - 1 ? 104 : index >= 4 ? 160 : 140,
+              minWidth: index === 0 ? 220 : index === headers.length - 1 ? 104 : 128,
+              sizing: index === 0 ? 'fluid' : 'fixed',
+              align: index === headers.length - 1 ? 'right' : 'left',
+              truncate: index !== headers.length - 1,
+              render: (row) => row.cells[index],
+            }))}
+            data={rows}
+            rowKey={(row) => row.id}
+            minTableWidth="100%"
+            emptyMessage="No matching API keys."
+          />
+        )}
+        renderLoadError={(state) => <ListError title="Couldn't load API keys" {...state} />}
+      />
     </>
   )
 }

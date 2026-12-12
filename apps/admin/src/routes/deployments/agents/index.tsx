@@ -1,3 +1,4 @@
+import { ListError } from '@/components/layout/shell/list-error'
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -197,10 +198,10 @@ function AgentsPage() {
           {view === 'agents' && (
             <FilterMenu compact dimensions={filters} onClearAll={() => clearFilters(true)} />
           )}
-          {view === 'agents' && openCreate && <PrimaryAction label="New agent" className="h-7" onClick={openCreate} />}
+          {view === 'agents' && openCreate && <PrimaryAction compact label="New agent" className="h-7" onClick={openCreate} />}
           {view === 'sessions' && <FilterMenu compact dimensions={sessionFilters} />}
           {view === 'sessions' && (
-            <PrimaryAction label="Start session" className="h-7" onClick={() => setStartSessionOpen(true)} />
+            <PrimaryAction compact label="Start session" className="h-7" onClick={() => setStartSessionOpen(true)} />
           )}
         </div>
       </PageTabsTrailing>
@@ -279,7 +280,7 @@ function SessionsView({
   const navigate = Route.useNavigate()
   const { authenticated, scope } = useOpenAIAgentsScope()
   const [openAIFormOpen, setOpenAIFormOpen] = useState(false)
-  const { data: sessions = [], isLoading, error } = useSessions()
+  const { data: sessions = [], isLoading, error, refetch } = useSessions()
   const openAI = useQuery({
     queryKey: ['openai-agents', scope, 'sessions'],
     queryFn: () => openAIRequest<{ data: OpenAISession[] }>('/sessions'),
@@ -291,9 +292,7 @@ function SessionsView({
   return (
     <div className="flex h-full min-h-0 flex-col">
       {error && (
-        <div role="alert" className="shrink-0 px-4 py-2 text-xs text-danger es-rule-b">
-          Everstack sessions could not load: {error.message}
-        </div>
+        <ListError title="Couldn't load Everstack sessions" error={error} onRetry={refetch} />
       )}
       {openAI.error && (
         <div role="alert" className="shrink-0 px-4 py-2 text-xs text-warning es-rule-b">

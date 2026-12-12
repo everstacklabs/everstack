@@ -1,3 +1,5 @@
+import { RelativeTime } from '@everstack/admin-core'
+import { replayMask } from '@/lib/replay-privacy'
 import { destinationFor, targetTypeLabel } from '@/components/observability/alerts/destinations'
 import { clearRefusedTargetKind, noteRefusedTargetKind, showAlertPlanError } from '@/lib/alert-plan-error'
 import { summarizeAddresses } from '@/lib/alert-email-addresses'
@@ -13,7 +15,6 @@ import { Button, toast } from '@everstack/ui/components'
 import { Zap } from 'lucide-react'
 import { cn } from '@everstack/utils/functions/cn'
 import { z } from 'zod'
-import { formatTimestamp } from '@everstack/utils/functions/index'
 import {
     useAlertRules,
     useAlertEvents,
@@ -52,10 +53,11 @@ import {
     DEFAULT_SPIKE_WINDOW,
 } from '@/components/observability/issues/issue-alerts'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { RowMenu, RowMenuItem } from '@/components/layout/shell/row-menu'
 import { PageViews } from '@/components/layout/shell/page-views'
-import { FilterChips, FilterMenu, OverflowMenu, PrimaryAction, type FilterDimension } from '@/components/layout/shell/toolbar-controls'
+import { FilterMenu, OverflowMenu, PrimaryAction, type FilterDimension } from '@/components/layout/shell/toolbar-controls'
 import { restorePageMemory, useRememberPage } from '@/lib/page-memory'
 import {
     InfoTip,
@@ -233,27 +235,33 @@ function AlertsPageContent() {
                         { key: 'destinations', label: 'Destinations', count: targets?.length },
                     ]}
                 />
-                <span className="ml-auto" />
-                <FilterMenu dimensions={filters} />
-                {tab === 'rules' && (
-                    <OverflowMenu
-                        actions={[
-                            {
-                                key: 'seed',
-                                label: 'Add built-in rules',
-                                icon: <Zap />,
-                                onSelect: () => setAddingBuiltins(true),
-                            },
-                        ]}
-                    />
-                )}
-                {tab === 'destinations' ? (
-                    <PrimaryAction label="New destination" className="h-7" onClick={() => setCreatingDestination(true)} />
-                ) : (
-                    <PrimaryAction label="Create alert rule" className="h-7" onClick={() => setCreatingRule(true)} />
-                )}
             </PageToolbar>
-            <FilterChips dimensions={filters} className="shrink-0 px-4 py-1.5 es-rule-b" />
+            <PageTabsTrailing>
+                <div className="flex items-center gap-1.5 empty:hidden max-sm:gap-0.5" {...replayMask}>
+                    <FilterMenu compact dimensions={filters} />
+                    {tab === 'rules' && (
+                        <OverflowMenu
+                            actions={[
+                                {
+                                    key: 'seed',
+                                    label: 'Add built-in rules',
+                                    icon: <Zap />,
+                                    onSelect: () => setAddingBuiltins(true),
+                                },
+                            ]}
+                        />
+                    )}
+                    {tab === 'destinations' ? (
+                        <PrimaryAction compact
+                            label="New destination"
+                            className="h-7"
+                            onClick={() => setCreatingDestination(true)}
+                        />
+                    ) : (
+                        <PrimaryAction compact label="Create alert rule" className="h-7" onClick={() => setCreatingRule(true)} />
+                    )}
+                </div>
+            </PageTabsTrailing>
 
             <div className="flex-1 overflow-hidden flex flex-col">
                 {tab === 'rules' && (
@@ -341,7 +349,7 @@ function ruleSentence(rule: AlertRule): Seg[] {
 function Meta({ parts, className }: { parts: ReactNode[]; className?: string }) {
     const shown = parts.filter(p => p !== null && p !== undefined && p !== false && p !== '')
     return (
-        <p className={cn('mt-0.5 text-xs', MUTED_TEXT_CLASS, className)}>
+        <p className={cn('text-xs text-brand-main-400', className)}>
             {shown.map((p, i) => (
                 <Fragment key={i}>
                     {i > 0 && <span aria-hidden> · </span>}
@@ -364,7 +372,7 @@ function GroupHead({ title, count, info }: { title: string; count: number; info?
         <div className="flex items-center gap-1.5 px-4 pt-5 pb-2">
             <h2 className="text-[13px] font-medium text-brand-main-50">{title}</h2>
             {info && <InfoTip label={`About ${title.toLowerCase()}`}>{info}</InfoTip>}
-            <span className={cn('ml-0.5 font-mono text-xs', MUTED_TEXT_CLASS)}>{count}</span>
+            <span className={cn('ml-1 text-[13px] tabular-nums text-brand-main-400')}>{count}</span>
         </div>
     )
 }
@@ -379,10 +387,11 @@ function TabBody({ children }: { children: ReactNode }) {
     )
 }
 
-function LoadError({ error }: { error: unknown }) {
+function LoadError({ error, onRetry }: { error: unknown; onRetry: () => unknown }) {
     return (
         <FeatureGatedError
             error={error}
+            onRetry={onRetry}
             featureKey={FeatureKey.ALERTS}
             featureName="Alerts"
             description="Alert evaluation and routing for production monitoring."
@@ -407,7 +416,7 @@ function RulesTab({
     const [targetsRule, setTargetsRule] = useState<AlertRule | null>(null)
     const [deleting, setDeleting] = useState<AlertRule | null>(null)
     const [addingTarget, setAddingTarget] = useState(false)
-    const { data: rules, isLoading, error } = useAlertRules()
+    const { data: rules, isLoading, error, refetch } = useAlertRules()
     const updateRule = useUpdateAlertRule()
     const deleteRuleMutation = useDeleteAlertRule()
     const { data: events } = useAlertEvents()
@@ -435,7 +444,7 @@ function RulesTab({
             </TabBody>
         )
     }
-    if (error) return <LoadError error={error} />
+    if (error) return <LoadError error={error} onRetry={refetch} />
 
     const handleDelete = async (rule: AlertRule) => {
         try {
@@ -615,7 +624,7 @@ function RuleRow({
         </div>
     )
     return (
-        <li className="flex items-center gap-3 px-4 py-3">
+        <li className="flex min-h-12 items-center gap-3 px-4 py-1.5">
             <RuleIcon icon={CATEGORY_ICON[category] ?? 'lucide:bell'} className={cn(firing && 'text-danger')} />
             <div className="min-w-0 flex-1">
                 <p className="text-sm">
@@ -653,7 +662,7 @@ const SEVERITY_ICON: Record<string, string> = {
 }
 
 function HistoryTab({ status, onClearStatus }: { status: EventStatus | undefined; onClearStatus: () => void }) {
-    const { data: events, isLoading, error } = useAlertEvents()
+    const { data: events, isLoading, error, refetch } = useAlertEvents()
     const acknowledgeAlert = useAcknowledgeAlert()
     const resolveAlert = useResolveAlert()
 
@@ -670,7 +679,7 @@ function HistoryTab({ status, onClearStatus }: { status: EventStatus | undefined
             </TabBody>
         )
     }
-    if (error) return <LoadError error={error} />
+    if (error) return <LoadError error={error} onRetry={refetch} />
 
     return (
         <TabBody>
@@ -721,12 +730,12 @@ function HistoryRow({ event, onAcknowledge, onResolve }: {
         : status === 'firing'
             ? <span className="text-danger">firing</span>
             : status === 'acknowledged'
-                ? `acknowledged${event.acknowledgedAt ? ` ${formatTimestamp(event.acknowledgedAt)}` : ''}`
-                : `resolved${event.resolvedAt ? ` ${formatTimestamp(event.resolvedAt)}` : ''}`
+                ? <>acknowledged {event.acknowledgedAt && <RelativeTime value={event.acknowledgedAt} />}</>
+                : <>resolved {event.resolvedAt && <RelativeTime value={event.resolvedAt} />}</>
     const canAct = !issueHeadline && (status === 'firing' || status === 'acknowledged')
 
     return (
-        <li className="flex items-center gap-3 px-4 py-3">
+        <li className="flex min-h-12 items-center gap-3 px-4 py-1.5">
             <RuleIcon icon={SEVERITY_ICON[severity] ?? 'lucide:bell'} className={SEVERITY_TONE[severity]} />
             <div className="min-w-0 flex-1">
                 <p className="text-sm">
@@ -734,7 +743,7 @@ function HistoryRow({ event, onAcknowledge, onResolve }: {
                 </p>
                 <Meta
                     parts={[
-                        <span className="tabular-nums">{formatTimestamp(event.firedAt)}</span>,
+                        <span className="tabular-nums"><RelativeTime value={event.firedAt} /></span>,
                         state,
                         event.notificationCount > 1 && `notified ${event.notificationCount}×`,
                     ]}
@@ -779,7 +788,7 @@ function TargetsTab() {
     const [editTarget, setEditTarget] = useState<NotificationTarget | null>(null)
     const [deleting, setDeleting] = useState<NotificationTarget | null>(null)
     const [creating, setCreating] = useState(false)
-    const { data: targets, isLoading, error } = useNotificationTargets()
+    const { data: targets, isLoading, error, refetch } = useNotificationTargets()
     const { data: channels } = useChannels({}, targets?.some(t => t.targetType === NotificationTargetType.CHANNEL) ?? false)
     const updateTarget = useUpdateNotificationTarget()
     const deleteTargetMutation = useDeleteNotificationTarget()
@@ -793,7 +802,7 @@ function TargetsTab() {
             </TabBody>
         )
     }
-    if (error) return <LoadError error={error} />
+    if (error) return <LoadError error={error} onRetry={refetch} />
 
     const handleToggleEnabled = async (target: NotificationTarget) => {
         try {
@@ -857,7 +866,7 @@ function TargetsTab() {
                                     ? [plain(' to '), strong(emails.first)]
                                     : []
                         return (
-                            <li key={target.id} className="flex items-center gap-3 px-4 py-3">
+                            <li key={target.id} className="flex min-h-12 items-center gap-3 px-4 py-1.5">
                                 <RuleIcon icon={plat?.icon ?? provider?.icon ?? 'lucide:send'} />
                                 <div className="min-w-0 flex-1">
                                     <p className="flex min-w-0 items-baseline gap-1.5 text-sm">

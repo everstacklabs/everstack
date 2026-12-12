@@ -22,13 +22,13 @@ import {
     X,
 } from 'lucide-react'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { PageViews, type PageView } from '@/components/layout/shell/page-views'
 import {
     DetailHeading,
     OverflowMenu,
     PrimaryAction,
     QUIET_BUTTON,
-    ToolbarDivider,
 } from '@/components/layout/shell/toolbar-controls'
 import { cn } from '@everstack/utils/functions/cn'
 import { replayMask } from '@/lib/replay-privacy'
@@ -289,8 +289,8 @@ function EvaluationsPlaygroundPage() {
                 />
             )}
 
-            <div className="grid min-h-0 flex-1 grid-rows-[minmax(320px,52%)_minmax(0,1fr)] overflow-hidden">
-                <div className="grid min-h-0 grid-cols-[minmax(190px,230px)_minmax(360px,1fr)_minmax(280px,330px)] border-b border-[var(--es-edge)]">
+            <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_280px] min-[1280px]:grid-cols-[minmax(0,1fr)_330px] grid-rows-[minmax(280px,52%)_minmax(0,1fr)] overflow-hidden">
+                <div className="grid min-h-0 grid-cols-[160px_minmax(0,1fr)] min-[1280px]:grid-cols-[230px_minmax(0,1fr)] border-b border-[var(--es-edge)]">
                     <TaskRail
                         variants={variants}
                         selectedVariantId={activeVariant?.id}
@@ -312,6 +312,8 @@ function EvaluationsPlaygroundPage() {
                             setDiffMode={setDiffMode}
                         />
                     )}
+                </div>
+                <div className="col-start-2 row-span-2 row-start-1 grid min-h-0 border-l border-[var(--es-edge)]">
                     {activeVariant && (
                         <SettingsRail
                             variant={activeVariant}
@@ -323,7 +325,7 @@ function EvaluationsPlaygroundPage() {
                     )}
                 </div>
 
-                <div className="min-h-0">
+                <div className="col-start-1 row-start-2 min-h-0">
                     {mode === 'try' && activeVariant ? (
                         <TryConsole
                             variant={activeVariant}
@@ -424,85 +426,92 @@ function PlaygroundToolbar({
     ]
 
     return (
-        <PageToolbar>
-            <DetailHeading
-                backTo="/evaluations/playgrounds"
-                backLabel="Playgrounds"
-                title={
-                    playgroundId ? (
-                        <input
-                            value={playgroundName ?? ''}
-                            onChange={(event) => setPlaygroundName(event.target.value)}
-                            placeholder="Untitled playground"
-                            aria-label="Playground name"
-                            className="min-w-24 max-w-64 rounded-sm bg-transparent font-medium text-brand-main-50 outline-none [field-sizing:content] placeholder:text-brand-main-450 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]"
-                        />
+        <>
+            <PageToolbar>
+                <DetailHeading
+                    backTo="/evaluations/playgrounds"
+                    backLabel="Playgrounds"
+                    title={
+                        playgroundId ? (
+                            <input
+                                value={playgroundName ?? ''}
+                                onChange={(event) => setPlaygroundName(event.target.value)}
+                                placeholder="Untitled playground"
+                                aria-label="Playground name"
+                                className="min-w-24 max-w-64 rounded-sm bg-transparent font-medium text-brand-main-50 outline-none [field-sizing:content] placeholder:text-brand-main-450 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]"
+                            />
+                        ) : (
+                            'Playground'
+                        )
+                    }
+                    meta={saving ? 'Saving' : playgroundId ? 'Saved' : 'Scratch'}
+                />
+                <PageViews<WorkbenchMode> label="Workbench" value={mode} onChange={setMode} tabs={views} />
+            </PageToolbar>
+            <PageTabsTrailing>
+                <div className="flex items-center gap-1.5 empty:hidden max-sm:gap-0.5">
+                    <OverflowMenu
+                        label="Prompt actions"
+                        actions={[
+                            { key: 'load', label: 'Load prompt', icon: <BookOpen />, onSelect: onLoadPrompt },
+                            {
+                                key: 'save',
+                                label: 'Save prompt',
+                                icon: <Save />,
+                                onSelect: onSavePrompt,
+                                disabled: !activeVariant,
+                            },
+                            'separator',
+                            { key: 'clear', label: 'Clear results', icon: <Eraser />, onSelect: onClear },
+                        ]}
+                    />
+                    <ExperimentsButton />
+                    {activeRunning ? (
+                        <Button variant="outline" className="h-7" onClick={onStopActive}>
+                            <Square aria-hidden />
+                            Stop task
+                        </Button>
                     ) : (
-                        'Playground'
-                    )
-                }
-                meta={saving ? 'Saving' : playgroundId ? 'Saved' : 'Scratch'}
-            />
-            <ToolbarDivider />
-            <PageViews<WorkbenchMode> label="Workbench" value={mode} onChange={setMode} tabs={views} />
-            <span className="ml-auto" />
-            <OverflowMenu
-                label="Prompt actions"
-                actions={[
-                    { key: 'load', label: 'Load prompt', icon: <BookOpen />, onSelect: onLoadPrompt },
-                    {
-                        key: 'save',
-                        label: 'Save prompt',
-                        icon: <Save />,
-                        onSelect: onSavePrompt,
-                        disabled: !activeVariant,
-                    },
-                    'separator',
-                    { key: 'clear', label: 'Clear results', icon: <Eraser />, onSelect: onClear },
-                ]}
-            />
-            <ExperimentsButton />
-            {activeRunning ? (
-                <Button variant="outline" className="h-7" onClick={onStopActive}>
-                    <Square aria-hidden />
-                    Stop task
-                </Button>
-            ) : (
-                // A disabled Button takes no pointer events, so its wrapper carries the reason.
-                <span
-                    className="inline-flex"
-                    title={activeVariant ? (taskReadinessError(activeVariant, 'quick') ?? undefined) : undefined}
-                >
-                    <Button variant="outline" className="h-7" onClick={onRunActive} disabled={!activeCanRun}>
-                        <Play aria-hidden />
-                        Run task
-                    </Button>
-                </span>
-            )}
-            {anyRunning ? (
-                <PrimaryAction
-                    label="Stop all"
-                    variant="destructive"
-                    icon={<Square aria-hidden />}
-                    className="h-7"
-                    onClick={onStopAll}
-                >
-                    <Square aria-hidden />
-                    Stop all
-                </PrimaryAction>
-            ) : (
-                <PrimaryAction
-                    label="Run all"
-                    icon={<Play aria-hidden />}
-                    className="h-7"
-                    onClick={onRunAll}
-                    disabled={!canRun}
-                >
-                    <Play aria-hidden />
-                    Run all
-                </PrimaryAction>
-            )}
-        </PageToolbar>
+                        // A disabled Button takes no pointer events, so its wrapper carries the reason.
+                        <span
+                            className="inline-flex"
+                            title={
+                                activeVariant ? (taskReadinessError(activeVariant, 'quick') ?? undefined) : undefined
+                            }
+                        >
+                            <Button variant="transparent" className={QUIET_BUTTON} onClick={onRunActive} disabled={!activeCanRun}>
+                                <Play aria-hidden />
+                                Run task
+                            </Button>
+                        </span>
+                    )}
+                    {anyRunning ? (
+                        <PrimaryAction compact
+                            label="Stop all"
+                            variant="destructive"
+                            icon={<Square aria-hidden />}
+                            className="h-7"
+                            onClick={onStopAll}
+                        >
+                            <Square aria-hidden />
+                            Stop all
+                        </PrimaryAction>
+                    ) : (
+                        <PrimaryAction compact
+                            label="Run all"
+                            icon={<Play aria-hidden />}
+                            className="h-7"
+                            onClick={onRunAll}
+                            disabled={!canRun}
+                        >
+                            <Play aria-hidden />
+                            Run all
+                        </PrimaryAction>
+                    )}
+                </div>
+            </PageTabsTrailing>
+
+        </>
     )
 }
 
@@ -740,7 +749,7 @@ function SettingsRail({
     )
 
     return (
-        <aside className="flex min-h-0 flex-col overflow-auto">
+        <aside className="flex min-h-0 min-w-0 flex-col overflow-hidden">
             <div className={PANE_HEADER}>
                 <h2 className={PANE_TITLE}>
                     <SlidersHorizontal className="size-3.5 text-brand-main-400" aria-hidden />
@@ -748,7 +757,7 @@ function SettingsRail({
                 </h2>
             </div>
 
-            <div className="space-y-5 px-4 py-4">
+            <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4 [scrollbar-color:var(--es-scroll-thumb)_transparent] [scrollbar-gutter:stable]">
                 {variant.type === 'prompt' ? (
                     <>
                 <section className="space-y-2">
@@ -956,7 +965,7 @@ function TryConsole({
     const streaming = run?.status === 'running'
 
     return (
-        <section className="grid h-full min-h-0 grid-cols-[minmax(0,1fr)_minmax(280px,34%)] overflow-hidden">
+        <section className="grid h-full min-h-0 grid-cols-1 grid-rows-[minmax(0,1fr)_minmax(0,1fr)] overflow-hidden min-[1280px]:grid-cols-[minmax(0,1fr)_minmax(280px,34%)] min-[1280px]:grid-rows-1">
             <div className="min-h-0 overflow-auto border-r border-[var(--es-edge)] px-4 py-3">
                 <h2 className={cn(PANE_TITLE, 'mb-3')}>
                     <Sparkles className="size-3.5 text-brand-main-400" aria-hidden />

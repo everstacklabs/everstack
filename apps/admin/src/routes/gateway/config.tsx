@@ -1,3 +1,4 @@
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useCallback } from 'react'
 import yaml from 'js-yaml'
@@ -451,9 +452,9 @@ function GatewayConfigPage() {
             ),
           }))}
         />
-        <span className="ml-auto" />
-        <GatewayConfigSaveActions />
+
       </PageToolbar>
+      <PageTabsTrailing><GatewayConfigSaveActions /></PageTabsTrailing>
 
       {isSelfHosted && (
         <p className="flex items-start gap-2 px-4 py-2 text-xs text-brand-main-300 es-rule-b">

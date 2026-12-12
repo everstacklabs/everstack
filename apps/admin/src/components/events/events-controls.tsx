@@ -1,10 +1,11 @@
+import { replayMask } from '@/lib/replay-privacy'
 import { useCallback } from 'react'
 import dayjs from 'dayjs'
 import { Download, RefreshCw } from 'lucide-react'
 import { Button } from '@everstack/ui/components'
 import { cn } from '@everstack/utils/functions/cn'
 import { Route } from '@/routes/settings/events'
-import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { TimeScopePill } from '@/components/layout/shell/time-scope-pill'
 import { QuietIconButton, ToolbarSearch } from '@/components/layout/shell/toolbar-controls'
 import { TIME_RANGE_LABELS } from '@/lib/time-ranges'
@@ -55,52 +56,59 @@ export function EventsControls({ range, isLoading, onRefresh, maxRange, canSearc
     const custom = range === 'custom' && search.from && search.to ? { start: new Date(search.from), end: new Date(search.to) } : null
 
     return (
-        <PageToolbar>
-            <span className="ml-auto" />
-            {canSearch && (
-                <ToolbarSearch
-                    label="Search events"
-                    placeholder="Search events"
-                    value={search.query ?? ''}
-                    onChange={onSearch}
-                    className="max-md:w-auto max-md:min-w-28 max-md:flex-1"
+        <PageTabsTrailing>
+            <div className="flex items-center gap-1.5 empty:hidden max-sm:gap-0.5" {...replayMask}>
+                {canSearch && (
+                    <ToolbarSearch
+                        compact
+                        label="Search events"
+                        placeholder="Search events"
+                        value={search.query ?? ''}
+                        onChange={onSearch}
+                    />
+                )}
+                {onRefresh && (
+                    <QuietIconButton
+                        label="Refresh"
+                        icon={<RefreshCw className={cn('size-3.5', isLoading && 'animate-spin')} />}
+                        onClick={onRefresh}
+                    />
+                )}
+                <TimeScopePill
+                    label={rangeWords(range, search.from, search.to)}
+                    presets={presets}
+                    active={range}
+                    custom={custom}
+                    onPreset={(key) => {
+                        // Presets past the plan's window are disabled; clamp anyway.
+                        const idx = RANGE_ORDER.indexOf(key as TimeRangePreset)
+                        const next =
+                            maxIdx >= 0 && idx > maxIdx ? (maxRange as TimeRangePreset) : (key as TimeRangePreset)
+                        navigate({ search: (prev) => ({ ...prev, range: next, from: undefined, to: undefined }) })
+                    }}
+                    onCustom={({ start, end }) =>
+                        navigate({
+                            search: (prev) => ({
+                                ...prev,
+                                range: 'custom',
+                                from: start.toISOString(),
+                                to: end.toISOString(),
+                            }),
+                        })
+                    }
                 />
-            )}
-            {onRefresh && (
-                <QuietIconButton
-                    label="Refresh"
-                    icon={<RefreshCw className={cn('size-3.5', isLoading && 'animate-spin')} />}
-                    onClick={onRefresh}
-                />
-            )}
-            <TimeScopePill
-                label={rangeWords(range, search.from, search.to)}
-                presets={presets}
-                active={range}
-                custom={custom}
-                onPreset={(key) => {
-                    // Presets past the plan's window are disabled; clamp anyway.
-                    const idx = RANGE_ORDER.indexOf(key as TimeRangePreset)
-                    const next = maxIdx >= 0 && idx > maxIdx ? (maxRange as TimeRangePreset) : (key as TimeRangePreset)
-                    navigate({ search: (prev) => ({ ...prev, range: next, from: undefined, to: undefined }) })
-                }}
-                onCustom={({ start, end }) =>
-                    navigate({
-                        search: (prev) => ({ ...prev, range: 'custom', from: start.toISOString(), to: end.toISOString() }),
-                    })
-                }
-            />
-            <Button
-                variant="outline"
-                className="h-7"
-                onClick={() => {
-                    // TODO: Implement export functionality
-                    console.log('Export events clicked')
-                }}
-            >
-                <Download className="size-3.5" aria-hidden />
-                Export
-            </Button>
-        </PageToolbar>
+                <Button
+                    variant="outline"
+                    className="h-7"
+                    onClick={() => {
+                        // TODO: Implement export functionality
+                        console.log('Export events clicked')
+                    }}
+                >
+                    <Download className="size-3.5" aria-hidden />
+                    Export
+                </Button>
+            </div>
+        </PageTabsTrailing>
     )
 }

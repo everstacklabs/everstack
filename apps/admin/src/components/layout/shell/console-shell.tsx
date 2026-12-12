@@ -1,3 +1,4 @@
+import { useTabControlsFit } from './use-tab-controls-fit'
 /**
  * The admin console's shell, matched to the cloud console: a slim top bar
  * (sidebar toggle, the organization, where you are, help and the account
@@ -38,8 +39,8 @@ import { HelpMenu } from '../sidebar/help-menu'
 import { ExpandedSidebar, RailSidebar } from './sidebar'
 import { AskPalette } from './ask-palette'
 import { SidebarResizer } from './sidebar-resizer'
-import { pageIsOn } from './products'
 import { useConsoleNav, type ConsoleNav } from './use-console-nav'
+import { useActiveTabVisible } from './use-active-tab-visible'
 import { PanelFrame } from './floating-panel'
 import { sandboxPages, SandboxSwitcherTarget } from '@/components/deployments/sandbox/sandbox-switcher'
 import { replayMask } from '@/lib/replay-privacy'
@@ -389,12 +390,14 @@ function FrameTabs({
   trailing?: ReactNode
 }) {
   const ref = useRef<HTMLElement>(null)
+  useActiveTabVisible(ref, watch)
+  useTabControlsFit(ref, watch)
   return (
-    <div className={cn("relative z-10 flex shrink-0 items-center gap-4 px-4 es-rule-b", compact ? "max-sm:gap-1 max-sm:px-1.5" : "max-md:flex-wrap max-md:gap-y-0")}>
+    <div className={cn("es-frame-tabs relative z-10 flex shrink-0 items-center gap-4 px-4 es-rule-b", compact ? "max-sm:gap-1 max-sm:px-1.5" : "max-md:flex-wrap max-md:gap-y-0")}>
       <nav
         ref={ref}
         aria-label="Pages"
-        className={cn("relative flex min-w-0 flex-1 items-end gap-5 overflow-x-auto scrollbar-hide", compact ? "max-xl:gap-3 max-sm:gap-2.5" : "max-md:-mx-4 max-md:w-[calc(100%+2rem)] max-md:flex-none max-md:px-4 max-md:es-rule-b")}
+        className={cn("relative flex min-w-[var(--active-tab-width,0px)] flex-1 items-end gap-5 overflow-x-auto scrollbar-hide", compact ? "max-xl:gap-3 max-sm:gap-2.5" : "max-md:-mx-4 max-md:w-[calc(100%+2rem)] max-md:flex-none max-md:px-4 max-md:es-rule-b")}
       >
         {tabs.map((tab) => (
           <Link
@@ -404,9 +407,9 @@ function FrameTabs({
             activeOptions={{ exact: true }}
             data-tab-on={tab.on || undefined}
             className={cn(
-              'relative flex items-center gap-1.5 whitespace-nowrap pb-3 pt-3.5 text-sm outline-none transition-colors focus-visible:text-brand-main-50',
+              'relative flex shrink-0 items-center gap-1.5 whitespace-nowrap pb-3 pt-3.5 text-sm font-medium outline-none transition-colors focus-visible:text-brand-main-50',
               tab.on
-                ? 'font-medium text-brand-main-50'
+                ? 'text-brand-main-50'
                 : 'text-brand-main-300 hover:text-brand-main-50 light:text-brand-main-450',
             )}
           >
@@ -438,9 +441,7 @@ function ProductTabs({
     href: page.href,
     label: page.label,
     badge: page.badge,
-    on:
-      nav.page?.href === page.href ||
-      (!nav.page && pageIsOn(page, nav.pathname)),
+    on: nav.tab?.href === page.href,
   }))
   return (
     <FrameTabs
@@ -452,7 +453,7 @@ function ProductTabs({
           <div
             ref={trailingRef}
             className={cn(
-              'flex shrink-0 items-center gap-1.5 py-1.5 empty:hidden',
+              'flex min-w-0 items-center gap-1.5 py-1.5 empty:hidden [&>div]:min-w-0',
               !inline && 'max-md:w-full max-md:justify-end',
             )}
           />

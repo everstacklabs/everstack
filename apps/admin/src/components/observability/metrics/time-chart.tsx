@@ -129,7 +129,7 @@ export function WidgetError({
 export function WidgetTitle({ title, info }: { title: string; info?: string }) {
   return (
     <div className="flex min-w-0 items-center gap-1">
-      <span className="truncate text-[11px] uppercase text-brand-main-400">
+      <span className="truncate text-[13px] text-brand-main-400">
         {title}
       </span>
       {info && (

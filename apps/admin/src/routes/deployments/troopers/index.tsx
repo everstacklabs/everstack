@@ -1,3 +1,6 @@
+import { RelativeTime } from '@everstack/admin-core'
+import { ListError } from '@/components/layout/shell/list-error'
+import { replayMask } from '@/lib/replay-privacy'
 import { useMemo, useState } from 'react'
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
 import { z } from 'zod'
@@ -19,6 +22,7 @@ import { StateWord } from '@/components/deployments/sandbox/status-line'
 import type { SandboxTone } from '@/components/deployments/sandbox/sandbox-model'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { PageViews, type PageView } from '@/components/layout/shell/page-views'
 import { PrimaryAction, ToolbarSearch } from '@/components/layout/shell/toolbar-controls'
 import { restorePageMemory, useRememberPage } from '@/lib/page-memory'
@@ -72,7 +76,7 @@ function TroopersPage() {
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null)
   const [deleteConfirmName, setDeleteConfirmName] = useState('')
 
-  const { data, isLoading, error } = useTroopers()
+  const { data, isLoading, error, refetch } = useTroopers()
   const allTroopers = data?.troopers ?? EMPTY_TROOPERS
   const statusView = search.status ?? 'all'
   const query = (search.search ?? '').trim().toLowerCase()
@@ -160,7 +164,7 @@ function TroopersPage() {
       minWidth: 140,
       render: (ws) => (
         <span className="text-xs text-brand-main-300">
-          {ws.createdAt ? new Date(ws.createdAt).toLocaleString() : '-'}
+          <RelativeTime value={ws.createdAt} />
         </span>
       ),
     },

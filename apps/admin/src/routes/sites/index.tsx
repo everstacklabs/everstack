@@ -1,3 +1,5 @@
+import { ListError } from '@/components/layout/shell/list-error'
+import { replayMask } from '@/lib/replay-privacy'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import { z } from 'zod'
@@ -13,6 +15,7 @@ import { PublishSiteDialog } from '@/components/sites/publish-site-dialog'
 import { filterCustomerSites } from '@/components/sites/customer-sites-model'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { PageViews, type PageView } from '@/components/layout/shell/page-views'
 import { PrimaryAction, ToolbarSearch } from '@/components/layout/shell/toolbar-controls'
 import { restorePageMemory, useRememberPage } from '@/lib/page-memory'
@@ -203,36 +206,41 @@ function SitesPage() {
 
   return (
     <div className="flex h-full min-h-0 w-full flex-col overflow-hidden">
-      {!hostingOff && (
-        <PageToolbar>
-          {sites.length > 0 && (
-            <PageViews<string>
-              label="Site states"
-              value={statusView}
-              onChange={(value) => update({ status: value === 'all' ? undefined : (value as StatusView) })}
-              tabs={statusTabs}
-            />
-          )}
-          <span className="ml-auto" />
-          {(sites.length > 0 || !!search.search) && (
-            <ToolbarSearch
-              label="Search sites"
-              placeholder="Search sites or domains"
-              value={search.search ?? ''}
-              onChange={(q) => update({ search: q || undefined })}
-              className="max-md:w-auto max-md:min-w-28 max-md:flex-1"
-            />
-          )}
-          {publish && (
-            <PrimaryAction
-              label="Publish site"
-              className="h-7"
-              icon={<Iconify.Icon icon="lucide:upload-cloud" aria-hidden />}
-              onClick={publish}
-            />
-          )}
-        </PageToolbar>
-      )}
+        {!hostingOff && (
+          <>
+            {sites.length > 0 && (
+              <PageToolbar>
+                <PageViews<string>
+                  label="Site states"
+                  value={statusView}
+                  onChange={(value) => update({ status: value === 'all' ? undefined : (value as StatusView) })}
+                  tabs={statusTabs}
+                />
+              </PageToolbar>
+            )}
+            <PageTabsTrailing>
+              <div className="flex items-center gap-1.5 empty:hidden max-sm:gap-0.5" {...replayMask}>
+                {(sites.length > 0 || !!search.search) && (
+                  <ToolbarSearch
+                    compact
+                    label="Search sites"
+                    placeholder="Search sites or domains"
+                    value={search.search ?? ''}
+                    onChange={(q) => update({ search: q || undefined })}
+                  />
+                )}
+                {publish && (
+                  <PrimaryAction compact
+                    label="Publish site"
+                    className="h-7"
+                    icon={<Iconify.Icon icon="lucide:upload-cloud" aria-hidden />}
+                    onClick={publish}
+                  />
+                )}
+              </div>
+            </PageTabsTrailing>
+          </>
+        )}
 
       {loading ? (
         <SkelRows count={6} label="Loading sites" lead="tile" lines={2} meta flush className="es-rule-b" />
@@ -242,17 +250,7 @@ function SitesPage() {
           Nothing is wrong with your account.
         </ListEmpty>
       ) : error ? (
-        <ListEmpty
-          icon="lucide:triangle-alert"
-          title="Could not load sites"
-          action={
-            <Button variant="outline" onClick={() => refetch()}>
-              Try again
-            </Button>
-          }
-        >
-          {error.message}
-        </ListEmpty>
+        <ListError title="Couldn't load sites" error={error} onRetry={refetch} />
       ) : sites.length === 0 ? (
         <ListEmpty
           icon="lucide:panel-top"
