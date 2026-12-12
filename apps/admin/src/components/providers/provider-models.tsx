@@ -7,7 +7,7 @@ import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { changeSelection, visibleModels, type ModelFilter, type ModelOption } from './model-selection'
 import type { ModelMetadata } from '@everstack/proto/everstack/providers/providers_pb'
 
-const { Input, Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } = ui
+const { Input, Button, Checkbox, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } = ui
 const tokens = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 2 })
 const price = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 5 })
 const link =
@@ -161,11 +161,9 @@ export function ProviderModels({
             <div className="es-rule-b" key={id}>
               <div className="flex items-center gap-2 px-4 py-3 hover:bg-[var(--es-hover)]">
                 <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3">
-                  <input
-                    type="checkbox"
-                    className="size-4 shrink-0 cursor-pointer rounded border border-[var(--es-edge)] accent-brand-secondary-400"
+                  <Checkbox
                     checked={chosen}
-                    onChange={(e) => onSelect(changeSelection(selected, [id], e.target.checked))}
+                    onCheckedChange={(checked) => onSelect(changeSelection(selected, [id], checked === true))}
                   />
                   <span className="min-w-0">
                     <span className="flex items-baseline gap-2">

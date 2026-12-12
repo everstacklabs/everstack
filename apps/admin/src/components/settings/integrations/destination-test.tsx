@@ -69,4 +69,3 @@ export function testEffect(type: number): string {
   if (type === NotificationTargetType.EMAIL) return 'Emails every recipient now'
   return 'Posts a test message now'
 }
-

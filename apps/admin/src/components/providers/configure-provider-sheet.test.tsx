@@ -81,8 +81,11 @@ it('waits for an explicit model before creating a connection and saves the initi
   fill('API key', 'fixture-value')
   click('Choose models')
   expect(save).not.toHaveBeenCalled()
-  expect(screen.getAllByRole('checkbox').every((el) => !(el as HTMLInputElement).checked)).toBe(true)
+  expect(screen.getAllByRole('checkbox', { checked: false })).toHaveLength(2)
+  const chosen = screen.getByRole('checkbox', { name: /CHOSEN/ })
+  expect(chosen.getAttribute('data-slot')).toBe('checkbox')
   fireEvent.click(screen.getByText('chosen'))
+  expect(screen.getByRole('checkbox', { checked: true })).toBe(chosen)
   click('Connect provider')
   await waitFor(() => expect(save).toHaveBeenCalledOnce())
   expect(save).toHaveBeenCalledWith(
