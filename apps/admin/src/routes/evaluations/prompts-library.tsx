@@ -1,3 +1,4 @@
+import { RowMenu, RowMenuItem } from '@/components/layout/shell/row-menu'
 import { ListError } from '@/components/layout/shell/list-error'
 import { replayMask } from '@/lib/replay-privacy'
 import { useMemo, useState } from 'react'
@@ -15,7 +16,7 @@ import {
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { Button, toast } from '@everstack/ui/components'
 import { SkelRows } from '@everstack/ui/rows'
-import { GitCompare, Trash2 } from 'lucide-react'
+import { GitCompare } from 'lucide-react'
 import { formatTimestamp } from '@everstack/utils/functions/index'
 import { ui } from '@everstack/ui'
 import { useOutcomeDashboard } from '@/hooks/observability/use-outcomes'
@@ -29,7 +30,6 @@ import {
     FilterMenu,
     PrimaryAction,
     QUIET_BUTTON,
-    QuietIconButton,
     ToolbarSearch,
     type FilterDimension,
 } from '@/components/layout/shell/toolbar-controls'
@@ -288,17 +288,15 @@ function PromptsLibraryContent() {
         {
             id: 'actions',
             header: '',
-            width: 60,
-            minWidth: 60,
-            maxWidth: 60,
+            width: 56,
+            minWidth: 56,
+            maxWidth: 56,
             resizable: false,
             render: (prompt) => (
-                <div className="flex items-center justify-center" data-row-actions>
-                    <QuietIconButton
-                        label="Delete prompt"
-                        icon={<Trash2 className="size-3.5" />}
-                        onClick={() => setDeleteConfirm({ id: prompt.id, name: prompt.name })}
-                    />
+                <div className="flex items-center justify-end" data-row-actions>
+                    <RowMenu label="Prompt actions">
+                        <RowMenuItem icon="lucide:trash-2" label="Delete" danger onSelect={() => setDeleteConfirm({ id: prompt.id, name: prompt.name })} />
+                    </RowMenu>
                 </div>
             ),
         },

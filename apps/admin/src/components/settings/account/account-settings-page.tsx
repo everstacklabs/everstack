@@ -122,7 +122,7 @@ export function AccountSettingsPage() {
                     >
                         <SettingsRow label="Sign out of your account">
                             <Button
-                                size="sm"
+                                size="sm" className="h-7"
                                 variant="outline"
                                 onClick={handleSignOut}
                                 disabled={signOutMutation.isPending}

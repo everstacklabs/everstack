@@ -220,11 +220,11 @@ function GuidedStart({
               </div>
               <div className="shrink-0 pt-0.5">
                 {step.done ? (
-                  <Button variant="ghost" size="sm" onClick={step.onClick}>
+                  <Button variant="outline" size="sm" className="h-7" onClick={step.onClick}>
                     View
                   </Button>
                 ) : (
-                  <Button variant={isCurrent ? 'default' : 'outline'} size="sm" onClick={step.onClick}>
+                  <Button variant="outline" size="sm" className="h-7" onClick={step.onClick}>
                     {step.cta}
                   </Button>
                 )}

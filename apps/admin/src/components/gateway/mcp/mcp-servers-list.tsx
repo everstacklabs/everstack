@@ -3,10 +3,10 @@ import { useMemo, useState } from 'react'
 import { useMcpServers, useDeleteMcpServer, useUpdateMcpServer, useDiscoverTools } from '@/hooks/gateway/use-mcp'
 import type { McpServer } from '@/server/mcp'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
-import { Trash2, Pencil, RefreshCw, ui } from '@everstack/ui'
+import { ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
 import { SkelRows } from '@everstack/ui/rows'
-import { QuietIconButton } from '@/components/layout/shell/toolbar-controls'
+import { RowMenu, RowMenuItem } from '@/components/layout/shell/row-menu'
 import { useSearch } from '@tanstack/react-router'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { EditMcpServerDialog } from './edit-mcp-server-dialog'
@@ -199,28 +199,20 @@ export function McpServersList({ onRegister }: { onRegister?: () => void }) {
         {
             id: 'actions',
             header: '',
-            width: 110,
-            minWidth: 110,
-            maxWidth: 110,
+            width: 56,
+            minWidth: 56,
+            maxWidth: 56,
             resizable: false,
             render: (server: McpServer) => (
-                <div className="flex items-center gap-2 justify-center" data-row-actions>
-                    <QuietIconButton
-                        label="Refresh tools"
-                        icon={<RefreshCw size={14} />}
-                        onClick={() => handleRefreshTools(server)}
-                        disabled={discoverMutation.isPending}
-                    />
-                    <QuietIconButton label="Edit server" icon={<Pencil size={14} />} onClick={() => setEditServer(server)} />
-                    <QuietIconButton
-                        label="Delete server"
-                        icon={<Trash2 size={14} />}
-                        className="hover:text-danger"
-                        onClick={() => {
+                <div className="flex justify-end" data-row-actions>
+                    <RowMenu label="MCP server actions">
+                        <RowMenuItem icon="lucide:refresh-cw" label="Refresh tools" disabled={discoverMutation.isPending} onSelect={() => handleRefreshTools(server)} />
+                        <RowMenuItem icon="lucide:pencil" label="Edit" onSelect={() => setEditServer(server)} />
+                        <RowMenuItem icon="lucide:trash-2" label="Delete" danger onSelect={() => {
                             setDeleteConfirmId(server.id)
                             setDeleteConfirmName(server.name)
-                        }}
-                    />
+                        }} />
+                    </RowMenu>
                 </div>
             ),
         },

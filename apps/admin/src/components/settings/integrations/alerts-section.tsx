@@ -1,3 +1,4 @@
+import { RowMenu, RowMenuItem } from '@/components/layout/shell/row-menu'
 // Where alerts go: one row per severity with who hears about it, the rules
 // that reach nobody with the reason and a one-click fix, and the
 // destinations no rule uses. A destination opens in place from its chip.
@@ -70,7 +71,7 @@ export function AlertsSkeleton() {
       id="alerts"
       label="Alerts"
       headline={<SkelLine className="mt-1.5 h-2.5 w-80 max-w-full" />}
-      actions={<>{ALERT_RULES_LINK}<Button variant="outline" size="sm" disabled><Iconify.Icon icon="lucide:plus" aria-hidden className="size-3.5" />Add destination</Button></>}
+      actions={<>{ALERT_RULES_LINK}<Button variant="outline" size="sm" className="h-7" disabled><Iconify.Icon icon="lucide:plus" aria-hidden className="size-3.5" />Add destination</Button></>}
     >
       <div aria-busy="true" aria-label="Loading where alerts go">
         {[SEVERITY.CRITICAL, SEVERITY.WARNING, SEVERITY.INFO].map((s, i) => (
@@ -86,6 +87,25 @@ export function AlertsSkeleton() {
 /** Alerts are not on the plan: one calm line, never an error. */
 export function AlertsPlan({ isCE, upgradeUrl }: { isCE: boolean; upgradeUrl: string }) {
   const external = /^https?:/.test(upgradeUrl)
+  return (
+    <Section
+      id="alerts"
+      label="Alerts"
+      headline={<span className="font-normal text-brand-main-200">Alerts are not included in {isCE ? 'the Community plan' : 'your plan'}.</span>}
+      actions={
+        external ? (
+          <Button variant="outline" size="sm" className="h-7" onClick={() => window.open(upgradeUrl, '_blank', 'noopener,noreferrer')}>See plans</Button>
+        ) : (
+          <Button asChild variant="outline" size="sm" className="h-7"><Link to="/settings/billing" search={{ upgrade_success: false, plan: undefined }}>See plans</Link></Button>
+        )
+      }
+    >
+      <div className="flex items-start gap-3 border-t border-[var(--es-edge)] px-4 py-3 text-[13px] text-brand-main-300 md:px-6">
+        <Iconify.Icon icon="lucide:lock" aria-hidden className="mt-0.5 size-4 shrink-0 text-brand-main-400" />
+        <p>Alert rules and destinations start on the Build plan. Nothing is sent from this workspace today, and there is nothing to connect here until then.</p>
+      </div>
+    </Section>
+  )
 }
 
 function AlertsError({ error, onRetry, retrying }: { error: unknown; onRetry: () => void; retrying: boolean }) {
@@ -96,7 +116,7 @@ function AlertsError({ error, onRetry, retrying }: { error: unknown; onRetry: ()
         <p className="min-w-0 flex-1 basis-60 text-[13px] text-brand-main-200">
           The alerts service didn’t answer, so this view can’t show where alerts go. <span className="text-brand-main-400">{safeErrorMessage(error)}</span>
         </p>
-        <Button variant="outline" size="sm" disabled={retrying} onClick={onRetry}>
+        <Button variant="outline" size="sm" className="h-7" disabled={retrying} onClick={onRetry}>
           <Iconify.Icon icon="lucide:refresh-cw" aria-hidden className={cn('size-3.5', retrying && 'animate-spin')} />
           {retrying ? 'Trying again…' : 'Try again'}
         </Button>
@@ -176,7 +196,7 @@ export function AlertsLive({ adding, onAdding }: { adding: number | undefined; o
         actions={
           <>
             {ALERT_RULES_LINK}
-            <Button variant="outline" size="sm" onClick={() => onAdding(0)}>
+            <Button variant="outline" size="sm" className="h-7" onClick={() => onAdding(0)}>
               <Iconify.Icon icon="lucide:plus" aria-hidden className="size-3.5" />
               Add destination
             </Button>
@@ -305,7 +325,7 @@ function UnusedLine({ target, ctx }: { target: RoutingTarget; ctx: RowContext })
       {confirming ? (
         <span className="flex items-center gap-1.5">
           <Button
-            size="sm"
+            size="sm" className="h-7"
             variant="destructive"
             disabled={del.isPending}
             onClick={() =>
@@ -317,12 +337,12 @@ function UnusedLine({ target, ctx }: { target: RoutingTarget; ctx: RowContext })
           >
             {del.isPending ? 'Deleting…' : 'Delete'}
           </Button>
-          <Button size="sm" variant="ghost" onClick={() => setConfirming(false)}>Cancel</Button>
+          <Button size="sm" className="h-7" variant="ghost" onClick={() => setConfirming(false)}>Cancel</Button>
         </span>
       ) : (
-        <button type="button" className={QUIET_BUTTON} onClick={() => setConfirming(true)}>
-          Delete<span className="sr-only"> this destination</span>
-        </button>
+        <RowMenu label="Destination actions">
+          <RowMenuItem icon="lucide:trash-2" label="Delete" danger onSelect={() => setConfirming(true)} />
+        </RowMenu>
       )}
     </div>
   )
@@ -381,11 +401,11 @@ function GapView({ gap, ctx }: { gap: Gap; ctx: RowContext }) {
 
   const fixButton = (fix: Suggestion | undefined, verb: 'Send to' | 'Also send to') =>
     fix ? (
-      <Button size="sm" variant="outline" disabled={pending} onClick={() => void send(fix)}>
+      <Button size="sm" className="h-7" variant="outline" disabled={pending} onClick={() => void send(fix)}>
         {pending ? 'Linking…' : <span>{verb} <span data-ph-mask="">{fix.target.name}</span></span>}
       </Button>
     ) : (
-      <Button size="sm" variant="outline" onClick={ctx.onAdd}>Add destination</Button>
+      <Button size="sm" className="h-7" variant="outline" onClick={ctx.onAdd}>Add destination</Button>
     )
 
   if (gap.kind === 'no-destination') {
@@ -411,7 +431,7 @@ function GapView({ gap, ctx }: { gap: Gap; ctx: RowContext }) {
         note={gap.turnOn ? undefined : suggestionNote(gap.fix)}
         actions={
           gap.turnOn ? (
-            <Button size="sm" variant="outline" disabled={pending} onClick={() => void turnOn(gap.turnOn!)}>
+            <Button size="sm" className="h-7" variant="outline" disabled={pending} onClick={() => void turnOn(gap.turnOn!)}>
               {pending ? 'Turning on…' : <span>Turn on <span data-ph-mask="">{gap.turnOn.name}</span></span>}
             </Button>
           ) : (
@@ -571,7 +591,7 @@ function DestinationInspect({ target, ctx, onEdit, onDeleted }: { target: Notifi
             </p>
             <div className="flex gap-2">
               <Button
-                size="sm"
+                size="sm" className="h-7"
                 variant="destructive"
                 disabled={del.isPending}
                 onClick={() =>
@@ -586,12 +606,12 @@ function DestinationInspect({ target, ctx, onEdit, onDeleted }: { target: Notifi
               >
                 {del.isPending ? 'Deleting…' : 'Delete'}
               </Button>
-              <Button size="sm" variant="ghost" onClick={() => setConfirmDelete(false)}>Cancel</Button>
+              <Button size="sm" className="h-7" variant="ghost" onClick={() => setConfirmDelete(false)}>Cancel</Button>
             </div>
           </div>
         ) : (
           <div className="flex items-center gap-2">
-            <Button size="sm" variant="outline" disabled={test.pending} onClick={test.send}>
+            <Button size="sm" className="h-7" variant="outline" disabled={test.pending} onClick={test.send}>
               <Iconify.Icon icon="lucide:zap" aria-hidden className="size-3.5" />
               {test.pending ? 'Sending…' : 'Send test'}
             </Button>

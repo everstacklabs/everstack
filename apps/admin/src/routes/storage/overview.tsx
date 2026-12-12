@@ -1,11 +1,12 @@
+import { RowMenu, RowMenuItem } from '@/components/layout/shell/row-menu'
+import { formatTimestamp } from '@everstack/utils/functions/index'
 import { ListError } from '@/components/layout/shell/list-error'
 import { useMemo, useRef, useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
-import { ChevronRight, Download, File, Folder, Pencil, RefreshCw, Trash2, Upload } from 'lucide-react'
+import { ChevronRight, RefreshCw, Upload } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import { Button, toast } from '@everstack/ui/components'
 import { RuleIcon, SkelRows } from '@everstack/ui/rows'
-import { formatTimestamp } from '@everstack/utils/functions/index'
 import { usePermissions } from '@/hooks/auth'
 import {
     useStorageConfigs,
@@ -271,22 +272,14 @@ function StoragePage() {
                                     <button className={link + ' hidden sm:block'} onClick={() => browse(config.id)}>
                                         Browse →
                                     </button>
-                                    {manage && policy.canEdit && (
-                                        <QuietIconButton
-                                            label="Edit bucket"
-                                            icon={<Pencil className="size-3.5" />}
-                                            onClick={() => setEditing(config)}
-                                        />
-                                    )}
-                                    {manage && policy.canDelete && (
-                                        <QuietIconButton
-                                            label="Disconnect bucket"
-                                            icon={<Trash2 className="size-3.5" />}
-                                            onClick={() => {
+                                    {manage && (policy.canEdit || policy.canDelete) && (
+                                        <RowMenu label="Bucket actions">
+                                            {policy.canEdit && <RowMenuItem icon="lucide:pencil" label="Edit" onSelect={() => setEditing(config)} />}
+                                            {policy.canDelete && <RowMenuItem icon="lucide:trash-2" label="Disconnect" danger onSelect={() => {
                                                 removeBucket.reset()
                                                 setRemoval({ kind: 'bucket', item: config })
-                                            }}
-                                        />
+                                            }} />}
+                                        </RowMenu>
                                     )}
                                 </div>
                             )
@@ -400,7 +393,7 @@ function StoragePage() {
                                         setDetail('')
                                     }}
                                 >
-                                    <Folder className="size-4 shrink-0 text-brand-secondary-400" />
+                                    <RuleIcon icon="lucide:folder" className="text-brand-secondary-400" />
                                     <span className="min-w-0 flex-1 truncate">
                                         {entry.name || '/'}
                                         <span className={sub}>
@@ -416,7 +409,7 @@ function StoragePage() {
                             ) : (
                                 <div key={entry.id}>
                                     <div className={row}>
-                                        <File className="size-4 shrink-0 text-brand-main-300" />
+                                        <RuleIcon icon="lucide:file" />
                                         <button
                                             className="min-w-0 flex-1 text-left"
                                             aria-expanded={detail === entry.id}
@@ -436,25 +429,15 @@ function StoragePage() {
                                         <span className="text-xs tabular-nums text-brand-main-300">
                                             {formatBytes(entry.file.sizeBytes)}
                                         </span>
-                                        <QuietIconButton
-                                            label="Download file"
-                                            icon={<Download className="size-3.5" />}
-                                            onClick={() =>
-                                                void download(entry.id).catch(() =>
-                                                    toast.error('Could not download file'),
-                                                )
-                                            }
-                                        />
-                                        {write && (
-                                            <QuietIconButton
-                                                label="Delete file"
-                                                icon={<Trash2 className="size-3.5" />}
-                                                onClick={() => {
-                                                    removeFile.reset()
-                                                    setRemoval({ kind: 'file', item: entry.file })
-                                                }}
-                                            />
-                                        )}
+                                        <RowMenu label="File actions">
+                                            <RowMenuItem icon="lucide:download" label="Download" onSelect={() => {
+                                                void download(entry.id).catch(() => toast.error('Could not download file'))
+                                            }} />
+                                            {write && <RowMenuItem icon="lucide:trash-2" label="Delete" danger onSelect={() => {
+                                                removeFile.reset()
+                                                setRemoval({ kind: 'file', item: entry.file })
+                                            }} />}
+                                        </RowMenu>
                                     </div>
                                     {detail === entry.id && (
                                         <div className="space-y-1 bg-[var(--es-hover)] px-4 py-3 text-xs break-all text-brand-main-200">

@@ -32,7 +32,7 @@ function ConnectButton() {
   const { data: session } = useSession()
   const orgId = session?.user?.organizations?.[0]?.id
   return (
-    <Button variant="outline" size="sm" onClick={() => startGitHubInstall(orgId)}>
+    <Button variant="outline" size="sm" className="h-7" onClick={() => startGitHubInstall(orgId)}>
       <Iconify.Icon icon="lucide:plus" aria-hidden className="size-3.5" />
       Connect GitHub account
     </Button>
@@ -93,7 +93,7 @@ export function CodeSection({ returning, onRetryReturn }: { returning?: GitHubRe
           <div role="alert" className="flex flex-wrap items-center gap-3 border-t border-[var(--es-edge)] px-4 py-3 md:px-6">
             <Iconify.Icon icon="lucide:circle-alert" aria-hidden className="size-4 shrink-0 text-danger" />
             <p className="min-w-0 flex-1 text-[13px] text-brand-main-300">{redactUrls(cleanErrorMessage(installs.error))}</p>
-            <Button size="sm" variant="outline" disabled={installs.isFetching} onClick={() => void installs.refetch()}>
+            <Button size="sm" className="h-7" variant="outline" disabled={installs.isFetching} onClick={() => void installs.refetch()}>
               {installs.isFetching ? 'Trying again…' : 'Try again'}
             </Button>
           </div>
@@ -209,7 +209,7 @@ function AccountChip({ account, meta }: { account: GitHubInstallation; meta: str
             <p className="text-brand-main-200">Remove this account? Sandboxes and agents stop seeing its repositories. The app stays installed on GitHub until you uninstall it there.</p>
             <div className="flex gap-2">
               <Button
-                size="sm"
+                size="sm" className="h-7"
                 variant="destructive"
                 disabled={remove.isPending}
                 onClick={() =>
@@ -221,12 +221,12 @@ function AccountChip({ account, meta }: { account: GitHubInstallation; meta: str
               >
                 {remove.isPending ? 'Removing…' : 'Remove'}
               </Button>
-              <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>Cancel</Button>
+              <Button size="sm" className="h-7" variant="ghost" onClick={() => setConfirm(false)}>Cancel</Button>
             </div>
           </div>
         ) : (
           <div className="mt-3 flex items-center gap-2">
-            <Button size="sm" variant="outline" onClick={() => openOutside(installationSettingsUrl(account))}>
+            <Button size="sm" className="h-7" variant="outline" onClick={() => openOutside(installationSettingsUrl(account))}>
               Choose repositories
               <Iconify.Icon icon="lucide:arrow-up-right" aria-hidden className="size-3.5" />
             </Button>
@@ -285,7 +285,7 @@ function IssuesRow({ accounts }: { accounts: GitHubInstallation[] }) {
                         {recheck.isPending ? 'Checking…' : 'Check again'}
                       </button>
                       {fix && (
-                        <Button size="sm" variant="outline" onClick={() => openOutside(fix)}>
+                        <Button size="sm" className="h-7" variant="outline" onClick={() => openOutside(fix)}>
                           {i.access === GitHubIssueAccess.GITHUB_ISSUE_ACCESS_APP_LACKS_PERMISSION ? 'Fix on GitHub' : 'Approve on GitHub'}
                           <Iconify.Icon icon="lucide:arrow-up-right" aria-hidden className="size-3.5" />
                         </Button>
@@ -343,7 +343,7 @@ function ReturnBanner({ state, accounts, totalFor, onRetry }: {
       <div role="alert" className={cn(base, 'text-brand-main-200')}>
         <Iconify.Icon icon="lucide:circle-alert" aria-hidden className="size-4 text-danger" />
         <span className="min-w-0 flex-1">Couldn’t link the GitHub installation you just made. <span className="text-brand-main-400">{state.message}</span></span>
-        <Button size="sm" variant="outline" onClick={onRetry}>Try again</Button>
+        <Button size="sm" className="h-7" variant="outline" onClick={onRetry}>Try again</Button>
       </div>
     )
   }
@@ -359,7 +359,7 @@ function ReturnBanner({ state, accounts, totalFor, onRetry }: {
       <span className="min-w-0 flex-1">
         <strong data-ph-mask="" className="font-medium text-brand-main-50">{account.accountLogin}</strong> is connected. {what} Linked just now, on your return from GitHub.
       </span>
-      <Button size="sm" variant="outline" onClick={() => openOutside(installationSettingsUrl(account))}>
+      <Button size="sm" className="h-7" variant="outline" onClick={() => openOutside(installationSettingsUrl(account))}>
         Choose repositories
         <Iconify.Icon icon="lucide:arrow-up-right" aria-hidden className="size-3.5" />
       </Button>

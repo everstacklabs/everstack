@@ -11,14 +11,13 @@ import type { AgentDefinition } from '@/server/agents'
 import type { Function } from '@/server/functions'
 import { cn } from '@/lib/utils'
 import { replayMask } from '@/lib/replay-privacy'
-import { QUIET_BUTTON } from '@/components/layout/shell/toolbar-controls'
 import { RowMenu, RowMenuItem } from '@/components/layout/shell/row-menu'
 import { RUNS_PER_FUNCTION } from '@/hooks/deployments/use-functions'
 import { AgentChip } from './agent-chips'
 import { RunTicks, Signature } from './function-bits'
 import { ago, kindOf, runTicks, runTime, runtimeOption, type RunState } from './function-model'
 
-const { Switch } = ui
+const { Switch, Button } = ui
 
 /** The list's columns, shared by the header and every row (desktop). */
 export const ROW_GRID =
@@ -120,15 +119,16 @@ export function FunctionRow({
 
   const controls = (
     <div data-row-actions className="flex shrink-0 items-center gap-2">
-      <button
+      <Button
+        variant="outline"
         type="button"
         onClick={onRun}
         disabled={off}
-        className={cn(QUIET_BUTTON, 'max-md:hidden', open && 'border border-[var(--es-edge)] text-brand-main-50')}
+        className="h-7 gap-1.5 px-2.5 text-xs max-md:hidden"
       >
         <Iconify.Icon icon="lucide:play" />
         Run
-      </button>
+      </Button>
       <Switch aria-label="Enabled" checked={fn.enabled} disabled={switching} onCheckedChange={onSwitch} />
       <RowMenu label="Function actions">
         <RowMenuItem icon="lucide:play" label="Try it" onSelect={onRun} />

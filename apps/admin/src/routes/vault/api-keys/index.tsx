@@ -25,15 +25,15 @@ function Vault() {
             columns={headers.map((header, index) => ({
               id: String(index),
               header,
-              width: index === 0 ? 280 : index === 1 ? 180 : index === headers.length - 1 ? 88 : 140,
-              minWidth: index === 0 ? 220 : index === headers.length - 1 ? 88 : 128,
+              width: index === 0 ? 280 : index === 1 ? 180 : index === headers.length - 1 ? 104 : index >= 4 ? 160 : 140,
+              minWidth: index === 0 ? 220 : index === headers.length - 1 ? 104 : 128,
               sizing: index === 0 ? 'fluid' : 'fixed',
+              align: index === headers.length - 1 ? 'right' : 'left',
               render: (row) => row.cells[index],
             }))}
             data={rows}
             rowKey={(row) => row.id}
             minTableWidth="100%"
-            forceLeftAlign
             emptyMessage="No matching API keys."
           />
         )}

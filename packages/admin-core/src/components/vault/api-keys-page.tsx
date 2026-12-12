@@ -372,9 +372,9 @@ export function ApiKeysPage({
           : []),
         <div className="text-right">
           <Button
-            variant="ghost"
+            variant="outline"
             size="xs"
-            className="px-2.5"
+            className="h-7 px-2.5"
             onClick={() => open(key)}
           >
             Details

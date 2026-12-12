@@ -1,11 +1,12 @@
+import { RowMenu } from '@/components/layout/shell/row-menu';
 import { TABLE_HEADER_BAND, TABLE_HEADER_CELL } from './table-styles';
 import { cn } from '@/lib/utils';
 import { replayMask } from '@/lib/replay-privacy';
-import { ArrowUpDown, ArrowUp, ArrowDown, MoreVertical, ui } from '@everstack/ui';
+import { ArrowUpDown, ArrowUp, ArrowDown, ui } from '@everstack/ui';
 import { Check, Copy, Eye, GripVertical } from 'lucide-react';
 import { toast } from '@everstack/ui/components';
 import { copyToClipboard } from '@everstack/utils/functions/clipboard';
-const { Checkbox, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipProvider } = ui;
+const { Checkbox, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipProvider, DropdownMenuItem } = ui;
 import type { ReactNode } from 'react';
 import { memo, useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
@@ -416,6 +417,7 @@ function DataCellInner<T>({
             className={cn(
                 'group/cell flex min-w-0 items-center gap-2 overflow-hidden text-sm text-brand-main-50 light:text-black/90',
                 density === 'compact' ? 'px-3 py-1.5' : density === 'stream' ? 'px-4 py-2' : 'px-4 py-1.5',
+                column.id === 'actions' && 'pl-2 pr-4',
                 forceLeftAlign ? alignClass('left') : alignClass(column.align),
                 column.className,
             )}
@@ -869,11 +871,35 @@ export function ResponsiveTable<T = any>({
 
 }
 
-// Row actions dropdown menu component
+// Use the same trigger and menu surface as the Agents list.
 function RowActionsMenu<T>({ row, actions }: { row: T; actions: RowAction<T>[] }) {
-    const [open, setOpen] = useState(false);
     const visibleActions = actions.filter((action) => !action.hidden?.(row));
-
     if (visibleActions.length === 0) return null;
-
+    return (
+        <div data-row-actions onClick={(e) => e.stopPropagation()}>
+            <RowMenu label="Row actions">
+                {visibleActions.map((action, index) => {
+                    const disabled = action.disabled?.(row) ?? false;
+                    const reason = disabled ? action.disabledReason?.(row) : undefined;
+                    const item = (
+                        <DropdownMenuItem
+                            disabled={disabled}
+                            onSelect={() => action.onClick(row)}
+                            className={cn('gap-2 text-[13px]', action.variant === 'destructive' && 'text-danger focus:text-danger')}
+                        >
+                            {action.icon}
+                            <span className="min-w-0 flex-1 truncate">{action.label}</span>
+                            {action.shortcut && <span className="text-xs text-brand-main-400">{action.shortcut}</span>}
+                        </DropdownMenuItem>
+                    );
+                    return (
+                        <div key={`${action.group ?? 'default'}-${action.label}`}>
+                            {index > 0 && action.group !== visibleActions[index - 1]?.group && <div className="my-1 h-px bg-brand-main-600" />}
+                            {reason ? <Tooltip content={reason}><span className="block">{item}</span></Tooltip> : item}
+                        </div>
+                    );
+                })}
+            </RowMenu>
+        </div>
+    );
 }
