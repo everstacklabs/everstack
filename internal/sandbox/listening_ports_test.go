@@ -21,3 +21,16 @@ LISTEN 0      511        127.0.0.1:5173      0.0.0.0:*    users:(("node",pid=400
 		t.Fatalf("user listeners must be kept with their address, got %v", ports)
 	}
 }
+
+func TestStalePortFailurePreservesReplacementSession(t *testing.T) {
+	replacement := &Instance{ID: "new"}
+	mgr := &SandboxManager{instances: map[string]*Instance{"session": replacement}, instancesBySandbox: map[string]*Instance{"new": replacement, "old": {ID: "old"}}}
+	mgr.purgeStaleSandbox("session", "old")
+	if current, ok := mgr.GetInstance("session"); !ok || current != replacement || mgr.instancesBySandbox["old"] != nil {
+		t.Fatal("stale guest cleanup lost the current session or retained the old guest")
+	}
+	mgr.purgeStaleSandbox("session", "new")
+	if _, ok := mgr.GetInstance("session"); ok {
+		t.Fatal("stale session was not purged")
+	}
+}

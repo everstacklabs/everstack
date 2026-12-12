@@ -5092,6 +5092,14 @@ func sandboxEventToProto(e *agentsquery.SandboxEventReadModel) *agentspb.Sandbox
 // Port Exposure
 // ============================================================================
 
+func (s *Server) ownedSessionPorts(ctx context.Context, sessionID, tenantID string) (sandbox.InstancePorts, error) {
+	inst, ok := s.resolveOwnedSandbox(ctx, map[string]string{"session_id": sessionID}, tenantID)
+	if !ok || inst == nil || !(sandbox.TenantInstanceScope{TenantID: tenantID}).MatchesInstance(inst) {
+		return sandbox.InstancePorts{}, connect.NewError(connect.CodeNotFound, errors.New("sandbox not found"))
+	}
+	return s.sandboxMgr.PortsForInstance(sessionID, inst), nil
+}
+
 func (s *Server) ExposePort(ctx context.Context, req *connect.Request[agentspb.ExposePortRequest]) (*connect.Response[agentspb.ExposePortResponse], error) {
 	if s.sandboxMgr == nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox feature is not enabled"))
@@ -5101,11 +5109,12 @@ func (s *Server) ExposePort(ctx context.Context, req *connect.Request[agentspb.E
 	if err != nil {
 		return nil, err
 	}
-	if err := s.requireOwnedSandboxSession(ctx, req.Msg.GetSessionId(), tenantID); err != nil {
+	ports, err := s.ownedSessionPorts(ctx, req.Msg.GetSessionId(), tenantID)
+	if err != nil {
 		return nil, err
 	}
 
-	mapping, err := s.sandboxMgr.ExposePort(ctx, req.Msg.GetSessionId(), int(req.Msg.GetPort()), req.Msg.GetProtocol())
+	mapping, err := ports.ExposePort(ctx, int(req.Msg.GetPort()), req.Msg.GetProtocol())
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -5133,11 +5142,12 @@ func (s *Server) UnexposePort(ctx context.Context, req *connect.Request[agentspb
 	if err != nil {
 		return nil, err
 	}
-	if err := s.requireOwnedSandboxSession(ctx, req.Msg.GetSessionId(), tenantID); err != nil {
+	ports, err := s.ownedSessionPorts(ctx, req.Msg.GetSessionId(), tenantID)
+	if err != nil {
 		return nil, err
 	}
 
-	if err := s.sandboxMgr.UnexposePort(ctx, req.Msg.GetSessionId(), int(req.Msg.GetPort())); err != nil {
+	if err := ports.UnexposePort(ctx, int(req.Msg.GetPort())); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 
@@ -5156,11 +5166,12 @@ func (s *Server) ListExposedPorts(ctx context.Context, req *connect.Request[agen
 	if err != nil {
 		return nil, err
 	}
-	if err := s.requireOwnedSandboxSession(ctx, req.Msg.GetSessionId(), tenantID); err != nil {
+	ports, err := s.ownedSessionPorts(ctx, req.Msg.GetSessionId(), tenantID)
+	if err != nil {
 		return nil, err
 	}
 
-	mappings, err := s.sandboxMgr.ListExposedPorts(ctx, req.Msg.GetSessionId())
+	mappings, err := ports.ListExposedPorts(ctx)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -5192,18 +5203,18 @@ func (s *Server) DetectListeningPorts(ctx context.Context, req *connect.Request[
 		return nil, err
 	}
 
-	sessionID := req.Msg.GetSessionId()
-	if err := s.requireOwnedSandboxSession(ctx, sessionID, tenantID); err != nil {
+	ports, err := s.ownedSessionPorts(ctx, req.Msg.GetSessionId(), tenantID)
+	if err != nil {
 		return nil, err
 	}
 
-	detected, err := s.sandboxMgr.DetectListeningPorts(ctx, sessionID)
+	detected, err := ports.DetectListeningPorts(ctx)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 
 	// Cross-reference with exposed ports to set is_exposed flag
-	exposed, _ := s.sandboxMgr.ListExposedPorts(ctx, sessionID)
+	exposed, _ := ports.ListExposedPorts(ctx)
 	exposedSet := make(map[int]bool, len(exposed))
 	for _, m := range exposed {
 		exposedSet[m.Port] = true

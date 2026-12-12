@@ -2370,7 +2370,11 @@ func (m *SandboxManager) purgeStaleSandbox(sessionID, sandboxID string) {
 	defer m.mu.Unlock()
 
 	inst := m.instancesBySandbox[sandboxID]
-	delete(m.instances, sessionID)
+	// A port operation may have resolved an older guest from PostgreSQL.
+	// Do not evict a replacement that has since acquired the session.
+	if cached := m.instances[sessionID]; cached != nil && cached.ID == sandboxID {
+		delete(m.instances, sessionID)
+	}
 	delete(m.instancesBySandbox, sandboxID)
 
 	// Clean up trooper reference if this was a persistent sandbox.
@@ -4645,14 +4649,30 @@ func (m *SandboxManager) hasActiveTrooperSession(agentID string) bool {
 // Port Exposure
 // ============================================================================
 
+// InstancePorts keeps port operations bound to the instance resolved during
+// authorization. A running guest need not be cached on this gateway.
+type InstancePorts struct {
+	manager   *SandboxManager
+	instance  *Instance
+	sessionID string
+}
+
+// PortsForInstance uses the caller's authorized instance without adopting it
+// into the lifecycle cache. Linked sessions can differ from the original ID.
+func (m *SandboxManager) PortsForInstance(sessionID string, inst *Instance) InstancePorts {
+	return InstancePorts{manager: m, instance: inst, sessionID: sessionID}
+}
+
 // ExposePort exposes a container port to external traffic via subdomain routing.
 // Only works when the sandbox's network mode is "allow" or "whitelist".
 func (m *SandboxManager) ExposePort(ctx context.Context, sessionID string, port int, protocol string) (*PortMapping, error) {
-	m.mu.RLock()
-	inst, ok := m.instances[sessionID]
-	m.mu.RUnlock()
+	inst, _ := m.GetInstance(sessionID)
+	return m.PortsForInstance(sessionID, inst).ExposePort(ctx, port, protocol)
+}
 
-	if !ok {
+func (p InstancePorts) ExposePort(ctx context.Context, port int, protocol string) (*PortMapping, error) {
+	m, inst, sessionID := p.manager, p.instance, p.sessionID
+	if inst == nil {
 		return nil, fmt.Errorf("no sandbox for session %s", sessionID)
 	}
 
@@ -4742,11 +4762,13 @@ func (m *SandboxManager) ExposePort(ctx context.Context, sessionID string, port 
 
 // UnexposePort closes an exposed port mapping.
 func (m *SandboxManager) UnexposePort(ctx context.Context, sessionID string, port int) error {
-	m.mu.RLock()
-	inst, ok := m.instances[sessionID]
-	m.mu.RUnlock()
+	inst, _ := m.GetInstance(sessionID)
+	return m.PortsForInstance(sessionID, inst).UnexposePort(ctx, port)
+}
 
-	if !ok {
+func (p InstancePorts) UnexposePort(ctx context.Context, port int) error {
+	m, inst, sessionID := p.manager, p.instance, p.sessionID
+	if inst == nil {
 		return fmt.Errorf("no sandbox for session %s", sessionID)
 	}
 
@@ -4772,11 +4794,13 @@ func (m *SandboxManager) UnexposePort(ctx context.Context, sessionID string, por
 
 // ListExposedPorts returns active port mappings for a session's sandbox.
 func (m *SandboxManager) ListExposedPorts(ctx context.Context, sessionID string) ([]PortMapping, error) {
-	m.mu.RLock()
-	inst, ok := m.instances[sessionID]
-	m.mu.RUnlock()
+	inst, _ := m.GetInstance(sessionID)
+	return m.PortsForInstance(sessionID, inst).ListExposedPorts(ctx)
+}
 
-	if !ok {
+func (p InstancePorts) ListExposedPorts(ctx context.Context) ([]PortMapping, error) {
+	m, inst, sessionID := p.manager, p.instance, p.sessionID
+	if inst == nil {
 		return nil, fmt.Errorf("no sandbox for session %s", sessionID)
 	}
 
@@ -5002,11 +5026,13 @@ func (m *SandboxManager) countActivePorts(sandboxID string) int {
 // DetectListeningPorts returns ports currently listening inside the sandbox.
 // Only works with backends that implement the PortDetector interface.
 func (m *SandboxManager) DetectListeningPorts(ctx context.Context, sessionID string) ([]ListeningPort, error) {
-	m.mu.RLock()
-	inst, ok := m.instances[sessionID]
-	m.mu.RUnlock()
+	inst, _ := m.GetInstance(sessionID)
+	return m.PortsForInstance(sessionID, inst).DetectListeningPorts(ctx)
+}
 
-	if !ok {
+func (p InstancePorts) DetectListeningPorts(ctx context.Context) ([]ListeningPort, error) {
+	m, inst, sessionID := p.manager, p.instance, p.sessionID
+	if inst == nil {
 		return nil, fmt.Errorf("no sandbox for session %s", sessionID)
 	}
 
