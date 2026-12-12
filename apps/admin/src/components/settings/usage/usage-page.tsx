@@ -39,6 +39,32 @@ export function UsagePage() {
 
     const updated = dataUpdatedAt ? friendlyTime(dataUpdatedAt) : undefined
 
+    const toolbar = (
+        <PageTabsTrailing>
+            <div className="flex items-center gap-1.5 empty:hidden max-sm:gap-0.5" {...replayMask}>
+                {updated && <span className="text-xs text-brand-main-400 max-md:hidden">Updated {updated}</span>}
+                <QuietIconButton
+                    label="Refresh license status"
+                    icon={
+                        <RefreshCw
+                            aria-hidden
+                            className={cn('size-3.5', refreshMutation.isPending && 'animate-spin')}
+                        />
+                    }
+                    onClick={handleRefresh}
+                    disabled={refreshMutation.isPending}
+                />
+                <PrimaryAction
+                    label="Manage subscription"
+                    className="h-7"
+                    icon={<Icon icon="stash:billing-info-duotone" aria-hidden />}
+                    onClick={() =>
+                        void navigate({ to: '/settings/billing', search: { upgrade_success: false, plan: undefined } })
+                    }
+                />
+            </div>
+        </PageTabsTrailing>
+    )
 
     if (isLoading) {
         return (
