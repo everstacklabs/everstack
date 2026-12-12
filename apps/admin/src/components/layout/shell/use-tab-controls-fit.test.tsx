@@ -51,3 +51,9 @@ it('keeps controls folded below xl even when all tabs fit', () => {
   const { getByTestId } = render(<Tabs />)
   expect(getByTestId('row').hasAttribute('data-controls-folded')).toBe(true)
 })
+
+it('folds even when the last tab overflows by one pixel', () => {
+  required = 801
+  const { getByTestId } = render(<Tabs />)
+  expect(getByTestId('row').hasAttribute('data-controls-folded')).toBe(true)
+})

@@ -138,7 +138,7 @@ export function LogsViewControls({
               ) : (
                 <Play className="size-3 text-brand-main-400" aria-hidden />
               )}
-              {isLive ? 'Live' : 'Paused'}
+              <span data-tab-label>{isLive ? 'Live' : 'Paused'}</span>
             </button>
           </Tooltip>
           <PopoverTrigger asChild>
@@ -147,7 +147,7 @@ export function LogsViewControls({
               aria-label="Time range"
               className="inline-flex items-center gap-1.5 border-l border-[var(--es-edge-strong)] pr-2 pl-2.5 tabular-nums outline-none transition-colors hover:bg-[var(--es-hover)] focus-visible:bg-[var(--es-hover)] data-[state=open]:bg-[var(--es-press)]"
             >
-              <span className="whitespace-nowrap">{rangePhrase(range, from, to, true)}</span>
+              <span data-tab-label className="whitespace-nowrap">{rangePhrase(range, from, to, true)}</span>
               <ChevronDown className="size-3.5 text-brand-main-400" aria-hidden />
             </button>
           </PopoverTrigger>

@@ -8,7 +8,7 @@ export function useTabControlsFit(ref: RefObject<HTMLElement | null>, watch: str
     if (!nav || !row) return
     const measure = () => {
       row.removeAttribute('data-controls-folded')
-      const folded = window.innerWidth < 1280 || nav.scrollWidth > nav.clientWidth + 1
+      const folded = window.innerWidth < 1280 || nav.scrollWidth > nav.clientWidth
       row.toggleAttribute('data-controls-folded', folded)
     }
     const resize = new ResizeObserver(measure)
