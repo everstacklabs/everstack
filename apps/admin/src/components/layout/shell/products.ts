@@ -159,24 +159,28 @@ export function buildProducts(f: ProductFlags): {
         {
           label: 'Runs',
           href: '/evaluations/runs',
+          inlineActions: true,
           icon: 'lucide:play-circle',
           badge: b.evaluations,
         },
         {
           label: 'Annotation queues',
           href: '/evaluations/annotation-queues',
+          inlineActions: true,
           icon: 'hugeicons:queue-02',
           badge: b.evaluations,
         },
         {
           label: 'Score configs',
           href: '/evaluations/score-configs',
+          inlineActions: true,
           icon: 'mynaui:hash-hexagon',
           badge: b.evaluations,
         },
         {
           label: 'Online evals',
           href: '/evaluations/online-evals',
+          inlineActions: true,
           icon: 'lucide:activity',
           badge: b.evaluations,
         },
@@ -185,6 +189,7 @@ export function buildProducts(f: ProductFlags): {
               {
                 label: 'Prompts',
                 href: '/evaluations/prompts-library',
+                inlineActions: true,
                 icon: 'solar:library-line-duotone',
               },
             ]
@@ -385,7 +390,9 @@ export function productForPath(
 // These top-level pages are reachable by URL without adding navigation tabs.
 // Exact matching keeps the title and inline controls policy off detail pages.
 const UNLISTED_PRODUCT_PAGES: ProductPage[] = [
+  { label: 'Prompts', href: '/evaluations/prompts-library', exact: true, inlineActions: true, icon: 'solar:library-line-duotone' },
   { label: 'Instances', href: '/deployments/troopers', exact: true, inlineActions: true, icon: 'lucide:server' },
+  { label: 'Playground', href: '/evaluations/playground', exact: true, inlineActions: true, icon: 'lucide:play' },
 ]
 
 /** The tab shown for a path: the longest page href that contains it. */

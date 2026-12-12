@@ -22,13 +22,13 @@ import {
     X,
 } from 'lucide-react'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { PageViews, type PageView } from '@/components/layout/shell/page-views'
 import {
     DetailHeading,
     OverflowMenu,
     PrimaryAction,
     QUIET_BUTTON,
-    ToolbarDivider,
 } from '@/components/layout/shell/toolbar-controls'
 import { cn } from '@everstack/utils/functions/cn'
 import { replayMask } from '@/lib/replay-privacy'
@@ -424,85 +424,93 @@ function PlaygroundToolbar({
     ]
 
     return (
-        <PageToolbar>
-            <DetailHeading
-                backTo="/evaluations/playgrounds"
-                backLabel="Playgrounds"
-                title={
-                    playgroundId ? (
-                        <input
-                            value={playgroundName ?? ''}
-                            onChange={(event) => setPlaygroundName(event.target.value)}
-                            placeholder="Untitled playground"
-                            aria-label="Playground name"
-                            className="min-w-24 max-w-64 rounded-sm bg-transparent font-medium text-brand-main-50 outline-none [field-sizing:content] placeholder:text-brand-main-450 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]"
-                        />
+        <>
+            <PageToolbar>
+                <PageViews<WorkbenchMode> label="Workbench" value={mode} onChange={setMode} tabs={views} />
+            </PageToolbar>
+            <PageTabsTrailing>
+                <div className="flex items-center gap-1.5 empty:hidden max-sm:gap-0.5">
+                    <OverflowMenu
+                        label="Prompt actions"
+                        actions={[
+                            { key: 'load', label: 'Load prompt', icon: <BookOpen />, onSelect: onLoadPrompt },
+                            {
+                                key: 'save',
+                                label: 'Save prompt',
+                                icon: <Save />,
+                                onSelect: onSavePrompt,
+                                disabled: !activeVariant,
+                            },
+                            'separator',
+                            { key: 'clear', label: 'Clear results', icon: <Eraser />, onSelect: onClear },
+                        ]}
+                    />
+                    <ExperimentsButton />
+                    {activeRunning ? (
+                        <Button variant="outline" className="h-7" onClick={onStopActive}>
+                            <Square aria-hidden />
+                            Stop task
+                        </Button>
                     ) : (
-                        'Playground'
-                    )
-                }
-                meta={saving ? 'Saving' : playgroundId ? 'Saved' : 'Scratch'}
-            />
-            <ToolbarDivider />
-            <PageViews<WorkbenchMode> label="Workbench" value={mode} onChange={setMode} tabs={views} />
-            <span className="ml-auto" />
-            <OverflowMenu
-                label="Prompt actions"
-                actions={[
-                    { key: 'load', label: 'Load prompt', icon: <BookOpen />, onSelect: onLoadPrompt },
-                    {
-                        key: 'save',
-                        label: 'Save prompt',
-                        icon: <Save />,
-                        onSelect: onSavePrompt,
-                        disabled: !activeVariant,
-                    },
-                    'separator',
-                    { key: 'clear', label: 'Clear results', icon: <Eraser />, onSelect: onClear },
-                ]}
-            />
-            <ExperimentsButton />
-            {activeRunning ? (
-                <Button variant="outline" className="h-7" onClick={onStopActive}>
-                    <Square aria-hidden />
-                    Stop task
-                </Button>
-            ) : (
-                // A disabled Button takes no pointer events, so its wrapper carries the reason.
-                <span
-                    className="inline-flex"
-                    title={activeVariant ? (taskReadinessError(activeVariant, 'quick') ?? undefined) : undefined}
-                >
-                    <Button variant="outline" className="h-7" onClick={onRunActive} disabled={!activeCanRun}>
-                        <Play aria-hidden />
-                        Run task
-                    </Button>
-                </span>
-            )}
-            {anyRunning ? (
-                <PrimaryAction
-                    label="Stop all"
-                    variant="destructive"
-                    icon={<Square aria-hidden />}
-                    className="h-7"
-                    onClick={onStopAll}
-                >
-                    <Square aria-hidden />
-                    Stop all
-                </PrimaryAction>
-            ) : (
-                <PrimaryAction
-                    label="Run all"
-                    icon={<Play aria-hidden />}
-                    className="h-7"
-                    onClick={onRunAll}
-                    disabled={!canRun}
-                >
-                    <Play aria-hidden />
-                    Run all
-                </PrimaryAction>
-            )}
-        </PageToolbar>
+                        // A disabled Button takes no pointer events, so its wrapper carries the reason.
+                        <span
+                            className="inline-flex"
+                            title={
+                                activeVariant ? (taskReadinessError(activeVariant, 'quick') ?? undefined) : undefined
+                            }
+                        >
+                            <Button variant="outline" className="h-7" onClick={onRunActive} disabled={!activeCanRun}>
+                                <Play aria-hidden />
+                                Run task
+                            </Button>
+                        </span>
+                    )}
+                    {anyRunning ? (
+                        <PrimaryAction
+                            label="Stop all"
+                            variant="destructive"
+                            icon={<Square aria-hidden />}
+                            className="h-7"
+                            onClick={onStopAll}
+                        >
+                            <Square aria-hidden />
+                            Stop all
+                        </PrimaryAction>
+                    ) : (
+                        <PrimaryAction
+                            label="Run all"
+                            icon={<Play aria-hidden />}
+                            className="h-7"
+                            onClick={onRunAll}
+                            disabled={!canRun}
+                        >
+                            <Play aria-hidden />
+                            Run all
+                        </PrimaryAction>
+                    )}
+                </div>
+            </PageTabsTrailing>
+            <div className="flex shrink-0 items-center px-4 py-2 es-rule-b">
+                <DetailHeading
+                    backTo="/evaluations/playgrounds"
+                    backLabel="Playgrounds"
+                    title={
+                        playgroundId ? (
+                            <input
+                                value={playgroundName ?? ''}
+                                onChange={(event) => setPlaygroundName(event.target.value)}
+                                placeholder="Untitled playground"
+                                aria-label="Playground name"
+                                className="min-w-24 max-w-64 rounded-sm bg-transparent font-medium text-brand-main-50 outline-none [field-sizing:content] placeholder:text-brand-main-450 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]"
+                            />
+                        ) : (
+                            'Playground'
+                        )
+                    }
+                    meta={saving ? 'Saving' : playgroundId ? 'Saved' : 'Scratch'}
+                />
+            </div>
+        </>
     )
 }
 

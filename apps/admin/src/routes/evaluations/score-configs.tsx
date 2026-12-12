@@ -1,3 +1,4 @@
+import { replayMask } from '@/lib/replay-privacy'
 import { useMemo, useState } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { z } from 'zod'
@@ -16,6 +17,7 @@ import { Pencil, Trash2 } from 'lucide-react'
 import { usePermissions } from '@/hooks/auth'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { PageViews, type PageView } from '@/components/layout/shell/page-views'
 import { PrimaryAction, ToolbarSearch } from '@/components/layout/shell/toolbar-controls'
 import { restorePageMemory, useRememberPage } from '@/lib/page-memory'
@@ -220,27 +222,30 @@ function ScoreConfigsPageContent() {
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden">
-      <PageToolbar>
-        {allConfigs.length > 0 && (
+      {allConfigs.length > 0 && (
+        <PageToolbar>
           <PageViews<string>
             label="Score types"
             value={typeView}
             onChange={(value) => update({ type: value === 'all' ? undefined : value })}
             tabs={typeTabs}
           />
-        )}
-        <span className="ml-auto" />
-        {(allConfigs.length > 0 || !!search.search) && (
-          <ToolbarSearch
-            label="Search score configs"
-            placeholder="Search configs"
-            value={search.search ?? ''}
-            onChange={(q) => update({ search: q || undefined })}
-            className="max-md:w-auto max-md:min-w-28 max-md:flex-1"
-          />
-        )}
-        {newConfig && <PrimaryAction label="New score config" className="h-7" onClick={newConfig} />}
-      </PageToolbar>
+        </PageToolbar>
+      )}
+      <PageTabsTrailing>
+        <div className="flex items-center gap-1.5 empty:hidden max-sm:gap-0.5" {...replayMask}>
+          {(allConfigs.length > 0 || !!search.search) && (
+            <ToolbarSearch
+              compact
+              label="Search score configs"
+              placeholder="Search configs"
+              value={search.search ?? ''}
+              onChange={(q) => update({ search: q || undefined })}
+            />
+          )}
+          {newConfig && <PrimaryAction label="New score config" className="h-7" onClick={newConfig} />}
+        </div>
+      </PageTabsTrailing>
 
       {isLoading ? (
         <SkelRows count={6} label="Loading score configs" lead="none" lines={1} meta trail="icon" flush className="es-rule-b" />

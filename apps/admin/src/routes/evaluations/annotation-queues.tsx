@@ -1,3 +1,4 @@
+import { replayMask } from '@/lib/replay-privacy'
 import { useMemo, useState } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { z } from 'zod'
@@ -17,6 +18,7 @@ import { Trash2 } from 'lucide-react'
 import { usePermissions } from '@/hooks/auth'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { PageViews } from '@/components/layout/shell/page-views'
 import { PrimaryAction, ToolbarSearch } from '@/components/layout/shell/toolbar-controls'
 import { restorePageMemory, useRememberPage } from '@/lib/page-memory'
@@ -198,8 +200,8 @@ function AnnotationQueuesPageContent() {
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden">
-      <PageToolbar>
-        {allQueues.length > 0 && (
+      {allQueues.length > 0 && (
+        <PageToolbar>
           <PageViews<QueueView>
             label="Queue views"
             value={view}
@@ -210,19 +212,22 @@ function AnnotationQueuesPageContent() {
               { key: 'done', label: 'Done', count: viewCount('done') },
             ]}
           />
-        )}
-        <span className="ml-auto" />
-        {(allQueues.length > 0 || !!search.search) && (
-          <ToolbarSearch
-            label="Search annotation queues"
-            placeholder="Search queues"
-            value={search.search ?? ''}
-            onChange={(q) => update({ search: q || undefined })}
-            className="max-md:w-auto max-md:min-w-28 max-md:flex-1"
-          />
-        )}
-        {newQueue && <PrimaryAction label="New queue" className="h-7" onClick={newQueue} />}
-      </PageToolbar>
+        </PageToolbar>
+      )}
+      <PageTabsTrailing>
+        <div className="flex items-center gap-1.5 empty:hidden max-sm:gap-0.5" {...replayMask}>
+          {(allQueues.length > 0 || !!search.search) && (
+            <ToolbarSearch
+              compact
+              label="Search annotation queues"
+              placeholder="Search queues"
+              value={search.search ?? ''}
+              onChange={(q) => update({ search: q || undefined })}
+            />
+          )}
+          {newQueue && <PrimaryAction label="New queue" className="h-7" onClick={newQueue} />}
+        </div>
+      </PageTabsTrailing>
 
       {isLoading ? (
         <SkelRows count={6} label="Loading annotation queues" lead="none" lines={1} meta trail="icon" flush className="es-rule-b" />

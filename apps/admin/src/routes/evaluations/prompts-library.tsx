@@ -1,3 +1,4 @@
+import { replayMask } from '@/lib/replay-privacy'
 import { useMemo, useState } from 'react'
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
 import { z } from 'zod'
@@ -20,10 +21,10 @@ import { useOutcomeDashboard } from '@/hooks/observability/use-outcomes'
 import type { Prompt } from '@/server/prompts'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { PageViews } from '@/components/layout/shell/page-views'
 import { TimeScopePill } from '@/components/layout/shell/time-scope-pill'
 import {
-    FilterChips,
     FilterMenu,
     PrimaryAction,
     QUIET_BUTTON,
