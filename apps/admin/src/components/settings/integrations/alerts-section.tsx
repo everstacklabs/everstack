@@ -1,3 +1,4 @@
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { RelativeTime } from '@everstack/admin-core'
 import { RowMenu, RowMenuItem } from '@/components/layout/shell/row-menu'
 // Where alerts go: one row per severity with who hears about it, the rules
@@ -17,7 +18,7 @@ import {
   useUpdateNotificationTarget,
 } from '@/hooks/observability/use-alerts'
 import { clearRefusedTargetKind, noteRefusedTargetKind, showAlertPlanError } from '@/lib/alert-plan-error'
-import { QUIET_BUTTON, QUIET_ICON_BUTTON } from '@/components/layout/shell/toolbar-controls'
+import { PrimaryAction, QUIET_BUTTON, QUIET_ICON_BUTTON } from '@/components/layout/shell/toolbar-controls'
 import { NotificationTargetType, type NotificationTarget } from '@/server/alerts'
 import { cn } from '@/lib/utils'
 import {
@@ -72,7 +73,7 @@ export function AlertsSkeleton() {
       id="alerts"
       label="Alerts"
       headline={<SkelLine className="mt-1.5 h-2.5 w-80 max-w-full" />}
-      actions={<>{ALERT_RULES_LINK}<Button variant="outline" size="sm" className="h-7" disabled><Iconify.Icon icon="lucide:plus" aria-hidden className="size-3.5" />Add destination</Button></>}
+      actions={<>{ALERT_RULES_LINK}<PageTabsTrailing><PrimaryAction compact label="Add destination" onClick={() => {}} disabled /></PageTabsTrailing></>}
     >
       <div aria-busy="true" aria-label="Loading where alerts go">
         {[SEVERITY.CRITICAL, SEVERITY.WARNING, SEVERITY.INFO].map((s, i) => (
@@ -197,10 +198,7 @@ export function AlertsLive({ adding, onAdding }: { adding: number | undefined; o
         actions={
           <>
             {ALERT_RULES_LINK}
-            <Button variant="outline" size="sm" className="h-7" onClick={() => onAdding(0)}>
-              <Iconify.Icon icon="lucide:plus" aria-hidden className="size-3.5" />
-              Add destination
-            </Button>
+            <PageTabsTrailing><PrimaryAction compact label="Add destination" onClick={() => onAdding(0)} /></PageTabsTrailing>
           </>
         }
       >
@@ -236,13 +234,13 @@ function AlertsEmpty({ routing, onAdd }: { routing: Routing; onAdd: (kind: numbe
           )}
         </>
       }
-      actions={ALERT_RULES_LINK}
+      actions={<>{ALERT_RULES_LINK}<PageTabsTrailing><PrimaryAction compact label="Add destination" onClick={() => onAdd(0)} /></PageTabsTrailing></>}
     >
       <div className="px-4 pb-5">
         <p className="mb-3 text-[13px] text-brand-main-300">Pick where your team already is. You can add more places later.</p>
         <div className="flex flex-wrap gap-2">
           {KINDS.map((kind) => (
-            <Button key={kind.id} variant="outline" onClick={() => onAdd(kind.type)}>
+            <Button key={kind.id} className="h-7" variant="outline" onClick={() => onAdd(kind.type)}>
               <Iconify.Icon icon={kind.icon} aria-hidden className="size-4" />
               {kind.label}
             </Button>

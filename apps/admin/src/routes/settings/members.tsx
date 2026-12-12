@@ -91,6 +91,8 @@ function MembersSettingsPage() {
         ) : (
           <>
             {explicitMembers.length === 0 && (
+              <section aria-label="Instance members">
+                <SectionHeading title="Instance members" count={0} />
                 <ListEmpty
                   icon="lucide:users"
                   title="No instance members yet"
@@ -98,6 +100,7 @@ function MembersSettingsPage() {
                 >
                   Add organization members to give them access to this instance.
                 </ListEmpty>
+              </section>
             )}
             {/* Organization admins and owners reach every instance. */}
             {implicitMembers.length > 0 && (

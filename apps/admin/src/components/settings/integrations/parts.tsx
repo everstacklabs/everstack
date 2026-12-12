@@ -26,8 +26,8 @@ export function Section({ label, headline, actions, children, id }: {
     <section aria-labelledby={`${id}-label`} className="es-rule-b">
       <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-3 px-4 pt-4 pb-3">
         <div className="min-w-0 flex-1 basis-80">
+          <p id={`${id}-label`} className="mb-2 text-[13px] font-medium text-brand-main-200">{label}</p>
           <PageSummary className="p-0">{headline}</PageSummary>
-          <p id={`${id}-label`} className="mt-3 text-xs text-brand-main-400">{label}</p>
         </div>
         {actions && <div className="flex shrink-0 items-center gap-2 max-md:w-full max-md:[&>*:last-child]:flex-1">{actions}</div>}
       </div>

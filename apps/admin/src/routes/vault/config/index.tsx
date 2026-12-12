@@ -77,7 +77,7 @@ function ConfigTab() {
                         <span className="rounded bg-warning-surface px-1.5 py-0.5 text-[11px] text-warning">Modified</span>
                     )}
                     {hasChanges && (
-                        <Button variant="ghost" size="sm" className="h-7" onClick={handleReset} disabled={isSaving}>
+                        <Button variant="transparent" size="sm" className="h-7 text-[13px] text-brand-main-300" onClick={handleReset} disabled={isSaving}>
                             Reset
                         </Button>
                     )}

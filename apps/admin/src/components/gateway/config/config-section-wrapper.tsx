@@ -1,3 +1,4 @@
+import { SettingsCard } from '@/components/deployments/sandbox/settings-rows'
 import type { ConfigSectionName } from '@/server/gateway-config'
 
 interface ConfigSectionWrapperProps {
@@ -16,18 +17,11 @@ export function ConfigSectionWrapper({
     title,
     description,
     children,
+    section,
 }: ConfigSectionWrapperProps) {
     return (
-        <div className="border border-brand-main-600 rounded-lg bg-brand-main-800/30">
-            <div className="flex items-start justify-between p-4 pb-0">
-                <div>
-                    <h2 className="text-[13px] font-medium text-brand-main-200">{title}</h2>
-                    <p className="mt-1 text-xs text-brand-main-400">
-                        {description}
-                    </p>
-                </div>
-            </div>
-            <div className="p-4">{children}</div>
-        </div>
+        <SettingsCard id={`gateway-config-${section}`} title={title} sub={description}>
+            <div className="py-3 [&_[data-slot=label]]:text-[13px] [&_[data-slot=label]]:font-normal [&_[data-slot=label]]:text-brand-main-100">{children}</div>
+        </SettingsCard>
     )
 }
