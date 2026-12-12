@@ -63,8 +63,6 @@ import {
   DeploymentsMemoryDetailActions,
   DeploymentsChannelsActions,
   DeploymentsVoiceActions,
-  DeploymentsTroopersActions,
-  DeploymentsTroopersDetailActions,
 } from './deployments'
 import { ChatActions } from './chat'
 import { SitesActions, SitesDetailTopbarActions } from './sites'
@@ -151,7 +149,5 @@ export const routeActions: RouteActions = {
     '/memory/*': DeploymentsMemoryDetailActions,
     '/channels': DeploymentsChannelsActions,
     '/voice': DeploymentsVoiceActions,
-    '/troopers': DeploymentsTroopersActions,
-    '/troopers/*': DeploymentsTroopersDetailActions,
   },
 }

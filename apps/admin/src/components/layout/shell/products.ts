@@ -403,7 +403,6 @@ export function productForPath(
 // Exact matching keeps the title and inline controls policy off detail pages.
 const UNLISTED_PRODUCT_PAGES: ProductPage[] = [
   { label: 'Prompts', href: '/evaluations/prompts-library', exact: true, inlineActions: true, icon: 'solar:library-line-duotone' },
-  { label: 'Instances', href: '/deployments/troopers', exact: true, inlineActions: true, icon: 'lucide:server' },
   { label: 'Team', href: '/settings/team', exact: true, inlineActions: true, icon: 'lucide:users' },
   { label: 'Config', href: '/vault/config', exact: true, inlineActions: true, icon: 'lucide:file-code' },
   { label: 'Playground', href: '/evaluations/playground', exact: true, inlineActions: true, icon: 'lucide:play' },
@@ -433,7 +432,6 @@ export function activeTab(product: Product | null, pathname: string): ProductPag
     .sort((a, b) => strip(b.href).length - strip(a.href).length)[0]
   if (direct) return direct
   const parents: Array<[string, string[]]> = [
-    ['/deployments/troopers', ['/deployments/agents']],
     ['/settings/team', ['/settings/members']],
     ['/vault/config', ['/gateway/config']],
     ['/gateway/guardrails', ['/gateway/config']],

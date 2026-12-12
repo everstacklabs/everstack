@@ -82,7 +82,6 @@ describe('admin products', () => {
     expect(productForPath(all, '/deployments/sandboxes/abc')?.id).toBe(
       'sandboxes',
     )
-    expect(productForPath(all, '/deployments/troopers')?.id).toBe('agents')
     expect(productForPath(all, '/license/status-and-usage')?.id).toBe(
       'settings',
     )
@@ -95,7 +94,7 @@ describe('admin products', () => {
   })
 
   it('recognizes unlisted top-level pages without claiming their detail routes', () => {
-    for (const path of ['/deployments/troopers', '/settings/team', '/vault/config', '/evaluations/playground']) {
+    for (const path of ['/settings/team', '/vault/config', '/evaluations/playground']) {
       const product = productForPath(all, path)
       expect(activePage(product, path)).toMatchObject({ href: path, exact: true, inlineActions: true })
       expect(activePage(product, `${path}/detail`)).toBeNull()
@@ -106,7 +105,6 @@ describe('admin products', () => {
   })
 
   it.each([
-    ['/deployments/troopers', 'Agents'],
     ['/settings/team', 'Members'],
     ['/vault/config', 'Config'],
     ['/gateway/guardrails', 'Guardrails'],
