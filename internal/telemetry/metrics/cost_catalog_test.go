@@ -272,3 +272,39 @@ func TestEmbeddedCatalogHaiku55HostedLongContextTier(t *testing.T) {
 		}
 	}
 }
+
+func TestPricingRejectsUnlistedSiblingsAndInvalidSnapshotSuffixes(t *testing.T) {
+	calc := newEmbeddedCatalogCalculator(t)
+	for _, suffix := range []string{"-example-unlisted-version", "-2024-02-30", "-20251401", "[free]", "[1m]extra", "[1m][2m]", "--[1m]"} {
+		model := "gpt-5.4-mini" + suffix
+		if calc.IsPriced("openai", model) || calc.CalculateCostWithCacheTokens("openai", model, 100, 0, 0, 0).Priceable {
+			t.Errorf("unlisted ID inherited a price: %q", model)
+		}
+	}
+	for _, suffix := range []string{"-2024-02-29", "-20260228", "-[200k]", "-2024-02-29[1m]"} {
+		if !calc.IsPriced("openai", "gpt-5.4-mini"+suffix) {
+			t.Errorf("valid snapshot or context suffix %q lost its rate", suffix)
+		}
+	}
+	if !calc.IsPriced("", "gpt-5.2-codex") {
+		t.Error("exact openai model shadowed by shorter azure-openai sibling")
+	}
+	if calc.IsPriced("", "gpt-4o") {
+		t.Error("ambiguous model assigned a provider")
+	}
+}
+
+func TestEstimateCarriesMatchedRateWithoutInventingInvoice(t *testing.T) {
+	calc := newEmbeddedCatalogCalculator(t)
+	first := calc.CalculateCostWithCacheTokens("OPENAI", "gpt-5.4-mini-2026-07-17", 500, 50, 20, 0)
+	next := calc.CalculateCostWithCacheTokens("openai", "gpt-5.4-mini", 2000, 0, 0, 0)
+	if !first.Priceable || first.ResolvedProvider != "openai" || first.ResolvedModel != "gpt-5.4-mini" || first.RateVersion == "" || first.RateVersion != next.RateVersion || first.ActualUSD != 0 {
+		t.Fatalf("catalog provenance or actual cost: %+v %+v", first, next)
+	}
+	rate := catalog.ModelDefinition{Name: "gpt", InputCostPer1k: 0.001}
+	before := rateVersion("openai", &rate)
+	rate.CacheWrite1hCostPer1k = 0.005
+	if before == rateVersion("openai", &rate) {
+		t.Fatal("rate revision not represented")
+	}
+}

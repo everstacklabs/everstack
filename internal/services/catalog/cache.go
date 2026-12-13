@@ -239,6 +239,18 @@ func StripModelVariant(model string) string {
 	return model
 }
 
+// ModelProviders lists providers with model definitions without copying the
+// full model whitelist for each unqualified historical usage record.
+func (c *Cache) ModelProviders() []string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	names := make([]string, 0, len(c.models))
+	for name := range c.models {
+		names = append(names, name)
+	}
+	return names
+}
+
 // GetModelWhitelist returns a map of provider -> allowed models (for bootstrap validation)
 func (c *Cache) GetModelWhitelist() map[string]map[string]struct{} {
 	c.mu.RLock()

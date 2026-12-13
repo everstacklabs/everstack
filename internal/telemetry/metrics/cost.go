@@ -1,8 +1,11 @@
 package metrics
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/everstacklabs/everstack/internal/services/catalog"
 )
@@ -10,7 +13,10 @@ import (
 // CostDetails contains comprehensive cost information
 type CostDetails struct {
 	EstimatedUSD     float64
-	ActualUSD        float64
+	ActualUSD        float64 // Reserved for provider-reported amounts.
+	ResolvedProvider string
+	ResolvedModel    string
+	RateVersion      string // Fingerprint of the catalog entry and its rates.
 	SavingsUSD       float64
 	PricingModel     string
 	CarbonSavedGrams float64
@@ -65,6 +71,9 @@ func NewCostCalculatorFromCache(catalogCache *catalog.Cache) *CostCalculator {
 // models resolves the model lookup, from whichever source this calculator was
 // built with. Returns nil when neither is available.
 func (cc *CostCalculator) models() *catalog.Cache {
+	if cc == nil {
+		return nil
+	}
 	if cc.catalogCache != nil {
 		return cc.catalogCache
 	}
@@ -134,8 +143,8 @@ func (cc *CostCalculator) calculateCostWithCacheTokens(provider, model string, i
 		}
 	}
 	modelDef, resolvedProvider, found := resolveCatalogModel(models, provider, model)
-	if !found {
-		// Model not in catalog — return zero cost. Do not use hardcoded pricing.
+	if !found || !hasPrice(modelDef) {
+		// Model or rate not in catalog — return zero cost. Do not use hardcoded pricing.
 		return CostDetails{
 			PricingModel: "unknown",
 			InputTokens:  inputTokens,
@@ -194,7 +203,10 @@ func (cc *CostCalculator) calculateCostWithCacheTokens(provider, model string, i
 	totalCost := inputCost + cachedCost + outputCost
 
 	return CostDetails{
-		Priceable:        modelDef.InputCostPer1k > 0 || modelDef.OutputCostPer1k > 0,
+		Priceable:        true,
+		ResolvedProvider: strings.ToLower(resolvedProvider),
+		ResolvedModel:    modelDef.Name,
+		RateVersion:      rateVersion(resolvedProvider, modelDef),
 		EstimatedUSD:     totalCost,
 		SavingsUSD:       0,
 		PricingModel:     "pay_per_token",
@@ -206,6 +218,18 @@ func (cc *CostCalculator) calculateCostWithCacheTokens(provider, model string, i
 		CachedCost:       cachedCost,
 		OutputCost:       outputCost,
 	}
+}
+
+// RateVersion is independent of loading time and of edits to unrelated
+// models. Bump the prefix if the fallback or tier calculation changes.
+func rateVersion(provider string, d *catalog.ModelDefinition) string {
+	identity := fmt.Sprintf("%q/%q:%g,%g,%g,%g,%g,%d,%g,%g,%g",
+		strings.ToLower(provider), strings.ToLower(d.Name), d.InputCostPer1k, d.OutputCostPer1k,
+		d.CacheReadCostPer1k, d.CacheWriteCostPer1k, d.CacheWrite1hCostPer1k,
+		d.LongContextThresholdTokens, d.LongContextInputMultiplier,
+		d.LongContextCacheMultiplier, d.LongContextOutputMultiplier)
+	sum := sha256.Sum256([]byte(identity))
+	return fmt.Sprintf("catalog-v1:%x", sum[:16])
 }
 
 // IsPriced reports whether provider/model resolves in the catalog with a
@@ -238,24 +262,21 @@ func resolveCatalogModel(models *catalog.Cache, provider, model string) (*catalo
 		}
 	}
 
-	// Exact id, then the id without a "[1m]"-style variant marker, then the
-	// longest catalog id it extends with "-" (dated snapshots). The marker is
-	// stripped before any prefix match: "claude-fable-5-2[1m]" would otherwise
-	// prefix-match the shorter, differently priced "claude-fable-5".
+	// Routing also accepts arbitrary prefixes for capability lookup. Prices
+	// may only be inherited by a context marker or a real calendar snapshot.
+	id := contextVariantSuffix.ReplaceAllString(model, "")
+	base := stripDateSuffix(id)
 	lookup := func(providerName string) (*catalog.ModelDefinition, bool) {
-		definition, found := models.ResolveModel(providerName, model)
-		// A dated snapshot ("gpt-4o-mini-2024-07-18") is often listed without a
-		// price while its base model carries it. Fall back to the base within
-		// the same provider so traces do not show $0 for a priced model.
-		if found && !hasPrice(definition) {
-			id := catalog.StripModelVariant(strings.TrimSpace(model))
-			if base := stripDateSuffix(id); base != id {
-				if baseDef, ok := models.GetModel(providerName, base); ok && hasPrice(baseDef) {
-					return baseDef, true
-				}
+		def, found := models.GetModel(providerName, model)
+		if !found && id != model {
+			def, found = models.GetModel(providerName, id)
+		}
+		if !hasPrice(def) && base != id {
+			if parent, ok := models.GetModel(providerName, base); ok && hasPrice(parent) {
+				return parent, true
 			}
 		}
-		return definition, found
+		return def, found
 	}
 
 	if provider != "" {
@@ -268,7 +289,7 @@ func resolveCatalogModel(models *catalog.Cache, provider, model string) (*catalo
 	// names remain unpriced rather than being attributed to the wrong vendor.
 	var matchedDefinition *catalog.ModelDefinition
 	matchedProvider := ""
-	for providerName := range models.GetModelWhitelist() {
+	for _, providerName := range models.ModelProviders() {
 		definition, found := lookup(providerName)
 		if !found {
 			continue
@@ -287,18 +308,23 @@ func hasPrice(def *catalog.ModelDefinition) bool {
 }
 
 var (
-	dashedDateSuffix  = regexp.MustCompile(`-\d{4}-\d{2}-\d{2}$`)
-	compactDateSuffix = regexp.MustCompile(`-\d{8}$`)
+	contextVariantSuffix = regexp.MustCompile(`(?i)-?\[[1-9][0-9]*[km]\]$`)
+	dashedDateSuffix     = regexp.MustCompile(`-\d{4}-\d{2}-\d{2}$`)
+	compactDateSuffix    = regexp.MustCompile(`-\d{8}$`)
 )
 
 // stripDateSuffix removes a trailing "-YYYY-MM-DD" or "-YYYYMMDD" snapshot
 // marker. Returns the input unchanged when there is none.
 func stripDateSuffix(model string) string {
 	if loc := dashedDateSuffix.FindStringIndex(model); loc != nil {
-		return model[:loc[0]]
+		if _, err := time.Parse("2006-01-02", model[loc[0]+1:]); err == nil {
+			return model[:loc[0]]
+		}
 	}
 	if loc := compactDateSuffix.FindStringIndex(model); loc != nil {
-		return model[:loc[0]]
+		if _, err := time.Parse("20060102", model[loc[0]+1:]); err == nil {
+			return model[:loc[0]]
+		}
 	}
 	return model
 }
