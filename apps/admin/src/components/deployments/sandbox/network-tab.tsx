@@ -78,7 +78,7 @@ export function NetworkTab() {
                             onClick={() => setEgressFilter(f)}
                             className={`px-2 py-0.5 text-[10px] rounded border transition-colors capitalize select-none cursor-pointer ${
                                 egressFilter === f
-                                    ? 'border-brand-secondary-500/30 bg-brand-secondary-600/20 text-brand-secondary-300'
+                                    ? 'border-[var(--es-edge-strong)] bg-[var(--es-press)] text-brand-main-50'
                                     : 'border-brand-main-600 text-white/40 light:text-black/40 hover:text-white/60 light:hover:text-black/60'
                             } light:hover:text-black/60`}
                         >
@@ -118,9 +118,9 @@ export function NetworkTab() {
                 ) : !activeSandboxId ? (
                     <div className="flex flex-col items-center justify-center h-full pb-16">
                         <div className="relative mb-6">
-                            <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
+                            <div className="absolute inset-0 bg-brand-main-50/5 rounded-full blur-xl" />
                             <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
-                                <Iconify.Icon icon="heroicons:signal" className="size-8 text-brand-secondary-400" />
+                                <Iconify.Icon icon="heroicons:signal" className="size-8 text-brand-main-300" />
                             </div>
                         </div>
                         <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No sandbox selected</h3>
@@ -137,7 +137,7 @@ export function NetworkTab() {
                         {/* Data transfer (live RX/TX) */}
                         <div>
                             <div className="flex items-center gap-2 mb-2">
-                                <Iconify.Icon icon="heroicons:arrows-up-down" className="size-3.5 text-brand-secondary-400" />
+                                <Iconify.Icon icon="heroicons:arrows-up-down" className="size-3.5 text-brand-main-400" />
                                 <span className="text-xs text-white/50 light:text-black/50 uppercase font-medium">Data Transfer</span>
                                 {isStreaming && (
                                     <span className="flex items-center gap-1 text-[10px] text-success">
@@ -177,7 +177,7 @@ export function NetworkTab() {
                         {egressPolicy && (
                             <div>
                                 <div className="flex items-center gap-2 mb-2">
-                                    <Iconify.Icon icon="heroicons:shield-check" className="size-3.5 text-brand-secondary-400" />
+                                    <Iconify.Icon icon="heroicons:shield-check" className="size-3.5 text-brand-main-400" />
                                     <span className="text-xs text-white/50 light:text-black/50 uppercase font-medium">Egress Policy</span>
                                 </div>
                                 <div className="flex flex-wrap items-center gap-2">
@@ -200,9 +200,9 @@ export function NetworkTab() {
                         {egressEvents.length === 0 ? (
                             <div className="flex flex-col items-center justify-center py-12">
                                 <div className="relative mb-6">
-                                    <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
+                                    <div className="absolute inset-0 bg-brand-main-50/5 rounded-full blur-xl" />
                                     <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
-                                        <Iconify.Icon icon="heroicons:signal" className="size-8 text-brand-secondary-400" />
+                                        <Iconify.Icon icon="heroicons:signal" className="size-8 text-brand-main-300" />
                                     </div>
                                 </div>
                                 <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No egress events</h3>
@@ -235,7 +235,7 @@ export function NetworkTab() {
                         ) : (
                             <div>
                                 <div className="flex items-center gap-2 mb-2">
-                                    <Iconify.Icon icon="heroicons:arrow-trending-up" className="size-3.5 text-brand-secondary-400" />
+                                    <Iconify.Icon icon="heroicons:arrow-trending-up" className="size-3.5 text-brand-main-400" />
                                     <span className="text-xs text-white/50 light:text-black/50 uppercase font-medium">Egress Events</span>
                                 </div>
                                 <table className="w-full text-sm">

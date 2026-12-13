@@ -44,7 +44,7 @@ export function BilledAttemptsNote() {
       role="note"
       className="flex items-start gap-2 rounded-lg border border-brand-main-600 bg-brand-main-800/30 p-3"
     >
-      <Iconify.Icon icon="lucide:receipt" className="mt-0.5 size-4 shrink-0 text-brand-secondary-400" aria-hidden />
+      <Iconify.Icon icon="lucide:receipt" className="mt-0.5 size-4 shrink-0 text-brand-main-300" aria-hidden />
       <p className="text-xs leading-5 text-brand-main-200">
         Each attempt is billed for the tokens it generated. With fallback on,
         an attempt that fails after generating tokens is charged before the
@@ -307,7 +307,6 @@ export function LoadBalancerForm({ config, onChange, billedAttempts = false }: L
                     <Button
                       variant="ghost"
                       onClick={addFactor}
-                      className="text-brand-secondary-400 hover:text-brand-secondary-300"
                     >
                       Add factor
                     </Button>
@@ -387,7 +386,6 @@ export function LoadBalancerForm({ config, onChange, billedAttempts = false }: L
                           <Button
                             variant="ghost"
                             onClick={() => addModelToFactor(fi)}
-                            className="text-brand-secondary-400 hover:text-brand-secondary-300"
                           >
                             <Plus className="size-2.5" />
                             Add

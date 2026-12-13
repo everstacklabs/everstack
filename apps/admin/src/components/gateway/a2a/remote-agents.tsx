@@ -181,7 +181,7 @@ const Connections = forwardRef<RemoteAgentsHandle, { scope: string; inlineAdd: b
                       aria-labelledby={'remote-use-' + remote.id}
                       className="flex min-w-0 w-full items-center gap-3 text-left"
                     >
-                      <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-[var(--es-press)] text-brand-secondary-400">
+                      <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-[var(--es-press)] text-brand-main-200">
                         {isSelected ? <Check className="size-4" /> : <Link2 className="size-4" />}
                       </span>
                       <span className="min-w-0 flex-1">

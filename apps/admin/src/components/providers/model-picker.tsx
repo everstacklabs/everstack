@@ -82,7 +82,7 @@ export function ModelPicker({
         <button
           type="button"
           className={cn(
-            'flex items-center gap-1.5 font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-brand-secondary-500/50',
+            'flex items-center gap-1.5 font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]',
             variant === 'chip'
               ? 'h-7 rounded-md px-2 text-xs text-brand-main-300 hover:bg-[var(--es-hover)] hover:text-brand-main-50 data-[state=open]:bg-[var(--es-hover)] data-[state=open]:text-brand-main-50'
               : isCompact

@@ -30,14 +30,14 @@ export function ProviderCard({ provider, onConfigure, onToggle, onDelete, onTogg
     return (
         <Card className={cn(
             'bg-brand-main-800 border-brand-main-500 hover:border-brand-main-600 transition-colors',
-            // isActive && 'ring-1 ring-brand-secondary-500/50',
-            isDefault && 'ring-2 ring-brand-secondary-500/50'
+            // isActive && 'ring-1 ring-[var(--es-edge-strong)]',
+            isDefault && 'ring-2 ring-[var(--es-edge-strong)]'
         )}>
             <CardHeader className="flex flex-row items-start justify-between space-y-0 pb-2">
                 <div className="flex items-center gap-3">
                     <div className={cn(
                         'p-2 rounded-md',
-                        isActive ? 'bg-brand-secondary-500/10' : 'bg-brand-main-700'
+                        isActive ? 'bg-[var(--es-press)]' : 'bg-brand-main-700'
                     )}>
                         <ProviderDisplay
                             providerName={catalog?.name || ''}

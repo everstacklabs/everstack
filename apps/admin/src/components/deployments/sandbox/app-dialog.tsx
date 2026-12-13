@@ -157,7 +157,7 @@ function AppPanel({
             href={app.url}
             target="_blank"
             rel="noopener noreferrer"
-            className="flex items-center gap-2 break-all font-mono text-xs text-brand-secondary-300"
+            className="flex items-center gap-2 break-all font-mono text-xs text-brand-main-50 underline underline-offset-2 decoration-[var(--es-edge-strong)] hover:decoration-current"
           >
             {app.url}
             <ArrowUpRight className="size-4 shrink-0" />
@@ -519,7 +519,7 @@ function LaunchForm({
                 className={
                   'flex flex-col items-center gap-1.5 rounded-lg border p-3 text-xs sm:flex-row sm:justify-center ' +
                   (source === id
-                    ? 'border-brand-secondary-400 bg-brand-secondary-400/10'
+                    ? 'border-[var(--es-edge-strong)] bg-[var(--es-press)] text-brand-main-50'
                     : 'border-[var(--es-edge)] text-brand-main-300 hover:bg-[var(--es-hover)]')
                 }
                 type="button"

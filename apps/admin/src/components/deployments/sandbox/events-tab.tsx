@@ -4,7 +4,7 @@ import { Iconify } from '@everstack/ui/icons'
 import { ui } from '@everstack/ui'
 import { getApiBaseUrl } from '@/lib/api-url'
 
-const { Badge, Collapsible, CollapsibleContent, CollapsibleTrigger } = ui
+const { Badge, Button, Collapsible, CollapsibleContent, CollapsibleTrigger } = ui
 
 // ─── Types ──────────────────────────────────────────────────────────
 
@@ -94,14 +94,14 @@ function getEventLabel(type: string): string {
 
 const CATEGORY_STYLES: Record<EventCategory, { dot: string; border: string; icon: string }> = {
     success: { dot: 'bg-success-solid', border: 'border-success-border', icon: 'heroicons:check-circle' },
-    info: { dot: 'bg-brand-secondary-400', border: 'border-brand-secondary-400/40', icon: 'heroicons:information-circle' },
+    info: { dot: 'bg-info-solid', border: 'border-info-border', icon: 'heroicons:information-circle' },
     warning: { dot: 'bg-warning-solid', border: 'border-warning-border', icon: 'heroicons:exclamation-triangle' },
     error: { dot: 'bg-danger-solid', border: 'border-danger-border', icon: 'heroicons:x-circle' },
 }
 
 const CATEGORY_TEXT: Record<EventCategory, string> = {
     success: 'text-success',
-    info: 'text-brand-secondary-300',
+    info: 'text-info',
     warning: 'text-warning',
     error: 'text-danger',
 }
@@ -562,8 +562,8 @@ export function EventsTab() {
                 </div>
 
                 {isStreaming && (
-                    <span className="flex items-center gap-1 text-xs text-brand-secondary-400">
-                        <span className="w-1.5 h-1.5 bg-brand-secondary-500 rounded-full animate-pulse" />
+                    <span className="flex items-center gap-1 text-xs text-brand-main-200">
+                        <span className="w-1.5 h-1.5 bg-brand-main-50 rounded-full animate-pulse" />
                         Live
                     </span>
                 )}
@@ -585,14 +585,10 @@ export function EventsTab() {
                         Stop
                     </button>
                 ) : (
-                    <button
-                        onClick={start}
-                        disabled={!sandboxId}
-                        className="flex items-center gap-1 text-xs bg-brand-secondary-500/20 text-brand-secondary-400 border border-brand-secondary-500/30 rounded px-2 py-1 hover:bg-brand-secondary-500/30 disabled:opacity-50"
-                    >
+                    <Button size="sm" className="h-7" onClick={start} disabled={!sandboxId}>
                         <Iconify.Icon icon="heroicons:play-solid" className="size-3" />
                         Stream
-                    </button>
+                    </Button>
                 )}
 
                 <button
@@ -613,9 +609,9 @@ export function EventsTab() {
                 ) : !sandboxId ? (
                     <div className="flex flex-col items-center justify-center h-full pb-16">
                         <div className="relative mb-6">
-                            <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
+                            <div className="absolute inset-0 bg-brand-main-50/5 rounded-full blur-xl" />
                             <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
-                                <Iconify.Icon icon="heroicons:clock" className="size-8 text-brand-secondary-400" />
+                                <Iconify.Icon icon="heroicons:clock" className="size-8 text-brand-main-300" />
                             </div>
                         </div>
                         <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No sandbox selected</h3>
@@ -626,9 +622,9 @@ export function EventsTab() {
                 ) : allEvents.length === 0 ? (
                     <div className="flex flex-col items-center justify-center h-full pb-16">
                         <div className="relative mb-6">
-                            <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
+                            <div className="absolute inset-0 bg-brand-main-50/5 rounded-full blur-xl" />
                             <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
-                                <Iconify.Icon icon="heroicons:clock" className="size-8 text-brand-secondary-400" />
+                                <Iconify.Icon icon="heroicons:clock" className="size-8 text-brand-main-300" />
                             </div>
                         </div>
                         <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No events recorded yet</h3>
@@ -639,15 +635,15 @@ export function EventsTab() {
                 ) : filteredEvents.length === 0 ? (
                     <div className="flex flex-col items-center justify-center h-full pb-16">
                         <div className="relative mb-6">
-                            <div className="absolute inset-0 bg-brand-secondary-500/15 rounded-full blur-lg" />
+                            <div className="absolute inset-0 bg-brand-main-50/5 rounded-full blur-lg" />
                             <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-3.5">
-                                <Iconify.Icon icon="heroicons:funnel" className="size-7 text-brand-secondary-400/70" />
+                                <Iconify.Icon icon="heroicons:funnel" className="size-7 text-brand-main-400" />
                             </div>
                         </div>
                         <h3 className="text-sm font-medium text-white light:text-brand-main-50 mb-1">No events match filters</h3>
                         <button
                             onClick={resetFilters}
-                            className="text-sm text-brand-secondary-400 hover:text-brand-secondary-300 mt-2"
+                            className="text-sm text-brand-main-50 underline underline-offset-2 decoration-[var(--es-edge-strong)] hover:decoration-current mt-2"
                         >
                             Reset filters
                         </button>
