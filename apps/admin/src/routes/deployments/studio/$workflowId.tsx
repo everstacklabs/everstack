@@ -39,9 +39,14 @@ function EditWorkflowPage() {
                     icon={TriangleAlert}
                     title="Could not load this workflow"
                     action={
-                        <Link to="/deployments/studio" className="text-sm text-brand-main-100 underline decoration-dashed decoration-[var(--es-edge-strong)] underline-offset-4 hover:text-brand-main-50">
-                            Back to workflows
-                        </Link>
+                        <div className="flex items-center gap-2">
+                            <button type="button" className={QUIET_BUTTON} onClick={() => window.location.reload()}>
+                                Reload workflow
+                            </button>
+                            <Link to="/deployments/studio" className={QUIET_BUTTON}>
+                                Back to workflows
+                            </Link>
+                        </div>
                     }
                 >
                     {error.message}
