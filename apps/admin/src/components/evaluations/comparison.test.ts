@@ -7,6 +7,8 @@ import {
 } from '@everstack/proto/everstack/datasets/v1/datasets_pb'
 import {
   allComparisonRows,
+  answerView,
+  comparisonRunIds,
   compareInputs,
   deltaText,
   measureSummary,
@@ -16,6 +18,29 @@ import {
 } from './comparison'
 
 describe('paired comparison', () => {
+  it('keeps the visible pair and chosen sort direction when sharing a comparison', () => {
+    const ids = ['baseline', 'a', 'b', 'c']
+    const active = comparisonRunIds(ids, 'baseline', 'c')
+    expect(active).toBe('baseline,c,a,b')
+    expect(comparisonRunIds(active.split(','), 'c', 'baseline')).toBe(
+      'c,baseline,a,b',
+    )
+    const measure = create(ComparisonScorerResultSchema, {
+      worse: 3,
+      better: 2,
+    })
+    expect(answerView(measure)).toEqual({ change: 'worse', sort: 'drop' })
+    expect(answerView(measure, { change: 'better' })).toEqual({
+      change: 'better',
+      sort: 'gain',
+    })
+    expect(answerView(measure, { change: 'better', sort: 'row' })).toEqual({
+      change: 'better',
+      sort: 'row',
+    })
+    expect(answerView(undefined)).toEqual({ change: 'all', sort: 'row' })
+  })
+
   it('explains a regression first, supports an explicit focus and avoids unsupported confidence claims', () => {
     const small = create(ComparisonScorerResultSchema, {
       name: 'Accuracy',

@@ -164,17 +164,50 @@ func TestPGReviewSources(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	health, _, err := eval.ReviewQuality(ctx, db, tenant, "a", "", "", 7, nil)
+	health, _, err := eval.ReviewQuality(ctx, db, tenant, "a", eval.ReviewQualityFilter{Days: 7})
 	if err != nil || len(health) != 1 || health[0].Reviewed != 2 || health[0].Comparable != 2 || health[0].Agreed != 1 || health[0].Waiting != 0 {
 		t.Fatalf("review agreement %+v, %v", health, err)
 	}
-	health, links, err := eval.ReviewQuality(ctx, db, tenant, "a", "", candidate.ID, 7, []string{"draft-itema"})
+	health, links, err := eval.ReviewQuality(ctx, db, tenant, "a", eval.ReviewQualityFilter{Days: 7, RunID: candidate.ID, ItemIDs: []string{"draft-itema"}})
 	if err != nil || len(health) != 1 || health[0].Comparable != 1 || health[0].Agreed != 1 || len(links) != 1 || links[0].QueueItemID != item.Id {
 		t.Fatalf("run agreement %+v, %+v, %v", health, links, err)
 	}
-	if hidden, links, err := eval.ReviewQuality(ctx, db, tenant, "b", "", candidate.ID, 7, []string{"draft-itema"}); err != nil || len(hidden) != 0 || len(links) != 0 {
+	if hidden, links, err := eval.ReviewQuality(ctx, db, tenant, "b", eval.ReviewQualityFilter{Days: 7, RunID: candidate.ID, ItemIDs: []string{"draft-itema"}}); err != nil || len(hidden) != 0 || len(links) != 0 {
 		t.Fatalf("leaked review %+v, %+v, %v", hidden, links, err)
 	}
+
+	t.Run("links follow the selected scorer across queues for the same answer", func(t *testing.T) {
+		second := cmd.NewCreateScoreConfigCommand(tenant, "Tone", "BOOLEAN", "", "a", "", nil, nil, nil, "", "", "", "", false, "tone", "manual", "boolean", nil, nil, nil, false, nil, nil)
+		dispatch(second)
+		tone := ann.NewCreateQueueCommand(tenant, "Tone", "", "active", "manual", []string{second.ID}, []string{"a"}, "", "a", "")
+		dispatch(tone)
+		batch := ann.NewAddItemsToQueueBatchCommand(tenant, tone.ID, []ann.BatchItem{{EvalRunItemID: "draft-itema"}}, "a", "")
+		dispatch(batch)
+		// Changing the queue's current rubric cannot rewrite which score
+		// was actually reviewed on a completed item.
+		if _, err := db.Exec(`UPDATE annotation_queues SET score_config_ids='{}' WHERE id=$1`, checks.ID); err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct{ actor, scorer, want string }{
+			{"a", cfg.ID, item.Id},
+			{"a", second.ID, batch.Items[0].ID},
+			{"a", "unrelated", ""},
+			{"b", second.ID, ""},
+		} {
+			measures, links, err := eval.ReviewQuality(ctx, db, tenant, tc.actor, eval.ReviewQualityFilter{
+				RunID: candidate.ID, ItemIDs: []string{"draft-itema"}, Days: 7, LinkScorerID: tc.scorer,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.actor == "a" && len(measures) != 2 {
+				t.Fatalf("link filter changed aggregates: %+v", measures)
+			}
+			if tc.want == "" && len(links) != 0 || tc.want != "" && (len(links) != 1 || links[0].QueueItemID != tc.want) {
+				t.Errorf("actor %s scorer %s: got %+v, want item %q", tc.actor, tc.scorer, links, tc.want)
+			}
+		}
+	})
 
 	t.Run("scored choices use the rubric saved with each answer", func(t *testing.T) {
 		// The current definition no longer agrees with the older score mapping.
@@ -213,7 +246,7 @@ func TestPGReviewSources(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		health, _, err := eval.ReviewQuality(ctx, db, tenant, "a", "", "", 7, nil)
+		health, _, err := eval.ReviewQuality(ctx, db, tenant, "a", eval.ReviewQualityFilter{Days: 7})
 		if err != nil {
 			t.Fatal(err)
 		}

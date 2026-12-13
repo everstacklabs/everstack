@@ -93,11 +93,17 @@ func (s *EvalServer) GetReviewQuality(ctx context.Context, req *connect.Request[
 	if len(m.ItemIds) > 500 || len(m.ItemIds) > 0 && m.RunId == "" || m.RunId != "" && m.EvaluationId != "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("select one evaluation or one run with up to 500 responses"))
 	}
+	if m.LinkScorerId != "" && len(m.ItemIds) == 0 {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("select a response to find a scorer review"))
+	}
 	days, err := qualityDays(m.Days)
 	if err != nil {
 		return nil, err
 	}
-	data, links, err := eval.ReviewQuality(ctx, db, tenant, actor, m.EvaluationId, m.RunId, days, m.ItemIds)
+	data, links, err := eval.ReviewQuality(ctx, db, tenant, actor, eval.ReviewQualityFilter{
+		EvaluationID: m.EvaluationId, RunID: m.RunId, Days: days,
+		ItemIDs: m.ItemIds, LinkScorerID: m.LinkScorerId,
+	})
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, errors.New("could not read review progress"))
 	}

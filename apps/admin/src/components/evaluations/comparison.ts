@@ -16,6 +16,29 @@ export type Report = CompareEvalRunsResponse
 export type Measure = ComparisonScorerResult
 export type Pair = ComparisonRow
 
+// The first two IDs in a comparison link are the visible pair. Keep other
+// selected candidates available for switching after a reload or a swap.
+export function comparisonRunIds(ids: string[], first: string, second: string) {
+  return Array.from(new Set([first, second, ...ids])).join(',')
+}
+
+export type ComparisonView = {
+  change?: ComparisonChange
+  sort?: ComparisonOrder
+}
+export function answerView(
+  measure: Measure | undefined,
+  view: ComparisonView = {},
+) {
+  const change =
+    view.change ??
+    (measure?.worse ? 'worse' : measure?.better ? 'better' : 'all')
+  const sort =
+    view.sort ??
+    (change === 'worse' ? 'drop' : change === 'better' ? 'gain' : 'row')
+  return { change, sort }
+}
+
 export function runName(r: EvalRun) {
   return r.runNumber ? `Run ${r.runNumber}` : `Run ${r.id.slice(0, 6)}`
 }

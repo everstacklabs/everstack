@@ -6,12 +6,12 @@ import { cn } from '@everstack/utils/functions/cn'
 import { Plus } from 'lucide-react'
 import { usePermissions } from '@/hooks/auth'
 import {
+  activeReviewQueues,
   useAnnotationQueues,
   usePopulateFromSource,
   type QualitySelection,
 } from '@/hooks/evaluations/use-annotations'
 import { QUIET_BUTTON } from '@/components/layout/shell/toolbar-controls'
-import { QueueStatus } from '@/server/annotations'
 import { replayMask } from '@/lib/replay-privacy'
 
 // Select by IDs on the server. Opening a menu never claims work, and adding
@@ -31,14 +31,7 @@ export function SendForReview({
   const send = usePopulateFromSource()
   const navigate = useNavigate()
   const scorerId = selection.scorerId ?? ''
-  const queues =
-    query.data
-      ?.filter((q) => q.status === QueueStatus.ACTIVE)
-      .sort(
-        (a, b) =>
-          Number(b.scoreConfigIds.includes(scorerId)) -
-          Number(a.scoreConfigIds.includes(scorerId)),
-      ) ?? []
+  const queues = activeReviewQueues(query.data, scorerId)
   const search =
     'comparisonId' in selection
       ? { comparison: selection.comparisonId, scorer: selection.scorerId }

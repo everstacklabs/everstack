@@ -20,13 +20,14 @@ import { diffText } from '@/utils/text-diff'
 import { ReviewAction } from './eval-item-sheet'
 import { Picker } from './definition-fields'
 import {
+  answerView,
   deltaText,
   meanText,
   pairNames,
   responseText,
   runName,
   type ComparisonChange,
-  type ComparisonOrder,
+  type ComparisonView,
   type Measure,
   type Pair,
   type Report,
@@ -85,12 +86,18 @@ export function AnswerDiff({
 export function ComparisonRows({
   report,
   focus,
-  onFocus,
+  onView,
+  view,
+  term,
+  setTerm,
   headerAction,
 }: {
   report: Report
   focus?: Measure
-  onFocus: (m: Measure) => void
+  onView: (m?: Measure, view?: ComparisonView) => void
+  view: ComparisonView
+  term: string
+  setTerm: (term: string) => void
   headerAction?: ReactNode
 }) {
   const {
@@ -99,13 +106,7 @@ export function ComparisonRows({
     scorerResults: measures,
   } = report
   const [before, after] = pairNames(a, b)
-  const [term, setTerm] = useState('')
-  const [change, setChange] = useState<ComparisonChange>(
-    focus?.worse ? 'worse' : focus?.better ? 'better' : 'all',
-  )
-  const [order, setOrder] = useState<ComparisonOrder>(
-    change === 'worse' ? 'drop' : change === 'better' ? 'gain' : 'row',
-  )
+  const { change, sort: order } = answerView(focus, view)
   const [expanded, setExpanded] = useState<string | null>()
   const page = useComparisonPages(comparisonId, {
     limit: 20,
@@ -146,9 +147,8 @@ export function ComparisonRows({
   const focused = focus ? measures.indexOf(focus) : -1
   const selected = expanded === undefined ? rows[0]?.candidateItemId : expanded
   const reset = () => {
-    setChange('all')
+    onView(focus, { change: 'all', sort: 'row' })
     setTerm('')
-    setOrder('row')
     setExpanded(undefined)
   }
   const columns = 5 + measures.length
@@ -168,10 +168,7 @@ export function ComparisonRows({
           tabs={tabs}
           className="max-w-full"
           onChange={(next) => {
-            setChange(next)
-            setOrder(
-              next === 'worse' ? 'drop' : next === 'better' ? 'gain' : 'row',
-            )
+            onView(focus, { change: next })
             setExpanded(undefined)
           }}
         />
@@ -196,10 +193,11 @@ export function ComparisonRows({
                 const [direction, index] = id.split('-')
                 if (direction === 'drop' || direction === 'gain') {
                   const m = measures[Number(index)]
-                  if (m !== focus) onFocus(m)
-                  setChange(direction === 'drop' ? 'worse' : 'better')
-                  setOrder(direction)
-                } else setOrder('row')
+                  onView(m, {
+                    change: direction === 'drop' ? 'worse' : 'better',
+                    sort: direction,
+                  })
+                } else onView(focus, { change, sort: 'row' })
                 setExpanded(undefined)
               }}
             />
@@ -274,7 +272,7 @@ export function ComparisonRows({
                       )}
                       type="button"
                       aria-pressed={m === focus}
-                      onClick={() => onFocus(m)}
+                      onClick={() => onView(m)}
                     >
                       {m.name}
                     </button>
@@ -483,11 +481,13 @@ function ExpandedAnswer({
   b: string
 }) {
   const { can } = usePermissions()
-  const queue = useReviewQuality({
+  const review = useReviewQuality({
     runId: b,
     itemIds: [row.candidateItemId],
+    linkScorerId: measure?.scorerId,
     days: 30,
-  }).data?.links[0]
+  })
+  const queue = review.data?.links[0]
   const trace = useRequestTrace(
     row.candidateTraceId ? undefined : row.candidateCorrelationId,
     row.candidateUpdatedAt
@@ -578,9 +578,13 @@ function ExpandedAnswer({
             Open in review
           </Link>
         ) : (
+          !review.isPending &&
           can('resource:edit') &&
           row.candidateStatus === 'completed' && (
-            <ReviewAction exampleId={row.candidateItemId} />
+            <ReviewAction
+              exampleId={row.candidateItemId}
+              scorerId={measure?.scorerId}
+            />
           )
         )}
         {traceId && (

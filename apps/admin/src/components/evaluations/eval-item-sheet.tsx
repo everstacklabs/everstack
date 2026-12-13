@@ -6,6 +6,7 @@ import { toast } from '@everstack/ui/components'
 import { cn } from '@everstack/utils/functions/cn'
 import { usePermissions } from '@/hooks/auth'
 import {
+  activeReviewQueues,
   useAnnotationQueues,
   useAddItemToQueue,
 } from '@/hooks/evaluations/use-annotations'
@@ -28,14 +29,17 @@ const caption = 'text-xs font-medium text-brand-main-300'
 export function ReviewAction({
   traceId,
   exampleId,
+  scorerId,
 }: {
   traceId?: string
   exampleId?: string
+  scorerId?: string
 }) {
   const { can } = usePermissions()
-  const queues = useAnnotationQueues()
-  const add = useAddItemToQueue()
   const [open, setOpen] = useState(false)
+  const queues = useAnnotationQueues(open)
+  const active = activeReviewQueues(queues.data, scorerId)
+  const add = useAddItemToQueue()
   return (
     <ui.Popover open={open} onOpenChange={setOpen}>
       <ui.PopoverTrigger asChild>
@@ -55,44 +59,46 @@ export function ReviewAction({
             Retry loading queues
           </button>
         ) : (
-          queues.data
-            ?.filter((q) => q.status === 1)
-            .map((q) => (
-              <button
-                type="button"
-                key={q.id}
-                className={cn(QUIET_BUTTON, 'w-full')}
-                disabled={add.isPending}
-                onClick={() =>
-                  add.mutate(
-                    { queueId: q.id, traceId, evalRunItemId: exampleId },
-                    {
-                      onSuccess: () => {
-                        setOpen(false)
-                        toast.success('Added to review')
-                      },
-                      onError: (err) => toast.error(err.message),
+          active.map((q) => (
+            <button
+              type="button"
+              key={q.id}
+              className={cn(QUIET_BUTTON, 'w-full')}
+              disabled={add.isPending}
+              onClick={() =>
+                add.mutate(
+                  { queueId: q.id, traceId, evalRunItemId: exampleId },
+                  {
+                    onSuccess: () => {
+                      setOpen(false)
+                      toast.success('Added to review')
                     },
-                  )
-                }
-              >
-                <span className="truncate">{q.name}</span>
-              </button>
-            ))
+                    onError: (err) => toast.error(err.message),
+                  },
+                )
+              }
+            >
+              <span className="truncate">{q.name}</span>
+              {scorerId && q.scoreConfigIds.includes(scorerId) && (
+                <span className="ml-auto shrink-0 text-xs text-brand-main-300">
+                  Same measure
+                </span>
+              )}
+            </button>
+          ))
         )}
         {can('resource:create') && (
           <Link
             to="/evaluations/annotation-queues/new"
-            search={{ example: exampleId, trace: traceId }}
+            search={{ example: exampleId, trace: traceId, scorer: scorerId }}
             className={QUIET_BUTTON}
           >
             Create a queue
           </Link>
         )}
-        {!can('resource:create') &&
-          !queues.data?.some((q) => q.status === 1) && (
-            <p className="p-2">No active queues available</p>
-          )}
+        {!can('resource:create') && queues.isSuccess && !active.length && (
+          <p className="p-2">No active queues available</p>
+        )}
       </ui.PopoverContent>
     </ui.Popover>
   )
@@ -201,6 +207,10 @@ export function EvalItemSheet({
             >
               Example · {item.status}
             </SheetTitle>
+            <ui.SheetDescription className="sr-only">
+              Inspect the input, response and scores. Use the previous and next
+              buttons to move between examples.
+            </ui.SheetDescription>
           </div>
         </SheetHeader>
         <div className="flex flex-wrap items-center justify-between gap-1 border-b border-[var(--es-edge)] px-4 py-2">

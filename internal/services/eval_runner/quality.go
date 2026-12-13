@@ -192,12 +192,20 @@ type ReviewLink struct {
 	QueueItemID string `db:"id"`
 }
 
+type ReviewQualityFilter struct {
+	EvaluationID string
+	RunID        string
+	Days         int
+	ItemIDs      []string
+	LinkScorerID string
+}
+
 // Use the review queue ACL before computing counts or resolving grade links.
 // A human score is comparable only to the very same scorer on the very same
 // answer. Numeric agreement uses the threshold saved at execution, if any.
 // Otherwise use exact equality. Live traces without a linked grade remain
 // reviews and never contribute to the agreement denominator.
-func ReviewQuality(ctx context.Context, db *sqlx.DB, tenant, actor, evaluation, run string, days int, ids []string) ([]ReviewMeasure, []ReviewLink, error) {
+func ReviewQuality(ctx context.Context, db *sqlx.DB, tenant, actor string, filter ReviewQualityFilter) ([]ReviewMeasure, []ReviewLink, error) {
 	var measures []ReviewMeasure
 	var links []ReviewLink
 	err := db.SelectContext(ctx, &measures, `
@@ -253,17 +261,21 @@ SELECT queue_id,queue_name,scorer_id, count(*) FILTER(WHERE waiting) AS waiting,
        count(agreement) AS comparable,count(*) FILTER(WHERE agreement) AS agreed,
        COALESCE((array_agg(id ORDER BY (assigned_to=$2) DESC,priority DESC,created_at,id)
           FILTER(WHERE waiting AND (assigned_to='' OR assigned_to=$2)))[1],'') AS next_item_id
-FROM matched GROUP BY queue_id,queue_name,scorer_id ORDER BY waiting DESC,queue_id,scorer_id`, tenant, actor, evaluation, run, days)
+FROM matched GROUP BY queue_id,queue_name,scorer_id ORDER BY waiting DESC,queue_id,scorer_id`, tenant, actor, filter.EvaluationID, filter.RunID, filter.Days)
 	if err != nil {
 		return nil, nil, err
 	}
-	if run != "" && len(ids) > 0 {
+	if filter.RunID != "" && len(filter.ItemIDs) > 0 {
 		err = db.SelectContext(ctx, &links, `SELECT DISTINCT ON (i.eval_run_item_id) i.eval_run_item_id,i.queue_id,i.id
             FROM annotation_queue_items i JOIN annotation_queues q ON q.tenant_id=i.tenant_id AND q.id=i.queue_id
             WHERE i.tenant_id=$1 AND (COALESCE(cardinality(q.annotators),0)=0 OR ($2<>'' AND $2=ANY(q.annotators)))
               AND i.eval_run_id=$3 AND i.eval_run_item_id=ANY($4::text[])
+              AND ($5='' OR CASE WHEN i.status='completed' THEN EXISTS (
+                  SELECT 1 FROM annotation_item_scores g
+                  WHERE g.tenant_id=i.tenant_id AND g.queue_item_id=i.id AND g.score_config_id=$5
+              ) ELSE $5=ANY(q.score_config_ids) END)
             ORDER BY i.eval_run_item_id,(q.status='active') DESC,(i.assigned_to=$2) DESC,i.updated_at DESC,i.id`,
-			tenant, actor, run, pq.Array(ids))
+			tenant, actor, filter.RunID, pq.Array(filter.ItemIDs), filter.LinkScorerID)
 	}
 	return measures, links, err
 }

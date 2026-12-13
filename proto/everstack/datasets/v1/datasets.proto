@@ -1224,6 +1224,9 @@ message GetReviewQualityRequest {
   // With a run, also find visible queue links for this page of answers.
   string run_id = 3;
   repeated string item_ids = 4;
+  // If set, only link to reviews for this scorer. Does not filter the
+  // aggregate measures. An answer may be in several queues at once.
+  string link_scorer_id = 5;
 }
 
 message ReviewMeasure {

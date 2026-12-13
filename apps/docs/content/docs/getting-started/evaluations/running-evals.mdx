@@ -25,8 +25,15 @@ destructive retries.
 ## Compare against a baseline
 
 Choose a completed, representative run as the baseline. Future checks for
-that evaluation compare with it. You can also pick two runs and swap their
-order. Confirm the direction before interpreting the signs.
+that evaluation compare with it. For a one-off comparison, open **All runs**
+and choose **Compare**. Find runs by evaluation, dataset, model or prompt.
+Select the reference first, then the candidate. You can swap them without
+changing the saved baseline.
+
+Select more runs to switch candidates in the same view. The comparison
+link keeps the visible pair first, along with the selected scorer ID,
+change filter and sort order. Text entered in **Search rows** stays local
+to the view. Export includes all paired examples, even with a filter active.
 
 - **Coverage** shows how many rows could be paired. Runs on the same dataset match by example ID. Across datasets, comparison uses input hashes when both runs have complete hashes.
 - **Change** is the candidate score minus the baseline score on comparable rows. A change from 80% to 85% is five percentage points. A minimum can fail even when the score improves.
@@ -36,8 +43,11 @@ order. Confirm the direction before interpreting the signs.
 Choose a measure and filter to **Got worse**. Expand an example to inspect
 the changed text and the scorer's explanation. Check the prompt diff,
 model, dataset version and scorer changes before attributing a cause.
-[Review](/getting-started/evaluations/annotations) disputed answers or
-[open the affected rows in Playground](/getting-started/evaluations/playground).
+If the answer is already in [review](/getting-started/evaluations/annotations),
+**Open in review** follows the selected measure. For example, an answer queued
+for both correctness and tone opens the correctness grade when you select
+correctness. **Send to review** shows queues for that measure first. You can
+also [open the affected rows in Playground](/getting-started/evaluations/playground).
 Select a new baseline only after checking results on the full dataset.
 
 ## Schedule a run

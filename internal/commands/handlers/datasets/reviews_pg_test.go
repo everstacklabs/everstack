@@ -91,11 +91,11 @@ func TestPGReviewAssignmentAndCorrections(t *testing.T) {
 	if err := submit("a", 1, 4.0, "None"); !errors.Is(err, database.ErrReviewConflict) {
 		t.Fatalf("stale grade: %v", err)
 	}
-	health, _, err := eval.ReviewQuality(ctx, s.db, tenant, "a", "", "", 7, nil)
+	health, _, err := eval.ReviewQuality(ctx, s.db, tenant, "a", eval.ReviewQualityFilter{Days: 7})
 	if err != nil || len(health) != 3 || health[0].Reviewed != 1 || health[0].Waiting != 2 || health[0].NextItemID == "" || health[0].Comparable != 0 {
 		t.Fatalf("review health %+v %v", health, err)
 	}
-	if rows, _, err := eval.ReviewQuality(ctx, s.db, tenant, "other", "", "", 7, nil); err != nil || len(rows) > 0 {
+	if rows, _, err := eval.ReviewQuality(ctx, s.db, tenant, "other", eval.ReviewQualityFilter{Days: 7}); err != nil || len(rows) > 0 {
 		t.Fatalf("unassigned review health %v %v", rows, err)
 	}
 	// Re-deliver an older event after both synchronous writes.

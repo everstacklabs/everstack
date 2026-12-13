@@ -15,6 +15,7 @@ import {
   skipItem,
   type UpdateQueueParams,
   type CreateQueueResponse,
+  QueueStatus,
   type QueueItemStatus,
   listQueueItems,
   getQueueStats,
@@ -36,6 +37,21 @@ const QUEUES_KEY = ['annotation-queues']
 const QUEUE_ITEMS_KEY = ['annotation-queue-items']
 const NEXT_ITEM_KEY = ['review-item']
 const QUEUE_STATS_KEY = ['annotation-queue-stats']
+
+// Keep the same measure first for both one-row and batch review without
+// mutating the organization-wide cached list.
+export function activeReviewQueues(
+  queues: AnnotationQueue[] = [],
+  scorerId = '',
+) {
+  const active = queues.filter((q) => q.status === QueueStatus.ACTIVE)
+  if (!scorerId) return active
+  return active.sort(
+    (a, b) =>
+      Number(b.scoreConfigIds.includes(scorerId)) -
+      Number(a.scoreConfigIds.includes(scorerId)),
+  )
+}
 
 export function useAnnotationQueues(
   enabled = true,

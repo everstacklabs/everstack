@@ -33,6 +33,9 @@ import { ComparisonSummary } from '@/components/evaluations/comparison-summary'
 import {
   allComparisonRows,
   compareInputs,
+  comparisonRunIds,
+  type ComparisonView,
+  type Measure,
   primaryMeasure,
   runName,
   type Report,
@@ -42,6 +45,11 @@ import { Picker } from '@/components/evaluations/definition-fields'
 const compareSearchSchema = z.object({
   runs: z.string().optional(),
   measure: z.string().optional(),
+  change: z
+    .enum(['worse', 'better', 'unchanged', 'unscored', 'all'])
+    .optional()
+    .catch(undefined),
+  sort: z.enum(['drop', 'gain', 'row']).optional().catch(undefined),
 })
 export const Route = createFileRoute('/evaluations/runs_/compare')({
   component: () => (
@@ -81,29 +89,42 @@ function ComparePage() {
         </ListEmpty>
       </>
     )
-  return (
-    <Comparison key={ids.join(',')} ids={ids} initialMeasure={search.measure} />
-  )
+  return <Comparison key={ids.join(',')} ids={ids} />
 }
 
-function Comparison({
-  ids,
-  initialMeasure,
-}: {
-  ids: string[]
-  initialMeasure?: string
-}) {
-  const [first, setFirst] = useState(ids[0])
-  const [second, setSecond] = useState(ids[1])
+function Comparison({ ids }: { ids: string[] }) {
+  const search = Route.useSearch()
+  const navigate = Route.useNavigate()
+  const [first, second] = ids
   const query = useCompareEvalRuns([first, second], { persist: true })
-  const [selected, setSelected] = useState<string>()
   const [diff, setDiff] = useState(false)
+  const [legacyMeasure, setLegacyMeasure] = useState<string>()
+  const [term, setTerm] = useState('')
   const report = query.data
   const a = report?.evalRuns[0],
     b = report?.evalRuns[1]
   const focus =
-    report?.scorerResults.find((s) => s.name === selected) ??
-    primaryMeasure(report?.scorerResults ?? [], initialMeasure)
+    (!search.measure && legacyMeasure
+      ? report?.scorerResults.find((s) => s.name === legacyMeasure)
+      : undefined) ??
+    primaryMeasure(report?.scorerResults ?? [], search.measure)
+  const pairSearch = (earlier: string, candidate: string) => ({
+    runs: comparisonRunIds(ids, earlier, candidate),
+    measure: focus?.scorerId || undefined,
+  })
+  // Keep user-entered text local. Only stable IDs and filter values belong in shared links.
+  const onView = (measure?: Measure, view: ComparisonView = {}) => {
+    setLegacyMeasure(measure?.scorerId ? undefined : measure?.name)
+    void navigate({
+      search: {
+        runs: ids.join(','),
+        measure: measure?.scorerId || undefined,
+        ...view,
+      },
+      replace: true,
+      resetScroll: false,
+    })
+  }
   const sameEvaluation = b?.evaluationId && b.evaluationId === a?.evaluationId
   const title =
     a && b
@@ -117,14 +138,6 @@ function Comparison({
   const active = report?.evalRuns.some(
     (r) => r.status === 'pending' || r.status === 'running',
   )
-  const swapSearch = {
-    runs: [
-      second,
-      first,
-      ...ids.filter((id) => id !== first && id !== second),
-    ].join(','),
-    measure: focus?.scorerId || undefined,
-  }
   return (
     <div className="@container flex h-full min-w-0 flex-col text-[13px] text-brand-main-100">
       <PageToolbar>
@@ -146,7 +159,7 @@ function Comparison({
         <Link
           className={QUIET_BUTTON}
           to="/evaluations/runs/compare"
-          search={swapSearch}
+          search={pairSearch(second, first)}
         >
           <ArrowLeftRight />
           <span className="max-md:sr-only">Swap</span>
@@ -177,8 +190,8 @@ function Comparison({
             ids={ids}
             a={first}
             b={second}
-            onFirst={setFirst}
-            onSecond={setSecond}
+            onFirst={(id) => void navigate({ search: pairSearch(id, second) })}
+            onSecond={(id) => void navigate({ search: pairSearch(first, id) })}
           />
         )}
         {query.isPending ? (
@@ -225,14 +238,17 @@ function Comparison({
               report={report}
               focus={focus}
               onDiff={() => setDiff(true)}
-              onFocus={(s) => setSelected(s.name)}
+              onFocus={onView}
             />
             {report.comparisonId ? (
               <ComparisonRows
                 key={report.comparisonId + '-' + focus?.name}
                 report={report}
                 focus={focus}
-                onFocus={(s) => setSelected(s.name)}
+                view={search}
+                onView={onView}
+                term={term}
+                setTerm={setTerm}
               />
             ) : (
               <p className="p-4">

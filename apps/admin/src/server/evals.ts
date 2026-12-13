@@ -681,7 +681,11 @@ export function getTrafficQuality(query: QualityQuery, signal?: AbortSignal) {
     { signal },
   )
 }
-export type ReviewQuery = QualityQuery & { runId?: string; itemIds?: string[] }
+export type ReviewQuery = QualityQuery & {
+  runId?: string
+  itemIds?: string[]
+  linkScorerId?: string
+}
 export function getReviewQuality(query: ReviewQuery, signal?: AbortSignal) {
   return evalClient.getReviewQuality(
     create(GetReviewQualityRequestSchema, query),

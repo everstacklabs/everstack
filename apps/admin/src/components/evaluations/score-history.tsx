@@ -266,7 +266,7 @@ function EvidenceRows({
                 <RelativeTime value={row.recordedAt} />
               </span>
               {source === 'traffic' && can('resource:edit') && (
-                <ReviewAction traceId={row.itemId} />
+                <ReviewAction traceId={row.itemId} scorerId={row.scorerId} />
               )}
             </li>
           )
