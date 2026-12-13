@@ -85,8 +85,7 @@ func (s *Service) ready(ctx context.Context, j job, id string) bool {
 	return s.probe(ctx, id, Deployment{URL: previewurl.SubdomainURL(s.Domain, j.Label), Port: j.Config.Port, HealthPath: j.Config.Health}) == nil
 }
 
-// All git, build and app commands run as the guest sandbox user. Only the
-// guest's service manager sees the launch request. The gateway never shells out.
+// The build and start commands run as the guest sandbox user.
 func (s *Service) launch(ctx context.Context, j *job, id string) string {
 	cfg := j.Config
 	unit := "evs-release-" + j.Key + ".service"

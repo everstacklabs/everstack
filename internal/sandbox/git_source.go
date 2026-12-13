@@ -132,12 +132,23 @@ func (m *SandboxManager) ValidateGitImport(ctx context.Context, tenantID string,
 	return err
 }
 
-const gitNetworking = `
-header=${EVS_GIT_HTTP_HEADER-}
-unset EVS_GIT_HTTP_HEADER GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_TEMPLATE_DIR
+const gitEnvironment = `
+unset GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_TEMPLATE_DIR
 unset GIT_TRACE GIT_TRACE_PACKET GIT_TRACE_CURL GIT_CURL_VERBOSE GIT_TRACE2 GIT_TRACE2_EVENT GIT_TRACE2_PERF
 export PATH=/usr/bin:/bin
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/bin/false
+`
+
+const anonymousGit = gitEnvironment + `
+github_git() {
+  git -c http.followRedirects=false -c credential.helper= "$@"
+}
+`
+
+// This script is used only by host-side processes.
+const gitNetworking = gitEnvironment + `
+header=${EVS_GIT_HTTP_HEADER-}
+unset EVS_GIT_HTTP_HEADER
 github_git() {
   if [ -n "$header" ]; then
     GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.$url.extraHeader" GIT_CONFIG_VALUE_0="$header" \
@@ -148,31 +159,32 @@ github_git() {
 }
 `
 
-func gitExecRequest(access *github.RepositoryAccess, timeout time.Duration, script string, args ...string) ExecRequest {
-	command := append([]string{"runuser", "-p", "-u", "sandbox", "--", "/bin/sh", "-ec", script, "git-source"}, args...)
-	req := ExecRequest{Command: command, WorkDir: "/workspace", Timeout: timeout, MaxOutputBytes: 8192, SilentLog: true, gitAccess: access}
-	if access != nil {
-		req.Env = map[string]string{"EVS_GIT_HTTP_HEADER": access.HTTPHeader()}
-	}
-	return req
+func gitExecRequest(script string, args ...string) ExecRequest {
+	command := append([]string{"runuser", "-u", "sandbox", "--", "/bin/sh", "-ec", script, "git-source"}, args...)
+	return ExecRequest{Command: command, WorkDir: "/workspace", Timeout: 90 * time.Second, MaxOutputBytes: 8192, SilentLog: true}
 }
 
-// GitHubReleaseCheckout initializes a clean checkout so pre-existing local Git
-// config cannot influence an authenticated fetch.
-func GitHubReleaseCheckout(access *github.RepositoryAccess, dir, url, ref string) ExecRequest {
-	return gitExecRequest(access, 90*time.Second, gitNetworking+`
+const gitFetch = `
+fetch_release() {
+  url=$1
+  ref=$2
+  git init -q --template=
+  github_git fetch -q --depth=1 -- "$url" "$ref"
+  unset header
+  git checkout -q --detach FETCH_HEAD
+}
+`
+
+// GitHubReleaseCheckout initializes a clean anonymous checkout.
+func GitHubReleaseCheckout(dir, url, ref string) ExecRequest {
+	return gitExecRequest(anonymousGit+gitFetch+`
 dir=$1
-url=$2
-ref=$3
 parent=$(dirname "$dir")
 mkdir -p -- "$parent"
 tmp=$(mktemp -d "$parent/.checkout.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 cd "$tmp"
-git init -q --template=
-github_git fetch -q --depth=1 -- "$url" "$ref"
-unset header
-git checkout -q --detach FETCH_HEAD
+fetch_release "$2" "$3"
 rm -rf -- "$dir"
 cd /workspace
 mv -T -- "$tmp" "$dir"
@@ -181,26 +193,10 @@ git -C "$dir" rev-parse HEAD`, dir, url, ref)
 
 // execWithGitCredentialGuard is shared by caller-supplied exec and Git import.
 func (m *SandboxManager) execWithGitCredentialGuard(ctx context.Context, id string, req ExecRequest) (*ExecResult, error) {
-	_, hasGitHeader := req.Env["EVS_GIT_HTTP_HEADER"]
-	if (req.gitAccess != nil || hasGitHeader) && !SupportsGuestGitCheckout(m.BackendName()) {
+	if _, hasGitHeader := req.Env["EVS_GIT_HTTP_HEADER"]; hasGitHeader && !SupportsGuestGitCheckout(m.BackendName()) {
 		return nil, ErrUnsupportedBackend
 	}
-	return req.ScrubGitExec(m.backend.Exec(ctx, id, req))
-}
-
-// ScrubGitExec removes credentials from the results before recording a guest
-// command or exposing its output to a caller.
-func (req ExecRequest) ScrubGitExec(result *ExecResult, err error) (*ExecResult, error) {
-	if req.gitAccess == nil {
-		return result, err
-	}
-	if err != nil || result == nil {
-		return nil, errors.New("authenticated Git command could not be executed")
-	}
-	sanitized := *result
-	sanitized.Stdout = req.gitAccess.Redact(result.Stdout)
-	sanitized.Stderr = req.gitAccess.Redact(result.Stderr)
-	return &sanitized, nil
+	return m.backend.Exec(ctx, id, req)
 }
 
 func gitCommandResult(result *ExecResult, err error) (string, error) {
@@ -236,19 +232,25 @@ func SupportsGuestGitCheckout(backend string) bool {
 	return backend == "firecracker" || backend == "firecracker-agent"
 }
 
-func guestGitCloneRequest(access *github.RepositoryAccess, url, branch string, maxMB int) ExecRequest {
-	return gitExecRequest(access, 90*time.Second, gitNetworking+gitCloneScript+`
+const readExistingGitImport = `
+existing_import() {
+  if [ -e /workspace/repo ] || [ -L /workspace/repo ]; then
+    test "$(git -C /workspace/repo config --local --get remote.origin.url)" = "$1"
+    if [ -n "$2" ]; then
+      test "$(git -C /workspace/repo symbolic-ref --short HEAD)" = "$2"
+    fi
+    git -C /workspace/repo rev-parse HEAD
+    exit 0
+  fi
+}
+`
+
+func guestGitCloneRequest(url, branch string, maxMB int) ExecRequest {
+	return gitExecRequest(anonymousGit+gitCloneScript+readExistingGitImport+`
+existing_import "$1" "$2"
 tmp=$(mktemp -d /workspace/.evs-git-import.XXXXXXXX)
 trap 'rm -rf -- "$tmp"' EXIT
 cd "$tmp"
-if [ -e /workspace/repo ] || [ -L /workspace/repo ]; then
-  test "$(git -C /workspace/repo config --local --get remote.origin.url)" = "$1"
-  if [ -n "$2" ]; then
-    test "$(git -C /workspace/repo symbolic-ref --short HEAD)" = "$2"
-  fi
-  git -C /workspace/repo rev-parse HEAD
-  exit 0
-fi
 clone_repo "$tmp/repo" "$1" "$2"
 size=$(du -sb "$tmp/repo")
 size=${size%%[!0-9]*}
@@ -270,7 +272,17 @@ func (m *SandboxManager) cloneRepoInGuest(ctx context.Context, id string, config
 		return "", err
 	}
 	defer access.Close(ctx)
-	req := guestGitCloneRequest(access, url, config.GitBranch, envInt("EVS_SANDBOX_GIT_MAX_REPO_MB", 500))
+	if access != nil {
+		req := gitExecRequest(gitEnvironment+readExistingGitImport+`
+existing_import "$1" "$2"
+printf '%s' missing`, url, config.GitBranch)
+		result, err := m.execWithGitCredentialGuard(ctx, id, req)
+		if err != nil || result == nil || result.ExitCode != 0 || result.TimedOut || result.Stdout != "missing" {
+			return gitCommandResult(result, err)
+		}
+		return m.copyAuthenticatedCheckout(ctx, id, "/workspace/repo", url, config.GitBranch, access, false)
+	}
+	req := guestGitCloneRequest(url, config.GitBranch, envInt("EVS_SANDBOX_GIT_MAX_REPO_MB", 500))
 	result, err := m.execWithGitCredentialGuard(ctx, id, req)
 	return gitCommandResult(result, err)
 }

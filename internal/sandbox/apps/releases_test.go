@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/everstacklabs/everstack/internal/github"
 	"github.com/everstacklabs/everstack/internal/lib/pgscratch"
 	lifecycle "github.com/everstacklabs/everstack/internal/orchestrator/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox"
@@ -19,11 +20,12 @@ import (
 )
 
 type guest struct {
-	address           string
-	commands          []string
-	failBuild, paused bool
-	broken            map[string]bool
-	units             map[string]bool
+	address                string
+	commands               []string
+	failBuild, paused      bool
+	broken                 map[string]bool
+	units                  map[string]bool
+	authenticatedCheckouts int
 }
 
 const sha = "12abcd3412abcd3412abcd3412abcd3412abcd34"
@@ -43,6 +45,13 @@ func (g *guest) RequireSandboxBilling(string) error {
 func (g *guest) ConcurrentSandboxLimit(string) int { return 10 }
 func (g *guest) ConcurrencyScope(context.Context, string) sandbox.TenantScope {
 	return sandbox.SingleTenantScope("t")
+}
+func (g *guest) CheckoutAuthenticatedGitHubRelease(_ context.Context, _, _, _, _ string, access *github.RepositoryAccess) (string, error) {
+	if access == nil {
+		return "", errors.New("missing checkout credentials")
+	}
+	g.authenticatedCheckouts++
+	return sha, nil
 }
 func (g *guest) ExecBySandboxID(_ context.Context, id string, req sandbox.ExecRequest) (*sandbox.ExecResult, error) {
 	args := strings.Join(req.Command, " ")

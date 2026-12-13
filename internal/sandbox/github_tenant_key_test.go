@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -20,7 +19,6 @@ import (
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/everstacklabs/everstack/internal/github"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
-	"github.com/everstacklabs/everstack/internal/sandbox/loghistory"
 	"github.com/everstacklabs/everstack/pkg/tenant"
 	"github.com/jmoiron/sqlx"
 )
@@ -169,31 +167,13 @@ func TestSandboxGitRepositoryScopesTenantAndCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pub := guestGitCloneRequest(nil, url, "", 500)
-	priv := guestGitCloneRequest(access, url, "main", 500)
+	pub := guestGitCloneRequest(url, "", 500)
 	if pub.Env != nil || !pub.SilentLog || !strings.Contains(strings.Join(pub.Command, " "), "/workspace/repo") ||
 		pub.Command[len(pub.Command)-3] != url || pub.Command[len(pub.Command)-2] != "" {
 		t.Fatalf("bad public Firecracker clone command: %q", pub.Command)
 	}
-	for _, req := range []ExecRequest{priv, GitHubReleaseCheckout(access, "/workspace/release", url, "main")} {
-		args := strings.Join(req.Command, " ")
-		header := req.Env["EVS_GIT_HTTP_HEADER"]
-		if header == "" || strings.Contains(args, token) || strings.Contains(args, header) || !req.SilentLog {
-			t.Fatal("credential appeared in recorded arguments or enabled output logging")
-		}
-		result, err := req.ScrubGitExec(&ExecResult{Stdout: token, Stderr: header}, nil)
-		if err != nil || result.Stdout != "[REDACTED]" || result.Stderr != "[REDACTED]" {
-			t.Fatal("credential remained in captured output")
-		}
-		if _, err = req.ScrubGitExec(nil, fmt.Errorf("exec echoed %s", token)); err == nil || strings.Contains(err.Error(), token) {
-			t.Fatal("credential remained in recorded execution error")
-		}
-	}
-	if want := "main"; priv.Command[len(priv.Command)-2] != want || priv.Command[len(priv.Command)-3] != url {
-		t.Fatalf("bad private Firecracker repo or branch: %q", priv.Command)
-	}
-	t.Run("recorded exec events and history", func(t *testing.T) {
-		assertGitExecLogs(t, GitHubReleaseCheckout(access, "/workspace/release", url, "main"), token)
+	t.Run("gateway checkout transfers only the tree", func(t *testing.T) {
+		assertHostGitTransfer(t, access, token)
 	})
 
 	expectOwner("org-a")
@@ -203,68 +183,6 @@ func TestSandboxGitRepositoryScopesTenantAndCredentials(t *testing.T) {
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
-	}
-}
-
-type gitLoggingBackend struct {
-	Backend
-	fail bool
-}
-
-func (gitLoggingBackend) Name() string { return "firecracker" }
-
-func (b gitLoggingBackend) Exec(_ context.Context, _ string, req ExecRequest) (*ExecResult, error) {
-	header := req.Env["EVS_GIT_HTTP_HEADER"]
-	if b.fail {
-		return nil, fmt.Errorf("transport echoed credential %s", header)
-	}
-	return &ExecResult{ExitCode: 1, Stderr: "Git echoed credential " + header}, nil
-}
-
-func assertGitExecLogs(t *testing.T, req ExecRequest, token string) {
-	t.Helper()
-	inst := &Instance{ID: "sbx", Config: InstanceConfig{SessionID: "session", TenantID: "owner"}}
-	store := &loghistory.MemStore{}
-	recorder := loghistory.NewRecorder(store, loghistory.Options{})
-	t.Cleanup(recorder.Close)
-	m := &SandboxManager{
-		instances:          map[string]*Instance{"session": inst},
-		instancesBySandbox: map[string]*Instance{inst.ID: inst},
-		eventCh:            make(chan eventEnvelope, 2),
-	}
-	m.SetLogHistoryRecorder(recorder)
-	header := req.Env["EVS_GIT_HTTP_HEADER"]
-	check := func(value string) {
-		t.Helper()
-		if strings.Contains(value, token) || strings.Contains(value, header) {
-			t.Fatal("credential leaked into recorded history, metadata, or output")
-		}
-	}
-	for _, fail := range []bool{false, true} {
-		m.backend = gitLoggingBackend{fail: fail}
-		result, err := m.ExecBySandboxID(t.Context(), inst.ID, req)
-		if fail {
-			if err == nil {
-				t.Fatal("expected transport error")
-			}
-			check(err.Error())
-		} else {
-			if err != nil || result == nil || !strings.Contains(result.Stderr, "[REDACTED]") {
-				t.Fatal("expected redacted guest output")
-			}
-			check(result.Stderr)
-		}
-		select {
-		case event := <-m.eventCh:
-			check(fmt.Sprint(event.metadata))
-			check(event.errStr)
-		default:
-			t.Fatal("expected an execution event")
-		}
-	}
-	recorder.Close()
-	if rows := store.Rows(); len(rows) != 0 {
-		t.Fatal("authenticated checkout must not write shell log history")
 	}
 }
 

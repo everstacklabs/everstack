@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/github"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/google/uuid"
 )
@@ -17,6 +18,7 @@ import (
 type Runtime interface {
 	RequireSandboxBilling(string) error
 	ExecBySandboxID(context.Context, string, sandbox.ExecRequest) (*sandbox.ExecResult, error)
+	CheckoutAuthenticatedGitHubRelease(ctx context.Context, sandboxID, dir, url, ref string, access *github.RepositoryAccess) (string, error)
 	ConcurrentSandboxLimit(string) int
 	ConcurrencyScope(context.Context, string) sandbox.TenantScope
 }

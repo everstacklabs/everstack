@@ -1,0 +1,33 @@
+package github
+
+import (
+	"bytes"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/sirupsen/logrus"
+)
+
+func TestScopedRepositoryRevocationLogsFailureWithoutToken(t *testing.T) {
+	const token = "test-installation-token"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodDelete || r.URL.Path != "/installation/token" || r.Header.Get("Authorization") != "Bearer "+token {
+			t.Error("expected a scoped-token revocation")
+		}
+		http.Error(w, token, http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+
+	var output bytes.Buffer
+	previous := logrus.StandardLogger().Out
+	logger.SetOutput(&output)
+	t.Cleanup(func() { logger.SetOutput(previous) })
+	access := &RepositoryAccess{app: &App{apiBase: server.URL, httpClient: server.Client()}, token: token}
+	access.Close(t.Context())
+	if logs := output.String(); !strings.Contains(logs, "could not revoke sandbox repository token") || strings.Contains(logs, token) {
+		t.Fatal("expected a warning that omits the credential and response body")
+	}
+}

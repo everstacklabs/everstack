@@ -45,7 +45,7 @@ func (m *SandboxManager) dataDir() string {
 
 // cloneRepo performs a shallow git clone using a helper Docker container.
 // The clone runs as uid 1000:1000 (the sandbox user) so files have correct ownership.
-// Token is passed via env var (never in URL or args). Returns the actual HEAD SHA and on-disk repo size.
+// The credential arrives through stdin. Returns the HEAD SHA and on-disk repo size.
 func (m *SandboxManager) cloneRepo(ctx context.Context, sandboxID, tenantID string, config SandboxConfig) (repoHostPath string, commitSHA string, repoSizeBytes int64, err error) {
 	if m.BackendName() != "docker" || !m.supportsGitImport() {
 		return "", "", 0, ErrUnsupportedBackend
@@ -84,10 +84,10 @@ func (m *SandboxManager) cloneRepo(ctx context.Context, sandboxID, tenantID stri
 	defer cancel()
 	// Keep the network clone separate from checkout and copy. The helper's
 	// bind mount retains the source without any stored credentials.
-	cmd := exec.CommandContext(cloneCtx, "docker", "run", "--rm",
-		"-v", repoHostPath+":/clone", "-e", "EVS_GIT_HTTP_HEADER",
+	cmd := exec.CommandContext(cloneCtx, "docker", "run", "--rm", "-i",
+		"-v", repoHostPath+":/clone",
 		"-u", "1000:1000", DefaultBaseImage,
-		"/bin/sh", "-ec", gitNetworking+gitCloneScript+`
+		"/bin/sh", "-ec", "IFS= read -r EVS_GIT_HTTP_HEADER\n"+gitNetworking+gitCloneScript+`
 cd /tmp
 clone_repo /tmp/repo "$1" "$2"
 tar -C /tmp/repo -cf - . | tar -C /clone -xf -`, "clone", cloneURL, config.GitBranch,
@@ -96,7 +96,7 @@ tar -C /tmp/repo -cf - . | tar -C /clone -xf -`, "clone", cloneURL, config.GitBr
 	if access != nil {
 		header = access.HTTPHeader()
 	}
-	cmd.Env = append(os.Environ(), "EVS_GIT_HTTP_HEADER="+header)
+	cmd.Stdin = strings.NewReader(header + "\n")
 
 	output, err := cmd.CombinedOutput()
 	if err != nil {

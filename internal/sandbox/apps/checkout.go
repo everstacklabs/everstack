@@ -36,12 +36,20 @@ func (s *Service) checkout(ctx context.Context, j *job, id, dir string) string {
 		return err.Error()
 	}
 	defer access.Close(ctx)
-	req := sandbox.GitHubReleaseCheckout(access, dir, url, ref)
-	result, err := req.ScrubGitExec(s.Runtime.ExecBySandboxID(ctx, id, req))
-	if err != nil || result == nil || result.ExitCode != 0 || result.TimedOut {
-		return "Git checkout failed. Check repository access and ref."
+	var sha string
+	if access != nil {
+		sha, err = s.Runtime.CheckoutAuthenticatedGitHubRelease(ctx, id, dir, url, ref, access)
+		if err != nil {
+			return "Git checkout failed. Check repository access and ref."
+		}
+	} else {
+		req := sandbox.GitHubReleaseCheckout(dir, url, ref)
+		result, err := s.Runtime.ExecBySandboxID(ctx, id, req)
+		if err != nil || result == nil || result.ExitCode != 0 || result.TimedOut {
+			return "Git checkout failed. Check repository access and ref."
+		}
+		sha = strings.TrimSpace(result.Stdout)
 	}
-	sha := strings.TrimSpace(result.Stdout)
 	if !commitPattern.MatchString(sha) || (j.Commit != "" && sha != j.Commit) {
 		return "Git checkout returned an unexpected commit."
 	}

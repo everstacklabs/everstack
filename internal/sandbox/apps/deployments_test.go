@@ -18,7 +18,6 @@ import (
 
 	"github.com/everstacklabs/everstack/internal/github"
 	"github.com/everstacklabs/everstack/internal/lib/pgscratch"
-	"github.com/everstacklabs/everstack/internal/sandbox"
 )
 
 type scopedGitHub struct{ app *github.App }
@@ -28,26 +27,6 @@ func (g scopedGitHub) OpenGitHubRepository(ctx context.Context, tenant, repo str
 		return nil, github.ErrRepositoryAccess
 	}
 	return g.app.OpenRepository(ctx, installationID, "example", "app")
-}
-
-type checkoutGuest struct {
-	*guest
-	t     *testing.T
-	token string
-}
-
-func (g checkoutGuest) ExecBySandboxID(ctx context.Context, id string, req sandbox.ExecRequest) (*sandbox.ExecResult, error) {
-	result, err := g.guest.ExecBySandboxID(ctx, id, req)
-	if strings.Contains(strings.Join(req.Command, " "), "github_git fetch") {
-		value := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + g.token))
-		if req.Env["EVS_GIT_HTTP_HEADER"] != "Authorization: Basic "+value || !req.SilentLog {
-			g.t.Error("expected ephemeral and silent Git credentials")
-		}
-		result.Stderr = "reflected error " + g.token + " " + value
-	} else if len(req.Env) != 0 {
-		g.t.Error("Git credentials were passed to a non-checkout command")
-	}
-	return result, err
 }
 
 func TestPGPrivateDeploymentMetadataAndSecretHandling(t *testing.T) {
@@ -88,7 +67,6 @@ func TestPGPrivateDeploymentMetadataAndSecretHandling(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.GitHub = scopedGitHub{app}
-	s.Runtime = checkoutGuest{guest: g, t: t, token: token}
 	req := deployment()
 	req.CreatedBy = "deployment-user"
 	req.Source.InstallationID = 42
@@ -113,6 +91,9 @@ func TestPGPrivateDeploymentMetadataAndSecretHandling(t *testing.T) {
 	captured := persisted + strings.Join(g.commands, "\n")
 	if strings.Contains(captured, token) || strings.Contains(captured, encoded) {
 		t.Fatal("checkout credential appeared in the release row or recorded commands")
+	}
+	if g.authenticatedCheckouts != 1 {
+		t.Fatalf("expected gateway checkout, got %d", g.authenticatedCheckouts)
 	}
 	if mints.Load() != 2 || revocations.Load() != mints.Load() {
 		t.Fatalf("expected separate authorization and checkout credentials, both revoked: %d issued, %d revoked", mints.Load(), revocations.Load())

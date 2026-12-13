@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/everstacklabs/everstack/internal/github"
 	"github.com/everstacklabs/everstack/internal/sandbox/egress"
 	"github.com/everstacklabs/everstack/internal/sandbox/snapshot"
 )
@@ -316,8 +315,6 @@ type Instance struct {
 
 // ExecRequest defines a command to run inside a sandbox.
 type ExecRequest struct {
-	// gitAccess is present only for internal authenticated network checkout.
-	gitAccess *github.RepositoryAccess
 
 	// MaxOutputBytes caps each output stream while draining it. Zero is unlimited.
 	MaxOutputBytes int               `json:"max_output_bytes,omitempty"`

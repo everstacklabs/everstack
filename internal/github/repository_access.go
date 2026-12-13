@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/everstacklabs/everstack/internal/lib/logger"
 )
 
 var (
@@ -84,6 +86,8 @@ func (a *App) OpenRepository(ctx context.Context, installationID int64, owner, n
 	return access, nil
 }
 
+func (r *RepositoryAccess) RepositoryName() string { return r.repo.FullName }
+
 func (r *RepositoryAccess) HTTPHeader() string {
 	return "Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+r.token))
 }
@@ -95,7 +99,9 @@ func (r *RepositoryAccess) Close(ctx context.Context) {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
-	_ = r.app.repositoryRequest(ctx, http.MethodDelete, "/installation/token", r.token, nil, http.StatusNoContent, nil)
+	if err := r.app.repositoryRequest(ctx, http.MethodDelete, "/installation/token", r.token, nil, http.StatusNoContent, nil); err != nil {
+		logger.New().Warn("github: could not revoke sandbox repository token")
+	}
 }
 
 type CommitDetails struct {
