@@ -5,6 +5,7 @@ import (
 	"math"
 	"testing"
 
+	"github.com/everstacklabs/everstack/internal/billingmeter"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/services/catalog"
 	"github.com/everstacklabs/everstack/internal/telemetry"
@@ -130,5 +131,42 @@ func TestCatalogSpanPriceProvenance(t *testing.T) {
 	a = chatSpanAttributes(t, catalog.NewCache())
 	if a["cost.unpriced"] != true || a["llm.cost.total"] != nil || a["cost.estimated_usd"] != nil || a["llm.cost_details"] != nil {
 		t.Errorf("missing catalog row represented as total=%v, unpriced=%v", a["llm.cost.total"], a["cost.unpriced"])
+	}
+}
+
+// The billing adapter can price a partial stream before the upstream has
+// emitted a final usage chunk. The trace needs the same immutable quote.
+type interruptedProvider struct{ fakeAnthropicProvider }
+
+func (interruptedProvider) ChatStream(ctx context.Context, _ gw.ChatCompletionRequest, _ func(gw.ChatResponseChunk) error) error {
+	billingmeter.ObserveSettle(ctx, billingmeter.SettledUsage{
+		AttemptID: "settled", Provider: "anthropic", Modality: billingmeter.MetricChat, Model: "snapshot",
+		Estimated: true, InputTokens: 50, OutputTokens: 12, CacheReadTokens: 10, CacheWriteTokens: 30, CacheWrite1hTokens: 20,
+		CatalogUSD: 0.001, InputUSD: .0004, OutputUSD: .0006, Priceable: true, RateVersion: "original", PricedModel: "tiered",
+	})
+	return context.Canceled
+}
+func TestInterruptedStreamMatchesSettlement(t *testing.T) {
+	cfg := telemetry.GetGlobalTracingConfig()
+	telemetry.SetGlobalTracingConfig(&telemetry.TracingConfig{TraceProviderCalls: true})
+	defer telemetry.SetGlobalTracingConfig(cfg)
+	exporter := tracetest.NewInMemoryExporter()
+	prev := telemetry.GetGlobalTracerProvider()
+	telemetry.SetGlobalTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter)))
+	defer telemetry.SetGlobalTracerProvider(prev)
+	p := NewMiddlewareWithKey(interruptedProvider{}, anthropicCatalogCache(t), "", "", "")
+	if err := p.ChatStream(t.Context(), gw.ChatCompletionRequest{Model: "claude-opus-4-7"}, func(gw.ChatResponseChunk) error { return nil }); err == nil {
+		t.Fatal("expected canceled stream")
+	}
+	a := map[string]any{}
+	for _, s := range exporter.GetSpans() {
+		for _, attr := range s.Attributes {
+			a[string(attr.Key)] = attr.Value.AsInterface()
+		}
+	}
+	for k, v := range map[string]any{"billing.attempt_id": "settled", "cost.usage_estimated": true, "llm.tokens.cache_write_1h": int64(20), "llm.tokens.input": int64(50), "llm.cost.total": .001, "llm.cost.input": .0004, "cost.rate_version": "original", "llm.response.model": "snapshot"} {
+		if a[k] != v {
+			t.Errorf("%s=%v, want %v", k, a[k], v)
+		}
 	}
 }

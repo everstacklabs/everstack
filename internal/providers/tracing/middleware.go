@@ -5,6 +5,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/inferenceusage"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/modelidentity"
@@ -171,7 +172,8 @@ func (m *TracingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 
 	// Call actual provider
 	start := time.Now()
-	resp, err := m.provider.Chat(ctx, req)
+	attemptCtx, observed := inferenceusage.Capture(ctx)
+	resp, err := m.provider.Chat(attemptCtx, req)
 	latencyMs := time.Since(start).Milliseconds()
 
 	// Record health metrics (skip for internal calls like semantic cache embeddings)
@@ -241,8 +243,7 @@ func (m *TracingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 			attrs.SetLLMTokenBreakdown(span, promptBreakdown, completionBreakdown, perMessageTokens)
 		}
 
-		breakdown := m.costCalculator.CalculateUsageCost(m.provider.Name(), cmp.Or(resp.Model, req.Model), modelusage.FromChat(&resp.Usage))
-		attrs.SetLLMCatalogCost(span, breakdown)
+		breakdown := m.recordCost(span, observed, cmp.Or(resp.Model, req.Model), modelusage.FromChat(&resp.Usage))
 		if m.costCalculator != nil {
 			// Also set usage_details JSON for consistency with cost_details
 			usageDetailsJSON := attrs.SerializeToJSON(map[string]int64{
@@ -404,7 +405,8 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 		attribute.String("model", req.Model))
 
 	// Call actual provider stream
-	err := m.provider.ChatStream(ctx, req, wrappedCallback)
+	attemptCtx, observed := inferenceusage.Capture(ctx)
+	err := m.provider.ChatStream(attemptCtx, req, wrappedCallback)
 	totalLatencyMs := time.Since(start).Milliseconds()
 
 	// Calculate average chunk latency
@@ -427,6 +429,8 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 
 	// Record token usage and costs from the stream's accumulated usage.
 	// Most providers (OpenAI, Anthropic, etc.) send usage data in the final chunk.
+	if streamUsage == nil {
+	}
 	if streamUsage != nil && (streamUsage.PromptTokens > 0 || streamUsage.CompletionTokens > 0) {
 		attrs.SetLLMTokens(span,
 			int64(streamUsage.PromptTokens),
@@ -438,10 +442,10 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 			attrs.SetLLMTokenBreakdown(span, promptBreakdown, completionBreakdown, nil)
 		}
 
-		breakdown := m.costCalculator.CalculateUsageCost(m.provider.Name(), cmp.Or(streamModel, req.Model), modelusage.FromChat(streamUsage))
-		attrs.SetLLMCatalogCost(span, breakdown)
+		m.recordCost(span, observed, cmp.Or(streamModel, req.Model), modelusage.FromChat(streamUsage))
 	}
 	if streamModel != "" {
+		span.SetAttributes(attribute.String(attrs.LLMResponseModel, streamModel))
 		m.setModelMetricsIdentity(span, ctx, streamModel)
 	}
 
@@ -529,7 +533,8 @@ func (m *TracingMiddleware) Embed(ctx context.Context, req gw.EmbeddingsRequest)
 
 	// Call actual provider
 	start := time.Now()
-	resp, err := m.provider.Embed(ctx, req)
+	attemptCtx, observed := inferenceusage.Capture(ctx)
+	resp, err := m.provider.Embed(attemptCtx, req)
 	latencyMs := time.Since(start).Milliseconds()
 
 	// Record health metrics (skip for internal calls like semantic cache embeddings)
@@ -563,8 +568,10 @@ func (m *TracingMiddleware) Embed(ctx context.Context, req gw.EmbeddingsRequest)
 		}
 	}
 
-	breakdown := m.costCalculator.CalculateUsageCost(m.provider.Name(), cmp.Or(resp.Model, req.Model), metrics.TokenUsage{Input: resp.Usage.PromptTokens})
-	attrs.SetLLMCatalogCost(span, breakdown)
+	m.recordCost(span, observed, cmp.Or(resp.Model, req.Model), metrics.TokenUsage{Input: resp.Usage.PromptTokens})
+	if resp.Usage.Estimated {
+		span.SetAttributes(attribute.Bool("cost.usage_estimated", true))
+	}
 
 	// Record token usage
 	attrs.SetLLMTokens(span,
