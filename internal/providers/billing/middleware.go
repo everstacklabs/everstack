@@ -301,6 +301,12 @@ func (m *Middleware) settle(ctx context.Context, a *attempt, end attemptEnd, res
 	provider := m.inner.Name()
 	var cost metrics.CostDetails
 	var micros int64
+	billingmeter.ObserveSettle(ctx, billingmeter.SettledUsage{
+		AttemptID: a.id, Provider: provider, Model: model, Modality: a.modality, Provenance: m.cfg.Provenance,
+		Internal: a.internal, Kind: billingmeter.AttemptKindFrom(ctx), Estimated: a.estimated,
+		InputTokens: in, OutputTokens: out, CacheReadTokens: usage.CacheRead, CacheWriteTokens: usage.CacheWrite, CacheWrite1hTokens: usage.CacheWrite1h,
+		PricedModel: cost.ResolvedModel, RateVersion: cost.RateVersion, InputUSD: cost.InputCost + cost.CachedCost, OutputUSD: cost.OutputCost, CatalogUSD: cost.EstimatedUSD, Priceable: cost.Priceable && !a.unpriced,
+	})
 	m.emit(ctx, a, end, model, int64(in), int64(out), micros)
 }
 

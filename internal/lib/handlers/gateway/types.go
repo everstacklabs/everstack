@@ -120,6 +120,7 @@ type TokenDetails struct {
 
 // Usage describes token usage for a request.
 type Usage struct {
+	Provider         string `json:"-"` // Actual route, kept off the public and cached wire shapes.
 	PromptTokens     int    `json:"prompt_tokens"`
 	CompletionTokens int    `json:"completion_tokens"`
 	TotalTokens      int    `json:"total_tokens"`

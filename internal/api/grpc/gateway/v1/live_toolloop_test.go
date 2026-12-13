@@ -87,6 +87,7 @@ func TestLiveProcessorToolOwnership(t *testing.T) {
 			p := &liveLoopProvider{scriptedModel: &scriptedModel{name: "pp", model: "m-primary"}, replies: []gw.ChatCompletionResponse{first, liveReply()}}
 			s := attemptServer(t, newAttemptSink(), nil, p.scriptedModel)
 			s.defaultBundle.Load().reg.Register(p)
+			monitor := captureLicenseUsage(s)
 			backend := &liveFunctionBackend{}
 			s.toolLoop = toolloop.NewLoopManagerWithBackend(sqlx.NewDb(db, "sqlmock"), true, backend)
 			rows := func() *sqlmock.Rows {
@@ -117,6 +118,9 @@ func TestLiveProcessorToolOwnership(t *testing.T) {
 				t.Fatal(err)
 			}
 			if mode == "registered" {
+				if records := monitor.records(); len(records) != 1 || records[0].InputTokens != 22 || records[0].OutputTokens != 14 {
+					t.Errorf("expected both calls on one request, got %+v", records)
+				}
 				if len(p.requests) != 2 || backend.calls != 1 || backend.tenant != tenant || response.Choices[0].FinishReason != "stop" {
 					t.Fatal(len(p.requests), backend, response)
 				}

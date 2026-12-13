@@ -130,6 +130,9 @@ func HandleEmbeddings(ctx context.Context, router *Router, req EmbeddingsRequest
 		}
 	}
 
+	usage := *resp.Usage
+	usage.Provider = provider.Name()
+	resp.Usage = &usage
 	return resp, nil
 }
 

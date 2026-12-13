@@ -15,6 +15,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/commands/handlers/gateway/chat"
 	"github.com/everstacklabs/everstack/internal/database"
 	rtconfig "github.com/everstacklabs/everstack/internal/domain/runtime_config"
+	"github.com/everstacklabs/everstack/internal/inferenceusage"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
@@ -27,6 +28,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
+	"github.com/everstacklabs/everstack/internal/telemetry/modelusage"
 	gatewaypb "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -445,6 +447,9 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		"message_count", len(norm.Messages),
 	).Info("chat completion request processing")
 
+	var requestUsage chatRequestUsage
+	// Error paths can consume tokens too, including a disconnected stream.
+	defer requestUsage.report(ctx, base, span)
 	if norm.Stream {
 		// Streaming: mid-stream fallback with per-step timeout/backoff/attempts
 		perfTracker.StartStage(fpmetrics.StageProvider)
@@ -518,45 +523,16 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		// router is captured by the caller before dispatch, so an auth
 		// failure can be traced to the key the attempt actually used.
 		attemptStream := func(tx context.Context, router *gw.Router, firstByte time.Duration, r gw.ChatCompletionRequest) error {
-			err := runStreamAttempt(tx, firstByte, router, r, gate)
+			attemptCtx, observed := inferenceusage.Capture(tx)
+			streamUsage, streamModel = nil, r.Model
+			err := runStreamAttempt(attemptCtx, firstByte, router, r, gate)
 			if err == nil {
-				return gate.flush()
+				err = gate.flush()
+			} else {
+				gate.discard()
 			}
-			gate.discard()
+			requestUsage.calls.Add(observed.FinishChat("", streamModel, streamUsage, false)...)
 			return err
-		}
-		recordStreamUsage := func() {
-			if streamUsage != nil {
-				streamProvider := base.getProviderForModel(ctx, streamModel)
-				costDetails := metrics.CalculateCostWithCacheTokens(
-					streamProvider,
-					streamModel,
-					streamUsage.PromptTokens,
-					streamUsage.CompletionTokens,
-					streamUsage.CacheReadCount(),
-					streamUsage.CacheWriteCount(),
-				)
-
-				// Set attributes on root span for dashboard queries
-				span.SetAttributes(
-					attribute.String("model.served", streamModel),
-					attribute.String("provider", streamProvider),
-				)
-				attrs.SetLLMTokens(span,
-					int64(streamUsage.PromptTokens),
-					int64(streamUsage.CompletionTokens),
-					int64(streamUsage.TotalTokens),
-				)
-				attrs.SetCostDetails(span, costDetails.EstimatedUSD, costDetails.ActualUSD, costDetails.SavingsUSD, costDetails.CarbonSavedGrams, costDetails.PricingModel)
-
-				base.recordUsageMetrics(
-					int64(streamUsage.PromptTokens),
-					int64(streamUsage.CompletionTokens),
-					costDetails.EstimatedUSD,
-					0,     // No cache savings
-					false, // Not a cache hit
-				)
-			}
 		}
 
 		var lastErr error
@@ -608,7 +584,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 							"api_key_hash", apiKeyHash,
 						).Info("chat completion succeeded")
 
-						recordStreamUsage()
+						requestUsage.report(ctx, base, span)
 						if streamFallbackAttempts > 0 {
 							served := streamModel
 							if served == "" {
@@ -669,7 +645,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 
 							if err == nil {
 								logger.WithCategory(logger.CategoryOperational).SetFields("alias", alias, "rotation_attempt", keyRotation+1).Info("gateway: stream success after key rotation")
-								recordStreamUsage()
+								requestUsage.report(ctx, base, span)
 								perfTracker.EndStage(fpmetrics.StageProvider)
 								return nil
 							}
@@ -798,8 +774,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 					// === RECORD FULL METRICS FOR CACHE HIT ===
 					// Calculate cost savings (the cost we avoided by using cache)
 					cachedProvider := base.getProviderForModel(ctx, cachedResp.Model)
-					costSaved := metrics.CalculateCost(cachedProvider, cachedResp.Model,
-						cachedResp.Usage.PromptTokens, cachedResp.Usage.CompletionTokens, 0)
+					costSaved := metrics.CalculateUsageCost(cachedProvider, cachedResp.Model, modelusage.FromChat(&cachedResp.Usage))
 
 					// Set cost details - actual cost is 0, savings is what we would have paid
 					attrs.SetCostDetails(span, 0, 0, costSaved.EstimatedUSD, costSaved.CarbonSavedGrams, "cached")
@@ -936,8 +911,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 								// === RECORD FULL METRICS FOR CACHE HIT ===
 								// Calculate cost savings (the cost we avoided by using cache)
 								semanticCachedProvider := base.getProviderForModel(ctx, cachedResp.Model)
-								costSaved := metrics.CalculateCost(semanticCachedProvider, cachedResp.Model,
-									cachedResp.Usage.PromptTokens, cachedResp.Usage.CompletionTokens, 0)
+								costSaved := metrics.CalculateUsageCost(semanticCachedProvider, cachedResp.Model, modelusage.FromChat(&cachedResp.Usage))
 
 								// Set cost details - actual cost is 0, savings is what we would have paid
 								attrs.SetCostDetails(span, 0, 0, costSaved.EstimatedUSD, costSaved.CarbonSavedGrams, "cached")
@@ -1043,7 +1017,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 	// The router each primary dispatch used, so an auth failure can be
 	// traced to the key that actually produced it.
 	primaryRouter := base.routerFor(ctx)
-	resp, err := handleChatOn(primaryCtx, primaryRouter, norm)
+	resp, err := requestUsage.chat(primaryCtx, primaryRouter, norm)
 	perfTracker.EndStage(fpmetrics.StageProvider)
 
 	// Tool Loop: Execute serverless functions if response contains tool calls
@@ -1092,7 +1066,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 
 		// Re-invoke the LLM with the updated conversation
 		primaryRouter = base.routerFor(ctx)
-		resp, err = handleChatOn(primaryCtx, primaryRouter, norm)
+		resp, err = requestUsage.chat(primaryCtx, primaryRouter, norm)
 
 		// Add telemetry for tool loop iteration
 		span.AddEvent("tool_loop_iteration", trace.WithAttributes(
@@ -1120,7 +1094,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		_, respSpan := telemetry.StartResponseProcessingSpan(ctx)
 
 		latencyMs := time.Since(startTime).Milliseconds()
-		respProvider := base.getProviderForModel(ctx, resp.Model)
+		respProvider := resp.Usage.Provider
 		span.SetAttributes(
 			attribute.String("model.served", resp.Model),
 			attribute.String("provider", respProvider),
@@ -1175,47 +1149,8 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		// identical value to SetTraceOutput — one fewer marshal.
 		attrs.SetTraceOutputJSON(span, outputJSON)
 
-		// Calculate and set cost details using the resolved provider (respProvider resolved above)
-		costDetails := metrics.CalculateCostWithCacheTokens(
-			respProvider,
-			resp.Model,
-			resp.Usage.PromptTokens,
-			resp.Usage.CompletionTokens,
-			resp.Usage.CacheReadCount(),
-			resp.Usage.CacheWriteCount(),
-		)
-		reportEvaluationCost(ctx, costDetails)
-		attrs.SetCostDetails(span, costDetails.EstimatedUSD, costDetails.ActualUSD, costDetails.SavingsUSD, costDetails.CarbonSavedGrams, costDetails.PricingModel)
-
-		// Record Prometheus metrics for tokens and cost
-		fpmetrics.RecordTokens(int64(resp.Usage.PromptTokens), int64(resp.Usage.CompletionTokens))
-		inputCostRatio := 0.3 // Roughly 30% input, 70% output for most models
-		fpmetrics.RecordCost(costDetails.EstimatedUSD*inputCostRatio, costDetails.EstimatedUSD*(1-inputCostRatio), 0)
-
-		spendErr := base.recordUsageMetrics(
-			int64(resp.Usage.PromptTokens),
-			int64(resp.Usage.CompletionTokens),
-			costDetails.EstimatedUSD,
-			0,     // No cache savings
-			false, // Cache miss
-		)
-
-		// Set root span business metrics for easy querying
-		// Estimate input/output cost breakdown (rough estimate based on typical pricing)
-		attrs.SetRootSpanBusinessMetrics(span,
-			costDetails.EstimatedUSD*inputCostRatio,     // cost input
-			costDetails.EstimatedUSD*(1-inputCostRatio), // cost output
-			costDetails.EstimatedUSD,                    // cost total
-			costDetails.SavingsUSD,                      // cost savings
-			0,                                           // carbon grams (would need calculation)
-			costDetails.CarbonSavedGrams,                // carbon saved
-			int64(resp.Usage.PromptTokens),              // tokens input
-			int64(resp.Usage.CompletionTokens),          // tokens output
-			int64(resp.Usage.TotalTokens),               // tokens total
-			latencyMs,                                   // total latency
-			0,                                           // TTFT (not available in unary)
-			latencyMs,                                   // provider latency
-		)
+		requestUsage.report(ctx, base, span)
+		attrs.SetRootSpanBusinessMetrics(span, 0, 0, 0, 0, 0, 0, 0, 0, 0, latencyMs, 0, latencyMs)
 
 		span.SetStatus(codes.Ok, "success")
 
@@ -1393,6 +1328,9 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 
 			// Retry with rotated provider
 			logger.WithCategory(logger.CategoryOperational).SetFields("model", model, "rotation_attempt", keyRotation+1).Info("gateway: retrying with rotated key")
+			// A retry the platform makes for its own reasons: if it fails it
+			// is recorded and never charged.
+			resp, err = requestUsage.chat(billingmeter.WithAttemptKind(ctx, billingmeter.KindPlatformRetry), rotatedRouter, norm)
 			if err == nil {
 				rotationSuccess = true
 
@@ -1402,6 +1340,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 					attribute.Bool("success", true),
 					attribute.Int("keys_tried", keysTried))
 
+				requestUsage.report(ctx, base, span)
 				return send(toProtoResponse(resp))
 			}
 
@@ -1490,7 +1429,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 			defer race.Close()
 			legBase := int(fallbackAttempts)
 			noteFallbackDispatch(len(step.Aliases), step.Name)
-			rr, raceErr := raceLegs(tx, race, len(step.Aliases), func(legCtx context.Context, leg int) (gw.ChatCompletionResponse, error) {
+			winner, raceErr := raceLegs(tx, race, len(step.Aliases), func(legCtx context.Context, leg int) (chatAttempt, error) {
 				al := step.Aliases[leg]
 				r := requestForModel(al)
 
@@ -1504,7 +1443,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 					defer fallbackSpan.End()
 				}
 
-				rr, e := handleChatOn(fallbackCtx, base.routerFor(ctx), r)
+				rr, e := dispatchChat(fallbackCtx, base.routerFor(ctx), r)
 				if e != nil {
 					if fallbackSpan != nil {
 						telemetry.RecordError(fallbackSpan, e)
@@ -1519,6 +1458,8 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 			won := raceErr == nil
 			cancel()
 			if won {
+				rr := winner.response
+				requestUsage.calls.Add(winner.calls...)
 				durationMs := time.Since(fallbackStartTime).Milliseconds()
 				logger.WithFields(
 					"requested_model", requestedModel,
@@ -1534,7 +1475,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 				// Record fallback success on main span
 				span.SetAttributes(
 					attribute.String("model.served", rr.Model),
-					attribute.String("provider", base.getProviderForModel(ctx, rr.Model)),
+					attribute.String("provider", rr.Usage.Provider),
 					attribute.Int("fallback.attempts", int(fallbackAttempts)),
 				)
 				telemetry.AddSpanEvent(span, attrs.EventFallbackSuccess,
@@ -1542,6 +1483,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 					attribute.Int("attempts", int(fallbackAttempts)))
 				span.SetStatus(codes.Ok, "fallback succeeded")
 
+				requestUsage.report(ctx, base, span)
 				return send(attachFallbackInfo(toProtoResponse(rr), requestedModel, rr.Model, step.Name, fallbackAttempts))
 			}
 			// No winner; proceed to next step, keeping the legs' failures on
@@ -1597,7 +1539,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 					defer fallbackSpan.End()
 				}
 
-				if rr, e := handleChatOn(tx, base.routerFor(ctx), r); e == nil {
+				if rr, e := requestUsage.chat(tx, base.routerFor(ctx), r); e == nil {
 					if cancel != nil {
 						cancel()
 					}
@@ -1625,7 +1567,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 					// Record fallback success on main span
 					span.SetAttributes(
 						attribute.String("model.served", rr.Model),
-						attribute.String("provider", base.getProviderForModel(ctx, rr.Model)),
+						attribute.String("provider", rr.Usage.Provider),
 						attribute.Int("fallback.attempts", int(fallbackAttempts)),
 						attribute.Int64("latency_ms", elapsed.Milliseconds()),
 					)
@@ -1634,6 +1576,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 						attribute.Int("attempts", int(fallbackAttempts)))
 					span.SetStatus(codes.Ok, "fallback succeeded")
 
+					requestUsage.report(ctx, base, span)
 					return send(attachFallbackInfo(toProtoResponse(rr), requestedModel, rr.Model, step.Name, fallbackAttempts))
 				} else {
 					last = e

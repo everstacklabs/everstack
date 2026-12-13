@@ -11,6 +11,7 @@ type SettledUsage struct {
 	Kind                                      AttemptKind
 	Internal                                  bool
 	PricedModel, RateVersion                  string
+	CatalogUSD, InputUSD, OutputUSD           float64
 	Priceable                                 bool
 	CacheWrite1hTokens                        int
 	Model                                     string
