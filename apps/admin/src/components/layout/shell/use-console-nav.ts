@@ -3,6 +3,7 @@ import { useEffect, useMemo } from 'react'
 import { useDisplayedPathname } from './use-displayed-pathname'
 import { useQueryClient } from '@tanstack/react-query'
 import { useFeatureSet } from '@/hooks/use-features'
+import { featureBlocked, isEvaluationFeature } from '@/hooks/ee/feature-access'
 import { FeatureKey } from '@/config/features'
 import { usePermissions } from '@/hooks/auth'
 import { canViewPath, useMyAccess, type MyAccess } from '@/hooks/auth/use-my-access'
@@ -40,7 +41,8 @@ function useTierBadge() {
         requiredTier: string,
       ) => {
         if (isDev) return undefined
-        if (isCE || !featureSet?.has(featureKey)) return requiredTier
+        if (featureBlocked(featureKey, !!featureSet?.has(featureKey), isCE, isDev)) return requiredTier
+        if (isEvaluationFeature(featureKey)) return undefined
         if (tier !== 'enterprise') return 'EE'
         return undefined
       },
