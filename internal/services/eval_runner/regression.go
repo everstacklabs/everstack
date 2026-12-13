@@ -167,8 +167,8 @@ func SetBaseline(ctx context.Context, db *sqlx.DB, tenantID, runID string) error
 	// Set this run as baseline
 	_, err = db.ExecContext(ctx, `
 		UPDATE eval_runs SET is_baseline = TRUE, updated_at = NOW()
-		WHERE id = $1
-	`, runID)
+		WHERE id = $1 AND tenant_id = $2
+	`, runID, tenantID)
 	return err
 }
 
