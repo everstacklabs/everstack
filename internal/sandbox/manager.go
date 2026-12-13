@@ -3884,7 +3884,12 @@ func (m *SandboxManager) markDestroyedWithReason(sandboxID string, destroyErr er
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	if _, err := m.db.ExecContext(ctx, q, status, errStr, reason, sandboxID, destroyErr == nil, reconcilerOwned); err != nil {
+	// A confirmed direct destruction is terminal with or without a
+	// reconciler. Otherwise each ephemeral session (e.g. a scorer test)
+	// leaves a running lifecycle behind and consumes a slot indefinitely.
+	// Only a reconciler can take over an unconfirmed destruction.
+	updateLifecycle := destroyErr == nil || reconcilerOwned
+	if _, err := m.db.ExecContext(ctx, q, status, errStr, reason, sandboxID, destroyErr == nil, updateLifecycle); err != nil {
 		logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).
 			Warn("sandbox_manager: failed to mark instance destroyed in DB")
 	}
