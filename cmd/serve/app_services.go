@@ -29,7 +29,11 @@ func canManageAppVariables(ctx context.Context, tenant string) bool {
 // or access to another instance in the organization as a database grant.
 func appServicePermission(ctx context.Context, tenant string, action appservices.Action) bool {
 	d, ok := entryaccess.RequestDecision(ctx)
-	if !contextkeys.IsDashboardUser(ctx) || !ok || !d.VerifiedFor(tenant) {
+	if !contextkeys.IsDashboardUser(ctx) || !ok {
+		return false
+	}
+	d, ok = d.AwaitVerified(ctx, tenant)
+	if !ok {
 		return false
 	}
 	admin := d.Role == "owner" || d.Role == "admin"

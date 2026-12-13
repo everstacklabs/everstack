@@ -7,13 +7,52 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess/entryaccesstest"
 	"github.com/everstacklabs/everstack/internal/lib/access"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/pgscratch"
 	"github.com/everstacklabs/everstack/internal/sandbox/appservices"
+	"github.com/jmoiron/sqlx"
 	"github.com/stretchr/testify/require"
 )
+
+func TestReleaseAccessOnFirstShadowRequest(t *testing.T) {
+	t.Setenv("EVS_ACCESS_ENTRY_MODE", "shadow")
+	const user = "22222222-2222-2222-2222-222222222222"
+	target := entryaccess.Target{OrganizationID: "11111111-1111-1111-1111-111111111111", InstanceID: "instance"}
+	for _, role := range []string{"owner", "viewer"} {
+		t.Run(role, func(t *testing.T) {
+			raw, mock, err := sqlmock.New()
+			require.NoError(t, err)
+			defer raw.Close()
+			db := sqlx.NewDb(raw, "sqlmock")
+			entryaccesstest.StartGateway(db, mock)
+			mock.ExpectQuery("access_enforcement").WithArgs(target.OrganizationID).
+				WillReturnRows(sqlmock.NewRows([]string{"mode"}).AddRow("shadow"))
+			mock.ExpectBegin()
+			mock.ExpectQuery("FROM everstack.organization_members").WithArgs(target.OrganizationID, user).
+				WillReturnRows(sqlmock.NewRows([]string{"role"}).AddRow(role))
+			if role == "viewer" {
+				mock.ExpectQuery("SELECT to_regclass").WillReturnRows(sqlmock.NewRows([]string{"present"}).AddRow(false))
+			}
+			mock.ExpectCommit()
+
+			ctx := contextkeys.WithTenantID(entryaccess.WithTarget(t.Context(), target), target.InstanceID)
+			ctx = contextkeys.WithTenantAuthenticated(contextkeys.WithUserID(ctx, user))
+			d := entryaccess.Decide(ctx, db, user, target, "gateway_cookie")
+			require.False(t, d.Known)
+			req := entryaccess.WithDecision(ctx, d)
+			require.Equal(t, role == "owner", canManageAppVariables(req, target.InstanceID))
+			require.True(t, appServicePermission(req, target.InstanceID, appservices.View))
+			require.False(t, canManageAppVariables(req, "another"))
+			require.False(t, canManageAppVariables(contextkeys.WithUserID(req, "another"), target.InstanceID))
+			require.False(t, canManageAppVariables(contextkeys.WithAuthenticatedAPIKey(req, target.InstanceID, "key"), target.InstanceID))
+			require.NoError(t, mock.ExpectationsWereMet())
+		})
+	}
+}
 
 func TestAppServicePermission(t *testing.T) {
 	raw := contextkeys.WithTenantID(t.Context(), "instance")
