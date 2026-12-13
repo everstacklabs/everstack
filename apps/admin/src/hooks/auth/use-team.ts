@@ -37,9 +37,10 @@ export interface ListTeamMembersResponse {
   seatsUsed: number
 }
 
-export function useTeamMembers() {
+export function useTeamMembers({ enabled = true }: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: ['auth', 'team'],
+    enabled,
     queryFn: async (): Promise<ListTeamMembersResponse> => {
       const response = await listTeamMembersApi()
       return {

@@ -55,7 +55,6 @@ const ALLOWED: Allowed[] = [
   { file: 'components/deployments/agents/sessions-list.tsx', attribute: 'title', expression: 'formatTimestamp(at)', reason: 'creation time' },
   { file: 'components/deployments/agents/agent-deployments-tab.tsx', attribute: 'title', expression: 'formatTimestamp(dep.createdAt)', reason: 'creation time' },
   { file: 'components/deployments/studio/list/workflows-table.tsx', attribute: 'title', expression: 'formatTimestamp(at)', reason: 'last change time' },
-  { file: 'components/deployments/troopers/trooper-form-sheet.tsx', attribute: 'title', expression: 'c.label', reason: 'colour name from a constant palette' },
   { file: 'components/deployments/agents/deployment-detail-sheet.tsx', attribute: 'title', expression: 'label', reason: 'copy button label; callers pass literals' },
   { file: 'components/deployments/agents/chat-presentation.tsx', attribute: 'aria-label', expression: 'placeholder', reason: 'composer placeholder; callers pass literals' },
   { file: 'components/deployments/sandbox/volumes-tab.tsx', attribute: 'title', expression: 'vol.id', reason: 'generated volume id' },

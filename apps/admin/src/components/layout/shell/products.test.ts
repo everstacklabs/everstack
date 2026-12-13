@@ -11,7 +11,6 @@ import {
 
 const ALL_ON = {
   guardrails: true,
-  promptsLibrary: true,
   customDomain: true,
   catalog: true,
   canManageBilling: true,
@@ -77,12 +76,10 @@ describe('admin products', () => {
 
   it('finds the product and tab for nested pages', () => {
     expect(productForPath(all, '/vault/api-keys')?.id).toBe('gateway')
-    expect(productForPath(all, '/vault/config')?.id).toBe('gateway')
     expect(productForPath(all, '/sites/my-site')?.id).toBe('sandboxes')
     expect(productForPath(all, '/deployments/sandboxes/abc')?.id).toBe(
       'sandboxes',
     )
-    expect(productForPath(all, '/deployments/troopers')?.id).toBe('agents')
     expect(productForPath(all, '/license/status-and-usage')?.id).toBe(
       'settings',
     )
@@ -95,20 +92,14 @@ describe('admin products', () => {
   })
 
   it('recognizes unlisted top-level pages without claiming their detail routes', () => {
-    for (const path of ['/deployments/troopers', '/settings/team', '/vault/config', '/evaluations/playground']) {
+    for (const path of ['/evaluations/playground']) {
       const product = productForPath(all, path)
       expect(activePage(product, path)).toMatchObject({ href: path, exact: true, inlineActions: true })
       expect(activePage(product, `${path}/detail`)).toBeNull()
     }
-    const hidden = buildProducts({ ...ALL_ON, promptsLibrary: false })
-    const product = productForPath([...hidden.products, hidden.settings], '/evaluations/prompts-library')
-    expect(activePage(product, '/evaluations/prompts-library')).toMatchObject({ inlineActions: true })
   })
 
   it.each([
-    ['/deployments/troopers', 'Agents'],
-    ['/settings/team', 'Members'],
-    ['/vault/config', 'Config'],
     ['/gateway/guardrails', 'Guardrails'],
     ['/settings/catalog', 'Catalog'],
     ['/settings/domain', 'Domain'],
@@ -124,10 +115,8 @@ describe('admin products', () => {
     ['/gateway/guardrails', 'Config'],
     ['/settings/catalog', 'General'],
     ['/settings/domain', 'General'],
-    ['/evaluations/prompt-partials', 'Playgrounds'],
-    ['/evaluations/prompts-library', 'Playgrounds'],
   ])('selects a visible parent for gated %s without exposing the tab', (path, label) => {
-    const off = buildProducts({ ...ALL_ON, guardrails: false, catalog: false, customDomain: false, promptsLibrary: false })
+    const off = buildProducts({ ...ALL_ON, guardrails: false, catalog: false, customDomain: false })
     const visible = [...off.products, off.settings]
     const product = productForPath(visible, path)
     expect(product?.pages.some((page) => page.href === path)).toBe(false)

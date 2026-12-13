@@ -102,7 +102,6 @@ export function useConsoleNav() {
     () =>
       hideUnviewable(access, buildProducts({
         guardrails: !!featureSet?.has(FeatureKey.GUARDRAILS),
-        promptsLibrary: !!featureSet?.has(FeatureKey.PROMPT_PLAYGROUND),
         customDomain: !!featureSet?.has(FeatureKey.CUSTOM_DOMAIN),
         catalog: !!featureSet?.has(FeatureKey.AI_GATEWAY_SETTINGS),
         canManageBilling,
@@ -110,6 +109,7 @@ export function useConsoleNav() {
           metrics: badge(FeatureKey.ADVANCED_ANALYTICS, 'Pro'),
           alerts: undefined,
           evaluations: badge(FeatureKey.EVALUATIONS, 'Pro'),
+          prompts: badge(FeatureKey.PROMPT_MANAGEMENT, 'Pro'),
           voice: badge(FeatureKey.VOICE, 'Pro'),
           sshKeys: badge(FeatureKey.SANDBOX_SSH, 'Pro'),
           team: badge(FeatureKey.TEAM_MANAGEMENT, 'Basic'),
