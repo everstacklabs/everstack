@@ -5,6 +5,7 @@ import { useArchiveSandbox, useRecoverSandbox, useReviveSandbox, useStopSandbox 
 import { useSandboxContext } from './sandbox-context'
 import { isSandboxError, isSandboxIntermediate, isSandboxRunning, isSandboxStopped } from './lifecycle'
 import { sandboxPhase } from './sandbox-model'
+import { workspaceNeedsReview } from './continuity'
 import { StatePill } from './status-line'
 import { SandboxQuestions, useSandboxQuestion } from './sandbox-row-menu'
 
@@ -49,7 +50,7 @@ export function SandboxActions({ sandboxId }: { sandboxId: string }) {
         <DropdownMenuContent align="end">
           {running && <DropdownMenuItem onSelect={() => void navigate({ to: '/deployments/sandboxes/$sandboxId', params: { sandboxId }, search: { panel: 'preview' } })}>Preview a port</DropdownMenuItem>}
           {stopped && !archived && <DropdownMenuItem onSelect={() => archive.mutate(sandboxId, callbacks('Archive requested'))}>Archive</DropdownMenuItem>}
-          {isSandboxError(inst) && <DropdownMenuItem onSelect={() => recover.mutate(sandboxId, callbacks('Recovery started'))}>Recover</DropdownMenuItem>}
+          {isSandboxError(inst) && !workspaceNeedsReview(inst) && <DropdownMenuItem onSelect={() => recover.mutate(sandboxId, callbacks('Recovery started'))}>Recover</DropdownMenuItem>}
           <DropdownMenuItem className="text-danger" onSelect={() => ask({ kind: 'delete', instance: inst })}>Delete sandbox</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>}

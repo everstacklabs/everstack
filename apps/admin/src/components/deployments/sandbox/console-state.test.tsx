@@ -122,6 +122,18 @@ describe('ConsoleState', () => {
     expect(screen.getByRole('button', { name: 'Recreate' })).toBeTruthy()
   })
 
+  it('protects a failed workspace restore from a one-click replacement', () => {
+    render(<ConsoleState loading={false} instance={sandbox({
+      lifecycleState: 'error',
+      continuity: { scope: 'workspace', saveState: 'restore_failed', stopReason: 'idle_timeout', durableStorage: true },
+    })} />)
+    expect(screen.getByRole('link', { name: 'Review activity' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Sandbox settings' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Recover|Recreate/ })).toBeNull()
+    expect(text()).toContain('Idle timeout')
+    expect(text()).toContain('contact support')
+  })
+
   it('offers Restore without inventing a save or inferring a reason from dates', () => {
     const { rerender } = render(<ConsoleState loading={false} instance={sandbox({ lifecycleState: 'archived', stoppedAt: iso(-8 * day), archivedAt: iso(-day), autoArchiveAfterDays: 7 })} />)
     expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('warm-koi is archived')

@@ -2,6 +2,11 @@ import type { SandboxInstance } from '@/server/sandbox'
 import { sandboxPhase } from './lifecycle'
 import { autoStopMinutes, bytesWords, exactTime, idleWords, sandboxRunCost, timeAgo } from './sandbox-model'
 
+export function workspaceNeedsReview(instance: SandboxInstance) {
+  const state = instance.continuity?.saveState
+  return state === 'restore_failed' || state === 'unavailable' || state === 'unverified'
+}
+
 export function continuityFacts(instance: SandboxInstance, billed: boolean) {
   const phase = sandboxPhase(instance)
   const info = instance.continuity
@@ -55,7 +60,7 @@ export function continuityFacts(instance: SandboxInstance, billed: boolean) {
       next = 'Wait for save verification'
       break
     case 'restore_failed':
-      alert = 'The saved workspace could not be restored. A fresh machine would lose those files.'
+      alert = 'The saved workspace could not be restored. A new machine would start without those files.'
       next = 'Check recovery points or contact support'
       break
     case 'unavailable':
@@ -63,7 +68,8 @@ export function continuityFacts(instance: SandboxInstance, billed: boolean) {
       next = 'Check storage access before restarting'
       break
     case 'unverified':
-      alert = 'There is a save reference, but its contents could not be verified.'
+      alert = 'The recorded save could not be verified.'
+      next = 'Check recovery points or contact support'
       break
     default:
       if (stopped) alert = 'There is no confirmed copy of /workspace for this run.'
@@ -75,7 +81,7 @@ export function continuityFacts(instance: SandboxInstance, billed: boolean) {
     : 'Compute window unavailable'
   const amount = cost ? `${cost.label} ${cost.value}` : ''
   return {
-    scope, save, verifiedAt: exactTime(info?.lastVerifiedAt), reason: stopped || phase === 'stopping' ? reason : '',
+    scope, save, verifiedAt: exactTime(info?.lastVerifiedAt), reason: stopped || phase === 'stopping' || phase === 'error' ? reason : '',
     billing: billed ? [billing, amount].filter(Boolean).join(' · ') : '',
     next, alert, verified: info?.saveState === 'verified',
   }

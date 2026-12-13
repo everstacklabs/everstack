@@ -239,7 +239,7 @@ function StoppedState({ instance }: { instance: SandboxInstance }) {
   const facts = continuityFacts(instance, billed)
   const rows: PrestartRow[] = [
     { label: 'Recovery', value: facts.scope, detail: 'Files outside /workspace require separate storage.' },
-    { label: 'Last save', value: facts.save, detail: facts.verifiedAt || undefined },
+    { label: 'Last verified save', value: facts.save, detail: facts.verifiedAt || undefined },
     { label: 'Stop reason', value: facts.reason },
   ]
   if (facts.billing) rows.push({ label: 'Billing', value: facts.billing })
@@ -289,8 +289,8 @@ function StoppedState({ instance }: { instance: SandboxInstance }) {
       // The rules sit beside the steps on a wide page and above them on a narrow one.
       detail: machine ? <>{machine}, with the network rules <span className="lg:hidden">above</span><span className="max-lg:hidden">on the left</span></> : undefined,
     },
-    { title: facts.verified ? 'Checks and restores /workspace' : 'Checks for a saved workspace',
-      detail: facts.verified ? 'The archive is verified before boot.' : 'Files from the previous run may be unavailable.' },
+    { title: facts.verified ? 'Restores /workspace' : 'Checks for a saved workspace',
+      detail: facts.verified ? 'Restores the files saved when the sandbox went to sleep.' : 'Files from the previous run may be unavailable.' },
     { title: 'Opens a new shell on this page', detail: 'previous shell sessions have ended' },
   ]
   if (minutes) {
@@ -371,8 +371,16 @@ function ErrorState({ instance }: { instance: SandboxInstance }) {
         tone="bad"
         icon={<TriangleAlert aria-hidden className="size-6" />}
         title={<span {...replayMask}>{name} stopped unexpectedly</span>}
-        actions={
+        actions={facts.alert ? (
           <>
+            <Link to="/deployments/sandboxes/$sandboxId/activity" params={{ sandboxId: instance.id }} className="text-sm underline underline-offset-4">
+              Review activity
+            </Link>
+            <Link to="/deployments/sandboxes/$sandboxId/settings" params={{ sandboxId: instance.id }} hash="backups" className="text-sm underline underline-offset-4">
+              Sandbox settings
+            </Link>
+          </>
+        ) : <>
             <Button
               size="sm"
               disabled={busy}
@@ -407,7 +415,11 @@ function ErrorState({ instance }: { instance: SandboxInstance }) {
           </>
         }
       >
-        {why} {facts.alert ? '' : 'Recover tries to bring it back. Recreate makes a new one from the same settings.'}
+        {why} {facts.alert ? (
+          <span className="mt-3 block text-xs wrap-anywhere">
+            {[facts.scope, `Last verified save · ${facts.save}`, `Stop reason · ${facts.reason}`, facts.billing].filter(Boolean).join(' • ')}
+          </span>
+        ) : 'Recover tries to bring it back. Recreate makes a new one from the same settings.'}
       </CenterState>
     </Page>
   )

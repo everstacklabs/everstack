@@ -179,7 +179,7 @@ export function DraftStart({ search }: { search: DraftSearch }) {
       stepsLabel="What Start does"
       steps={[
         { title: 'Creates the machine', detail: `${imageName} on ${specWords({ cpu: draft.cpu, memoryMb: draft.memoryMb })}` },
-        { title: 'Starts with an empty /workspace', detail: 'your files live there and are kept when it stops' },
+        { title: 'Starts with an empty /workspace', detail: 'sleep saves this folder when possible. Use a volume for files that need separate storage.' },
         { title: 'Opens a shell on this page', detail: 'as soon as the machine is up' },
         { title: `Stops after ${idle} idle`, detail: 'a shell, a command, a file change or a preview request each count as use' },
       ]}
