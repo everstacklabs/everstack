@@ -258,6 +258,8 @@ func (st *journalState) clamp(at, now time.Time) time.Time {
 }
 
 type followTarget struct {
+	Label   string `db:"label"`
+	Version string `db:"version"`
 	Sandbox string `db:"sandbox_id"`
 	Release string `db:"release_id"`
 	Run     string `db:"run_id"`
@@ -284,7 +286,7 @@ func (s *Service) follow(ctx context.Context) {
 	f := &journalFollower{s: s, watches: map[string]*list.Element{}}
 	var lead *sqlx.Conn
 	after := ""
-	defer func() { releaseLead(lead) }()
+	defer func() { releaseLead(lead, journalFollowLock) }()
 	ticker := time.NewTicker(journalPollInterval)
 	defer ticker.Stop()
 	for {
@@ -294,13 +296,13 @@ func (s *Service) follow(ctx context.Context) {
 		case <-ticker.C:
 		}
 		if !s.History.LogHistoryEnabled() {
-			releaseLead(lead)
+			releaseLead(lead, journalFollowLock)
 			lead = nil
 			f.reset()
 			after = ""
 			continue
 		}
-		if lead = s.keepLead(ctx, lead); lead == nil {
+		if lead = s.keepLead(ctx, lead, journalFollowLock); lead == nil {
 			f.reset()
 			after = ""
 			continue
@@ -326,8 +328,10 @@ func (s *Service) followTargets(ctx context.Context, after string) ([]followTarg
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	var targets []followTarget
-	err := s.DB.SelectContext(ctx, &targets, `SELECT t.sandbox_id,t.release_id,t.run_id,a.tenant_id FROM sandbox_app_targets t
+	err := s.DB.SelectContext(ctx, &targets, `SELECT t.sandbox_id,t.release_id,t.run_id,a.tenant_id,a.label,
+ COALESCE(r.spec->>'variable_version','') AS version FROM sandbox_app_targets t
  JOIN sandbox_apps a ON a.active_release=t.release_id AND a.published
+ JOIN sandbox_app_releases r ON r.id=t.release_id AND r.app_label=a.label
  JOIN sandbox_instances origin ON origin.id=a.sandbox_id AND origin.workspace_incarnation=a.incarnation
    AND COALESCE(NULLIF(origin.instance_id,''),origin.tenant_id)=a.tenant_id
  JOIN sandbox_instances s ON s.id=t.sandbox_id AND s.workspace_incarnation=t.incarnation AND s.workspace_run_id=t.run_id
@@ -339,7 +343,7 @@ func (s *Service) followTargets(ctx context.Context, after string) ([]followTarg
 
 // keepLead returns the connection holding the follower lock, taking the lock
 // when free. A connection that stops answering loses the lead.
-func (s *Service) keepLead(ctx context.Context, lead *sqlx.Conn) *sqlx.Conn {
+func (s *Service) keepLead(ctx context.Context, lead *sqlx.Conn, lock string) *sqlx.Conn {
 	if lead != nil {
 		pingCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		err := lead.PingContext(pingCtx)
@@ -347,7 +351,7 @@ func (s *Service) keepLead(ctx context.Context, lead *sqlx.Conn) *sqlx.Conn {
 		if err == nil {
 			return lead
 		}
-		releaseLead(lead)
+		releaseLead(lead, lock)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
@@ -356,7 +360,7 @@ func (s *Service) keepLead(ctx context.Context, lead *sqlx.Conn) *sqlx.Conn {
 		return nil
 	}
 	var locked bool
-	if err := conn.GetContext(ctx, &locked, `SELECT pg_try_advisory_lock(hashtext($1))`, journalFollowLock); err != nil {
+	if err := conn.GetContext(ctx, &locked, `SELECT pg_try_advisory_lock(hashtext($1))`, lock); err != nil {
 		// The server may have acquired the session lock before the error.
 		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 		_ = conn.Close()
@@ -371,13 +375,13 @@ func (s *Service) keepLead(ctx context.Context, lead *sqlx.Conn) *sqlx.Conn {
 
 // releaseLead unlocks and then discards the physical connection, so a lock
 // whose unlock failed can never stay behind on a pooled connection.
-func releaseLead(lead *sqlx.Conn) {
+func releaseLead(lead *sqlx.Conn, lock string) {
 	if lead == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	_, _ = lead.ExecContext(ctx, `SELECT pg_advisory_unlock(hashtext($1))`, journalFollowLock)
+	_, _ = lead.ExecContext(ctx, `SELECT pg_advisory_unlock(hashtext($1))`, lock)
 	_ = lead.Raw(func(any) error { return driver.ErrBadConn })
 	_ = lead.Close()
 }
@@ -440,6 +444,13 @@ func (f *journalFollower) pollOne(ctx context.Context, watch *journalWatch) {
 	}
 	st := &watch.state
 	lines, ok := f.s.readJournal(ctx, t.Tenant, t.Sandbox, unit, st.cursor, func(entries []journalEntry, tail string, cut bool) []loghistory.OutputLine {
+		if len(entries) > 0 && t.Version != "" {
+			env, err := f.s.releaseEnvironment(ctx, t.Tenant, t.Label, t.Version, t.Release)
+			if err != nil {
+				return nil // never persist unredacted output on a key or database failure
+			}
+			redactEntries(entries, env.redactor())
+		}
 		return st.apply(entries, tail, cut, &watch.budget, time.Now())
 	})
 	if ok && len(lines) > 0 {
@@ -460,7 +471,8 @@ func (s *Service) readJournal(ctx context.Context, tenantID, sandboxID, unit, cu
 
 // recordUnitTail records what a release unit printed in the reseed window,
 // for a release that never became ready and is about to be stopped.
-func (s *Service) recordUnitTail(ctx context.Context, tenantID, id, key string) {
+func (s *Service) recordUnitTail(ctx context.Context, j job, id string) {
+	tenantID, key := j.Tenant, j.Key
 	history := s.History
 	unit, ok := releaseUnit(key)
 	if history == nil || !ok || !history.LogHistoryEnabled() {
@@ -468,9 +480,18 @@ func (s *Service) recordUnitTail(ctx context.Context, tenantID, id, key string) 
 	}
 	st, budget := &journalState{}, &minuteBudget{}
 	lines, ok := s.readJournal(ctx, tenantID, id, unit, "", func(entries []journalEntry, tail string, cut bool) []loghistory.OutputLine {
+		redactEntries(entries, j.redact)
 		return st.apply(entries, tail, cut, budget, time.Now())
 	})
 	if ok && len(lines) > 0 {
 		history.RecordSandboxLines(ctx, tenantID, id, loghistory.LineBatch{Source: loghistory.SourceApp, Command: "release " + key, Lines: lines})
+	}
+}
+
+func redactEntries(entries []journalEntry, redact func(string) string) {
+	if redact != nil {
+		for i := range entries {
+			entries[i].text = redact(entries[i].text)
+		}
 	}
 }

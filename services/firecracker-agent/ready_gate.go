@@ -2,6 +2,7 @@ package main
 
 import (
 	"log"
+	"net/http"
 	"strings"
 	"sync"
 
@@ -25,6 +26,24 @@ type readyGate struct {
 	guard         bool
 	guardFailures int // consecutive failed guard asserts
 	published     bool
+	draining      bool
+}
+
+func (r *readiness) serveReady(w http.ResponseWriter, _ *http.Request) {
+	if !r.IsReady() {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// A concurrent successful preflight must not bring a draining runner back
+// into the endpoint list while existing streams are closing.
+func (g *readyGate) drain() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.draining = true
+	g.publishLocked("shutdown")
 }
 
 // guardFailureThreshold is how many consecutive failed guard asserts it
@@ -80,11 +99,14 @@ func (g *readyGate) set(field *bool, ok bool, what string) {
 func (g *readyGate) isReady() bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.preflight && g.guard
+	return g.preflight && g.guard && !g.draining
 }
 
 // notReadyReasonLocked names the gates that are still red.
 func (g *readyGate) notReadyReasonLocked() string {
+	if g.draining {
+		return "shutting down"
+	}
 	var parts []string
 	if !g.preflight {
 		parts = append(parts, "preflight not yet passed")
@@ -96,7 +118,7 @@ func (g *readyGate) notReadyReasonLocked() string {
 }
 
 func (g *readyGate) publishLocked(what string) {
-	now := g.preflight && g.guard
+	now := g.preflight && g.guard && !g.draining
 	g.ready.SetReason(g.notReadyReasonLocked())
 	if now == g.published {
 		if !now {
@@ -114,6 +136,8 @@ func (g *readyGate) publishLocked(what string) {
 	g.health.SetServingStatus(readinessName, status)
 	if now {
 		log.Printf("firecracker-agent: %s ok, all gates green, SERVING", what)
+	} else if g.draining {
+		log.Print("firecracker-agent: draining, NOT_SERVING")
 	} else {
 		log.Printf("firecracker-agent: %s failed, demoted to NOT_SERVING (preflight=%v guard=%v)", what, g.preflight, g.guard)
 	}

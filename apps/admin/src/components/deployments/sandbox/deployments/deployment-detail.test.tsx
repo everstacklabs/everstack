@@ -84,6 +84,7 @@ const live = release({
   health_path: '/healthz',
   minimum: 2,
   rpm: 300,
+  variable_changes: ['DATABASE_URL', 'LOG_LEVEL'],
   queued_at: at(600),
   checkout_at: at(598),
   build_at: at(590),
@@ -130,6 +131,8 @@ it('shows the current release: how it ended, its steps, its settings and the hea
   expect(await within(build).findByText('No build output')).toBeTruthy()
 
   const facts = screen.getByRole('region', { name: 'Release' })
+  expect(within(facts).getByText('Changed variables')).toBeTruthy()
+  expect(within(facts).getByText('DATABASE_URL, LOG_LEVEL')).toBeTruthy()
   expect(within(facts).getByText(sha('b'))).toBeTruthy()
   expect(within(facts).getByText('Rounds once, at the end.')).toBeTruthy()
   expect(within(facts).getByText('by Sam Doe')).toBeTruthy()

@@ -64,14 +64,14 @@ export function SearchAction({ action }: SearchActionProps) {
         <InputWithIcon
             ref={ref}
             key={action.key}
-            type="text"
+            type="search"
             icon={<Search className='text-white/50 light:text-black/50' />}
             iconPosition="left"
             iconSize={16}
             placeholder={action.placeholder || `Search ${action.label.toLowerCase()}...`}
             value={localValue}
             onChange={(e) => handleChange(e.target.value)}
-            className={`bg-brand-main-800 w-60 ${action.className || ''}`}
+            className={`w-60 ${action.className || ''}`}
         />
     )
 }

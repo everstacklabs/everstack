@@ -130,7 +130,7 @@ function LibraryList({
             placeholder="Search playgrounds"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="h-8 border-brand-main-600 bg-brand-main-900 pl-8 text-xs"
+            className="h-8 pl-8 text-xs"
           />
         </div>
       </div>

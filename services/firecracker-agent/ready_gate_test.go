@@ -2,12 +2,51 @@ package main
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 )
+
+func TestReadyEndpointMirrorsRunnerAdmission(t *testing.T) {
+	h := health.NewServer()
+	h.SetServingStatus(readinessName, healthpb.HealthCheckResponse_NOT_SERVING)
+	r := &readiness{}
+	g := newReadyGate(r, h)
+	assertReady := func(want bool) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		r.serveReady(w, httptest.NewRequest("GET", "/readyz", nil))
+		status := http.StatusServiceUnavailable
+		if want {
+			status = http.StatusNoContent
+		}
+		if w.Code != status || w.Body.Len() != 0 {
+			t.Fatalf("readiness returned %d and %d bytes, want %d and no body", w.Code, w.Body.Len(), status)
+		}
+		if grpcReady := healthStatus(t, h, readinessName) == healthpb.HealthCheckResponse_SERVING; grpcReady != want || g.isReady() != want {
+			t.Fatal("gRPC and HTTP disagree about runner readiness")
+		}
+	}
+	assertReady(false)
+	g.setPreflight(true)
+	assertReady(false)
+	g.reportGuard(true)
+	assertReady(true)
+	g.reportGuard(false)
+	g.reportGuard(false)
+	assertReady(false)
+	g.reportGuard(true)
+	assertReady(true)
+	g.drain()
+	g.setPreflight(false)
+	g.setPreflight(true)
+	g.reportGuard(true)
+	assertReady(false)
+}
 
 func healthStatus(t *testing.T, h *health.Server, name string) healthpb.HealthCheckResponse_ServingStatus {
 	t.Helper()

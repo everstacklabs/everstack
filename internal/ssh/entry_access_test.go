@@ -182,3 +182,32 @@ func credentialBeforeTouchMatcher(table string) sqlmock.QueryMatcher {
 		return nil
 	})
 }
+
+func TestSSHMachineCredentialsDoNotInheritPrivateReleaseAccess(t *testing.T) {
+	raw, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	db := sqlx.NewDb(raw, "sqlmock")
+	manager := &sandbox.SandboxManager{}
+	manager.SetDBForTest(db)
+	manager.SetReleaseAccess(func(context.Context, string) bool { return false })
+	p := NewProxy(ProxyConfig{KeyStore: NewKeyStore(db), SandboxManager: manager})
+	for _, method := range []string{"ssh_user_key", "ssh_temporary_token"} {
+		for _, private := range []bool{false, true} {
+			mock.ExpectQuery("SELECT EXISTS.*sandbox_app_private_machines").WithArgs("sb").
+				WillReturnRows(sqlmock.NewRows([]string{"private"}).AddRow(private))
+			if p.authorizedShell(t.Context(), "apikey:key", "instance", "sb", method) == private {
+				t.Fatalf("%s ignored private machine state %v", method, private)
+			}
+		}
+		mock.ExpectQuery("SELECT EXISTS.*sandbox_app_private_machines").WithArgs("sb").WillReturnError(errors.New("unavailable"))
+		if p.authorizedShell(t.Context(), "apikey:key", "instance", "sb", method) {
+			t.Fatalf("%s ignored marker lookup error", method)
+		}
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}

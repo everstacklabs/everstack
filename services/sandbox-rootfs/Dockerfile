@@ -18,6 +18,7 @@ RUN ./build/run-with-retry.sh go mod download
 COPY cmd/sandbox-agent/ ./cmd/sandbox-agent/
 COPY internal/sandbox/firecracker/shellframe/ ./internal/sandbox/firecracker/shellframe/
 COPY internal/sandbox/toolbox/ ./internal/sandbox/toolbox/
+COPY internal/sandbox/servicelink/ ./internal/sandbox/servicelink/
 
 ARG TARGETOS
 ARG TARGETARCH

@@ -25,8 +25,7 @@ const SITES_QUERY_KEY = ['sites']
 /**
  * Whether this deployment has hosting configured at all. Answers even when
  * hosting is off, so the UI can distinguish "switched off here" from "the
- * request failed". Deployment-level and effectively immutable for the life
- * of the session, hence no refetching.
+ * request failed". A gateway rollout can enable hosting during a session.
  */
 export function useHostingCapabilities(): UseQueryResult<
     HostingCapabilities,
@@ -34,17 +33,21 @@ export function useHostingCapabilities(): UseQueryResult<
 > {
     return useQuery({
         queryKey: [...SITES_QUERY_KEY, 'capabilities'],
-        queryFn: getHostingCapabilities,
+        queryFn: ({ signal }) => getHostingCapabilities(signal),
+        networkMode: 'always',
         refetchOnWindowFocus: false,
-        staleTime: Infinity,
+        staleTime: 30_000,
         retry: false,
     })
 }
 
-export function useSites(): UseQueryResult<Site[], Error> {
+export function useSites(enabled: boolean): UseQueryResult<Site[], Error> {
     return useQuery({
         queryKey: SITES_QUERY_KEY,
-        queryFn: listAllSites,
+        enabled,
+        queryFn: ({ signal }) => listAllSites(signal),
+        networkMode: 'always',
+        retry: false,
         refetchOnWindowFocus: false,
         staleTime: 30_000,
     })
@@ -53,8 +56,10 @@ export function useSites(): UseQueryResult<Site[], Error> {
 export function useSite(slug: string): UseQueryResult<Site, Error> {
     return useQuery({
         queryKey: [...SITES_QUERY_KEY, 'detail', slug],
-        queryFn: () => getSite(slug),
+        queryFn: ({ signal }) => getSite(slug, signal),
+        networkMode: 'always',
         enabled: !!slug,
+        retry: false,
         refetchOnWindowFocus: false,
         staleTime: 30_000,
     })

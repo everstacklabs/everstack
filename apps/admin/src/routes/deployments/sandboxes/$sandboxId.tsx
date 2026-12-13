@@ -117,7 +117,11 @@ function DeploymentsListTools({ sandboxId }: { sandboxId: string }) {
       />
     )}
     {capabilities.data?.enabled && (
-      <DeploymentsMenu sandboxId={sandboxId} onDomain={() => void navigate({ to: '/deployments/sandboxes/$sandboxId/deployments/domain', params: { sandboxId } })} />
+      <DeploymentsMenu
+        sandboxId={sandboxId}
+        onVariables={capabilities.data.variables ? () => void navigate({ to: '/deployments/sandboxes/$sandboxId/deployments/variables', params: { sandboxId } }) : undefined}
+        onDomain={() => void navigate({ to: '/deployments/sandboxes/$sandboxId/deployments/domain', params: { sandboxId } })}
+      />
     )}
     <ToolbarDivider />
   </>

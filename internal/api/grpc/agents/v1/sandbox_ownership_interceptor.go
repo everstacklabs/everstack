@@ -73,6 +73,9 @@ func (s *Server) checkSandboxOwnership(ctx context.Context, msg any) error {
 	}
 
 	if inst := s.resolveSandboxByScope(ctx, sandboxID, scope); inst != nil {
+		if !s.sandboxMgr.CanAccessMachine(ctx, scope.SandboxTenantID(), inst.ID) {
+			return connect.NewError(connect.CodeNotFound, fmt.Errorf("sandbox not found"))
+		}
 		if err := rewriteSandboxID(msg, inst.ID); err != nil {
 			return connect.NewError(connect.CodeInternal, err)
 		}

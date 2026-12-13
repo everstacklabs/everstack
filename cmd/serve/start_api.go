@@ -1152,6 +1152,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	var sandboxStartVerbHandler, sandboxStopVerbHandler, sandboxArchiveVerbHandler, sandboxDeleteVerbHandler http.Handler
 	var sandboxFSListHandler, sandboxFSUploadHandler, sandboxFSDownloadHandler, sandboxFSMkdirHandler, sandboxFSDeleteHandler, sandboxFSMoveHandler, sandboxFSPermissionsHandler http.Handler
 	var sandboxAppHandler http.Handler
+	var appServicesHandler http.Handler
 	var sandboxProcessSessionsHandler, sandboxProcessSessionHandler, sandboxProcessExecHandler, sandboxProcessCommandHandler, sandboxProcessLogsHandler http.Handler
 	// Snapshot handlers (POR-75: named sandbox snapshots)
 	var snapshotListHandler, snapshotCreateHandler, snapshotGetHandler, snapshotDeleteHandler http.Handler
@@ -1419,6 +1420,12 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	}
 	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/app", "POST", "sandboxes.write", &sandboxAppHandler)
 	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/app", "GET", "sandboxes.read", &sandboxAppHandler)
+	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/app/variables", "GET", "sandboxes.read", &sandboxAppHandler)
+	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/app/variables/detach", "POST", "sandboxes.write", &sandboxAppHandler)
+	registerOptionalRoute("/v1/sandbox/app-services", "GET", "sandboxes.read", &appServicesHandler)
+	registerOptionalRoute("/v1/sandbox/app-services", "POST", "sandboxes.write", &appServicesHandler)
+	registerOptionalRoute("/v1/sandbox/app-services/{service_id}", "DELETE", "sandboxes.delete", &appServicesHandler)
+	registerOptionalRoute("/v1/sandbox/app-services/{service_id}/restore", "POST", "sandboxes.write", &appServicesHandler)
 	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/app/releases/{release_id}", "GET", "sandboxes.read", &sandboxAppHandler)
 	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/app/releases/{release_id}/logs", "GET", "sandboxes.read", &sandboxAppHandler)
 	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/app", "DELETE", "sandboxes.delete", &sandboxAppHandler)
@@ -2269,6 +2276,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		sandboxCfg = &config.Features.Sandbox
 	}
 	sandboxMgr := initSandboxManager(sandboxCfg, managedGateway)
+	var appServiceBilling func(context.Context, string) (bool, error)
 	if gwServer.UsesSandboxIsolationBackend() {
 		toolLoopMgr := gwServer.GetToolLoopManager()
 		switch {
@@ -2420,6 +2428,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		// by pricing. Self-hosted runtimes keep custom resource sizing because
 		// the customer owns the underlying infrastructure.
 		sandboxMgr.SetManagedMachineProfilesRequired(managedGateway)
+		if managedGateway {
+			sandboxMgr.SetReleaseAccess(canManageAppVariables)
+		}
 		managedFirecracker := managedGateway && (sandboxMgr.BackendName() == "firecracker" || sandboxMgr.BackendName() == "firecracker-agent")
 		sandboxMgr.SetCloudAuditMetadata(managedFirecracker)
 		if agentsDB != nil {
@@ -2836,6 +2847,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		sandboxFSMoveHandler = rawSandboxOwned(agentsServer.HandleSandboxFSMove)
 		sandboxFSPermissionsHandler = rawSandboxOwned(agentsServer.HandleSandboxFSPermissions)
 		sandboxAppHandler = rawSandboxOwned(agentsServer.HandleSandboxApp)
+		appServicesHandler = rawTenantVerified(agentsServer.HandleAppServices)
 		sandboxProcessSessionsHandler = rawSandboxOwned(agentsServer.HandleProcessSessions)
 		sandboxProcessSessionHandler = rawSandboxOwned(agentsServer.HandleProcessSessionDelete)
 		sandboxProcessExecHandler = rawSandboxOwned(agentsServer.HandleProcessSessionExec)
@@ -3017,8 +3029,21 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				}
 				appService = &sandboxapps.Service{
 					CanaryTenant: appCanary,
+					Cipher:       credentialCipher,
 					DB:           agentsDB, Dialer: sandboxMgr.PortDialer(), Runtime: sandboxMgr, GitHub: sandboxMgr, History: sandboxMgr,
 					Domain: previewurl.Config{BaseDomain: gatewayCfg.BaseDomain, TLSEnabled: true, ListenPort: publicPort},
+				}
+				if managedGateway {
+					appService.AllowVariables = canManageAppVariables
+				}
+				if enabled, _ := envBoolValue("EVS_SANDBOX_APP_VARIABLES_ENABLED"); enabled {
+					appService.Transport, _ = sandboxMgr.Backend().(sandbox.ReleaseTransport)
+					if !appService.VariablesEnabled() {
+						return nil, errors.New("app variables require a credential cipher and a local or mutual TLS Firecracker runner")
+					}
+				}
+				if err := configureAppServices(appService, cookieSessionAuthDB, appServiceBilling); err != nil {
+					return nil, err
 				}
 				gatewayCfg.AppLookup = appService.Resolve
 			}
@@ -5286,18 +5311,6 @@ func initSandboxManager(cfg *validator.SandboxFeaturesConfig, sharedMode bool) *
 			fcaCfg.Service = v
 		}
 		fcaCfg.Port = getEnvIntOrDefault("EVS_SANDBOX_FIRECRACKER_AGENT_PORT", fcaCfg.Port)
-		if v := strings.TrimSpace(os.Getenv("EVS_SANDBOX_FIRECRACKER_AGENT_TLS_CLIENT_CERT")); v != "" {
-			fcaCfg.TLS.ClientCert = v
-		}
-		if v := strings.TrimSpace(os.Getenv("EVS_SANDBOX_FIRECRACKER_AGENT_TLS_CLIENT_KEY")); v != "" {
-			fcaCfg.TLS.ClientKey = v
-		}
-		if v := strings.TrimSpace(os.Getenv("EVS_SANDBOX_FIRECRACKER_AGENT_TLS_SERVER_CA")); v != "" {
-			fcaCfg.TLS.ServerCA = v
-		}
-		if v := strings.TrimSpace(os.Getenv("EVS_SANDBOX_FIRECRACKER_AGENT_TLS_SERVER_NAME")); v != "" {
-			fcaCfg.TLS.ServerName = v
-		}
 		if fcaCfg.Service == "" {
 			err = fmt.Errorf("firecracker-agent backend requires features.sandbox.firecracker_agent.service or EVS_SANDBOX_FIRECRACKER_AGENT_SERVICE")
 			break

@@ -1,10 +1,12 @@
 import { LIST_BUCKETS } from '@/components/deployments/sandbox/sandbox-model'
 import { createFileRoute, Link, redirect } from '@tanstack/react-router'
-import { ArrowLeft, BookOpen, ChartNoAxesColumn, FolderCode } from 'lucide-react'
+import { ArrowLeft, BookOpen, ChartNoAxesColumn, Database, FolderCode } from 'lucide-react'
 import { useMediaQuery } from '@everstack/ui'
 import { z } from 'zod'
 import { SnapshotsTab, VolumesTab } from '@/components/deployments/sandbox'
 import { EmptyStart } from '@/components/deployments/sandbox/empty-start'
+import { DatabaseServices } from '@/components/deployments/sandbox/deployments/database-services'
+import { useDatabasesEnabled } from '@/components/deployments/sandbox/deployments/use-databases'
 import { SandboxesList } from '@/components/deployments/sandbox/sandboxes-list'
 import { ProjectsPage } from '@/components/deployments/sandbox/projects/projects-page'
 import { SandboxUsageTab } from '@/components/deployments/sandbox/usage-tab'
@@ -30,7 +32,7 @@ const SANDBOX_DOCS_URL = 'https://docs.everstack.ai/getting-started/sandboxes/ov
 const sandboxSearchSchema = z.object({
     q: z.string().optional().catch(undefined),
     show: z.enum(LIST_BUCKETS).optional().catch(undefined),
-    view: z.enum(['snapshots', 'volumes', 'usage', 'projects']).optional().catch(undefined),
+    view: z.enum(['snapshots', 'volumes', 'usage', 'projects', 'databases']).optional().catch(undefined),
     project: z.string().max(80).optional().catch(undefined),
     task: z.string().max(80).optional().catch(undefined),
     version: z.number().int().positive().optional().catch(undefined),
@@ -53,6 +55,7 @@ function SandboxPage() {
     const { can } = usePermissions()
 
     const billed = useSandboxBilled()
+    const databases = useDatabasesEnabled()
     const { isMobile } = useMediaQuery()
 
     if (view && (view !== 'usage' || billed)) {
@@ -68,7 +71,7 @@ function SandboxPage() {
                     {view === 'projects' ? (
                         <ProjectsPage project={project} task={task} version={version}
                             open={(project, task, version) => void navigate({ search: { view: 'projects', project, task, version } })} />
-                    ) : view === 'usage' ? <SandboxUsageTab /> : view === 'snapshots' ? <SnapshotsTab /> : <VolumesTab />}
+                    ) : view === 'databases' ? <DatabaseServices /> : view === 'usage' ? <SandboxUsageTab /> : view === 'snapshots' ? <SnapshotsTab /> : <VolumesTab />}
                 </div>
             </div>
         )
@@ -93,6 +96,12 @@ function SandboxPage() {
                             <span className="max-xl:sr-only">Projects</span>
                         </Link>
                     )}
+                    {databases.data && !isMobile && (
+                        <Link to="/deployments/sandboxes" search={{ view: 'databases' }} aria-label="Databases" className={QUIET_BUTTON}>
+                            <Database aria-hidden className="size-3.5" />
+                            <span className="max-xl:sr-only">Databases</span>
+                        </Link>
+                    )}
                     {billed && !isMobile && (
                         <Link to="/deployments/sandboxes" search={{ view: 'usage' }} aria-label="Sandbox usage" className={QUIET_BUTTON}>
                             <ChartNoAxesColumn aria-hidden className="size-3.5" />
@@ -112,6 +121,12 @@ function SandboxPage() {
                                 label: 'Coding projects',
                                 icon: <FolderCode aria-hidden />,
                                 onSelect: () => void navigate({ search: { view: 'projects' } }),
+                            }] : []),
+                            ...(databases.data && isMobile ? [{
+                                key: 'databases',
+                                label: 'Databases',
+                                icon: <Database aria-hidden />,
+                                onSelect: () => void navigate({ search: { view: 'databases' } }),
                             }] : []),
                             ...(billed && isMobile ? [{
                                 key: 'usage',

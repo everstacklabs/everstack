@@ -36,7 +36,7 @@ export function ApiKeysSearch() {
   const setSearch = useApiKeysTopbar((s) => s.setSearch);
   return (
     <InputWithIcon
-      type="text"
+      type="search"
       aria-label="Search API keys"
       icon={<Search className="text-white/50 light:text-black/50" />}
       iconPosition="left"
@@ -44,7 +44,7 @@ export function ApiKeysSearch() {
       placeholder="Search by name or key hint"
       value={search}
       onChange={(e) => setSearch(e.target.value)}
-      className="w-60 bg-brand-main-800"
+      className="w-60"
     />
   );
 }

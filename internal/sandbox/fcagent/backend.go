@@ -148,6 +148,7 @@ func New(cfg Config) (*FCAgentBackend, error) {
 	}
 
 	cfg.AuthToken = resolveAuthToken(cfg.AuthToken)
+	cfg.TLS = resolveTLS(cfg.TLS)
 	dialOpts, err := buildDialOptions(cfg.TLS, cfg.AuthToken)
 	if err != nil {
 		return nil, fmt.Errorf("fcagent: tls: %w", err)

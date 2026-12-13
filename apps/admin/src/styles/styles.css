@@ -5,6 +5,7 @@
 /* The shared row parts use console-look utilities this app builds. */
 @source '../../../../packages/ui/src/components/rows';
 @source '../../../../packages/ui/src/components/ui/date-time-picker.tsx';
+@source '../../../../packages/ui/src/components/ui/calendar.tsx';
 /* Shared pages live in admin-core; Tailwind only auto-scans this app. */
 @source '../../../../packages/admin-core/src';
 @plugin '@tailwindcss/typography';

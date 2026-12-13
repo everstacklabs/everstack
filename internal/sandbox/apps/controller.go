@@ -51,6 +51,10 @@ func (s *Service) process(parent context.Context, j job) {
 	if err = s.promote(ctx, j, run); err != nil {
 		detail = "The sandbox or release changed during deployment."
 		logError("promote", err)
+		if j.Config.VariableVersion != "" {
+			s.cancelUnit(parent, j, j.ID)
+			return
+		}
 		// A transaction can fail after the unit bound its port. Only stop
 		// an unpromoted candidate on the very same primary and lease. A
 		// commit with an ambiguous result must never stop a live service.
@@ -59,7 +63,7 @@ func (s *Service) process(parent context.Context, j job) {
  SELECT 1 FROM sandbox_apps a JOIN sandbox_instances s ON `+sameApp+`
  WHERE a.lease=$1 AND a.pending_release=$2 AND s.workspace_run_id=$3
  AND a.tenant_id=$4 AND `+live+`)`, j.Lease, j.Key, run, j.Tenant); err == nil && pending {
-			_, _ = s.guest(ctx, j.ID, 12*time.Second, "systemctl", "stop", "evs-release-"+j.Key+".service")
+			s.stopUnit(ctx, j.ID, j.Key)
 		}
 	}
 }
@@ -86,10 +90,40 @@ func (s *Service) ready(ctx context.Context, j job, id string) bool {
 }
 
 // The build and start commands run as the guest sandbox user.
-func (s *Service) launch(ctx context.Context, j *job, id string) string {
+func (s *Service) launch(ctx context.Context, j *job, id string) (failure string) {
 	cfg := j.Config
+	if cfg.VariableVersion != "" {
+		defer func() {
+			if failure != "" {
+				s.cancelUnit(ctx, *j, id)
+			}
+		}()
+	}
 	unit := "evs-release-" + j.Key + ".service"
+	var selected machine
+	for _, m := range cfg.Machines {
+		if m.ID == id {
+			selected = m
+			break
+		}
+	}
+	env, err := s.releaseEnvironment(ctx, j.Tenant, j.Label, cfg.VariableVersion, j.Key)
+	if err != nil {
+		return "Could not load release variables."
+	}
+	j.redact = env.redactor()
 	if s.unitActive(ctx, j.Tenant, id, j.Key) {
+		// A worker may have lost its lease between starting a unit and
+		// recording readiness. Reauthorize the exact boot before adoption.
+		if len(env) > 0 {
+			run, err := s.currentRun(ctx, *j, selected)
+			if err != nil {
+				return "Deployment canceled."
+			}
+			if _, err = s.installEnvironment(ctx, *j, selected, run, env); err != nil {
+				return "Could not restore the release environment."
+			}
+		}
 		if s.ready(ctx, *j, id) {
 			return ""
 		}
@@ -124,13 +158,8 @@ func (s *Service) launch(ctx context.Context, j *job, id string) string {
 	if err := s.Runtime.RequireSandboxBilling(j.Tenant); err != nil {
 		return "Compute unavailable."
 	}
-	var selected machine
-	for _, m := range cfg.Machines {
-		if m.ID == id {
-			selected = m
-		}
-	}
-	if _, err := s.currentRun(ctx, *j, selected); err != nil {
+	run, err := s.currentRun(ctx, *j, selected)
+	if err != nil {
 		return "Deployment canceled."
 	}
 	// The unit name identifies the release. Never adopt an arbitrary listener
@@ -144,7 +173,18 @@ s.bind(("0.0.0.0",int(sys.argv[1])))`, port); err != nil {
 	if err := s.recordPhase(ctx, *j, "readiness"); err != nil {
 		return "Could not record readiness."
 	}
-	start := []string{"systemd-run", "--unit=" + unit, "--collect", "--uid=sandbox", "--property=Type=exec", "--property=Restart=always", "--property=RestartSec=3s", "--property=TimeoutStopSec=8s", "--property=StandardOutput=journal", "--property=StandardError=journal", "--working-directory=" + dir, "--setenv=PORT=" + port, "--", "/bin/sh", "-ec", strings.ReplaceAll(cfg.Start, "$", "$$")}
+	start := []string{"systemd-run", "--unit=" + unit, "--collect", "--uid=sandbox", "--property=Type=exec", "--property=Restart=always", "--property=RestartSec=3s", "--property=TimeoutStopSec=8s", "--property=StandardOutput=journal", "--property=StandardError=journal", "--working-directory=" + dir, "--setenv=PORT=" + port}
+	if len(env) != 0 {
+		path, err := s.installEnvironment(ctx, *j, selected, run, env)
+		if err != nil {
+			if env.linked() {
+				return "Could not establish the private database link."
+			}
+			return "Could not install release variables."
+		}
+		start = append(start, "--property=EnvironmentFile="+path)
+	}
+	start = append(start, "--", "/bin/sh", "-ec", strings.ReplaceAll(cfg.Start, "$", "$$"))
 	result, err := s.Runtime.ExecBySandboxID(ctx, id, sandbox.ExecRequest{
 		Command: start, WorkDir: "/workspace", Timeout: 15 * time.Second, SilentLog: true, MaxOutputBytes: 8192,
 	})
@@ -173,8 +213,10 @@ s.bind(("0.0.0.0",int(sys.argv[1])))`, port); err != nil {
 	if !errors.Is(err, ErrUnhealthy) {
 		return "Readiness timed out."
 	}
-	s.recordUnitTail(ctx, j.Tenant, id, j.Key)
-	_, _ = s.guest(ctx, id, 10*time.Second, "systemctl", "stop", unit)
+	s.recordUnitTail(ctx, *j, id)
+	if len(env) == 0 {
+		s.stopUnit(ctx, id, j.Key)
+	}
 	return "Readiness failed. Check the port and health path."
 }
 
@@ -280,12 +322,18 @@ func (s *Service) stopRetired(ctx context.Context, j job, old string, raw []byte
 	if json.Unmarshal(raw, &cfg) != nil {
 		return
 	}
+	if cfg.VariableVersion != "" {
+		cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+		defer stop()
+		s.reapUnits(cleanup, j.Label, old)
+		return
+	}
 	for _, m := range cfg.Machines {
 		var owned bool
 		if err := s.DB.GetContext(ctx, &owned, `SELECT EXISTS(SELECT 1 FROM sandbox_instances s WHERE s.id=$1 AND s.workspace_incarnation=$2
         AND `+owner+`=$3 AND `+live+`)`, m.ID, m.Incarnation, j.Tenant); err != nil || !owned {
 			continue
 		}
-		_, _ = s.guest(ctx, m.ID, 10*time.Second, "systemctl", "stop", "evs-release-"+old+".service")
+		s.stopUnit(ctx, m.ID, old)
 	}
 }

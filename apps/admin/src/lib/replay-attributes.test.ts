@@ -18,6 +18,10 @@ const NUMBERS = 'numbers and product text only'
 const PROVIDER = 'provider id from the model catalog'
 
 const ALLOWED: Allowed[] = [
+  { file: 'components/deployments/sandbox/deployments/database-controls.tsx', attribute: 'aria-label', expression: 'engines[engine].name', reason: 'fixed engine names Postgres and Redis' },
+  { file: 'components/deployments/sandbox/deployments/database-services.tsx', attribute: 'title', expression: 'new Date(purge).toLocaleString()', reason: 'retention deadline timestamp' },
+  { file: 'routes/storage/overview.tsx', attribute: 'aria-label', expression: 'label', reason: 'loading label supplied as a literal' },
+  { file: 'ui/loading-table.tsx', attribute: 'aria-label', expression: 'label', reason: 'loading label supplied as a literal' },
   { file: 'components/deployments/agents/identity-editor.tsx', attribute: 'aria-label', expression: 'activeFileMeta?.label', reason: 'one of the four built-in IDENTITY_FILES labels' },
   { file: 'components/deployments/functions/function-code.tsx', attribute: 'aria-label', expression: 'label', reason: 'Code or Inputs as JSON Schema. JSON parameters use a visible label instead' },
   { file: 'components/deployments/sandbox/automations-view.tsx', attribute: 'aria-label', expression: 'title', reason: 'Cron jobs or Webhooks from KINDS' },
