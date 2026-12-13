@@ -385,6 +385,7 @@ func (m *Middleware) emit(ctx context.Context, a *attempt, end attemptEnd, model
 	if a.abortedInThinking {
 		u.Metadata[billingmeter.MetaAbortedInThinking] = true
 	}
+	u.Attempt.SpendReserved = a.pending.HandOff()
 	settle := func(u billingmeter.SettleUnit) { m.cfg.Meter.Settle(ctx, u) }
 	if race, idx, ok := billingmeter.RaceLegFrom(ctx); ok {
 		// served and race_loser are both charged; the race only decides
