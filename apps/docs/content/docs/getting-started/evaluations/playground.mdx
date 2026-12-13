@@ -1,0 +1,52 @@
+---
+title: Prompts and Playground
+description: Test a prompt against specific failures, grade the revised answers and validate the full dataset.
+icon: Terminal
+---
+
+Use **Prompts** for named versions your team can reuse. Use **Playground** to
+try a draft on one input, compare variants or revisit the examples behind a
+regression.
+
+## Start with a prompt
+
+Open **Prompts**, create a prompt and save the first version with its messages
+and model settings. Open the version in **Playground** to try an input, or
+choose **Evaluate** to configure a dataset run.
+
+A prompt can refer to the current row. For the structured example in
+[Datasets](/getting-started/evaluations/datasets), a user message might read
+
+```text
+Use only the following context.
+{{context}}
+Question: {{input.question}}
+```
+
+For a plain question use `{{input}}`. Named fields use paths such as
+`{{input.customer.language}}`. The reference is available as `{{expected}}`.
+Keep it out of a prompt when the purpose is to measure whether the model can
+find the answer independently. Turning templating off sends the braces as
+literal text.
+
+Compare versions before moving a label such as `production`. Moving the label
+changes which version clients resolving that label get. Saving a version,
+running an evaluation and moving a label are separate actions.
+
+## Work on a regression
+
+1. In [Compare](/getting-started/evaluations/running-evals), select the measure that got worse. Choose **Improve in Playground**.
+2. Inspect the original model, prompt, dataset and scorers. Edit the draft on the left and check its run settings. On a phone, switch between **Draft** and **Answers**.
+3. Run the affected rows. The right side shows progress, the original and revised answers, and paired scores as they arrive. Expand an answer to check its reference and explanations.
+4. Choose **Grade here** to record a human grade in a review queue. You can also send it to a teammate for [review](/getting-started/evaluations/annotations).
+5. Try a random sample or **Run all**. The failure set was selected precisely because the original did badly. Use the full set to look for new regressions elsewhere.
+
+The original run stays intact. Reopening a draft run restores the prompt
+and selection used for that run. If you stop and resume it, completed answers
+stay in place.
+
+## Keep a change
+
+- **Save prompt** creates a version in the prompt library.
+- **Save as eval** opens an editable evaluation with the draft settings. Confirm the full dataset, measures and minimums before saving.
+- **Watch live** opens a [live rule](/getting-started/evaluations/live-traffic) with eligible scorers. It scores production responses and does not deploy your draft.
