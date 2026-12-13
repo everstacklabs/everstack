@@ -1454,8 +1454,9 @@ export class Agents {
             timeoutSeconds: params.sandbox_config.timeout_seconds ?? 0,
             networkMode: params.sandbox_config.network_mode ?? "",
             sshEnabled: params.sandbox_config.ssh_enabled ?? false,
-            gitRepoUrl: params.sandbox_config.git_repo_url ?? "",
-            gitBranch: params.sandbox_config.git_branch ?? "",
+            // Left out keeps the saved value; an empty string removes the repository.
+            ...(params.sandbox_config.git_repo_url !== undefined ? { gitRepoUrl: params.sandbox_config.git_repo_url } : {}),
+            ...(params.sandbox_config.git_branch !== undefined ? { gitBranch: params.sandbox_config.git_branch } : {}),
           }
         : undefined,
     });
