@@ -2,8 +2,39 @@ package apikey
 
 import (
 	"context"
+	"slices"
 	"testing"
 )
+
+func TestEvaluationReadsRequireOptIn(t *testing.T) {
+	scopes := []string{"evals.read", "annotations.read"}
+	caps, err := PermissionCapabilities("restricted", append(slices.Clone(scopes), "evals.read"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateCapabilities(caps); err != nil {
+		t.Fatal(err)
+	}
+	if mode, got := PermissionDescription(caps); mode != "restricted" || !slices.Equal(got, scopes) {
+		t.Fatalf("stored scopes did not round trip: %s %v", mode, got)
+	}
+	for _, scope := range scopes {
+		if !Permits(caps, scope) || !Permits(nil, scope) {
+			t.Fatalf("%s missing from explicit or unrestricted access", scope)
+		}
+		if Permits([]string{ReadOnlyPolicy}, scope) || Permits([]string{RestrictedPolicy, "api:observability.read", "api:eval_checks.write"}, scope) {
+			t.Fatalf("existing keys gained %s", scope)
+		}
+	}
+	for _, scope := range []string{"evals.write", "annotations.write", "evals.delete", "annotations.delete"} {
+		if _, err := PermissionCapabilities("restricted", []string{scope}); err == nil {
+			t.Errorf("granted %s", scope)
+		}
+	}
+	if _, err := PermissionCapabilities("read_only", scopes); err == nil {
+		t.Fatal("read-only preset accepted individual grants")
+	}
+}
 
 func TestPermissionProfiles(t *testing.T) {
 	for _, tc := range []struct {

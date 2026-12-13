@@ -14,29 +14,35 @@ import (
 )
 
 func permissionProcedure(capabilities []string, procedure string) bool {
-	r := procedureRules[procedure]
-	return r.Key != "" && apikey.Permits(capabilities, r.Key)
+	return procedureRules[procedure].permitsKey(capabilities)
+}
+
+// A review agreement joins two resources. Machine credentials do not go
+// through the dashboard member checks, so enforce every grant at the edge.
+func (r rule) permitsKey(capabilities []string) bool {
+	return r.Key != "" && apikey.Permits(capabilities, r.Key) &&
+		(r.AlsoKey == "" || apikey.Permits(capabilities, r.AlsoKey))
 }
 
 type permissionRoute struct {
 	method string
 	path   *regexp.Regexp
-	scope  string
+	access rule
 }
 
 var permissionRoutes []permissionRoute
 var permissionRoutesOnce sync.Once
 
 // Reuse the protobuf's actual HTTP bindings, never HTTP verb/name guessing.
-// Only bindings with a legacy Key scope are eligible. Access is not consulted.
+// Only bindings with a Key scope are eligible. Access is not consulted.
 func loadPermissionRoutes() {
-	var add func(*annotations.HttpRule, string)
-	add = func(rule *annotations.HttpRule, scope string) {
-		if rule == nil {
+	var add func(*annotations.HttpRule, rule)
+	add = func(binding *annotations.HttpRule, access rule) {
+		if binding == nil {
 			return
 		}
 		method, path := "", ""
-		switch p := rule.Pattern.(type) {
+		switch p := binding.Pattern.(type) {
 		case *annotations.HttpRule_Get:
 			method, path = http.MethodGet, p.Get
 		case *annotations.HttpRule_Post:
@@ -59,11 +65,11 @@ func loadPermissionRoutes() {
 					}
 					pattern += regexp.QuoteMeta(part)
 				}
-				permissionRoutes = append(permissionRoutes, permissionRoute{method, regexp.MustCompile(pattern + "$"), scope})
+				permissionRoutes = append(permissionRoutes, permissionRoute{method, regexp.MustCompile(pattern + "$"), access})
 			}
 		}
-		for _, binding := range rule.AdditionalBindings {
-			add(binding, scope)
+		for _, extra := range binding.AdditionalBindings {
+			add(extra, access)
 		}
 	}
 	protoregistry.GlobalFiles.RangeFiles(func(file protoreflect.FileDescriptor) bool {
@@ -77,7 +83,7 @@ func loadPermissionRoutes() {
 					continue
 				}
 				if rule, ok := proto.GetExtension(method.Options(), annotations.E_Http).(*annotations.HttpRule); ok {
-					add(rule, r.Key)
+					add(rule, r)
 				}
 			}
 		}
@@ -88,7 +94,7 @@ func loadPermissionRoutes() {
 func permissionHTTP(capabilities []string, method, path string) bool {
 	// Connect and gRPC URLs pass through HTTP auth on some installations.
 	if r := procedureRules[path]; r.Key != "" {
-		return method == http.MethodPost && apikey.Permits(capabilities, r.Key)
+		return method == http.MethodPost && r.permitsKey(capabilities)
 	}
 	path = strings.TrimPrefix(path, "/openai")
 	switch method + " " + path {
@@ -105,7 +111,7 @@ func permissionHTTP(capabilities []string, method, path string) bool {
 	for _, route := range permissionRoutes {
 		if route.method == method && route.path.MatchString(path) {
 			matched = true
-			if !apikey.Permits(capabilities, route.scope) {
+			if !route.access.permitsKey(capabilities) {
 				return false
 			}
 		}
