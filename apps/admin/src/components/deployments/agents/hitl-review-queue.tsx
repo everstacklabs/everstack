@@ -515,7 +515,7 @@ function ReviewCard({
       onClick={onSelect}
       className={`w-full rounded-xl border p-4 text-left transition-colors ${
         isSelected
-          ? 'border-brand-secondary-500/50 bg-brand-secondary-700/10'
+          ? 'border-[var(--es-edge-strong)] bg-[var(--es-press)]'
           : 'border-brand-main-800/50 bg-brand-main-900/40 hover:border-brand-main-700 hover:bg-brand-main-900/60'
       }`}
     >
@@ -706,7 +706,7 @@ function ReviewDetailPanel({
             label="Session"
             value={
               <Link
-                className="font-mono text-brand-secondary-300 hover:text-brand-secondary-200"
+                className="font-mono text-brand-main-50 underline underline-offset-2 decoration-[var(--es-edge-strong)] hover:decoration-current"
                 to="/deployments/agents/sessions/$sessionId"
                 params={{ sessionId: review.sessionId }}
               >
@@ -760,7 +760,7 @@ function ReviewDetailPanel({
                 <BriefingCard
                   label="Triggering user request"
                   value={triggeringTurn.userInput}
-                  accent="text-brand-secondary-200"
+                  accent="text-brand-main-50"
                 />
               )}
               {triggeringTurn?.assistantOutput && (
@@ -784,7 +784,7 @@ function ReviewDetailPanel({
                         Turn {turn.turnNumber}
                       </div>
                       {turn.userInput && (
-                        <div className="mt-1 text-sm text-brand-secondary-200">
+                        <div className="mt-1 text-sm text-brand-main-100">
                           User: {turn.userInput}
                         </div>
                       )}

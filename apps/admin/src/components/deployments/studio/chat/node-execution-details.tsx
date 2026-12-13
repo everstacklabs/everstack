@@ -218,9 +218,9 @@ export function NodeExecutionDetails({ staticEvents }: NodeExecutionDetailsProps
         return (
             <div className="flex flex-col items-center justify-center py-12">
                 <div className="relative mb-5">
-                    <div className="absolute inset-0 bg-brand-secondary-500/15 rounded-full blur-lg" />
+                    <div className="absolute inset-0 bg-brand-main-50/5 rounded-full blur-lg" />
                     <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-3">
-                        <Icon icon="lucide:layers" className="size-6 text-brand-secondary-400" />
+                        <Icon icon="lucide:layers" className="size-6 text-brand-main-300" />
                     </div>
                 </div>
                 <h3 className="text-sm font-medium text-white light:text-brand-main-50 mb-1">No node execution data yet</h3>

@@ -8,7 +8,7 @@ interface Props { config: TTSConfig; onChange: (config: TTSConfig) => void }
 
 const VOICES = ['Cherry', 'Serena', 'Ethan', 'Chelsie', 'Aura']
 
-const sliderCls = "[&_[data-slot=slider-track]]:h-1 [&_[data-slot=slider-track]]:bg-brand-main-700 [&_[data-slot=slider-range]]:bg-brand-secondary-500 [&_[data-slot=slider-thumb]]:size-3 [&_[data-slot=slider-thumb]]:border-brand-secondary-500 [&_[data-slot=slider-thumb]]:bg-brand-secondary-400"
+const sliderCls = "[&_[data-slot=slider-track]]:h-1 [&_[data-slot=slider-track]]:bg-brand-main-700 [&_[data-slot=slider-range]]:bg-brand-main-50 [&_[data-slot=slider-thumb]]:size-3 [&_[data-slot=slider-thumb]]:border-brand-main-50 [&_[data-slot=slider-thumb]]:bg-brand-main-100"
 
 export function TTSConfigForm({ config, onChange }: Props) {
     const { data: voiceProfiles } = useVoiceProfiles()
@@ -125,7 +125,7 @@ export function TTSConfigForm({ config, onChange }: Props) {
                 {!isInstruct && config.provider === 'qwen' && (
                     <div className="rounded-md border border-brand-main-600 bg-brand-main-800/30 p-2.5">
                         <p className="text-[10px] text-brand-main-400">
-                            Speed and style controls require the <span className="text-brand-secondary-300">instruct</span> model.
+                            Speed and style controls require the <span className="text-brand-main-50">instruct</span> model.
                             Switch to <span className="font-mono text-[10px] text-white/60 light:text-black/60">qwen3-tts-instruct-flash</span> to enable them.
                         </p>
                     </div>
@@ -236,9 +236,9 @@ export function TTSConfigForm({ config, onChange }: Props) {
                     <button
                         type="button"
                         onClick={() => onChange({ ...config, enhancement: !config.enhancement })}
-                        className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full transition-colors ${config.enhancement ? 'bg-brand-secondary-500' : 'bg-brand-main-700'}`}
+                        className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full transition-colors ${config.enhancement ? 'bg-brand-main-50' : 'bg-brand-main-700'}`}
                     >
-                        <span className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-sm ring-0 transition-transform mt-0.5 ${config.enhancement ? 'translate-x-4 ml-0.5' : 'translate-x-0.5'}`} />
+                        <span className={`pointer-events-none inline-block h-4 w-4 transform rounded-full shadow-sm ring-0 transition-transform mt-0.5 ${config.enhancement ? 'translate-x-4 ml-0.5 bg-brand-main-950' : 'translate-x-0.5 bg-white'}`} />
                     </button>
                 </div>
 

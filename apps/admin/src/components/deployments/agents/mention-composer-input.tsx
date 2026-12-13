@@ -321,7 +321,7 @@ function buildMentionNode(doc: Document, mentionValue: string): HTMLElement {
     mention.dataset.value = mentionValue
     mention.contentEditable = 'false'
     mention.title = mentionValue
-    mention.className = 'relative inline-flex items-center gap-1 align-baseline z-0 px-0.5 text-brand-secondary-200 leading-[inherit]'
+    mention.className = 'relative inline-flex items-center gap-1 align-baseline z-0 px-0.5 text-brand-main-50 leading-[inherit]'
 
     mention.appendChild(buildIconNode(doc, isDir))
 
@@ -329,7 +329,7 @@ function buildMentionNode(doc: Document, mentionValue: string): HTMLElement {
 
     const chrome = doc.createElement('span')
     chrome.setAttribute('aria-hidden', 'true')
-    chrome.className = 'pointer-events-none absolute inset-y-px inset-x-0 rounded bg-brand-secondary-500/20 ring-1 ring-inset ring-brand-secondary-500/40 -z-10'
+    chrome.className = 'pointer-events-none absolute inset-y-px inset-x-0 rounded bg-[var(--es-press)] shadow-[inset_0_0_0_0.5px_var(--es-edge-strong)] -z-10'
     mention.appendChild(chrome)
 
     mention.addEventListener('mouseenter', () => {

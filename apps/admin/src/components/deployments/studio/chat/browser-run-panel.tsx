@@ -211,7 +211,7 @@ export function BrowserRunPanel({ events, tenantId }: BrowserRunPanelProps) {
         <div className="flex size-10 items-center justify-center border border-brand-main-600 bg-brand-main-800 rounded">
           <Icon
             icon="lucide:mouse-pointer-click"
-            className="size-5 text-brand-secondary-300"
+            className="size-5 text-brand-main-300"
           />
         </div>
         <p className="mt-4 text-sm font-medium text-brand-main-100">
@@ -326,7 +326,7 @@ export function BrowserRunPanel({ events, tenantId }: BrowserRunPanelProps) {
                   }
                   className={`grid w-full grid-cols-[2rem_1.25rem_minmax(0,1fr)_3rem] items-center border-b border-brand-main-800 px-2 py-2 text-left transition-colors ${
                     selected
-                      ? 'bg-brand-secondary-500/10'
+                      ? 'bg-[var(--es-press)]'
                       : interactive
                         ? 'hover:bg-brand-main-900'
                         : ''
@@ -340,7 +340,7 @@ export function BrowserRunPanel({ events, tenantId }: BrowserRunPanelProps) {
                       step.kind === 'error'
                         ? 'bg-danger-surface text-danger'
                         : step.kind === 'snapshot'
-                          ? 'bg-brand-secondary-500/10 text-brand-secondary-300'
+                          ? 'bg-[var(--es-press)] text-brand-main-50'
                           : 'bg-brand-main-800 text-brand-main-300'
                     }`}
                   >

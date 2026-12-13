@@ -11,6 +11,9 @@ import { NodeExecutionDetails } from './node-execution-details'
 import { BrowserRunPanel } from './browser-run-panel'
 import { WorkflowTriggers } from './workflow-triggers'
 import { useStudioStore } from '@/stores/studio-store'
+import { ui } from '@everstack/ui'
+
+const { Button } = ui
 
 interface ChatPanelContentProps {
   layout: 'right' | 'bottom'
@@ -19,7 +22,7 @@ interface ChatPanelContentProps {
 // In light mode, re-point the prose-invert palette vars at theme-aware tokens so
 // inverted prose renders dark text (dark mode untouched: the vars keep their defaults).
 const PROSE_CLASSES =
-  'prose prose-sm prose-invert max-w-none prose-p:my-1 prose-headings:my-2 prose-ul:my-1 prose-ol:my-1 prose-li:my-0 prose-pre:my-2 prose-pre:bg-brand-main-950 prose-pre:border prose-pre:border-brand-main-700 prose-code:text-brand-secondary-300 prose-code:before:content-none prose-code:after:content-none prose-strong:text-white light:prose-strong:text-brand-main-50 prose-a:text-brand-secondary-400 light:[--tw-prose-invert-body:var(--color-brand-main-100)] light:[--tw-prose-invert-headings:var(--color-brand-main-50)] light:[--tw-prose-invert-bold:var(--color-brand-main-50)] light:[--tw-prose-invert-bullets:var(--color-brand-main-300)] light:[--tw-prose-invert-counters:var(--color-brand-main-300)] light:[--tw-prose-invert-quotes:var(--color-brand-main-100)] light:[--tw-prose-invert-hr:var(--color-brand-main-700)]'
+  'prose prose-sm prose-invert max-w-none prose-p:my-1 prose-headings:my-2 prose-ul:my-1 prose-ol:my-1 prose-li:my-0 prose-pre:my-2 prose-pre:bg-brand-main-950 prose-pre:border prose-pre:border-brand-main-700 prose-code:text-brand-main-50 prose-code:before:content-none prose-code:after:content-none prose-strong:text-white light:prose-strong:text-brand-main-50 prose-a:text-brand-main-50 light:[--tw-prose-invert-body:var(--color-brand-main-100)] light:[--tw-prose-invert-headings:var(--color-brand-main-50)] light:[--tw-prose-invert-bold:var(--color-brand-main-50)] light:[--tw-prose-invert-bullets:var(--color-brand-main-300)] light:[--tw-prose-invert-counters:var(--color-brand-main-300)] light:[--tw-prose-invert-quotes:var(--color-brand-main-100)] light:[--tw-prose-invert-hr:var(--color-brand-main-700)]'
 
 const TAB_ICONS: Record<StudioTab, string> = {
   chat: 'lucide:message-square',
@@ -233,6 +236,118 @@ export function ChatPanelContent({ layout }: ChatPanelContentProps) {
     setMetadata(updated)
   }
 
+  const tabContent = (
+    <>
+      {tab === 'chat' ? (
+        <div className="flex flex-col gap-3 p-4">
+          {messages.length === 0 && !isExecuting && (
+            <div className="flex flex-col items-center justify-center py-12 text-brand-main-400">
+              <Icon
+                icon="lucide:message-square"
+                className="h-10 w-10 mb-3 opacity-40"
+              />
+              <p className="text-sm">Send a message to test your workflow</p>
+              <p className="text-xs mt-1 opacity-60">
+                Messages will be sent through the workflow entry point
+              </p>
+            </div>
+          )}
+
+          {messages.map((msg, idx) => (
+            <div
+              key={idx}
+              className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
+            >
+              <div
+                className={`max-w-[85%] rounded-lg px-3 py-2 text-sm ${
+                  msg.role === 'user'
+                    ? 'bg-[var(--es-press)] text-brand-main-50 shadow-[inset_0_0_0_0.5px_var(--es-edge-strong)]'
+                    : 'bg-brand-main-800 text-brand-main-100'
+                }`}
+              >
+                {msg.role === 'user' ? (
+                  <pre className="whitespace-pre-wrap font-sans">
+                    {msg.content}
+                  </pre>
+                ) : msg.audio ? (
+                  <ChatAudioPlayer
+                    audio={msg.audio}
+                    contentType={msg.audioContentType}
+                  />
+                ) : (
+                  <div className={PROSE_CLASSES}>
+                    <Markdown>{msg.content}</Markdown>
+                  </div>
+                )}
+              </div>
+            </div>
+          ))}
+
+          {isExecuting && streamingContent && (
+            <div className="flex justify-start">
+              <div className="max-w-[85%] rounded-lg bg-brand-main-800 px-3 py-2 text-sm text-brand-main-100">
+                <div className={PROSE_CLASSES}>
+                  <Markdown>{streamingContent}</Markdown>
+                </div>
+                <span className="inline-block w-[1.5px] h-4 bg-brand-main-50 animate-pulse ml-0.5" />
+              </div>
+            </div>
+          )}
+
+          {isExecuting && !streamingContent && (
+            <div className="flex justify-start">
+              <div className="rounded-lg bg-brand-main-800 px-3 py-2">
+                <div className="flex items-center gap-1.5">
+                  <div
+                    className="h-1.5 w-1.5 rounded-full bg-brand-main-400 animate-bounce"
+                    style={{ animationDelay: '0ms' }}
+                  />
+                  <div
+                    className="h-1.5 w-1.5 rounded-full bg-brand-main-400 animate-bounce"
+                    style={{ animationDelay: '150ms' }}
+                  />
+                  <div
+                    className="h-1.5 w-1.5 rounded-full bg-brand-main-400 animate-bounce"
+                    style={{ animationDelay: '300ms' }}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {executionError && !isExecuting && (
+            <div className="flex justify-start">
+              <div className="max-w-[85%] rounded-lg border border-danger-border bg-danger-surface px-3 py-2 text-sm text-danger">
+                <div className="flex items-start gap-2">
+                  <Icon
+                    icon="lucide:alert-circle"
+                    className="mt-0.5 h-4 w-4 flex-shrink-0"
+                  />
+                  <pre className="whitespace-pre-wrap font-sans">
+                    {executionError}
+                  </pre>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div ref={messagesEndRef} />
+        </div>
+      ) : tab === 'browser' ? (
+        <BrowserRunPanel events={events} tenantId={tenantId} />
+      ) : tab === 'trace' ? (
+        <ExecutionTimeline />
+      ) : tab === 'nodes' ? (
+        <NodeExecutionDetails />
+      ) : tab === 'triggers' ? (
+        <WorkflowTriggers />
+      ) : selectedExecutionId ? (
+        <ExecutionDetail />
+      ) : (
+        <ExecutionHistory />
+      )}
+    </>
+  )
 
   // Bottom layout: vertical icon sidebar + content
   if (layout === 'bottom') {
@@ -258,7 +373,7 @@ function renderHeaders(
             value={key}
             onChange={(e) => updateHeader(key, e.target.value, value)}
             placeholder="Key"
-            className="flex-1 rounded border border-brand-main-600 bg-brand-main-800 px-2 py-1 text-xs text-white light:text-brand-main-50 placeholder-brand-main-500 focus:border-brand-secondary-500 focus:outline-none"
+            className="flex-1 rounded border border-brand-main-600 bg-brand-main-800 px-2 py-1 text-xs text-white light:text-brand-main-50 placeholder-brand-main-500 focus:border-[var(--es-edge-strong)] focus:outline-none"
           />
           <input
             value={value}
@@ -272,7 +387,7 @@ function renderHeaders(
                 ? 'password'
                 : 'text'
             }
-            className="flex-1 rounded border border-brand-main-600 bg-brand-main-800 px-2 py-1 text-xs text-white light:text-brand-main-50 placeholder-brand-main-500 focus:border-brand-secondary-500 focus:outline-none"
+            className="flex-1 rounded border border-brand-main-600 bg-brand-main-800 px-2 py-1 text-xs text-white light:text-brand-main-50 placeholder-brand-main-500 focus:border-[var(--es-edge-strong)] focus:outline-none"
           />
           <button
             onClick={() => removeHeader(key)}
@@ -282,13 +397,15 @@ function renderHeaders(
           </button>
         </div>
       ))}
-      <button
+      <Button
+        variant="ghost"
+        size="sm"
         onClick={addHeader}
-        className="flex items-center gap-1 text-[11px] text-brand-secondary-400 hover:text-brand-secondary-300 transition-colors"
+        className="h-7 gap-1 text-[11px]"
       >
         <Icon icon="lucide:plus" className="h-3 w-3" />
         Add header
-      </button>
+      </Button>
     </div>
   )
 }

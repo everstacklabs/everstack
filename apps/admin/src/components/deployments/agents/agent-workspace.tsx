@@ -118,7 +118,7 @@ function SyncBadge({
         <span className="text-[11px] text-white/45 light:text-black/45">
           Edited in the dashboard since the last deploy. Reconcile with
         </span>
-        <code className="rounded bg-brand-main-900/70 px-1.5 py-0.5 font-mono text-[11px] text-brand-secondary-300">
+        <code className="rounded bg-brand-main-900/70 px-1.5 py-0.5 font-mono text-[11px] text-brand-main-100">
           evs agents pull {agentName}
         </code>
       </div>
@@ -156,7 +156,7 @@ function FileTree({
               >
                 <Iconify.Icon
                   icon="lucide:folder"
-                  className="size-3.5 shrink-0 text-brand-secondary-400/70"
+                  className="size-3.5 shrink-0 text-brand-main-400"
                 />
                 <span className="truncate">{node.name}/</span>
               </div>
@@ -180,7 +180,7 @@ function FileTree({
             className={cn(
               'flex w-full items-center gap-1.5 rounded px-2 py-1 text-left text-[12px] transition-colors',
               isSelected
-                ? 'bg-brand-secondary-600/20 text-brand-secondary-200'
+                ? 'bg-[var(--es-press)] text-brand-main-50 shadow-[inset_0_0_0_0.5px_var(--es-edge-strong)]'
                 : 'text-white/65 hover:bg-white/[0.04] light:text-black/65',
             )}
           >
