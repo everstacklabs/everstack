@@ -3,6 +3,7 @@ package entryaccess
 import (
 	"context"
 	"maps"
+	"strings"
 	"sync"
 	"time"
 
@@ -50,6 +51,7 @@ type Decision struct {
 	// time, not because the person was refused. Map it to Connect
 	// Unavailable / HTTP 503, never PermissionDenied. Only set under enforce.
 	Unavailable bool
+	pending     *pendingLoad
 }
 
 // Enforcing reports whether refusals are applied to this request. Under
@@ -63,9 +65,38 @@ func (d Decision) VerifiedFor(instance string) bool {
 		(d.Mode == Enforce || d.Mode == Shadow)
 }
 
+// AwaitVerified joins an in-flight shadow lookup only where an affirmative
+// decision is mandatory. It never changes ordinary admission or starts a new
+// lookup. Callers must still check the required permission on the returned copy.
+func (d Decision) AwaitVerified(ctx context.Context, instance string) (Decision, bool) {
+	if ctx.Err() != nil || instance == "" || d.InstanceID != instance || !d.Allowed || d.Unavailable {
+		return Decision{}, false
+	}
+	if d.Known {
+		return d, d.VerifiedFor(instance)
+	}
+	p := d.pending
+	if d.Mode != Shadow || p == nil || d.UserID == "" || p.userID != d.UserID {
+		return Decision{}, false
+	}
+	wait, cancel := context.WithTimeout(ctx, defaultEnforceBudget)
+	defer cancel()
+	select {
+	case <-wait.Done():
+		return Decision{}, false
+	case <-p.done:
+		r := p.value
+		if wait.Err() != nil || !r.loaded || !r.allowed || !time.Now().Before(r.expires) ||
+			r.instanceID != instance || (d.OrgID != "" && !strings.EqualFold(r.organizationID, d.OrgID)) {
+			return Decision{}, false
+		}
+		return (outcome{result: r, mode: Shadow, known: true, admit: true}).decision(d.UserID), true
+	}
+}
+
 func (o outcome) decision(userID string) Decision {
 	d := Decision{UserID: userID, OrgID: o.scope.organizationID, InstanceID: o.scope.instanceID,
-		Mode: o.mode, Known: o.known, Allowed: o.admit, Unavailable: o.unavailable}
+		Mode: o.mode, Known: o.known, Allowed: o.admit, Unavailable: o.unavailable, pending: o.pending}
 	if !o.known {
 		return d
 	}

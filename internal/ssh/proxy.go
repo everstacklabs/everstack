@@ -937,7 +937,8 @@ func (p *Proxy) authorizedShell(ctx context.Context, user, instance, id, path st
 	if d.CheckPermission(path, "sandboxes.write") != nil {
 		return false
 	}
-	return (d.VerifiedFor(instance) && d.Perms.Has("sandboxes.write")) ||
+	verified, ok := d.AwaitVerified(ctx, instance)
+	return (ok && verified.Perms.Has("sandboxes.write")) ||
 		p.config.SandboxManager.CanAccessMachine(ctx, instance, id)
 }
 

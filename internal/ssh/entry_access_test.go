@@ -183,6 +183,38 @@ func credentialBeforeTouchMatcher(table string) sqlmock.QueryMatcher {
 	})
 }
 
+func TestProtectedShellWaitsForColdShadowDecision(t *testing.T) {
+	t.Setenv("EVS_ACCESS_ENTRY_MODE", "shadow")
+	const user = "22222222-2222-2222-2222-222222222222"
+	const org = "11111111-1111-1111-1111-111111111111"
+	raw, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	db := sqlx.NewDb(raw, "sqlmock")
+	entryaccesstest.StartGateway(db, mock)
+	mgr := &sandbox.SandboxManager{}
+	mgr.SetReleaseAccess(func(context.Context, string) bool { return false })
+	p := NewProxy(ProxyConfig{KeyStore: NewKeyStore(db), AuthorizationDB: db, SandboxManager: mgr})
+	orgLookup := func() {
+		mock.ExpectQuery("SELECT tc.organization_id::text").WithArgs("instance", "").
+			WillReturnRows(sqlmock.NewRows([]string{"org"}).AddRow(org))
+	}
+	orgLookup()
+	mock.ExpectQuery("access_enforcement").WithArgs(org).WillReturnRows(sqlmock.NewRows([]string{"mode"}).AddRow("shadow"))
+	mock.ExpectBegin()
+	orgLookup()
+	mock.ExpectQuery("FROM everstack.organization_members").WithArgs(org, user).WillReturnRows(sqlmock.NewRows([]string{"role"}).AddRow("owner"))
+	mock.ExpectCommit()
+	if !p.authorizedShell(t.Context(), user, "instance", "sb", "ssh_user_key") {
+		t.Fatal("authorized SSH owner could not open a protected VM on first use")
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSSHMachineCredentialsDoNotInheritPrivateReleaseAccess(t *testing.T) {
 	raw, mock, err := sqlmock.New()
 	if err != nil {
