@@ -33,14 +33,16 @@ export function formatCurrency(amount: number): string {
 /**
  * Format bytes to human-readable size
  */
-export function formatBytes(bytes: number, decimals = 2): string {
-  if (bytes === 0) return '0 Bytes'
+export function formatBytes(bytes: number, decimals = 2, units: 'legacy' | 'iec' = 'legacy'): string {
+  if (bytes === 0) return units === 'iec' ? '0 B' : '0 Bytes'
 
   const k = 1024
   const dm = decimals < 0 ? 0 : decimals
-  const sizes = ['Bytes', 'KB', 'MB', 'GB', 'TB', 'PB']
+  const sizes = units === 'iec'
+    ? ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB', 'EiB']
+    : ['Bytes', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB']
 
-  const i = Math.floor(Math.log(bytes) / Math.log(k))
+  const i = Math.min(sizes.length - 1, Math.max(0, Math.floor(Math.log(Math.abs(bytes)) / Math.log(k))))
 
   return parseFloat((bytes / Math.pow(k, i)).toFixed(dm)) + ' ' + sizes[i]
 }
