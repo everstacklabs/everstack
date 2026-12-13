@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react'
+import { SelectionCard } from '@/components/common/selection-card'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowUpRight,
@@ -515,16 +516,11 @@ function LaunchForm({
           {sources
             .filter((s) => !app.active_release || s.id !== 'port')
             .map(({ id, title, icon: Icon }) => (
-              <button
-                className={
-                  'flex flex-col items-center gap-1.5 rounded-lg border p-3 text-xs sm:flex-row sm:justify-center ' +
-                  (source === id
-                    ? 'border-[var(--es-edge-strong)] bg-[var(--es-press)] text-brand-main-50'
-                    : 'border-[var(--es-edge)] text-brand-main-300 hover:bg-[var(--es-hover)]')
-                }
-                type="button"
+              <SelectionCard
+                className="flex flex-col items-center gap-1.5 rounded-lg p-3 text-xs text-brand-main-50 sm:flex-row sm:justify-center"
+                idleClassName="border-[var(--es-edge)] text-brand-main-300 hover:bg-[var(--es-hover)]"
                 key={id}
-                aria-pressed={source === id}
+                selected={source === id}
                 onClick={() => {
                   setSource(id)
                   confirm(false)
@@ -532,7 +528,7 @@ function LaunchForm({
               >
                 <Icon className="size-4" />
                 {title}
-              </button>
+              </SelectionCard>
             ))}
         </div>
         {git && (

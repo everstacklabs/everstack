@@ -214,7 +214,7 @@ const CUSTOM_TEMPLATE_OPTION = {
   slug: 'custom',
   description: 'Use any Docker image',
   icon: 'heroicons:cube-transparent',
-  iconColor: '#a78bfa',
+  iconColor: 'var(--color-brand-main-200)',
   image: '',
 } as const
 

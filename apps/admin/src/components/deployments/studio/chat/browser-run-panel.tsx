@@ -321,18 +321,19 @@ export function BrowserRunPanel({ events, tenantId }: BrowserRunPanelProps) {
                   key={`${step.sequence}-${step.event.type}-${step.event.timestamp ?? 0}`}
                   type="button"
                   disabled={!interactive}
+                  aria-pressed={interactive ? selected : undefined}
                   onClick={() =>
                     step.artifactId && setSelectedArtifactId(step.artifactId)
                   }
-                  className={`grid w-full grid-cols-[2rem_1.25rem_minmax(0,1fr)_3rem] items-center border-b border-brand-main-800 px-2 py-2 text-left transition-colors ${
+                  className={`grid w-full grid-cols-[2rem_1.25rem_minmax(0,1fr)_3rem] items-center border-b border-l-2 border-brand-main-800 px-2 py-2 text-left transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--es-focus)] ${
                     selected
-                      ? 'bg-[var(--es-press)]'
+                      ? 'border-l-brand-main-200 bg-[var(--es-press)]'
                       : interactive
-                        ? 'hover:bg-brand-main-900'
-                        : ''
+                        ? 'border-l-transparent hover:bg-brand-main-900'
+                        : 'border-l-transparent'
                   }`}
                 >
-                  <span className="font-mono text-[9px] text-brand-main-500">
+                  <span className="font-mono text-[9px] text-brand-main-300">
                     {String(step.sequence).padStart(2, '0')}
                   </span>
                   <span
@@ -350,11 +351,11 @@ export function BrowserRunPanel({ events, tenantId }: BrowserRunPanelProps) {
                     <span className="block truncate text-[11px] font-medium text-brand-main-100">
                       {step.title}
                     </span>
-                    <span className="mt-0.5 block truncate text-[10px] text-brand-main-400">
+                    <span className="mt-0.5 block truncate text-[10px] text-brand-main-300">
                       {step.detail}
                     </span>
                   </span>
-                  <span className="text-right font-mono text-[9px] text-brand-main-500">
+                  <span className="text-right font-mono text-[9px] text-brand-main-300">
                     {formatElapsed(step.event.timestamp, startedAt)}
                   </span>
                 </button>

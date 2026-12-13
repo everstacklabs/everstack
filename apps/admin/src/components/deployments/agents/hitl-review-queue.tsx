@@ -1,3 +1,4 @@
+import { SelectionCard } from '@/components/common/selection-card'
 import { ListError } from '@/components/layout/shell/list-error'
 import { SlidingTabsList, SEGMENTED_LIST_CLASS } from '@/components/layout/shell/sliding-tabs'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
@@ -510,14 +511,11 @@ function ReviewCard({
   const riskBadges = deriveRiskBadges(review)
 
   return (
-    <button
-      type="button"
+    <SelectionCard
+      selected={isSelected}
       onClick={onSelect}
-      className={`w-full rounded-xl border p-4 text-left transition-colors ${
-        isSelected
-          ? 'border-[var(--es-edge-strong)] bg-[var(--es-press)]'
-          : 'border-brand-main-800/50 bg-brand-main-900/40 hover:border-brand-main-700 hover:bg-brand-main-900/60'
-      }`}
+      className="w-full rounded-xl p-4 text-left"
+      idleClassName="border-brand-main-800/50 bg-brand-main-900/40 hover:border-brand-main-700 hover:bg-brand-main-900/60"
     >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
@@ -530,7 +528,7 @@ function ReviewCard({
             <span className="text-xs font-medium text-white/85 light:text-black/85">
               {agentName}
             </span>
-            <span className="text-[11px] text-white/40 light:text-black/40">
+            <span className="text-[11px] text-brand-main-300">
               Turn {review.turnNumber}
             </span>
           </div>
@@ -539,7 +537,7 @@ function ReviewCard({
             {summarizeReviewIntent(review)}
           </div>
 
-          <div className="mt-1 text-xs text-white/45 light:text-black/45">
+          <div className="mt-1 text-xs text-brand-main-300">
             Requested {formatRelativeTime(review.requestedAt)}
             {review.status === ApprovalReviewStatus.PENDING && review.expiresAt
               ? ` • Expires ${formatRelativeTime(review.expiresAt)}`
@@ -547,7 +545,7 @@ function ReviewCard({
           </div>
 
           {review.status !== ApprovalReviewStatus.PENDING && (
-            <div className="mt-2 space-y-1 text-xs text-white/55 light:text-black/55">
+            <div className="mt-2 space-y-1 text-xs text-brand-main-300">
               <div>
                 Reviewed by{' '}
                 <span className="text-white/75 light:text-black/75">
@@ -555,7 +553,7 @@ function ReviewCard({
                 </span>
               </div>
               {review.resolutionReason && (
-                <div className="line-clamp-2 text-white/45 light:text-black/45">
+                <div className="line-clamp-2 text-brand-main-300">
                   Note: {review.resolutionReason}
                 </div>
               )}
@@ -563,7 +561,7 @@ function ReviewCard({
           )}
         </div>
 
-        <div className="text-right text-[11px] text-white/45 light:text-black/45">
+        <div className="text-right text-[11px] text-brand-main-300">
           <div>
             {review.toolCalls.length} tool call
             {review.toolCalls.length === 1 ? '' : 's'}
@@ -576,13 +574,13 @@ function ReviewCard({
         {riskBadges.map((badge) => (
           <span
             key={badge}
-            className="rounded-full bg-brand-main-800/80 px-2 py-0.5 text-[10px] uppercase tracking-wide text-white/60 light:text-black/60"
+            className="rounded-full bg-brand-main-800/80 px-2 py-0.5 text-[10px] uppercase tracking-wide text-brand-main-300"
           >
             {badge}
           </span>
         ))}
       </div>
-    </button>
+    </SelectionCard>
   )
 }
 

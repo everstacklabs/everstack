@@ -3,14 +3,8 @@ import { replayMask } from '@/lib/replay-privacy'
 import { cn } from '@/lib/utils'
 
 // Mustache-highlighting textarea. A transparent <textarea> sits over a
-// highlight layer that re-renders the same text with {{vars}} colored in the
-// catppuccin-mocha palette (the same theme lib/shiki.ts uses), so template
-// variables read the way they do in code blocks. Native textarea behavior
-// (caret, selection, undo) is preserved because the real input is the textarea.
-
-// catppuccin-mocha: mauve (var name) + lavender (braces), text (plain).
-const MAUVE = '#cba6f7'
-const LAVENDER = '#b4befe'
+// highlight layer that re-renders the same text with {{vars}} emphasized
+// using the console theme. The real textarea handles caret, selection and undo.
 
 const MUSTACHE_RE = /(\{\{\s*[\w.]+\s*\}\})/g
 
@@ -28,9 +22,9 @@ function renderHighlighted(value: string): ReactNode[] {
       const inner = part.replace(/^\{\{\s*|\s*\}\}$/g, '')
       out.push(
         <span key={i}>
-          <span style={{ color: LAVENDER }}>{'{{'}</span>
-          <span style={{ color: MAUVE }}>{inner}</span>
-          <span style={{ color: LAVENDER }}>{'}}'}</span>
+          <span className="text-brand-main-300">{'{{'}</span>
+          <span className="text-brand-main-50">{inner}</span>
+          <span className="text-brand-main-300">{'}}'}</span>
         </span>,
       )
     } else if (part) {

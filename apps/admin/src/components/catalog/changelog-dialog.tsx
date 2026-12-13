@@ -98,7 +98,7 @@ export function ChangelogModal({ open, onOpenChange }: ChangelogModalProps) {
 
                                 {entry.pricingChanges && entry.pricingChanges.length > 0 && (
                                     <div>
-                                        <h4 className="text-sm font-medium mb-2 text-purple-600 dark:text-purple-400">
+                                        <h4 className="text-sm font-medium mb-2 text-brand-main-50">
                                             Pricing updates
                                         </h4>
                                         <ul className="text-sm space-y-1 ml-4">

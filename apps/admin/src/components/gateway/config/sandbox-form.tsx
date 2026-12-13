@@ -551,11 +551,11 @@ export function SandboxForm({
                               )}
                             </p>
                           </div>
-                          <div className="rounded border border-violet-500/30 bg-violet-500/10 px-2 py-1.5">
-                            <p className="text-[10px] text-violet-200 light:text-violet-600">
+                          <div className="rounded border border-[var(--es-edge)] bg-[var(--es-hover)] px-2 py-1.5">
+                            <p className="text-[10px] text-brand-main-300">
                               30 days
                             </p>
-                            <p className="text-xs font-semibold text-violet-100 light:text-violet-900">
+                            <p className="text-xs font-semibold text-brand-main-50">
                               {formatCurrency(
                                 estimatedPricing.monthly,
                                 sandboxPricing.currency,
