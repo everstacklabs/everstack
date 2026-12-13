@@ -61,6 +61,14 @@ type QueueStatsReadModel struct {
 	SkippedItems    int32  `db:"skipped_items" json:"skipped_items"`
 }
 
+// queueColumns feeds QueueReadModel from `annotation_queues`.
+const queueColumns = `id, tenant_id, name, description, status, score_config_ids, assignment_mode,
+	annotators, auto_populate_config, items_pending, items_completed, created_at, updated_at`
+
+// queueItemColumns feeds QueueItemReadModel from `annotation_queue_items`.
+const queueItemColumns = `id, queue_id, tenant_id, trace_id, observation_id, assigned_to, assigned_at,
+	status, priority, completed_by, completed_at, created_at, updated_at`
+
 // ---------------------------------------------------------------------------
 // Queries
 // ---------------------------------------------------------------------------
@@ -223,7 +231,7 @@ func (h *GetQueueByIDHandler) Handle(ctx context.Context, q query.Query) (interf
 	}
 	var out QueueReadModel
 	err := h.db.GetContext(ctx, &out, `
-		SELECT * FROM annotation_queues
+		SELECT `+queueColumns+` FROM annotation_queues
 		WHERE id = $1 AND tenant_id = $2
 	`, qry.ID, qry.TenantID)
 	if err != nil {
@@ -267,7 +275,7 @@ func (h *ListQueuesHandler) Handle(ctx context.Context, q query.Query) (interfac
 	if qry.TenantID == "" {
 		return nil, fmt.Errorf("annotation queue list requires tenant id")
 	}
-	queryStr := `SELECT * FROM annotation_queues WHERE tenant_id = $1`
+	queryStr := `SELECT ` + queueColumns + ` FROM annotation_queues WHERE tenant_id = $1`
 	args := []interface{}{qry.TenantID}
 	argIndex := 2
 
@@ -336,7 +344,7 @@ func (h *ListQueueItemsHandler) Handle(ctx context.Context, q query.Query) (inte
 	if qry.TenantID == "" {
 		return nil, fmt.Errorf("annotation queue items list requires tenant id")
 	}
-	queryStr := `SELECT * FROM annotation_queue_items WHERE queue_id = $1 AND tenant_id = $2`
+	queryStr := `SELECT ` + queueItemColumns + ` FROM annotation_queue_items WHERE queue_id = $1 AND tenant_id = $2`
 	args := []interface{}{qry.QueueID, qry.TenantID}
 	argIndex := 3
 
@@ -410,7 +418,7 @@ func (h *GetNextItemHandler) Handle(ctx context.Context, q query.Query) (interfa
 	}
 	var out QueueItemReadModel
 	err := h.db.GetContext(ctx, &out, `
-		SELECT * FROM annotation_queue_items
+		SELECT `+queueItemColumns+` FROM annotation_queue_items
 		WHERE queue_id = $1
 			AND tenant_id = $2
 			AND status = 'pending'
