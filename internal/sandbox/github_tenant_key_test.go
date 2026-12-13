@@ -13,12 +13,14 @@ import (
 	"net/http/httptest"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/everstacklabs/everstack/internal/github"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	"github.com/everstacklabs/everstack/internal/sandbox/loghistory"
 	"github.com/everstacklabs/everstack/pkg/tenant"
 	"github.com/jmoiron/sqlx"
 )
@@ -39,12 +41,13 @@ func TestSandboxPrivateRepoPlan(t *testing.T) {
 
 func TestSandboxGitRepositoryScopesTenantAndCredentials(t *testing.T) {
 	const token = "ghs_checkout_token"
-	var mints int
-	repo := "acme/source"
+	var mints atomic.Int32
+	var wrongRepo atomic.Bool
+	const repo = "acme/source"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/app/installations/42/access_tokens":
-			mints++
+			mints.Add(1)
 			var body struct {
 				Repositories []string          `json:"repositories"`
 				Permissions  map[string]string `json:"permissions"`
@@ -55,10 +58,14 @@ func TestSandboxGitRepositoryScopesTenantAndCredentials(t *testing.T) {
 				!strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ey") {
 				t.Error("expected a JWT and a single read-only repository scope")
 			}
+			repository := repo
+			if wrongRepo.Load() {
+				repository = "someone-else/source"
+			}
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"token": token, "expires_at": time.Now().Add(time.Hour),
-				"repositories": []github.Repository{{FullName: repo}},
+				"repositories": []github.Repository{{FullName: repository}},
 				"permissions":  map[string]string{"contents": "read", "metadata": "read"},
 			})
 		case r.Method == http.MethodDelete && r.URL.Path == "/installation/token":
@@ -98,7 +105,7 @@ func TestSandboxGitRepositoryScopesTenantAndCredentials(t *testing.T) {
 	if _, err := m.OpenGitHubRepository(gitPlanContext(t.Context(), "inst-b", "basic"), "inst-b", repo, 42); !errors.Is(err, github.ErrRepositoryAccess) {
 		t.Fatalf("cross-tenant installation: %v", err)
 	}
-	if mints != 0 {
+	if mints.Load() != 0 {
 		t.Fatal("foreign installation reached GitHub")
 	}
 
@@ -144,12 +151,76 @@ func TestSandboxGitRepositoryScopesTenantAndCredentials(t *testing.T) {
 	if want := "main"; priv.Command[len(priv.Command)-2] != want || priv.Command[len(priv.Command)-3] != url {
 		t.Fatalf("bad private Firecracker repo or branch: %q", priv.Command)
 	}
+	t.Run("recorded exec events and history", func(t *testing.T) {
+		assertGitExecLogs(t, GitHubReleaseCheckout(access, "/workspace/release", url, "main"), token)
+	})
+
 	expectOwner("org-a")
-	repo = "someone-else/source"
+	wrongRepo.Store(true)
 	if _, err := m.OpenGitHubRepository(gitPlanContext(t.Context(), "inst-a", "pro"), "inst-a", "acme/source", 42); !errors.Is(err, github.ErrRepositoryAccess) {
 		t.Fatalf("unexpected repository in returned token: %v", err)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+type gitLoggingBackend struct {
+	Backend
+	fail bool
+}
+
+func (b gitLoggingBackend) Exec(_ context.Context, _ string, req ExecRequest) (*ExecResult, error) {
+	header := req.Env["EVS_GIT_HTTP_HEADER"]
+	if b.fail {
+		return nil, fmt.Errorf("transport echoed credential %s", header)
+	}
+	return &ExecResult{ExitCode: 1, Stderr: "Git echoed credential " + header}, nil
+}
+
+func assertGitExecLogs(t *testing.T, req ExecRequest, token string) {
+	t.Helper()
+	inst := &Instance{ID: "sbx", Config: InstanceConfig{SessionID: "session", TenantID: "owner"}}
+	store := &loghistory.MemStore{}
+	recorder := loghistory.NewRecorder(store, loghistory.Options{})
+	t.Cleanup(recorder.Close)
+	m := &SandboxManager{
+		instances:          map[string]*Instance{"session": inst},
+		instancesBySandbox: map[string]*Instance{inst.ID: inst},
+		eventCh:            make(chan eventEnvelope, 2),
+	}
+	m.SetLogHistoryRecorder(recorder)
+	header := req.Env["EVS_GIT_HTTP_HEADER"]
+	check := func(value string) {
+		t.Helper()
+		if strings.Contains(value, token) || strings.Contains(value, header) {
+			t.Fatal("credential leaked into recorded history, metadata, or output")
+		}
+	}
+	for _, fail := range []bool{false, true} {
+		m.backend = gitLoggingBackend{fail: fail}
+		result, err := m.ExecBySandboxID(t.Context(), inst.ID, req)
+		if fail {
+			if err == nil {
+				t.Fatal("expected transport error")
+			}
+			check(err.Error())
+		} else {
+			if err != nil || result == nil || !strings.Contains(result.Stderr, "[REDACTED]") {
+				t.Fatal("expected redacted guest output")
+			}
+			check(result.Stderr)
+		}
+		select {
+		case event := <-m.eventCh:
+			check(fmt.Sprint(event.metadata))
+			check(event.errStr)
+		default:
+			t.Fatal("expected an execution event")
+		}
+	}
+	recorder.Close()
+	if rows := store.Rows(); len(rows) != 0 {
+		t.Fatal("authenticated checkout must not write shell log history")
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -52,11 +53,11 @@ func (g checkoutGuest) ExecBySandboxID(ctx context.Context, id string, req sandb
 func TestPGPrivateDeploymentMetadataAndSecretHandling(t *testing.T) {
 	s, g := setup(t)
 	const token = "ghs_release_test_secret"
-	var mints, revocations int
+	var mints, revocations atomic.Int32
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/app/installations/42/access_tokens":
-			mints++
+			mints.Add(1)
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(map[string]any{"token": token, "expires_at": time.Now().Add(time.Hour),
 				"repositories": []github.Repository{{FullName: "example/app"}},
@@ -69,7 +70,7 @@ func TestPGPrivateDeploymentMetadataAndSecretHandling(t *testing.T) {
 				"message": "First commit", "author": map[string]string{"name": "Release author"},
 			}})
 		case r.Method == http.MethodDelete && r.URL.Path == "/installation/token":
-			revocations++
+			revocations.Add(1)
 			w.WriteHeader(http.StatusNoContent)
 		default:
 			t.Errorf("unexpected GitHub request %s %s", r.Method, r.URL.Path)
@@ -113,8 +114,8 @@ func TestPGPrivateDeploymentMetadataAndSecretHandling(t *testing.T) {
 	if strings.Contains(captured, token) || strings.Contains(captured, encoded) {
 		t.Fatal("checkout credential appeared in the release row or recorded commands")
 	}
-	if mints != 2 || revocations != mints {
-		t.Fatalf("expected separate authorization and checkout credentials, both revoked: %d issued, %d revoked", mints, revocations)
+	if mints.Load() != 2 || revocations.Load() != mints.Load() {
+		t.Fatalf("expected separate authorization and checkout credentials, both revoked: %d issued, %d revoked", mints.Load(), revocations.Load())
 	}
 }
 

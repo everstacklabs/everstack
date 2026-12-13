@@ -174,11 +174,8 @@ func (req ExecRequest) ScrubGitExec(result *ExecResult, err error) (*ExecResult,
 	if req.gitAccess == nil {
 		return result, err
 	}
-	if err != nil {
+	if err != nil || result == nil {
 		return nil, errors.New("authenticated Git command could not be executed")
-	}
-	if result == nil {
-		return nil, nil
 	}
 	sanitized := *result
 	sanitized.Stdout = req.gitAccess.Redact(result.Stdout)
