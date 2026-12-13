@@ -95,7 +95,7 @@ function McpGatewayPage() {
             </PageTabsTrailing>
 
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-                {tab === 'servers' && <McpServersList onRegister={register} />}
+                {tab === 'servers' && <McpServersList />}
                 {tab === 'tools' && <McpToolCatalog onShowServers={() => navigate({ search: { tab: 'servers' } })} />}
                 {tab === 'publish' && (
                     <div className="min-h-0 flex-1 overflow-auto">

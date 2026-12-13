@@ -515,11 +515,9 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
                     : 'Nothing here has those words in its name, schedule or path.'
                 }
                 action={
-                  triggers.length === 0 ? (
-                    <Button size="sm" className="h-7" onClick={() => setCreateOpen(true)}>New trigger</Button>
-                  ) : (
+                  triggers.length > 0 ? (
                     <Button variant="outline" size="sm" className="h-7" onClick={() => setSearch('')}>Clear search</Button>
-                  )
+                  ) : undefined
                 }
               />
             ) : (
@@ -845,7 +843,7 @@ function SectionHeader({ title, count, tone }: { title: string; count?: number; 
 }
 
 /** A quiet sentence in place of a section's rows. */
-/** A section's empty row: what is missing, and at most one action (create, or clear the search). */
+/** A section's empty row: what is missing, and at most one action (clear the search). */
 function EmptyAutomationState({ title, description, action }: { title: string; description: string; action?: ReactNode }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-[var(--es-edge)] px-4 py-3 text-[13px]">

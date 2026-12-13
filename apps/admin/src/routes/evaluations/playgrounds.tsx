@@ -196,14 +196,6 @@ function PlaygroundsPageContent() {
                     <ListEmpty
                         icon="lucide:blocks"
                         title="Get started with playgrounds"
-                        action={
-                            <Button
-                                onClick={() => create('Untitled playground', {})}
-                                disabled={createMutation.isPending}
-                            >
-                                New playground
-                            </Button>
-                        }
                     >
                         Playgrounds are a workspace for rapidly iterating on prompts, models, scorers and
                         datasets, and running full evaluations side by side.

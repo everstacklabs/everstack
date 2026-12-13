@@ -43,8 +43,6 @@ export type AgentRuntimeFilter = 'ephemeral' | 'persistent'
 
 interface AgentListProps {
     onEdit?: (agent: AgentDefinition) => void
-    /** Offered from the empty list; absent when the person cannot create. */
-    onCreate?: () => void
     /** Clears search and filters, offered when nothing matches them. */
     onClearFilters?: () => void
     search?: string
@@ -85,7 +83,6 @@ function createdSeconds(agent: AgentDefinition): number {
 
 export function AgentList({
     onEdit,
-    onCreate,
     onClearFilters,
     search = '',
     role,
@@ -134,7 +131,6 @@ export function AgentList({
             <ListEmpty
                 icon="lucide:bot"
                 title="No agents yet"
-                action={onCreate && <Button onClick={onCreate}>New agent</Button>}
             >
                 An agent is a model with tools, memory and instructions. Run it from chat, a schedule, a webhook or a Studio workflow.
             </ListEmpty>

@@ -242,7 +242,6 @@ function StoragePage() {
                             <ListEmpty
                                 title="Connect your first bucket"
                                 icon="lucide:database"
-                                action={manage && <Button onClick={openBucket}>Connect bucket</Button>}
                             >
                                 Store datasets, uploads and agent artifacts in your own storage.
                             </ListEmpty>

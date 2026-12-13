@@ -4,7 +4,6 @@ import { FeatureKey } from '@/config/features'
 import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
 import { FeatureGateBanner } from '@/components/ee/feature-gate-banner'
 import { useAnnotationQueue, useQueueItems, useQueueStats } from '@/hooks/evaluations/use-annotations'
-import { Button } from '@everstack/ui/components'
 import { SkelLine, SkelRows } from '@everstack/ui/rows'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { usePermissions } from '@/hooks/auth'
@@ -225,7 +224,6 @@ function AnnotationQueueDetailPageContent() {
                 <ListEmpty
                     icon="heroicons:inbox"
                     title="No items in this queue"
-                    action={canPopulate ? <Button onClick={() => setPopulating(true)}>Populate</Button> : undefined}
                 >
                     Add traces to the queue to start reviewing them.
                 </ListEmpty>

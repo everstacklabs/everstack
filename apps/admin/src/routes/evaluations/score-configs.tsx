@@ -255,7 +255,6 @@ function ScoreConfigsPageContent() {
         <ListEmpty
           icon="mynaui:hash-hexagon"
           title="No score configs yet"
-          action={newConfig ? <Button onClick={newConfig}>New score config</Button> : undefined}
         >
           Start from a built-in metric for quality, safety or RAG checks, or define a numeric, boolean, LLM judge or code
           score of your own.

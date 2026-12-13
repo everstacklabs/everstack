@@ -357,7 +357,7 @@ export const BotsPanel = forwardRef<
                 <ListEmpty
                     icon="lucide:bot"
                     title="No bots connected"
-                    action={<Button onClick={() => setConnectOpen(true)}>Connect a bot</Button>}
+                    action={inlineConnect ? <Button onClick={() => setConnectOpen(true)}>Connect a bot</Button> : undefined}
                 >
                     A bot connection gives one personal bot, such as OpenClaw or Hermes Agent, its own key that can only
                     use the models, tools, traces or agents you choose. After you connect it, you get the exact config to

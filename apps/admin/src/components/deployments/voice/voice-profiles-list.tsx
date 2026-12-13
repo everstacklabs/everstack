@@ -302,9 +302,7 @@ export function VoiceProfilesList({ query, onQueryChange }: { query: string; onQ
                     icon="lucide:mic"
                     title="No voice profiles yet"
                     action={
-                        hasStorage ? (
-                            <Button onClick={create}>New voice profile</Button>
-                        ) : (
+                        hasStorage ? undefined : (
                             <Button className="h-7" onClick={() => void navigate({ to: '/storage/overview' })}>
                                 Configure storage
                             </Button>
