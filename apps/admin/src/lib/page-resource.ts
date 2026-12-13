@@ -8,6 +8,8 @@ const sectionResources: Record<string, string> = {
   'deployments/models': 'models',
   'deployments/sandboxes': 'sandboxes',
   'deployments/studio': 'workflows',
+  // Redirects kept for old bookmarks take their destination's resource.
+  'deployments/troopers': 'agents',
   'evaluations/annotation-queues': 'annotations',
   'evaluations/datasets': 'datasets',
   'evaluations/online-evals': 'evals',
@@ -40,8 +42,10 @@ const sectionResources: Record<string, string> = {
   'settings/general': 'settings',
   'settings/integrations': 'settings',
   'settings/members': 'members',
+  'settings/team': 'members',
   'storage/overview': 'storage',
   'vault/api-keys': 'api_keys',
+  'vault/config': 'settings',
   'vault/llm-providers': 'providers',
 }
 
