@@ -250,6 +250,9 @@ type BrowserRuntimePricing struct {
 	IdlePoolBilling         bool    `json:"idle_pool_billing"`
 }
 
+// SiteDeliveryPricing is the reference delivery schedule. Its decimal byte
+// amounts are independent of the HOSTING_STORAGE_BYTES publishing quota.
+// OverageEnabled describes the schedule only. It does not activate charging.
 type SiteDeliveryPricing struct {
 	Currency               string                           `json:"currency"`
 	EdgeRequestsPerMillion float64                          `json:"edge_requests_per_million"`
