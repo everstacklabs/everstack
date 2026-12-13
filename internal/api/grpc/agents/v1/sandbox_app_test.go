@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -28,7 +27,14 @@ func (d appDialer) DialPort(ctx context.Context, id string, port int) (net.Conn,
 
 func TestPGSandboxApp(t *testing.T) {
 	db := pgscratch.New(t, "app")
-	for _, file := range []string{"orchestrator/sandbox/testdata/sandbox_instances.sql", "database/migrations/sql/postgres/sandbox_apps_20261212000200/up.sql", "database/migrations/sql/postgres/sandbox_app_releases_20261212000300/up.sql"} {
+	for _, file := range []string{
+		"orchestrator/sandbox/testdata/sandbox_instances.sql",
+		"database/migrations/sql/postgres/sandbox_apps_20261212000200/up.sql",
+		"database/migrations/sql/postgres/sandbox_app_releases_20261212000300/up.sql",
+		"database/migrations/sql/postgres/sandbox_release_details_20261213002000/up.sql",
+		"database/migrations/sql/postgres/sandbox_app_release_logs_20261213002100/up.sql",
+		"database/migrations/sql/postgres/sandbox_app_release_log_ordinals_20261213002300/up.sql",
+	} {
 		b, err := os.ReadFile("../../../../" + file)
 		if err != nil {
 			t.Fatal(err)
@@ -73,7 +79,9 @@ func TestPGSandboxApp(t *testing.T) {
 		req = mux.SetURLVars(req.WithContext(ctx), map[string]string{"sandbox_id": "sbx"})
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, req)
-		if w.Code != want || (want == 200 && (w.Header().Get("Cache-Control") != "no-store" || strings.TrimSpace(w.Body.String()) != fmt.Sprintf(`{"enabled":%t}`, enabled))) {
+		var flags map[string]bool
+		if w.Code != want || (want == 200 && (w.Header().Get("Cache-Control") != "no-store" ||
+			json.Unmarshal(w.Body.Bytes(), &flags) != nil || flags["enabled"] != enabled || flags["managed_releases"] != enabled)) {
 			t.Fatalf("capability response: %d %s", w.Code, w.Body.String())
 		}
 	}
@@ -88,6 +96,7 @@ func TestPGSandboxApp(t *testing.T) {
 		ctx := contextkeys.WithTenantID(req.Context(), tenant)
 		if tenant != "" {
 			ctx = contextkeys.WithTenantAuthenticated(contextkeys.WithAPIKeyHash(ctx, "hash"))
+			ctx = contextkeys.WithUserID(ctx, "publisher")
 		}
 		req = mux.SetURLVars(req.WithContext(ctx), map[string]string{"sandbox_id": "sbx"})
 		w := httptest.NewRecorder()
@@ -117,8 +126,37 @@ func TestPGSandboxApp(t *testing.T) {
 	call("tenant", "POST", `{"port":3000,"public":true,"health_path":"//other"}`, 400)
 	call("tenant", "POST", `{"port":3000,"public":true,"tenant":"x"}`, 400)
 	d := call("tenant", "POST", deploy, 200)
-	if !d.Published || d.Revision != 1 || !d.KeepRunning {
+	if !d.Published || d.Revision != 1 || !d.KeepRunning || d.State != apps.ReleaseLive ||
+		len(d.History) != 1 || d.History[0].CreatedBy != "publisher" {
 		t.Fatalf("unexpected deployment %+v", d)
+	}
+	releaseGet := func(tenant, release, path string, want int) []byte {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		ctx := contextkeys.WithTenantID(req.Context(), tenant)
+		ctx = contextkeys.WithTenantAuthenticated(contextkeys.WithAPIKeyHash(ctx, "hash"))
+		req = mux.SetURLVars(req.WithContext(ctx), map[string]string{"sandbox_id": "sbx", "release_id": release})
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("release %s: status %d, want %d: %s", path, w.Code, want, w.Body.String())
+		}
+		return w.Body.Bytes()
+	}
+	releaseGet("other", d.Active, "/app/releases/id", 404)
+	releaseGet("tenant", "missing", "/app/releases/id", 404)
+	var release apps.Release
+	if err := json.Unmarshal(releaseGet("tenant", d.Active, "/app/releases/id", 200), &release); err != nil ||
+		release.ID != d.Active || release.Kind != "running_port" || release.CreatedBy != "publisher" {
+		t.Fatalf("single release: %+v %v", release, err)
+	}
+	releaseGet("other", d.Active, "/app/releases/id/logs", 404)
+	releaseGet("tenant", "missing", "/app/releases/id/logs", 404)
+	releaseGet("tenant", d.Active, "/app/releases/id/logs?after=-1", 400)
+	var logs apps.ReleaseLogsPage
+	if err := json.Unmarshal(releaseGet("tenant", d.Active, "/app/releases/id/logs", 200), &logs); err != nil ||
+		logs.Lines == nil || len(logs.Lines) != 0 || logs.NextCursor != "0" || logs.HasMore {
+		t.Fatalf("empty release log page: %+v %v", logs, err)
 	}
 	label := strings.TrimSuffix(strings.TrimPrefix(d.URL, "https://"), ".preview.test")
 	check := func(port int) {

@@ -1,6 +1,6 @@
-import { DeployAppDialog } from '@/components/deployments/sandbox/app-dialog'
 import { useCallback, useEffect, useState } from 'react'
-import { createFileRoute, Outlet, useLocation } from '@tanstack/react-router'
+import { createFileRoute, Link, Outlet, useLocation, useNavigate, useSearch } from '@tanstack/react-router'
+import { ArrowLeft } from 'lucide-react'
 import { z } from 'zod'
 import { Folder, Maximize2, Minimize2, SquareTerminal } from 'lucide-react'
 import { ConsolePanel, ConsoleStatusSlot, type ConsolePanelKind } from '@/components/deployments/sandbox/console-panel'
@@ -10,11 +10,15 @@ import { useSandboxContext } from '@/components/deployments/sandbox/sandbox-cont
 import { isSandboxRunning } from '@/components/deployments/sandbox/lifecycle'
 import { FilesTab, SandboxProvider, ShellTab } from '@/components/deployments/sandbox'
 import { ConsoleState } from '@/components/deployments/sandbox/console-state'
+import { DeploymentsMenu } from '@/components/deployments/sandbox/deployments/deployments-menu'
+import { DeploymentsTools } from '@/components/deployments/sandbox/deployments/deployments-tools'
+import { useDeployCapabilities } from '@/components/deployments/sandbox/deployments/use-deployments'
+import { usePermissions } from '@/hooks/auth/use-permissions'
 import { useSandboxInstance } from '@/hooks/deployments/use-sandbox'
 import { SandboxSwitcher } from '@/components/deployments/sandbox/sandbox-switcher'
 import { SandboxActions } from '@/components/deployments/sandbox/sandbox-actions'
 import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
-import { QuietIconButton, ToolbarDivider } from '@/components/layout/shell/toolbar-controls'
+import { PrimaryAction, QUIET_BUTTON, QuietIconButton, ToolbarDivider } from '@/components/layout/shell/toolbar-controls'
 import { cn } from '@/lib/utils'
 
 export const Route = createFileRoute('/deployments/sandboxes/$sandboxId')({
@@ -53,13 +57,21 @@ function SandboxWorkspace({ sandboxId }: { sandboxId: string }) {
   useEffect(() => { if (onConsole) setVisitedConsole(true) }, [onConsole])
   const [fullScreen, setFullScreen] = useState(false)
   useEffect(() => { if (!onConsole) setFullScreen(false) }, [onConsole])
+  // 'list' on the Deployments tab itself, 'page' on a page below it.
+  const deployments = useLocation({
+    select: (location) => {
+      const rest = location.pathname.replace(/\/$/, '').slice(`/deployments/sandboxes/${encodeURIComponent(sandboxId)}`.length)
+      return rest === '/deployments' ? 'list' : rest.startsWith('/deployments/') ? 'page' : undefined
+    },
+  })
   return (
     <SandboxProvider pinned initialSandboxId={sandboxId}>
       <SandboxSwitcher sandboxId={sandboxId} />
       <PageTabsTrailing>
         <div className="flex flex-wrap items-center justify-end gap-1">
           {onConsole && <ConsoleTools sandboxId={sandboxId} onFullScreen={() => setFullScreen(true)} />}
-          <DeployAppDialog sandboxId={sandboxId} />
+          {deployments === 'list' && <DeploymentsListTools sandboxId={sandboxId} />}
+          {deployments === 'page' && <DeploymentsBack sandboxId={sandboxId} />}
           <SandboxActions sandboxId={sandboxId} />
         </div>
       </PageTabsTrailing>
@@ -71,6 +83,54 @@ function SandboxWorkspace({ sandboxId }: { sandboxId: string }) {
       <Outlet />
     </SandboxProvider>
   )
+}
+
+/**
+ * The Deployments list's controls and its one primary action. They sit in
+ * this route's tab row, before the sandbox's own actions; the list's search
+ * lives in its URL. New deployment is a page, not a dialog.
+ */
+function DeploymentsListTools({ sandboxId }: { sandboxId: string }) {
+  const { q = '', show } = useSearch({ from: '/deployments/sandboxes/$sandboxId/deployments/', shouldThrow: false }) ?? {}
+  const navigate = useNavigate()
+  const { instances } = useSandboxContext()
+  const instance = instances.find((item) => item.id === sandboxId)
+  const canEdit = usePermissions().can('resource:edit')
+  const capabilities = useDeployCapabilities(sandboxId)
+  const to = '/deployments/sandboxes/$sandboxId/deployments' as const
+  return <>
+    <DeploymentsTools
+      query={q}
+      show={show}
+      onQuery={(value) => void navigate({ to, params: { sandboxId }, search: (prev) => ({ ...prev, q: value || undefined }), replace: true })}
+      onShow={(value) => void navigate({ to, params: { sandboxId }, search: (prev) => ({ ...prev, show: value }), replace: true })}
+    />
+    {canEdit && capabilities.data?.enabled && (
+      <PrimaryAction
+        compact
+        className="h-7 text-[13px]"
+        label="New deployment"
+        // Start is the row's primary action while the sandbox is stopped.
+        variant={instance && !isSandboxRunning(instance) ? 'outline' : 'default'}
+        onClick={() => void navigate({ to: '/deployments/sandboxes/$sandboxId/deployments/new', params: { sandboxId } })}
+      />
+    )}
+    {capabilities.data?.enabled && (
+      <DeploymentsMenu sandboxId={sandboxId} onDomain={() => void navigate({ to: '/deployments/sandboxes/$sandboxId/deployments/domain', params: { sandboxId } })} />
+    )}
+    <ToolbarDivider />
+  </>
+}
+
+/** On a page below the Deployments tab: the way back to the list. */
+function DeploymentsBack({ sandboxId }: { sandboxId: string }) {
+  return <>
+    <Link to="/deployments/sandboxes/$sandboxId/deployments" params={{ sandboxId }} className={QUIET_BUTTON}>
+      <ArrowLeft aria-hidden className="size-3.5" />
+      All deployments
+    </Link>
+    <ToolbarDivider />
+  </>
 }
 
 /** The console's own actions, in the tab row with the page's others: files, SSH, full screen. Icons until used. */

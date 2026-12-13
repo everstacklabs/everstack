@@ -66,6 +66,50 @@ export function useGitHubRepositories(
     })
 }
 
+/** How many repositories a picker lists at once. Searching reaches the rest. */
+const REPO_SEARCH_PAGE = 50
+/** The gateway refuses a longer search. */
+const REPO_SEARCH_MAX = 256
+
+/**
+ * One page of an installation's repositories for a picker, searched by the
+ * gateway across everything the installation shares. The last answer stays
+ * on screen while the next one loads, so the list does not blink as the
+ * person types.
+ */
+export function useGitHubRepositorySearch(
+    installationId: number,
+    search: string,
+    options?: { enabled?: boolean }
+): {
+    repositories: GitHubRepository[] | undefined
+    /** How many repositories match, on this page or not. */
+    total: number
+    isLoading: boolean
+    isError: boolean
+    refetch: () => void
+} {
+    const { orgId, isSessionReady } = useOrganizationContext()
+    const term = search.trim().slice(0, REPO_SEARCH_MAX)
+    const query = useQuery({
+        queryKey: [...GITHUB_REPOS_KEY, orgId, installationId, 'search', term],
+        queryFn: () => listGitHubRepositories(orgId, installationId, { query: term || undefined, page: 1, perPage: REPO_SEARCH_PAGE }),
+        enabled: (options?.enabled ?? true) && isSessionReady && !!orgId && installationId > 0,
+        // Never another account's repositories: only this installation's last answer.
+        placeholderData: (previous, previousQuery) => (previousQuery?.queryKey[2] === installationId ? previous : undefined),
+        staleTime: 60 * 1000,
+        refetchOnWindowFocus: false,
+        retry: false,
+    })
+    return {
+        repositories: query.data?.repositories,
+        total: query.data?.total ?? 0,
+        isLoading: query.isLoading,
+        isError: query.isError,
+        refetch: () => void query.refetch(),
+    }
+}
+
 export function useGitHubBranches(
     installationId: number,
     owner: string,

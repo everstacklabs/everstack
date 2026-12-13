@@ -64,6 +64,8 @@ type ProvisionConfig struct {
 	// (which currently resolves to /workspace) so existing callers that
 	// don't set this stay on the old behavior.
 	WorkDir string
+
+	GitInstallationID int64
 }
 
 // Provision creates a persistent sandbox for a trooper, writes identity files, and initializes database directories.
@@ -97,6 +99,8 @@ func (m *Manager) Provision(ctx context.Context, cfg ProvisionConfig) (string, e
 		Name:           cfg.Name,
 		AgentID:        cfg.TrooperID,
 		WorkDir:        cfg.WorkDir,
+
+		GitInstallationID: cfg.GitInstallationID,
 	}
 
 	// Use trooper ID as session ID and provision through the persistent trooper path.

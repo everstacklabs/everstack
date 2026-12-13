@@ -498,3 +498,13 @@ func (m *SandboxManager) recordLifecycleHistory(sandboxID, sessionID, tenantID s
 		At: time.Now(), Type: string(eventType), Message: message, IsError: failed, Source: source,
 	})
 }
+
+// ReleaseOutputRedactor matches the environment-value scrubbing used by
+// sandbox history. Output from an instance that disappeared is discarded.
+func (m *SandboxManager) ReleaseOutputRedactor(ctx context.Context, tenantID, sandboxID string) func(string) string {
+	inst := m.historyInstance(ctx, tenantID, sandboxID)
+	if inst == nil {
+		return func(string) string { return "" }
+	}
+	return loghistory.EnvironmentRedactor(inst.Config.EnvVars)
+}

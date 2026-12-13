@@ -171,6 +171,7 @@ func (b *FirecrackerBackend) RunnerCapabilities() sandbox.RunnerCapabilities {
 		Health:    sandbox.RunnerHealthInGuestAgent,
 		Features: sandbox.RunnerFeatures{
 			WorkspaceSnapshot: true,
+			GitImport:         true,
 			VMSnapshot:        true,
 			VMRestore:         true,
 			PortExposure:      true,

@@ -139,6 +139,8 @@ type AgentDefinitionReadModel struct {
 	PrimarySessionID      sql.NullString  `db:"primary_session_id" json:"primary_session_id"`
 	ActiveRevisionID      sql.NullString  `db:"active_revision_id" json:"active_revision_id"`
 	HasActiveTurn         bool            `db:"has_active_turn" json:"has_active_turn"`
+
+	SandboxGitInstallationID sql.NullInt64 `db:"sandbox_git_installation_id" json:"sandbox_git_installation_id"`
 }
 
 // AgentSessionReadModel maps to agent_sessions table.

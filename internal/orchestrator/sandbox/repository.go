@@ -585,6 +585,16 @@ func (r *Repository) ApplyTransition(ctx context.Context, leaderID string, next 
 		        THEN COALESCE($20::jsonb, si.config) || jsonb_build_object('cpu_limit', $17::double precision, 'memory_mb', $18::bigint)
 		        WHEN si.lifecycle_state IN ('creating','reviving') AND $2::text='running' THEN COALESCE($20::jsonb, si.config)
 			        ELSE si.config END,
+		    git_repo_url        = CASE WHEN si.lifecycle_state = 'creating' AND $2::text = 'running'
+		        THEN COALESCE(NULLIF($20::jsonb->>'git_repo_url', ''), si.git_repo_url) ELSE si.git_repo_url END,
+		    git_branch          = CASE WHEN si.lifecycle_state = 'creating' AND $2::text = 'running'
+		        THEN COALESCE(NULLIF($20::jsonb->>'git_branch', ''), si.git_branch) ELSE si.git_branch END,
+		    git_commit_sha      = CASE WHEN si.lifecycle_state = 'creating' AND $2::text = 'running'
+		        THEN COALESCE(NULLIF($20::jsonb->>'git_commit_sha', ''), si.git_commit_sha) ELSE si.git_commit_sha END,
+		    git_installation_id = CASE WHEN si.lifecycle_state = 'creating' AND $2::text = 'running'
+		        THEN COALESCE(($20::jsonb->>'git_installation_id')::bigint, si.git_installation_id) ELSE si.git_installation_id END,
+		    git_cloned_at       = CASE WHEN si.lifecycle_state = 'creating' AND $2::text = 'running'
+		        AND NULLIF($20::jsonb->>'git_commit_sha', '') IS NOT NULL THEN NOW() ELSE si.git_cloned_at END,
 		    revive_runner       = CASE WHEN $2::text = 'reviving' AND si.lifecycle_state = 'reviving' THEN COALESCE(NULLIF(si.revive_runner, ''), $16::text) ELSE '' END,
 		    create_runner       = CASE WHEN si.create_runner = '' OR si.lifecycle_state = 'reviving' THEN $15 ELSE si.create_runner END,
 		    error               = $7,
@@ -751,7 +761,8 @@ func (r *Repository) RecordFailure(
 	// An unacknowledged assigned create can already own a live VM.
 	// Keep retrying its fenced operation. Generic recovery would run revive
 	// on another node and could duplicate both the allocation and its cost.
-	terminal := nextAttempt >= maxAttempts && !errors.Is(cause, runtimesandbox.ErrCreateOutcomeUnknown)
+	terminal := !errors.Is(cause, runtimesandbox.ErrCreateOutcomeUnknown) &&
+		(nextAttempt >= maxAttempts || errors.Is(cause, runtimesandbox.ErrGitImportFailed))
 
 	const q = `
 		UPDATE sandbox_instances

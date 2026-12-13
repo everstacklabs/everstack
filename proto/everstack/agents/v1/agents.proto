@@ -113,6 +113,8 @@ message AgentSandboxConfig {
   string git_branch = 11;
   // When set, links the agent to an existing sandbox instead of creating a new one.
   optional string linked_session_id = 12;
+  // Tenant-owned GitHub installation. Omit to keep the current value on update; zero clears it.
+  optional int64 git_installation_id = 13 [(validate.rules).int64.gte = 0];
 }
 
 // AgentDatabaseConfig holds paths for agent-local databases within the sandbox.
