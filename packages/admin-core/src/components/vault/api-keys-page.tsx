@@ -299,8 +299,8 @@ export function ApiKeysPage({
   const totalCalls = allKeys.reduce((sum, key) => sum + key.requestsMonth, 0n);
   const expiredCount = allKeys.filter((key) => isExpired(key.expiresAt)).length;
   const columns = showSpend
-    ? "grid-cols-[minmax(200px,1.5fr)_minmax(150px,1fr)_100px_110px_110px_130px_84px]"
-    : "grid-cols-[minmax(200px,1.5fr)_minmax(150px,1fr)_100px_110px_110px_84px]";
+    ? "grid-cols-[minmax(200px,1.5fr)_130px_minmax(150px,1fr)_100px_110px_110px_130px_84px]"
+    : "grid-cols-[minmax(200px,1.5fr)_130px_minmax(150px,1fr)_100px_110px_110px_84px]";
   const createdKey = secret && editing && editing !== "new" ? editing : null;
   const selectedExpiry = selectedKey
     ? expiryStatus(selectedKey.expiresAt)
@@ -310,6 +310,7 @@ export function ApiKeysPage({
 
   const tableHeaders = [
     "Key",
+    "Type",
     "Permissions",
     "Expires",
     "Last used",
@@ -337,11 +338,12 @@ export function ApiKeysPage({
             </button>
             <div className="h-4 truncate text-xs leading-4 text-brand-main-400">
               <span className="font-mono">{keyPreview(key.sensitiveId)}</span>
-              {" · "}
-              {keyTypeLabel(key.type)}
             </div>
           </div>
         </div>,
+        <span className="truncate text-xs text-brand-main-200">
+          {keyTypeLabel(key.type)}
+        </span>,
         <div className="min-w-0">
           <Badge
             variant={summary.empty ? "warning" : "secondary"}

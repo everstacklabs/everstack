@@ -1,13 +1,9 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { z } from 'zod'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useCurrentWorkspace, useSession } from '@/hooks/auth'
-import {
-  listOrganizations,
-  updateOrganization,
-  updateWorkspace,
-} from '@/server/organizations'
+import { updateWorkspace } from '@/server/organizations'
 import { isCloudManaged } from '@/lib/cloud-mode'
 import { ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
@@ -30,7 +26,7 @@ import { PageViews } from '@/components/layout/shell/page-views'
 import { restorePageMemory, useRememberPage } from '@/lib/page-memory'
 import { replayMask } from '@/lib/replay-privacy'
 
-const { Input, Textarea, Button, Switch } = ui
+const { Input, Button, Switch } = ui
 
 const GENERAL_TABS = ['profile', 'regional', 'interface', 'security', 'danger'] as const
 type GeneralTab = (typeof GENERAL_TABS)[number]
@@ -57,7 +53,6 @@ type LandingPage =
   | '/settings/general'
 
 type GeneralPrefs = {
-  instanceDescription: string
   timezone: string
   dateFormat: DateFormat
   locale: string
@@ -69,7 +64,6 @@ type GeneralPrefs = {
 }
 
 const DEFAULT_PREFS: GeneralPrefs = {
-  instanceDescription: '',
   timezone: 'UTC',
   dateFormat: 'mdy',
   locale: 'en-US',
@@ -100,6 +94,8 @@ const RETIRED_PREF_KEYS = [
   'notifyProductUpdates',
   'notifySystemAlerts',
   'notifyWeeklySummary',
+  'instanceDescription',
+  'trooperDescription',
 ] as const
 
 function getStorageKey(orgId: string) {
@@ -115,16 +111,9 @@ function loadPrefs(orgId: string): GeneralPrefs {
     for (const key of RETIRED_PREF_KEYS) {
       delete (parsed as Record<string, unknown>)[key]
     }
-    const legacyParsed = parsed as Partial<GeneralPrefs> & {
-      trooperDescription?: string
-    }
     return {
       ...DEFAULT_PREFS,
       ...parsed,
-      instanceDescription:
-        parsed.instanceDescription ??
-        legacyParsed.trooperDescription ??
-        DEFAULT_PREFS.instanceDescription,
       density:
         readStoredInterfaceDensity() ?? parsed.density ?? DEFAULT_PREFS.density,
     }
@@ -157,28 +146,15 @@ function GeneralSettingsPage() {
   const orgId = currentOrg?.id ?? ''
 
   const [instanceName, setInstanceName] = useState('')
-  const [supportEmail, setSupportEmail] = useState('')
   const [prefs, setPrefs] = useState<GeneralPrefs>(DEFAULT_PREFS)
-
-  const orgQuery = useQuery({
-    queryKey: ['settings', 'general', 'organization', orgId],
-    queryFn: async () => {
-      const response = await listOrganizations()
-      return (
-        response.organizations.find(
-          (item) => item.organization?.id === orgId,
-        ) ?? null
-      )
-    },
-    enabled: !!orgId,
-  })
-
-  const organization = orgQuery.data?.organization
 
   useEffect(() => {
     setPrefs(loadPrefs(orgId))
   }, [orgId])
 
+  useEffect(() => {
+    setInstanceName(getDefaultInstanceName(workspace?.name))
+  }, [workspace?.name])
 
   const updateOrgMutation = useMutation({
     mutationFn: async () => {
@@ -187,7 +163,6 @@ function GeneralSettingsPage() {
       const updates: Array<Promise<unknown>> = []
       const nextInstanceName = instanceName.trim()
       const currentInstanceName = getDefaultInstanceName(workspace?.name)
-      const nextSupportEmail = supportEmail.trim()
 
       if (
         workspace?.id &&
@@ -202,21 +177,10 @@ function GeneralSettingsPage() {
         )
       }
 
-      if (nextSupportEmail !== currentSupportEmail) {
-        updates.push(
-          updateOrganization({
-            organizationId: orgId,
-          }),
-        )
-      }
-
       await Promise.all(updates)
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['auth', 'session'] })
-      queryClient.invalidateQueries({
-        queryKey: ['settings', 'general', 'organization', orgId],
-      })
       queryClient.invalidateQueries({
         queryKey: ['workspace', 'current', orgId],
       })
@@ -247,7 +211,6 @@ function GeneralSettingsPage() {
         slug: currentOrg?.slug ?? '',
         name: instanceName,
       },
-      supportContactEmail: supportEmail,
       preferences: prefs,
       exportedAt: new Date().toISOString(),
     }
@@ -311,7 +274,7 @@ function GeneralSettingsPage() {
               <SettingsCard
                 id="profile"
                 title="Instance profile"
-                info="The name and contact people see for this instance."
+                info="The name people see for this instance."
                 action={
                   <Button
                     className="h-7 mr-4"
@@ -326,41 +289,19 @@ function GeneralSettingsPage() {
                   </Button>
                 }
               >
-                <SettingsRow label="Instance name" labelFor="general-instance-name">
+                <div className="border-t border-[var(--es-edge)] py-4">
+                  <label htmlFor="general-instance-name" className="block text-sm font-medium text-brand-main-50">
+                    Instance name
+                  </label>
+                  <p className="mt-1 text-[13px] text-brand-main-400">
+                    Shown in the header, the instance switcher and emails about this instance.
+                  </p>
                   <Input
                     id="general-instance-name"
                     value={instanceName}
                     onChange={(e) => setInstanceName(e.target.value)}
                     placeholder="Instance name"
-                    className="h-8 w-64 text-[13px]"
-                  />
-                </SettingsRow>
-                <SettingsRow label="Support contact email" labelFor="general-support-email">
-                  <Input
-                    id="general-support-email"
-                    type="email"
-                    value={supportEmail}
-                    onChange={(e) => setSupportEmail(e.target.value)}
-                    placeholder="support@company.com"
-                    className="h-8 w-64 text-[13px]"
-                  />
-                </SettingsRow>
-                <div className="border-t border-[var(--es-edge)] py-2.5">
-                  <label htmlFor="general-instance-description" className="block text-[13px] text-brand-main-100">
-                    Instance description
-                  </label>
-                  <Textarea
-                    id="general-instance-description"
-                    value={prefs.instanceDescription}
-                    onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
-                      setPrefs((prev) => ({
-                        ...prev,
-                        instanceDescription: e.target.value,
-                      }))
-                    }
-                    rows={2}
-                    placeholder="Short description of this instance"
-                    className="mt-2 max-w-3xl text-[13px]"
+                    className="mt-3 h-9 w-full max-w-md text-sm"
                   />
                 </div>
               </SettingsCard>
