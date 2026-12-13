@@ -108,9 +108,8 @@ func (sctx *SandboxSessionContext) CloneForPersistentChild(childAgentID string) 
 // deadGuestSignatures are substrings that mean "the sandbox VM is gone /
 // the guest agent is unreachable" — the recoverable condition every
 // sandbox tool should respond to by reviving the sandbox and retrying,
-// rather than surfacing a raw failure. Mirrors the backend's
-// isDeadGuestSnapshotError (manager_executor.go) so the tool layer reacts
-// to the same signal the lifecycle layer does. The typed
+// rather than surfacing a raw failure. These signals are insufficient to
+// discard workspace contents during a stop. The typed
 // sandbox.ErrSandboxNotRunning is handled separately by callers via
 // errors.Is; this covers the wrapped/stringified cases (e.g. the browser
 // sidecar probe failing because vsock is gone).

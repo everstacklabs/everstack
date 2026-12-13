@@ -18,6 +18,14 @@ import (
 // as a recoverable error — the sandbox can be recreated and the operation retried.
 var ErrSandboxNotRunning = errors.New("sandbox is not running")
 
+// SandboxAbsentError is returned by a local Status lookup when the
+// underlying runtime authoritatively reports that the allocation is gone.
+// Keep backend-specific messages and error matching intact for old clients.
+type SandboxAbsentError struct{ Err error }
+
+func (e *SandboxAbsentError) Error() string { return e.Err.Error() }
+func (e *SandboxAbsentError) Unwrap() error { return e.Err }
+
 // ErrSandboxRouteMissing is returned by remote/routed backends when the
 // process lost the in-memory route for a sandbox that may still exist at the
 // backend. Callers should try durable route rehydration before treating the
@@ -487,7 +495,7 @@ type PortExposer interface {
 // Snapshotter is an optional interface that backends can implement to support
 // snapshotting a sandbox's working directory to a tar.gz file on the host.
 // Used by StopSandbox to persist /workspace before destroying the container.
-// When not implemented, the manager falls back to `docker cp`.
+// When not implemented, the manager uses Exec and the file transfer API.
 type Snapshotter interface {
 	// Snapshot archives srcPath inside the sandbox to a local destPath (tar.gz).
 	Snapshot(ctx context.Context, id string, srcPath string, destPath string) error

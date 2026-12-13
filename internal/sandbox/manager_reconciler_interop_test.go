@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"testing"
@@ -49,6 +50,71 @@ func TestMarkDestroyedMakesDirectCleanupTerminalForReconciler(t *testing.T) {
 
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("unmet SQL expectations: %v", err)
+	}
+}
+
+type remoteAbsenceProbe struct {
+	*workspaceFakeBackend
+	expectedID, expectedOwner, expectedNode string
+	absent                                  bool
+}
+
+func (r *remoteAbsenceProbe) RemoteSandboxMissing(_ context.Context, id, owner, node string) bool {
+	return r.absent && id == r.expectedID && owner == r.expectedOwner && node == r.expectedNode
+}
+
+func TestConfirmRemoteAbsenceUsesRecordedPlacement(t *testing.T) {
+	backend := &remoteAbsenceProbe{workspaceFakeBackend: &workspaceFakeBackend{guestGone: true},
+		expectedID: "sbx-1", expectedOwner: "node:9090", expectedNode: "node-a"}
+	m := newWorkspaceTestManager(t, backend)
+	if m.backendConfirmsAbsent(t.Context(), "sbx-1") {
+		t.Fatal("absence inferred without owner")
+	}
+	mock := withSQLN(t, m, "", "", 0)
+	for _, tc := range []struct {
+		absent bool
+		node   string
+		want   bool
+	}{
+		{false, "node-a", false}, {true, "node-b", false}, {true, "node-a", true},
+	} {
+		backend.absent = tc.absent
+		mock.ExpectQuery(`SELECT COALESCE\(agent_target`).WithArgs("sbx-1").WillReturnRows(sqlmock.NewRows([]string{"owner", "node"}).AddRow("node:9090", tc.node))
+		if got := m.backendConfirmsAbsent(t.Context(), "sbx-1"); got != tc.want {
+			t.Fatalf("absent=%t node=%s, got %t", tc.absent, tc.node, got)
+		}
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPGLegacyReviveRequiresPromisedSave(t *testing.T) {
+	t.Setenv("EVS_SANDBOX_RECONCILER_ENABLED", "false")
+	db := pgscratch.New(t, "legacy_revive")
+	ddl, err := os.ReadFile("../orchestrator/sandbox/testdata/sandbox_instances.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pgscratch.MustExec(t, db, string(ddl))
+	backend := &workspaceFakeBackend{log: &callLog{}}
+	m := newWorkspaceTestManager(t, backend)
+	m.db = db
+	m.SetTenantTierResolver(func(string) string { return "enterprise" })
+	cfg, _ := json.Marshal(InstanceConfig{TenantID: "tenant-a", SessionID: "sess-1"})
+	missing := t.TempDir() + "/missing.tar.gz"
+	_, err = db.Exec(`INSERT INTO sandbox_instances(id,session_id,tenant_id,backend,image,config,status,lifecycle_state,desired_state,workspace_snapshot_ref)
+ VALUES('sbx-1','sess-1','tenant-a','docker','test',$1,'stopped','stopped','stopped',$2)`, cfg, missing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = m.ReviveSandbox(t.Context(), "sbx-1")
+	if !errors.Is(err, ErrWorkspaceRestoreFailed) || backend.created != 0 {
+		t.Fatalf("missing save: err=%v created=%d", err, backend.created)
+	}
+	var state, status, ref string
+	if err := db.QueryRow(`SELECT lifecycle_state,status,workspace_snapshot_ref FROM sandbox_instances WHERE id='sbx-1'`).Scan(&state, &status, &ref); err != nil || state != "stopped" || status != "stopped" || ref != missing {
+		t.Fatalf("row after refusal: %q %q %q %v", state, status, ref, err)
 	}
 }
 

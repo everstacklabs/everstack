@@ -614,7 +614,7 @@ func (b *FirecrackerBackend) Status(ctx context.Context, id string) (*sandbox.In
 	b.mu.RUnlock()
 
 	if !ok {
-		return nil, fmt.Errorf("VM not found for sandbox %s", id)
+		return nil, &sandbox.SandboxAbsentError{Err: fmt.Errorf("VM not found for sandbox %s", id)}
 	}
 
 	return &sandbox.Instance{

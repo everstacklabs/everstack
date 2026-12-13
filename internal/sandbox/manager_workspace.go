@@ -139,7 +139,7 @@ func isTransportSizeCapError(err error) bool {
 		return false
 	}
 	msg := err.Error()
-	return strings.Contains(msg, "exceeds cap") || strings.Contains(msg, "snapshot too large")
+	return errors.Is(err, ErrWorkspaceTooLarge) || strings.Contains(msg, "exceeds cap") || strings.Contains(msg, "snapshot too large")
 }
 
 // refuseSleep records a refused sleep: it restarts the in-memory idle clock

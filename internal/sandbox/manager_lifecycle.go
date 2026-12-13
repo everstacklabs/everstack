@@ -222,29 +222,7 @@ func (m *SandboxManager) StopSandbox(ctx context.Context, sandboxID string) erro
 	snapshotCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 
-	// Snapshot dispatch order:
-	//   1. Backend implements Snapshotter (K8s today; could add for
-	//      others if a backend has a dedicated fast path).
-	//   2. Universal exec-based snapshotter — runs `tar -czf` inside
-	//      the sandbox via Exec, then ReadFile pulls the archive out.
-	//      Works on ANY backend that has Exec + ReadFile (fcagent,
-	//      firecracker, kubernetes), so persistent troopers can
-	//      hibernate regardless of runtime and pool slots / pod
-	//      memory release as soon as Destroy fires.
-	//   3. Docker cp fallback — only for the legacy docker backend
-	//      where we manage containers directly. Kept so single-host
-	//      docker-compose dev setups still snapshot correctly.
-	var snapshotErr error
-	caps := CapabilitiesForBackend(m.backend)
-	switch {
-	case backendImplementsSnapshotter(m.backend):
-		snapshotter := m.backend.(Snapshotter)
-		snapshotErr = snapshotter.Snapshot(snapshotCtx, sandboxID, DefaultWorkDir, snapshotPath)
-	case caps.Features.DockerCPSnapshot:
-		snapshotErr = m.dockerSnapshot(snapshotCtx, inst.ContainerID, snapshotPath)
-	default:
-		snapshotErr = m.execSnapshot(snapshotCtx, sandboxID, snapshotPath)
-	}
+	snapshotErr := m.saveWorkspaceArchive(snapshotCtx, sandboxID, snapshotPath)
 
 	if snapshotErr != nil {
 		_ = os.Remove(snapshotPath)
@@ -253,7 +231,7 @@ func (m *SandboxManager) StopSandbox(ctx context.Context, sandboxID string) erro
 		// Check if the container is still alive. If it's gone, the snapshot
 		// failure is expected (container already dead) — proceed to finalize
 		// without a snapshot rather than reverting to "running" and looping forever.
-		if _, statusErr := m.backend.Status(ctx, sandboxID); statusErr != nil {
+		if m.backendConfirmsAbsent(ctx, sandboxID) {
 			logger.WithFields("sandbox_id", sandboxID, "error", snapshotErr.Error()).
 				Warn("sandbox_manager: snapshot failed and container is gone; finalizing stop without snapshot")
 			goto finalize
@@ -281,7 +259,7 @@ func (m *SandboxManager) StopSandbox(ctx context.Context, sandboxID string) erro
 		if retryErr != nil {
 			// If backend no longer reports the sandbox, treat container as gone and
 			// continue finalization with the snapshot we already captured.
-			if _, statusErr := m.backend.Status(ctx, sandboxID); statusErr != nil {
+			if m.backendConfirmsAbsent(ctx, sandboxID) {
 				logger.WithFields("sandbox_id", sandboxID).
 					Warn("sandbox_manager: destroy retries failed but sandbox no longer exists; continuing stop finalization")
 			} else {
@@ -425,12 +403,19 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 		}
 		return nil, fmt.Errorf("failed to claim revive transition: %w", err)
 	}
-	// snapshotRef may be NULL when no snapshot was taken at stop time
-	// (snapshotting disabled or async stop that didn't snapshot). The
-	// snapshot-restore branch below handles empty as "no snapshot".
+	// Preflight a promised save before reserving a new machine or rotating
+	// its identity. Only an explicitly empty ref permits a fresh workspace.
 	snapshotPath := ""
-	if snapshotRef.Valid {
-		snapshotPath = snapshotRef.String
+	if snapshotRef.Valid && snapshotRef.String != "" {
+		path, downloaded, fetchErr := m.fetchWorkspaceRef(ctx, savedConfigForBilling.TenantID, sandboxID, snapshotRef.String)
+		if fetchErr != nil {
+			m.compensateLifecycle(ctx, sandboxID, LifecycleStopped, LifecycleReviving)
+			return nil, fetchErr
+		}
+		if downloaded {
+			defer os.Remove(path)
+		}
+		snapshotPath = path
 	}
 
 	// Get saved config from DB
@@ -477,43 +462,13 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 	}
 	m.seedRouteFromInstance(inst)
 
-	// Phase 2b: Restore the workspace from snapshot tarball
-	//
-	// The snapshot is a gzipped tar created by `docker cp container:/workspace -`
-	// which produces entries rooted at `workspace/`. The container's /workspace is
-	// a tmpfs mount, so `docker cp - container:/` can fail when it tries to
-	// overwrite the mount point directory entry. Instead, we decompress and pipe
-	// directly into `docker exec tar` which extracts inside the running container,
-	// using --strip-components=1 to drop the leading `workspace/` prefix and write
-	// files directly into /workspace.
+	// Phase 2b: Restore the workspace using the backend's archive format.
 	if snapshotPath != "" {
-		if _, statErr := os.Stat(snapshotPath); statErr != nil {
-			logger.WithFields("sandbox_id", sandboxID, "snapshot", snapshotPath).
-				Warn("sandbox_manager: snapshot file missing, reviving without trooper restore")
-		} else {
-			restoreCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-			defer cancel()
-			caps := CapabilitiesForBackend(m.backend)
-
-			// Mirror the snapshot dispatch so revive uses the same
-			// path the stop wrote with. Mismatched paths leave the
-			// archive irretrievable (e.g. fcagent stop wrote via
-			// execSnapshot, revive then tries dockerRestore which
-			// can't find the container).
-			var restoreErr error
-			switch {
-			case backendImplementsSnapshotter(m.backend):
-				snapshotter := m.backend.(Snapshotter)
-				restoreErr = snapshotter.Restore(restoreCtx, sandboxID, snapshotPath, DefaultWorkDir)
-			case caps.Features.DockerCPSnapshot:
-				restoreErr = m.dockerRestore(restoreCtx, inst.ContainerID, snapshotPath)
-			default:
-				restoreErr = m.execRestore(restoreCtx, sandboxID, snapshotPath)
-			}
-			if restoreErr != nil {
-				m.compensateRevive(ctx, sandboxID, inst)
-				return nil, fmt.Errorf("restore failed: %w", restoreErr)
-			}
+		restoreCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		defer cancel()
+		if restoreErr := m.restoreWorkspaceArchive(restoreCtx, sandboxID, snapshotPath); restoreErr != nil {
+			m.compensateRevive(ctx, sandboxID, inst)
+			return nil, fmt.Errorf("restore failed: %w", restoreErr)
 		}
 	}
 
@@ -671,7 +626,7 @@ func (m *SandboxManager) TerminateSandbox(ctx context.Context, sandboxID string)
 	// expected to be idempotent — backends should treat "already gone"
 	// as a no-op and not return an error in that case.
 	if destroyErr := m.backend.Destroy(ctx, sandboxID); destroyErr != nil {
-		if _, statusErr := m.backend.Status(ctx, sandboxID); statusErr == nil {
+		if !m.backendConfirmsAbsent(ctx, sandboxID) {
 			return fmt.Errorf("failed to destroy sandbox during terminate: %w", destroyErr)
 		}
 		logger.WithFields("sandbox_id", sandboxID, "prev_state", prevState, "error", destroyErr.Error()).
@@ -872,9 +827,9 @@ func (m *SandboxManager) terminateWithoutLifecycleRow(ctx context.Context, sandb
 		m.captureNetworkBytes(ctx, runtimeInst)
 	}
 
-	// Best-effort container teardown. If status also fails, container is already gone.
+	// Best-effort container teardown. Keep billing open on uncertain status.
 	if destroyErr := m.backend.Destroy(ctx, resolvedID); destroyErr != nil {
-		if _, statusErr := m.backend.Status(ctx, resolvedID); statusErr == nil {
+		if !m.backendConfirmsAbsent(ctx, resolvedID) {
 			return fmt.Errorf("failed to terminate sandbox %s: %w", resolvedID, destroyErr)
 		}
 		if !foundRuntime {
@@ -1144,7 +1099,7 @@ func (m *SandboxManager) findInstanceBySandboxIDWithDBFallback(ctx context.Conte
 func (m *SandboxManager) compensateLifecycle(ctx context.Context, sandboxID, targetState string, expectedCurrent ...string) {
 	q := `
 		UPDATE sandbox_instances
-		SET lifecycle_state = $2
+		SET lifecycle_state = $2, status = $2
 		WHERE id = $1`
 	args := []interface{}{sandboxID, targetState}
 	if len(expectedCurrent) > 0 {
@@ -1189,12 +1144,20 @@ func (m *SandboxManager) resolveRevivableUntil(tenantID string) time.Time {
 	return time.Now().Add(ResolveStopRetention("free"))
 }
 
-// backendImplementsSnapshotter returns true if the manager's backend
-// has a native Snapshotter implementation. Just a typed wrapper so the
-// dispatch reads cleanly.
-func backendImplementsSnapshotter(b Backend) bool {
-	_, ok := b.(Snapshotter)
-	return ok
+// Use the same archive format on stop and revive. A dedicated transport
+// streams large workspaces without the file API's in-memory size limits.
+func (m *SandboxManager) saveWorkspaceArchive(ctx context.Context, id, path string) error {
+	if s, ok := m.backend.(Snapshotter); ok {
+		return s.Snapshot(ctx, id, DefaultWorkDir, path)
+	}
+	return m.execSnapshot(ctx, id, path)
+}
+
+func (m *SandboxManager) restoreWorkspaceArchive(ctx context.Context, id, path string) error {
+	if s, ok := m.backend.(Snapshotter); ok {
+		return s.Restore(ctx, id, path, DefaultWorkDir)
+	}
+	return m.execRestore(ctx, id, path)
 }
 
 // execSnapshot captures the workspace from inside the sandbox by running
@@ -1279,69 +1242,6 @@ func (m *SandboxManager) execRestore(ctx context.Context, sandboxID, snapshotPat
 	}
 	if res.ExitCode != 0 {
 		return fmt.Errorf("tar restore exited %d: %s", res.ExitCode, strings.TrimSpace(res.Stderr))
-	}
-	return nil
-}
-
-// dockerSnapshot creates a tar.gz snapshot using `docker cp` piped to `gzip`.
-// This is the fallback when the backend doesn't implement Snapshotter.
-func (m *SandboxManager) dockerSnapshot(ctx context.Context, containerID string, destPath string) error {
-	cpCmd := exec.CommandContext(ctx, "docker", "cp", containerID+":"+DefaultWorkDir, "-")
-	gzCmd := exec.CommandContext(ctx, "gzip")
-
-	outFile, err := os.Create(destPath)
-	if err != nil {
-		return fmt.Errorf("failed to create snapshot file: %w", err)
-	}
-	defer outFile.Close()
-
-	pipe, err := cpCmd.StdoutPipe()
-	if err != nil {
-		return fmt.Errorf("failed to pipe docker cp: %w", err)
-	}
-	gzCmd.Stdin = pipe
-	gzCmd.Stdout = outFile
-
-	if err := cpCmd.Start(); err != nil {
-		return fmt.Errorf("docker cp start failed: %w", err)
-	}
-	if err := gzCmd.Start(); err != nil {
-		_ = cpCmd.Process.Kill()
-		return fmt.Errorf("gzip start failed: %w", err)
-	}
-
-	cpErr := cpCmd.Wait()
-	gzErr := gzCmd.Wait()
-	if cpErr != nil || gzErr != nil {
-		return fmt.Errorf("docker cp: %v, gzip: %v", cpErr, gzErr)
-	}
-	return nil
-}
-
-// dockerRestore restores a tar.gz snapshot into a container using docker exec + tar.
-func (m *SandboxManager) dockerRestore(ctx context.Context, containerID string, snapshotFile string) error {
-	gunzipCmd := exec.CommandContext(ctx, "gunzip", "-c", snapshotFile)
-	tarCmd := exec.CommandContext(ctx, "docker", "exec", "-i", containerID,
-		"tar", "xf", "-", "--strip-components=1", "-C", DefaultWorkDir, "--no-same-owner", "--no-same-permissions")
-
-	pipe, err := gunzipCmd.StdoutPipe()
-	if err != nil {
-		return fmt.Errorf("failed to pipe gunzip: %w", err)
-	}
-	tarCmd.Stdin = pipe
-
-	if err := gunzipCmd.Start(); err != nil {
-		return fmt.Errorf("gunzip start failed: %w", err)
-	}
-	if err := tarCmd.Start(); err != nil {
-		_ = gunzipCmd.Process.Kill()
-		return fmt.Errorf("docker exec tar start failed: %w", err)
-	}
-
-	gzErr := gunzipCmd.Wait()
-	tarErr := tarCmd.Wait()
-	if gzErr != nil || tarErr != nil {
-		return fmt.Errorf("gunzip: %v, tar: %v", gzErr, tarErr)
 	}
 	return nil
 }
