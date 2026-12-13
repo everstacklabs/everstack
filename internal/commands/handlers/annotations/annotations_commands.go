@@ -2,23 +2,25 @@ package annotations
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/everstacklabs/everstack/internal/commands"
 )
 
 // CreateQueueCommand creates a new annotation queue.
 type CreateQueueCommand struct {
 	commands.BaseCommand
-	TenantID            string   `json:"tenant_id"`
-	Name                string   `json:"name"`
-	Description         string   `json:"description"`
-	Status              string   `json:"status"`
-	ScoreConfigIDs      []string `json:"score_config_ids"`
-	AssignmentMode      string   `json:"assignment_mode"`
-	Annotators          []string `json:"annotators"`
-	AutoPopulateConfig  string   `json:"auto_populate_config"` // JSON string
+	TenantID           string   `json:"tenant_id"`
+	Name               string   `json:"name"`
+	Description        string   `json:"description"`
+	Status             string   `json:"status"`
+	ScoreConfigIDs     []string `json:"score_config_ids"`
+	AssignmentMode     string   `json:"assignment_mode"`
+	Annotators         []string `json:"annotators"`
+	AutoPopulateConfig string   `json:"auto_populate_config"` // JSON string
 }
 
 func NewCreateQueueCommand(
@@ -52,9 +54,12 @@ func NewCreateQueueCommand(
 }
 
 func (c CreateQueueCommand) AggregateID() string { return c.ID }
-func (c CreateQueueCommand) CommandType() string  { return "CreateAnnotationQueue" }
+func (c CreateQueueCommand) CommandType() string { return "CreateAnnotationQueue" }
 func (c CreateQueueCommand) Validate() error {
-	if c.Name == "" {
+	if strings.TrimSpace(c.TenantID) == "" {
+		return fmt.Errorf("annotation tenant is required")
+	}
+	if strings.TrimSpace(c.Name) == "" {
 		return fmt.Errorf("name cannot be empty")
 	}
 	if c.Status != "" && c.Status != "active" && c.Status != "paused" && c.Status != "archived" {
@@ -69,15 +74,15 @@ func (c CreateQueueCommand) Validate() error {
 // UpdateQueueCommand updates an existing annotation queue.
 type UpdateQueueCommand struct {
 	commands.BaseCommand
-	QueueID             string    `json:"queue_id"`
-	TenantID            string    `json:"tenant_id"`
-	Name                *string   `json:"name,omitempty"`
-	Description         *string   `json:"description,omitempty"`
-	Status              *string   `json:"status,omitempty"`
-	ScoreConfigIDs      []string  `json:"score_config_ids,omitempty"`
-	AssignmentMode      *string   `json:"assignment_mode,omitempty"`
-	Annotators          []string  `json:"annotators,omitempty"`
-	AutoPopulateConfig  *string   `json:"auto_populate_config,omitempty"`
+	QueueID            string   `json:"queue_id"`
+	TenantID           string   `json:"tenant_id"`
+	Name               *string  `json:"name,omitempty"`
+	Description        *string  `json:"description,omitempty"`
+	Status             *string  `json:"status,omitempty"`
+	ScoreConfigIDs     []string `json:"score_config_ids,omitempty"`
+	AssignmentMode     *string  `json:"assignment_mode,omitempty"`
+	Annotators         []string `json:"annotators,omitempty"`
+	AutoPopulateConfig *string  `json:"auto_populate_config,omitempty"`
 }
 
 func NewUpdateQueueCommand(queueID, tenantID, userID, traceID string) *UpdateQueueCommand {
@@ -94,8 +99,11 @@ func NewUpdateQueueCommand(queueID, tenantID, userID, traceID string) *UpdateQue
 }
 
 func (c UpdateQueueCommand) AggregateID() string { return c.QueueID }
-func (c UpdateQueueCommand) CommandType() string  { return "UpdateAnnotationQueue" }
+func (c UpdateQueueCommand) CommandType() string { return "UpdateAnnotationQueue" }
 func (c UpdateQueueCommand) Validate() error {
+	if strings.TrimSpace(c.TenantID) == "" {
+		return fmt.Errorf("annotation tenant is required")
+	}
 	if c.QueueID == "" {
 		return fmt.Errorf("queue_id cannot be empty")
 	}
@@ -135,8 +143,11 @@ func NewDeleteQueueCommand(queueID, tenantID, userID, traceID string) *DeleteQue
 }
 
 func (c DeleteQueueCommand) AggregateID() string { return c.QueueID }
-func (c DeleteQueueCommand) CommandType() string  { return "DeleteAnnotationQueue" }
+func (c DeleteQueueCommand) CommandType() string { return "DeleteAnnotationQueue" }
 func (c DeleteQueueCommand) Validate() error {
+	if strings.TrimSpace(c.TenantID) == "" {
+		return fmt.Errorf("annotation tenant is required")
+	}
 	if c.QueueID == "" {
 		return fmt.Errorf("queue_id cannot be empty")
 	}
@@ -150,6 +161,7 @@ type AddItemToQueueCommand struct {
 	QueueID       string `json:"queue_id"`
 	TraceID       string `json:"trace_id"`
 	ObservationID string `json:"observation_id"`
+	EvalRunItemID string `json:"eval_run_item_id,omitempty"`
 	Priority      int32  `json:"priority"`
 }
 
@@ -170,22 +182,37 @@ func NewAddItemToQueueCommand(tenantID, queueID, traceID, observationID string, 
 }
 
 func (c AddItemToQueueCommand) AggregateID() string { return c.ID }
-func (c AddItemToQueueCommand) CommandType() string  { return "AddItemToAnnotationQueue" }
+func (c AddItemToQueueCommand) CommandType() string { return "AddItemToAnnotationQueue" }
 func (c AddItemToQueueCommand) Validate() error {
+	if strings.TrimSpace(c.TenantID) == "" {
+		return fmt.Errorf("annotation tenant is required")
+	}
 	if c.QueueID == "" {
 		return fmt.Errorf("queue_id cannot be empty")
 	}
-	if c.TraceID == "" {
-		return fmt.Errorf("trace_id cannot be empty")
+	if (strings.TrimSpace(c.TraceID) == "") == (strings.TrimSpace(c.EvalRunItemID) == "") {
+		return fmt.Errorf("provide a trace or an evaluation example")
 	}
 	return nil
 }
 
 // BatchItem represents a single item in a batch add operation.
+// Only the gateway may set this, after reading the attributed score from
+// ClickHouse. Public queue-item inputs cannot supply a previous decision.
+type LiveReviewEvidence struct {
+	RuleID    string   `json:"rule_id"`
+	ScorerID  string   `json:"scorer_id"`
+	Threshold *float64 `json:"threshold,omitempty"`
+	Value     any      `json:"value"`
+}
+
 type BatchItem struct {
-	TraceID       string `json:"trace_id"`
-	ObservationID string `json:"observation_id"`
-	Priority      int32  `json:"priority"`
+	LiveEvidence  *LiveReviewEvidence `json:"live_evidence,omitempty"`
+	ID            string              `json:"id"`
+	TraceID       string              `json:"trace_id"`
+	ObservationID string              `json:"observation_id"`
+	EvalRunItemID string              `json:"eval_run_item_id,omitempty"`
+	Priority      int32               `json:"priority"`
 }
 
 // AddItemsToQueueBatchCommand adds multiple items to an annotation queue.
@@ -211,17 +238,23 @@ func NewAddItemsToQueueBatchCommand(tenantID, queueID string, items []BatchItem,
 }
 
 func (c AddItemsToQueueBatchCommand) AggregateID() string { return c.QueueID }
-func (c AddItemsToQueueBatchCommand) CommandType() string  { return "AddItemsToAnnotationQueueBatch" }
+func (c AddItemsToQueueBatchCommand) CommandType() string { return "AddItemsToAnnotationQueueBatch" }
 func (c AddItemsToQueueBatchCommand) Validate() error {
+	if strings.TrimSpace(c.TenantID) == "" {
+		return fmt.Errorf("annotation tenant is required")
+	}
 	if c.QueueID == "" {
 		return fmt.Errorf("queue_id cannot be empty")
+	}
+	if len(c.Items) > 1000 {
+		return fmt.Errorf("add at most 1000 examples at once")
 	}
 	if len(c.Items) == 0 {
 		return fmt.Errorf("items cannot be empty")
 	}
 	for i, item := range c.Items {
-		if item.TraceID == "" {
-			return fmt.Errorf("trace_id cannot be empty for item at index %d", i)
+		if (strings.TrimSpace(item.TraceID) == "") == (strings.TrimSpace(item.EvalRunItemID) == "") {
+			return fmt.Errorf("provide a trace or an evaluation example at index %d", i)
 		}
 	}
 	return nil
@@ -229,12 +262,15 @@ func (c AddItemsToQueueBatchCommand) Validate() error {
 
 // ScoreEntry represents a score submitted during annotation.
 type ScoreEntry struct {
+	Value         any    `json:"value,omitempty"`
+	Reason        string `json:"reason,omitempty"`
 	ScoreConfigID string `json:"score_config_id"`
 	ScoreID       string `json:"score_id"`
 }
 
 // SubmitAnnotationCommand submits annotation scores for a queue item.
 type SubmitAnnotationCommand struct {
+	ExpectedRevision *int32 `json:"expected_revision,omitempty"`
 	commands.BaseCommand
 	TenantID    string       `json:"tenant_id"`
 	ItemID      string       `json:"item_id"`
@@ -258,8 +294,11 @@ func NewSubmitAnnotationCommand(tenantID, itemID, completedBy string, scores []S
 }
 
 func (c SubmitAnnotationCommand) AggregateID() string { return c.ItemID }
-func (c SubmitAnnotationCommand) CommandType() string  { return "SubmitAnnotation" }
+func (c SubmitAnnotationCommand) CommandType() string { return "SubmitAnnotation" }
 func (c SubmitAnnotationCommand) Validate() error {
+	if strings.TrimSpace(c.TenantID) == "" {
+		return fmt.Errorf("annotation tenant is required")
+	}
 	if c.ItemID == "" {
 		return fmt.Errorf("item_id cannot be empty")
 	}
@@ -292,8 +331,11 @@ func NewSkipItemCommand(tenantID, itemID, skippedBy, userID, traceID string) *Sk
 }
 
 func (c SkipItemCommand) AggregateID() string { return c.ItemID }
-func (c SkipItemCommand) CommandType() string  { return "SkipAnnotationItem" }
+func (c SkipItemCommand) CommandType() string { return "SkipAnnotationItem" }
 func (c SkipItemCommand) Validate() error {
+	if strings.TrimSpace(c.TenantID) == "" {
+		return fmt.Errorf("annotation tenant is required")
+	}
 	if c.ItemID == "" {
 		return fmt.Errorf("item_id cannot be empty")
 	}

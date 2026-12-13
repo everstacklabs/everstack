@@ -2,10 +2,15 @@ package v1
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/types/known/structpb"
+
+	"github.com/everstacklabs/everstack/internal/commands"
 	promptscmd "github.com/everstacklabs/everstack/internal/commands/handlers/prompts"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/database"
@@ -14,7 +19,6 @@ import (
 	"github.com/everstacklabs/everstack/internal/query"
 	promptsquery "github.com/everstacklabs/everstack/internal/query/handlers/prompts"
 	promptspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/prompts/v1"
-	"google.golang.org/protobuf/types/known/structpb"
 )
 
 // getSys retrieves the CQRS system from either request or server context.
@@ -77,6 +81,27 @@ func (s *PromptServer) getPromptReadModel(ctx context.Context, sys *cqrs.System,
 
 // ===== Prompt RPCs =====
 
+func writePrompt(ctx context.Context, sys *cqrs.System, cmd commands.Command) error {
+	if err := cmd.Validate(); err != nil {
+		return connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	err := sys.CommandBus.Dispatch(ctx, cmd)
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return connect.NewError(connect.CodeNotFound, errors.New("active prompt or version not found"))
+	}
+	var dbErr interface{ SQLState() string }
+	if errors.As(err, &dbErr) && dbErr.SQLState() == "23505" {
+		if _, ok := cmd.(*promptscmd.CreatePromptVersionCommand); ok {
+			return connect.NewError(connect.CodeAborted, errors.New("another version was saved first. Refresh the prompt and try again"))
+		}
+		return connect.NewError(connect.CodeAlreadyExists, errors.New("a prompt with this name already exists"))
+	}
+	return connect.NewError(connect.CodeInternal, errors.New("could not save the prompt"))
+}
+
 func (s *PromptServer) CreatePrompt(ctx context.Context, req *connect.Request[promptspb.CreatePromptRequest]) (*connect.Response[promptspb.CreatePromptResponse], error) {
 	sys, err := s.getSys(ctx)
 	if err != nil {
@@ -89,18 +114,8 @@ func (s *PromptServer) CreatePrompt(ctx context.Context, req *connect.Request[pr
 	ctx = ensureTenantSchema(ctx, tenantID)
 	userID := contextkeys.GetUserID(ctx)
 
-	if req.Msg.GetName() == "" {
+	if strings.TrimSpace(req.Msg.GetName()) == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("name is required"))
-	}
-
-	// Surface duplicate names synchronously — the projection is async, so a
-	// constraint violation there would be invisible to the caller.
-	existing, err := s.getPromptReadModel(ctx, sys, tenantID, "", req.Msg.GetName())
-	if err != nil {
-		return nil, err
-	}
-	if existing != nil {
-		return nil, connect.NewError(connect.CodeAlreadyExists, errors.New("a prompt with this name already exists"))
 	}
 
 	var config map[string]interface{}
@@ -119,8 +134,8 @@ func (s *PromptServer) CreatePrompt(ctx context.Context, req *connect.Request[pr
 		config,
 		req.Msg.GetCommitMessage(),
 	)
-	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+	if err := writePrompt(ctx, sys, cmd); err != nil {
+		return nil, err
 	}
 
 	var latestVersion int32
@@ -217,16 +232,18 @@ func (s *PromptServer) UpdatePrompt(ctx context.Context, req *connect.Request[pr
 		cmd.Tags = &tags
 	}
 
-	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+	if err := writePrompt(ctx, sys, cmd); err != nil {
+		return nil, err
 	}
 
-	return connect.NewResponse(&promptspb.UpdatePromptResponse{
-		Prompt: &promptspb.Prompt{
-			Id:       req.Msg.GetId(),
-			TenantId: tenantID,
-		},
-	}), nil
+	updated, err := s.getPromptReadModel(ctx, sys, tenantID, req.Msg.GetId(), "")
+	if err != nil {
+		return nil, err
+	}
+	if updated == nil {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("prompt not found"))
+	}
+	return connect.NewResponse(&promptspb.UpdatePromptResponse{Prompt: promptToProto(updated)}), nil
 }
 
 func (s *PromptServer) DeletePrompt(ctx context.Context, req *connect.Request[promptspb.DeletePromptRequest]) (*connect.Response[promptspb.DeletePromptResponse], error) {
@@ -242,13 +259,13 @@ func (s *PromptServer) DeletePrompt(ctx context.Context, req *connect.Request[pr
 	userID := contextkeys.GetUserID(ctx)
 
 	cmd := promptscmd.NewDeletePromptCommand(req.Msg.GetId(), tenantID, userID, "")
-	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+	if err := writePrompt(ctx, sys, cmd); err != nil {
+		return nil, err
 	}
 
 	return connect.NewResponse(&promptspb.DeletePromptResponse{
 		Success: true,
-		Message: "prompt deletion dispatched",
+		Message: "prompt archived",
 	}), nil
 }
 
@@ -295,8 +312,8 @@ func (s *PromptServer) CreatePromptVersion(ctx context.Context, req *connect.Req
 		req.Msg.GetCommitMessage(),
 		req.Msg.GetLabels(),
 	)
-	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+	if err := writePrompt(ctx, sys, cmd); err != nil {
+		return nil, err
 	}
 
 	return connect.NewResponse(&promptspb.CreatePromptVersionResponse{
@@ -394,8 +411,8 @@ func (s *PromptServer) SetPromptLabels(ctx context.Context, req *connect.Request
 	}
 
 	cmd := promptscmd.NewSetPromptLabelsCommand(req.Msg.GetPromptId(), tenantID, userID, "", v, req.Msg.GetLabels())
-	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+	if err := writePrompt(ctx, sys, cmd); err != nil {
+		return nil, err
 	}
 
 	out := promptVersionToProto(rm)

@@ -2,7 +2,9 @@ package prompts
 
 import (
 	"fmt"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/everstacklabs/everstack/internal/commands"
 	"github.com/google/uuid"
@@ -59,8 +61,8 @@ func NewCreatePromptCommand(
 func (c CreatePromptCommand) AggregateID() string { return c.ID }
 func (c CreatePromptCommand) CommandType() string { return "CreatePrompt" }
 func (c CreatePromptCommand) Validate() error {
-	if c.Name == "" {
-		return fmt.Errorf("name cannot be empty")
+	if strings.TrimSpace(c.Name) == "" || utf8.RuneCountInString(c.Name) > 255 {
+		return fmt.Errorf("prompt name must contain 1 to 255 characters")
 	}
 	return validateMessages(c.Messages)
 }
@@ -91,6 +93,9 @@ func NewUpdatePromptCommand(promptID, tenantID, userID, traceID string) *UpdateP
 func (c UpdatePromptCommand) AggregateID() string { return c.PromptID }
 func (c UpdatePromptCommand) CommandType() string { return "UpdatePrompt" }
 func (c UpdatePromptCommand) Validate() error {
+	if c.Name != nil && (strings.TrimSpace(*c.Name) == "" || utf8.RuneCountInString(*c.Name) > 255) {
+		return fmt.Errorf("prompt name must contain 1 to 255 characters")
+	}
 	if c.PromptID == "" {
 		return fmt.Errorf("prompt_id cannot be empty")
 	}

@@ -15,6 +15,6 @@ func TestReadModelColumnsMatchStructsAndSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	schemaguard.Check(t, schema, schemaguard.Case{Name: "annotation_queues", Columns: queueColumns, Model: QueueReadModel{}, Tables: map[string]string{"": "annotation_queues"}})
-	schemaguard.Check(t, schema, schemaguard.Case{Name: "annotation_queue_items", Columns: queueItemColumns, Model: QueueItemReadModel{}, Tables: map[string]string{"": "annotation_queue_items"}})
+	schemaguard.Check(t, schema, schemaguard.Case{Name: "annotation_queues", Columns: queueListColumns, Model: QueueReadModel{}, Tables: map[string]string{"": "annotation_queues"}})
+	schemaguard.Check(t, schema, schemaguard.Case{Name: "annotation_queue_items", Columns: itemListColumns, Model: QueueItemReadModel{}, Tables: map[string]string{"": "annotation_queue_items"}})
 }

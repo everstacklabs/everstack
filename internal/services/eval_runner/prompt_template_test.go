@@ -22,7 +22,10 @@ func TestRenderPromptTemplate(t *testing.T) {
 }
 
 func TestTemplateText(t *testing.T) {
-	cases := []struct{ in interface{}; want string }{
+	cases := []struct {
+		in   interface{}
+		want string
+	}{
 		{"hi", "hi"},
 		{map[string]interface{}{"input": "green"}, "green"},
 		{map[string]interface{}{"only": "v"}, "v"},
@@ -33,5 +36,13 @@ func TestTemplateText(t *testing.T) {
 		if got := templateText(c.in); got != c.want {
 			t.Errorf("templateText(%v)=%q want %q", c.in, got, c.want)
 		}
+	}
+}
+
+func TestTemplateContextAndInputFields(t *testing.T) {
+	value := map[string]any{"content": "Question", "context": "Policy {{expected}}", "ticket": map[string]any{"id": float64(2)}}
+	out := renderPromptTemplate([]any{map[string]any{"role": "user", "content": "{{ input }} {{context}} (#{{ input.ticket.id }}) {{input.missing}}{{untouched}}"}}, value, "Reference", "mustache")
+	if got := out[0]["content"]; got != "Question Policy {{expected}} (#2) {{untouched}}" {
+		t.Fatalf("rendered: %q", got)
 	}
 }

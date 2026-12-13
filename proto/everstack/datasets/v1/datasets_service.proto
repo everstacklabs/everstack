@@ -271,6 +271,25 @@ service DatasetService {
 }
 
 service EvalService {
+  rpc SaveEvaluation(SaveEvaluationRequest) returns (SaveEvaluationResponse) {
+    option (google.api.http) = {post: "/v1/evaluations" body: "*"};
+  }
+  rpc GetEvaluation(GetEvaluationRequest) returns (GetEvaluationResponse) {
+    option (google.api.http) = {get: "/v1/evaluations/{id}"};
+  }
+  rpc ListEvaluations(ListEvaluationsRequest) returns (ListEvaluationsResponse) {
+    option (google.api.http) = {get: "/v1/evaluations"};
+  }
+  rpc DeleteEvaluation(DeleteEvaluationRequest) returns (DeleteEvaluationResponse) {
+    option (google.api.http) = {delete: "/v1/evaluations/{id}"};
+  }
+
+  rpc StartEvaluationCheck(StartEvaluationCheckRequest) returns (StartEvaluationCheckResponse) {
+    option (google.api.http) = {post: "/v1/evaluations/{evaluation_id}/checks" body: "*"};
+  }
+  rpc GetEvaluationCheck(GetEvaluationCheckRequest) returns (GetEvaluationCheckResponse) {
+    option (google.api.http) = {get: "/v1/evaluations/{evaluation_id}/checks/{run_id}"};
+  }
   rpc CreateEvalRun(CreateEvalRunRequest) returns (CreateEvalRunResponse) {
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
       responses: {
@@ -454,6 +473,30 @@ service EvalService {
       }
     };
     option (google.api.http) = {delete: "/v1/eval-schedules/{id}"};
+  }
+
+  rpc GetPlaygroundPage(GetPlaygroundPageRequest) returns (GetPlaygroundPageResponse) {
+    option (google.api.http) = {post: "/v1/evaluations/playground/rows" body: "*"};
+  }
+
+  rpc GetDatasetQuality(GetDatasetQualityRequest) returns (GetDatasetQualityResponse) {
+    option (google.api.http) = {post: "/v1/evaluations/quality/datasets" body: "*"};
+  }
+  rpc GetTrafficQuality(GetTrafficQualityRequest) returns (GetTrafficQualityResponse) {
+    option (google.api.http) = {post: "/v1/evaluations/quality/traffic" body: "*"};
+  }
+  rpc GetReviewQuality(GetReviewQualityRequest) returns (GetReviewQualityResponse) {
+    option (google.api.http) = {post: "/v1/evaluations/quality/reviews" body: "*"};
+  }
+
+  rpc ListRunScores(ListScoreEvidenceRequest) returns (ListScoreEvidenceResponse) {
+    option (google.api.http) = {post: "/v1/evaluation-scores/runs" body: "*"};
+  }
+  rpc ListTrafficScores(ListScoreEvidenceRequest) returns (ListScoreEvidenceResponse) {
+    option (google.api.http) = {post: "/v1/evaluation-scores/traffic" body: "*"};
+  }
+  rpc ListReviewScores(ListScoreEvidenceRequest) returns (ListScoreEvidenceResponse) {
+    option (google.api.http) = {post: "/v1/evaluation-scores/reviews" body: "*"};
   }
 
   // --- Sampling Eval Rules (online eval on production traces) ---

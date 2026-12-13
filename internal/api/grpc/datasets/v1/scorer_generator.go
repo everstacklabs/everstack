@@ -8,17 +8,10 @@ import (
 	"strings"
 
 	"connectrpc.com/connect"
-	eval_runner "github.com/everstacklabs/everstack/internal/services/eval_runner"
 	datasetspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/datasets/v1"
 )
 
-// GenerateScorer asks Claude (via the gateway) to draft an LLM-judge
-// prompt for the user's evaluation intent. Returns a structured suggestion
-// the caller can edit and save via CreateScoreConfig.
-//
-// Direct attack on Braintrust's "Generate scorer" wedge. Langfuse has no
-// equivalent. Meta-prompt approach below: we ask Claude to itself emit
-// the inner prompt as JSON, parsed and surfaced through the response.
+// GenerateScorer drafts an editable judge prompt through the tenant gateway.
 func (s *EvalServer) GenerateScorer(
 	ctx context.Context,
 	req *connect.Request[datasetspb.GenerateScorerRequest],
@@ -38,8 +31,6 @@ func (s *EvalServer) GenerateScorer(
 
 	metaPrompt := buildScorerMetaPrompt(intent, dataType, req.Msg.GetExamples())
 
-	// Talk to the gateway exactly like eval_runner does — same auth
-	// pattern, same tenant headers.
 	content, err := generateChatCompletionContent(ctx, tenantID, map[string]interface{}{
 		"model": defaultScorerModel(),
 		"messages": []map[string]interface{}{
@@ -60,7 +51,7 @@ func (s *EvalServer) GenerateScorer(
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("parse model output: %w", err))
 	}
 
-	// Pin the requested data_type if Claude didn't echo it back.
+	// Pin the requested data_type when the response omits it.
 	if suggestion.DataType == "" {
 		suggestion.DataType = dataType
 	}
@@ -95,29 +86,6 @@ func parseScorerSuggestion(content string) (scorerSuggestion, error) {
 	return out, nil
 }
 
-func extractScorerContent(respBody []byte) string {
-	var respMap map[string]interface{}
-	if err := json.Unmarshal(respBody, &respMap); err != nil {
-		return ""
-	}
-	choices, _ := respMap["choices"].([]interface{})
-	if len(choices) == 0 {
-		return ""
-	}
-	choice, _ := choices[0].(map[string]interface{})
-	if choice == nil {
-		return ""
-	}
-	msg, _ := choice["message"].(map[string]interface{})
-	if msg == nil {
-		return ""
-	}
-	if s, ok := msg["content"].(string); ok {
-		return s
-	}
-	return ""
-}
-
 func scorerSystemPrompt() string {
 	return `You are an expert evaluation-prompt engineer. The user wants to evaluate LLM outputs and will describe what they want to measure. Reply ONLY with a JSON object (no markdown fences, no preamble) with these fields:
 
@@ -149,15 +117,10 @@ func buildScorerMetaPrompt(intent, dataType string, examples []*datasetspb.Gener
 	return b.String()
 }
 
-// scorerGenGatewayURL is the gateway's own base URL. It used to default to
-// port 8080, which nothing listens on (the gateway serves 8089), so scorer
-// generation failed unless MF_EVAL_RUNNER_GATEWAY_URL was set. It now shares
-// the eval runner's resolution.
-func scorerGenGatewayURL() string {
-	return eval_runner.GatewayURL()
-}
-
 func defaultScorerModel() string {
+	if v := os.Getenv("EVS_SCORER_GEN_MODEL"); v != "" {
+		return v
+	}
 	if v := os.Getenv("MF_SCORER_GEN_MODEL"); v != "" {
 		return v
 	}

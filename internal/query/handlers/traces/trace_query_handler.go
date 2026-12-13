@@ -132,6 +132,15 @@ func (h *TraceByIDHandler) Handle(ctx context.Context, q query.Query) (interface
 	return spans, nil
 }
 
+// Prefer the completed root's duration, falling back to observed wall time
+// while it is in flight. The collector can create Duration as UInt64. Both
+// branches must be signed before ClickHouse resolves the type of if().
+const traceDurationSQL = `if(
+    countIf(ParentSpanId = '') > 0,
+    maxIf(toInt64(Duration), ParentSpanId = ''),
+    max(toUnixTimestamp64Nano(Timestamp) + toInt64(Duration)) - min(toUnixTimestamp64Nano(Timestamp))
+)`
+
 // ListTracesHandler searches traces with filtering and pagination
 type ListTracesHandler struct {
 	conn clickhouse.Conn
@@ -272,10 +281,7 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 			return nil, fmt.Errorf("invalid metadata filter, expected key=value")
 		}
 		// SDK attributes can be flat; Everstack emits a trace.metadata JSON object.
-		addFilter(`countIf((mapContains(SpanAttributes, ?) AND SpanAttributes[?] = ?)
-			OR (JSONHas(SpanAttributes['trace.metadata'], ?) AND
-				(JSONExtractString(SpanAttributes['trace.metadata'], ?) = ?
-				 OR JSONExtractRaw(SpanAttributes['trace.metadata'], ?) = ?))) > 0`,
+		addFilter(traceMetadataMatch,
 			k, k, v, k, k, v, k, v)
 	}
 	if listQuery.FullTextQuery != "" {
@@ -344,22 +350,12 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 
 	// Build final query from otel_traces directly with aggregation (includes rich trace fields)
 	// Note: Rich fields (input/output/params) extracted only from root spans to minimize overhead
-	// Note: toInt64() cast on Duration ensures compatibility with both Int64 and UInt64 schemas
 	sqlQuery := fmt.Sprintf(`
 		SELECT
 			TraceId,
 			min(Timestamp) as start_time,
 			max(Timestamp) as end_time,
-			-- Root span's Duration is the canonical trace duration, but an
-			-- in-flight trace has no root yet (the root is emitted when the
-			-- work finishes), and maxIf over an empty set is 0. Falling back to
-			-- observed wall-clock keeps a live trace from rendering as 0s in
-			-- the list while its detail view shows the real elapsed time.
-			toInt64(if(
-				countIf(ParentSpanId = '') > 0,
-				maxIf(Duration, ParentSpanId = ''),
-				max(toUnixTimestamp64Nano(Timestamp) + Duration) - min(toUnixTimestamp64Nano(Timestamp))
-			)) as total_duration,
+			`+traceDurationSQL+` as total_duration,
 			countIf(`+otelstatus.IsError(otelstatus.Column)+`) as error_count,
 			maxIf(StatusCode, ParentSpanId = '') as root_status,
 			anyIf(SpanAttributes['model.requested'], SpanAttributes['model.requested'] != '') as requested_model,
@@ -586,23 +582,13 @@ func (h *GetTraceHandler) Handle(ctx context.Context, q query.Query) (interface{
 
 	// Use the same aggregation logic as ListTracesHandler but for a single trace
 	// PREWHERE is used for better index utilization with bloom filter on TraceId
-	// Note: toInt64() cast on Duration ensures compatibility with both Int64 and UInt64 schemas
 	getTraceTenantClause, getTraceTenantArgs := tenantBridgeFilter(tenantID)
 	sqlQuery := fmt.Sprintf(`
 		SELECT
 			TraceId,
 			min(Timestamp) as start_time,
 			max(Timestamp) as end_time,
-			-- Root span's Duration is the canonical trace duration, but an
-			-- in-flight trace has no root yet (the root is emitted when the
-			-- work finishes), and maxIf over an empty set is 0. Falling back to
-			-- observed wall-clock keeps a live trace from rendering as 0s in
-			-- the list while its detail view shows the real elapsed time.
-			toInt64(if(
-				countIf(ParentSpanId = '') > 0,
-				maxIf(Duration, ParentSpanId = ''),
-				max(toUnixTimestamp64Nano(Timestamp) + Duration) - min(toUnixTimestamp64Nano(Timestamp))
-			)) as total_duration,
+			`+traceDurationSQL+` as total_duration,
 			countIf(`+otelstatus.IsError(otelstatus.Column)+`) as error_count,
 			maxIf(StatusCode, ParentSpanId = '') as root_status,
 			anyIf(SpanAttributes['model.requested'], SpanAttributes['model.requested'] != '') as requested_model,

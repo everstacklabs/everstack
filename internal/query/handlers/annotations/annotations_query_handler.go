@@ -4,13 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"time"
+
+	"github.com/jmoiron/sqlx"
+	"github.com/lib/pq"
 
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
-	"github.com/jmoiron/sqlx"
-	"github.com/lib/pq"
 )
 
 // ---------------------------------------------------------------------------
@@ -19,6 +19,9 @@ import (
 
 // QueueReadModel maps to the annotation_queues table.
 type QueueReadModel struct {
+	Total              int32          `db:"total" json:"-"`
+	ItemsInProgress    int32          `db:"items_in_progress" json:"items_in_progress"`
+	ItemsSkipped       int32          `db:"items_skipped" json:"items_skipped"`
 	ID                 string         `db:"id" json:"id"`
 	TenantID           string         `db:"tenant_id" json:"tenant_id"`
 	Name               string         `db:"name" json:"name"`
@@ -36,19 +39,24 @@ type QueueReadModel struct {
 
 // QueueItemReadModel maps to the annotation_queue_items table.
 type QueueItemReadModel struct {
-	ID            string         `db:"id" json:"id"`
-	QueueID       string         `db:"queue_id" json:"queue_id"`
-	TenantID      string         `db:"tenant_id" json:"tenant_id"`
-	TraceID       string         `db:"trace_id" json:"trace_id"`
-	ObservationID sql.NullString `db:"observation_id" json:"observation_id"`
-	AssignedTo    sql.NullString `db:"assigned_to" json:"assigned_to"`
-	AssignedAt    sql.NullTime   `db:"assigned_at" json:"assigned_at"`
-	Status        string         `db:"status" json:"status"`
-	Priority      int32          `db:"priority" json:"priority"`
-	CompletedBy   sql.NullString `db:"completed_by" json:"completed_by"`
-	CompletedAt   sql.NullTime   `db:"completed_at" json:"completed_at"`
-	CreatedAt     string         `db:"created_at" json:"created_at"`
-	UpdatedAt     string         `db:"updated_at" json:"updated_at"`
+	Total          int32          `db:"total" json:"-"`
+	EvalRunID      string         `db:"eval_run_id" json:"eval_run_id"`
+	EvalRunItemID  string         `db:"eval_run_item_id" json:"eval_run_item_id"`
+	ReviewRevision int32          `db:"review_revision" json:"review_revision"`
+	Scores         []byte         `db:"scores" json:"scores"`
+	ID             string         `db:"id" json:"id"`
+	QueueID        string         `db:"queue_id" json:"queue_id"`
+	TenantID       string         `db:"tenant_id" json:"tenant_id"`
+	TraceID        string         `db:"trace_id" json:"trace_id"`
+	ObservationID  sql.NullString `db:"observation_id" json:"observation_id"`
+	AssignedTo     sql.NullString `db:"assigned_to" json:"assigned_to"`
+	AssignedAt     sql.NullTime   `db:"assigned_at" json:"assigned_at"`
+	Status         string         `db:"status" json:"status"`
+	Priority       int32          `db:"priority" json:"priority"`
+	CompletedBy    sql.NullString `db:"completed_by" json:"completed_by"`
+	CompletedAt    sql.NullTime   `db:"completed_at" json:"completed_at"`
+	CreatedAt      string         `db:"created_at" json:"created_at"`
+	UpdatedAt      string         `db:"updated_at" json:"updated_at"`
 }
 
 // QueueStatsReadModel holds aggregate queue statistics.
@@ -73,11 +81,20 @@ const queueColumns = `id, tenant_id, name, description, status, score_config_ids
 			AND qi.status = 'pending')::int AS items_pending,
 	(SELECT COUNT(*) FROM annotation_queue_items qi
 		WHERE qi.queue_id = annotation_queues.id AND qi.tenant_id = annotation_queues.tenant_id
-			AND qi.status = 'completed')::int AS items_completed`
+			AND qi.status = 'completed')::int AS items_completed,
+ (SELECT count(*) FROM annotation_queue_items qi WHERE qi.queue_id=annotation_queues.id AND qi.tenant_id=annotation_queues.tenant_id AND qi.status='in_progress')::int AS items_in_progress,
+ (SELECT count(*) FROM annotation_queue_items qi WHERE qi.queue_id=annotation_queues.id AND qi.tenant_id=annotation_queues.tenant_id AND qi.status='skipped')::int AS items_skipped`
 
 // queueItemColumns feeds QueueItemReadModel from `annotation_queue_items`.
 const queueItemColumns = `id, queue_id, tenant_id, trace_id, observation_id, assigned_to, assigned_at,
-	status, priority, completed_by, completed_at, created_at, updated_at`
+	status, priority, completed_by, completed_at, created_at, updated_at, eval_run_id, eval_run_item_id, review_revision`
+
+const queueListColumns = `COUNT(*) OVER()::int AS total, ` + queueColumns
+const itemListColumns = `COUNT(*) OVER()::int AS total, ` + queueItemColumns + `,` + itemScores
+
+const itemScores = `COALESCE((SELECT jsonb_agg(to_jsonb(g) ORDER BY g.scorer_name,g.id)
+ FROM annotation_item_scores g WHERE g.queue_item_id=annotation_queue_items.id
+ AND g.tenant_id=annotation_queue_items.tenant_id),'[]'::jsonb) AS scores`
 
 // ---------------------------------------------------------------------------
 // Queries
@@ -108,6 +125,7 @@ func (q GetQueueByIDQuery) Validate() error {
 
 // ListQueuesQuery retrieves annotation queues for a tenant.
 type ListQueuesQuery struct {
+	AnnotatorID string `json:"annotator_id"`
 	query.BaseQuery
 	TenantID string  `json:"tenant_id"`
 	Status   *string `json:"status,omitempty"`
@@ -130,6 +148,7 @@ func (q ListQueuesQuery) Validate() error   { return nil }
 
 // ListQueueItemsQuery retrieves items for a given queue.
 type ListQueueItemsQuery struct {
+	ItemID string `json:"item_id,omitempty"`
 	query.BaseQuery
 	TenantID   string  `json:"tenant_id"`
 	QueueID    string  `json:"queue_id"`
@@ -285,9 +304,10 @@ func (h *ListQueuesHandler) Handle(ctx context.Context, q query.Query) (interfac
 	if qry.TenantID == "" {
 		return nil, fmt.Errorf("annotation queue list requires tenant id")
 	}
-	queryStr := `SELECT ` + queueColumns + ` FROM annotation_queues WHERE tenant_id = $1`
-	args := []interface{}{qry.TenantID}
-	argIndex := 2
+	queryStr := `SELECT ` + queueListColumns + ` FROM annotation_queues WHERE tenant_id = $1
+ AND (COALESCE(cardinality(annotators),0)=0 OR ($2<>'' AND $2=ANY(annotators)))`
+	args := []interface{}{qry.TenantID, qry.AnnotatorID}
+	argIndex := 3
 
 	if qry.Status != nil {
 		queryStr += fmt.Sprintf(" AND status = $%d", argIndex)
@@ -295,7 +315,7 @@ func (h *ListQueuesHandler) Handle(ctx context.Context, q query.Query) (interfac
 		argIndex++
 	}
 
-	queryStr += " ORDER BY created_at DESC"
+	queryStr += " ORDER BY created_at DESC,id"
 
 	if qry.Limit > 0 {
 		queryStr += fmt.Sprintf(" LIMIT $%d", argIndex)
@@ -354,7 +374,7 @@ func (h *ListQueueItemsHandler) Handle(ctx context.Context, q query.Query) (inte
 	if qry.TenantID == "" {
 		return nil, fmt.Errorf("annotation queue items list requires tenant id")
 	}
-	queryStr := `SELECT ` + queueItemColumns + ` FROM annotation_queue_items WHERE queue_id = $1 AND tenant_id = $2`
+	queryStr := `SELECT ` + itemListColumns + ` FROM annotation_queue_items WHERE queue_id = $1 AND tenant_id = $2`
 	args := []interface{}{qry.QueueID, qry.TenantID}
 	argIndex := 3
 
@@ -364,13 +384,18 @@ func (h *ListQueueItemsHandler) Handle(ctx context.Context, q query.Query) (inte
 		argIndex++
 	}
 
+	if qry.ItemID != "" {
+		queryStr += fmt.Sprintf(" AND id = $%d", argIndex)
+		args = append(args, qry.ItemID)
+		argIndex++
+	}
 	if qry.AssignedTo != nil {
 		queryStr += fmt.Sprintf(" AND assigned_to = $%d", argIndex)
 		args = append(args, *qry.AssignedTo)
 		argIndex++
 	}
 
-	queryStr += " ORDER BY priority DESC, created_at ASC"
+	queryStr += " ORDER BY priority DESC, created_at ASC,id"
 
 	if qry.Limit > 0 {
 		queryStr += fmt.Sprintf(" LIMIT $%d", argIndex)
@@ -426,54 +451,43 @@ func (h *GetNextItemHandler) Handle(ctx context.Context, q query.Query) (interfa
 	if qry.TenantID == "" {
 		return nil, fmt.Errorf("get next annotation item requires tenant id")
 	}
-	var out QueueItemReadModel
-	err := h.db.GetContext(ctx, &out, `
-		SELECT `+queueItemColumns+` FROM annotation_queue_items
-		WHERE queue_id = $1
-			AND tenant_id = $2
-			AND status = 'pending'
-			AND (assigned_to = $3 OR assigned_to = '')
-		ORDER BY priority DESC, created_at ASC
-		LIMIT 1
-	`, qry.QueueID, qry.TenantID, qry.AnnotatorID)
+	if qry.AnnotatorID == "" {
+		return nil, fmt.Errorf("reviewer identity is required")
+	}
+	// Serialize concurrent refreshes by the same reviewer, while other reviewers
+	// can claim different items. Always resume their existing work first.
+	tx, err := h.db.BeginTxx(ctx, nil)
 	if err != nil {
-		if err == sql.ErrNoRows {
-			return nil, nil
-		}
-		logger.WithFields(
-			"query_type", qry.QueryType(),
-			"error", err.Error(),
-			"correlation_id", correlationID,
-		).Error("failed to execute get next annotation item query")
-		return nil, fmt.Errorf("failed to get next annotation item: %w", err)
+		return nil, err
 	}
-
-	// If an annotator is specified, update the assignment (side-effect for convenience)
-	if qry.AnnotatorID != "" {
-		now := time.Now()
-		result, err := h.db.ExecContext(ctx, `
-			UPDATE annotation_queue_items
-			SET assigned_to = $1, assigned_at = $2, status = 'in_progress', updated_at = $3
-			WHERE id = $4
-				AND tenant_id = $5
-				AND status = 'pending'
-				AND (assigned_to = $1 OR assigned_to = '')
-		`, qry.AnnotatorID, now, now, out.ID, qry.TenantID)
-		if err != nil {
-			return nil, fmt.Errorf("failed to assign next annotation item: %w", err)
-		}
-		rowsAffected, err := result.RowsAffected()
-		if err != nil {
-			return nil, fmt.Errorf("failed to verify next annotation item assignment: %w", err)
-		}
-		if rowsAffected == 0 {
-			return nil, nil
-		}
-		out.AssignedTo = sql.NullString{String: qry.AnnotatorID, Valid: true}
-		out.AssignedAt = sql.NullTime{Time: now, Valid: true}
-		out.Status = "in_progress"
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "review:"+qry.TenantID+":"+qry.QueueID+":"+qry.AnnotatorID); err != nil {
+		return nil, err
 	}
-
+	var out QueueItemReadModel
+	err = tx.GetContext(ctx, &out, `
+ WITH candidate AS (
+  SELECT i.id AS claimed_id FROM annotation_queue_items i
+  JOIN annotation_queues q ON q.id=i.queue_id AND q.tenant_id=i.tenant_id
+  WHERE i.queue_id=$1 AND i.tenant_id=$2 AND q.status='active'
+    AND (COALESCE(cardinality(q.annotators),0)=0 OR $3=ANY(q.annotators))
+    AND ((i.status='in_progress' AND (i.assigned_to=$3 OR i.assigned_at < now()-interval '30 minutes'))
+         OR (i.status='pending' AND (i.assigned_to='' OR i.assigned_to=$3)))
+  ORDER BY (i.status='in_progress' AND i.assigned_to=$3) DESC, i.priority DESC, i.created_at, i.id
+  LIMIT 1 FOR UPDATE OF i SKIP LOCKED
+ )
+ UPDATE annotation_queue_items SET assigned_to=$3,assigned_at=now(),status='in_progress',updated_at=now()
+ FROM candidate WHERE id=claimed_id AND tenant_id=$2
+ RETURNING `+queueItemColumns, qry.QueueID, qry.TenantID, qry.AnnotatorID)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("claim review item: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
 	return &out, nil
 }
 

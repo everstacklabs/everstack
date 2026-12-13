@@ -5,11 +5,12 @@ import (
 	"database/sql"
 	"fmt"
 
+	"github.com/jmoiron/sqlx"
+	"github.com/lib/pq"
+
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
-	"github.com/jmoiron/sqlx"
-	"github.com/lib/pq"
 )
 
 // --- Read Models ---
@@ -75,28 +76,34 @@ type ScoreConfigReadModel struct {
 
 // EvalRunReadModel maps to eval_runs table.
 type EvalRunReadModel struct {
-	ID               string         `db:"id" json:"id"`
-	TenantID         string         `db:"tenant_id" json:"tenant_id"`
-	DatasetID        string         `db:"dataset_id" json:"dataset_id"`
-	DatasetVersionID sql.NullString `db:"dataset_version_id" json:"dataset_version_id"`
-	Name             string         `db:"name" json:"name"`
-	Description      string         `db:"description" json:"description"`
-	Status           string         `db:"status" json:"status"`
-	EvalTargetType   string         `db:"eval_target_type" json:"eval_target_type"`
-	EvalTargetID     string         `db:"eval_target_id" json:"eval_target_id"`
-	EvalConfig       []byte         `db:"eval_config" json:"eval_config"`
-	ScorerConfigIDs  pq.StringArray `db:"scorer_config_ids" json:"scorer_config_ids"`
-	TotalItems       int32          `db:"total_items" json:"total_items"`
-	CompletedItems   int32          `db:"completed_items" json:"completed_items"`
-	FailedItems      int32          `db:"failed_items" json:"failed_items"`
-	ScoreSummary     []byte         `db:"score_summary" json:"score_summary"`
-	StartedAt        sql.NullString `db:"started_at" json:"started_at"`
-	CompletedAt      sql.NullString `db:"completed_at" json:"completed_at"`
-	CreatedAt        string         `db:"created_at" json:"created_at"`
-	UpdatedAt        string         `db:"updated_at" json:"updated_at"`
-	IsBaseline       bool           `db:"is_baseline" json:"is_baseline"`
-	BaselineRunID    sql.NullString `db:"baseline_run_id" json:"baseline_run_id"`
-	RegressionResult []byte         `db:"regression_result" json:"regression_result"`
+	EvaluationID       sql.NullString `db:"schedule_id" json:"evaluation_id"`
+	RunNumber          int32          `db:"run_number" json:"run_number"`
+	EvaluationRevision int32          `db:"evaluation_revision" json:"evaluation_revision"`
+	Trigger            string         `db:"run_trigger" json:"run_trigger"`
+	PassGates          []byte         `db:"pass_gates" json:"pass_gates"`
+	FailureReason      string         `db:"failure_reason" json:"failure_reason"`
+	ID                 string         `db:"id" json:"id"`
+	TenantID           string         `db:"tenant_id" json:"tenant_id"`
+	DatasetID          string         `db:"dataset_id" json:"dataset_id"`
+	DatasetVersionID   sql.NullString `db:"dataset_version_id" json:"dataset_version_id"`
+	Name               string         `db:"name" json:"name"`
+	Description        string         `db:"description" json:"description"`
+	Status             string         `db:"status" json:"status"`
+	EvalTargetType     string         `db:"eval_target_type" json:"eval_target_type"`
+	EvalTargetID       string         `db:"eval_target_id" json:"eval_target_id"`
+	EvalConfig         []byte         `db:"eval_config" json:"eval_config"`
+	ScorerConfigIDs    pq.StringArray `db:"scorer_config_ids" json:"scorer_config_ids"`
+	TotalItems         int32          `db:"total_items" json:"total_items"`
+	CompletedItems     int32          `db:"completed_items" json:"completed_items"`
+	FailedItems        int32          `db:"failed_items" json:"failed_items"`
+	ScoreSummary       []byte         `db:"score_summary" json:"score_summary"`
+	StartedAt          sql.NullString `db:"started_at" json:"started_at"`
+	CompletedAt        sql.NullString `db:"completed_at" json:"completed_at"`
+	CreatedAt          string         `db:"created_at" json:"created_at"`
+	UpdatedAt          string         `db:"updated_at" json:"updated_at"`
+	IsBaseline         bool           `db:"is_baseline" json:"is_baseline"`
+	BaselineRunID      sql.NullString `db:"baseline_run_id" json:"baseline_run_id"`
+	RegressionResult   []byte         `db:"regression_result" json:"regression_result"`
 }
 
 // EvalRunItemReadModel maps to eval_run_items table joined with dataset_items.
@@ -107,6 +114,7 @@ type EvalRunItemReadModel struct {
 	TenantID       string  `db:"tenant_id" json:"tenant_id"`
 	Status         string  `db:"status" json:"status"`
 	Output         []byte  `db:"output" json:"output"`
+	CorrelationID  string  `db:"correlation_id" json:"correlation_id"`
 	TraceID        string  `db:"trace_id" json:"trace_id"`
 	LatencyMs      int64   `db:"latency_ms" json:"latency_ms"`
 	Cost           float64 `db:"cost" json:"cost"`
@@ -145,13 +153,14 @@ const scoreConfigColumns = `id, tenant_id, name, data_type, description, min_val
 const evalRunColumns = `id, tenant_id, dataset_id, dataset_version_id, name, description, status,
 	eval_target_type, eval_target_id, eval_config, scorer_config_ids, total_items,
 	completed_items, failed_items, score_summary, started_at, completed_at, created_at,
-	updated_at, is_baseline, baseline_run_id, regression_result`
+	updated_at, is_baseline, baseline_run_id, regression_result, schedule_id, run_number, evaluation_revision, run_trigger, pass_gates, failure_reason`
 
 // evalRunItemColumns feeds EvalRunItemReadModel from `eval_run_items eri`
 // joined with `dataset_items di`.
 const evalRunItemColumns = `eri.id, eri.eval_run_id, eri.dataset_item_id, eri.tenant_id, eri.status,
-	eri.output, eri.trace_id, eri.latency_ms, eri.cost, eri.token_usage, eri.error, eri.scores,
-	eri.created_at, eri.updated_at, di.input, di.expected_output`
+	eri.output, eri.trace_id, eri.correlation_id, eri.latency_ms, eri.cost, eri.token_usage, eri.error, eri.scores,
+	eri.created_at, eri.updated_at, COALESCE(eri.sample->'input',di.input) AS input,
+    COALESCE(eri.sample->'expected_output',di.expected_output) AS expected_output`
 
 // --- Queries ---
 
@@ -180,6 +189,7 @@ func (q GetDatasetByIDQuery) Validate() error {
 
 // ListDatasetsQuery retrieves all datasets for a tenant.
 type ListDatasetsQuery struct {
+	Total int32 `json:"-"`
 	query.BaseQuery
 	TenantID string `json:"tenant_id"`
 	Limit    int    `json:"limit,omitempty"`
@@ -200,6 +210,9 @@ func (q ListDatasetsQuery) Validate() error   { return nil }
 
 // ListDatasetItemsQuery retrieves items in a dataset.
 type ListDatasetItemsQuery struct {
+	Search    string `json:"search,omitempty"`
+	VersionID string `json:"version_id,omitempty"`
+	Total     int32  `json:"-"`
 	query.BaseQuery
 	TenantID  string  `json:"tenant_id"`
 	DatasetID string  `json:"dataset_id"`
@@ -252,6 +265,7 @@ func (q GetScoreConfigQuery) Validate() error {
 
 // ListScoreConfigsQuery retrieves all score configs for a tenant.
 type ListScoreConfigsQuery struct {
+	Total int32 `json:"-"`
 	query.BaseQuery
 	TenantID string `json:"tenant_id"`
 	Limit    int    `json:"limit,omitempty"`
@@ -295,6 +309,9 @@ func (q GetEvalRunQuery) Validate() error {
 
 // ListEvalRunsQuery retrieves eval runs for a tenant.
 type ListEvalRunsQuery struct {
+	RunTrigger   *string `json:"run_trigger,omitempty"`
+	EvaluationID *string `json:"evaluation_id,omitempty"`
+	Total        int32   `json:"-"`
 	query.BaseQuery
 	TenantID  string  `json:"tenant_id"`
 	DatasetID *string `json:"dataset_id,omitempty"`
@@ -319,6 +336,10 @@ func (q ListEvalRunsQuery) Validate() error   { return nil }
 
 // ListEvalRunItemsQuery retrieves items for an eval run.
 type ListEvalRunItemsQuery struct {
+	Search     string `json:"search,omitempty"`
+	ZeroScores bool   `json:"zero_scores,omitempty"`
+	ItemID     string `json:"item_id,omitempty"`
+	Total      int32  `json:"-"`
 	query.BaseQuery
 	TenantID  string  `json:"tenant_id"`
 	EvalRunID string  `json:"eval_run_id"`
@@ -421,11 +442,15 @@ func (h *ListDatasetsQueryHandler) Handle(ctx context.Context, q query.Query) (i
 		return []DatasetReadModel{}, nil
 	}
 
-	queryStr := `SELECT ` + datasetColumns + ` FROM datasets WHERE tenant_id = $1 AND archived_at IS NULL`
-	args := []interface{}{qry.TenantID}
-	argIndex := 2
-
-	queryStr += " ORDER BY created_at DESC"
+	from := ` FROM datasets WHERE tenant_id = $1 AND archived_at IS NULL`
+	args := []any{qry.TenantID}
+	if qry.Limit > 0 || qry.Offset > 0 {
+		if err := h.db.GetContext(ctx, &qry.Total, "SELECT COUNT(*)"+from, args...); err != nil {
+			return nil, fmt.Errorf("count matching rows: %w", err)
+		}
+	}
+	argIndex := len(args) + 1
+	queryStr := "SELECT " + datasetColumns + from + " ORDER BY created_at DESC, id DESC"
 
 	if qry.Limit > 0 {
 		queryStr += fmt.Sprintf(" LIMIT $%d", argIndex)
@@ -449,6 +474,9 @@ func (h *ListDatasetsQueryHandler) Handle(ctx context.Context, q query.Query) (i
 	}
 
 	logger.WithFields("count", len(out)).Info("datasets: list query completed")
+	if qry.Limit <= 0 && qry.Offset <= 0 {
+		qry.Total = int32(len(out))
+	}
 	return out, nil
 }
 
@@ -481,17 +509,34 @@ func (h *ListDatasetItemsQueryHandler) Handle(ctx context.Context, q query.Query
 		return []DatasetItemReadModel{}, nil
 	}
 
-	queryStr := `SELECT ` + datasetItemColumns + ` FROM dataset_items WHERE dataset_id = $1 AND tenant_id = $2`
-	args := []interface{}{qry.DatasetID, qry.TenantID}
-	argIndex := 3
-
-	if qry.Status != nil {
-		queryStr += fmt.Sprintf(" AND status = $%d", argIndex)
-		args = append(args, *qry.Status)
-		argIndex++
+	from := ` FROM dataset_items WHERE dataset_id = $1 AND tenant_id = $2`
+	args := []any{qry.DatasetID, qry.TenantID}
+	if qry.VersionID != "" {
+		from = ` FROM (
+			SELECT i.id, v.dataset_id, i.tenant_id, i.input, i.expected_output, i.metadata,
+				i.source_trace_id, i.source_observation_id, 'active'::text AS status,
+				i.created_at, i.created_at AS updated_at
+			FROM dataset_version_items i
+			JOIN dataset_versions v ON v.id=i.dataset_version_id AND v.tenant_id=i.tenant_id
+			WHERE v.dataset_id=$1 AND v.tenant_id=$2 AND v.id=$3
+		) AS version_items WHERE TRUE`
+		args = append(args, qry.VersionID)
 	}
-
-	queryStr += " ORDER BY created_at DESC"
+	if qry.Status != nil && *qry.Status != "" {
+		args = append(args, *qry.Status)
+		from += fmt.Sprintf(" AND status=$%d", len(args))
+	}
+	if qry.Search != "" {
+		args = append(args, qry.Search)
+		from += fmt.Sprintf(` AND strpos(lower(concat_ws(' ', input::text, expected_output::text, metadata::text, source_trace_id)),lower($%d::text)) > 0`, len(args))
+	}
+	if qry.Limit > 0 || qry.Offset > 0 {
+		if err := h.db.GetContext(ctx, &qry.Total, "SELECT COUNT(*)"+from, args...); err != nil {
+			return nil, fmt.Errorf("count matching rows: %w", err)
+		}
+	}
+	argIndex := len(args) + 1
+	queryStr := "SELECT " + datasetItemColumns + from + " ORDER BY created_at DESC, id DESC"
 
 	if qry.Limit > 0 {
 		queryStr += fmt.Sprintf(" LIMIT $%d", argIndex)
@@ -515,6 +560,9 @@ func (h *ListDatasetItemsQueryHandler) Handle(ctx context.Context, q query.Query
 	}
 
 	logger.WithFields("count", len(out)).Info("dataset_items: list query completed")
+	if qry.Limit <= 0 && qry.Offset <= 0 {
+		qry.Total = int32(len(out))
+	}
 	return out, nil
 }
 
@@ -591,11 +639,15 @@ func (h *ListScoreConfigsQueryHandler) Handle(ctx context.Context, q query.Query
 		return []ScoreConfigReadModel{}, nil
 	}
 
-	queryStr := `SELECT ` + scoreConfigColumns + ` FROM score_configs WHERE tenant_id = $1 AND is_archived = false`
-	args := []interface{}{qry.TenantID}
-	argIndex := 2
-
-	queryStr += " ORDER BY created_at DESC"
+	from := ` FROM score_configs WHERE tenant_id = $1 AND is_archived = false`
+	args := []any{qry.TenantID}
+	if qry.Limit > 0 || qry.Offset > 0 {
+		if err := h.db.GetContext(ctx, &qry.Total, "SELECT COUNT(*)"+from, args...); err != nil {
+			return nil, fmt.Errorf("count matching rows: %w", err)
+		}
+	}
+	argIndex := len(args) + 1
+	queryStr := "SELECT " + scoreConfigColumns + from + " ORDER BY created_at DESC, id DESC"
 
 	if qry.Limit > 0 {
 		queryStr += fmt.Sprintf(" LIMIT $%d", argIndex)
@@ -619,6 +671,9 @@ func (h *ListScoreConfigsQueryHandler) Handle(ctx context.Context, q query.Query
 	}
 
 	logger.WithFields("count", len(out)).Info("score_configs: list query completed")
+	if qry.Limit <= 0 && qry.Offset <= 0 {
+		qry.Total = int32(len(out))
+	}
 	return out, nil
 }
 
@@ -695,7 +750,7 @@ func (h *ListEvalRunsQueryHandler) Handle(ctx context.Context, q query.Query) (i
 		return []EvalRunReadModel{}, nil
 	}
 
-	queryStr := `SELECT ` + evalRunColumns + ` FROM eval_runs WHERE tenant_id = $1`
+	queryStr := ` FROM eval_runs WHERE tenant_id = $1`
 	args := []interface{}{qry.TenantID}
 	argIndex := 2
 
@@ -710,7 +765,20 @@ func (h *ListEvalRunsQueryHandler) Handle(ctx context.Context, q query.Query) (i
 		argIndex++
 	}
 
-	queryStr += " ORDER BY created_at DESC"
+	if qry.RunTrigger != nil {
+		queryStr += fmt.Sprintf(" AND run_trigger = $%d", argIndex)
+		args = append(args, *qry.RunTrigger)
+		argIndex++
+	}
+	if qry.EvaluationID != nil {
+		queryStr += fmt.Sprintf(" AND schedule_id = $%d", argIndex)
+		args = append(args, *qry.EvaluationID)
+		argIndex++
+	}
+	if err := h.db.GetContext(ctx, &qry.Total, "SELECT COUNT(*)"+queryStr, args...); err != nil {
+		return nil, err
+	}
+	queryStr = "SELECT " + evalRunColumns + queryStr + " ORDER BY created_at DESC, id DESC"
 
 	if qry.Limit > 0 {
 		queryStr += fmt.Sprintf(" LIMIT $%d", argIndex)
@@ -766,10 +834,9 @@ func (h *ListEvalRunItemsQueryHandler) Handle(ctx context.Context, q query.Query
 		return []EvalRunItemReadModel{}, nil
 	}
 
-	queryStr := `SELECT ` + evalRunItemColumns + `
-		FROM eval_run_items eri
-		JOIN dataset_items di ON di.id = eri.dataset_item_id
-		WHERE eri.eval_run_id = $1 AND eri.tenant_id = $2`
+	join := ` FROM eval_run_items eri
+		LEFT JOIN dataset_items di ON di.id = eri.dataset_item_id AND di.tenant_id = eri.tenant_id `
+	queryStr := `WHERE eri.eval_run_id = $1 AND eri.tenant_id = $2`
 	args := []interface{}{qry.EvalRunID, qry.TenantID}
 	argIndex := 3
 
@@ -779,8 +846,25 @@ func (h *ListEvalRunItemsQueryHandler) Handle(ctx context.Context, q query.Query
 		argIndex++
 	}
 
-	queryStr += " ORDER BY eri.created_at ASC"
-
+	if qry.ItemID != "" {
+		queryStr += fmt.Sprintf(" AND eri.id = $%d", argIndex)
+		args = append(args, qry.ItemID)
+		argIndex++
+	}
+	if qry.Search != "" {
+		queryStr += fmt.Sprintf(` AND strpos(lower(concat_ws(' ', COALESCE(eri.sample->'input',di.input)::text,
+            COALESCE(eri.sample->'expected_output',di.expected_output)::text,eri.output::text,eri.error)),lower($%d))>0`, argIndex)
+		args = append(args, qry.Search)
+		argIndex++
+	}
+	if qry.ZeroScores {
+		queryStr += ` AND eri.status='completed' AND EXISTS (SELECT 1 FROM jsonb_each(eri.scores) s
+            WHERE s.value IN ('false'::jsonb,'0'::jsonb))`
+	}
+	if err := h.db.GetContext(ctx, &qry.Total, "SELECT COUNT(*)"+join+queryStr, args...); err != nil {
+		return nil, err
+	}
+	queryStr = "SELECT " + evalRunItemColumns + join + queryStr + " ORDER BY eri.created_at ASC, eri.id ASC"
 	if qry.Limit > 0 {
 		queryStr += fmt.Sprintf(" LIMIT $%d", argIndex)
 		args = append(args, qry.Limit)
@@ -804,4 +888,19 @@ func (h *ListEvalRunItemsQueryHandler) Handle(ctx context.Context, q query.Query
 
 	logger.WithFields("count", len(out)).Info("eval_run_items: list query completed")
 	return out, nil
+}
+
+func GetRunsByID(ctx context.Context, db *sqlx.DB, tenant string, ids []string) ([]EvalRunReadModel, error) {
+	var out []EvalRunReadModel
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	err := db.SelectContext(ctx, &out, `SELECT `+evalRunColumns+` FROM eval_runs WHERE tenant_id=$1 AND id=ANY($2)`, tenant, pq.Array(ids))
+	return out, err
+}
+
+func GetDatasetItem(ctx context.Context, db *sqlx.DB, tenant, id string) (*DatasetItemReadModel, error) {
+	var out DatasetItemReadModel
+	err := db.GetContext(ctx, &out, `SELECT `+datasetItemColumns+` FROM dataset_items WHERE id=$1 AND tenant_id=$2 AND status='active'`, id, tenant)
+	return &out, err
 }

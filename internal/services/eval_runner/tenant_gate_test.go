@@ -59,7 +59,7 @@ func TestExecuteSchedulePausedTenantAdvancesWithoutRun(t *testing.T) {
 	now := time.Date(2026, 9, 11, 9, 0, 0, 0, time.UTC)
 	// Only the next_run_at advance: no INSERT INTO eval_runs, no last_run_at.
 	mock.ExpectExec(regexp.QuoteMeta("UPDATE eval_schedules SET next_run_at = $2, updated_at = NOW() WHERE id = $1")).
-		WithArgs("schedule-1", time.Date(2026, 9, 11, 10, 0, 0, 0, time.UTC)).
+		WithArgs("schedule-1", time.Date(2026, 9, 11, 10, 0, 0, 0, time.UTC), "tenant-paused", 0).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	err := s.executeSchedule(context.Background(), scheduleRow{
 		ID: "schedule-1", TenantID: "tenant-paused", CronExpression: "0 * * * *", Timezone: "UTC",
@@ -78,9 +78,13 @@ func TestExecuteScheduleActiveTenantStillCreatesRun(t *testing.T) {
 	s.db = db
 	s.SetTenantActiveFn(pausedGate("someone-else"))
 	now := time.Date(2026, 9, 11, 9, 0, 0, 0, time.UTC)
-	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO eval_runs")).WillReturnResult(sqlmock.NewResult(0, 1))
+	var dispatched bool
+	s.launch = func(ctx context.Context, tenant, id, run string, revision int32) error {
+		dispatched = tenant == "tenant-1" && id == "schedule-1" && run != ""
+		return nil
+	}
 	mock.ExpectExec(regexp.QuoteMeta("UPDATE eval_schedules SET last_run_at = $2, next_run_at = $3")).
-		WithArgs("schedule-1", now, time.Date(2026, 9, 11, 10, 0, 0, 0, time.UTC)).
+		WithArgs("schedule-1", now, time.Date(2026, 9, 11, 10, 0, 0, 0, time.UTC), "tenant-1", 0).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	err := s.executeSchedule(context.Background(), scheduleRow{
 		ID: "schedule-1", TenantID: "tenant-1", CronExpression: "0 * * * *", Timezone: "UTC",
@@ -88,6 +92,9 @@ func TestExecuteScheduleActiveTenantStillCreatesRun(t *testing.T) {
 	}, now)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !dispatched {
+		t.Fatal("active tenant did not launch a run")
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
@@ -99,9 +106,10 @@ func TestRunnerTickDefersPausedTenantRun(t *testing.T) {
 	r := &Runner{db: db, workerID: "worker-1", leaseTTL: defaultEvalRunLeaseTTL, claimBatch: 10}
 	r.SetTenantActiveFn(pausedGate("tenant-paused"))
 
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT tenant_id FROM eval_runs")).WillReturnRows(sqlmock.NewRows([]string{"tenant_id"}).AddRow("tenant-paused"))
 	mock.ExpectQuery(regexp.QuoteMeta("UPDATE eval_runs")).
-		WillReturnRows(sqlmock.NewRows([]string{"id", "lease_epoch"}).AddRow("run-1", int64(3)))
-	mock.ExpectExec(regexp.QuoteMeta("UPDATE eval_run_items")).WithArgs("run-1").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "tenant_id", "lease_epoch"}).AddRow("run-1", "tenant-paused", int64(3)))
+	mock.ExpectExec(regexp.QuoteMeta("UPDATE eval_run_items")).WithArgs("run-1", "tenant-paused", "worker-1", int64(3)).
 		WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectQuery(regexp.QuoteMeta("FROM eval_runs")).WithArgs("run-1", "worker-1", int64(3)).
 		WillReturnRows(sqlmock.NewRows([]string{

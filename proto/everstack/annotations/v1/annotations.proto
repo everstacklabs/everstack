@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package everstack.annotations.v1;
 
+import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 
 option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/annotations/v1;annotations";
@@ -46,6 +47,8 @@ message AnnotationQueue {
   int32 items_completed = 11;
   google.protobuf.Timestamp created_at = 12;
   google.protobuf.Timestamp updated_at = 13;
+  int32 items_in_progress = 14;
+  int32 items_skipped = 15;
 }
 
 // AnnotationQueueItem represents a single item in an annotation queue.
@@ -63,6 +66,11 @@ message AnnotationQueueItem {
   google.protobuf.Timestamp completed_at = 11;
   google.protobuf.Timestamp created_at = 12;
   google.protobuf.Timestamp updated_at = 13;
+  // References only. Reading the example still requires evaluation access.
+  string eval_run_id = 14;
+  string eval_run_item_id = 15;
+  repeated AnnotationItemScore scores = 16;
+  int32 review_revision = 17;
 }
 
 // AnnotationItemScore links a queue item to a score configuration.
@@ -73,6 +81,10 @@ message AnnotationItemScore {
   string score_id = 4;
   string tenant_id = 5;
   google.protobuf.Timestamp created_at = 6;
+  google.protobuf.Value value = 7;
+  string reason = 8;
+  string scorer_name = 9;
+  string output_type = 10;
 }
 
 // QueueStats provides aggregate statistics for a queue.
@@ -133,6 +145,8 @@ message UpdateQueueRequest {
   optional AssignmentMode assignment_mode = 7;
   repeated string annotators = 8;
   optional string auto_populate_config = 9;
+  // Allows a restricted queue to be opened to all reviewers.
+  bool replace_annotators = 10;
 }
 
 message UpdateQueueResponse {
@@ -155,6 +169,8 @@ message AddItemToQueueRequest {
   string trace_id = 3;
   optional string observation_id = 4;
   optional int32 priority = 5;
+  // Alternative to trace_id when sending a completed run example for review.
+  string eval_run_item_id = 6;
 }
 
 message AddItemToQueueResponse {
@@ -165,12 +181,23 @@ message AddItemsToQueueBatchRequest {
   string tenant_id = 1;
   string queue_id = 2;
   repeated AddItemToQueueBatchEntry items = 3;
+  // Instead of explicit items, select previously unqueued results from
+  // one source. Selection is performed server-side in the current tenant.
+  string eval_run_id = 4;
+  string dataset_id = 5; // Only examples with a linked trace.
+  bool zero_scores = 6; // Completed results graded zero or false.
+  int32 max_items = 7; // Defaults to 100, at most 1,000.
+  string comparison_id = 8; // Candidate answers that got worse.
+  string scorer_id = 9; // Optional focus for comparisons, required for live flags.
+  string traffic_rule_id = 10; // Flagged traces from this live rule.
+  int32 days = 11; // Period for live flags only.
 }
 
 message AddItemToQueueBatchEntry {
   string trace_id = 1;
   optional string observation_id = 2;
   optional int32 priority = 3;
+  string eval_run_item_id = 4;
 }
 
 message AddItemsToQueueBatchResponse {
@@ -193,11 +220,15 @@ message SubmitAnnotationRequest {
   string item_id = 2;
   string completed_by = 3;
   repeated AnnotationScoreEntry scores = 4;
+  optional int32 expected_revision = 5;
 }
 
 message AnnotationScoreEntry {
   string score_config_id = 1;
   string score_id = 2;
+  // New clients use a boolean, number or category. score_id remains a legacy reference.
+  google.protobuf.Value value = 3;
+  string reason = 4;
 }
 
 message SubmitAnnotationResponse {
@@ -221,6 +252,7 @@ message ListQueueItemsRequest {
   optional string assigned_to = 4;
   optional int32 limit = 5;
   optional int32 offset = 6;
+  optional string item_id = 7;
 }
 
 message ListQueueItemsResponse {

@@ -56,12 +56,12 @@ const promptSelect = `
 	FROM prompts p
 	LEFT JOIN (
 		SELECT prompt_id, MAX(version) AS latest_version, COUNT(*) AS version_count
-		FROM prompt_versions GROUP BY prompt_id
+		FROM prompt_versions WHERE tenant_id = $1 GROUP BY prompt_id
 	) v ON v.prompt_id = p.id
 	LEFT JOIN (
 		SELECT pv.prompt_id, jsonb_object_agg(elem, pv.version) AS labels
 		FROM prompt_versions pv, jsonb_array_elements_text(pv.labels) AS elem
-		GROUP BY pv.prompt_id
+		WHERE pv.tenant_id = $1 GROUP BY pv.prompt_id
 	) l ON l.prompt_id = p.id
 `
 
@@ -215,7 +215,7 @@ func (h *ListPromptsQueryHandler) Handle(ctx context.Context, q query.Query) (in
 		return []PromptReadModel{}, nil
 	}
 
-	queryStr := promptSelect + ` WHERE p.tenant_id = $1 AND p.archived_at IS NULL ORDER BY p.updated_at DESC`
+	queryStr := promptSelect + ` WHERE p.tenant_id = $1 AND p.archived_at IS NULL ORDER BY p.updated_at DESC, p.id`
 	args := []interface{}{qry.TenantID}
 	argIndex := 2
 

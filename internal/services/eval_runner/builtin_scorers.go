@@ -121,7 +121,10 @@ func scoreExactMatch(in BuiltinScorerInput) (interface{}, string, error) {
 	if got == "" && want == "" {
 		return false, "both empty", nil
 	}
-	return got == want, fmt.Sprintf("len(got)=%d len(want)=%d", len(got), len(want)), nil
+	if got == want {
+		return true, "Response matches the reference answer.", nil
+	}
+	return false, "Response differs from the reference answer.", nil
 }
 
 func scoreContains(in BuiltinScorerInput) (interface{}, string, error) {
@@ -731,6 +734,12 @@ func toStringForScore(v interface{}) string {
 		return t
 	case []byte:
 		return string(t)
+	case map[string]interface{}:
+		if content, ok := t["content"].(string); ok && (len(t) == 1 || t["role"] == "assistant") {
+			return content
+		}
+		b, _ := json.Marshal(v)
+		return string(b)
 	default:
 		b, _ := json.Marshal(v)
 		return string(b)

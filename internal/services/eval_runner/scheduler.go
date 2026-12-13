@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"strings"
 	"time"
 
@@ -16,12 +15,16 @@ import (
 	"github.com/robfig/cron/v3"
 
 	"github.com/everstacklabs/everstack/internal/enterprise"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/retention"
 )
 
 // Scheduler polls eval_schedules and creates eval runs when due.
+type ScheduledLaunch func(ctx context.Context, tenantID, evaluationID, runID string, revision int32) error
+
 type Scheduler struct {
+	launch       ScheduledLaunch
 	db           *sqlx.DB
 	pollInterval time.Duration
 	parser       cron.Parser
@@ -39,13 +42,15 @@ func (s *Scheduler) SetTenantActiveFn(fn func(ctx context.Context, tenantID stri
 }
 
 // StartScheduler creates and starts the eval scheduler polling loop.
-func StartScheduler(ctx context.Context, db *sqlx.DB) *Scheduler {
+func StartScheduler(ctx context.Context, db *sqlx.DB, launch ScheduledLaunch, active TenantActiveFunc) *Scheduler {
 	s := &Scheduler{
+		launch:       launch,
 		db:           db,
 		pollInterval: 30 * time.Second,
 		parser:       cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow),
 		leaderKey:    "eval-runner-scheduler",
 	}
+	s.SetTenantActiveFn(active)
 	go s.run(ctx)
 	logger.Info("eval scheduler started")
 	return s
@@ -69,6 +74,8 @@ func (s *Scheduler) run(ctx context.Context) {
 }
 
 type scheduleRow struct {
+	Revision        int32          `db:"revision"`
+	Due             sql.NullTime   `db:"next_run_at"`
 	ID              string         `db:"id"`
 	TenantID        string         `db:"tenant_id"`
 	Name            string         `db:"name"`
@@ -93,9 +100,9 @@ func (s *Scheduler) tick(ctx context.Context) {
 	var schedules []scheduleRow
 	err := s.db.SelectContext(ctx, &schedules, `
 		SELECT id, tenant_id, name, dataset_id, eval_target_type, eval_target_id,
-			eval_config, scorer_config_ids, cron_expression, timezone
+			eval_config, scorer_config_ids, cron_expression, timezone,revision,next_run_at
 		FROM eval_schedules
-		WHERE enabled = TRUE AND (next_run_at IS NULL OR next_run_at <= $1)
+		WHERE enabled = TRUE AND cron_expression <> '' AND (next_run_at IS NULL OR next_run_at <= $1)
 	`, now)
 	if err != nil {
 		logger.WithError(err).Error("scheduler: list due schedules")
@@ -148,7 +155,7 @@ func (s *Scheduler) executeSchedule(ctx context.Context, sched scheduleRow, now 
 	nextRun, err := s.computeNextRun(sched.CronExpression, sched.Timezone, now)
 	if err != nil {
 		logger.WithError(err).Warn("scheduler: bad cron for schedule ", sched.ID)
-		if _, updateErr := s.db.ExecContext(ctx, `UPDATE eval_schedules SET enabled = FALSE, updated_at = NOW() WHERE id = $1`, sched.ID); updateErr != nil {
+		if _, updateErr := s.db.ExecContext(ctx, `UPDATE eval_schedules SET enabled = FALSE, updated_at = NOW() WHERE id = $1 AND tenant_id=$2 AND revision=$3`, sched.ID, sched.TenantID, sched.Revision); updateErr != nil {
 			return fmt.Errorf("disable invalid eval schedule: %w", updateErr)
 		}
 		return nil
@@ -160,8 +167,8 @@ func (s *Scheduler) executeSchedule(ctx context.Context, sched scheduleRow, now 
 		if _, err := s.db.ExecContext(ctx, `
 		UPDATE eval_schedules
 		SET next_run_at = $2, updated_at = NOW()
-		WHERE id = $1
-	`, sched.ID, nextRun); err != nil {
+		WHERE id = $1 AND tenant_id=$3 AND revision=$4
+	`, sched.ID, nextRun, sched.TenantID, sched.Revision); err != nil {
 			return fmt.Errorf("advance paused eval schedule: %w", err)
 		}
 		return nil
@@ -183,43 +190,39 @@ func (s *Scheduler) executeSchedule(ctx context.Context, sched scheduleRow, now 
 		if _, updateErr := s.db.ExecContext(ctx, `
 		UPDATE eval_schedules
 		SET next_run_at = $2, updated_at = NOW()
-		WHERE id = $1
-	`, sched.ID, nextRun); updateErr != nil {
+		WHERE id = $1 AND tenant_id=$3 AND revision=$4
+	`, sched.ID, nextRun, sched.TenantID, sched.Revision); updateErr != nil {
 			return fmt.Errorf("advance capped eval schedule: %w", updateErr)
 		}
 		return nil
 	}
 	defer limitSlot.Release()
 
-	// Create an eval run
-	runID := uuid.New().String()
-	runName := fmt.Sprintf("%s — %s", sched.Name, now.Format("2006-01-02 15:04"))
-
-	var evalConfig json.RawMessage = []byte("{}")
-	if len(sched.EvalConfig) > 0 {
-		evalConfig = sched.EvalConfig
+	// An occurrence has a stable identity even after a crash between
+	// dispatch and advancing the timer. Replaying the projection is safe.
+	runID := uuid.NewSHA1(uuid.NameSpaceOID, []byte(fmt.Sprintf("%s/%s/%d/%d", sched.TenantID, sched.ID, sched.Revision, sched.Due.Time.UnixNano()))).String()
+	if s.launch == nil {
+		return errors.New("scheduled evaluation dispatcher unavailable")
 	}
-	datasetVersionID := datasetVersionIDFromEvalConfig(evalConfig)
-
-	_, err = s.db.ExecContext(ctx, `
-		INSERT INTO eval_runs (id, tenant_id, dataset_id, schedule_id, name, status,
-			eval_target_type, eval_target_id, eval_config, scorer_config_ids, dataset_version_id,
-			created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, 'pending', $6, $7, $8, $9, NULLIF($10, ''), NOW(), NOW())
-	`, runID, sched.TenantID, sched.DatasetID, sched.ID, runName,
-		sched.EvalTargetType, sched.EvalTargetID, evalConfig, sched.ScorerConfigIDs, datasetVersionID)
+	err = s.launch(limitCtx, sched.TenantID, sched.ID, runID, sched.Revision)
 	if err != nil {
-		return fmt.Errorf("create eval run: %w", err)
+		// A definition may have gone stale after a dataset or scorer was
+		// archived. Surface the problem and skip only this occurrence.
+		reason := "The scheduled run could not start. Check its dataset and scorers."
+		if errors.Is(err, ErrInvalidEvaluation) {
+			reason = err.Error()
+		}
+		if _, saveErr := s.db.ExecContext(ctx, `UPDATE eval_schedules SET schedule_error=$2,next_run_at=$3,updated_at=NOW()
+            WHERE id=$1 AND tenant_id=$4 AND revision=$5`, sched.ID, reason, nextRun, sched.TenantID, sched.Revision); saveErr != nil {
+			return saveErr
+		}
+		return err
 	}
 	limitSlot.Confirm(ctx)
-
 	_, err = s.db.ExecContext(ctx, `
-		UPDATE eval_schedules
-		SET last_run_at = $2, next_run_at = $3, updated_at = NOW()
-		WHERE id = $1
-	`, sched.ID, now, nextRun)
-
-	logger.Info("scheduler: created eval run ", runID, " from schedule ", sched.ID)
+        UPDATE eval_schedules SET last_run_at = $2, next_run_at = $3, schedule_error='', updated_at = NOW()
+        WHERE id = $1 AND tenant_id=$4 AND revision=$5
+    `, sched.ID, now, nextRun, sched.TenantID, sched.Revision)
 	return err
 }
 
@@ -255,6 +258,9 @@ func (s *Scheduler) computeNextRun(cronExpr, tz string, from time.Time) (time.Ti
 // --- Schedule CRUD ---
 
 type EvalScheduleRecord struct {
+	Revision        int32          `db:"revision" json:"revision"`
+	PassGates       []byte         `db:"pass_gates" json:"pass_gates"`
+	ScheduleError   string         `db:"schedule_error" json:"schedule_error"`
 	ID              string         `db:"id" json:"id"`
 	TenantID        string         `db:"tenant_id" json:"tenant_id"`
 	Name            string         `db:"name" json:"name"`
@@ -276,7 +282,7 @@ type EvalScheduleRecord struct {
 // evalScheduleColumns feeds EvalScheduleRecord from `eval_schedules`.
 const evalScheduleColumns = `id, tenant_id, name, description, dataset_id, eval_target_type, eval_target_id,
 	eval_config, scorer_config_ids, cron_expression, timezone, enabled, last_run_at, next_run_at,
-	created_at, updated_at`
+	created_at, updated_at, revision, pass_gates, schedule_error`
 
 func CreateSchedule(ctx context.Context, db *sqlx.DB, rec *EvalScheduleRecord) error {
 	if rec.ID == "" {
@@ -302,19 +308,18 @@ func CreateSchedule(ctx context.Context, db *sqlx.DB, rec *EvalScheduleRecord) e
 		return fmt.Errorf("cron expression %q has no future run time", rec.CronExpression)
 	}
 
-	var evalConfig json.RawMessage = []byte("{}")
-	if len(rec.EvalConfig) > 0 {
-		evalConfig = rec.EvalConfig
+	rec.Enabled = true
+	if err := ValidateDefinition(ctx, db, rec, false); err != nil {
+		return err
 	}
-
+	if len(rec.EvalConfig) == 0 {
+		rec.EvalConfig = []byte("{}")
+	}
 	_, err = db.ExecContext(ctx, `
-		INSERT INTO eval_schedules (id, tenant_id, name, description, dataset_id,
-			eval_target_type, eval_target_id, eval_config, scorer_config_ids,
-			cron_expression, timezone, enabled, next_run_at, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, TRUE, $12, NOW(), NOW())
-	`, rec.ID, rec.TenantID, rec.Name, rec.Description, rec.DatasetID,
-		rec.EvalTargetType, rec.EvalTargetID, evalConfig, rec.ScorerConfigIDs,
-		rec.CronExpression, rec.Timezone, nextRun)
+        INSERT INTO eval_schedules (id, tenant_id, name, description, dataset_id,eval_target_type,eval_target_id,
+            eval_config,scorer_config_ids,cron_expression,timezone,enabled,next_run_at)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,TRUE,$12)`,
+		rec.ID, rec.TenantID, rec.Name, rec.Description, rec.DatasetID, rec.EvalTargetType, rec.EvalTargetID, string(rec.EvalConfig), rec.ScorerConfigIDs, rec.CronExpression, rec.Timezone, nextRun)
 	return err
 }
 
@@ -330,8 +335,8 @@ func GetSchedule(ctx context.Context, db *sqlx.DB, id, tenantID string) (*EvalSc
 }
 
 func ListSchedules(ctx context.Context, db *sqlx.DB, tenantID, datasetID string, limit, offset int) ([]EvalScheduleRecord, int, error) {
-	q := `SELECT ` + evalScheduleColumns + ` FROM eval_schedules WHERE tenant_id = $1`
-	countQ := `SELECT COUNT(*) FROM eval_schedules WHERE tenant_id = $1`
+	q := `SELECT ` + evalScheduleColumns + ` FROM eval_schedules WHERE tenant_id = $1 AND cron_expression <> ''`
+	countQ := `SELECT COUNT(*) FROM eval_schedules WHERE tenant_id = $1 AND cron_expression <> ''`
 	args := []interface{}{tenantID}
 
 	if datasetID != "" {
@@ -358,44 +363,33 @@ func ListSchedules(ctx context.Context, db *sqlx.DB, tenantID, datasetID string,
 }
 
 func UpdateSchedule(ctx context.Context, db *sqlx.DB, id, tenantID string, updates map[string]interface{}) error {
-	// Re-compute next_run_at if cron or timezone changed
-	if cronExpr, ok := updates["cron_expression"]; ok {
-		tz := "UTC"
-		if tzVal, ok := updates["timezone"]; ok {
-			tz = tzVal.(string)
-		} else {
-			// Fetch current timezone
-			var currentTZ string
-			db.GetContext(ctx, &currentTZ, `SELECT timezone FROM eval_schedules WHERE id = $1`, id)
-			if currentTZ != "" {
-				tz = currentTZ
-			}
-		}
-		parser := cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
-		schedule, err := parser.Parse(cronExpr.(string))
-		if err != nil {
-			return fmt.Errorf("invalid cron expression: %w", err)
-		}
-		loc, _ := time.LoadLocation(tz)
-		if loc == nil {
-			loc = time.UTC
-		}
-		updates["next_run_at"] = schedule.Next(time.Now().In(loc)).UTC()
+	rec, err := GetSchedule(ctx, db, id, tenantID)
+	if err != nil {
+		return err
 	}
-
-	setClauses := "updated_at = NOW()"
-	args := []interface{}{id, tenantID}
-	i := 3
-	for k, v := range updates {
-		setClauses += fmt.Sprintf(", %s = $%d", k, i)
-		args = append(args, v)
-		i++
+	if val, ok := updates["name"].(string); ok {
+		rec.Name = val
 	}
-
-	_, err := db.ExecContext(ctx, fmt.Sprintf(`
-		UPDATE eval_schedules SET %s WHERE id = $1 AND tenant_id = $2
-	`, setClauses), args...)
-	return err
+	if val, ok := updates["description"].(string); ok {
+		rec.Description = val
+	}
+	if val, ok := updates["cron_expression"].(string); ok {
+		rec.CronExpression = val
+	}
+	if val, ok := updates["timezone"].(string); ok {
+		rec.Timezone = val
+	}
+	if val, ok := updates["scorer_config_ids"].([]string); ok {
+		rec.ScorerConfigIDs = val
+	}
+	if val, ok := updates["enabled"].(bool); ok {
+		rec.Enabled = val
+		if !val && len(updates) == 1 {
+			_, err = db.ExecContext(ctx, `UPDATE eval_schedules SET enabled=FALSE,next_run_at=NULL,revision=revision+1,updated_at=NOW() WHERE id=$1 AND tenant_id=$2`, id, tenantID)
+			return err
+		}
+	}
+	return saveDefinition(ctx, db, rec)
 }
 
 func DeleteSchedule(ctx context.Context, db *sqlx.DB, id, tenantID string) error {

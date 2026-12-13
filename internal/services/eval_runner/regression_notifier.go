@@ -61,6 +61,10 @@ func (n *AlertRegressionNotifier) NotifyRegression(ctx context.Context, tenantID
 		}
 	}
 
+	if len(details) == 0 && result.Rationale != "" {
+		details = append(details, result.Rationale)
+	}
+
 	// Claim the event first, keyed by the run, so a run that reports its
 	// regression twice (a retry, a second replica) notifies once.
 	event := &alerts.AlertEventRecord{

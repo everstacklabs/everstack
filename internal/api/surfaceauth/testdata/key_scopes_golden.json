@@ -123,6 +123,8 @@
   "/everstack.agents.v1.AgentsService/WakeTrooper": "agents.write",
   "/everstack.api_key.v1.ApiKeyService/GetApiKey": "api_keys.read",
   "/everstack.api_key.v1.ApiKeyService/ListApiKeys": "api_keys.read",
+  "/everstack.datasets.v1.EvalService/GetEvaluationCheck": "eval_checks.write",
+  "/everstack.datasets.v1.EvalService/StartEvaluationCheck": "eval_checks.write",
   "/everstack.functions.v1.FunctionsService/CreateFunction": "functions.write",
   "/everstack.functions.v1.FunctionsService/DeleteFunction": "functions.write",
   "/everstack.functions.v1.FunctionsService/GetFunction": "functions.read",

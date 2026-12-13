@@ -1,0 +1,178 @@
+package v1
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect"
+
+	"github.com/everstacklabs/everstack/internal/commands"
+	ann "github.com/everstacklabs/everstack/internal/commands/handlers/annotations"
+	cmd "github.com/everstacklabs/everstack/internal/commands/handlers/datasets"
+	"github.com/everstacklabs/everstack/internal/cqrs"
+	"github.com/everstacklabs/everstack/internal/database"
+	"github.com/everstacklabs/everstack/internal/database/migrations/migratedpg"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	"github.com/everstacklabs/everstack/internal/query"
+	aq "github.com/everstacklabs/everstack/internal/query/handlers/annotations"
+	eval "github.com/everstacklabs/everstack/internal/services/eval_runner"
+	pb "github.com/everstacklabs/everstack/pkg/grpc/everstack/annotations/v1"
+)
+
+func TestPGReviewSources(t *testing.T) {
+	db := migratedpg.New(t, "review_sources")
+	const tenant = "org-a"
+	ctx := contextkeys.WithUserID(contextkeys.WithTenantID(context.Background(), tenant), "a")
+	events := database.NewInMemoryEventBus()
+	projections := database.NewProjectionManager(db, events)
+	if err := projections.Initialize(ctx); err != nil {
+		t.Fatal(err)
+	}
+	cb := commands.NewCommandBus(nil, events)
+	cb.RegisterHandler(cmd.NewDatasetsCommandHandler(db))
+	cb.RegisterHandler(cmd.NewEvalCommandHandler(db))
+	cb.RegisterHandler(ann.NewAnnotationsCommandHandler(db))
+	qb := query.NewQueryBus()
+	qb.RegisterHandler(aq.NewGetQueueByIDHandler(db))
+	ctx = cqrs.WithSystem(ctx, &cqrs.System{CommandBus: cb, QueryBus: qb, ProjectionManager: projections})
+	s := &Server{db: db, ctx: ctx}
+	dispatch := func(c commands.Command) {
+		t.Helper()
+		if err := cb.Dispatch(ctx, c); err != nil {
+			t.Fatalf("%s: %v", c.CommandType(), err)
+		}
+	}
+	ds := cmd.NewCreateDatasetCommand(tenant, "Questions", "", "a", "", nil)
+	dispatch(ds)
+	q := ann.NewCreateQueueCommand(tenant, "Review", "", "active", "manual", nil, []string{"a"}, "", "a", "")
+	dispatch(q)
+	run := cmd.NewCreateEvalRunCommand(tenant, ds.ID, "answers", "", "model", "sample", "a", "", nil, nil, "")
+	dispatch(run)
+	for i, scores := range []string{`{"grade":false}`, `{"grade":0}`, `{"grade":"0"}`, `{"grade":1}`, `{"grade":false}`} {
+		trace := ""
+		if i < 2 {
+			trace = "linked"
+		}
+		item := cmd.NewCreateDatasetItemCommand(tenant, ds.ID, "a", "", map[string]any{"content": i}, nil, nil, trace, "")
+		dispatch(item)
+		status := "completed"
+		if i == 4 {
+			status = "failed"
+		}
+		if _, err := db.Exec(`INSERT INTO eval_run_items (id,eval_run_id,dataset_item_id,tenant_id,status,scores)
+        VALUES($1,$2,$3,$4,$5,$6)`, "item"+string(rune('a'+i)), run.ID, item.ID, tenant, status, scores); err != nil {
+			t.Fatal(err)
+		}
+	}
+	del := func() error { return cb.Dispatch(ctx, cmd.NewDeleteEvalRunCommand(run.ID, tenant, "a", "")) }
+	if err := del(); !errors.Is(err, database.ErrProtectedRun) {
+		t.Fatalf("pending delete = %v", err)
+	}
+	if _, err := db.Exec(`UPDATE eval_runs SET status='completed',is_baseline=true WHERE id=$1`, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := del(); !errors.Is(err, database.ErrProtectedRun) {
+		t.Fatalf("baseline delete = %v", err)
+	}
+	if _, err := db.Exec(`UPDATE eval_runs SET is_baseline=false WHERE id=$1`, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	req := &pb.AddItemsToQueueBatchRequest{TenantId: "org-b", QueueId: q.ID, EvalRunId: run.ID, ZeroScores: true, MaxItems: 1}
+	if _, err := s.AddItemsToQueueBatch(contextkeys.WithUserID(ctx, "b"), connect.NewRequest(req)); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatalf("other reviewer %v", err)
+	}
+	if rows, err := s.reviewBatch(ctx, "org-b", req); err != nil {
+		t.Fatal(err)
+	} else if len(rows) > 0 {
+		t.Fatal("foreign responses")
+	}
+	add := func(n int32) []*pb.AnnotationQueueItem {
+		t.Helper()
+		res, err := s.AddItemsToQueueBatch(ctx, connect.NewRequest(req))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Msg.AddedCount != n || int32(len(res.Msg.Items)) != n {
+			t.Fatalf("added %d, want %d", res.Msg.AddedCount, n)
+		}
+		return res.Msg.Items
+	}
+	first, second := add(1)[0], add(1)[0]
+	if first.EvalRunItemId == second.EvalRunItemId || first.EvalRunItemId != "itema" || second.EvalRunItemId != "itemb" {
+		t.Fatalf("unexpected zeroes %q %q", first.EvalRunItemId, second.EvalRunItemId)
+	}
+	add(0)
+	if err := del(); !errors.Is(err, database.ErrReviewedRun) {
+		t.Fatalf("delete in review = %v", err)
+	}
+	req.ZeroScores = false
+	req.MaxItems = 100
+	add(2)
+	req.DatasetId = ds.ID
+	if _, err := s.AddItemsToQueueBatch(ctx, connect.NewRequest(req)); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("mixed sources %v", err)
+	}
+	req.EvalRunId = ""
+	if got := add(1)[0].TraceId; got != "linked" {
+		t.Fatalf("trace = %q", got)
+	}
+	add(0)
+	fresh, err := s.newTraceIDs(ctx, tenant, q.ID, []string{"linked", "new", "new", ""})
+	if err != nil || len(fresh) != 1 || fresh[0].TraceID != "new" {
+		t.Fatalf("new traces = %+v, %v", fresh, err)
+	}
+
+	// Compare, Playground and review must identify the same candidate,
+	// even when only one scorer is selected.
+	cfg := cmd.NewCreateScoreConfigCommand(tenant, "Match", "BUILTIN_EXACT_MATCH", "", "a", "", nil, nil, nil, "", "", "", "", false, "match", "builtin", "boolean", nil, nil, nil, false, nil, nil)
+	dispatch(cfg)
+	origin := cmd.NewCreateEvalRunCommand(tenant, ds.ID, "original", "", "model", "sample", "a", "", nil, []string{cfg.ID}, "")
+	candidate := cmd.NewCreateEvalRunCommand(tenant, ds.ID, "shorter", "", "model", "sample", "a", "", nil, []string{cfg.ID}, "")
+	dispatch(origin)
+	dispatch(candidate)
+	if _, err := db.Exec(`UPDATE eval_runs SET status='completed',total_items=2,completed_items=2 WHERE id IN ($1,$2)`, origin.ID, candidate.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO eval_run_items (id,eval_run_id,dataset_item_id,tenant_id,status,scores)
+        SELECT 'base-'||id,$1,dataset_item_id,tenant_id,'completed','{"Match":true}'::jsonb FROM eval_run_items WHERE id IN ('itema','itemb')
+        UNION ALL SELECT 'draft-'||id,$2,dataset_item_id,tenant_id,'completed',jsonb_build_object('Match',id='itemb') FROM eval_run_items WHERE id IN ('itema','itemb')`, origin.ID, candidate.ID); err != nil {
+		t.Fatal(err)
+	}
+	comparison, err := eval.ComputeComparison(ctx, db, tenant, origin.ID, candidate.ID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checks := ann.NewCreateQueueCommand(tenant, "Verify checks", "", "active", "manual", []string{cfg.ID}, []string{"a"}, "", "a", "")
+	dispatch(checks)
+	req = &pb.AddItemsToQueueBatchRequest{QueueId: checks.ID, ComparisonId: comparison.ComparisonID, ScorerId: cfg.ID}
+	item := add(1)[0]
+	if item.EvalRunItemId != "draft-itema" {
+		t.Fatalf("reviewed %q", item.EvalRunItemId)
+	}
+	add(0)
+	// The gateway attaches the exact live decision when queuing flags.
+	flags := ann.NewAddItemsToQueueBatchCommand(tenant, checks.ID, []ann.BatchItem{{TraceID: "flagged", LiveEvidence: &ann.LiveReviewEvidence{
+		RuleID: "traffic", ScorerID: cfg.ID, Value: false,
+	}}}, "a", "")
+	dispatch(flags)
+	now := time.Now()
+	for id, grade := range map[string]bool{item.Id: false, flags.Items[0].ID: true} {
+		if err := database.ApplyAnnotationReview(ctx, db, &database.AnnotationReview{TenantID: tenant, ItemID: id, UserID: "a", CompletedBy: "a", CompletedAt: now, Status: "completed",
+			Scores: []database.ReviewGrade{{ID: "grade-" + id, ScoreConfigID: cfg.ID, Value: grade, CreatedAt: now}}}, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	health, _, err := eval.ReviewQuality(ctx, db, tenant, "a", "", "", 7, nil)
+	if err != nil || len(health) != 1 || health[0].Reviewed != 2 || health[0].Comparable != 2 || health[0].Agreed != 1 || health[0].Waiting != 0 {
+		t.Fatalf("review agreement %+v, %v", health, err)
+	}
+	health, links, err := eval.ReviewQuality(ctx, db, tenant, "a", "", candidate.ID, 7, []string{"draft-itema"})
+	if err != nil || len(health) != 1 || health[0].Comparable != 1 || health[0].Agreed != 1 || len(links) != 1 || links[0].QueueItemID != item.Id {
+		t.Fatalf("run agreement %+v, %+v, %v", health, links, err)
+	}
+	if hidden, links, err := eval.ReviewQuality(ctx, db, tenant, "b", "", candidate.ID, 7, []string{"draft-itema"}); err != nil || len(hidden) != 0 || len(links) != 0 {
+		t.Fatalf("leaked review %+v, %+v, %v", hidden, links, err)
+	}
+}

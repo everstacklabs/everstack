@@ -8,189 +8,122 @@ import (
 	"math"
 
 	"github.com/jmoiron/sqlx"
-
-	"github.com/everstacklabs/everstack/internal/lib/logger"
 )
-
-// RegressionThreshold is the minimum score drop (as a fraction) to flag a regression.
-// A 5% drop means: if baseline avg is 0.90 and current avg is 0.84, that's a 6.7% drop → regression.
-const RegressionThreshold = 0.05
 
 // ScoreRegression captures a single score that regressed relative to the baseline.
 type ScoreRegression struct {
-	ScoreName     string  `json:"score_name"`
-	BaselineAvg   float64 `json:"baseline_avg"`
-	CurrentAvg    float64 `json:"current_avg"`
-	Delta         float64 `json:"delta"`          // current - baseline (negative = worse)
-	DeltaPercent  float64 `json:"delta_percent"`   // relative change as fraction
-	Regressed     bool    `json:"regressed"`
+	ScorerID     string  `json:"scorer_id,omitempty"`
+	Worse        int     `json:"worse"`
+	Better       int     `json:"better"`
+	Pairs        int     `json:"pairs"`
+	Verdict      string  `json:"verdict"`
+	ScoreName    string  `json:"score_name"`
+	BaselineAvg  float64 `json:"baseline_avg"`
+	CurrentAvg   float64 `json:"current_avg"`
+	Delta        float64 `json:"delta"`         // current - baseline (negative = worse)
+	DeltaPercent float64 `json:"delta_percent"` // relative change as fraction
+	Regressed    bool    `json:"regressed"`
 }
 
 // RegressionResult is the full comparison between the current run and its baseline.
 type RegressionResult struct {
+	Grade         ComparisonGrade   `json:"grade"`
+	Rationale     string            `json:"rationale"`
 	BaselineRunID string            `json:"baseline_run_id"`
 	HasRegression bool              `json:"has_regression"`
 	Scores        []ScoreRegression `json:"scores"`
 }
 
-// CheckRegression compares a completed run against the baseline for the same
-// dataset + target combination. Returns nil if no baseline exists.
-func CheckRegression(ctx context.Context, db *sqlx.DB, runID string) (*RegressionResult, error) {
-	// Load the completed run
-	var run struct {
-		TenantID       string `db:"tenant_id"`
-		DatasetID      string `db:"dataset_id"`
-		EvalTargetType string `db:"eval_target_type"`
-		EvalTargetID   string `db:"eval_target_id"`
-		ScoreSummary   []byte `db:"score_summary"`
-	}
-	err := db.GetContext(ctx, &run, `
-		SELECT tenant_id, dataset_id, eval_target_type, eval_target_id, score_summary
-		FROM eval_runs WHERE id = $1
-	`, runID)
-	if err != nil {
-		return nil, fmt.Errorf("load run %s: %w", runID, err)
-	}
-
-	// Find the baseline for this dataset+target combo
-	var baselineID string
-	var baselineSummary []byte
-	err = db.QueryRowContext(ctx, `
-		SELECT id, score_summary FROM eval_runs
-		WHERE tenant_id = $1
-			AND dataset_id = $2
-			AND eval_target_type = $3
-			AND eval_target_id = $4
-			AND is_baseline = TRUE
-			AND id != $5
-		LIMIT 1
-	`, run.TenantID, run.DatasetID, run.EvalTargetType, run.EvalTargetID, runID).Scan(&baselineID, &baselineSummary)
+// Regression alerts and CI use the very same pairs, significance tests,
+// coverage guard and cost/latency verdict as the interactive comparison.
+func CheckRegression(ctx context.Context, db *sqlx.DB, tenantID, runID string) (*RegressionResult, error) {
+	var baseline string
+	err := db.GetContext(ctx, &baseline, `
+        SELECT b.id FROM eval_runs r JOIN eval_runs b ON b.tenant_id=r.tenant_id
+            AND b.dataset_id=r.dataset_id AND b.id<>r.id AND b.status='completed'
+            AND CASE WHEN r.run_trigger='ci' AND r.schedule_id IS NOT NULL THEN b.id=r.baseline_run_id
+                     ELSE b.is_baseline END
+            AND b.schedule_id IS NOT DISTINCT FROM r.schedule_id
+            AND (r.schedule_id IS NOT NULL OR (b.eval_target_type=r.eval_target_type AND b.eval_target_id=r.eval_target_id))
+        WHERE r.id=$1 AND r.tenant_id=$2 AND r.status='completed' AND r.run_trigger<>'playground'
+        ORDER BY b.updated_at DESC,b.id LIMIT 1`, runID, tenantID)
 	if err == sql.ErrNoRows {
-		return nil, nil // no baseline — nothing to compare
-	}
-	if err != nil {
-		return nil, fmt.Errorf("find baseline: %w", err)
-	}
-
-	// Parse score summaries
-	baselineScores := parseScoreSummary(baselineSummary)
-	currentScores := parseScoreSummary(run.ScoreSummary)
-
-	if len(baselineScores) == 0 || len(currentScores) == 0 {
 		return nil, nil
 	}
-
-	result := &RegressionResult{
-		BaselineRunID: baselineID,
+	if err != nil {
+		return nil, err
 	}
-
-	for name, baselineAvg := range baselineScores {
-		currentAvg, ok := currentScores[name]
-		if !ok {
-			continue
-		}
-
-		delta := currentAvg - baselineAvg
-		var deltaPct float64
-		if baselineAvg != 0 {
-			deltaPct = delta / math.Abs(baselineAvg)
-		}
-
-		regressed := deltaPct < -RegressionThreshold
-
-		result.Scores = append(result.Scores, ScoreRegression{
-			ScoreName:    name,
-			BaselineAvg:  baselineAvg,
-			CurrentAvg:   currentAvg,
-			Delta:        delta,
-			DeltaPercent: deltaPct,
-			Regressed:    regressed,
-		})
-
-		if regressed {
-			result.HasRegression = true
-		}
+	cmp, err := ComputeComparison(ctx, db, tenantID, baseline, runID, false)
+	if err != nil {
+		return nil, err
 	}
-
-	return result, nil
+	return regressionFromComparison(baseline, cmp), nil
 }
 
-// StoreRegressionResult persists the regression result on the eval run and links it to the baseline.
-func StoreRegressionResult(ctx context.Context, db *sqlx.DB, runID string, result *RegressionResult) error {
-	resultJSON, err := json.Marshal(result)
+func regressionFromComparison(baseline string, cmp *ComparisonResult) *RegressionResult {
+	result := &RegressionResult{BaselineRunID: baseline, Grade: cmp.Overall, Rationale: cmp.Rationale, HasRegression: cmp.Overall == GradeRegression}
+	for _, m := range cmp.ScorerResults {
+		var percent float64
+		if m.BaselineMean != 0 {
+			percent = m.MeanDiff / math.Abs(m.BaselineMean)
+		}
+		result.Scores = append(result.Scores, ScoreRegression{ScorerID: m.ScorerID, Worse: m.Worse, Better: m.Better, Pairs: m.N, Verdict: m.Verdict, ScoreName: m.Name, BaselineAvg: m.BaselineMean, CurrentAvg: m.CandidateMean, Delta: m.MeanDiff, DeltaPercent: percent, Regressed: m.Verdict == verdictRegression})
+	}
+	return result
+}
+
+// Persist only for the completed attempt that produced the comparison.
+func StoreRegressionResult(ctx context.Context, db *sqlx.DB, tenantID, runID string, epoch int64, result *RegressionResult) error {
+	raw, err := json.Marshal(result)
 	if err != nil {
 		return err
 	}
-
-	_, err = db.ExecContext(ctx, `
-		UPDATE eval_runs
-		SET regression_result = $2, baseline_run_id = $3, updated_at = NOW()
-		WHERE id = $1
-	`, runID, resultJSON, result.BaselineRunID)
+	res, err := db.ExecContext(ctx, `UPDATE eval_runs SET regression_result=$2,baseline_run_id=$3,updated_at=NOW()
+        WHERE id=$1 AND tenant_id=$4 AND status='completed' AND lease_epoch=$5`, runID, raw, result.BaselineRunID, tenantID, epoch)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err == nil && n != 1 {
+		return errEvalRunLeaseLost
+	}
 	return err
 }
 
-// SetBaseline marks a run as the baseline and clears any previous baseline
-// for the same dataset+target combination.
+// Serialize competing baseline promotions on the tenant's dataset. Saved
+// evaluations can compare two models. Unfiled runs keep legacy target scope.
 func SetBaseline(ctx context.Context, db *sqlx.DB, tenantID, runID string) error {
-	// Get the run's dataset+target info
-	var run struct {
-		DatasetID      string `db:"dataset_id"`
-		EvalTargetType string `db:"eval_target_type"`
-		EvalTargetID   string `db:"eval_target_id"`
-		Status         string `db:"status"`
-	}
-	err := db.GetContext(ctx, &run, `
-		SELECT dataset_id, eval_target_type, eval_target_id, status
-		FROM eval_runs WHERE id = $1 AND tenant_id = $2
-	`, runID, tenantID)
+	tx, err := db.BeginTxx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("run not found: %w", err)
+		return err
 	}
-	if run.Status != "completed" {
-		return fmt.Errorf("only completed runs can be set as baseline (status: %s)", run.Status)
-	}
-
-	// Clear previous baseline for this combo
-	_, err = db.ExecContext(ctx, `
-		UPDATE eval_runs SET is_baseline = FALSE, updated_at = NOW()
-		WHERE tenant_id = $1
-			AND dataset_id = $2
-			AND eval_target_type = $3
-			AND eval_target_id = $4
-			AND is_baseline = TRUE
-	`, tenantID, run.DatasetID, run.EvalTargetType, run.EvalTargetID)
+	defer tx.Rollback()
+	var datasetID string
+	err = tx.GetContext(ctx, &datasetID, `SELECT d.id FROM datasets d JOIN eval_runs r ON r.dataset_id=d.id AND r.tenant_id=d.tenant_id
+        WHERE r.id=$1 AND r.tenant_id=$2 FOR UPDATE OF d`, runID, tenantID)
 	if err != nil {
-		return fmt.Errorf("clear previous baseline: %w", err)
+		return err
 	}
-
-	// Set this run as baseline
-	_, err = db.ExecContext(ctx, `
-		UPDATE eval_runs SET is_baseline = TRUE, updated_at = NOW()
-		WHERE id = $1 AND tenant_id = $2
-	`, runID, tenantID)
-	return err
-}
-
-// parseScoreSummary extracts score_name → avgScore from the score_summary JSONB.
-// Expected format: {"scores": [{"name": "foo", "avgScore": 0.95, ...}, ...]}
-func parseScoreSummary(data []byte) map[string]float64 {
-	if len(data) == 0 {
-		return nil
+	var state string
+	if err := tx.GetContext(ctx, &state, `SELECT CASE WHEN run_trigger='playground' THEN 'playground' ELSE status END FROM eval_runs WHERE id=$1 AND tenant_id=$2 FOR UPDATE`, runID, tenantID); err != nil {
+		return err
 	}
-	var summary struct {
-		Scores []struct {
-			Name     string  `json:"name"`
-			AvgScore float64 `json:"avgScore"`
-		} `json:"scores"`
+	if state == "playground" {
+		return invalidEvaluation("save an evaluation and run the full dataset before choosing a baseline")
 	}
-	if err := json.Unmarshal(data, &summary); err != nil {
-		logger.WithError(err).Warn("failed to parse score summary for regression check")
-		return nil
+	if state != "completed" {
+		return fmt.Errorf("%w: only completed runs can be baselines", ErrInvalidEvaluation)
 	}
-	result := make(map[string]float64, len(summary.Scores))
-	for _, s := range summary.Scores {
-		result[s.Name] = s.AvgScore
+	res, err := tx.ExecContext(ctx, `UPDATE eval_runs b SET is_baseline=(b.id=$1),updated_at=NOW()
+        FROM eval_runs r WHERE r.id=$1 AND r.tenant_id=$2 AND b.tenant_id=$2 AND b.dataset_id=$3 AND (b.is_baseline OR b.id=$1)
+        AND b.schedule_id IS NOT DISTINCT FROM r.schedule_id
+        AND (r.schedule_id IS NOT NULL OR (b.eval_target_type=r.eval_target_type AND b.eval_target_id=r.eval_target_id))`,
+		runID, tenantID, datasetID)
+	if err != nil {
+		return err
 	}
-	return result
+	if n, err := res.RowsAffected(); err != nil || n < 1 {
+		return fmt.Errorf("could not set baseline")
+	}
+	return tx.Commit()
 }

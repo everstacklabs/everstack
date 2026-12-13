@@ -8,12 +8,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/jmoiron/sqlx"
+
 	"github.com/everstacklabs/everstack/internal/commands"
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
-	"github.com/google/uuid"
-	"github.com/jmoiron/sqlx"
 )
 
 // errMissingTenant is returned by every dataset / score-config /
@@ -324,38 +325,21 @@ func (h *DatasetsCommandHandler) handleCreateDatasetItemBatch(ctx context.Contex
 		"correlation_id", correlationID,
 	).Debug("processing dataset item batch create command")
 
-	var events []database.Event
+	// A single projection writes the batch in one SQL statement. Splitting
+	// the command into per-item events left partial imports on later errors.
+	items := make([]map[string]any, 0, len(cmd.Items))
 	for _, item := range cmd.Items {
-		itemID := item.ID
-		if itemID == "" {
-			itemID = uuid.New().String()
-		}
-		payload := map[string]interface{}{
-			"id":                    itemID,
-			"dataset_id":            cmd.DatasetID,
-			"tenant_id":             tenantID,
-			"input":                 item.Input,
-			"expected_output":       item.ExpectedOutput,
-			"metadata":              item.Metadata,
-			"source_trace_id":       item.SourceTraceID,
-			"source_observation_id": item.SourceObservationID,
-			"status":                "active",
-			"created_at":            now.Format(time.RFC3339),
-			"updated_at":            now.Format(time.RFC3339),
-			"correlation_id":        correlationID,
-		}
-
-		data, _ := json.Marshal(payload)
-		events = append(events, database.Event{
-			ID:        uuid.New().String(),
-			Type:      "dataset_item.created",
-			Stream:    "datasets",
-			Payload:   data,
-			CreatedAt: now.Unix(),
+		items = append(items, map[string]any{
+			"id": item.ID, "input": item.Input, "expected_output": item.ExpectedOutput, "metadata": item.Metadata,
+			"source_trace_id": item.SourceTraceID, "source_observation_id": item.SourceObservationID,
 		})
 	}
-
-	return events, nil
+	data, err := json.Marshal(map[string]any{"id": cmd.ID, "dataset_id": cmd.DatasetID, "tenant_id": tenantID,
+		"items": items, "created_at": now, "correlation_id": correlationID})
+	if err != nil {
+		return nil, err
+	}
+	return []database.Event{{ID: uuid.NewString(), Type: "dataset_items.created", Stream: "datasets", Payload: data, CreatedAt: now.Unix()}}, nil
 }
 
 func (h *DatasetsCommandHandler) handleUpdateDatasetItem(ctx context.Context, cmd *UpdateDatasetItemCommand) ([]database.Event, error) {
@@ -539,6 +523,17 @@ func (h *DatasetsCommandHandler) handleUpdateScoreConfig(ctx context.Context, cm
 		"updated_at":     now.Format(time.RFC3339),
 		"correlation_id": correlationID,
 	}
+	if cmd.ReplaceDefinition {
+		// Older clients send patches. The editor sends the complete
+		// definition, where omitting a setting clears the previous value.
+		for _, key := range []string{"description", "eval_prompt", "eval_model", "scorer_code", "scorer_language", "slug", "dag_definition"} {
+			payload[key] = ""
+		}
+		payload["use_cot"], payload["use_sandbox"] = false, false
+		payload["min_value"], payload["max_value"], payload["pass_threshold"] = nil, nil, nil
+		payload["messages"], payload["choice_scores"] = []any{}, []any{}
+		payload["categories"], payload["model_params"] = map[string]any{}, map[string]any{}
+	}
 	if cmd.Name != nil {
 		payload["name"] = *cmd.Name
 	}
@@ -706,24 +701,29 @@ func (h *EvalCommandHandler) handleCreateEvalRun(ctx context.Context, cmd *Creat
 	).Debug("processing eval run create command")
 
 	payload := map[string]interface{}{
-		"id":                 cmd.ID,
-		"tenant_id":          tenantID,
-		"dataset_id":         cmd.DatasetID,
-		"name":               cmd.Name,
-		"description":        cmd.Description,
-		"status":             "pending",
-		"eval_target_type":   cmd.EvalTargetType,
-		"eval_target_id":     cmd.EvalTargetID,
-		"eval_config":        cmd.EvalConfig,
-		"scorer_config_ids":  cmd.ScorerConfigIDs,
-		"dataset_version_id": cmd.DatasetVersionID,
-		"total_items":        0,
-		"completed_items":    0,
-		"failed_items":       0,
-		"score_summary":      map[string]interface{}{},
-		"created_at":         now.Format(time.RFC3339),
-		"updated_at":         now.Format(time.RFC3339),
-		"correlation_id":     correlationID,
+		"id":                  cmd.ID,
+		"tenant_id":           tenantID,
+		"dataset_id":          cmd.DatasetID,
+		"name":                cmd.Name,
+		"description":         cmd.Description,
+		"status":              "pending",
+		"eval_target_type":    cmd.EvalTargetType,
+		"eval_target_id":      cmd.EvalTargetID,
+		"eval_config":         cmd.EvalConfig,
+		"scorer_config_ids":   cmd.ScorerConfigIDs,
+		"dataset_version_id":  cmd.DatasetVersionID,
+		"evaluation_id":       cmd.EvaluationID,
+		"evaluation_revision": cmd.EvaluationRevision,
+		"run_trigger":         cmd.Trigger,
+		"playground_item_ids": cmd.PlaygroundItemIDs,
+		"pass_gates":          cmd.PassGates,
+		"total_items":         0,
+		"completed_items":     0,
+		"failed_items":        0,
+		"score_summary":       map[string]interface{}{},
+		"created_at":          now.Format(time.RFC3339),
+		"updated_at":          now.Format(time.RFC3339),
+		"correlation_id":      correlationID,
 	}
 
 	data, _ := json.Marshal(payload)

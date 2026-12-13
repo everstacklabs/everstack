@@ -6,8 +6,9 @@ import (
 	"testing"
 
 	"github.com/DATA-DOG/go-sqlmock"
-	"github.com/everstacklabs/everstack/internal/commands"
 	"github.com/jmoiron/sqlx"
+
+	"github.com/everstacklabs/everstack/internal/commands"
 )
 
 func newCommandHandlerTestDB(t *testing.T) (*AnnotationsCommandHandler, sqlmock.Sqlmock, func()) {
@@ -22,6 +23,22 @@ func newCommandHandlerTestDB(t *testing.T) (*AnnotationsCommandHandler, sqlmock.
 	return NewAnnotationsCommandHandler(xdb), mock, func() {
 		_ = xdb.Close()
 	}
+}
+
+func expectReviewLock(mock sqlmock.Sqlmock, allowed bool) {
+	mock.ExpectBegin()
+	rows := sqlmock.NewRows([]string{"review_revision", "score_config_ids", "status"})
+	if allowed {
+		rows.AddRow(0, "{}", "in_progress")
+	}
+	mock.ExpectQuery(`(?s)SELECT i.review_revision, q.score_config_ids, i.status.*q.tenant_id=i.tenant_id.*i.tenant_id=\$2 AND \(i.assigned_to=\$3 OR i.assigned_to=''\).*ANY\(q.annotators\).*q.status='active'.*FOR UPDATE OF i`).
+		WithArgs("item-1", "tenant-1", "user-1", false).WillReturnRows(rows)
+	if !allowed {
+		mock.ExpectRollback()
+		return
+	}
+	mock.ExpectExec(`UPDATE annotation_queue_items.*WHERE id=\$1 AND tenant_id=\$2`).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`DELETE FROM annotation_item_scores WHERE queue_item_id = \$1 AND tenant_id = \$2`).WithArgs("item-1", "tenant-1").WillReturnResult(sqlmock.NewResult(0, 0))
 }
 
 func TestHandleSubmitAnnotationEnforcesAssignmentGuard(t *testing.T) {
@@ -49,16 +66,8 @@ func TestHandleSubmitAnnotationEnforcesAssignmentGuard(t *testing.T) {
 			handler, mock, cleanup := newCommandHandlerTestDB(t)
 			defer cleanup()
 
-			mock.ExpectBegin()
-			mock.ExpectExec(`(?s)UPDATE annotation_queue_items.*tenant_id = \$6.*\(assigned_to = \$5 OR assigned_to = ''\).*ANY\(annotation_queues\.annotators\)`).
-				WithArgs("item-1", "user-1", sqlmock.AnyArg(), sqlmock.AnyArg(), "user-1", "tenant-1").
-				WillReturnResult(sqlmock.NewResult(0, tt.rows))
-			if tt.wantErr {
-				mock.ExpectRollback()
-			} else {
-				mock.ExpectExec(`DELETE FROM annotation_item_scores WHERE queue_item_id = \$1 AND tenant_id = \$2`).
-					WithArgs("item-1", "tenant-1").
-					WillReturnResult(sqlmock.NewResult(0, 0))
+			expectReviewLock(mock, tt.rows != 0)
+			if !tt.wantErr {
 				mock.ExpectCommit()
 			}
 
@@ -102,9 +111,10 @@ func TestHandleSkipItemEnforcesAssignmentGuard(t *testing.T) {
 			handler, mock, cleanup := newCommandHandlerTestDB(t)
 			defer cleanup()
 
-			mock.ExpectExec(`(?s)UPDATE annotation_queue_items.*tenant_id = \$5.*\(assigned_to = \$4 OR assigned_to = ''\).*ANY\(annotation_queues\.annotators\)`).
-				WithArgs("item-1", sqlmock.AnyArg(), sqlmock.AnyArg(), "user-1", "tenant-1").
-				WillReturnResult(sqlmock.NewResult(0, tt.rows))
+			expectReviewLock(mock, tt.rows != 0)
+			if !tt.wantErr {
+				mock.ExpectCommit()
+			}
 
 			cmd := NewSkipItemCommand("tenant-1", "item-1", "user-1", "user-1", "")
 			events, err := handler.handleSkipItem(context.Background(), cmd)
@@ -139,15 +149,12 @@ func TestHandleSubmitAnnotationPersistsScores(t *testing.T) {
 		handler, mock, cleanup := newCommandHandlerTestDB(t)
 		defer cleanup()
 
-		mock.ExpectBegin()
-		mock.ExpectExec(`(?s)UPDATE annotation_queue_items`).WillReturnResult(sqlmock.NewResult(0, 1))
-		mock.ExpectQuery(`SELECT COUNT\(\*\) FROM score_configs WHERE tenant_id = \$1 AND id = ANY`).
-			WithArgs("tenant-1", sqlmock.AnyArg()).
-			WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
-		mock.ExpectExec(`DELETE FROM annotation_item_scores`).WithArgs("item-1", "tenant-1").
-			WillReturnResult(sqlmock.NewResult(0, 0))
-		mock.ExpectExec(`(?s)INSERT INTO annotation_item_scores`).
-			WithArgs(sqlmock.AnyArg(), "item-1", "sc-1", "0.8", "tenant-1", sqlmock.AnyArg()).
+		expectReviewLock(mock, true)
+		mock.ExpectQuery(`SELECT id,name,data_type,output_type,.*FROM score_configs WHERE tenant_id=\$1 AND id=ANY`).
+			WithArgs("tenant-1", sqlmock.AnyArg(), false).
+			WillReturnRows(sqlmock.NewRows([]string{"id", "name", "data_type", "output_type", "min", "max", "categories", "choice_scores", "scorer_type", "scorer_language", "has_code", "has_judge", "has_dag"}).AddRow("sc-1", "Quality", "NUMERIC", "numeric", 0, 1, nil, nil, "manual", "", false, false, false))
+		mock.ExpectExec(`INSERT INTO annotation_item_scores`).
+			WithArgs(sqlmock.AnyArg(), "item-1", "sc-1", "0.8", "tenant-1", sqlmock.AnyArg(), nil, "", "Quality", "numeric").
 			WillReturnResult(sqlmock.NewResult(0, 1))
 		mock.ExpectCommit()
 
@@ -165,10 +172,9 @@ func TestHandleSubmitAnnotationPersistsScores(t *testing.T) {
 		handler, mock, cleanup := newCommandHandlerTestDB(t)
 		defer cleanup()
 
-		mock.ExpectBegin()
-		mock.ExpectExec(`(?s)UPDATE annotation_queue_items`).WillReturnResult(sqlmock.NewResult(0, 1))
-		mock.ExpectQuery(`SELECT COUNT\(\*\) FROM score_configs`).
-			WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+		expectReviewLock(mock, true)
+		mock.ExpectQuery(`SELECT id,name,data_type,output_type,.*FROM score_configs WHERE tenant_id=\$1 AND id=ANY`).
+			WillReturnRows(sqlmock.NewRows([]string{"id", "name", "data_type", "output_type", "min", "max", "categories", "choice_scores", "scorer_type", "scorer_language", "has_code", "has_judge", "has_dag"}))
 		mock.ExpectRollback()
 
 		cmd := NewSubmitAnnotationCommand("tenant-1", "item-1", "user-1",

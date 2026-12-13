@@ -55,7 +55,8 @@ func TestLoadScoreConfigs_PGRoundTrip(t *testing.T) {
 			model_params JSONB NOT NULL DEFAULT '{}',
 			choice_scores JSONB NOT NULL DEFAULT '[]',
 			use_cot BOOLEAN NOT NULL DEFAULT false,
-			pass_threshold DOUBLE PRECISION
+			pass_threshold DOUBLE PRECISION,
+            dag_definition JSONB
 		);
 	`)
 	if err != nil {

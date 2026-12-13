@@ -15,7 +15,7 @@ const (
 	RestrictedPolicy = "api:restricted"
 )
 
-var PermissionResources = []string{"models", "inference", "agents", "sandboxes", "memory", "functions", "workflows", "storage", "observability", "providers", "api_keys", "mcp", "telemetry", "a2a"}
+var PermissionResources = []string{"models", "inference", "agents", "sandboxes", "memory", "functions", "workflows", "storage", "observability", "providers", "api_keys", "mcp", "telemetry", "a2a", "eval_checks"}
 
 func IsPermissionPolicy(capabilities []string) bool {
 	return slices.Contains(capabilities, ReadOnlyPolicy) || slices.Contains(capabilities, RestrictedPolicy)
@@ -32,7 +32,7 @@ func ValidPermission(scope string) bool {
 	if resource == "models" || resource == "api_keys" {
 		return action == "read"
 	}
-	if resource == "inference" || resource == "a2a" || resource == "telemetry" {
+	if resource == "inference" || resource == "a2a" || resource == "telemetry" || resource == "eval_checks" {
 		return action == "write"
 	}
 	return action == "read" || action == "write"

@@ -12,8 +12,6 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
-	"github.com/everstacklabs/everstack/internal/enterprise"
-	"github.com/everstacklabs/everstack/internal/lib/tenantlive"
 	"github.com/jmoiron/sqlx"
 
 	"github.com/everstacklabs/everstack/internal/api/common"
@@ -25,14 +23,17 @@ import (
 	"github.com/everstacklabs/everstack/internal/auth/sessionlive"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/database"
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/fastpath"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/mferrors"
+	"github.com/everstacklabs/everstack/internal/lib/tenantlive"
 	"github.com/everstacklabs/everstack/internal/query"
 	apikeyq "github.com/everstacklabs/everstack/internal/query/handlers/api_key"
+	"github.com/everstacklabs/everstack/internal/telemetry"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/api_key/v1/api_keyconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/functions/v1/functionsconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1/gatewayconnect"
@@ -276,11 +277,22 @@ func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey st
 // key and bypass paths we return ctx unchanged.
 func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.Header, proc string, correlationID string) (context.Context, error) {
 	// A forwarded identity is signed by this process, never copied from a client.
+	if identity, ok := internalauth.EvaluationIdentity(hdr); ok {
+		tenant := identity.TenantID
+		if proc != identity.EvaluationProcedure || (proc != gatewayconnect.GatewayServiceChatCompletionProcedure && proc != gatewayconnect.GatewayServiceListModelsProcedure) ||
+			!contextkeys.HostScopeAdmitsTenant(ctx, tenant) || tenantlive.Deleted(tenant) || tenantlive.Moderated(tenant, "", "") {
+			return ctx, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid evaluation identity"))
+		}
+		ctx = withGatewayTrace(ctx, identity)
+		ctx = contextkeys.WithTenantAuthenticated(contextkeys.WithTenantID(ctx, tenant))
+		return database.WithTenantSchema(ctx, tenant), nil
+	}
 	if identity, ok := internalauth.GatewayKeyIdentity(hdr); ok {
 		if !contextkeys.HostScopeAdmitsTenant(ctx, identity.TenantID) || tenantlive.Deleted(identity.TenantID) ||
 			tenantlive.Moderated(identity.TenantID, identity.KeyID, "") {
 			return ctx, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid API key"))
 		}
+		ctx = withGatewayTrace(ctx, identity)
 		ctx = contextkeys.WithAuthenticatedAPIKeyID(ctx, identity.TenantID, identity.Hash, identity.KeyID)
 		ctx = contextkeys.WithAPIKeySurfaces(ctx, identity.Surfaces)
 		ctx = database.WithTenantSchema(ctx, identity.TenantID)
@@ -842,6 +854,17 @@ func (i *APIKeyConnectInterceptor) authorizeProcedure(ctx context.Context, proce
 	return nil
 }
 
+func withGatewayTrace(ctx context.Context, identity internalauth.GatewayIdentity) context.Context {
+	if identity.CorrelationID != "" {
+		ctx = correlation.WithCorrelationID(ctx, identity.CorrelationID)
+	}
+	if identity.SessionID != "" {
+		ctx = contextkeys.WithSessionID(ctx, identity.SessionID)
+		ctx = telemetry.WithSession(ctx, identity.SessionID, "")
+	}
+	return ctx
+}
+
 // WrapUnary implements connect.Interceptor for unary RPCs.
 func (i *APIKeyConnectInterceptor) WrapUnary(next connect.UnaryFunc) connect.UnaryFunc {
 	return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
@@ -858,6 +881,7 @@ func (i *APIKeyConnectInterceptor) WrapUnary(next connect.UnaryFunc) connect.Una
 			return nil, err
 		}
 		ctx = newCtx
+		correlationID = correlation.GetCorrelationID(ctx)
 		// Call next handler
 		resp, err := next(ctx, req)
 

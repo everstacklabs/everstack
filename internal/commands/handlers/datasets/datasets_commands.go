@@ -1,12 +1,14 @@
 package datasets
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
 
-	"github.com/everstacklabs/everstack/internal/commands"
 	"github.com/google/uuid"
+
+	"github.com/everstacklabs/everstack/internal/commands"
 )
 
 // --- Dataset Commands ---
@@ -184,6 +186,11 @@ func (c CreateDatasetItemBatchCommand) Validate() error {
 	if len(c.Items) == 0 {
 		return fmt.Errorf("items cannot be empty")
 	}
+	for i, item := range c.Items {
+		if item.DatasetID != c.DatasetID || item.TenantID != c.TenantID || len(item.Input) == 0 {
+			return fmt.Errorf("item %d must have an input and belong to the same dataset", i+1)
+		}
+	}
 	return nil
 }
 
@@ -351,7 +358,7 @@ func (c CreateScoreConfigCommand) Validate() error {
 	// LLM_JUDGE is the FE label for prompt-driven scorers (eval_prompt +
 	// eval_model fields); the runner already understands it (see
 	// internal/services/eval_runner/scorer.go).
-	if dt != "NUMERIC" && dt != "CATEGORICAL" && dt != "BOOLEAN" && dt != "CODE_SCORER" && dt != "LLM_JUDGE" {
+	if !strings.HasPrefix(dt, "BUILTIN_") && dt != "NUMERIC" && dt != "CATEGORICAL" && dt != "BOOLEAN" && dt != "CODE_SCORER" && dt != "LLM_JUDGE" {
 		return fmt.Errorf("invalid data_type: %s (must be NUMERIC, CATEGORICAL, BOOLEAN, CODE_SCORER, or LLM_JUDGE)", c.DataType)
 	}
 	return nil
@@ -359,6 +366,7 @@ func (c CreateScoreConfigCommand) Validate() error {
 
 // UpdateScoreConfigCommand updates an existing score config.
 type UpdateScoreConfigCommand struct {
+	ReplaceDefinition bool `json:"replace_definition,omitempty"`
 	commands.BaseCommand
 	ScoreConfigID  string                          `json:"score_config_id"`
 	TenantID       string                          `json:"tenant_id"`
@@ -440,16 +448,21 @@ func (c DeleteScoreConfigCommand) Validate() error {
 
 // CreateEvalRunCommand creates a new eval run.
 type CreateEvalRunCommand struct {
+	PlaygroundItemIDs []string `json:"playground_item_ids,omitempty"`
 	commands.BaseCommand
-	TenantID         string                 `json:"tenant_id"`
-	DatasetID        string                 `json:"dataset_id"`
-	Name             string                 `json:"name"`
-	Description      string                 `json:"description"`
-	EvalTargetType   string                 `json:"eval_target_type"`
-	EvalTargetID     string                 `json:"eval_target_id"`
-	EvalConfig       map[string]interface{} `json:"eval_config,omitempty"`
-	ScorerConfigIDs  []string               `json:"scorer_config_ids,omitempty"`
-	DatasetVersionID string                 `json:"dataset_version_id,omitempty"`
+	TenantID           string                 `json:"tenant_id"`
+	DatasetID          string                 `json:"dataset_id"`
+	Name               string                 `json:"name"`
+	Description        string                 `json:"description"`
+	EvalTargetType     string                 `json:"eval_target_type"`
+	EvalTargetID       string                 `json:"eval_target_id"`
+	EvalConfig         map[string]interface{} `json:"eval_config,omitempty"`
+	ScorerConfigIDs    []string               `json:"scorer_config_ids,omitempty"`
+	DatasetVersionID   string                 `json:"dataset_version_id,omitempty"`
+	EvaluationID       string                 `json:"evaluation_id,omitempty"`
+	EvaluationRevision int32                  `json:"evaluation_revision,omitempty"`
+	Trigger            string                 `json:"run_trigger,omitempty"`
+	PassGates          json.RawMessage        `json:"pass_gates,omitempty"`
 }
 
 func NewCreateEvalRunCommand(

@@ -68,14 +68,22 @@ func TestExecuteScheduleInsertsExactScheduleProvenance(t *testing.T) {
 		EvalTargetType: "agent", EvalTargetID: "agent-1", ScorerConfigIDs: pq.StringArray{"scorer-1"},
 		CronExpression: "0 * * * *", Timezone: "UTC",
 	}
-	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO eval_runs (id, tenant_id, dataset_id, schedule_id, name, status,")).
-		WithArgs(sqlmock.AnyArg(), "tenant-1", "dataset-1", "schedule-42", sqlmock.AnyArg(), "agent", "agent-1", sqlmock.AnyArg(), sched.ScorerConfigIDs, "").
-		WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectExec(regexp.QuoteMeta("UPDATE eval_schedules SET last_run_at = $2, next_run_at = $3, updated_at = NOW() WHERE id = $1")).
-		WithArgs("schedule-42", now, time.Date(2026, 9, 11, 10, 0, 0, 0, time.UTC)).
+	var launched bool
+	scheduler.launch = func(ctx context.Context, tenant, id, run string, revision int32) error {
+		if tenant != sched.TenantID || id != sched.ID || run == "" || revision != sched.Revision {
+			t.Fatalf("unexpected scheduled launch: %q %q %q %d", tenant, id, run, revision)
+		}
+		launched = true
+		return nil
+	}
+	mock.ExpectExec(regexp.QuoteMeta("UPDATE eval_schedules SET last_run_at = $2, next_run_at = $3")).
+		WithArgs("schedule-42", now, time.Date(2026, 9, 11, 10, 0, 0, 0, time.UTC), sched.TenantID, sched.Revision).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	if err := scheduler.executeSchedule(context.Background(), sched, now); err != nil {
 		t.Fatal(err)
+	}
+	if !launched {
+		t.Fatal("missing scheduled launch")
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
@@ -91,7 +99,7 @@ func TestExecuteScheduleInvalidTimezoneDisablesWithoutCreatingRun(t *testing.T) 
 	scheduler := testEvalScheduler()
 	scheduler.db = sqlx.NewDb(db, "sqlmock")
 	mock.ExpectExec(regexp.QuoteMeta("UPDATE eval_schedules SET enabled = FALSE, updated_at = NOW() WHERE id = $1")).
-		WithArgs("schedule-invalid").
+		WithArgs("schedule-invalid", "", int32(0)).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	err = scheduler.executeSchedule(context.Background(), scheduleRow{
 		ID: "schedule-invalid", CronExpression: "0 * * * *", Timezone: "Mars/Olympus",

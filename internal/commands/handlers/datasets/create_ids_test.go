@@ -49,7 +49,8 @@ func TestCreateCommandsPersistTheReturnedID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create batch: %v", err)
 	}
-	if len(evs) != 2 || payloadID(t, evs[0]) != a.ID || payloadID(t, evs[1]) != b.ID {
+	var payload struct{ Items []struct{ ID string } }
+	if len(evs) != 1 || evs[0].Type != "dataset_items.created" || json.Unmarshal(evs[0].Payload, &payload) != nil || len(payload.Items) != 2 || payload.Items[0].ID != a.ID || payload.Items[1].ID != b.ID {
 		t.Fatalf("batch payload ids do not match the item command ids")
 	}
 

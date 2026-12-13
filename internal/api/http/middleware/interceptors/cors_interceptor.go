@@ -61,7 +61,12 @@ var (
 			common.ContentLength,
 			common.Location,
 			common.XCorrelationID, // Correlation ID header
-			common.SetCookie,      // Expose Set-Cookie header to client
+			// Unary gRPC-Web failures may be trailers-only responses. Without
+			// these response headers the console loses the RPC code and message.
+			"Grpc-Status",
+			"Grpc-Message",
+			"Grpc-Status-Details-Bin",
+			common.SetCookie, // Expose Set-Cookie header to client
 		},
 	}
 )
