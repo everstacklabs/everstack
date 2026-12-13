@@ -142,15 +142,19 @@ func rootPreferred(expr string) string {
 	)
 }
 
-// coalesceFloat returns a SQL fragment that evaluates to the first non-zero
-// numeric attribute among the given keys, falling back to 0.
-func coalesceFloat(mapName string, attrs []string) string {
-	parts := make([]string, 0, len(attrs)+1)
+// nullablePriceSQL keeps measured zeros distinct from missing rates. Cost
+// priority and validity mirror modelusage.Price. Only trusted column names
+// and validated tenant aliases are interpolated.
+func nullablePriceSQL(mapName string, attrs []string) string {
+	parts := make([]string, 0, len(attrs))
 	for _, a := range attrs {
-		parts = append(parts, fmt.Sprintf("nullIf(toFloat64OrZero(%s['%s']), 0)", mapName, a))
+		v := fmt.Sprintf("toFloat64OrNull(%s['%s'])", mapName, a)
+		if a == "cost.estimated_usd" {
+			v = fmt.Sprintf("if(%s['cost.pricing_model']='unknown', nullIf(%s,0), %s)", mapName, v, v)
+		}
+		parts = append(parts, v)
 	}
-	parts = append(parts, "0")
-	return "coalesce(" + strings.Join(parts, ", ") + ")"
+	return fmt.Sprintf("arrayFirstOrNull(v -> isFinite(v) AND v >= 0 AND (v > 0 OR %s['cost.unpriced'] != 'true'), [%s])", mapName, strings.Join(parts, ","))
 }
 
 // coalesceInt64 returns a SQL fragment that evaluates to the first non-zero
@@ -205,7 +209,11 @@ func providerSQL(extra ...string) string {
 // observation.type=GENERATION. Non-generation spans (gateway model-resolution,
 // agent turn) can still carry a stale provider/model from a failed first
 // attempt, so trace-level rollups must ignore them.
-const isGenerationSpanSQL = "(SpanName LIKE 'provider.%' OR SpanAttributes['observation.type'] = 'GENERATION')"
+const isGenerationSpanSQL = `(SpanName LIKE 'provider.%' OR upper(SpanAttributes['observation.type']) IN ('GENERATION','LLM')
+	OR lower(SpanAttributes['span.type']) IN ('llm_request','generation','llm')
+	OR positionCaseInsensitive(SpanName,'llm_request') > 0 OR startsWith(SpanName,'gen_ai')
+	OR SpanAttributes['gen_ai.operation.name']!='' OR SpanAttributes['gen_ai.usage.input_tokens']!=''
+	OR SpanAttributes['gen_ai.usage.output_tokens']!='')`
 
 // latestSuccessfulGenExpr builds a ClickHouse expression that reads a value
 // (provider or model) from the LATEST SUCCESSFUL generation span in a trace,
@@ -231,40 +239,20 @@ func latestSuccessfulGenExpr(frag, providerFrag, modelFrag string) string {
 	)
 }
 
-// sumGenerationSQL rolls a per-span usage fragment up to the trace.
-//
-// The gateway wrapper span (gateway.chat.completion) repeats the token and cost
-// attributes of the provider call it wraps, so a plain sum() over every span
-// double-counts a single completion, and inflates an agent loop by once per
-// wrapper. Summing only generation spans attributes the usage exactly once,
-// while still adding up genuinely distinct provider calls (retries, fallback,
-// agent turns).
-//
-// Traces whose usage lives solely on non-generation spans (coding agents
-// ingested over OTLP never name a span provider.* nor set observation.type)
-// keep the previous whole-trace sum, so this narrows double counting without
-// zeroing any trace that reports usage some other way.
-func sumGenerationSQL(frag string) string {
-	return fmt.Sprintf(
-		"if(countIf((%[1]s) != 0 AND %[2]s) > 0, sumIf(%[1]s, %[2]s), sum(%[1]s))",
-		frag, isGenerationSpanSQL,
-	)
-}
-
-// costSQL is the canonical fragment for a span's total LLM cost in USD.
-func costSQL(extra ...string) string {
-	return coalesceFloat("SpanAttributes", withExtra(costAttrs, extra))
-}
-
 // inputTokensSQL / outputTokensSQL / totalTokensSQL for usage.
 func inputTokensSQL(extra ...string) string {
-	return coalesceInt64("SpanAttributes", withExtra(inputTokensAttrs, extra))
+	// input_tokens is the last standard key. Only that convention
+	// needs the cache partitions added back to the fresh input.
+	normal := coalesceString("SpanAttributes", inputTokensAttrs[:len(inputTokensAttrs)-1])
+	return fmt.Sprintf("if(%s != '',toInt64OrZero(%s),if(SpanAttributes['input_tokens']!='',toInt64OrZero(SpanAttributes['input_tokens'])+%s+%s,%s))",
+		normal, normal, cacheReadTokensSQL(), cacheWriteTokensSQL(), coalesceInt64("SpanAttributes", withExtra([]string{"input_tokens"}, extra)))
 }
 func outputTokensSQL(extra ...string) string {
 	return coalesceInt64("SpanAttributes", withExtra(outputTokensAttrs, extra))
 }
 func cacheReadTokensSQL(extra ...string) string {
-	return coalesceInt64("SpanAttributes", withExtra(cacheReadTokensAttrs, extra))
+	reads := coalesceString("SpanAttributes", withExtra(cacheReadTokensAttrs, extra))
+	return fmt.Sprintf("if(%s != '',toInt64OrZero(%s),greatest(toInt64(0),toInt64OrZero(SpanAttributes['llm.tokens.cached'])-%s))", reads, reads, cacheWriteTokensSQL())
 }
 func cacheWriteTokensSQL(extra ...string) string {
 	return coalesceInt64("SpanAttributes", withExtra(cacheWriteTokensAttrs, extra))
@@ -278,8 +266,7 @@ func reasoningTokensSQL(extra ...string) string {
 // to the sum of the components so the trace still reports the tokens processed.
 func totalTokensSQL(extra ...string) string {
 	base := coalesceInt64("SpanAttributes", withExtra(totalTokensAttrs, extra))
-	sum := fmt.Sprintf("(%s + %s + %s + %s)",
-		inputTokensSQL(), outputTokensSQL(), cacheReadTokensSQL(), cacheWriteTokensSQL())
+	sum := fmt.Sprintf("(%s + %s)", inputTokensSQL(), outputTokensSQL())
 	return fmt.Sprintf("if(%s > 0, %s, %s)", base, base, sum)
 }
 

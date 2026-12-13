@@ -236,7 +236,7 @@ func queryTableValues(ctx context.Context, conn clickhouse.Conn, w metricsWindow
 				fmt.Sprintf("toFloat64(%s) AS n%d", presenceExpr(name), i))
 		}
 
-		inner, args := samplesSQL(level, w)
+		inner, args := samplesSQL(level, w, selects...)
 		conds, filterArgs := f.conditions(level, w)
 		args = append(args, filterArgs...)
 		conds = append(conds, fmt.Sprintf("%s IN (%s)", col, buildPlaceholders(len(keys))))

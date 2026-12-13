@@ -42,7 +42,7 @@ func identitySamplesSQL(w metricsWindow, identity, id string) (string, []interfa
 	}
 	where, args := w.where()
 	condition := fmt.Sprintf("TraceId IN (SELECT DISTINCT TraceId FROM otel_traces WHERE %s AND %s = ?)", where, identityExpr)
-	return requestSamplesWithConditionSQL(w, condition, append(args, id))
+	return requestSamplesWithConditionSQL(w, condition, append(args, id), true)
 }
 
 // Casts retain the existing read model wire types. Tags were always an empty

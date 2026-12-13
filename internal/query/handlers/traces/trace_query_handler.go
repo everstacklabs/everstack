@@ -197,10 +197,6 @@ func (h *ListTracesHandler) listPage(ctx context.Context, listQuery *ListTracesQ
 	userFrag := userSQL(listQuery.extraKeys("user")...)
 	inputFrag := traceInputSQL(listQuery.extraKeys("input")...)
 	outputFrag := traceOutputSQL(listQuery.extraKeys("output")...)
-	costFrag := costSQL(listQuery.extraKeys("cost")...)
-	inputTokensFrag := inputTokensSQL(listQuery.extraKeys("input_tokens")...)
-	outputTokensFrag := outputTokensSQL(listQuery.extraKeys("output_tokens")...)
-	totalTokensFrag := totalTokensSQL(listQuery.extraKeys("total_tokens")...)
 
 	if !listQuery.StartTime.IsZero() {
 		whereConditions = append(whereConditions, "Timestamp >= fromUnixTimestamp64Nano(?)")
@@ -243,10 +239,15 @@ func (h *ListTracesHandler) listPage(ctx context.Context, listQuery *ListTracesQ
 		havingArgs = append(havingArgs, values...)
 	}
 	if listQuery.ExcludeOperational {
-		// Mirrors isOperationalTrace, before pagination.
+		// Determine visibility before paging. The second, page-scoped query
+		// calculates exact totals. A present zero price is still a measurement.
+		price := nullablePriceSQL("SpanAttributes", withExtra(costAttrs, listQuery.extraKeys("cost")))
+		hasTokens := []string{}
+		for field, keys := range map[string][]string{"input_tokens": inputTokensAttrs, "output_tokens": outputTokensAttrs, "total_tokens": totalTokensAttrs} {
+			hasTokens = append(hasTokens, coalesceInt64("SpanAttributes", withExtra(keys, listQuery.extraKeys(field)))+" > 0")
+		}
 		addFilter(`(requested_model != '' OR served_model != '' OR llm_model != ''
-			OR total_tokens > 0 OR input_tokens > 0 OR output_tokens > 0
-			OR total_cost > 0 OR notEmpty(trace_kinds))`)
+			OR countIf(isNotNull(` + price + `) OR ` + strings.Join(hasTokens, " OR ") + `) > 0 OR notEmpty(trace_kinds))`)
 	}
 	if listQuery.Model != "" {
 		addFilter("(requested_model = ? OR served_model = ? OR llm_model = ?)", listQuery.Model, listQuery.Model, listQuery.Model)
@@ -371,15 +372,9 @@ func (h *ListTracesHandler) listPage(ctx context.Context, listQuery *ListTracesQ
 			%s as user_id,
 			%s as session_id,
 			coalesce(nullIf(maxIf(SpanAttributes['trace.thread_id'], ParentSpanId = ''), ''), nullIf(maxIf(SpanAttributes['trace.thread_id'], SpanAttributes['trace.thread_id'] != ''), ''), '') as thread_id,
-			%s as total_cost,
 			sum(toFloat64OrZero(SpanAttributes['cost.savings_usd'])) as total_savings,
 			sum(toFloat64OrZero(SpanAttributes['carbon.saved_grams'])) as total_carbon_saved,
 			coalesce(nullIf(maxIf(SpanAttributes['llm.request.model_parameters'], ParentSpanId = ''), ''), nullIf(maxIf(SpanAttributes['llm.request.model_parameters'], SpanAttributes['llm.request.model_parameters'] != ''), ''), '') as model_parameters,
-			%s as input_tokens,
-			%s as output_tokens,
-			%s as total_tokens,
-			%s as cached_tokens,
-			%s as reasoning_tokens,
 			coalesce(nullIf(maxIf(SpanAttributes['trace.metadata'], ParentSpanId = ''), ''), nullIf(maxIf(SpanAttributes['trace.metadata'], SpanAttributes['trace.metadata'] != ''), ''), '') as metadata,
 			arrayFilter(x -> x != '', [
 				if(max(SpanName LIKE 'workflow.%%'), 'workflow', ''),
@@ -405,12 +400,6 @@ func (h *ListTracesHandler) listPage(ctx context.Context, listQuery *ListTracesQ
 		outputFrag, outputFrag,
 		rootPreferred(userFrag),
 		rootPreferred(sessionFrag),
-		sumGenerationSQL(costFrag),
-		sumGenerationSQL(inputTokensFrag),
-		sumGenerationSQL(outputTokensFrag),
-		sumGenerationSQL(totalTokensFrag),
-		sumGenerationSQL(cacheReadTokensSQL(listQuery.extraKeys("cache_read_tokens")...)),
-		sumGenerationSQL(reasoningTokensSQL(listQuery.extraKeys("reasoning_tokens")...)),
 		classificationElements,
 		customAttrProjection,
 		joinConditions(whereConditions), havingClause)
@@ -473,15 +462,9 @@ func (h *ListTracesHandler) listPage(ctx context.Context, listQuery *ListTracesQ
 			&trace.UserID,
 			&trace.SessionID,
 			&trace.ThreadID,
-			&trace.TotalCost,
 			&trace.TotalSavings,
 			&trace.TotalCarbonSaved,
 			&trace.ModelParameters,
-			&trace.InputTokens,
-			&trace.OutputTokens,
-			&trace.TotalTokens,
-			&trace.CachedTokens,
-			&trace.ReasoningTokens,
 			&trace.Metadata,
 			&trace.TraceKinds,
 			&trace.ServiceName,
@@ -607,15 +590,9 @@ func (h *GetTraceHandler) Handle(ctx context.Context, q query.Query) (interface{
 			%s as user_id,
 			%s as session_id,
 			coalesce(nullIf(maxIf(SpanAttributes['trace.thread_id'], ParentSpanId = ''), ''), nullIf(maxIf(SpanAttributes['trace.thread_id'], SpanAttributes['trace.thread_id'] != ''), ''), '') as thread_id,
-			%s as total_cost,
 			sum(toFloat64OrZero(SpanAttributes['cost.savings_usd'])) as total_savings,
 			sum(toFloat64OrZero(SpanAttributes['carbon.saved_grams'])) as total_carbon_saved,
 			coalesce(nullIf(maxIf(SpanAttributes['llm.request.model_parameters'], ParentSpanId = ''), ''), nullIf(maxIf(SpanAttributes['llm.request.model_parameters'], SpanAttributes['llm.request.model_parameters'] != ''), ''), '') as model_parameters,
-			%s as input_tokens,
-			%s as output_tokens,
-			%s as total_tokens,
-			%s as cached_tokens,
-			%s as reasoning_tokens,
 			coalesce(nullIf(maxIf(SpanAttributes['trace.metadata'], ParentSpanId = ''), ''), nullIf(maxIf(SpanAttributes['trace.metadata'], SpanAttributes['trace.metadata'] != ''), ''), '') as metadata,
 			arrayFilter(x -> x != '', [
 				if(max(SpanName LIKE 'workflow.%%'), 'workflow', ''),
@@ -634,12 +611,6 @@ func (h *GetTraceHandler) Handle(ctx context.Context, q query.Query) (interface{
 		traceOutputSQL(), traceOutputSQL(),
 		rootPreferred(userSQL()),
 		rootPreferred(sessionSQL()),
-		sumGenerationSQL(costSQL()),
-		sumGenerationSQL(inputTokensSQL()),
-		sumGenerationSQL(outputTokensSQL()),
-		sumGenerationSQL(totalTokensSQL()),
-		sumGenerationSQL(cacheReadTokensSQL()),
-		sumGenerationSQL(reasoningTokensSQL()),
 		getTraceTenantClause)
 
 	rows, err := h.conn.Query(ctx, sqlQuery, append([]interface{}{getTraceQuery.TraceID}, getTraceTenantArgs...)...)
@@ -675,15 +646,9 @@ func (h *GetTraceHandler) Handle(ctx context.Context, q query.Query) (interface{
 		&trace.UserID,
 		&trace.SessionID,
 		&trace.ThreadID,
-		&trace.TotalCost,
 		&trace.TotalSavings,
 		&trace.TotalCarbonSaved,
 		&trace.ModelParameters,
-		&trace.InputTokens,
-		&trace.OutputTokens,
-		&trace.TotalTokens,
-		&trace.CachedTokens,
-		&trace.ReasoningTokens,
 		&trace.Metadata,
 		&trace.TraceKinds,
 	); err != nil {

@@ -71,6 +71,7 @@ func TestMixedTracePricingClickHouse(t *testing.T) {
 		}
 	}
 	list := NewListTracesQuery("tenant_a", now.Add(-time.Second), now.Add(time.Second), "", "", "", "", "", "")
+	list.ExcludeOperational = true
 	list.SemanticMappings = map[string][]string{"cost": {"cents_as_usd"}, "input_tokens": {"usr.prompt"}}
 	getList := func() []query.TraceReadModel {
 		t.Helper()
@@ -142,5 +143,40 @@ func TestMixedTracePricingClickHouse(t *testing.T) {
 	var original uint64
 	if err := conn.QueryRow(ctx, `SELECT count() FROM otel_traces WHERE SpanId='legacy' AND mapContains(SpanAttributes,'cost.estimated_usd')`).Scan(&original); err != nil || original != 0 {
 		t.Fatalf("stored data was changed count=%d err=%v", original, err)
+	}
+}
+
+func TestDashboardStoredCostsClickHouse(t *testing.T) {
+	conn := liveIdentityTestConn(t)
+	ctx := t.Context()
+	now := time.Now().UTC().Truncate(time.Second)
+	batch, err := conn.PrepareBatch(ctx, `INSERT INTO otel_traces (Timestamp,TraceId,SpanId,ParentSpanId,SpanName,ServiceName,ResourceAttributes,SpanAttributes,Duration,StatusCode)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := func(id, parent, name string, attrs map[string]string) {
+		attrs["tenant.id"] = "a"
+		if err := batch.Append(now, "t", id, parent, name, "gateway", map[string]string{}, attrs, int64(time.Second), "Ok"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("root", "", "gateway.chat", map[string]string{"cost.estimated_usd": "0.02", "llm.tokens.input": "100"})
+	add("other", "root", "agent.turn.b", map[string]string{"cost_usd": "0.003", "llm.tokens.input": "65"})
+	add("middle", "root", "router", map[string]string{})
+	for i := 0; i < 2; i++ {
+		add("a", "middle", "provider.openai.chat", map[string]string{"llm.tokens.input": "100", "llm.tokens.cached": "90", "llm.tokens.cache_write": "15", "cost_usd": "0.02", "cost.estimated_usd": "9"})
+	}
+	add("b", "root", "provider.unknown", map[string]string{"llm.tokens.input": "10", "gen_ai.usage.cost": "0", "cost.estimated_usd": "13"})
+	add("c", "root", "claude_code.llm_request", map[string]string{"input_tokens": "5", "cache_read_tokens": "40", "cache_creation_tokens": "5", "cost_usd": "0.02"})
+	if err := batch.Send(); err != nil {
+		t.Fatal(err)
+	}
+	samples, args := requestSamplesSQL(metricsWindow{TenantID: "a", Start: now.Add(-time.Second), End: now.Add(time.Second)})
+	var usd, input, read float64
+	if err := conn.QueryRow(ctx, "SELECT cost,input_tokens,cached_tokens FROM ("+samples+")", args...).Scan(&usd, &input, &read); err != nil {
+		t.Fatal(err)
+	}
+	if math.Abs(usd-.043) > 1e-10 || input != 225 || read != 115 {
+		t.Errorf("got %g USD, %g input, %g reads; want 0.043 USD, 225 input, 115 reads", usd, input, read)
 	}
 }

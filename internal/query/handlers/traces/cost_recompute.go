@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/everstacklabs/everstack/internal/query"
@@ -45,6 +46,21 @@ func usageKeys(mappings map[string][]string) ([]string, []usageMapping) {
 		}
 	}
 	return keys, extra
+}
+
+// LoadTraceUsage fills a batch of analytics rows without loading their span
+// payloads. Retain both time bounds and the guarded tenant fallback.
+func LoadTraceUsage(ctx context.Context, conn clickhouse.Conn, traces []query.TraceReadModel, tenant string, start, end *time.Time) error {
+	window, args := tenantBridgeFilter(tenant)
+	if start != nil {
+		window += " AND Timestamp >= fromUnixTimestamp64Nano(?)"
+		args = append(args, start.UnixNano())
+	}
+	if end != nil {
+		window += " AND Timestamp <= fromUnixTimestamp64Nano(?)"
+		args = append(args, end.UnixNano())
+	}
+	return loadUsage(ctx, conn, traces, window, args, nil)
 }
 
 // loadUsage fetches just the identities and usage attributes for this page,

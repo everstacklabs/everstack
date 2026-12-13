@@ -235,13 +235,13 @@ func (w metricsWindow) where() (string, []interface{}) {
 
 // requestSamplesSQL returns the per-trace subquery and its args.
 func requestSamplesSQL(w metricsWindow) (string, []interface{}) {
-	return requestSamplesWithConditionSQL(w, "", nil)
+	return requestSamplesWithConditionSQL(w, "", nil, true)
 }
 
 // requestSamplesWithConditionSQL accepts an additional trusted SQL condition on
 // spans, before aggregation. Identity lookups use it to select candidate traces
 // without discarding their child spans. Values must be supplied as arguments.
-func requestSamplesWithConditionSQL(w metricsWindow, condition string, conditionArgs []interface{}) (string, []interface{}) {
+func requestSamplesWithConditionSQL(w metricsWindow, condition string, conditionArgs []interface{}, includeUsage bool) (string, []interface{}) {
 	where, args := w.where()
 	if condition != "" {
 		where += " AND (" + condition + ")"
@@ -250,6 +250,10 @@ func requestSamplesWithConditionSQL(w metricsWindow, condition string, condition
 	modelFrag, providerFrag := modelSQL(), providerSQL()
 	isErr := otelstatus.IsError(otelstatus.Column)
 	keyFrag := coalesceString("SpanAttributes", providerKeyAttrs)
+	usage := ""
+	if includeUsage {
+		usage = usageRecordsSQL() + ","
+	}
 	sql := fmt.Sprintf(`
 		SELECT
 			TraceId,
@@ -273,15 +277,11 @@ func requestSamplesWithConditionSQL(w metricsWindow, condition string, condition
 			argMaxIf(%[7]s, Timestamp, %[7]s != '') AS provider_key,
 			%[8]s AS user_id,
 			%[9]s AS session_id,
-			toFloat64(%[10]s) AS cost,
-			toFloat64(%[11]s) AS input_tokens,
-			toFloat64(%[12]s) AS output_tokens,
-			toFloat64(%[13]s) AS cached_tokens,
-			toFloat64(%[14]s) AS reasoning_tokens,
+			%[10]s
 			toFloat64(countIf(SpanName LIKE 'agent.turn.%%')) AS agent_turns,
 			toFloat64(sumIf(Duration, SpanName LIKE 'agent.turn.%%')) AS agent_turn_ns
 		FROM otel_traces
-		WHERE %[15]s
+		WHERE %[11]s
 		GROUP BY TraceId`,
 		traceKindSQL,
 		environmentSQL,
@@ -292,13 +292,12 @@ func requestSamplesWithConditionSQL(w metricsWindow, condition string, condition
 		keyFrag,
 		rootPreferred(userSQL()),
 		rootPreferred(sessionSQL()),
-		sumGenerationSQL(costSQL()),
-		sumGenerationSQL(inputTokensSQL()),
-		sumGenerationSQL(outputTokensSQL()),
-		sumGenerationSQL(cacheReadTokensSQL()),
-		sumGenerationSQL(reasoningTokensSQL()),
+		usage,
 		where,
 	)
+	if includeUsage {
+		sql = usageRollupSQL(sql)
+	}
 	return sql, args
 }
 
@@ -336,11 +335,18 @@ func llmCallSamplesSQL(w metricsWindow) (string, []interface{}) {
 	return sql, args
 }
 
-func samplesSQL(level metricLevel, w metricsWindow) (string, []interface{}) {
+func samplesSQL(level metricLevel, w metricsWindow, expressions ...string) (string, []interface{}) {
 	if level == levelLLMCall {
 		return llmCallSamplesSQL(w)
 	}
-	return requestSamplesSQL(w)
+	// These are the internal metric registry expressions, never user SQL.
+	// Count, latency and error queries need no usage attributes or graph.
+	for _, expr := range expressions {
+		if strings.Contains(expr, "cost") || strings.Contains(expr, "_tokens") {
+			return requestSamplesSQL(w)
+		}
+	}
+	return requestSamplesWithConditionSQL(w, "", nil, len(expressions) == 0)
 }
 
 // metricsFilters are the page-level dimension filters. They apply to the
@@ -375,7 +381,7 @@ func (f metricsFilters) conditions(level metricLevel, w metricsWindow) ([]string
 		if level == levelRequest {
 			add("kind", f.Kinds)
 		} else {
-			inner, innerArgs := requestSamplesSQL(w)
+			inner, innerArgs := requestSamplesWithConditionSQL(w, "", nil, false)
 			conds = append(conds, fmt.Sprintf("TraceId IN (SELECT TraceId FROM (%s) WHERE kind IN (%s))", inner, buildPlaceholders(len(f.Kinds))))
 			args = append(args, innerArgs...)
 			for _, k := range f.Kinds {
@@ -474,7 +480,7 @@ func queryTotals(ctx context.Context, conn clickhouse.Conn, level metricLevel, w
 		selects = append(selects, fmt.Sprintf("%s AS `%s`", columns[name], name))
 	}
 
-	inner, args := samplesSQL(level, w)
+	inner, args := samplesSQL(level, w, selects...)
 	conds, filterArgs := f.conditions(level, w)
 	args = append(args, filterArgs...)
 	sql := fmt.Sprintf("SELECT %s FROM (%s) %s%s", strings.Join(selects, ", "), inner, whereClause(conds), metricsQuerySettings)
@@ -554,7 +560,7 @@ func querySeries(ctx context.Context, conn clickhouse.Conn, w metricsWindow, q m
 		}
 	}
 
-	inner, args := samplesSQL(def.Level, w)
+	inner, args := samplesSQL(def.Level, w, def.Expr)
 	var sql string
 	if labelExpr == "" {
 		args = append(args, filterArgs...)
@@ -662,7 +668,7 @@ func queryTopGroups(ctx context.Context, conn clickhouse.Conn, w metricsWindow, 
 	if sample := metricSampleFilter[name]; sample != "" {
 		conds = append(conds, sample)
 	}
-	inner, args := samplesSQL(def.Level, w)
+	inner, args := samplesSQL(def.Level, w, def.Expr)
 	args = append(args, filterArgs...)
 	args = append(args, limit)
 	sql := fmt.Sprintf(`SELECT %s AS key FROM (%s) %s GROUP BY key ORDER BY %s DESC, key ASC LIMIT ?%s`,
@@ -716,7 +722,7 @@ func queryBreakdown(ctx context.Context, conn clickhouse.Conn, w metricsWindow, 
 	}
 	baseConds := append([]string{}, conds...)
 
-	inner, innerArgs := samplesSQL(def.Level, w)
+	inner, innerArgs := samplesSQL(def.Level, w, def.Expr)
 	args := append(append([]interface{}{}, innerArgs...), filterArgs...)
 	limit := q.Limit
 	if len(q.RestrictKeys) > 0 {

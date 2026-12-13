@@ -17,7 +17,7 @@ var (
 	ProviderKeys  = []string{"llm.provider", "gen_ai.provider.name", "model.provider", "provider", "gen_ai.system", "llm.system"}
 	InputKeys     = []string{"llm.tokens.input", "gen_ai.usage.input_tokens", "gen_ai.usage.prompt_tokens", "llm.token_count.prompt", "llm.usage.prompt_tokens", "input_token_count", "agent.tokens.input", "input_tokens"}
 	OutputKeys    = []string{"llm.tokens.output", "gen_ai.usage.output_tokens", "gen_ai.usage.completion_tokens", "llm.token_count.completion", "llm.usage.completion_tokens", "output_token_count", "agent.tokens.output", "output_tokens"}
-	TotalKeys     = []string{"llm.tokens.total", "gen_ai.usage.total_tokens", "llm.token_count.total", "total_tokens", "total_token_count", "agent.tokens.total"}
+	TotalKeys     = []string{"llm.tokens.total", "gen_ai.usage.total_tokens", "llm.token_count.total", "llm.usage.total_tokens", "total_tokens", "total_token_count", "agent.tokens.total"}
 	ReadKeys      = []string{"llm.tokens.cache_read", "gen_ai.usage.cache_read.input_tokens", "gen_ai.usage.cache_read_input_tokens", "llm.token_count.cache_read", "cache_read_tokens", "cache_read_input_tokens"}
 	WriteKeys     = []string{"llm.tokens.cache_creation", "llm.tokens.cache_write", "gen_ai.usage.cache_creation.input_tokens", "gen_ai.usage.cache_write.input_tokens", "gen_ai.usage.cache_creation_input_tokens", "gen_ai.usage.cache_write_input_tokens", "llm.token_count.cache_write", "cache_creation_tokens", "cache_creation_input_tokens"}
 	HourWriteKeys = []string{"llm.tokens.cache_write_1h", "cache_creation.ephemeral_1h_input_tokens"}
