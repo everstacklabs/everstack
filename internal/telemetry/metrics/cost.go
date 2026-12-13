@@ -3,6 +3,7 @@ package metrics
 import (
 	"crypto/sha256"
 	"fmt"
+	"math"
 	"regexp"
 	"strings"
 	"time"
@@ -93,15 +94,9 @@ func (cc *CostCalculator) CalculateCost(provider, model string, inputTokens, out
 	if cachedTokens > 0 && usesAnthropicCachePricing(provider, model) {
 		inclusiveInputTokens += cachedTokens
 	}
-	result := cc.calculateCostWithCacheTokens(
-		provider,
-		model,
-		inclusiveInputTokens,
-		outputTokens,
-		cachedTokens,
-		0,
-		inputTokens,
-	)
+	result := cc.calculateUsageCost(provider, model, TokenUsage{
+		Input: inclusiveInputTokens, Output: outputTokens, CacheRead: cachedTokens,
+	}, inputTokens)
 	// Preserve the legacy result field as well as its input convention.
 	result.InputTokens = inputTokens
 	return result
@@ -112,24 +107,38 @@ func (cc *CostCalculator) CalculateCost(provider, model string, inputTokens, out
 // writes are non-overlapping subsets of it. If the model is not found, cost is
 // returned as zero rather than using hardcoded estimates.
 func (cc *CostCalculator) CalculateCostWithCacheTokens(provider, model string, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens int) CostDetails {
-	return cc.calculateCostWithCacheTokens(
-		provider,
-		model,
-		inputTokens,
-		outputTokens,
-		cacheReadTokens,
-		cacheWriteTokens,
-		inputTokens,
-	)
+	return cc.CalculateUsageCost(provider, model, TokenUsage{
+		Input: inputTokens, Output: outputTokens, CacheRead: cacheReadTokens, CacheWrite: cacheWriteTokens,
+	})
 }
 
-func (cc *CostCalculator) calculateCostWithCacheTokens(provider, model string, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, thresholdInputTokens int) CostDetails {
-	if cacheReadTokens < 0 {
-		cacheReadTokens = 0
+// TokenUsage stores one call. Input includes all reads and writes. CacheWrite1h
+// is the explicitly reported one-hour subset of CacheWrite, never an extra bucket.
+type TokenUsage struct {
+	Input, Output, CacheRead, CacheWrite, CacheWrite1h int
+}
+
+// Valid rejects malformed measurements before applying any rates.
+func (u TokenUsage) Valid() bool {
+	return u.Input >= 0 && u.Output >= 0 && u.CacheRead >= 0 && u.CacheWrite >= 0 &&
+		u.CacheWrite1h >= 0 && u.CacheWrite1h <= u.CacheWrite &&
+		u.CacheRead <= u.Input && u.CacheWrite <= u.Input-u.CacheRead
+}
+
+func (cc *CostCalculator) CalculateUsageCost(provider, model string, usage TokenUsage) CostDetails {
+	return cc.calculateUsageCost(provider, model, usage, usage.Input)
+}
+
+func CalculateUsageCost(provider, model string, usage TokenUsage) CostDetails {
+	return globalCalculator.CalculateUsageCost(provider, model, usage)
+}
+
+func (cc *CostCalculator) calculateUsageCost(provider, model string, usage TokenUsage, thresholdInputTokens int) CostDetails {
+	if !usage.Valid() {
+		return CostDetails{PricingModel: "unknown", InputTokens: usage.Input, OutputTokens: usage.Output}
 	}
-	if cacheWriteTokens < 0 {
-		cacheWriteTokens = 0
-	}
+	inputTokens, outputTokens := usage.Input, usage.Output
+	cacheReadTokens, cacheWriteTokens := usage.CacheRead, usage.CacheWrite
 	cachedTokens := cacheReadTokens + cacheWriteTokens
 
 	// Get model from catalog (see resolveCatalogModel for the lookup order).
@@ -143,7 +152,7 @@ func (cc *CostCalculator) calculateCostWithCacheTokens(provider, model string, i
 		}
 	}
 	modelDef, resolvedProvider, found := resolveCatalogModel(models, provider, model)
-	if !found || !hasPrice(modelDef) {
+	if !found || !hasPrice(modelDef) || (usage.CacheWrite1h > 0 && modelDef.CacheWrite1hCostPer1k <= 0) {
 		// Model or rate not in catalog — return zero cost. Do not use hardcoded pricing.
 		return CostDetails{
 			PricingModel: "unknown",
@@ -192,15 +201,16 @@ func (cc *CostCalculator) calculateCostWithCacheTokens(provider, model string, i
 	cacheWritePricePerToken *= cacheMultiplier
 
 	freshInputTokens := inputTokens - cachedTokens
-	if freshInputTokens < 0 {
-		freshInputTokens = 0
-	}
 	inputCost := float64(freshInputTokens) * inputPricePerToken
 	cacheReadCost := float64(cacheReadTokens) * cacheReadPricePerToken
-	cacheWriteCost := float64(cacheWriteTokens) * cacheWritePricePerToken
+	cacheWriteCost := float64(cacheWriteTokens-usage.CacheWrite1h)*cacheWritePricePerToken +
+		float64(usage.CacheWrite1h)*modelDef.CacheWrite1hCostPer1k/1000*cacheMultiplier
 	cachedCost := cacheReadCost + cacheWriteCost
 	outputCost := float64(outputTokens) * outputPricePerToken
 	totalCost := inputCost + cachedCost + outputCost
+	if totalCost < 0 || math.IsInf(totalCost, 0) || math.IsNaN(totalCost) {
+		return CostDetails{PricingModel: "unknown", InputTokens: inputTokens, OutputTokens: outputTokens, CachedTokens: cachedTokens}
+	}
 
 	return CostDetails{
 		Priceable:        true,
@@ -471,22 +481,7 @@ func CalculateCost(provider, model string, inputTokens, outputTokens, cachedToke
 // It keeps cache reads and writes separate so each catalog rate is applied to
 // the correct subset of the inclusive prompt token count.
 func CalculateCostWithCacheTokens(provider, model string, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens int) CostDetails {
-	if globalCalculator != nil {
-		return globalCalculator.CalculateCostWithCacheTokens(
-			provider,
-			model,
-			inputTokens,
-			outputTokens,
-			cacheReadTokens,
-			cacheWriteTokens,
-		)
-	}
-	return CostDetails{
-		PricingModel: "unknown",
-		InputTokens:  inputTokens,
-		OutputTokens: outputTokens,
-		CachedTokens: cacheReadTokens + cacheWriteTokens,
-	}
+	return globalCalculator.CalculateCostWithCacheTokens(provider, model, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens)
 }
 
 // CalculateCacheSavings is a convenience function that uses the global calculator.

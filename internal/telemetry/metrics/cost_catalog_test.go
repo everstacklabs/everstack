@@ -308,3 +308,44 @@ func TestEstimateCarriesMatchedRateWithoutInventingInvoice(t *testing.T) {
 		t.Fatal("rate revision not represented")
 	}
 }
+
+func TestImpossibleCachePartitionIsNotChargeable(t *testing.T) {
+	calc := newEmbeddedCatalogCalculator(t)
+	for _, tc := range [][4]int{{-100, 10, 0, 0}, {100, -10, 0, 0}, {100, 10, 60, 41}, {100, 10, -1, 0}, {100, 10, 0, -1}} {
+		if got := calc.CalculateCostWithCacheTokens("openai", "gpt-6-astra", tc[0], tc[1], tc[2], tc[3]); got.Priceable || got.EstimatedUSD != 0 {
+			t.Errorf("invalid usage %v priced at %g", tc, got.EstimatedUSD)
+		}
+	}
+}
+
+func TestCacheLifetimeOnlyPricesTheReportedSubset(t *testing.T) {
+	cache := catalog.NewCache()
+	const fixture = `providers:
+  custom:
+    name: custom
+    models:
+      - name: llm
+        input_cost_per_1k: 0.01
+        cache_read_cost_per_1k: 0.001
+        cache_write_cost_per_1k: 0.0125
+        cache_write_1h_cost_per_1k: 0.02
+        long_context_threshold_tokens: 999
+        long_context_cache_multiplier: 2
+`
+	if err := cache.Load([]byte(fixture), []byte("providers:\n  custom:\n    name: custom\n")); err != nil {
+		t.Fatal(err)
+	}
+	calc := NewCostCalculatorFromCache(cache)
+	u := TokenUsage{Input: 1000, CacheRead: 100, CacheWrite: 500, CacheWrite1h: 300}
+	g := calc.CalculateUsageCost("custom", "llm", u)
+	if !g.Priceable || g.CachedTokens != 600 || !closeEnough(g.EstimatedUSD, .004+2*(.0001+.0025+.006)) {
+		t.Fatalf("mixed cache rates: %+v", g)
+	}
+	if newEmbeddedCatalogCalculator(t).CalculateUsageCost("openai", "gpt-6-astra", u).Priceable {
+		t.Fatal("silently substituted a standard write for a missing one-hour rate")
+	}
+	u.CacheWrite1h = 501
+	if calc.CalculateUsageCost("custom", "llm", u).Priceable {
+		t.Fatal("impossible duration split")
+	}
+}
