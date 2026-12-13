@@ -248,6 +248,14 @@ func TestResponsesGatewayOwnedCallsStillExecute(t *testing.T) {
 		if n := r.upstreamCalls(); n != 2 {
 			t.Fatalf("upstream calls = %d, want the tool turn and the answer", n)
 		}
+		r.h.inflight.Wait()
+		records := r.h.mon.records()
+		if len(records) != 1 || records[0].InputTokens != 14 || records[0].OutputTokens != 5 || records[0].EstimatedCost < .00028999 || records[0].EstimatedCost > .00029001 {
+			t.Fatalf("tool and final answer must share one request record, got %+v", records)
+		}
+		if u, _ := r.final["usage"].(map[string]any); u["input_tokens"] != float64(14) || u["output_tokens"] != float64(5) || u["total_tokens"] != float64(19) {
+			t.Fatalf("response did not include both turns: %v", u)
+		}
 		// The client is not shown a call the gateway ran, nor its output: it
 		// would run the call again.
 		if len(outputItemsOfType(r.final, "function_call")) != 0 || len(outputItemsOfType(r.final, "function_call_output")) != 0 {

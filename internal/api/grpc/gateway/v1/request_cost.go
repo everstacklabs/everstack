@@ -59,7 +59,19 @@ func (r *chatRequestUsage) report(ctx context.Context, s *Server, span trace.Spa
 	if t.CacheRead+t.CacheWrite > 0 {
 		attrs.SetLLMTokenBreakdown(span, &attrs.TokenBreakdown{CachedTokens: int64(t.CacheRead + t.CacheWrite), CacheReadTokens: int64(t.CacheRead), CacheWriteTokens: int64(t.CacheWrite), CacheWrite1hTokens: int64(t.CacheWrite1h)}, nil, nil)
 	}
-	if len(calls) == 1 {
+	var savings float64
+	cacheHit := true
+	for _, c := range calls {
+		if c.Source != inferenceusage.SourceCache {
+			cacheHit = false
+			continue
+		}
+		savings += metrics.CalculateUsageCost(c.Provider, c.Model, c.Tokens()).EstimatedUSD
+	}
+	if cacheHit {
+		attrs.SetCostDetails(span, 0, 0, savings, 0, "cached")
+		span.SetAttributes(attribute.String("cost.source", inferenceusage.SourceCache))
+	} else if len(calls) == 1 {
 		attrs.SetCatalogCost(span, last.Cost())
 		if last.Estimated {
 			span.SetAttributes(attribute.Bool("cost.usage_estimated", true))
@@ -73,8 +85,8 @@ func (r *chatRequestUsage) report(ctx context.Context, s *Server, span trace.Spa
 		reportEvaluationCost(ctx, metrics.CostDetails{Priceable: true, EstimatedUSD: t.USD})
 	}
 	fpmetrics.RecordTokens(in, out)
-	fpmetrics.RecordCost(t.InputUSD, t.OutputUSD, 0)
-	s.recordUsageMetrics(in, out, t.USD, 0, false)
+	fpmetrics.RecordCost(t.InputUSD, t.OutputUSD, savings)
+	s.recordUsageMetrics(in, out, t.USD, savings, cacheHit)
 }
 
 type embeddingAttempt struct {

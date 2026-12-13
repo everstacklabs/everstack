@@ -1,6 +1,7 @@
 package v1
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/billingmeter"
+	"github.com/everstacklabs/everstack/internal/inferenceusage"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/cacheexec"
@@ -18,7 +20,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/retention"
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
-	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
+	"github.com/everstacklabs/everstack/internal/telemetry/modelusage"
 	gatewaypb "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1"
 	"github.com/jmoiron/sqlx"
 	"go.opentelemetry.io/otel/attribute"
@@ -503,7 +505,8 @@ func (s *Server) handleStreamingResponse(ctx context.Context, provider gw.Respon
 	var streamModel string
 	var streamID string
 	var lastSnapshot gw.CreateResponseResponse
-	err := provider.CreateResponseStream(responsesAttempt(ctx), req, func(resp gw.CreateResponseResponse) error {
+	attemptCtx, observed := inferenceusage.Capture(responsesAttempt(ctx))
+	err := provider.CreateResponseStream(attemptCtx, req, func(resp gw.CreateResponseResponse) error {
 		if resp.ID != "" {
 			lastSnapshot = resp
 		}
@@ -522,6 +525,8 @@ func (s *Server) handleStreamingResponse(ctx context.Context, provider gw.Respon
 		}
 		return nil
 	})
+	s.recordNativeResponse(ctx, observed, providerName, cmp.Or(streamModel, req.Model), streamUsage, false)
+
 	if err != nil {
 		return responsesConnectError(err)
 	}
@@ -534,31 +539,13 @@ func (s *Server) handleStreamingResponse(ctx context.Context, provider gw.Respon
 		s.storeResponse(ctx, streamID, &lastSnapshot)
 	}
 
-	// Record usage metrics from the final streaming chunk. Use the provider that
-	// actually served this Responses request (chosen by capability), not a
-	// model->provider re-resolve.
-	if streamUsage != nil {
-		costDetails := metrics.CalculateCostWithCacheTokens(
-			providerName,
-			streamModel,
-			streamUsage.InputTokens,
-			streamUsage.OutputTokens,
-			streamUsage.CacheReadCount(),
-			streamUsage.CacheWriteCount(),
-		)
-		s.recordUsageMetrics(
-			int64(streamUsage.InputTokens),
-			int64(streamUsage.OutputTokens),
-			costDetails.EstimatedUSD,
-			0, false,
-		)
-	}
 	return nil
 }
 
 // handleUnaryResponse handles non-streaming Responses API.
 func (s *Server) handleUnaryResponse(ctx context.Context, provider gw.ResponsesProvider, providerName string, req gw.CreateResponseRequest, stream *connect.ServerStream[gatewaypb.CreateResponseResponse]) error {
-	resp, cacheOutcome, err := cacheexec.ExecuteResponseWithCacheOutcome(ctx, req,
+	attemptCtx, observed := inferenceusage.Capture(ctx)
+	resp, cacheOutcome, err := cacheexec.ExecuteResponseWithCacheOutcome(attemptCtx, req,
 		func(callCtx context.Context, callReq gw.CreateResponseRequest) (gw.CreateResponseResponse, error) {
 			return provider.CreateResponse(responsesAttempt(callCtx), callReq)
 		},
@@ -579,30 +566,7 @@ func (s *Server) handleUnaryResponse(ctx context.Context, provider gw.ResponsesP
 		"semantic_stored", cacheOutcome.SemanticStored,
 	).Debug("gateway: responses unary cache outcome")
 
-	// Record usage metrics. Use the provider that actually served this Responses
-	// request (chosen by capability), not a model->provider re-resolve.
-	if resp.Usage != nil {
-		costDetails := metrics.CalculateCostWithCacheTokens(
-			providerName,
-			resp.Model,
-			resp.Usage.InputTokens,
-			resp.Usage.OutputTokens,
-			resp.Usage.CacheReadCount(),
-			resp.Usage.CacheWriteCount(),
-		)
-		estimatedCost := costDetails.EstimatedUSD
-		cacheSavings := 0.0
-		if cacheOutcome.Hit {
-			estimatedCost = 0
-			cacheSavings = costDetails.EstimatedUSD
-		}
-		s.recordUsageMetrics(
-			int64(resp.Usage.InputTokens),
-			int64(resp.Usage.OutputTokens),
-			estimatedCost,
-			cacheSavings, cacheOutcome.Hit,
-		)
-	}
+	s.recordNativeResponse(ctx, observed, providerName, cmp.Or(resp.Model, req.Model), resp.Usage, cacheOutcome.Hit)
 
 	// Store the response, unless the caller asked not to.
 	if shouldStoreResponse(req) {
@@ -721,6 +685,8 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 		hold = s.newStreamToolHold(ctx, toolLoopTenantID)
 	}
 
+	var requestUsage chatRequestUsage
+	defer requestUsage.report(ctx, s, trace.SpanFromContext(ctx))
 	// Execute the agentic loop
 	maxIterations := 10 // Prevent infinite loops
 	for i := 0; i < maxIterations; i++ {
@@ -736,7 +702,7 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 		var err error
 		// metered is the turn's usage as the metering seam settled it, for
 		// the license-side record.
-		var metered turnUsage
+		var metered []inferenceusage.Call
 		if req.Stream {
 			chatResp, metered, err = s.streamAgenticTurn(ctx, chatReq, response, responseStreamSender{
 				snapshot: func() error { return stream.Send(convertResponseToProto(response)) },
@@ -745,13 +711,17 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 				},
 			}, hold)
 		} else {
-			chatResp, cacheHit, err = s.processChatCompletionInternal(ctx, chatReq)
-			metered = turnUsage{model: chatResp.Model, usage: chatResp.Usage}
+			attemptCtx, observed := inferenceusage.Capture(ctx)
+			chatResp, cacheHit, err = s.processChatCompletionInternal(attemptCtx, chatReq)
+			metered = observed.FinishChat(chatResp.Usage.Provider, cmp.Or(chatResp.Model, chatReq.Model), &chatResp.Usage, cacheHit)
 		}
 		// Record usage metrics for this agentic loop iteration. A turn that
 		// broke off (client gone, upstream error) was still metered, on its
 		// reported usage or its estimate, and is recorded the same way.
-		s.recordTurnUsage(ctx, metered, cacheHit)
+		requestUsage.calls.Add(metered...)
+		if err == nil {
+			response.Usage = appendResponseUsage(response.Usage, &chatResp.Usage)
+		}
 		if err != nil {
 			response.Status = "failed"
 			response.Error = &gw.ResponseError{
@@ -882,7 +852,6 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 
 			// No tool calls, or tool calls left to the caller: we're done.
 			response.Status = "completed"
-			response.Usage = responseUsageFromChat(&chatResp.Usage)
 			save()
 			return stream.Send(convertResponseToProto(response))
 		}
@@ -988,32 +957,53 @@ func markServerExecuted(items []gw.ResponseOutputItem, calls []gw.ToolCall) {
 	}
 }
 
-// turnUsage is one turn's usage and the model it is priced for.
-type turnUsage struct {
-	model string
-	usage gw.Usage
+// A native Responses provider may report usage on a final snapshot and
+// then fail to deliver it. Record that same settlement on either exit.
+func (s *Server) recordNativeResponse(ctx context.Context, observed *inferenceusage.Recorder, provider, model string, u *gw.ResponseUsage, cacheHit bool) {
+	var r chatRequestUsage
+	for _, call := range observed.Calls() {
+		if call.Modality == billingmeter.MetricResponses {
+			r.calls.Add(call)
+		}
+	}
+	if len(r.calls.Calls()) == 0 && u != nil {
+		r.calls.Add(inferenceusage.FromUsage(provider, model, modelusage.FromResponse(u), cacheHit))
+	}
+	r.report(ctx, s, trace.SpanFromContext(ctx))
 }
 
-func (s *Server) recordTurnUsage(ctx context.Context, t turnUsage, cacheHit bool) {
-	u := t.usage
-	if u.PromptTokens <= 0 && u.CompletionTokens <= 0 {
-		return
+// Only provider-reported usage belongs in the public response. The monitor
+// can also see a separate estimate for an interrupted stream.
+func appendResponseUsage(total *gw.ResponseUsage, u *gw.Usage) *gw.ResponseUsage {
+	next := responseUsageFromChat(u)
+	if total == nil {
+		return next
 	}
-	cost := metrics.CalculateCostWithCacheTokens(
-		s.getProviderForModel(ctx, t.model),
-		t.model,
-		u.PromptTokens,
-		u.CompletionTokens,
-		u.CacheReadCount(),
-		u.CacheWriteCount(),
-	)
-	estimatedCost := cost.EstimatedUSD
-	cacheSavings := 0.0
-	if cacheHit {
-		estimatedCost = 0
-		cacheSavings = cost.EstimatedUSD
+	if next == nil {
+		return total
 	}
-	s.recordUsageMetrics(int64(u.PromptTokens), int64(u.CompletionTokens), estimatedCost, cacheSavings, cacheHit)
+	total.InputTokens += next.InputTokens
+	total.OutputTokens += next.OutputTokens
+	total.TotalTokens += next.TotalTokens
+	add := func(a, b *gw.ResponseUsageDetails) *gw.ResponseUsageDetails {
+		if a == nil {
+			return b
+		}
+		if b == nil {
+			return a
+		}
+		a.CachedTokens += b.CachedTokens
+		a.CacheWriteTokens += b.CacheWriteTokens
+		a.CacheWrite1hTokens += b.CacheWrite1hTokens
+		a.ReasoningTokens += b.ReasoningTokens
+		a.TextTokens += b.TextTokens
+		a.ImageTokens += b.ImageTokens
+		a.AudioTokens += b.AudioTokens
+		return a
+	}
+	total.InputTokensDetails = add(total.InputTokensDetails, next.InputTokensDetails)
+	total.OutputTokensDetails = add(total.OutputTokensDetails, next.OutputTokensDetails)
+	return total
 }
 
 // responsesAttempt tags a provider attempt of the Responses path for the
@@ -1060,14 +1050,14 @@ type responseStreamSender struct {
 // accumulated as a ChatCompletionResponse, so the rest of the loop (usage,
 // tool execution, history) is the same for both paths. On error, items left
 // in progress are marked incomplete; an item nobody was sent is dropped.
-func (s *Server) streamAgenticTurn(ctx context.Context, chatReq gw.ChatCompletionRequest, response *gw.CreateResponseResponse, send responseStreamSender, hold *streamToolHold) (gw.ChatCompletionResponse, turnUsage, error) {
+func (s *Server) streamAgenticTurn(ctx context.Context, chatReq gw.ChatCompletionRequest, response *gw.CreateResponseResponse, send responseStreamSender, hold *streamToolHold) (gw.ChatCompletionResponse, []inferenceusage.Call, error) {
 	router := s.routerFor(ctx)
 	if router == nil {
-		return gw.ChatCompletionResponse{}, turnUsage{}, gw.ErrNotImplemented("responses stream: no providers configured for this tenant")
+		return gw.ChatCompletionResponse{}, nil, gw.ErrNotImplemented("responses stream: no providers configured for this tenant")
 	}
 	provider, route, err := router.ResolveWithContext(ctx, chatReq.Model)
 	if err != nil {
-		return gw.ChatCompletionResponse{}, turnUsage{}, err
+		return gw.ChatCompletionResponse{}, nil, err
 	}
 	if route.ModelName != "" {
 		chatReq.Model = route.ModelName
@@ -1128,6 +1118,10 @@ func (s *Server) streamAgenticTurn(ctx context.Context, chatReq gw.ChatCompletio
 	}
 	finishReason := ""
 
+	// The metering seam reports what it settled, which for a stream that
+	// broke off before its usage chunk is its estimate. Settling happens
+	// before ChatStream returns, on this goroutine.
+	attemptCtx, observed := inferenceusage.Capture(responsesAttempt(ctx))
 	err = provider.ChatStream(attemptCtx, chatReq, func(chunk gw.ChatResponseChunk) error {
 		if chunk.Model != "" {
 			acc.Model = chunk.Model
@@ -1254,17 +1248,7 @@ func (s *Server) streamAgenticTurn(ctx context.Context, chatReq gw.ChatCompletio
 	}
 	// Unmetered providers (self-hosted) settle nothing: their reported
 	// usage, if any arrived, is the turn's usage.
-	metered := turnUsage{model: acc.Model, usage: acc.Usage}
-	if settled != nil {
-		metered = turnUsage{model: settled.Model, usage: gw.Usage{
-			PromptTokens:     settled.InputTokens,
-			CompletionTokens: settled.OutputTokens,
-			TotalTokens:      settled.InputTokens + settled.OutputTokens,
-		}}
-		if settled.CacheReadTokens > 0 || settled.CacheWriteTokens > 0 {
-			metered.usage.PromptDetails = &gw.TokenDetails{CacheReadTokens: settled.CacheReadTokens, CacheWriteTokens: settled.CacheWriteTokens}
-		}
-	}
+	metered := observed.FinishChat(provider.Name(), acc.Model, &acc.Usage, false)
 	if err != nil {
 		if !sent {
 			response.Output = response.Output[:start]
@@ -1381,7 +1365,9 @@ func (s *Server) processChatCompletionInternal(ctx context.Context, req gw.ChatC
 				callReq.Model = route.ModelName
 			}
 
-			return provider.Chat(responsesAttempt(callCtx), callReq)
+			reply, err := provider.Chat(responsesAttempt(callCtx), callReq)
+			reply.Usage.Provider = provider.Name()
+			return reply, err
 		},
 	)
 	annotateResponsesCacheTrace(ctx, cacheOutcome, req.Model)
