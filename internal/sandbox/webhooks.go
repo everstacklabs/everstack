@@ -188,12 +188,12 @@ func (wr *WebhookRouter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if len(cmd) == 0 {
 		cmd = []string{"sh", "-c", webhook.Command}
 	}
-	result, execErr := wr.manager.Exec(ctx, webhook.SessionID, ExecRequest{
+	result, execErr := wr.manager.Exec(ctx, webhook.SessionID, automationRequest(ExecRequest{
 		Command: cmd,
 		WorkDir: webhook.WorkDir,
 		Timeout: time.Duration(webhook.TimeoutSeconds) * time.Second,
 		Env:     map[string]string{"WEBHOOK_BODY": string(body), "WEBHOOK_METHOD": r.Method},
-	})
+	}, "webhook", webhook.Name))
 
 	durationMs := time.Since(start).Milliseconds()
 	status := "completed"
@@ -212,7 +212,7 @@ func (wr *WebhookRouter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	wr.manager.touchLastUsed(webhook.SessionID)
 
 	// Record event
-	go wr.manager.recordEvent(webhook.SandboxID, webhook.SessionID, webhook.TenantID, EventWebhookTrigger, fmt.Sprintf("Webhook '%s' triggered", webhook.Name), map[string]interface{}{
+	go wr.manager.recordEvent(inst.ID, webhook.SessionID, webhook.TenantID, EventWebhookTrigger, fmt.Sprintf("Webhook '%s' triggered", webhook.Name), map[string]interface{}{
 		"webhook_id": webhook.ID,
 		"method":     r.Method,
 		"status":     status,

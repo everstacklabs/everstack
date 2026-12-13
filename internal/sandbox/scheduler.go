@@ -170,11 +170,13 @@ func (s *CronScheduler) executeCron(ctx context.Context, c SandboxCron) {
 	// the job when it was created.
 	// The in-memory check alone trusts an instance with no tenant; the
 	// manager's check asks the database in that case.
+	foreign := false
 	if err == nil && (!instanceBelongsToTenant(inst, c.TenantID) ||
 		s.manager.SessionUsableByTenant(ctx, c.SessionID, c.TenantID) != nil) {
 		logger.WithFields("cron_id", c.ID, "tenant_id", c.TenantID).
 			Warn("cron_scheduler: session belongs to another tenant's sandbox; refusing")
 		err = fmt.Errorf("sandbox not running for session %s", c.SessionID)
+		foreign = true
 	}
 
 	var execErr string
@@ -230,14 +232,20 @@ func (s *CronScheduler) executeCron(ctx context.Context, c SandboxCron) {
 	}
 	db.ExecContext(ctx, triggerQ, c.ID, c.SandboxID, status, execErr, durationMs)
 
-	// Record sandbox event
-	if inst != nil {
-		go s.manager.recordEvent(c.SandboxID, c.SessionID, c.TenantID, EventCronTrigger, fmt.Sprintf("Cron '%s' executed", c.Name), map[string]interface{}{
+	// Record sandbox event. The run went to inst.ID, which can differ from
+	// the stored c.SandboxID after a recreate; the event follows the exec.
+	switch {
+	case err == nil && inst != nil:
+		go s.manager.recordEvent(inst.ID, c.SessionID, c.TenantID, EventCronTrigger, fmt.Sprintf("Cron '%s' executed", c.Name), map[string]interface{}{
 			"cron_id":  c.ID,
 			"schedule": c.Schedule,
 			"command":  c.Command,
 			"status":   status,
 		}, &durationMs, execErr)
+	case !foreign:
+		// Nothing ran. Say so on the cron's own sandbox, never on one that
+		// belongs to another tenant.
+		go s.manager.recordCronSkipped(c)
 	}
 
 	// Update cron: next_run_at, run_count, error_count
@@ -255,11 +263,11 @@ func (s *CronScheduler) executeCron(ctx context.Context, c SandboxCron) {
 }
 
 func (s *CronScheduler) execCronCommand(ctx context.Context, c SandboxCron) (*ExecResult, error) {
-	baseReq := ExecRequest{
+	baseReq := automationRequest(ExecRequest{
 		Command: cronCommandArgs(c.Command),
 		WorkDir: c.WorkDir,
 		Timeout: time.Duration(c.TimeoutSeconds) * time.Second,
-	}
+	}, "cron", c.Name)
 	result, err := s.manager.Exec(ctx, c.SessionID, baseReq)
 	if err != nil {
 		return result, err
@@ -276,11 +284,11 @@ func (s *CronScheduler) execCronCommand(ctx context.Context, c SandboxCron) (*Ex
 	logger.WithFields("cron_name", c.Name, "command", c.Command, "fallback", strings.Join(fallbackCmd, " ")).
 		Info("cron_scheduler: retrying cron with interpreter fallback")
 
-	fallbackReq := ExecRequest{
+	fallbackReq := automationRequest(ExecRequest{
 		Command: fallbackCmd,
 		WorkDir: c.WorkDir,
 		Timeout: time.Duration(c.TimeoutSeconds) * time.Second,
-	}
+	}, "cron", c.Name)
 	return s.manager.Exec(ctx, c.SessionID, fallbackReq)
 }
 
@@ -401,4 +409,29 @@ func instanceBelongsToTenant(inst *Instance, tenantID string) bool {
 		return false
 	}
 	return inst.Config.TenantID == "" || inst.Config.TenantID == tenantID
+}
+
+// recordCronSkipped writes a lifecycle event when a cron could not run
+// because its sandbox was not running. The event goes to the cron's stored
+// sandbox only when that sandbox's own record belongs to the cron's tenant.
+func (m *SandboxManager) recordCronSkipped(c SandboxCron) {
+	if m.logHistory.Load() == nil && m.db == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	inst, err := m.findInstanceBySandboxIDWithDBFallback(ctx, c.SandboxID)
+	if !cronSkipTarget(inst, err, c) {
+		return
+	}
+	m.recordEvent(inst.ID, inst.Config.SessionID, inst.Config.TenantID, EventCronTrigger,
+		fmt.Sprintf("Cron '%s' skipped: sandbox not running", c.Name), map[string]interface{}{
+			"cron_id":  c.ID,
+			"schedule": c.Schedule,
+			"status":   "skipped",
+		}, nil, "sandbox not running")
+}
+
+func cronSkipTarget(inst *Instance, err error, c SandboxCron) bool {
+	return err == nil && inst != nil && inst.ID == c.SandboxID && c.TenantID != "" && inst.Config.TenantID == c.TenantID
 }
