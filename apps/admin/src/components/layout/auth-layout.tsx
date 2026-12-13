@@ -19,6 +19,39 @@ export interface AuthLayoutProps {
  * are tested outside the router's context.
  */
 export function AuthLayout({ children }: AuthLayoutProps) {
+    return (
+        <div className="grid min-h-svh bg-brand-main-950 text-brand-main-50 lg:grid-cols-2">
+            <div className="flex min-w-0 flex-col">
+                <header className="px-4 pt-5 sm:px-6 sm:pt-6">
+                    <a
+                        href="/"
+                        className="inline-flex rounded-md outline-none focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] focus-visible:ring-offset-4 focus-visible:ring-offset-brand-main-950"
+                        aria-label="Everstack home"
+                    >
+                        <EverstackLogo variant="wordmark" size="md" label="" />
+                    </a>
+                </header>
+
+                <main className="flex flex-1 items-start px-4 py-8 sm:items-center sm:px-6 sm:py-10">
+                    <div className="mx-auto grid w-full max-w-100 gap-5">{children}</div>
+                </main>
+
+                <footer className="px-4 py-5 text-center text-xs leading-5 text-brand-main-200 sm:p-6">
+                    Powered by{' '}
+                    <a
+                        href="https://everstack.ai"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-medium text-brand-main-100 underline-offset-4 hover:underline"
+                    >
+                        Everstack
+                    </a>
+                </footer>
+            </div>
+
+            <AuthArtwork />
+        </div>
+    )
 }
 
 /**

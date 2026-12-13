@@ -144,7 +144,7 @@ export function EsqlEditor({
                     }
                     if (e.key === 'Escape') onClose()
                 }}
-                className="absolute inset-0 resize-none overflow-auto whitespace-pre-wrap break-words bg-transparent px-3 py-3 font-mono text-[13px] leading-[1.7] text-transparent caret-brand-secondary-500 outline-none"
+                className="absolute inset-0 resize-none overflow-auto whitespace-pre-wrap break-words bg-transparent px-3 py-3 font-mono text-[13px] leading-[1.7] text-transparent caret-brand-main-50 outline-none"
             />
         </>
     )
@@ -159,7 +159,7 @@ export function EsqlEditor({
             >
                 <div className="grid max-h-[65dvh] overflow-auto md:grid-cols-[minmax(0,1fr)_minmax(0,340px)]">
                     <div className="min-w-0 p-4">
-                        <div className="relative h-28 rounded-lg bg-[var(--es-control-bg)] shadow-[0_0_0_1px_var(--color-brand-secondary-500)]">
+                        <div className="relative h-28 rounded-lg bg-[var(--es-control-bg)] shadow-[var(--es-focus-edge)]">
                             {editor}
                         </div>
                         <p
@@ -235,7 +235,7 @@ export function EsqlEditor({
     return (
         <div
             className={cn(
-                'absolute left-0 top-full z-30 mt-1 w-full overflow-hidden rounded border border-brand-secondary-500/50 bg-brand-main-900 shadow-xl light:bg-white',
+                'absolute left-0 top-full z-30 mt-1 w-full overflow-hidden rounded border border-[var(--es-edge-strong)] bg-brand-main-900 shadow-xl light:bg-white',
                 className,
             )}
         >

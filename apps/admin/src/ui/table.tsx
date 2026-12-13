@@ -435,7 +435,7 @@ function DataCellInner<T>({
                                     aria-label="Preview cell"
                                     title="Preview"
                                     onClick={(e) => e.stopPropagation()}
-                                    className="rounded border border-brand-main-600 bg-brand-main-800/70 p-1 text-white/45 transition-colors hover:border-brand-secondary-500/50 hover:text-brand-secondary-300 light:text-black/45"
+                                    className="rounded border border-brand-main-600 bg-brand-main-800/70 p-1 text-white/45 transition-colors hover:border-[var(--es-edge-strong)] hover:text-brand-main-50 light:text-black/45"
                                 >
                                     <Eye className="size-3" />
                                 </button>
@@ -457,7 +457,7 @@ function DataCellInner<T>({
                             aria-label={copied ? 'Copied cell value' : 'Copy cell value'}
                             title={copied ? 'Copied' : 'Copy'}
                             onClick={handleCopy}
-                            className="rounded border border-brand-main-600 bg-brand-main-800/70 p-1 text-white/45 transition-colors hover:border-brand-secondary-500/50 hover:text-brand-secondary-300 light:text-black/45"
+                            className="rounded border border-brand-main-600 bg-brand-main-800/70 p-1 text-white/45 transition-colors hover:border-[var(--es-edge-strong)] hover:text-brand-main-50 light:text-black/45"
                         >
                             {copied ? <Check className="size-3 text-success" /> : <Copy className="size-3" />}
                         </button>

@@ -33,14 +33,14 @@ import type { ConsoleNav } from './use-console-nav'
 /* ── Pieces ─────────────────────────────────────────────────────────────── */
 
 export const ROW =
-  'group flex h-8 w-full min-w-0 items-center gap-2.5 rounded-md px-2 text-left text-sm outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-brand-secondary-500/50 max-md:h-10 max-md:text-base'
+  'group flex h-8 w-full min-w-0 items-center gap-2.5 rounded-md px-2 text-left text-sm outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] max-md:h-10 max-md:text-base'
 export const ROW_IDLE =
   'text-brand-main-300 hover:bg-[var(--es-hover)] hover:text-brand-main-50 active:bg-[var(--es-press)]'
 export const ROW_ON = 'bg-[var(--es-press)] font-medium text-brand-main-50'
 export const LABEL =
   'flex h-[26px] items-center gap-2 px-2 pt-1.5 text-xs text-brand-main-400'
 export const RAIL_BTN =
-  'relative grid size-9 shrink-0 place-items-center rounded-md text-brand-main-400 outline-none transition-colors duration-150 hover:bg-[var(--es-hover)] hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-brand-secondary-500/50'
+  'relative grid size-9 shrink-0 place-items-center rounded-md text-brand-main-400 outline-none transition-colors duration-150 hover:bg-[var(--es-hover)] hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]'
 
 export function Chip({ children }: { children: ReactNode }) {
   return (
@@ -254,7 +254,7 @@ function AssistantPanel({ item }: { item: AssistantItem }) {
             <button
               type="button"
               onClick={item.dismiss}
-              className="ml-auto rounded px-1.5 py-1 text-xs text-brand-main-400 outline-none hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-brand-secondary-500/50"
+              className="ml-auto rounded px-1.5 py-1 text-xs text-brand-main-400 outline-none hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]"
             >
               Dismiss
             </button>
@@ -652,11 +652,11 @@ function AskBox({ onAsk }: { onAsk: () => void }) {
       type="button"
       onClick={onAsk}
       aria-keyshortcuts="Meta+K"
-      className="es-control mb-1.5 flex h-8 w-full shrink-0 items-center gap-2.5 rounded-md px-2 text-sm text-brand-main-400 outline-none transition-colors hover:text-brand-main-200 focus-visible:ring-2 focus-visible:ring-brand-secondary-500/50 max-md:h-10 max-md:text-base"
+      className="es-control mb-1.5 flex h-8 w-full shrink-0 items-center gap-2.5 rounded-md px-2 text-sm text-brand-main-400 outline-none transition-colors hover:text-brand-main-200 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] max-md:h-10 max-md:text-base"
     >
       <Iconify.Icon
         icon="lucide:sparkles"
-        className="size-4 shrink-0 text-brand-secondary-500"
+        className="size-4 shrink-0 text-brand-main-300"
       />
       <span className="min-w-0 flex-1 truncate text-left">Ask or go to…</span>
       <kbd className="hidden font-mono text-[11px] text-brand-main-400 md:inline">
@@ -814,7 +814,7 @@ function RailAssistant() {
             'absolute right-0.5 top-0.5 grid h-4 min-w-4 place-items-center rounded-full px-1 text-xs leading-none font-semibold',
             urgent
               ? 'bg-[var(--es-bad)] text-brand-main-950'
-              : 'bg-brand-secondary-500 text-white',
+              : 'bg-brand-main-50 text-brand-main-950',
           )}
         >
           {shown.length}
@@ -888,7 +888,7 @@ export function RailSidebar({
           type="button"
           onClick={onAsk}
           aria-keyshortcuts="Meta+K"
-          className={cn(RAIL_BTN, 'es-control text-brand-secondary-500')}
+          className={cn(RAIL_BTN, 'es-control')}
         >
           <span className="sr-only">Ask or go to</span>
           <Iconify.Icon icon="lucide:sparkles" className="size-4.5" />
