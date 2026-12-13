@@ -1,141 +1,53 @@
 ---
-title: Execution
-description: Running, triggering, and monitoring workflow executions.
+title: Publishing and execution
+description: Understand workflow drafts, published versions, triggers, recovery paths and run history.
 icon: Play
 ---
 
-This page covers how the workflow execution engine works, how to trigger workflow runs, how to monitor them in real time, and how error handling, versioning, and observability fit together.
+## Follow one execution
 
-## Execution model
+The engine starts at **Start**. Each completed step records its result and chooses an output. The workflow follows the line connected to that output. A branch can return to the same **Response** as another branch. Only the path taken has data, so check the selected path before reading a step's output.
 
-The engine processes a workflow graph in topological order. It starts with nodes that have no upstream dependencies (entry points) and works forward along the directed edges until all reachable nodes have completed.
+Use **Transform list** for operations on an array. Use **Run workflow** to repeat a published child workflow with a bounded number of parallel calls. Drawing an edge back to an earlier step creates an invalid cycle.
 
-When the DAG structure allows it, independent branches run in parallel. If two nodes have no dependency between them, the engine starts both at the same time rather than waiting for one to finish. You do not need to configure this -- parallelism is automatic wherever the graph permits it.
+## Publish a version
 
-Each node receives an `ExecutionContext` that carries:
+1. Check the draft with **Test**. Review permissions, unconfigured resources and recovery paths. A successful pinned test can still have a missing live model or endpoint.
+2. Select **Publish**. Studio flushes pending edits. The gateway checks the saved graph and connected resources before committing the new version. It does not contact external services to validate dynamic input or credentials.
+3. View the published version number in the toolbar. Later edits continue as draft changes. A trigger or child workflow reads the published version.
+4. Open **Version history**, expand an entry and choose **View version** to inspect an earlier graph. **Restore to draft** replaces the draft, including its node layout. Use **Undo** to return to the preceding draft. The published workflow stays active until you publish the restored version or withdraw it.
 
-- Variables from upstream nodes, resolved through named handles.
-- Metadata about the current execution (run ID, workflow version, trigger source).
-- Configuration values set in the node's config panel.
+If you reopen a workflow with unpublished changes, **Cancel** restores the last published graph and name. **Move to draft** withdraws the published workflow. Pause dependent triggers first if you want to avoid attempts against an unpublished target.
 
-When a node completes, its output is written to the context and becomes available to any downstream node connected to that output handle.
+## Create a trigger
 
-## Trigger types
+Open **Test → Triggers** on a published workflow. This tab manages live automations.
 
-Workflows can be triggered three ways. Each trigger type passes input data that flows into the workflow's entry nodes.
+1. Select **Add trigger**, choose the owning agent and give the trigger a unique name for that agent. Studio keeps the current workflow as the target.
+2. Select the trigger type and configure its source.
+3. Optionally map the input with a Go template. A trigger uses expressions such as `{{.trigger.name}}` and `{{.payload.id}}`. The workflow receives the resulting string as `$input`. Leave the template blank to use the incoming payload when one is present.
+4. Review the retry, timeout and concurrency limits. **Create active trigger** enables the trigger immediately for the current published version and later publications.
 
-### Webhook triggers
-
-A deployed workflow with a webhook trigger exposes an HTTP endpoint. When a POST request hits that endpoint, the engine starts a new execution with the request body as input.
-
-
-Each webhook trigger has a configurable secret for signature verification. This prevents unauthorized callers from starting workflow runs.
-
-### Cron triggers
-
-A cron trigger runs the workflow on a recurring schedule defined by a cron expression. This is useful for batch processing, periodic data enrichment, nightly report generation, or any pipeline that should run at regular intervals.
-
-Cron executions receive the current timestamp and any static input values configured on the trigger.
-
-### API triggers
-
-You can start a workflow run programmatically through the Everstack SDK or REST API. Pass input variables in the request body. The API returns a run ID that you can use to poll for status or stream events.
-
-API triggers are the right choice when your application code decides when and why to start a workflow, rather than relying on external events or schedules.
-
-See the [Workflows API](/api-reference/workflows) for endpoint details and SDK examples.
-
-## Streaming events
-
-Workflow executions emit events as they progress. You can consume these events in three places:
-
-- **Execution panel** in Studio -- real-time event stream during test runs and live executions.
-- **SDK streaming** -- subscribe to execution events programmatically when triggering via the API.
-- **Observability traces** -- full event history is recorded and viewable after execution completes.
-
-Events include:
-
-| Event | When it fires |
+| Type | Setup |
 | --- | --- |
-| `execution.started` | Workflow run begins |
-| `node.started` | A node begins processing |
-| `node.streaming` | A streaming node (LLM, Agent) emits partial output |
-| `node.completed` | A node finishes successfully |
-| `node.failed` | A node fails (before retry, if retries are configured) |
-| `node.retrying` | A node is retrying after a failure |
-| `guardrail.blocked` | A guardrail node produced a block result |
-| `execution.completed` | All nodes finished, workflow run is done |
-| `execution.failed` | The workflow run failed and cannot continue |
+| Cron | Enter five fields for minute, hour, day, month and weekday. For example, `0 9 * * 1-5` runs at 09:00 on weekdays in the chosen time zone. |
+| Webhook | Save the generated URL and one-time signing secret. Keep the secret out of prompts, variables and test exports. |
+| Event | Choose the source agent and select session end or session error. |
 
-## Error handling
+Expand a trigger to pause it, resume it after confirmation, view recent attempts or open the owning agent's automations. **Copy input to isolated test** lets you inspect a previous event before running it against your draft.
 
-Error handling is configured per node. Each node supports three settings:
+Background triggers do not inherit your signed-in request, API key or test headers. Paths that rely on authenticated workspace actions, connected MCP tools or request metadata credentials need a caller that supplies that context. Verify these requirements before scheduling a workflow.
 
-- **Retry count** -- how many times to retry on failure before giving up. Default is 0 (no retries).
-- **Retry delay** -- how long to wait between retries (fixed or exponential backoff).
-- **Fallback behavior** -- what happens when retries are exhausted:
-  - **Stop** -- the entire workflow execution fails.
-  - **Skip** -- the node is skipped and downstream nodes receive no output from it.
-  - **Route** -- execution routes to a designated error-handling branch (connect an error output handle to your fallback logic).
+## Handle failures
 
-For critical nodes, use the **Stop** fallback so failures surface immediately. For optional enrichment steps, **Skip** lets the workflow continue without the enriched data. For nodes where you want graceful degradation, **Route** gives you full control over the error path.
+For steps with error routing, enable the **Error** branch and connect it to an explicit recovery path. A typical workflow routes a failed HTTP request to a fallback response or a notification. A recovered failure remains visible in the trace. Cancellation and isolation failures stop the test. For an intentional failure use **Stop with error** and check it with **Run fails with**.
 
-When a node fails, the failure details (error message, attempt count, timing) are recorded in the execution trace. This makes debugging straightforward because you can see exactly which node failed, what input it received, and what went wrong.
+Model fallback and error routing serve different purposes. A fallback model can complete an agent's model request. The agent's Error path decides what the workflow does if that step still fails.
 
-## Execution history
+## Review runs
 
-Every workflow run is recorded. The execution history is accessible from the workflow detail page in Studio and shows:
+**Runs** shows stored executions and their step details. Check the trigger source, status, elapsed time and outputs. The latest test trace is separate and stays in the editor session. Replay uses the current graph and starts in isolation without reusing historical request headers.
 
-- Run ID and status (running, completed, failed).
-- Trigger type and source (which webhook, cron schedule, or API call started it).
-- Start time, end time, and duration.
-- Node-by-node execution timeline with individual durations.
-- Input and output payloads for each node.
+A State step stages writes until a successful normal run. A failed run or test leaves the last committed observation intact. Calls already delivered to external systems can have lasting effects. Design write operations to handle retries and repeated events safely.
 
-You can filter execution history by status, trigger type, and time range. Click any run to open its full trace.
-
-## Observability integration
-
-Every workflow execution produces a trace in the Everstack observability layer. The trace captures:
-
-- The complete execution graph with node-level timing.
-- Input and output payloads at each node boundary.
-- Token usage and cost for LLM and Agent nodes.
-- Guardrail evaluation results, including any violations.
-- Error details and retry attempts.
-
-This means workflow executions are not a black box. You can correlate a workflow run with the underlying LLM calls, function executions, and agent turns that it triggered. If an LLM node in a workflow produces an unexpected response, the trace lets you inspect the exact prompt, model parameters, and response.
-
-Traces are accessible from the execution history panel in Studio or from the main observability tab.
-
-## Versioning
-
-Workflows are versioned automatically. Every save creates a new version. This gives you a full history of changes to the workflow definition over time.
-
-Key versioning behaviors:
-
-- **Draft vs deployed** -- editing a workflow creates draft versions. Triggers (webhooks, crons) always execute the currently deployed version, not the latest draft. This means you can iterate on a workflow without affecting live traffic.
-- **Deploy** -- publishing a draft makes it the active version. All triggers switch to the new version on the next execution.
-- **Rollback** -- you can deploy any previous version to roll back a bad change. This restores the full node graph and all configuration.
-- **Comparison** -- the version history panel lets you compare two versions side by side to see what changed.
-
-## Practical patterns
-
-### Safety-wrapped LLM call
-
-Input Guardrails (pass) -> LLM -> Output Guardrails (pass) -> downstream. Both guardrail block handles route to a shared error response node.
-
-### Fan-out classification
-
-A single LLM classifies an input. A Condition node routes to different processing branches based on the classification. Each branch can have its own LLM, HTTP calls, or function executions.
-
-### Periodic enrichment pipeline
-
-A cron trigger fires hourly. An HTTP node fetches new data. A Loop node iterates over the results. Each iteration runs an LLM for summarization, then a Memory Store node persists the summary.
-
-## Related pages
-
-- [Workflow Studio Overview](/getting-started/studio/overview) -- what Studio is and when to use workflows.
-- [Node Reference](/getting-started/studio/node-reference) -- every node type and its configuration.
-- [Building Workflows](/getting-started/studio/building-workflows) -- composing nodes and connecting handles.
-- [Workflows API](/api-reference/workflows) -- programmatic workflow and execution management.
+See [testing workflows](/getting-started/studio/testing) for pins and case checks and the [node reference](/getting-started/studio/node-reference) for individual step behavior.

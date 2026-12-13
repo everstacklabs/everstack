@@ -1,5 +1,6 @@
 {
   "pages": [
+    "list-available-everstack-workflow-actions",
     "list-workflows",
     "create-workflow",
     "get-a-single-workflow-execution-by-id",
@@ -13,6 +14,7 @@
     "get-version-history-for-a-workflow",
     "get-reconstructed-workflow-state-at-a-specific-version",
     "execute-a-workflow-with-streaming-events",
-    "list-execution-history-for-a-workflow"
+    "list-execution-history-for-a-workflow",
+    "test-a-workflow-with-isolated-state-and-optional-pinned-outputs"
   ]
 }

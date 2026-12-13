@@ -10,6 +10,37 @@
     }
   ],
   "paths": {
+    "/v1/workflow-actions": {
+      "get": {
+        "summary": "List available Everstack workflow actions",
+        "operationId": "WorkflowsService_ListWorkflowActions",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1ListWorkflowActionsResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/rpcStatus"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "WorkflowsService"
+        ]
+      }
+    },
     "/v1/workflows": {
       "get": {
         "operationId": "WorkflowsService_ListWorkflows",
@@ -71,7 +102,9 @@
             }
           }
         ],
-        "tags": ["WorkflowsService"]
+        "tags": [
+          "WorkflowsService"
+        ]
       },
       "post": {
         "operationId": "WorkflowsService_CreateWorkflow",
@@ -107,7 +140,9 @@
           },
           "required": true
         },
-        "tags": ["WorkflowsService"]
+        "tags": [
+          "WorkflowsService"
+        ]
       }
     },
     "/v1/workflows/executions/{executionId}": {
@@ -154,7 +189,9 @@
             }
           }
         ],
-        "tags": ["WorkflowsService"]
+        "tags": [
+          "WorkflowsService"
+        ]
       }
     },
     "/v1/workflows/executions/{executionId}/replay": {
@@ -212,7 +249,9 @@
           },
           "required": true
         },
-        "tags": ["WorkflowsService"]
+        "tags": [
+          "WorkflowsService"
+        ]
       }
     },
     "/v1/workflows/{id}": {
@@ -258,7 +297,9 @@
             }
           }
         ],
-        "tags": ["WorkflowsService"]
+        "tags": [
+          "WorkflowsService"
+        ]
       },
       "delete": {
         "operationId": "WorkflowsService_DeleteWorkflow",
@@ -302,7 +343,9 @@
             }
           }
         ],
-        "tags": ["WorkflowsService"]
+        "tags": [
+          "WorkflowsService"
+        ]
       },
       "patch": {
         "operationId": "WorkflowsService_UpdateWorkflow",
@@ -348,7 +391,9 @@
           },
           "required": true
         },
-        "tags": ["WorkflowsService"]
+        "tags": [
+          "WorkflowsService"
+        ]
       }
     },
     "/v1/workflows/{id}/draft": {
@@ -397,7 +442,9 @@
           },
           "required": true
         },
-        "tags": ["WorkflowsService"]
+        "tags": [
+          "WorkflowsService"
+        ]
       }
     },
     "/v1/workflows/{id}/publish": {
@@ -446,7 +493,9 @@
           },
           "required": true
         },
-        "tags": ["WorkflowsService"]
+        "tags": [
+          "WorkflowsService"
+        ]
       }
     },
     "/v1/workflows/{id}/unpublish": {
@@ -495,7 +544,9 @@
           },
           "required": true
         },
-        "tags": ["WorkflowsService"]
+        "tags": [
+          "WorkflowsService"
+        ]
       }
     },
     "/v1/workflows/{id}/versions": {
@@ -543,7 +594,9 @@
             }
           }
         ],
-        "tags": ["WorkflowsService"]
+        "tags": [
+          "WorkflowsService"
+        ]
       }
     },
     "/v1/workflows/{id}/versions/{version}": {
@@ -601,7 +654,9 @@
             }
           }
         ],
-        "tags": ["WorkflowsService"]
+        "tags": [
+          "WorkflowsService"
+        ]
       }
     },
     "/v1/workflows/{workflowId}/execute": {
@@ -659,7 +714,9 @@
           },
           "required": true
         },
-        "tags": ["WorkflowsService"]
+        "tags": [
+          "WorkflowsService"
+        ]
       }
     },
     "/v1/workflows/{workflowId}/executions": {
@@ -733,7 +790,69 @@
             }
           }
         ],
-        "tags": ["WorkflowsService"]
+        "tags": [
+          "WorkflowsService"
+        ]
+      }
+    },
+    "/v1/workflows/{workflowId}/test": {
+      "post": {
+        "summary": "Test a workflow with isolated state and optional pinned outputs",
+        "operationId": "WorkflowsService_TestWorkflow",
+        "responses": {
+          "200": {
+            "description": "A successful response.(streaming responses)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "result": {
+                      "$ref": "#/components/schemas/v1ExecuteWorkflowEvent"
+                    },
+                    "error": {
+                      "$ref": "#/components/schemas/rpcStatus"
+                    }
+                  },
+                  "title": "Stream result of v1ExecuteWorkflowEvent"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/rpcStatus"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workflowId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkflowsServiceTestWorkflowBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "tags": [
+          "WorkflowsService"
+        ]
       }
     }
   },
@@ -803,9 +922,80 @@
           },
           "viewport": {
             "$ref": "#/components/schemas/v1WorkflowViewport"
+          },
+          "replaceGraph": {
+            "type": "boolean",
+            "description": "When true the caller supplies the entire canvas, including empty lists.\nOlder clients retain the partial-update behavior for omitted fields."
           }
         },
-        "description": "SaveWorkflowDraftRequest saves a workflow draft without creating a version event.\nOnly provided fields are updated (partial update)."
+        "description": "SaveWorkflowDraftRequest saves a workflow draft without creating a version event.\nOnly provided fields are updated (partial update).",
+        "example": {
+          "description": "Ready for review",
+          "replaceGraph": false
+        }
+      },
+      "WorkflowsServiceTestWorkflowBody": {
+        "type": "object",
+        "properties": {
+          "messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/v1ChatMessage"
+            }
+          },
+          "metadata": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "variables": {
+            "type": "object",
+            "description": "Run-only overrides for Start defaults."
+          },
+          "pinnedOutputs": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object"
+            },
+            "description": "By node ID."
+          },
+          "stopAfterNodeId": {
+            "type": "string",
+            "description": "Empty executes the entire path."
+          },
+          "allowExternalCalls": {
+            "type": "boolean",
+            "description": "False blocks unpinned integrations."
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/v1WorkflowNode"
+            },
+            "description": "Optional snapshot of the open editor. Otherwise use the saved draft."
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/v1WorkflowEdge"
+            }
+          },
+          "toolInputs": {
+            "type": "object",
+            "description": "For a stop target of type agentTool only. Run its upstream path and\nvalidate these model inputs without invoking the owning agent or model."
+          }
+        },
+        "description": "Interactive tests have their own RPC. An older gateway must reject a test\ninstead of silently ignoring simulation options and running live actions.",
+        "example": {
+          "messages": [
+            {
+              "role": "user",
+              "content": "Check this workflow"
+            }
+          ],
+          "allowExternalCalls": false
+        }
       },
       "WorkflowsServiceUnpublishWorkflowBody": {
         "type": "object",
@@ -859,7 +1049,9 @@
       },
       "protobufNullValue": {
         "type": "string",
-        "enum": ["NULL_VALUE"],
+        "enum": [
+          "NULL_VALUE"
+        ],
         "default": "NULL_VALUE",
         "description": "`NullValue` is a singleton enumeration to represent the null value for the\n`Value` type union.\n\nThe JSON representation for `NullValue` is JSON `null`.\n\n - NULL_VALUE: Null value."
       },
@@ -1032,6 +1224,17 @@
           }
         }
       },
+      "v1ListWorkflowActionsResponse": {
+        "type": "object",
+        "properties": {
+          "actions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/v1WorkflowAction"
+            }
+          }
+        }
+      },
       "v1ListWorkflowExecutionsResponse": {
         "type": "object",
         "properties": {
@@ -1145,6 +1348,52 @@
           }
         },
         "title": "Workflow represents a complete workflow pipeline"
+      },
+      "v1WorkflowAction": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string"
+          },
+          "method": {
+            "type": "string"
+          },
+          "inputs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/v1WorkflowActionField"
+            }
+          },
+          "outputs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/v1WorkflowActionField"
+            }
+          },
+          "permission": {
+            "type": "string"
+          }
+        }
+      },
+      "v1WorkflowActionField": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "choices": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
       },
       "v1WorkflowChangeDetail": {
         "type": "object",
@@ -1287,7 +1536,7 @@
           },
           "type": {
             "type": "string",
-            "title": "start, auth, rateLimiter, cache, router, loadBalancer, inputGuardrails, outputGuardrails, provider, function, httpRequest, webhook, ifElse, response, agent"
+            "title": "Studio node registry key"
           },
           "label": {
             "type": "string"
@@ -1362,6 +1611,10 @@
           "zoom": {
             "type": "number",
             "format": "double"
+          },
+          "nodeDesign": {
+            "type": "string",
+            "description": "Rendering and port orientation for these saved positions. Empty uses the\noriginal vertical orientation. Does not change execution or bindings."
           }
         },
         "title": "WorkflowViewport represents the canvas viewport state"
