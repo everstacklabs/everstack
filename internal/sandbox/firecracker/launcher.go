@@ -124,6 +124,8 @@ type launchResult struct {
 	// is os.FindProcess(MainPID) — visible because hostPID=true,
 	// but NOT a child of fcagent; signals work, Wait() does not.
 	Process *os.Process
+	// The direct launcher owns cmd.Wait. Teardown joins that reaper.
+	procDone <-chan struct{}
 
 	// ScopeName is non-empty only on the supervisor path. Stored
 	// on MicroVM.ScopeName so Destroy knows whether to call
@@ -265,7 +267,8 @@ func launchViaDirectExec(cfg FirecrackerConfig, opts LaunchOptions) (*launchResu
 	// which already lives on LaunchOptions.
 	_ = cfg
 	return &launchResult{
-		Process: cmd.Process,
+		Process:  cmd.Process,
+		procDone: waitDone,
 		killAndReap: func() {
 			_ = cmd.Process.Kill()
 			// The wait goroutine above is the single reaper; block
@@ -292,9 +295,13 @@ func stopVMProcess(ctx context.Context, vm *MicroVM) {
 	}
 	if vm.Process != nil {
 		_ = vm.Process.Kill()
-		// Wait only works for processes we forked; harmless to
-		// call but it'll return an error for inherited PIDs.
-		// Best-effort.
+		if vm.procDone != nil {
+			// Calling Process.Wait here races cmd.Wait for the exit status.
+			// Join the launcher before the caller removes the console directory.
+			<-vm.procDone
+			return
+		}
+		// Reattached processes have no local launcher goroutine.
 		_, _ = vm.Process.Wait()
 	}
 }

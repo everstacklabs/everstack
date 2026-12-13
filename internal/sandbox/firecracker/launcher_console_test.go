@@ -2,10 +2,72 @@ package firecracker
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
+
+func TestDirectStopJoinsLauncherReaper(t *testing.T) {
+	cmd := exec.Command("sleep", "60")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer cmd.Process.Kill()
+	reaped := make(chan struct{})
+	vm := &MicroVM{Process: cmd.Process, procDone: reaped}
+	returned := make(chan struct{})
+	go func() {
+		defer close(returned)
+		stopVMProcess(t.Context(), vm)
+	}()
+	// Delay completion after the launcher collects the child. The destroyer
+	// cannot remove console.log until the launcher has recorded the exit.
+	err := cmd.Wait()
+	if err == nil || cmd.ProcessState == nil || cmd.ProcessState.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+		close(reaped)
+		t.Fatalf("launcher lost the exit status: %v", err)
+	}
+	select {
+	case <-returned:
+		t.Error("stop returned before the launcher finished")
+	case <-time.After(20 * time.Millisecond):
+	}
+	close(reaped)
+	select {
+	case <-returned:
+	case <-time.After(2 * time.Second):
+		t.Fatal("stop did not join the launcher")
+	}
+	stopVMProcess(t.Context(), vm)
+}
+
+func TestDirectLauncherSignalsCompletion(t *testing.T) {
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skip("shell fixture unavailable")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "vmm")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\nexec sleep 30\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	launch, err := launchViaDirectExec(FirecrackerConfig{}, LaunchOptions{BinaryPath: path, WorkDir: dir, SandboxID: "fixture"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer launch.killAndReap()
+	if launch.procDone == nil {
+		t.Fatal("no completion signal for the direct process")
+	}
+	stopVMProcess(t.Context(), &MicroVM{Process: launch.Process, procDone: launch.procDone})
+	select {
+	case <-launch.procDone:
+	default:
+		t.Fatal("teardown raced the direct process monitor")
+	}
+}
 
 func TestReadConsoleTail(t *testing.T) {
 	dir := t.TempDir()

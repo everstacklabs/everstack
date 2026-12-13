@@ -26,6 +26,7 @@ type MicroVM struct {
 	ID         string
 	SocketPath string // Unix socket for Firecracker API
 	Process    *os.Process
+	procDone   <-chan struct{}
 	VsockPath  string // Unix socket for vsock host-side
 	RootfsPath string // Copy-on-write overlay of base rootfs
 	Status     sandbox.Status
@@ -444,6 +445,7 @@ func createVMFromRootfs(parentCtx context.Context, cfg FirecrackerConfig, id str
 		ID:         id,
 		SocketPath: socketPath,
 		Process:    launch.Process,
+		procDone:   launch.procDone,
 		ScopeName:  launch.ScopeName,
 		VsockPath:  vsockPath,
 		RootfsPath: rootfsPath,
