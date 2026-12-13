@@ -2,7 +2,7 @@ package sandbox
 
 import (
 	"context"
-	"github.com/everstacklabs/everstack/internal/lib/pgscratch"
+	"maps"
 	"math"
 	"os"
 	"testing"
@@ -10,7 +10,30 @@ import (
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/jmoiron/sqlx"
+
+	"github.com/everstacklabs/everstack/internal/lib/pgscratch"
+	"github.com/everstacklabs/everstack/pkg/plans"
 )
+
+func TestPublishedSandboxPricesMatchGateway(t *testing.T) {
+	config, err := plans.Embedded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	card := config.SandboxComputePricing
+	p := DefaultGlobalSandboxConfig().Pricing
+	if card == nil || card.Currency != p.Currency || card.CPUPerVCPUHour != p.CPUPerHourUSD ||
+		card.MemoryPerGiBHour != p.MemoryGBPerHourUSD || card.DiskPerGiBHour != p.DiskGBPerHourUSD ||
+		card.PlatformPerSandboxHour != p.PlatformFeePerHourUSD || card.IncludedDiskGiB != p.IncludedDiskGiB ||
+		card.DiskTier2ThresholdGiB != p.DiskTier2ThresholdGiB || card.DiskTier2Multiplier != p.DiskTier2Multiplier ||
+		!maps.Equal(card.TierMultipliers, p.TierMultipliers) {
+		t.Fatalf("published prices %+v differ from gateway defaults %+v", card, p)
+	}
+	if math.Abs(card.DiskPerGiBSecond*3600-card.DiskPerGiBHour) > 1e-12 ||
+		math.Abs(card.MemoryPerGiBSecond*3600-card.MemoryPerGiBHour) > 1e-12 {
+		t.Fatal("published hourly and per-second rates disagree")
+	}
+}
 
 func TestComputeSandboxCost(t *testing.T) {
 	cfg := InstanceConfig{

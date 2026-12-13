@@ -271,18 +271,19 @@ type SiteDeliveryAllowance struct {
 
 // SandboxComputePricing contains the canonical sandbox compute and storage rates.
 type SandboxComputePricing struct {
-	Currency               string        `json:"currency"`
-	StarterCreditUSD       float64       `json:"starter_credit_usd"`
-	CPUPerVCPUHour         float64       `json:"cpu_per_vcpu_hour"`
-	MemoryPerGiBSecond     float64       `json:"memory_per_gib_second"`
-	MemoryPerGiBHour       float64       `json:"memory_per_gib_hour"`
-	DiskPerGiBSecond       float64       `json:"disk_per_gib_second"`
-	DiskPerGiBHour         float64       `json:"disk_per_gib_hour"`
-	PlatformPerSandboxHour float64       `json:"platform_per_sandbox_hour"`
-	IncludedDiskGiB        float64       `json:"included_disk_gib"`
-	DiskTier2ThresholdGiB  float64       `json:"disk_tier2_threshold_gib"`
-	DiskTier2Multiplier    float64       `json:"disk_tier2_multiplier"`
-	Sizes                  []SandboxSize `json:"sizes"`
+	Currency               string             `json:"currency"`
+	StarterCreditUSD       float64            `json:"starter_credit_usd"`
+	CPUPerVCPUHour         float64            `json:"cpu_per_vcpu_hour"`
+	MemoryPerGiBSecond     float64            `json:"memory_per_gib_second"`
+	MemoryPerGiBHour       float64            `json:"memory_per_gib_hour"`
+	DiskPerGiBSecond       float64            `json:"disk_per_gib_second"`
+	DiskPerGiBHour         float64            `json:"disk_per_gib_hour"`
+	PlatformPerSandboxHour float64            `json:"platform_per_sandbox_hour"`
+	IncludedDiskGiB        float64            `json:"included_disk_gib"`
+	DiskTier2ThresholdGiB  float64            `json:"disk_tier2_threshold_gib"`
+	DiskTier2Multiplier    float64            `json:"disk_tier2_multiplier"`
+	TierMultipliers        map[string]float64 `json:"tier_multipliers"`
+	Sizes                  []SandboxSize      `json:"sizes"`
 }
 
 // SandboxSize is one supported CPU/memory shape. Customer-facing estimates
