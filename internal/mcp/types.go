@@ -101,6 +101,14 @@ type ToolInfo struct {
 	Annotations map[string]interface{} `json:"annotations,omitempty"`
 }
 
+// ConfigurableTool is the dashboard view of a tool, before per-tool overrides
+// and key permissions are applied. These flags are never sent by tools/list.
+type ConfigurableTool struct {
+	ToolInfo
+	RequiresWriteTools bool `json:"requires_write_tools,omitempty"`
+	RequiresFullKey    bool `json:"requires_full_key,omitempty"`
+}
+
 // ToolListResult is the result of tools/list.
 type ToolListResult struct {
 	Tools      []ToolInfo `json:"tools"`

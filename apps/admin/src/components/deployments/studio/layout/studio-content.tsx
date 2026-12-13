@@ -12,9 +12,9 @@ export function StudioContent() {
     return (
         <ReactFlowProvider>
             <ReactFlowInstanceContext.Provider value={reactFlowInstance}>
-                <div className="flex flex-1 overflow-hidden">
+                <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
                     <NodePalette />
-                    <div className="relative flex-1">
+                    <div className="relative min-w-0 flex-1">
                         <StudioCanvas />
                         <NodeConfigPanel />
                     </div>

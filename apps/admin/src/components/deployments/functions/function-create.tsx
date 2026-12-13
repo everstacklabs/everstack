@@ -90,11 +90,11 @@ export function FunctionCreate({
           Discard
         </button>
       </div>
-      <div className="grid lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
-        <div className="min-w-0 px-4 py-2 lg:border-r lg:border-[var(--es-edge)]">
+      <div className="grid @min-[64rem]/functions:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
+        <div className="@container/function-form min-w-0 px-4 py-2 @min-[64rem]/functions:border-r @min-[64rem]/functions:border-[var(--es-edge)]">
           <DraftForm draft={draft} onChange={setDraft} creating codeAvailable={codeAvailable} />
         </div>
-        <div className="min-w-0 space-y-3 border-t border-[var(--es-edge)] px-4 py-4 lg:border-t-0">
+        <div className="min-w-0 space-y-3 border-t border-[var(--es-edge)] px-4 py-4 @min-[64rem]/functions:border-t-0">
           <div className="flex items-center justify-between gap-3">
             <h3 className="text-[13px] font-medium text-brand-main-50">Try it</h3>
             <span className="text-xs text-brand-main-400">One field for each input you define</span>

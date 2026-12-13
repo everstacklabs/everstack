@@ -1,6 +1,7 @@
 package interop
 
 import (
+	"context"
 	"encoding/json"
 	"mime"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	"github.com/everstacklabs/everstack/internal/mcp"
 	"github.com/everstacklabs/everstack/internal/retention"
 )
 
@@ -19,13 +21,18 @@ type Router interface {
 	HandleFunc(path string, f http.HandlerFunc)
 }
 
-// Handlers serves the interop admin control plane under /v1/interop/*. These are
+type MCPCatalog interface {
+	ConfigurableTools(context.Context, string) ([]mcp.ConfigurableTool, error)
+}
+
+// Handlers serves the interop admin control plane under /api/interop/*. These are
 // first-party (admin UI) endpoints: tenant is resolved from the request context
 // (set by the standard admin auth/tenant middleware), and every handler fails
 // closed if no tenant is present. There is deliberately NO single-tenant
 // fallback - these settings gate externally reachable surfaces.
 type Handlers struct {
 	store      *Store
+	catalog    MCPCatalog
 	runs       *RunService
 	sharedMode bool // true in managed cloud (multi-tenant); false self-hosted
 	adkCapable bool // true when the ADK runtime is constructed (sandbox backend present)
@@ -37,6 +44,12 @@ type Handlers struct {
 // sandbox backend exists).
 func NewHandlers(store *Store, sharedMode bool, adkCapable bool) *Handlers {
 	return &Handlers{store: store, runs: NewRunService(store), sharedMode: sharedMode, adkCapable: adkCapable}
+}
+
+// WithMCPCatalog uses the same provider as the instance's /mcp endpoint.
+func (h *Handlers) WithMCPCatalog(catalog MCPCatalog) *Handlers {
+	h.catalog = catalog
+	return h
 }
 
 // Mount registers the admin routes.
@@ -167,7 +180,22 @@ func (h *Handlers) toolSettings(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"failed to list tool settings"}`, http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{"tools": m})
+	// Keep tools as the sparse overrides map for existing dashboard clients.
+	response := map[string]any{"tools": m}
+	if h.catalog != nil {
+		catalog, err := h.catalog.ConfigurableTools(r.Context(), tenant)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to load MCP tools"})
+			return
+		}
+		response["catalog"] = catalog
+		// An unknown write gate must not look like a default-on tool. Other
+		// tools can still be managed while the rollout state is unavailable.
+		if enabled, err := h.store.readWriteToolsEnabled(r.Context(), tenant, m); err == nil {
+			response["write_tools_enabled"] = enabled
+		}
+	}
+	writeJSON(w, http.StatusOK, response)
 }
 
 func (h *Handlers) toolSet(w http.ResponseWriter, r *http.Request) {

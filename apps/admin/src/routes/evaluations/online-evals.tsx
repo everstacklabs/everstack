@@ -18,7 +18,7 @@ import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { Button, Slider, toast } from '@everstack/ui/components'
 import { ui } from '@everstack/ui'
 import { SkelRows } from '@everstack/ui/rows'
-import { Pause, Play, Trash2, Zap } from 'lucide-react'
+import { Pause, Play, Trash2, Zap, Activity, Search as SearchIcon, ClipboardCheck } from 'lucide-react'
 import { usePermissions } from '@/hooks/auth'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
@@ -101,7 +101,7 @@ function OnlineEvalsPageContent() {
   const { can } = usePermissions()
   const canCreate = can('resource:create')
   const { data: rules, isLoading, error, refetch } = useSamplingEvalRules()
-  const { data: scoreConfigs } = useScoreConfigs()
+  const { data: scoreConfigs, isLoading: loadingScorers, isError: scorersFailed } = useScoreConfigs()
   const createMutation = useCreateSamplingEvalRule()
   const updateMutation = useUpdateSamplingEvalRule()
   const deleteMutation = useDeleteSamplingEvalRule()
@@ -344,7 +344,7 @@ function OnlineEvalsPageContent() {
         <FeatureGatedError featureKey={FeatureKey.EVALUATIONS} featureName="Rules" error={error} onRetry={refetch} />
       ) : allRules.length === 0 ? (
         <ListEmpty
-          icon="lucide:activity"
+          icon={Activity}
           title="No online eval rules yet"
         >
           Sample a slice of live traces and run your scorers on them automatically, so quality trends show up where
@@ -352,7 +352,7 @@ function OnlineEvalsPageContent() {
         </ListEmpty>
       ) : filtered.length === 0 ? (
         <ListEmpty
-          icon="lucide:search"
+          icon={SearchIcon}
           title="No rules match"
           action={
             <Button variant="outline" onClick={() => update({ search: undefined, view: undefined })}>
@@ -439,11 +439,15 @@ function OnlineEvalsPageContent() {
                   <EvaluationInlineAction>{`${selectedScorers.length} selected`}</EvaluationInlineAction>
                 }
               >
-                <div className={`${evaluationPanelClass} max-h-40 space-y-1 overflow-y-auto p-3`}>
-                  {!scoreConfigs || scoreConfigs.length === 0 ? (
-                    <p className="text-sm text-brand-main-400">
-                      No score configs available. Create some first.
-                    </p>
+                <div className={`${evaluationPanelClass} max-h-56 space-y-1 overflow-y-auto p-3`}>
+                  {loadingScorers ? (
+                  <p role="status" className="p-3 text-sm text-brand-main-400">Loading scorers…</p>
+                ) : scorersFailed ? (
+                  <p role="alert" className="p-3 text-sm text-danger">Could not load scorers.</p>
+                ) : !scoreConfigs?.length ? (
+                    <ListEmpty compact icon={ClipboardCheck} title="No scorers">
+                      Create a scorer to evaluate incoming traces.
+                    </ListEmpty>
                   ) : (
                     scoreConfigs.map((scoreConfig: any) => (
                       <label

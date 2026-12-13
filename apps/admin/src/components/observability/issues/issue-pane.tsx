@@ -8,6 +8,7 @@
  * view controls; the pane takes the resolved window and never resolves one
  * of its own.
  */
+import { SearchX } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { ui } from '@everstack/ui'
@@ -190,7 +191,7 @@ export function IssuePane({
             )}
             {view === 'unknown' && (
               <IssuesPageState
-                icon="lucide:search-x"
+                icon={SearchX}
                 title="Issue not found"
                 body={`There are no events or triage history for this issue in ${rangeWords(context.range)}. Events are kept for 30 days.`}
               >

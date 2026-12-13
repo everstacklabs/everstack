@@ -165,6 +165,7 @@ func (s *Server) HandleRestoreFromArchive(w http.ResponseWriter, r *http.Request
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
 		"id":              row.ID,
 		"lifecycle_state": sandbox.PublicLifecycleState(row.LifecycleState, sandbox.Status(row.Status)),
+		"runtime_state":   sandbox.RuntimeState(row.LifecycleState, sandbox.Status(row.Status)),
 		"status":          row.Status,
 		"message":         "Restore requested; reconciler will converge archived to restoring to running",
 	})
@@ -276,6 +277,7 @@ func (s *Server) HandleRecoverSandbox(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
 		"id":              row.ID,
 		"lifecycle_state": row.LifecycleState,
+		"runtime_state":   sandbox.RuntimeState(row.LifecycleState, sandbox.Status(row.Status)),
 		"status":          row.Status,
 		"desired_state":   row.DesiredState,
 		"message":         "Recover requested; reconciler will re-converge toward the desired state",
@@ -319,6 +321,7 @@ func lifecycleInstanceToProto(inst *sandboxcp.LifecycleInstance) *agentspb.Sandb
 		CreatedAt:      timestamppb.New(inst.CreatedAt),
 		Name:           inst.Name,
 		LifecycleState: sandbox.PublicLifecycleState(inst.LifecycleState, sandbox.Status(inst.Status)),
+		RuntimeState:   sandbox.RuntimeState(inst.LifecycleState, sandbox.Status(inst.Status)),
 		AgentHealthy:   inst.AgentHealthy,
 	}
 	if !inst.ExpiresAt.IsZero() {

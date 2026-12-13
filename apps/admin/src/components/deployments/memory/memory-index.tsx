@@ -1,3 +1,4 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { PageSummary } from '@/components/layout/shell/page-summary'
 import { RelativeTime } from '@everstack/admin-core'
 import { TABLE_HEADER_BAND, TABLE_HEADER_CELL } from '@/ui/table-styles'
@@ -11,7 +12,7 @@ import { useMemo, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { ui } from '@everstack/ui'
 import { RuleIcon, SkelBlock, SkelLine } from '@everstack/ui/rows'
-import { ChevronRight, Link2, Plus, TriangleAlert, Unlink } from 'lucide-react'
+import { ChevronRight, Link2, Plus, TriangleAlert, Unlink, Database, SearchX } from 'lucide-react'
 import { cn } from '@everstack/utils/functions/cn'
 import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { PrimaryAction, ToolbarSearch } from '@/components/layout/shell/toolbar-controls'
@@ -237,25 +238,28 @@ function FirstUse({ agentNames }: { agentNames: string[] }) {
         },
     ]
     return (
-        <section className="px-4 py-6">
-            <h2 className="text-[15px] font-medium text-brand-main-50">Nothing stored yet</h2>
-            <p className="mt-1 max-w-xl text-[13px] text-brand-main-300">
-                A collection holds documents your agents can search by meaning. Attach one to an agent and the closest passages are
-                handed to it before every reply.
-            </p>
-            <ol className="mt-4 divide-y divide-[var(--es-edge)] border-y border-[var(--es-edge)]">
-                {steps.map((s, i) => (
-                    <li key={s.title} className="flex flex-wrap items-center gap-3 py-2.5">
-                        <span className="grid size-5 shrink-0 place-items-center rounded-full text-[11px] text-brand-main-300 shadow-[inset_0_0_0_1px_var(--es-edge-strong)]">
-                            {i + 1}
-                        </span>
-                        <div className="min-w-0 flex-1">
-                            <p className={cn('text-[13px]', i === 0 ? 'font-medium text-brand-main-50' : 'text-brand-main-200')}>{s.title}</p>
-                            <p className="text-xs text-brand-main-400">{s.detail}</p>
-                        </div>
-                    </li>
-                ))}
-            </ol>
+        <section className="px-4 pb-6">
+            <ListEmpty icon={Database} title="No collections">
+                Create a collection to store documents your agents can search by meaning.
+            </ListEmpty>
+            <details className="mx-auto max-w-xl">
+                <summary className="cursor-pointer text-center text-[13px] text-brand-main-200 hover:text-brand-main-50">
+                    How to give an agent access to documents
+                </summary>
+                <ol className="mt-4 divide-y divide-[var(--es-edge)] border-y border-[var(--es-edge)] wrap-anywhere">
+                    {steps.map((s, i) => (
+                        <li key={s.title} className="flex flex-wrap items-center gap-3 py-2.5">
+                            <span className="grid size-5 shrink-0 place-items-center rounded-full text-[11px] text-brand-main-300 shadow-[inset_0_0_0_1px_var(--es-edge-strong)]">
+                                {i + 1}
+                            </span>
+                            <div className="min-w-0 flex-1">
+                                <p className={cn('text-[13px]', i === 0 ? 'font-medium text-brand-main-50' : 'text-brand-main-200')}>{s.title}</p>
+                                <p className="text-xs text-brand-main-400">{s.detail}</p>
+                            </div>
+                        </li>
+                    ))}
+                </ol>
+            </details>
         </section>
     )
 }
@@ -266,12 +270,9 @@ function matches(c: MemoryCollection, q: string) {
 
 function NoMatch({ onClear }: { onClear: () => void }) {
     return (
-        <div className="px-4 py-10 text-center">
-            <p className="text-[13px] text-brand-main-200">No collections match this search.</p>
-            <Button variant="outline" className={cn(ACTION, 'mt-3')} onClick={onClear}>
-                Clear search
-            </Button>
-        </div>
+        <ListEmpty icon={SearchX} title="No matching collections" action={<Button variant="outline" className={ACTION} onClick={onClear}>Clear search</Button>}>
+            Try another name or clear your search.
+        </ListEmpty>
     )
 }
 

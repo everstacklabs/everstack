@@ -7,7 +7,8 @@ import { useEvalRuns } from '@/hooks/evaluations/use-evals'
 import { useDatasets } from '@/hooks/evaluations/use-datasets'
 import { useScoreConfigs } from '@/hooks/evaluations/use-score-configs'
 import { Button } from '@everstack/ui/components'
-import { RuleIcon, SkelLine, SkelRows } from '@everstack/ui/rows'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { SkelLine, SkelRows } from '@everstack/ui/rows'
 import { RelativeTime } from '@everstack/admin-core'
 import {
   Activity,
@@ -17,6 +18,7 @@ import {
   Clock,
   Database,
   Flag,
+  FlaskConical,
   Hash,
   ListTodo,
   Play,
@@ -181,15 +183,10 @@ function GuidedStart({
 
   return (
     <div className="flex flex-col gap-4 px-4 py-4 pb-10">
-      <div className={`flex items-start gap-3 ${enterClass}`} style={enterDelay(0)}>
-        <RuleIcon icon="lucide:flask-conical" className="size-9 shrink-0 rounded-lg" />
-        <div className="min-w-0">
-          <h2 className="text-[15px] font-medium text-brand-main-50">Run your first eval</h2>
-          <p className="mt-0.5 max-w-2xl text-xs leading-relaxed text-brand-main-300">
-            Evaluations grade your models and agents against a fixed dataset so you can see quality change over time.
-            Three steps to your first result.
-          </p>
-        </div>
+      <div className={enterClass} style={enterDelay(0)}>
+        <ListEmpty icon={FlaskConical} title="Run your first eval">
+          Evaluate models and agents against a fixed dataset to see how quality changes over time.
+        </ListEmpty>
       </div>
 
       <div className={`${cardClass} ${enterClass}`} style={enterDelay(1)}>
@@ -198,7 +195,7 @@ function GuidedStart({
           return (
             <div
               key={step.key}
-              className={`flex items-start gap-4 px-4 py-4 ${index > 0 ? 'border-t border-[var(--es-edge)]' : ''}`}
+              className={`grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-4 gap-y-2 px-4 py-4 sm:grid-cols-[auto_minmax(0,1fr)_auto] ${index > 0 ? 'border-t border-[var(--es-edge)]' : ''}`}
             >
               <div
                 className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-xs font-medium ${
@@ -218,7 +215,7 @@ function GuidedStart({
                 </div>
                 <p className="mt-1 text-xs leading-relaxed text-brand-main-300">{step.description}</p>
               </div>
-              <div className="shrink-0 pt-0.5">
+              <div className="col-start-2 pt-0.5 sm:col-start-auto">
                 {step.done ? (
                   <Button variant="outline" size="sm" className="h-7" onClick={step.onClick}>
                     View

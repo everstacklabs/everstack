@@ -1,3 +1,4 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import { replayBlock } from '@/lib/replay-privacy'
 import {
@@ -25,6 +26,8 @@ import {
   Workflow,
   Plus,
   Download,
+  Wrench,
+  GitFork,
 } from 'lucide-react'
 import {
   AgentMode,
@@ -5234,21 +5237,21 @@ export function SessionTimeline({
 
                   {activityPanelTab === 'tools' &&
                     activitySummary.tools.length === 0 && (
-                      <div className="px-3 py-6 text-center text-sm text-brand-main-400">
-                        No tool calls yet
-                      </div>
+                      <ListEmpty compact icon={Wrench} title="No tool calls">
+                        Tool calls appear here as the agent uses them.
+                      </ListEmpty>
                     )}
                   {activityPanelTab === 'sandbox' &&
                     activitySummary.sandbox.length === 0 && (
-                      <div className="px-3 py-6 text-center text-sm text-brand-main-400">
-                        No sandbox operations yet
-                      </div>
+                      <ListEmpty compact icon={Terminal} title="No sandbox operations">
+                        Commands and file changes appear here.
+                      </ListEmpty>
                     )}
                   {activityPanelTab === 'spawns' &&
                     activitySummary.spawns.length === 0 && (
-                      <div className="px-3 py-6 text-center text-sm text-brand-main-400">
-                        No sub-agent activity yet
-                      </div>
+                      <ListEmpty compact icon={GitFork} title="No sub-agent activity">
+                        Child runs appear here when the agent delegates work.
+                      </ListEmpty>
                     )}
                 </div>
               </SheetBody>
@@ -5275,10 +5278,9 @@ export function SessionTimeline({
               </SheetHeader>
               <SheetBody ref={sandboxSheetRef} className="py-4">
                 {sandboxToolCalls.length === 0 ? (
-                  <div className="flex flex-col items-center justify-center py-16 text-brand-main-400">
-                    <Terminal className="mb-3 size-6 text-brand-main-450" />
-                    <p className="text-sm">No sandbox operations yet</p>
-                  </div>
+                  <ListEmpty compact icon={Terminal} title="No sandbox operations">
+                    Commands and file changes appear here.
+                  </ListEmpty>
                 ) : (
                   <div className="space-y-3">
                     {sandboxToolCalls.map((tc, i) => {

@@ -25,7 +25,7 @@ export const evaluationTextareaClass =
   'min-h-24 border-brand-main-600 bg-brand-main-900/60 text-sm text-brand-main-50 placeholder:text-brand-main-400 focus-visible:border-brand-main-300 focus-visible:ring-[var(--es-focus)] focus-visible:ring-[1px] light:bg-white'
 
 export const evaluationSelectTriggerClass =
-  'h-9 w-full border-brand-main-600 bg-brand-main-900/60 text-sm text-brand-main-100 light:bg-white'
+  'h-9 min-w-0 w-full max-w-full border-brand-main-600 bg-brand-main-900/60 text-sm text-brand-main-100 light:bg-white'
 
 export const evaluationSelectContentClass =
   'border-brand-main-600 bg-brand-main-900 text-brand-main-100 light:bg-white'
@@ -52,8 +52,8 @@ export function EvaluationField({
   className,
 }: EvaluationFieldProps) {
   return (
-    <div className={cn('space-y-2', className)}>
-      <div className="flex min-h-5 items-center justify-between gap-3">
+    <div className={cn('min-w-0 space-y-2', className)}>
+      <div className="flex min-h-5 flex-wrap items-center justify-between gap-x-3 gap-y-1">
         <Label
           htmlFor={htmlFor}
           className="text-sm font-normal text-brand-main-50"
@@ -81,7 +81,7 @@ export function EvaluationInlineAction({
       type="button"
       variant="link"
       onClick={onClick}
-      className="h-auto shrink-0 p-0 text-xs font-normal text-brand-main-100 underline decoration-dashed decoration-[var(--es-edge-strong)] underline-offset-4 hover:text-brand-main-50"
+      className="h-auto max-w-full whitespace-normal p-0 text-xs font-normal text-brand-main-100 underline decoration-dashed decoration-[var(--es-edge-strong)] underline-offset-4 hover:text-brand-main-50"
     >
       {children}
     </Button>

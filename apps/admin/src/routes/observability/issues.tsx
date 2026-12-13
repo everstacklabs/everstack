@@ -1,3 +1,4 @@
+import { Bug, FilterX } from 'lucide-react'
 import { replayMask } from '@/lib/replay-privacy'
 import { FloatingPanelContent } from '@/components/layout/shell/floating-panel'
 import { startTransition, useCallback, useEffect, useMemo, useRef } from 'react'
@@ -184,7 +185,7 @@ function IssuesPage() {
     if (view === 'no-issues') {
       return (
         <IssuesPageState
-          icon="lucide:bug"
+          icon={Bug}
           title={`No issues in ${rangeLabel(search.range)}`}
           body="Issues group recurring failures by error signature, so one incident becomes one line you can triage. They appear on their own when gateway calls, agents or your SDK report errors."
         >
@@ -206,7 +207,7 @@ function IssuesPage() {
           : `No ${search.status === 'all' ? '' : `${statusName} `}issue in this window matches these filters.`
         : `There are no ${statusName} issues in this window, out of ${formatTotal(inWindow, truncated)} in total.`
       return (
-        <IssuesPageState icon="lucide:filter-x" title="No issues match these filters" body={message}>
+        <IssuesPageState icon={FilterX} title="No issues match these filters" body={message}>
           {filtered ? (
             <Button variant="outline" size="sm" className="h-8" onClick={() => filter(CLEARED_FILTERS)}>
               Clear filters

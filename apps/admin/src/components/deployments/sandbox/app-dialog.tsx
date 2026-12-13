@@ -1,5 +1,4 @@
 import { useState, type ReactNode } from 'react'
-import { SelectionCard } from '@/components/common/selection-card'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowUpRight,
@@ -23,8 +22,9 @@ import {
   type Release,
 } from '@/server/sandbox-app'
 import { replayBlock } from '@/lib/replay-privacy'
+import { Segmented } from '@everstack/ui/rows'
 import { useActiveInstance, useSandboxContext } from './sandbox-context'
-import { isSandboxRunning } from './lifecycle'
+import { isSandboxRunning, sandboxPhase } from './lifecycle'
 import { useDetectedPorts } from './ports-tab'
 
 const { Dialog, DialogContent, DialogTitle, DialogDescription, Input } = ui
@@ -48,9 +48,9 @@ export function DeployAppDialog({ sandboxId }: { sandboxId: string }) {
   if (!instance || !canEdit || !capability.data) return null
   return (
     <>
-      <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
-        <Rocket className="size-3.5" />
-        Deploy
+      <Button size="sm" variant="outline" aria-label="Deploy" onClick={() => setOpen(true)}>
+        <Rocket aria-hidden className="size-3.5" />
+        <span className="max-sm:hidden">Deploy</span>
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="max-h-[90dvh] w-[min(620px,calc(100vw-2rem))] overflow-y-auto">
@@ -155,6 +155,7 @@ function AppPanel({
             {ready != null && <span className="ml-auto">{ready} ready</span>}
           </div>
           <a
+            {...replayBlock}
             href={app.url}
             target="_blank"
             rel="noopener noreferrer"
@@ -471,7 +472,7 @@ function LaunchForm({
       s.id !== id &&
       !s.agentId &&
       !s.persistent &&
-      ['running', 'sleeping'].includes(s.lifecycleState || s.status),
+      (isSandboxRunning(s) || sandboxPhase(s) === 'sleeping'),
   )
   function submit(data: FormData) {
     const field = (name: string) => String(data.get(name) ?? '').trim()
@@ -507,30 +508,19 @@ function LaunchForm({
         if (confirmed) submit(new FormData(e.currentTarget))
       }}
     >
-      <fieldset className="space-y-4" disabled={busy}>
-        <div
-          className={
-            'grid gap-2 ' + (app.active_release ? 'grid-cols-2' : 'grid-cols-3')
-          }
-        >
-          {sources
+      <fieldset className="min-w-0 space-y-4" disabled={busy}>
+        <Segmented
+          label="App source"
+          value={source}
+          disabled={busy}
+          options={sources
             .filter((s) => !app.active_release || s.id !== 'port')
-            .map(({ id, title, icon: Icon }) => (
-              <SelectionCard
-                className="flex flex-col items-center gap-1.5 rounded-lg p-3 text-xs text-brand-main-50 sm:flex-row sm:justify-center"
-                idleClassName="border-[var(--es-edge)] text-brand-main-300 hover:bg-[var(--es-hover)]"
-                key={id}
-                selected={source === id}
-                onClick={() => {
-                  setSource(id)
-                  confirm(false)
-                }}
-              >
-                <Icon className="size-4" />
-                {title}
-              </SelectionCard>
-            ))}
-        </div>
+            .map(({ id, title, icon: Icon }) => ({ value: id, label: title, icon: <Icon aria-hidden /> }))}
+          onChange={(id) => {
+            setSource(id)
+            confirm(false)
+          }}
+        />
         {git && (
           <div className="grid gap-3 sm:grid-cols-[2fr_1fr]">
             <Field title="Public GitHub repository">

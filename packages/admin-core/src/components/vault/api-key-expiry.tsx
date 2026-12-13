@@ -1,9 +1,9 @@
+import { Segmented } from "@everstack/ui/rows";
 import { formatRelativeTime } from "@everstack/utils/functions/datetime";
 import { useState } from "react";
 import { CalendarDays } from "@everstack/ui";
 import { ui } from "@everstack/ui";
 import { cn } from "@everstack/utils/functions/cn";
-import { onRadioGroupKeyDown } from "./api-key-permissions";
 
 const {
   Button,
@@ -144,43 +144,21 @@ export function ExpirationPicker({
   const at = expiryDate(value);
   return (
     <div className="space-y-2">
-      <div
-        role="radiogroup"
-        aria-label="Expiration"
-        onKeyDown={onRadioGroupKeyDown}
-        className="grid grid-cols-3 rounded border border-brand-main-600 bg-brand-main-950/70 p-0.5 sm:grid-cols-6"
-      >
-        {choices.map((choice) => {
-          const selected = value.choice === choice.value;
-          return (
-            <button
-              key={choice.value}
-              type="button"
-              role="radio"
-              aria-checked={selected}
-              tabIndex={selected ? 0 : -1}
-              disabled={disabled}
-              onClick={() =>
-                onChange({
-                  choice: choice.value,
-                  date:
-                    choice.value === "custom" && !value.date
-                      ? isoDay(new Date(Date.now() + 60 * DAY))
-                      : value.date,
-                })
-              }
-              className={cn(
-                "rounded-sm px-2 py-1.5 text-xs transition-colors",
-                selected
-                  ? "bg-[color:var(--es-vault-choice-bg,color-mix(in_oklab,var(--color-brand-secondary-500)_20%,transparent))] text-[color:var(--es-vault-choice-fg,var(--color-brand-secondary-100))] light:text-[color:var(--es-vault-choice-fg,var(--color-brand-secondary-800))]"
-                  : "text-brand-main-200 hover:text-brand-main-50",
-              )}
-            >
-              {choice.label}
-            </button>
-          );
-        })}
-      </div>
+      <Segmented
+        label="Expiration"
+        value={value.choice}
+        options={choices}
+        disabled={disabled}
+        onChange={(choice) =>
+          onChange({
+            choice,
+            date:
+              choice === "custom" && !value.date
+                ? isoDay(new Date(Date.now() + 60 * DAY))
+                : value.date,
+          })
+        }
+      />
       {value.choice === "custom" && (
         <ExpiryDateField
           value={value.date}

@@ -72,6 +72,25 @@ describe('ConsoleState', () => {
     expect(revive).toHaveBeenCalledWith('sbx_1', expect.anything())
   })
 
+  it('shows a sleeping workspace and its saved policy, and wakes the same sandbox', () => {
+    render(<ConsoleState loading={false} instance={sandbox({
+      lifecycleState: 'stopped', runtimeState: 'sleeping', persistent: true,
+      stoppedAt: iso(-day), autoStopInterval: 30,
+    })} />)
+    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('warm-koi is sleeping')
+    expect(text()).toContain('Went to sleep 1 day ago')
+    expect(text()).toContain('After 30 min idle')
+    expect(text()).toContain('no compute billed while sleeping')
+    fireEvent.click(screen.getByRole('button', { name: 'Wake warm-koi' }))
+    expect(revive).toHaveBeenCalledWith('sbx_1', expect.anything())
+  })
+
+  it('does not offer Start for an unrecognized runtime state', () => {
+    render(<ConsoleState loading={false} instance={sandbox({ runtimeState: 'quarantined', status: 'stopped' })} />)
+    expect(screen.getByText('Sandbox state unavailable')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Start|Wake/ })).toBeNull()
+  })
+
   it('leaves out the rows the sandbox has no data for', () => {
     render(<ConsoleState loading={false} instance={sandbox({ lifecycleState: 'stopped' })} />)
     expect(screen.queryByText('Code')).toBeNull()

@@ -4,10 +4,11 @@
  * and the fix, with up to two actions. With no rule match it offers one AI
  * explanation on click, which runs on the workspace's own model provider.
  */
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import type { ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import { ui } from '@everstack/ui'
-import { ArrowUpRight, Bot, Check, KeyRound, Loader2, Route as RouteIcon, Shield, Sparkles } from 'lucide-react'
+import { ArrowUpRight, Bot, Check, KeyRound, Loader2, Route as RouteIcon, Shield, Sparkles, ScanSearch } from 'lucide-react'
 import { cn } from '@everstack/utils/functions/cn'
 import { DiagnosisSource, type Diagnosis, type DiagnosisAction } from '@everstack/proto/everstack/issues/v1/issues_pb'
 import { useExplainIssue, writeErrorMessage } from '@/hooks/observability/use-issues'
@@ -188,7 +189,9 @@ export function WhatsWrong({
         <DiagnosisBody diagnosis={diagnosis} />
       ) : (
         <>
-          <p className="mt-3 text-sm leading-[1.55] text-brand-main-300">No known pattern for this error.</p>
+          <ListEmpty compact icon={ScanSearch} title="No known pattern">
+            This error does not match a known issue.
+          </ListEmpty>
           <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2">
             <Button
               variant="outline"

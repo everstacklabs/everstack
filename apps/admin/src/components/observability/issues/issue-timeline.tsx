@@ -1,3 +1,5 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { MessageSquare } from 'lucide-react'
 import { useState, type KeyboardEvent } from 'react'
 import { Link } from '@tanstack/react-router'
 import dayjs from 'dayjs'
@@ -322,7 +324,9 @@ export function IssueTimeline({
         </ol>
       )}
       {!entries.some((e) => !isDerived(e)) && (
-        <p className="py-1.5 text-[13px] text-brand-main-450">No comments or triage changes yet.</p>
+        <ListEmpty compact icon={MessageSquare} title="No activity">
+          Comments and triage changes appear here.
+        </ListEmpty>
       )}
       {hasMore && <p className="py-1.5 text-xs text-brand-main-450">Showing the latest 200 entries.</p>}
       <Composer fingerprint={fingerprint} canComment={canComment} />

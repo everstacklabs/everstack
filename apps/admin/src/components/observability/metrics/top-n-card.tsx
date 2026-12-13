@@ -4,6 +4,7 @@ import { ProviderDisplay } from '../../providers/provider-icon'
 import { deltaBadge } from './delta'
 import {
   DeltaPill,
+  WidgetEmpty,
   WidgetError,
   WidgetSkeleton,
   WidgetTitle,
@@ -72,12 +73,7 @@ export function TopNCard({
         ) : state === 'error' ? (
           <WidgetError height={BODY_HEIGHT} onRetry={onRetry} />
         ) : state === 'empty' || rows.length === 0 ? (
-          <div
-            className="flex items-center justify-center text-xs text-brand-main-450"
-            style={{ height: BODY_HEIGHT }}
-          >
-            No data in this range
-          </div>
+          <WidgetEmpty height={BODY_HEIGHT} />
         ) : (
           <div className="space-y-1.5">
             {rows.map((row, index) => {

@@ -1,3 +1,4 @@
+import { Segmented } from '@everstack/ui/rows'
 import { useState } from 'react'
 import type { NetworkHours, SandboxNetworkHistory, NetworkBucket } from '@/server/sandbox'
 
@@ -28,10 +29,12 @@ export function NetworkChart({ hours, data, selected, error, onRange, onSelect }
         <section aria-label="Network throughput" className="border-b border-[var(--es-edge)] px-4 py-3">
             <div className="flex flex-wrap items-center gap-3">
                 <h2 className="mr-auto text-sm font-medium text-brand-main-100">Network throughput</h2>
-                <div aria-label="Time range" role="group" className="flex gap-1">
-                    {([1, 6, 24] as const).map(h => <button key={h} type="button" aria-pressed={hours === h} onClick={() => onRange(h)}
-                        className="rounded px-2 py-1 text-xs text-brand-main-400 aria-pressed:bg-[var(--es-control-bg)] aria-pressed:text-brand-main-50">{h}h</button>)}
-                </div>
+                <Segmented
+                    label="Time range"
+                    value={hours}
+                    options={([1, 6, 24] as const).map((value) => ({ value, label: `${value}h` }))}
+                    onChange={onRange}
+                />
             </div>
             <div className="my-2 flex flex-wrap items-center gap-3 text-xs text-brand-main-300">
                 <span><span className="mr-1 inline-block size-2 rounded-sm bg-sky-400" />Received</span>

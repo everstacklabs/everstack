@@ -1,6 +1,6 @@
 import { useNavigate } from '@tanstack/react-router'
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, toast } from '@everstack/ui/components'
-import { Iconify } from '@everstack/ui/icons'
+import { Ellipsis, Play, Square } from 'lucide-react'
 import { useArchiveSandbox, useRecoverSandbox, useReviveSandbox, useStopSandbox } from '@/hooks/deployments/use-sandbox'
 import { useSandboxContext } from './sandbox-context'
 import { isSandboxError, isSandboxIntermediate, isSandboxRunning, isSandboxStopped } from './lifecycle'
@@ -21,8 +21,11 @@ export function SandboxActions({ sandboxId }: { sandboxId: string }) {
 
   const running = isSandboxRunning(inst)
   const stopped = isSandboxStopped(inst)
-  const archived = inst.lifecycleState === 'archived'
-  const destroyed = ['terminated', 'deleted'].includes(inst.lifecycleState ?? '')
+  const phase = sandboxPhase(inst)
+  const archived = phase === 'archived'
+  const destroyed = phase === 'deleted'
+  const verb = running ? 'Stop' : phase === 'sleeping' ? 'Wake' : archived ? 'Restore' : 'Start'
+  const ActionIcon = running ? Square : Play
   const busy = isSandboxIntermediate(inst) || [start, stop, archive, recover].some((action) => action.isPending)
   const callbacks = (message: string) => ({
     onSuccess: () => toast.success(message),
@@ -31,18 +34,17 @@ export function SandboxActions({ sandboxId }: { sandboxId: string }) {
   return (
     <div className="flex items-center gap-1">
       {/* The state in the same words the console and the list use. */}
-      {/* Narrow screens keep the dot and give the tabs the room. */}
-      <StatePill phase={sandboxPhase(inst)} className="mr-1 max-lg:px-1.5" labelClassName="max-lg:sr-only" />
+      <StatePill phase={phase} className="mr-1 max-lg:px-1.5" />
       {(running || stopped || archived) && (
-        <Button size="sm" variant={running ? 'outline' : 'default'} disabled={busy} aria-label={running ? 'Stop sandbox' : 'Start sandbox'}
-          onClick={() => running ? stop.mutate(sandboxId, callbacks('Stop requested')) : start.mutate(sandboxId, callbacks('Start requested'))}>
-          <Iconify.Icon className="size-3.5" icon={running ? 'lucide:square' : 'lucide:play'} />
-          <span className="max-sm:hidden">{running ? 'Stop' : 'Start'}</span>
+        <Button size="sm" variant={running ? 'outline' : 'default'} disabled={busy} aria-label={`${verb} sandbox`}
+          onClick={() => running ? stop.mutate(sandboxId, callbacks('Stop requested')) : start.mutate(sandboxId, callbacks(`${verb} requested`))}>
+          <ActionIcon aria-hidden className="size-3.5" />
+          <span className="max-sm:hidden">{verb}</span>
         </Button>
       )}
-      {!destroyed && <DropdownMenu>
+      {!destroyed && phase !== 'unknown' && <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="icon" disabled={busy} className="size-8" aria-label="More sandbox actions"><Iconify.Icon icon="lucide:ellipsis" className="size-4" /></Button>
+          <Button variant="ghost" size="icon" disabled={busy} className="size-8" aria-label="More sandbox actions"><Ellipsis aria-hidden className="size-4" /></Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
           {running && <DropdownMenuItem onSelect={() => void navigate({ to: '/deployments/sandboxes/$sandboxId', params: { sandboxId }, search: { panel: 'preview' } })}>Preview a port</DropdownMenuItem>}

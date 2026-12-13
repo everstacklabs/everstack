@@ -1,3 +1,5 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { Waypoints } from 'lucide-react'
 import { Button, Input, Label } from '@everstack/ui/components'
 import { Icon } from '@iconify/react'
 import type { RouterConfig } from '../../types'
@@ -36,7 +38,9 @@ export function RouterConfigForm({ config, onChange }: Props) {
                 </div>
             ))}
             {config.mappings.length === 0 && (
-                <p className="text-xs text-brand-main-500">No mappings. Click Add to create one.</p>
+                <ListEmpty compact icon={Waypoints} title="No mappings">
+                    Add a mapping to route requests to a model.
+                </ListEmpty>
             )}
         </div>
     )

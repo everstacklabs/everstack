@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import Editor, { loader, type Monaco } from '@monaco-editor/react'
+import Editor, { loadEditor, type Monaco } from '@/lib/monaco'
 import type { editor } from 'monaco-editor'
 import { useTheme } from '@everstack/ui/components'
 import { cn } from '@/lib/utils'
@@ -58,10 +58,10 @@ export function languageFor(path: string, content = ''): string {
     return 'plaintext'
 }
 
-// Monaco loads from a CDN on first use. Starting that when the files panel
+// Monaco loads on first use. Starting the import when the files panel
 // opens means it is usually ready before a file is clicked.
 export function preloadFileEditor() {
-    void loader.init().catch(() => undefined)
+    void loadEditor().catch(() => undefined)
 }
 
 const EDITOR_FONT = '"Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace'
@@ -114,11 +114,10 @@ export function FileEditor({ sandboxId, path, value, onChange, onSave }: {
     const [surface, setSurface] = useState<string>()
     const [unavailable, setUnavailable] = useState(false)
     useLayoutEffect(() => setSurface(surfaceColor(hostRef.current)), [light])
-    // Monaco comes from a CDN; an install that can't reach it gets a plain
-    // text box instead of a copy that looks loaded but can't be edited.
+    // Preserve editing if the editor chunk fails to load.
     useEffect(() => {
         let live = true
-        loader.init().catch(() => { if (live) setUnavailable(true) })
+        loadEditor().catch(() => { if (live) setUnavailable(true) })
         return () => { live = false }
     }, [])
     // The command is registered once; keep it calling the latest save.

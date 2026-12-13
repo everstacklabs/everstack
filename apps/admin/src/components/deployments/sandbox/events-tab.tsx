@@ -1,3 +1,5 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { Box, Activity, ListFilter } from 'lucide-react'
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react'
 import { useSandboxContext, SandboxPicker } from './sandbox-context'
 import { Iconify } from '@everstack/ui/icons'
@@ -543,11 +545,11 @@ export function EventsTab() {
     return (
         <div className="flex flex-col h-full">
             {/* Controls */}
-            <div className="flex items-center gap-3 px-4 py-2 border-b border-brand-main-600">
+            <div className="flex flex-wrap items-center gap-3 px-4 py-2 border-b border-brand-main-600">
                 <SandboxPicker />
 
                 {/* Category filter chips */}
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                     {ALL_CATEGORIES.map((cat) => (
                         <button
                             key={cat}
@@ -607,47 +609,17 @@ export function EventsTab() {
                         Loading events...
                     </div>
                 ) : !sandboxId ? (
-                    <div className="flex flex-col items-center justify-center h-full pb-16">
-                        <div className="relative mb-6">
-                            <div className="absolute inset-0 bg-brand-main-50/5 rounded-full blur-xl" />
-                            <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
-                                <Iconify.Icon icon="heroicons:clock" className="size-8 text-brand-main-300" />
-                            </div>
-                        </div>
-                        <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No sandbox selected</h3>
-                        <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
-                            Select a sandbox to view events.
-                        </p>
-                    </div>
+                    <ListEmpty icon={Box} title="No sandbox selected">
+                        Select a sandbox to view its events.
+                    </ListEmpty>
                 ) : allEvents.length === 0 ? (
-                    <div className="flex flex-col items-center justify-center h-full pb-16">
-                        <div className="relative mb-6">
-                            <div className="absolute inset-0 bg-brand-main-50/5 rounded-full blur-xl" />
-                            <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
-                                <Iconify.Icon icon="heroicons:clock" className="size-8 text-brand-main-300" />
-                            </div>
-                        </div>
-                        <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No events recorded yet</h3>
-                        <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
-                            Events will appear as the sandbox runs.
-                        </p>
-                    </div>
+                    <ListEmpty icon={Activity} title="No events">
+                        Events appear here as the sandbox runs.
+                    </ListEmpty>
                 ) : filteredEvents.length === 0 ? (
-                    <div className="flex flex-col items-center justify-center h-full pb-16">
-                        <div className="relative mb-6">
-                            <div className="absolute inset-0 bg-brand-main-50/5 rounded-full blur-lg" />
-                            <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-3.5">
-                                <Iconify.Icon icon="heroicons:funnel" className="size-7 text-brand-main-400" />
-                            </div>
-                        </div>
-                        <h3 className="text-sm font-medium text-white light:text-brand-main-50 mb-1">No events match filters</h3>
-                        <button
-                            onClick={resetFilters}
-                            className="text-sm text-brand-main-50 underline underline-offset-2 decoration-[var(--es-edge-strong)] hover:decoration-current mt-2"
-                        >
-                            Reset filters
-                        </button>
-                    </div>
+                    <ListEmpty icon={ListFilter} title="No matching events" action={<button type="button" onClick={resetFilters} className="text-sm text-brand-main-50 underline underline-offset-4">Reset filters</button>}>
+                        Try a different filter or reset the current filters.
+                    </ListEmpty>
                 ) : (
                     <div className="space-y-0">
                         {eventGroups.map((group) =>

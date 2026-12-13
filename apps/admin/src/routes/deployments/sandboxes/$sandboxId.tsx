@@ -2,7 +2,7 @@ import { DeployAppDialog } from '@/components/deployments/sandbox/app-dialog'
 import { useCallback, useEffect, useState } from 'react'
 import { createFileRoute, Outlet, useLocation } from '@tanstack/react-router'
 import { z } from 'zod'
-import { Iconify } from '@everstack/ui/icons'
+import { Folder, Maximize2, Minimize2, SquareTerminal } from 'lucide-react'
 import { ConsolePanel, ConsoleStatusSlot, type ConsolePanelKind } from '@/components/deployments/sandbox/console-panel'
 import { SSHAccessDialog } from '@/components/deployments/sandbox/ssh-access'
 import { ServerPreview } from '@/components/deployments/sandbox/server-preview'
@@ -57,7 +57,7 @@ function SandboxWorkspace({ sandboxId }: { sandboxId: string }) {
     <SandboxProvider pinned initialSandboxId={sandboxId}>
       <SandboxSwitcher sandboxId={sandboxId} />
       <PageTabsTrailing>
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center justify-end gap-1">
           {onConsole && <ConsoleTools sandboxId={sandboxId} onFullScreen={() => setFullScreen(true)} />}
           <DeployAppDialog sandboxId={sandboxId} />
           <SandboxActions sandboxId={sandboxId} />
@@ -81,9 +81,9 @@ function ConsoleTools({ sandboxId, onFullScreen }: { sandboxId: string; onFullSc
   const instance = instances.find((item) => item.id === sandboxId)
   if (!instance || !isSandboxRunning(instance)) return null
   return <>
-    <QuietIconButton label="Files" pressed={open === 'files'} icon={<Iconify.Icon icon="lucide:folder" className="size-4" />} onClick={() => show(open === 'files' ? undefined : 'files')} />
-    <QuietIconButton label="SSH access" icon={<Iconify.Icon icon="hugeicons:computer-terminal-01" className="size-4" />} onClick={() => setSsh(true)} />
-    <QuietIconButton label="Full screen" icon={<Iconify.Icon icon="lucide:maximize-2" className="size-4" />} onClick={onFullScreen} />
+    <QuietIconButton label="Files" pressed={open === 'files'} icon={<Folder aria-hidden className="size-4" />} onClick={() => show(open === 'files' ? undefined : 'files')} />
+    <QuietIconButton label="SSH access" icon={<SquareTerminal aria-hidden className="size-4" />} onClick={() => setSsh(true)} />
+    <QuietIconButton label="Full screen" icon={<Maximize2 aria-hidden className="size-4" />} onClick={onFullScreen} />
     <ToolbarDivider />
     <SSHAccessDialog sandboxId={sandboxId} enabled open={ssh} onOpenChange={setSsh} />
   </>
@@ -119,7 +119,7 @@ function ConsoleWorkspace({ fullScreen, onExitFullScreen }: { fullScreen: boolea
               <QuietIconButton
                 label="Exit full screen"
                 className="es-raised absolute top-2 right-2 z-10"
-                icon={<Iconify.Icon icon="lucide:minimize-2" className="size-4" />}
+                icon={<Minimize2 aria-hidden className="size-4" />}
                 onClick={onExitFullScreen}
               />
             )}

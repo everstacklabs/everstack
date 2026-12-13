@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { z } from 'zod'
 import { ui } from '@everstack/ui'
-import { ArrowLeftRight, ArrowRight, ArrowLeft } from 'lucide-react'
+import { ArrowLeftRight, ArrowRight, ArrowLeft, GitCompare, SearchX, FileDiff } from 'lucide-react'
 import { SkelLine } from '@everstack/ui/rows'
 import { getTrace, getTraceByID, getTraceScores } from '@/server/traces'
 import { formatCost, formatDuration, formatTokens, safeBigIntToNumber } from '@/utils/trace-formatters'
@@ -12,11 +12,11 @@ import { diffWords, diffStats, type DiffOp } from '@/lib/diff'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 import { DetailHeading, QuietIconButton } from '@/components/layout/shell/toolbar-controls'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
-import { SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS, SlidingTabsList } from '@/components/layout/shell/sliding-tabs'
-import { SettingsCard, SettingsNote, SettingsRow } from '@/components/deployments/sandbox/settings-rows'
+import { SlidingTabsList, SlidingTabsTrigger } from '@everstack/ui/rows'
+import { SettingsCard, SettingsRow } from '@/components/deployments/sandbox/settings-rows'
 import { DetailSection, FigureStrip } from '@/components/observability/detail-parts'
 
-const { Badge, Tabs, TabsTrigger } = ui
+const { Badge, Tabs } = ui
 
 /** The diff panes: one mono block, scrolled past a screen of output. */
 const DIFF_PANE =
@@ -80,7 +80,7 @@ function TraceCompare() {
             </PageToolbar>
 
             {(!traceAId || !traceBId) ? (
-                <ListEmpty icon="lucide:git-compare" title="Enter two trace IDs to compare">
+                <ListEmpty icon={GitCompare} title="Enter two trace IDs to compare">
                     See the output diff, the scores and the duration, cost and token deltas side by side.
                 </ListEmpty>
             ) : (
@@ -142,7 +142,9 @@ function TracePane({ label, traceId }: { label: string; traceId: string }) {
     if (!trace) {
         return (
             <SettingsCard id={id} title={`Trace ${label}`}>
-                <SettingsNote>No trace with this ID.</SettingsNote>
+                <ListEmpty compact icon={SearchX} title="Trace not found">
+                    Check the trace ID and try again.
+                </ListEmpty>
             </SettingsCard>
         )
     }
@@ -257,16 +259,18 @@ function OutputDiff({ traceAId, traceBId }: { traceAId: string; traceBId: string
             }
             action={
                 <Tabs value={side} onValueChange={(v) => setSide(v as 'unified' | 'split')}>
-                    <SlidingTabsList className={SEGMENTED_LIST_CLASS} aria-label="Diff layout">
-                        <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="unified">Unified</TabsTrigger>
-                        <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="split">Split</TabsTrigger>
+                    <SlidingTabsList aria-label="Diff layout">
+                        <SlidingTabsTrigger value="unified">Unified</SlidingTabsTrigger>
+                        <SlidingTabsTrigger value="split">Split</SlidingTabsTrigger>
                     </SlidingTabsList>
                 </Tabs>
             }
         >
             <div className="p-4">
                 {!aOutput && !bOutput ? (
-                    <p className="py-4 text-center text-xs text-brand-main-400">No output on either trace to diff.</p>
+                    <ListEmpty compact icon={FileDiff} title="No output to compare">
+                        Neither trace recorded an output.
+                    </ListEmpty>
                 ) : side === 'unified' ? (
                     <UnifiedDiff ops={ops} />
                 ) : (

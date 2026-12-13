@@ -13,6 +13,7 @@ import { cn } from '@/lib/utils'
 import { replayMask } from '@/lib/replay-privacy'
 import type { Function } from '@/server/functions'
 import { BENCH_LINK, BenchRow, Segmented } from './function-bits'
+import { CodeInput } from './function-code'
 import { CODE_STARTERS, type FunctionDraft, type HeaderDraft } from './function-draft'
 import {
   INPUT_TYPES,
@@ -22,6 +23,7 @@ import {
   maskHeader,
   parseSchemaText,
   rowsToSchema,
+  runtimeOption,
   schemaToRows,
   type FunctionKind,
   type InputRow,
@@ -97,7 +99,7 @@ function InputRows({ rows, onChange }: { rows: InputRow[]; onChange: (rows: Inpu
   return (
     <div className="space-y-2">
       {rows.map((r, i) => (
-        <div key={i} className="grid grid-cols-[minmax(0,9rem)_6.5rem_auto_minmax(0,1fr)_auto] items-center gap-2 max-md:grid-cols-[minmax(0,1fr)_6.5rem_auto]" {...replayMask}>
+        <div key={i} className="grid grid-cols-[minmax(0,9rem)_6.5rem_auto_minmax(0,1fr)_auto] items-center gap-2 @max-[30rem]/field:grid-cols-[minmax(0,1fr)_6.5rem_auto]" {...replayMask}>
           <Input aria-label="Input name" value={r.name} onChange={(e) => set(i, { name: e.target.value })} placeholder="name" className="h-8 font-mono text-[13px]" />
           <Select value={r.type} onValueChange={(v) => set(i, { type: v as InputType })}>
             <SelectTrigger aria-label="Input type" className="h-8 text-xs">
@@ -120,7 +122,7 @@ function InputRows({ rows, onChange }: { rows: InputRow[]; onChange: (rows: Inpu
             value={r.description}
             onChange={(e) => set(i, { description: e.target.value })}
             placeholder="What it is, for the model"
-            className="h-8 text-[13px] max-md:col-span-2"
+            className="h-8 text-[13px] @max-[30rem]/field:col-span-2"
           />
           <button
             type="button"
@@ -156,6 +158,7 @@ export function DraftForm({
   const set = (patch: Partial<FunctionDraft>) => onChange({ ...draft, ...patch })
   const [schemaError, setSchemaError] = useState<string | null>(null)
   const proxy = draft.kind === 'api'
+  const runtime = runtimeOption(draft.runtime)
 
   const toJson = () => {
     setSchemaError(null)
@@ -247,7 +250,7 @@ export function DraftForm({
                 value={draft.url}
                 onChange={(e) => set({ url: e.target.value })}
                 placeholder="https://api.example.com/customers"
-                className="h-8 min-w-56 flex-1 font-mono text-[13px]"
+                className="h-8 min-w-0 flex-[1_1_14rem] font-mono text-[13px]"
                 {...replayMask}
               />
             </div>
@@ -275,17 +278,18 @@ export function DraftForm({
                 aria-label="Packages"
                 value={draft.packages}
                 onChange={(e) => set({ packages: e.target.value })}
-                placeholder={draft.runtime === 'deno' ? 'Deno uses URL imports' : 'Packages, separated by commas'}
-                className="h-8 min-w-48 flex-1 font-mono text-[13px]"
+                placeholder={draft.runtime === 'deno' ? 'Deno uses URL imports' : 'Packages (comma-separated)'}
+                className="h-8 min-w-0 flex-[1_1_16rem] font-mono text-[13px]"
               />
             </div>
-            <Textarea
-              aria-label="Code"
+            <CodeInput
+              label="Code"
               value={draft.code}
-              onChange={(e) => set({ code: e.target.value })}
-              placeholder={CODE_STARTERS[draft.runtime] ?? ''}
-              spellCheck={false}
-              className="min-h-40 font-mono text-[13px] leading-5"
+              onChange={(code) => set({ code })}
+              language={runtime?.language}
+              file={runtime?.file ?? 'Code'}
+              example={runtime && CODE_STARTERS[runtime.value]}
+              rows={7}
             />
             <div className="flex flex-wrap items-center gap-3">
               <span className="text-xs text-brand-main-400">Network</span>
@@ -310,12 +314,12 @@ export function DraftForm({
           {draft.schemaText === null ? (
             <InputRows rows={draft.inputs} onChange={(inputs) => set({ inputs })} />
           ) : (
-            <Textarea
-              aria-label="Inputs as JSON Schema"
+            <CodeInput
+              label="Inputs as JSON Schema"
+              language="json"
               value={draft.schemaText}
-              onChange={(e) => set({ schemaText: e.target.value })}
-              spellCheck={false}
-              className="min-h-32 font-mono text-[13px] leading-5"
+              onChange={(schemaText) => set({ schemaText })}
+              rows={6}
             />
           )}
           <div className="mt-2 flex items-center gap-2 text-xs text-brand-main-400">

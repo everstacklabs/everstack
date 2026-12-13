@@ -5,6 +5,7 @@
  */
 import type { ReactNode } from 'react'
 import { ui } from '@everstack/ui'
+import { Ellipsis } from 'lucide-react'
 import { Iconify } from '@everstack/ui/icons'
 import { ROW_MENU_TRIGGER } from '@everstack/ui/rows'
 import { cn } from '@everstack/utils/functions/cn'
@@ -24,7 +25,7 @@ export function RowMenu({
         <DropdownMenu>
             <DropdownMenuTrigger asChild>
                 <button type="button" aria-label={label} className={ROW_MENU_TRIGGER} onClick={(event) => event.stopPropagation()}>
-                    <Iconify.Icon icon="lucide:ellipsis" className="size-4" />
+                    <Ellipsis aria-hidden className="size-4" />
                 </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" sideOffset={6} className="min-w-44 p-1" onClick={(event) => event.stopPropagation()} onCloseAutoFocus={onCloseAutoFocus}>

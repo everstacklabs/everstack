@@ -14,7 +14,7 @@ import { Button, toast } from '@everstack/ui/components'
 import { SkelBlock, SkelLine, SkelRows } from '@everstack/ui/rows'
 import { cn } from '@everstack/utils/functions/cn'
 import { formatTimestamp } from '@everstack/utils/functions/index'
-import { GitCompare, Play, Tag, X } from 'lucide-react'
+import { GitCompare, Play, Tag, X, FileText, GitBranch } from 'lucide-react'
 import { usePlaygroundStore, type PlaygroundRole } from '@/stores/playground-store'
 import { NewVersionSheet } from '@/components/evaluations/prompt-new-version-sheet'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
@@ -150,7 +150,7 @@ function PromptDetailContent() {
         return (
             <div className="flex flex-col h-full w-full overflow-hidden">
                 {toolbar}
-                <ListEmpty icon="lucide:file-text" title="Prompt not found">
+                <ListEmpty icon={FileText} title="Prompt not found">
                     This prompt does not exist or has been deleted.
                 </ListEmpty>
             </div>
@@ -172,7 +172,7 @@ function PromptDetailContent() {
             )}
 
             {sorted.length === 0 ? (
-                <ListEmpty icon="lucide:git-branch" title="No versions yet">
+                <ListEmpty icon={GitBranch} title="No versions yet">
                     Create version 1 from the New version button above, or build the
                     conversation in the playground and save it to this prompt.
                 </ListEmpty>

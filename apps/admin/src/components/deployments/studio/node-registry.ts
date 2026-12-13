@@ -1,3 +1,7 @@
+import {
+  Bell, Bot, Brain, Cloud, Code, Copy, Database, Gauge, GitBranch, GitFork,
+  Globe, Mic, Play, Scale, Send, Shield, ShieldAlert, ShieldCheck, Volume2, Webhook,
+} from 'lucide-react'
 import type { HandleDef, NodeTypeMeta, StudioNodeType } from './types'
 
 // Default config factory functions for each node type
@@ -190,7 +194,7 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     label: 'Start',
     category: 'input',
     color: '#059669', // emerald-600
-    icon: 'lucide:play',
+    Icon: Play,
     handles: [{ type: 'source', id: 'out', position: 'bottom', label: 'Out' }],
     defaultConfig: defaultStartConfig(),
     maxInstances: 1,
@@ -200,7 +204,7 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     label: 'Auth',
     category: 'middleware',
     color: '#2563eb', // blue-600
-    icon: 'lucide:shield',
+    Icon: Shield,
     handles: [
       { type: 'target', id: 'in', position: 'top' },
       { type: 'source', id: 'out', position: 'bottom', label: 'Out' },
@@ -212,7 +216,7 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     label: 'Rate Limiter',
     category: 'middleware',
     color: '#d97706', // amber-600
-    icon: 'lucide:gauge',
+    Icon: Gauge,
     handles: [
       { type: 'target', id: 'in', position: 'top' },
       { type: 'source', id: 'out', position: 'bottom', label: 'Out' },
@@ -224,7 +228,7 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     label: 'Cache',
     category: 'middleware',
     color: '#0891b2', // cyan-600
-    icon: 'lucide:database',
+    Icon: Database,
     handles: [
       { type: 'target', id: 'in', position: 'top' },
       { type: 'source', id: 'hit', position: 'bottom', label: 'Hit' },
@@ -237,7 +241,7 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     label: 'Router',
     category: 'processing',
     color: '#9333ea', // purple-600
-    icon: 'lucide:git-branch',
+    Icon: GitBranch,
     handles: [
       { type: 'target', id: 'in', position: 'top' },
       { type: 'source', id: 'out', position: 'bottom', label: 'Out' },
@@ -249,7 +253,7 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     label: 'Load Balancer',
     category: 'processing',
     color: '#4f46e5', // indigo-600
-    icon: 'lucide:scale',
+    Icon: Scale,
     handles: [
       { type: 'target', id: 'in', position: 'top' },
       { type: 'source', id: 'out', position: 'bottom', label: 'Out' },
@@ -261,7 +265,7 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     label: 'Input Guardrails',
     category: 'middleware',
     color: '#e11d48', // rose-600
-    icon: 'lucide:shield-alert',
+    Icon: ShieldAlert,
     handles: [
       { type: 'target', id: 'in', position: 'top' },
       { type: 'source', id: 'pass', position: 'bottom', label: 'Pass' },
@@ -274,7 +278,7 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     label: 'Output Guardrails',
     category: 'middleware',
     color: '#ea580c', // orange-600
-    icon: 'lucide:shield-check',
+    Icon: ShieldCheck,
     handles: [
       { type: 'target', id: 'in', position: 'top' },
       { type: 'source', id: 'pass', position: 'bottom', label: 'Pass' },
@@ -287,7 +291,7 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     label: 'Provider',
     category: 'ai',
     color: '#7c3aed', // violet-600
-    icon: 'lucide:cloud',
+    Icon: Cloud,
     handles: [
       { type: 'target', id: 'in', position: 'top' },
       { type: 'source', id: 'out', position: 'bottom', label: 'Out' },
@@ -299,7 +303,7 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     label: 'Agent',
     category: 'ai',
     color: '#f59e0b', // amber-500
-    icon: 'lucide:bot',
+    Icon: Bot,
     handles: [
       { type: 'target', id: 'in', position: 'top' },
       { type: 'source', id: 'out', position: 'bottom', label: 'Out' },
@@ -311,7 +315,7 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     label: 'Function',
     category: 'processing',
     color: '#0284c7', // sky-600
-    icon: 'lucide:code',
+    Icon: Code,
     handles: [
       { type: 'target', id: 'in', position: 'top' },
       { type: 'source', id: 'out', position: 'bottom', label: 'Out' },
@@ -323,7 +327,7 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     label: 'HTTP Request',
     category: 'processing',
     color: '#f59e0b', // amber-500
-    icon: 'lucide:globe',
+    Icon: Globe,
     handles: [
       { type: 'target', id: 'in', position: 'top' },
       { type: 'source', id: 'out', position: 'bottom', label: 'Out' },
@@ -335,7 +339,7 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     label: 'Webhook',
     category: 'processing',
     color: '#8b5cf6', // violet-500
-    icon: 'lucide:webhook',
+    Icon: Webhook,
     handles: [
       { type: 'target', id: 'in', position: 'top' },
       { type: 'source', id: 'out', position: 'bottom', label: 'Out' },
@@ -347,7 +351,7 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     label: 'Memory',
     category: 'ai',
     color: '#6366f1', // indigo-500
-    icon: 'lucide:brain',
+    Icon: Brain,
     handles: [
       { type: 'target', id: 'in', position: 'top' },
       { type: 'source', id: 'out', position: 'bottom', label: 'Out' },
@@ -359,7 +363,7 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     label: 'If/Else',
     category: 'logic',
     color: '#ec4899', // pink-500
-    icon: 'lucide:git-fork',
+    Icon: GitFork,
     handles: [
       { type: 'target', id: 'in', position: 'top' },
       { type: 'source', id: 'true', position: 'bottom', label: 'True' },
@@ -372,7 +376,7 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     label: 'State',
     category: 'logic',
     color: '#d946ef', // fuchsia-500
-    icon: 'lucide:database',
+    Icon: Database,
     handles: [
       { type: 'target', id: 'in', position: 'top' },
       { type: 'source', id: 'out', position: 'bottom', label: 'Out' },
@@ -384,7 +388,7 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     label: 'Notify',
     category: 'output',
     color: '#0891b2', // cyan-600
-    icon: 'lucide:bell',
+    Icon: Bell,
     handles: [
       { type: 'target', id: 'in', position: 'top' },
       { type: 'source', id: 'out', position: 'bottom', label: 'Out' },
@@ -396,7 +400,7 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     label: 'Response',
     category: 'output',
     color: '#0d9488', // teal-600
-    icon: 'lucide:send',
+    Icon: Send,
     handles: [{ type: 'target', id: 'in', position: 'top' }],
     defaultConfig: defaultResponseConfig(),
     maxInstances: 1,
@@ -406,7 +410,7 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     label: 'Text to Speech',
     category: 'ai',
     color: '#14b8a6', // teal-500
-    icon: 'lucide:volume-2',
+    Icon: Volume2,
     requiredTier: 'Pro',
     featureKey: 'voice',
     handles: [
@@ -420,7 +424,7 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     label: 'Speech to Text',
     category: 'ai',
     color: '#f97316', // orange-500
-    icon: 'lucide:mic',
+    Icon: Mic,
     requiredTier: 'Pro',
     featureKey: 'voice',
     handles: [
@@ -434,7 +438,7 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     label: 'Voice Clone',
     category: 'ai',
     color: '#a855f7', // purple-500
-    icon: 'lucide:copy',
+    Icon: Copy,
     requiredTier: 'Pro',
     featureKey: 'voice',
     handles: [

@@ -1,3 +1,5 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { Settings2 } from 'lucide-react'
 import type { StudioNodeType, NodeConfig } from '../../types'
 import { StartConfigForm } from './start-config'
 import { AuthConfigForm } from './auth-config'
@@ -72,6 +74,8 @@ export function ConfigFormForType({ nodeType, config, onChange }: ConfigFormProp
         case 'voiceClone':
             return <VoiceCloneConfigForm config={config as any} onChange={onChange as any} />
         default:
-            return <div className="text-sm text-brand-main-400">No configuration available</div>
+            return <ListEmpty compact icon={Settings2} title="No settings">
+                This node has no configurable options.
+            </ListEmpty>
     }
 }

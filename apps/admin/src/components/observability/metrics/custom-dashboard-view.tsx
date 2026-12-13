@@ -1,3 +1,4 @@
+import type { LucideIcon } from 'lucide-react'
 import { useCallback, useMemo, useRef, useState } from 'react'
 import { useBlocker } from '@tanstack/react-router'
 import {
@@ -7,6 +8,8 @@ import {
   Pencil,
   Plus,
   Trash2,
+  TriangleAlert,
+  LayoutDashboard,
 } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import { Badge, Button, toast } from '@everstack/ui/components'
@@ -92,7 +95,7 @@ export function CustomDashboardView({
   if (q.isError && !isDashboardGone(q.error)) {
     return (
       <StateMessage
-        icon="lucide:triangle-alert"
+        icon={TriangleAlert}
         heading="Could not load this dashboard"
         body={cleanErrorMessage(q.error)}
         actions={
@@ -111,7 +114,7 @@ export function CustomDashboardView({
   if (!q.data) {
     return (
       <StateMessage
-        icon="lucide:layout-dashboard"
+        icon={LayoutDashboard}
         heading="This dashboard is not available"
         body="It may have been deleted, or its owner stopped sharing it."
         actions={
@@ -131,7 +134,7 @@ function StateMessage({
   body,
   actions,
 }: {
-  icon: string
+  icon: LucideIcon
   heading: string
   body: string
   actions: React.ReactNode
@@ -416,15 +419,9 @@ function DashboardBody({
       )}
 
       {items.length === 0 ? (
-        <div className="flex flex-col items-center gap-3 py-16 text-center">
-          <p className="text-xs text-brand-main-400">This dashboard has no widgets yet.</p>
-          {canChange && (
-            <Button variant="outline" className="h-8 gap-1.5 text-xs" onClick={openAdd}>
-              <Plus className="size-3.5" />
-              Add widget
-            </Button>
-          )}
-        </div>
+        <ListEmpty icon={LayoutDashboard} title="No widgets" action={canChange && <Button variant="outline" size="sm" onClick={openAdd}><Plus className="size-3.5" />Add widget</Button>}>
+          {canChange ? "Add a widget to track a metric on this dashboard." : "Widgets appear here when an editor adds them."}
+        </ListEmpty>
       ) : (
         <BoardGrid>
           {items.map((item, index) => (

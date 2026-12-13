@@ -1,3 +1,4 @@
+import { MessagesSquare } from 'lucide-react'
 import { useMemo } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { useAgents, useCancelSession } from '@/hooks/deployments/use-agents'
@@ -229,7 +230,7 @@ export function SessionsList({
 
   if (rows.length === 0) {
     return (
-      <ListEmpty icon="lucide:messages-square" title="No sessions yet">
+      <ListEmpty icon={MessagesSquare} title="No sessions yet">
         Every chat, scheduled run and API call to an agent starts a session, and each one is listed here.
       </ListEmpty>
     )
@@ -238,7 +239,7 @@ export function SessionsList({
   if (visibleRows.length === 0) {
     return (
       <ListEmpty
-        icon="lucide:messages-square"
+        icon={MessagesSquare}
         title={runtime === 'openai' ? 'No OpenAI sessions' : 'No Everstack sessions'}
         action={
           onShowAll && (

@@ -14,7 +14,7 @@ import { Button, toast } from '@everstack/ui/components'
 import { ui } from '@everstack/ui'
 import { SkelRows } from '@everstack/ui/rows'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
-import { Pencil, Trash2 } from 'lucide-react'
+import { Pencil, Trash2, Hash, Search as SearchIcon } from 'lucide-react'
 import { usePermissions } from '@/hooks/auth'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
@@ -253,7 +253,7 @@ function ScoreConfigsPageContent() {
         <FeatureGatedError featureKey={FeatureKey.EVALUATIONS} featureName="Score configs" error={error} onRetry={refetch} />
       ) : allConfigs.length === 0 ? (
         <ListEmpty
-          icon="mynaui:hash-hexagon"
+          icon={Hash}
           title="No score configs yet"
         >
           Start from a built-in metric for quality, safety or RAG checks, or define a numeric, boolean, LLM judge or code
@@ -261,7 +261,7 @@ function ScoreConfigsPageContent() {
         </ListEmpty>
       ) : filteredConfigs.length === 0 ? (
         <ListEmpty
-          icon="lucide:search"
+          icon={SearchIcon}
           title="No score configs match"
           action={
             <Button variant="outline" onClick={() => update({ search: undefined, type: undefined })}>

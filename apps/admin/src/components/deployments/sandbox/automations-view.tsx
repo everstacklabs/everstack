@@ -1,4 +1,6 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { useState, type ReactNode } from 'react'
+import { replayMask } from '@/lib/replay-privacy'
 import { ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
 import { CalendarClock, Copy, Plus, Webhook } from 'lucide-react'
@@ -15,14 +17,31 @@ import { CreateCronDialog } from './create-cron-dialog'
 import { CreateWebhookDialog } from './create-webhook-dialog'
 import { at, relative } from './activity-view'
 
-const { Button, DropdownMenuItem, TooltipProvider } = ui
+const { Button, DropdownMenuItem, Tooltip, TooltipProvider } = ui
 
 // Automations for one sandbox: commands it runs on a schedule (cron jobs)
 // and when something calls it (webhooks). What they did shows on Activity.
 
-// Name · when · runs · next/calls · last · actions. Phones keep name, when and actions.
-const ROW = 'grid items-center gap-x-4 px-4 grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_auto] md:grid-cols-[150px_minmax(0,1.3fr)_minmax(0,1.2fr)_110px_minmax(0,1fr)_auto]'
-const WIDE = 'hidden md:block'
+// Keep the name and actions together in narrow panes. Schedule, command
+// and the most recent result remain available without horizontal scrolling.
+const ROW = 'grid items-center gap-x-4 gap-y-1.5 px-4 grid-cols-1 @min-[26rem]/jobs:grid-cols-[minmax(0,1fr)_auto] @min-[58rem]/jobs:grid-cols-[150px_minmax(0,1.3fr)_minmax(0,1.2fr)_110px_minmax(0,1fr)_auto]'
+const ACTIONS = 'flex items-center justify-end gap-1 @min-[26rem]/jobs:@max-[58rem]/jobs:col-start-2 @min-[26rem]/jobs:@max-[58rem]/jobs:row-start-1'
+
+function Field({ label, children, detail, className = '' }: {
+    label: string
+    children: ReactNode
+    detail?: string
+    className?: string
+}) {
+    const content = <span {...replayMask} className={`min-w-0 text-[13px] wrap-anywhere @min-[58rem]/jobs:truncate ${className}`}>{children}</span>
+    return (
+        <span className="grid min-w-0 grid-cols-[4rem_minmax(0,1fr)] items-baseline text-brand-main-100 @max-[58rem]/jobs:col-span-full @min-[58rem]/jobs:grid-cols-1">
+            <span className="text-xs text-brand-main-400 @min-[58rem]/jobs:hidden">{label}</span>
+            {detail ? <Tooltip content={<span {...replayMask} className="wrap-anywhere">{detail}</span>}>{content}</Tooltip> : content}
+        </span>
+    )
+}
+
 const ICON_TILE = 'grid shrink-0 place-items-center rounded-lg bg-[var(--es-control-bg)] text-brand-main-300 shadow-[var(--es-shadow-control)]'
 
 const KINDS = {
@@ -30,7 +49,7 @@ const KINDS = {
         icon: CalendarClock,
         title: 'Cron jobs',
         lead: 'Run on a schedule',
-        about: 'Runs a command in this sandbox at set times, in UTC: a nightly sync, a cleanup, a report.',
+        about: 'Runs a command in this sandbox at set times, in UTC.',
         add: 'New cron job',
         columns: ['When', 'Runs', 'Next', 'Last'] as const,
     },
@@ -38,7 +57,7 @@ const KINDS = {
         icon: Webhook,
         title: 'Webhooks',
         lead: 'Run when called',
-        about: 'Gives this sandbox a URL. Each POST to it runs a command: a CI step, a GitHub event, a bot.',
+        about: 'Gives this sandbox a URL. Each POST to it runs a command.',
         add: 'New webhook',
         columns: ['Path', 'Runs', 'Calls', 'Last'] as const,
     },
@@ -85,7 +104,7 @@ export function AutomationsView() {
                     )}
                 </div>
 
-                <div className="flex h-9 shrink-0 items-center gap-2 overflow-hidden whitespace-nowrap border-t border-[var(--es-edge)] px-4 text-xs text-brand-main-400">
+                <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 py-2 border-t border-[var(--es-edge)] px-4 text-xs text-brand-main-400">
                     <Count n={cronList.length} one="cron job" many="cron jobs" />
                     <Sep />
                     <Count n={webhookList.length} one="webhook" many="webhooks" />
@@ -109,34 +128,20 @@ export function AutomationsView() {
 
 // ─── Sections ───────────────────────────────────────────────────────
 
-/** Nothing set up yet: the two kinds side by side, each saying what it is for. */
 function Starters({ onAdd }: { onAdd?: (kind: Kind) => void }) {
     return (
-        <div className="grid gap-3 p-4 md:grid-cols-2">
-            {(Object.keys(KINDS) as Kind[]).map((kind) => {
-                const { icon: Icon, lead, title, about, add } = KINDS[kind]
-                return (
-                    <section key={kind} aria-label={title} className="es-raised flex flex-col gap-3 rounded-xl p-4">
-                        <div className="flex items-center gap-3">
-                            <span className={`${ICON_TILE} size-9`}><Icon aria-hidden className="size-[18px]" /></span>
-                            <div className="min-w-0">
-                                <h2 className="text-sm font-medium text-brand-main-50">{lead}</h2>
-                                <p className="text-xs text-brand-main-400">{title}</p>
-                            </div>
-                        </div>
-                        <p className="flex-1 text-[13px] leading-5 text-brand-main-300">{about}</p>
-                        {onAdd && (
-                            <div>
-                                <Button variant="outline" size="sm" onClick={() => onAdd(kind)}>
-                                    <Plus aria-hidden className="size-3.5" />
-                                    {add}
-                                </Button>
-                            </div>
-                        )}
-                    </section>
-                )
-            })}
-        </div>
+        <ListEmpty
+            icon={CalendarClock}
+            title="No automations"
+            action={onAdd && (Object.keys(KINDS) as Kind[]).map((kind) => (
+                <Button key={kind} variant="outline" size="sm" onClick={() => onAdd(kind)}>
+                    <Plus aria-hidden className="size-3.5" />
+                    {KINDS[kind].add}
+                </Button>
+            ))}
+        >
+            Run commands on a schedule with a cron job or trigger them over HTTP with a webhook.
+        </ListEmpty>
     )
 }
 
@@ -148,11 +153,11 @@ function Section({ kind, count, onAdd, children }: {
 }) {
     const { icon: Icon, title, lead, about, add, columns } = KINDS[kind]
     return (
-        <section aria-label={title} className="pt-4">
-            <div className="flex items-center gap-3 px-4 pb-2.5">
+        <section aria-label={title} className="@container/jobs pt-4">
+            <div className="flex flex-wrap items-center gap-2 px-4 pb-2.5 sm:gap-3">
                 <span className={`${ICON_TILE} size-7`}><Icon aria-hidden className="size-4" /></span>
                 <h2 className="text-sm font-medium text-brand-main-50">{title}</h2>
-                <span className="text-xs text-brand-main-400">{lead.toLowerCase()}</span>
+                <span className="hidden text-xs text-brand-main-400 sm:inline">{lead.toLowerCase()}</span>
                 <span className="flex-1" />
                 {onAdd && (
                     <Button variant="outline" size="sm" onClick={() => onAdd(kind)}>
@@ -162,17 +167,15 @@ function Section({ kind, count, onAdd, children }: {
                 )}
             </div>
             {count === 0 ? (
-                <p className="border-y border-[var(--es-edge)] px-4 py-3 text-[13px] text-brand-main-400">
-                    None yet. {about}
-                </p>
+                <ListEmpty compact icon={Icon} title={kind === 'cron' ? 'No cron jobs' : 'No webhooks'}>{about}</ListEmpty>
             ) : (
                 <>
-                    <div className={`${ROW} h-8 border-t border-[var(--es-edge)] text-xs text-brand-main-400`}>
+                    <div className={`${ROW} @max-[58rem]/jobs:hidden h-8 border-t border-[var(--es-edge)] text-xs text-brand-main-400`}>
                         <span>Name</span>
                         <span>{columns[0]}</span>
-                        <span className={WIDE}>{columns[1]}</span>
-                        <span className={WIDE}>{columns[2]}</span>
-                        <span className={WIDE}>{columns[3]}</span>
+                        <span>{columns[1]}</span>
+                        <span>{columns[2]}</span>
+                        <span>{columns[3]}</span>
                         <span />
                     </div>
                     <ul className="border-t border-[var(--es-edge)]">{children}</ul>
@@ -191,19 +194,19 @@ function CronRow({ cron }: { cron: SandboxCron }) {
 
     return (
         <li className={`${ROW} min-h-11 border-b border-[var(--es-edge)] py-2 ${cron.enabled ? '' : 'opacity-60'}`}>
-            <span className="truncate font-mono text-[13px] font-semibold text-brand-main-50">{cron.name}</span>
-            <span className="min-w-0 truncate text-[13px] text-brand-main-100">
+            <span className="min-w-0 font-mono text-[13px] font-semibold text-brand-main-50 wrap-anywhere @min-[58rem]/jobs:truncate">{cron.name}</span>
+            <Field label="When">
                 {human ?? ''}
                 <span className={`font-mono text-xs text-brand-main-400 ${human ? 'ml-2' : ''}`}>{cron.schedule}</span>
                 {human && <span className="ml-1 text-xs text-brand-main-450">UTC</span>}
                 {!cron.enabled && <span className="ml-2 text-xs text-brand-main-400">paused</span>}
-            </span>
-            <span className={`${WIDE} truncate font-mono text-xs text-brand-main-300`} title={cron.command}>{cron.command}</span>
-            <span className={`${WIDE} text-[13px] text-brand-main-100`}>{cron.enabled && cron.nextRunAt ? relative(cron.nextRunAt) : '-'}</span>
-            <span className={`${WIDE} truncate text-[13px] ${failed ? 'text-danger' : 'text-brand-main-100'}`} title={cron.lastError || undefined}>
+            </Field>
+            <Field label="Runs" detail={cron.command} className="font-mono text-brand-main-300">{cron.command}</Field>
+            <Field label="Next">{cron.enabled && cron.nextRunAt ? relative(cron.nextRunAt) : '-'}</Field>
+            <Field label="Last" detail={cron.lastError} className={failed ? 'text-danger' : ''}>
                 {cron.lastRunAt ? (failed ? `failed ${at(cron.lastRunAt)}: ${cron.lastError}` : at(cron.lastRunAt)) : 'Not run yet'}
-            </span>
-            <span className="flex items-center justify-end gap-1">
+            </Field>
+            <span className={ACTIONS}>
                 <Button
                     variant="outline"
                     size="xs"
@@ -255,16 +258,16 @@ function WebhookRow({ webhook }: { webhook: SandboxWebhookDef }) {
 
     return (
         <li className={`${ROW} min-h-11 border-b border-[var(--es-edge)] py-2 ${webhook.enabled ? '' : 'opacity-60'}`}>
-            <span className="truncate font-mono text-[13px] font-semibold text-brand-main-50">{webhook.name}</span>
-            <span className="min-w-0 truncate font-mono text-xs text-brand-main-200" title={`POST to ${url} on your sandbox gateway`}>{url}</span>
-            <span className={`${WIDE} truncate font-mono text-xs text-brand-main-300`} title={webhook.command}>{webhook.command}</span>
-            <span className={`${WIDE} text-[13px] ${failedCalls > 0 ? 'text-danger' : 'text-brand-main-100'}`}>{calls}</span>
-            <span className={`${WIDE} truncate text-[13px] ${webhook.lastError ? 'text-danger' : 'text-brand-main-100'}`} title={webhook.lastError || undefined}>
+            <span className="min-w-0 font-mono text-[13px] font-semibold text-brand-main-50 wrap-anywhere @min-[58rem]/jobs:truncate">{webhook.name}</span>
+            <Field label="Path" detail={`POST to ${url} on your sandbox gateway`} className="font-mono text-brand-main-200">{url}</Field>
+            <Field label="Runs" detail={webhook.command} className="font-mono text-brand-main-300">{webhook.command}</Field>
+            <Field label="Calls" className={failedCalls > 0 ? 'text-danger' : ''}>{calls}</Field>
+            <Field label="Last" detail={webhook.lastError} className={webhook.lastError ? 'text-danger' : ''}>
                 {webhook.lastTriggeredAt
                     ? `${at(webhook.lastTriggeredAt)}, ${webhook.lastError ? webhook.lastError : 'ok'}`
                     : 'Not called yet'}
-            </span>
-            <span className="flex items-center justify-end gap-1">
+            </Field>
+            <span className={ACTIONS}>
                 <QuietIconButton label="Copy path" icon={<Copy className="size-3.5" />} onClick={copy} />
                 <RowMenu label="More for this webhook">
                     <DropdownMenuItem

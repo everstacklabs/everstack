@@ -1,3 +1,4 @@
+import { Search, Logs as LogsIcon, Radio } from 'lucide-react'
 import { shortcutBlocked } from '@/components/observability/issues/shortcuts'
 import { type RequestLog } from '@everstack/proto/everstack/logs/v1/logs_pb'
 import type { LogCustomColumnDef } from '@everstack/proto/everstack/logs/v1/logs_service_pb'
@@ -285,17 +286,17 @@ export const LogsConsole = ({
 					{isLoading ? (
 						<SkelRows count={12} label='Loading logs' lead='none' lines={1} meta trail='text' flush className='es-rule-b' />
 					) : searching ? (
-						<ListEmpty icon='lucide:search' title='No loaded logs match your search' />
+						<ListEmpty icon={Search} title='No loaded logs match your search' />
 					) : hasInstanceData === false ? (
-						<ListEmpty icon='tabler:logs' title='No logs yet'>
+						<ListEmpty icon={LogsIcon} title='No logs yet'>
 							Send requests through your gateway and their logs appear here as they arrive.
 						</ListEmpty>
 					) : isLiveMode ? (
-						<ListEmpty icon='lucide:radio' title='Listening for logs'>
+						<ListEmpty icon={Radio} title='Listening for logs'>
 							New requests appear here as they arrive.
 						</ListEmpty>
 					) : (
-						<ListEmpty icon='tabler:logs' title='No logs in this time range'>
+						<ListEmpty icon={LogsIcon} title='No logs in this time range'>
 							Widen the range to look further back.
 						</ListEmpty>
 					)}

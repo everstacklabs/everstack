@@ -4,6 +4,7 @@
  * and a menu. Search and New voice profile sit in the product's tab row;
  * this draws them with the rows, since the list owns the profile sheet.
  */
+import { Mic, SearchX } from 'lucide-react'
 import { useState, useRef, useCallback, useMemo } from 'react'
 import { useVoiceProfiles, useDeleteVoiceProfile } from '@/hooks/deployments/use-voice'
 import { useTextToSpeech } from '@/hooks/deployments/use-audio'
@@ -299,7 +300,7 @@ export function VoiceProfilesList({ query, onQueryChange }: { query: string; onQ
                 <SkelRows count={5} label="Loading voice profiles" lead="none" lines={1} meta trail="icon" flush className="es-rule-b" />
             ) : sourceProfiles.length === 0 ? (
                 <ListEmpty
-                    icon="lucide:mic"
+                    icon={Mic}
                     title="No voice profiles yet"
                     action={
                         hasStorage ? undefined : (
@@ -315,7 +316,7 @@ export function VoiceProfilesList({ query, onQueryChange }: { query: string; onQ
                 </ListEmpty>
             ) : rows.length === 0 ? (
                 <ListEmpty
-                    icon="lucide:search-x"
+                    icon={SearchX}
                     title="No voice profiles match"
                     action={
                         <Button variant="outline" onClick={() => onQueryChange('')}>

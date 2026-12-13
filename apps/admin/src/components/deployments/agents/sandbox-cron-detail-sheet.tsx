@@ -1,4 +1,6 @@
-import { SlidingTabsList, SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS } from '@/components/layout/shell/sliding-tabs'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { CalendarClock } from 'lucide-react'
+import { SlidingTabsList, SlidingTabsTrigger } from '@everstack/ui/rows'
 import { useEffect, useState } from 'react'
 import { useSandboxTriggers } from '@/hooks/deployments/use-sandbox'
 import { ui } from '@everstack/ui'
@@ -17,7 +19,7 @@ const {
   Switch,
   Tabs,
   TabsContent,
-  TabsTrigger,
+
   Textarea,
 } = ui
 
@@ -113,25 +115,16 @@ export function SandboxCronDetailSheet({
         <SheetBody className="flex-1 overflow-y-auto py-4 scrollbar-macos">
           <Tabs defaultValue="details" className="space-y-4">
             <div className="flex items-center justify-between gap-3">
-              <SlidingTabsList className={SEGMENTED_LIST_CLASS}>
-                <TabsTrigger
-                  className={SEGMENTED_TRIGGER_CLASS}
-                  value="details"
-                >
+              <SlidingTabsList>
+                <SlidingTabsTrigger value="details">
                   Details
-                </TabsTrigger>
-                <TabsTrigger
-                  className={SEGMENTED_TRIGGER_CLASS}
-                  value="activity"
-                >
+                </SlidingTabsTrigger>
+                <SlidingTabsTrigger value="activity">
                   Activity
-                </TabsTrigger>
-                <TabsTrigger
-                  className={SEGMENTED_TRIGGER_CLASS}
-                  value="history"
-                >
+                </SlidingTabsTrigger>
+                <SlidingTabsTrigger value="history">
                   History ({executions.length})
-                </TabsTrigger>
+                </SlidingTabsTrigger>
               </SlidingTabsList>
 
               {!isEditing && (
@@ -367,14 +360,9 @@ export function SandboxCronDetailSheet({
 
             <TabsContent value="history" className="mt-0 space-y-3">
               {executions.length === 0 ? (
-                <div className="rounded border border-dashed border-brand-main-600 bg-brand-main-900/30 px-3 py-8 text-center">
-                  <div className="text-sm font-medium text-white light:text-brand-main-50">
-                    No recorded executions yet
-                  </div>
-                  <div className="mt-1 text-xs text-white/50 light:text-black/50">
-                    Executions will appear here when this schedule runs.
-                  </div>
-                </div>
+                <ListEmpty compact icon={CalendarClock} title="No executions">
+                  Executions appear here when this schedule runs.
+                </ListEmpty>
               ) : (
                 <div className="space-y-1.5">
                   {executions.map((execution) => (

@@ -8,6 +8,7 @@ import { CONSOLE_META, CONSOLE_SECONDARY } from './console-panel'
 import { LOCALHOST_PREVIEW_HINT, canSuggestPreviewPort, comparePreviewPorts, isLocalPreviewPort, useDetectedPorts } from './ports-tab'
 import { ShellIdleWarning } from './shell-idle-warning'
 import { autoStopMinutes, costWords, idleWords, keptByAgent, phaseLabel, sandboxPhase } from './sandbox-model'
+import { phaseIsRunning } from './lifecycle'
 import { useSandboxBilled } from './use-sandbox-billed'
 
 export type ShellConnection = 'connected' | 'reconnecting' | 'unreachable' | 'restarting' | 'disconnected' | 'ended' | 'gone'
@@ -79,14 +80,14 @@ export function ConsoleStatusLine({ instance, ordinal, state, resumed, otherShel
   // A shell cut off with its sandbox says what the sandbox is doing, in the
   // words the header and the rest of the console use.
   const phase = sandboxPhase(instance)
-  const connection = state === 'gone' && phase !== 'started'
+  const connection = state === 'gone' && !phaseIsRunning(phase)
     ? { ...CONNECTION.gone, label: `sandbox is ${phaseLabel(phase).toLowerCase()}` }
     : CONNECTION[state]
   const panel = useSearch({ strict: false, select: (search) => (search as { panel?: string }).panel })
   const autoStop = autoStopMinutes(instance)
   return (
-    <footer aria-label="Console status" className={cn('flex h-10 shrink-0 items-center gap-x-3 overflow-x-auto whitespace-nowrap border-t border-[var(--es-edge)] px-4 text-xs tabular-nums scrollbar-hide', CONSOLE_META)}>
-      <span aria-live="polite" className="inline-flex items-center gap-1.5">
+    <footer aria-label="Console status" className={cn('flex min-h-10 max-h-[25dvh] shrink-0 flex-wrap items-center gap-x-3 gap-y-1 overflow-y-auto py-1 wrap-anywhere border-t border-[var(--es-edge)] px-4 text-xs tabular-nums scrollbar-hide', CONSOLE_META)}>
+      <span aria-live="polite" className="inline-flex flex-wrap items-center gap-1.5">
         <span className="font-medium text-brand-main-50">Shell {ordinal}</span>
         {connection.dot && <span aria-hidden className={cn('size-1.5 rounded-full', connection.dot)} />}
         <span className={connection.tone}>{connection.label}{state === 'connected' && resumed ? ', resumed' : ''}</span>
@@ -117,8 +118,8 @@ export function ConsoleStatusLine({ instance, ordinal, state, resumed, otherShel
         </span>
       </>}
       {autoStop && <><Sep /><span>stops after <span className={CONSOLE_SECONDARY}>{idleWords(autoStop)}</span> idle</span></>}
-      {!instance.autoStopInterval && !keptByAgent(instance) && <ShellIdleWarning instance={instance} compact />}
-      <span className="ml-auto flex items-center gap-x-3 pl-4">
+      {instance.autoStopInterval === undefined && !instance.autoStopConfigured && !keptByAgent(instance) && <ShellIdleWarning instance={instance} compact />}
+      <span className="ml-auto flex min-w-0 flex-wrap items-center gap-x-3 sm:pl-4 empty:hidden">
         {port && (
           <span className="inline-flex items-center gap-1.5">
             {port} is listening

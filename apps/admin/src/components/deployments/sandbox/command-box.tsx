@@ -11,13 +11,13 @@ import { type ReactNode } from 'react'
 import { CircleHelp, Copy } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
-import { SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS, SlidingTabsList } from '@/components/layout/shell/sliding-tabs'
+import { SlidingTabsList, SlidingTabsTrigger } from '@everstack/ui/rows'
 import { QuietIconButton } from '@/components/layout/shell/toolbar-controls'
 import { cn } from '@/lib/utils'
 import { lineText } from './command-line'
 import { useLineColors, type LineLang } from './line-colors'
 
-const { Tabs, TabsTrigger } = ui
+const { Tabs } = ui
 
 export const LANGS: { value: LineLang; label: string }[] = [
   { value: 'cli', label: 'evs CLI' },
@@ -35,7 +35,7 @@ export const FAINT = 'text-brand-main-450 light:text-brand-main-400'
 
 /** A value in the line that can be pressed: dashed underline, quiet hover. */
 export const LINE_TOKEN =
-  'whitespace-nowrap rounded-sm text-brand-main-50 underline decoration-dashed decoration-[var(--es-edge-strong)] decoration-1 underline-offset-4 outline-none transition-colors hover:bg-[var(--es-hover)] focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] data-[state=open]:bg-[var(--es-press)]'
+  'max-w-full wrap-anywhere whitespace-pre-wrap rounded-sm text-brand-main-50 underline decoration-dashed decoration-[var(--es-edge-strong)] decoration-1 underline-offset-4 outline-none transition-colors hover:bg-[var(--es-hover)] focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] data-[state=open]:bg-[var(--es-press)]'
 
 /** One piece of a line; `field` marks a piece that stands for a value. */
 export interface BoxPart<Field extends string = string> {
@@ -45,9 +45,8 @@ export interface BoxPart<Field extends string = string> {
 
 
 /**
- * `text` in its colours, starting `start` characters into the line. Words
- * never break inside themselves when the command wraps (a flag would break at
- * its own hyphens otherwise); within a word, each run of one colour is a span.
+ * Keep flags together when the command wraps. A user-supplied name or image
+ * can be longer than the viewport, so allow other words to break if needed.
  */
 export function painted(text: string, start: number, colors: (string | undefined)[] | null): ReactNode {
   let offset = start
@@ -55,7 +54,8 @@ export function painted(text: string, start: number, colors: (string | undefined
     const from = offset
     offset += word.length
     if (!/\S/.test(word)) return word
-    if (!colors) return <span key={at} className="whitespace-nowrap">{word}</span>
+    const wordStyle = /^--[a-z-]{1,22}$/.test(word) ? 'whitespace-nowrap' : 'wrap-anywhere'
+    if (!colors) return <span key={at} className={wordStyle}>{word}</span>
     const runs: ReactNode[] = []
     let runStart = 0
     for (let i = 1; i <= word.length; i += 1) {
@@ -68,7 +68,7 @@ export function painted(text: string, start: number, colors: (string | undefined
         runStart = i
       }
     }
-    return <span key={at} className="whitespace-nowrap">{runs}</span>
+    return <span key={at} className={wordStyle}>{runs}</span>
   })
 }
 
@@ -113,11 +113,11 @@ export function CommandBox<Field extends string>({
     <div className={cn('rounded-lg border border-[var(--es-edge-strong)] bg-[var(--es-control-bg)] light:bg-brand-main-800', className)}>
       <div className="flex items-center justify-between gap-2 border-b border-[var(--es-edge)] px-2 py-1.5">
         <Tabs value={lang} onValueChange={(value) => onLangChange(value as LineLang)}>
-          <SlidingTabsList className={SEGMENTED_LIST_CLASS}>
+          <SlidingTabsList>
             {LANGS.map((item) => (
-              <TabsTrigger key={item.value} className={SEGMENTED_TRIGGER_CLASS} value={item.value}>
+              <SlidingTabsTrigger key={item.value} value={item.value}>
                 {item.label}
-              </TabsTrigger>
+              </SlidingTabsTrigger>
             ))}
           </SlidingTabsList>
         </Tabs>
@@ -127,12 +127,12 @@ export function CommandBox<Field extends string>({
           onClick={() => copyLine(parts, lang)}
         />
       </div>
-      {/* The command wraps so every value stays in reach; the code keeps its own lines. */}
+      {/* Wrap long SDK examples on phones without changing the copied source. */}
       <div
         data-slot="sandbox-line"
         className={cn(
           'px-5 py-5 font-mono text-[15px] leading-7 text-brand-main-100',
-          lang === 'cli' ? 'whitespace-pre-wrap break-words' : 'overflow-x-auto whitespace-pre [tab-size:4]',
+          lang === 'cli' ? 'whitespace-pre-wrap break-words' : 'whitespace-pre-wrap wrap-anywhere [tab-size:4] sm:overflow-x-auto sm:whitespace-pre',
           codeClassName,
         )}
       >

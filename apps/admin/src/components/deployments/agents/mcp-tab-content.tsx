@@ -1,5 +1,6 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { useMemo, useState } from 'react'
-import { Search, ChevronDown } from 'lucide-react'
+import { Search, ChevronDown, Server, SearchX } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import { Iconify } from '@everstack/ui/icons'
 import type { McpServer } from '@/server/mcp'
@@ -64,27 +65,9 @@ export function McpTabContent({
 
   if (mcpServers.length === 0) {
     return (
-      <div className="rounded-md border border-brand-main-800/70 bg-brand-main-900/30 px-6 py-10 text-center">
-        <Iconify.Icon
-          icon="heroicons:server-stack"
-          className="mx-auto h-8 w-8 text-white/30 light:text-black/30"
-        />
-        <div className="mt-3 text-sm font-medium text-white/80 light:text-black/80">
-          No MCP servers configured
-        </div>
-        <div className="mt-1 text-xs text-white/50 light:text-black/50">
-          Register an MCP server in the gateway to make its tools available to agents.
-        </div>
-        <Button asChild size="sm" className="mt-4 h-7">
-          <a
-            href="/gateway/mcp"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Open MCP Gateway
-          </a>
-        </Button>
-      </div>
+      <ListEmpty compact icon={Server} title="No MCP servers" action={<Button asChild size="sm" className="h-7"><a href="/gateway/mcp" target="_blank" rel="noopener noreferrer">Open Gateway MCP</a></Button>}>
+        Register an MCP server in the gateway to make its tools available to agents.
+      </ListEmpty>
     )
   }
 
@@ -106,9 +89,9 @@ export function McpTabContent({
       </div>
 
       {filteredServers.length === 0 && (
-        <div className="text-center py-8 text-sm text-white/40 light:text-black/40">
-          No MCP servers matching "{search}"
-        </div>
+        <ListEmpty compact icon={SearchX} title="No matching MCP servers">
+          Try a different server name.
+        </ListEmpty>
       )}
 
       {filteredServers.map((server) => (

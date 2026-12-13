@@ -1,3 +1,5 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { Search, SearchX } from 'lucide-react'
 import { useState, useCallback, useRef } from 'react'
 import { useLocation } from '@tanstack/react-router'
 import { Button } from '@everstack/ui/components'
@@ -590,15 +592,13 @@ export function ImportFromTracesButton() {
           {/* Traces list */}
           <div className="flex-1 min-h-0 overflow-y-auto scrollbar-macos">
             {!searchLoaded ? (
-              <div className="flex flex-col items-center justify-center h-full gap-3 text-white/20 light:text-black/20">
-                <Icon icon="lucide:search" className="h-10 w-10" />
-                <p className="text-sm">Fetch traces to get started</p>
-              </div>
+              <ListEmpty icon={Search} title="Find traces">
+                Choose a time range, then fetch traces to add examples to the dataset.
+              </ListEmpty>
             ) : traces.length === 0 ? (
-              <div className="flex flex-col items-center justify-center h-full gap-3 text-white/20 light:text-black/20">
-                <Icon icon="lucide:inbox" className="h-10 w-10" />
-                <p className="text-sm">No traces found</p>
-              </div>
+              <ListEmpty icon={SearchX} title="No traces found">
+                Try a wider time range or change the filters.
+              </ListEmpty>
             ) : (
               <div className="divide-y divide-brand-main-800">
                 {/* Select all header */}

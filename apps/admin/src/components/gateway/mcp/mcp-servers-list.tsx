@@ -1,3 +1,4 @@
+import { Plug } from 'lucide-react'
 import { ListError } from '@/components/layout/shell/list-error'
 import { useMemo, useState } from 'react'
 import { useMcpServers, useDeleteMcpServer, useUpdateMcpServer, useDiscoverTools } from '@/hooks/gateway/use-mcp'
@@ -228,7 +229,7 @@ export function McpServersList() {
                 <ListError title="Couldn't load MCP servers" error={error} onRetry={refetch} />
             ) : sourceServers.length === 0 ? (
                 <ListEmpty
-                    icon="octicon:mcp-16"
+                    icon={Plug}
                     title="No MCP servers registered"
                 >
                     Register an MCP server to expose its tools through the gateway.

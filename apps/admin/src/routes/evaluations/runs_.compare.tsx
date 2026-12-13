@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { z } from 'zod'
 import { ui } from '@everstack/ui'
-import { GitCompare, ChevronRight, ArrowRight, Flag } from 'lucide-react'
+import { GitCompare, ChevronRight, ArrowRight, Flag, ChartNoAxesColumn, ListFilter } from 'lucide-react'
 import { cn } from '@everstack/utils/functions/cn'
 import { FeatureKey } from '@/config/features'
 import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
@@ -204,7 +204,7 @@ function EvalRunsCompare() {
 function EmptyState() {
     return (
         <ListEmpty
-            icon="lucide:git-compare"
+            icon={GitCompare}
             title="Select two eval runs to diff"
             action={
                 <Button variant="outline" asChild>
@@ -536,9 +536,9 @@ function ScorerPanel({ results }: { results: ComparisonScorerResult[] }) {
                 </span>
             </div>
             {results.length === 0 ? (
-                <div className={cn('px-3 pb-4 pt-2 text-center text-xs', faintText)}>
-                    No scorer results for this comparison yet.
-                </div>
+                <ListEmpty compact icon={ChartNoAxesColumn} title="No scorer results">
+                    Results appear here once the runs have been scored.
+                </ListEmpty>
             ) : (
                 <div className="overflow-x-auto px-3 pb-2">
                     <table className="w-full text-xs border-collapse">

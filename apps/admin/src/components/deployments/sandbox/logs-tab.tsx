@@ -1,17 +1,20 @@
+import {
+    Archive, ArrowDown, ArrowUp, Ban, Check, ChevronRight, CircleAlert, Clock,
+    Copy, FileText, Filter as FilterIcon, Pause, Play, RotateCw, type LucideIcon,
+} from 'lucide-react'
 import { Fragment, useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, memo, type ReactNode } from 'react'
 import { ui } from '@everstack/ui'
 import { useSandboxLogs } from '@/hooks/deployments/use-sandbox'
 import { useSandboxLogHistory, useSandboxLogHistoryInfo, type HistoryError } from '@/hooks/deployments/use-sandbox-log-history'
 import { useActiveInstance, useSandboxContext, SandboxSessionPicker } from './sandbox-context'
 import { isSandboxRunning } from './lifecycle'
-import { Iconify } from '@everstack/ui/icons'
 import { Button } from '@everstack/ui/components'
 import { SkelBlock, SkelLine } from '@everstack/ui/rows'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { formatRelativeTime } from '@everstack/utils/functions/datetime'
 import { EsqlFilterBar } from '@/components/common/esql-filter-bar'
 import type { EsqlQuickFilter, EsqlSchemaField } from '@/components/common/esql-autocomplete'
-import { SlidingTabsList, SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS } from '@/components/layout/shell/sliding-tabs'
+import { SlidingTabsList, SlidingTabsTrigger } from '@everstack/ui/rows'
 import { TimeScopePill, type TimeScopePreset } from '@/components/layout/shell/time-scope-pill'
 import { QuietIconButton } from '@/components/layout/shell/toolbar-controls'
 import {
@@ -32,7 +35,7 @@ import {
     type LogRow,
 } from './log-rows'
 
-const { Tabs, TabsTrigger } = ui
+const { Tabs } = ui
 
 // Rows rendered at once. A busy sandbox can log tens of thousands of lines;
 // the latest rows are what a live tail is for, and earlier ones are a click
@@ -302,15 +305,15 @@ export function LogsTab() {
                 {!pinned && <SandboxSessionPicker />}
 
                 <Tabs value={mode} onValueChange={(v) => switchMode(v as Mode)}>
-                    <SlidingTabsList className={SEGMENTED_LIST_CLASS} aria-label="Logs view">
-                        <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="live">
+                    <SlidingTabsList aria-label="Logs view">
+                        <SlidingTabsTrigger value="live">
                             <LiveDot on={mode === 'live' && !!activeSessionId && isStreaming} />
                             Live
-                        </TabsTrigger>
-                        <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="history">
-                            <Iconify.Icon icon="heroicons:clock" className="size-3.5" />
+                        </SlidingTabsTrigger>
+                        <SlidingTabsTrigger value="history">
+                            <Clock aria-hidden className="size-3.5" />
                             History
-                        </TabsTrigger>
+                        </SlidingTabsTrigger>
                     </SlidingTabsList>
                 </Tabs>
 
@@ -351,7 +354,7 @@ export function LogsTab() {
                             <QuietIconButton
                                 label="Refresh"
                                 tooltip="Fetch this range again"
-                                icon={<Iconify.Icon icon="heroicons:arrow-path" className="size-3.5" />}
+                                icon={<RotateCw aria-hidden className="size-3.5" />}
                                 onClick={() => (range.key === 'custom' ? history.retry() : setRange(presetRange(range.key)))}
                             />
                         </>
@@ -363,14 +366,14 @@ export function LogsTab() {
                                 <QuietIconButton
                                     label="Pause"
                                     tooltip="Pause the live tail"
-                                    icon={<Iconify.Icon icon="heroicons:pause-solid" className="size-3.5" />}
+                                    icon={<Pause aria-hidden className="size-3.5" />}
                                     onClick={stopStreaming}
                                 />
                             ) : (
                                 <QuietIconButton
                                     label="Resume"
                                     tooltip="Follow new output"
-                                    icon={<Iconify.Icon icon="heroicons:play-solid" className="size-3.5" />}
+                                    icon={<Play aria-hidden className="size-3.5" />}
                                     onClick={startStreaming}
                                     disabled={!activeSessionId}
                                 />
@@ -378,7 +381,7 @@ export function LogsTab() {
                             <QuietIconButton
                                 label="Clear"
                                 tooltip="Clear the view. Nothing is deleted."
-                                icon={<Iconify.Icon icon="heroicons:no-symbol" className="size-3.5" />}
+                                icon={<Ban aria-hidden className="size-3.5" />}
                                 onClick={handleClear}
                             />
                         </>
@@ -416,7 +419,7 @@ export function LogsTab() {
                     />
                 ) : liveRows.length === 0 ? (
                     <EmptyState
-                        icon="heroicons:document-text"
+                        icon={FileText}
                         title={!activeSessionId ? 'No sandbox session' : isStreaming ? 'Waiting for activity' : 'Not streaming'}
                         body={
                             !activeSessionId
@@ -429,7 +432,7 @@ export function LogsTab() {
                     />
                 ) : visibleRows.length === 0 ? (
                     <EmptyState
-                        icon="heroicons:funnel"
+                        icon={FilterIcon}
                         title="No live rows match this filter"
                         body="The live tail only holds recent output. History searches everything this plan keeps."
                         action={{ label: 'Clear filter', onClick: () => setQuery('') }}
@@ -455,7 +458,7 @@ export function LogsTab() {
                                     </span>
                                 ) : (
                                     <Button variant="outline" size="xs" className={TOP_PILL} onClick={loadOlderFromLive}>
-                                        <Iconify.Icon icon="heroicons:arrow-up" className="size-3" />
+                                        <ArrowUp aria-hidden className="size-3" />
                                         {backfill ? 'Load older' : 'Load earlier logs'}
                                     </Button>
                                 )}
@@ -486,7 +489,7 @@ export function LogsTab() {
                     }}
                     className="absolute bottom-4 right-4 gap-1 rounded-full bg-[var(--es-raised-bg)] px-3 shadow-[var(--es-shadow-floating)]"
                 >
-                    <Iconify.Icon icon="heroicons:arrow-down" className="size-3" />
+                    <ArrowDown aria-hidden className="size-3" />
                     Jump to latest
                 </Button>
             )}
@@ -568,7 +571,7 @@ function HistoryBody({
     if (off) {
         return (
             <EmptyState
-                icon="heroicons:archive-box"
+                icon={Archive}
                 title="Log history isn’t on for this instance"
                 body="Only the live tail is available. When history is turned on, commands, their output and sandbox events are kept for your plan’s retention and can be searched here."
             />
@@ -579,7 +582,7 @@ function HistoryBody({
     if (rows.length === 0) {
         return filtering ? (
             <EmptyState
-                icon="heroicons:funnel"
+                icon={FilterIcon}
                 title="No logs match this filter"
                 body="Nothing in this range matches. Try a wider range, or loosen the filter."
                 action={{ label: 'Clear filter', onClick: onClearFilter }}
@@ -587,7 +590,7 @@ function HistoryBody({
             />
         ) : (
             <EmptyState
-                icon="heroicons:clock"
+                icon={Clock}
                 title="Nothing logged in this range"
                 body={
                     atRetentionFloor && retentionDays != null
@@ -637,7 +640,7 @@ function HistoryBody({
             ) : hasMore ? (
                 <TopRow>
                     <Button variant="outline" size="xs" className={TOP_PILL} onClick={onLoadOlder}>
-                        <Iconify.Icon icon="heroicons:arrow-up" className="size-3" />
+                        <ArrowUp aria-hidden className="size-3" />
                         Load older
                     </Button>
                 </TopRow>
@@ -667,13 +670,18 @@ function HistoryErrorState({ error, onRetry }: { error: HistoryError; onRetry: (
     const c = copy[error.kind]
     return (
         <EmptyState
-            icon={error.kind === 'busy' ? 'heroicons:clock' : 'heroicons:exclamation-circle'}
+            icon={error.kind === 'busy' ? Clock : CircleAlert}
             title={c.title}
             body={c.body}
             action={c.retry ? { label: 'Retry', onClick: onRetry } : undefined}
         />
     )
 }
+
+// Keep the timestamp, source and status together on phones so even a
+// command with an exit status has the full second line for its preview.
+const LOG_ROW = 'grid w-full grid-cols-[12px_auto_minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-1 px-3 sm:grid-cols-[12px_92px_74px_minmax(0,1fr)_auto]'
+const LOG_PREVIEW = 'max-sm:col-start-2 max-sm:col-end-[-1] max-sm:row-start-2'
 
 // Placeholders shaped like log rows: chevron, time, source, text, status.
 const SKELETON_WIDTHS = ['w-2/3', 'w-1/2', 'w-3/4', 'w-2/5', 'w-3/5', 'w-1/3', 'w-4/5', 'w-1/2', 'w-2/3', 'w-2/5']
@@ -683,12 +691,12 @@ function SkeletonRows({ count, bare }: { count: number; bare?: boolean }) {
         <li
             key={i}
             aria-hidden
-            className="grid grid-cols-[12px_minmax(0,auto)_1fr_auto] items-center gap-x-2.5 px-3 py-2 sm:grid-cols-[12px_92px_70px_1fr_auto]"
+            className={`${LOG_ROW} py-2`}
         >
             <SkelBlock className="size-3 rounded-sm" />
             <SkelLine className="w-[78px]" />
-            <SkelBlock className="hidden h-4 w-10 sm:block" />
-            <SkelLine className={SKELETON_WIDTHS[i % SKELETON_WIDTHS.length]} />
+            <SkelBlock className="h-4 w-10" />
+            <SkelLine className={`${LOG_PREVIEW} ${SKELETON_WIDTHS[i % SKELETON_WIDTHS.length]}`} />
             <SkelLine className="w-12" />
         </li>
     ))
@@ -747,12 +755,12 @@ const LogRowItem = memo(
                     aria-expanded={open}
                     aria-controls={bodyId}
                     onClick={() => onToggle(row.id)}
-                    className={`grid w-full grid-cols-[12px_auto_70px_minmax(0,1fr)_auto] sm:grid-cols-[12px_92px_70px_minmax(0,1fr)_auto] items-center gap-x-2.5 px-3 py-1.5 text-left hover:bg-[var(--es-hover)] focus-visible:outline-none focus-visible:bg-[var(--es-hover)] ${
+                    className={`${LOG_ROW} py-1.5 text-left hover:bg-[var(--es-hover)] focus-visible:outline-none focus-visible:bg-[var(--es-hover)] ${
                         open ? 'bg-[var(--es-press)]' : ''
                     }`}
                 >
-                    <Iconify.Icon
-                        icon="heroicons:chevron-right-20-solid"
+                    <ChevronRight
+                        aria-hidden
                         className={`size-3 text-brand-main-450 transition-transform duration-150 motion-reduce:transition-none ${open ? 'rotate-90' : ''}`}
                     />
                     <span
@@ -767,7 +775,7 @@ const LogRowItem = memo(
                         {SOURCE_LABEL[row.source]}
                     </span>
                     <span
-                        className={`flex min-w-0 items-center gap-2 text-[13px] ${isCommand || row.kind === 'output' ? 'font-mono text-xs' : ''} ${
+                        className={`${LOG_PREVIEW} flex min-w-0 items-center gap-2 text-[13px] ${isCommand || row.kind === 'output' ? 'font-mono text-xs' : ''} ${
                             row.failed && !isCommand
                                 ? 'text-danger'
                                 : row.kind === 'event'
@@ -782,7 +790,7 @@ const LogRowItem = memo(
                                 className={`size-1.5 shrink-0 rounded-full ${row.failed ? 'bg-danger-solid' : 'bg-info-solid'}`}
                             />
                         )}
-                        <span className="truncate">
+                        <span className={open && !isCommand && !row.title.includes('\n') ? 'whitespace-pre-wrap wrap-anywhere' : 'truncate'}>
                             {row.title.split('\n', 1)[0] || (
                                 <span className="text-brand-main-450">(empty)</span>
                             )}
@@ -878,7 +886,7 @@ function RowDetails({ row }: { row: LogRow }) {
                 </p>
             )}
 
-            <dl className="grid grid-cols-[96px_1fr] gap-x-3 gap-y-1 text-xs">
+            <dl className="grid grid-cols-1 gap-x-3 gap-y-1 text-xs wrap-anywhere max-sm:[&>dd]:mb-1.5 sm:grid-cols-[96px_minmax(0,1fr)]">
                 {row.kind === 'command' && (
                     <>
                         <dt className="text-brand-main-400">Command</dt>
@@ -979,12 +987,7 @@ function CopyText({ label, text }: { label: string; text: string }) {
             }}
             className="h-6 gap-1 px-2 text-[11px] font-normal text-brand-main-300"
         >
-            <Iconify.Icon
-                icon={
-                    copied ? 'heroicons:check' : 'heroicons:clipboard-document'
-                }
-                className="size-3"
-            />
+            {copied ? <Check aria-hidden className="size-3" /> : <Copy aria-hidden className="size-3" />}
             {copied ? 'Copied' : label}
         </Button>
     )
@@ -1001,7 +1004,7 @@ function EmptyState({
     action,
     secondary,
 }: {
-    icon: string
+    icon: LucideIcon
     title: string
     body: string
     action?: EmptyAction

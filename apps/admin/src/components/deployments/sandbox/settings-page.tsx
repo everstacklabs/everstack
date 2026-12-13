@@ -17,7 +17,7 @@ import type { SandboxInstance } from '@/server/sandbox'
 import { replayMask } from '@/lib/replay-privacy'
 import { useActiveInstance } from './sandbox-context'
 import { isSandboxError, isSandboxRunning, isSandboxStopped } from './lifecycle'
-import { errorSentence, exactTime, keptByAgent, sandboxSpec, sandboxTitle, sizeName, specWords, timeAgo } from './sandbox-model'
+import { errorSentence, exactTime, keptByAgent, phaseIsBusy, phaseLabel, sandboxPhase, sandboxSpec, sandboxTitle, sizeName, specWords, timeAgo } from './sandbox-model'
 import { ConsoleConfirm } from './console-panel'
 import { durationLabel, intervalConsequence, intervalOptions, type IntervalKind } from './lifecycle-presets'
 import { SandboxQuestions, useSandboxQuestion } from './sandbox-row-menu'
@@ -56,7 +56,7 @@ function SettingsBody({ instance, backups }: { instance: SandboxInstance; backup
       <ProblemBand instance={instance} />
       <div className="space-y-7 p-4 pb-10 md:p-6">
         <SummaryCard instance={instance} />
-        <div className="grid gap-7 lg:grid-cols-2">
+        <div className="grid min-w-0 grid-cols-1 gap-7 xl:grid-cols-2">
           <IdleCard instance={instance} />
           <SSHCard sandboxId={instance.id} running={isSandboxRunning(instance)} />
           {backups && <BackupsCard />}
@@ -128,18 +128,18 @@ function SummaryCard({ instance }: { instance: SandboxInstance }) {
       ['Sandbox ID', instance.id],
       ['Session ID', instance.sessionId],
       ['Container ID', instance.containerId],
-      ['Lifecycle state', instance.lifecycleState || instance.status],
+      ['Lifecycle state', phaseLabel(sandboxPhase(instance))],
       ['Desired state', instance.desiredState],
     ].filter(([, value]) => value).map(([label, value]) => `${label}: ${value}`).join('\n')
     navigator.clipboard.writeText(text).then(() => toast.success('IDs copied'), () => toast.error("Couldn't copy"))
   }
   return (
-    <section id="summary" aria-label="Summary" className={`${CARD} flex flex-wrap items-center gap-x-4 gap-y-2 p-4`}>
+    <section id="summary" aria-label="Summary" className={`${CARD} flex flex-wrap items-center gap-x-4 gap-y-3 p-4 max-sm:items-start`}>
       <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-[var(--es-control-bg)] text-brand-main-300">
         <Box className="size-4" aria-hidden="true" />
       </span>
-      <div className="min-w-0 flex-1">
-        <p {...replayMask} className="truncate text-[15px] font-medium text-brand-main-50">{sandboxTitle(instance)}</p>
+      <div className="min-w-0 flex-[1_1_12rem] wrap-anywhere">
+        <p {...replayMask} className="truncate text-[15px] max-sm:whitespace-normal font-medium text-brand-main-50">{sandboxTitle(instance)}</p>
         <p className="mt-0.5 text-xs text-brand-main-400" title={exactTime(instance.createdAt)}>
           {facts.join(' · ')}
           {instance.agentId && <> · owned by <OwnerLink agentId={instance.agentId} /></>}
@@ -211,7 +211,7 @@ function IdleCard({ instance }: { instance: SandboxInstance }) {
   const stop = value('stop')
   const archive = value('archive')
   const headline = stop === undefined
-    ? (agentKept ? 'Kept awake by its agent' : 'Stops on the default idle time')
+    ? (agentKept ? 'Uses its agent’s idle policy' : 'Stops on the default idle time')
     : stop > 0 ? `Stops after ${durationLabel(stop)} idle` : 'Never stops on its own'
   let sub = intervalConsequence('stop', stop)
   if (agentKept) {
@@ -270,7 +270,9 @@ function DangerCard({ instance }: { instance: SandboxInstance }) {
   const { can } = usePermissions()
   const recreate = useRecreateSandbox()
   const { question, ask, close } = useSandboxQuestion()
-  const destroyed = ['terminated', 'deleted'].includes(instance.lifecycleState ?? '')
+  const phase = sandboxPhase(instance)
+  const destroyed = phase === 'deleted'
+  if (phase === 'unknown' || phaseIsBusy(phase)) return null
   const canCreate = can('resource:create')
   const canDelete = can('resource:delete')
   if (!canCreate && (!canDelete || destroyed)) return null

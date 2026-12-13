@@ -1,5 +1,4 @@
 import { useEffect, useRef } from 'react'
-import { Icon } from '@iconify/react'
 import { NODE_CATEGORIES } from '../node-registry'
 import { useStudioStore } from '@/stores/studio-store'
 import type { StudioNodeData, StudioNodeType } from '../types'
@@ -64,7 +63,7 @@ export function EdgeNodePicker({ edgeId, onClose }: EdgeNodePickerProps) {
                                         color: meta.color,
                                     }}
                                 >
-                                    <Icon icon={meta.icon} className="h-3 w-3" />
+                                    <meta.Icon aria-hidden className="h-3 w-3" />
                                 </div>
                                 <span className="text-xs text-brand-main-200 truncate">
                                     {meta.label}

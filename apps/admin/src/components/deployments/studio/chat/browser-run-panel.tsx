@@ -1,3 +1,5 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { MousePointerClick } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Icon } from '@iconify/react'
 import { getPresignedDownloadURL } from '@/server/storage'
@@ -207,22 +209,9 @@ export function BrowserRunPanel({ events, tenantId }: BrowserRunPanelProps) {
 
   if (steps.length === 0) {
     return (
-      <div className="flex min-h-[320px] flex-col items-center justify-center p-8 text-center">
-        <div className="flex size-10 items-center justify-center border border-brand-main-600 bg-brand-main-800 rounded">
-          <Icon
-            icon="lucide:mouse-pointer-click"
-            className="size-5 text-brand-main-300"
-          />
-        </div>
-        <p className="mt-4 text-sm font-medium text-brand-main-100">
-          No browser run in this execution
-        </p>
-        <p className="mt-1 max-w-sm text-xs leading-5 text-brand-main-400">
-          Enable Computer use on an inline agent, or select an agent with
-          browser automation enabled. Actions and retained snapshots will appear
-          here.
-        </p>
-      </div>
+      <ListEmpty compact icon={MousePointerClick} title="No browser run in this execution">
+        Enable computer use on an inline agent or choose an agent with browser automation.
+      </ListEmpty>
     )
   }
 

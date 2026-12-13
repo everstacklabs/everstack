@@ -1,10 +1,5 @@
-import {
-  useId,
-  useRef,
-  useState,
-  type FormEvent,
-  type KeyboardEvent,
-} from 'react'
+import { useId, useState, type FormEvent } from 'react'
+import { Segmented } from '@everstack/ui/rows'
 import { Iconify } from '@everstack/ui/icons'
 import { Button, Input } from '@everstack/ui/components'
 import { cn } from '@everstack/utils/functions/cn'
@@ -101,7 +96,6 @@ export function AddKeyCard({
   }
   const [apiKey, setApiKey] = useState('')
   const [error, setError] = useState<string | null>(null)
-  const radios = useRef<(HTMLButtonElement | null)[]>([])
   const active = KEY_PROVIDERS.find((p) => p.name === provider)!
   const hintId = useId()
 
@@ -127,21 +121,6 @@ export function AddKeyCard({
     }
   }
 
-  // Radio group keyboard pattern: one tab stop, arrows move the choice.
-  const onRadioKey = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
-    const step =
-      e.key === 'ArrowRight' || e.key === 'ArrowDown'
-        ? 1
-        : e.key === 'ArrowLeft' || e.key === 'ArrowUp'
-          ? -1
-          : 0
-    if (step === 0) return
-    e.preventDefault()
-    const next = (index + step + KEY_PROVIDERS.length) % KEY_PROVIDERS.length
-    setProvider(KEY_PROVIDERS[next].name)
-    radios.current[next]?.focus()
-  }
-
   return (
     <form
       onSubmit={(e) => void submit(e)}
@@ -159,37 +138,15 @@ export function AddKeyCard({
         <p className="font-medium text-brand-main-50">{title}</p>
       </div>
       <div className="space-y-2 sm:pl-5.5">
-        <div
-          role="radiogroup"
-          aria-label="Provider"
-          className="flex flex-wrap items-center gap-1.5"
-        >
-          {KEY_PROVIDERS.map((p, i) => {
-            const selected = p.name === provider
-            return (
-              <button
-                key={p.name}
-                ref={(el) => {
-                  radios.current[i] = el
-                }}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                tabIndex={selected ? 0 : -1}
-                onClick={() => setProvider(p.name)}
-                onKeyDown={(e) => onRadioKey(e, i)}
-                className={cn(
-                  'inline-flex items-center gap-1.5 rounded border px-2.5 py-1 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]',
-                  selected
-                    ? 'border-[var(--es-edge-strong)] bg-[var(--es-press)] text-brand-main-50'
-                    : 'border-brand-main-700 bg-brand-main-900 text-brand-main-200 hover:border-brand-main-500 hover:text-brand-main-50',
-                )}
-              >
-                <Iconify.Icon icon={p.icon} className="size-3.5" />
-                {p.label}
-              </button>
-            )
-          })}
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <Segmented
+            label="Provider"
+            value={provider}
+            options={KEY_PROVIDERS.map((p) => ({
+              value: p.name, label: p.label, icon: <Iconify.Icon icon={p.icon} className="size-3.5" />,
+            }))}
+            onChange={setProvider}
+          />
           {onOtherProvider && (
             <button
               type="button"

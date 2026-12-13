@@ -191,18 +191,18 @@ function Chips({
       {items.map((item) => (
         <li
           key={item}
-          className="inline-flex h-6 items-center gap-1 rounded-sm bg-[var(--es-press)] pl-2 pr-1 font-mono text-[12.5px] text-brand-main-100"
+          className="inline-flex min-h-6 max-w-full items-center gap-1 rounded-sm bg-[var(--es-press)] pl-2 pr-1 font-mono text-[12.5px] text-brand-main-100"
         >
-          {item}
+          <span className="min-w-0 wrap-anywhere">{item}</span>
           <button
             type="button"
-            aria-label={`Remove ${item}`}
             onClick={() => onRemove(item)}
             className={cn(
-              'grid size-4 place-items-center rounded-sm outline-none hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]',
+              'grid size-5 shrink-0 place-items-center rounded-sm outline-none hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]',
               FAINT,
             )}
           >
+            <span className="sr-only">Remove {item}</span>
             <X aria-hidden className="size-3" />
           </button>
         </li>
@@ -854,12 +854,11 @@ export function LabelsBody({ form, onChange }: BodyProps) {
           {form.labels.map((label, index) => (
             <li
               key={`${label.key}:${index}`}
-              className="inline-flex h-6 items-center gap-1 rounded-sm bg-[var(--es-press)] pl-2 pr-1 font-mono text-[12.5px] text-brand-main-100"
+              className="inline-flex min-h-6 max-w-full items-center gap-1 rounded-sm bg-[var(--es-press)] pl-2 pr-1 font-mono text-[12.5px] text-brand-main-100"
             >
-              {label.key}={label.value}
+              <span className="min-w-0 wrap-anywhere">{label.key}={label.value}</span>
               <button
                 type="button"
-                aria-label={`Remove ${label.key}`}
                 onClick={() =>
                   onChange({
                     ...form,
@@ -867,10 +866,11 @@ export function LabelsBody({ form, onChange }: BodyProps) {
                   })
                 }
                 className={cn(
-                  'grid size-4 place-items-center rounded-sm outline-none hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]',
+                  'grid size-5 shrink-0 place-items-center rounded-sm outline-none hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]',
                   FAINT,
                 )}
               >
+                <span className="sr-only">Remove {label.key}</span>
                 <X aria-hidden className="size-3" />
               </button>
             </li>

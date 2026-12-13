@@ -1,3 +1,5 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { Text } from 'lucide-react'
 import { useState } from 'react'
 import { ui } from '@everstack/ui'
 import { Button, toast } from '@everstack/ui/components'
@@ -78,7 +80,7 @@ export function LoadPromptDialog({ open, onOpenChange }: DialogProps) {
 
     return (
         <Sheet open={open} onOpenChange={onOpenChange}>
-            <SheetContent side="right" className="min-w-[400px]">
+            <SheetContent side="right" className="w-full sm:max-w-[400px]">
                 <SheetHeader>
                     <SheetTitle>Load prompt</SheetTitle>
                     <SheetDescription className="mt-1 text-xs text-brand-main-300">
@@ -89,10 +91,9 @@ export function LoadPromptDialog({ open, onOpenChange }: DialogProps) {
                     {isLoading ? (
                         <SkelRows count={4} label="Loading prompts" bare lead="none" lines={2} />
                     ) : list.length === 0 ? (
-                        <p className="text-xs text-brand-main-300">
-                            No prompts with content yet. Save the current conversation to
-                            create one.
-                        </p>
+                        <ListEmpty compact icon={Text} title="No saved prompts">
+                            Save the current conversation to reuse it as a prompt.
+                        </ListEmpty>
                     ) : (
                         <div className="space-y-1.5">
                             {list.map((p) => (
@@ -210,7 +211,7 @@ export function SavePromptDialog({ open, onOpenChange, configVariant }: SaveProm
 
     return (
         <Sheet open={open} onOpenChange={onOpenChange}>
-            <SheetContent side="right" className="min-w-[400px]">
+            <SheetContent side="right" className="w-full sm:max-w-[400px]">
                 <SheetHeader>
                     <SheetTitle>Save to prompt library</SheetTitle>
                     <SheetDescription className="mt-1 text-xs text-brand-main-300">

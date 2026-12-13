@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { cn } from '@everstack/utils/functions/cn'
+import { Segmented } from '@everstack/ui/rows'
 
 export type RoleKey = 'admin' | 'member' | 'viewer'
 
@@ -47,27 +47,13 @@ export function RolePicker({
   const chosen = options.find((option) => option.key === value) ?? options[0]
   return (
     <div className="space-y-1.5">
-      <div role="radiogroup" aria-label="Role" className="grid grid-cols-3 gap-1 rounded-md bg-[var(--es-control-bg)] p-0.5 shadow-[inset_0_0_0_0.5px_var(--es-edge)]">
-        {options.map((option) => {
-          const active = option.key === value
-          return (
-            <button
-              key={option.key}
-              type="button"
-              role="radio"
-              aria-checked={active}
-              disabled={disabled}
-              onClick={() => onChange(option.key)}
-              className={cn(
-                'min-h-7 rounded px-1 py-1 text-xs text-brand-main-300 outline-none hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] disabled:opacity-50',
-                active && 'bg-[var(--es-press)] font-medium text-brand-main-50 shadow-[inset_0_0_0_0.5px_var(--es-edge-strong)]',
-              )}
-            >
-              {option.label}
-            </button>
-          )
-        })}
-      </div>
+      <Segmented
+        label="Role"
+        value={value}
+        options={options.map(({ key, label }) => ({ value: key, label }))}
+        onChange={onChange}
+        disabled={disabled}
+      />
       <p className="text-xs text-brand-main-400">{chosen.detail}</p>
     </div>
   )

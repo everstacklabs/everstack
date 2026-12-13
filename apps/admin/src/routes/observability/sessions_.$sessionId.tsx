@@ -1,3 +1,4 @@
+import { TriangleAlert, SearchX } from 'lucide-react'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { useTraceSession } from '@/hooks/observability/use-sessions'
 import { SkelLine } from '@everstack/ui/rows'
@@ -47,11 +48,11 @@ function SessionDetailPage() {
             <div className="flex h-full w-full flex-col">
                 {header}
                 {error ? (
-                    <ListEmpty icon="lucide:triangle-alert" title="Could not load this session">
+                    <ListEmpty icon={TriangleAlert} title="Could not load this session">
                         {(error as Error).message}
                     </ListEmpty>
                 ) : (
-                    <ListEmpty icon="lucide:search-x" title="Session not found">
+                    <ListEmpty icon={SearchX} title="Session not found">
                         No session with this ID in the stored traces.
                     </ListEmpty>
                 )}

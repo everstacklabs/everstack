@@ -1,16 +1,10 @@
+import { Segmented } from '@everstack/ui/rows'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { Button, toast } from '@everstack/ui/components'
 import { SkelBlock, SkelRows } from '@everstack/ui/rows'
 import { ui } from '@everstack/ui'
-import {
-  Check,
-  FlaskConical,
-  Play,
-  Plus,
-  SlidersHorizontal,
-  Trash2,
-} from 'lucide-react'
+import { Check, FlaskConical, Play, Plus, SlidersHorizontal, Trash2, Hash } from 'lucide-react'
 import type { BuiltinMetric, ScoreConfig } from '@/server/datasets'
 import {
   useBuiltinMetrics,
@@ -485,7 +479,7 @@ export function ScoreConfigEditorPage({ configId }: { configId?: string }) {
       <div className="flex h-full w-full flex-col overflow-y-auto scrollbar-macos">
         {toolbar}
         {configs && !existing ? (
-          <ListEmpty icon="mynaui:hash-hexagon" title="Score config not found">
+          <ListEmpty icon={Hash} title="Score config not found">
             This score config does not exist or has been deleted.
           </ListEmpty>
         ) : (
@@ -523,24 +517,12 @@ export function ScoreConfigEditorPage({ configId }: { configId?: string }) {
             )}
 
             <Section title="Scorer type" sub="Batteries included · edit anything">
-              {/* A segmented choice, not a set of actions: its options keep their own element. */}
-              <div className="flex flex-wrap gap-1 rounded-lg bg-[var(--es-control-bg)] p-0.5 shadow-[inset_0_0_0_0.5px_var(--es-edge)]">
-                {TYPE_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    aria-pressed={draft.scorerType === opt.value}
-                    onClick={() => update('scorerType', opt.value)}
-                    className={`rounded px-2.5 py-1.5 text-xs font-medium outline-none transition-[color,background-color,transform] duration-150 ease-out-strong focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 ${
-                      draft.scorerType === opt.value
-                        ? 'bg-[var(--es-press)] text-brand-main-50'
-                        : 'text-brand-main-300 hover:text-brand-main-50'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
+              <Segmented
+                label="Scorer type"
+                value={draft.scorerType}
+                options={TYPE_OPTIONS}
+                onChange={(value) => update('scorerType', value)}
+              />
               <div>
                 <span className="mb-1.5 block text-xs text-brand-main-400">
                   Start from a template
@@ -686,11 +668,11 @@ export function ScoreConfigEditorPage({ configId }: { configId?: string }) {
 
             {isJudge && (
               <Section title="Output" sub="Structured, so the judge can't return an invalid score">
-                <div>
+                <div className="@container/score-type">
                   <span className="mb-1.5 block text-xs text-brand-main-400">
                     Score type
                   </span>
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  <div className="grid grid-cols-2 gap-2 @min-[30rem]/score-type:grid-cols-4">
                     {JUDGE_OUTPUTS.map((o) => (
                       // An option card: picking one is a choice, so it keeps its own element.
                       <button

@@ -1,6 +1,6 @@
-import { SlidingTabsList, SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS } from '@/components/layout/shell/sliding-tabs'
+import { SlidingTabsList, SlidingTabsTrigger } from '@everstack/ui/rows'
 import { useState } from 'react'
-import { Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Slider, Textarea, Tabs, TabsTrigger, TabsContent } from '@everstack/ui/components'
+import { Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Slider, Textarea, Tabs, TabsContent } from '@everstack/ui/components'
 import type { TTSConfig } from '../../types'
 import { useVoiceProfiles } from '@/hooks/deployments/use-voice'
 
@@ -17,10 +17,10 @@ export function TTSConfigForm({ config, onChange }: Props) {
 
     return (
         <Tabs value={tab} onValueChange={setTab} className="space-y-4">
-            <SlidingTabsList className={SEGMENTED_LIST_CLASS}>
-                <TabsTrigger value="general" className={SEGMENTED_TRIGGER_CLASS}>General</TabsTrigger>
-                <TabsTrigger value="audio" className={SEGMENTED_TRIGGER_CLASS}>Audio</TabsTrigger>
-                <TabsTrigger value="post" className={SEGMENTED_TRIGGER_CLASS}>Post</TabsTrigger>
+            <SlidingTabsList>
+                <SlidingTabsTrigger value="general">General</SlidingTabsTrigger>
+                <SlidingTabsTrigger value="audio">Audio</SlidingTabsTrigger>
+                <SlidingTabsTrigger value="post">Post</SlidingTabsTrigger>
             </SlidingTabsList>
 
             <TabsContent value="general" className="space-y-4 mt-0 scrollbar-macos">

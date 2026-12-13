@@ -1,3 +1,4 @@
+import { CodeXml, SearchX } from 'lucide-react'
 import { TABLE_HEADER_BAND, TABLE_HEADER_CELL } from '@/ui/table-styles'
 import { ListError } from '@/components/layout/shell/list-error'
 /**
@@ -44,7 +45,7 @@ type Handoff = { values: TryValues; outcome?: TryOutcome }
 
 function ListHead() {
   return (
-    <div className={cn('hidden md:grid', TABLE_HEADER_BAND, ROW_GRID)}>
+    <div className={cn('hidden @min-[62rem]/functions:grid', TABLE_HEADER_BAND, ROW_GRID)}>
       <span className={TABLE_HEADER_CELL}>Function</span>
       <span className={TABLE_HEADER_CELL}>What it does</span>
       <span className={TABLE_HEADER_CELL}>Agents that can call it</span>
@@ -70,10 +71,10 @@ function LoadingRows() {
             <SkelLine className={cn('max-w-full', w[0])} />
             <SkelLine className={cn('h-2 max-w-full', w[1])} />
           </div>
-          <SkelLine className={cn('hidden max-w-full md:block', w[1])} />
-          <SkelLine className={cn('hidden max-w-full md:block', w[3])} />
-          <SkelLine className="hidden w-36 md:block" />
-          <span className="hidden w-[10.5rem] md:block" />
+          <SkelLine className={cn('hidden max-w-full @min-[62rem]/functions:block', w[1])} />
+          <SkelLine className={cn('hidden max-w-full @min-[62rem]/functions:block', w[3])} />
+          <SkelLine className="hidden w-36 @min-[62rem]/functions:block" />
+          <span className="hidden w-[10.5rem] @min-[62rem]/functions:block" />
         </div>
       ))}
     </div>
@@ -83,14 +84,9 @@ function LoadingRows() {
 function FirstUse({ onStart, codeAvailable }: { onStart?: (kind: FunctionKind) => void; codeAvailable: boolean }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="px-4 pt-8 pb-5">
-        <h2 className="text-lg font-medium text-brand-main-50">Give your agents something to call</h2>
-        <p className="mt-1.5 max-w-xl text-[13px] leading-5 text-brand-main-200">
-          A function is one action an agent can take: look something up, change something in one of your systems, or work on some
-          data. You write it once, run it here to see what comes back, then give it to the agents that need it.
-        </p>
-        {onStart && <p className="mt-6 text-xs text-brand-main-400">Start from one of these</p>}
-      </div>
+      <ListEmpty icon={CodeXml} title="No functions">
+        Create a function so your agents can call a URL or run code in a sandbox.
+      </ListEmpty>
       {onStart && (
         <div className="border-t border-[var(--es-edge)]">
           <div className="grid items-center gap-x-6 gap-y-1 border-b border-[var(--es-edge)] px-4 py-3 md:grid-cols-[minmax(0,22rem)_minmax(0,1fr)_auto]">
@@ -293,7 +289,7 @@ export function FunctionsPage({ search, onSearch }: { search: string; onSearch: 
         )}
         {rows.length === 0 && functions.length > 0 ? (
           <ListEmpty
-            icon="lucide:search-x"
+            icon={SearchX}
             title="No functions match"
             action={
               <Button variant="outline" onClick={() => onSearch('')}>
@@ -366,7 +362,7 @@ export function FunctionsPage({ search, onSearch }: { search: string; onSearch: 
   }
 
   return (
-    <div className="flex h-full w-full flex-col">
+    <div className="@container/functions flex h-full w-full min-w-0 flex-col">
       <PageTabsTrailing>
         {showSearch && (
           <ToolbarSearch value={search} onChange={onSearch} placeholder="Search functions" label="Search functions" compact />

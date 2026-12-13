@@ -1,5 +1,6 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { useMemo, useState } from 'react'
-import { ArrowRight, Plus } from 'lucide-react'
+import { ArrowRight, Plus, MessagesSquare } from 'lucide-react'
 import { useSessions } from '@/hooks/deployments/use-agents'
 import { SessionStatus } from '@/server/agents'
 import { Button } from '@everstack/ui/components'
@@ -87,7 +88,9 @@ export function ChatSessionSwitcher({ agentId, currentSessionId, onSwitch, onNew
 
                     <div className="min-h-0 flex-1 overflow-y-auto">
                         {sortedSessions.length === 0 && (
-                            <p className="px-3 py-6 text-center text-xs text-brand-main-400">No sessions yet</p>
+                            <ListEmpty compact icon={MessagesSquare} title="No sessions">
+                                Start a conversation to see it here.
+                            </ListEmpty>
                         )}
                         {sortedSessions.map((s) => {
                             const isCurrent = s.id === currentSessionId

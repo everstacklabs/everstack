@@ -1,8 +1,9 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { useMemo, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { Button, toast } from '@everstack/ui/components'
 import { ui } from '@everstack/ui'
-import { Code2, Copy, Database, ExternalLink, Flag, Play } from 'lucide-react'
+import { Code2, Copy, Database, ExternalLink, Flag, Play, ClipboardCheck } from 'lucide-react'
 import { useGatewayModels } from '@/hooks/deployments/use-gateway-models'
 import { useDatasets } from '@/hooks/evaluations/use-datasets'
 import { useCreateEvalRun } from '@/hooks/evaluations/use-evals'
@@ -19,7 +20,7 @@ import {
   evaluationTextareaClass,
 } from './evaluation-form'
 import { PlanLimitNotice } from '@/components/billing/plan-limit-notice'
-import { SlidingTabsList, SEGMENTED_LIST_CLASS } from '@/components/layout/shell/sliding-tabs'
+import { SlidingTabsList, SlidingTabsTrigger } from '@everstack/ui/rows'
 import { isPlanLimitError } from '@/lib/plan-limit-error'
 
 const {
@@ -30,7 +31,7 @@ const {
   SelectTrigger,
   SelectValue,
   Tabs,
-  TabsTrigger,
+
   Textarea,
 } = ui
 
@@ -106,7 +107,7 @@ function makeEvalRunSdkExamples({
 export function CreateEvalRunPage() {
   const navigate = useNavigate()
   const { data: datasets } = useDatasets()
-  const { data: scoreConfigs } = useScoreConfigs()
+  const { data: scoreConfigs, isLoading: loadingScorers, isError: scorersFailed } = useScoreConfigs()
   const { data: gatewayModels } = useGatewayModels()
   const createMutation = useCreateEvalRun()
 
@@ -202,7 +203,7 @@ export function CreateEvalRunPage() {
 
   return (
     <div className="h-full w-full overflow-y-auto p-4 pb-10 scrollbar-macos md:p-6">
-      <div className="mx-auto grid w-full max-w-6xl gap-4 lg:grid-cols-[minmax(0,1.08fr)_minmax(360px,0.92fr)]">
+      <div className="mx-auto grid w-full min-w-0 max-w-6xl grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.08fr)_minmax(360px,0.92fr)]">
         <section className={CARD}>
           <div className="border-b border-[var(--es-edge)] px-5 py-4">
             <h3 className="text-sm font-semibold text-brand-main-50">
@@ -267,12 +268,16 @@ export function CreateEvalRunPage() {
               }
             >
               <div
-                className={`${evaluationPanelClass} max-h-40 space-y-1 overflow-y-auto p-3`}
+                className={`${evaluationPanelClass} max-h-56 space-y-1 overflow-y-auto p-3`}
               >
-                {!scoreConfigs || scoreConfigs.length === 0 ? (
-                  <p className="text-sm text-brand-main-300">
-                    No score configs available. Create some first.
-                  </p>
+                {loadingScorers ? (
+                  <p role="status" className="p-3 text-sm text-brand-main-400">Loading scorers…</p>
+                ) : scorersFailed ? (
+                  <p role="alert" className="p-3 text-sm text-danger">Could not load scorers.</p>
+                ) : !scoreConfigs?.length ? (
+                  <ListEmpty compact icon={ClipboardCheck} title="No scorers">
+                    Create a scorer to grade examples in this run.
+                  </ListEmpty>
                 ) : (
                   scoreConfigs.map((scoreConfig: any) => (
                     <label
@@ -407,7 +412,7 @@ export function CreateEvalRunPage() {
               </div>
             </EvaluationDisclosure>
 
-            <div className="flex items-center justify-between gap-3 border-t border-[var(--es-edge)] pt-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--es-edge)] pt-5">
               <Button
                 type="button"
                 variant="outline"
@@ -427,7 +432,7 @@ export function CreateEvalRunPage() {
           </form>
         </section>
 
-        <aside className="flex flex-col gap-4">
+        <aside className="flex min-w-0 flex-col gap-4">
           <section className={`${CARD} p-5`}>
             <div className="mb-4 flex items-center gap-2">
               <Flag className="h-4 w-4 text-brand-main-300" />
@@ -435,7 +440,7 @@ export function CreateEvalRunPage() {
                 Run preview
               </h3>
             </div>
-            <div className="grid gap-3 text-xs">
+            <div className="grid grid-cols-1 gap-3 text-xs wrap-anywhere">
               <div className={INSET}>
                 <div className="mb-1 text-brand-main-400">
                   Dataset
@@ -472,7 +477,7 @@ export function CreateEvalRunPage() {
           </section>
 
           <section className={`${CARD} flex min-h-0 flex-col`}>
-            <div className="flex items-center justify-between gap-3 border-b border-[var(--es-edge)] px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--es-edge)] px-4 py-3">
               <div className="flex min-w-0 items-center gap-2">
                 <Code2 className="h-3.5 w-3.5 text-brand-main-300" />
                 <span className="truncate text-xs font-medium text-brand-main-50">
@@ -494,11 +499,11 @@ export function CreateEvalRunPage() {
             </div>
             <div className="space-y-4 p-4">
               <Tabs value={selectedSdk} onValueChange={(value) => setSelectedSdk(value as EvalRunSdkExample['id'])}>
-                <SlidingTabsList className={`${SEGMENTED_LIST_CLASS} grid w-full grid-cols-3`}>
+                <SlidingTabsList>
                   {sdkExamples.map((example) => (
-                    <TabsTrigger key={example.id} value={example.id} className="py-1 text-xs transition-colors">
+                    <SlidingTabsTrigger key={example.id} value={example.id}>
                       {example.label}
-                    </TabsTrigger>
+                    </SlidingTabsTrigger>
                   ))}
                 </SlidingTabsList>
               </Tabs>

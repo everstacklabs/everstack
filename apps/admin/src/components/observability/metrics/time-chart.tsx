@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useRef, type ReactNode } from 'react'
-import { Info, RotateCw } from 'lucide-react'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { ChartNoAxesColumn, Info, RotateCw } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import { SkelBlock } from '@everstack/ui/rows'
 import { cn } from '@everstack/utils/functions/cn'
@@ -72,16 +73,25 @@ export function TimeChart({
 
   if (state === 'loading') return <WidgetSkeleton height={height} />
   if (state === 'error') return <WidgetError height={height} onRetry={onRetry} />
+  if (state === 'empty' || !option) return <WidgetEmpty height={height} />
   return (
     <EChart
-      option={option ?? {}}
+      option={option}
       height={height}
       group="metrics"
       notMerge
-      empty={state === 'empty' || !option}
-      emptyText="No data in this range"
       onReady={handleReady}
     />
+  )
+}
+
+export function WidgetEmpty({ height }: { height: number }) {
+  return (
+    <div className="grid min-w-0 items-center" style={{ minHeight: height }}>
+      <ListEmpty compact icon={ChartNoAxesColumn} title="No data in this range">
+        Try a wider time range or change the filters.
+      </ListEmpty>
+    </div>
   )
 }
 

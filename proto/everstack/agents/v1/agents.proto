@@ -718,6 +718,11 @@ message SandboxInstance {
   google.protobuf.Timestamp billing_ended_at = 99;
   // Distinguishes an explicit zero (disabled) from the plan default in JSON.
   bool auto_stop_configured = 100;
+  // Observed runtime state for status displays. Unlike the compatibility
+  // fields above, this distinguishes sleeping (workspace saved, no running
+  // compute) from stopped, and idle (running, no active agent turn) from
+  // running. Transitions use the lifecycle_state vocabulary. Never a target.
+  string runtime_state = 101;
 }
 
 // SandboxExecution represents a single command execution within a sandbox.

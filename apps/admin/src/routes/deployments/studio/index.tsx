@@ -1,3 +1,4 @@
+import { Workflow, SearchX } from 'lucide-react'
 import { ListError } from '@/components/layout/shell/list-error'
 import { useMemo } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
@@ -56,14 +57,14 @@ function StudioListPage() {
                     <ListError title="Couldn't load workflows" error={error} onRetry={refetch} />
                 ) : workflows.length === 0 ? (
                     <ListEmpty
-                        icon="lucide:workflow"
+                        icon={Workflow}
                         title="No workflows yet"
                     >
                         A workflow chains agents, models and tools into steps. Test it here, then run it from an agent or a trigger.
                     </ListEmpty>
                 ) : rows.length === 0 ? (
                     <ListEmpty
-                        icon="lucide:search-x"
+                        icon={SearchX}
                         title="No workflows match"
                         action={
                             <Button variant="outline" onClick={() => setQuery('')}>

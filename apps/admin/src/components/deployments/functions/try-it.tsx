@@ -17,7 +17,8 @@ import type { Function, InvokeResult } from '@/server/functions'
 import { cn } from '@/lib/utils'
 import { replayMask } from '@/lib/replay-privacy'
 import { QUIET_BUTTON } from '@/components/layout/shell/toolbar-controls'
-import { BENCH_LINK, Payload, prettyJson } from './function-bits'
+import { BENCH_LINK, Payload, formatResult } from './function-bits'
+import { CodeInput, SyntaxText } from './function-code'
 import {
   buildInput,
   emptyValues,
@@ -30,7 +31,7 @@ import {
   type TryValues,
 } from './function-model'
 
-const { Input, Switch, Textarea } = ui
+const { Input, Switch } = ui
 
 /** `wasFailing`: the function's last run had failed before this one, so a failure reads "Still failing". */
 export type TryOutcome = { kind: 'ran'; result: InvokeResult; wasFailing?: boolean } | { kind: 'refused'; message: string }
@@ -74,13 +75,14 @@ export function TryFields({
                 <span className="font-mono text-xs text-brand-main-200">{values[f.name] === 'true' ? 'true' : 'false'}</span>
               </div>
             ) : f.type === 'json' ? (
-              <Textarea
+              <CodeInput
                 id={id}
+                language="json"
                 value={values[f.name] ?? ''}
                 disabled={disabled}
-                onChange={(e) => set(f.name, e.target.value)}
+                onChange={(value) => set(f.name, value)}
                 placeholder={f.description || 'A JSON value'}
-                className="min-h-16 font-mono text-[13px]"
+                rows={3}
               />
             ) : (
               <Input
@@ -113,7 +115,7 @@ export function TryResult({ outcome }: { outcome: TryOutcome }) {
     )
   }
   const r = outcome.result
-  const text = r.success ? prettyJson(r.result) : r.error || 'The function failed without a message.'
+  const { text, language } = r.success ? formatResult(r.result) : { text: r.error || 'The function failed without a message.' }
   const copy = () => {
     void navigator.clipboard?.writeText(text).then(
       () => toast.success('Copied'),
@@ -135,7 +137,9 @@ export function TryResult({ outcome }: { outcome: TryOutcome }) {
           Copy
         </button>
       </div>
-      <Payload tone={r.success ? undefined : 'bad'}>{text}</Payload>
+      <Payload tone={r.success ? undefined : 'bad'}>
+        {language ? <SyntaxText text={text} language={language} /> : text}
+      </Payload>
       <p className="text-xs text-brand-main-400">
         {r.success ? 'This is the result the agent gets back.' : 'The agent gets this error back as the tool result.'}
       </p>

@@ -3,6 +3,9 @@
 // links the chosen rules one by one (routing-writes.ts keeps each rule's
 // other destinations). If a link fails the destination stays saved and only
 // the failed rules are retried, each read fresh first.
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { Bell } from 'lucide-react'
+import { Segmented } from '@everstack/ui/rows'
 import { useMemo, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { Button, toast } from '@everstack/ui/components'
@@ -301,23 +304,12 @@ function DraftForm({ initialKind, rules, targets, onClose, onSaved }: {
 
             <div className={SECTION}>
               <p id="destination-takes" className={HEADING}>What it gets</p>
-              <div role="radiogroup" aria-labelledby="destination-takes" className="grid grid-cols-3 gap-1 rounded-md bg-[var(--es-control-bg)] p-0.5 shadow-[inset_0_0_0_0.5px_var(--es-edge)]">
-                {MIN_SEVERITY_OPTIONS.map((o) => (
-                  <button
-                    key={o.value}
-                    type="button"
-                    role="radio"
-                    aria-checked={minSeverity === o.value}
-                    onClick={() => setMinSeverity(o.value)}
-                    className={cn(
-                      'min-h-7 rounded px-1 py-1 text-xs leading-tight text-brand-main-300 outline-none hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]',
-                      minSeverity === o.value && 'bg-[var(--es-press)] font-medium text-brand-main-50 shadow-[inset_0_0_0_0.5px_var(--es-edge-strong)]',
-                    )}
-                  >
-                    {o.short}
-                  </button>
-                ))}
-              </div>
+              <Segmented
+                label="What it gets"
+                value={minSeverity}
+                options={MIN_SEVERITY_OPTIONS.map(({ value, short }) => ({ value, label: short }))}
+                onChange={setMinSeverity}
+              />
             </div>
 
             <fieldset className={SECTION}>
@@ -471,12 +463,9 @@ function SavedView({ target, ruleIds, results, rules, onResults, onClose }: {
             )}
           </div>
         ) : (
-          <div className="border-b border-[var(--es-edge)] py-4 text-[13px] text-brand-main-300">
-            No rule sends here yet.{' '}
-            <Link to="/observability/alerts" search={{ tab: 'rules' } as never} className="text-brand-main-100 underline decoration-dashed underline-offset-4">
-              Choose rules in Alerts
-            </Link>
-          </div>
+          <ListEmpty compact icon={Bell} title="No linked rules" action={<Link to="/observability/alerts" search={{ tab: 'rules' } as never} className="text-sm text-brand-main-50 underline underline-offset-4">Choose rules in Alerts</Link>}>
+            Choose which alerts to send to this destination.
+          </ListEmpty>
         )}
         <div className="space-y-2 py-4">
           <p className={HEADING}>Check it</p>

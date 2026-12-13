@@ -1,3 +1,5 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { Braces } from 'lucide-react'
 import { useState } from 'react'
 import { Icon } from '@iconify/react'
 import { ui } from '@everstack/ui'
@@ -126,14 +128,16 @@ export function VariablesSheet({ open, onOpenChange }: VariablesSheetProps) {
                         <h3 className="text-[13px] font-medium text-brand-main-200 mb-1">
                             Workflow variables
                         </h3>
-                        <p className="text-xs text-brand-main-400 mb-3">
-                            Persisted with the workflow and available across sessions.
-                        </p>
+                        {(workflowEntries.length > 0 || draftWorkflowRows.length > 0) && (
+                            <p className="text-xs text-brand-main-400 mb-3">
+                                Persisted with the workflow and available across sessions.
+                            </p>
+                        )}
 
                         {workflowEntries.length === 0 && draftWorkflowRows.length === 0 && (
-                            <div className="text-xs text-brand-main-400 py-4 text-center border border-dashed border-[var(--es-edge-strong)] rounded-md">
-                                No workflow variables yet
-                            </div>
+                            <ListEmpty compact icon={Braces} title="No workflow variables">
+                                Add a variable to share a value across sessions.
+                            </ListEmpty>
                         )}
 
                         <div className="space-y-2">
@@ -200,14 +204,16 @@ export function VariablesSheet({ open, onOpenChange }: VariablesSheetProps) {
                                 </button>
                             )}
                         </div>
-                        <p className="text-xs text-brand-main-400 mb-3">
-                            Temporary overrides for this session only. Cleared on reload.
-                        </p>
+                        {(sessionEntries.length > 0 || draftSessionRows.length > 0) && (
+                            <p className="text-xs text-brand-main-400 mb-3">
+                                Temporary overrides for this session only. Cleared on reload.
+                            </p>
+                        )}
 
                         {sessionEntries.length === 0 && draftSessionRows.length === 0 && (
-                            <div className="text-xs text-brand-main-400 py-4 text-center border border-dashed border-[var(--es-edge-strong)] rounded-md">
-                                No session overrides yet
-                            </div>
+                            <ListEmpty compact icon={Braces} title="No session overrides">
+                                Add an override to use a different value for this session.
+                            </ListEmpty>
                         )}
 
                         <div className="space-y-2">

@@ -1,9 +1,21 @@
+import type { LucideIcon } from 'lucide-react'
 import { replayMask } from '@/lib/replay-privacy'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { useMemo, useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import { z } from 'zod'
-import { BookmarkPlus, Check, Eraser, Pencil, Play, Trash2, X } from 'lucide-react'
+import {
+  BookmarkPlus,
+  Check,
+  Eraser,
+  Pencil,
+  Play,
+  Trash2,
+  X,
+  Bookmark,
+  Search,
+  History as HistoryIcon,
+} from 'lucide-react'
 import dayjs from 'dayjs'
 import { ui } from '@everstack/ui'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
@@ -336,7 +348,7 @@ function SavedQueriesPage() {
                         emptyMessage={
                             saved.length === 0 ? (
                                 <EmptyState
-                                    icon="lucide:bookmark"
+                                    icon={Bookmark}
                                     title="No saved queries yet"
                                     body={
                                         history.length > 0
@@ -352,7 +364,7 @@ function SavedQueriesPage() {
                                     }
                                 />
                             ) : (
-                                <EmptyState icon="lucide:search" title="No matches" body="No saved queries match your filter." />
+                                <EmptyState icon={Search} title="No matches" body="No saved queries match your filter." />
                             )
                         }
                     />
@@ -364,7 +376,7 @@ function SavedQueriesPage() {
                         minTableWidth="100%"
                         emptyMessage={
                             <EmptyState
-                                icon={history.length === 0 ? 'lucide:history' : 'lucide:search'}
+                                icon={history.length === 0 ? HistoryIcon : Search}
                                 title={history.length === 0 ? 'No recent searches' : 'No matches'}
                                 body={history.length === 0 ? 'Filters you run in Traces show up here so you can pick them back up.' : 'No history entries match your filter.'}
                             />
@@ -376,7 +388,7 @@ function SavedQueriesPage() {
     )
 }
 
-function EmptyState({ icon, title, body, action }: { icon: string; title: string; body: string; action?: React.ReactNode }) {
+function EmptyState({ icon, title, body, action }: { icon: LucideIcon; title: string; body: string; action?: React.ReactNode }) {
     return (
         <ListEmpty icon={icon} title={title} action={action}>
             {body}
