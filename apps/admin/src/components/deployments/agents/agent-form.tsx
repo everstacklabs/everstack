@@ -27,11 +27,7 @@ import { useFederatedTools, useMcpServers } from '@/hooks/gateway/use-mcp'
 import { mcpToolName, WORKFLOW_RUNTIME_TOOLS } from './tool-catalog'
 import type { McpToolEntry } from './tools-tab-content'
 import { useGatewayModels } from '@/hooks/deployments/use-gateway-models'
-import {
-  useGitHubInstallations,
-  useGitHubRepositories,
-  useGitHubBranches,
-} from '@/hooks/integrations/use-github'
+import { BranchPicker, RepositoryPicker } from '@/components/github/repository-field'
 import { useCollections } from '@/hooks/deployments/use-memory'
 import {
   AgentMode,
@@ -786,28 +782,6 @@ function parseMaxStepsInput(agent?: AgentDefinition | null): string {
   return DEFAULT_MAX_STEPS
 }
 
-function parseGitHubRepo(
-  value: string,
-): { owner: string; repo: string; fullName: string } | null {
-  const raw = value.trim()
-  if (!raw) return null
-
-  let normalized = raw
-  const githubPrefix = 'https://github.com/'
-  if (normalized.startsWith(githubPrefix)) {
-    normalized = normalized.slice(githubPrefix.length)
-  }
-  normalized = normalized.replace(/\.git$/, '').replace(/^\/+|\/+$/g, '')
-
-  const parts = normalized.split('/')
-  if (parts.length < 2) return null
-  const owner = parts[0]
-  const repo = parts[1]
-  if (!owner || !repo) return null
-
-  return { owner, repo, fullName: `${owner}/${repo}` }
-}
-
 export function AgentFormDialog({
   open,
   onOpenChange,
@@ -840,10 +814,6 @@ export function AgentFormDialog({
   }, [federatedMcpTools, mcpServersList])
   const { data: gatewayModels = [], isLoading: modelsLoading } =
     useGatewayModels()
-  const {
-    data: gitHubInstallations = [],
-    isLoading: gitHubInstallationsLoading,
-  } = useGitHubInstallations()
 
   // Inline provider connect sheet (shown when no models are configured)
   const [connectProviderOpen, setConnectProviderOpen] = useState(false)
@@ -1126,7 +1096,6 @@ export function AgentFormDialog({
   const [activeTabLocal, setActiveTabLocal] = useState('basics')
   const activeTab = activeTabProp ?? activeTabLocal
   const setActiveTab = onActiveTabChange ?? setActiveTabLocal
-  const [gitRepoSearch, setGitRepoSearch] = useState('')
   const runtimeToolNames = useMemo(
     () =>
       predictRuntimeToolNames({
@@ -1184,46 +1153,6 @@ export function AgentFormDialog({
 
   const isPending = createMutation.isPending || updateMutation.isPending
   const selectedGitInstallationId = Number(sandboxGitInstallationId)
-  const parsedSandboxRepo = useMemo(
-    () => parseGitHubRepo(sandboxGitRepoUrl),
-    [sandboxGitRepoUrl],
-  )
-  const repoQueryOptions = useMemo(
-    () => ({ query: gitRepoSearch || undefined, page: 1, perPage: 50 }),
-    [gitRepoSearch],
-  )
-  const { data: gitHubReposData, isLoading: gitHubReposLoading } =
-    useGitHubRepositories(
-      Number.isFinite(selectedGitInstallationId)
-        ? selectedGitInstallationId
-        : 0,
-      repoQueryOptions,
-    )
-  const BRANCH_OPTS = useMemo(() => ({ page: 1, perPage: 100 }), [])
-  const { data: gitHubBranches = [], isLoading: gitHubBranchesLoading } =
-    useGitHubBranches(
-      Number.isFinite(selectedGitInstallationId)
-        ? selectedGitInstallationId
-        : 0,
-      parsedSandboxRepo?.owner ?? '',
-      parsedSandboxRepo?.repo ?? '',
-      BRANCH_OPTS,
-    )
-  const gitHubRepos = gitHubReposData?.repositories ?? []
-  const selectedRepoIsInList = useMemo(
-    () =>
-      !!parsedSandboxRepo &&
-      gitHubRepos.some((repo) => repo.fullName === parsedSandboxRepo.fullName),
-    [gitHubRepos, parsedSandboxRepo],
-  )
-  const selectedGitInstallationExists = useMemo(
-    () =>
-      gitHubInstallations.some(
-        (inst) => String(inst.installationId) === sandboxGitInstallationId,
-      ),
-    [gitHubInstallations, sandboxGitInstallationId],
-  )
-
   useEffect(() => {
     if (!open) return
 
@@ -1303,7 +1232,6 @@ export function AgentFormDialog({
     setFallbackModelToAdd('')
     setDisabledRuntimeTools(parseExistingDisabledRuntimeTools(agent))
     setActiveTab('basics')
-    setGitRepoSearch('')
 
     const identity = (agent as any)?.identity
     setSoulMd(identity?.soulMd ?? '')
@@ -1483,15 +1411,6 @@ export function AgentFormDialog({
         const gitBranch = sandboxGitBranch.trim()
         const gitInstallationId = Number(sandboxGitInstallationId)
 
-        if (
-          gitRepoUrl &&
-          (!Number.isFinite(gitInstallationId) || gitInstallationId <= 0)
-        ) {
-          toast.error(
-            'GitHub installation is required when a repository is set',
-          )
-          return
-        }
         if (!gitRepoUrl && gitBranch) {
           toast.error('Repository is required when a git branch is set')
           return

@@ -38,6 +38,7 @@ import { TurnCard, parseAttachedFiles, AttachedFilesPreview } from './turn-card'
 import { ToolCallCard, SANDBOX_TOOLS } from './tool-call-card'
 import { SpawnCard } from './spawn-card'
 import { SystemBlockRenderer } from '@/components/chat/blocks/system-block-renderer'
+import { BranchPicker, RepositoryPicker } from '@/components/github/repository-field'
 import { ModelPicker } from '@/components/providers/model-picker'
 import { ContextSelector } from '@/components/home/context-selector'
 // import { useSpeechToText } from '@/hooks/deployments/use-audio'
@@ -86,8 +87,6 @@ import {
 } from './mention-composer-input'
 import {
   useGitHubInstallations,
-  useGitHubRepositories,
-  useGitHubBranches,
   useGitHubRepoTree,
 } from '@/hooks/integrations/use-github'
 import { useNavigate } from '@tanstack/react-router'
@@ -1325,17 +1324,6 @@ export function SessionTimeline({
   }, [repoInput])
   const gitInstallationId =
     agentGitInstallationId > 0 ? agentGitInstallationId : 0
-  const { data: gitHubReposData } = useGitHubRepositories(gitInstallationId, {
-    page: 1,
-    perPage: 50,
-  })
-  const { data: gitHubBranches = [] } = useGitHubBranches(
-    gitInstallationId,
-    parsedRepo?.owner ?? '',
-    parsedRepo?.repo ?? '',
-    { page: 1, perPage: 100 },
-  )
-  const gitHubRepos = gitHubReposData?.repositories ?? []
 
   const effectiveSessionStatus = isStreaming
     ? SessionStatus.RUNNING
@@ -4873,97 +4861,39 @@ export function SessionTimeline({
                           <span className="text-xs text-brand-main-300">
                             Repository
                           </span>
-                          {gitInstallationId > 0 && gitHubRepos.length > 0 ? (
-                            <Select
-                              value={parsedRepo?.fullName ?? '__custom__'}
-                              onValueChange={(value) => {
-                                if (value === '__custom__') return
-                                setRepoInput(value)
-                                const selectedRepo = gitHubRepos.find(
-                                  (r) => r.fullName === value,
-                                )
-                                if (selectedRepo && !branchInput) {
-                                  setBranchInput(
-                                    selectedRepo.defaultBranch || '',
-                                  )
-                                }
-                              }}
-                            >
-                              <SelectTrigger
-                                size="sm"
-                                className="h-8 w-full font-mono text-xs"
-                              >
-                                <SelectValue placeholder="Select repository" />
-                              </SelectTrigger>
-                              <SelectContent>
-                                {gitHubRepos.map((repo) => (
-                                  <SelectItem
-                                    key={repo.id}
-                                    value={repo.fullName}
-                                  >
-                                    {repo.fullName}
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-                          ) : (
-                            <Select disabled>
-                              <SelectTrigger
-                                size="sm"
-                                className="h-8 w-full font-mono text-xs"
-                              >
-                                <SelectValue placeholder="Select repository" />
-                              </SelectTrigger>
-                              <SelectContent />
-                            </Select>
-                          )}
+                          {/* Sessions clone through the agent's GitHub
+                              account, so only its repositories are listed. */}
+                          <RepositoryPicker
+                            compact
+                            value={repoInput}
+                            installationId={gitInstallationId}
+                            fixedInstallation
+                            disabled={gitInstallationId <= 0}
+                            placeholder={
+                              gitInstallationId > 0
+                                ? 'Select a repository'
+                                : 'Set a repository on the agent first'
+                            }
+                            onChange={(repo) => {
+                              setRepoInput(repo.fullName)
+                              if (!branchInput) {
+                                setBranchInput(repo.defaultBranch)
+                              }
+                            }}
+                          />
                         </div>
                         <div className="space-y-1">
                           <span className="text-xs text-brand-main-300">
                             Branch
                           </span>
-                          {gitInstallationId > 0 &&
-                          parsedRepo &&
-                          gitHubBranches.length > 0 ? (
-                            <Select
-                              value={branchInput || '__default__'}
-                              onValueChange={(value) =>
-                                setBranchInput(
-                                  value === '__default__' ? '' : value,
-                                )
-                              }
-                            >
-                              <SelectTrigger
-                                size="sm"
-                                className="h-8 w-full font-mono text-xs"
-                              >
-                                <SelectValue placeholder="Select branch" />
-                              </SelectTrigger>
-                              <SelectContent>
-                                <SelectItem value="__default__">
-                                  Default branch
-                                </SelectItem>
-                                {gitHubBranches.map((branch) => (
-                                  <SelectItem
-                                    key={branch.name}
-                                    value={branch.name}
-                                  >
-                                    {branch.name}
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-                          ) : (
-                            <Select disabled>
-                              <SelectTrigger
-                                size="sm"
-                                className="h-8 w-full font-mono text-xs"
-                              >
-                                <SelectValue placeholder="Select branch" />
-                              </SelectTrigger>
-                              <SelectContent />
-                            </Select>
-                          )}
+                          <BranchPicker
+                            compact
+                            installationId={gitInstallationId}
+                            repo={repoInput}
+                            value={branchInput}
+                            onChange={setBranchInput}
+                            disabled={!parsedRepo || gitInstallationId <= 0}
+                          />
                         </div>
                       </div>
                     ) : (

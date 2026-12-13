@@ -42,7 +42,8 @@ import { SidebarResizer } from './sidebar-resizer'
 import { useConsoleNav, type ConsoleNav } from './use-console-nav'
 import { useActiveTabVisible } from './use-active-tab-visible'
 import { PanelFrame } from './floating-panel'
-import { sandboxPages, SandboxSwitcherTarget } from '@/components/deployments/sandbox/sandbox-switcher'
+import { SandboxSwitcherTarget } from '@/components/deployments/sandbox/sandbox-switcher'
+import { sandboxTabs } from './products'
 import { replayMask } from '@/lib/replay-privacy'
 
 const {
@@ -598,11 +599,7 @@ export function ConsoleShell({ children }: PropsWithChildren) {
           <div className="es-raised relative flex min-h-0 flex-1 flex-col overflow-hidden md:rounded-xl">
             <PanelFrame.Provider value={nav.pathname.startsWith('/observability/') ? frame : null}>
               {nav.sandboxId && (
-                <FrameTabs compact watch={nav.pathname} tabs={sandboxPages.map(({ segment, label }) => {
-                  const base = `/deployments/sandboxes/${encodeURIComponent(nav.sandboxId!)}`
-                  const href = segment ? `${base}/${segment}` : base
-                  return { href, label, on: nav.pathname.replace(/\/$/, '') === href }
-                })} trailing={<div ref={tabsTrailing.setTarget} className="shrink-0 empty:hidden" />} />
+                <FrameTabs compact watch={nav.pathname} tabs={sandboxTabs(nav.sandboxId, nav.pathname)} trailing={<div ref={tabsTrailing.setTarget} className="shrink-0 empty:hidden" />} />
               )}
               {showTabs && (
                 <ProductTabs nav={nav} trailingRef={tabsTrailing.setTarget} />

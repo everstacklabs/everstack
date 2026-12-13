@@ -5,7 +5,6 @@
  */
 import {
   useEffect,
-  useMemo,
   useState,
   type KeyboardEvent,
   type ReactNode,
@@ -13,11 +12,7 @@ import {
 import { Plus, X } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import { Iconify } from '@everstack/ui/icons'
-import {
-  useGitHubBranches,
-  useGitHubInstallations,
-  useGitHubRepositories,
-} from '@/hooks/integrations/use-github'
+import { BranchPicker, RepositoryPicker } from '@/components/github/repository-field'
 import type { SandboxMachineProfile } from '@/lib/sandbox-pricing'
 import { cn } from '@/lib/utils'
 import type {
@@ -45,7 +40,6 @@ import {
   MEMORY_RANGE,
   mountTakesEndpoint,
   networkChoice,
-  parseGitHubRepo,
   setAllowCidrs,
   sizeId,
   STORAGE_MOUNT_TYPES,
@@ -602,37 +596,53 @@ export function NetworkBody({
   )
 }
 
-const NONE = '__none__'
-const MANUAL = '__manual__'
-const DEFAULT_BRANCH = '__default__'
-
-/** Installations, repositories and branches are only asked for while this is open. */
+/**
+ * The repository to clone and its branch. The form keeps `owner/repo` with
+ * the installation to clone it with. A typed address, and a public
+ * repository on a plan without private ones, are cloned without one.
+ */
 export function CodeBody({ form, onChange }: BodyProps) {
-  const { data: installations = [], isLoading: installationsLoading } =
-    useGitHubInstallations()
   const installationId = Number(form.gitInstallationId)
   const usable =
     Number.isFinite(installationId) && installationId > 0 ? installationId : 0
-  const parsed = useMemo(
-    () => parseGitHubRepo(form.gitRepoUrl),
-    [form.gitRepoUrl],
+  return (
+    <div className="flex flex-col gap-3 p-2">
+      <Labelled label="Repository">
+        <RepositoryPicker
+          value={form.gitRepoUrl}
+          installationId={usable}
+          onChange={(repo) =>
+            onChange({
+              ...form,
+              gitInstallationId: repo.installationId > 0 ? String(repo.installationId) : '',
+              gitRepoUrl: repo.fullName,
+              gitBranch: repo.defaultBranch,
+            })
+          }
+          onUrlChange={(url) =>
+            onChange({ ...form, gitRepoUrl: url, gitInstallationId: '' })
+          }
+          onClear={() =>
+            onChange({ ...form, gitRepoUrl: '', gitInstallationId: '', gitBranch: '' })
+          }
+          urlPlaceholder="owner/repo or https://github.com/owner/repo"
+          urlHint="A public repository, cloned without your GitHub account."
+          missingAccount="Connect it in Settings, Integrations, to pick from your repositories."
+        />
+      </Labelled>
+      {form.gitRepoUrl.trim() && (
+        <Labelled label="Branch">
+          <BranchPicker
+            installationId={usable}
+            repo={form.gitRepoUrl}
+            value={form.gitBranch}
+            onChange={(branch) => onChange({ ...form, gitBranch: branch })}
+          />
+        </Labelled>
+      )}
+      <Hint>Cloned into the sandbox when it starts.</Hint>
+    </div>
   )
-  const repoPage = useMemo(() => ({ page: 1, perPage: 50 }), [])
-  const branchPage = useMemo(() => ({ page: 1, perPage: 100 }), [])
-  const { data: repoData, isLoading: reposLoading } = useGitHubRepositories(
-    usable,
-    repoPage,
-  )
-  const { data: branches = [], isLoading: branchesLoading } = useGitHubBranches(
-    usable,
-    parsed?.owner ?? '',
-    parsed?.repo ?? '',
-    branchPage,
-  )
-  const repos = repoData?.repositories ?? []
-  const listed =
-    !!parsed && repos.some((repo) => repo.fullName === parsed.fullName)
-
 }
 
 export function StorageBody({ form, onChange }: BodyProps) {
