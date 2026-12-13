@@ -49,7 +49,8 @@ full: true
   "viewport": {
     "x": 0,
     "y": 0,
-    "zoom": 0
+    "zoom": 0,
+    "nodeDesign": "string"
   }
 }`}
 />
@@ -66,7 +67,7 @@ full: true
 curl -X POST "http://localhost:8089/v1/workflows" \
   -H "Authorization: Bearer YOUR_API_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"tenantId":"string","name":"string","description":"string","nodes":[{"id":"string","type":"string","label":"string","position":{"x":0,"y":0}}],"edges":[{"id":"string","source":"string","target":"string","sourceHandle":"string","targetHandle":"string"}],"viewport":{"x":0,"y":0,"zoom":0}}'
+  -d '{"tenantId":"string","name":"string","description":"string","nodes":[{"id":"string","type":"string","label":"string","position":{"x":0,"y":0}}],"edges":[{"id":"string","source":"string","target":"string","sourceHandle":"string","targetHandle":"string"}],"viewport":{"x":0,"y":0,"zoom":0,"nodeDesign":"string"}}'
 ```
 
 </Tab>
@@ -106,7 +107,8 @@ const response = await fetch("http://localhost:8089/v1/workflows", {
   "viewport": {
     "x": 0,
     "y": 0,
-    "zoom": 0
+    "zoom": 0,
+    "nodeDesign": "string"
   }
 }),
 });
@@ -152,7 +154,8 @@ response = requests.post(
   "viewport": {
     "x": 0,
     "y": 0,
-    "zoom": 0
+    "zoom": 0,
+    "nodeDesign": "string"
   }
 },
 )
@@ -197,7 +200,8 @@ data = response.json()
     "viewport": {
       "x": 0,
       "y": 0,
-      "zoom": 0
+      "zoom": 0,
+      "nodeDesign": "string"
     },
     "enabled": true,
     "version": 0,

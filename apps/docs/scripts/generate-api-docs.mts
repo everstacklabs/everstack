@@ -360,7 +360,11 @@ function renderResponseSchemas(responses: any): string {
 
 // ─── Right column content generators ─────────────────────────────────
 
-function renderCodeSamples(method: string, path: string, body: any): string {
+function renderCodeSamples(op: OperationInfo): string {
+  const { method, path, requestBody: body } = op;
+  const responseSchema =
+    op.responses?.["200"]?.content?.["application/json"]?.schema;
+  const streaming = responseSchema?.title?.startsWith("Stream result of ");
   const example = getBodyExample(body);
   const jsonBody = example ? JSON.stringify(example) : "";
   const jsonBodyPretty = example ? JSON.stringify(example, null, 2) : "";
@@ -387,11 +391,27 @@ function renderCodeSamples(method: string, path: string, body: any): string {
     jsLines.push(`  body: JSON.stringify(${jsonBodyPretty}),`);
   }
   jsLines.push(`});`);
-  jsLines.push(`const data = await response.json();`);
+  if (streaming) {
+    jsLines.push(
+      "if (!response.ok) throw new Error(await response.text());",
+      'let pending = "";',
+      "for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {",
+      '  const lines = (pending + chunk).split("\\n");',
+      "  pending = lines.pop();",
+      "  for (const line of lines) {",
+      "    if (line.trim()) console.log(JSON.parse(line));",
+      "  }",
+      "}",
+      "if (pending.trim()) console.log(JSON.parse(pending));",
+    );
+  } else {
+    jsLines.push(`const data = await response.json();`);
+  }
   const js = jsLines.join("\n");
 
   // Python requests
   const pyLines = [`import requests`];
+  if (streaming) pyLines.unshift("import json");
   pyLines.push("");
   pyLines.push(`response = requests.${method.toLowerCase()}(`);
   pyLines.push(`    "http://localhost:8089${path}",`);
@@ -400,10 +420,30 @@ function renderCodeSamples(method: string, path: string, body: any): string {
   pyLines.push(`        "Content-Type": "application/json",`);
   pyLines.push(`    },`);
   if (jsonBodyPretty) {
-    pyLines.push(`    json=${jsonBodyPretty},`);
+    // JSON strings are also valid Python strings. Only translate unquoted literals.
+    const pythonBody = jsonBodyPretty.replace(
+      /"(?:\\.|[^"\\])*"|true|false|null/g,
+      (value) => {
+        if (value === "true") return "True";
+        if (value === "false") return "False";
+        if (value === "null") return "None";
+        return value;
+      },
+    );
+    pyLines.push(`    json=${pythonBody},`);
   }
+  if (streaming) pyLines.push("    stream=True,");
   pyLines.push(`)`);
-  pyLines.push(`data = response.json()`);
+  if (streaming) {
+    pyLines.push(
+      "response.raise_for_status()",
+      "for line in response.iter_lines():",
+      "    if line.strip():",
+      "        print(json.loads(line))",
+    );
+  } else {
+    pyLines.push(`data = response.json()`);
+  }
   const py = pyLines.join("\n");
 
   const lines: string[] = [];
@@ -622,7 +662,7 @@ function generateOperationMdx(op: OperationInfo): string {
     `<p className="mb-2 text-xs font-semibold uppercase tracking-wide text-fd-muted-foreground">Request</p>`,
   );
   lines.push("");
-  lines.push(renderCodeSamples(op.method, op.path, op.requestBody));
+  lines.push(renderCodeSamples(op));
   lines.push("");
   lines.push(`</APIRequest>`);
 
@@ -685,7 +725,7 @@ function generateServiceIndexMdx(
         delete: "bg-red-500/10 text-red-600 dark:text-red-400",
       };
       lines.push(
-        `| \`${op.method.toUpperCase()}\` | [\`${op.path}\`](./${service.id}/${op.slug}) | ${escCell(op.summary)} |`,
+        `| \`${op.method.toUpperCase()}\` | [\`${op.path}\`](/api-reference/${service.id}/${op.slug}) | ${escCell(op.summary)} |`,
       );
     }
     lines.push("");
@@ -728,6 +768,24 @@ for (const service of SERVICES) {
     console.warn(`⚠  Skipping ${service.id} — conversion failed:`, err);
     failed++;
     continue;
+  }
+
+  if (service.id === "workflows") {
+    // The placeholder graph produced from a schema would overwrite a draft
+    // or replace the graph under test. Keep live calls opt-in in every client.
+    const schemas = spec.components.schemas;
+    if (schemas.WorkflowsServiceTestWorkflowBody) {
+      schemas.WorkflowsServiceTestWorkflowBody.example = {
+        messages: [{ role: "user", content: "Check this workflow" }],
+        allowExternalCalls: false,
+      };
+    }
+    if (schemas.WorkflowsServiceSaveWorkflowDraftBody) {
+      schemas.WorkflowsServiceSaveWorkflowDraftBody.example = {
+        description: "Ready for review",
+        replaceGraph: false,
+      };
+    }
   }
 
   // Write OpenAPI 3.0 JSON

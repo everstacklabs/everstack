@@ -207,6 +207,10 @@ func (e *ProviderExecutor) populateTokenNodeData(ec *engine.ExecutionContext) {
 		ec.SetNodeData("completion_tokens", fmt.Sprintf("%d", ec.Response.Usage.CompletionTokens))
 		ec.SetNodeData("total_tokens", fmt.Sprintf("%d", ec.Response.Usage.TotalTokens))
 
+		if ec.Test != nil {
+			return
+		}
+
 		// Input preview: first user message
 		for i := len(ec.Messages) - 1; i >= 0; i-- {
 			if ec.Messages[i].Role == "user" && len(ec.Messages[i].Content) > 0 && ec.Messages[i].Content[0].Text != nil {

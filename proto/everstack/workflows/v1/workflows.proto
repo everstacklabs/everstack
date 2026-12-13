@@ -16,7 +16,7 @@ message WorkflowNodePosition {
 // WorkflowNode represents a single node in the workflow
 message WorkflowNode {
   string id = 1;
-  string type = 2;           // start, auth, rateLimiter, cache, router, loadBalancer, inputGuardrails, outputGuardrails, provider, function, httpRequest, webhook, ifElse, response, agent
+  string type = 2;           // Studio node registry key
   string label = 3;
   WorkflowNodePosition position = 4;
   google.protobuf.Struct config = 5;  // type-specific config as JSON
@@ -36,6 +36,9 @@ message WorkflowViewport {
   double x = 1;
   double y = 2;
   double zoom = 3;
+  // Rendering and port orientation for these saved positions. Empty uses the
+  // original vertical orientation. Does not change execution or bindings.
+  string node_design = 4;
 }
 
 // Workflow represents a complete workflow pipeline
@@ -127,6 +130,47 @@ message ExecuteWorkflowRequest {
   map<string, string> metadata = 4;
 }
 
+// Interactive tests have their own RPC. An older gateway must reject a test
+// instead of silently ignoring simulation options and running live actions.
+message TestWorkflowRequest {
+  string workflow_id = 1;
+  repeated ChatMessage messages = 2;
+  map<string, string> metadata = 3;
+  google.protobuf.Struct variables = 4; // Run-only overrides for Start defaults.
+  map<string, google.protobuf.Struct> pinned_outputs = 5; // By node ID.
+  string stop_after_node_id = 6; // Empty executes the entire path.
+  bool allow_external_calls = 7; // False blocks unpinned integrations.
+  // Optional snapshot of the open editor. Otherwise use the saved draft.
+  repeated WorkflowNode nodes = 8;
+  repeated WorkflowEdge edges = 9;
+  // For a stop target of type agentTool only. Run its upstream path and
+  // validate these model inputs without invoking the owning agent or model.
+  google.protobuf.Struct tool_inputs = 10;
+}
+
+// Only installed, explicitly supported actions are listed. Calling an
+// action still requires the target service's permissions at execution time.
+message ListWorkflowActionsRequest {}
+
+message WorkflowActionField {
+  string name = 1;
+  string type = 2;
+  repeated string choices = 3;
+}
+
+message WorkflowAction {
+  string id = 1;
+  string category = 2;
+  string method = 3;
+  repeated WorkflowActionField inputs = 4;
+  repeated WorkflowActionField outputs = 5;
+  string permission = 6;
+}
+
+message ListWorkflowActionsResponse {
+  repeated WorkflowAction actions = 1;
+}
+
 // Streaming event emitted during workflow execution
 message ExecuteWorkflowEvent {
   string type = 1;              // node.started | node.completed | node.error | chunk | done | error | agent.tool_call.start | agent.tool_call.end | agent.turn.start | agent.turn.end | agent.approval.requested
@@ -188,6 +232,9 @@ message SaveWorkflowDraftRequest {
   repeated WorkflowNode nodes = 5;
   repeated WorkflowEdge edges = 6;
   optional WorkflowViewport viewport = 7;
+  // When true the caller supplies the entire canvas, including empty lists.
+  // Older clients retain the partial-update behavior for omitted fields.
+  bool replace_graph = 8;
 }
 
 message SaveWorkflowDraftResponse {

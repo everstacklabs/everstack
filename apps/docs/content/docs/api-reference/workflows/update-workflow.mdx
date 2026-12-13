@@ -49,7 +49,8 @@ full: true
   "viewport": {
     "x": 0,
     "y": 0,
-    "zoom": 0
+    "zoom": 0,
+    "nodeDesign": "string"
   },
   "enabled": true
 }`}
@@ -67,7 +68,7 @@ full: true
 curl -X PATCH "http://localhost:8089/v1/workflows/{id}" \
   -H "Authorization: Bearer YOUR_API_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"tenantId":"string","name":"string","description":"string","nodes":[{"id":"string","type":"string","label":"string","position":{"x":0,"y":0}}],"edges":[{"id":"string","source":"string","target":"string","sourceHandle":"string","targetHandle":"string"}],"viewport":{"x":0,"y":0,"zoom":0},"enabled":true}'
+  -d '{"tenantId":"string","name":"string","description":"string","nodes":[{"id":"string","type":"string","label":"string","position":{"x":0,"y":0}}],"edges":[{"id":"string","source":"string","target":"string","sourceHandle":"string","targetHandle":"string"}],"viewport":{"x":0,"y":0,"zoom":0,"nodeDesign":"string"},"enabled":true}'
 ```
 
 </Tab>
@@ -107,7 +108,8 @@ const response = await fetch("http://localhost:8089/v1/workflows/{id}", {
   "viewport": {
     "x": 0,
     "y": 0,
-    "zoom": 0
+    "zoom": 0,
+    "nodeDesign": "string"
   },
   "enabled": true
 }),
@@ -154,9 +156,10 @@ response = requests.patch(
   "viewport": {
     "x": 0,
     "y": 0,
-    "zoom": 0
+    "zoom": 0,
+    "nodeDesign": "string"
   },
-  "enabled": true
+  "enabled": True
 },
 )
 data = response.json()
@@ -200,7 +203,8 @@ data = response.json()
     "viewport": {
       "x": 0,
       "y": 0,
-      "zoom": 0
+      "zoom": 0,
+      "nodeDesign": "string"
     },
     "enabled": true,
     "version": 0,

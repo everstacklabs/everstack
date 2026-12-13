@@ -15,7 +15,8 @@ import (
 )
 
 type FunctionExecutor struct {
-	Invoker *functioninvoker.Invoker
+	Invoker            *functioninvoker.Invoker
+	ExplicitInputsOnly bool
 }
 
 func (e *FunctionExecutor) NodeType() string { return "function" }
@@ -36,7 +37,10 @@ func (e *FunctionExecutor) Execute(ctx context.Context, node *engine.GraphNode, 
 		return engine.NodeResult{Error: fmt.Errorf("function invocation is unavailable")}
 	}
 
-	args := e.buildArguments(node, ec)
+	args, err := e.buildArguments(node, ec)
+	if err != nil {
+		return engine.NodeResult{Error: err}
+	}
 	requestID := ec.ExecutionID
 	if requestID == "" {
 		requestID = uuid.NewString()
@@ -114,27 +118,38 @@ func (e *FunctionExecutor) Execute(ctx context.Context, node *engine.GraphNode, 
 	}
 }
 
-func (e *FunctionExecutor) buildArguments(node *engine.GraphNode, ec *engine.ExecutionContext) map[string]interface{} {
-	args := make(map[string]interface{})
-	if node.Config != nil {
-		if mappingsRaw, ok := node.Config["parameterMappings"]; ok {
-			if mappings, ok := mappingsRaw.(map[string]interface{}); ok {
-				for paramName, sourceRaw := range mappings {
-					source, ok := sourceRaw.(string)
-					if !ok {
-						continue
-					}
-					args[paramName] = resolveParameterSource(source, ec)
-				}
+func (e *FunctionExecutor) buildArguments(node *engine.GraphNode, ec *engine.ExecutionContext) (map[string]any, error) {
+	args := map[string]any{}
+	if raw, exists := node.Config["parameterMappings"]; exists && raw != nil {
+		mappings, ok := raw.(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("function parameter mappings must be an object")
+		}
+		// Legacy bare references such as $messages.all remain valid. Resolve
+		// nested mappings separately, so a resolved value can never become code.
+		typed := make(map[string]any, len(mappings))
+		for key, value := range mappings {
+			if source, ok := value.(string); ok && strings.HasPrefix(source, "$") && !strings.Contains(source, "{{") {
+				args[key] = resolveParameterSource(source, ec)
+			} else {
+				typed[key] = value
 			}
 		}
+		mapped, err := ec.MapValue(typed, nil)
+		if err != nil {
+			return nil, fmt.Errorf("function arguments: %w", err)
+		}
+		for key, value := range mapped.(map[string]any) {
+			args[key] = value
+		}
 	}
-	if _, exists := args["messages"]; !exists {
+	_, hasInput := args["input"]
+	if _, exists := args["messages"]; !exists && !hasInput && !e.ExplicitInputsOnly {
 		if query := extractUserQuery(ec); query != "" {
 			args["input"] = query
 		}
 	}
-	return args
+	return args, nil
 }
 
 func resolveParameterSource(source string, ec *engine.ExecutionContext) interface{} {
@@ -151,6 +166,9 @@ func resolveParameterSource(source string, ec *engine.ExecutionContext) interfac
 		return ec.ResolvedModel
 	default:
 		if strings.HasPrefix(source, "$") && ec.Ledger != nil {
+			if value, ok := ec.Lookup(source, nil); ok {
+				return value
+			}
 			resolved := ec.Ledger.Resolve(source, ec)
 			if resolved != source {
 				return resolved

@@ -19,7 +19,8 @@ func TestResolveOwnedSandboxFallsBackWhenMemoryTenantIsUnknown(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = rawDB.Close() })
 	mgr := &sandbox.SandboxManager{}
-	mgr.SetDB(sqlx.NewDb(rawDB, "sqlmock"))
+	// Restoring keep-alive sandboxes would race the mock's query setup.
+	mgr.SetDBForTest(sqlx.NewDb(rawDB, "sqlmock"))
 	mgr.SeedSessionsForTest(map[string]*sandbox.Instance{
 		"sess-a": {ID: "sbx-a", Config: sandbox.InstanceConfig{SessionID: "sess-a"}},
 	})

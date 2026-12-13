@@ -224,3 +224,16 @@ func TestAgentEventSinkAdapterRedactsBrowserTypedText(t *testing.T) {
 		t.Fatalf("tool args lost non-sensitive target: %s", got.Data["tool_args"])
 	}
 }
+
+func TestConnectedToolPreservesCompleteResultOnlyInTestStream(t *testing.T) {
+	adapter := &AgentEventSinkAdapter{tools: map[string]*connectedTool{"wf_metrics": {node: &engine.GraphNode{ID: "metrics"}}}}
+	data := `{"rows":"` + strings.Repeat("a", 6800) + `"}`
+	evt := agentrt.Event{Type: agentrt.EventToolCallEnd, ToolCallID: "tool", ToolName: "wf_metrics", ToolSuccess: true, ToolResult: data}
+	if _, ok := adapter.mapEvent(evt).Data["tool_result"]; ok {
+		t.Fatal("production event included the tool response")
+	}
+	adapter.test = &engine.TestOptions{}
+	if got := adapter.mapEvent(evt).Data["tool_result"]; got != data {
+		t.Fatalf("test response was truncated to %d bytes", len(got))
+	}
+}

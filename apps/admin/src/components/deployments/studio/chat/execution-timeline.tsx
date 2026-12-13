@@ -1,6 +1,7 @@
+import { nodeTone } from '../canvas/node-appearance'
+import { AgentCalls } from './agent-calls'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
-import { Activity, Circle } from 'lucide-react'
-import { Icon } from '@iconify/react'
+import { Activity, Check, Circle, X } from 'lucide-react'
 import { useExecutionStore, type ExecutionEvent } from '@/stores/execution-store'
 import { NODE_REGISTRY } from '../node-registry'
 import type { StudioNodeType } from '../types'
@@ -37,7 +38,8 @@ export function ExecutionTimeline({ staticEvents }: ExecutionTimelineProps) {
                 const isError = nodeEvt.status === 'error'
 
                 return (
-                    <div key={`${nodeEvt.nodeId}-${idx}`} className="flex items-center gap-2 px-3 py-1.5">
+                    <div key={`${nodeEvt.nodeId}-${idx}`}>
+                        <div className="flex items-center gap-2 px-3 py-1.5">
                         {/* Status indicator */}
                         <div className="flex-shrink-0">
                             {isActive && (
@@ -47,12 +49,12 @@ export function ExecutionTimeline({ staticEvents }: ExecutionTimelineProps) {
                             )}
                             {isCompleted && (
                                 <div className="h-5 w-5 rounded-full bg-success-surface-strong flex items-center justify-center">
-                                    <Icon icon="lucide:check" className="h-3 w-3 text-success" />
+                                    <Check aria-hidden className="h-3 w-3 text-success" />
                                 </div>
                             )}
                             {isError && (
                                 <div className="h-5 w-5 rounded-full bg-danger-surface-strong flex items-center justify-center">
-                                    <Icon icon="lucide:x" className="h-3 w-3 text-danger" />
+                                    <X aria-hidden className="h-3 w-3 text-danger" />
                                 </div>
                             )}
                             {!isActive && !isCompleted && !isError && (
@@ -65,10 +67,7 @@ export function ExecutionTimeline({ staticEvents }: ExecutionTimelineProps) {
                         {/* Node icon + label */}
                         <div
                             className="flex h-5 w-5 items-center justify-center rounded flex-shrink-0"
-                            style={{
-                                backgroundColor: meta ? `${meta.color}20` : '#33333320',
-                                color: meta?.color ?? '#999',
-                            }}
+                            style={{ color: meta ? nodeTone(meta.type) : 'var(--color-brand-main-300)', backgroundColor: 'var(--es-hover)' }}
                         >
                             <NodeIcon aria-hidden className="h-3 w-3" />
                         </div>
@@ -90,6 +89,8 @@ export function ExecutionTimeline({ staticEvents }: ExecutionTimelineProps) {
                                 {nodeEvt.error}
                             </span>
                         )}
+                        </div>
+                        {nodeEvt.nodeType === 'agent' && <AgentCalls events={events} nodeId={nodeEvt.nodeId} historical={isStatic} />}
                     </div>
                 )
             })}
@@ -111,7 +112,7 @@ function getNodeEvents(events: ExecutionEvent[]): NodeEventSummary[] {
     const order: string[] = []
 
     for (const evt of events) {
-        if (evt.type === 'chunk' || evt.type === 'done' || evt.type === 'error') continue
+        if (!evt.type.startsWith('node.')) continue
         if (!evt.nodeId) continue
 
         if (!nodeMap.has(evt.nodeId)) {

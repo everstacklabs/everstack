@@ -1,4 +1,4 @@
-import type { StudioNode, StudioEdge, StudioNodeType, NodeConfig } from '../types'
+import type { StudioNode, StudioEdge, StudioNodeType, NodeConfig, AgentConfig } from '../types'
 import { getDefaultConfig, getNodeHandles, NODE_REGISTRY } from '../node-registry'
 import type { WorkflowNode, WorkflowEdge } from '@/server/workflows'
 
@@ -9,7 +9,7 @@ import type { WorkflowNode, WorkflowEdge } from '@/server/workflows'
 function mapNodeType(type: string): StudioNodeType {
     if (type === 'trigger') return 'start'
     // If the type exists in the registry, use it directly
-    if (type in NODE_REGISTRY) return type as StudioNodeType
+    if (Object.hasOwn(NODE_REGISTRY, type)) return type as StudioNodeType
     // Fallback: treat unknown types (e.g. "studioNode") as "start"
     return 'start'
 }
@@ -23,6 +23,10 @@ export function convertProtoNodesToStudio(protoNodes: WorkflowNode[]): StudioNod
         const defaultCfg = getDefaultConfig(nodeType) as Record<string, unknown>
         const protoCfg = (n.config ?? {}) as Record<string, unknown>
         const config = { ...defaultCfg, ...protoCfg } as NodeConfig
+        if (nodeType === 'agent') {
+            const agent = config as AgentConfig
+            agent.inlineAgent = { ...(defaultCfg.inlineAgent as AgentConfig['inlineAgent']), ...agent.inlineAgent }
+        }
 
         return {
             id: n.id,

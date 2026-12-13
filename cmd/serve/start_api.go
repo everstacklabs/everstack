@@ -2096,6 +2096,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		runtime.TelemetryBackfill = backfill.New(evalClickHouseConn, workflowsDB)
 	}
 	workflowsServer := workflows.CreateServerWithDeps(ctx, gwServer, gwServer.GetToolLoopManager(), workflowsDB)
+	workflowsServer.SetActions(apis.WorkflowActions())
 	if err := apis.RegisterService(ctx, workflowsServer); err != nil {
 		return nil, err
 	}

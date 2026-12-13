@@ -14,22 +14,27 @@ import { cn } from '@/lib/utils'
 import { useStudioStore } from '@/stores/studio-store'
 import { useExecutionStore } from '@/stores/execution-store'
 import { usePublishWorkflow, useUnpublishWorkflow } from '@/hooks/deployments/use-workflows'
-import { useAutosave } from '@/hooks/deployments/use-autosave'
+import { publicationState } from '../utils/publication'
+import type { useAutosave } from '@/hooks/deployments/use-autosave'
 import { copyToClipboard } from '@everstack/utils/functions/clipboard'
 import { useState } from 'react'
 import { VersionHistorySheet } from './version-history-sheet'
 import { VariablesSheet } from './variables-sheet'
+import { inspectGraph } from '../testing/diagnostics'
 
 const { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, Tooltip, TooltipProvider } = ui
 
-export function StudioToolbar() {
+export function StudioToolbar({ autosave }: { autosave: ReturnType<typeof useAutosave> }) {
     const name = useStudioStore((s) => s.name)
     const setName = useStudioStore((s) => s.setName)
     const enabled = useStudioStore((s) => s.enabled)
     const workflowId = useStudioStore((s) => s.workflowId)
+    const starterId = useStudioStore((s) => s.starterId)
+    const hasSession = useExecutionStore((s) => s.sessionWorkflowId === workflowId)
     const publishedSnapshot = useStudioStore((s) => s.publishedSnapshot)
     const version = useStudioStore((s) => s.version)
     const cancelDraftChanges = useStudioStore((s) => s.cancelDraftChanges)
+    const locked = useStudioStore((s) => s.canvas.isLocked)
     const past = useStudioStore((s) => s.past)
     const future = useStudioStore((s) => s.future)
     const undo = useStudioStore((s) => s.undo)
@@ -41,30 +46,37 @@ export function StudioToolbar() {
 
     const publishWorkflow = usePublishWorkflow()
     const unpublishWorkflow = useUnpublishWorkflow()
-    const { status: autosaveStatus, flush } = useAutosave()
+    const { status: autosaveStatus, error: saveError, flush } = autosave
 
     const handlePublish = async () => {
         if (!workflowId) return
         try {
             // Flush any pending draft saves before publishing
-            flush()
+            if (!(await flush()) || useStudioStore.getState().workflowId !== workflowId) {
+                toast.error('Save the current draft before publishing')
+                return
+            }
+            const { nodes, edges, viewport, name, description } = useStudioStore.getState()
             const res = await publishWorkflow.mutateAsync(workflowId)
-            if (res.workflow) {
-                const state = useStudioStore.getState()
-                useStudioStore.getState().setWorkflowData({
-                    id: res.workflow.id,
-                    name: res.workflow.name || state.name,
-                    description: res.workflow.description || state.description,
-                    nodes: state.nodes,
-                    edges: state.edges,
-                    viewport: state.viewport,
-                    enabled: res.workflow.enabled ?? true,
-                    version: res.workflow.version ?? state.version,
-                })
-                // setWorkflowData already clears publishedSnapshot
+            const current = useStudioStore.getState()
+            if (res.workflow && current.workflowId === workflowId) {
+                // Edits made while publishing are a new draft. Keep them in
+                // the editor, and let Cancel return to the submitted graph.
+                const published = { nodes, edges, viewport, name, description, enabled: true, version: res.publishedVersion || res.workflow.version }
+                const result = publicationState(current, published)
+                useStudioStore.setState({ ...result, ...(result.enabled && { past: [], future: [] }) })
             }
         } catch (error) {
-            console.error('Failed to publish workflow:', error)
+            const state = useStudioStore.getState()
+            if (state.workflowId !== workflowId) return
+            const message = error instanceof Error ? error.message : 'Failed to publish workflow'
+            if (message.includes('workflow is not ready to publish')) {
+                const issues = inspectGraph(state.nodes, state.edges, '', {}, true)
+                const issue = issues.find((item) => item.nodeId && message.includes(state.nodes.find((n) => n.id === item.nodeId)?.data.label || item.nodeId))
+                    ?? issues.find((item) => item.nodeId)
+                if (issue?.nodeId) state.selectNode(issue.nodeId)
+            }
+            toast.error(message)
         }
     }
 
@@ -72,7 +84,7 @@ export function StudioToolbar() {
         if (!workflowId) return
         try {
             const res = await unpublishWorkflow.mutateAsync(workflowId)
-            if (res.workflow) {
+            if (res.workflow && useStudioStore.getState().workflowId === workflowId) {
                 const state = useStudioStore.getState()
                 useStudioStore.getState().setWorkflowData({
                     id: res.workflow.id,
@@ -86,7 +98,7 @@ export function StudioToolbar() {
                 })
             }
         } catch (error) {
-            console.error('Failed to move workflow to draft:', error)
+            toast.error(error instanceof Error ? error.message : 'Failed to move workflow to draft')
         }
     }
 
@@ -114,9 +126,10 @@ export function StudioToolbar() {
                 value={name}
                 onChange={(e) => {
                     setName(e.target.value)
-                    flush()
                 }}
                 aria-label="Workflow name"
+                maxLength={255}
+                aria-invalid={autosaveStatus === 'error'}
                 className="h-7 w-56 min-w-0 text-[13px] max-sm:w-0 max-sm:flex-1"
                 placeholder="Workflow name"
             />
@@ -135,8 +148,13 @@ export function StudioToolbar() {
 
             <div className="flex-1 max-sm:hidden" />
 
+            <button className={QUIET_BUTTON} type="button" onClick={() => useStudioStore.getState().openResources('variables')} title="Variables and skills">
+                <Braces aria-hidden />
+                <span className="max-xl:sr-only">Resources</span>
+            </button>
             {/* Save state: said quietly; only a failure takes colour. */}
             <span role="status" className="flex items-center gap-1.5 px-1 text-xs">
+                {autosaveStatus === 'pending' && <span className="text-brand-main-400">Unsaved</span>}
                 {autosaveStatus === 'saving' && (
                     <span className="flex items-center gap-1 text-brand-main-400">
                         <Loader2 className="size-3.5 animate-spin" />
@@ -150,10 +168,14 @@ export function StudioToolbar() {
                     </span>
                 )}
                 {autosaveStatus === 'error' && (
-                    <span className="flex items-center gap-1 text-danger">
-                        <CircleAlert className="size-3.5" />
-                        Save failed
-                    </span>
+                    <TooltipProvider>
+                        <Tooltip content={saveError?.message || 'Try saving this draft again'}>
+                            <button type="button" onClick={() => void flush()} className="flex items-center gap-1 text-danger">
+                                <CircleAlert className="size-3.5" />
+                                Retry save
+                            </button>
+                        </Tooltip>
+                    </TooltipProvider>
                 )}
             </span>
 
@@ -169,14 +191,14 @@ export function StudioToolbar() {
                     tooltip="Undo (Ctrl+Z)"
                     icon={<Undo2 className="size-4" />}
                     onClick={undo}
-                    disabled={past.length === 0}
+                    disabled={locked || past.length === 0}
                 />
                 <QuietIconButton
                     label="Redo"
                     tooltip="Redo (Ctrl+Shift+Z)"
                     icon={<Redo2 className="size-4" />}
                     onClick={redo}
-                    disabled={future.length === 0}
+                    disabled={locked || future.length === 0}
                 />
                 <TooltipProvider>
                     <DropdownMenu>
@@ -189,11 +211,11 @@ export function StudioToolbar() {
                         </Tooltip>
                         <DropdownMenuContent align="end" sideOffset={6} className="min-w-40">
                             <DropdownMenuItem
-                                onSelect={() => setVariablesPanelOpen(true)}
+                                onSelect={() => useStudioStore.getState().openResources('variables')}
                                 className="gap-2 text-[13px]"
                             >
                                 <Braces className="size-3.5 text-brand-main-400" />
-                                Variables
+                                Variables and skills
                             </DropdownMenuItem>
                         </DropdownMenuContent>
                     </DropdownMenu>
@@ -204,7 +226,7 @@ export function StudioToolbar() {
                 {workflowId && (
                     <span
                         className="px-1"
-                        title={publishedSnapshot ? 'Unpublished changes; triggers run the published version' : undefined}
+                        title={publishedSnapshot ? 'Unpublished changes. Triggers run the published version.' : undefined}
                     >
                         <StateWord tone={published ? 'ok' : 'idle'} className="whitespace-nowrap text-xs">
                             {published ? `Published v${publishedSnapshot?.version ?? version}` : 'Draft'}
@@ -220,7 +242,7 @@ export function StudioToolbar() {
                     disabled={!workflowId}
                 >
                     <Play className="size-3.5" />
-                    Test
+                    Test{starterId && !hasSession && <span className="hidden xl:inline">example</span>}
                 </Button>
 
                 {workflowId && publishedSnapshot !== null && (

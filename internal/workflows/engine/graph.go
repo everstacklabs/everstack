@@ -7,6 +7,7 @@ import (
 
 // GraphNode represents an executable node in the workflow DAG.
 type GraphNode struct {
+	Agent    AgentConnections // Separate from control flow, populated only on agent nodes.
 	ID       string
 	Type     string
 	Label    string
@@ -136,6 +137,16 @@ type rawEdge struct {
 
 // BuildGraph parses JSONB node and edge data into an executable DAG.
 func BuildGraph(nodesJSON, edgesJSON []byte) (*Graph, error) {
+	return buildGraph(nodesJSON, edgesJSON, false)
+}
+
+// BuildPartialGraph allows testing the path to a selected step while the
+// response is still under construction. All other checks remain in force.
+func BuildPartialGraph(nodesJSON, edgesJSON []byte) (*Graph, error) {
+	return buildGraph(nodesJSON, edgesJSON, true)
+}
+
+func buildGraph(nodesJSON, edgesJSON []byte, partial bool) (*Graph, error) {
 	var rawNodes []rawNode
 	if err := json.Unmarshal(nodesJSON, &rawNodes); err != nil {
 		return nil, fmt.Errorf("failed to parse nodes: %w", err)
@@ -152,6 +163,9 @@ func BuildGraph(nodesJSON, edgesJSON []byte) (*Graph, error) {
 
 	// Build nodes
 	for _, rn := range rawNodes {
+		if rn.ID == "" || g.Nodes[rn.ID] != nil {
+			return nil, fmt.Errorf("missing or duplicate node ID %q", rn.ID)
+		}
 		node := &GraphNode{
 			ID:     rn.ID,
 			Type:   rn.Type,
@@ -173,6 +187,7 @@ func BuildGraph(nodesJSON, edgesJSON []byte) (*Graph, error) {
 	}
 
 	// Build edges and wire them to nodes
+	owners := make(map[string]string)
 	for _, re := range rawEdges {
 		sourceHandle := re.SourceHandle
 		if sourceHandle == "" {
@@ -190,6 +205,11 @@ func BuildGraph(nodesJSON, edgesJSON []byte) (*Graph, error) {
 			TargetHandle: targetHandle,
 		}
 		g.Edges = append(g.Edges, edge)
+		if binding, err := g.bindAgent(edge, owners); err != nil {
+			return nil, err
+		} else if binding {
+			continue
+		}
 
 		if srcNode, ok := g.Nodes[re.Source]; ok {
 			srcNode.OutEdges = append(srcNode.OutEdges, edge)
@@ -207,7 +227,7 @@ func BuildGraph(nodesJSON, edgesJSON []byte) (*Graph, error) {
 			break
 		}
 	}
-	if !hasResponse {
+	if !hasResponse && !partial {
 		return nil, fmt.Errorf("no response node found in workflow")
 	}
 

@@ -1,4 +1,4 @@
 {
   "title": "Workflow Studio",
-  "pages": ["overview", "node-reference", "building-workflows", "execution"]
+  "pages": ["overview", "building-workflows", "node-reference", "testing", "execution"]
 }

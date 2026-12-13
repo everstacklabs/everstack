@@ -1,7 +1,6 @@
 import { ListEmpty } from '@/components/layout/shell/list-empty'
-import { Waypoints } from 'lucide-react'
 import { Button, Input, Label } from '@everstack/ui/components'
-import { Icon } from '@iconify/react'
+import { Plus, Waypoints, X } from 'lucide-react'
 import type { RouterConfig } from '../../types'
 
 interface Props { config: RouterConfig; onChange: (config: RouterConfig) => void }
@@ -23,7 +22,7 @@ export function RouterConfigForm({ config, onChange }: Props) {
             <div className="flex items-center justify-between">
                 <Label className="text-sm text-brand-main-200">Model Mappings</Label>
                 <Button variant="ghost" size="sm" onClick={addMapping} className="h-7 gap-1 text-xs">
-                    <Icon icon="lucide:plus" className="h-3 w-3" /> Add
+                    <Plus aria-hidden className="h-3 w-3" /> Add
                 </Button>
             </div>
             {config.mappings.map((m, i) => (
@@ -33,7 +32,7 @@ export function RouterConfigForm({ config, onChange }: Props) {
                         <Input value={m.provider} onChange={(e) => updateMapping(i, 'provider', e.target.value)} placeholder="Provider" className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50 text-xs h-8" />
                     </div>
                     <button onClick={() => removeMapping(i)} className="mt-1 p-1 text-brand-main-400 hover:text-danger">
-                        <Icon icon="lucide:x" className="h-3.5 w-3.5" />
+                        <X aria-hidden className="h-3.5 w-3.5" />
                     </button>
                 </div>
             ))}

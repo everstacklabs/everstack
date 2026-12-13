@@ -1,108 +1,46 @@
-import { useCallback } from 'react'
-import {
-    BaseEdge,
-    EdgeLabelRenderer,
-    getSmoothStepPath,
-    type EdgeProps,
-} from '@xyflow/react'
+import { useContext } from 'react'
+import { EdgeLabelRenderer, useStore, type EdgeProps } from '@xyflow/react'
 import { Plus, X } from 'lucide-react'
-import { ui } from '@everstack/ui'
+import { useExecutionStore } from '@/stores/execution-store'
 import { useStudioStore } from '@/stores/studio-store'
-import { useVersionDiffContext } from './version-diff-context'
+import { connectorStatus } from '../testing/agent-trace'
+import { agentPort } from '../utils/agent-bindings'
+import { DesignContext } from './node-appearance'
+import { edgePath, ReadOnlyStudioEdge } from './read-only-studio-edge'
 
-export function StudioEdgeComponent({
-    id,
-    sourceX,
-    sourceY,
-    targetX,
-    targetY,
-    sourcePosition,
-    targetPosition,
-    style,
-    markerEnd,
-}: EdgeProps) {
-    const hoveredEdgeId = useStudioStore((s) => s.hoveredEdgeId)
+export function StudioEdgeComponent(props: EdgeProps) {
+    const { id, source, target, sourceHandleId } = props
+    const editable = useStore((s) => s.nodesConnectable)
+    const hovered = useStudioStore((s) => editable && s.hoveredEdgeId === id)
     const removeEdge = useStudioStore((s) => s.removeEdge)
-    const setPendingEdgeInsert = useStudioStore((s) => s.setPendingEdgeInsert)
-    const versionDiff = useVersionDiffContext()
-
-    const isLight = ui.useChartMode() === 'light'
-    const isHovered = hoveredEdgeId === id
-    const isDiffHighlighted = versionDiff.activeVersion !== null && versionDiff.edgeIds.has(id)
-
-    const [edgePath, labelX, labelY] = getSmoothStepPath({
-        sourceX,
-        sourceY,
-        targetX,
-        targetY,
-        sourcePosition,
-        targetPosition,
-    })
-
-    const handleDelete = useCallback(
-        (e: React.MouseEvent) => {
-            e.stopPropagation()
-            removeEdge(id)
-        },
-        [id, removeEdge]
-    )
-
-    const handleAdd = useCallback(
-        (e: React.MouseEvent) => {
-            e.stopPropagation()
-            setPendingEdgeInsert(id)
-        },
-        [id, setPendingEdgeInsert]
-    )
-
-    return (
-        <>
-            {/* Visible edge */}
-            <BaseEdge
-                path={edgePath}
-                markerEnd={markerEnd}
-                style={{
-                    ...style,
-                    stroke: isDiffHighlighted
-                        ? 'var(--color-warning-solid)'
-                        : isHovered
-                          ? isLight ? '#525252' : '#737373'
-                          : isLight ? '#a3a3a3' : '#525252',
-                    strokeWidth: isDiffHighlighted ? 2.5 : 2,
-                    strokeDasharray: isHovered ? 'none' : undefined,
-                    animation: isHovered ? 'none' : undefined,
-                    filter: isDiffHighlighted ? 'drop-shadow(0 0 4px rgba(251, 191, 36, 0.5))' : undefined,
-                }}
-            />
-
-            {/* Hover buttons rendered in HTML layer */}
-            {isHovered && (
-                <EdgeLabelRenderer>
-                    <div
-                        className="nodrag nopan pointer-events-auto absolute z-50"
-                        style={{
-                            transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`,
-                        }}
-                    >
-                        <div className="flex items-center justify-center gap-1">
-                            <button
-                                onClick={handleAdd}
-                                className="flex h-4 w-4 items-center justify-center rounded bg-brand-main-700 border border-brand-main-500 text-brand-main-200 hover:bg-[var(--es-hover)] hover:text-brand-main-50 hover:border-[var(--es-edge-strong)] transition-colors"
-                                title="Add node"
-                            >
-                                <Plus size={8} />
-                            </button>
-                            <button
-                                onClick={handleDelete}
-                                className="flex h-4 w-4 items-center justify-center rounded bg-brand-main-700 border border-brand-main-500 text-brand-main-200 hover:bg-danger-solid hover:text-white hover:border-danger-solid transition-colors"
-                                title="Delete edge"
-                            >
-                                <X size={8} />
-                            </button>
-                        </div>
-                    </div>
-                </EdgeLabelRenderer>
-            )}
-        </>
-    )
+    const insert = useStudioStore((s) => s.setPendingEdgeInsert)
+    const flow = useContext(DesignContext) === 'flow'
+    const port = agentPort(sourceHandleId)
+    const connection = useExecutionStore((s) => port ? connectorStatus(s.events, target) : undefined)
+    const traversed = useExecutionStore((s) => port ? connection === 'succeeded' :
+        (s.completedNodeIds.includes(target) || s.activeNodeId === target || s.errorNodeId === target) &&
+        s.events.some((e) => e.nodeId === source && e.data?.handle === (sourceHandleId || 'out') &&
+            (e.type === 'node.completed' || e.data?.recovered === 'true')))
+    const line = <ReadOnlyStudioEdge {...props} connection={connection} traversed={traversed} hovered={hovered} />
+    if (!hovered) return line
+    const [, x, y] = edgePath(props, flow)
+    return <>
+        {line}
+        <EdgeLabelRenderer>
+            <div className="nodrag nopan pointer-events-auto absolute z-50 flex gap-1 rounded-lg bg-brand-main-800 p-0.5 shadow-md ring-1 ring-[var(--es-edge-strong)]"
+                style={{ transform: `translate(-50%, -50%) translate(${x}px, ${y}px)` }}
+                onClick={(e) => e.stopPropagation()}>
+                {!port && <button type="button" onClick={() => insert(id)}
+                    className="grid size-6 place-items-center rounded-md text-brand-main-100 hover:bg-[var(--es-press)]"
+                    title="Add node" aria-label="Add node">
+                    <Plus aria-hidden size={14} />
+                </button>}
+                <button type="button" onClick={() => removeEdge(id)}
+                    className="grid size-6 place-items-center rounded-md text-brand-main-100 hover:bg-danger-solid hover:text-white"
+                    title={port ? 'Disconnect resource' : 'Delete edge'} aria-label={port ? 'Disconnect resource' : 'Delete edge'}>
+                    <X aria-hidden size={14} />
+                </button>
+            </div>
+        </EdgeLabelRenderer>
+    </>
 }

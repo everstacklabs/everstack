@@ -1,0 +1,245 @@
+/* The card, square icon, shadow and text tiers come from @everstack/ui/rows.
+   Only the graph geometry and its interactions belong to Studio. */
+.evs-studio-node {
+    --jack: color-mix(in srgb, var(--color-brand-main-50) 50%, var(--es-raised-bg));
+    --state: var(--jack);
+    color: var(--color-brand-main-50);
+    user-select: none;
+    font-size: 13px;
+    line-height: 18px;
+    &[data-editable=true], & button:enabled { cursor: pointer; }
+    &[data-status=running] { --state: var(--color-info-solid); }
+    &[data-status=failed] { --state: var(--color-danger-solid); }
+    &[data-status=succeeded] { --state: var(--color-success-solid); }
+    &[data-changed=true] { --state: var(--color-warning-solid); }
+    &:is([data-status], [data-changed=true]) .studio-shell { outline: 1px solid var(--state); }
+    &[data-editable=true]:hover .studio-shell { box-shadow: var(--es-shadow-floating), 0 0 0 1px var(--es-edge-strong); }
+    &[data-selected=true] .studio-shell,
+    & .studio-agent[data-dragging=true] { outline: 1.5px solid var(--es-focus); outline-offset: 3px; }
+    & button:focus-visible, & .studio-jack:focus-visible { outline: 2px solid var(--es-focus); }
+}
+
+.studio-shell {
+    position: relative;
+    height: 100%;
+    margin-inline: auto;
+    transition: box-shadow 140ms ease-out;
+}
+.studio-step, .studio-resource, .studio-agent-heading {
+    height: var(--studio-main-h);
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding-inline: 16px;
+    position: relative;
+    border-radius: inherit;
+}
+html:not([data-theme=light]) .studio-monochrome { filter: invert(1); }
+.studio-fold {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 24px;
+    height: 24px;
+    margin-inline: -4px;
+    border-radius: 6px;
+    color: var(--color-brand-main-300);
+    &:is(:hover, :focus-visible) { color: var(--color-brand-main-50); background: var(--es-hover); }
+}
+@media (hover: hover) {
+    .evs-studio-node:not(:hover, :focus-within, [data-selected=true]) .studio-fold[data-dense=false][aria-expanded=true] { opacity: 0; }
+}
+.studio-caption { flex: 1; min-width: 0; }
+.studio-node-title, .studio-node-hint, .studio-detail > span, .studio-route {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.studio-node-title { font-weight: 500; font-size: 14px; line-height: 20px; }
+.studio-node-hint { font-size: 12px; line-height: 17px; margin-top: 1px; }
+.studio-unplugged { position: absolute; right: 6px; top: 5px; color: var(--color-warning-solid); }
+
+/* Stack is a horizontal chain of named steps. Each agent has a vertical
+   list of sockets with independent resource cards in the next column. */
+.evs-studio-node .studio-glyph {
+    background-color: color-mix(in srgb, var(--node-tone) 9%, var(--es-raised-bg));
+    box-shadow: inset 0 0 0 .5px color-mix(in srgb, var(--node-tone) 20%, transparent);
+}
+.evs-studio-node[data-design=flow] {
+    &[data-branches=true] :is(.studio-agent-heading, .studio-step) { padding-right: 88px; }
+    & .studio-agent { height: 100%; }
+    & .studio-agent-heading { height: var(--studio-main-h); }
+    & .studio-agent-heading .studio-node-title { font-size: 15px; letter-spacing: -.015em; }
+    & .studio-sockets { display: flex; flex-direction: column; height: auto; padding-block: var(--stack-inset); }
+    & .studio-socket {
+        height: calc(var(--stack-row) * var(--attached));
+        padding: 6px 10px;
+        &:not(:last-child) { box-shadow: 0 .5px var(--es-edge); }
+        & button { flex-direction: row; gap: 10px; padding-inline: 9px; max-height: 44px; align-self: center; height: 100%; }
+        & button span { text-align: left; }
+        & button b { font-size: 12px; font-variant-numeric: tabular-nums; }
+        & button > svg:first-child { width: 17px; height: 17px; }
+    }
+    & .studio-resource { padding-inline: 12px; gap: 10px; }
+    & .studio-resource .studio-glyph { width: 26px; height: 26px; }
+    & .studio-resource .studio-node-title { font-size: 13px; line-height: 17px; }
+    & .studio-resource .studio-node-hint { font-size: 11.5px; line-height: 15px; }
+}
+
+.evs-studio-node:not([data-design=flow]) {
+    &[data-branches=true] .studio-shell::after {
+        content: "";
+        position: absolute;
+        top: var(--studio-main-h);
+        inset-inline: 0;
+        border-top: 1px solid var(--es-edge);
+        pointer-events: none;
+    }
+    & .studio-resource { padding-inline: 12px; gap: 10px; }
+    & .studio-resource .studio-node-title { font-size: 13px; }
+}
+.evs-studio-node[data-design=cards] {
+    &[data-shape=step][data-branches=false] .studio-step:has(.studio-detail) { padding-bottom: 30px; }
+    & .studio-detail {
+        position: absolute;
+        bottom: 0;
+        inset-inline: 0;
+        padding-inline: 16px;
+        height: 30px;
+        border-top: 1px solid var(--es-edge);
+        display: flex;
+        align-items: center;
+        font-size: 12px;
+    }
+}
+.evs-studio-node[data-design=compact] {
+    & :is(.studio-step, .studio-resource, .studio-agent-heading) { padding-inline: 12px; gap: 10px; }
+    & .studio-glyph { width: 16px; height: 16px; background: none; box-shadow: none; }
+    & .studio-node-title { font-size: 13px; line-height: 17px; }
+    & .studio-node-hint { font-size: 11.5px; line-height: 14px; }
+    & .studio-agent-heading { height: 44px; }
+    & .studio-sockets { height: 88px; padding-block: 2px; }
+    & .studio-socket { padding-inline: 9px; }
+    & .studio-socket button { font-size: 12px; }
+}
+
+/* An agent's resources are independent of the normal output route. */
+.studio-agent { height: var(--studio-main-h); border-radius: inherit; }
+.studio-agent-heading { height: 62px; border-radius: 0; }
+.studio-sockets {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: repeat(3, minmax(0, 1fr));
+    height: 122px;
+    padding-block: 6px;
+}
+.studio-socket {
+    position: relative;
+    padding: 2px 12px;
+    display: flex;
+    &[data-side=right] button { flex-direction: row-reverse; }
+    & button {
+        display: flex;
+        align-items: center;
+        width: 100%;
+        gap: 7px;
+        border-radius: 6px;
+        padding-inline: 5px;
+        font-size: 13px;
+        color: var(--color-brand-main-200);
+        transition: background-color 120ms, color 120ms;
+    }
+    & button span { flex: 1; text-align: left; }
+    &[data-side=right] button span { text-align: right; }
+    &[data-filled=true] button { color: var(--color-brand-main-50); }
+    & button svg { color: var(--color-brand-main-200); }
+    & button > svg:first-child { color: var(--node-tone); }
+    & b { font-size: 11px; color: var(--color-brand-main-200); font-weight: 500; }
+    & button:enabled:is(:hover, :focus-visible) { background: var(--es-hover); color: var(--color-brand-main-50); }
+}
+/* A generous circular hit target surrounds the smaller visible connector. */
+.evs-studio-node .react-flow__handle:is(.studio-jack, .studio-port) {
+    width: 18px;
+    height: 18px;
+    border: none;
+    z-index: 4;
+    background: transparent;
+    display: grid;
+    place-items: center;
+    color: var(--jack);
+    &::before {
+        content: "";
+        width: 11px;
+        height: 11px;
+        border: 1.5px solid currentColor;
+        border-radius: 100%;
+        background: var(--es-raised-bg);
+        transition: scale 140ms ease-out, background-color 140ms;
+        pointer-events: none;
+    }
+    &[data-linked=true]::before { background: currentColor; }
+    &.studio-port { color: var(--node-tone); }
+    &.studio-port::before { width: 9px; height: 13px; border-radius: 3px; }
+    &[data-route=error] { color: var(--color-danger-solid); }
+    &:is(:hover, :focus-visible, .connectingto, .connectingfrom).connectable { color: var(--color-brand-main-50); }
+    &:is(:hover, :focus-visible, .connectingto, .connectingfrom).connectable::before { scale: 1.25; }
+}
+.evs-studio-node [data-filled=true] > .studio-port::before { background: currentColor; }
+.studio-resource[data-filled=false] { outline: 1px dashed var(--jack); }
+.studio-route {
+    position: absolute;
+    color: var(--color-brand-main-100);
+    pointer-events: none;
+    font-size: 11.5px;
+    top: -16px;
+    max-width: 58px;
+    line-height: 14px;
+}
+.evs-studio-node[data-design=flow] .studio-route { top: 2px; right: 22px; max-width: 67px; }
+.evs-studio-node[data-design=compact] .studio-route { top: -14px; }
+.studio-run-badge, .studio-change {
+    position: absolute;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    right: 0;
+    top: 0;
+    translate: 25% -43%;
+    padding-inline: 6px;
+    height: 21px;
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    border-radius: 6px;
+    background: var(--es-raised-bg);
+    box-shadow: var(--es-shadow-control);
+    color: var(--color-brand-main-100);
+    & svg { color: var(--state); }
+}
+.studio-change { translate: 0 -60%; }
+.studio-node-actions {
+    position: absolute;
+    left: 50%;
+    bottom: 100%;
+    translate: -50% 0;
+    padding-bottom: 11px;
+    z-index: 8;
+    opacity: 0;
+    transition: opacity 110ms ease-out;
+    pointer-events: none;
+    & > div { display: flex; padding: 2px; }
+    & button {
+        width: 28px;
+        height: 27px;
+        display: grid;
+        place-items: center;
+        border-radius: 6px;
+        color: var(--color-brand-main-200);
+        &:disabled { opacity: .5; }
+        &:enabled:is(:hover,:focus-visible) { background: var(--es-hover); color: var(--color-brand-main-50); }
+    }
+}
+.evs-studio-node:is(:hover, :focus-within) .studio-node-actions { opacity: 1; pointer-events: auto; }
+@media (prefers-reduced-motion: reduce) {
+    .evs-studio-node *, .evs-studio-node *::before { transition: none !important; animation: none !important; }
+}

@@ -1,3 +1,5 @@
+import { replayBlock } from '@/lib/replay-privacy'
+import { validConnection } from '../utils/draft'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
     ReactFlow,
@@ -11,7 +13,13 @@ import '@xyflow/react/dist/style.css'
 import { ui } from '@everstack/ui'
 import { useStudioStore } from '@/stores/studio-store'
 import type { StudioNode, StudioEdge } from '../types'
-import StudioNodeComponent from './studio-node'
+import StudioNodeComponent, { NodeMenuContext } from './studio-node'
+import { agentPort } from '../utils/agent-bindings'
+import { projectCanvas, ResourceVisibilityContext, useResourceVisibility } from './resource-visibility'
+import { RevealSelection } from './reveal-selection'
+import { InitialView } from './initial-view'
+import { DesignContext } from './node-appearance'
+import { designFor } from '../utils/node-geometry'
 import { StudioEdgeComponent } from './studio-edge'
 import { useStudioDnd } from '../hooks/use-studio-dnd'
 import { CanvasControls } from './canvas-controls'
@@ -36,6 +44,7 @@ export function StudioCanvas() {
         }
     }, [contextValue])
 
+    const design = useStudioStore((s) => designFor(s.viewport.nodeDesign))
     const nodes = useStudioStore((s) => s.nodes)
     const edges = useStudioStore((s) => s.edges)
     const selectedNodeId = useStudioStore((s) => s.selectedNodeId)
@@ -55,20 +64,15 @@ export function StudioCanvas() {
         studioEdge: StudioEdgeComponent,
     }), [])
 
-    // Sync node selection state with ReactFlow
-    const nodesWithSelection = useMemo(() => {
-        return nodes.map((node) => ({
-            ...node,
-            selected: node.id === selectedNodeId,
-        })) as StudioNode[]
-    }, [nodes, selectedNodeId])
+    const { visibility, expand } = useResourceVisibility(edges, selectedNodeId, selectNode)
+    const canvas = useMemo(() => projectCanvas(nodes, edges, selectedNodeId, visibility.collapsed),
+        [nodes, edges, selectedNodeId, visibility.collapsed])
 
     const { onDragOver, onDrop } = useStudioDnd(reactFlowInstance)
 
     // --- Canvas control states ---
-    const [isLocked, setIsLocked] = useState(false)
-    const [isSnapToGrid, setIsSnapToGrid] = useState(true)
-    const [isMinimapPinned, setIsMinimapPinned] = useState(false)
+    const { isLocked, isSnapToGrid, isMinimapPinned } = useStudioStore((s) => s.canvas)
+    const setCanvas = useStudioStore((s) => s.setCanvas)
 
     // Minimap auto-show on pan/zoom (when not pinned)
     const [minimapAutoVisible, setMinimapAutoVisible] = useState(false)
@@ -76,7 +80,8 @@ export function StudioCanvas() {
 
     const minimapVisible = isMinimapPinned || minimapAutoVisible
 
-    const onMoveStart = useCallback(() => {
+    const onMoveStart = useCallback((event: unknown) => {
+        if (!event) return
         if (hideTimerRef.current) {
             clearTimeout(hideTimerRef.current)
             hideTimerRef.current = null
@@ -85,7 +90,10 @@ export function StudioCanvas() {
     }, [])
 
     const onMoveEnd = useCallback(
-        (_: unknown, viewport: { x: number; y: number; zoom: number }) => {
+        (event: unknown, viewport: { x: number; y: number; zoom: number }) => {
+            // fitView runs when opening a dock or resizing the editor.
+            // Persist deliberate panning only, never automatic camera moves.
+            if (!event) return
             setViewport(viewport)
             hideTimerRef.current = setTimeout(() => {
                 setMinimapAutoVisible(false)
@@ -142,26 +150,33 @@ export function StudioCanvas() {
 
     return (
         <div ref={reactFlowWrapper} className="relative h-full w-full">
-            <ReactFlow
-                nodes={nodesWithSelection}
-                edges={edges}
+            <DesignContext.Provider value={design}>
+            <ResourceVisibilityContext.Provider value={visibility}>
+            <NodeMenuContext.Provider value={setNodeContextMenu}>
+            <ReactFlow {...replayBlock}
+                connectOnClick={false}
+                nodes={canvas.nodes}
+                edges={canvas.edges}
                 onNodesChange={onNodesChange}
                 onEdgesChange={onEdgesChange}
-                onConnect={onConnect}
+                onConnect={(connection) => {
+                    if (agentPort(connection.sourceHandle)) expand(connection.source)
+                    onConnect(connection)
+                }}
+                isValidConnection={(connection) => validConnection(connection, edges, nodes)}
                 onInit={onInit}
                 onMoveStart={onMoveStart}
                 onMoveEnd={onMoveEnd}
                 onPaneClick={onPaneClick}
-                onNodeClick={onNodeClick}
-                onNodeContextMenu={onNodeContextMenu}
-                onEdgeMouseEnter={onEdgeMouseEnter}
+                onNodeClick={isLocked ? undefined : onNodeClick}
+                onNodeContextMenu={isLocked ? undefined : onNodeContextMenu}
+                onEdgeMouseEnter={isLocked ? undefined : onEdgeMouseEnter}
                 onEdgeMouseLeave={onEdgeMouseLeave}
                 onDragOver={onDragOver}
-                onDrop={onDrop}
+                onDrop={isLocked ? undefined : onDrop}
                 nodeTypes={nodeTypes}
                 edgeTypes={edgeTypes}
-                fitView
-                fitViewOptions={{ padding: 0.2, maxZoom: 1 }}
+                minZoom={0.12}
                 defaultViewport={{ x: 0, y: 0, zoom: 1 }}
                 panOnDrag={false}
                 selectionOnDrag
@@ -172,12 +187,12 @@ export function StudioCanvas() {
                 nodesDraggable={!isLocked}
                 nodesConnectable={!isLocked}
                 elementsSelectable={!isLocked}
-                deleteKeyCode={['Delete', 'Backspace']}
+                deleteKeyCode={null}
                 className="studio-flow"
                 proOptions={{ hideAttribution: true }}
                 defaultEdgeOptions={{
                     type: 'studioEdge',
-                    animated: true,
+                    animated: false,
                     style: { stroke: isLight ? '#b0b0b0' : '#525252', strokeWidth: 1 },
                     markerEnd: {
                         type: MarkerType.ArrowClosed,
@@ -187,11 +202,13 @@ export function StudioCanvas() {
                     },
                 }}
             >
+                <InitialView key={design} />
+                <RevealSelection key={'reveal-' + design} />
                 <Background
                     variant={BackgroundVariant.Dots}
                     gap={20}
                     size={1}
-                    color={isLight ? '#d4d4d4' : '#323232'}
+                    color="var(--es-edge-strong)"
                 />
                 <MiniMap
                     position="bottom-right"
@@ -206,15 +223,18 @@ export function StudioCanvas() {
                     }}
                 />
             </ReactFlow>
+            </NodeMenuContext.Provider>
+            </ResourceVisibilityContext.Provider>
+            </DesignContext.Provider>
 
             {/* Custom controls overlay */}
             <CanvasControls
                 isLocked={isLocked}
-                onToggleLock={() => setIsLocked((v) => !v)}
+                onToggleLock={() => setCanvas({ isLocked: !isLocked })}
                 isSnapToGrid={isSnapToGrid}
-                onToggleSnapToGrid={() => setIsSnapToGrid((v) => !v)}
+                onToggleSnapToGrid={() => setCanvas({ isSnapToGrid: !isSnapToGrid })}
                 isMinimapPinned={isMinimapPinned}
-                onToggleMinimap={() => setIsMinimapPinned((v) => !v)}
+                onToggleMinimap={() => setCanvas({ isMinimapPinned: !isMinimapPinned })}
             />
 
             {/* Node context menu */}

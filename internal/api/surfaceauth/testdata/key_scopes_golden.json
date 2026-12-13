@@ -280,11 +280,13 @@
   "/everstack.workflows.v1.WorkflowsService/GetWorkflowAtVersion": "workflows.read",
   "/everstack.workflows.v1.WorkflowsService/GetWorkflowExecution": "workflows.read",
   "/everstack.workflows.v1.WorkflowsService/GetWorkflowVersionHistory": "workflows.read",
+  "/everstack.workflows.v1.WorkflowsService/ListWorkflowActions": "workflows.read",
   "/everstack.workflows.v1.WorkflowsService/ListWorkflowExecutions": "workflows.read",
   "/everstack.workflows.v1.WorkflowsService/ListWorkflows": "workflows.read",
   "/everstack.workflows.v1.WorkflowsService/PublishWorkflow": "workflows.write",
   "/everstack.workflows.v1.WorkflowsService/ReplayWorkflowExecution": "workflows.write",
   "/everstack.workflows.v1.WorkflowsService/SaveWorkflowDraft": "workflows.write",
+  "/everstack.workflows.v1.WorkflowsService/TestWorkflow": "workflows.write",
   "/everstack.workflows.v1.WorkflowsService/UnpublishWorkflow": "workflows.write",
   "/everstack.workflows.v1.WorkflowsService/UpdateWorkflow": "workflows.write"
 }

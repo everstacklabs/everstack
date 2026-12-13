@@ -1,10 +1,10 @@
-import { Icon } from '@iconify/react'
+import { Info } from 'lucide-react'
 
 export function RateLimiterConfigForm() {
     return (
         <div className="space-y-3">
             <div className="flex items-start gap-2.5 rounded-md border border-brand-main-500/50 bg-brand-main-700/30 p-3">
-                <Icon icon="lucide:info" className="mt-0.5 h-4 w-4 shrink-0 text-brand-main-300" />
+                <Info aria-hidden className="mt-0.5 h-4 w-4 shrink-0 text-brand-main-300" />
                 <div className="space-y-1.5">
                     <p className="text-sm text-brand-main-100">Provider-based rate limiting</p>
                     <p className="text-xs text-brand-main-400">

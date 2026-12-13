@@ -1,7 +1,8 @@
+import { nodeTone } from '../canvas/node-appearance'
+import { OutputInspector } from '../testing/pins'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
-import { Layers, Box } from 'lucide-react'
 import { useState, useRef, useCallback } from 'react'
-import { Icon } from '@iconify/react'
+import { Box, CircleCheck, CircleX, Download, Layers, LoaderCircle, Pause, Play } from 'lucide-react'
 import { useExecutionStore, type ExecutionEvent } from '@/stores/execution-store'
 import { useDownloadObject } from '@/hooks/settings/use-storage'
 import { NODE_REGISTRY } from '../node-registry'
@@ -137,6 +138,7 @@ function AudioPlayback({ base64Audio, contentType }: { base64Audio: string; cont
         URL.revokeObjectURL(url)
     }, [base64Audio, contentType])
 
+    const PlaybackIcon = playing ? Pause : Play
     const fmt = (s: number) => {
         const m = Math.floor(s / 60)
         const sec = Math.floor(s % 60)
@@ -150,7 +152,7 @@ function AudioPlayback({ base64Audio, contentType }: { base64Audio: string; cont
                 onClick={toggle}
                 className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-brand-main-700 hover:bg-brand-main-600 transition-colors"
             >
-                <Icon icon={playing ? 'lucide:pause' : 'lucide:play'} className="h-3 w-3 text-white light:text-brand-main-50" />
+                <PlaybackIcon aria-hidden className="h-3 w-3 text-white light:text-brand-main-50" />
             </button>
             <div className="flex-1 min-w-0 space-y-0.5">
                 <input
@@ -172,7 +174,7 @@ function AudioPlayback({ base64Audio, contentType }: { base64Audio: string; cont
                 className="flex h-6 w-6 shrink-0 items-center justify-center rounded hover:bg-brand-main-700 transition-colors"
                 title="Download"
             >
-                <Icon icon="lucide:download" className="h-3 w-3 text-white/50 light:text-black/50 hover:text-white light:hover:text-brand-main-50" />
+                <Download aria-hidden className="h-3 w-3 text-white/50 light:text-black/50 hover:text-white light:hover:text-brand-main-50" />
             </button>
         </div>
     )
@@ -199,9 +201,9 @@ function AudioDownloadButton({ objectId }: { objectId: string }) {
             className="flex items-center gap-1.5 rounded-md bg-brand-main-700 px-2.5 py-1.5 text-[11px] text-brand-main-200 hover:bg-brand-main-600 transition-colors disabled:opacity-50"
         >
             {downloading ? (
-                <Icon icon="lucide:loader-2" className="h-3.5 w-3.5 animate-spin" />
+                <LoaderCircle aria-hidden className="h-3.5 w-3.5 animate-spin" />
             ) : (
-                <Icon icon="lucide:download" className="h-3.5 w-3.5" />
+                <Download aria-hidden className="h-3.5 w-3.5" />
             )}
             Download
         </button>
@@ -219,7 +221,7 @@ export function NodeExecutionDetails({ staticEvents }: NodeExecutionDetailsProps
     if (completedNodes.length === 0) {
         return (
             <ListEmpty compact icon={Layers} title="No node results">
-                Run the workflow to see the input and output for this node.
+                Run a case or send a message to inspect step outputs.
             </ListEmpty>
         )
     }
@@ -235,7 +237,7 @@ export function NodeExecutionDetails({ staticEvents }: NodeExecutionDetailsProps
                 const audioContentType = data['content_type'] || 'audio/mpeg'
                 const audioObjectId = data['audio_object_id']
                 const dataEntries = Object.entries(data).filter(
-                    ([k]) => k !== 'execution_id' && k !== 'correlation_id' && k !== 'audio' && k !== 'audio_object_id'
+                    ([k]) => k !== 'output_json' && k !== 'execution_id' && k !== 'correlation_id' && k !== 'audio' && k !== 'audio_object_id'
                 )
 
                 return (
@@ -248,10 +250,7 @@ export function NodeExecutionDetails({ staticEvents }: NodeExecutionDetailsProps
                             <div className="flex items-center gap-2">
                                 <div
                                     className="flex h-5 w-5 items-center justify-center rounded"
-                                    style={{
-                                        backgroundColor: meta ? `${meta.color}20` : '#374151',
-                                        color: meta?.color ?? '#9CA3AF',
-                                    }}
+                                    style={{ color: meta ? nodeTone(meta.type) : 'var(--color-brand-main-300)', backgroundColor: 'var(--es-hover)' }}
                                 >
                                     <NodeIcon aria-hidden className="h-3 w-3" />
                                 </div>
@@ -266,9 +265,9 @@ export function NodeExecutionDetails({ staticEvents }: NodeExecutionDetailsProps
                                     </span>
                                 )}
                                 {isError ? (
-                                    <Icon icon="lucide:x-circle" className="h-3.5 w-3.5 text-danger" />
+                                    <CircleX aria-hidden className="h-3.5 w-3.5 text-danger" />
                                 ) : (
-                                    <Icon icon="lucide:check-circle" className="h-3.5 w-3.5 text-success" />
+                                    <CircleCheck aria-hidden className="h-3.5 w-3.5 text-success" />
                                 )}
                             </div>
                         </div>
@@ -292,6 +291,7 @@ export function NodeExecutionDetails({ staticEvents }: NodeExecutionDetailsProps
                             </div>
                         )}
 
+                        {!staticEvents && <OutputInspector event={event} />}
                         {/* Data fields */}
                         {dataEntries.length > 0 && (
                             <div className="divide-y divide-brand-main-700/30">

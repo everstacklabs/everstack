@@ -23,67 +23,14 @@ func (l *ExecutionLedger) Resolve(expr string, ec *ExecutionContext) string {
 
 	expr = strings.TrimSpace(expr)
 
-	switch {
-	case expr == "$input":
-		return ec.OriginalUserInput()
-
-	case strings.HasPrefix(expr, "$prev.data."):
-		field := expr[len("$prev.data."):]
-		if prev := l.Previous(); prev != nil {
-			return prev.GetString(field)
-		}
-		return ""
-
-	case strings.HasPrefix(expr, "$prev."):
-		field := expr[len("$prev."):]
-		if prev := l.Previous(); prev != nil {
-			return prev.GetString(field)
-		}
-		return ""
-
-	case strings.HasPrefix(expr, "$node."):
-		// $node.{nodeID}.{field}
-		rest := expr[len("$node."):]
-		dotIdx := strings.Index(rest, ".")
-		if dotIdx < 0 {
-			return ""
-		}
-		nodeID := rest[:dotIdx]
-		field := rest[dotIdx+1:]
-		if output := l.Get(nodeID); output != nil {
-			return output.GetString(field)
-		}
-		return ""
-
-	case strings.HasPrefix(expr, "$label."):
-		// $label.{Label}.{field}
-		rest := expr[len("$label."):]
-		dotIdx := strings.Index(rest, ".")
-		if dotIdx < 0 {
-			return ""
-		}
-		label := rest[:dotIdx]
-		field := rest[dotIdx+1:]
-		if output := l.GetByLabel(label); output != nil {
-			return output.GetString(field)
-		}
-		return ""
-
-	case strings.HasPrefix(expr, "$var."):
-		varName := expr[len("$var."):]
-		if v, ok := ec.GetVariable(varName); ok {
-			return fmt.Sprintf("%v", v)
-		}
-		return ""
-
-	case strings.HasPrefix(expr, "$meta."):
-		key := expr[len("$meta."):]
-		if v, ok := ec.Metadata[key]; ok {
-			return v
-		}
-		return ""
+	if value, ok := ec.Lookup(expr, nil); ok {
+		return Text(value)
 	}
-
+	for _, prefix := range []string{"$prev.", "$node.", "$label.", "$var.", "$meta.", "$input.", "$input[", "$item.", "$run."} {
+		if strings.HasPrefix(expr, prefix) {
+			return ""
+		}
+	}
 	return expr
 }
 
@@ -97,8 +44,13 @@ func (l *ExecutionLedger) Resolve(expr string, ec *ExecutionContext) string {
 // pin a gateway CPU forever), and it let resolved values such as user input or
 // an HTTP response inject further template expressions.
 func (l *ExecutionLedger) InterpolateTemplate(template string, ec *ExecutionContext) string {
+	result, _ := l.interpolate(template, ec, nil, false)
+	return result
+}
+
+func (l *ExecutionLedger) interpolate(template string, ec *ExecutionContext, item *ItemScope, strict bool) (string, error) {
 	if l == nil || !strings.Contains(template, "{{") {
-		return template
+		return template, nil
 	}
 
 	var out strings.Builder
@@ -118,19 +70,28 @@ func (l *ExecutionLedger) InterpolateTemplate(template string, ec *ExecutionCont
 		expr := strings.TrimSpace(rest[start+2 : end])
 		replacement := rest[start : end+2] // kept verbatim when unresolved
 		if strings.HasPrefix(expr, "$") {
-			replacement = l.Resolve(expr, ec)
+			if v, ok := ec.Lookup(expr, item); ok {
+				replacement = Text(v)
+			} else if strict {
+				return "", fmt.Errorf("no value for %s", expr)
+			} else {
+				replacement = l.Resolve(expr, ec)
+			}
 		} else if v, ok := ec.GetVariable(expr); ok {
 			// Legacy: try ec.Variables, then ec.Metadata
-			replacement = fmt.Sprintf("%v", v)
+			replacement = Text(v)
 		} else if strings.HasPrefix(expr, "meta.") {
 			replacement = ec.Metadata[strings.TrimPrefix(expr, "meta.")]
 		}
 
+		if strict && out.Len()+start+len(replacement) > 1<<20 {
+			return "", fmt.Errorf("mapped text exceeds 1 MiB")
+		}
 		out.WriteString(rest[:start])
 		out.WriteString(replacement)
 		rest = rest[end+2:]
 	}
 	out.WriteString(rest)
 
-	return out.String()
+	return out.String(), nil
 }

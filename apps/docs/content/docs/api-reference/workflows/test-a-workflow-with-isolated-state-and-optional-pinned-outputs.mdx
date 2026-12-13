@@ -1,0 +1,213 @@
+---
+title: "POST Test a workflow with isolated state and optional pinned outputs"
+description: "Test a workflow with isolated state and optional pinned outputs"
+full: true
+---
+
+<APILayout>
+<APIHeader>
+
+<div className="mb-6">
+  <h1 className="mb-2 text-2xl font-bold">Test a workflow with isolated state and optional pinned outputs</h1>
+  <div className="flex items-center gap-2">
+    <span className="rounded-md px-2 py-0.5 text-xs font-bold uppercase bg-blue-500/10 text-blue-600 dark:text-blue-400">POST</span>
+    <code className="text-sm text-fd-muted-foreground">{"/v1/workflows/{workflowId}/test"}</code>
+  </div>
+</div>
+
+
+</APIHeader>
+<APITryIt>
+
+<APIPlayground
+  method="post"
+  path="/v1/workflows/{workflowId}/test"
+  parameters={[{"name":"workflowId","in":"path","required":true,"schema":{"type":"string"}}]}
+  defaultBody={`{
+  "messages": [
+    {
+      "role": "user",
+      "content": "Check this workflow"
+    }
+  ],
+  "allowExternalCalls": false
+}`}
+/>
+
+</APITryIt>
+<APIRequest>
+
+<p className="mb-2 text-xs font-semibold uppercase tracking-wide text-fd-muted-foreground">Request</p>
+
+<Tabs items={["cURL", "JavaScript", "Python"]}>
+<Tab value="cURL">
+
+```bash
+curl -X POST "http://localhost:8089/v1/workflows/{workflowId}/test" \
+  -H "Authorization: Bearer YOUR_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"messages":[{"role":"user","content":"Check this workflow"}],"allowExternalCalls":false}'
+```
+
+</Tab>
+<Tab value="JavaScript">
+
+```js
+const response = await fetch("http://localhost:8089/v1/workflows/{workflowId}/test", {
+  method: "POST",
+  headers: {
+    "Authorization": "Bearer YOUR_API_KEY",
+    "Content-Type": "application/json",
+  },
+  body: JSON.stringify({
+  "messages": [
+    {
+      "role": "user",
+      "content": "Check this workflow"
+    }
+  ],
+  "allowExternalCalls": false
+}),
+});
+if (!response.ok) throw new Error(await response.text());
+let pending = "";
+for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+  const lines = (pending + chunk).split("\n");
+  pending = lines.pop();
+  for (const line of lines) {
+    if (line.trim()) console.log(JSON.parse(line));
+  }
+}
+if (pending.trim()) console.log(JSON.parse(pending));
+```
+
+</Tab>
+<Tab value="Python">
+
+```python
+import json
+import requests
+
+response = requests.post(
+    "http://localhost:8089/v1/workflows/{workflowId}/test",
+    headers={
+        "Authorization": "Bearer YOUR_API_KEY",
+        "Content-Type": "application/json",
+    },
+    json={
+  "messages": [
+    {
+      "role": "user",
+      "content": "Check this workflow"
+    }
+  ],
+  "allowExternalCalls": False
+},
+    stream=True,
+)
+response.raise_for_status()
+for line in response.iter_lines():
+    if line.strip():
+        print(json.loads(line))
+```
+
+</Tab>
+</Tabs>
+
+</APIRequest>
+<APIResponse>
+
+<p className="mb-2 text-xs font-semibold uppercase tracking-wide text-fd-muted-foreground">Response</p>
+
+
+<Tabs items={["200", "default"]}>
+<Tab value="200">
+
+```json
+{
+  "result": {
+    "type": "string",
+    "nodeId": "string",
+    "nodeType": "string",
+    "nodeLabel": "string",
+    "error": "string",
+    "durationMs": "string",
+    "timestamp": "string",
+    "chunkContent": "string"
+  },
+  "error": {
+    "code": 0,
+    "message": "string",
+    "details": [
+      {
+        "@type": "string"
+      }
+    ]
+  }
+}
+```
+
+</Tab>
+<Tab value="default">
+
+```json
+{
+  "code": 0,
+  "message": "string",
+  "details": [
+    {
+      "@type": "string"
+    }
+  ]
+}
+```
+
+</Tab>
+</Tabs>
+
+</APIResponse>
+<APIContent>
+
+
+### Parameters
+
+| Name | In | Type | Required | Description |
+|------|-----|------|----------|-------------|
+| `workflowId` | path | `string` | **Yes** |  |
+
+
+### Request Body
+
+| Property | Type | Required | Description |
+|----------|------|----------|-------------|
+| `messages` | `object[]` | No |  |
+| `metadata` | `object` | No |  |
+| `variables` | `object` | No | Run-only overrides for Start defaults. |
+| `pinnedOutputs` | `object` | No | By node ID. |
+| `stopAfterNodeId` | `string` | No | Empty executes the entire path. |
+| `allowExternalCalls` | `boolean` | No | False blocks unpinned integrations. |
+| `nodes` | `object[]` | No | Optional snapshot of the open editor. Otherwise use the saved draft. |
+| `edges` | `object[]` | No |  |
+| `toolInputs` | `object` | No | For a stop target of type agentTool only. Run its upstream path and validate these model inputs without invoking the owning agent or model. |
+
+
+### Responses
+
+#### 200 A successful response.(streaming responses)
+
+| Property | Type | Description |
+|----------|------|-------------|
+| `result` | `object` |  |
+| `error` | `object` |  |
+
+#### default An unexpected error response.
+
+| Property | Type | Description |
+|----------|------|-------------|
+| `code` | `integer` |  |
+| `message` | `string` |  |
+| `details` | `object[]` |  |
+
+
+</APIContent>
+</APILayout>

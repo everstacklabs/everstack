@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/retention"
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
+	"github.com/everstacklabs/everstack/internal/workflows/contract"
 	"go.opentelemetry.io/otel/attribute"
 )
 
@@ -56,6 +58,10 @@ func (e *Engine) Execute(ctx context.Context, graph *Graph, ec *ExecutionContext
 	if graph.StartID == "" {
 		return fmt.Errorf("workflow has no start node")
 	}
+	target, err := ec.Test.prepare(graph)
+	if err != nil {
+		return err
+	}
 
 	// Standard cross-module session: a workflow's runs share one session (the
 	// workflow definition is the logical group), so every invocation groups
@@ -85,6 +91,7 @@ func (e *Engine) Execute(ctx context.Context, graph *Graph, ec *ExecutionContext
 		}
 	}
 
+	privacy := NewRunPrivacy(graph, ec.Metadata)
 	visited := make(map[string]bool)
 	currentNode := graph.Nodes[graph.StartID]
 
@@ -100,6 +107,12 @@ func (e *Engine) Execute(ctx context.Context, graph *Graph, ec *ExecutionContext
 		}
 
 		// Cycle detection
+		if target != nil && currentNode == target.owner {
+			currentNode = target.tool
+		}
+		if target != nil && !target.allowed[currentNode.ID] {
+			return fmt.Errorf("this branch does not reach test target %q", ec.Test.StopAfter)
+		}
 		if visited[currentNode.ID] {
 			emitEvent(ExecutionEvent{
 				Type:   "error",
@@ -112,7 +125,7 @@ func (e *Engine) Execute(ctx context.Context, graph *Graph, ec *ExecutionContext
 
 		// Find executor for this node type
 		executor, ok := e.executors[currentNode.Type]
-		if !ok {
+		if !ok && ec.Test == nil {
 			emitEvent(ExecutionEvent{
 				Type:      "node.error",
 				NodeID:    currentNode.ID,
@@ -135,7 +148,21 @@ func (e *Engine) Execute(ctx context.Context, graph *Graph, ec *ExecutionContext
 		nodeCtx, nodeSpan := telemetry.StartWorkflowNodeSpan(ctx, currentNode.ID, currentNode.Type, currentNode.Label)
 		ec.ClearNodeData()
 		nodeStart := time.Now()
-		result := executor.Execute(nodeCtx, currentNode, ec)
+		var result NodeResult
+		var substituted bool
+		if target != nil && currentNode == target.tool {
+			result = target.runTool(nodeCtx, e.executors["agent"], ec)
+			substituted = true
+		} else {
+			result, substituted = ec.substitute(currentNode)
+		}
+		if !substituted {
+			if executor == nil {
+				result.Error = fmt.Errorf("no executor for node type: %s", currentNode.Type)
+			} else {
+				result = executor.Execute(nodeCtx, currentNode, ec)
+			}
+		}
 		durationMs := time.Since(nodeStart).Milliseconds()
 		ec.NodeTimings[currentNode.ID] = durationMs
 		nodeSpan.SetAttributes(attribute.Int64(attrs.LatencyMs, durationMs))
@@ -146,9 +173,24 @@ func (e *Engine) Execute(ctx context.Context, graph *Graph, ec *ExecutionContext
 			outputData = make(map[string]interface{})
 		}
 		outputStatus := "success"
+		var recovery *GraphNode
 		if result.Error != nil {
 			outputStatus = "error"
+			// Pinned agent replies still exercise the output schema and error
+			// route. Isolation failures always stop, even on recoverable nodes.
+			// A child can return a wrapped isolation error even when this
+			// parent node itself was allowed to run in isolation.
+			recoverable := !errors.Is(result.Error, errUnpinned) && (!substituted || currentNode.Type == "agent")
+			if recoverable && ctx.Err() == nil && contract.CanRouteError(currentNode.Type) && currentNode.GetConfigString("onError") == "branch" {
+				recovery = graph.ResolveNextNode(currentNode.ID, "error")
+				if recovery != nil {
+					result.NextHandle = "error"
+					outputData = map[string]any{"error": result.Error.Error(), "nodeId": currentNode.ID}
+					ec.RecoveredError = true
+				}
+			}
 		}
+		ec.SetNodeData("handle", result.NextHandle)
 		ec.Ledger.Record(&NodeOutput{
 			NodeID:     currentNode.ID,
 			NodeType:   currentNode.Type,
@@ -162,6 +204,9 @@ func (e *Engine) Execute(ctx context.Context, graph *Graph, ec *ExecutionContext
 
 		if result.Error != nil {
 			nodeData := copyMap(ec.NodeData)
+			if recovery != nil {
+				nodeData["recovered"] = "true"
+			}
 			emitEvent(ExecutionEvent{
 				Type:       "node.error",
 				NodeID:     currentNode.ID,
@@ -177,25 +222,37 @@ func (e *Engine) Execute(ctx context.Context, graph *Graph, ec *ExecutionContext
 				WithPayload(
 					logger.NewPayload().
 						WithWorkflowExecution(ec.ExecutionID, ec.WorkflowID, ec.CorrelationID, ec.TenantID).
-						WithWorkflowNode(currentNode.ID, currentNode.Type, currentNode.Label, durationMs, nodeData).
+						WithWorkflowNode(currentNode.ID, currentNode.Type, currentNode.Label, durationMs, privacy.LogData(nodeData)).
 						Build(),
 				).
 				Error("workflow node error")
 
-			telemetry.RecordError(nodeSpan, result.Error)
+			telemetry.RecordError(nodeSpan, errors.New(privacy.Text(result.Error.Error())))
 			nodeSpan.End()
+			if recovery != nil && (ec.Test == nil || ec.Test.StopAfter != currentNode.ID) {
+				currentNode = recovery
+				continue
+			}
 			return fmt.Errorf("node %s (%s) failed: %w", currentNode.ID, currentNode.Type, result.Error)
 		}
 
+		if currentNode.Type == "agent" || currentNode.Type == "provider" {
+			ec.ServedModel = ec.NodeData["model"]
+			ec.ServedProvider = ec.NodeData["provider"]
+		}
 		// Emit node.completed
 		nodeData := copyMap(ec.NodeData)
+		streamData := nodeData
+		if ec.Test != nil {
+			streamData = testOutput(copyMap(nodeData), outputData, currentNode.Type)
+		}
 		emitEvent(ExecutionEvent{
 			Type:       "node.completed",
 			NodeID:     currentNode.ID,
 			NodeType:   currentNode.Type,
 			NodeLabel:  currentNode.Label,
 			DurationMs: durationMs,
-			Data:       nodeData,
+			Data:       streamData,
 		})
 
 		logger.WithCategory(logger.CategoryOperational).WithContext(nodeCtx).
@@ -203,7 +260,7 @@ func (e *Engine) Execute(ctx context.Context, graph *Graph, ec *ExecutionContext
 			WithPayload(
 				logger.NewPayload().
 					WithWorkflowExecution(ec.ExecutionID, ec.WorkflowID, ec.CorrelationID, ec.TenantID).
-					WithWorkflowNode(currentNode.ID, currentNode.Type, currentNode.Label, durationMs, nodeData).
+					WithWorkflowNode(currentNode.ID, currentNode.Type, currentNode.Label, durationMs, privacy.LogData(nodeData)).
 					Build(),
 			).
 			Info("workflow node completed")
@@ -211,19 +268,22 @@ func (e *Engine) Execute(ctx context.Context, graph *Graph, ec *ExecutionContext
 		nodeSpan.End()
 
 		// After a provider node completes, async-write to cache if there was a cache miss
-		if (currentNode.Type == "provider" || currentNode.Type == "agent") && ec.CacheMiss && ec.Response != nil {
+		if ec.Test == nil && (currentNode.Type == "provider" || currentNode.Type == "agent") && ec.CacheMiss && ec.Response != nil {
 			e.asyncCacheWrite(ctx, ec)
 			ec.CacheMiss = false // Prevent duplicate writes
 		}
 
 		// Response node is terminal
-		if currentNode.Type == "response" {
+		if currentNode.Type == "response" || (ec.Test != nil && ec.Test.StopAfter == currentNode.ID) {
 			break
 		}
 
 		// Resolve next node based on the result handle
 		nextNode := graph.ResolveNextNode(currentNode.ID, result.NextHandle)
 		if nextNode == nil {
+			if ec.Test != nil {
+				return fmt.Errorf("node %q has no connection for %q", currentNode.ID, result.NextHandle)
+			}
 			// No outgoing edge for this handle -- end of path
 			logger.WithFields(
 				"node_id", currentNode.ID,
@@ -235,6 +295,9 @@ func (e *Engine) Execute(ctx context.Context, graph *Graph, ec *ExecutionContext
 		currentNode = nextNode
 	}
 
+	if target != nil && !visited[ec.Test.StopAfter] {
+		return fmt.Errorf("path ended before test target %q", ec.Test.StopAfter)
+	}
 	// Extract response content for the done event and fallback chunk emission.
 	var responseContent string
 	if ec.Response != nil && len(ec.Response.Choices) > 0 {
@@ -257,6 +320,14 @@ func (e *Engine) Execute(ctx context.Context, graph *Graph, ec *ExecutionContext
 	totalDuration := time.Since(ec.StartTime).Milliseconds()
 	doneData := map[string]string{
 		"total_duration_ms": fmt.Sprintf("%d", totalDuration),
+	}
+	if ec.Test != nil {
+		doneData["test"] = "true"
+		doneData["state_writes_discarded"] = fmt.Sprint(len(ec.PendingStateWrites))
+		doneData["stop_after"] = ec.Test.StopAfter
+	}
+	if ec.RecoveredError {
+		doneData["recovered"] = "true"
 	}
 	if ec.Response != nil {
 		doneData["total_tokens"] = fmt.Sprintf("%d", ec.Response.Usage.TotalTokens)
