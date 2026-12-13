@@ -81,10 +81,6 @@ func TestPostgresUsageMeterTotalsMapsAggregateAliases(t *testing.T) {
 		WithArgs("tenant-1").
 		WillReturnRows(sqlmock.NewRows([]string{"runtime_seconds", "cost_micros"}).
 			AddRow(int64(125), int64(42)))
-	mock.ExpectQuery(`SELECT started_at[\s\S]*ended_at IS NULL`).
-		WithArgs("tenant-1").
-		WillReturnRows(sqlmock.NewRows([]string{"started_at"}))
-
 	totals, err := meter.TotalsForTenant(context.Background(), "tenant-1", time.Unix(1_000, 0))
 	if err != nil {
 		t.Fatalf("TotalsForTenant() error = %v", err)

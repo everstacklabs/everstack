@@ -128,9 +128,12 @@ func (m *PostgresUsageMeter) finish(
 	if staleBefore != nil && !window.LastHeartbeatAt.Before(*staleBefore) {
 		return tx.Commit()
 	}
-	if !endedAt.After(window.StartedAt) {
-		endedAt = window.StartedAt.Add(time.Nanosecond)
+	// A heartbeat can arrive between the stale scan and the row lock. Use
+	// the locked reading and never retract time already sent to billing.
+	if endedAt.Before(window.LastHeartbeatAt) {
+		endedAt = window.LastHeartbeatAt
 	}
+	endedAt = boundLeaseEnd(window.StartedAt, endedAt)
 
 	durationSeconds, billableSeconds, costMicros := m.pricing.PriceWindow(window.StartedAt, endedAt)
 	_, err = tx.ExecContext(ctx, `
@@ -212,31 +215,54 @@ func (m *PostgresUsageMeter) totals(ctx context.Context, tenantID string, now ti
 		now = time.Now()
 	}
 
-	var totals UsageTotals
-	if err := m.db.GetContext(ctx, &totals, `
+	// The aggregate and the live windows need a single database snapshot:
+	// Finish may move a window from one set to the other during the read.
+	var rows []struct {
+		UsageTotals
+		StartedAt sql.NullTime `db:"started_at"`
+		Heartbeat sql.NullTime `db:"last_heartbeat_at"`
+	}
+	if err := m.db.SelectContext(ctx, &rows, `
 		SELECT
 			COALESCE(SUM(duration_seconds), 0) AS runtime_seconds,
-			COALESCE(SUM(cost_micros), 0) AS cost_micros
+			COALESCE(SUM(cost_micros), 0) AS cost_micros,
+			NULL::timestamptz AS started_at, NULL::timestamptz AS last_heartbeat_at
 		FROM browser_usage_windows
-		WHERE ended_at IS NOT NULL
-		  AND ($1 = '' OR tenant_id = $1)`, tenantID); err != nil {
-		return UsageTotals{}, fmt.Errorf("sum finalized browser usage: %w", err)
-	}
-
-	var open []struct {
-		StartedAt time.Time `db:"started_at"`
-	}
-	if err := m.db.SelectContext(ctx, &open, `
-		SELECT started_at
+		WHERE ended_at IS NOT NULL AND ($1 = '' OR tenant_id = $1)
+		UNION ALL
+		SELECT 0, 0, started_at, last_heartbeat_at
 		FROM browser_usage_windows
-		WHERE ended_at IS NULL
-		  AND ($1 = '' OR tenant_id = $1)`, tenantID); err != nil {
-		return UsageTotals{}, fmt.Errorf("list open browser usage: %w", err)
+		WHERE ended_at IS NULL AND ($1 = '' OR tenant_id = $1)`, tenantID); err != nil {
+		return UsageTotals{}, fmt.Errorf("read browser usage: %w", err)
 	}
-	for _, window := range open {
-		durationSeconds, _, costMicros := m.pricing.PriceWindow(window.StartedAt, now)
-		totals.RuntimeSeconds += durationSeconds
-		totals.CostMicros += costMicros
+	var totals UsageTotals
+	for _, row := range rows {
+		if !row.StartedAt.Valid {
+			totals.RuntimeSeconds += row.RuntimeSeconds
+			totals.CostMicros += row.CostMicros
+			continue
+		}
+		// Recovery can prove only the last heartbeat. Billing a projected
+		// end at now would leave an irreversible debit after lease loss.
+		end := row.Heartbeat.Time
+		if now.Before(end) {
+			end = now
+		}
+		if now.Before(row.StartedAt.Time) {
+			continue
+		}
+		duration, _, cost := m.pricing.PriceWindow(row.StartedAt.Time, boundLeaseEnd(row.StartedAt.Time, end))
+		totals.RuntimeSeconds += duration
+		totals.CostMicros += cost
 	}
 	return totals, nil
+}
+
+// A bound lease enters the session minimum immediately. PostgreSQL stores
+// microsecond timestamps, including when a lease ends before its first beat.
+func boundLeaseEnd(start, end time.Time) time.Time {
+	if !end.After(start) {
+		return start.Add(time.Microsecond)
+	}
+	return end
 }
