@@ -1,3 +1,4 @@
+import { ListError } from '@/components/layout/shell/list-error'
 import { useMemo } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import { z } from 'zod'
@@ -27,7 +28,7 @@ function StudioListPage() {
     const { q = '' } = Route.useSearch()
     const navigate = Route.useNavigate()
     const { can } = usePermissions()
-    const { data: workflows = [], isLoading, error } = useWorkflows()
+    const { data: workflows = [], isLoading, error, refetch } = useWorkflows()
     const create = can('resource:create') ? () => void navigate({ to: '/deployments/studio/new' }) : undefined
     const setQuery = (value: string) => void navigate({ search: (prev) => ({ ...prev, q: value || undefined }), replace: true })
 
@@ -43,23 +44,20 @@ function StudioListPage() {
         <div className="flex h-full w-full flex-col">
             <PageTabsTrailing>
                 {(workflows.length > 0 || q) && (
-                    <ToolbarSearch value={q} onChange={setQuery} placeholder="Search workflows" label="Search workflows" className="max-md:w-28" />
+                    <ToolbarSearch value={q} onChange={setQuery} placeholder="Search workflows" label="Search workflows" compact />
                 )}
-                {create && <PrimaryAction label="New workflow" className="h-7" onClick={create} />}
+                {create && <PrimaryAction compact label="New workflow" className="h-7" onClick={create} />}
             </PageTabsTrailing>
 
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
                 {isLoading ? (
                     <SkelRows count={5} label="Loading workflows" lead="dot" lines={1} meta trail="icon" flush className="es-rule-b" />
                 ) : error ? (
-                    <ListEmpty icon="lucide:triangle-alert" title="Could not load workflows">
-                        {error.message}
-                    </ListEmpty>
+                    <ListError title="Couldn't load workflows" error={error} onRetry={refetch} />
                 ) : workflows.length === 0 ? (
                     <ListEmpty
                         icon="lucide:workflow"
                         title="No workflows yet"
-                        action={create && <Button onClick={create}>New workflow</Button>}
                     >
                         A workflow chains agents, models and tools into steps. Test it here, then run it from an agent or a trigger.
                     </ListEmpty>

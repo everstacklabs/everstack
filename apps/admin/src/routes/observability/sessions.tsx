@@ -1,3 +1,5 @@
+import { RelativeTime } from '@everstack/admin-core'
+import { ListError } from '@/components/layout/shell/list-error'
 import { useMemo } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useTraceSessions } from '@/hooks/observability/use-sessions'
@@ -16,20 +18,12 @@ import { restorePageMemory, useRememberPage } from '@/lib/page-memory'
 
 const { Badge } = ui
 
-type ProtoTimestamp = { seconds?: bigint | number; nanos?: number; toDate?: () => Date }
-
 export const Route = createFileRoute('/observability/sessions')({
     component: SessionsPage,
     validateSearch: identityListSearchSchema,
     beforeLoad: restorePageMemory('sessions', IDENTITY_LIST_MEMORY_KEYS, (s) => identityListSearchSchema.safeParse(s).success),
 })
 
-function tsToDate(ts: ProtoTimestamp | undefined): Date | null {
-    if (!ts) return null
-    if (typeof (ts as any).toDate === 'function') return (ts as any).toDate()
-    const seconds = typeof ts.seconds === 'bigint' ? Number(ts.seconds) : Number(ts.seconds ?? 0)
-    return new Date(seconds * 1000 + Math.floor((ts.nanos ?? 0) / 1_000_000))
-}
 
 function formatDuration(ns: number): string {
     const ms = ns / 1_000_000
@@ -52,10 +46,10 @@ function SessionsPage() {
         {
             id: 'sessionId',
             header: 'Session ID',
-            width: 220,
+            width: 200,
             minWidth: 140,
             render: (s: any) => (
-                <span className="truncate font-mono text-xs font-medium text-brand-main-50">
+                <span className="truncate font-mono text-sm font-medium text-brand-main-50">
                     {s.sessionId?.length > 20 ? `${s.sessionId.substring(0, 20)}...` : s.sessionId}
                 </span>
             ),
@@ -63,7 +57,7 @@ function SessionsPage() {
         {
             id: 'kind',
             header: 'Kind',
-            width: 160,
+            width: 120,
             minWidth: 100,
             render: (s: any) => {
                 const kinds: string[] = s.kinds ?? []
@@ -91,7 +85,7 @@ function SessionsPage() {
             width: 160,
             minWidth: 100,
             render: (s: any) => (
-                <span className="truncate text-xs text-brand-main-100">{s.userId || '-'}</span>
+                <span className="truncate font-mono text-xs text-brand-main-100">{s.userId || '-'}</span>
             ),
         },
         {
@@ -100,7 +94,7 @@ function SessionsPage() {
             width: 80,
             minWidth: 60,
             render: (s: any) => (
-                <span className="text-xs text-brand-main-100">{s.traceCount}</span>
+                <span className="text-xs tabular-nums text-brand-main-100">{s.traceCount}</span>
             ),
         },
         {
@@ -109,7 +103,7 @@ function SessionsPage() {
             width: 100,
             minWidth: 80,
             render: (s: any) => (
-                <span className="text-xs text-brand-main-100">{formatDuration(Number(s.totalDurationNs))}</span>
+                <span className="text-xs tabular-nums text-brand-main-100">{formatDuration(Number(s.totalDurationNs))}</span>
             ),
         },
         {
@@ -118,7 +112,7 @@ function SessionsPage() {
             width: 100,
             minWidth: 80,
             render: (s: any) => (
-                <span className="text-xs text-brand-main-100">
+                <span className="text-xs tabular-nums text-brand-main-100">
                     {(Number(s.totalInputTokens) + Number(s.totalOutputTokens)).toLocaleString()}
                 </span>
             ),
@@ -129,7 +123,7 @@ function SessionsPage() {
             width: 90,
             minWidth: 70,
             render: (s: any) => (
-                <span className="text-xs text-brand-main-100">${s.totalCost?.toFixed(4) ?? '0.0000'}</span>
+                <span className="font-mono text-xs tabular-nums text-brand-main-100">${s.totalCost?.toFixed(4) ?? '0.0000'}</span>
             ),
         },
         {
@@ -149,17 +143,17 @@ function SessionsPage() {
             width: 110,
             minWidth: 80,
             render: (s: any) => (
-                <span className="text-xs text-brand-main-100">{s.environment || '-'}</span>
+                <span className="text-xs tabular-nums text-brand-main-100">{s.environment || '-'}</span>
             ),
         },
         {
             id: 'lastActive',
             header: 'Last active',
-            width: 160,
-            minWidth: 140,
+            width: 140,
+            minWidth: 128,
             render: (s: any) => (
                 <span className="truncate text-xs text-brand-main-100">
-                    {tsToDate(s.lastTraceAt)?.toLocaleString() ?? '-'}
+                    <RelativeTime value={s.lastTraceAt} />
                 </span>
             ),
         },
@@ -181,9 +175,7 @@ function SessionsPage() {
             {isLoading ? (
                 <SkelRows count={8} label="Loading sessions" lead="none" lines={1} meta trail="text" flush className="es-rule-b" />
             ) : error && sessions.length === 0 ? (
-                <ListEmpty icon="lucide:triangle-alert" title="Could not load sessions">
-                    {(error as Error).message}
-                </ListEmpty>
+                <ListError title="Couldn't load sessions" error={error} onRetry={refetch} />
             ) : sessions.length === 0 && search.q ? (
                 <ListEmpty
                     icon="lucide:search"

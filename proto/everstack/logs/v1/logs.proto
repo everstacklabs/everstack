@@ -91,6 +91,7 @@ message ListLogsRequest {
     string to = 2;
     int32 page_size = 3;
     int32 offset = 4;  // Offset for pagination
+    string query = 5;  // Literal substring across request identifiers, model, provider and payloads
 }
 
 message ListLogsResponse {

@@ -13,9 +13,9 @@ const { Button, Sheet, SheetBody, SheetContent, SheetDescription, SheetFooter, S
 /** A group or panel heading: "Needs attention 2". */
 export function GroupLabel({ children, count, className }: { children: ReactNode; count?: number; className?: string }) {
     return (
-        <h2 className={cn('flex items-center gap-2 text-xs font-medium text-brand-main-200', className)}>
+        <h2 className={cn('flex items-center gap-2 text-[13px] font-medium text-brand-main-50', className)}>
             {children}
-            {count !== undefined && <span className="font-mono text-[11px] tabular-nums text-brand-main-400">{count}</span>}
+            {count !== undefined && <span className="text-[13px] tabular-nums text-brand-main-400">{count}</span>}
         </h2>
     )
 }

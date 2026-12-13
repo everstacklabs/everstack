@@ -1,3 +1,4 @@
+import { memberDateISO } from '@/lib/member-display'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   listTeamMembers as listTeamMembersApi,
@@ -36,14 +37,15 @@ export interface ListTeamMembersResponse {
   seatsUsed: number
 }
 
-export function useTeamMembers() {
+export function useTeamMembers({ enabled = true }: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: ['auth', 'team'],
+    enabled,
     queryFn: async (): Promise<ListTeamMembersResponse> => {
       const response = await listTeamMembersApi()
       return {
-        members: (response.members ?? []) as unknown as TeamMember[],
-        pendingInvitations: (response.pendingInvitations ?? []) as unknown as Invitation[],
+        members: (response.members ?? []).map((member) => ({ ...member, joinedAt: memberDateISO(member.joinedAt), user: member.user && { ...member.user, createdAt: memberDateISO(member.user.createdAt) } })) as unknown as TeamMember[],
+        pendingInvitations: (response.pendingInvitations ?? []).map((invitation) => ({ ...invitation, createdAt: memberDateISO(invitation.createdAt), expiresAt: memberDateISO(invitation.expiresAt) })) as unknown as Invitation[],
         seatLimit: response.seatLimit ?? 0,
         seatsUsed: response.seatsUsed ?? 0,
       }

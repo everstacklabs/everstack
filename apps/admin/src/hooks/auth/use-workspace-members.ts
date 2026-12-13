@@ -8,6 +8,7 @@ import {
   listWorkspaces as listWorkspacesApi,
 } from '@/server/organizations'
 import { useSession } from '@/hooks/auth'
+import { memberDateISO } from '@/lib/member-display'
 
 export interface WorkspaceMemberInfo {
   id: string
@@ -50,7 +51,7 @@ export function useWorkspaceMembers(workspaceId: string | undefined) {
     queryFn: async () => {
       if (!workspaceId) throw new Error('No workspace ID')
       const response = await listWorkspaceMembersApi(workspaceId)
-      return (response.members ?? []) as unknown as WorkspaceMemberInfo[]
+      return (response.members ?? []).map((member) => ({ ...member, createdAt: memberDateISO(member.createdAt) })) as unknown as WorkspaceMemberInfo[]
     },
     enabled: !!workspaceId,
   })

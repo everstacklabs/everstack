@@ -1,10 +1,12 @@
+import { RowMenu } from '@/components/layout/shell/row-menu';
+import { TABLE_HEADER_BAND, TABLE_HEADER_CELL } from './table-styles';
 import { cn } from '@/lib/utils';
 import { replayMask } from '@/lib/replay-privacy';
-import { ArrowUpDown, ArrowUp, ArrowDown, MoreVertical, ui } from '@everstack/ui';
+import { ArrowUpDown, ArrowUp, ArrowDown, ui } from '@everstack/ui';
 import { Check, Copy, Eye, GripVertical } from 'lucide-react';
 import { toast } from '@everstack/ui/components';
 import { copyToClipboard } from '@everstack/utils/functions/clipboard';
-const { Checkbox, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipProvider } = ui;
+const { Checkbox, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipProvider, DropdownMenuItem } = ui;
 import type { ReactNode } from 'react';
 import { memo, useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
@@ -15,7 +17,7 @@ export type { ColumnDef, Row } from '@tanstack/react-table';
 export type ColumnSizing = 'fixed' | 'content' | 'fluid';
 export type CellKind = 'text' | 'code' | 'number' | 'date' | 'status' | 'json' | 'money';
 export type CellAlign = 'left' | 'center' | 'right';
-export type TableDensity = 'compact' | 'comfortable';
+export type TableDensity = 'compact' | 'comfortable' | 'stream';
 export type ColumnSummary<T = any> = (rows: T[], column: ColumnConfig<T>) => ReactNode | string | number | false | null | undefined;
 
 type ColumnValue = unknown;
@@ -262,7 +264,8 @@ function alignClass(align?: CellAlign) {
 
 function kindClass(kind?: CellKind) {
     if (kind === 'code' || kind === 'json') return 'font-mono text-xs';
-    if (kind === 'number' || kind === 'money') return 'font-mono tabular-nums';
+    if (kind === 'money') return 'font-mono tabular-nums';
+    if (kind === 'number') return 'tabular-nums';
     if (kind === 'date') return 'font-mono text-xs tabular-nums';
     return '';
 }
@@ -414,7 +417,8 @@ function DataCellInner<T>({
         <div
             className={cn(
                 'group/cell flex min-w-0 items-center gap-2 overflow-hidden text-sm text-brand-main-50 light:text-black/90',
-                density === 'compact' ? 'px-3 py-1.5' : 'px-4 py-2',
+                density === 'compact' ? 'px-3 py-1.5' : density === 'stream' ? 'px-4 py-2' : 'px-4 py-1.5',
+                column.id === 'actions' && 'pl-2 pr-4',
                 forceLeftAlign ? alignClass('left') : alignClass(column.align),
                 column.className,
             )}
@@ -494,7 +498,7 @@ export function ResponsiveTable<T = any>({
     forceLeftAlign = false,
     density = 'comfortable',
     enableVirtualization = false,
-    estimatedRowHeight = 40,
+    estimatedRowHeight = density === 'comfortable' ? 49 : 40,
     onScrollNearEnd,
     isLoadingMore = false,
     loadingState,
@@ -527,6 +531,11 @@ export function ResponsiveTable<T = any>({
 
     // Container width tracking for auto-stretch
     const viewportRef = useRef<HTMLDivElement>(null);
+    const [viewport, setViewport] = useState<HTMLDivElement | null>(null);
+    const attachViewport = useCallback((node: HTMLDivElement | null) => {
+        viewportRef.current = node;
+        setViewport(node);
+    }, []);
     const headerRef = useRef<HTMLDivElement>(null);
     const [containerWidth, setContainerWidth] = useState(0);
 
@@ -563,6 +572,7 @@ export function ResponsiveTable<T = any>({
 
     // Track container width
     useEffect(() => {
+        const el = viewport;
         if (!el) return;
 
         const ro = new ResizeObserver(() => setContainerWidth(el.clientWidth || 0));
@@ -570,7 +580,7 @@ export function ResponsiveTable<T = any>({
         setContainerWidth(el.clientWidth || 0);
 
         return () => ro.disconnect();
-    }, []);
+    }, [viewport]);
 
     // Set up virtualizer for row virtualization
     const rowVirtualizer = useVirtualizer({
@@ -866,13 +876,41 @@ export function ResponsiveTable<T = any>({
     };
     const stateMessage = data.length === 0 ? (isLoading ? loadingState : emptyMessage) : null;
 
+    if (data.length === 0 && !isLoading) {
+        return <div className="h-full w-full overflow-auto" aria-live="polite">{emptyMessage}</div>;
+    }
+
 }
 
-// Row actions dropdown menu component
+// Use the same trigger and menu surface as the Agents list.
 function RowActionsMenu<T>({ row, actions }: { row: T; actions: RowAction<T>[] }) {
-    const [open, setOpen] = useState(false);
     const visibleActions = actions.filter((action) => !action.hidden?.(row));
-
     if (visibleActions.length === 0) return null;
-
+    return (
+        <div data-row-actions onClick={(e) => e.stopPropagation()}>
+            <RowMenu label="Row actions">
+                {visibleActions.map((action, index) => {
+                    const disabled = action.disabled?.(row) ?? false;
+                    const reason = disabled ? action.disabledReason?.(row) : undefined;
+                    const item = (
+                        <DropdownMenuItem
+                            disabled={disabled}
+                            onSelect={() => action.onClick(row)}
+                            className={cn('gap-2 text-[13px]', action.variant === 'destructive' && 'text-danger focus:text-danger')}
+                        >
+                            {action.icon}
+                            <span className="min-w-0 flex-1 truncate">{action.label}</span>
+                            {action.shortcut && <span className="text-xs text-brand-main-400">{action.shortcut}</span>}
+                        </DropdownMenuItem>
+                    );
+                    return (
+                        <div key={`${action.group ?? 'default'}-${action.label}`}>
+                            {index > 0 && action.group !== visibleActions[index - 1]?.group && <div className="my-1 h-px bg-brand-main-600" />}
+                            {reason ? <Tooltip content={reason}><span className="block">{item}</span></Tooltip> : item}
+                        </div>
+                    );
+                })}
+            </RowMenu>
+        </div>
+    );
 }

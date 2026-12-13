@@ -1,3 +1,4 @@
+import { ListError } from '@/components/layout/shell/list-error'
 /**
  * The agent list: one row per agent with its state, name, model, tools and
  * age. The page's toolbar row owns search, filters and New agent; this draws
@@ -42,8 +43,6 @@ export type AgentRuntimeFilter = 'ephemeral' | 'persistent'
 
 interface AgentListProps {
     onEdit?: (agent: AgentDefinition) => void
-    /** Offered from the empty list; absent when the person cannot create. */
-    onCreate?: () => void
     /** Clears search and filters, offered when nothing matches them. */
     onClearFilters?: () => void
     search?: string
@@ -84,7 +83,6 @@ function createdSeconds(agent: AgentDefinition): number {
 
 export function AgentList({
     onEdit,
-    onCreate,
     onClearFilters,
     search = '',
     role,
@@ -124,9 +122,7 @@ export function AgentList({
 
     if (listAgentsQuery.error) {
         return (
-            <ListEmpty icon="lucide:triangle-alert" title="Could not load agents">
-                {listAgentsQuery.error.message}
-            </ListEmpty>
+            <ListError title="Couldn't load agents" error={listAgentsQuery.error} onRetry={listAgentsQuery.refetch} />
         )
     }
 
@@ -135,7 +131,6 @@ export function AgentList({
             <ListEmpty
                 icon="lucide:bot"
                 title="No agents yet"
-                action={onCreate && <Button onClick={onCreate}>New agent</Button>}
             >
                 An agent is a model with tools, memory and instructions. Run it from chat, a schedule, a webhook or a Studio workflow.
             </ListEmpty>
@@ -215,7 +210,7 @@ export function AgentList({
                     {agent.mode === AgentMode.SUBAGENT && <span className="shrink-0 text-xs text-brand-main-400">Subagent</span>}
                     {agent.hidden && <span className="shrink-0 text-xs text-brand-main-400">Hidden</span>}
                     {agent.description && (
-                        <span className="hidden min-w-0 truncate text-sm text-brand-main-400 xl:inline" {...replayMask}>
+                        <span className="hidden min-w-0 truncate text-xs text-brand-main-400 xl:inline" {...replayMask}>
                             {agent.description}
                         </span>
                     )}
@@ -227,7 +222,7 @@ export function AgentList({
             header: 'Model',
             width: 200,
             minWidth: 140,
-            render: (agent) => <span className="truncate font-mono text-xs text-brand-main-200">{agent.model || 'Default'}</span>,
+            render: (agent) => <span className="truncate font-mono text-xs text-brand-main-400">{agent.model || 'Default'}</span>,
         },
         {
             id: 'tools',
@@ -244,7 +239,7 @@ export function AgentList({
             width: 128,
             minWidth: 112,
             render: (agent) => (
-                <span className="truncate text-brand-main-400" title={formatTimestamp(agent.createdAt)}>
+                <span className="truncate text-xs text-brand-main-400" title={formatTimestamp(agent.createdAt)}>
                     {formatRelativeTime(agent.createdAt)}
                 </span>
             ),
@@ -306,7 +301,7 @@ export function AgentList({
                 data={rows}
                 rowKey={(agent) => agent.id}
                 onRowClick={(agent) => navigate({ to: '/deployments/agents/$agentId', params: { agentId: agent.id } })}
-                rowClassName="group min-h-11 cursor-pointer transition-colors hover:bg-[var(--es-hover)]"
+                rowClassName="group cursor-pointer transition-colors hover:bg-[var(--es-hover)]"
                 minTableWidth="100%"
                 forceLeftAlign
             />

@@ -1,3 +1,4 @@
+import { FeatureGatedError } from '@/components/ee/feature-gated-error'
 import { useMemo } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { z } from 'zod'
@@ -91,7 +92,7 @@ function PlaygroundsPageContent() {
     const navigate = useNavigate()
     const search = Route.useSearch()
     const navigatePlaygrounds = Route.useNavigate()
-    const { data: playgrounds, isLoading, error } = usePlaygrounds()
+    const { data: playgrounds, isLoading, error, refetch } = usePlaygrounds()
     const createMutation = useCreatePlayground()
 
     const all = playgrounds ?? []
@@ -162,7 +163,7 @@ function PlaygroundsPageContent() {
                             placeholder="Search playgrounds"
                             value={search.search ?? ''}
                             onChange={setQuery}
-                            className="max-md:w-auto max-md:min-w-28 max-md:flex-1"
+                            compact
                         />
                     )}
                     {/* Once there is a playground the starter cards are gone; the menu keeps them reachable. */}
@@ -177,7 +178,7 @@ function PlaygroundsPageContent() {
                             }))}
                         />
                     )}
-                    <PrimaryAction
+                    <PrimaryAction compact
                         label="New playground"
                         className="h-7"
                         disabled={createMutation.isPending}
@@ -189,30 +190,20 @@ function PlaygroundsPageContent() {
             {isLoading ? (
                 <SkelRows count={6} label="Loading playgrounds" lead="none" lines={1} meta flush className="es-rule-b" />
             ) : error ? (
-                <ListEmpty icon="lucide:triangle-alert" title="Could not load playgrounds">
-                    {(error as Error).message}
-                </ListEmpty>
+                <FeatureGatedError featureKey={FeatureKey.EVALUATIONS} featureName="Playgrounds" error={error} onRetry={refetch} />
             ) : all.length === 0 ? (
                 <div className="min-h-0 flex-1 overflow-y-auto">
                     <ListEmpty
                         icon="lucide:blocks"
                         title="Get started with playgrounds"
-                        action={
-                            <Button
-                                onClick={() => create('Untitled playground', {})}
-                                disabled={createMutation.isPending}
-                            >
-                                New playground
-                            </Button>
-                        }
                     >
                         Playgrounds are a workspace for rapidly iterating on prompts, models, scorers and
                         datasets, and running full evaluations side by side.
                     </ListEmpty>
                     {/* The starters, full width under the empty state, padded to the row. */}
                     <div className="px-4 pb-10">
-                        <p className="mb-3 text-sm text-brand-main-400">Or explore a starter example</p>
-                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                        <p className="mb-3 text-sm text-brand-main-400">Start from an example</p>
+                        <div className="flex flex-col gap-3 sm:flex-row">
                             {STARTERS.map((s) => (
                                 // An example card: its title and description are the button's content.
                                 <button
@@ -220,7 +211,7 @@ function PlaygroundsPageContent() {
                                     type="button"
                                     disabled={createMutation.isPending}
                                     onClick={() => create(s.name, s.config)}
-                                    className="es-raised rounded-[10px] p-4 text-left outline-none transition-colors hover:bg-[var(--es-hover)] focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] disabled:opacity-50"
+                                    className="es-card min-w-0 flex-1 rounded-[10px] p-4 text-left outline-none transition-colors hover:bg-[var(--es-hover)] focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] disabled:opacity-50"
                                 >
                                     <div className="mb-1 text-sm font-medium text-brand-main-50">
                                         {s.title}

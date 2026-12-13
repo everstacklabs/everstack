@@ -1,3 +1,6 @@
+import { RelativeTime } from '@everstack/admin-core'
+import { FeatureGatedError } from '@/components/ee/feature-gated-error'
+import { replayMask } from '@/lib/replay-privacy'
 import { useMemo, useState } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { z } from 'zod'
@@ -12,11 +15,11 @@ import { Button, toast } from '@everstack/ui/components'
 import { ui } from '@everstack/ui'
 import { SkelRows } from '@everstack/ui/rows'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
-import { formatTimestamp } from '@everstack/utils/functions/index'
 import { Trash2 } from 'lucide-react'
 import { usePermissions } from '@/hooks/auth'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { PageViews } from '@/components/layout/shell/page-views'
 import { PrimaryAction, ToolbarSearch } from '@/components/layout/shell/toolbar-controls'
 import { restorePageMemory, useRememberPage } from '@/lib/page-memory'
@@ -89,7 +92,7 @@ function AnnotationQueuesPageContent() {
     navigateQueues({ search: (prev) => ({ ...prev, ...patch }), replace: true })
   const { can } = usePermissions()
   const canCreate = can('resource:create')
-  const { data: queues, isLoading, error } = useAnnotationQueues()
+  const { data: queues, isLoading, error, refetch } = useAnnotationQueues()
   const deleteMutation = useDeleteQueue()
   const [deleteTarget, setDeleteTarget] = useState<{
     id: string
@@ -138,7 +141,7 @@ function AnnotationQueuesPageContent() {
         width: 240,
         minWidth: 180,
         render: (row: any) => (
-          <span className="truncate text-xs font-medium text-brand-main-50">
+          <span className="truncate text-sm font-medium text-brand-main-50">
             {row.name}
           </span>
         ),
@@ -149,7 +152,7 @@ function AnnotationQueuesPageContent() {
         width: 320,
         minWidth: 170,
         render: (row: any) => (
-          <span className="truncate text-xs text-brand-main-300">
+          <span className="truncate text-xs text-brand-main-400">
             {row.description || '-'}
           </span>
         ),
@@ -160,7 +163,7 @@ function AnnotationQueuesPageContent() {
         width: 110,
         minWidth: 90,
         render: (row: any) => (
-          <span className="font-mono text-xs tabular-nums text-brand-main-200">
+          <span className="text-xs tabular-nums text-brand-main-200">
             {(row.scoreConfigIds?.length ?? 0).toLocaleString()}
           </span>
         ),
@@ -172,10 +175,10 @@ function AnnotationQueuesPageContent() {
         minWidth: 170,
         render: (row: any) => (
           <div className="flex gap-1.5">
-            <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium bg-warning-surface-strong text-warning">
+            <span className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium ${Number(row.itemsPending ?? 0) > 0 ? 'bg-warning-surface-strong text-warning' : 'bg-[var(--es-hover)] text-brand-main-300'}`}>
               {countLabel(row.itemsPending, 'pending')}
             </span>
-            <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium bg-success-surface-strong text-success">
+            <span className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium bg-[var(--es-hover)] text-brand-main-300">
               {countLabel(row.itemsCompleted, 'done')}
             </span>
           </div>
@@ -188,7 +191,7 @@ function AnnotationQueuesPageContent() {
         minWidth: 140,
         render: (row: any) => (
           <span className="truncate text-xs text-brand-main-100">
-            {row.createdAt ? formatTimestamp(row.createdAt) : '-'}
+            <RelativeTime value={row.createdAt} />
           </span>
         ),
       },
@@ -198,8 +201,8 @@ function AnnotationQueuesPageContent() {
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden">
-      <PageToolbar>
-        {allQueues.length > 0 && (
+      {allQueues.length > 0 && (
+        <PageToolbar>
           <PageViews<QueueView>
             label="Queue views"
             value={view}
@@ -210,31 +213,31 @@ function AnnotationQueuesPageContent() {
               { key: 'done', label: 'Done', count: viewCount('done') },
             ]}
           />
-        )}
-        <span className="ml-auto" />
-        {(allQueues.length > 0 || !!search.search) && (
-          <ToolbarSearch
-            label="Search annotation queues"
-            placeholder="Search queues"
-            value={search.search ?? ''}
-            onChange={(q) => update({ search: q || undefined })}
-            className="max-md:w-auto max-md:min-w-28 max-md:flex-1"
-          />
-        )}
-        {newQueue && <PrimaryAction label="New queue" className="h-7" onClick={newQueue} />}
-      </PageToolbar>
+        </PageToolbar>
+      )}
+      <PageTabsTrailing>
+        <div className="flex items-center gap-1.5 empty:hidden max-sm:gap-0.5" {...replayMask}>
+          {(allQueues.length > 0 || !!search.search) && (
+            <ToolbarSearch
+              compact
+              label="Search annotation queues"
+              placeholder="Search queues"
+              value={search.search ?? ''}
+              onChange={(q) => update({ search: q || undefined })}
+            />
+          )}
+          {newQueue && <PrimaryAction compact label="New queue" className="h-7" onClick={newQueue} />}
+        </div>
+      </PageTabsTrailing>
 
       {isLoading ? (
         <SkelRows count={6} label="Loading annotation queues" lead="none" lines={1} meta trail="icon" flush className="es-rule-b" />
       ) : error ? (
-        <ListEmpty icon="lucide:triangle-alert" title="Could not load annotation queues">
-          {(error as Error).message}
-        </ListEmpty>
+        <FeatureGatedError featureKey={FeatureKey.EVALUATIONS} featureName="Annotation queues" error={error} onRetry={refetch} />
       ) : allQueues.length === 0 ? (
         <ListEmpty
           icon="hugeicons:queue-02"
           title="No annotation queues yet"
-          action={newQueue ? <Button onClick={newQueue}>New queue</Button> : undefined}
         >
           Queue trace or dataset items for human review, attach scorers, and turn the annotations into eval signal.
         </ListEmpty>

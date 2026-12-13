@@ -1,3 +1,4 @@
+import { replayMask } from '@/lib/replay-privacy'
 import type { ReactNode } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { useLicenseStatus, useRefreshLicense, useLicenseInfo } from '@/hooks/license/use-license-status'
@@ -7,7 +8,7 @@ import dayjs from 'dayjs'
 import relativeTime from 'dayjs/plugin/relativeTime'
 import { cn } from '@everstack/utils/functions/cn'
 import { InlineError, SkelBlock, SkelLine } from '@everstack/ui/rows'
-import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { PrimaryAction, QuietIconButton } from '@/components/layout/shell/toolbar-controls'
 import { CARD, SettingsCard, SettingsRow, friendlyTime } from '@/components/deployments/sandbox/settings-rows'
 import { MeterTrack, MetricBar } from './metric-bar'
@@ -38,15 +39,66 @@ export function UsagePage() {
 
     const updated = dataUpdatedAt ? friendlyTime(dataUpdatedAt) : undefined
 
+    const toolbar = (
+        <PageTabsTrailing>
+            <div className="flex items-center gap-1.5 empty:hidden max-sm:gap-0.5" {...replayMask}>
+                {updated && <span className="text-xs text-brand-main-400 max-md:hidden">Updated {updated}</span>}
+                <QuietIconButton
+                    label="Refresh license status"
+                    icon={
+                        <RefreshCw
+                            aria-hidden
+                            className={cn('size-3.5', refreshMutation.isPending && 'animate-spin')}
+                        />
+                    }
+                    onClick={handleRefresh}
+                    disabled={refreshMutation.isPending}
+                />
+                <PrimaryAction compact
+                    label="Manage subscription"
+                    className="h-7"
+                    icon={<Icon icon="stash:billing-info-duotone" aria-hidden />}
+                    onClick={() =>
+                        void navigate({ to: '/settings/billing', search: { upgrade_success: false, plan: undefined } })
+                    }
+                />
+            </div>
+        </PageTabsTrailing>
+    )
 
     if (isLoading) {
+        return (
+            <div className="min-h-0 flex-1 overflow-auto">
+                {toolbar}
+                <div className="space-y-7 p-4 pb-10" role="status" aria-busy="true" aria-label="Loading license information">
+                    <div className={`${CARD} flex items-center gap-4 p-4`}>
+                        <SkelBlock className="size-10 rounded-lg" />
+                        <div className="flex-1 space-y-2">
+                            <SkelLine className="w-32" />
+                            <SkelLine className="w-56" />
+                        </div>
+                    </div>
+                    <div className="grid gap-7 lg:grid-cols-2">
+                        {['Plan limits', 'Tokens', 'Cost and savings', 'Cache'].map((title) => (
+                            <SettingsCard key={title} id={title.toLowerCase().replace(/\s+/g, '-')} title={title}>
+                                {[0, 1, 2].map((i) => (
+                                    <SettingsRow key={i} label={<SkelLine className="w-28" />}>
+                                        <SkelLine className="w-16" />
+                                    </SettingsRow>
+                                ))}
+                            </SettingsCard>
+                        ))}
+                    </div>
+                </div>
+            </div>
+        )
     }
 
     if (isError) {
         return (
             <div className="min-h-0 flex-1 overflow-auto">
                 {toolbar}
-                <div className="p-4 md:p-6">
+                <div className="p-4">
                     <InlineError
                         message={`Could not load license information. ${error?.message || ''}`.trim()}
                         onRetry={handleRefresh}

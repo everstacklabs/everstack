@@ -1,7 +1,6 @@
 // The gateway uses resource.view for the page and checks every operation independently.
 const sectionResources: Record<string, string> = {
   'deployments/agents': 'agents',
-  'deployments/troopers': 'agents',
   'deployments/voice': 'agents',
   'deployments/channels': 'channels',
   'deployments/functions': 'functions',
@@ -9,6 +8,8 @@ const sectionResources: Record<string, string> = {
   'deployments/models': 'models',
   'deployments/sandboxes': 'sandboxes',
   'deployments/studio': 'workflows',
+  // Redirects kept for old bookmarks take their destination's resource.
+  'deployments/troopers': 'agents',
   'evaluations/annotation-queues': 'annotations',
   'evaluations/datasets': 'datasets',
   'evaluations/online-evals': 'evals',

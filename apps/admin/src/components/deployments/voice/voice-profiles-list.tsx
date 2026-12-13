@@ -19,7 +19,7 @@ import { Button, toast } from '@everstack/ui/components'
 import { SkelRows } from '@everstack/ui/rows'
 import { formatTimestamp } from '@everstack/utils/functions/index'
 import { Icon } from '@iconify/react'
-import { Link, useNavigate } from '@tanstack/react-router'
+import { useNavigate } from '@tanstack/react-router'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { PrimaryAction, QuietIconButton, ToolbarSearch } from '@/components/layout/shell/toolbar-controls'
@@ -34,7 +34,7 @@ const TEST_PHRASE = 'Hello, this is a test of my cloned voice profile.'
 
 export function VoiceProfilesList({ query, onQueryChange }: { query: string; onQueryChange: (value: string) => void }) {
     const navigate = useNavigate()
-    const { data: profiles, isLoading, error } = useVoiceProfiles()
+    const { data: profiles, isLoading, error, refetch } = useVoiceProfiles()
     const { data: storageConfigs, isLoading: storageLoading } = useStorageConfigs()
     const { data: session } = useSession()
     const orgId = session?.user?.organizations?.[0]?.id ?? ''
@@ -148,6 +148,7 @@ export function VoiceProfilesList({ query, onQueryChange }: { query: string; onQ
         return (
             <FeatureGatedError
                 error={error}
+                onRetry={refetch}
                 featureKey={FeatureKey.VOICE}
                 featureName="Voice"
                 description="Voice cloning, text-to-speech, and speech-to-text capabilities for your agents and workflows."
@@ -272,12 +273,12 @@ export function VoiceProfilesList({ query, onQueryChange }: { query: string; onQ
                         onChange={onQueryChange}
                         placeholder="Search voice profiles"
                         label="Search voice profiles"
-                        className="max-md:w-28"
+                        compact
                     />
                 )}
                 {/* Profiles need object storage; until it is set up the empty list
                     offers Configure storage instead, so this waits too. */}
-                <PrimaryAction
+                <PrimaryAction compact
                     label="New voice profile"
                     className="h-7"
                     disabled={!storageLoading && !hasStorage}
@@ -285,16 +286,12 @@ export function VoiceProfilesList({ query, onQueryChange }: { query: string; onQ
                 />
             </PageTabsTrailing>
 
-            {/* Storage warning: profiles keep their reference audio there. */}
-            {!storageLoading && !hasStorage && (
-                <div className="flex shrink-0 items-center gap-3 border-b border-warning-border bg-warning-surface px-4 py-2.5">
-                    <Icon icon="lucide:hard-drive" className="size-4 shrink-0 text-warning" />
-                    <p className="text-xs text-warning">
-                        Object storage is required for voice profiles.{' '}
-                        <Link to="/storage/overview" className="underline">
-                            Configure storage
-                        </Link>
-                    </p>
+            {!storageLoading && !hasStorage && sourceProfiles.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 px-4 py-2 text-xs text-brand-main-400">
+                    <span>Object storage is required to create voice profiles.</span>
+                    <Button variant="outline" size="sm" className="h-7" onClick={() => void navigate({ to: '/storage/overview' })}>
+                        Configure storage
+                    </Button>
                 </div>
             )}
 
@@ -305,10 +302,8 @@ export function VoiceProfilesList({ query, onQueryChange }: { query: string; onQ
                     icon="lucide:mic"
                     title="No voice profiles yet"
                     action={
-                        hasStorage ? (
-                            <Button onClick={create}>New voice profile</Button>
-                        ) : (
-                            <Button variant="outline" onClick={() => void navigate({ to: '/storage/overview' })}>
+                        hasStorage ? undefined : (
+                            <Button className="h-7" onClick={() => void navigate({ to: '/storage/overview' })}>
                                 Configure storage
                             </Button>
                         )

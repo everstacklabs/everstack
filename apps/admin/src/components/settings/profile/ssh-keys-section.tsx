@@ -1,5 +1,7 @@
+import { RelativeTime } from '@everstack/admin-core'
+import { ListError } from '@/components/layout/shell/list-error'
 import { useState } from 'react'
-import { Button, toast } from '@everstack/ui/components'
+import { toast } from '@everstack/ui/components'
 import { ui } from '@everstack/ui'
 import { ROW_DIVIDER, RuleIcon, SkelRows } from '@everstack/ui/rows'
 import { cn } from '@everstack/utils/functions/cn'
@@ -20,8 +22,8 @@ const {
 } = ui
 
 /** The signed-in user's SSH keys for sandbox access, one row each. */
-export function SSHKeysSection({ onAdd }: { onAdd?: () => void }) {
-    const { data, isLoading, error } = useSSHKeys()
+export function SSHKeysSection() {
+    const { data, isLoading, error, refetch } = useSSHKeys()
     const deleteMutation = useDeleteSSHKey()
     const [confirmDelete, setConfirmDelete] = useState<{ id: number; name: string } | null>(null)
 
@@ -43,9 +45,7 @@ export function SSHKeysSection({ onAdd }: { onAdd?: () => void }) {
 
     if (error) {
         return (
-            <ListEmpty icon="lucide:triangle-alert" title="Could not load SSH keys">
-                {error.message}
-            </ListEmpty>
+            <ListError title="Couldn't load SSH keys" error={error} onRetry={refetch} />
         )
     }
 
@@ -54,7 +54,6 @@ export function SSHKeysSection({ onAdd }: { onAdd?: () => void }) {
             <ListEmpty
                 icon="heroicons:key"
                 title="No SSH keys yet"
-                action={onAdd ? <Button onClick={onAdd}>Add SSH key</Button> : undefined}
             >
                 Add a public key to reach your running sandboxes over SSH. Keys are scoped to your user within this
                 organization.
@@ -66,9 +65,9 @@ export function SSHKeysSection({ onAdd }: { onAdd?: () => void }) {
         <>
             <ul className={cn(ROW_DIVIDER, 'es-rule-b')} aria-label="SSH keys">
                 {keys.map((key) => (
-                    <li key={key.id} className="flex items-center gap-3 px-4 py-3">
+                    <li key={key.id} className="flex min-h-12 items-center gap-3 px-4 py-1.5">
                         <RuleIcon icon="heroicons:key" />
-                        <div className="flex min-w-0 flex-1 flex-col gap-1">
+                        <div className="flex min-w-0 flex-1 flex-col">
                             <span className="flex min-w-0 items-center gap-2">
                                 <span className="truncate text-sm text-brand-main-50" {...replayMask}>
                                     {key.name}
@@ -79,8 +78,8 @@ export function SSHKeysSection({ onAdd }: { onAdd?: () => void }) {
                                 <span className="min-w-0 truncate font-mono" {...replayMask}>
                                     {key.fingerprint}
                                 </span>
-                                {key.lastUsedAt && <span>Last used {new Date(key.lastUsedAt).toLocaleDateString()}</span>}
-                                {key.createdAt && <span>Added {new Date(key.createdAt).toLocaleDateString()}</span>}
+                                {key.lastUsedAt && <span>Last used <RelativeTime value={key.lastUsedAt} /></span>}
+                                {key.createdAt && <span>Added <RelativeTime value={key.createdAt} /></span>}
                             </span>
                         </div>
                         <RowMenu label="SSH key actions">

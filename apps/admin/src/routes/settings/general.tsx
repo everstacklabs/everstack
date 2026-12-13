@@ -289,7 +289,7 @@ function GeneralSettingsPage() {
       </PageToolbar>
 
       <div className="min-h-0 flex-1 overflow-auto">
-        <div className="space-y-7 p-4 pb-10 md:p-6">
+        <div className="space-y-7 p-4 pb-10">
           <section aria-label="Summary" className={`${CARD} flex flex-wrap items-center gap-x-4 gap-y-2 p-4`}>
             <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-[var(--es-control-bg)] text-brand-main-300">
               <Building2 className="size-4" aria-hidden="true" />
@@ -307,13 +307,14 @@ function GeneralSettingsPage() {
           </section>
 
           {tab === 'profile' && (
-            <div className="max-w-3xl">
+            <div className="w-full">
               <SettingsCard
                 id="profile"
                 title="Instance profile"
                 info="The name and contact people see for this instance."
                 action={
                   <Button
+                    className="h-7 mr-4"
                     size="sm"
                     onClick={() => {
                       savePrefs(orgId, prefs)
@@ -359,7 +360,7 @@ function GeneralSettingsPage() {
                     }
                     rows={2}
                     placeholder="Short description of this instance"
-                    className="mt-2 text-[13px]"
+                    className="mt-2 max-w-3xl text-[13px]"
                   />
                 </div>
               </SettingsCard>
@@ -367,13 +368,13 @@ function GeneralSettingsPage() {
           )}
 
           {tab === 'regional' && (
-            <div className="max-w-3xl">
+            <div className="w-full">
               <SettingsCard
                 id="regional"
                 title="Regional"
                 info="How times and dates are shown by default."
                 action={
-                  <Button size="sm" onClick={() => handleSaveLocalPrefs('Regional preferences saved')}>
+                  <Button className="h-7 mr-4" size="sm" onClick={() => handleSaveLocalPrefs('Regional preferences saved')}>
                     Save regional
                   </Button>
                 }
@@ -412,13 +413,13 @@ function GeneralSettingsPage() {
           )}
 
           {tab === 'interface' && (
-            <div className="max-w-3xl">
+            <div className="w-full">
               <SettingsCard
                 id="interface"
                 title="Interface"
                 info="Where the console opens and how dense it is. Density applies as soon as you pick it."
                 action={
-                  <Button size="sm" onClick={() => handleSaveLocalPrefs('Interface defaults saved')}>
+                  <Button className="h-7 mr-4" size="sm" onClick={() => handleSaveLocalPrefs('Interface defaults saved')}>
                     Save interface
                   </Button>
                 }
@@ -456,13 +457,13 @@ function GeneralSettingsPage() {
           )}
 
           {tab === 'security' && (
-            <div className="max-w-3xl">
+            <div className="w-full">
               <SettingsCard
                 id="security"
                 title="Security"
                 info="Baseline sign-in and session behaviour."
                 action={
-                  <Button size="sm" onClick={() => handleSaveLocalPrefs('Security preferences saved')}>
+                  <Button className="h-7 mr-4" size="sm" onClick={() => handleSaveLocalPrefs('Security preferences saved')}>
                     Save security
                   </Button>
                 }
@@ -497,13 +498,13 @@ function GeneralSettingsPage() {
           )}
 
           {tab === 'danger' && (
-            <div className="max-w-3xl">
+            <div className="w-full">
               <SettingsCard id="danger" title="Danger zone">
                 <SettingsRow
                   label="Export metadata"
                   detail="Download a JSON snapshot of workspace identity, support contact and local preferences."
                 >
-                  <Button size="sm" variant="outline" onClick={handleExportMetadata}>
+                  <Button className="h-7" size="sm" variant="outline" onClick={handleExportMetadata}>
                     <Download className="size-3.5" aria-hidden="true" />
                     Export
                   </Button>
@@ -512,7 +513,7 @@ function GeneralSettingsPage() {
                   label="Archive instance"
                   detail="Freeze writes while keeping audit history and read access available."
                 >
-                  <Button size="sm" variant="outline" onClick={() => handleDangerAction('Archive instance')}>
+                  <Button className="h-7" size="sm" variant="outline" onClick={() => handleDangerAction('Archive instance')}>
                     Archive
                   </Button>
                 </SettingsRow>
@@ -523,7 +524,7 @@ function GeneralSettingsPage() {
                   <Button
                     size="sm"
                     variant="outline"
-                    className="text-danger"
+                    className="h-7 text-danger"
                     onClick={() => handleDangerAction('Delete instance')}
                   >
                     Delete

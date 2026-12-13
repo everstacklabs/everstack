@@ -156,6 +156,7 @@ function EventsContent({ maxRange, gate }: { maxRange?: string; gate: ReturnType
                     pageEvents={sortedEvents}
                     isLoading={showLoading}
                     error={error}
+                    onRetry={() => refetch({ cancelRefetch: false })}
                     query={search.query}
                     onClearSearch={() => navigate({ search: (prev) => ({ ...prev, query: undefined }), replace: true })}
                 />

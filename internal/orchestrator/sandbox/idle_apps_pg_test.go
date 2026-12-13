@@ -33,6 +33,7 @@ func TestPGAppKeepsOnlyPublishedRunAwake(t *testing.T) {
 	checker.SpecialCandidates = func() []sandbox.IdleSleepCandidate {
 		return []sandbox.IdleSleepCandidate{{ID: "persistent", IdleBefore: time.Now()}}
 	}
+	checker.AppCanaryTenant = "tenant"
 	checker.tick(context.Background())
 	for _, id := range []string{"regular", "persistent", "stale", "unpublished", "sleepable", "building"} {
 		want := DesireSleeping
@@ -41,6 +42,13 @@ func TestPGAppKeepsOnlyPublishedRunAwake(t *testing.T) {
 		}
 		if got := loadCommitted(t, NewRepository(db), id).Desired; got != want {
 			t.Errorf("%s got %s want %s", id, got, want)
+		}
+	}
+	checker.AppCanaryTenant = "another"
+	checker.tick(context.Background())
+	for _, id := range []string{"regular", "persistent", "building"} {
+		if got := loadCommitted(t, NewRepository(db), id).Desired; got != DesireSleeping {
+			t.Errorf("excluded tenant kept %s awake", id)
 		}
 	}
 }

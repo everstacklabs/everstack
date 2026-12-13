@@ -2,6 +2,7 @@ package apps
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"net"
@@ -100,6 +101,35 @@ func cycle(t *testing.T, s *Service) Deployment {
 func deployment() Request {
 	return Request{Port: 3000, Public: true, KeepRunning: true, HealthPath: "/ready", Source: &Source{Repo: "https://github.com/example/app", Build: "npm ci", Start: "npm start", Ref: "main"}}
 }
+func TestPGCanaryScope(t *testing.T) {
+	s, _ := setup(t)
+	ctx := t.Context()
+	if _, err := s.Deploy(ctx, "t", "main", deployment()); err != nil {
+		t.Fatal(err)
+	}
+	s.CanaryTenant = "x"
+	if _, err := s.claim(ctx); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("unexpected build claim: %v", err)
+	}
+	s.CanaryTenant = "t"
+	live := cycle(t, s)
+	if _, err := s.Resolve(ctx, live.Label); err != nil {
+		t.Fatal(err)
+	}
+	pgscratch.MustExec(t, s.DB, `UPDATE sandbox_app_targets SET next_probe=now(), ready_until=now()+interval '30 seconds'`)
+	s.CanaryTenant = "x"
+	if _, err := s.Resolve(ctx, live.Label); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("excluded app resolved: %v", err)
+	}
+	if _, err := s.nextProbe(ctx); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("unexpected probe: %v", err)
+	}
+	s.CanaryTenant = "t"
+	if _, err := s.nextProbe(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPGReleaseLifecycle(t *testing.T) {
 	s, g := setup(t)
 	ctx := t.Context()

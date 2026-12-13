@@ -131,10 +131,10 @@ export function GatewayConfigSaveActions() {
                 title="Reset the modified sections to their defaults"
             >
                 <RotateCcw aria-hidden />
-                <span className="max-md:sr-only">{isResetting ? 'Resetting...' : 'Reset'}</span>
+                <span data-tab-label className="max-md:sr-only">{isResetting ? 'Resetting...' : 'Reset'}</span>
             </Button>
             <PrimaryAction
-                label={isSaving ? 'Saving...' : 'Save config'}
+                label="Save config"
                 icon={<Check aria-hidden />}
                 className="h-7"
                 onClick={handleSaveAll}

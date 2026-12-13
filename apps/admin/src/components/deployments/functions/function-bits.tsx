@@ -12,7 +12,7 @@ import { signatureParams, type Tick } from './function-model'
 export function Signature({ fn, muted, className }: { fn: Pick<Function, 'name' | 'parameters'>; muted?: boolean; className?: string }) {
   const params = signatureParams(fn.parameters)
   return (
-    <span className={cn('min-w-0 truncate font-mono text-[13px]', className)} {...replayMask}>
+    <span className={cn('min-w-0 truncate font-mono text-sm leading-5', className)} {...replayMask}>
       <span className={muted ? 'text-brand-main-400' : 'text-brand-main-50'}>{fn.name}</span>
       <span className="text-brand-main-400">
         ({params.map((p, i) => `${i ? ', ' : ''}${p.name}${p.optional ? '?' : ''}`).join('')})

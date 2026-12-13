@@ -1,3 +1,5 @@
+import { RelativeTime } from '@everstack/admin-core'
+import { FeatureGatedError } from '@/components/ee/feature-gated-error'
 import { useMemo, useState } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { z } from 'zod'
@@ -9,7 +11,6 @@ import { usePermissions } from '@/hooks/auth'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { Button, toast } from '@everstack/ui/components'
 import { SkelRows } from '@everstack/ui/rows'
-import { formatTimestamp } from '@everstack/utils/functions/index'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import {
@@ -102,7 +103,7 @@ function DatasetsPageContent() {
   const navigateDatasets = Route.useNavigate()
   const update = (patch: Partial<z.infer<typeof datasetsSearchSchema>>) =>
     navigateDatasets({ search: (prev) => ({ ...prev, ...patch }), replace: true })
-  const { data: datasets, isLoading, error } = useDatasets()
+  const { data: datasets, isLoading, error, refetch } = useDatasets()
   const createMutation = useCreateDataset()
   const { can } = usePermissions()
   const canCreate = can('resource:create')
@@ -175,7 +176,7 @@ function DatasetsPageContent() {
       width: 260,
       minWidth: 220,
       render: (dataset: any) => (
-        <span className="truncate text-xs font-medium text-brand-main-50">
+        <span className="truncate text-sm font-medium text-brand-main-50">
           {dataset.name}
         </span>
       ),
@@ -183,10 +184,10 @@ function DatasetsPageContent() {
     {
       id: 'description',
       header: 'Description',
-      width: 300,
+      width: 220,
       minWidth: 180,
       render: (dataset: any) => (
-        <span className="truncate text-xs text-brand-main-300">
+        <span className="truncate text-xs text-brand-main-400">
           {dataset.description || '-'}
         </span>
       ),
@@ -198,11 +199,7 @@ function DatasetsPageContent() {
       minWidth: 150,
       render: (dataset: any) => (
         <span className="truncate text-xs text-brand-main-100">
-          {dataset.updatedAt
-            ? formatTimestamp(dataset.updatedAt)
-            : dataset.createdAt
-              ? formatTimestamp(dataset.createdAt)
-              : '-'}
+          <RelativeTime value={dataset.updatedAt ?? dataset.createdAt} />
         </span>
       ),
     },
@@ -212,7 +209,7 @@ function DatasetsPageContent() {
       width: 100,
       minWidth: 80,
       render: (dataset: any) => (
-        <span className="font-mono text-xs tabular-nums text-brand-main-100">
+        <span className="text-xs tabular-nums text-brand-main-100">
           {getItemCount(dataset).toLocaleString()}
         </span>
       ),
@@ -223,15 +220,15 @@ function DatasetsPageContent() {
       width: 120,
       minWidth: 100,
       render: (dataset: any) => (
-        <span className="truncate text-xs text-brand-main-300">
+        <span className="truncate text-xs text-brand-main-400">
           {metadataCount(dataset) > 0 ? metadataCount(dataset) : '-'}
         </span>
       ),
     },
     {
       id: 'urlSlug',
-      header: 'url_slug',
-      width: 170,
+      header: 'Slug',
+      width: 140,
       minWidth: 130,
       render: (dataset: any) => (
         <span className="truncate text-xs text-brand-main-200">
@@ -266,11 +263,11 @@ function DatasetsPageContent() {
               placeholder="Search datasets"
               value={search.search ?? ''}
               onChange={(q) => update({ search: q || undefined })}
-              className="max-md:w-auto max-md:min-w-28 max-md:flex-1"
+              compact
             />
           )}
           <FilterMenu dimensions={filters} />
-          {canCreate && <PrimaryAction label="New dataset" className="h-7" onClick={() => setDialogOpen(true)} />}
+          {canCreate && <PrimaryAction compact label="New dataset" className="h-7" onClick={() => setDialogOpen(true)} />}
         </div>
       </PageTabsTrailing>
       <FilterChips dimensions={filters} className="shrink-0 px-4 py-1.5 es-rule-b" />
@@ -278,14 +275,11 @@ function DatasetsPageContent() {
       {isLoading ? (
         <SkelRows count={6} label="Loading datasets" lead="none" lines={1} meta flush className="es-rule-b" />
       ) : error ? (
-        <ListEmpty icon="lucide:triangle-alert" title="Could not load datasets">
-          {(error as Error).message}
-        </ListEmpty>
+        <FeatureGatedError featureKey={FeatureKey.EVALUATIONS} featureName="Datasets" error={error} onRetry={refetch} />
       ) : allDatasets.length === 0 ? (
         <ListEmpty
           icon="lucide:database"
           title="No datasets yet"
-          action={canCreate ? <Button onClick={() => setDialogOpen(true)}>New dataset</Button> : undefined}
         >
           Collect evaluation inputs, expected outputs and trace examples to run evals against.
         </ListEmpty>

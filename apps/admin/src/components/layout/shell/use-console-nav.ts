@@ -1,3 +1,4 @@
+import { getCloudBillingUrl, isCloudManaged } from '@/lib/cloud-mode'
 import { useEffect, useMemo } from 'react'
 import { useDisplayedPathname } from './use-displayed-pathname'
 import { useQueryClient } from '@tanstack/react-query'
@@ -12,6 +13,7 @@ import {
 } from '@/hooks/license/use-license-status'
 import {
   activePage,
+  activeTab,
   agentInPath,
   sandboxInPath,
   buildProducts,
@@ -101,14 +103,15 @@ export function useConsoleNav() {
     () =>
       hideUnviewable(access, buildProducts({
         guardrails: !!featureSet?.has(FeatureKey.GUARDRAILS),
-        promptsLibrary: !!featureSet?.has(FeatureKey.PROMPT_PLAYGROUND),
         customDomain: !!featureSet?.has(FeatureKey.CUSTOM_DOMAIN),
         catalog: !!featureSet?.has(FeatureKey.AI_GATEWAY_SETTINGS),
         canManageBilling,
+        cloudBillingUrl: isCloudManaged() ? getCloudBillingUrl() : undefined,
         badges: {
           metrics: badge(FeatureKey.ADVANCED_ANALYTICS, 'Pro'),
           alerts: undefined,
           evaluations: badge(FeatureKey.EVALUATIONS, 'Pro'),
+          prompts: badge(FeatureKey.PROMPT_MANAGEMENT, 'Pro'),
           voice: badge(FeatureKey.VOICE, 'Pro'),
           sshKeys: badge(FeatureKey.SANDBOX_SSH, 'Pro'),
           team: badge(FeatureKey.TEAM_MANAGEMENT, 'Basic'),
@@ -127,6 +130,7 @@ export function useConsoleNav() {
     settings,
     current,
     page,
+    tab: activeTab(current, pathname),
     agentId: agentInPath(pathname),
     sandboxId: sandboxInPath(pathname),
     studioEditor: isStudioEditor(pathname),

@@ -1,3 +1,7 @@
+import { RelativeTime } from '@everstack/admin-core'
+import { RowMenu, RowMenuItem } from '@/components/layout/shell/row-menu'
+import { FeatureGatedError } from '@/components/ee/feature-gated-error'
+import { replayMask } from '@/lib/replay-privacy'
 import { useMemo, useState } from 'react'
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
 import { z } from 'zod'
@@ -13,21 +17,19 @@ import {
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { Button, toast } from '@everstack/ui/components'
 import { SkelRows } from '@everstack/ui/rows'
-import { GitCompare, Trash2 } from 'lucide-react'
-import { formatTimestamp } from '@everstack/utils/functions/index'
+import { GitCompare } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import { useOutcomeDashboard } from '@/hooks/observability/use-outcomes'
 import type { Prompt } from '@/server/prompts'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { PageViews } from '@/components/layout/shell/page-views'
 import { TimeScopePill } from '@/components/layout/shell/time-scope-pill'
 import {
-    FilterChips,
     FilterMenu,
     PrimaryAction,
     QUIET_BUTTON,
-    QuietIconButton,
     ToolbarSearch,
     type FilterDimension,
 } from '@/components/layout/shell/toolbar-controls'
@@ -111,7 +113,7 @@ function PromptsLibraryContent() {
     const update = (patch: Partial<z.infer<typeof promptsSearchSchema>>) =>
         navigatePrompts({ search: (prev) => ({ ...prev, ...patch }), replace: true })
     const view: PromptsView = search.view ?? 'prompts'
-    const { data: prompts, isLoading, error } = usePrompts()
+    const { data: prompts, isLoading, error, refetch } = usePrompts()
     const createMutation = useCreatePrompt()
     const deleteMutation = useDeletePrompt()
 
@@ -198,7 +200,7 @@ function PromptsLibraryContent() {
             width: 220,
             minWidth: 140,
             render: (prompt) => (
-                <span className="truncate font-medium text-white light:text-brand-main-50 text-xs">
+                <span className="truncate text-sm font-medium text-brand-main-50">
                     {prompt.name}
                 </span>
             ),
@@ -209,7 +211,7 @@ function PromptsLibraryContent() {
             width: 260,
             minWidth: 120,
             render: (prompt) => (
-                <span className="truncate text-xs text-brand-main-300">
+                <span className="truncate text-xs text-brand-main-400">
                     {prompt.description || '-'}
                 </span>
             ),
@@ -220,7 +222,7 @@ function PromptsLibraryContent() {
             width: 90,
             minWidth: 70,
             render: (prompt) => (
-                <span className="px-1.5 py-0.5 rounded text-xs font-medium bg-purple-500/20 text-purple-300 light:text-purple-600">
+                <span className="px-1.5 py-0.5 rounded text-[11px] font-medium bg-[var(--es-hover)] text-brand-main-300">
                     {prompt.versionCount > 0 ? `v${prompt.latestVersion}` : 'empty'}
                 </span>
             ),
@@ -279,24 +281,22 @@ function PromptsLibraryContent() {
             minWidth: 140,
             render: (prompt) => (
                 <span className="truncate text-xs text-brand-main-100">
-                    {prompt.updatedAt ? formatTimestamp(prompt.updatedAt) : '-'}
+                    <RelativeTime value={prompt.updatedAt} />
                 </span>
             ),
         },
         {
             id: 'actions',
             header: '',
-            width: 60,
-            minWidth: 60,
-            maxWidth: 60,
+            width: 56,
+            minWidth: 56,
+            maxWidth: 56,
             resizable: false,
             render: (prompt) => (
-                <div className="flex items-center justify-center" data-row-actions>
-                    <QuietIconButton
-                        label="Delete prompt"
-                        icon={<Trash2 className="size-3.5" />}
-                        onClick={() => setDeleteConfirm({ id: prompt.id, name: prompt.name })}
-                    />
+                <div className="flex items-center justify-end" data-row-actions>
+                    <RowMenu label="Prompt actions">
+                        <RowMenuItem icon="lucide:trash-2" label="Delete" danger onSelect={() => setDeleteConfirm({ id: prompt.id, name: prompt.name })} />
+                    </RowMenu>
                 </div>
             ),
         },

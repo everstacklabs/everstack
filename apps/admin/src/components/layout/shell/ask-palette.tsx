@@ -290,7 +290,11 @@ export function AskPalette({
                   <CommandItem
                     key={page.href}
                     value={`${p.label} ${page.label}`}
-                    onSelect={() => go(page.href)}
+                    onSelect={() => {
+                      if (!page.externalHref) return go(page.href)
+                      onOpenChange(false)
+                      window.open(page.externalHref, '_blank', 'noreferrer')
+                    }}
                     className={ITEM}
                   >
                     <span className="min-w-0 truncate">{page.label}</span>

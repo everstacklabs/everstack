@@ -88,13 +88,13 @@ export function DashboardsMenu({
           >
             <LayoutDashboard />
             {activeName ? (
-              <span className="max-w-48 truncate" {...replayMask}>
+              <span data-tab-label className="max-w-48 truncate max-xl:sr-only" {...replayMask}>
                 {activeName}
               </span>
             ) : (
-              'Dashboards'
+              <span data-tab-label className="max-xl:sr-only">Dashboards</span>
             )}
-            <ChevronDown />
+            <ChevronDown data-tab-label className="max-xl:hidden" />
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" sideOffset={6} className="w-72">

@@ -16,7 +16,7 @@ const { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } = ui
 //   12px, brand-main-400: supporting lines, links, buttons, code
 
 export const SETTINGS_LINK = 'text-xs text-brand-main-100 underline decoration-dashed decoration-[var(--es-edge-strong)] underline-offset-4 hover:text-brand-main-50 disabled:opacity-50 disabled:no-underline'
-export const CARD = 'es-raised rounded-[10px]'
+export const CARD = 'es-card rounded-[10px]'
 
 /** A time people read at a glance: "today at 10:31", "yesterday at 02:00", "5 Dec, 02:00". */
 export function friendlyTime(value: string | number | Date | undefined, now = new Date()): string {

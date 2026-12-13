@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   activePage,
+  activeTab,
   agentInPath,
   sandboxInPath,
   buildProducts,
@@ -10,7 +11,6 @@ import {
 
 const ALL_ON = {
   guardrails: true,
-  promptsLibrary: true,
   customDomain: true,
   catalog: true,
   canManageBilling: true,
@@ -76,12 +76,10 @@ describe('admin products', () => {
 
   it('finds the product and tab for nested pages', () => {
     expect(productForPath(all, '/vault/api-keys')?.id).toBe('gateway')
-    expect(productForPath(all, '/vault/config')?.id).toBe('gateway')
     expect(productForPath(all, '/sites/my-site')?.id).toBe('sandboxes')
     expect(productForPath(all, '/deployments/sandboxes/abc')?.id).toBe(
       'sandboxes',
     )
-    expect(productForPath(all, '/deployments/troopers')?.id).toBe('agents')
     expect(productForPath(all, '/license/status-and-usage')?.id).toBe(
       'settings',
     )
@@ -91,6 +89,38 @@ describe('admin products', () => {
     expect(activePage(evals, '/evaluations/runs/r1')?.label).toBe('Runs')
     expect(activePage(evals, '/evaluations')?.label).toBe('Overview')
     expect(activePage(evals, '/evaluations/datasets')?.label).toBe('Datasets')
+  })
+
+  it('recognizes unlisted top-level pages without claiming their detail routes', () => {
+    for (const path of ['/evaluations/playground']) {
+      const product = productForPath(all, path)
+      expect(activePage(product, path)).toMatchObject({ href: path, exact: true, inlineActions: true })
+      expect(activePage(product, `${path}/detail`)).toBeNull()
+    }
+  })
+
+  it.each([
+    ['/gateway/guardrails', 'Guardrails'],
+    ['/settings/catalog', 'Catalog'],
+    ['/settings/domain', 'Domain'],
+    ['/evaluations/prompt-partials', 'Prompts'],
+    ['/evaluations/prompts-library', 'Prompts'],
+    ['/evaluations/playground', 'Playgrounds'],
+  ])('selects the parent tab for %s', (path, label) => {
+    expect(activeTab(productForPath(all, path), path)?.label).toBe(label)
+    expect(activeTab(productForPath(all, path + '/detail'), path + '/detail')?.label).toBe(label)
+  })
+
+  it.each([
+    ['/gateway/guardrails', 'Config'],
+    ['/settings/catalog', 'General'],
+    ['/settings/domain', 'General'],
+  ])('selects a visible parent for gated %s without exposing the tab', (path, label) => {
+    const off = buildProducts({ ...ALL_ON, guardrails: false, catalog: false, customDomain: false })
+    const visible = [...off.products, off.settings]
+    const product = productForPath(visible, path)
+    expect(product?.pages.some((page) => page.href === path)).toBe(false)
+    expect(activeTab(product, path)?.label).toBe(label)
   })
 
   it('drops gated pages when their feature is off', () => {

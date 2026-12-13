@@ -23,20 +23,20 @@ export function RowMenu({
     return (
         <DropdownMenu>
             <DropdownMenuTrigger asChild>
-                <button type="button" aria-label={label} className={ROW_MENU_TRIGGER}>
+                <button type="button" aria-label={label} className={ROW_MENU_TRIGGER} onClick={(event) => event.stopPropagation()}>
                     <Iconify.Icon icon="lucide:ellipsis" className="size-4" />
                 </button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" sideOffset={6} className="min-w-44 p-1" onCloseAutoFocus={onCloseAutoFocus}>
+            <DropdownMenuContent align="end" sideOffset={6} className="min-w-44 p-1" onClick={(event) => event.stopPropagation()} onCloseAutoFocus={onCloseAutoFocus}>
                 {children}
             </DropdownMenuContent>
         </DropdownMenu>
     )
 }
 
-export function RowMenuItem({ icon, label, onSelect, danger }: { icon: string; label: string; onSelect: () => void; danger?: boolean }) {
+export function RowMenuItem({ icon, label, onSelect, danger, disabled }: { icon: string; label: string; onSelect: () => void; danger?: boolean; disabled?: boolean }) {
     return (
-        <DropdownMenuItem onSelect={onSelect} className={cn('gap-2 text-[13px]', danger && 'text-danger focus:text-danger')}>
+        <DropdownMenuItem disabled={disabled} onSelect={onSelect} className={cn('gap-2 text-[13px]', danger && 'text-danger focus:text-danger')}>
             <Iconify.Icon icon={icon} className="size-3.5" />
             {label}
         </DropdownMenuItem>

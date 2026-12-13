@@ -35,7 +35,7 @@ export function UnderlineTabsList({ className, children, ...props }: ComponentPr
   const ref = useRef<HTMLDivElement>(null)
   const style = useSlidingEdges(ref, ACTIVE_TRIGGER)
   return (
-    <TabsList ref={ref} className={cn('relative', className)} {...props}>
+    <TabsList ref={ref} className={cn('relative [&>[data-slot=tabs-trigger]]:font-medium', className)} {...props}>
       {children}
       {style && <UnderlineMark style={style} />}
     </TabsList>

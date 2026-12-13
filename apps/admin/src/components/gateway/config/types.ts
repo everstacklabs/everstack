@@ -248,11 +248,11 @@ export const FEATURES_FIELD_METADATA: Record<string, FieldMetadata> = {
     description: 'Enable text embedding endpoints',
   },
   enableFunctionCalling: {
-    label: 'Function Calling',
+    label: 'Function calling',
     description: 'Enable function/tool calling capabilities',
   },
   enableSse: {
-    label: 'Server-Sent Events (SSE)',
+    label: 'Server-sent events (SSE)',
     description: 'Enable SSE format for streaming responses',
   },
 } as const
@@ -260,11 +260,11 @@ export const FEATURES_FIELD_METADATA: Record<string, FieldMetadata> = {
 // Telemetry trace options metadata
 export const TELEMETRY_TRACE_METADATA: Record<string, FieldMetadata> = {
   traceProviderCalls: {
-    label: 'Provider Calls',
+    label: 'Provider calls',
     description: 'Trace individual provider API calls',
   },
   traceStreamChunks: {
-    label: 'Stream Chunks',
+    label: 'Stream chunks',
     description: 'Trace individual streaming chunks',
   },
   traceFallbacks: {
@@ -276,15 +276,15 @@ export const TELEMETRY_TRACE_METADATA: Record<string, FieldMetadata> = {
 // Rate limit key source options
 export const RATE_LIMIT_KEY_SOURCES = [
   { value: 'correlation', label: 'Correlation ID' },
-  { value: 'ip', label: 'IP Address' },
-  { value: 'api_key', label: 'API Key' },
+  { value: 'ip', label: 'IP address' },
+  { value: 'api_key', label: 'API key' },
 ] as const
 
 // Load balancer strategy options
 export const LOAD_BALANCER_STRATEGIES = [
-  { value: 'round_robin', label: 'Round Robin' },
+  { value: 'round_robin', label: 'Round robin' },
   { value: 'weighted', label: 'Weighted' },
-  { value: 'least_connections', label: 'Least Connections' },
+  { value: 'least_connections', label: 'Least connections' },
 ] as const
 
 // Cache type options

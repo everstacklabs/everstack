@@ -10,7 +10,6 @@ import { FeatureGateBanner } from '@/components/ee/feature-gate-banner'
 import {
   useDataset,
   useDatasetItems,
-  useCreateDatasetItem,
   useCreateDatasetItemBatch,
   useDeleteDatasetItem,
 } from '@/hooks/evaluations/use-datasets'
@@ -19,13 +18,6 @@ import { usePermissionSet } from '@/hooks/authz/use-permission-set'
 import { Button, toast } from '@everstack/ui/components'
 import { SkelRows } from '@everstack/ui/rows'
 import { ui } from '@everstack/ui'
-import { DatasetJsonEditorDropdown } from '@/components/evaluations/dataset-json-editor-dropdown'
-import {
-  evaluationErrorClass,
-  evaluationSheetBodyClass,
-  evaluationSheetContentClass,
-  evaluationSheetSplitFooterClass,
-} from '@/components/evaluations/evaluation-form'
 import { ResponsiveTable, type ColumnConfig, type RowAction } from '@/ui/table'
 import { formatTimestamp } from '@everstack/utils/functions/index'
 import {
@@ -33,7 +25,6 @@ import {
   Copy,
   ExternalLink,
   Play,
-  Plus,
   Trash2,
   UploadCloud,
 } from 'lucide-react'
@@ -45,8 +36,7 @@ import { AddItemButton, ImportFromTracesButton } from '@/components/evaluations/
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { SlidingTabsList, SEGMENTED_LIST_CLASS } from '@/components/layout/shell/sliding-tabs'
 
-const { Sheet, SheetContent, SheetFooter, SheetHeader, SheetTitle, SheetBody, Tabs, TabsTrigger } =
-  ui
+const { Tabs, TabsTrigger } = ui
 
 /** The raised card the console's pages use. */
 const CARD = 'es-raised rounded-[10px]'
@@ -296,67 +286,7 @@ function parseJSON(text: string): ParsedItem[] {
     })
 }
 
-function AddItemSheet({
-  datasetId,
-  open,
-  onOpenChange,
-}: {
-  datasetId: string
-  open: boolean
-  onOpenChange: (open: boolean) => void
-}) {
-  const createItemMutation = useCreateDatasetItem()
-  const [inputJson, setInputJson] = useState('{}')
-  const [expectedOutputJson, setExpectedOutputJson] = useState('{}')
-  const [inputOpen, setInputOpen] = useState(false)
-  const [expectedOutputOpen, setExpectedOutputOpen] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  const reset = () => {
-    setInputJson('{}')
-    setExpectedOutputJson('{}')
-    setInputOpen(false)
-    setExpectedOutputOpen(false)
-    setError(null)
-  }
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setError(null)
-
-    try {
-      const input = normalizeJsonObject(JSON.parse(inputJson))
-      const expectedOutput = expectedOutputJson.trim()
-        ? normalizeJsonObject(JSON.parse(expectedOutputJson))
-        : undefined
-      await createItemMutation.mutateAsync({
-        datasetId,
-        input: input as any,
-        expectedOutput: expectedOutput as any,
-      })
-      toast.success('Dataset item added')
-      reset()
-      onOpenChange(false)
-    } catch (err) {
-      if (err instanceof SyntaxError) {
-        setError('Input and expected output must be valid JSON.')
-        return
-      }
-      // A plan cap is shown inline with an Upgrade link, not as an error.
-      if (isPlanLimitError(err)) return
-      toast.error('Failed to add dataset item')
-    }
-  }
-
-}
-
-function EmptyDatasetDropzone({
-  datasetId,
-  onAddItem,
-}: {
-  datasetId: string
-  onAddItem: () => void
-}) {
+function EmptyDatasetDropzone({ datasetId }: { datasetId: string }) {
   const batchMutation = useCreateDatasetItemBatch()
   const [isDragging, setIsDragging] = useState(false)
   const [selectedSdk, setSelectedSdk] = useState<SdkExample['id']>('node')
@@ -438,7 +368,6 @@ function DatasetDetailPageContent() {
   const canEdit =
     can('resource:edit') ||
     permissions.has('resource:edit', `dataset:${datasetId}`)
-  const [addItemOpen, setAddItemOpen] = useState(false)
   const navigate = useNavigate()
   const loadConversation = usePlaygroundStore((s) => s.loadConversation)
 
@@ -635,10 +564,7 @@ function DatasetDetailPageContent() {
       {itemsLoading ? (
         <SkelRows count={6} label="Loading items" lead="none" lines={1} meta trail="icon" flush className="es-rule-b" />
       ) : allItems.length === 0 && canEdit ? (
-        <EmptyDatasetDropzone
-          datasetId={datasetId}
-          onAddItem={() => setAddItemOpen(true)}
-        />
+        <EmptyDatasetDropzone datasetId={datasetId} />
       ) : allItems.length === 0 ? (
         <ListEmpty icon="heroicons:inbox" title="No items yet">
           Items are added by hand, from a file, or from traces.
@@ -672,14 +598,6 @@ function DatasetDetailPageContent() {
           rowActions={rowActions}
           enableCellTooltips={true}
           emptyMessage="No items yet. Add items manually or import from traces."
-        />
-      )}
-
-      {canEdit && (
-        <AddItemSheet
-          datasetId={datasetId}
-          open={addItemOpen}
-          onOpenChange={setAddItemOpen}
         />
       )}
     </div>

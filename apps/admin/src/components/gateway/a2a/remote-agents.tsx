@@ -224,7 +224,7 @@ const Connections = forwardRef<RemoteAgentsHandle, { scope: string; inlineAdd: b
               <ListEmpty
                 icon="lucide:network"
                 title="No remote agents yet"
-                action={<Button onClick={() => edit(null)}>Add remote agent</Button>}
+                action={inlineAdd ? <Button onClick={() => edit(null)}>Add remote agent</Button> : undefined}
               >
                 Add a service endpoint to send tasks to an external agent. Saved connections are shared in
                 this workspace.

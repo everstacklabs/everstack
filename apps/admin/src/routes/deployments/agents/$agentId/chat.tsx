@@ -182,7 +182,7 @@ function ChatView({
           Start a conversation below to begin a session.
         </p>
       </div>
-      <div className="shrink-0 border-t border-[var(--es-edge)]">
+      <div className="shrink-0">
         <div className="mx-auto max-w-3xl px-4 py-3">
           <div className={cn(COMPOSER_FRAME, 'relative')}>
             <MentionComposerInput

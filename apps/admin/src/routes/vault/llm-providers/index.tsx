@@ -1,3 +1,4 @@
+import { ListError } from '@/components/layout/shell/list-error'
 import { createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
 import { z } from 'zod'
@@ -274,7 +275,7 @@ function LLMProvidersPage() {
                     )}
                     <FilterMenu compact dimensions={filters} />
                     {tab === 'configured' && (
-                        <PrimaryAction label="Connect provider" className="h-7" onClick={showCatalog} />
+                        <PrimaryAction compact label="Connect provider" className="h-7" onClick={showCatalog} />
                     )}
                     <OverflowMenu
                         actions={[
@@ -304,17 +305,7 @@ function LLMProvidersPage() {
             )}
 
             {error && (
-                <ListEmpty
-                    icon="lucide:triangle-alert"
-                    title="Could not load providers"
-                    action={
-                        <Button variant="outline" onClick={() => void refetch()}>
-                            Try again
-                        </Button>
-                    }
-                >
-                    Check your connection and try again.
-                </ListEmpty>
+                <ListError title="Couldn't load providers" error={error} onRetry={refetch} />
             )}
 
             {!isLoading && !error && (
@@ -330,7 +321,6 @@ function LLMProvidersPage() {
                         <ListEmpty
                             title="No providers connected"
                             icon="lucide:plug"
-                            action={<Button onClick={showCatalog}>Connect provider</Button>}
                         >
                             Choose a provider, add its key and select the models the gateway can use.
                         </ListEmpty>
@@ -437,6 +427,7 @@ function SelfHostedConfigSyncNotice() {
             </div>
             <Button
                 size="sm"
+                className="h-7"
                 variant="outline"
                 onClick={async () => {
                     try {

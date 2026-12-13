@@ -27,7 +27,7 @@ export const ESQL_MANAGED_KEYS = [
     'queries', // legacy JSON-chip param from the old structured filter bar
 ] as const
 
-function toSearchPatch(params: Record<string, unknown>): Record<string, string | undefined> {
+export function toSearchPatch(params: Record<string, unknown>): Record<string, string | undefined> {
     const patch: Record<string, string | undefined> = {}
     const str = (v: unknown) => (v == null ? undefined : String(v))
     const csv = (v: unknown) => (Array.isArray(v) && v.length ? v.join(',') : undefined)

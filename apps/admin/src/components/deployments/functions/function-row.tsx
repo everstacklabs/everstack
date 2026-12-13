@@ -1,3 +1,4 @@
+import { RelativeTime } from '@everstack/admin-core'
 /**
  * One function as a row: its signature the way the model sees it, what it
  * does, which agents can call it, and its last runs as ticks. The row opens
@@ -11,18 +12,17 @@ import type { AgentDefinition } from '@/server/agents'
 import type { Function } from '@/server/functions'
 import { cn } from '@/lib/utils'
 import { replayMask } from '@/lib/replay-privacy'
-import { QUIET_BUTTON } from '@/components/layout/shell/toolbar-controls'
 import { RowMenu, RowMenuItem } from '@/components/layout/shell/row-menu'
 import { RUNS_PER_FUNCTION } from '@/hooks/deployments/use-functions'
 import { AgentChip } from './agent-chips'
 import { RunTicks, Signature } from './function-bits'
-import { ago, kindOf, runTicks, runTime, runtimeOption, type RunState } from './function-model'
+import { kindOf, runTicks, runtimeOption, type RunState } from './function-model'
 
-const { Switch } = ui
+const { Switch, Button } = ui
 
 /** The list's columns, shared by the header and every row (desktop). */
 export const ROW_GRID =
-  'md:grid md:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)_minmax(0,0.75fr)_minmax(0,1.05fr)_auto] md:items-center md:gap-x-6'
+  'md:grid md:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)_minmax(0,0.75fr)_minmax(0,1.05fr)_200px] md:items-center '
 
 /** What the function calls: a method and URL, or the code it runs. */
 export function Target({ fn, short }: { fn: Function; short?: boolean }) {
@@ -70,16 +70,16 @@ function RunWords({ fn, state, error }: { fn: Function; state: RunState; error: 
   if (state.failing) {
     return (
       <span className="text-[var(--es-bad)]">
-        {state.streakFillsWindow ? `Failing, all last ${state.failStreak} runs` : `Failing since ${runTime(state.failingSinceMs ?? 0)}`}
+        {state.streakFillsWindow ? `Failing, all last ${state.failStreak} runs` : <>Failing since <RelativeTime value={state.failingSinceMs} /></>}
       </span>
     )
   }
   if (!state.lastRun) return <span className="text-brand-main-400">Not run yet</span>
   const n = state.runs.length
   return (
-    <span className="text-brand-main-200">
+    <span className="text-brand-main-400">
       {n < RUNS_PER_FUNCTION ? `${n} run${n === 1 ? '' : 's'} · ` : 'Last run '}
-      {ago(state.lastRun.startedAtMs)}
+      <RelativeTime value={state.lastRun.startedAtMs} />
     </span>
   )
 }
@@ -120,15 +120,16 @@ export function FunctionRow({
 
   const controls = (
     <div data-row-actions className="flex shrink-0 items-center gap-2">
-      <button
+      <Button
+        variant="outline"
         type="button"
         onClick={onRun}
         disabled={off}
-        className={cn(QUIET_BUTTON, 'max-md:hidden', open && 'border border-[var(--es-edge)] text-brand-main-50')}
+        className="h-7 gap-1.5 px-2.5 text-xs max-md:hidden"
       >
         <Iconify.Icon icon="lucide:play" />
         Run
-      </button>
+      </Button>
       <Switch aria-label="Enabled" checked={fn.enabled} disabled={switching} onCheckedChange={onSwitch} />
       <RowMenu label="Function actions">
         <RowMenuItem icon="lucide:play" label="Try it" onSelect={onRun} />
@@ -142,7 +143,7 @@ export function FunctionRow({
     <div
       onClick={rowClick}
       className={cn(
-        'cursor-pointer border-b border-[var(--es-edge)] px-4 py-2.5 transition-colors hover:bg-[var(--es-hover)]',
+        'cursor-pointer border-b border-[var(--es-edge)] min-h-[49px] py-1.5 transition-colors hover:bg-[var(--es-hover)] [&>div]:px-4',
         ROW_GRID,
         open && 'bg-[var(--es-hover)]',
       )}
@@ -161,14 +162,14 @@ export function FunctionRow({
           <div className="md:hidden">{controls}</div>
         </div>
         {firstLine ? (
-          <p className="mt-0.5 truncate text-xs text-brand-main-400">
+          <p className="truncate text-xs text-brand-main-400">
             <span className="text-[var(--es-bad)]" {...replayMask}>
               {firstLine}
             </span>
-            {state.lastWorked && <> · last worked {runTime(state.lastWorked.startedAtMs)}</>}
+            {state.lastWorked && <> · last worked <RelativeTime value={state.lastWorked.startedAtMs} /></>}
           </p>
         ) : (
-          <p className={cn('mt-0.5 truncate text-xs', fn.description ? 'text-brand-main-300' : 'text-brand-main-400')} {...replayMask}>
+          <p className={cn('truncate text-xs', 'text-brand-main-400')} {...replayMask}>
             {fn.description || 'No description yet'}
           </p>
         )}
@@ -213,7 +214,7 @@ export function FunctionRow({
         )}
       </div>
 
-      <div className="hidden w-[10.5rem] justify-end md:flex">{controls}</div>
+      <div className="hidden justify-end md:flex">{controls}</div>
     </div>
   )
 }

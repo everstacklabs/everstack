@@ -17,9 +17,9 @@ export function ApiKeysToolbar({ canManage }: { canManage: boolean }) {
         placeholder="Search keys"
         value={search}
         onChange={setSearch}
-        className="max-md:w-36"
+        compact
       />
-      {canManage && <PrimaryAction label="Create API key" className="h-7" onClick={requestCreate} />}
+      {canManage && <PrimaryAction compact label="Create API key" className="h-7" onClick={requestCreate} />}
     </>
   )
 }

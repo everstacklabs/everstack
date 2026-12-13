@@ -17,6 +17,9 @@ const state: {
     points: Record<string, unknown>[]
 } = { perms: [], instance: {}, tokens: [], points: [] }
 
+// Icons do not need background network requests in these layout checks.
+vi.mock('@iconify/react', () => ({ Icon: () => <span aria-hidden="true" /> }))
+
 vi.mock('@tanstack/react-router', () => ({
     Link: ({ children, className, ...rest }: { children: ReactNode; className?: string; 'aria-label'?: string }) => (
         <a className={className} aria-label={rest['aria-label']}>{children}</a>

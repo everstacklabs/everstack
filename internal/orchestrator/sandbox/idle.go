@@ -33,6 +33,7 @@ type IdleChecker struct {
 	// Tunables.
 	Interval           time.Duration // how often to scan
 	AppsEnabled        bool
+	AppCanaryTenant    string
 	DefaultIdleMinutes int // tier fallback when row's auto_stop_minutes is NULL
 
 	// SpecialCandidates returns candidates whose idle policy the SQL
@@ -192,16 +193,20 @@ func (i *IdleChecker) appSleepGuard(alias string) string {
 	if !i.AppsEnabled {
 		return ""
 	}
+	scope := ""
+	if i.AppCanaryTenant != "" {
+		scope = " AND a.tenant_id=" + pq.QuoteLiteral(i.AppCanaryTenant)
+	}
 	return fmt.Sprintf(` AND NOT EXISTS (SELECT 1 FROM sandbox_apps a
  WHERE a.sandbox_id=%[1]s.id
  AND a.incarnation=%[1]s.workspace_incarnation
- AND a.tenant_id=COALESCE(NULLIF(%[1]s.instance_id,''),%[1]s.tenant_id)
+ %[2]s AND a.tenant_id=COALESCE(NULLIF(%[1]s.instance_id,''),%[1]s.tenant_id)
  AND (a.pending_release IS NOT NULL OR (a.published AND a.keep_running AND a.run_id=%[1]s.workspace_run_id)))
  AND NOT EXISTS (SELECT 1 FROM sandbox_app_targets t
  JOIN sandbox_apps a ON a.active_release=t.release_id
  WHERE t.sandbox_id=%[1]s.id AND t.incarnation=%[1]s.workspace_incarnation
- AND a.tenant_id=COALESCE(NULLIF(%[1]s.instance_id,''),%[1]s.tenant_id)
- AND t.wanted AND a.published AND a.keep_running)`, alias)
+ %[2]s AND a.tenant_id=COALESCE(NULLIF(%[1]s.instance_id,''),%[1]s.tenant_id)
+ AND t.wanted AND a.published AND a.keep_running)`, alias, scope)
 }
 
 func (i *IdleChecker) idleRows() string { return idleRowsFrom + i.appSleepGuard("si") }

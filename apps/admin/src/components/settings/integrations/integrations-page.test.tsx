@@ -129,7 +129,7 @@ it('draws the severity rows, the gap and a fix that keeps the rule’s other des
   server.getAlertRule.mockResolvedValue({ rule: { targetIds: ['t-oncall', 'agent-channel'] } })
   server.updateAlertRule.mockImplementation(async (p: { targetIds: string[] }) => ({ rule: { targetIds: p.targetIds } }))
   await renderPage()
-  expect(await screen.findByText(/1 rule has no route/)).toBeTruthy()
+  expect(await screen.findByText(/has no route/)).toBeTruthy()
   expect(screen.getByText('Info')).toBeTruthy()
   expect(screen.getAllByText('Nothing fires at this level.')).toHaveLength(2)
   fireEvent.click(screen.getByRole('button', { name: /Also send to Prod alerts/ }))

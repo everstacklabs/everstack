@@ -1,5 +1,5 @@
 import { type RouteActions } from '../types'
-import { VaultApiKeysActions, VaultConfigActions, VaultLlmProvidersActions } from './vault'
+import { VaultApiKeysActions, VaultLlmProvidersActions } from './vault'
 import {
   SettingsEventsActions,
   SettingsBillingActions,
@@ -63,8 +63,6 @@ import {
   DeploymentsMemoryDetailActions,
   DeploymentsChannelsActions,
   DeploymentsVoiceActions,
-  DeploymentsTroopersActions,
-  DeploymentsTroopersDetailActions,
 } from './deployments'
 import { ChatActions } from './chat'
 import { SitesActions, SitesDetailTopbarActions } from './sites'
@@ -74,7 +72,6 @@ export const routeActions: RouteActions = {
   },
   '/vault': {
     '/api-keys': VaultApiKeysActions,
-    '/config': VaultConfigActions,
     '/llm-providers': VaultLlmProvidersActions,
   },
   '/observability': {
@@ -95,7 +92,6 @@ export const routeActions: RouteActions = {
     '/billing': SettingsBillingActions,
     '/integrations': IntegrationsActions,
     '/ssh-keys': SettingsSSHKeysActions,
-    '/team': SettingsMembersActions,
     '/members': SettingsMembersActions,
   },
   '/license': {
@@ -151,7 +147,5 @@ export const routeActions: RouteActions = {
     '/memory/*': DeploymentsMemoryDetailActions,
     '/channels': DeploymentsChannelsActions,
     '/voice': DeploymentsVoiceActions,
-    '/troopers': DeploymentsTroopersActions,
-    '/troopers/*': DeploymentsTroopersDetailActions,
   },
 }
