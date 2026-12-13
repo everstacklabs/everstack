@@ -56,6 +56,16 @@ func NewTracesHandler(conn clickhouse.Conn) *TracesHandler {
 	return &TracesHandler{conn: conn}
 }
 
+// Only a non-empty, fully persisted export has an exact billable byte
+// count. A partial export has one shared envelope, so its full payload
+// would include rejected records. Never meter a failed, retryable write.
+func recordIngestBytes(record func(string, int), tenantID string, bytes, accepted, rejected int) {
+	if record != nil && accepted > 0 && rejected == 0 {
+		record(tenantID, bytes)
+	}
+}
+
+// SetByteRecorder wires an optional meter of accepted decompressed bytes.
 func (h *TracesHandler) SetByteRecorder(fn func(tenantID string, byteCount int)) {
 	h.recordBytes = fn
 }
@@ -89,10 +99,6 @@ func (h *TracesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if h.recordBytes != nil {
-		h.recordBytes(tenantID, len(body))
-	}
-
 	req := &coltracepb.ExportTraceServiceRequest{}
 	contentType := strings.ToLower(strings.TrimSpace(strings.Split(r.Header.Get("Content-Type"), ";")[0]))
 	switch contentType {
@@ -120,6 +126,7 @@ func (h *TracesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	recordIngestBytes(h.recordBytes, tenantID, len(body), accepted, rejected)
 	if accepted > 0 {
 		onboarding.Mark(r.Context(), tenantID, onboarding.T1, nil)
 	}
