@@ -129,6 +129,7 @@ func (h *TraceByIDHandler) Handle(ctx context.Context, q query.Query) (interface
 		return nil, sql.ErrNoRows
 	}
 
+	AttributeSpans(spans)
 	return spans, nil
 }
 
@@ -162,6 +163,13 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 		return nil, fmt.Errorf("invalid query type for ListTracesHandler")
 	}
 
+	if listQuery.MinCost != nil || listQuery.MaxCost != nil {
+		return h.filterCost(ctx, listQuery)
+	}
+	return h.listPage(ctx, listQuery)
+}
+
+func (h *ListTracesHandler) listPage(ctx context.Context, listQuery *ListTracesQuery) ([]query.TraceReadModel, error) {
 	// Use tenant from context if not explicitly set in the query.
 	// Fail closed when missing — a list query without tenant scoping
 	// returned every tenant's traces, which is what surfaced in the
@@ -303,12 +311,6 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 		if !otelstatus.IsErrorValue(listQuery.StatusCode) {
 			addFilter("error_count = 0")
 		}
-	}
-	if listQuery.MinCost != nil {
-		addFilter("total_cost >= ?", *listQuery.MinCost)
-	}
-	if listQuery.MaxCost != nil {
-		addFilter("total_cost <= ?", *listQuery.MaxCost)
 	}
 	if listQuery.MinDurationNs != nil {
 		addFilter("total_duration >= ?", *listQuery.MinDurationNs)
@@ -505,9 +507,6 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 			logger.WithFields("error", err.Error()).Error("failed to scan trace row")
 			return nil, fmt.Errorf("failed to scan trace: %w", err)
 		}
-		// Fill in cost for token-only agent traces (Gemini CLI, Codex, GLM,
-		// Kimi) that emit no cost attribute — priced from the model catalog.
-		recomputeTraceCostIfMissing(&trace)
 		traces = append(traces, trace)
 	}
 
@@ -528,6 +527,12 @@ func (h *ListTracesHandler) Handle(ctx context.Context, q query.Query) (interfac
 		traces = []query.TraceReadModel{}
 	}
 
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := loadUsage(ctx, h.conn, traces, window, windowArgs, listQuery.SemanticMappings); err != nil {
+		return nil, err
+	}
 	return traces, nil
 }
 
@@ -690,9 +695,14 @@ func (h *GetTraceHandler) Handle(ctx context.Context, q query.Query) (interface{
 		return nil, fmt.Errorf("error iterating trace: %w", err)
 	}
 
-	// Fill in cost for token-only agent traces priced from the model catalog.
-	recomputeTraceCostIfMissing(&trace)
-	return trace, nil
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	one := []query.TraceReadModel{trace}
+	if err := loadUsage(ctx, h.conn, one, getTraceTenantClause, getTraceTenantArgs, nil); err != nil {
+		return nil, err
+	}
+	return one[0], nil
 }
 
 // TraceTreeHandler builds hierarchical tree structure for a trace
@@ -809,6 +819,7 @@ func (h *TraceTreeHandler) Handle(ctx context.Context, q query.Query) (interface
 		return nil, sql.ErrNoRows
 	}
 
+	AttributeSpans(spans)
 	return buildTraceTree(spans), nil
 }
 

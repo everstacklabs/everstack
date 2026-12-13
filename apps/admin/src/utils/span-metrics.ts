@@ -36,6 +36,8 @@ const INPUT_TOKEN_KEYS = [
     'gen_ai.usage.prompt_tokens',
     'llm.token_count.prompt',
     'llm.usage.prompt_tokens',
+    'input_token_count',
+    'agent.tokens.input',
     'input_tokens',
 ] as const
 const OUTPUT_TOKEN_KEYS = [
@@ -44,6 +46,8 @@ const OUTPUT_TOKEN_KEYS = [
     'gen_ai.usage.completion_tokens',
     'llm.token_count.completion',
     'llm.usage.completion_tokens',
+    'output_token_count',
+    'agent.tokens.output',
     'output_tokens',
 ] as const
 const TOTAL_TOKEN_KEYS = [
@@ -52,24 +56,26 @@ const TOTAL_TOKEN_KEYS = [
     'llm.token_count.total',
     'total_tokens',
     'total_token_count',
+    'agent.tokens.total',
 ] as const
 const CACHE_READ_KEYS = [
     'llm.tokens.cache_read',
-    'llm.tokens.cached',
     'gen_ai.usage.cache_read.input_tokens',
     'gen_ai.usage.cache_read_input_tokens',
     'llm.token_count.cache_read',
     'cache_read_tokens',
+    'cache_read_input_tokens',
 ] as const
 const CACHE_WRITE_KEYS = [
     'llm.tokens.cache_creation',
     'llm.tokens.cache_write',
     'gen_ai.usage.cache_creation.input_tokens',
     'gen_ai.usage.cache_write.input_tokens',
+    'gen_ai.usage.cache_creation_input_tokens',
     'gen_ai.usage.cache_write_input_tokens',
     'llm.token_count.cache_write',
-    'gen_ai.usage.cache_creation_input_tokens',
     'cache_creation_tokens',
+    'cache_creation_input_tokens',
 ] as const
 const COST_KEYS = ['llm.cost.total', 'cost_usd', 'gen_ai.usage.cost', 'cost.estimated_usd'] as const
 // Time to first token. Native/OTel keys are nanoseconds; coding agents emit ms.
@@ -86,16 +92,21 @@ export interface SpanTokens {
 }
 
 export function getSpanTokens(span: Span): SpanTokens {
-    const input = firstNum(span, INPUT_TOKEN_KEYS)
-    const output = firstNum(span, OUTPUT_TOKEN_KEYS)
-    const cacheRead = firstNum(span, CACHE_READ_KEYS)
-    const cacheWrite = firstNum(span, CACHE_WRITE_KEYS)
-    const explicitTotal = firstNum(span, TOTAL_TOKEN_KEYS)
-    // OTel / native input already includes cached tokens. Coding agents
-    // reporting bare input_tokens provide the cache partitions separately.
+    const first = (keys: readonly string[]) => keys.find((key) => String(getAttr(span, key) ?? '').trim() !== '')
+    const count = (key?: string) => {
+        const n = key ? num(getAttr(span, key)) : 0
+        return Number.isInteger(n) && n >= 0 && n <= 2147483647 ? n : 0
+    }
+    const inputKey = first(INPUT_TOKEN_KEYS)
+    const readKey = first(CACHE_READ_KEYS)
+    const writeKey = first(CACHE_WRITE_KEYS)
+    const output = count(first(OUTPUT_TOKEN_KEYS))
+    const cacheWrite = count(writeKey)
+    const cacheRead = readKey ? count(readKey) : Math.max(0, count('llm.tokens.cached') - cacheWrite)
     const bare =
-        getAttr(span, 'input_tokens') != null && !INPUT_TOKEN_KEYS.slice(0, -1).some((k) => getAttr(span, k) != null)
-    const total = explicitTotal > 0 ? explicitTotal : input + output + (bare ? cacheRead + cacheWrite : 0)
+        inputKey === 'input_tokens' || (!inputKey && (readKey?.startsWith('cache_') || writeKey?.startsWith('cache_')))
+    const input = count(inputKey) + (bare ? cacheRead + cacheWrite : 0)
+    const total = count(first(TOTAL_TOKEN_KEYS)) || input + output
     return { input, output, cacheRead, cacheWrite, total }
 }
 
@@ -106,8 +117,13 @@ export function getSpanPrice(span: Span): { cost: number; source: string } | und
         if (raw == null || String(raw).trim() === '') continue
         const cost = Number(raw)
         if (!Number.isFinite(cost) || cost < 0) continue
-        if (cost === 0 && String(getAttr(span, 'cost.unpriced')) === 'true') continue
-        return { cost, source: key === 'cost.estimated_usd' ? getAttr(span, 'cost.source') || key : key }
+        if (
+            cost === 0 &&
+            (String(getAttr(span, 'cost.unpriced')) === 'true' ||
+                (key === 'cost.estimated_usd' && getAttr(span, 'cost.pricing_model') === 'unknown'))
+        )
+            continue
+        return { cost, source: getAttr(span, 'cost.source') || key }
     }
     return undefined
 }

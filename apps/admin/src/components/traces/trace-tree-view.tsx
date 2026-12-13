@@ -24,14 +24,14 @@ import { getSpanDisplayConfig } from '@/utils/span-title-name-map'
 import { safeBigIntToNumber } from '@/utils/trace-formatters'
 import { BAR_TONE_CLASS, TONE_CLASS, kindStyle, traceKindStyle, type KindStyle } from '@/utils/trace-kind-style'
 import { getProviderName } from '@/utils/extract-provider-name'
-import { rollUpCosts } from '@/utils/trace-cost'
+import { formatTraceCost, rollUpCosts } from '@/utils/trace-cost'
 import { categoryLabels } from '@/utils/span-display-helpers'
 import { getAttr } from '@/utils/traces-common'
 import { useTracesStore } from '@/stores/traces-store'
 import { ui } from '@everstack/ui'
 import { ProviderLogo } from './trace-detail-sections'
 import { meaningTint } from './trace-viz'
-import { fmtCost, fmtDuration } from './trace-grid'
+import { fmtDuration } from './trace-grid'
 import { DETAIL_GUTTER, RULER_H, SPAN_BAR_H, SPAN_INDENT, SPAN_NAME_COL, SPAN_ROW_H } from './trace-detail-layout'
 
 const { Tooltip } = ui
@@ -230,7 +230,7 @@ function SpanRow({
     /** The next visible row is this span's child. */
     childrenBelow: boolean
     /** This span's cost plus its descendants'. */
-    cost: number
+    cost: number | undefined
     showDuration: boolean
     showMetadata: boolean
     rowHeight: number
@@ -442,10 +442,10 @@ function SpanRow({
 
             <span
                 data-slot='span-cost'
-                className={cn('text-right text-[11.5px] tabular-nums', cost > 0 ? 'text-brand-main-300' : 'text-brand-main-500')}
+                className={cn('text-right text-[11.5px] tabular-nums', cost != null ? 'text-brand-main-300' : 'text-brand-main-500')}
                 style={{ paddingRight: DETAIL_GUTTER }}
             >
-                {cost > 0 ? fmtCost(cost) : '–'}
+                {cost != null ? formatTraceCost(cost) : '–'}
             </span>
         </div>
     )
@@ -639,7 +639,7 @@ export const TraceTree = forwardRef<TraceTreeViewRef, TraceTreeProps>(
                                     indent={indent}
                                     continues={continues[item.index] ?? []}
                                     childrenBelow={(rows[item.index + 1]?.depth ?? -1) > row.depth}
-                                    cost={costs.get(row.spanId) ?? 0}
+                                    cost={costs.get(row.spanId)}
                                     showDuration={showDuration}
                                     showMetadata={showMetadata}
                                     rowHeight={rowHeight}

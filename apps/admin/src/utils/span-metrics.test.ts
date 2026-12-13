@@ -17,7 +17,7 @@ describe('getSpanTokens', () => {
       cache_creation_tokens: '0',
     })
     const t = getSpanTokens(s)
-    expect(t.input).toBe(1896)
+    expect(t.input).toBe(1896 + 996379)
     expect(t.output).toBe(8923)
     expect(t.cacheRead).toBe(996379)
     expect(t.cacheWrite).toBe(0)
@@ -35,6 +35,22 @@ describe('getSpanTokens', () => {
     expect(t.input).toBe(100)
     expect(t.output).toBe(50)
     expect(t.total).toBe(150)
+  })
+
+  it('handles aggregate cache usage and explicit zero reads on write-only prompts', () => {
+    const aggregate = {
+      'llm.tokens.input': '100',
+      'llm.tokens.cached': '80',
+      'llm.tokens.cache_write': '60',
+    }
+    expect(getSpanTokens(span('gateway', aggregate))).toMatchObject({
+      cacheRead: 20,
+      cacheWrite: 60,
+      total: 100,
+    })
+    expect(
+      getSpanTokens(span('gateway', { ...aggregate, 'llm.tokens.cache_read': '0' })).cacheRead,
+    ).toBe(0)
   })
 
   it('reads the OTel GenAI semconv', () => {

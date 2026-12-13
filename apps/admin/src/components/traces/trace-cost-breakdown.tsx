@@ -85,8 +85,9 @@ export function TraceCostBreakdown({ spans, onSelectSpan }: Props) {
                     const interactive = Boolean(onSelectSpan)
                     return (
                         <button
-                            key={row.spanId}
+                            key={row.spanId || i}
                             type="button"
+                            title={[row.source, row.provider, row.model, row.rateVersion].filter(Boolean).join(' · ')}
                             disabled={!interactive}
                             onClick={() => onSelectSpan?.(row.spanId)}
                             className={cn(
@@ -103,6 +104,8 @@ export function TraceCostBreakdown({ spans, onSelectSpan }: Props) {
                                     </span>
                                     <span className="text-[10px] text-brand-main-50 shrink-0 light:text-black">
                                         {row.group}
+                                        {row.source === 'catalog.read' ? ' · Current rate' :
+                                            row.source.startsWith('catalog.') || row.source === 'cost.estimated_usd' ? ' · Estimate' : ''}
                                     </span>
                                 </div>
                                 <div className="shrink-0 flex items-baseline gap-2 ">

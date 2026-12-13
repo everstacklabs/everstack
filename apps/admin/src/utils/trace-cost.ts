@@ -29,11 +29,16 @@ function contributions(spans: Span[], measured: (span: Span) => boolean): Span[]
 }
 
 export function traceTokenSpans(spans: Span[]): Span[] {
-    return contributions(spans, (s) => getSpanTokens(s).total > 0)
+    return contributions(
+        spans,
+        (s) =>
+            getAttr(s, 'usage.included') !== 'false' &&
+            (getSpanTokens(s).total > 0 || getAttr(s, 'cost.unpriced') === 'true'),
+    )
 }
 
 export function traceCostJson(spans: Span[]) {
-    const priced = contributions(spans, (s) => getSpanPrice(s) !== undefined)
+    const priced = contributions(spans, (s) => getAttr(s, 'cost.included') !== 'false' && getSpanPrice(s) !== undefined)
     const rows = priced
         .map((span) => {
             const price = getSpanPrice(span)!
@@ -43,6 +48,9 @@ export function traceCostJson(spans: Span[]) {
                 observationType: getAttr(span, 'observation.type') || null,
                 cost: price.cost,
                 source: price.source,
+                model: getAttr(span, 'cost.model') || null,
+                provider: getAttr(span, 'cost.provider') || null,
+                rateVersion: getAttr(span, 'cost.rate_version') || null,
             }
         })
         .sort((a, b) => b.cost - a.cost)
@@ -81,11 +89,20 @@ export function rollUpCosts(root: SpanTreeNode | null | undefined): Map<string, 
         for (const child of node.children ?? []) nodes.push(child)
     }
     const prices = new Map(traceCostJson(spans).rows.map((row) => [row.spanId, row.cost]))
+    const seen = new Set<string>()
+    const amounts = new Map<SpanTreeNode, number>()
     for (const node of nodes.reverse()) {
         if (!node.span) continue
-        let total = prices.get(node.span.spanId) ?? 0
-        for (const child of node.children ?? []) total += totals.get(child.span?.spanId ?? '') ?? 0
-        totals.set(node.span.spanId, total)
+        const id = node.span.spanId
+        let total = seen.has(id) ? undefined : prices.get(id)
+        if (total != null) seen.add(id)
+        for (const child of node.children ?? []) {
+            const childTotal = amounts.get(child)
+            if (childTotal != null) total = (total ?? 0) + childTotal
+        }
+        if (total == null) continue
+        amounts.set(node, total)
+        totals.set(id, (totals.get(id) ?? 0) + total)
     }
     return totals
 }

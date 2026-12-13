@@ -109,11 +109,6 @@ export function fmtCost(v: number): string {
     return formatTraceCost(v)
 }
 
-function fmtTotal(v: number): string {
-    if (v <= 0) return '$0'
-    return formatTraceCost(v)
-}
-
 function fmtCustom(raw: string | undefined, valueType: string): string {
     if (raw === undefined || raw === '') return '-'
     if (valueType === 'number') {
@@ -240,6 +235,8 @@ function buildColumns(rows: Trace[], custom: CustomColumnDef[], multiDay: boolea
     const durations = rows.map(durationMs).filter((v) => v > 0).sort((a, b) => a - b)
     const p50 = durations.length ? durations[Math.floor((durations.length - 1) / 2)] : 0
     const spent = rows.reduce((sum, t) => sum + (t.totalCost || 0), 0)
+    const partial = rows.some((t) => t.unpricedSpanCount > 0)
+    const hasPrice = rows.some((t) => t.pricedSpanCount > 0 || t.totalCost > 0)
 
     const columns: Column[] = [
         {
@@ -289,11 +286,20 @@ function buildColumns(rows: Trace[], custom: CustomColumnDef[], multiDay: boolea
         },
         {
             id: 'cost',
-            label: 'Cost',
-            width: 76,
+            label: partial ? 'Cost subtotal' : 'Cost',
+            width: partial ? 116 : 86,
             align: 'right',
-            total: spent > 0 ? fmtTotal(spent) : undefined,
-            cell: (t) => (t.totalCost > 0 ? <span className='text-brand-main-100'>{fmtCost(t.totalCost)}</span> : DASH),
+            total: hasPrice ? formatTraceCost(spent) : undefined,
+            cell: (t) => {
+                const known = t.pricedSpanCount > 0 || t.totalCost > 0
+                const missing = t.unpricedSpanCount
+                if (!known && !missing) return DASH
+                return (
+                    <span className='text-brand-main-100' title={missing ? `${missing} unpriced model call${missing === 1 ? '' : 's'}` : undefined}>
+                        {known ? `${formatTraceCost(t.totalCost)}${missing ? '*' : ''}` : 'Unpriced'}
+                    </span>
+                )
+            },
         },
         { id: 'model', label: 'Model', width: 172, cell: (t) => <ModelCell trace={t} /> },
         {
