@@ -9,6 +9,8 @@ function contributions(spans: Span[], measured: (span: Span) => boolean): Span[]
     const byId = new Map<string, Span>()
     const anonymous: Span[] = []
     for (const span of spans) {
+        // Older gateways mirrored usage on this non-inference sibling.
+        if (span.spanName === 'gateway.response.process') continue
         if (!span.spanId) {
             anonymous.push(span)
         } else {

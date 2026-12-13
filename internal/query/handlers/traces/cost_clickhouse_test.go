@@ -163,6 +163,7 @@ func TestDashboardStoredCostsClickHouse(t *testing.T) {
 	add("root", "", "gateway.chat", map[string]string{"cost.estimated_usd": "0.02", "llm.tokens.input": "100"})
 	add("other", "root", "agent.turn.b", map[string]string{"cost_usd": "0.003", "llm.tokens.input": "65"})
 	add("middle", "root", "router", map[string]string{})
+	add("processing", "root", "gateway.response.process", map[string]string{"llm.response.model": "gpt-4o", "llm.tokens.input": "100", "cost.estimated_usd": "0.02"})
 	for i := 0; i < 2; i++ {
 		add("a", "middle", "provider.openai.chat", map[string]string{"llm.tokens.input": "100", "llm.tokens.cached": "90", "llm.tokens.cache_write": "15", "cost_usd": "0.02", "cost.estimated_usd": "9"})
 	}

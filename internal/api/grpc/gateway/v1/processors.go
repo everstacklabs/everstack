@@ -1102,21 +1102,8 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 			attribute.Bool("fallback.triggered", false),
 		)
 
-		// Record token usage if available
-		if resp.Usage.PromptTokens > 0 || resp.Usage.CompletionTokens > 0 {
-			// Record token usage on response processing span
-			attrs.SetLLMTokens(respSpan,
-				int64(resp.Usage.PromptTokens),
-				int64(resp.Usage.CompletionTokens),
-				int64(resp.Usage.TotalTokens),
-			)
-			// Also record on root span for dashboard aggregation
-			attrs.SetLLMTokens(span,
-				int64(resp.Usage.PromptTokens),
-				int64(resp.Usage.CompletionTokens),
-				int64(resp.Usage.TotalTokens),
-			)
-		}
+		// The formatter is a sibling of the provider. Its response size
+		// is diagnostic only. The provider and request own token usage.
 
 		// Use centralized setter for response processing
 		// Attribution toggle: skip when isolating gateway overhead (EVS-83).
@@ -1887,11 +1874,7 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 			attribute.String("llm.response.model", resp.Model),
 			attribute.Int("llm.embeddings.dimension", len(resp.Embedding)),
 			attribute.Float64("llm.embeddings.magnitude", magnitudeRounded),
-			attribute.Int("llm.tokens.input", inputTokens),
 		)
-
-		// Set token usage on response span
-		attrs.SetLLMTokens(respSpan, int64(inputTokens), 0, int64(inputTokens))
 
 		// Add span event for response complete
 		telemetry.AddSpanEvent(respSpan, attrs.EventResponseComplete,

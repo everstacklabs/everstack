@@ -6,7 +6,7 @@ import "fmt"
 // ClickHouse analyzer inlines WITH aliases and would otherwise duplicate the
 // entire attribute lookup on every reference to calls or parents.
 func usageRecordsSQL() string {
-	return fmt.Sprintf("groupArray(tuple(SpanId,ParentSpanId,%s,%s,%s,%s,%s)) AS raw_usage", nullablePriceSQL("SpanAttributes", costAttrs), inputTokensSQL(), outputTokensSQL(), cacheReadTokensSQL(), reasoningTokensSQL())
+	return fmt.Sprintf("groupArrayIf(tuple(SpanId,ParentSpanId,%s,%s,%s,%s,%s), SpanName != 'gateway.response.process') AS raw_usage", nullablePriceSQL("SpanAttributes", costAttrs), inputTokensSQL(), outputTokensSQL(), cacheReadTokensSQL(), reasoningTokensSQL())
 }
 
 // usageRollupSQL supplies the stored-price counterpart of modelusage.Attribute

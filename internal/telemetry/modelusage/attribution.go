@@ -56,6 +56,12 @@ func attribute(spans []Span, calculate Calculator) Total {
 		if a == nil {
 			continue
 		}
+		// Older gateway versions copied usage onto the response formatter,
+		// a sibling of the provider call. It never performs inference.
+		if s.Name == "gateway.response.process" {
+			a["cost.included"], a["usage.included"] = "false", "false"
+			continue
+		}
 		// Some older traces only captured the serialized breakdown.
 		if raw := a["llm.cost_details"]; raw != "" && a["llm.cost.total"] == "" {
 			var parts map[string]float64

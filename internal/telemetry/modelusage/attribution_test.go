@@ -17,6 +17,7 @@ func TestAttributePricesEachCall(t *testing.T) {
 	}
 	spans := []Span{
 		{"root", "", "gateway.chat", map[string]string{"cost.estimated_usd": ".01", "llm.tokens.input": "10"}},
+		{"processing", "root", "gateway.response.process", map[string]string{"llm.response.model": "gpt-4o", "provider": "openai", "llm.tokens.input": "10"}},
 		{"first", "root", "provider.openai", map[string]string{"llm.model": "gpt-4o", "llm.tokens.input": "10"}},
 		{"second", "root", "provider.zhipu", map[string]string{"gen_ai.system": "anthropic", "model": "glm-4.7", "input_tokens": "1", "cache_creation_tokens": "9"}},
 		{"third", "root", "provider.local", map[string]string{"model": "missing", "llm.tokens.input": "200"}},
@@ -24,7 +25,7 @@ func TestAttributePricesEachCall(t *testing.T) {
 		{"sibling", "root", "agent.turn.2", map[string]string{"llm.cost_details": `{"total":0.03}`}},
 	}
 	g := attribute(spans, price)
-	if g.Priced != 3 || g.Unpriced != 1 || g.USD != .06 || g.Tokens != 220 || spans[0].Attrs["cost.included"] != "false" || spans[3].Attrs["cost.unpriced"] != "true" {
+	if g.Priced != 3 || g.Unpriced != 1 || g.USD != .06 || g.Tokens != 220 || spans[0].Attrs["cost.included"] != "false" || spans[4].Attrs["cost.unpriced"] != "true" {
 		t.Fatalf("got %+v; spans %+v", g, spans)
 	}
 	if again := attribute(spans, price); g != again {
