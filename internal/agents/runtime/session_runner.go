@@ -2,10 +2,12 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync/atomic"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/inferenceusage"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/telemetry"
@@ -14,6 +16,9 @@ import (
 
 // SessionRunnerConfig configures a session runner.
 type SessionRunnerConfig struct {
+	// OnRunUsage is called once for work started by this invocation, even if
+	// the response stream has already been closed. Excludes previous runs.
+	OnRunUsage      func([]inferenceusage.Call)
 	LoopConfig      LoopConfig
 	CheckpointFunc  func(ctx context.Context, state *LoopState) error
 	SteerBufferSize int        // default: 8
@@ -166,8 +171,11 @@ func (sr *SessionRunner) Start(ctx context.Context, input *LoopInput) {
 		// re-enter the loop so the agent keeps working on the task.
 		const maxAutoContinue = 5
 		var err error
+		var runCalls inferenceusage.Recorder
 		for continueCount := 0; ; continueCount++ {
+			sr.state.Continuation = continueCount > 0
 			newState, loopErr := sr.loop.Run(spanCtx, sr.state, input)
+			runCalls.Add(newState.TurnCalls...)
 			sr.state = newState
 			err = loopErr
 
@@ -180,26 +188,34 @@ func (sr *SessionRunner) Start(ctx context.Context, input *LoopInput) {
 				"auto_continue_count", continueCount,
 			).Info("session_runner: loop.Run completed")
 
-			if loopErr != nil {
-				sr.lastErr.Store(loopErr)
-				telemetry.RecordError(sessionSpan, loopErr)
-				logger.WithFields(
-					"session_id", sr.sessionID,
-					"error", loopErr.Error(),
-				).Error("session runner: loop failed")
-				break
-			}
-
-			// Auto-continue if the loop hit a per-turn limit or the LLM
-			// returned an empty stop (degenerate response). This keeps the
-			// agent working on complex tasks.
+			// Save each completed turn before Run resets its measurements.
+			// A continuation is a new turn within the same user request.
 			emptyStop := newState.FinishReason == "stop" && newState.LastAssistantText == ""
-			if (!shouldAutoContinue(newState.FinishReason) && !emptyStop) || continueCount >= maxAutoContinue {
+			more := loopErr == nil && (shouldAutoContinue(newState.FinishReason) || emptyStop) && continueCount < maxAutoContinue && spanCtx.Err() == nil
+			if !more {
+				cancel(nil)
+			}
+			if sr.config.CheckpointFunc != nil {
+				snapshot := *newState
+				if more {
+					snapshot.Done = false
+				}
+				cpCtx, cpCancel := context.WithTimeout(context.WithoutCancel(runCtx), 10*time.Second)
+				cpErr := sr.config.CheckpointFunc(cpCtx, &snapshot)
+				cpCancel()
+				if cpErr != nil {
+					err = errors.Join(err, fmt.Errorf("checkpoint agent turn %d: %w", newState.TurnNumber, cpErr))
+					sr.state.Done, sr.state.FinishReason = true, "error"
+					cancel(nil)
+				}
+			}
+			if err != nil {
+				sr.lastErr.Store(err)
+				telemetry.RecordError(sessionSpan, err)
+				logger.WithFields("session_id", sr.sessionID, "error", err.Error()).Error("session runner: turn failed")
 				break
 			}
-
-			// Check context before continuing
-			if spanCtx.Err() != nil {
+			if !more {
 				break
 			}
 
@@ -245,25 +261,8 @@ func (sr *SessionRunner) Start(ctx context.Context, input *LoopInput) {
 			sr.state.FinishReason,
 		)
 
-		// Cancel the run context now that the loop is done, before checkpointing.
-		// Checkpoint uses its own independent context so it can persist even after
-		// cancellation or timeout of the run context.
-		cancel(nil)
-
-		// Checkpoint with an independent context so that turn data is persisted
-		// even when the run context was cancelled (user cancel, timeout, shutdown).
-		// Use WithoutCancel(runCtx) to preserve tenant/correlation context values
-		// required by tenant-aware DB routing in CQRS projections.
-		if sr.config.CheckpointFunc != nil {
-			cpBase := context.WithoutCancel(runCtx)
-			cpCtx, cpCancel := context.WithTimeout(cpBase, 10*time.Second)
-			defer cpCancel()
-			if cpErr := sr.config.CheckpointFunc(cpCtx, sr.state); cpErr != nil {
-				logger.WithFields(
-					"session_id", sr.sessionID,
-					"error", cpErr.Error(),
-				).Error("session runner: checkpoint failed")
-			}
+		if sr.config.OnRunUsage != nil {
+			sr.config.OnRunUsage(runCalls.Calls())
 		}
 
 		// Auto-summarize session for persistent memory (non-blocking)
@@ -290,11 +289,12 @@ func (sr *SessionRunner) Start(ctx context.Context, input *LoopInput) {
 			Timestamp: time.Now(),
 			Reason:    sr.state.FinishReason,
 			Usage: &UsageDelta{
-				PromptTokens:     sr.state.CumulativeUsage.PromptTokens,
-				CompletionTokens: sr.state.CumulativeUsage.CompletionTokens,
-				TotalTokens:      sr.state.CumulativeUsage.TotalTokens,
-				CacheReadTokens:  sr.state.CumulativeUsage.CacheReadTokens,
-				CacheWriteTokens: sr.state.CumulativeUsage.CacheWriteTokens,
+				PromptTokens:       sr.state.CumulativeUsage.PromptTokens,
+				CompletionTokens:   sr.state.CumulativeUsage.CompletionTokens,
+				TotalTokens:        sr.state.CumulativeUsage.TotalTokens,
+				CacheReadTokens:    sr.state.CumulativeUsage.CacheReadTokens,
+				CacheWriteTokens:   sr.state.CumulativeUsage.CacheWriteTokens,
+				CacheWrite1hTokens: sr.state.CumulativeUsage.CacheWrite1hTokens,
 			},
 		}
 		if err != nil {

@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/agents/policy"
+	"github.com/everstacklabs/everstack/internal/billingmeter"
 	"github.com/everstacklabs/everstack/internal/functions/toolloop"
+	"github.com/everstacklabs/everstack/internal/inferenceusage"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/cacheexec"
 	fpmetrics "github.com/everstacklabs/everstack/internal/lib/handlers/gateway/metrics"
@@ -143,6 +145,9 @@ type LoopState struct {
 	IterationCount     int32 // Iterations within current turn
 	TotalToolCalls     int32
 	TurnUsage          UsageDelta
+	TurnCalls          []inferenceusage.Call
+	turnAttemptIDs     map[string]struct{}
+	Continuation       bool
 	CumulativeUsage    UsageDelta
 	PriorSessionTokens int // Total tokens from all prior turns in this session
 	FinishReason       string
@@ -332,9 +337,20 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 	turnCtx, cancel := context.WithTimeout(ctx, l.config.TurnTimeout)
 	defer cancel()
 
+	// Allocate a distinct turn even if provider resolution fails. A failed
+	// continuation must never reuse the preceding turn's ID or measurements.
+	state.TurnNumber++
+	state.IterationCount = 0
+	state.ToolResults = nil // Reset per turn; populated during tool execution
+	state.TurnUsage = UsageDelta{}
+	state.TurnCalls, state.turnAttemptIDs = nil, nil
+	state.LastModel, state.LastProvider, state.LastAssistantText = "", "", ""
+	state.TurnStartIndex = len(state.Messages)
+
 	// Resolve provider ONCE for all iterations
 	chatProvider, resolvedModel, err := l.engine.ResolveProvider(turnCtx, input.Model)
 	if err != nil {
+		state.FinishReason, state.Done = "error", true
 		l.emitter.Emit(Event{
 			Type:      EventSessionError,
 			SessionID: input.SessionID,
@@ -450,10 +466,6 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 		})
 	}
 
-	state.TurnNumber++
-	state.IterationCount = 0
-	state.ToolResults = nil // Reset per turn; populated during tool execution
-	state.TurnUsage = UsageDelta{}
 	// Everything appended from here on belongs to this turn — record the
 	// boundary so the checkpoint can reconstruct the turn's ordered timeline.
 	state.TurnStartIndex = len(state.Messages)
@@ -500,6 +512,7 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 			int64(state.TurnUsage.TotalTokens),
 			0,
 		)
+		inferenceusage.AnnotateSpan(turnSpan, state.TurnCalls)
 		attrs.SetAgentTurnToolSummary(
 			turnSpan,
 			turnToolCalls,
@@ -784,7 +797,11 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 		const maxRateLimitRetries = 3
 		var rateLimitBackoffs = [3]time.Duration{15 * time.Second, 30 * time.Second, 60 * time.Second}
 		for rateLimitAttempt := 0; ; rateLimitAttempt++ {
-			resp, usedProvider, err = l.callWithFallback(turnCtx, chatProvider, input.Model, req, input, state, onChunk)
+			kind := billingmeter.KindPrimary
+			if rateLimitAttempt > 0 {
+				kind = billingmeter.KindRetry
+			}
+			resp, usedProvider, err = l.callWithFallback(billingmeter.WithAttemptKind(turnCtx, kind), chatProvider, input.Model, req, input, state, onChunk)
 			if err == nil || !retrypolicy.IsRateLimitError(err) || rateLimitAttempt >= maxRateLimitRetries {
 				break
 			}
@@ -848,67 +865,17 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 		if named, ok := usedProvider.(interface{ Name() string }); ok {
 			state.LastProvider = named.Name()
 		}
-		// Accumulate usage. Cache buckets (read/write) live on PromptDetails
-		// and are accumulated separately so the turn-level breakdown survives
-		// multi-call turns.
+		// The response is the last successful call. Only mirror its output
+		// here. The deferred span summary uses every attempt's own evidence.
+		if resp.Usage.Provider != "" {
+			state.LastProvider = resp.Usage.Provider
+		}
 		callCacheRead := resp.Usage.CacheReadCount()
 		callCacheWrite := resp.Usage.CacheWriteCount()
-		state.TurnUsage.PromptTokens += resp.Usage.PromptTokens
-		state.TurnUsage.CompletionTokens += resp.Usage.CompletionTokens
-		state.TurnUsage.TotalTokens += resp.Usage.TotalTokens
-		state.TurnUsage.CacheReadTokens += callCacheRead
-		state.TurnUsage.CacheWriteTokens += callCacheWrite
-		state.CumulativeUsage.PromptTokens += resp.Usage.PromptTokens
-		state.CumulativeUsage.CompletionTokens += resp.Usage.CompletionTokens
-		state.CumulativeUsage.TotalTokens += resp.Usage.TotalTokens
-		state.CumulativeUsage.CacheReadTokens += callCacheRead
-		state.CumulativeUsage.CacheWriteTokens += callCacheWrite
-
-		// Mirror provider response onto the agent turn span so the trace
-		// detail panel can render Output / response model / finish reason
-		// for the turn even when no provider span exists (provider hangs,
-		// tracing config not loaded, sampler dropped the child span, etc.).
-		// Without this, trace-summary.ts's per-span aggregation reads zeros
-		// from the agent turn span.
-		if turnSpan != nil && resp != nil {
-			attrs.SetLLMResponse(turnSpan, resp.Model, resp.ID, attrs.AnalyzeResponse(*resp))
-			attrs.SetLLMResponsePayload(turnSpan, resp.Choices)
-			attrs.SetLLMTokens(turnSpan,
-				int64(resp.Usage.PromptTokens),
-				int64(resp.Usage.CompletionTokens),
-				int64(resp.Usage.TotalTokens),
-			)
-			// Stamp model.served + provider so trace_metrics_hourly's
-			// (tenant, period, model, provider, ...) sort key on agent
-			// turn rows matches the provider span's row. Without this,
-			// agent traffic shows requests under provider='' and tokens
-			// under provider='openai' as two separate rows — when the
-			// metrics dashboard groups by provider it filters out empty
-			// providers, dropping the request count entirely.
-			if resp.Model != "" {
-				turnSpan.SetAttributes(attribute.String(attrs.ModelServed, resp.Model))
-			}
-			if state.LastProvider != "" {
-				turnSpan.SetAttributes(attribute.String(attrs.Provider, state.LastProvider))
-			}
-			if resp.Usage.PromptDetails != nil || resp.Usage.CompletionDetails != nil {
-				var pd, cd *attrs.TokenBreakdown
-				if resp.Usage.PromptDetails != nil {
-					pd = &attrs.TokenBreakdown{
-						CachedTokens:     int64(resp.Usage.PromptDetails.CachedTokens),
-						CacheReadTokens:  int64(resp.Usage.CacheReadCount()),
-						CacheWriteTokens: int64(resp.Usage.CacheWriteCount()),
-						AudioTokens:      int64(resp.Usage.PromptDetails.AudioTokens),
-					}
-				}
-				if resp.Usage.CompletionDetails != nil {
-					cd = &attrs.TokenBreakdown{
-						ReasoningTokens: int64(resp.Usage.CompletionDetails.ReasoningTokens),
-						AudioTokens:     int64(resp.Usage.CompletionDetails.AudioTokens),
-					}
-				}
-				attrs.SetLLMTokenBreakdown(turnSpan, pd, cd, nil)
-			}
+		attrs.SetLLMResponse(turnSpan, resp.Model, resp.ID, attrs.AnalyzeResponse(*resp))
+		attrs.SetLLMResponsePayload(turnSpan, resp.Choices)
+		if cd := resp.Usage.CompletionDetails; cd != nil {
+			attrs.SetLLMTokenBreakdown(turnSpan, nil, &attrs.TokenBreakdown{ReasoningTokens: int64(cd.ReasoningTokens), AudioTokens: int64(cd.AudioTokens)}, nil)
 		}
 
 		// Phase 3: Notify Monitor of token usage (non-blocking, runs in background)
@@ -922,11 +889,12 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 			TurnNumber: state.TurnNumber,
 			Timestamp:  time.Now(),
 			Usage: &UsageDelta{
-				PromptTokens:     resp.Usage.PromptTokens,
-				CompletionTokens: resp.Usage.CompletionTokens,
-				TotalTokens:      resp.Usage.TotalTokens,
-				CacheReadTokens:  callCacheRead,
-				CacheWriteTokens: callCacheWrite,
+				PromptTokens:       resp.Usage.PromptTokens,
+				CompletionTokens:   resp.Usage.CompletionTokens,
+				TotalTokens:        resp.Usage.TotalTokens,
+				CacheReadTokens:    callCacheRead,
+				CacheWriteTokens:   callCacheWrite,
+				CacheWrite1hTokens: resp.Usage.CacheWrite1hCount(),
 			},
 			Data: map[string]interface{}{
 				"latency_ms": llmDuration,
@@ -2029,16 +1997,18 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 
 	l.emitter.Emit(Event{
 		Type:       EventTurnEnd,
+		ModelCalls: state.TurnCalls,
 		SessionID:  input.SessionID,
 		TurnNumber: state.TurnNumber,
 		Timestamp:  time.Now(),
 		Reason:     state.FinishReason,
 		Usage: &UsageDelta{
-			PromptTokens:     state.TurnUsage.PromptTokens,
-			CompletionTokens: state.TurnUsage.CompletionTokens,
-			TotalTokens:      state.TurnUsage.TotalTokens,
-			CacheReadTokens:  state.TurnUsage.CacheReadTokens,
-			CacheWriteTokens: state.TurnUsage.CacheWriteTokens,
+			PromptTokens:       state.TurnUsage.PromptTokens,
+			CompletionTokens:   state.TurnUsage.CompletionTokens,
+			TotalTokens:        state.TurnUsage.TotalTokens,
+			CacheReadTokens:    state.TurnUsage.CacheReadTokens,
+			CacheWriteTokens:   state.TurnUsage.CacheWriteTokens,
+			CacheWrite1hTokens: state.TurnUsage.CacheWrite1hTokens,
 		},
 		Data: map[string]interface{}{
 			"model":                   input.Model,
@@ -2305,7 +2275,8 @@ func (l *Loop) callWithFallback(
 	onChunk func(string) error,
 ) (*gw.ChatCompletionResponse, gw.ChatProvider, error) {
 	// Try the primary model first
-	resp, err := l.executeLLMCall(ctx, primaryProvider, req, onChunk, input.SessionID, state.TurnNumber)
+	last := input.FallbackConfig == nil || len(input.FallbackConfig.Models) == 0 || input.FallbackConfig.MaxAttempts <= 0
+	resp, err := l.executeLLMCall(billingmeter.WithLastAttempt(ctx, last), primaryProvider, req, onChunk, input.SessionID, state)
 	if err == nil {
 		if resp.Model == "" {
 			resp.Model = req.Model
@@ -2326,7 +2297,7 @@ func (l *Loop) callWithFallback(
 	).Warn("primary model failed, attempting fallback")
 
 	// Try each fallback model in order
-	for _, fbModel := range input.FallbackConfig.Models {
+	for index, fbModel := range input.FallbackConfig.Models {
 		for attempt := 1; attempt <= input.FallbackConfig.MaxAttempts; attempt++ {
 			l.emitter.Emit(Event{
 				Type:              EventFallbackTriggered,
@@ -2365,7 +2336,12 @@ func (l *Loop) callWithFallback(
 				}
 			}
 
-			resp, err = l.executeLLMCall(ctx, fbProvider, fbReq, onChunk, input.SessionID, state.TurnNumber)
+			kind := billingmeter.KindFallback
+			if attempt > 1 {
+				kind = billingmeter.KindRetry
+			}
+			fbCtx := billingmeter.WithLastAttempt(billingmeter.WithAttemptKind(ctx, kind), index == len(input.FallbackConfig.Models)-1 && attempt == input.FallbackConfig.MaxAttempts)
+			resp, err = l.executeLLMCall(fbCtx, fbProvider, fbReq, onChunk, input.SessionID, state)
 			if err == nil {
 				if resp.Model == "" {
 					resp.Model = fbReq.Model
@@ -2421,20 +2397,39 @@ func (l *Loop) executeLLMCall(
 	req gw.ChatCompletionRequest,
 	onChunk func(string) error,
 	sessionID string,
-	turnNumber int32,
+	state *LoopState,
 ) (*gw.ChatCompletionResponse, error) {
+	turnNumber := state.TurnNumber
+	observed := new(inferenceusage.Recorder)
+	var attempted gw.ChatCompletionResponse
 	chatResp, cacheOutcome, err := cacheexec.ExecuteChatWithCacheOutcome(ctx, req,
 		func(callCtx context.Context, callReq gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
+			callCtx, observed = inferenceusage.Capture(callCtx)
+			var callErr error
 			if l.config.EnableStreaming {
-				streamResp, streamErr := l.engine.ExecuteTurnStream(callCtx, provider, callReq, onChunk)
-				if streamErr != nil {
-					return gw.ChatCompletionResponse{}, streamErr
+				var resp *gw.ChatCompletionResponse
+				resp, callErr = l.engine.ExecuteTurnStream(callCtx, provider, callReq, onChunk)
+				if resp != nil {
+					attempted = *resp
 				}
-				return *streamResp, nil
+			} else {
+				attempted, callErr = provider.Chat(callCtx, callReq)
 			}
-			return provider.Chat(callCtx, callReq)
+			return attempted, callErr
 		},
 	)
+	// The cache helper deliberately omits failed responses, including partial
+	// streams. Keep the local result for usage even if it cannot be served.
+	if cacheOutcome.Hit {
+		attempted = chatResp
+	}
+	calls := trackAgentDispatch(ctx, provider, req.Model, attempted, cacheOutcome.Hit, observed)
+	state.recordCalls(calls)
+	for _, call := range calls {
+		if !call.Internal && call.Provider != "" {
+			chatResp.Usage.Provider = call.Provider
+		}
+	}
 	annotateCacheTrace(ctx, cacheOutcome, req.Model)
 
 	eventType := EventCacheMiss
