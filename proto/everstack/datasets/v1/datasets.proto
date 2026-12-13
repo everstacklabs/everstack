@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package everstack.datasets.v1;
 
+import "everstack/usage/v1/inference.proto";
 import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 
@@ -267,7 +268,7 @@ message EvalRunItem {
   google.protobuf.Struct output = 6;
   string trace_id = 7;
   int64 latency_ms = 8;
-  double cost = 9;
+  double cost = 9; // Legacy answer estimate. Zero alone cannot distinguish unavailable and cached.
   google.protobuf.Struct token_usage = 10;
   string error = 11;
   google.protobuf.Struct scores = 12;
@@ -276,6 +277,9 @@ message EvalRunItem {
   google.protobuf.Struct input = 15;
   google.protobuf.Struct expected_output = 16;
   string correlation_id = 17; // gateway request, never a provider completion id
+  everstack.usage.v1.InferenceReceipt answer_inference = 18;
+  // Model usage for judges and retrieval, separate from the answer.
+  everstack.usage.v1.InferenceReceipt grading_inference = 19;
 }
 
 // --- Dataset CRUD ---

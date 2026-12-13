@@ -15,6 +15,7 @@ func Receipt(calls []Call) *usagepb.InferenceReceipt {
 	}
 	t := Sum(calls)
 	out := &usagepb.InferenceReceipt{
+		CallCount: int32(len(calls)), InputTokens: int64(t.Input), OutputTokens: int64(t.Output),
 		KnownSubtotalUsd: t.USD, UnpricedCalls: int32(t.Unpriced),
 		CacheReadTokens: int32(t.CacheRead), CacheWriteTokens: int32(t.CacheWrite), CacheWrite_1HTokens: int32(t.CacheWrite1h),
 		Calls: make([]*usagepb.ModelCallUsage, 0, len(calls)),

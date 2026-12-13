@@ -15,6 +15,10 @@ message InferenceReceipt {
   int32 cache_write_tokens = 5;
   int32 cache_write_1h_tokens = 6; // A subset of cache_write_tokens.
   repeated ModelCallUsage calls = 7;
+  // Totals remain available when transport limits omit the call details.
+  int32 call_count = 8;
+  int64 input_tokens = 9;
+  int64 output_tokens = 10;
 }
 
 // One dispatch or gateway cache hit. No prompt, response, key or user data.
