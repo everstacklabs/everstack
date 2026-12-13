@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/github"
 	"github.com/everstacklabs/everstack/internal/sandbox/egress"
 	"github.com/everstacklabs/everstack/internal/sandbox/snapshot"
 )
@@ -327,6 +328,7 @@ type ExecRequest struct {
 	// search, LSP) so the Logs tab reflects only real user/agent activity
 	// rather than gateway bookkeeping. Defaults false: normal execs log.
 	SilentLog bool `json:"-"`
+	gitAccess *github.RepositoryAccess
 }
 
 // ExecResult contains the output of a sandbox command execution.

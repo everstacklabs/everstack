@@ -2,53 +2,154 @@ package sandbox
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"regexp"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/everstacklabs/everstack/internal/github"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	"github.com/everstacklabs/everstack/pkg/tenant"
 	"github.com/jmoiron/sqlx"
 )
 
-// A managed instance's sandbox carries the instance id, but GitHub rows are
-// keyed by the owning organization. The ownership check and app lookup must
-// use the resolved organization, or the org's integration is invisible to
-// its own sandboxes.
-func TestSandboxGitHubLookupsUseResolvedOrganization(t *testing.T) {
+func gitPlanContext(ctx context.Context, id, tier string) context.Context {
+	return tenant.WithConfig(ctx, &tenant.Config{InstanceID: id, PlanTier: &tier})
+}
+
+func TestSandboxPrivateRepoPlan(t *testing.T) {
+	m := &SandboxManager{}
+	if _, err := m.OpenGitHubRepository(gitPlanContext(t.Context(), "instance", "free"), "instance", "acme/source", 42); !errors.Is(err, ErrPrivateRepoPlan) {
+		t.Fatalf("Starter should fail before querying installations: %v", err)
+	}
+	if access, err := m.OpenGitHubRepository(gitPlanContext(t.Context(), "instance", "free"), "instance", "acme/source", 0); err != nil || access != nil {
+		t.Fatalf("public checkout must not require a plan or GitHub App: %v", err)
+	}
+}
+
+func TestSandboxGitRepositoryScopesTenantAndCredentials(t *testing.T) {
+	const token = "ghs_checkout_token"
+	var mints int
+	repo := "acme/source"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/app/installations/42/access_tokens":
+			mints++
+			var body struct {
+				Repositories []string          `json:"repositories"`
+				Permissions  map[string]string `json:"permissions"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil ||
+				len(body.Repositories) != 1 || body.Repositories[0] != "source" ||
+				len(body.Permissions) != 1 || body.Permissions["contents"] != "read" ||
+				!strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ey") {
+				t.Error("expected a JWT and a single read-only repository scope")
+			}
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"token": token, "expires_at": time.Now().Add(time.Hour),
+				"repositories": []github.Repository{{FullName: repo}},
+				"permissions":  map[string]string{"contents": "read", "metadata": "read"},
+			})
+		case r.Method == http.MethodDelete && r.URL.Path == "/installation/token":
+			if r.Header.Get("Authorization") != "Bearer "+token {
+				t.Error("cleanup must use the scoped credential")
+			}
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			t.Errorf("unexpected GitHub request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	t.Setenv("EVS_GITHUB_API_URL", server.URL)
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := github.NewApp(1, string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})), "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	db, mock, err := sqlmock.New()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	m := &SandboxManager{db: sqlx.NewDb(db, "sqlmock")}
-	m.SetGitHubTenantKeyResolver(func(_ context.Context, tenantID string) string {
-		if tenantID == "inst-a" {
+	m := &SandboxManager{db: sqlx.NewDb(db, "sqlmock"), githubApp: app}
+	m.SetGitHubTenantKeyResolver(func(_ context.Context, id string) string {
+		if id == "inst-a" {
 			return "org-a"
 		}
-		return tenantID
+		return id
 	})
-
-	mock.ExpectQuery(regexp.QuoteMeta("WHERE installation_id = $1 AND tenant_id = $2 AND status = 'active'")).
-		WithArgs(int64(42), "org-a").
-		WillReturnRows(sqlmock.NewRows([]string{"id", "tenant_id", "installation_id"}).AddRow(1, "org-a", 42))
-	if err := m.requireTenantInstallation(context.Background(), "inst-a", 42); err != nil {
-		t.Fatalf("own org's installation from its instance: %v", err)
+	const query = "WHERE installation_id = $1 AND tenant_id = $2 AND status = 'active'"
+	mock.ExpectQuery(regexp.QuoteMeta(query)).WithArgs(int64(42), "inst-b").WillReturnRows(sqlmock.NewRows([]string{"id"}))
+	if _, err := m.OpenGitHubRepository(gitPlanContext(t.Context(), "inst-b", "basic"), "inst-b", repo, 42); !errors.Is(err, github.ErrRepositoryAccess) {
+		t.Fatalf("cross-tenant installation: %v", err)
+	}
+	if mints != 0 {
+		t.Fatal("foreign installation reached GitHub")
 	}
 
-	// Another org's instance resolves to that org and finds nothing.
-	mock.ExpectQuery(regexp.QuoteMeta("WHERE installation_id = $1 AND tenant_id = $2 AND status = 'active'")).
-		WithArgs(int64(42), "inst-b").
-		WillReturnRows(sqlmock.NewRows([]string{"id"}))
-	if err := m.requireTenantInstallation(context.Background(), "inst-b", 42); err == nil {
-		t.Fatal("another org's instance reached org A's installation")
+	// A verified request's organization comes from authenticated context,
+	// independent of the background mapping from the persisted instance.
+	ctx := gitPlanContext(t.Context(), "inst-a", "basic")
+	ctx = tenant.WithConfig(ctx, &tenant.Config{InstanceID: "inst-a", OrganizationID: "org-from-context", PlanTier: tenant.ConfigFromContext(ctx).PlanTier})
+	ctx = contextkeys.WithTenantAuthenticated(contextkeys.WithAPIKeyHash(contextkeys.WithTenantID(ctx, "inst-a"), "key"))
+	expectOwner := func(org string) {
+		mock.ExpectQuery(regexp.QuoteMeta(query)).WithArgs(int64(42), org).
+			WillReturnRows(sqlmock.NewRows([]string{"account_login", "app_id"}).AddRow("acme", 1))
 	}
-
-	mock.ExpectQuery(regexp.QuoteMeta("FROM github_apps\n\t\tWHERE tenant_id = $1 AND status = 'active'")).
-		WithArgs("org-a").
-		WillReturnRows(sqlmock.NewRows([]string{"id"}))
-	if _, err := m.resolveGitHubApp(context.Background(), "inst-a"); err == nil {
-		t.Fatal("expected not-found from the empty app row set")
+	expectOwner("org-from-context")
+	access, err := m.OpenGitHubRepository(ctx, "inst-a", repo, 42)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer access.Close(ctx)
+	url, err := GitHubCloneURL(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub := guestGitCloneRequest(nil, url, "", 500)
+	priv := guestGitCloneRequest(access, url, "main", 500)
+	if pub.Env != nil || !pub.SilentLog || !strings.Contains(strings.Join(pub.Command, " "), "/workspace/repo") ||
+		pub.Command[len(pub.Command)-3] != url || pub.Command[len(pub.Command)-2] != "" {
+		t.Fatalf("bad public Firecracker clone command: %q", pub.Command)
+	}
+	for _, req := range []ExecRequest{priv, GitHubReleaseCheckout(access, "/workspace/release", url, "main")} {
+		args := strings.Join(req.Command, " ")
+		header := req.Env["EVS_GIT_HTTP_HEADER"]
+		if header == "" || strings.Contains(args, token) || strings.Contains(args, header) || !req.SilentLog {
+			t.Fatal("credential appeared in recorded arguments or enabled output logging")
+		}
+		result, err := req.ScrubGitExec(&ExecResult{Stdout: token, Stderr: header}, nil)
+		if err != nil || result.Stdout != "[REDACTED]" || result.Stderr != "[REDACTED]" {
+			t.Fatal("credential remained in captured output")
+		}
+		if _, err = req.ScrubGitExec(nil, fmt.Errorf("exec echoed %s", token)); err == nil || strings.Contains(err.Error(), token) {
+			t.Fatal("credential remained in recorded execution error")
+		}
+	}
+	if want := "main"; priv.Command[len(priv.Command)-2] != want || priv.Command[len(priv.Command)-3] != url {
+		t.Fatalf("bad private Firecracker repo or branch: %q", priv.Command)
+	}
+	expectOwner("org-a")
+	repo = "someone-else/source"
+	if _, err := m.OpenGitHubRepository(gitPlanContext(t.Context(), "inst-a", "pro"), "inst-a", "acme/source", 42); !errors.Is(err, github.ErrRepositoryAccess) {
+		t.Fatalf("unexpected repository in returned token: %v", err)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("lookups must be keyed by the resolved organization: %v", err)
+		t.Fatal(err)
 	}
 }

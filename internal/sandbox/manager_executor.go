@@ -60,10 +60,34 @@ func (m *SandboxManager) ExecuteCreate(ctx context.Context, sandboxID string, cf
 	if cfg.CreateRunner != "" && m.BackendName() != "firecracker-agent" {
 		return nil, fmt.Errorf("%w: configured backend cannot contact assigned runner", ErrCreateOutcomeUnknown)
 	}
+	importRepo := cfg.GitRepoURL != "" && cfg.Fork == nil && cfg.Restore == nil
+	guestClone := importRepo && usesGuestGitImport(m.BackendName())
+	if importRepo && !guestClone {
+		cloneConfig := SandboxConfig{GitRepoURL: cfg.GitRepoURL, GitBranch: cfg.GitBranch, GitInstallationID: cfg.GitInstallationID}
+		path, sha, _, err := m.cloneRepo(ctx, sandboxID, cfg.TenantID, cloneConfig)
+		if err != nil {
+			return nil, err
+		}
+		cfg.RepoHostPath, cfg.GitCommitSHA = path, sha
+	}
 	inst, err := m.createBackendInstance(ctx, sandboxID, cfg)
 	if err != nil {
+		if importRepo && !guestClone {
+			m.cleanupSandboxData(sandboxID)
+		}
 		return nil, err
 	}
+	m.seedRouteFromInstance(inst)
+	if guestClone {
+		sha, err := m.cloneRepoInGuest(ctx, sandboxID, cfg)
+		if err != nil {
+			return nil, m.cleanupFailedGitImport(ctx, sandboxID, err)
+		}
+		cfg.GitCommitSHA = sha
+	}
+	inst.GitRepoURL, inst.GitBranch, inst.GitCommitSHA = cfg.GitRepoURL, cfg.GitBranch, cfg.GitCommitSHA
+	inst.Config.GitRepoURL, inst.Config.GitBranch = cfg.GitRepoURL, cfg.GitBranch
+	inst.Config.GitCommitSHA, inst.Config.GitInstallationID = cfg.GitCommitSHA, cfg.GitInstallationID
 	// Backend.Create returns a fresh instance without manager-only
 	// fields; carry them over from the config so trooper handling and
 	// idle policy see the right flags.
@@ -78,7 +102,6 @@ func (m *SandboxManager) ExecuteCreate(ctx context.Context, sandboxID string, cf
 	// CreatedAt remains the sandbox identity timestamp.
 	inst.BillingStartedAt = time.Now().UTC()
 	inst.BillingEndedAt = time.Time{}
-	m.seedRouteFromInstance(inst)
 	m.registerInstanceInMemory(inst, cfg.SessionID)
 	if cfg.AgentID == "" && !cfg.AgentSession {
 		onboarding.Mark(ctx, cfg.TenantID, onboarding.S1, nil)
@@ -599,7 +622,7 @@ func (m *SandboxManager) ExecBySandboxID(ctx context.Context, sandboxID string, 
 	}
 	m.TouchActivityBySandboxID(sandboxID, "exec")
 	start := time.Now()
-	result, execErr := m.backend.Exec(ctx, sandboxID, req)
+	result, execErr := req.ScrubGitExec(m.backend.Exec(ctx, sandboxID, req))
 	durationMs := time.Since(start).Milliseconds()
 	cmdStr := m.execTelemetryCommand(req.Command)
 	m.recordExecHistory(inst, req, strings.Join(req.Command, " "), start, durationMs, result, execErr)

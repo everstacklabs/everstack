@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/everstacklabs/everstack/internal/github"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/memory"
 	sandboxlc "github.com/everstacklabs/everstack/internal/orchestrator/sandbox"
@@ -188,7 +189,7 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 	if msg.GetGitBranch() != "" {
 		cfg.GitBranch = msg.GetGitBranch()
 	}
-	if msg.GetGitInstallationId() > 0 {
+	if msg.GetGitInstallationId() != 0 {
 		cfg.GitInstallationID = msg.GetGitInstallationId()
 	}
 	cfg.SSHEnabled = msg.GetSshEnabled()
@@ -327,6 +328,13 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 	if err := s.sandboxMgr.ValidateSandboxMachineProfile(cfg, tenantID); err != nil {
 		telemetry.RecordError(span, err)
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	if err := s.sandboxMgr.ValidateGitImport(ctx, tenantID, cfg); err != nil {
+		code := connect.CodeInvalidArgument
+		if errors.Is(err, sandbox.ErrPrivateRepoPlan) || errors.Is(err, github.ErrRepositoryAccess) {
+			code = connect.CodePermissionDenied
+		}
+		return nil, connect.NewError(code, err)
 	}
 	admissionCtx, admissionCancel := context.WithTimeout(ctx, 3*time.Second)
 	defer admissionCancel()
