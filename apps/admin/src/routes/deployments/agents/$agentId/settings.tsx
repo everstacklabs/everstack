@@ -735,10 +735,10 @@ function EnvironmentCards({
                 networkMode === 'whitelist' && parsedAllowedHosts.length > 0
                   ? parsedAllowedHosts
                   : [],
-              gitRepoUrl: gitRepoUrl.trim() || undefined,
-              gitBranch: gitBranch.trim() || undefined,
-              // 0 clears a saved installation (a typed public address). With no repository
-              // it is left out: the gateway keeps the saved repository, so it keeps its installation too.
+              // An empty repository removes it, with its branch and installation.
+              gitRepoUrl: gitRepoUrl.trim(),
+              gitBranch: gitBranch.trim(),
+              // 0 clears a saved installation (a typed public address).
               gitInstallationId: gitRepoUrl.trim() ? gitInstallationId : undefined,
               sshEnabled,
             },

@@ -361,8 +361,9 @@ export async function updateAgent(params: UpdateAgentParams): Promise<UpdateAgen
                 allowedHosts: params.sandboxConfig.allowedHosts ?? [],
                 envVars: params.sandboxConfig.envVars ?? {},
                 sshEnabled: params.sandboxConfig.sshEnabled ?? false,
-                gitRepoUrl: params.sandboxConfig.gitRepoUrl ?? '',
-                gitBranch: params.sandboxConfig.gitBranch ?? '',
+                // Left out keeps the saved value; an empty repository removes it.
+                ...(params.sandboxConfig.gitRepoUrl !== undefined ? { gitRepoUrl: params.sandboxConfig.gitRepoUrl } : {}),
+                ...(params.sandboxConfig.gitBranch !== undefined ? { gitBranch: params.sandboxConfig.gitBranch } : {}),
                 ...(params.sandboxConfig.gitInstallationId !== undefined ? { gitInstallationId: BigInt(params.sandboxConfig.gitInstallationId) } : {}),
                 ...(params.sandboxConfig.linkedSessionId ? { linkedSessionId: params.sandboxConfig.linkedSessionId } : {}),
             },

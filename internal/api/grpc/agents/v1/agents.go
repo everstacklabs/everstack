@@ -1108,19 +1108,26 @@ func (s *Server) UpdateAgent(ctx context.Context, req *connect.Request[agentspb.
 		}
 		sshEnabled := sc.GetSshEnabled()
 		cmd.SandboxSSHEnabled = &sshEnabled
+		// Git fields keep their stored value when omitted. An explicit empty
+		// repository removes it, and its branch and installation with it.
 		gitURL, gitBranch := rm.SandboxGitRepoURL.String, rm.SandboxGitBranch.String
-		if sc.GetGitRepoUrl() != "" {
-			gitURL = sc.GetGitRepoUrl()
+		installation := rm.SandboxGitInstallationID.Int64
+		if sc.GitRepoUrl != nil {
+			gitURL = strings.TrimSpace(sc.GetGitRepoUrl())
 			cmd.SandboxGitRepoURL = &gitURL
+			if gitURL == "" {
+				gitBranch, installation = "", 0
+				cmd.SandboxGitBranch = &gitBranch
+				cmd.SandboxGitInstallationID = &installation
+			}
 		}
-		if sc.GetGitBranch() != "" {
-			gitBranch = sc.GetGitBranch()
+		if sc.GitBranch != nil && gitURL != "" {
+			gitBranch = strings.TrimSpace(sc.GetGitBranch())
 			cmd.SandboxGitBranch = &gitBranch
 		}
-		installation := rm.SandboxGitInstallationID.Int64
-		if sc.GitInstallationId != nil {
+		if sc.GitInstallationId != nil && gitURL != "" {
 			installation = sc.GetGitInstallationId()
-			cmd.SandboxGitInstallationID = sc.GitInstallationId
+			cmd.SandboxGitInstallationID = &installation
 		}
 		if cmd.SandboxGitInstallationID != nil || cmd.SandboxGitRepoURL != nil || cmd.SandboxGitBranch != nil {
 			if err := s.validateAgentGitInstallation(ctx, tenantID, gitURL, gitBranch, installation); err != nil {
@@ -4303,8 +4310,8 @@ func agentReadModelToProto(rm *agentsquery.AgentDefinitionReadModel) *agentspb.A
 
 	if rm.LifecycleMode != "persistent" && rm.SandboxGitInstallationID.Valid {
 		agent.SandboxConfig = &agentspb.AgentSandboxConfig{
-			GitRepoUrl:        rm.SandboxGitRepoURL.String,
-			GitBranch:         rm.SandboxGitBranch.String,
+			GitRepoUrl:        strPtr(rm.SandboxGitRepoURL.String),
+			GitBranch:         strPtr(rm.SandboxGitBranch.String),
 			GitInstallationId: &rm.SandboxGitInstallationID.Int64,
 		}
 	}
@@ -4345,10 +4352,10 @@ func agentReadModelToProto(rm *agentsquery.AgentDefinitionReadModel) *agentspb.A
 			sbCfg.GitInstallationId = &rm.SandboxGitInstallationID.Int64
 		}
 		if rm.SandboxGitRepoURL.Valid {
-			sbCfg.GitRepoUrl = rm.SandboxGitRepoURL.String
+			sbCfg.GitRepoUrl = strPtr(rm.SandboxGitRepoURL.String)
 		}
 		if rm.SandboxGitBranch.Valid {
-			sbCfg.GitBranch = rm.SandboxGitBranch.String
+			sbCfg.GitBranch = strPtr(rm.SandboxGitBranch.String)
 		}
 		if len(rm.SandboxEnvVars) > 0 {
 			var envVars map[string]string

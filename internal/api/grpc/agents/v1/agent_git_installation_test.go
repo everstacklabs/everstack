@@ -37,7 +37,7 @@ func TestUpdateAgentRejectsForeignGitHubInstallation(t *testing.T) {
 	installation := int64(42)
 	_, err = server.UpdateAgent(agentMutationContext(ownerTenant, commands), connect.NewRequest(&agentspb.UpdateAgentRequest{
 		Id: "agent-1", TenantId: ghOrgB,
-		SandboxConfig: &agentspb.AgentSandboxConfig{GitRepoUrl: "acme/source", GitInstallationId: &installation},
+		SandboxConfig: &agentspb.AgentSandboxConfig{GitRepoUrl: strPtr("acme/source"), GitInstallationId: &installation},
 	}))
 	if connect.CodeOf(err) != connect.CodePermissionDenied || commands.dispatched != 0 {
 		t.Fatalf("foreign installation update: %v, commands dispatched = %d", err, commands.dispatched)
