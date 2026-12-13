@@ -863,6 +863,8 @@ message SpendTotals {
   bool estimated = 8;
   int64 input_tokens = 9;
   int64 output_tokens = 10;
+  // Reservations against a blocking budget. Excluded from spent_micros.
+  int64 pending_micros = 11;
 }
 
 // ApiKeySpend is one gateway API key's spend this month.
@@ -886,8 +888,8 @@ message GetSpendStatusResponse {
   // Every API key with recorded attempts this month, highest month spend
   // first. Sums to the organization totals.
   repeated ApiKeySpend api_keys = 4;
-  // Attempts recorded up to this time are included. Unset until the rollup
-  // job has completed its first pass.
+  // Last rollup watermark. Totals also include attempts recorded after it.
+  // Unset until the rollup job has completed its first pass.
   google.protobuf.Timestamp as_of = 5;
   // True only after the operator has enabled v2 limit writes.
   bool api_key_limits_available = 6;
