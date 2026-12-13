@@ -78,7 +78,7 @@ func TestPostgresUsageMeterTotalsMapsAggregateAliases(t *testing.T) {
 	}
 
 	mock.ExpectQuery(`COALESCE\(SUM\(duration_seconds\), 0\) AS runtime_seconds`).
-		WithArgs("tenant-1").
+		WithArgs("tenant-1", int64(10000), int64(1), int64(60)).
 		WillReturnRows(sqlmock.NewRows([]string{"runtime_seconds", "cost_micros"}).
 			AddRow(int64(125), int64(42)))
 	totals, err := meter.TotalsForTenant(context.Background(), "tenant-1", time.Unix(1_000, 0))
@@ -90,5 +90,30 @@ func TestPostgresUsageMeterTotalsMapsAggregateAliases(t *testing.T) {
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestUsageTotalsCarryFractionAcrossAliases(t *testing.T) {
+	var reporting UsageTotals
+	// 60s * 50,000 microdollars/hour = 833 1/3 microdollars.
+	for i := 0; i < 300; i++ {
+		if err := reporting.Add(UsageTotals{RuntimeSeconds: 60, CostMicros: 834, CeilingUnits: 2400}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := UsageTotals{RuntimeSeconds: 18000, CostMicros: 250000}
+	if reporting != want {
+		t.Fatalf("%+v want %+v", reporting, want)
+	}
+}
+
+func TestUsagePricingDoesNotWrapIntermediateCost(t *testing.T) {
+	start := time.Unix(1_000, 0)
+	p := UsagePricing{CostMicrosPerHour: 1 << 56, BillingIncrementSeconds: 1, MinimumSessionSeconds: 60}
+	if _, _, got := p.PriceWindow(start, start.Add(time.Hour)); got != p.CostMicrosPerHour {
+		t.Fatalf("one hour: got %d want %d", got, p.CostMicrosPerHour)
+	}
+	if _, _, got := p.PriceWindow(start, start.Add(150*time.Hour)); got != 0 {
+		t.Errorf("unrepresentable amount wrapped to %d", got)
 	}
 }
