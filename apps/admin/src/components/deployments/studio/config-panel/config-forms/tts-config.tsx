@@ -1,6 +1,6 @@
 import { SlidingTabsList, SlidingTabsTrigger } from '@everstack/ui/rows'
 import { useState } from 'react'
-import { Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Slider, Textarea, Tabs, TabsContent } from '@everstack/ui/components'
+import { Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Slider, Switch, Textarea, Tabs, TabsContent } from '@everstack/ui/components'
 import type { TTSConfig } from '../../types'
 import { useVoiceProfiles } from '@/hooks/deployments/use-voice'
 

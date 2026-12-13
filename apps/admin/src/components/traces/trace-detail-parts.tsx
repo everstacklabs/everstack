@@ -1,7 +1,7 @@
 /**
  * Small building blocks for the trace detail overlay, in the look of the
  * request log sheet (`logs/log-detail-sheet.tsx`): a copy button, a status
- * chip, the meta-line dot, a segmented switch, panel tabs, and the
+ * chip, the meta-line dot, a segmented switch, underline tabs, and the
  * message card with a Rendered/Raw toggle that long content folds inside.
  *
  * Labels on these are string literals on purpose: session replay records
@@ -13,6 +13,7 @@ import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { Check, CircleCheck, CircleX, Copy } from 'lucide-react'
 import { cn } from '@everstack/utils/functions/cn'
+import { SLIDING_MARK, useSlidingEdges } from '@everstack/ui/hooks'
 import { MARKDOWN_COMPONENTS } from './markdown-code'
 import { QUIET_ICON_BUTTON } from './saved-views'
 
@@ -72,8 +73,9 @@ export function Kbd({ children }: { children: ReactNode }) {
 
 export { Segmented } from '@everstack/ui/rows'
 
-/** Trace panel tabs with inline counts and a sliding selection. */
-export function TraceTabs<T extends string>({
+/** Tab strip with an underline on the active tab; counts sit after the label.
+ * The underline slides between tabs with the console's direction-aware motion. */
+export function UnderlineTabs<T extends string>({
     value,
     tabs,
     onChange,
@@ -87,12 +89,13 @@ export function TraceTabs<T extends string>({
     aside?: ReactNode
 }) {
     const ref = useRef<HTMLDivElement>(null)
+    const mark = useSlidingEdges(ref, '[data-tab-on]', value)
     return (
         <div
             className='flex shrink-0 flex-wrap items-end justify-between gap-x-4 gap-y-1 border-b border-[var(--es-edge)] text-[13px]'
             style={{ paddingLeft: gutter, paddingRight: gutter }}
         >
-            <div ref={ref} role='tablist' className='relative flex max-w-full items-center gap-0.5 overflow-x-auto scrollbar-hide rounded-md bg-[var(--es-control-bg)] p-0.5 shadow-[inset_0_0_0_0.5px_var(--es-edge)]'>
+            <div ref={ref} role='tablist' className='relative flex max-w-full items-end gap-4 overflow-x-auto scrollbar-hide'>
                 {tabs.map((t) => {
                     const on = t.value === value
                     return (
@@ -104,8 +107,8 @@ export function TraceTabs<T extends string>({
                             data-tab-on={on || undefined}
                             onClick={() => onChange(t.value)}
                             className={cn(
-                                'relative flex items-baseline gap-1 rounded-md px-2 py-1 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]',
-                                on ? 'font-medium text-brand-main-50' : 'text-brand-main-200 hover:bg-[var(--es-hover)] hover:text-brand-main-50',
+                                'relative flex items-baseline gap-1 pt-2 pb-2.5 outline-none transition-colors focus-visible:text-brand-main-50',
+                                on ? 'text-brand-main-50' : 'text-brand-main-400 hover:text-brand-main-100',
                             )}
                         >
                             {t.label}
@@ -115,7 +118,7 @@ export function TraceTabs<T extends string>({
                         </button>
                     )
                 })}
-                <SlidingMark rowRef={ref} watch={value} variant='pill' />
+                {mark && <span aria-hidden className={cn(SLIDING_MARK, 'bottom-0 h-[1.5px] rounded-full bg-brand-main-50')} style={mark} />}
             </div>
             {aside && <span className='ml-auto flex items-center gap-1 self-center py-1'>{aside}</span>}
         </div>

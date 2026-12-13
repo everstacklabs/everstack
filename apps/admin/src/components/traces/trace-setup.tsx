@@ -223,7 +223,7 @@ function TraceSetupDialog({ tab, onTabChange }: { tab: Tab | null; onTabChange: 
                     </button>
                 </div>
 
-                <div ref={tabsRef} role='tablist' className='relative mx-5 mt-3 flex w-fit gap-0.5 rounded-md bg-[var(--es-control-bg)] p-0.5 shadow-[inset_0_0_0_0.5px_var(--es-edge)]'>
+                <div ref={tabsRef} role='tablist' className='relative mt-3 flex gap-5 border-b border-[var(--es-edge)] px-5'>
                     {tabs.map((t) => (
                         <button
                             key={t.id}
@@ -233,15 +233,15 @@ function TraceSetupDialog({ tab, onTabChange }: { tab: Tab | null; onTabChange: 
                             data-tab-on={tab === t.id || undefined}
                             onClick={() => onTabChange(t.id)}
                             className={cn(
-                                'relative flex h-8 items-center gap-1.5 rounded-md px-2 text-[13.5px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]',
-                                tab === t.id ? 'font-medium text-brand-main-50' : 'text-brand-main-200 hover:bg-[var(--es-hover)] hover:text-brand-main-50',
+                                'relative -mb-px flex h-9 items-center gap-1.5 text-[13.5px] outline-none transition-colors focus-visible:text-brand-main-50',
+                                tab === t.id ? 'text-brand-main-50' : 'text-brand-main-400 hover:text-brand-main-100',
                             )}
                         >
                             {t.label}
                             {t.count > 0 && <span className='text-brand-main-450 tabular-nums'>{t.count}</span>}
                         </button>
                     ))}
-                    <SlidingMark rowRef={tabsRef} watch={tab} variant='pill' />
+                    <SlidingMark rowRef={tabsRef} watch={tab} variant='underline' className='-bottom-px h-[2px] bg-brand-main-50' />
                 </div>
 
                 <div className='min-h-[236px] px-5 pt-4'>
