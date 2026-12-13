@@ -456,3 +456,82 @@ func TestUnseenManagedHostLookupsAreBounded(t *testing.T) {
 		})
 	}
 }
+
+func TestPausedLegacyWorkloadRequiresEverySiblingPaused(t *testing.T) {
+	c, mock, _ := newChecker(t)
+	ctx := context.Background()
+	for _, states := range [][2]string{{"active", "paused"}, {"paused", "active"}, {"paused", "paused"}, {"paused", "active"}} {
+		mock.ExpectQuery(loadSQL).WillReturnRows(sqlmock.NewRows([]string{"instance_id", "organization_id", "status"}).
+			AddRow(pausedID, "legacy", states[0]).AddRow(activeID, "legacy", states[1]).AddRow("other", "sibling", "active"))
+		if err := c.Refresh(ctx); err != nil {
+			t.Fatal(err)
+		}
+		allPaused := states[0] == "paused" && states[1] == "paused"
+		if c.Active(ctx, "legacy") == allPaused || !c.Active(ctx, "sibling") || !c.Active(ctx, "unknown") {
+			t.Fatalf("wrong legacy availability for %v", states)
+		}
+		ids, err := c.ListPaused(ctx)
+		if err != nil || strings.Contains(strings.Join(ids, ","), "legacy") != allPaused {
+			t.Fatalf("paused workload keys %v for %v (%v)", ids, states, err)
+		}
+		if _, ok, _ := c.Lookup(ctx, "legacy"); ok {
+			t.Fatal("org key resolved as an instance")
+		}
+	}
+}
+
+func TestIdleHostGuardResumeLinkPrivate(t *testing.T) {
+	c, mock, _ := newChecker(t)
+	mock.ExpectQuery(loadSQL).WillReturnRows(table("paused", ReasonIdle))
+	member := false
+	c.SetViewerCheck(func(*http.Request, Tenant) bool { return member })
+	guard := HostGuard(c, "https://app.example.test", http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Fatal("paused request passed through") }))
+	for _, tc := range []struct {
+		path   string
+		member bool
+		status int
+	}{{"/", false, 503}, {"/", true, 302}, {"/openai/v1/models", true, 503}, {"/v1/models", false, 503}} {
+		member = tc.member
+		w := httptest.NewRecorder()
+		guard.ServeHTTP(w, httptest.NewRequest("GET", "https://api.acme.com"+tc.path, nil))
+		if w.Code != tc.status || w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("response for %+v: %d %s", tc, w.Code, w.Body)
+		}
+		wantLink := "https://app.example.test/acme"
+		if w.Code == 302 {
+			if w.Header().Get("Location") != wantLink {
+				t.Fatalf("redirect %q", w.Header().Get("Location"))
+			}
+			continue
+		}
+		var body ErrorBody
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || body.Error.Reason != "idle" || body.Error.BillingURL != "" || w.Header().Get("X-EVS-Instance-Paused") != "idle" {
+			t.Fatalf("bad idle response %s", w.Body)
+		}
+		if member && body.Error.ResumeURL != wantLink || !member && strings.Contains(w.Body.String(), "acme") {
+			t.Fatalf("incorrect private link %s", w.Body)
+		}
+	}
+}
+
+func TestIdleRecordsOnlySuccessfulCustomerUse(t *testing.T) {
+	for _, tc := range []struct {
+		method, path string
+		code         int
+		used         bool
+	}{
+		{"GET", "/", 200, false}, {"GET", "/health/ready", 200, false},
+		{"POST", "/everstack.auth.v1.AuthService/GetAuthMode", 200, false},
+		{"POST", "/everstack.auth.v1.AuthService/GetSession", 200, false},
+		{"OPTIONS", "/v1/models", 204, false}, {"POST", "/mcp", 401, false},
+		{"POST", "/openai/v1/chat/completions", 503, false}, {"GET", "/api/health", 200, false},
+		{"POST", "/everstack.sandbox.v1.SandboxService/ListSandboxes", 200, true},
+		{"GET", "/v1/models", 200, true}, {"POST", "/mcp", 200, true}, {"POST", "/a2a/task", 202, true},
+	} {
+		recorded := false
+		ServeAndRecordUse(httptest.NewRecorder(), httptest.NewRequest(tc.method, tc.path, nil), http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(tc.code) }), func() { recorded = true })
+		if recorded != tc.used {
+			t.Errorf("%s %s %d recorded=%v", tc.method, tc.path, tc.code, recorded)
+		}
+	}
+}

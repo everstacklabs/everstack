@@ -156,3 +156,16 @@ func TestFailedReloadIsNotRetriedPerRequest(t *testing.T) {
 		t.Fatal("the failed reload was not recorded")
 	}
 }
+
+func TestPausedProvidersReleasedWithoutDroppingSiblings(t *testing.T) {
+	s := outageServer(t)
+	b := &tenantBundle{}
+	for _, key := range []string{"", "a-b", "inst_a_b", "other"} {
+		s.installBundle(key, b)
+	}
+	s.ReleaseTenantProviders("")
+	s.ReleaseTenantProviders("a-b")
+	if s.tenantBundles.get("a-b", time.Minute) != nil || s.tenantBundles.get("inst_a_b", time.Minute) != nil || s.tenantBundles.get("other", time.Minute) != b || s.defaultBundle.Load() != b {
+		t.Fatal("paused tenant eviction affected the wrong keys")
+	}
+}
