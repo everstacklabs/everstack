@@ -10,10 +10,7 @@ import (
 
 	"github.com/everstacklabs/everstack/internal/github"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
-	"github.com/everstacklabs/everstack/pkg/plans"
 )
-
-const privateRepoFeature = "sandbox_private_repo_deploy"
 
 var (
 	ErrPrivateRepoPlan = errors.New("private GitHub repositories require the Build plan or higher")
@@ -57,12 +54,19 @@ func validGitImport(repo, branch string, installationID int64) error {
 	return nil
 }
 
-func PrivateRepoDeployAllowed(ctx context.Context) bool {
-	catalog, err := plans.Embedded()
-	if err != nil {
-		return false
-	}
-	return err == nil && ent.Features[privateRepoFeature]
+// PrivateRepoPolicy reports whether tenantID's plan allows authenticated
+// (private) repository fetches. tenantID is the verified sandbox owner.
+type PrivateRepoPolicy func(ctx context.Context, tenantID string) bool
+
+// SetPrivateRepoPolicy sets the plan check for private repository fetches.
+// Call it during startup, before the manager serves requests. Without a
+// policy, only public repositories can be fetched.
+func (m *SandboxManager) SetPrivateRepoPolicy(policy PrivateRepoPolicy) {
+	m.privateRepoPolicy = policy
+}
+
+func (m *SandboxManager) privateRepoDeployAllowed(ctx context.Context, tenantID string) bool {
+	return m.privateRepoPolicy != nil && m.privateRepoPolicy(ctx, tenantID)
 }
 
 // OpenGitHubRepository checks current plan, installation ownership and access
@@ -111,6 +115,18 @@ func (m *SandboxManager) openGitHubRepository(ctx context.Context, tenantID, raw
 		if err != nil || (installation.AppID != 0 && app.AppID() != installation.AppID) {
 			return nil, nil, github.ErrRepositoryAccess
 		}
+	}
+	if m.privateRepoDeployAllowed(ctx, tenantID) {
+		access, err := app.OpenRepository(ctx, installationID, owner, repo)
+		if err != nil || !includeMetadata {
+			return access, nil, err
+		}
+		info, err := access.Repository(ctx)
+		if err != nil {
+			access.Close(ctx)
+			return nil, nil, err
+		}
+		return access, info, nil
 	}
 	// A linked public repository can be fetched anonymously even when the
 	// tenant cannot use installation credentials.
