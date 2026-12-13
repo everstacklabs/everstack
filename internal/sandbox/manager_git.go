@@ -43,6 +43,14 @@ func (m *SandboxManager) dataDir() string {
 	return dir
 }
 
+const defaultGitMaxRepoMB = 500
+
+// GitHub reports repository size in KiB. Keep the same budget for all imports.
+func gitMaxRepoKB() int64 {
+	const maxMB = (1<<63 - 1) / (1024 * 1024)
+	return min(int64(envInt("EVS_SANDBOX_GIT_MAX_REPO_MB", defaultGitMaxRepoMB)), maxMB) * 1024
+}
+
 // Bash job control puts the writer and Git's children in their own process
 // group so a size breach stops the active pack download and checkout.
 const gitCloneSizeMonitor = `
@@ -91,8 +99,7 @@ func (m *SandboxManager) cloneRepo(ctx context.Context, sandboxID, tenantID stri
 		return "", "", 0, err
 	}
 	defer access.Close(ctx)
-	maxRepoMB := envInt("EVS_SANDBOX_GIT_MAX_REPO_MB", 500)
-	maxRepoKB := int64(maxRepoMB) * 1024
+	maxRepoKB := gitMaxRepoKB()
 	maxRepoBytes := maxRepoKB * 1024
 	if repoInfo != nil && int64(repoInfo.Size) > maxRepoKB {
 		return "", "", 0, fmt.Errorf("repository size (%d KB) exceeds limit (%d KB)", repoInfo.Size, maxRepoKB)

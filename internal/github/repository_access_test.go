@@ -39,12 +39,25 @@ func TestScopedCommitResponseSizeLimit(t *testing.T) {
 	const subject = "Subject"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		message := subject
-		if strings.HasSuffix(r.URL.Path, "/large") {
+		switch r.URL.Path {
+		case "/repos/example/repo/git/commits/commit":
+		case "/repos/example/repo/git/commits/large":
 			message = strings.Repeat("x", 1<<20)
+		case "/repos/example/repo/commits/commit":
+			// The REST commit endpoint can exceed the cap due to patches.
+			_ = json.NewEncoder(w).Encode(map[string]any{"files": []map[string]string{{"patch": strings.Repeat("x", 1<<20)}}})
+			return
+		default:
+			t.Errorf("unexpected commit endpoint %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"commit": map[string]any{
+		if r.Header.Get("Authorization") != "Bearer "+token {
+			t.Error("commit endpoint did not use the scoped token")
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
 			"message": message, "author": map[string]string{"name": "Test"},
-		}})
+		})
 	}))
 	defer server.Close()
 
@@ -52,7 +65,7 @@ func TestScopedCommitResponseSizeLimit(t *testing.T) {
 		app: &App{apiBase: server.URL, httpClient: server.Client()}, token: token,
 		repo: Repository{FullName: "example/repo"},
 	}
-	if got, err := access.Commit(t.Context(), "commit"); err != nil || got.Message != subject {
+	if got, err := access.Commit(t.Context(), "commit"); err != nil || got.Message != subject || got.Author != "Test" {
 		t.Fatalf("normal commit metadata: %+v %v", got, err)
 	}
 	if _, err := access.Commit(t.Context(), "large"); !errors.Is(err, ErrRepositoryAccess) {

@@ -5,6 +5,9 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/cgi"
@@ -12,9 +15,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/everstacklabs/everstack/internal/github"
 )
@@ -25,6 +30,7 @@ type gitTreeGuest struct {
 	token    string
 	requests []ExecRequest
 	archive  bytes.Buffer
+	chunks   []string
 }
 
 func (*gitTreeGuest) Name() string { return "firecracker-agent" }
@@ -37,7 +43,8 @@ func (b *gitTreeGuest) Exec(_ context.Context, _ string, req ExecRequest) (*Exec
 	return &ExecResult{}, nil
 }
 
-func (b *gitTreeGuest) WriteFile(_ context.Context, _, _ string, data []byte) error {
+func (b *gitTreeGuest) WriteFile(_ context.Context, _, path string, data []byte) error {
+	b.chunks = append(b.chunks, path)
 	_, err := b.archive.Write(data)
 	return err
 }
@@ -55,10 +62,18 @@ func assertHostGitTransfer(t *testing.T, access *github.RepositoryAccess, token 
 		return strings.TrimSpace(string(out))
 	}
 	git("init", "-q", "-b", "main", source)
+	// Incompressible data exercises ordering of more than one transfer chunk.
+	payload := make([]byte, 2<<20)
+	if _, err := rand.Read(payload); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(source, "payload"), payload, 0644); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(source, "index.txt"), []byte("checked out\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	git("-C", source, "add", "index.txt")
+	git("-C", source, "add", "index.txt", "payload")
 	git("-C", source, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-qm", "test")
 	want := git("-C", source, "rev-parse", "HEAD")
 	git("clone", "-q", "--bare", source, filepath.Join(root, "source.git"))
@@ -80,12 +95,30 @@ func assertHostGitTransfer(t *testing.T, access *github.RepositoryAccess, token 
 
 	guest := &gitTreeGuest{t: t, token: token}
 	m := &SandboxManager{backend: guest}
-	got, err := m.copyAuthenticatedCheckout(t.Context(), "id", "/workspace/release", server.URL+"/source.git", "main", access, true, nil)
-	if err != nil || got != want || authenticated.Load() == 0 {
-		t.Fatalf("gateway Git checkout: sha=%q authenticated requests=%d err=%v", got, authenticated.Load(), err)
+	checkoutDir := t.TempDir()
+	repo := filepath.Join(checkoutDir, "repo")
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	cmd := hostGitCheckoutCommand(ctx, checkoutDir, repo, server.URL+"/source.git", "main", 16*1024, access.HTTPHeader(), true)
+	// Only the local test server uses HTTP.
+	cmd.Env = append(cmd.Env, "GIT_ALLOW_PROTOCOL=http")
+	out, err := runHostGitCheckout(ctx, cancel, cmd, 16*1024)
+	if err != nil || strings.TrimSpace(string(out)) != want || authenticated.Load() == 0 {
+		t.Fatalf("gateway Git checkout: sha=%q authenticated requests=%d err=%v", out, authenticated.Load(), err)
 	}
-	if len(guest.requests) != 3 || guest.requests[1].Command[0] != "runuser" || guest.requests[1].Command[2] != "sandbox" {
-		t.Fatal("expected staging, sandbox-owned extraction and cleanup")
+	const destination = "/workspace/release"
+	if err := m.copyGitCheckout(ctx, "id", destination, repo, true); err != nil {
+		t.Fatal(err)
+	}
+	if len(guest.requests) != 3 || !slices.Equal(guest.requests[0].Command[:3], []string{"mkdir", "-m", "0711"}) {
+		t.Fatal("expected traversal-only staging, sandbox-owned extraction and cleanup")
+	}
+	extract := guest.requests[1].Command
+	if len(guest.chunks) < 2 || len(extract) < 9 ||
+		!slices.Equal(extract[:6], []string{"runuser", "-u", "sandbox", "--", "/bin/bash", "-euc"}) ||
+		!strings.Contains(extract[6], `cat -- "$@" | tar -xzf -`) || strings.Contains(extract[6], "*.part") ||
+		extract[8] != destination || !slices.Equal(extract[9:], guest.chunks) {
+		t.Fatalf("extraction must enumerate the written chunks in order without listing staging: %q", extract)
 	}
 
 	gzipReader, err := gzip.NewReader(&guest.archive)
@@ -94,7 +127,7 @@ func assertHostGitTransfer(t *testing.T, access *github.RepositoryAccess, token 
 	}
 	defer gzipReader.Close()
 	tree := tar.NewReader(gzipReader)
-	var file, gitConfig bool
+	var file, largeFile, gitConfig bool
 	for {
 		header, err := tree.Next()
 		if err == io.EOF {
@@ -113,11 +146,154 @@ func assertHostGitTransfer(t *testing.T, access *github.RepositoryAccess, token 
 		switch header.Name {
 		case "./index.txt":
 			file = string(data) == "checked out\n"
+		case "./payload":
+			largeFile = bytes.Equal(data, payload)
 		case "./.git/config":
 			gitConfig = true
 		}
 	}
-	if !file || !gitConfig {
+	if !file || !largeFile || !gitConfig {
 		t.Fatal("guest archive did not contain the checkout and Git metadata")
 	}
+}
+
+func TestHostGitCheckoutStopsOverBudget(t *testing.T) {
+	dir := t.TempDir()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	const maxKB = 64
+	cmd := hostGitCheckoutCommand(ctx, dir, filepath.Join(dir, "repo"), "", "", maxKB, "", true)
+	// Keep the writer alive after several individually permitted files have
+	// exceeded the aggregate budget. The final size check alone cannot pass.
+	cmd.Args[2] = `
+dd if=/dev/zero of=a bs=1024 count=48 2>/dev/null
+dd if=/dev/zero of=b bs=1024 count=48 2>/dev/null
+sleep 10
+`
+	if _, err := runHostGitCheckout(ctx, cancel, cmd, maxKB); !errors.Is(err, errHostGitCheckoutTooLarge) {
+		t.Fatalf("expected live checkout size limit, got %v", err)
+	}
+}
+
+func TestHostGitCheckoutLimitsPackFile(t *testing.T) {
+	dir := t.TempDir()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	const maxKB = 64
+	cmd := hostGitCheckoutCommand(ctx, dir, filepath.Join(dir, "repo"), "", "", maxKB, "", true)
+	setup, _, ok := strings.Cut(cmd.Args[2], gitNetworking)
+	if !ok {
+		t.Fatal("missing Git setup")
+	}
+	cmd.Args[2] = setup + `dd if=/dev/zero of=pack bs=1024 count=128 2>/dev/null`
+	_, err := runHostGitCheckout(ctx, cancel, cmd, maxKB)
+	stat, statErr := os.Stat(filepath.Join(dir, "pack"))
+	if err == nil || statErr != nil || stat.Size() != maxKB*1024 {
+		t.Fatalf("expected write to stop at %d KiB: file=%v statErr=%v err=%v", maxKB, stat, statErr, err)
+	}
+}
+
+func TestHostGitCheckoutIsolatesEnvironment(t *testing.T) {
+	startup := filepath.Join(t.TempDir(), "startup.sh")
+	if err := os.WriteFile(startup, []byte("exit 99\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BASH_ENV", startup)
+	t.Setenv("GATEWAY_TEST_SECRET", "do-not-inherit")
+	t.Setenv("GIT_ALLOW_PROTOCOL", "file:http")
+	t.Setenv("GIT_TERMINAL_PROMPT", "1")
+	dir := t.TempDir()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	cmd := hostGitCheckoutCommand(ctx, dir, filepath.Join(dir, "repo"), "", "", 64, "test-header", true)
+	cmd.Args[2] = `
+test -z "${GATEWAY_TEST_SECRET-}${BASH_ENV-}"
+test "$HOME" -ef .
+test "$GIT_ALLOW_PROTOCOL" = https
+test "$GIT_TERMINAL_PROMPT" = 0
+IFS= read -r header
+test "$header" = test-header
+`
+	if _, err := runHostGitCheckout(ctx, cancel, cmd, 64); err != nil {
+		t.Fatalf("Git command inherited gateway environment or missed its allowlist: %v", err)
+	}
+}
+
+func TestHostGitCheckoutCancellationStopsGitTransport(t *testing.T) {
+	started, disconnected := make(chan struct{}), make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		<-r.Context().Done()
+		close(disconnected)
+	}))
+	defer server.Close()
+	defer server.CloseClientConnections()
+
+	dir := t.TempDir()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	cmd := hostGitCheckoutCommand(ctx, dir, filepath.Join(dir, "repo"), server.URL+"/repo.git", "main", 1024, "", true)
+	cmd.Env = append(cmd.Env, "GIT_ALLOW_PROTOCOL=http")
+	done := make(chan error, 1)
+	go func() {
+		_, err := runHostGitCheckout(ctx, cancel, cmd, 1024)
+		done <- err
+	}()
+	select {
+	case <-started:
+	case err := <-done:
+		t.Fatalf("Git exited before reaching the server: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("Git did not reach the server")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("canceled checkout succeeded")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("checkout did not return after cancellation")
+	}
+	select {
+	case <-disconnected:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Git transport survived cancellation of its shell")
+	}
+}
+
+func TestHostGitCheckoutSlotsBoundTenantAndGateway(t *testing.T) {
+	var slots hostGitCheckoutSlots
+	hold := func(tenant string) func() {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		free, err := slots.acquire(ctx, tenant)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return free
+	}
+	blocked := func(tenant string) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		defer cancel()
+		free, err := slots.acquire(ctx, tenant)
+		if err == nil {
+			free()
+		}
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("tenant %s unexpectedly acquired a slot: %v", tenant, err)
+		}
+	}
+	freeFirst := hold("first")
+	defer hold("first")()
+	blocked("first")
+
+	for i := 2; i < 8; i++ {
+		defer hold(fmt.Sprint(i))()
+	}
+	blocked("extra")
+	freeFirst()
+	defer hold("extra")()
 }

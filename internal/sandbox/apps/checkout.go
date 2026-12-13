@@ -43,7 +43,7 @@ func (s *Service) checkout(ctx context.Context, j *job, id, dir string) string {
 		if j.Pending && releaseLogsAllowed(ctx, j.Tenant) {
 			output = func(text string) { s.captureReleaseOutput(ctx, *j, id, "checkout", text) }
 		}
-		sha, err = s.Runtime.CheckoutAuthenticatedGitHubRelease(ctx, id, dir, url, ref, access, output)
+		sha, err = s.Runtime.CheckoutAuthenticatedGitHubRelease(ctx, j.Tenant, id, dir, url, ref, access, output)
 		if err != nil {
 			return "Git checkout failed. Check repository access and ref."
 		}

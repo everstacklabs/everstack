@@ -3,13 +3,16 @@ package sandbox
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -17,25 +20,89 @@ import (
 	"github.com/google/uuid"
 )
 
+const (
+	hostGitCheckoutLimit          = 8
+	hostGitCheckoutLimitPerTenant = 2
+)
+
+var errHostGitCheckoutTooLarge = errors.New("repository exceeded clone size limit")
+
+// hostGitCheckoutSlots shares the gateway disk budget between sandbox imports
+// and application releases. Waiters for a busy tenant hold no gateway slot.
+type hostGitCheckoutSlots struct {
+	mu       sync.Mutex
+	total    int
+	byTenant map[string]int
+	changed  chan struct{}
+}
+
+func (s *hostGitCheckoutSlots) acquire(ctx context.Context, tenant string) (func(), error) {
+	for {
+		s.mu.Lock()
+		if err := ctx.Err(); err != nil {
+			s.mu.Unlock()
+			return nil, err
+		}
+		if s.total < hostGitCheckoutLimit && s.byTenant[tenant] < hostGitCheckoutLimitPerTenant {
+			if s.byTenant == nil {
+				s.byTenant = make(map[string]int)
+				s.changed = make(chan struct{})
+			}
+			s.total++
+			s.byTenant[tenant]++
+			s.mu.Unlock()
+			return func() {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				s.total--
+				s.byTenant[tenant]--
+				if s.byTenant[tenant] == 0 {
+					delete(s.byTenant, tenant)
+				}
+				close(s.changed)
+				s.changed = make(chan struct{})
+			}, nil
+		}
+		changed := s.changed
+		s.mu.Unlock()
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
 // CheckoutAuthenticatedGitHubRelease fetches on the gateway. Firecracker gives
 // the sandbox login passwordless sudo, so a separate uid inside the VM cannot
 // protect an installation credential. The guest receives only the checkout.
-func (m *SandboxManager) CheckoutAuthenticatedGitHubRelease(ctx context.Context, id, dir, url, ref string, access *github.RepositoryAccess, output func(string)) (string, error) {
+func (m *SandboxManager) CheckoutAuthenticatedGitHubRelease(ctx context.Context, tenant, id, dir, url, ref string, access *github.RepositoryAccess, output func(string)) (string, error) {
 	if access == nil || !strings.EqualFold(url, "https://github.com/"+access.RepositoryName()+".git") {
 		return "", ErrGitImportFailed
 	}
-	return m.copyAuthenticatedCheckout(ctx, id, dir, url, ref, access, true, output)
+	return m.copyAuthenticatedCheckout(ctx, tenant, id, dir, url, ref, access, true, output)
 }
 
-func (m *SandboxManager) copyAuthenticatedCheckout(ctx context.Context, id, dir, url, ref string, access *github.RepositoryAccess, release bool, output func(string)) (string, error) {
+func (m *SandboxManager) copyAuthenticatedCheckout(ctx context.Context, tenant, id, dir, url, ref string, access *github.RepositoryAccess, release bool, output func(string)) (string, error) {
 	if !SupportsGuestGitCheckout(m.BackendName()) {
 		return "", ErrUnsupportedBackend
 	}
-	if access == nil {
+	if tenant == "" || access == nil {
 		return "", ErrGitImportFailed
 	}
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
+	freeSlot, err := m.hostGitCheckouts.acquire(ctx, tenant)
+	if err != nil {
+		return "", ErrGitImportFailed
+	}
+	defer freeSlot()
+
+	maxKB := gitMaxRepoKB()
+	info, err := access.Repository(ctx)
+	if err != nil || int64(info.Size) > maxKB {
+		return "", ErrGitImportFailed
+	}
 	tmp, err := os.MkdirTemp("", "evs-git-checkout-")
 	if err != nil {
 		return "", ErrGitImportFailed
@@ -43,31 +110,20 @@ func (m *SandboxManager) copyAuthenticatedCheckout(ctx context.Context, id, dir,
 	defer os.RemoveAll(tmp)
 
 	repo := filepath.Join(tmp, "repo")
-	maxKB := int64(envInt("EVS_SANDBOX_GIT_MAX_REPO_MB", 500)) * 1024
-	script := gitCloneScript + gitCloneSizeMonitor + `
-checkout_with_size_limit "$1" "$4" clone_repo "$1" "$2" "$3"
-git -C "$1" rev-parse HEAD`
-	if release {
-		script = gitFetch + gitCloneSizeMonitor + `
-mkdir -- "$1"
-cd "$1"
-checkout_with_size_limit "$1" "$4" fetch_release "$2" "$3"
-git rev-parse HEAD`
-	}
-	cmd := exec.CommandContext(ctx, "bash", "-ec", gitNetworking+script, "git-source", repo, url, ref, strconv.FormatInt(maxKB, 10))
-	cmd.Dir = tmp
-	cmd.Env = append(os.Environ(), "EVS_GIT_HTTP_HEADER="+access.HTTPHeader())
-	// Give the supervisor time to signal Git's process group on cancellation.
-	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
-	cmd.WaitDelay = 5 * time.Second
+	fetchCtx, cancelFetch := context.WithCancel(ctx)
+	defer cancelFetch()
+	cmd := hostGitCheckoutCommand(fetchCtx, tmp, repo, url, ref, maxKB, access.HTTPHeader(), release)
 	var stderr gitCheckoutTail
 	if output != nil {
 		cmd.Stderr = &stderr
 	}
-	stdout, err := cmd.Output()
+	stdout, err := runHostGitCheckout(fetchCtx, cancelFetch, cmd, maxKB)
 	// Child diagnostics can reflect the credential. Scrub the exact token
 	// and derived Basic header before diagnostics can leave this method.
 	if output != nil {
+		if errors.Is(err, errHostGitCheckoutTooLarge) {
+			output(errHostGitCheckoutTooLarge.Error())
+		}
 		output(access.Redact(stderr.String()))
 	}
 	if err != nil {
@@ -77,13 +133,100 @@ git rev-parse HEAD`
 	if err != nil {
 		return "", err
 	}
-	if size, err := directorySizeBytes(repo); err != nil || size > maxKB*1024 {
-		return "", ErrGitImportFailed
-	}
 	if err := m.copyGitCheckout(ctx, id, dir, repo, release); err != nil {
 		return "", ErrGitImportFailed
 	}
 	return sha, nil
+}
+
+func hostGitCheckoutCommand(ctx context.Context, tmp, repo, url, ref string, maxKB int64, header string, release bool) *exec.Cmd {
+	// Cap individual pack and worktree files in KiB. The directory monitor
+	// also accounts for growth spread across multiple files.
+	const setup = `
+ulimit -f "$4"
+IFS= read -r EVS_GIT_HTTP_HEADER
+`
+	script := gitCloneScript + `
+clone_repo "$1" "$2" "$3"
+git -C "$1" rev-parse HEAD`
+	if release {
+		script = gitFetch + `
+mkdir -- "$1"
+cd "$1"
+fetch_release "$2" "$3"
+git rev-parse HEAD`
+	}
+	cmd := exec.CommandContext(ctx, "/bin/bash", "-ec", setup+gitNetworking+script, "git-source", repo, url, ref, strconv.FormatInt(maxKB, 10))
+	cmd.Dir = tmp
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + tmp, "LANG=C", "GIT_ALLOW_PROTOCOL=https", "GIT_TERMINAL_PROMPT=0"}
+	cmd.Stdin = strings.NewReader(header + "\n")
+	// Leave Bash job control off so the shell and Git share one process group.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		if err == syscall.ESRCH {
+			return os.ErrProcessDone
+		}
+		return err
+	}
+	cmd.WaitDelay = time.Second
+	return cmd
+}
+
+func runHostGitCheckout(ctx context.Context, cancel context.CancelFunc, cmd *exec.Cmd, maxKB int64) ([]byte, error) {
+	var stdout bytes.Buffer
+	cmd.Stdout = &stdout
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	ticker := time.NewTicker(200 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case err := <-done:
+			if err != nil {
+				return nil, err
+			}
+			return stdout.Bytes(), checkHostGitCheckoutSize(ctx, cmd.Dir, maxKB*1024)
+		case <-ctx.Done():
+			<-done
+			return nil, ctx.Err()
+		case <-ticker.C:
+			if err := checkHostGitCheckoutSize(ctx, cmd.Dir, maxKB*1024); err != nil {
+				cancel()
+				<-done
+				return nil, err
+			}
+		}
+	}
+}
+
+func checkHostGitCheckoutSize(ctx context.Context, dir string, remaining int64) error {
+	return filepath.WalkDir(dir, func(_ string, entry fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err == nil {
+			var info fs.FileInfo
+			info, err = entry.Info()
+			if err == nil {
+				// Count filesystem allocation as well as logical bytes, including
+				// directories and small files that round up to full disk blocks.
+				remaining -= max(info.Size(), info.Sys().(*syscall.Stat_t).Blocks*512)
+				if remaining < 0 {
+					return errHostGitCheckoutTooLarge
+				}
+			}
+		}
+		if errors.Is(err, fs.ErrNotExist) {
+			// Git may rename a temporary pack while it is being measured.
+			return nil
+		}
+		return err
+	})
 }
 
 func (m *SandboxManager) copyGitCheckout(ctx context.Context, id, dir, repo string, replace bool) error {
@@ -111,6 +254,7 @@ func (m *SandboxManager) copyGitCheckout(ctx context.Context, id, dir, repo stri
 	tarCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	tar := exec.CommandContext(tarCtx, "tar", "-czf", "-", "-C", repo, ".")
+	tar.Env = []string{"PATH=/usr/bin:/bin", "LANG=C"}
 	stream, err := tar.StdoutPipe()
 	if err != nil {
 		return err
@@ -119,6 +263,7 @@ func (m *SandboxManager) copyGitCheckout(ctx context.Context, id, dir, repo stri
 		return err
 	}
 	buf := make([]byte, chunkSize)
+	args := []string{dir}
 	for i := 0; ; i++ {
 		n, readErr := io.ReadFull(stream, buf)
 		if n > 0 {
@@ -128,6 +273,7 @@ func (m *SandboxManager) copyGitCheckout(ctx context.Context, id, dir, repo stri
 				_ = tar.Wait()
 				return err
 			}
+			args = append(args, path)
 		}
 		if readErr != nil {
 			if readErr != io.EOF && readErr != io.ErrUnexpectedEOF {
@@ -141,23 +287,24 @@ func (m *SandboxManager) copyGitCheckout(ctx context.Context, id, dir, repo stri
 	if err := tar.Wait(); err != nil {
 		return err
 	}
-	install := `mv -T -- "$tmp" "$2"`
-	if replace {
-		install = `rm -rf -- "$2"
-mv -T -- "$tmp" "$2"`
-	} else {
-		install = `mv -nT -- "$tmp" "$2"
+	install := `mv -nT -- "$tmp" "$dir"
 test ! -d "$tmp"`
+	if replace {
+		install = `rm -rf -- "$dir"
+mv -T -- "$tmp" "$dir"`
 	}
-	return execQuiet(ctx, "runuser", "-u", "sandbox", "--", "/bin/bash", "-euc", `
+	command := []string{"runuser", "-u", "sandbox", "--", "/bin/bash", "-euc", `
 set -o pipefail
 export LC_ALL=C
-parent=$(dirname -- "$2")
+dir=$1
+shift
+parent=$(dirname -- "$dir")
 mkdir -p -- "$parent"
 tmp=$(mktemp -d "$parent/.checkout.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
-cat -- "$1"/*.part | tar -xzf - -C "$tmp" --no-same-owner --no-same-permissions
-`+install, "git-tree", staging, dir)
+cat -- "$@" | tar -xzf - -C "$tmp" --no-same-owner --no-same-permissions
+` + install, "git-tree"}
+	return execQuiet(ctx, append(command, args...)...)
 }
 
 // gitCheckoutTail drains Git's diagnostics while retaining a bounded tail.

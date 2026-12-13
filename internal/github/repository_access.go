@@ -124,19 +124,18 @@ type CommitDetails struct {
 
 func (r *RepositoryAccess) Commit(ctx context.Context, sha string) (CommitDetails, error) {
 	var result struct {
-		Commit struct {
-			Message string `json:"message"`
-			Author  struct {
-				Name string `json:"name"`
-			} `json:"author"`
-		} `json:"commit"`
+		Message string `json:"message"`
+		Author  struct {
+			Name string `json:"name"`
+		} `json:"author"`
 	}
-	if err := r.app.repositoryRequest(ctx, http.MethodGet, "/repos/"+r.repo.FullName+"/commits/"+sha, r.token, nil, http.StatusOK, &result); err != nil {
+	// The Git data endpoint returns the commit object without file patches.
+	if err := r.app.repositoryRequest(ctx, http.MethodGet, "/repos/"+r.repo.FullName+"/git/commits/"+sha, r.token, nil, http.StatusOK, &result); err != nil {
 		return CommitDetails{}, err
 	}
 	return CommitDetails{
-		Message: r.Redact(result.Commit.Message),
-		Author:  r.Redact(result.Commit.Author.Name),
+		Message: r.Redact(result.Message),
+		Author:  r.Redact(result.Author.Name),
 	}, nil
 }
 

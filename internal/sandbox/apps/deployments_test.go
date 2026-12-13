@@ -43,13 +43,13 @@ func TestPGPrivateDeploymentMetadataAndSecretHandling(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"token": token, "expires_at": time.Now().Add(time.Hour),
 				"repositories": []github.Repository{{FullName: "example/app"}},
 				"permissions":  map[string]string{"contents": "read", "metadata": "read"}})
-		case r.Method == http.MethodGet && r.URL.Path == "/repos/example/app/commits/"+sha:
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/example/app/git/commits/"+sha:
 			if r.Header.Get("Authorization") != "Bearer "+token {
 				t.Error("commit lookup did not use the scoped credential")
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"commit": map[string]any{
+			_ = json.NewEncoder(w).Encode(map[string]any{
 				"message": subject + "🌱\n\nCommit body", "author": map[string]string{"name": "Release author"},
-			}})
+			})
 		case r.Method == http.MethodDelete && r.URL.Path == "/installation/token":
 			revocations.Add(1)
 			w.WriteHeader(http.StatusNoContent)

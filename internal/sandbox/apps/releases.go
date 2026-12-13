@@ -13,13 +13,14 @@ import (
 	"github.com/everstacklabs/everstack/internal/github"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/google/uuid"
+	"github.com/lib/pq"
 )
 
 type Runtime interface {
 	RequireSandboxBilling(string) error
 	ExecBySandboxID(context.Context, string, sandbox.ExecRequest) (*sandbox.ExecResult, error)
 	ObserveExec(context.Context, string, string, sandbox.ExecRequest) (*sandbox.ExecResult, error)
-	CheckoutAuthenticatedGitHubRelease(ctx context.Context, sandboxID, dir, url, ref string, access *github.RepositoryAccess, output func(string)) (string, error)
+	CheckoutAuthenticatedGitHubRelease(ctx context.Context, tenantID, sandboxID, dir, url, ref string, access *github.RepositoryAccess, output func(string)) (string, error)
 	ReleaseOutputRedactor(context.Context, string, string) func(string) string
 	ConcurrentSandboxLimit(string) int
 	ConcurrencyScope(context.Context, string) sandbox.TenantScope
@@ -170,19 +171,20 @@ type job struct {
 
 // Claims are persisted, so a crashed gateway can lose its lease without
 // preventing another replica from completing the rollout.
-func (s *Service) claim(ctx context.Context) (job, error) {
+func (s *Service) claim(ctx context.Context, busyTenants ...string) (job, error) {
 	var j job
 	var raw []byte
 	j.Lease = uuid.NewString()
 	err := s.DB.QueryRowContext(ctx, `WITH candidate AS (
  SELECT a.label FROM sandbox_apps a JOIN sandbox_instances s ON `+sameApp+`
  WHERE (a.pending_release IS NOT NULL OR a.active_release IS NOT NULL)
- AND ($2::text='' OR a.tenant_id=$2) AND a.next_check<=now() AND (a.lease_until IS NULL OR a.lease_until<now()) AND s.desired_state='running'
+ AND ($2::text='' OR a.tenant_id=$2) AND a.tenant_id <> ALL(COALESCE($3::text[], '{}'))
+ AND a.next_check<=now() AND (a.lease_until IS NULL OR a.lease_until<now()) AND s.desired_state='running'
  AND COALESCE(s.config->>'network_mode','') IN ('','allow','whitelist')
  ORDER BY a.next_check LIMIT 1 FOR UPDATE OF a SKIP LOCKED)
  UPDATE sandbox_apps a SET lease=$1,lease_until=now()+interval '7 minutes'
  FROM candidate c,sandbox_app_releases r WHERE a.label=c.label AND r.id=COALESCE(a.pending_release,a.active_release)
- RETURNING a.label,a.tenant_id,a.sandbox_id,r.id,r.spec,r.commit_sha,a.pending_release IS NOT NULL`, j.Lease, s.CanaryTenant).Scan(&j.Label, &j.Tenant, &j.ID, &j.Key, &raw, &j.Commit, &j.Pending)
+ RETURNING a.label,a.tenant_id,a.sandbox_id,r.id,r.spec,r.commit_sha,a.pending_release IS NOT NULL`, j.Lease, s.CanaryTenant, pq.Array(busyTenants)).Scan(&j.Label, &j.Tenant, &j.ID, &j.Key, &raw, &j.Commit, &j.Pending)
 	if err == nil {
 		err = json.Unmarshal(raw, &j.Config)
 	}
@@ -259,29 +261,56 @@ func (s *Service) promote(ctx context.Context, j job, run string) error {
 	return nil
 }
 
+const (
+	gatewayAppJobLimit = 8
+	tenantAppJobLimit  = 2
+)
+
 func (s *Service) Run(ctx context.Context) {
 	go s.renew(ctx)
 	go s.monitor(ctx)
 	go s.follow(ctx)
+	s.runJobs(ctx)
+}
+
+func (s *Service) runJobs(ctx context.Context) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
-	slots := make(chan struct{}, 8)
+	completed := make(chan string, gatewayAppJobLimit)
+	active := 0
+	byTenant := make(map[string]int)
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+		case tenant := <-completed:
+			active--
+			byTenant[tenant]--
+			if byTenant[tenant] == 0 {
+				delete(byTenant, tenant)
+			}
 		}
-		for len(slots) < cap(slots) {
-			j, err := s.claim(ctx)
+		for ctx.Err() == nil && active < gatewayAppJobLimit {
+			var busyTenants []string
+			for tenant, count := range byTenant {
+				if count >= tenantAppJobLimit {
+					busyTenants = append(busyTenants, tenant)
+				}
+			}
+			j, err := s.claim(ctx, busyTenants...)
 			if err != nil {
 				if !errors.Is(err, sql.ErrNoRows) && ctx.Err() == nil {
 					logError("claim", err)
 				}
 				break
 			}
-			slots <- struct{}{}
-			go func() { defer func() { <-slots }(); s.process(ctx, j) }()
+			active++
+			byTenant[j.Tenant]++
+			go func() {
+				defer func() { completed <- j.Tenant }()
+				s.process(ctx, j)
+			}()
 		}
 	}
 }

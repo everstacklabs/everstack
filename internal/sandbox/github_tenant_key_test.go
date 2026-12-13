@@ -185,6 +185,40 @@ func TestSandboxGitRepositoryScopesTenantAndCredentials(t *testing.T) {
 		assertHostGitTransfer(t, access, token)
 	})
 
+	t.Run("Firecracker preflight and cleanup", func(t *testing.T) {
+		dir := t.TempDir()
+		t.Setenv("TMPDIR", dir)
+		t.Setenv("EVS_SANDBOX_GIT_MAX_REPO_MB", "1")
+		guest := &gitTreeGuest{t: t, token: token}
+		runtime := &SandboxManager{backend: guest}
+		sizeLookup.Store(true)
+		defer sizeLookup.Store(false)
+		var output []string
+		record := func(line string) { output = append(output, line) }
+		if _, err := runtime.CheckoutAuthenticatedGitHubRelease(t.Context(), "inst-a", "id", "/workspace/release", url, "main", access, record); !errors.Is(err, ErrGitImportFailed) {
+			t.Fatalf("oversize preflight: %v", err)
+		}
+		if len(output) != 0 || len(guest.requests) != 0 {
+			t.Fatal("oversize repository reached checkout or guest transfer")
+		}
+
+		// Permit the metadata lookup and force a fetch failure after git init.
+		// Plain HTTP must be refused by Git before reaching the test server.
+		t.Setenv("EVS_SANDBOX_GIT_MAX_REPO_MB", "3")
+		if _, err := runtime.copyAuthenticatedCheckout(t.Context(), "inst-a", "id", "/workspace/release", server.URL+"/source.git", "main", access, true, record); !errors.Is(err, ErrGitImportFailed) {
+			t.Fatalf("disallowed transport: %v", err)
+		}
+		if !strings.Contains(strings.Join(output, "\n"), "transport 'http' not allowed") {
+			t.Fatalf("expected Git to forbid plain HTTP: %q", output)
+		}
+		if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+			t.Fatalf("partial checkout survived the failure: %v %v", entries, err)
+		}
+		if len(guest.requests) != 0 {
+			t.Fatal("failed checkout reached guest transfer")
+		}
+	})
+
 	t.Run("Docker size preflight", func(t *testing.T) {
 		t.Setenv("EVS_SANDBOX_GIT_MAX_REPO_MB", "1")
 		m.backend = &gitImportGuardBackend{name: "docker"}

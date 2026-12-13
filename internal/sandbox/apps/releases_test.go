@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/everstacklabs/everstack/internal/github"
 	"github.com/everstacklabs/everstack/internal/lib/pgscratch"
@@ -46,7 +47,7 @@ func (g *guest) ConcurrentSandboxLimit(string) int { return 10 }
 func (g *guest) ConcurrencyScope(context.Context, string) sandbox.TenantScope {
 	return sandbox.SingleTenantScope("t")
 }
-func (g *guest) CheckoutAuthenticatedGitHubRelease(_ context.Context, _, _, _, _ string, access *github.RepositoryAccess, _ func(string)) (string, error) {
+func (g *guest) CheckoutAuthenticatedGitHubRelease(_ context.Context, _, _, _, _, _ string, access *github.RepositoryAccess, _ func(string)) (string, error) {
 	if access == nil {
 		return "", errors.New("missing checkout credentials")
 	}
@@ -134,6 +135,80 @@ func cycle(t *testing.T, s *Service) Deployment {
 func deployment() Request {
 	return Request{Port: 3000, Public: true, KeepRunning: true, HealthPath: "/ready", Source: &Source{Repo: "https://github.com/example/app", Build: "npm ci", Start: "npm start", Ref: "main"}}
 }
+
+type blockingDeployments struct {
+	*guest
+	ctx     context.Context
+	started chan string
+	unblock chan struct{}
+}
+
+func (g *blockingDeployments) RequireSandboxBilling(tenant string) error {
+	g.started <- tenant
+	if tenant == "tenant-0" {
+		select {
+		case <-g.ctx.Done():
+		case <-g.unblock:
+		}
+	} else {
+		<-g.ctx.Done()
+	}
+	return errors.New("test deployment finished")
+}
+
+func TestPGDeploymentJobsBoundTenantAndGateway(t *testing.T) {
+	s, g := setup(t)
+	pgscratch.MustExec(t, s.DB, `INSERT INTO sandbox_instances(id,session_id,tenant_id,backend,image)
+ SELECT 'box-'||tenant||'-'||item,'apps','tenant-'||tenant,'firecracker-agent','img'
+ FROM generate_series(0,4) tenant CROSS JOIN generate_series(0,2) item`,
+		`INSERT INTO sandbox_apps(sandbox_id,tenant_id,incarnation,run_id,label,port,health_path,keep_running,published,revision,pending_release,next_check)
+ SELECT id,tenant_id,workspace_incarnation,workspace_run_id,'label-'||id,3000,'/',false,false,1,'release-'||id,
+   now()-interval '1 minute'+row_number() OVER (ORDER BY id)*interval '1 second'
+ FROM sandbox_instances WHERE id LIKE 'box-%'`,
+		`INSERT INTO sandbox_app_releases(id,app_label,spec,state)
+ SELECT pending_release,label,'{}','queued' FROM sandbox_apps`)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	runtime := &blockingDeployments{guest: g, ctx: ctx, started: make(chan string, 15), unblock: make(chan struct{})}
+	s.Runtime = runtime
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		s.runJobs(ctx)
+	}()
+	defer func() { cancel(); <-stopped }()
+	readStart := func() string {
+		t.Helper()
+		select {
+		case tenant := <-runtime.started:
+			return tenant
+		case <-time.After(5 * time.Second):
+			t.Fatal("expected a deployment job to start")
+			return ""
+		}
+	}
+
+	counts := make(map[string]int)
+	for range 8 {
+		counts[readStart()]++
+	}
+	for i := range 4 {
+		tenant := fmt.Sprintf("tenant-%d", i)
+		if counts[tenant] != 2 {
+			t.Fatalf("expected two jobs per tenant with queued work: %v", counts)
+		}
+	}
+	select {
+	case tenant := <-runtime.started:
+		t.Fatalf("gateway started a ninth job for %s", tenant)
+	case <-time.After(250 * time.Millisecond):
+	}
+	runtime.unblock <- struct{}{}
+	if tenant := readStart(); tenant != "tenant-0" {
+		t.Fatalf("expected oldest waiting tenant to resume, got %s", tenant)
+	}
+}
+
 func TestPGCanaryScope(t *testing.T) {
 	s, _ := setup(t)
 	ctx := t.Context()
