@@ -100,6 +100,12 @@ const relative = (timestamp?: { seconds: bigint }) => {
 };
 const errorMessage = (e: unknown) =>
   e instanceof Error ? e.message : "The request failed. Please try again.";
+/**
+ * The gateway masks a key as its prefix, a long run of asterisks and the last
+ * four characters. Show the run as four dots so the key reads at a glance.
+ */
+export const keyPreview = (masked: string) => masked.replace(/\*{4,}/g, "••••")
+
 const keyTypeLabel = (type: ApiKeyType) =>
   type === ApiKeyType.ORG ? "Service account" : "User account";
 
@@ -330,7 +336,7 @@ export function ApiKeysPage({
               {key.name}
             </button>
             <div className="h-4 truncate text-xs leading-4 text-brand-main-400">
-              <span className="font-mono">{key.sensitiveId}</span>
+              <span className="font-mono">{keyPreview(key.sensitiveId)}</span>
               {" · "}
               {keyTypeLabel(key.type)}
             </div>
@@ -707,7 +713,7 @@ export function ApiKeysPage({
               <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-4 py-4">
                 <div>
                   <SheetDescription className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-brand-main-200">
-                    <span className="font-mono">{selectedKey.sensitiveId}</span>
+                    <span className="font-mono">{keyPreview(selectedKey.sensitiveId)}</span>
                     <span aria-hidden>·</span>
                     <span>{keyTypeLabel(selectedKey.type)}</span>
                     {selectedKey.createdAt && (

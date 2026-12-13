@@ -284,11 +284,14 @@ html[data-theme='light'] {
   --es-row-menu-focus: var(--es-focus);
   --es-info-tip-focus: var(--es-focus);
 
-  --es-vault-profile-border: var(--color-brand-main-200);
+  /* Selected choices read like the segmented tabs: a pressed fill and a
+     strong hairline, never a solid ink block. */
+  --es-vault-profile-border: color-mix(in srgb, var(--color-brand-main-50) 28%, transparent);
   --es-vault-profile-bg: var(--es-press);
   --es-vault-profile-mark: var(--color-brand-main-50);
-  --es-vault-choice-bg: var(--color-brand-main-50);
-  --es-vault-choice-fg: var(--color-brand-main-950);
+  --es-vault-choice-bg: var(--es-press);
+  --es-vault-choice-fg: var(--color-brand-main-50);
+  --es-vault-choice-ring: var(--es-edge-strong);
 
   --es-plan-highlight-border: var(--color-brand-main-200);
   --es-plan-highlight-bg: var(--es-hover);
