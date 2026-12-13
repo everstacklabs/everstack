@@ -138,7 +138,8 @@ export function relativeChange(
   return `${delta < 0.1 ? '<0.1' : Number(delta.toFixed(1))}% ${b < a ? lower : higher}`
 }
 export function costText(n: number) {
-  if (n <= 0) return 'Unavailable'
+  if (!Number.isFinite(n) || n < 0) return 'Unavailable'
+  if (n === 0) return '$0.00'
   if (n < 0.000001) return '<$0.000001'
   return new Intl.NumberFormat('en-US', {
     style: 'currency',

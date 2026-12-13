@@ -8,6 +8,23 @@ import { InferenceEstimate } from './inference-estimate'
 afterEach(cleanup)
 
 describe('InferenceEstimate', () => {
+  it('keeps a signed summary when the transport omits call details', () => {
+    const receipt = create(InferenceReceiptSchema, {
+      estimatedUsd: 0.013, knownSubtotalUsd: 0.013, callCount: 28,
+    })
+    render(<InferenceEstimate receipt={receipt} label="Grading" />)
+    expect(screen.getByText(/Grading estimate.*\$0.01300/)).toBeTruthy()
+    expect(screen.getByText(/28 calls/)).toBeTruthy()
+  })
+  it('keeps unavailable answers distinct from confirmed zero and legacy cost', () => {
+    const { rerender } = render(<InferenceEstimate label="Answer" legacyAmount={0} />)
+    expect(screen.getByText('Answer estimate unavailable')).toBeTruthy()
+    rerender(<InferenceEstimate label="Answer" legacyAmount={0.02} />)
+    expect(screen.getByText(/Answer estimate.*\$0.02000/)).toBeTruthy()
+    const receipt = create(InferenceReceiptSchema, { estimatedUsd: 0, callCount: 1 })
+    rerender(<InferenceEstimate label="Answer" receipt={receipt} legacyAmount={0.02} />)
+    expect(screen.getByText(/Answer estimate.*\$0.00000/)).toBeTruthy()
+  })
   it('leaves the total unavailable when a rate is missing', () => {
     const receipt = create(InferenceReceiptSchema, {
       knownSubtotalUsd: 0.00127, unpricedCalls: 1, cacheWrite1hTokens: 4,
