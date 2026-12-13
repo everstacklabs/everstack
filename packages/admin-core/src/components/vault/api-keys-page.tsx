@@ -79,7 +79,7 @@ const money = (micros: bigint | undefined) =>
   new Intl.NumberFormat(undefined, {
     style: "currency",
     currency: "USD",
-    maximumFractionDigits: 4,
+    maximumFractionDigits: 6,
   }).format(Number(micros ?? 0n) / 1_000_000);
 const date = (timestamp?: { seconds: bigint }) =>
   timestamp
@@ -800,6 +800,7 @@ export function ApiKeysPage({
                     organizationId={organizationId}
                     canManage={canManage}
                     available={spend.data?.apiKeyLimitsAvailable === true}
+                    organizationEnforced={keys.data?.organizationSpendLimitsEnforced}
                     loaded={Boolean(
                       spend.data &&
                       limits.data &&
@@ -1093,12 +1094,14 @@ function KeySpend({
   month,
   limits,
   source = "cloud",
-  pendingToday = 0n,
-  pendingMonth = 0n,
+  organizationEnforced,
+  pendingToday = today?.pendingMicros ?? 0n,
+  pendingMonth = month?.pendingMicros ?? 0n,
 }: {
   apiKey: ApiKey;
   billing: Pick<BillingClient, "setSpendLimit" | "deleteSpendLimit">;
   source?: "cloud" | "local";
+  organizationEnforced?: boolean;
   pendingToday?: bigint;
   pendingMonth?: bigint;
   organizationId: string;
@@ -1153,7 +1156,7 @@ function KeySpend({
               {(month?.outputTokens ?? 0n).toLocaleString()} output tokens
             </span>
           </div>
-          {source === "local" && (
+          {(source === "local" || pendingToday > 0n || pendingMonth > 0n) && (
             <p className={muted}>
               Pending estimates: {money(pendingToday)} today,{" "}
               {money(pendingMonth)} this month. Pending requests count toward
@@ -1171,6 +1174,15 @@ function KeySpend({
             limit is enabled. Already running requests and metering delays can
             increase the final total beyond the limit.
           </p>
+          {source === "cloud" && (
+            <p className={muted}>
+              {organizationEnforced === true
+                ? "Organization limits can block new inference on this gateway."
+                : organizationEnforced === false
+                  ? "Organization limits are monitored on this gateway. Blocking limits on individual API keys still apply."
+                  : "Organization enforcement status is unavailable for this gateway."}
+            </p>
+          )}
         </>
       ) : (
         <p
@@ -1195,6 +1207,7 @@ function KeySpend({
             const blocking =
               limit.enabled && limit.actionOnExceed === SpendLimitAction.BLOCK;
             const exhausted = loaded && blocking && used >= limit.limitAmount;
+            const reserved = exhausted && Number(window?.spentMicros ?? 0n) / 1_000_000 < limit.limitAmount;
             const ratio =
               limit.limitAmount > 0 ? Math.min(1, used / limit.limitAmount) : 1;
             return (
@@ -1285,7 +1298,9 @@ function KeySpend({
                     <div className="flex items-center justify-between gap-2 text-xs">
                       {exhausted ? (
                         <p className="font-medium text-danger">
-                          Exhausted. New inference requests are blocked.
+                          {reserved
+                            ? "Pending requests have reserved the remaining budget. New requests are blocked until usage settles or the limit resets."
+                            : "Exhausted. New inference requests are blocked."}
                         </p>
                       ) : (
                         <span className="text-brand-main-200">

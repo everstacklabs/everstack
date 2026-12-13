@@ -16,6 +16,20 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
+// Match gateway.meterFor and leave mode unknown on an older or unmetered
+// deployment. A billing service process cannot infer this gateway's flag.
+func (s *Server) organizationBudgetMode() *bool {
+	if s == nil || s.ctx == nil {
+		return nil
+	}
+	shared, _ := s.ctx.Value(contextkeys.SharedGatewayMode).(bool)
+	db, _ := s.ctx.Value(contextkeys.BillingDB).(*sqlx.DB)
+	if !shared || db == nil {
+		return nil
+	}
+	return proto.Bool(billingmeter.SpendLimitEnforced())
+}
+
 func (s *Server) localMeter() *billingmeter.LocalKeyMeter {
 	if s == nil || s.ctx == nil || enterprise.ManagedGateway() {
 		return nil
