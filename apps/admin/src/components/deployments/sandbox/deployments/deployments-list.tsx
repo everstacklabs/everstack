@@ -4,6 +4,7 @@
  * long it took. The release serving traffic is marked Current. The
  * sentence underneath says what the application is doing right now.
  */
+import { Rocket, Search } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { RelativeTime } from '@everstack/admin-core'
 import { Button } from '@everstack/ui/components'
@@ -218,7 +219,7 @@ export function DeploymentsList({
 
   if (capabilities.data && !capabilities.data.enabled) {
     return (
-      <ListEmpty icon="lucide:rocket" title="Deployments are not available here">
+      <ListEmpty icon={Rocket} title="Deployments are not available here">
         Application hosting is not turned on for this gateway.
       </ListEmpty>
     )
@@ -239,7 +240,7 @@ export function DeploymentsList({
 
   if (releases.length === 0) {
     return (
-      <ListEmpty icon="lucide:rocket" title="No deployments yet" action={newAction}>
+      <ListEmpty icon={Rocket} title="No deployments yet" action={newAction}>
         Deploy a GitHub repository, a command in this sandbox's workspace, or a port that is already listening. Every
         deployment is kept here, with the release that is serving traffic marked.
       </ListEmpty>
@@ -343,7 +344,7 @@ export function DeploymentsList({
       <div className="min-h-0 flex-1 overflow-hidden">
         {rows.length === 0 ? (
           <ListEmpty
-            icon="lucide:search"
+            icon={Search}
             title="No deployment matches"
             action={
               <Button variant="outline" onClick={onClear}>

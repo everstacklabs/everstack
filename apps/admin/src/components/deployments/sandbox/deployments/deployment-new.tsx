@@ -7,6 +7,7 @@
  *
  * Nothing is sent until Deploy.
  */
+import { Lock, Rocket, Search } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { ui } from '@everstack/ui'
 import { Button } from '@everstack/ui/components'
@@ -75,7 +76,7 @@ export function DeploymentNew({
 
   if (capabilities.data && !capabilities.data.enabled) {
     return (
-      <ListEmpty icon="lucide:rocket" title="Deployments are not available here">
+      <ListEmpty icon={Rocket} title="Deployments are not available here">
         Application hosting is not turned on for this gateway.
       </ListEmpty>
     )
@@ -91,14 +92,14 @@ export function DeploymentNew({
   }
   if (!canEdit) {
     return (
-      <ListEmpty icon="lucide:lock" title="Your role can't deploy">
+      <ListEmpty icon={Lock} title="Your role can't deploy">
         Deploying needs a role that can edit resources. Ask an admin of this workspace.
       </ListEmpty>
     )
   }
   if (wanted && !named.release) {
     return (
-      <ListEmpty icon="lucide:search" title="That deployment is not in this sandbox's history" action={<Button variant="outline" onClick={onCancel}>All deployments</Button>}>
+      <ListEmpty icon={Search} title="That deployment is not in this sandbox's history" action={<Button variant="outline" onClick={onCancel}>All deployments</Button>}>
         It may belong to another sandbox, or the application was unpublished and started again.
       </ListEmpty>
     )

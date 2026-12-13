@@ -2,6 +2,7 @@
  * The application's custom domain, as a page: the hostname, the two DNS
  * records that prove it is yours, and Verify. Disconnecting asks first.
  */
+import { Globe, Lock } from 'lucide-react'
 import { useState } from 'react'
 import { ui } from '@everstack/ui'
 import { Button } from '@everstack/ui/components'
@@ -60,14 +61,14 @@ export function DeploymentDomain({ sandboxId, onDone }: { sandboxId: string; onD
   if (!app) return <SkelRows count={3} label="Loading" lines={1} meta flush className="es-rule-b" />
   if (!canEdit) {
     return (
-      <ListEmpty icon="lucide:lock" title="Your role can't change the domain">
+      <ListEmpty icon={Lock} title="Your role can't change the domain">
         Changing the custom domain needs a role that can edit resources. Ask an admin of this workspace.
       </ListEmpty>
     )
   }
   if (!app.published || !hostOf(app.url)) {
     return (
-      <ListEmpty icon="lucide:globe" title="Deploy first, then add a domain" action={<Button variant="outline" onClick={onDone}>All deployments</Button>}>
+      <ListEmpty icon={Globe} title="Deploy first, then add a domain" action={<Button variant="outline" onClick={onDone}>All deployments</Button>}>
         A custom domain points at a published application. This sandbox has none yet.
       </ListEmpty>
     )

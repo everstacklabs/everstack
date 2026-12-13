@@ -12,7 +12,6 @@ import {
   Sparkles,
   Trash2,
   Plug,
-  FolderGit2,
   SearchX,
   Unplug,
 } from 'lucide-react'

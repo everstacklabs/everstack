@@ -4,6 +4,7 @@
  * traffic) the application's health. Redeploy and Roll back sit in the
  * page's header.
  */
+import { Search } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { RelativeTime } from '@everstack/admin-core'
 import { Button } from '@everstack/ui/components'
@@ -198,7 +199,7 @@ export function DeploymentDetail({
   if (!app || searching) return <SkelRows count={5} label="Loading deployment" lines={1} meta flush className="es-rule-b" />
   if (!release) {
     return (
-      <ListEmpty icon="lucide:search" title="That deployment is not in this sandbox's history" action={<Button variant="outline" onClick={onBack}>All deployments</Button>}>
+      <ListEmpty icon={Search} title="That deployment is not in this sandbox's history" action={<Button variant="outline" onClick={onBack}>All deployments</Button>}>
         It may belong to another sandbox, or the application was unpublished and started again.
       </ListEmpty>
     )
