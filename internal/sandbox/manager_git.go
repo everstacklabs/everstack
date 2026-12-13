@@ -21,6 +21,14 @@ import (
 // that does not advertise the git_import runner capability.
 var ErrUnsupportedBackend = fmt.Errorf("git import is not supported by this sandbox runner")
 
+func (m *SandboxManager) supportsGitImport() bool {
+	if !CapabilitiesForBackend(m.backend).Features.GitImport {
+		return false
+	}
+	backend := m.BackendName()
+	return backend == "docker" || SupportsGuestGitCheckout(backend)
+}
+
 // SetGitHubApp sets the GitHub App client for git operations (clone, pre-flight checks).
 func (m *SandboxManager) SetGitHubApp(app *github.App) {
 	m.githubApp = app
@@ -39,7 +47,7 @@ func (m *SandboxManager) dataDir() string {
 // The clone runs as uid 1000:1000 (the sandbox user) so files have correct ownership.
 // Token is passed via env var (never in URL or args). Returns the actual HEAD SHA and on-disk repo size.
 func (m *SandboxManager) cloneRepo(ctx context.Context, sandboxID, tenantID string, config SandboxConfig) (repoHostPath string, commitSHA string, repoSizeBytes int64, err error) {
-	if !CapabilitiesForBackend(m.backend).Features.GitImport {
+	if m.BackendName() != "docker" || !m.supportsGitImport() {
 		return "", "", 0, ErrUnsupportedBackend
 	}
 	if err := m.ensureDataDirWritable(); err != nil {

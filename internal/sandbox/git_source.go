@@ -113,7 +113,7 @@ func (m *SandboxManager) ValidateGitImport(ctx context.Context, tenantID string,
 	if err := validGitImport(config.GitRepoURL, config.GitBranch, config.GitInstallationID); err != nil {
 		return err
 	}
-	if config.GitRepoURL != "" && !CapabilitiesForBackend(m.backend).Features.GitImport {
+	if config.GitRepoURL != "" && !m.supportsGitImport() {
 		return ErrUnsupportedBackend
 	}
 	access, err := m.OpenGitHubRepository(ctx, tenantID, config.GitRepoURL, config.GitInstallationID)
@@ -168,6 +168,15 @@ mv -T -- "$tmp" "$dir"
 git -C "$dir" rev-parse HEAD`, dir, url, ref)
 }
 
+// execWithGitCredentialGuard is shared by caller-supplied exec and Git import.
+func (m *SandboxManager) execWithGitCredentialGuard(ctx context.Context, id string, req ExecRequest) (*ExecResult, error) {
+	_, hasGitHeader := req.Env["EVS_GIT_HTTP_HEADER"]
+	if (req.gitAccess != nil || hasGitHeader) && !SupportsGuestGitCheckout(m.BackendName()) {
+		return nil, ErrUnsupportedBackend
+	}
+	return req.ScrubGitExec(m.backend.Exec(ctx, id, req))
+}
+
 // ScrubGitExec removes credentials from the results before recording a guest
 // command or exposing its output to a caller.
 func (req ExecRequest) ScrubGitExec(result *ExecResult, err error) (*ExecResult, error) {
@@ -211,7 +220,8 @@ clone_repo() {
 }
 `
 
-func usesGuestGitImport(backend string) bool {
+// SupportsGuestGitCheckout reports which guest exec transports send the environment separately from command arguments.
+func SupportsGuestGitCheckout(backend string) bool {
 	return backend == "firecracker" || backend == "firecracker-agent"
 }
 
@@ -237,6 +247,9 @@ git -C /workspace/repo rev-parse HEAD`, url, branch, fmt.Sprint(int64(maxMB)*102
 }
 
 func (m *SandboxManager) cloneRepoInGuest(ctx context.Context, id string, config InstanceConfig) (string, error) {
+	if !SupportsGuestGitCheckout(m.BackendName()) {
+		return "", ErrUnsupportedBackend
+	}
 	url, err := GitHubCloneURL(config.GitRepoURL)
 	if err != nil {
 		return "", err
@@ -247,7 +260,7 @@ func (m *SandboxManager) cloneRepoInGuest(ctx context.Context, id string, config
 	}
 	defer access.Close(ctx)
 	req := guestGitCloneRequest(access, url, config.GitBranch, envInt("EVS_SANDBOX_GIT_MAX_REPO_MB", 500))
-	result, err := req.ScrubGitExec(m.backend.Exec(ctx, id, req))
+	result, err := m.execWithGitCredentialGuard(ctx, id, req)
 	return gitCommandResult(result, err)
 }
 

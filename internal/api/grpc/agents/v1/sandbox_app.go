@@ -95,7 +95,7 @@ func (s *Server) HandleSandboxApp(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, 400, err.Error())
 	case errors.Is(err, sandbox.ErrPrivateRepoPlan), errors.Is(err, github.ErrRepositoryAccess):
 		writeJSONError(w, http.StatusForbidden, err.Error())
-	case errors.Is(err, apps.ErrManagedDocker), errors.Is(err, apps.ErrBusy), errors.Is(err, apps.ErrUnavailable), errors.Is(err, apps.ErrChanged):
+	case errors.Is(err, apps.ErrManagedBackend), errors.Is(err, apps.ErrBusy), errors.Is(err, apps.ErrUnavailable), errors.Is(err, apps.ErrChanged):
 		writeJSONError(w, 409, err.Error())
 	case errors.Is(err, apps.ErrUnhealthy):
 		writeJSONError(w, 422, err.Error())

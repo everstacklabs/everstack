@@ -87,7 +87,7 @@ func setup(t *testing.T) (*Service, *guest) {
 		pgscratch.MustExec(t, db, string(b))
 	}
 	pgscratch.MustExec(t, db, `INSERT INTO sandbox_instances(id,session_id,tenant_id,backend,image)
- VALUES ('main','main','t','fcagent','img'), ('replica','replica','t','fcagent','img'),('other','other','x','fcagent','img')`,
+ VALUES ('main','main','t','firecracker-agent','img'), ('replica','replica','t','firecracker-agent','img'),('other','other','x','firecracker-agent','img')`,
 		`CREATE TABLE sandbox_network_activity(tenant_id text,sandbox_id text,direction text,target text,minute timestamptz,count bigint)`)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "ok") }))
 	t.Cleanup(server.Close)

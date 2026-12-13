@@ -61,7 +61,7 @@ func (m *SandboxManager) ExecuteCreate(ctx context.Context, sandboxID string, cf
 		return nil, fmt.Errorf("%w: configured backend cannot contact assigned runner", ErrCreateOutcomeUnknown)
 	}
 	importRepo := cfg.GitRepoURL != "" && cfg.Fork == nil && cfg.Restore == nil
-	guestClone := importRepo && usesGuestGitImport(m.BackendName())
+	guestClone := importRepo && SupportsGuestGitCheckout(m.BackendName())
 	if importRepo && !guestClone {
 		cloneConfig := SandboxConfig{GitRepoURL: cfg.GitRepoURL, GitBranch: cfg.GitBranch, GitInstallationID: cfg.GitInstallationID}
 		path, sha, _, err := m.cloneRepo(ctx, sandboxID, cfg.TenantID, cloneConfig)
@@ -622,7 +622,7 @@ func (m *SandboxManager) ExecBySandboxID(ctx context.Context, sandboxID string, 
 	}
 	m.TouchActivityBySandboxID(sandboxID, "exec")
 	start := time.Now()
-	result, execErr := req.ScrubGitExec(m.backend.Exec(ctx, sandboxID, req))
+	result, execErr := m.execWithGitCredentialGuard(ctx, sandboxID, req)
 	durationMs := time.Since(start).Milliseconds()
 	cmdStr := m.execTelemetryCommand(req.Command)
 	m.recordExecHistory(inst, req, strings.Join(req.Command, " "), start, durationMs, result, execErr)

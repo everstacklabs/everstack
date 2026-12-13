@@ -22,12 +22,12 @@ import (
 )
 
 var (
-	LabelPattern     = regexp.MustCompile(`^app-[a-f0-9]{32}$`)
-	ErrUnavailable   = errors.New("a running sandbox with network access is required")
-	ErrManagedDocker = errors.New("managed deployments require a Firecracker sandbox with systemd")
-	ErrChanged       = errors.New("sandbox or deployment changed during readiness check")
-	ErrUnhealthy     = errors.New("application did not return a successful HTTP readiness response")
-	ErrInvalid       = errors.New("public must be true, port must be 1024-65535 except 8080, and health_path must be a local path")
+	LabelPattern      = regexp.MustCompile(`^app-[a-f0-9]{32}$`)
+	ErrUnavailable    = errors.New("a running sandbox with network access is required")
+	ErrManagedBackend = errors.New("managed deployments require a Firecracker sandbox with systemd")
+	ErrChanged        = errors.New("sandbox or deployment changed during readiness check")
+	ErrUnhealthy      = errors.New("application did not return a successful HTTP readiness response")
+	ErrInvalid        = errors.New("public must be true, port must be 1024-65535 except 8080, and health_path must be a local path")
 )
 
 type Service struct {
@@ -179,8 +179,8 @@ func (s *Service) Deploy(ctx context.Context, tenant, id string, req Request) (D
 		return Deployment{}, err
 	}
 	if req.Source != nil {
-		if backend == "docker" {
-			return Deployment{}, ErrManagedDocker
+		if !sandbox.SupportsGuestGitCheckout(backend) {
+			return Deployment{}, ErrManagedBackend
 		}
 		source, err := s.validateSource(ctx, tenant, d, *req.Source)
 		if err != nil {

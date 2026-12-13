@@ -1557,10 +1557,10 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 	if err := validGitImport(config.GitRepoURL, config.GitBranch, config.GitInstallationID); err != nil {
 		return nil, err
 	}
-	if config.GitRepoURL != "" && !CapabilitiesForBackend(m.backend).Features.GitImport {
+	if config.GitRepoURL != "" && !m.supportsGitImport() {
 		return nil, ErrUnsupportedBackend
 	}
-	lazyGitForSession := config.GitRepoURL != "" && !usesGuestGitImport(m.BackendName()) && m.lazyGitCloneEnabledForSession(sessionID)
+	lazyGitForSession := config.GitRepoURL != "" && !SupportsGuestGitCheckout(m.BackendName()) && m.lazyGitCloneEnabledForSession(sessionID)
 	if err := m.RequireSandboxBilling(tenantID); err != nil {
 		return nil, err
 	}
@@ -1868,7 +1868,7 @@ func (m *SandboxManager) directCreateLifecycleState() string {
 // semaphore acquisition, backend.Create, and post-create persistence. Called
 // either inline (sync GetOrCreate) or from a goroutine (GetOrCreateAsync).
 func (m *SandboxManager) finalizeCreate(ctx context.Context, placeholder *Instance, instanceConfig InstanceConfig, config SandboxConfig, sandboxID, sessionID, tenantID, image string, eagerClone bool) (*Instance, error) {
-	guestClone := eagerClone && usesGuestGitImport(m.BackendName())
+	guestClone := eagerClone && SupportsGuestGitCheckout(m.BackendName())
 	if eagerClone && !guestClone {
 		m.recordEvent(sandboxID, sessionID, tenantID, EventGitCloneStart, "Cloning git repository", map[string]interface{}{
 			"repo":           config.GitRepoURL,
@@ -2068,13 +2068,13 @@ func (m *SandboxManager) EnsureRepoReady(ctx context.Context, sessionID string) 
 	if !ok {
 		return nil, nil, fmt.Errorf("no sandbox for session %s", sessionID)
 	}
-	if strings.TrimSpace(inst.Config.GitRepoURL) == "" || usesGuestGitImport(m.BackendName()) {
+	if strings.TrimSpace(inst.Config.GitRepoURL) == "" || SupportsGuestGitCheckout(m.BackendName()) {
 		return inst, nil, nil
 	}
 	if inst.Config.RepoHostPath != "" {
 		return inst, nil, nil
 	}
-	if !CapabilitiesForBackend(m.backend).Features.GitImport {
+	if !m.supportsGitImport() {
 		return nil, nil, ErrUnsupportedBackend
 	}
 	if err := m.RequireSandboxBilling(inst.Config.TenantID); err != nil {
@@ -2246,7 +2246,7 @@ func (m *SandboxManager) Exec(ctx context.Context, sessionID string, req ExecReq
 
 	defer m.touchLastUsed(sessionID)
 	start := time.Now()
-	result, err := m.backend.Exec(execCtx, inst.ID, req)
+	result, err := m.execWithGitCredentialGuard(execCtx, inst.ID, req)
 
 	durationMs := time.Since(start).Milliseconds()
 	m.recordExecHistory(inst, req, strings.Join(req.Command, " "), start, durationMs, result, err)

@@ -169,17 +169,53 @@ func TestPGHistoryPagingAndRunningPort(t *testing.T) {
 	}
 }
 
-func TestPGManagedReleaseHealthAndDocker(t *testing.T) {
+func TestPGManagedReleaseHealthAndBackends(t *testing.T) {
 	s, g := setup(t)
 	ctx := t.Context()
-	pgscratch.MustExec(t, s.DB, `UPDATE sandbox_instances SET backend='docker' WHERE id='main'`)
-	if _, err := s.Deploy(ctx, "t", "main", deployment()); !errors.Is(err, ErrManagedDocker) {
-		t.Fatalf("expected a clear Docker rejection, got %v", err)
+	for _, backend := range []string{"docker", "kubernetes", "future-backend"} {
+		if _, err := s.DB.ExecContext(ctx, `UPDATE sandbox_instances SET backend=$1 WHERE id='main'`, backend); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Deploy(ctx, "t", "main", deployment()); !errors.Is(err, ErrManagedBackend) {
+			t.Fatalf("expected %s rejection, got %v", backend, err)
+		}
 	}
 	if len(g.commands) != 0 {
-		t.Fatal("managed deployment invoked guest commands on Docker")
+		t.Fatal("managed deployment invoked guest commands on an unsupported backend")
 	}
-	pgscratch.MustExec(t, s.DB, `UPDATE sandbox_instances SET backend='firecracker-agent' WHERE id='main'`)
+	pgscratch.MustExec(t, s.DB, `UPDATE sandbox_instances SET backend='firecracker' WHERE id='main'`,
+		`UPDATE sandbox_instances SET backend='kubernetes' WHERE id='replica'`)
+	req := deployment()
+	req.Source.Pool = []string{"replica"}
+	if _, err := s.Deploy(ctx, "t", "main", req); !errors.Is(err, ErrManagedBackend) {
+		t.Fatalf("queue accepted an unsupported replica: %v", err)
+	}
+	pgscratch.MustExec(t, s.DB, `UPDATE sandbox_instances SET backend='firecracker-agent' WHERE id='replica'`)
+	if _, err := s.Deploy(ctx, "t", "main", req); err != nil {
+		t.Fatal(err)
+	}
+	j, err := s.claim(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var run string
+	if err := s.DB.Get(&run, `SELECT workspace_run_id FROM sandbox_instances WHERE id='main'`); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"main", "replica"} {
+		if _, err := s.DB.ExecContext(ctx, `UPDATE sandbox_instances SET backend='kubernetes' WHERE id=$1`, id); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.promote(ctx, j, run); !errors.Is(err, ErrManagedBackend) {
+			t.Fatalf("promote accepted an unsupported backend for %s: %v", id, err)
+		}
+		if _, err := s.DB.ExecContext(ctx, `UPDATE sandbox_instances SET backend='firecracker-agent' WHERE id=$1`, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.finish(ctx, j, "test changed backend"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.Deploy(ctx, "t", "main", deployment()); err != nil {
 		t.Fatal(err)
 	}

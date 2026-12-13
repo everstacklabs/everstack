@@ -105,13 +105,21 @@ func (s *Service) queue(ctx context.Context, tenant, id, inc string, d Deploymen
 		return Deployment{}, err
 	}
 	defer tx.Rollback()
+	var backend string
+	if err := tx.GetContext(ctx, &backend, `SELECT s.backend FROM sandbox_instances s WHERE s.id=$1 AND `+owner+`=$2
+ AND s.workspace_incarnation=$3 FOR UPDATE OF s`, id, tenant, inc); err != nil {
+		return Deployment{}, err
+	}
+	if !sandbox.SupportsGuestGitCheckout(backend) {
+		return Deployment{}, ErrManagedBackend
+	}
 	seen := map[string]bool{id: true}
 	for _, peer := range source.Pool {
 		if seen[peer] {
 			return Deployment{}, ErrSpec
 		}
 		seen[peer] = true
-		var identity, backend string
+		var identity string
 		err = tx.QueryRowContext(ctx, `SELECT s.workspace_incarnation,s.backend FROM sandbox_instances s WHERE s.id=$1 AND `+owner+`=$2 AND s.agent_id IS NULL AND NOT s.persistent
    AND s.lifecycle_state IN ('running','sleeping') AND s.destroyed_at IS NULL
    AND COALESCE(s.config->>'network_mode','') IN ('','allow','whitelist')
@@ -120,8 +128,8 @@ func (s *Service) queue(ctx context.Context, tenant, id, inc string, d Deploymen
 		if err != nil {
 			return Deployment{}, ErrUnavailable
 		}
-		if backend == "docker" {
-			return Deployment{}, ErrManagedDocker
+		if !sandbox.SupportsGuestGitCheckout(backend) {
+			return Deployment{}, ErrManagedBackend
 		}
 		cfg.Machines = append(cfg.Machines, machine{peer, identity})
 	}
@@ -193,10 +201,13 @@ func (s *Service) promote(ctx context.Context, j job, run string) error {
 		return err
 	}
 	defer tx.Rollback()
-	var old string
-	if err = tx.GetContext(ctx, &old, `SELECT COALESCE(a.active_release,a.port_release,'') FROM sandbox_apps a JOIN sandbox_instances s ON `+sameApp+`
- WHERE a.lease=$1 AND a.pending_release=$2 AND s.workspace_run_id=$3 AND `+live+` FOR UPDATE OF a,s`, j.Lease, j.Key, run); err != nil {
+	var old, backend string
+	if err = tx.QueryRowxContext(ctx, `SELECT COALESCE(a.active_release,a.port_release,''),s.backend FROM sandbox_apps a JOIN sandbox_instances s ON `+sameApp+`
+ WHERE a.lease=$1 AND a.pending_release=$2 AND s.workspace_run_id=$3 AND `+live+` FOR UPDATE OF a,s`, j.Lease, j.Key, run).Scan(&old, &backend); err != nil {
 		return err
+	}
+	if !sandbox.SupportsGuestGitCheckout(backend) {
+		return ErrManagedBackend
 	}
 	if _, err = tx.ExecContext(ctx, `UPDATE sandbox_app_releases SET state='retired' WHERE id=$1`, old); err != nil {
 		return err
@@ -209,14 +220,16 @@ func (s *Service) promote(ctx context.Context, j job, run string) error {
 		// A build can outlast an assignment or even the sandbox itself.
 		// Lock and recheck every peer before reserving its ID for this app.
 		if i > 0 {
-			var peer string
-			if err = tx.GetContext(ctx, &peer, `SELECT s.id FROM sandbox_instances s
+			if err = tx.GetContext(ctx, &backend, `SELECT s.backend FROM sandbox_instances s
  WHERE s.id=$1 AND s.workspace_incarnation=$2 AND `+owner+`=$3
- AND s.agent_id IS NULL AND NOT s.persistent AND s.destroyed_at IS NULL AND s.backend<>'docker'
+ AND s.agent_id IS NULL AND NOT s.persistent AND s.destroyed_at IS NULL
  AND COALESCE(s.config->>'network_mode','') IN ('','allow','whitelist')
  AND NOT EXISTS (SELECT 1 FROM sandbox_apps x WHERE x.sandbox_id=s.id AND (x.published OR x.pending_release IS NOT NULL))
  FOR UPDATE OF s`, m.ID, m.Incarnation, j.Tenant); err != nil {
 				return err
+			}
+			if !sandbox.SupportsGuestGitCheckout(backend) {
+				return ErrManagedBackend
 			}
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO sandbox_app_targets(sandbox_id,release_id,incarnation,run_id,position,wanted,ready_until)

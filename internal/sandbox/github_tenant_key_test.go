@@ -170,6 +170,8 @@ type gitLoggingBackend struct {
 	fail bool
 }
 
+func (gitLoggingBackend) Name() string { return "firecracker" }
+
 func (b gitLoggingBackend) Exec(_ context.Context, _ string, req ExecRequest) (*ExecResult, error) {
 	header := req.Env["EVS_GIT_HTTP_HEADER"]
 	if b.fail {
@@ -222,5 +224,44 @@ func assertGitExecLogs(t *testing.T, req ExecRequest, token string) {
 	recorder.Close()
 	if rows := store.Rows(); len(rows) != 0 {
 		t.Fatal("authenticated checkout must not write shell log history")
+	}
+}
+
+type gitImportGuardBackend struct {
+	Backend
+	name  string
+	calls int
+}
+
+func (b *gitImportGuardBackend) Name() string { return b.name }
+
+func (b *gitImportGuardBackend) RunnerCapabilities() RunnerCapabilities {
+	return RunnerCapabilities{Features: RunnerFeatures{GitImport: true}}
+}
+
+func (b *gitImportGuardBackend) Exec(context.Context, string, ExecRequest) (*ExecResult, error) {
+	b.calls++
+	return &ExecResult{}, nil
+}
+
+func TestSandboxGitCredentialTransportAllowlist(t *testing.T) {
+	for _, backend := range []string{"firecracker", "firecracker-agent", "docker", "kubernetes", "future-backend"} {
+		t.Run(backend, func(t *testing.T) {
+			b := &gitImportGuardBackend{name: backend}
+			m := &SandboxManager{backend: b}
+			wantGuest := backend == "firecracker" || backend == "firecracker-agent"
+			_, err := m.execWithGitCredentialGuard(t.Context(), "sbx", ExecRequest{
+				Env: map[string]string{"EVS_GIT_HTTP_HEADER": "test-credential"},
+			})
+			if wantGuest && (err != nil || b.calls != 1) {
+				t.Fatalf("approved guest transport: %v, calls=%d", err, b.calls)
+			}
+			if !wantGuest && (!errors.Is(err, ErrUnsupportedBackend) || b.calls != 0) {
+				t.Fatalf("unapproved guest transport: %v, calls=%d", err, b.calls)
+			}
+			if got := m.supportsGitImport(); got != (wantGuest || backend == "docker") {
+				t.Fatalf("sandbox import availability for %q: %v", backend, got)
+			}
+		})
 	}
 }
