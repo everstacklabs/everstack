@@ -23,7 +23,7 @@ const PLATFORM_SESSIONS_KEY = ['platform-sessions']
 
 /** The label's trailing control: the same 20px box as Your stack's +. */
 const LABEL_BUTTON =
-  '-my-1 grid size-5 place-items-center rounded text-brand-main-400 outline-none hover:bg-[var(--es-hover)] hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-brand-secondary-500/50'
+  '-my-1 grid size-5 place-items-center rounded text-brand-main-400 outline-none hover:bg-[var(--es-hover)] hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]'
 
 export function ChatSessionsList() {
   const navigate = useNavigate()
@@ -147,7 +147,7 @@ function ChatMenu({ sessionId }: { sessionId: string }) {
         <button
           type="button"
           aria-label="Chat actions"
-          className="absolute right-1.5 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded text-brand-main-400 pointer-events-none opacity-0 outline-none transition-opacity [@media(hover:none)]:hidden hover:bg-[var(--es-hover)] hover:text-brand-main-50 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-brand-secondary-500/50 group-hover/chat:pointer-events-auto group-hover/chat:opacity-100 group-has-[:focus-visible]/chat:pointer-events-auto group-has-[:focus-visible]/chat:opacity-100 data-[state=open]:pointer-events-auto data-[state=open]:bg-[var(--es-hover)] data-[state=open]:opacity-100"
+          className="absolute right-1.5 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded text-brand-main-400 pointer-events-none opacity-0 outline-none transition-opacity [@media(hover:none)]:hidden hover:bg-[var(--es-hover)] hover:text-brand-main-50 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] group-hover/chat:pointer-events-auto group-hover/chat:opacity-100 group-has-[:focus-visible]/chat:pointer-events-auto group-has-[:focus-visible]/chat:opacity-100 data-[state=open]:pointer-events-auto data-[state=open]:bg-[var(--es-hover)] data-[state=open]:opacity-100"
         >
           <Iconify.Icon icon="lucide:ellipsis" className="size-4" />
         </button>

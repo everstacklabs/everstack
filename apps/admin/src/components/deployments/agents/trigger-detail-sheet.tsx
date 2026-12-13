@@ -26,7 +26,7 @@ const STATUS_COLORS: Record<string, string> = {
     'bg-success-surface-strong text-success border border-success-border',
   failed: 'bg-danger-surface-strong text-danger border border-danger-border',
   running:
-    'bg-brand-secondary-600/15 text-brand-secondary-300 border border-brand-secondary-500/25',
+    'bg-info-surface-strong text-info border border-info-border',
   pending: 'bg-warning-surface-strong text-warning border border-warning-border',
   timeout: 'bg-warning-surface-strong text-warning border border-warning-border',
   skipped:
@@ -209,11 +209,11 @@ export function TriggerDetailSheet({
               {executions.length === 0 ? (
                 <div className="flex flex-col items-center justify-center rounded border border-dashed border-brand-main-600 bg-brand-main-900/30 py-8">
                   <div className="relative mb-4">
-                    <div className="absolute inset-0 rounded-full bg-brand-secondary-500/20 blur-xl" />
-                    <div className="relative rounded border border-brand-secondary-500/30 bg-brand-secondary-600/15 p-3">
+                    <div className="absolute inset-0 rounded-full bg-brand-main-50/5 blur-xl" />
+                    <div className="relative rounded border border-[var(--es-edge)] bg-[var(--es-press)] p-3">
                       <Iconify.Icon
                         icon="heroicons:play"
-                        className="size-6 text-brand-secondary-400"
+                        className="size-6 text-brand-main-300"
                       />
                     </div>
                   </div>

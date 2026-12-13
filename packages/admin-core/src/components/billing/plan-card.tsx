@@ -51,6 +51,7 @@ export function PlanCard({
     const salesOnly = isEnterprise || (contactSales && plan.tier !== 'free')
     const meta = PLAN_META[plan.tier] ?? DEFAULT_META
     const isHighlighted = plan.highlight && !isCurrent
+    const accent = `var(--es-plan-accent, ${meta.accent})`
 
     const currentRank = PLAN_RANK[currentPlanId || ''] ?? -1
     const thisRank = PLAN_RANK[plan.tier] ?? -1

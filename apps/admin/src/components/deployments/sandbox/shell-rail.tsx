@@ -90,7 +90,7 @@ export function ShellRail({ sandboxId, sessions, open, activeId, unread, onSelec
                 <button type="button" aria-current={active ? 'true' : undefined} onClick={() => onSelect(row.id)} className={TILE_BUTTON}>
                   <span className={cn(TILE, active ? TILE_ON : TILE_OFF, unattended && 'border-dashed')}>
                     <span className="sr-only">Shell </span>{index + 1}
-                    {fresh && <span className="absolute -top-1 -right-1 size-2 rounded-full bg-brand-secondary-500 ring-2 ring-[var(--term-bg)] group-focus-within/tile:opacity-0 group-hover/tile:opacity-0"><span className="sr-only">, new output</span></span>}
+                    {fresh && <span className="absolute -top-1 -right-1 size-2 rounded-full bg-brand-main-50 ring-2 ring-[var(--term-bg)] group-focus-within/tile:opacity-0 group-hover/tile:opacity-0"><span className="sr-only">, new output</span></span>}
                   </span>
                   <span className={cn(CAPTION, CONSOLE_META)}>{caption}</span>
                 </button>

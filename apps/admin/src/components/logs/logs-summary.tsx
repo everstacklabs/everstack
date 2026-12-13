@@ -66,7 +66,7 @@ export function LogsSummary({
   return (
     <div className="flex h-9 shrink-0 items-center gap-2.5 border-t border-[var(--es-edge)] px-4 text-[13px] text-brand-main-450 tabular-nums">
       {isLive ? (
-        <span aria-hidden className="size-2 shrink-0 rounded-full bg-brand-secondary-500" />
+        <span aria-hidden className="size-2 shrink-0 rounded-full bg-brand-main-50" />
       ) : (
         <Play aria-hidden className="size-2.5 shrink-0 text-brand-main-400" />
       )}
@@ -124,7 +124,7 @@ export function LogsSummary({
           className={cn(
             PHRASE,
             isLive &&
-              'text-brand-secondary-300 decoration-[color-mix(in_srgb,var(--color-brand-secondary-500)_50%,transparent)] hover:text-brand-secondary-200',
+              'text-brand-main-50 decoration-[var(--es-edge-strong)] hover:decoration-current',
           )}
         >
           {isLive ? 'streaming live' : 'paused'}

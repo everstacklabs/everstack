@@ -57,7 +57,7 @@ export function AgentRunSummary({ spans }: { spans: Span[] }) {
   return (
     <div className="rounded-lg border border-brand-main-500 bg-brand-main-600/10 p-3 space-y-2">
       <div className="flex items-center gap-2">
-        <Bot className="h-4 w-4 text-brand-secondary-300" />
+        <Bot className="h-4 w-4 text-brand-main-300" />
         <span className="text-sm font-medium text-brand-main-50 light:text-black">{name || 'Agent run'}</span>
         {model && <span className="text-[11px] text-brand-main-50 light:text-black">{model}</span>}
         {executionMode && (

@@ -88,7 +88,7 @@ export function EmailAddressInput({
                 onClick={() => inputRef.current?.focus()}
                 className={cn(
                     'flex min-h-8 w-full cursor-text flex-wrap items-center gap-1 rounded-md border border-brand-main-500 bg-brand-main-700 px-1.5 py-1 text-sm transition-colors',
-                    'focus-within:border-brand-main-400 focus-within:ring-2 focus-within:ring-brand-secondary-500/30',
+                    'focus-within:border-brand-main-400 focus-within:ring-2 focus-within:ring-[var(--es-focus)]',
                     problem && 'border-danger-border',
                     disabled && 'pointer-events-none opacity-60',
                 )}
@@ -105,7 +105,7 @@ export function EmailAddressInput({
                                 e.stopPropagation()
                                 remove(index)
                             }}
-                            className="grid size-4 shrink-0 place-items-center rounded text-brand-main-300 outline-none hover:bg-white/10 hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-brand-secondary-500/50 light:hover:bg-black/10"
+                            className="grid size-4 shrink-0 place-items-center rounded text-brand-main-300 outline-none hover:bg-white/10 hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] light:hover:bg-black/10"
                         >
                             <span className="sr-only">Remove {address}</span>
                             <Iconify.Icon icon="lucide:x" className="size-3" />

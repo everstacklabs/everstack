@@ -3,7 +3,10 @@ import { useSandboxCrons, useUpdateCron, useDeleteCron } from '@/hooks/deploymen
 import { useSandboxContext, SandboxSessionPicker } from './sandbox-context'
 import { Loader, toast } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
+import { ui } from '@everstack/ui'
 import { CreateCronDialog } from './create-cron-dialog'
+
+const { Button } = ui
 
 
 // ─── Helpers ──────────────────────────────────────────────────────────
@@ -56,14 +59,10 @@ export function CronsTab() {
 
                 <div className="flex-1" />
 
-                <button
-                    onClick={() => setDialogOpen(true)}
-                    disabled={!sessionId}
-                    className="flex items-center gap-1 text-xs bg-brand-secondary-600/20 text-brand-secondary-300 border border-brand-secondary-500/30 rounded px-2.5 py-1 hover:bg-brand-secondary-600/30 disabled:opacity-50"
-                >
+                <Button size="sm" className="h-7" onClick={() => setDialogOpen(true)} disabled={!sessionId}>
                     <Iconify.Icon icon="heroicons:plus" className="size-3" />
                     New Cron
-                </button>
+                </Button>
             </div>
 
             {/* Content */}
@@ -71,9 +70,9 @@ export function CronsTab() {
                 {!sessionId ? (
                     <div className="flex flex-col items-center justify-center h-full pb-16">
                         <div className="relative mb-6">
-                            <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
+                            <div className="absolute inset-0 bg-brand-main-50/5 rounded-full blur-xl" />
                             <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
-                                <Iconify.Icon icon="heroicons:clock" className="size-8 text-brand-secondary-400" />
+                                <Iconify.Icon icon="heroicons:clock" className="size-8 text-brand-main-300" />
                             </div>
                         </div>
                         <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No session selected</h3>
@@ -92,9 +91,9 @@ export function CronsTab() {
                 ) : crons.length === 0 ? (
                     <div className="flex flex-col items-center justify-center h-full pb-16">
                         <div className="relative mb-6">
-                            <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
+                            <div className="absolute inset-0 bg-brand-main-50/5 rounded-full blur-xl" />
                             <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
-                                <Iconify.Icon icon="heroicons:clock" className="size-8 text-brand-secondary-400" />
+                                <Iconify.Icon icon="heroicons:clock" className="size-8 text-brand-main-300" />
                             </div>
                         </div>
                         <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No cron jobs</h3>

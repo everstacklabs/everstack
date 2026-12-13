@@ -58,8 +58,7 @@ export function CatalogSyncSettings({ open, onOpenChange }: { open: boolean; onO
                                     </p>
                                 </div>
                                 <Badge
-                                    variant={status?.syncEnabled ? "default" : "outline"}
-                                    className={status?.syncEnabled ? "bg-success-solid" : ""}
+                                    variant={status?.syncEnabled ? "success" : "outline"}
                                 >
                                     {status?.syncEnabled ? "Enabled" : "Disabled"}
                                 </Badge>

@@ -16,13 +16,14 @@ function bucketSpan(start: number, stepMs: number): string {
 }
 
 const INK_30 = 'color-mix(in srgb, var(--color-brand-main-50) 30%, transparent)'
+const INK_60 = 'color-mix(in srgb, var(--color-brand-main-50) 60%, transparent)'
 const INK_14 = 'color-mix(in srgb, var(--color-brand-main-50) 14%, transparent)'
 
 /**
  * The small trend beside the impact line: the window's events in at most 24
  * bars, oldest first. An empty bucket is a one pixel tick, so a single event
  * in a quiet day still reads as "once, then". Colour only where it means
- * something: red for the bars of a spike, violet for an issue that is new.
+ * something: red for spikes and a stronger neutral for new issues.
  * Hovering a bar gives its span and count.
  */
 export function IssueMiniTrend({
@@ -60,7 +61,7 @@ export function IssueMiniTrend({
           : tone === 'spiking' && v > base * 2
             ? 'var(--color-danger-solid)'
             : tone === 'new'
-              ? 'var(--color-brand-secondary-500)'
+              ? INK_60
               : INK_30
       return { x: i * col + 1, y: height - h, w: Math.max(1, col - 2), h, fill }
     })

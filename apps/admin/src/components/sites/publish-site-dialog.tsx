@@ -121,7 +121,7 @@ export function PublishSiteDialog({
                 href={live.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="break-all text-sm text-brand-secondary-300 underline"
+                className="break-all text-sm text-brand-main-50 underline underline-offset-2 decoration-[var(--es-edge-strong)] hover:decoration-current"
               >
                 {live.url} ↗
               </a>
@@ -141,7 +141,7 @@ export function PublishSiteDialog({
                     icon={
                       assets.length ? 'lucide:folder-check' : 'lucide:folder-up'
                     }
-                    className="size-6 text-brand-secondary-300"
+                    className="size-6 text-brand-main-300"
                   />
                   <strong>
                     {assets.length

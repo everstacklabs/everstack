@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { SelectionCard } from '@/components/common/selection-card'
 import { useCreateTrigger } from '@/hooks/deployments/use-agent-triggers'
 import { useAgents } from '@/hooks/deployments/use-agents'
 import { useWorkflows } from '@/hooks/deployments/use-workflows'

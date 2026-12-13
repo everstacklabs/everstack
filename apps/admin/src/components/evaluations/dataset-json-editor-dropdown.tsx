@@ -31,7 +31,7 @@ function getJsonStatus(value: string): {
         }
       : {
           label: 'draft',
-          className: 'text-brand-secondary-300 light:text-brand-secondary-700',
+          className: 'text-brand-main-200',
         }
   } catch {
     return {
@@ -65,7 +65,7 @@ export function DatasetJsonEditorDropdown({
           ) : (
             <ChevronRight className="h-3.5 w-3.5 shrink-0 text-white/35 light:text-black/35" />
           )}
-          <Braces className="h-3.5 w-3.5 shrink-0 text-brand-secondary-300 light:text-brand-secondary-700" />
+          <Braces className="h-3.5 w-3.5 shrink-0 text-brand-main-300" />
           <span className="truncate text-xs font-medium text-white light:text-brand-main-50">
             {label}
           </span>

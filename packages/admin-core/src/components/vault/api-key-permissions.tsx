@@ -289,7 +289,7 @@ export function ApiKeyPermissionsEditor({
               className={cn(
                 "rounded-md border px-3 py-2.5 text-left transition-colors disabled:cursor-not-allowed",
                 selected
-                  ? "border-brand-secondary-500/60 bg-brand-secondary-500/10"
+                  ? "border-[color:var(--es-vault-profile-border,color-mix(in_oklab,var(--color-brand-secondary-500)_60%,transparent))] bg-[color:var(--es-vault-profile-bg,color-mix(in_oklab,var(--color-brand-secondary-500)_10%,transparent))]"
                   : "border-brand-main-600 bg-brand-main-800/40 hover:border-brand-main-500 disabled:hover:border-brand-main-600",
               )}
             >
@@ -299,7 +299,7 @@ export function ApiKeyPermissionsEditor({
                   className={cn(
                     "size-3 shrink-0 rounded-full border",
                     selected
-                      ? "border-brand-secondary-400 bg-brand-secondary-400 shadow-[inset_0_0_0_2px_var(--color-brand-main-900)]"
+                      ? "border-[color:var(--es-vault-profile-mark,var(--color-brand-secondary-400))] bg-[color:var(--es-vault-profile-mark,var(--color-brand-secondary-400))] shadow-[inset_0_0_0_2px_var(--color-brand-main-900)]"
                       : "border-brand-main-400",
                   )}
                 />
@@ -377,8 +377,8 @@ export function ApiKeyPermissionsEditor({
                             "min-w-14 rounded-sm px-2.5 py-1 text-xs transition-colors",
                             selected
                               ? option === "none"
-                                ? "bg-brand-main-600 text-brand-main-50"
-                                : "bg-brand-secondary-500/20 text-brand-secondary-100 light:text-brand-secondary-800"
+                                ? "bg-[color:var(--es-vault-choice-bg,var(--color-brand-main-600))] text-[color:var(--es-vault-choice-fg,var(--color-brand-main-50))]"
+                                : "bg-[color:var(--es-vault-choice-bg,color-mix(in_oklab,var(--color-brand-secondary-500)_20%,transparent))] text-[color:var(--es-vault-choice-fg,var(--color-brand-secondary-100))] light:text-[color:var(--es-vault-choice-fg,var(--color-brand-secondary-800))]"
                               : supported
                                 ? "text-brand-main-200 hover:text-brand-main-50 disabled:hover:text-brand-main-200"
                                 : "cursor-not-allowed text-brand-main-400/60",

@@ -95,7 +95,7 @@ export function ShellTabStrip({
                 rowRef={stripRef}
                 watch={activeShellSessionId}
                 variant="pill"
-                className="rounded border border-brand-secondary-500/40 bg-brand-secondary-500/15"
+                className="rounded bg-[var(--es-press)] shadow-[inset_0_0_0_0.5px_var(--es-edge-strong)]"
             />
             {sessions.length === 0 ? (
                 <span className="text-[10px] uppercase tracking-wider text-white/30 light:text-black/30 px-2">
@@ -176,7 +176,7 @@ function NewShellButton({ onClick, disabled = false }: { onClick: () => void; di
         <button
             onClick={onClick}
             disabled={disabled}
-            className="flex items-center gap-1 px-2 py-1 text-xs text-brand-secondary-300 hover:text-brand-secondary-200 hover:bg-brand-secondary-500/10 rounded shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
+            className="flex items-center gap-1 px-2 py-1 text-xs text-brand-main-300 hover:text-brand-main-50 hover:bg-[var(--es-hover)] focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] rounded shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
             title="Open a new shell session"
             aria-label="Open a new shell session"
         >

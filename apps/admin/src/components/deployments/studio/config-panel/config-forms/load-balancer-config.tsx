@@ -1,4 +1,4 @@
-import { Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@everstack/ui/components'
+import { Button, Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@everstack/ui/components'
 import { Icon } from '@iconify/react'
 import type { LoadBalancerConfig } from '../../types'
 
@@ -49,9 +49,9 @@ export function LoadBalancerConfigForm({ config, onChange }: Props) {
                     <div className="space-y-2">
                         <div className="flex items-center justify-between">
                             <Label className="text-sm text-brand-main-200">Provider Weights</Label>
-                            <button onClick={addWeight} className="flex items-center gap-1 text-xs text-brand-secondary-400 hover:text-brand-secondary-300">
+                            <Button variant="ghost" size="sm" onClick={addWeight} className="h-7 gap-1 text-xs">
                                 <Icon icon="lucide:plus" className="h-3 w-3" /> Add
-                            </button>
+                            </Button>
                         </div>
                         {config.weights.map((w, i) => (
                             <div key={i} className="flex gap-2 items-center">

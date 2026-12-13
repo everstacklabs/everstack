@@ -173,7 +173,7 @@ export function DatasetFileImport({
                     <div className="space-y-4 mt-4">
                         <div className="space-y-2">
                             <Label className="text-xs text-white/60 light:text-black/60">File</Label>
-                            <label className="flex flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-brand-main-600 bg-brand-main-900/30 px-4 py-6 cursor-pointer hover:border-brand-secondary-500/50 transition-colors">
+                            <label className="flex flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-brand-main-600 bg-brand-main-900/30 px-4 py-6 cursor-pointer hover:border-[var(--es-edge-strong)] transition-colors">
                                 <Upload className="w-6 h-6 text-white/40 light:text-black/40" />
                                 <span className="text-sm text-white/60 light:text-black/60">
                                     {fileName ?? 'Choose .csv or .json file'}

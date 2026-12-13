@@ -73,7 +73,7 @@ function AskRow({
   if (status === 'no-provider') {
     return (
       <CommandItem value={ASK_VALUE} onSelect={onSetUp} className={ITEM}>
-        <Iconify.Icon icon="lucide:sparkles" className="size-4 text-brand-secondary-500" />
+        <Iconify.Icon icon="lucide:sparkles" className="size-4 text-brand-main-300" />
         <span className="min-w-0 truncate">Connect a model provider to ask</span>
         <span className={HINT}>Set up</span>
       </CommandItem>
@@ -87,7 +87,7 @@ function AskRow({
       onSelect={onAsk}
       className={cn(ITEM, 'data-[disabled=true]:opacity-100')}
     >
-      <Iconify.Icon icon="lucide:sparkles" className="size-4 text-brand-secondary-500" />
+      <Iconify.Icon icon="lucide:sparkles" className="size-4 text-brand-main-300" />
       {text ? (
         <>
           <span className="min-w-0 truncate" {...replayMask}>

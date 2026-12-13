@@ -44,7 +44,7 @@ function ReadOnlyStudioNodeComponent({ data, selected }: NodeProps<StudioNode>) 
             <div
                 className={`rounded-lg border bg-brand-main-800 px-4 py-3 shadow-lg transition-all ${
                     selected
-                        ? 'ring-3 ring-brand-secondary-500 border-transparent'
+                        ? 'ring-3 ring-brand-main-100 border-transparent'
                         : 'border-brand-main-600'
                 }`}
             >

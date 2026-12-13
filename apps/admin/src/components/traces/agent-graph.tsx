@@ -52,7 +52,7 @@ function SpanGraphNode({ data }: NodeProps) {
         'rounded border px-2.5 py-1.5 w-[190px] text-left transition-shadow',
         colors.bg,
         d.isError ? 'border-danger-border' : d.looping ? 'border-warning-border' : colors.border,
-        d.selected ? 'ring-2 ring-brand-secondary-500' : '',
+        d.selected ? 'ring-2 ring-brand-main-50' : '',
       ].join(' ')}
     >
       <Handle type="target" position={Position.Top} className="!bg-white/30 !border-0 !w-1.5 !h-1.5" />

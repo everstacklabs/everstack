@@ -20,7 +20,7 @@ type SessionTileProps = {
 }
 
 const STATUS_COLORS: Record<string, string> = {
-  running: 'border-brand-secondary-500/35 bg-brand-secondary-600/10',
+  running: 'border-info-border bg-info-surface/60',
   created: 'border-brand-main-600 bg-brand-main-900/50',
   completed: 'border-success-border bg-success-surface/60',
   failed: 'border-danger-border bg-danger-surface/60',
@@ -31,7 +31,7 @@ const STATUS_COLORS: Record<string, string> = {
 }
 
 const STATUS_DOT: Record<string, string> = {
-  running: 'bg-brand-secondary-300 animate-pulse',
+  running: 'bg-info-solid animate-pulse',
   created: 'bg-brand-main-300',
   completed: 'bg-success-solid',
   failed: 'bg-danger-solid',
@@ -67,9 +67,9 @@ export function SessionTile({
       type="button"
       onClick={onClick}
       className={cn(
-        'w-full rounded border p-3 text-left transition-colors hover:border-brand-secondary-500/45 hover:bg-brand-main-800/70',
+        'w-full rounded border p-3 text-left transition-colors hover:border-[var(--es-edge-strong)] hover:bg-[var(--es-hover)]',
         statusColor,
-        isSelected && 'ring-1 ring-brand-secondary-400',
+        isSelected && 'ring-1 ring-[var(--es-edge-strong)]',
       )}
     >
       <div className="flex items-start justify-between gap-2">

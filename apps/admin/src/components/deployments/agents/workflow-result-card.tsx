@@ -19,6 +19,9 @@ import type { StudioNodeType, StudioNodeData, NodeConfig } from '../studio/types
 import ReadOnlyStudioNode from '../studio/canvas/read-only-studio-node'
 import { executeWorkflow } from '@/server/workflow-execution'
 import { useSession } from '@/hooks/auth/use-auth'
+import { ui } from '@everstack/ui'
+
+const { Button } = ui
 
 // ---------------------------------------------------------------------------
 // Types
@@ -201,14 +204,15 @@ export function WorkflowResultCard({ resultJson }: { resultJson: string }) {
 
             {/* Action buttons */}
             <div className="flex items-center gap-2">
-                <Link
-                    to="/deployments/studio/$workflowId"
-                    params={{ workflowId: parsed.workflow_id }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[11px] font-medium bg-brand-secondary-500/15 text-brand-secondary-300 hover:bg-brand-secondary-500/25 transition-colors"
-                >
-                    <ExternalLink className="w-3 h-3" />
-                    Open in Studio
-                </Link>
+                <Button asChild variant="outline" size="sm" className="h-7 text-[11px]">
+                    <Link
+                        to="/deployments/studio/$workflowId"
+                        params={{ workflowId: parsed.workflow_id }}
+                    >
+                        <ExternalLink className="w-3 h-3" />
+                        Open in Studio
+                    </Link>
+                </Button>
                 <button
                     type="button"
                     onClick={handleRun}

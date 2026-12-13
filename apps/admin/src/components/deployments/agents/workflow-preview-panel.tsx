@@ -153,14 +153,15 @@ export function WorkflowPreviewPanel({ data }: { data: WorkflowPreviewData }) {
 
             {/* Actions */}
             <div className="px-3 py-2 border-t border-brand-main-700/30 shrink-0">
-                <Link
-                    to="/deployments/studio/$workflowId"
-                    params={{ workflowId: data.workflow_id }}
-                    className="flex items-center justify-center gap-1.5 w-full px-3 py-1.5 rounded-md text-[11px] font-medium bg-brand-secondary-500/15 text-brand-secondary-300 hover:bg-brand-secondary-500/25 transition-colors"
-                >
-                    <ExternalLink className="w-3 h-3" />
-                    Open in Studio
-                </Link>
+                <ui.Button asChild size="sm" className="h-7 w-full text-[11px]">
+                    <Link
+                        to="/deployments/studio/$workflowId"
+                        params={{ workflowId: data.workflow_id }}
+                    >
+                        <ExternalLink className="w-3 h-3" />
+                        Open in Studio
+                    </Link>
+                </ui.Button>
             </div>
         </div>
     )

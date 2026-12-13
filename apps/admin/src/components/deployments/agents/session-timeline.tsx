@@ -4437,7 +4437,7 @@ export function SessionTimeline({
                                   className={cn(
                                     'h-auto w-full flex-col items-start justify-start gap-0.5 whitespace-normal rounded-md px-2.5 py-2 text-left font-normal',
                                     selected &&
-                                      'border-brand-secondary-500/60 bg-[var(--es-press)]',
+                                      'border-[var(--es-edge-strong)] bg-[var(--es-press)] text-brand-main-50',
                                   )}
                                 >
                                   <div className="text-xs font-medium leading-4 text-brand-main-50">

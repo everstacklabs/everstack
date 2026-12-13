@@ -94,7 +94,7 @@ const brandSelectContentClass =
   'bg-brand-main-900 border-brand-main-600 text-zinc-200'
 const brandInputClass = 'bg-brand-main-900 border-brand-main-600'
 const brandTextareaClass =
-  'bg-brand-main-900 border-brand-main-600 focus-visible:border-brand-secondary-500 focus-visible:ring-brand-secondary-500 focus-visible:ring-[1px]'
+  'bg-brand-main-900 border-brand-main-600 focus-visible:border-brand-main-300 focus-visible:ring-[var(--es-focus)] focus-visible:ring-[1px]'
 const DEFAULT_MAX_STEPS = ''
 const DEFAULT_WORKING_DIRECTORY = '/workspace'
 const DEFAULT_AGENT_COLOR = '#64748b'
@@ -214,7 +214,7 @@ const CUSTOM_TEMPLATE_OPTION = {
   slug: 'custom',
   description: 'Use any Docker image',
   icon: 'heroicons:cube-transparent',
-  iconColor: '#a78bfa',
+  iconColor: 'var(--color-brand-main-200)',
   image: '',
 } as const
 

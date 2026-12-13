@@ -47,6 +47,7 @@ function Badge({
   return (
     <Comp
       data-slot="badge"
+      data-variant={variant === undefined ? "default" : variant ?? undefined}
       className={cn(badgeVariants({ variant }), className)}
       {...props}
     />

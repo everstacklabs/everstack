@@ -575,7 +575,7 @@ function ChatBubble({
 }) {
   if (turn.role === 'user') {
     return (
-      <div className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap break-words rounded border border-brand-secondary-500/30 bg-brand-secondary-500/10 px-3 py-1.5 text-xs leading-5 text-brand-secondary-100">
+      <div className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap break-words rounded border border-[var(--es-edge)] bg-[var(--es-press)] px-3 py-1.5 text-xs leading-5 text-brand-main-50">
         {turn.content}
       </div>
     )

@@ -281,7 +281,7 @@ export function MapShell({
           <button
             type="button"
             onClick={onDismiss}
-            className="rounded text-xs text-brand-main-400 outline-none transition-colors duration-150 hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-brand-secondary-500/60"
+            className="rounded text-xs text-brand-main-400 outline-none transition-colors duration-150 hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]"
           >
             Skip for now
           </button>
