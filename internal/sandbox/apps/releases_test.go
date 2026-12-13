@@ -257,6 +257,11 @@ func TestPGScalingAndFailover(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := cycle(t, s)
+	release, err := s.Release(ctx, "t", "main", d.Active)
+	if err != nil || strings.Join(release.Pool, ",") != "replica" || strings.Join(release.Machines, ",") != "main,replica" ||
+		len(d.History) == 0 || strings.Join(d.History[0].Pool, ",") != "replica" {
+		t.Fatalf("saved release placement: %+v %v", release, err)
+	}
 	pgscratch.MustExec(t, s.DB, `INSERT INTO sandbox_network_activity VALUES('t','main','in','3000',date_trunc('minute',now())-interval '1 minute',601)`)
 	d = cycle(t, s)
 	if len(d.Targets) != 2 || !d.Targets[1].Ready {
