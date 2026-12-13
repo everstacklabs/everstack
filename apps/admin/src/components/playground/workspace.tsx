@@ -1,4 +1,6 @@
-import { Segmented } from '@everstack/ui/rows'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
+import { PageViews } from '@/components/layout/shell/page-views'
 import { OpenWorkbench } from '@/components/evaluations/workbench/open-workbench'
 import { usesRowInput } from '@/lib/evaluation-template'
 import { useEffect, useRef, useState } from 'react'
@@ -10,7 +12,6 @@ import {
   Check,
   FileText,
   ListFilter,
-  MessageSquare,
   Play,
   RotateCcw,
   Save,
@@ -422,34 +423,34 @@ function Workspace({
   )
   return (
     <div className="@container max-md:h-[calc(100dvh-2.5rem)] flex h-full min-h-0 w-full flex-col overflow-hidden bg-brand-main-950 text-brand-main-50">
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-brand-main-700 px-3 py-2 @xl:px-5">
-        <Segmented
+      {/* Same rows as every other page: the views on the shell's actions
+          row, the page actions at the end of the product tabs. */}
+      <PageToolbar>
+        <PageViews<'chat' | 'cases'>
           label="Playground mode"
           value={cases ? 'cases' : 'chat'}
-          options={[
+          tabs={[
+            { key: 'chat', label: 'Chat' },
             {
-              value: 'chat',
-              label: 'Chat',
-              icon: <MessageSquare className="size-3.5" />,
-            },
-            {
-              value: 'cases',
-              label: rows.length ? `Test cases (${rows.length})` : 'Test cases',
-              icon: <Table2 className="size-3.5" />,
+              key: 'cases',
+              label: 'Test cases',
+              ...(rows.length ? { count: rows.length } : {}),
             },
           ]}
-          disabled={busy}
           onChange={(mode) => {
+            if (busy) return
             setCases(mode === 'cases')
             follow.current = true
           }}
         />
-        <div className="flex min-w-0 flex-wrap items-center gap-1">
+      </PageToolbar>
+      <PageTabsTrailing>
+        <div className="flex min-w-0 items-center gap-1 max-sm:gap-0.5">
           <OpenWorkbench disabled={busy} />
           {!cases && !busy && <ExperimentsButton tasks={prepared} />}
           <Setup status={status} retry={retry} />
         </div>
-      </header>
+      </PageTabsTrailing>
       {started && !cases && (
         <div
           ref={scroll}

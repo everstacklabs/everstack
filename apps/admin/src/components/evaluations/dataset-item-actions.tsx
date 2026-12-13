@@ -54,6 +54,10 @@ const ranges = [
 ]
 const defaults = { hours: '24', text: '', session: '', limit: '50' }
 
+// Only traces with a recorded input can become examples, so the list hides
+// the rest (health checks, tool-only spans) instead of letting them be
+// selected and fail the import. A trace whose list summary has no body is
+// resolved first, since legacy captures keep the input elsewhere.
 async function findTraces(
   filters: typeof defaults,
   until: number,
@@ -65,14 +69,32 @@ async function findTraces(
     to: timestampFromDate(new Date(until)),
     query: filters.text.trim() || undefined,
     sessionId: filters.session.trim() || undefined,
-    limit,
+    // Ask for extra so hidden traces do not leave the list short.
+    limit: Math.min(limit * 3, 1000),
   })
   const traces = new Map<string, Trace>()
+  let hidden = 0
+  let pending: Trace[] = []
+  const settle = async () => {
+    const resolved = await Promise.all(
+      pending.map((t) => resolveTrace(t, false, signal).catch(() => t)),
+    )
+    pending = []
+    for (const t of resolved) {
+      if (traces.size >= limit) break
+      if (traceInput(t.traceInput)) traces.set(t.traceId, { ...t } as Trace)
+      else hidden++
+    }
+  }
   for await (const trace of streamTraces(request, { signal })) {
-    if (trace.traceId) traces.set(trace.traceId, trace)
+    if (!trace.traceId || traces.has(trace.traceId)) continue
+    if (traceInput(trace.traceInput)) traces.set(trace.traceId, trace)
+    else pending.push(trace)
+    if (pending.length >= 5) await settle()
     if (traces.size >= limit) break
   }
-  return [...traces.values()]
+  if (traces.size < limit && pending.length) await settle()
+  return { traces: [...traces.values()], hidden }
 }
 
 async function resolveTrace(
@@ -195,7 +217,8 @@ function TraceImporter({
     staleTime: Infinity,
     gcTime: 0,
   })
-  const traces = list.data ?? []
+  const traces = list.data?.traces ?? []
+  const hidden = list.data?.hidden ?? 0
   const selected = traces.filter((t) => selection.has(t.traceId))
   const change = (patch: Partial<typeof filters>) => {
     setFilters({ ...filters, ...patch })
@@ -345,8 +368,13 @@ function TraceImporter({
               {list.error.message}
             </p>
           ) : !traces.length ? (
-            <ListEmpty icon={Search} title="No traces found">
-              Try a longer time range or remove a filter.
+            <ListEmpty
+              icon={Search}
+              title={hidden ? 'No traces with an input' : 'No traces found'}
+            >
+              {hidden
+                ? `${hidden} matching ${hidden === 1 ? 'trace has' : 'traces have'} no recorded input. Try a longer time range or remove a filter.`
+                : 'Try a longer time range or remove a filter.'}
             </ListEmpty>
           ) : (
             <>
@@ -364,6 +392,7 @@ function TraceImporter({
                 </Check>
                 <span className={fieldHint} aria-live="polite">
                   {selected.length} of {traces.length} selected
+                  {hidden > 0 && ` · ${hidden} without an input hidden`}
                 </span>
               </div>
               {traces.map((trace, index) => {

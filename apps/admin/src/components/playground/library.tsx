@@ -11,6 +11,11 @@ import { formatTimestamp } from '@everstack/utils/functions/index'
 import { FolderOpen, BookOpen, Copy, Search, Trash2 } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import type { Playground, PlaygroundConfig } from '@/server/playgrounds'
+import {
+  evaluationSheetBodyClass,
+  evaluationSheetContentClass,
+} from '@/components/evaluations/evaluation-form'
+import { fieldHint } from '@/components/evaluations/definition-fields'
 
 const {
   Input,
@@ -33,15 +38,21 @@ export function Library({ current }: { current?: string }) {
           Saved
         </Button>
       </SheetTrigger>
-      <SheetContent className="w-full sm:max-w-lg">
-        <SheetHeader className="flex-col gap-1 py-4 pr-2">
+      <SheetContent
+        side="right"
+        className={`${evaluationSheetContentClass} sm:max-w-lg`}
+      >
+        <SheetHeader>
           <SheetTitle>Saved playgrounds</SheetTitle>
-          <SheetDescription>
-            Open a setup to edit its prompts, models and test cases. Chat
-            responses stay in the current session.
+          <SheetDescription className="sr-only">
+            Open a saved setup to edit its prompts, models and test cases.
           </SheetDescription>
         </SheetHeader>
-        <SheetBody className="p-4">
+        <SheetBody className={evaluationSheetBodyClass}>
+          <p className={fieldHint}>
+            Open a setup to edit its prompts, models and test cases. Chat
+            replies stay in the current session.
+          </p>
           <LibraryList current={current} close={() => setShow(false)} />
         </SheetBody>
       </SheetContent>

@@ -1,3 +1,4 @@
+import { evaluationSheetContentClass } from '@/components/evaluations/evaluation-form'
 import { useState } from 'react'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import {
@@ -341,9 +342,15 @@ function QueueDetail({ queue }: { queue: AnnotationQueue }) {
         />
       )}
       <ui.Sheet open={edit} onOpenChange={setEdit}>
-        <ui.SheetContent className="es-floating flex w-full flex-col gap-0 p-0 sm:max-w-[580px]">
-          <ui.SheetHeader className="border-b border-[var(--es-edge)] px-4 py-3">
-            <ui.SheetTitle className="text-sm">Queue settings</ui.SheetTitle>
+        <ui.SheetContent
+          side="right"
+          className={`${evaluationSheetContentClass} sm:max-w-[580px]`}
+        >
+          <ui.SheetHeader>
+            <ui.SheetTitle>Queue settings</ui.SheetTitle>
+            <ui.SheetDescription className="sr-only">
+              Change the queue's name, scorers and reviewers.
+            </ui.SheetDescription>
           </ui.SheetHeader>
           <CreateAnnotationQueuePage
             queue={queue}

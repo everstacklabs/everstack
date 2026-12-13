@@ -18,6 +18,12 @@ import { QuietIconButton } from '@/components/layout/shell/toolbar-controls'
 import { ModelPicker } from '@/components/providers/model-picker'
 import { replayMask } from '@/lib/replay-privacy'
 import { Check, Picker, fieldClass, fieldHint } from './definition-fields'
+import {
+  evaluationSheetBodyClass,
+  evaluationSheetContentClass,
+  evaluationSheetFooterClass,
+} from './evaluation-form'
+import { TemplateTextarea } from './template-textarea'
 
 type Editor =
   | { kind: 'create' }
@@ -146,255 +152,263 @@ export function PromptSheet({
     >
       <ui.SheetContent
         side="right"
-        className="w-full max-w-full sm:max-w-[520px]"
+        className={`${evaluationSheetContentClass} sm:max-w-[520px]`}
         {...replayMask}
       >
         <ui.SheetHeader>
           <ui.SheetTitle>{title}</ui.SheetTitle>
         </ui.SheetHeader>
-        <ui.SheetBody>
-          <ui.SheetDescription className="mb-4 text-xs leading-5 text-brand-main-300">
-            {editor.kind === 'create'
-              ? 'Use a saved prompt in Playground and evaluations.'
-              : editor.kind === 'metadata'
-                ? 'Changes apply to the library entry. Saved versions keep their messages and settings.'
-                : base
-                  ? `Starting from v${base.version}. Existing versions and labels stay in place.`
-                  : 'Set up the first version for this prompt.'}
-          </ui.SheetDescription>
-          <form className="space-y-4 pb-3" onSubmit={submit}>
-            {editor.kind !== 'version' && (
-              <div className="space-y-3">
-                <label className={labelClass}>
-                  Prompt name
-                  <Input
-                    className={fieldClass}
-                    autoFocus
-                    required
-                    maxLength={255}
-                    placeholder="Support answers"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                  />
-                </label>
-                <label className={labelClass}>
-                  Description
-                  <Input
-                    className={fieldClass}
-                    value={description}
-                    placeholder="What is this prompt for?"
-                    onChange={(e) => setDescription(e.target.value)}
-                  />
-                </label>
-                <label className={labelClass}>
-                  Tags
-                  <Input
-                    className={fieldClass}
-                    value={tags}
-                    placeholder="Separate tags with commas"
-                    onChange={(e) => setTags(e.target.value)}
-                  />
-                </label>
-              </div>
-            )}
-            {editor.kind === 'create' && (
-              <Check checked={withContent} onChange={setWithContent}>
-                Create version 1 now
-              </Check>
-            )}
-            {withContent && (
-              <>
-                <div className="space-y-3 border-y border-[var(--es-edge)] py-3">
-                  {messages.map((m, i) => (
-                    <div key={i} className="space-y-1.5">
-                      <div className="flex items-center justify-between">
-                        <Picker
-                          value={m.role}
-                          onChange={(role) =>
-                            updateMessage(i, {
-                              role: role as PromptMessageInput['role'],
-                            })
-                          }
-                          options={roles}
-                          placeholder="Message role"
-                          className="h-7 min-w-28"
-                        />
-                        {messages.length > 1 && (
-                          <QuietIconButton
-                            label="Remove message"
-                            icon={<X className="size-3.5" />}
-                            onClick={() =>
-                              setMessages((prev) =>
-                                prev.filter((_, idx) => idx !== i),
-                              )
+        <form className="flex min-h-0 flex-1 flex-col" onSubmit={submit}>
+          <ui.SheetBody className={evaluationSheetBodyClass}>
+            <ui.SheetDescription className={fieldHint}>
+              {editor.kind === 'create'
+                ? 'Use a saved prompt in Playground and evaluations.'
+                : editor.kind === 'metadata'
+                  ? 'Changes apply to the library entry. Saved versions keep their messages and settings.'
+                  : base
+                    ? `Starting from v${base.version}. Existing versions and labels stay in place.`
+                    : 'Set up the first version for this prompt.'}
+            </ui.SheetDescription>
+            <div className="space-y-4">
+              {editor.kind !== 'version' && (
+                <div className="space-y-3">
+                  <label className={labelClass}>
+                    Prompt name
+                    <Input
+                      className={fieldClass}
+                      autoFocus
+                      required
+                      maxLength={255}
+                      placeholder="Support answers"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                    />
+                  </label>
+                  <label className={labelClass}>
+                    Description
+                    <Input
+                      className={fieldClass}
+                      value={description}
+                      placeholder="What is this prompt for?"
+                      onChange={(e) => setDescription(e.target.value)}
+                    />
+                  </label>
+                  <label className={labelClass}>
+                    Tags
+                    <Input
+                      className={fieldClass}
+                      value={tags}
+                      placeholder="Separate tags with commas"
+                      onChange={(e) => setTags(e.target.value)}
+                    />
+                  </label>
+                </div>
+              )}
+              {editor.kind === 'create' && (
+                <Check checked={withContent} onChange={setWithContent}>
+                  Create version 1 now
+                </Check>
+              )}
+              {withContent && (
+                <>
+                  <div className="space-y-3 border-y border-[var(--es-edge)] py-3">
+                    {messages.map((m, i) => (
+                      <div key={i} className="space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <Picker
+                            value={m.role}
+                            onChange={(role) =>
+                              updateMessage(i, {
+                                role: role as PromptMessageInput['role'],
+                              })
+                            }
+                            options={roles}
+                            placeholder="Message role"
+                            className="h-7 min-w-28"
+                          />
+                          {messages.length > 1 && (
+                            <QuietIconButton
+                              label="Remove message"
+                              icon={<X className="size-3.5" />}
+                              onClick={() =>
+                                setMessages((prev) =>
+                                  prev.filter((_, idx) => idx !== i),
+                                )
+                              }
+                            />
+                          )}
+                        </div>
+                        <label>
+                          <span className="sr-only">
+                            {roles.find((r) => r.id === m.role)?.label} message{' '}
+                            {i + 1}
+                          </span>
+                          <TemplateTextarea
+                            value={m.content}
+                            onChange={(e) =>
+                              updateMessage(i, { content: e.target.value })
+                            }
+                            frameClassName="rounded-md border border-[var(--es-edge-strong)] focus-within:border-brand-main-300"
+                            highlight={config.templating !== 'none'}
+                            textClassName="px-3 py-2 font-mono text-xs leading-relaxed"
+                            rows={m.role === 'system' ? 4 : 2}
+                            placeholder={
+                              m.role === 'user'
+                                ? '{{input}}'
+                                : m.role === 'system'
+                                  ? 'Instructions for the model'
+                                  : 'Example answer'
+                            }
+                            className="min-h-14 resize-y placeholder:text-brand-main-400"
+                          />
+                        </label>
+                      </div>
+                    ))}
+                    <div className="flex items-center justify-between gap-3">
+                      <p className={fieldHint}>
+                        {config.templating === 'none'
+                          ? 'Messages are sent as written.'
+                          : 'Use {{input}} for the row or {{input.field}} for a value.'}
+                      </p>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() =>
+                          setMessages([
+                            ...messages,
+                            { role: 'user', content: '' },
+                          ])
+                        }
+                      >
+                        <Plus className="size-3" />
+                        Message
+                      </Button>
+                    </div>
+                  </div>
+                  <details className="group space-y-3">
+                    <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-[13px] text-brand-main-100">
+                      <span className="shrink-0 font-medium">
+                        Model settings
+                      </span>
+                      <span className="ml-auto truncate text-xs text-brand-main-300">
+                        {config.model || 'Choose when running'}
+                      </span>
+                      <ChevronDown className="size-3.5 shrink-0 group-open:rotate-180" />
+                    </summary>
+                    <div className="flex items-center gap-2">
+                      <ModelPicker
+                        value={config.model ?? ''}
+                        onChange={(model) => update({ model })}
+                        placeholder="Choose a default model"
+                        variant="compact"
+                      />
+                      {config.model && (
+                        <Button
+                          size="xs"
+                          type="button"
+                          variant="ghost"
+                          onClick={() => update({ model: undefined })}
+                        >
+                          Clear
+                        </Button>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      {(
+                        [
+                          ['temperature', 'Temperature', 0, 2],
+                          ['topP', 'Top P', 0, 1],
+                          ['maxTokens', 'Max tokens', 1, undefined],
+                        ] as const
+                      ).map(([key, label, min, max]) => (
+                        <label key={key} className={labelClass}>
+                          {label}
+                          <Input
+                            type="number"
+                            className={fieldClass}
+                            min={min}
+                            max={max}
+                            step={key === 'maxTokens' ? 1 : 'any'}
+                            placeholder="Default"
+                            value={config[key] ?? ''}
+                            onChange={(e) =>
+                              update({
+                                [key]:
+                                  e.target.value === ''
+                                    ? undefined
+                                    : Number(e.target.value),
+                              })
                             }
                           />
-                        )}
-                      </div>
-                      <label>
-                        <span className="sr-only">
-                          {roles.find((r) => r.id === m.role)?.label} message{' '}
-                          {i + 1}
-                        </span>
-                        <ui.Textarea
-                          value={m.content}
-                          onChange={(e) =>
-                            updateMessage(i, { content: e.target.value })
-                          }
-                          rows={m.role === 'system' ? 4 : 2}
-                          placeholder={
-                            m.role === 'user'
-                              ? '{{input}}'
-                              : m.role === 'system'
-                                ? 'Instructions for the model'
-                                : 'Example answer'
-                          }
-                          className="min-h-14 resize-y font-mono text-xs font-normal leading-relaxed"
-                        />
-                      </label>
+                        </label>
+                      ))}
                     </div>
-                  ))}
-                  <div className="flex items-center justify-between gap-3">
-                    <p className={fieldHint}>
-                      {config.templating === 'none'
-                        ? 'Messages are sent as written.'
-                        : 'Use {{input}} for the row or {{input.field}} for a value.'}
-                    </p>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      onClick={() =>
-                        setMessages([
-                          ...messages,
-                          { role: 'user', content: '' },
-                        ])
-                      }
-                    >
-                      <Plus className="size-3" />
-                      Message
-                    </Button>
-                  </div>
-                </div>
-                <details className="group space-y-3">
-                  <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-[13px] text-brand-main-100">
-                    <span className="shrink-0 font-medium">Model settings</span>
-                    <span className="ml-auto truncate text-xs text-brand-main-300">
-                      {config.model || 'Choose when running'}
-                    </span>
-                    <ChevronDown className="size-3.5 shrink-0 group-open:rotate-180" />
-                  </summary>
-                  <div className="flex items-center gap-2">
-                    <ModelPicker
-                      value={config.model ?? ''}
-                      onChange={(model) => update({ model })}
-                      placeholder="Choose a default model"
-                      variant="compact"
-                    />
-                    {config.model && (
-                      <Button
-                        size="xs"
-                        type="button"
-                        variant="ghost"
-                        onClick={() => update({ model: undefined })}
+                    <div className="flex flex-wrap items-center gap-3">
+                      <Picker
+                        placeholder="Variables"
+                        value={config.templating ?? 'mustache'}
+                        options={[
+                          { id: 'mustache', label: 'Mustache' },
+                          { id: 'jinja', label: 'Jinja' },
+                          { id: 'none', label: 'No variables' },
+                        ]}
+                        onChange={(v) =>
+                          update({
+                            templating: v as PromptConfigInput['templating'],
+                          })
+                        }
+                      />
+                      <Check
+                        checked={config.outputFormat === 'json_object'}
+                        onChange={(json) =>
+                          update({
+                            outputFormat: json ? 'json_object' : 'text',
+                          })
+                        }
                       >
-                        Clear
-                      </Button>
-                    )}
-                  </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    {(
-                      [
-                        ['temperature', 'Temperature', 0, 2],
-                        ['topP', 'Top P', 0, 1],
-                        ['maxTokens', 'Max tokens', 1, undefined],
-                      ] as const
-                    ).map(([key, label, min, max]) => (
-                      <label key={key} className={labelClass}>
-                        {label}
-                        <Input
-                          type="number"
-                          className={fieldClass}
-                          min={min}
-                          max={max}
-                          step={key === 'maxTokens' ? 1 : 'any'}
-                          placeholder="Default"
-                          value={config[key] ?? ''}
-                          onChange={(e) =>
-                            update({
-                              [key]:
-                                e.target.value === ''
-                                  ? undefined
-                                  : Number(e.target.value),
-                            })
-                          }
-                        />
-                      </label>
-                    ))}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-3">
-                    <Picker
-                      placeholder="Variables"
-                      value={config.templating ?? 'mustache'}
-                      options={[
-                        { id: 'mustache', label: 'Mustache' },
-                        { id: 'jinja', label: 'Jinja' },
-                        { id: 'none', label: 'No variables' },
-                      ]}
-                      onChange={(v) =>
-                        update({
-                          templating: v as PromptConfigInput['templating'],
-                        })
-                      }
+                        JSON output
+                      </Check>
+                    </div>
+                  </details>
+                  <label className={labelClass}>
+                    Version note
+                    <Input
+                      className={fieldClass}
+                      placeholder={base ? 'What changed?' : 'Optional'}
+                      value={note}
+                      onChange={(e) => setNote(e.target.value)}
                     />
-                    <Check
-                      checked={config.outputFormat === 'json_object'}
-                      onChange={(json) =>
-                        update({ outputFormat: json ? 'json_object' : 'text' })
-                      }
-                    >
-                      JSON output
-                    </Check>
-                  </div>
-                </details>
-                <label className={labelClass}>
-                  Version note
-                  <Input
-                    className={fieldClass}
-                    placeholder={base ? 'What changed?' : 'Optional'}
-                    value={note}
-                    onChange={(e) => setNote(e.target.value)}
-                  />
-                </label>
-              </>
-            )}
-            {error && (
-              <p role="alert" className="text-[13px] text-danger">
-                {error}
-              </p>
-            )}
-            <div className="flex justify-end gap-2 border-t border-[var(--es-edge)] pt-4">
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                disabled={pending}
-                onClick={onClose}
-              >
-                Cancel
-              </Button>
-              <Button type="submit" size="sm" disabled={pending}>
-                {pending
-                  ? 'Saving…'
-                  : editor.kind === 'create'
-                    ? 'Create prompt'
-                    : editor.kind === 'version'
-                      ? 'Save version'
-                      : 'Save details'}
-              </Button>
+                  </label>
+                </>
+              )}
+              {error && (
+                <p role="alert" className="text-[13px] text-danger">
+                  {error}
+                </p>
+              )}
             </div>
-          </form>
-        </ui.SheetBody>
+          </ui.SheetBody>
+          <ui.SheetFooter className={evaluationSheetFooterClass}>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={pending}
+              onClick={onClose}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" disabled={pending}>
+              {pending
+                ? 'Saving…'
+                : editor.kind === 'create'
+                  ? 'Create prompt'
+                  : editor.kind === 'version'
+                    ? 'Save version'
+                    : 'Save details'}
+            </Button>
+          </ui.SheetFooter>
+        </form>
       </ui.SheetContent>
     </ui.Sheet>
   )

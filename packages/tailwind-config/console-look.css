@@ -362,6 +362,20 @@ html[data-theme="light"] {
   --es-info: var(--color-brand-secondary-600);
   --es-info-soft: #f1effe;
 }
+/* Template syntax ({{input}}, {{expected}}). Violet stays out of the chrome,
+   but a prompt's variables must never read as prose, so template syntax is
+   the one place it is kept. */
+:root,
+[data-theme="dark"] {
+  --es-template-var: #cba6f7;
+  --es-template-brace: #b4befe;
+  --es-template-soft: rgb(203 166 247 / 0.14);
+}
+html[data-theme="light"] {
+  --es-template-var: #8839ef;
+  --es-template-brace: #6a72e6;
+  --es-template-soft: rgb(136 57 239 / 0.09);
+}
 @utility es-tone-bad {
   --tone: var(--es-bad);
   --tone-soft: var(--es-bad-soft);

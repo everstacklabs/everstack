@@ -20,12 +20,22 @@ import {
   type PlaygroundVariant,
 } from '@/stores/playground-store'
 
+import {
+  EvaluationField,
+  evaluationInputClass,
+  evaluationSelectContentClass,
+  evaluationSelectTriggerClass,
+  evaluationSheetBodyClass,
+  evaluationSheetContentClass,
+  evaluationSheetFooterClass,
+} from '@/components/evaluations/evaluation-form'
+import { fieldHint } from '@/components/evaluations/definition-fields'
+
 const EMPTY_SAVE_MESSAGES: ComposerMessage[] = []
 
 const {
   Badge,
   Input,
-  Label,
   Select,
   SelectContent,
   SelectItem,
@@ -35,6 +45,7 @@ const {
   SheetBody,
   SheetContent,
   SheetDescription,
+  SheetFooter,
   SheetHeader,
   SheetTitle,
 } = ui
@@ -87,6 +98,75 @@ export function LoadPromptDialog({
 
   const list = prompts?.filter((p) => p.versionCount > 0) ?? []
 
+  return (
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent
+        side="right"
+        className={`${evaluationSheetContentClass} sm:max-w-md`}
+      >
+        <SheetHeader>
+          <SheetTitle>Load prompt</SheetTitle>
+          <SheetDescription className="sr-only">
+            Replace the messages with the latest version of a saved prompt.
+          </SheetDescription>
+        </SheetHeader>
+        <SheetBody className={evaluationSheetBodyClass}>
+          <p className={fieldHint}>
+            Replaces the messages with the latest version of a saved prompt.
+          </p>
+          {isLoading ? (
+            <p role="status" className={fieldHint}>
+              Loading prompts…
+            </p>
+          ) : list.length === 0 ? (
+            <ListEmpty compact icon={FileText} title="No saved prompts">
+              Save the current conversation to reuse it as a prompt.
+            </ListEmpty>
+          ) : (
+            <div className="divide-y divide-[var(--es-edge)] border-y border-[var(--es-edge)]">
+              {list.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  disabled={loadingId !== null}
+                  onClick={() => void load(p.id, p.name)}
+                  className="block w-full px-2 py-2.5 text-left transition-colors hover:bg-[var(--es-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] disabled:opacity-50"
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span className="truncate text-sm font-medium text-brand-main-50">
+                      {p.name}
+                    </span>
+                    <span className="font-mono text-xs text-brand-main-300">
+                      v{p.latestVersion}
+                    </span>
+                    {Object.keys(p.labels ?? {}).map((label) => (
+                      <Badge
+                        key={label}
+                        variant="outline"
+                        className="text-[11px]"
+                      >
+                        {label}
+                      </Badge>
+                    ))}
+                    {loadingId === p.id && (
+                      <span className="ml-auto text-xs text-brand-main-300">
+                        Loading…
+                      </span>
+                    )}
+                  </span>
+                  {p.description && (
+                    <span className="mt-0.5 block truncate text-xs text-brand-main-300">
+                      {p.description}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+          )}
+        </SheetBody>
+      </SheetContent>
+    </Sheet>
+  )
 }
 
 type SavePromptDialogProps = DialogProps & {
@@ -169,4 +249,81 @@ export function SavePromptDialog({
     }
   }
 
+  return (
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent
+        side="right"
+        className={`${evaluationSheetContentClass} sm:max-w-md`}
+      >
+        <SheetHeader>
+          <SheetTitle>Save prompt</SheetTitle>
+          <SheetDescription className="sr-only">
+            Save the conversation as a versioned prompt.
+          </SheetDescription>
+        </SheetHeader>
+        <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
+          <SheetBody className={evaluationSheetBodyClass}>
+            <p className={fieldHint}>
+              Saves the conversation
+              {configVariant?.model ? ` and ${configVariant.model}` : ''} as a
+              new prompt version in Prompts.
+            </p>
+            <EvaluationField label="Save as">
+              <Select value={target} onValueChange={setTarget}>
+                <SelectTrigger
+                  aria-label="Save as"
+                  className={evaluationSelectTriggerClass}
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className={evaluationSelectContentClass}>
+                  <SelectItem value={NEW_PROMPT}>New prompt</SelectItem>
+                  {(prompts ?? []).map((p) => (
+                    <SelectItem key={p.id} value={p.id}>
+                      {p.name} (new version v{p.latestVersion + 1})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </EvaluationField>
+            {target === NEW_PROMPT && (
+              <EvaluationField label="Name" htmlFor="save-prompt-name">
+                <Input
+                  id="save-prompt-name"
+                  placeholder="support-triage"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  className={evaluationInputClass}
+                />
+              </EvaluationField>
+            )}
+            <EvaluationField
+              label="Commit message"
+              htmlFor="save-commit-message"
+            >
+              <Input
+                id="save-commit-message"
+                placeholder="What changed?"
+                value={commitMessage}
+                onChange={(e) => setCommitMessage(e.target.value)}
+                className={evaluationInputClass}
+              />
+            </EvaluationField>
+          </SheetBody>
+          <SheetFooter className={evaluationSheetFooterClass}>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => onOpenChange(false)}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" disabled={pending}>
+              {pending ? 'Saving…' : 'Save prompt'}
+            </Button>
+          </SheetFooter>
+        </form>
+      </SheetContent>
+    </Sheet>
+  )
 }

@@ -1,3 +1,4 @@
+import { evaluationSheetContentClass } from '@/components/evaluations/evaluation-form'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { ArrowLeft, ArrowRight, ListChecks, Play } from 'lucide-react'
@@ -184,9 +185,9 @@ export function EvalItemSheet({
           title.current?.focus()
         }}
         side="right"
-        className="flex h-full w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-[680px]"
+        className={`${evaluationSheetContentClass} sm:max-w-[680px]`}
       >
-        <SheetHeader className="border-b border-[var(--es-edge)] px-5 py-3">
+        <SheetHeader className="min-w-0 flex-1">
           <div className="flex items-center gap-1">
             <QuietIconButton
               label="Previous example"
@@ -203,7 +204,7 @@ export function EvalItemSheet({
             <SheetTitle
               ref={title}
               tabIndex={-1}
-              className="ml-1 truncate pr-8 text-sm outline-none"
+              className="ml-1 truncate outline-none"
             >
               Example · {item.status}
             </SheetTitle>

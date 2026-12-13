@@ -9,6 +9,7 @@ import { useWorkbenchHistory } from '@/hooks/evaluations/use-evals'
 import { replayMask } from '@/lib/replay-privacy'
 import { runName } from '../comparison'
 import { previousSelection } from './draft'
+import { evaluationSheetContentClass } from '../evaluation-form'
 
 export function OpenWorkbench({ disabled }: { disabled: boolean }) {
   const [open, setOpen] = useState(false)
@@ -20,12 +21,15 @@ export function OpenWorkbench({ disabled }: { disabled: boolean }) {
           Improve a run
         </Button>
       </ui.SheetTrigger>
-      <ui.SheetContent className="w-full sm:max-w-lg" {...replayMask}>
-        <ui.SheetHeader className="flex-col gap-1 py-4 pr-2">
+      <ui.SheetContent
+        side="right"
+        className={`${evaluationSheetContentClass} sm:max-w-lg`}
+        {...replayMask}
+      >
+        <ui.SheetHeader>
           <ui.SheetTitle>Improve a run</ui.SheetTitle>
-          <ui.SheetDescription>
-            Test changes against the same examples or reopen a draft and inspect
-            its answers.
+          <ui.SheetDescription className="sr-only">
+            Test changes against the same examples, or reopen a draft.
           </ui.SheetDescription>
         </ui.SheetHeader>
         <ui.SheetBody className="px-0">
