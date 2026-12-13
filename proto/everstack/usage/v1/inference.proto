@@ -1,0 +1,37 @@
+syntax = "proto3";
+
+package everstack.usage.v1;
+
+option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/usage/v1;usage";
+
+// An immutable provider estimate before any wallet markup, allowances or
+// refunds. A missing estimate means the full cost is unknown. A gateway
+// cache hit has an explicit zero estimate.
+message InferenceReceipt {
+  optional double estimated_usd = 1;
+  double known_subtotal_usd = 2;
+  int32 unpriced_calls = 3;
+  int32 cache_read_tokens = 4;
+  int32 cache_write_tokens = 5;
+  int32 cache_write_1h_tokens = 6; // A subset of cache_write_tokens.
+  repeated ModelCallUsage calls = 7;
+}
+
+// One dispatch or gateway cache hit. No prompt, response, key or user data.
+message ModelCallUsage {
+  string attempt_id = 1;
+  string provider = 2;
+  string model = 3;
+  string priced_model = 4;
+  string rate_version = 5;
+  string source = 6;
+  string reason = 7;
+  bool internal = 8;
+  bool usage_estimated = 9;
+  int32 input_tokens = 10;
+  int32 output_tokens = 11;
+  int32 cache_read_tokens = 12;
+  int32 cache_write_tokens = 13;
+  int32 cache_write_1h_tokens = 14;
+  optional double estimated_usd = 15;
+}
