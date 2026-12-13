@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/everstacklabs/everstack/internal/commands"
 	"github.com/jmoiron/sqlx"
 )
 
@@ -118,5 +119,29 @@ func TestHandleSkipItemEnforcesAssignmentGuard(t *testing.T) {
 				t.Fatalf("unmet sql expectations: %v", err)
 			}
 		})
+	}
+}
+
+// Queue update, delete and item adds verify the queue belongs to the
+// caller's tenant before emitting an event.
+func TestQueueCommandsRejectForeignQueue(t *testing.T) {
+	cmds := []interface{ GetID() string }{
+		NewUpdateQueueCommand("q-other", "tenant-1", "user-1", ""),
+		NewDeleteQueueCommand("q-other", "tenant-1", "user-1", ""),
+		NewAddItemToQueueCommand("tenant-1", "q-other", "trace-1", "", 0, "user-1", ""),
+	}
+	for _, c := range cmds {
+		handler, mock, cleanup := newCommandHandlerTestDB(t)
+		mock.ExpectQuery(`SELECT EXISTS \(SELECT 1 FROM annotation_queues WHERE id = \$1 AND tenant_id = \$2\)`).
+			WithArgs("q-other", "tenant-1").
+			WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
+		events, err := handler.Handle(context.Background(), c.(commands.Command))
+		if !errors.Is(err, ErrNotFound) || len(events) != 0 {
+			t.Fatalf("%T: events=%d err=%v, want ErrNotFound and no events", c, len(events), err)
+		}
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Fatalf("%T: unmet sql expectations: %v", c, err)
+		}
+		cleanup()
 	}
 }

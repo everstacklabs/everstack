@@ -46,6 +46,11 @@ func annotationCommandError(err error) error {
 	if errors.Is(err, annotationscmd.ErrAnnotationItemPermissionDenied) {
 		return connect.NewError(connect.CodePermissionDenied, errors.New("annotation item access denied"))
 	}
+	// NotFound, never PermissionDenied: a queue or score config of another
+	// tenant is reported exactly like a missing one.
+	if errors.Is(err, annotationscmd.ErrNotFound) {
+		return connect.NewError(connect.CodeNotFound, errors.New("not found"))
+	}
 	return connect.NewError(connect.CodeInternal, err)
 }
 
@@ -88,7 +93,7 @@ func (s *Server) CreateQueue(ctx context.Context, req *connect.Request[annotatio
 	)
 
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, annotationCommandError(err)
 	}
 	limitSlot.Confirm(ctx)
 
@@ -211,7 +216,7 @@ func (s *Server) UpdateQueue(ctx context.Context, req *connect.Request[annotatio
 	}
 
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, annotationCommandError(err)
 	}
 
 	return connect.NewResponse(&annotationspb.UpdateQueueResponse{
@@ -234,7 +239,7 @@ func (s *Server) DeleteQueue(ctx context.Context, req *connect.Request[annotatio
 	cmd := annotationscmd.NewDeleteQueueCommand(req.Msg.GetId(), tenantID, userID, "")
 
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, annotationCommandError(err)
 	}
 
 	return connect.NewResponse(&annotationspb.DeleteQueueResponse{
@@ -267,7 +272,7 @@ func (s *Server) AddItemToQueue(ctx context.Context, req *connect.Request[annota
 	)
 
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, annotationCommandError(err)
 	}
 
 	return connect.NewResponse(&annotationspb.AddItemToQueueResponse{
@@ -301,7 +306,7 @@ func (s *Server) AddItemsToQueueBatch(ctx context.Context, req *connect.Request[
 	cmd := annotationscmd.NewAddItemsToQueueBatchCommand(tenantID, req.Msg.GetQueueId(), items, userID, "")
 
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, annotationCommandError(err)
 	}
 
 	return connect.NewResponse(&annotationspb.AddItemsToQueueBatchResponse{
@@ -594,7 +599,7 @@ func (s *Server) PopulateFromTraces(ctx context.Context, req *connect.Request[an
 	// Dispatch batch add command
 	cmd := annotationscmd.NewAddItemsToQueueBatchCommand(tenantID, req.Msg.GetQueueId(), items, userID, "")
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, annotationCommandError(err)
 	}
 
 	return connect.NewResponse(&annotationspb.PopulateFromTracesResponse{

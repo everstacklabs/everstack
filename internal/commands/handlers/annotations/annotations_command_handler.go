@@ -19,6 +19,33 @@ const selfHostedTenantID = "a1b2c3d4-e5f6-4a5b-8c9d-0e1f2a3b4c5d"
 
 var ErrAnnotationItemPermissionDenied = errors.New("annotation item access denied")
 
+// ErrNotFound reports that the command's target (a queue or a score config)
+// does not exist for the caller's tenant. Another tenant's row is reported
+// the same way as a missing one so the response does not reveal that the id
+// exists.
+var ErrNotFound = errors.New("not found")
+
+// requireQueueOwned returns ErrNotFound unless the queue exists for tenantID.
+// With no database (in-memory mode, unit tests) the check is skipped; the
+// tenant-scoped projections remain the guard there.
+func (h *AnnotationsCommandHandler) requireQueueOwned(ctx context.Context, queueID, tenantID string) error {
+	if h.db == nil {
+		return nil
+	}
+	if queueID == "" || tenantID == "" {
+		return fmt.Errorf("annotation queue %w", ErrNotFound)
+	}
+	var exists bool
+	if err := h.db.GetContext(ctx, &exists,
+		`SELECT EXISTS (SELECT 1 FROM annotation_queues WHERE id = $1 AND tenant_id = $2)`, queueID, tenantID); err != nil {
+		return fmt.Errorf("check annotation queue ownership: %w", err)
+	}
+	if !exists {
+		return fmt.Errorf("annotation queue %w", ErrNotFound)
+	}
+	return nil
+}
+
 // AnnotationsCommandHandler handles annotation queue create/update/delete commands.
 type AnnotationsCommandHandler struct {
 	db *sqlx.DB
@@ -114,6 +141,9 @@ func (h *AnnotationsCommandHandler) handleUpdateQueue(ctx context.Context, cmd *
 	correlationID := correlation.GetCorrelationID(ctx)
 	now := time.Now()
 	tenantID := resolveTenantID(cmd.TenantID)
+	if err := h.requireQueueOwned(ctx, cmd.QueueID, tenantID); err != nil {
+		return nil, err
+	}
 
 	logger.WithFields(
 		"command_id", cmd.ID,
@@ -169,6 +199,9 @@ func (h *AnnotationsCommandHandler) handleDeleteQueue(ctx context.Context, cmd *
 	correlationID := correlation.GetCorrelationID(ctx)
 	now := time.Now()
 	tenantID := resolveTenantID(cmd.TenantID)
+	if err := h.requireQueueOwned(ctx, cmd.QueueID, tenantID); err != nil {
+		return nil, err
+	}
 
 	logger.WithFields(
 		"command_id", cmd.ID,
@@ -202,6 +235,9 @@ func (h *AnnotationsCommandHandler) handleAddItem(ctx context.Context, cmd *AddI
 	correlationID := correlation.GetCorrelationID(ctx)
 	now := time.Now()
 	tenantID := resolveTenantID(cmd.TenantID)
+	if err := h.requireQueueOwned(ctx, cmd.QueueID, tenantID); err != nil {
+		return nil, err
+	}
 
 	logger.WithFields(
 		"command_id", cmd.ID,
@@ -241,6 +277,9 @@ func (h *AnnotationsCommandHandler) handleAddItemsBatch(ctx context.Context, cmd
 	correlationID := correlation.GetCorrelationID(ctx)
 	now := time.Now()
 	tenantID := resolveTenantID(cmd.TenantID)
+	if err := h.requireQueueOwned(ctx, cmd.QueueID, tenantID); err != nil {
+		return nil, err
+	}
 
 	logger.WithFields(
 		"command_id", cmd.ID,
