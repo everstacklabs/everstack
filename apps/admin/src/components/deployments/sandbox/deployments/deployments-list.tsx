@@ -63,7 +63,7 @@ function SourceCell({ release, status }: { release: Release; status: StatusName 
       )}
       {(status === 'failed' || status === 'unhealthy') && release.detail && (
         gatewayWasBusy(release) ? (
-          <span title={release.detail} className="min-w-0 truncate text-sm text-brand-main-300">
+          <span title={release.detail} className="shrink-0 text-sm text-brand-main-300">
             Gateway busy, try again
           </span>
         ) : (
