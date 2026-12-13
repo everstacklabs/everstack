@@ -89,6 +89,7 @@ type Stats struct {
 type job struct {
 	exec  *ExecBlock
 	event *Event
+	lines *LineBatch
 	bytes int64
 }
 
@@ -206,6 +207,18 @@ func (r *Recorder) RecordExec(b ExecBlock) {
 	r.enqueue(job{exec: &b, bytes: int64(len(b.Command) + len(b.Stdout) + len(b.Stderr))})
 }
 
+// RecordLines queues output read outside an exec. It never blocks.
+func (r *Recorder) RecordLines(b LineBatch) {
+	if r == nil || b.TenantID == "" || b.SandboxID == "" || len(b.Lines) == 0 {
+		return
+	}
+	n := len(b.Command)
+	for _, l := range b.Lines {
+		n += len(l.Text)
+	}
+	r.enqueue(job{lines: &b, bytes: int64(n)})
+}
+
 // RecordEvent queues one lifecycle event. It never blocks.
 func (r *Recorder) RecordEvent(e Event) {
 	if r == nil || e.TenantID == "" || e.SandboxID == "" {
@@ -304,6 +317,10 @@ func (r *Recorder) render(j job) {
 		if r.allowed(j.exec.TenantID) {
 			r.add(r.renderExec(*j.exec))
 		}
+	} else if j.lines != nil {
+		if r.allowed(j.lines.TenantID) {
+			r.add(r.renderLines(*j.lines))
+		}
 	} else if r.allowed(j.event.TenantID) {
 		r.add(r.renderEvent(*j.event))
 	}
@@ -334,6 +351,9 @@ func rowBytes(rows []Row) int {
 }
 
 func (r *Recorder) add(rows []Row) {
+	if len(rows) == 0 {
+		return
+	}
 	size := rowBytes(rows)
 	r.mu.Lock()
 	if r.pendingRows+r.flushingRows+len(rows) > r.opts.MaxPendingRows ||
@@ -537,8 +557,28 @@ func (r *Recorder) renderExec(b ExecBlock) []Row {
 		out = []outLine{{StreamSystem, msgBudgetExceeded}}
 	}
 
+	source := b.Source
+	if source == "" {
+		source = SourceExec
+	}
+	// A whole block is one part that is both first and final.
+	part := BlockPart{BlockID: uuid.NewString(), Final: true}
+	if b.Part != nil {
+		part = *b.Part
+		if part.BlockID == "" || part.Index >= MaxBlockParts {
+			r.blocksDropped.Add(1)
+			return nil
+		}
+		if !part.Final {
+			exitCode = nil
+		}
+	}
+	if !part.Final && len(out) == 0 && part.Index > 0 {
+		return nil
+	}
+
 	expires := r.expiry(b.TenantID, start)
-	blockID := uuid.NewString()
+	base := part.Index << 16
 	rows := make([]Row, 0, len(out)+2)
 	add := func(stream, level, line string) {
 		rows = append(rows, Row{
@@ -546,10 +586,10 @@ func (r *Recorder) renderExec(b ExecBlock) []Row {
 			SandboxID: b.SandboxID,
 			SessionID: b.SessionID,
 			TS:        start,
-			BlockID:   blockID,
-			Seq:       uint32(len(rows)),
+			BlockID:   part.BlockID,
+			Seq:       base + uint32(len(rows)),
 			Stream:    stream,
-			Source:    SourceExec,
+			Source:    source,
 			Command:   command,
 			ExitCode:  exitCode,
 			Level:     level,
@@ -557,13 +597,18 @@ func (r *Recorder) renderExec(b ExecBlock) []Row {
 			ExpiresAt: expires,
 		})
 	}
-	add(StreamSystem, LevelInfo, "$ "+command)
+	if part.Index == 0 {
+		add(StreamSystem, LevelInfo, "$ "+command)
+	}
 	for _, l := range out {
 		level := LevelInfo
 		if l.stream == StreamStderr {
 			level = LevelError
 		}
 		add(l.stream, level, l.text)
+	}
+	if !part.Final {
+		return rows
 	}
 	if b.Failed {
 		add(StreamSystem, LevelError, msgExecFailed)
@@ -578,6 +623,71 @@ func (r *Recorder) renderExec(b ExecBlock) []Row {
 		level = LevelError
 	}
 	add(StreamExit, level, exit)
+	return rows
+}
+
+// renderLines stores each line as its own block, in the order given. Lines
+// are redacted with one Redactor, cut to the line cap and charged to the
+// sandbox budget as a whole; over budget, one system row says so.
+func (r *Recorder) renderLines(b LineBatch) []Row {
+	source := b.Source
+	if source == "" {
+		source = SourceExec
+	}
+	command := truncate(RedactString(b.Command), r.opts.LineMaxBytes-2)
+	red := &Redactor{}
+	type kept struct {
+		at           time.Time
+		stream, text string
+	}
+	out := make([]kept, 0, min(len(b.Lines), r.opts.BlockMaxLines))
+	size := 0
+	for _, l := range b.Lines {
+		if len(out) == r.opts.BlockMaxLines || size >= r.opts.BlockMaxBytes {
+			r.rowsDropped.Add(int64(len(b.Lines) - len(out)))
+			break
+		}
+		at := l.At
+		if at.IsZero() {
+			at = r.opts.Now()
+		}
+		stream := l.Stream
+		switch stream {
+		case StreamStdout, StreamStderr, StreamSystem:
+		default:
+			stream = StreamStdout
+		}
+		text := strings.Clone(truncate(red.Line(strings.TrimRight(l.Text, "\r\n")), r.opts.LineMaxBytes))
+		out = append(out, kept{at.UTC(), stream, text})
+		size += len(text)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	if !r.spend([2]string{b.TenantID, b.SandboxID}, size+len(out)) {
+		r.budgetHits.Add(1)
+		out = []kept{{out[0].at, StreamSystem, msgBudgetExceeded}}
+	}
+	rows := make([]Row, 0, len(out))
+	for _, l := range out {
+		level := LevelInfo
+		if l.stream == StreamStderr {
+			level = LevelError
+		}
+		rows = append(rows, Row{
+			TenantID:  b.TenantID,
+			SandboxID: b.SandboxID,
+			SessionID: b.SessionID,
+			TS:        l.at,
+			BlockID:   uuid.NewString(),
+			Stream:    l.stream,
+			Source:    source,
+			Command:   command,
+			Level:     level,
+			Line:      l.text,
+			ExpiresAt: r.expiry(b.TenantID, l.at),
+		})
+	}
 	return rows
 }
 

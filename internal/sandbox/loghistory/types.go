@@ -24,6 +24,13 @@ const (
 	SourceExec      = "exec"
 	SourceLifecycle = "lifecycle"
 	SourceShell     = "shell"
+	// SourceApp is a deployed app: release checkout, build and start steps,
+	// and the running service's output.
+	SourceApp = "app"
+	// SourceProcess is a REST process session, read while it runs.
+	SourceProcess = "process"
+	// SourceAutomation is a cron or webhook run.
+	SourceAutomation = "automation"
 )
 
 // Levels.
@@ -68,6 +75,50 @@ type ExecBlock struct {
 	// block then has no exit code. The backend error is not stored: it can
 	// name internal hosts.
 	Failed bool
+	// Source labels the block. Empty means SourceExec.
+	Source string
+	// Part writes the block in several pieces, for output read while the
+	// command runs. Nil writes the whole block at once. Start is then the
+	// time of this part.
+	Part *BlockPart
+}
+
+// BlockPart is one piece of a block written in several pieces. Every part
+// shares BlockID; Index orders them and spaces their seq numbers so parts
+// rendered by different workers never collide.
+type BlockPart struct {
+	BlockID string
+	// Index 0 carries the command row. At most MaxBlockParts parts.
+	Index uint32
+	// Final parts carry the exit row; earlier parts do not.
+	Final bool
+}
+
+// MaxBlockParts bounds BlockPart.Index: each part owns 1<<16 seq numbers.
+const MaxBlockParts = 1 << 16
+
+// OutputLine is one line captured outside an exec.
+type OutputLine struct {
+	// At is a gateway-side time. Callers must not pass guest clocks through
+	// unchecked: expiry is derived from it.
+	At     time.Time
+	Stream string
+	Text   string
+}
+
+// LineBatch is output a gateway follower read in one go, such as a running
+// app's journal. Each line is stored as its own block, so filters match
+// single lines. TenantID must come from the manager's instance record. The
+// recorder redacts every line; a caller that reads one stream in several
+// batches should also run it through one Redactor first, so a PEM block split
+// between batches is still caught.
+type LineBatch struct {
+	TenantID  string
+	SandboxID string
+	SessionID string
+	Source    string
+	Command   string
+	Lines     []OutputLine
 }
 
 // Event is one sandbox lifecycle event.
