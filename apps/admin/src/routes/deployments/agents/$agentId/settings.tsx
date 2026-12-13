@@ -46,6 +46,7 @@ import {
   friendlyTime,
 } from '@/components/deployments/sandbox/settings-rows'
 import { ConsoleConfirm } from '@/components/deployments/sandbox/console-panel'
+import { BranchPicker, RepositoryPicker } from '@/components/github/repository-field'
 import { usePermissions } from '@/hooks/auth/use-permissions'
 import { replayMask } from '@/lib/replay-privacy'
 import { SkelRows } from '@everstack/ui/rows'
@@ -624,6 +625,9 @@ function EnvironmentCards({
   )
   const [gitRepoUrl, setGitRepoUrl] = useState(sandbox?.gitRepoUrl ?? '')
   const [gitBranch, setGitBranch] = useState(sandbox?.gitBranch ?? '')
+  // The connected GitHub installation the repository is cloned through; 0 for a public clone.
+  const savedInstallationId = Number(sandbox?.gitInstallationId ?? 0)
+  const [gitInstallationId, setGitInstallationId] = useState(savedInstallationId)
   const [sshEnabled, setSshEnabled] = useState(sandbox?.sshEnabled ?? false)
   const [confirmOpen, setConfirmOpen] = useState(false)
 
@@ -648,6 +652,7 @@ function EnvironmentCards({
     setAllowedHosts(savedHostsKey)
     setGitRepoUrl(sandbox?.gitRepoUrl ?? '')
     setGitBranch(sandbox?.gitBranch ?? '')
+    setGitInstallationId(savedInstallationId)
     setSshEnabled(sandbox?.sshEnabled ?? false)
   }, [
     sandbox?.linkedSessionId,
@@ -660,6 +665,7 @@ function EnvironmentCards({
     savedHostsKey,
     sandbox?.gitRepoUrl,
     sandbox?.gitBranch,
+    savedInstallationId,
     sandbox?.sshEnabled,
   ])
 
@@ -689,6 +695,7 @@ function EnvironmentCards({
         (sandbox?.allowedHosts ?? []).join(',') ||
       gitRepoUrl !== (sandbox?.gitRepoUrl ?? '') ||
       gitBranch !== (sandbox?.gitBranch ?? '') ||
+      gitInstallationId !== savedInstallationId ||
       sshEnabled !== (sandbox?.sshEnabled ?? false)
     )
   }, [
@@ -704,6 +711,8 @@ function EnvironmentCards({
     parsedAllowedHosts,
     gitRepoUrl,
     gitBranch,
+    gitInstallationId,
+    savedInstallationId,
     sshEnabled,
     sandbox,
   ])
@@ -728,6 +737,9 @@ function EnvironmentCards({
                   : [],
               gitRepoUrl: gitRepoUrl.trim() || undefined,
               gitBranch: gitBranch.trim() || undefined,
+              // 0 clears a saved installation (a typed public address). With no repository
+              // it is left out: the gateway keeps the saved repository, so it keeps its installation too.
+              gitInstallationId: gitRepoUrl.trim() ? gitInstallationId : undefined,
               sshEnabled,
             },
           }
@@ -861,14 +873,41 @@ function EnvironmentCards({
           headline={sandbox?.gitRepoUrl
             ? <span className="break-all font-mono text-[14px]" {...replayMask}>{sandbox.gitRepoUrl}</span>
             : 'No repository'}
-          sub={sandbox?.gitRepoUrl ? `Mounted at /repo${sandbox.gitBranch ? `, branch ${sandbox.gitBranch}` : ''}` : 'A repository set here is mounted at /repo.'}
+          sub={sandbox?.gitRepoUrl ? `Mounted at /repo${sandbox.gitBranch ? `, branch ${sandbox.gitBranch}` : ''}${savedInstallationId > 0 ? ', cloned through the connected GitHub account' : ''}` : 'A repository set here is mounted at /repo.'}
         >
-          <SettingsRow label="Repository URL" labelFor="agent-sandbox-repo">
-            <RowInput id="agent-sandbox-repo" value={gitRepoUrl} onChange={setGitRepoUrl} placeholder="https://github.com/owner/repo.git" canEdit={canEdit} mono wide />
+          <SettingsRow label="Repository">
+            <div className="w-64 max-w-full">
+              <RepositoryPicker
+                value={gitRepoUrl}
+                installationId={gitInstallationId}
+                disabled={!canEdit}
+                onChange={(repo) => {
+                  setGitRepoUrl(repo.url)
+                  setGitBranch(repo.defaultBranch)
+                  setGitInstallationId(repo.installationId)
+                }}
+                onUrlChange={(url) => {
+                  setGitRepoUrl(url)
+                  setGitInstallationId(0)
+                }}
+                onClear={() => {
+                  setGitRepoUrl('')
+                  setGitBranch('')
+                  setGitInstallationId(0)
+                }}
+                urlPlaceholder="https://github.com/owner/repo"
+                urlHint="A public repository, cloned without your GitHub account."
+                missingAccount="Connect it in Settings, Integrations, to pick from your repositories."
+              />
+            </div>
           </SettingsRow>
-          <SettingsRow label="Branch" labelFor="agent-sandbox-branch">
-            <RowInput id="agent-sandbox-branch" value={gitBranch} onChange={setGitBranch} placeholder="main" canEdit={canEdit} mono />
-          </SettingsRow>
+          {gitRepoUrl.trim() && (
+            <SettingsRow label="Branch">
+              <div className="w-64 max-w-full">
+                <BranchPicker installationId={gitInstallationId} repo={gitRepoUrl} value={gitBranch} onChange={setGitBranch} disabled={!canEdit} />
+              </div>
+            </SettingsRow>
+          )}
           <SettingsRow label="SSH access" detail="Lets operators SSH into the sandbox to diagnose it.">
             <Switch checked={sshEnabled} onCheckedChange={setSshEnabled} disabled={!canEdit} aria-label="SSH access" title={canEdit ? undefined : 'Your role can view these settings but not change them.'} />
           </SettingsRow>

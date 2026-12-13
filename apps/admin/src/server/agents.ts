@@ -126,6 +126,8 @@ export type SandboxConfigParams = {
     sshEnabled?: boolean
     gitRepoUrl?: string
     gitBranch?: string
+    /** The connected GitHub installation the repository is cloned through. 0 clears it; left out keeps the saved one. */
+    gitInstallationId?: number
     linkedSessionId?: string
 }
 
@@ -200,6 +202,7 @@ export async function createAgent(params: CreateAgentParams): Promise<CreateAgen
                 sshEnabled: params.sandboxConfig.sshEnabled ?? false,
                 gitRepoUrl: params.sandboxConfig.gitRepoUrl ?? '',
                 gitBranch: params.sandboxConfig.gitBranch ?? '',
+                ...(params.sandboxConfig.gitInstallationId !== undefined ? { gitInstallationId: BigInt(params.sandboxConfig.gitInstallationId) } : {}),
                 ...(params.sandboxConfig.linkedSessionId ? { linkedSessionId: params.sandboxConfig.linkedSessionId } : {}),
             },
         } : {}),
@@ -360,6 +363,7 @@ export async function updateAgent(params: UpdateAgentParams): Promise<UpdateAgen
                 sshEnabled: params.sandboxConfig.sshEnabled ?? false,
                 gitRepoUrl: params.sandboxConfig.gitRepoUrl ?? '',
                 gitBranch: params.sandboxConfig.gitBranch ?? '',
+                ...(params.sandboxConfig.gitInstallationId !== undefined ? { gitInstallationId: BigInt(params.sandboxConfig.gitInstallationId) } : {}),
                 ...(params.sandboxConfig.linkedSessionId ? { linkedSessionId: params.sandboxConfig.linkedSessionId } : {}),
             },
         } : {}),

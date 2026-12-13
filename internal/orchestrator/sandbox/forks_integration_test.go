@@ -50,28 +50,18 @@ func forkTestDB(t *testing.T) *sqlx.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
-	migration, err := os.ReadFile("../../database/migrations/sql/postgres/sandbox_checkpoint_operations_20261130170500/up.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = db.Exec(string(migration)); err != nil {
-		t.Fatal(err)
-	}
-	migration, err = os.ReadFile("../../database/migrations/sql/postgres/sandbox_recovery_catalog_20261130171000/up.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = db.Exec(string(migration)); err != nil {
-		t.Fatal(err)
-	}
-	// Apply later migrations that change the tables InsertFork writes, so the
-	// fixture matches production's schema (create_fingerprint).
-	migration, err = os.ReadFile("../../database/migrations/sql/postgres/sandbox_fleet_20261130230000/up.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = db.Exec(string(migration)); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{
+		"sandbox_checkpoint_operations_20261130170500",
+		"sandbox_recovery_catalog_20261130171000",
+		"sandbox_fleet_20261130230000",
+	} {
+		migration, err := os.ReadFile("../../database/migrations/sql/postgres/" + name + "/up.sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(string(migration)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	_, err = db.Exec(`INSERT INTO sandbox_instances(id,session_id,tenant_id,instance_id,backend,image,status,workspace_incarnation,workspace_run_id)
  VALUES ('parent','parent','tenant','instance','firecracker','image','running','incarnation','run')`)

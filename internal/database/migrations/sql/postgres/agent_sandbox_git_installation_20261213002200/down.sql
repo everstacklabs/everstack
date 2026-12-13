@@ -1,0 +1,1 @@
+ALTER TABLE agent_definitions DROP COLUMN sandbox_git_installation_id;

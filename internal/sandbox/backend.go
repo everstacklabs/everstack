@@ -315,6 +315,7 @@ type Instance struct {
 
 // ExecRequest defines a command to run inside a sandbox.
 type ExecRequest struct {
+
 	// MaxOutputBytes caps each output stream while draining it. Zero is unlimited.
 	MaxOutputBytes int               `json:"max_output_bytes,omitempty"`
 	Command        []string          `json:"command"`

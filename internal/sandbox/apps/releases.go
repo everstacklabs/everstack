@@ -10,13 +10,19 @@ import (
 	"strings"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/github"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/google/uuid"
+	"github.com/jmoiron/sqlx"
+	"github.com/lib/pq"
 )
 
 type Runtime interface {
 	RequireSandboxBilling(string) error
 	ExecBySandboxID(context.Context, string, sandbox.ExecRequest) (*sandbox.ExecResult, error)
+	ObserveExec(context.Context, string, string, sandbox.ExecRequest) (*sandbox.ExecResult, error)
+	CheckoutAuthenticatedGitHubRelease(ctx context.Context, tenantID, sandboxID, dir, url, ref string, access *github.RepositoryAccess, output func(string)) (string, error)
+	ReleaseOutputRedactor(context.Context, string, string) func(string) string
 	ConcurrentSandboxLimit(string) int
 	ConcurrencyScope(context.Context, string) sandbox.TenantScope
 }
@@ -24,13 +30,14 @@ type Runtime interface {
 // An empty repository starts a process in an existing workspace. Only a
 // pinned Git checkout can be rebuilt on machines with different workspaces.
 type Source struct {
-	Repo    string   `json:"repo,omitempty"`
-	Ref     string   `json:"ref,omitempty"`
-	Build   string   `json:"build,omitempty"`
-	Start   string   `json:"start"`
-	Pool    []string `json:"pool,omitempty"`
-	Minimum int      `json:"minimum,omitempty"`
-	RPM     int      `json:"rpm,omitempty"`
+	InstallationID int64    `json:"installation_id,omitempty"`
+	Repo           string   `json:"repo,omitempty"`
+	Ref            string   `json:"ref,omitempty"`
+	Build          string   `json:"build,omitempty"`
+	Start          string   `json:"start"`
+	Pool           []string `json:"pool,omitempty"`
+	Minimum        int      `json:"minimum"`
+	RPM            int      `json:"rpm"`
 }
 type spec struct {
 	Source
@@ -39,18 +46,6 @@ type spec struct {
 	Machines []machine
 }
 type machine struct{ ID, Incarnation string }
-type Release struct {
-	ID      string    `json:"id"`
-	State   string    `json:"state"`
-	Detail  string    `json:"detail"`
-	Commit  string    `json:"commit,omitempty"`
-	Repo    string    `json:"repo,omitempty"`
-	Ref     string    `json:"ref,omitempty"`
-	Port    int       `json:"port"`
-	Minimum int       `json:"minimum"`
-	RPM     int       `json:"rpm"`
-	Created time.Time `json:"created_at"`
-}
 type Target struct {
 	ID     string `json:"id"`
 	Ready  bool   `json:"ready"`
@@ -58,24 +53,8 @@ type Target struct {
 	Detail string `json:"detail"`
 }
 
-var repoPattern = regexp.MustCompile(`^https://github\.com/[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 var gitRef = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9./_-]{0,150}$`)
 var commitPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
-
-func (s *Service) details(ctx context.Context, d *Deployment) error {
-	if err := s.DB.SelectContext(ctx, &d.History, `SELECT id, state, detail, commit_sha AS commit, created_at AS created,
- COALESCE(spec->>'repo','') AS repo, COALESCE(spec->>'ref','') AS ref, (spec->>'Port')::int AS port,
- (spec->>'minimum')::int AS minimum,(spec->>'rpm')::int AS rpm
- FROM sandbox_app_releases WHERE app_label=$1 AND (id=$2 OR id IN (SELECT id FROM sandbox_app_releases WHERE app_label=$1 ORDER BY created_at DESC LIMIT 12)) ORDER BY created_at DESC`, d.Label, d.Active); err != nil {
-		return err
-	}
-	if d.Active == "" {
-		return nil
-	}
-	return s.DB.SelectContext(ctx, &d.Targets, `SELECT t.sandbox_id AS id,t.wanted,t.detail,
- COALESCE(t.ready_until>now() AND t.run_id=s.workspace_run_id AND t.incarnation=s.workspace_incarnation AND `+live+` AND `+eligibleTarget+`,false) AS ready
- FROM sandbox_app_targets t JOIN sandbox_instances s ON s.id=t.sandbox_id WHERE release_id=$1 ORDER BY position`, d.Active)
-}
 
 func (s *Service) rollback(ctx context.Context, tenant, id string, req Request) (Deployment, error) {
 	var raw []byte
@@ -96,10 +75,10 @@ func (s *Service) rollback(ctx context.Context, tenant, id string, req Request) 
 	if req.Port == 0 {
 		req.Port = previous.Port
 	}
-	return s.Deploy(ctx, tenant, id, Request{Public: true, Port: req.Port, HealthPath: previous.Health, KeepRunning: true, Source: &previous.Source})
+	return s.Deploy(ctx, tenant, id, Request{Public: true, Port: req.Port, HealthPath: previous.Health, KeepRunning: true, Source: &previous.Source, CreatedBy: req.CreatedBy})
 }
 
-func (s *Service) queue(ctx context.Context, tenant, id, inc string, d Deployment, source Source) (Deployment, error) {
+func (s *Service) validateSource(ctx context.Context, tenant string, d Deployment, source Source) (Source, error) {
 	if source.Ref == "" {
 		source.Ref = "HEAD"
 	}
@@ -112,15 +91,34 @@ func (s *Service) queue(ctx context.Context, tenant, id, inc string, d Deploymen
 	if !d.KeepRunning || strings.TrimSpace(source.Start) == "" || len(source.Start) > 512 || len(source.Build) > 1024 ||
 		strings.ContainsAny(source.Start+source.Build, "\x00\r\n") || len(source.Pool) > 7 || source.Minimum < 1 || source.Minimum > len(source.Pool)+1 ||
 		source.RPM < 1 || source.RPM > 1000000 || !gitRef.MatchString(source.Ref) || strings.Contains(source.Ref, "..") ||
-		(source.Repo == "" && len(source.Pool) > 0) || (source.Repo != "" && !repoPattern.MatchString(source.Repo)) {
-		return Deployment{}, fmt.Errorf("%w: use a start command, keep-running and a valid GitHub source for replicas", ErrSpec)
+		source.InstallationID < 0 || (source.Repo == "" && (len(source.Pool) > 0 || source.InstallationID != 0)) {
+		return Source{}, fmt.Errorf("%w: use a start command, keep-running and a valid GitHub source for replicas", ErrSpec)
 	}
+	if source.Repo != "" {
+		if _, err := sandbox.GitHubCloneURL(source.Repo); err != nil {
+			return Source{}, fmt.Errorf("%w: %w", ErrSpec, err)
+		}
+	}
+	access, err := s.openGitHubRepository(ctx, tenant, source)
+	access.Close(ctx)
+	return source, err
+}
+
+func (s *Service) queue(ctx context.Context, tenant, id, inc string, d Deployment, source Source, createdBy string) (Deployment, error) {
 	cfg := spec{Source: source, Port: d.Port, Health: d.HealthPath, Machines: []machine{{id, inc}}}
 	tx, err := s.DB.BeginTxx(ctx, nil)
 	if err != nil {
 		return Deployment{}, err
 	}
 	defer tx.Rollback()
+	var backend string
+	if err := tx.GetContext(ctx, &backend, `SELECT s.backend FROM sandbox_instances s WHERE s.id=$1 AND `+owner+`=$2
+ AND s.workspace_incarnation=$3 FOR UPDATE OF s`, id, tenant, inc); err != nil {
+		return Deployment{}, err
+	}
+	if !sandbox.SupportsGuestGitCheckout(backend) {
+		return Deployment{}, ErrManagedBackend
+	}
 	seen := map[string]bool{id: true}
 	for _, peer := range source.Pool {
 		if seen[peer] {
@@ -128,13 +126,16 @@ func (s *Service) queue(ctx context.Context, tenant, id, inc string, d Deploymen
 		}
 		seen[peer] = true
 		var identity string
-		err = tx.GetContext(ctx, &identity, `SELECT s.workspace_incarnation FROM sandbox_instances s WHERE s.id=$1 AND `+owner+`=$2 AND s.agent_id IS NULL AND NOT s.persistent
+		err = tx.QueryRowContext(ctx, `SELECT s.workspace_incarnation,s.backend FROM sandbox_instances s WHERE s.id=$1 AND `+owner+`=$2 AND s.agent_id IS NULL AND NOT s.persistent
    AND s.lifecycle_state IN ('running','sleeping') AND s.destroyed_at IS NULL
    AND COALESCE(s.config->>'network_mode','') IN ('','allow','whitelist')
    AND NOT EXISTS (SELECT 1 FROM sandbox_apps a WHERE a.sandbox_id=s.id AND (a.published OR a.pending_release IS NOT NULL))
-   AND NOT EXISTS (SELECT 1 FROM sandbox_app_targets t JOIN sandbox_apps a ON a.active_release=t.release_id WHERE t.sandbox_id=s.id AND a.label<>$3)`, peer, tenant, d.Label)
+   AND NOT EXISTS (SELECT 1 FROM sandbox_app_targets t JOIN sandbox_apps a ON a.active_release=t.release_id WHERE t.sandbox_id=s.id AND a.label<>$3)`, peer, tenant, d.Label).Scan(&identity, &backend)
 		if err != nil {
 			return Deployment{}, ErrUnavailable
+		}
+		if !sandbox.SupportsGuestGitCheckout(backend) {
+			return Deployment{}, ErrManagedBackend
 		}
 		cfg.Machines = append(cfg.Machines, machine{peer, identity})
 	}
@@ -149,13 +150,31 @@ func (s *Service) queue(ctx context.Context, tenant, id, inc string, d Deploymen
 	if n, _ := res.RowsAffected(); n != 1 {
 		return Deployment{}, ErrBusy
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO sandbox_app_releases(id,app_label,spec,state) VALUES($1,$2,$3,'queued')`, key, d.Label, string(raw)); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO sandbox_app_releases(id,app_label,spec,state,created_by) VALUES($1,$2,$3,'queued',$4)`, key, d.Label, string(raw), createdBy); err != nil {
+		return Deployment{}, err
+	}
+	if err := pruneReleaseHistory(ctx, tx, tenant, id, d.Label); err != nil {
 		return Deployment{}, err
 	}
 	if err = tx.Commit(); err != nil {
 		return Deployment{}, err
 	}
 	return s.Status(ctx, tenant, id)
+}
+
+const releaseHistoryLimit = 20
+
+// The caller holds the app row lock and has inserted the new release. Older
+// active, published-port and pending releases are kept until their pointers
+// are cleared. Deleting a release also deletes its logs.
+func pruneReleaseHistory(ctx context.Context, tx *sqlx.Tx, tenant, id, label string) error {
+	_, err := tx.ExecContext(ctx, `DELETE FROM sandbox_app_releases r USING sandbox_apps a
+ WHERE a.tenant_id=$1 AND a.sandbox_id=$2 AND a.label=$3 AND r.app_label=a.label
+ AND r.id IS DISTINCT FROM a.active_release AND r.id IS DISTINCT FROM a.pending_release
+ AND r.id IS DISTINCT FROM a.port_release
+ AND r.id IN (SELECT id FROM sandbox_app_releases WHERE app_label=$3
+              ORDER BY created_at DESC,id DESC OFFSET $4)`, tenant, id, label, releaseHistoryLimit)
+	return err
 }
 
 var (
@@ -171,19 +190,20 @@ type job struct {
 
 // Claims are persisted, so a crashed gateway can lose its lease without
 // preventing another replica from completing the rollout.
-func (s *Service) claim(ctx context.Context) (job, error) {
+func (s *Service) claim(ctx context.Context, busyTenants ...string) (job, error) {
 	var j job
 	var raw []byte
 	j.Lease = uuid.NewString()
 	err := s.DB.QueryRowContext(ctx, `WITH candidate AS (
  SELECT a.label FROM sandbox_apps a JOIN sandbox_instances s ON `+sameApp+`
  WHERE (a.pending_release IS NOT NULL OR a.active_release IS NOT NULL)
- AND ($2::text='' OR a.tenant_id=$2) AND a.next_check<=now() AND (a.lease_until IS NULL OR a.lease_until<now()) AND s.desired_state='running'
+ AND ($2::text='' OR a.tenant_id=$2) AND a.tenant_id <> ALL(COALESCE($3::text[], '{}'))
+ AND a.next_check<=now() AND (a.lease_until IS NULL OR a.lease_until<now()) AND s.desired_state='running'
  AND COALESCE(s.config->>'network_mode','') IN ('','allow','whitelist')
  ORDER BY a.next_check LIMIT 1 FOR UPDATE OF a SKIP LOCKED)
  UPDATE sandbox_apps a SET lease=$1,lease_until=now()+interval '7 minutes'
  FROM candidate c,sandbox_app_releases r WHERE a.label=c.label AND r.id=COALESCE(a.pending_release,a.active_release)
- RETURNING a.label,a.tenant_id,a.sandbox_id,r.id,r.spec,r.commit_sha,a.pending_release IS NOT NULL`, j.Lease, s.CanaryTenant).Scan(&j.Label, &j.Tenant, &j.ID, &j.Key, &raw, &j.Commit, &j.Pending)
+ RETURNING a.label,a.tenant_id,a.sandbox_id,r.id,r.spec,r.commit_sha,a.pending_release IS NOT NULL`, j.Lease, s.CanaryTenant, pq.Array(busyTenants)).Scan(&j.Label, &j.Tenant, &j.ID, &j.Key, &raw, &j.Commit, &j.Pending)
 	if err == nil {
 		err = json.Unmarshal(raw, &j.Config)
 	}
@@ -195,7 +215,7 @@ func (s *Service) finish(ctx context.Context, j job, detail string) error {
  UPDATE sandbox_apps SET lease=NULL,lease_until=NULL,next_check=now()+interval '10 seconds',
  pending_release=CASE WHEN pending_release=$2 AND $3<>'' THEN NULL ELSE pending_release END
  WHERE lease=$1 RETURNING label)
- UPDATE sandbox_app_releases SET state='failed',detail=$3 WHERE id=$2 AND app_label IN (SELECT label FROM done)
+ UPDATE sandbox_app_releases SET state='failed',detail=$3,finished_at=now() WHERE id=$2 AND app_label IN (SELECT label FROM done)
  AND $3<>'' AND state IN ('building','queued')`, j.Lease, j.Key, detail)
 	return err
 }
@@ -206,12 +226,19 @@ func (s *Service) promote(ctx context.Context, j job, run string) error {
 		return err
 	}
 	defer tx.Rollback()
-	var old string
-	if err = tx.GetContext(ctx, &old, `SELECT COALESCE(a.active_release,'') FROM sandbox_apps a JOIN sandbox_instances s ON `+sameApp+`
- WHERE a.lease=$1 AND a.pending_release=$2 AND s.workspace_run_id=$3 AND `+live+` FOR UPDATE OF a,s`, j.Lease, j.Key, run); err != nil {
+	var old, backend string
+	if err = tx.QueryRowxContext(ctx, `SELECT COALESCE(a.active_release,a.port_release,''),s.backend FROM sandbox_apps a JOIN sandbox_instances s ON `+sameApp+`
+ WHERE a.lease=$1 AND a.pending_release=$2 AND s.workspace_run_id=$3 AND `+live+` FOR UPDATE OF a,s`, j.Lease, j.Key, run).Scan(&old, &backend); err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE sandbox_app_releases SET state='retired' WHERE id=$1`, old); err != nil {
+	if !sandbox.SupportsGuestGitCheckout(backend) {
+		return ErrManagedBackend
+	}
+	// A subsequent deployment can prune this release after we commit.
+	var retiredSpec []byte
+	err = tx.GetContext(ctx, &retiredSpec, `UPDATE sandbox_app_releases SET state='retired'
+ WHERE id=$1 AND app_label=$2 RETURNING spec`, old, j.Label)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, `DELETE FROM sandbox_app_targets t USING sandbox_app_releases r
@@ -222,14 +249,16 @@ func (s *Service) promote(ctx context.Context, j job, run string) error {
 		// A build can outlast an assignment or even the sandbox itself.
 		// Lock and recheck every peer before reserving its ID for this app.
 		if i > 0 {
-			var peer string
-			if err = tx.GetContext(ctx, &peer, `SELECT s.id FROM sandbox_instances s
+			if err = tx.GetContext(ctx, &backend, `SELECT s.backend FROM sandbox_instances s
  WHERE s.id=$1 AND s.workspace_incarnation=$2 AND `+owner+`=$3
  AND s.agent_id IS NULL AND NOT s.persistent AND s.destroyed_at IS NULL
  AND COALESCE(s.config->>'network_mode','') IN ('','allow','whitelist')
  AND NOT EXISTS (SELECT 1 FROM sandbox_apps x WHERE x.sandbox_id=s.id AND (x.published OR x.pending_release IS NOT NULL))
  FOR UPDATE OF s`, m.ID, m.Incarnation, j.Tenant); err != nil {
 				return err
+			}
+			if !sandbox.SupportsGuestGitCheckout(backend) {
+				return ErrManagedBackend
 			}
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO sandbox_app_targets(sandbox_id,release_id,incarnation,run_id,position,wanted,ready_until)
@@ -239,45 +268,72 @@ func (s *Service) promote(ctx context.Context, j job, run string) error {
 			return err
 		}
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE sandbox_app_releases SET state='live',commit_sha=$2,detail='' WHERE id=$1`, j.Key, j.Commit); err != nil {
+	if _, err = tx.ExecContext(ctx, `UPDATE sandbox_app_releases SET state='live',commit_sha=$2,detail='',live_at=now(),finished_at=now() WHERE id=$1`, j.Key, j.Commit); err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE sandbox_apps SET active_release=$1,pending_release=NULL,port=$2,health_path=$3,keep_running=true,
+	if _, err = tx.ExecContext(ctx, `UPDATE sandbox_apps SET active_release=$1,pending_release=NULL,port_release=NULL,port=$2,health_path=$3,keep_running=true,
  run_id=$4,published=true,updated_at=now(),last_scale=now() WHERE lease=$5`, j.Key, j.Config.Port, j.Config.Health, run, j.Lease); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	if old != "" {
-		s.stopRetired(ctx, j, old)
+	if len(retiredSpec) > 0 {
+		s.stopRetired(ctx, j, old, retiredSpec)
 	}
 	return nil
 }
+
+const (
+	gatewayAppJobLimit = 8
+	tenantAppJobLimit  = 2
+)
 
 func (s *Service) Run(ctx context.Context) {
 	go s.renew(ctx)
 	go s.monitor(ctx)
 	go s.follow(ctx)
+	s.runJobs(ctx)
+}
+
+func (s *Service) runJobs(ctx context.Context) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
-	slots := make(chan struct{}, 8)
+	completed := make(chan string, gatewayAppJobLimit)
+	active := 0
+	byTenant := make(map[string]int)
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+		case tenant := <-completed:
+			active--
+			byTenant[tenant]--
+			if byTenant[tenant] == 0 {
+				delete(byTenant, tenant)
+			}
 		}
-		for len(slots) < cap(slots) {
-			j, err := s.claim(ctx)
+		for ctx.Err() == nil && active < gatewayAppJobLimit {
+			var busyTenants []string
+			for tenant, count := range byTenant {
+				if count >= tenantAppJobLimit {
+					busyTenants = append(busyTenants, tenant)
+				}
+			}
+			j, err := s.claim(ctx, busyTenants...)
 			if err != nil {
 				if !errors.Is(err, sql.ErrNoRows) && ctx.Err() == nil {
 					logError("claim", err)
 				}
 				break
 			}
-			slots <- struct{}{}
-			go func() { defer func() { <-slots }(); s.process(ctx, j) }()
+			active++
+			byTenant[j.Tenant]++
+			go func() {
+				defer func() { completed <- j.Tenant }()
+				s.process(ctx, j)
+			}()
 		}
 	}
 }

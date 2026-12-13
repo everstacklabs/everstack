@@ -248,7 +248,7 @@ func Step(ctx context.Context, ex Executor, row Row) (Row, error) {
 		}
 		inst, err := ex.ExecuteCreate(ctx, row.ID, cfg)
 		if err != nil {
-			if cfg.CreateRunner != "" {
+			if cfg.CreateRunner != "" && !errors.Is(err, sandbox.ErrGitImportFailed) {
 				return row, fmt.Errorf("%w: %w", sandbox.ErrCreateOutcomeUnknown, err)
 			}
 			return row, fmt.Errorf("creating: ExecuteCreate: %w", err)
