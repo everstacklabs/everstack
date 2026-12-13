@@ -14,6 +14,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/github"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox/apps"
+	"github.com/everstacklabs/everstack/internal/sandbox/gitplan"
 )
 
 func (s *Server) SetSandboxApps(service *apps.Service) { s.sandboxApps = service }
@@ -42,7 +43,7 @@ func (s *Server) HandleSandboxApp(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]bool{
 			"enabled":             service != nil,
 			"managed_releases":    service != nil && inst.Backend != "docker",
-			"private_repo_deploy": service != nil && inst.Backend != "docker" && sandbox.PrivateRepoDeployAllowed(r.Context()),
+			"private_repo_deploy": service != nil && inst.Backend != "docker" && gitplan.Allowed(r.Context()),
 		})
 		return
 	}

@@ -90,8 +90,10 @@ type SandboxManager struct {
 	githubApp *github.App
 	// githubTenantKey maps a sandbox tenant id to the key GitHub rows are
 	// stored under (see SetGitHubTenantKeyResolver).
-	githubTenantKey  github.TenantKeyResolver
-	hostGitCheckouts hostGitCheckoutSlots
+	githubTenantKey github.TenantKeyResolver
+	// privateRepoPolicy gates private repository fetches by plan (see SetPrivateRepoPolicy).
+	privateRepoPolicy PrivateRepoPolicy
+	hostGitCheckouts  hostGitCheckoutSlots
 
 	// createSem limits concurrent sandbox creations to prevent system overload.
 	createSem *semaphore.Weighted

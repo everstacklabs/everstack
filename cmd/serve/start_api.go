@@ -137,6 +137,7 @@ import (
 	sandboxdocker "github.com/everstacklabs/everstack/internal/sandbox/docker"
 	sandboxfcagent "github.com/everstacklabs/everstack/internal/sandbox/fcagent"
 	sandboxfirecracker "github.com/everstacklabs/everstack/internal/sandbox/firecracker"
+	"github.com/everstacklabs/everstack/internal/sandbox/gitplan"
 	sandboxk8s "github.com/everstacklabs/everstack/internal/sandbox/kubernetes"
 	sandboxlcwebhooks "github.com/everstacklabs/everstack/internal/sandbox/lcwebhooks"
 	"github.com/everstacklabs/everstack/internal/sandbox/loghistory"
@@ -2596,6 +2597,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 		// Git import jobs can be claimed as soon as the reconciler starts.
 		sandboxMgr.SetGitHubApp(ghApp)
+		sandboxMgr.SetPrivateRepoPolicy(gitplan.ForTenant)
 		if cookieSessionAuthDB != nil {
 			sandboxMgr.SetGitHubTenantKeyResolver(ghpkg.NewInstanceOrgResolver(cookieSessionAuthDB))
 		}

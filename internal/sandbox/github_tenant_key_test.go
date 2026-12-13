@@ -29,6 +29,21 @@ func gitPlanContext(ctx context.Context, id, tier string) context.Context {
 	return tenant.WithConfig(ctx, &tenant.Config{InstanceID: id, PlanTier: &tier})
 }
 
+// testPrivateRepoPolicy stands in for gitplan.ForTenant, which this package
+// cannot import: paid tiers from the request's tenant config may fetch
+// private repositories.
+func testPrivateRepoPolicy(ctx context.Context, _ string) bool {
+	cfg := tenant.ConfigFromContext(ctx)
+	if cfg == nil || cfg.PlanTier == nil {
+		return false
+	}
+	switch *cfg.PlanTier {
+	case "basic", "pro", "enterprise":
+		return true
+	}
+	return false
+}
+
 func TestSandboxPrivateRepoPlan(t *testing.T) {
 	m := &SandboxManager{}
 	if access, err := m.OpenGitHubRepository(gitPlanContext(t.Context(), "instance", "free"), "instance", "acme/source", 0); err != nil || access != nil {
@@ -111,7 +126,7 @@ func TestSandboxGitRepositoryScopesTenantAndCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	m := &SandboxManager{db: sqlx.NewDb(db, "sqlmock"), githubApp: app}
+	m := &SandboxManager{db: sqlx.NewDb(db, "sqlmock"), githubApp: app, privateRepoPolicy: testPrivateRepoPolicy}
 	m.SetGitHubTenantKeyResolver(func(_ context.Context, id string) string {
 		if id == "inst-a" {
 			return "org-a"
