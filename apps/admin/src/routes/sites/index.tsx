@@ -290,7 +290,7 @@ function SitesPage() {
         />
       )}
 
-      {publish && <PublishSiteDialog open={publishOpen} onOpenChange={setPublishOpen} baseDomain={capabilities?.baseDomain} />}
+      {publish && <PublishSiteDialog open={publishOpen} onOpenChange={setPublishOpen} baseDomain={capabilities?.baseDomain} hostLabelSuffix={capabilities?.hostLabelSuffix} />}
     </div>
   )
 }

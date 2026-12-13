@@ -141,6 +141,7 @@ export interface HostingCapabilities {
   hostingEnabled: boolean
   anonymousPublishingEnabled: boolean
   baseDomain: string
+  hostLabelSuffix?: string
 }
 
 export async function getHostingCapabilities(signal?: AbortSignal): Promise<HostingCapabilities> {
@@ -152,6 +153,7 @@ export async function getHostingCapabilities(signal?: AbortSignal): Promise<Host
     hostingEnabled: response.hostingEnabled,
     anonymousPublishingEnabled: response.anonymousPublishingEnabled,
     baseDomain: response.baseDomain,
+    hostLabelSuffix: response.hostLabelSuffix,
   }
 }
 

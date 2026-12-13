@@ -110,6 +110,16 @@ it('opens the build folder picker from the Sites toolbar and forwards dismissal'
   expect(close).toHaveBeenCalledWith(false)
 })
 
+it('previews the complete hostname without including the routing suffix in the API slug', () => {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <PublishSiteDialog open baseDomain="pages.example" hostLabelSuffix="-site" />
+    </QueryClientProvider>,
+  )
+  expect(screen.getByText('-site.pages.example')).toBeTruthy()
+  expect((screen.getByLabelText('Site name') as HTMLInputElement).maxLength).toBe(58)
+})
+
 it('previews the folder, validates the address and passes the routing and indexing settings', async () => {
   submit.mockResolvedValue({ url: 'https://guide.example', slug: 'guide', version: 1 })
   choose()

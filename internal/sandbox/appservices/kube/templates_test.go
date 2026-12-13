@@ -113,7 +113,12 @@ func TestEnsurePrivateTemplatesAndDial(t *testing.T) {
 			require.NotContains(t, string(raw), r.Tenant)
 			credentials := corev1.VolumeMount{Name: "credentials", MountPath: "/credentials", ReadOnly: true}
 			if r.Kind == appservices.Postgres {
-				require.Equal(t, r.Password, string(s.secret.live.Data["password"]))
+				require.Len(t, s.secret.live.Data, 1)
+				verifier := string(s.secret.live.Data["scram"])
+				require.True(t, strings.HasPrefix(verifier, "SCRAM-SHA-256$16384:"))
+				require.False(t, strings.Contains(verifier, r.Password))
+				require.False(t, strings.Contains(string(raw), verifier))
+				require.Equal(t, []corev1.KeyToPath{{Key: "scram", Path: "scram"}}, pod.Volumes[1].Secret.Items)
 				require.Len(t, pod.InitContainers, 1)
 				init := pod.InitContainers[0]
 				require.Contains(t, init.VolumeMounts, credentials)
@@ -124,8 +129,9 @@ func TestEnsurePrivateTemplatesAndDial(t *testing.T) {
 				require.Contains(t, script, "host app app all scram-sha-256")
 				require.Contains(t, script, "CREATE ROLE app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS")
 				require.Contains(t, script, "CREATE DATABASE app OWNER app")
-				require.Contains(t, script, "\\password app")
-				require.NotContains(t, script, "\\password postgres")
+				require.Contains(t, script, "pg_read_file('/credentials/scram')")
+				require.NotContains(t, script, "/credentials/password")
+				require.NotContains(t, script, "\\password")
 			} else {
 				require.Empty(t, pod.InitContainers)
 				require.Contains(t, c.VolumeMounts, credentials)
@@ -158,17 +164,19 @@ func TestEnsurePrivateTemplatesAndDial(t *testing.T) {
 func TestReconciliationAfterSecretFailure(t *testing.T) {
 	d, client := testDriver(t)
 	ctx, r := t.Context(), testResource(appservices.Postgres)
-	fail := true
+	var echoed string
 	client.PrependReactor("create", "secrets", func(a ktesting.Action) (bool, runtime.Object, error) {
-		if fail {
-			fail = false
-			return true, nil, errors.New("webhook echoed " + r.Password)
+		if echoed == "" {
+			echoed = string(a.(ktesting.CreateAction).GetObject().(*corev1.Secret).Data["scram"])
+			return true, nil, errors.New("webhook echoed " + echoed + " " + r.Password)
 		}
 		return false, nil, nil
 	})
 	_, err := d.Prepare(ctx, r)
 	require.Error(t, err)
 	require.NotContains(t, err.Error(), r.Password)
+	require.NotEmpty(t, echoed)
+	require.False(t, strings.Contains(err.Error(), echoed))
 	require.Equal(t, []string{"create networkpolicies", "create secrets"}, mutations(client))
 	client.ClearActions()
 	prepare(t, d, &r)

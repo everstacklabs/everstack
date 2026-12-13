@@ -18,6 +18,7 @@ type Props = {
   className?: string
   site?: Site
   baseDomain?: string
+  hostLabelSuffix?: string
 }
 
 function BuildFolder({ assets, onPick }: { assets: Asset[]; onPick: (files: File[]) => void }) {
@@ -76,6 +77,7 @@ export function PublishSiteDialog({
   className,
   site,
   baseDomain,
+  hostLabelSuffix = '',
 }: Props) {
   const [localOpen, setLocalOpen] = useState(false)
   const open = controlledOpen ?? localOpen
@@ -94,8 +96,11 @@ export function PublishSiteDialog({
   if (!allowed || (site && site.status !== 'active')) return null
 
   const slug = name.trim().toLowerCase()
-  const invalid = !!slug && !/^[a-z0-9][a-z0-9-]{0,61}[a-z0-9]$/.test(slug)
-  const domain = baseDomain || site?.url?.replace(/^https?:\/\/[^.]+\./, '').split('/')[0]
+  const maxLength = 63 - hostLabelSuffix.length
+  const invalid = !!slug && (slug.length > maxLength || !/^[a-z0-9][a-z0-9-]{0,61}[a-z0-9]$/.test(slug))
+  const addressTail = site?.url?.startsWith('https://' + site.slug)
+    ? site.url.slice('https://'.length + site.slug.length).split('/')[0]
+    : baseDomain && hostLabelSuffix + '.' + baseDomain
   function show(next: boolean) {
     if (task.current) return
     if (controlledOpen === undefined) setLocalOpen(next)
@@ -184,11 +189,11 @@ export function PublishSiteDialog({
                   <span>Site name {!site && <span className="text-xs text-brand-main-400"> (optional)</span>}</span>
                   <span data-slot="input-group" className="flex min-w-0 items-center pr-3">
                     <Input {...replayBlock} aria-label="Site name" value={name} readOnly={!!site} aria-invalid={invalid}
-                      maxLength={63} placeholder="Generate automatically" autoComplete="off" spellCheck={false}
+                      maxLength={maxLength} placeholder="Generate automatically" autoComplete="off" spellCheck={false}
                       className="h-8 min-w-0 flex-1 font-mono text-xs" onChange={(e) => setName(e.target.value.toLowerCase())} />
-                    {domain && <span className="max-w-[46%] truncate font-mono text-xs text-brand-main-300" {...replayBlock}>.{domain}</span>}
+                    {addressTail && <span className="max-w-[46%] truncate font-mono text-xs text-brand-main-300" {...replayBlock}>{addressTail}</span>}
                   </span>
-                  {invalid && <span role="alert" className="text-xs text-danger">Use 2–63 letters or numbers, with hyphens only between them.</span>}
+                  {invalid && <span role="alert" className="text-xs text-danger">Use 2–{maxLength} letters or numbers, with hyphens only between them.</span>}
                 </label>
                 <div className="divide-y divide-[var(--es-edge)]">
                   <label className="flex cursor-pointer items-center justify-between gap-4 pb-3">

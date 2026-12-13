@@ -3424,6 +3424,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		return nil, err
 	}
 	if !hostingEnabled {
+		logger.Info("hosting: evs.run control plane registered but disabled (configure a Sites Worker or S3 backend)")
 	}
 
 	// ─── Eval Runner (started after memory + sandbox init) ──────────

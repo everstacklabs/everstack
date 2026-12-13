@@ -240,6 +240,8 @@ message HostingCapabilitiesResponse {
   bool anonymous_publishing_enabled = 3;
   bool edge_enforcement_configured = 4;
   string base_domain = 5;
+  // Optional suffix between the site slug and the first dot on a shared zone.
+  string host_label_suffix = 6;
 }
 
 message HostingOverviewRequest {}

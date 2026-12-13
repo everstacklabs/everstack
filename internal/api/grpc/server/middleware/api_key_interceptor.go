@@ -37,6 +37,7 @@ import (
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/api_key/v1/api_keyconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/functions/v1/functionsconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1/gatewayconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/hosting/v1/hostingconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/memory/v1/memorypbconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/openai_agents/v1/openaiagentsconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/org/v1/orgconnect"
@@ -503,6 +504,19 @@ var cliBearerProcedures = map[string]bool{
 	// `evs keys list|get`.
 	api_keyconnect.ApiKeyServiceListApiKeysProcedure: true,
 	api_keyconnect.ApiKeyServiceGetApiKeyProcedure:   true,
+
+	// `evs sites` uses the dashboard's tenant-scoped RPCs and member
+	// permissions. Claim, sign-in, abuse and operator RPCs stay out.
+	hostingconnect.SitesServiceGetHostingCapabilitiesProcedure: true,
+	hostingconnect.SitesServiceListSitesProcedure:              true,
+	hostingconnect.SitesServiceGetSiteProcedure:                true,
+	hostingconnect.SitesServiceListSiteVersionsProcedure:       true,
+	hostingconnect.SitesServicePublishSiteProcedure:            true,
+	hostingconnect.SitesServiceFinalizeSiteProcedure:           true,
+	hostingconnect.SitesServiceUpdateSiteProcedure:             true,
+	hostingconnect.SitesServiceRollbackSiteProcedure:           true,
+	hostingconnect.SitesServiceDeleteSiteVersionProcedure:      true,
+	hostingconnect.SitesServiceDeleteSiteProcedure:             true,
 
 	// `evs memory collections ...` and `evs memory analytics`. Left out on
 	// purpose: AddDocuments and QueryCollection run embedding models, which

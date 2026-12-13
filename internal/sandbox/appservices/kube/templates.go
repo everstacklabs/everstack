@@ -20,12 +20,17 @@ const (
 	clientLabel = "everstack.ai/app-service-client"
 )
 
-// Only the init container sees the PostgreSQL password. Bootstrap over a
-// private Unix socket as the OS postgres user. psql's \password encrypts the
-// password on the client, keeping it out of SQL statements and server logs.
-// Publish a completed cluster atomically so a failed first boot is retryable.
+// Only the init container mounts the verifier. The temporary server reads
+// it directly, over a peer-authenticated local session. An error in dynamic
+// SQL can include the verifier in its context, so suppress both server and
+// client diagnostics for this step. Publish only a completed cluster.
 const postgresInit = `set -eu
 if test -s "$PGDATA/PG_VERSION"; then
+	# A replacement Secret must not silently adopt a pre-verifier volume.
+	if test ! -f "$PGDATA/.everstack-scram-v1"; then
+		echo 'Unrecognized PostgreSQL data directory' >&2
+		exit 1
+	fi
 	chmod 0700 "$PGDATA"
 	exit 0
 fi
@@ -34,13 +39,32 @@ stage="$PGDATA.init"
 rm -rf "$stage"
 initdb -D "$stage" --username=postgres --auth-local=peer --auth-host=scram-sha-256 --encoding=UTF8
 printf 'local all postgres peer\nhost app app all scram-sha-256\n' > "$stage/pg_hba.conf"
-pg_ctl -D "$stage" -w -o "-c listen_addresses= -c unix_socket_directories=/tmp -c password_encryption=scram-sha-256" start
-psql -X -w -h /tmp -U postgres -d postgres -v ON_ERROR_STOP=1 \
-	-c 'CREATE ROLE app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS' \
-	-c 'CREATE DATABASE app OWNER app'
-{ cat /credentials/password; echo; cat /credentials/password; echo; } |
-	psql -X -w -h /tmp -U postgres -d postgres -v ON_ERROR_STOP=1 -c '\password app'
+pg_ctl -D "$stage" -w -l /dev/null -o "-c listen_addresses= -c unix_socket_directories=/tmp -c logging_collector=off -c log_destination=stderr" start
+status=0
+psql -X -w -h /tmp -U postgres -d postgres -v ON_ERROR_STOP=1 >/dev/null 2>&1 <<'SQL' || status=$?
+DO $bootstrap$
+DECLARE
+    verifier text := pg_read_file('/credentials/scram');
+BEGIN
+    IF verifier NOT LIKE 'SCRAM-SHA-256$%' THEN
+        RAISE EXCEPTION 'invalid PostgreSQL verifier';
+    END IF;
+    CREATE ROLE app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+    EXECUTE format('ALTER ROLE app PASSWORD %L', verifier);
+    -- PostgreSQL silently hashes malformed verifiers as plaintext passwords.
+    IF (SELECT rolpassword FROM pg_authid WHERE rolname = 'app') IS DISTINCT FROM verifier THEN
+        RAISE EXCEPTION 'invalid PostgreSQL verifier';
+    END IF;
+END
+$bootstrap$;
+CREATE DATABASE app OWNER app;
+SQL
 pg_ctl -D "$stage" -w -m fast stop
+if test "$status" -ne 0; then
+	echo 'PostgreSQL role or database initialization failed' >&2
+	exit 1
+fi
+: > "$stage/.everstack-scram-v1"
 mv "$stage" "$PGDATA"
 `
 
@@ -49,14 +73,22 @@ mv "$stage" "$PGDATA"
 const redisACL = "user default reset off\n" +
 	"user app reset on #%x ~* &* +@read +@write +@connection +@transaction +@pubsub -@admin -@dangerous -@scripting\n"
 
-func secretData(r appservices.Resource) map[string][]byte {
+func (d *Driver) secretData(r appservices.Resource) (map[string][]byte, error) {
 	if r.Kind == appservices.Redis {
-		return map[string][]byte{"users.acl": fmt.Appendf(nil, redisACL, sha256.Sum256([]byte(r.Password)))}
+		return map[string][]byte{"users.acl": fmt.Appendf(nil, redisACL, sha256.Sum256([]byte(r.Password)))}, nil
 	}
-	return map[string][]byte{"password": []byte(r.Password)}
+	verifier, err := d.postgresVerifier(r)
+	if err != nil {
+		return nil, err
+	}
+	return map[string][]byte{"scram": []byte(verifier)}, nil
 }
 
-func (d *Driver) resources(r appservices.Resource) *resources {
+func (d *Driver) resources(r appservices.Resource) (*resources, error) {
+	data, err := d.secretData(r)
+	if err != nil {
+		return nil, err
+	}
 	tenant := sha256.Sum256([]byte(r.Tenant))
 	labels := map[string]string{
 		"app.kubernetes.io/managed-by":  "everstack-app-services",
@@ -84,7 +116,7 @@ func (d *Driver) resources(r appservices.Resource) *resources {
 			}},
 		},
 	}
-	secret := &corev1.Secret{ObjectMeta: meta, Immutable: ptr.To(true), Type: corev1.SecretTypeOpaque, Data: secretData(r)}
+	secret := &corev1.Secret{ObjectMeta: meta, Immutable: ptr.To(true), Type: corev1.SecretTypeOpaque, Data: data}
 	claim := &corev1.PersistentVolumeClaim{
 		ObjectMeta: meta,
 		Spec: corev1.PersistentVolumeClaimSpec{
@@ -137,10 +169,15 @@ func (d *Driver) resources(r appservices.Resource) *resources {
 		claim:   managed[*corev1.PersistentVolumeClaim]{api: core.PersistentVolumeClaims(ns), want: claim, matches: matchesClaim},
 		service: managed[*corev1.Service]{api: core.Services(ns), want: service, matches: matchesService},
 		set:     managed[*appsv1.StatefulSet]{api: d.client.AppsV1().StatefulSets(ns), want: set, matches: matchesSet},
-	}
+	}, nil
 }
 
 func podSpec(name, kind, image string, port int32) corev1.PodSpec {
+	secret := &corev1.SecretVolumeSource{SecretName: name, DefaultMode: ptr.To(int32(0440))}
+	if kind == appservices.Postgres {
+		// Never project a legacy password key, even if the Secret is replaced.
+		secret.Items = []corev1.KeyToPath{{Key: "scram", Path: "scram"}}
+	}
 	spec := corev1.PodSpec{
 		AutomountServiceAccountToken:  ptr.To(false),
 		EnableServiceLinks:            ptr.To(false),
@@ -158,7 +195,7 @@ func podSpec(name, kind, image string, port int32) corev1.PodSpec {
 				PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: name},
 			}},
 			{Name: "credentials", VolumeSource: corev1.VolumeSource{
-				Secret: &corev1.SecretVolumeSource{SecretName: name, DefaultMode: ptr.To(int32(0440))},
+				Secret: secret,
 			}},
 			{Name: "tmp", VolumeSource: corev1.VolumeSource{
 				EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: ptr.To(resource.MustParse("64Mi"))},
