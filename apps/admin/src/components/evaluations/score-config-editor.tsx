@@ -37,6 +37,7 @@ import { MustacheTextarea } from './mustache-textarea'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { ScorerHistory } from './score-history'
 import { PageViews } from '@/components/layout/shell/page-views'
+import { templateVariableClass } from './template-textarea'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 import {
   DetailHeading,
@@ -174,6 +175,28 @@ function dataTypeFor(d: Draft): string {
   if (d.scorerType === 'llm_judge' || d.scorerType === 'dag') return 'LLM_JUDGE'
   if (isCodeType(d.scorerType)) return 'CODE_SCORER'
   return d.outputType.toUpperCase() // manual: NUMERIC | BOOLEAN | CATEGORICAL
+}
+
+const CATEGORY_LABELS: Record<string, string> = {
+  rag: 'RAG',
+  safety: 'Safety',
+  quality: 'Quality',
+  agent: 'Agents',
+  agentic: 'Agents',
+  conversation: 'Chat',
+  conversational: 'Chat',
+}
+
+/** Judge templates grouped by category, in the order categories first appear. */
+function templateGroups(metrics: BuiltinMetric[]) {
+  const groups = new Map<string, BuiltinMetric[]>()
+  for (const metric of metrics) {
+    const key = metric.category.trim().toLowerCase() || 'other'
+    const label =
+      CATEGORY_LABELS[key] ?? key.charAt(0).toUpperCase() + key.slice(1)
+    groups.set(label, [...(groups.get(label) ?? []), metric])
+  }
+  return [...groups.entries()]
 }
 
 function draftFromMetric(metric: BuiltinMetric): Draft {
@@ -713,9 +736,7 @@ export function ScoreConfigEditorPage({
       <div className="flex min-h-0 flex-1 max-lg:flex-col max-lg:overflow-y-auto">
         {/* LEFT: definition */}
         <div className="min-w-0 lg:flex-1 lg:overflow-y-auto scrollbar-macos max-lg:shrink-0">
-          <div
-            className={`mx-auto flex ${isDag ? 'max-w-6xl' : 'max-w-3xl'} flex-col gap-4 px-5 py-5`}
-          >
+          <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-5 py-5">
             {mutation.error && (
               <div className={evaluationErrorClass}>
                 {(mutation.error as Error).message}
@@ -772,57 +793,62 @@ export function ScoreConfigEditorPage({
                 }
               />
               {isJudge && (
-                <div>
-                  <span className="mb-1.5 block text-xs text-brand-main-400">
+                <div className="space-y-2">
+                  <span className="block text-xs text-brand-main-300">
                     Start from a template
                   </span>
-                  <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-macos">
-                    {metricsLoading ? (
+                  {metricsLoading ? (
+                    <div
+                      role="status"
+                      aria-label="Loading templates"
+                      className="flex flex-wrap gap-1.5"
+                    >
+                      {['w-28', 'w-24', 'w-32', 'w-20'].map((w) => (
+                        <SkelBlock key={w} className={`h-7 rounded-md ${w}`} />
+                      ))}
+                    </div>
+                  ) : (
+                    templateGroups(
+                      (builtinMetrics ?? []).filter(
+                        (m) => m.scorerType === 'llm_judge',
+                      ),
+                    ).map(([category, metrics]) => (
                       <div
-                        role="status"
-                        aria-label="Loading templates"
-                        className="flex gap-2"
+                        key={category}
+                        className="flex min-w-0 items-start gap-3"
                       >
-                        {['w-28', 'w-36', 'w-32'].map((w) => (
-                          <SkelBlock
-                            key={w}
-                            className={`h-12 shrink-0 rounded-lg ${w}`}
-                          />
-                        ))}
-                      </div>
-                    ) : (
-                      (builtinMetrics ?? [])
-                        .filter((m) => m.scorerType === 'llm_judge')
-                        .map((metric) => (
-                          <button
-                            key={metric.key}
-                            type="button"
-                            onClick={() => {
-                              setDraft((cur) => ({
-                                ...draftFromMetric(metric),
-                                ...(isEdit
-                                  ? {
-                                      name: cur.name,
-                                      slug: cur.slug,
-                                      slugTouched: true,
-                                    }
-                                  : {}),
-                                evalModel: cur.evalModel,
-                              }))
-                              setHydrated(true)
-                            }}
-                            className="shrink-0 rounded-lg bg-[var(--es-control-bg)] px-3 py-2 text-left outline-none shadow-[inset_0_0_0_0.5px_var(--es-edge)] transition-colors hover:bg-[var(--es-hover)] focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]"
-                          >
-                            <div className="text-xs font-medium text-brand-main-50">
+                        <span className="w-16 shrink-0 pt-1 text-xs text-brand-main-300">
+                          {category}
+                        </span>
+                        <div className="flex min-w-0 flex-1 flex-wrap gap-1.5">
+                          {metrics.map((metric) => (
+                            <button
+                              key={metric.key}
+                              type="button"
+                              title={metric.description || undefined}
+                              onClick={() => {
+                                setDraft((cur) => ({
+                                  ...draftFromMetric(metric),
+                                  ...(isEdit
+                                    ? {
+                                        name: cur.name,
+                                        slug: cur.slug,
+                                        slugTouched: true,
+                                      }
+                                    : {}),
+                                  evalModel: cur.evalModel,
+                                }))
+                                setHydrated(true)
+                              }}
+                              className="rounded-md bg-[var(--es-control-bg)] px-2.5 py-1 text-xs text-brand-main-50 outline-none shadow-[inset_0_0_0_0.5px_var(--es-edge)] transition-colors hover:bg-[var(--es-hover)] focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]"
+                            >
                               {metric.name}
-                            </div>
-                            <div className="text-[11px] text-brand-main-400">
-                              {metric.category}
-                            </div>
-                          </button>
-                        ))
-                    )}
-                  </div>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ))
+                  )}
                 </div>
               )}
               {isBuiltin && (
@@ -1399,11 +1425,16 @@ function ScorerTestPanel({
         {draft.scorerType === 'llm_judge' && (
           <p className="mt-auto pt-2 text-[11px] leading-relaxed text-brand-main-450">
             Template variables:{' '}
-            <code className="text-brand-main-400">
-              {
-                '{{input}} {{output}} {{expected_output}} {{context}} {{metadata}}'
-              }
-            </code>
+            {['input', 'output', 'expected_output', 'context', 'metadata'].map(
+              (name) => (
+                <code
+                  key={name}
+                  className={`${templateVariableClass} mr-1 inline-block px-1`}
+                >
+                  {`{{${name}}}`}
+                </code>
+              ),
+            )}
           </p>
         )}
       </div>

@@ -34,13 +34,15 @@ import {
 import { restorePageMemory, useRememberPage } from '@/lib/page-memory'
 
 const {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
   Badge,
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-  SheetBody,
 } = ui
 
 const HOUR = 60 * 60 * 1000
@@ -486,43 +488,36 @@ function PromptsLibraryContent() {
           }}
         />
       )}
-      <Sheet
+      <AlertDialog
         open={deleteConfirm !== null}
         onOpenChange={(open) => !open && setDeleteConfirm(null)}
       >
-        <SheetContent side="right" className="w-full sm:max-w-[440px]">
-          <SheetHeader>
-            <SheetTitle>Archive prompt</SheetTitle>
-          </SheetHeader>
-          <SheetBody>
-            <SheetDescription className="mt-1 text-[13px] leading-5 text-brand-main-200">
-              Archive{' '}
-              <strong className="text-brand-main-100">
-                {deleteConfirm?.name}
-              </strong>
-              ? It will leave the library. Existing evaluations keep their saved
-              messages and past versions remain available by ID.
-            </SheetDescription>
-            <div className="flex justify-end gap-3 mt-6 border-t border-brand-main-700/60 pt-4">
-              <Button
-                variant="outline"
-                onClick={() => setDeleteConfirm(null)}
-                disabled={deleteMutation.isPending}
-              >
-                Cancel
-              </Button>
-              <Button
-                variant="destructive"
-                className="bg-destructive/60 text-brand-main-100 hover:bg-destructive/90"
-                onClick={() => deleteConfirm && handleDelete(deleteConfirm.id)}
-                disabled={deleteMutation.isPending}
-              >
-                {deleteMutation.isPending ? 'Archiving…' : 'Archive'}
-              </Button>
-            </div>
-          </SheetBody>
-        </SheetContent>
-      </Sheet>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Archive prompt</AlertDialogTitle>
+            <AlertDialogDescription>
+              Archive "{deleteConfirm?.name}"? It leaves the library. Existing
+              evaluations keep their saved messages, and past versions stay
+              available by ID.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deleteMutation.isPending}>
+              Cancel
+            </AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={(event) => {
+                event.preventDefault()
+                if (deleteConfirm) void handleDelete(deleteConfirm.id)
+              }}
+              disabled={deleteMutation.isPending}
+            >
+              {deleteMutation.isPending ? 'Archiving…' : 'Archive'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }

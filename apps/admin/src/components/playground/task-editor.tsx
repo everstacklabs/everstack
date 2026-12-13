@@ -29,6 +29,13 @@ import { MessageComposer } from './message-composer'
 import { PromptDiff } from './prompt-diff'
 import { TaskTypeEditor } from './task-type-editor'
 import { LoadPromptDialog, SavePromptDialog } from './prompt-dialogs'
+import {
+  evaluationSheetBodyClass,
+  evaluationSheetContentClass,
+  evaluationSheetSplitFooterClass,
+} from '@/components/evaluations/evaluation-form'
+import { fieldHint } from '@/components/evaluations/definition-fields'
+import { PageViews } from '@/components/layout/shell/page-views'
 
 const {
   Popover,
@@ -40,6 +47,7 @@ const {
   SheetTitle,
   SheetDescription,
   SheetBody,
+  SheetFooter,
 } = ui
 export const letter = (index: number) => String.fromCharCode(65 + index)
 export const taskName = (task: PlaygroundVariant) =>
@@ -400,17 +408,21 @@ export function ModelBar({ disabled = false }: { disabled?: boolean }) {
       )}
       {target && (
         <Sheet open onOpenChange={() => setConfigure(undefined)}>
-          <SheetContent className="w-full sm:max-w-md">
-            <SheetHeader className="flex-col gap-1 py-4 pr-2">
+          <SheetContent
+            side="right"
+            className={`${evaluationSheetContentClass} sm:max-w-md`}
+          >
+            <SheetHeader>
               <SheetTitle>Workflow</SheetTitle>
-              <SheetDescription>
+              <SheetDescription className="sr-only">
                 Run a saved workflow with this input.
               </SheetDescription>
             </SheetHeader>
-            <SheetBody className="p-4">
+            <SheetBody className={evaluationSheetBodyClass}>
               <TaskTypeEditor variant={target} />
+            </SheetBody>
+            <SheetFooter className={evaluationSheetSplitFooterClass}>
               <Button
-                className="mt-4"
                 variant="outline"
                 onClick={() => {
                   updateVariant(target.id, {
@@ -422,7 +434,8 @@ export function ModelBar({ disabled = false }: { disabled?: boolean }) {
               >
                 Use a model instead
               </Button>
-            </SheetBody>
+              <Button onClick={() => setConfigure(undefined)}>Done</Button>
+            </SheetFooter>
           </SheetContent>
         </Sheet>
       )}
@@ -450,34 +463,34 @@ export function PromptSettings({ onEdit }: { onEdit: () => void }) {
         Edit prompt
       </button>
       <Sheet open={open} onOpenChange={setOpen}>
-        <SheetContent className="w-full sm:max-w-lg">
-          <SheetHeader className="flex-col gap-1 py-4 pr-2">
+        <SheetContent
+          side="right"
+          className={`${evaluationSheetContentClass} sm:max-w-lg`}
+        >
+          <SheetHeader>
             <SheetTitle>Edit prompt</SheetTitle>
-            <SheetDescription>
-              Change instructions and conversation history for each model. The
-              last user message is the prompt.
+            <SheetDescription className="sr-only">
+              Change instructions and conversation history for each model.
             </SheetDescription>
           </SheetHeader>
-          <SheetBody className="space-y-4 p-4">
+          <SheetBody className={evaluationSheetBodyClass}>
+            <p className={fieldHint}>
+              Change the instructions and conversation history for each model.
+              The last user message is the prompt.
+            </p>
             {variants.length > 1 && (
-              <div className="flex flex-wrap gap-2">
-                {variants.map((v, i) => (
-                  <Button
-                    key={v.id}
-                    size="xs"
-                    variant={v === task ? 'default' : 'outline'}
-                    className="max-w-full px-3"
-                    onClick={() => {
-                      setActive(v.id)
-                      setDiff(false)
-                    }}
-                  >
-                    <span className="truncate">
-                      {letter(i)} · {shortName(taskName(v))}
-                    </span>
-                  </Button>
-                ))}
-              </div>
+              <PageViews<string>
+                label="Model to edit"
+                value={task.id}
+                tabs={variants.map((v, i) => ({
+                  key: v.id,
+                  label: `${letter(i)} · ${shortName(taskName(v))}`,
+                }))}
+                onChange={(id) => {
+                  setActive(id)
+                  setDiff(false)
+                }}
+              />
             )}
             <div className="flex flex-wrap gap-2">
               {task.type === 'prompt' && (
@@ -518,10 +531,11 @@ export function PromptSettings({ onEdit }: { onEdit: () => void }) {
             ) : (
               <MessageComposer key={task.id} variantId={task.id} />
             )}
-            {variants.length > 1 && (
+          </SheetBody>
+          <SheetFooter className={evaluationSheetSplitFooterClass}>
+            {variants.length > 1 ? (
               <Button
                 variant="outline"
-                size="sm"
                 onClick={() => {
                   if (
                     !window.confirm(
@@ -543,11 +557,12 @@ export function PromptSettings({ onEdit }: { onEdit: () => void }) {
                 }}
               >
                 <Columns2 />
-                Use this prompt for all
+                Use for all models
               </Button>
+            ) : (
+              <span />
             )}
             <Button
-              className="w-full"
               onClick={() => {
                 setOpen(false)
                 onEdit()
@@ -555,7 +570,7 @@ export function PromptSettings({ onEdit }: { onEdit: () => void }) {
             >
               Use prompt
             </Button>
-          </SheetBody>
+          </SheetFooter>
         </SheetContent>
       </Sheet>
       {dialog === 'load' && (

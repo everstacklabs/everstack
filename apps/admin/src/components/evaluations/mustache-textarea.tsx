@@ -1,40 +1,22 @@
-import { useRef, type ReactNode } from 'react'
+import { useRef } from 'react'
 import { replayMask } from '@/lib/replay-privacy'
 import { cn } from '@/lib/utils'
+import { renderTemplate, templateVariableClass } from './template-textarea'
 
 // Mustache-highlighting textarea. A transparent <textarea> sits over a
 // highlight layer that re-renders the same text with {{vars}} emphasized
 // using the console theme. The real textarea handles caret, selection and undo.
 
-const MUSTACHE_RE = /(\{\{\s*[\w.]+\s*\}\})/g
-
 const SHARED_TEXT =
   'w-full font-mono text-xs leading-[1.6] whitespace-pre-wrap break-words'
 
-const DEFAULT_VARS = ['input', 'output', 'expected_output', 'context', 'metadata']
-
-function renderHighlighted(value: string): ReactNode[] {
-  const out: ReactNode[] = []
-  const parts = value.split(MUSTACHE_RE)
-  parts.forEach((part, i) => {
-    if (i % 2 === 1) {
-      // token like {{ input }}
-      const inner = part.replace(/^\{\{\s*|\s*\}\}$/g, '')
-      out.push(
-        <span key={i}>
-          <span className="text-brand-main-300">{'{{'}</span>
-          <span className="text-brand-main-50">{inner}</span>
-          <span className="text-brand-main-300">{'}}'}</span>
-        </span>,
-      )
-    } else if (part) {
-      out.push(<span key={i}>{part}</span>)
-    }
-  })
-  // trailing newline so the highlight layer keeps height on a final empty line
-  out.push(<span key="tail">{'\n'}</span>)
-  return out
-}
+const DEFAULT_VARS = [
+  'input',
+  'output',
+  'expected_output',
+  'context',
+  'metadata',
+]
 
 export function MustacheTextarea({
   value,
@@ -98,7 +80,7 @@ export function MustacheTextarea({
             'pointer-events-none absolute inset-0 overflow-hidden px-3 py-2 text-white/85 light:text-black/85',
           )}
         >
-          {renderHighlighted(value)}
+          {renderTemplate(value)}
         </div>
         <textarea
           ref={taRef}
@@ -116,15 +98,13 @@ export function MustacheTextarea({
       </div>
       {showVarChips && (
         <div className="mt-1.5 flex flex-wrap items-center gap-1">
-          <span className="text-[10px] uppercase tracking-wide text-white/30 light:text-black/35">
-            Insert
-          </span>
+          <span className="text-[11px] text-brand-main-300">Insert</span>
           {vars.map((v) => (
             <button
               key={v}
               type="button"
               onClick={() => insertVar(v)}
-              className="rounded border border-brand-main-700 bg-brand-main-900 px-1.5 py-0.5 font-mono text-[10px] text-brand-main-200 transition-colors hover:border-[var(--es-edge-strong)] hover:text-brand-main-50 light:border-brand-main-200 light:bg-white"
+              className={`${templateVariableClass} px-1.5 py-0.5 text-[10px] transition-colors hover:bg-[var(--es-press)]`}
             >
               {`{{${v}}}`}
             </button>

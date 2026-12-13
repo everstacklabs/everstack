@@ -6,6 +6,14 @@ import {
   type ComposerMessage,
   type PlaygroundRole,
 } from '@/stores/playground-store'
+import {
+  TemplateTextarea,
+  templateVariableClass,
+} from '@/components/evaluations/template-textarea'
+
+// Shared by the plain and the highlighted textarea, so the highlight layer
+// wraps exactly like the text the user types.
+const messageText = 'px-3 py-2 text-sm leading-relaxed'
 
 const placeholders = {
   system: 'Describe how the model should respond (optional)',
@@ -39,6 +47,12 @@ function MessageRow({
       el.setSelectionRange(start + variable.length, start + variable.length)
     })
   }
+  const label =
+    message.role === 'system'
+      ? 'System message'
+      : message.role === 'assistant'
+        ? 'Assistant message'
+        : 'User message'
   return (
     <div className="rounded-lg border border-brand-main-600 bg-brand-main-900/60 transition-colors focus-within:border-[var(--es-edge-strong)]">
       <div className="flex items-center gap-2 px-3 pt-2 text-xs text-brand-main-100">
@@ -61,7 +75,8 @@ function MessageRow({
         {templating &&
           ['{{input}}', '{{expected}}'].map((variable) => (
             <button
-              className="font-mono text-[11px] hover:text-brand-main-50"
+              type="button"
+              className={`${templateVariableClass} px-1 py-0.5 text-[11px] transition-colors hover:bg-[var(--es-press)]`}
               key={variable}
               title="Insert variable"
               onClick={() => insert(variable)}
@@ -79,21 +94,32 @@ function MessageRow({
           </button>
         )}
       </div>
-      <textarea
-        ref={ref}
-        aria-label={
-          message.role === 'system'
-            ? 'System message'
-            : message.role === 'assistant'
-              ? 'Assistant message'
-              : 'User message'
-        }
-        value={message.text}
-        onChange={(e) => setMessageText(variantId, message.id, e.target.value)}
-        placeholder={placeholders[message.role]}
-        rows={message.role === 'system' ? 3 : 5}
-        className="block min-h-16 w-full resize-y bg-transparent px-3 py-2 text-sm leading-relaxed text-brand-main-50 outline-none placeholder:text-brand-main-200"
-      />
+      {templating ? (
+        <TemplateTextarea
+          ref={ref}
+          aria-label={label}
+          value={message.text}
+          onChange={(e) =>
+            setMessageText(variantId, message.id, e.target.value)
+          }
+          placeholder={placeholders[message.role]}
+          rows={message.role === 'system' ? 3 : 5}
+          textClassName={messageText}
+          className="min-h-16 resize-y placeholder:text-brand-main-200"
+        />
+      ) : (
+        <textarea
+          ref={ref}
+          aria-label={label}
+          value={message.text}
+          onChange={(e) =>
+            setMessageText(variantId, message.id, e.target.value)
+          }
+          placeholder={placeholders[message.role]}
+          rows={message.role === 'system' ? 3 : 5}
+          className={`${messageText} block min-h-16 w-full resize-y bg-transparent text-brand-main-50 outline-none placeholder:text-brand-main-200`}
+        />
+      )}
     </div>
   )
 }

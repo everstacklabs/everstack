@@ -1,4 +1,22 @@
 import { ui } from '@everstack/ui'
+import {
+  AlignLeft,
+  Braces,
+  Equal,
+  FileCheck2,
+  FileJson,
+  Languages,
+  ListOrdered,
+  type LucideIcon,
+  MessageSquareOff,
+  Quote,
+  Regex,
+  Ruler,
+  ShieldAlert,
+  SpellCheck,
+  TextSearch,
+  Wrench,
+} from 'lucide-react'
 import type { BuiltinMetric } from '@/server/datasets'
 import {
   EvaluationField,
@@ -104,6 +122,34 @@ export function encodeBuiltinParams(key: string, params: Params): string {
   return JSON.stringify(output)
 }
 
+// One mark per check, so the list scans by shape as well as by name.
+const CHECK_ICONS: Record<string, LucideIcon> = {
+  builtin_exact_match: Equal,
+  builtin_contains: TextSearch,
+  builtin_regex_match: Regex,
+  builtin_json_validity: FileJson,
+  builtin_schema_conformance: Braces,
+  builtin_levenshtein: SpellCheck,
+  builtin_length_budget: Ruler,
+  builtin_no_refusal: MessageSquareOff,
+  builtin_format_adherence: AlignLeft,
+  builtin_pii_leak_regex: ShieldAlert,
+  builtin_citation_presence: Quote,
+  builtin_language_match: Languages,
+  builtin_tool_correctness: Wrench,
+  builtin_tool_correctness_ordered: ListOrdered,
+}
+
+function CheckLabel({ metric }: { metric: BuiltinMetric }) {
+  const Icon = CHECK_ICONS[metric.dataType.toLowerCase()] ?? FileCheck2
+  return (
+    <span className="flex min-w-0 items-center gap-2">
+      <Icon aria-hidden className="size-4 shrink-0 text-brand-main-300" />
+      <span className="truncate">{metric.name}</span>
+    </span>
+  )
+}
+
 export function BuiltinSettings({
   metrics,
   value,
@@ -134,7 +180,7 @@ export function BuiltinSettings({
           <SelectContent className={evaluationSelectContentClass}>
             {metrics.map((m) => (
               <SelectItem key={m.key} value={m.dataType.toLowerCase()}>
-                {m.name}
+                <CheckLabel metric={m} />
               </SelectItem>
             ))}
           </SelectContent>
