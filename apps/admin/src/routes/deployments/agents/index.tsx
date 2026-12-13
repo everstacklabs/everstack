@@ -210,7 +210,6 @@ function AgentsPage() {
         {view === 'agents' && (
           <AgentList
             onEdit={setEditingAgent}
-            onCreate={openCreate}
             onClearFilters={() => clearFilters()}
             search={search.search}
             role={role}

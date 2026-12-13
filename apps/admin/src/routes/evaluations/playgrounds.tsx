@@ -196,21 +196,13 @@ function PlaygroundsPageContent() {
                     <ListEmpty
                         icon="lucide:blocks"
                         title="Get started with playgrounds"
-                        action={
-                            <Button
-                                onClick={() => create('Untitled playground', {})}
-                                disabled={createMutation.isPending}
-                            >
-                                New playground
-                            </Button>
-                        }
                     >
                         Playgrounds are a workspace for rapidly iterating on prompts, models, scorers and
                         datasets, and running full evaluations side by side.
                     </ListEmpty>
                     {/* The starters, full width under the empty state, padded to the row. */}
                     <div className="px-4 pb-10">
-                        <p className="mb-3 text-sm text-brand-main-400">Or explore a starter example</p>
+                        <p className="mb-3 text-sm text-brand-main-400">Start from an example</p>
                         <div className="flex flex-col gap-3 sm:flex-row">
                             {STARTERS.map((s) => (
                                 // An example card: its title and description are the button's content.

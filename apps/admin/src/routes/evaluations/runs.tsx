@@ -310,7 +310,6 @@ function EvalRunsPageContent() {
         <ListEmpty
           icon="lucide:flask-conical"
           title="No eval runs yet"
-          action={newRun ? <Button onClick={newRun}>New run</Button> : undefined}
         >
           Run a dataset through a model or agent, grade the outputs with your scorers, and compare runs over time. Runs
           can also start from code:{' '}

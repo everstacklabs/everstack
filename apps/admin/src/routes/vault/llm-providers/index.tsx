@@ -321,7 +321,6 @@ function LLMProvidersPage() {
                         <ListEmpty
                             title="No providers connected"
                             icon="lucide:plug"
-                            action={<Button onClick={showCatalog}>Connect provider</Button>}
                         >
                             Choose a provider, add its key and select the models the gateway can use.
                         </ListEmpty>

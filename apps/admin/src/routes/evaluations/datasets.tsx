@@ -280,7 +280,6 @@ function DatasetsPageContent() {
         <ListEmpty
           icon="lucide:database"
           title="No datasets yet"
-          action={canCreate ? <Button onClick={() => setDialogOpen(true)}>New dataset</Button> : undefined}
         >
           Collect evaluation inputs, expected outputs and trace examples to run evals against.
         </ListEmpty>

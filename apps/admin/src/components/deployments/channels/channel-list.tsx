@@ -245,7 +245,6 @@ export function ChannelList({ query, onQueryChange }: { query: string; onQueryCh
                 <ListEmpty
                     icon="lucide:message-square"
                     title="No channels yet"
-                    action={create && <Button onClick={create}>Add channel</Button>}
                 >
                     A channel connects an agent to Discord, Slack or Telegram, so people can talk to it where they already
                     are.

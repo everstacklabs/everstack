@@ -255,7 +255,6 @@ function SitesPage() {
         <ListEmpty
           icon="lucide:panel-top"
           title="No sites yet"
-          action={publish ? <Button onClick={publish}>Publish site</Button> : undefined}
         >
           Publish a static build to get a production evs.run domain and manage its deployment here.
         </ListEmpty>
