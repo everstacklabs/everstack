@@ -1,3 +1,5 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { Radio } from 'lucide-react'
 import { Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@everstack/ui/components'
 import { useChannels, usePlatformChannels } from '@/hooks/deployments/use-channels'
 import type { NotifyConfig } from '../../types'
@@ -55,7 +57,9 @@ export function NotifyConfigForm({ config, onChange }: Props) {
                             </SelectContent>
                         </Select>
                         {!channelsLoading && (channels?.length ?? 0) === 0 && (
-                            <p className="text-xs text-brand-main-400">No channels yet. Add one on the Channels page, or send to a webhook.</p>
+                            <ListEmpty compact icon={Radio} title="No channels">
+                                Add a channel to send notifications.
+                            </ListEmpty>
                         )}
                     </div>
                     <div className="space-y-1.5">

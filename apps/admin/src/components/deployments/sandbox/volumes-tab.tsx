@@ -1,3 +1,4 @@
+import { Database } from 'lucide-react'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { ListError } from '@/components/layout/shell/list-error'
 import { useState } from 'react'
@@ -86,7 +87,7 @@ export function VolumesTab() {
                 ) : error ? (
                     <ListError title="Couldn't load volumes" error={error} onRetry={refetch} />
                 ) : volumes.length === 0 ? (
-                    <ListEmpty icon="heroicons:circle-stack" title="No volumes">
+                    <ListEmpty icon={Database} title="No volumes">
                         Create a persistent volume to share data across sandboxes and survive restarts.
                     </ListEmpty>
                 ) : (

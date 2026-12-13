@@ -3900,7 +3900,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 			// Admin control-plane endpoints for the interop UI (first-party,
 			// tenant resolved from request context).
-			interop.NewHandlers(interopStore, sharedMode, adkRuntime != nil).Mount(apis)
+			interop.NewHandlers(interopStore, sharedMode, adkRuntime != nil).WithMCPCatalog(mcpToolProvider).Mount(apis)
 			bots.NewHandlers(bots.NewStore(agentsDB), apikeyServer, interopStore).Mount(apis)
 
 			// A2A server: expose deployed Everstack agents as A2A agents so

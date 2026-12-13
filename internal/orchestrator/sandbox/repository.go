@@ -63,6 +63,8 @@ type Row struct {
 	AutoArchiveAfterDays int          `db:"auto_archive_after_days"` // days before sleeping→archived; 0=disabled
 	AutoDeleteAfterDays  int          `db:"auto_delete_after_days"`  // days before →terminated; -1=never
 	ArchivedAt           sql.NullTime `db:"archived_at"`
+	StoppedAt            sql.NullTime `db:"stopped_at"`
+	LastUsedAt           sql.NullTime `db:"last_used_at"`
 	CreatedAt            time.Time    `db:"created_at"`
 	// BillingStartedAt is the authoritative start of the current allocated-
 	// compute window. It is independent from CreatedAt, which is immutable

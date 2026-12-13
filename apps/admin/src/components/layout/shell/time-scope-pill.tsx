@@ -10,7 +10,7 @@
 import { useState, type ReactNode } from 'react'
 import { ui } from '@everstack/ui'
 import { ChevronDown } from 'lucide-react'
-import { cn } from '@everstack/utils/functions/cn'
+import { Segmented } from '@everstack/ui/rows'
 
 const { DateTimePicker, Popover, PopoverContent, PopoverTrigger, Switch } = ui
 
@@ -58,7 +58,7 @@ export function TimeScopePill({
           <ChevronDown className="size-3.5 text-brand-main-400" aria-hidden />
         </button>
       </PopoverTrigger>
-      <PopoverContent align="end" sideOffset={6} className="w-auto max-w-[calc(100vw-2rem)] p-0">
+      <PopoverContent align="end" sideOffset={6} collisionPadding={16} className="w-auto max-w-[calc(100vw-2rem)] p-0">
         <DateTimePicker
           dateRange={custom}
           onDateRangeChange={(r: { start: Date; end: Date }) => {
@@ -97,25 +97,9 @@ export function TimeScopeOptions<T extends string>({
   onChange: (value: T) => void
 }) {
   return (
-    <div className="flex items-center gap-3">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
       <span className="w-24 shrink-0 text-xs text-brand-main-400">{label}</span>
-      <div role="radiogroup" aria-label={label} className="flex flex-wrap items-center gap-0.5">
-        {options.map((o) => (
-          <button
-            key={o.value}
-            type="button"
-            role="radio"
-            aria-checked={o.value === value}
-            onClick={() => onChange(o.value)}
-            className={cn(
-              'h-6 rounded-md px-2 text-xs whitespace-nowrap text-brand-main-400 outline-none transition-colors hover:text-brand-main-100 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]',
-              'aria-checked:bg-[var(--es-hover)] aria-checked:text-brand-main-50',
-            )}
-          >
-            {o.label}
-          </button>
-        ))}
-      </div>
+      <Segmented label={label} value={value} options={options} onChange={onChange} />
     </div>
   )
 }

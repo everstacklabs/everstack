@@ -1,3 +1,5 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { Monitor } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { ui } from '@everstack/ui'
@@ -132,10 +134,9 @@ export function ServerPreview({ instance, initialPort, onClose }: { instance: Sa
           {showLocalhostHint && <p className={cn('text-xs', CONSOLE_META)}>{LOCALHOST_PREVIEW_HINT}</p>}
 
           {ports.length === 0 ? (
-            <p className={cn('text-[13px] leading-5', CONSOLE_SECONDARY)}>
-              Nothing is listening yet. Start a server in the shell, for example{' '}
-              <code className="rounded-sm bg-[var(--es-hover)] px-1 py-0.5 font-mono text-xs text-brand-main-50">python3 -m http.server 8000</code>, and its port shows up here.
-            </p>
+            <ListEmpty compact icon={Monitor} title="No servers listening">
+              Start a server in the shell, for example <code className="font-mono text-[13px]">python3 -m http.server 8000</code>. Its port will appear here.
+            </ListEmpty>
           ) : (ports.length > 1 || ports[0] !== suggested) && (
             <div className="space-y-1.5">
               <p className={cn('text-xs', CONSOLE_META)}>Listening now</p>

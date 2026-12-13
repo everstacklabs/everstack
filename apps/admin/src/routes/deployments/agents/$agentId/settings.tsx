@@ -1,7 +1,8 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { z } from 'zod'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { Bot, RotateCcw, Trash2 } from 'lucide-react'
+import { Bot, RotateCcw, Trash2, MessagesSquare } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
 import {
@@ -152,7 +153,7 @@ function SettingsRoute() {
             navigate({ search: (prev) => ({ ...prev, file: nextFile }), replace: true })
           }
         />
-        <div className="grid gap-7 lg:grid-cols-2">
+        <div className="grid min-w-0 grid-cols-1 gap-7 xl:grid-cols-2">
           <RuntimeCard agent={agent} canEdit={canEdit} />
           <MemoryCard agent={agent} canEdit={canEdit} />
           <EnvironmentCards agent={agent} canEdit={canEdit} onEdit={() => setEditOpen(true)} />
@@ -180,9 +181,9 @@ function SettingsSkeleton() {
         <div className={`${CARD} p-4`}>
           <SkelRows bare count={1} lead="tile" label="Loading agent" />
         </div>
-        <div className="grid gap-7 lg:grid-cols-2">
+        <div className="grid min-w-0 grid-cols-1 gap-7 xl:grid-cols-2">
           {SECTION_TITLES.map((item) => (
-            <div key={item.id} className={item.wide ? 'lg:col-span-2' : undefined}>
+            <div key={item.id} className={item.wide ? 'xl:col-span-2' : undefined}>
               <SettingsCard id={item.id} title={item.title}>
                 <SkelRows bare count={3} lines={1} lead="none" trail="text" label="Loading settings" className="py-3" />
               </SettingsCard>
@@ -203,12 +204,12 @@ function SummaryCard({ agent, canEdit, onEdit }: { agent: AgentDefinition; canEd
     agent.createdAt ? `created ${friendlyTime(timestampDate(agent.createdAt))}` : null,
   ].filter(Boolean)
   return (
-    <section aria-label="Summary" className={`${CARD} flex flex-wrap items-center gap-x-4 gap-y-2 p-4`}>
+    <section aria-label="Summary" className={`${CARD} flex flex-wrap items-center gap-x-4 gap-y-3 p-4 max-sm:items-start`}>
       <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-[var(--es-control-bg)] text-brand-main-300">
         <Bot className="size-4" aria-hidden="true" />
       </span>
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-[15px] font-medium text-brand-main-50" {...replayMask}>{agent.name}</p>
+      <div className="min-w-0 flex-[1_1_12rem] wrap-anywhere">
+        <p className="truncate text-[15px] max-sm:whitespace-normal font-medium text-brand-main-50" {...replayMask}>{agent.name}</p>
         <p className="mt-0.5 text-xs text-brand-main-400" {...replayMask}>{facts.join(' · ')}</p>
       </div>
       <StateWord tone={state.tone} busy={state.busy} className="text-[13px]">{state.label}</StateWord>
@@ -1165,7 +1166,9 @@ function DiagnosticsCards({ agent }: { agent: AgentDefinition }) {
         </SettingsRow>
         <div className="border-t border-[var(--es-edge)] pt-3 pb-1 text-xs text-brand-main-400">Recent sessions</div>
         {sessionsLoading && <SkelRows bare count={2} lines={2} lead="none" trail="text" label="Loading recent sessions" className="pb-3" />}
-        {!sessionsLoading && recent.length === 0 && <SettingsNote>No sessions yet.</SettingsNote>}
+        {!sessionsLoading && recent.length === 0 && <ListEmpty compact icon={MessagesSquare} title="No sessions">
+          Start a conversation to see the agent’s sessions here.
+        </ListEmpty>}
         {recent.map((session) => (
           <SettingsRow
             key={session.id}

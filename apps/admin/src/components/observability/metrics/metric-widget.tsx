@@ -173,7 +173,7 @@ function KpiWidgetView({ spec, ctx }: { spec: KpiWidget; ctx: WidgetContext }) {
     <KpiChartCard
       title={spec.title}
       info={widgetInfo(spec)}
-      value={formatMaybe(def.unit, value)}
+      value={value == null ? undefined : formatMaybe(def.unit, value)}
       valueState={d ? 'ready' : dash.isError ? 'error' : 'loading'}
       badge={badge}
       chartState={widgetState({

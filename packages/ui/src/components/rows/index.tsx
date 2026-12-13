@@ -14,6 +14,8 @@ import { cn } from '../../lib/utils.js'
 import { Button } from '../ui/button.js'
 import { Tooltip, TooltipProvider } from '../ui/tooltip.js'
 
+export * from './sub-tabs.js'
+
 /** A section's title. */
 export const SECTION_TITLE_CLASS = 'text-base font-medium tracking-tight text-white light:text-brand-main-50'
 
@@ -36,6 +38,13 @@ export interface Seg {
 }
 
 /** The square mark that leads a rule or role row. */
+export function RuleIcon({ icon, className }: { icon: ReactNode; className?: string }) {
+  return (
+    <span className={cn('es-control grid size-8 shrink-0 place-items-center rounded-md text-brand-main-300', className)}>
+      {typeof icon === 'string' ? <Icon icon={icon} className="size-4" /> : icon}
+    </span>
+  )
+}
 
 /** A rule written out, with the names it is about in the strong tier. */
 export function Sentence({ segs, className }: { segs: Seg[]; className?: string }) {

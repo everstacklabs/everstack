@@ -73,7 +73,7 @@ describe('NetworkView', () => {
             { direction: 'in', target: '8080', outcome: '2xx', count: 1, firstSeen: seen(900_000), lastSeen: seen(900_000) },
         ]
         render(<NetworkView />)
-        const rows = Array.from(document.querySelectorAll('li[aria-label^="Port"]')).map((li) => li.textContent ?? '')
+        const rows = Array.from(screen.getAllByRole('listitem', { name: /^Port / })).map((li) => li.textContent ?? '')
         expect(rows).toHaveLength(2)
         expect(rows[0]).toContain(':3000')
         expect(rows[0]).toContain('424')
@@ -91,11 +91,11 @@ describe('NetworkView', () => {
             { direction: 'in', target: '3000', outcome: '2xx', count: 2, firstSeen: seen, lastSeen: seen },
         ]
         render(<NetworkView />)
-        const ssh = document.querySelector('li[aria-label="SSH"]')?.textContent ?? ''
+        const ssh = screen.getByRole('listitem', { name: 'SSH' }).textContent ?? ''
         expect(ssh).toContain('SSH')
         expect(ssh).not.toContain(':ssh')
         expect(ssh).toContain('4')
-        expect(document.querySelectorAll('li[aria-label^="Port"]')).toHaveLength(1)
+        expect(screen.getAllByRole('listitem', { name: /^Port / })).toHaveLength(1)
     })
 
     it('filters the history query by chart interval and clears it on range change', () => {
@@ -109,7 +109,7 @@ describe('NetworkView', () => {
         expect(screen.getByRole('button', { name: /No sample/ })).toBeTruthy()
         fireEvent.click(screen.getByRole('button', { name: /Received 0 B.s, sent 1 KiB.s/ }))
         expect(requests).toHaveBeenLastCalledWith('sbx_1', 1, { bucket, end: '2026-12-07T01:00:00Z' })
-        fireEvent.click(screen.getByRole('button', { name: '6h' }))
+        fireEvent.click(screen.getByRole('radio', { name: '6h' }))
         expect(requests).toHaveBeenLastCalledWith('sbx_1', 6, undefined)
     })
 

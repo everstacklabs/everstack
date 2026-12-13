@@ -1,3 +1,5 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { History } from 'lucide-react'
 import { useEffect } from 'react'
 import { Icon } from '@iconify/react'
 import { useExecutionStore } from '@/stores/execution-store'
@@ -71,16 +73,9 @@ export function ExecutionHistory() {
 
     if (executions.length === 0) {
         return (
-            <div className="flex flex-col items-center justify-center py-12">
-                <div className="relative mb-5">
-                    <div className="absolute inset-0 bg-brand-main-50/5 rounded-full blur-lg" />
-                    <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-3">
-                        <Icon icon="lucide:history" className="size-6 text-brand-main-300" />
-                    </div>
-                </div>
-                <h3 className="text-sm font-medium text-white light:text-brand-main-50 mb-1">No executions yet</h3>
-                <p className="text-xs text-white/40 light:text-black/40">Execute the workflow to see history here</p>
-            </div>
+            <ListEmpty compact icon={History} title="No executions">
+                Run this workflow to see its execution history.
+            </ListEmpty>
         )
     }
 

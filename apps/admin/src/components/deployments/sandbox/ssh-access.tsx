@@ -3,6 +3,8 @@
  * tokens for it. Shown on the sandbox's Settings page and in the Console's
  * SSH dialog.
  */
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { KeyRound } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import {
   useCreateSandboxSSHToken,
@@ -374,7 +376,9 @@ export function SSHAccessPanel({
         {tokensLoading ? (
           <p className={QUIET}>Loading tokens…</p>
         ) : activeTokens.length === 0 ? (
-          <p className={QUIET}>No active tokens.</p>
+          <ListEmpty compact icon={KeyRound} title="No active tokens">
+            Create a token to connect to this sandbox over SSH.
+          </ListEmpty>
         ) : (
           <ul className="divide-y divide-[var(--es-edge)] rounded-lg border border-[var(--es-edge)]">
             {activeTokens.map((token) => (

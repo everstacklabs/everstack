@@ -1,3 +1,4 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import {
   Label,
   Select,
@@ -9,7 +10,7 @@ import {
   Input,
   Button,
 } from '@everstack/ui/components'
-import { Plus, Trash2 } from 'lucide-react'
+import { Plus, Trash2, Boxes, GitBranch } from 'lucide-react'
 import { useGatewayModels } from '@/hooks/deployments/use-gateway-models'
 import { getProviderAsset, formatProviderName } from '@/components/providers/provider-icon'
 import { Iconify } from '@everstack/ui/icons'
@@ -431,18 +432,18 @@ export function LoadBalancerForm({ config, onChange, billedAttempts = false }: L
                           </div>
                         ))}
                         {factor.models.length === 0 && (
-                          <p className="text-[10px] text-brand-main-300/50 py-1">
-                            No fallback models added yet
-                          </p>
+                          <ListEmpty compact icon={Boxes} title="No fallback models">
+                            Choose a model to use when this condition matches.
+                          </ListEmpty>
                         )}
                       </div>
                     </div>
                   ))}
 
                   {(fallback.factors ?? []).length === 0 && (
-                    <p className="text-xs text-brand-main-300/50 py-2 text-center">
-                      No fallback factors configured. Add one to define fallback behavior.
-                    </p>
+                    <ListEmpty compact icon={GitBranch} title="No fallback factors">
+                      Add a factor to choose how requests are rerouted.
+                    </ListEmpty>
                   )}
                 </div>
               </div>

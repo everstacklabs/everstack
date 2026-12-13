@@ -1,5 +1,6 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { useMemo, useState } from 'react'
-import { Search } from 'lucide-react'
+import { Search, SearchX } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import { Iconify } from '@everstack/ui/icons'
 import { TOOL_CATALOG, type ToolCategoryDef } from './tool-catalog'
@@ -251,9 +252,9 @@ export function ToolsTabContent({
         availableFunctions.length === 0 &&
         mcpToolsByServer.length === 0 &&
         searchLower && (
-          <div className="text-center py-8 text-sm text-white/40 light:text-black/40">
-            No tools matching "{search}"
-          </div>
+          <ListEmpty compact icon={SearchX} title="No matching tools">
+            Try another tool name or clear your search.
+          </ListEmpty>
         )}
     </div>
   )

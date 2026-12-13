@@ -1,4 +1,6 @@
-import { SlidingTabsList, SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS } from '@/components/layout/shell/sliding-tabs'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { History } from 'lucide-react'
+import { SlidingTabsList, SlidingTabsTrigger } from '@everstack/ui/rows'
 import {
   useTriggerExecutions,
   useTestTrigger,
@@ -6,7 +8,6 @@ import {
 } from '@/hooks/deployments/use-agent-triggers'
 import { ui } from '@everstack/ui'
 import { formatTimestamp } from '@everstack/utils/functions/index'
-import { Iconify } from '@everstack/ui/icons'
 import type { AgentTrigger } from '@/server/agent-triggers'
 
 const {
@@ -18,7 +19,7 @@ const {
   Button,
   Tabs,
   TabsContent,
-  TabsTrigger,
+
 } = ui
 
 const STATUS_COLORS: Record<string, string> = {
@@ -72,25 +73,16 @@ export function TriggerDetailSheet({
         <SheetBody className="flex-1 overflow-y-auto py-4 scrollbar-macos">
           <Tabs defaultValue="details" className="space-y-4">
             <div className="flex items-center justify-between gap-3">
-              <SlidingTabsList className={SEGMENTED_LIST_CLASS}>
-                <TabsTrigger
-                  className={SEGMENTED_TRIGGER_CLASS}
-                  value="details"
-                >
+              <SlidingTabsList>
+                <SlidingTabsTrigger value="details">
                   Details
-                </TabsTrigger>
-                <TabsTrigger
-                  className={SEGMENTED_TRIGGER_CLASS}
-                  value="circuit"
-                >
+                </SlidingTabsTrigger>
+                <SlidingTabsTrigger value="circuit">
                   Circuit Breaker
-                </TabsTrigger>
-                <TabsTrigger
-                  className={SEGMENTED_TRIGGER_CLASS}
-                  value="executions"
-                >
+                </SlidingTabsTrigger>
+                <SlidingTabsTrigger value="executions">
                   Executions ({execData?.total ?? 0})
-                </TabsTrigger>
+                </SlidingTabsTrigger>
               </SlidingTabsList>
 
               <div className="flex items-center gap-2">
@@ -207,23 +199,9 @@ export function TriggerDetailSheet({
 
             <TabsContent value="executions" className="mt-0 space-y-3">
               {executions.length === 0 ? (
-                <div className="flex flex-col items-center justify-center rounded border border-dashed border-brand-main-600 bg-brand-main-900/30 py-8">
-                  <div className="relative mb-4">
-                    <div className="absolute inset-0 rounded-full bg-brand-main-50/5 blur-xl" />
-                    <div className="relative rounded border border-[var(--es-edge)] bg-[var(--es-press)] p-3">
-                      <Iconify.Icon
-                        icon="heroicons:play"
-                        className="size-6 text-brand-main-300"
-                      />
-                    </div>
-                  </div>
-                  <h3 className="mb-1 text-sm font-medium text-white light:text-brand-main-50">
-                    No executions yet
-                  </h3>
-                  <p className="max-w-xs text-center text-xs leading-relaxed text-white/50 light:text-black/50">
-                    Executions will appear here when this trigger fires.
-                  </p>
-                </div>
+                <ListEmpty compact icon={History} title="No executions">
+                  Executions appear here when this trigger fires.
+                </ListEmpty>
               ) : (
                 <div className="space-y-1.5">
                   {executions.map((exec) => (

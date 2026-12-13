@@ -12,7 +12,7 @@ import { FeatureGatedError } from '@/components/ee/feature-gated-error'
 import { ui } from '@everstack/ui'
 import { Iconify } from '@everstack/ui/icons'
 import { Button, toast } from '@everstack/ui/components'
-import { Zap } from 'lucide-react'
+import { Zap, Bell, Filter, Gauge, Send as SendIcon } from 'lucide-react'
 import { cn } from '@everstack/utils/functions/cn'
 import { z } from 'zod'
 import {
@@ -495,12 +495,12 @@ function RulesTab({
             )}
 
             {!rules?.length ? (
-                <EmptyCard icon="lucide:bell" title="No alert rules yet">
+                <EmptyCard icon={Bell} title="No alert rules yet">
                     Create your own, or start from the built-in rules for error rate, latency and cost in the menu next to Create alert rule.
                 </EmptyCard>
             ) : !shown.length ? (
                 <EmptyCard
-                    icon="lucide:filter"
+                    icon={Filter}
                     title="No rules in this category"
                     action={<Button variant="outline" size="sm" onClick={onClearCategory}>Show all rules</Button>}
                 />
@@ -525,7 +525,7 @@ function RulesTab({
                     {!category && metricRules.length === 0 && (
                         <section>
                             <GroupHead title="Metrics" count={0} />
-                            <EmptyCard icon="lucide:gauge" title="No metric rules yet" action={seedButton}>
+                            <EmptyCard icon={Gauge} title="No metric rules yet" action={seedButton}>
                                 Start from the built-in rules for error rate, latency and cost, or create your own.
                             </EmptyCard>
                         </section>
@@ -681,12 +681,12 @@ function HistoryTab({ status, onClearStatus }: { status: EventStatus | undefined
     return (
         <TabBody>
             {!events?.length ? (
-                <EmptyCard icon="lucide:bell" title="No alerts have fired yet">
+                <EmptyCard icon={Bell} title="No alerts have fired yet">
                     When a rule fires, it shows here with its value and what was done about it.
                 </EmptyCard>
             ) : !filteredEvents.length ? (
                 <EmptyCard
-                    icon="lucide:filter"
+                    icon={Filter}
                     title={`No ${status} alerts`}
                     action={<Button variant="outline" size="sm" onClick={onClearStatus}>Show all alerts</Button>}
                 />
@@ -837,7 +837,7 @@ function TargetsTab() {
     return (
         <TabBody>
             {!targets?.length ? (
-                <EmptyCard icon="lucide:send" title="No destinations yet">
+                <EmptyCard icon={SendIcon} title="No destinations yet">
                     Choose a destination to receive alerts from your rules.
                 </EmptyCard>
             ) : (

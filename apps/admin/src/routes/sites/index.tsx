@@ -1,3 +1,4 @@
+import { Globe, PanelTop, Search as SearchIcon } from 'lucide-react'
 import { ListError } from '@/components/layout/shell/list-error'
 import { replayMask } from '@/lib/replay-privacy'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
@@ -245,7 +246,7 @@ function SitesPage() {
       {loading ? (
         <SkelRows count={6} label="Loading sites" lead="tile" lines={2} meta flush className="es-rule-b" />
       ) : hostingOff ? (
-        <ListEmpty icon="lucide:globe" title="Site hosting is not enabled on this deployment">
+        <ListEmpty icon={Globe} title="Site hosting is not enabled on this deployment">
           Publishing static sites needs object storage and edge configuration that this environment does not have.
           Nothing is wrong with your account.
         </ListEmpty>
@@ -253,14 +254,14 @@ function SitesPage() {
         <ListError title="Couldn't load sites" error={error} onRetry={refetch} />
       ) : sites.length === 0 ? (
         <ListEmpty
-          icon="lucide:panel-top"
+          icon={PanelTop}
           title="No sites yet"
         >
           Publish a static build to get a production evs.run domain and manage its deployment here.
         </ListEmpty>
       ) : filteredSites.length === 0 ? (
         <ListEmpty
-          icon="lucide:search"
+          icon={SearchIcon}
           title="No sites match"
           action={
             <Button variant="outline" onClick={() => update({ search: undefined, status: undefined })}>

@@ -1,3 +1,5 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { Waypoints } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import { replayBlock } from '@/lib/replay-privacy'
@@ -283,12 +285,12 @@ export function PortsSection() {
     } else if (error) {
         body = <PortNote tone="bad">{error.message}</PortNote>
     } else if ((ports ?? []).length === 0 && unexposed.length === 0) {
-        body = (
-            <PortNote>
-                {detectedLoading
-                    ? 'Looking for servers listening inside the sandbox…'
-                    : 'Nothing is listening yet. Start a server (for example npm run dev) and it shows up here, ready to expose.'}
-            </PortNote>
+        body = detectedLoading ? (
+            <PortNote>Looking for servers listening inside the sandbox…</PortNote>
+        ) : (
+            <ListEmpty compact icon={Waypoints} title="No servers listening">
+                Start a server in the sandbox to expose a port here.
+            </ListEmpty>
         )
     } else {
         body = (
@@ -300,7 +302,7 @@ export function PortsSection() {
                             <span className={`size-1.5 rounded-full ${STATUS_DOT_COLORS[p.status] ?? STATUS_DOT_COLORS.closed}`} aria-hidden="true" />
                             {portStatusLabel(p.status)}
                         </span>
-                        <span className="hidden min-w-0 truncate font-mono text-xs text-brand-main-300 md:block" title={p.url || undefined}>
+                        <span className="hidden min-w-0 font-mono text-xs text-brand-main-300 wrap-anywhere md:block">
                             {p.url || 'No public URL'}
                         </span>
                         <span className="flex items-center justify-end gap-0.5">

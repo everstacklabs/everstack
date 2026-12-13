@@ -6,14 +6,10 @@ import { Check, Copy } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import { Button } from '@everstack/ui/components'
 import { cn } from '@everstack/utils/functions/cn'
-import {
-  SEGMENTED_LIST_CLASS,
-  SEGMENTED_TRIGGER_CLASS,
-  SlidingTabsList,
-} from '@/components/layout/shell/sliding-tabs'
+import { SlidingTabsList, SlidingTabsTrigger } from '@everstack/ui/rows'
 import { replayMask } from '@/lib/replay-privacy'
 
-const { Tabs, TabsTrigger } = ui
+const { Tabs } = ui
 
 export function CopyButton({
   value,
@@ -152,11 +148,11 @@ export function Seg<T extends string>({
 }) {
   return (
     <Tabs value={value} onValueChange={(v) => onChange(v as T)}>
-      <SlidingTabsList aria-label={label} className={SEGMENTED_LIST_CLASS}>
+      <SlidingTabsList aria-label={label}>
         {options.map((o) => (
-          <TabsTrigger key={o.id} value={o.id} className={cn(SEGMENTED_TRIGGER_CLASS, 'px-2.5 text-xs')}>
+          <SlidingTabsTrigger key={o.id} value={o.id}>
             {o.label}
-          </TabsTrigger>
+          </SlidingTabsTrigger>
         ))}
       </SlidingTabsList>
     </Tabs>

@@ -1,3 +1,4 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { FloatingPanelContent, PanelExpansionButton, PanelNavigation } from '@/components/layout/shell/floating-panel'
 /**
  * Everything about one request log, opened by clicking its line. Read top
@@ -6,13 +7,13 @@ import { FloatingPanelContent, PanelExpansionButton, PanelNavigation } from '@/c
  * and the identifiers. Responses render as markdown, with the raw text a
  * toggle away. ↑/↓ or J/K step through the list.
  */
-import { SlidingMark } from '@/components/layout/shell/sliding-tabs'
+import { Segmented } from '@everstack/ui/rows'
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import dayjs from 'dayjs'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { ArrowUpRight, Check, ChevronRight, CircleCheck, CircleX, Clock, Copy, X } from 'lucide-react'
+import { ArrowUpRight, Check, ChevronRight, CircleCheck, CircleX, Clock, Copy, X, Terminal } from 'lucide-react'
 import { type RequestLog, type FunctionExecution } from '@everstack/proto/everstack/logs/v1/logs_pb'
 import { ui } from '@everstack/ui'
 import { cn } from '@everstack/utils/functions/cn'
@@ -169,13 +170,12 @@ function Message({
 	tone?: 'partial'
 }) {
 	const [raw, setRaw] = useState(false)
-	const formatRef = useRef<HTMLSpanElement>(null)
 	const rendered = markdown && !raw
 	return (
 		<div className={BOX}>
 			<div
 				className={cn(
-					'flex h-8 items-center gap-2 border-b border-[var(--es-edge)] bg-white/[0.02] pr-1.5 pl-3 text-xs text-brand-main-400 light:bg-black/[0.02]',
+					'flex min-h-8 flex-wrap items-center gap-x-2 gap-y-1 border-b border-[var(--es-edge)] bg-white/[0.02] pr-1.5 pl-3 text-xs text-brand-main-400 light:bg-black/[0.02]',
 					tone === 'partial' && 'text-warning',
 				)}
 			>
@@ -183,27 +183,12 @@ function Message({
 				{meta && <span className='text-brand-main-450'>· {meta}</span>}
 				<span className='ml-auto flex items-center gap-1'>
 					{markdown && (
-						<span ref={formatRef} role='group' aria-label='Format' className='relative inline-flex rounded-md bg-[var(--es-control-bg)] p-0.5 text-[11.5px]'>
-							<SlidingMark rowRef={formatRef} watch={raw} variant='pill' className='rounded bg-[var(--es-press)]' />
-							{(['Rendered', 'Raw'] as const).map((m) => {
-								const on = (m === 'Raw') === raw
-								return (
-									<button
-										key={m}
-										type='button'
-										aria-pressed={on}
-										data-tab-on={on || undefined}
-										onClick={() => setRaw(m === 'Raw')}
-										className={cn(
-											'relative rounded px-1.5 py-px transition-colors',
-											on ? 'text-brand-main-50' : 'text-brand-main-400 hover:text-brand-main-50',
-										)}
-									>
-										{m}
-									</button>
-								)
-							})}
-						</span>
+						<Segmented
+							label="Format"
+							value={raw ? 'raw' : 'rendered'}
+							options={[{ value: 'rendered', label: 'Rendered' }, { value: 'raw', label: 'Raw' }]}
+							onChange={(format) => setRaw(format === 'raw')}
+						/>
 					)}
 					<CopyButton text={text} label={`Copy ${role.toLowerCase()}`} />
 				</span>
@@ -401,7 +386,9 @@ function Functions({ items }: { items: FunctionExecution[] }) {
 							)}
 							{exec.stdout && <Output label='Output' text={exec.stdout} />}
 							{exec.stderr && <Output label='Stderr' text={exec.stderr} tone='warn' />}
-							{!exec.error && !exec.stdout && !exec.stderr && <div className='text-xs text-brand-main-450'>No output.</div>}
+							{!exec.error && !exec.stdout && !exec.stderr && <ListEmpty compact icon={Terminal} title="No output">
+								This command produced no output.
+							</ListEmpty>}
 						</div>
 					</CollapsibleContent>
 				</Collapsible>

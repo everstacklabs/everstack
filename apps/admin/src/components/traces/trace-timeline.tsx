@@ -1,9 +1,10 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { isSpanError, canonicalSpanStatus } from '@/utils/span-status'
 import { useQuery } from '@tanstack/react-query'
 import { getTraceByID } from '@/server/traces'
 import type { Span } from '@everstack/proto/everstack/traces/v1/traces_pb'
 import { ui } from '@everstack/ui'
-import { Loader2, ChevronDown, ChevronRight, Maximize2 } from 'lucide-react'
+import { Loader2, ChevronDown, ChevronRight, Maximize2, GanttChart } from 'lucide-react'
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { cn } from '@everstack/utils/functions/cn'
 import { Route } from '@/routes/observability/traces'
@@ -431,9 +432,9 @@ export function TraceTimeline({ traceId, onSpanHover, selectedSpanId }: TraceTim
 
     if (!spans || spans.length === 0) {
         return (
-            <div className="flex items-center justify-center h-64 text-brand-main-50 light:text-black">
-                No spans found for this trace
-            </div>
+            <ListEmpty icon={GanttChart} title="No spans">
+                This trace has no recorded spans.
+            </ListEmpty>
         )
     }
 

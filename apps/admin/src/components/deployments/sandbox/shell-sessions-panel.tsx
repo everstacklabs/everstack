@@ -1,3 +1,5 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { Terminal } from 'lucide-react'
 import { useState, useMemo } from 'react'
 import {
     useSandboxShellSessions,
@@ -86,11 +88,9 @@ export function ShellSessionsPanel({ sandboxId }: ShellSessionsPanelProps) {
             </div>
 
             {rows.length === 0 ? (
-                <p className="text-xs text-white/40 light:text-black/40 leading-relaxed">
-                    No active shell sessions. Sessions persist across browser
-                    reloads and are automatically cleaned up after 24 hours of
-                    inactivity.
-                </p>
+                <ListEmpty compact icon={Terminal} title="No active sessions">
+                    Open a shell to start a session. Sessions survive browser reloads and expire after 24 hours of inactivity.
+                </ListEmpty>
             ) : (
                 <ul className="space-y-2">
                     {rows.map((row) => (

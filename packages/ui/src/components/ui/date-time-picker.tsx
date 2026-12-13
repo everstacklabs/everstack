@@ -16,6 +16,7 @@ import { useMemo, useState } from "react"
 import { Check, ChevronLeft, ChevronRight } from "lucide-react"
 import { cn } from "../../lib/utils.js"
 import { Button } from "./button"
+import { useMediaQuery } from "../../hooks/use-media-query.js"
 
 export type DateTimePickerPreset = {
     label: string
@@ -102,7 +103,7 @@ function Month({
     const hi = end ?? (start && hover && hover > start ? hover : null)
 
     return (
-        <div className="w-[252px]">
+        <div className="w-[252px] max-w-full">
             <div className="mb-2 flex h-7 items-center justify-between">
                 <button
                     type="button"
@@ -241,6 +242,8 @@ export function DateTimePicker({
     /** The earliest pickable instant. */
     minDate?: Date
 }) {
+    const { width } = useMediaQuery()
+    const oneMonth = width !== undefined && width < (presets?.length ? 820 : 640)
     const today = useMemo(() => startOfDay(new Date()), [])
     const minDay = minDate ? startOfDay(minDate) : null
     const [start, setStart] = useState<Date | null>(dateRange?.start ? startOfDay(dateRange.start) : null)
@@ -299,12 +302,12 @@ export function DateTimePicker({
             : `${duration(to!.getTime() - from!.getTime())}${rawTo && rawTo > now ? " · ends now" : ""}${from !== picked ? " · starts at the earliest available" : ""}`
 
     return (
-        <div className="flex max-w-[calc(100vw-2rem)] flex-row overflow-x-auto">
+        <div className="flex max-h-[min(88dvh,var(--radix-popover-content-available-height,88dvh))] max-w-[calc(100vw-2rem-2px)] flex-col overflow-y-auto sm:flex-row">
             {presets && presets.length > 0 && (
                 <div
                     role="group"
                     aria-label="Quick ranges"
-                    className="flex w-[184px] shrink-0 flex-col gap-px border-r border-[var(--es-edge)] p-2"
+                    className="grid shrink-0 grid-cols-2 gap-px border-b border-[var(--es-edge)] p-2 sm:flex sm:w-[184px] sm:flex-col sm:border-r sm:border-b-0"
                 >
                     {presets.map((p) => (
                         <button
@@ -314,8 +317,7 @@ export function DateTimePicker({
                             disabled={p.disabled}
                             onClick={p.onSelect}
                             className={cn(
-                                "flex items-center justify-between gap-2 rounded-md px-2.5 text-left text-[13.5px] transition-colors",
-                                p.note ? "min-h-8 py-1" : "h-8",
+                                "flex min-h-8 items-center justify-between gap-1 rounded-md px-2 py-1 text-left text-xs transition-colors sm:gap-2 sm:px-2.5 sm:text-[13.5px]",
                                 p.disabled
                                     ? "cursor-default text-brand-main-450"
                                     : p.active
@@ -325,7 +327,7 @@ export function DateTimePicker({
                         >
                             {p.note ? (
                                 <span className="flex min-w-0 flex-col">
-                                    <span className="whitespace-nowrap">{p.label}</span>
+                                    <span className="sm:whitespace-nowrap">{p.label}</span>
                                     <span className="text-[11.5px] leading-tight text-brand-main-450">{p.note}</span>
                                 </span>
                             ) : (
@@ -337,18 +339,20 @@ export function DateTimePicker({
                 </div>
             )}
             <div className="flex min-w-0 flex-col">
-                <div className="flex flex-row gap-7 px-5 pt-4 pb-1.5">
-                    <Month
-                        month={left}
-                        start={start}
-                        end={end}
-                        hover={hover}
-                        today={today}
-                        minDay={minDay}
-                        onPick={pick}
-                        onHover={setHover}
-                        onPrev={() => setRight(addMonths(right, -1))}
-                    />
+                <div className="flex justify-center gap-7 px-3 pt-4 pb-1.5 sm:px-5">
+                    {!oneMonth && (
+                        <Month
+                            month={left}
+                            start={start}
+                            end={end}
+                            hover={hover}
+                            today={today}
+                            minDay={minDay}
+                            onPick={pick}
+                            onHover={setHover}
+                            onPrev={() => setRight(addMonths(right, -1))}
+                        />
+                    )}
                     <Month
                         month={right}
                         start={start}
@@ -358,13 +362,15 @@ export function DateTimePicker({
                         minDay={minDay}
                         onPick={pick}
                         onHover={setHover}
+                        onPrev={oneMonth ? () => setRight(addMonths(right, -1)) : undefined}
                         onNext={atLatest ? undefined : () => setRight(addMonths(right, 1))}
                     />
                 </div>
-                <div className="flex flex-wrap items-center gap-2.5 px-5 pt-2.5 pb-3.5 text-[12.5px] text-brand-main-400">
+                <div className={cn("items-center gap-2.5 px-5 pt-2.5 pb-3.5 text-[12.5px] text-brand-main-400",
+                    oneMonth ? "grid grid-cols-[auto_minmax(0,1fr)]" : "flex flex-wrap")}>
                     <span>From</span>
                     <TimeField label="Start" day={start} value={startTime} onChange={setStartTime} invalid={sMin === null} />
-                    <span aria-hidden className="text-brand-main-450">→</span>
+                    {!oneMonth && <span aria-hidden className="text-brand-main-450">→</span>}
                     <span>to</span>
                     <TimeField
                         label="End"
@@ -374,8 +380,8 @@ export function DateTimePicker({
                         invalid={eMin === null || (!!from && !!to && !ordered)}
                     />
                 </div>
-                <div className="flex items-center gap-2 border-t border-[var(--es-edge)] py-2.5 pr-3 pl-5 text-[12.5px] text-brand-main-450">
-                    <span className="min-w-0 truncate">
+                <div className="flex flex-wrap items-center gap-2 border-t border-[var(--es-edge)] py-2.5 pr-3 pl-5 text-[12.5px] text-brand-main-450">
+                    <span className="min-w-0 max-sm:basis-full">
                         Local time, {gmtOffset()} · {note}
                     </span>
                     <span className="flex-1" />

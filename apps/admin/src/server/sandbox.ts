@@ -94,6 +94,8 @@ export interface SandboxInstance {
   /** Server-calculated current window usage at response time. */
   currentComputeSeconds?: number
   currentComputeCostUsd?: number
+  /** Last settled run, populated when there is no active billing window. */
+  lastComputeCostUsd?: number
   expiresAt: string
   lastUsedAt?: string
   idleRetentionSecs?: number
@@ -103,7 +105,9 @@ export interface SandboxInstance {
   gitRepoUrl?: string
   gitBranch?: string
   gitCommitSha?: string
-  // Lifecycle state (Phase 3)
+  // Compatibility fields collapse sleeping into stopped. Newer gateways
+  // expose a separate observed state for the list, detail and event stream.
+  runtimeState?: string
   lifecycleState?: string
   revivableUntil?: string
   stoppedAt?: string
@@ -151,7 +155,7 @@ export interface SandboxInstance {
   /**
    * Public Daytona-style lifecycle label (creating/starting/started/
    * stopping/stopped/archiving/archived/destroying/destroyed/error).
-   * Server-derived; prefer this over lifecycleState for display.
+   * Coarse compatibility label for older clients.
    */
   state?: string
   /** What the reconciler is converging toward (running/sleeping/archived/terminated). */

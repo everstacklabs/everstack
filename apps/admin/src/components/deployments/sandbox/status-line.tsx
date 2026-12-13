@@ -88,7 +88,7 @@ export function StatusLine({
     <footer
       aria-label={label}
       className={cn(
-        'flex min-h-9 shrink-0 items-center gap-x-2.5 overflow-x-auto whitespace-nowrap border-t border-[var(--es-edge)] px-4 py-1.5 text-sm tabular-nums text-brand-main-400',
+        'flex min-h-9 max-h-[25dvh] shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1 overflow-y-auto wrap-anywhere border-t border-[var(--es-edge)] px-4 py-1.5 text-sm tabular-nums text-brand-main-400 max-sm:text-xs',
         className,
       )}
     >
@@ -104,7 +104,7 @@ export function Sep() {
 
 /** The facts pushed to the line's right end. */
 export function StatusRight({ children }: { children: ReactNode }) {
-  return <span className="ml-auto flex items-center gap-x-2.5 pl-6">{children}</span>
+  return <span className="ml-auto flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 sm:pl-6 empty:hidden">{children}</span>
 }
 
 /** A number or name inside the sentence. */

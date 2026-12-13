@@ -1,4 +1,5 @@
-import { SlidingTabsList, SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS } from '@/components/layout/shell/sliding-tabs'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { Segmented, SlidingTabsList, SlidingTabsTrigger } from '@everstack/ui/rows'
 import { useState, useMemo, useEffect, useCallback, useRef } from 'react'
 import {
   X,
@@ -10,6 +11,10 @@ import {
   BookOpen,
   Sparkles,
   Trash2,
+  Plug,
+  FolderGit2,
+  SearchX,
+  Unplug,
 } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import { Code, ConnectError } from '@everstack/client'
@@ -78,7 +83,7 @@ const {
   SelectLabel,
   Tabs,
   TabsContent,
-  TabsTrigger,
+
   Popover,
   PopoverTrigger,
   PopoverContent,

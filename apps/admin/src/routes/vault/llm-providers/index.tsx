@@ -1,3 +1,4 @@
+import { Cloud, Plug, Search as SearchIcon } from 'lucide-react'
 import { ListError } from '@/components/layout/shell/list-error'
 import { createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
@@ -314,19 +315,19 @@ function LLMProvidersPage() {
                     {!cloudManaged && <SelfHostedConfigSyncNotice />}
 
                     {providers.length === 0 ? (
-                        <ListEmpty icon="hugeicons:ai-cloud-01" title="No providers available">
+                        <ListEmpty icon={Cloud} title="No providers available">
                             No LLM providers were found in the catalog.
                         </ListEmpty>
                     ) : inView.length === 0 ? (
                         <ListEmpty
                             title="No providers connected"
-                            icon="lucide:plug"
+                            icon={Plug}
                         >
                             Choose a provider, add its key and select the models the gateway can use.
                         </ListEmpty>
                     ) : shown.length === 0 ? (
                         <ListEmpty
-                            icon="lucide:search"
+                            icon={SearchIcon}
                             title="No providers match"
                             action={
                                 <div className="flex gap-2">

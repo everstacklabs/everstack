@@ -6,7 +6,8 @@
  */
 import { useMemo, useState, type ReactNode } from 'react'
 import { useNavigate } from '@tanstack/react-router'
-import { Bot, Copy, Play } from 'lucide-react'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { Bot, Box, Copy, Play } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import { Button } from '@everstack/ui/components'
 import { useAgents } from '@/hooks/deployments/use-agents'
@@ -114,7 +115,7 @@ function AgentsLine() {
   )
 }
 
-export function EmptyStart() {
+export function EmptyStart({ empty = false }: { empty?: boolean }) {
   const navigate = useNavigate()
   const { can, isLoading: permissionsLoading } = usePermissions()
   const canCreate = can('resource:create')
@@ -208,14 +209,20 @@ export function EmptyStart() {
 
   return (
     <div className="min-h-0 flex-1 overflow-auto">
-      <div className="max-w-[58rem] px-6 py-10 sm:px-14 sm:py-16">
-        <h1 className="font-head text-2xl font-semibold tracking-tight text-brand-main-50">Start a sandbox</h1>
-        <p className="mt-2 max-w-[34rem] text-base leading-7 text-brand-main-400">
-          A private Linux machine with its own files, network rules and shells that keep running when you close the tab.
-          Change any underlined value, then start it here or run the same line anywhere.
+      {empty && (
+        <ListEmpty icon={Box} title="No sandboxes">
+          Start a sandbox to run commands and keep files in a private Linux environment.
+        </ListEmpty>
+      )}
+      <div className={cn('mx-auto w-full max-w-[58rem] px-4 pb-10 sm:px-10', !empty && 'pt-10 sm:pt-16')}>
+        <h1 className={empty ? 'text-sm font-medium text-brand-main-50' : 'font-head text-2xl font-semibold tracking-tight text-brand-main-50'}>
+          Start a sandbox
+        </h1>
+        <p className="mt-2 max-w-[34rem] text-sm leading-6 text-brand-main-300">
+          Change any underlined value, then start it here or run the same line in your terminal.
         </p>
 
-        <CommandBox className="mt-8" lang={lang} onLangChange={setLang} parts={parts} token={token} />
+        <CommandBox className="mt-4" lang={lang} onLangChange={setLang} parts={parts} token={token} />
 
         <p className="mt-4 text-sm text-brand-main-400">
           <b className="font-medium text-brand-main-100">{template?.name ?? draft.template}</b>

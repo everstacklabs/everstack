@@ -162,7 +162,7 @@ export function DatasetFileImport({
 
     return (
         <Sheet open={open} onOpenChange={(v) => !v && handleClose()}>
-            <SheetContent side="right" className="min-w-[500px]">
+            <SheetContent side="right" className="w-full sm:max-w-[500px]">
                 <SheetHeader>
                     <SheetTitle>Import Dataset Items</SheetTitle>
                     <SheetDescription className="text-white/60 text-xs light:text-black/60">

@@ -284,7 +284,7 @@ function DeviceAuthorizationPage() {
           {organizations.map((organization) => (
             <label
               key={organization.id}
-              className="flex cursor-pointer items-center gap-3 rounded-lg border border-brand-main-600 px-3.5 py-3 text-sm transition-colors hover:border-brand-main-500 has-[:checked]:border-[var(--es-edge-strong)] has-[:checked]:bg-[var(--es-press)] has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[var(--es-focus)]"
+              className="flex cursor-pointer items-center gap-3 rounded-lg border border-brand-main-600 px-3.5 py-3 text-sm transition-colors hover:border-brand-main-500 has-[:checked]:border-[var(--es-selected-border)] has-[:checked]:bg-[var(--es-press)] has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[var(--es-focus)]"
             >
               <input
                 type="radio"

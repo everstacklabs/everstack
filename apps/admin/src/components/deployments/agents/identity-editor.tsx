@@ -1,8 +1,8 @@
-import { SlidingTabsList, SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS } from '@/components/layout/shell/sliding-tabs'
-import { useState, useCallback, type KeyboardEvent } from 'react'
+import { SlidingTabsList, SlidingTabsTrigger } from '@everstack/ui/rows'
+import { useState, useCallback, useEffect, type KeyboardEvent } from 'react'
 import { useUpdateAgent } from '@/hooks/deployments/use-agents'
 import { toast } from '@everstack/ui/components'
-import Editor, { type Monaco } from '@monaco-editor/react'
+import Editor, { loadEditor, type Monaco } from '@/lib/monaco'
 import { type editor } from 'monaco-editor'
 import { ui } from '@everstack/ui'
 import { AgentMarkdown } from './agent-markdown'
@@ -55,7 +55,7 @@ interface IdentityEditorProps {
 // Preview, and Save. Cmd/Ctrl+S saves while the editor has focus, so the
 // shortcut never fires from elsewhere on the settings page.
 export function IdentityEditor({ agentId, identity, activeFile, onFileChange, canEdit = true }: IdentityEditorProps) {
-    const { Button, Tabs, TabsTrigger } = ui
+    const { Button, Tabs } = ui
     const chartMode = ui.useChartMode()
     const updateMutation = useUpdateAgent()
     const [viewMode, setViewMode] = useState<'edit' | 'preview'>('edit')
@@ -65,6 +65,21 @@ export function IdentityEditor({ agentId, identity, activeFile, onFileChange, ca
         userMd: identity?.userMd ?? '',
         roleMd: identity?.roleMd ?? '',
     })
+
+    // Use the native keyboard and selection handles on touch devices.
+    const [source, setSource] = useState<'loading' | 'monaco' | 'text'>('loading')
+    useEffect(() => {
+        if (window.matchMedia('(pointer: coarse)').matches) {
+            setSource('text')
+            return
+        }
+        let active = true
+        void loadEditor().then(
+            () => { if (active) setSource('monaco') },
+            () => { if (active) setSource('text') },
+        )
+        return () => { active = false }
+    }, [])
 
     const handleEditorWillMount = useCallback((monaco: Monaco) => {
         monaco.editor.defineTheme('material-ocean', materialOceanTheme)
@@ -102,20 +117,20 @@ export function IdentityEditor({ agentId, identity, activeFile, onFileChange, ca
     return (
         <div onKeyDownCapture={onKeyDown} className="flex h-full min-h-0 flex-col overflow-hidden rounded-lg border border-[var(--es-edge)]">
             <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--es-edge)] px-2 py-1.5">
-                <Tabs value={activeFile} onValueChange={(value) => onFileChange(value as IdentityKey)}>
-                    <SlidingTabsList className={SEGMENTED_LIST_CLASS}>
+                <Tabs className="min-w-0 max-w-full" value={activeFile} onValueChange={(value) => onFileChange(value as IdentityKey)}>
+                    <SlidingTabsList>
                         {IDENTITY_FILES.map((file) => (
-                            <TabsTrigger key={file.key} value={file.key} className={`${SEGMENTED_TRIGGER_CLASS} font-mono text-xs`}>
+                            <SlidingTabsTrigger key={file.key} value={file.key}>
                                 {file.label}
-                            </TabsTrigger>
+                            </SlidingTabsTrigger>
                         ))}
                     </SlidingTabsList>
                 </Tabs>
                 <div className="flex items-center gap-2">
                     <Tabs value={viewMode} onValueChange={(value) => setViewMode(value as 'edit' | 'preview')}>
-                        <SlidingTabsList className={SEGMENTED_LIST_CLASS}>
-                            <TabsTrigger className={`${SEGMENTED_TRIGGER_CLASS} text-xs`} value="edit">{canEdit ? 'Edit' : 'Source'}</TabsTrigger>
-                            <TabsTrigger className={`${SEGMENTED_TRIGGER_CLASS} text-xs`} value="preview">Preview</TabsTrigger>
+                        <SlidingTabsList>
+                            <SlidingTabsTrigger value="edit">{canEdit ? 'Edit' : 'Source'}</SlidingTabsTrigger>
+                            <SlidingTabsTrigger value="preview">Preview</SlidingTabsTrigger>
                         </SlidingTabsList>
                     </Tabs>
                     {canEdit && (
@@ -126,7 +141,11 @@ export function IdentityEditor({ agentId, identity, activeFile, onFileChange, ca
                 </div>
             </div>
             <div className="min-h-0 flex-1">
-                {viewMode === 'edit' ? (
+                {viewMode === 'preview' ? (
+                    <div className="h-full overflow-auto p-4 scrollbar-macos">
+                        <AgentMarkdown variant="chat">{previewContent}</AgentMarkdown>
+                    </div>
+                ) : source === 'monaco' ? (
                     <Editor
                         key={activeFile}
                         defaultLanguage="markdown"
@@ -153,9 +172,16 @@ export function IdentityEditor({ agentId, identity, activeFile, onFileChange, ca
                         }}
                     />
                 ) : (
-                    <div className="h-full overflow-y-auto p-4 scrollbar-macos">
-                        <AgentMarkdown variant="chat">{previewContent}</AgentMarkdown>
-                    </div>
+                    <textarea
+                        key={activeFile}
+                        aria-label={activeFileMeta?.label}
+                        readOnly={!canEdit || source === 'loading'}
+                        placeholder={activeFileMeta?.placeholder}
+                        value={values[activeFile]}
+                        onChange={(event) => handleChange(activeFile)(event.target.value)}
+                        className="size-full resize-none bg-transparent p-3 font-mono text-sm leading-relaxed outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-brand-primary-400"
+                        spellCheck={false}
+                    />
                 )}
             </div>
         </div>

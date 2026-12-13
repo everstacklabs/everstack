@@ -98,7 +98,7 @@ export function NewVersionSheet({
         onOpenChange(o)
       }}
     >
-      <SheetContent side="right" className="min-w-[480px]">
+      <SheetContent side="right" className="w-full sm:max-w-[480px]">
         <SheetHeader>
           <SheetTitle>New version (v{nextVersion})</SheetTitle>
           <SheetDescription className="mt-1 text-xs text-brand-main-400">

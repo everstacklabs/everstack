@@ -24,6 +24,7 @@ import { OverflowMenu, QuietIconButton, type OverflowAction } from '@/components
 import { cleanErrorMessage } from '@/lib/feature-gate-error'
 import { replayMask } from '@/lib/replay-privacy'
 import type { SandboxInstance } from '@/server/sandbox'
+import { phaseIsRunning, phaseIsStopped } from './lifecycle'
 import { phaseIsBusy, sandboxPhase, sandboxTitle } from './sandbox-model'
 import { PHRASE } from './status-line'
 
@@ -147,7 +148,7 @@ export function SandboxRowActions({
   const id = instance.id
 
   // Nothing to press while it is on its way somewhere.
-  if (phaseIsBusy(phase)) return null
+  if (phaseIsBusy(phase) || phase === 'unknown') return null
 
   const working = [start, stop, recover, recreate, archive].some((m) => m.isPending)
   const run = (mutation: { mutate: (id: string, opts: { onError: (e: unknown) => void }) => void }) =>
@@ -157,11 +158,11 @@ export function SandboxRowActions({
 
   const actions: Array<OverflowAction | 'separator'> = []
   if (phase !== 'deleted') {
-    actions.push({ key: 'open', label: phase === 'started' ? 'Open console' : 'Open', onSelect: () => open('/deployments/sandboxes/$sandboxId') })
+    actions.push({ key: 'open', label: phaseIsRunning(phase) ? 'Open console' : 'Open', onSelect: () => open('/deployments/sandboxes/$sandboxId') })
     actions.push({ key: 'automations', label: 'Automations', onSelect: () => open('/deployments/sandboxes/$sandboxId/automations') })
     actions.push({ key: 'activity', label: 'Activity', onSelect: () => open('/deployments/sandboxes/$sandboxId/activity') })
     actions.push({ key: 'settings', label: 'Settings', onSelect: () => open('/deployments/sandboxes/$sandboxId/settings') })
-    if (phase === 'started') {
+    if (phaseIsRunning(phase)) {
       actions.push({
         key: 'ssh',
         label: 'SSH access',
@@ -170,7 +171,7 @@ export function SandboxRowActions({
     }
     actions.push('separator')
   }
-  if (phase === 'stopped') actions.push({ key: 'archive', label: 'Archive', onSelect: () => run(archive) })
+  if (phaseIsStopped(phase)) actions.push({ key: 'archive', label: 'Archive', onSelect: () => run(archive) })
   if (phase === 'error' && canCreate) {
     actions.push({
       key: 'recreate',
@@ -215,13 +216,13 @@ export function SandboxRowActions({
           Recover
         </button>
       )}
-      {(phase === 'stopped' || phase === 'archived') && (
+      {(phaseIsStopped(phase) || phase === 'archived') && (
         <button type="button" className={PHRASE} disabled={working} onClick={() => run(start)}>
-          Start
+          {phase === 'sleeping' ? 'Wake' : phase === 'archived' ? 'Restore' : 'Start'}
         </button>
       )}
       <div className="flex items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100 has-[[data-state=open]]:opacity-100 [@media(hover:none)]:opacity-100">
-        {phase === 'started' && (
+        {phaseIsRunning(phase) && (
           <QuietIconButton
             label="Stop sandbox"
             icon={<Square aria-hidden className="size-3.5" />}

@@ -184,7 +184,7 @@ export function SandboxCreatePage({
 // ─── A row ──────────────────────────────────────────────────────────
 
 const ROW =
-  'grid h-[42px] grid-cols-[84px_minmax(0,1fr)_auto] items-center gap-3 border-b border-[var(--es-edge)] text-[13.5px]'
+  'grid min-h-[42px] grid-cols-[84px_minmax(0,1fr)_auto] items-center gap-3 border-b max-sm:grid-cols-[minmax(0,1fr)_auto] max-sm:gap-y-1 max-sm:py-2 border-[var(--es-edge)] text-[13.5px]'
 const ACTION =
   'rounded-sm text-[12.5px] text-brand-main-200 underline decoration-[var(--es-edge-strong)] decoration-1 underline-offset-[3px] outline-none transition-colors hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]'
 
@@ -200,13 +200,13 @@ function Value({
   return (
     <span
       className={cn(
-        'flex min-w-0 items-baseline gap-2 whitespace-nowrap',
+        'flex min-w-0 items-baseline gap-2 max-sm:col-span-full max-sm:col-start-1 max-sm:row-start-2 max-sm:flex-wrap max-sm:gap-y-0.5',
         off ? META : 'text-brand-main-50',
       )}
     >
-      <span className="min-w-0 shrink-0 truncate">{value}</span>
+      <span className="min-w-0 wrap-anywhere sm:truncate">{value}</span>
       {meta && (
-        <small className={cn('min-w-0 truncate text-[12.5px]', FAINT)}>
+        <small className={cn('min-w-0 text-[12.5px] wrap-anywhere sm:truncate', FAINT)}>
           {meta}
         </small>
       )}

@@ -1,3 +1,5 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { History } from 'lucide-react'
 import { useState } from 'react'
 import {
   useInfiniteQuery,
@@ -91,7 +93,9 @@ export function SiteVersions({ site }: { site: Site }) {
         </p>
       )}
       {history.isSuccess && !versions.length && (
-        <p className="text-sm">No published versions yet.</p>
+        <ListEmpty compact icon={History} title="No published versions">
+          Publish this site to start its version history.
+        </ListEmpty>
       )}
       {!!versions.length && (
         <ul className="divide-y divide-brand-main-600 rounded border border-brand-main-600">

@@ -76,6 +76,7 @@ import {
   deleteVolume,
   type Volume,
 } from '@/server/sandbox'
+import { isSandboxIntermediate, isSandboxRunning, sandboxPhase } from '@/components/deployments/sandbox/lifecycle'
 import { useSession } from '@/hooks/auth/use-auth'
 import { useState, useCallback, useRef, useEffect, useSyncExternalStore } from 'react'
 import { getApiBaseUrl } from '@/lib/api-url'
@@ -106,20 +107,6 @@ export function useSandboxOverview(): UseQueryResult<SandboxOverview, Error> {
   })
 }
 
-// Instance is "in flight" — server-side work still pending. While any row is
-// in one of these states, poll faster so the UI reflects progress quickly.
-const PENDING_LIFECYCLE_STATES = new Set([
-  'pending',
-  'provisioning',
-  'creating',
-  'reviving',
-  'terminating',
-  'restoring',
-  'stopping',
-  'archiving',
-  'deleting',
-])
-
 export function useSandboxInstances(opts?: {
   status?: string
   limit?: number
@@ -137,13 +124,7 @@ export function useSandboxInstances(opts?: {
   // available, polling drops to a 30s safety-net; if it returns 503
   // we fall back to the legacy 1.5–5s interval. See
   // docs/design/sandbox-reconciler.md.
-  const sseAvailable = useSandboxLifecycleEventsStream(orgId, queryClient, [
-    ...SANDBOX_INSTANCES_KEY,
-    orgId,
-    status ?? null,
-    limit ?? null,
-    offset ?? null,
-  ])
+  const sseAvailable = useSandboxLifecycleEventsStream(orgId, queryClient)
 
   return useQuery({
     queryKey: [
@@ -155,19 +136,11 @@ export function useSandboxInstances(opts?: {
     ],
     queryFn: () => listSandboxInstances(orgId, opts),
     refetchInterval: (query) => {
-      // SSE active → reduce polling to a 30s safety-net so a missed
-      // event (slow consumer drop, brief disconnect) reconverges.
-      if (sseAvailable) {
-        return 30000
-      }
-      // Legacy fallback when SSE isn't available.
-      const data = query.state.data as
-        | { instances: SandboxInstance[] }
-        | undefined
-      const hasPending = data?.instances?.some((i) =>
-        PENDING_LIFECYCLE_STATES.has((i.lifecycleState ?? '').trim()),
-      )
-      return hasPending ? 1500 : 5000
+      const rows = query.state.data?.instances ?? []
+      if (rows.some(isSandboxIntermediate)) return 1500
+      // Agent turns can start or end without a sandbox lifecycle event.
+      if (!sseAvailable || rows.some(row => row.agentId && isSandboxRunning(row))) return 5000
+      return 30_000
     },
   })
 }
@@ -184,7 +157,7 @@ export function useSandboxInstance(
     queryFn: () => getSandboxInstance(orgId, sandboxId!),
     enabled: !!sandboxId,
     staleTime: 30_000,
-    refetchInterval: ({ state }) => PENDING_LIFECYCLE_STATES.has(state.data?.lifecycleState ?? '') ? 1500 : 30_000,
+    refetchInterval: ({ state }) => state.data && isSandboxIntermediate(state.data) ? 1500 : 30_000,
   })
 }
 
@@ -229,11 +202,8 @@ export function useSandboxLifecycleLive(): boolean {
 function useSandboxLifecycleEventsStream(
   orgId: string,
   queryClient: ReturnType<typeof useQueryClient>,
-  cacheKey: readonly unknown[],
 ): boolean {
   const [available, setAvailable] = useState(false)
-  const cacheKeyRef = useRef(cacheKey)
-  cacheKeyRef.current = cacheKey
 
   useEffect(() => {
     if (!orgId) return
@@ -242,6 +212,7 @@ function useSandboxLifecycleEventsStream(
     const url = `${baseUrl}/v1/sandboxes/events`
     let closedByError = false
     const token = Symbol('sandbox-lifecycle-stream')
+    const seen = new Map<string, number>()
     const es = new EventSource(url, { withCredentials: true })
 
     es.addEventListener('ready', () => {
@@ -252,18 +223,11 @@ function useSandboxLifecycleEventsStream(
     es.addEventListener('lifecycle', (raw) => {
       const e = raw as MessageEvent<string>
       try {
-        const evt = JSON.parse(e.data) as {
-          id: string
-          tenant_id: string
-          session_id: string
-          lifecycle_state: string
-          status: string
-          updated_at: number
-        }
-        queryClient.setQueryData<SandboxInstance>(['sandbox-instance', orgId, evt.id], (prev) =>
-          prev && { ...prev, lifecycleState: evt.lifecycle_state, status: evt.status, state: undefined },
-        )
-        applyLifecycleEventToCache(queryClient, cacheKeyRef.current, evt)
+        const evt = JSON.parse(e.data) as SandboxLifecycleEvent
+        if (!evt.id || typeof evt.lifecycle_state !== 'string' || typeof evt.status !== 'string') return
+        if (evt.updated_at && evt.updated_at < (seen.get(evt.id) ?? 0)) return
+        if (evt.updated_at) seen.set(evt.id, evt.updated_at)
+        applyLifecycleEventToCache(queryClient, orgId, evt)
       } catch {
         // Malformed payload — ignore; the safety-net poll catches drift.
       }
@@ -291,43 +255,70 @@ function useSandboxLifecycleEventsStream(
   return available
 }
 
-// applyLifecycleEventToCache patches the cached query data with a
-// single lifecycle change. If the sandbox is unknown to the cache it's
-// inserted at the top; if known, its lifecycle_state and status are
-// updated in place. Terminal-state rows stay in the list — the user
-// can dismiss them manually or filter via the FE.
-function applyLifecycleEventToCache(
+interface SandboxLifecycleEvent {
+  id: string
+  lifecycle_state: string
+  runtime_state?: string
+  status: string
+  updated_at?: number
+}
+
+// Events carry no current desired state, timestamps or agent-turn signal.
+// Do not keep stale projections when a legacy gateway omits runtime_state.
+export function applyLifecycleEventToCache(
   queryClient: ReturnType<typeof useQueryClient>,
-  cacheKey: readonly unknown[],
-  evt: {
-    id: string
-    session_id: string
-    lifecycle_state: string
-    status: string
-  },
+  orgId: string,
+  evt: SandboxLifecycleEvent,
 ) {
-  queryClient.setQueryData(
-    [...cacheKey],
-    (prev: { instances: SandboxInstance[]; total: number } | undefined) => {
+  const listKey = [...SANDBOX_INSTANCES_KEY, orgId]
+  const detailKey = ['sandbox-instance', orgId, evt.id]
+  let refresh = false
+  const patch = (prev: SandboxInstance): SandboxInstance => {
+    const next = {
+      ...prev,
+      runtimeState: evt.runtime_state,
+      lifecycleState: evt.lifecycle_state,
+      status: evt.status,
+      state: undefined,
+      desiredState: undefined,
+      stoppedAt: undefined,
+      archivedAt: undefined,
+      errorReason: undefined,
+    }
+    // The event carries no prices. A live estimate must not turn into a
+    // settled charge, or an old charge into the cost of a new allocation.
+    if (isSandboxRunning(next)) {
+      next.lastComputeCostUsd = undefined
+    } else if (!isSandboxIntermediate(next) || sandboxPhase(next) === 'starting') {
+      next.billingStartedAt = undefined
+      next.billingEndedAt = undefined
+      next.currentComputeCostUsd = undefined
+      next.currentComputeSeconds = undefined
+    }
+    if (!isSandboxIntermediate(next)) refresh = true
+    return next
+  }
+  queryClient.setQueryData<SandboxInstance>(detailKey, prev => prev && patch(prev))
+  queryClient.setQueriesData<{ instances: SandboxInstance[]; total: number }>(
+    { queryKey: listKey },
+    prev => {
       if (!prev) return prev
-      const idx = prev.instances.findIndex((i) => i.id === evt.id)
-      if (idx === -1) {
-        // Not in the cached list. Trigger a one-shot refetch to pull
-        // the new row (with full config / image / etc) from the server.
-        // Avoids guessing fields the SSE event doesn't carry.
-        queryClient.invalidateQueries({ queryKey: SANDBOX_INSTANCES_KEY })
+      const index = prev.instances.findIndex(inst => inst.id === evt.id)
+      if (index === -1) {
+        refresh = true
         return prev
       }
-      const next = [...prev.instances]
-      next[idx] = {
-        ...next[idx],
-        lifecycleState: evt.lifecycle_state,
-        state: undefined,
-        status: evt.status,
-      }
-      return { ...prev, instances: next }
+      const instances = [...prev.instances]
+      instances[index] = patch(instances[index])
+      return { ...prev, instances }
     },
   )
+  // Read settled transitions back, including the binding and interval. Never
+  // synthesize a new row or invalidate another organization's inventory.
+  if (refresh) {
+    void queryClient.invalidateQueries({ queryKey: listKey })
+    void queryClient.invalidateQueries({ queryKey: detailKey })
+  }
 }
 
 export function useSandboxExecutions(

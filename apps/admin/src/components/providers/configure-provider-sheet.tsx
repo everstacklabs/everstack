@@ -1,3 +1,5 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { KeyRound, Boxes, SlidersHorizontal, Settings2 } from 'lucide-react'
 import { PageViews } from '@/components/layout/shell/page-views'
 import { replayMask } from '@/lib/replay-privacy'
 import { SkelRows } from '@everstack/ui/rows'
@@ -563,7 +565,9 @@ function ProviderEditor({
                       </p>
                     )}
                     {keys.isSuccess && !apiKeys.length && !showAddKeyForm && (
-                      <p className={muted}>No API keys listed.</p>
+                      <ListEmpty compact icon={KeyRound} title="No API keys">
+                        Add a key to authenticate requests to this provider.
+                      </ListEmpty>
                     )}
                     {apiKeys.map((k) => (
                       <APIKeyRow
@@ -731,12 +735,9 @@ function ProviderEditor({
           {activeTab === 'parameters' && (
             <div className="min-h-0 flex-1 overflow-y-auto">
               {!modelCount ? (
-                <div className="space-y-3 p-4">
-                  <p className={muted}>Select a model to see its available controls.</p>
-                  <Button variant="outline" onClick={() => changeTab('models')}>
-                    Choose models
-                  </Button>
-                </div>
+                <ListEmpty icon={Boxes} title="No models selected" action={<Button variant="outline" onClick={() => changeTab('models')}>Choose models</Button>}>
+                  Choose a model to configure its parameters.
+                </ListEmpty>
               ) : (
                 <>
                   <div className={section}>
@@ -775,7 +776,9 @@ function ProviderEditor({
                         />
                       ))
                     ) : (
-                      <p className={muted}>No parameter controls are listed for this model.</p>
+                      <ListEmpty compact icon={SlidersHorizontal} title="No model controls">
+                        This model has no configurable parameters.
+                      </ListEmpty>
                     )}
                   </div>
                   <div className={section}>
@@ -800,7 +803,9 @@ function ProviderEditor({
                         />
                       ))
                     ) : (
-                      <p className={muted}>No provider controls available.</p>
+                      <ListEmpty compact icon={Settings2} title="No provider controls">
+                        This provider has no shared parameters.
+                      </ListEmpty>
                     )}
                   </div>
                 </>

@@ -1,16 +1,17 @@
 import { ListError } from '@/components/layout/shell/list-error'
 /**
  * The sandbox list: one row per sandbox with its state, name, size, image,
- * when it stops and what it has cost since it started. Rows change as the
+ * when it stops and the cost of its current or last run. Rows change as the
  * sandboxes do; the sentence underneath counts them and filters by group.
  */
 import { useMemo, type ReactNode } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
-import { Bot } from 'lucide-react'
+import { Bot, Search as SearchIcon } from 'lucide-react'
 import { Button } from '@everstack/ui/components'
 import { SkelRows } from '@everstack/ui/rows'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
+import { phaseIsStopped } from './lifecycle'
 import { useAgents } from '@/hooks/deployments/use-agents'
 import {
   useSandboxInstances,
@@ -24,16 +25,15 @@ import { replayMask } from '@/lib/replay-privacy'
 import { cn } from '@/lib/utils'
 import type { SandboxInstance } from '@/server/sandbox'
 import {
-  costWords,
   errorSentence,
   imageWords,
-  listBucket,
   listCounts,
   listRows,
   phaseIsBusy,
   phaseLabel,
   phaseTone,
   sandboxPhase,
+  sandboxRunCost,
   sandboxSpec,
   sandboxTitle,
   sizeName,
@@ -148,22 +148,23 @@ export function SandboxesList({
     },
     {
       id: 'name',
+      mobilePrimary: true,
       header: 'Name',
       sizing: 'fluid',
       minWidth: 200,
       render: (inst) => {
         const phase = sandboxPhase(inst)
-        const quiet = listBucket(phase) === 'stopped' || phase === 'deleted'
+        const quiet = phaseIsStopped(phase) || phase === 'archived' || phase === 'deleted'
         return (
-          // One line in every state, so every row is the same height. An
-          // error's sentence sits after the name and truncates with it.
-          <div className="flex min-w-0 items-center gap-2.5">
+          // Desktop rows stay one line. A stacked record can give the
+          // name, short code and agent chip separate lines.
+          <div className="flex min-w-0 items-center gap-2.5 group-data-[slot=table-record]/record:flex-wrap group-data-[slot=table-record]/record:gap-y-1">
             <Link
               to="/deployments/sandboxes/$sandboxId"
               params={{ sandboxId: inst.id }}
               onClick={(event) => event.stopPropagation()}
               className={cn(
-                'truncate rounded-sm font-mono text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]',
+                'truncate rounded-sm font-mono text-sm font-medium group-data-[slot=table-record]/record:whitespace-normal group-data-[slot=table-record]/record:wrap-anywhere outline-none focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]',
                 quiet ? 'text-brand-main-300' : 'text-brand-main-50',
               )}
               {...replayMask}
@@ -175,7 +176,7 @@ export function SandboxesList({
             )}
             {inst.agentId && <AgentChip agentId={inst.agentId} />}
             {phase === 'error' && (
-              <span title={errorSentence(inst.errorReason)} className="min-w-0 truncate text-sm text-danger">
+              <span {...replayMask} className="min-w-0 truncate text-sm text-danger group-data-[slot=table-record]/record:whitespace-normal group-data-[slot=table-record]/record:wrap-anywhere">
                 {errorSentence(inst.errorReason)}
               </span>
             )}
@@ -226,15 +227,19 @@ export function SandboxesList({
       ? [
           {
             id: 'cost',
-            header: 'Cost since start',
-            width: 130,
-            minWidth: 110,
-            align: 'right' as const,
-            render: (inst: SandboxInstance) => (
-              <span className="tabular-nums text-brand-main-200">
-                {sandboxPhase(inst) === 'started' ? costWords(inst.currentComputeCostUsd) : ''}
-              </span>
-            ),
+            header: 'Compute cost',
+            width: 165,
+            minWidth: 150,
+            render: (inst: SandboxInstance) => {
+              const cost = sandboxRunCost(inst)
+              if (!cost) return <span className="text-brand-main-400">Unavailable</span>
+              return (
+                <span className="inline-flex flex-wrap items-baseline gap-x-1.5 tabular-nums text-brand-main-200">
+                  <span>{cost.value}</span>
+                  <span className="text-xs text-brand-main-400">{cost.label}</span>
+                </span>
+              )
+            },
           },
         ]
       : []),
@@ -251,10 +256,10 @@ export function SandboxesList({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="min-h-0 flex-1 overflow-hidden">
+      <div className="min-h-0 flex-1 overflow-auto">
         {rows.length === 0 ? (
           <ListEmpty
-            icon="lucide:search"
+            icon={SearchIcon}
             title="No sandbox matches"
             action={
               <Button

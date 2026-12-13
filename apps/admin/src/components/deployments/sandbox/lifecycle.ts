@@ -1,66 +1,81 @@
 import type { SandboxInstance } from '@/server/sandbox'
 
-// Internal lifecycle_state values (DB vocabulary). 'sleeping' is the
-// reconciler's stopped state; legacy rows used 'stopped' and the
-// backfill migration folds them together, but both are handled here so
-// the UI is correct mid-rollout.
-const STOPPED_STATES = new Set(['stopped', 'sleeping'])
-const ERROR_STATES = new Set(['error', 'failed'])
+export type SandboxPhase =
+  | 'starting'
+  | 'started'
+  | 'idle'
+  | 'stopping'
+  | 'sleeping'
+  | 'stopped'
+  | 'archiving'
+  | 'archived'
+  | 'error'
+  | 'deleting'
+  | 'deleted'
+  | 'unknown'
 
-export function sandboxLifecycle(inst: SandboxInstance): string {
-  return (
-    inst.lifecycleState?.trim() ||
-    (inst.status === 'running' ? 'running' : inst.status)
-  )
+const PHASE_BY_STATE: Record<string, SandboxPhase> = {
+  pending: 'starting',
+  provisioning: 'starting',
+  repo_provisioning: 'starting',
+  creating: 'starting',
+  reviving: 'starting',
+  restoring: 'starting',
+  starting: 'starting',
+  running: 'started',
+  started: 'started',
+  idle: 'idle',
+  stopping: 'stopping',
+  sleeping: 'sleeping',
+  stopped: 'stopped',
+  archiving: 'archiving',
+  archived: 'archived',
+  failed: 'error',
+  error: 'error',
+  terminating: 'deleting',
+  deleting: 'deleting',
+  destroying: 'deleting',
+  terminated: 'deleted',
+  deleted: 'deleted',
+  destroyed: 'deleted',
 }
 
-export function isSandboxRunning(inst: SandboxInstance): boolean {
-  const lifecycle = inst.lifecycleState?.trim()
-  return lifecycle ? lifecycle === 'running' : inst.status === 'running'
+function normalize(value?: string): string {
+  return value?.trim().toLowerCase().replace(/^sandbox_status_/, '') ?? ''
 }
 
-export function isSandboxStopped(inst: SandboxInstance): boolean {
-    return STOPPED_STATES.has(sandboxLifecycle(inst))
-}
-
-export function isSandboxError(inst: SandboxInstance): boolean {
-    return ERROR_STATES.has(sandboxLifecycle(inst))
-}
-
-export function isSandboxIntermediate(inst: SandboxInstance): boolean {
-    // Union of the reconciler vocabulary and the labels the control
-    // plane surfaces ('restoring'/'deleting' arrived with the
-    return ['pending', 'provisioning', 'creating', 'stopping', 'reviving', 'restoring', 'archiving', 'terminating', 'deleting'].includes(sandboxLifecycle(inst))
-}
-
-// publicState maps the internal lifecycle vocabulary onto the
-// Daytona-style labels users see. The DB keeps its names; the UI (and
-// the public API) present these.
-const PUBLIC_STATE: Record<string, string> = {
-    pending: 'creating',
-    provisioning: 'creating',
-    creating: 'creating',
-    running: 'started',
-    stopping: 'stopping',
-    stopped: 'stopped',
-    sleeping: 'stopped',
-    reviving: 'starting',
-    restoring: 'starting',
-    archiving: 'archiving',
-    archived: 'archived',
-    terminating: 'destroying',
-    deleting: 'destroying',
-    terminated: 'destroyed',
-    failed: 'error',
-    error: 'error',
-}
-
-export function sandboxStatusLabel(inst: SandboxInstance): string {
-    // Prefer the server-derived public label when present (newer
-    // gateways); fall back to the local mapping for older responses.
-    if (inst.state?.trim()) {
-        return inst.state.trim()
+/** Resolve one observed phase for the table, details, polling and actions.
+ * The legacy gateway collapses sleeping into stopped. Only use its desired
+ * state to disambiguate a completed stop, never a pending transition. */
+export function sandboxPhase(inst: SandboxInstance): SandboxPhase {
+  const observed = normalize(inst.runtimeState)
+  const lifecycle = normalize(inst.lifecycleState)
+  const state = normalize(inst.state)
+  const status = normalize(inst.status)
+  const current = observed || lifecycle || state || status
+  if (!observed) {
+    if (current === 'stopped' && (state === 'sleeping' || status === 'sleeping' || normalize(inst.desiredState) === 'sleeping')) {
+      return 'sleeping'
     }
-    const internal = sandboxLifecycle(inst)
-    return PUBLIC_STATE[internal] ?? internal
+    if ((current === 'running' || current === 'started') && (state === 'idle' || status === 'idle')) return 'idle'
+  }
+  return Object.hasOwn(PHASE_BY_STATE, current) ? PHASE_BY_STATE[current] : 'unknown'
 }
+
+export function phaseIsRunning(phase: SandboxPhase): boolean {
+  return phase === 'started' || phase === 'idle'
+}
+
+export function phaseIsStopped(phase: SandboxPhase): boolean {
+  return phase === 'stopped' || phase === 'sleeping'
+}
+
+export function phaseIsBusy(phase: SandboxPhase): phase is 'starting' | 'stopping' | 'archiving' | 'deleting' {
+  return phase === 'starting' || phase === 'stopping' || phase === 'archiving' || phase === 'deleting'
+}
+
+export const isSandboxRunning = (inst: SandboxInstance) => phaseIsRunning(sandboxPhase(inst))
+export const isSandboxStopped = (inst: SandboxInstance) => phaseIsStopped(sandboxPhase(inst))
+export const isSandboxError = (inst: SandboxInstance) => sandboxPhase(inst) === 'error'
+export const isSandboxIntermediate = (inst: SandboxInstance) => phaseIsBusy(sandboxPhase(inst))
+export const sandboxStatusLabel = sandboxPhase

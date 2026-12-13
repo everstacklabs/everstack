@@ -7,22 +7,24 @@ import { Button, Textarea } from '@everstack/ui/components'
 import { SkelBlock, SkelRows } from '@everstack/ui/rows'
 import { cn } from '@everstack/utils/functions/cn'
 import {
-    Activity,
-    ChevronLeft,
-    ChevronRight,
-    Clock3,
-    Database,
-    FileText,
-    LayoutPanelTop,
-    ListTree,
-    MessageSquare,
-    Play,
-    Plus,
-    Square,
-    ThumbsDown,
-    ThumbsUp,
-    Trash2,
-    X,
+  Activity,
+  ChevronLeft,
+  ChevronRight,
+  Clock3,
+  Database,
+  FileText,
+  LayoutPanelTop,
+  ListTree,
+  MessageSquare,
+  Play,
+  Plus,
+  Square,
+  ThumbsDown,
+  ThumbsUp,
+  Trash2,
+  X,
+  CircleCheck,
+  GitCompare,
 } from 'lucide-react'
 import { useDatasets, useDatasetItems } from '@/hooks/evaluations/use-datasets'
 import {
@@ -325,7 +327,9 @@ function DatasetMenu() {
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" sideOffset={6} className="w-60">
                 {(datasets ?? []).length === 0 ? (
-                    <div className="px-2 py-2 text-[13px] text-brand-main-400">No datasets yet</div>
+                    <ListEmpty compact icon={Database} title="No datasets">
+                      Create a dataset to attach examples here.
+                    </ListEmpty>
                 ) : (
                     <div {...replayMask}>
                         {(datasets ?? []).map((dataset) => (
@@ -357,7 +361,7 @@ function DatasetMenu() {
 function EmptyDataset({ onAddRow }: { onAddRow: () => void }) {
     return (
         <ListEmpty
-            icon="lucide:database"
+            icon={Database}
             title="No dataset rows yet"
             action={
                 <Button variant="outline" onClick={onAddRow}>
@@ -498,9 +502,9 @@ function SummaryView({
                     Failure stream
                 </h3>
                 {failureEntries.length === 0 ? (
-                    <p className="px-4 py-5 text-xs leading-relaxed text-brand-main-400">
-                        No failing cells recorded for this run.
-                    </p>
+                    <ListEmpty compact icon={CircleCheck} title="No failures">
+                      There are no failing cells in this run.
+                    </ListEmpty>
                 ) : (
                     <div className="divide-y divide-[var(--es-edge)]">
                         {failureEntries.slice(0, 12).map((entry) => (
@@ -621,7 +625,7 @@ function FailuresView({
     onOpenRow: (rowId: string) => void
 }) {
     if (failureEntries.length === 0) {
-        return <ListEmpty icon="lucide:circle-check" title="No failures in the current results" />
+        return <ListEmpty icon={CircleCheck} title="No failures in the current results" />
     }
 
     return (
@@ -707,7 +711,7 @@ function DiffView({
     const compare = variants[1]
 
     if (!base || !compare) {
-        return <ListEmpty icon="lucide:git-compare" title="Add a second task to compare outputs" />
+        return <ListEmpty icon={GitCompare} title="Add a second task to compare outputs" />
     }
 
     return (
@@ -1086,9 +1090,9 @@ function TraceRailItem({
             ) : spans.length > 0 ? (
                 <MiniTraceWaterfall spans={spans} />
             ) : (
-                <div className="mt-2 text-[11px] leading-relaxed text-brand-main-450">
-                    {cell.traceId ? 'Trace returned no spans yet.' : 'Run this row to collect a trace.'}
-                </div>
+                <ListEmpty compact icon={Activity} title={cell.traceId ? 'No spans' : 'No trace'}>
+                  {cell.traceId ? 'This trace has no recorded spans.' : 'Run this row to collect a trace.'}
+                </ListEmpty>
             )}
         </div>
     )
@@ -1217,9 +1221,9 @@ function TracePanel({
                 ) : spans.length > 0 ? (
                     <TraceWaterfall spans={spans} compact />
                 ) : (
-                    <div className="text-xs text-brand-main-400">
-                        {cell.traceId ? 'No spans returned for this trace yet.' : 'Run this cell to capture a trace.'}
-                    </div>
+                    <ListEmpty compact icon={Activity} title={cell.traceId ? 'No spans' : 'No trace'}>
+                      {cell.traceId ? 'This trace has no recorded spans.' : 'Run this cell to capture a trace.'}
+                    </ListEmpty>
                 )}
             </section>
         </div>
@@ -1248,9 +1252,9 @@ function TimelinePanel({
             ) : spans.length > 0 ? (
                 <TraceWaterfall spans={spans} />
             ) : (
-                <div className={cn(WELL, 'px-3 py-4 text-xs leading-relaxed text-brand-main-400')}>
-                    {cell.traceId ? 'No spans returned for this trace yet.' : 'Run this cell to capture trace spans.'}
-                </div>
+                <ListEmpty compact icon={Activity} title={cell.traceId ? 'No spans' : 'No trace'}>
+                  {cell.traceId ? 'This trace has no recorded spans.' : 'Run this cell to capture a trace.'}
+                </ListEmpty>
             )}
         </div>
     )
@@ -1268,9 +1272,9 @@ function TraceWaterfall({ spans, compact = false }: { spans: Span[]; compact?: b
     const rows = useMemo(() => buildWaterfallRows(spans), [spans])
     if (rows.length === 0) {
         return (
-            <div className={cn(WELL, 'px-3 py-4 text-xs text-brand-main-400')}>
-                No trace spans available.
-            </div>
+            <ListEmpty compact icon={Activity} title="No spans">
+              This trace has no recorded spans.
+            </ListEmpty>
         )
     }
 
@@ -1521,7 +1525,9 @@ function spanWaterfallColors(span: Span, category: SpanCategory, mode: ChartMode
 
 function OutputBlock({ cell }: { cell: CellState }) {
     if (cell.status === 'idle') {
-        return <div className="text-xs text-brand-main-400">No output yet.</div>
+        return <ListEmpty compact icon={FileText} title="No output">
+          Run this cell to see the response.
+        </ListEmpty>
     }
     if (cell.status === 'queued' || cell.status === 'running' || cell.status === 'scoring') {
         return <div className="text-xs text-brand-main-300">Running</div>

@@ -5,7 +5,7 @@ import { ProviderDisplay } from '../../providers/provider-icon'
 import { METRICS, type MetricId } from './catalog'
 import { DELTA_TONE_TEXT_CLASS } from './delta'
 import { cellDelta, formatCell, type TableSort } from './table-model'
-import { WidgetError, WidgetSkeleton, WidgetTitle, type WidgetState } from './time-chart'
+import { WidgetEmpty, WidgetError, WidgetSkeleton, WidgetTitle, type WidgetState } from './time-chart'
 
 const { Card, CardContent, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Tooltip } = ui
 
@@ -87,12 +87,7 @@ export function MetricsTableCard({
         ) : state === 'error' ? (
           <WidgetError height={bodyHeight} onRetry={onRetry} />
         ) : state === 'empty' || rows.length === 0 ? (
-          <div
-            className="flex items-center justify-center text-xs text-brand-main-450"
-            style={{ height: bodyHeight }}
-          >
-            No data in this range
-          </div>
+          <WidgetEmpty height={bodyHeight} />
         ) : (
           <div className={cn('transition-opacity', updating && 'opacity-60')}>
             <Table className="text-xs">

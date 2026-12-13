@@ -1,4 +1,4 @@
-import { SlidingTabsList } from '@/components/layout/shell/sliding-tabs'
+import { SlidingTabsList, SlidingTabsTrigger } from '@everstack/ui/rows'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { replayMask } from '@/lib/replay-privacy'
 import { useNavigate, useSearch } from '@tanstack/react-router'
@@ -51,7 +51,7 @@ import {
 
 const {
   Tabs,
-  TabsTrigger,
+
   CodeBlock,
   CodeBlockBody,
   CodeBlockContent,
@@ -798,7 +798,7 @@ function Spine({
                 className={cn(
                   'flex size-7 items-center justify-center rounded border text-[11px] font-semibold',
                   step.complete
-                    ? 'border-brand-main-50 bg-brand-main-50 text-brand-main-950'
+                    ? 'border-[var(--es-selected-border)] bg-[var(--es-press)] text-brand-main-50'
                     : isCurrent
                       ? 'border-[var(--es-edge-strong)] bg-[var(--es-press)] text-brand-main-50'
                       : 'border-brand-main-700 bg-brand-main-900 text-brand-main-300',
@@ -825,6 +825,7 @@ function Spine({
               <button
                 type="button"
                 onClick={() => onSelectStep?.(step.id)}
+                aria-current={isCurrent ? 'step' : undefined}
                 className={cn(
                   'text-left text-sm transition-colors',
                   onSelectStep && 'hover:text-brand-main-50',
@@ -1639,15 +1640,14 @@ function CodeHero({
     >
       <div className="flex items-center justify-between gap-2 border-b border-brand-main-800 px-2 py-1.5">
         <Tabs value={lang} onValueChange={(v) => setLang(v as SnippetLang)}>
-          <SlidingTabsList className="inline-flex h-auto gap-0.5 rounded !bg-transparent p-0 !shadow-none">
+          <SlidingTabsList>
             {SNIPPET_TABS.map((tab) => (
-              <TabsTrigger
+              <SlidingTabsTrigger
                 key={tab.value}
                 value={tab.value}
-                className="relative rounded px-2.5 py-1 text-xs transition-colors"
               >
                 {tab.label}
-              </TabsTrigger>
+              </SlidingTabsTrigger>
             ))}
           </SlidingTabsList>
         </Tabs>

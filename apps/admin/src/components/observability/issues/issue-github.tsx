@@ -1,9 +1,10 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link } from '@tanstack/react-router'
 import { ui } from '@everstack/ui'
 import { Iconify } from '@everstack/ui/icons'
 import { toast } from '@everstack/ui/components'
-import { X, ExternalLink, RefreshCw } from 'lucide-react'
+import { X, ExternalLink, RefreshCw, Link2, SearchX, FolderGit2, Lock, Globe } from 'lucide-react'
 import { cn } from '@everstack/utils/functions/cn'
 import type { GitHubIssueInstallation, GitHubLink } from '@everstack/proto/everstack/issues/v1/issues_pb'
 import { evaluationInputClass, evaluationTextareaClass } from '@/components/evaluations/evaluation-form'
@@ -290,7 +291,9 @@ export function IssueGitHubPanel({ fingerprint, links }: { fingerprint: string; 
           ))}
         </ul>
       ) : (
-        state?.kind === 'ready' && <p className="text-[13px] text-brand-main-450">No linked GitHub issues yet.</p>
+        state?.kind === 'ready' && <ListEmpty compact icon={Link2} title="No linked GitHub issues">
+          Linked issues and pull requests appear here.
+        </ListEmpty>
       )}
       {state?.kind === 'ready' && creating && (
         <CreateGitHubIssueDialog

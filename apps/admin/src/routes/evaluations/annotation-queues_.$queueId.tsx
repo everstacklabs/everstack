@@ -11,7 +11,7 @@ import { PopulateQueueSheet } from '@/components/evaluations/populate-queue-shee
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 import { DetailHeading, PrimaryAction, QUIET_BUTTON } from '@/components/layout/shell/toolbar-controls'
-import { ListPlus, PenLine } from 'lucide-react'
+import { ListPlus, PenLine, ClipboardCheck, Inbox } from 'lucide-react'
 
 export const Route = createFileRoute('/evaluations/annotation-queues_/$queueId')({
     component: AnnotationQueueDetailPage,
@@ -193,7 +193,7 @@ function AnnotationQueueDetailPageContent() {
         return (
             <div className="flex h-full w-full flex-col overflow-hidden">
                 {toolbar()}
-                <ListEmpty icon="heroicons:clipboard-document-check" title="Queue not found">
+                <ListEmpty icon={ClipboardCheck} title="Queue not found">
                     This annotation queue does not exist or has been deleted.
                 </ListEmpty>
             </div>
@@ -222,7 +222,7 @@ function AnnotationQueueDetailPageContent() {
                 <SkelRows count={4} label="Loading queue items" lead="none" lines={1} meta trail="text" flush className="es-rule-b" />
             ) : (items ?? []).length === 0 ? (
                 <ListEmpty
-                    icon="heroicons:inbox"
+                    icon={Inbox}
                     title="No items in this queue"
                 >
                     Add traces to the queue to start reviewing them.

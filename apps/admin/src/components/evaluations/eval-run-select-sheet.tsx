@@ -1,8 +1,9 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { ui } from '@everstack/ui'
 import { Button, toast } from '@everstack/ui/components'
-import { GitCompare } from 'lucide-react'
+import { GitCompare, FlaskConical } from 'lucide-react'
 import { cn } from '@everstack/utils/functions/cn'
 import { QUIET_BUTTON } from '@/components/layout/shell/toolbar-controls'
 import { formatTimestamp } from '@everstack/utils/functions/index'
@@ -92,9 +93,9 @@ export function CompareRunsButton({
           </SheetHeader>
           <SheetBody className={evaluationSheetBodyClass}>
             {!runs || runs.length === 0 ? (
-              <p className="text-xs text-white/50 light:text-black/50">
-                No eval runs yet.
-              </p>
+              <ListEmpty icon={FlaskConical} title="No evaluation runs">
+                Start a run to compare its results here.
+              </ListEmpty>
             ) : (
               <div className="space-y-1.5">
                 {runs.map((run) => {

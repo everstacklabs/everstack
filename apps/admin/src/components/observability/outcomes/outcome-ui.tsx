@@ -1,5 +1,5 @@
 import { SkelBlock } from '@everstack/ui/rows'
-import { LIST_EMPTY_CLASS } from '@/components/layout/shell/list-empty'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import type { ReactNode } from 'react'
 import { RotateCw, Target, TriangleAlert } from 'lucide-react'
 import { ui } from '@everstack/ui'
@@ -101,29 +101,6 @@ export function Panel({
   )
 }
 
-function PageMessage({
-  icon,
-  title,
-  children,
-  action,
-}: {
-  icon: ReactNode
-  title: string
-  children: ReactNode
-  action?: ReactNode
-}) {
-  return (
-    <div className={LIST_EMPTY_CLASS}>
-      <div className="mb-3 grid size-9 place-items-center rounded-lg bg-[var(--es-control-bg)] text-brand-main-300 shadow-[inset_0_0_0_0.5px_var(--es-edge)]">
-        {icon}
-      </div>
-      <h3 className="mb-1 text-sm font-medium text-brand-main-50">{title}</h3>
-      <div className="max-w-lg text-balance text-sm text-brand-main-200">{children}</div>
-      {action && <div className="mt-4">{action}</div>}
-    </div>
-  )
-}
-
 export function OutcomesEmpty({
   agentLabel,
   previousRuns,
@@ -134,8 +111,8 @@ export function OutcomesEmpty({
   onClearAgent: () => void
 }) {
   return (
-    <PageMessage
-      icon={<Target className="size-4" />}
+    <ListEmpty
+      icon={Target}
       title={agentLabel ? `No outcome scores for ${agentLabel} in this range` : 'No outcome scores in this range'}
       action={
         agentLabel ? (
@@ -155,14 +132,14 @@ export function OutcomesEmpty({
           The period before this one has {previousRuns.toLocaleString('en-US')} scored runs.
         </p>
       )}
-    </PageMessage>
+    </ListEmpty>
   )
 }
 
 export function OutcomesError({ onRetry }: { onRetry: () => void }) {
   return (
-    <PageMessage
-      icon={<TriangleAlert className="size-6 text-danger" />}
+    <ListEmpty
+      icon={TriangleAlert}
       title="Could not load outcomes"
       action={
         <Button variant="outline" size="sm" className="h-8 gap-1.5 text-xs" onClick={onRetry}>
@@ -172,7 +149,7 @@ export function OutcomesError({ onRetry }: { onRetry: () => void }) {
       }
     >
       <p>The outcome scores for this range did not load. Check that the gateway is reachable and try again.</p>
-    </PageMessage>
+    </ListEmpty>
   )
 }
 

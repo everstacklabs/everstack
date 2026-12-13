@@ -7,7 +7,7 @@
  */
 import { cn } from '@/lib/utils'
 import type { SandboxOverview } from '@/server/sandbox'
-import { bytesWords, type ListBucket, type ListCounts } from './sandbox-model'
+import { bytesWords, LIST_BUCKETS, type ListBucket, type ListCounts } from './sandbox-model'
 import { PHRASE, Sep, StateWord, StatusLine, StatusRight, Strong } from './status-line'
 
 const ON = 'rounded-sm bg-[var(--es-press)] text-brand-main-50 no-underline shadow-[0_0_0_3px_var(--es-press)]'
@@ -62,11 +62,16 @@ export function SandboxesFooter({
 }) {
   const many = (n: number, one: string, more: string) => `${n} ${n === 1 ? one : more}`
   const limit = overview?.maxSandboxes ?? 0
-  const running = overview?.runningInstances ?? counts.started
+  const running = overview?.runningInstances ?? (counts.started + counts.idle)
   // The gateway sends 64-bit counts as text.
   const memory = Number(overview?.aggregateMemoryUsage ?? 0) || 0
+  const states = LIST_BUCKETS.filter((bucket) => counts[bucket] > 0 || bucket === show)
+  const countText = (bucket: ListBucket) => {
+    if (bucket === 'error') return many(counts.error, 'error', 'errors')
+    return `${counts[bucket]} ${bucket === 'busy' ? counts.busyLabel : bucket}`
+  }
   return (
-    <StatusLine label="Sandboxes summary">
+    <StatusLine label="Sandboxes summary" className="@container/summary">
       {show || searching ? (
         <button type="button" className={PHRASE} onClick={() => onShow(undefined)} disabled={!show}>
           {shown} of {many(counts.total + (show === 'deleted' ? counts.deleted : 0), 'sandbox', 'sandboxes')}
@@ -76,11 +81,27 @@ export function SandboxesFooter({
           <Strong>{counts.total}</Strong> {counts.total === 1 ? 'sandbox' : 'sandboxes'}
         </span>
       )}
-      {counts.started > 0 && <><Sep /><Count bucket="started" show={show} onShow={onShow}>{`${counts.started} started`}</Count></>}
-      {counts.busy > 0 && <><Sep /><Count bucket="busy" show={show} onShow={onShow}>{`${counts.busy} ${counts.busyLabel}`}</Count></>}
-      {counts.error > 0 && <><Sep /><Count bucket="error" show={show} onShow={onShow} bad>{many(counts.error, 'error', 'errors')}</Count></>}
-      {counts.stopped > 0 && <><Sep /><Count bucket="stopped" show={show} onShow={onShow}>{`${counts.stopped} stopped or archived`}</Count></>}
-      {counts.deleted > 0 && <><Sep /><Count bucket="deleted" show={show} onShow={onShow}>{`${counts.deleted} deleted`}</Count></>}
+      {states.length > 0 && (
+        <>
+          <select
+            className="ml-auto h-8 min-w-0 max-w-full rounded-md bg-[var(--es-control-bg)] px-2 text-[13px] text-brand-main-100 @min-[56rem]/summary:hidden"
+            aria-label="Filter by sandbox state"
+            value={show ?? ''}
+            onChange={(event) => onShow(states.find((bucket) => bucket === event.target.value))}
+          >
+            <option value="">All states</option>
+            {states.map((bucket) => <option key={bucket} value={bucket}>{countText(bucket)}</option>)}
+          </select>
+          <div className="hidden @min-[56rem]/summary:contents">
+            {states.map((bucket) => (
+              <span key={bucket} className="inline-flex items-center gap-2.5">
+                <Sep />
+                <Count bucket={bucket} show={show} onShow={onShow} bad={bucket === 'error'}>{countText(bucket)}</Count>
+              </span>
+            ))}
+          </div>
+        </>
+      )}
       {limit > 0 && (
         <>
           <Sep />

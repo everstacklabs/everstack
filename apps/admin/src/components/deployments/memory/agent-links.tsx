@@ -4,6 +4,7 @@
  * written back whole, the same field the agent form's "Auto-RAG collections"
  * writes. Gated like editing an agent (`resource:edit`).
  */
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { useEffect, useState } from 'react'
 import { ui } from '@everstack/ui'
 import { Bot } from 'lucide-react'
@@ -144,7 +145,9 @@ export function AttachDialog({
                     </DialogDescription>
                 </DialogHeader>
                 {agents.length === 0 ? (
-                    <p className="py-3 text-[13px] text-brand-main-200">No agents yet. Create an agent, then attach this collection to it.</p>
+                    <ListEmpty compact icon={Bot} title="No agents">
+                        Create an agent, then attach this collection to it.
+                    </ListEmpty>
                 ) : (
                     <div className="max-h-80 overflow-y-auto">
                         <AgentChecklist

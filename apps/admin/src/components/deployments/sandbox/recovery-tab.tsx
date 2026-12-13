@@ -1,3 +1,5 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { History } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
@@ -26,7 +28,7 @@ const usd = (n?: string) => `$${Number(n ?? 0).toFixed(2)}`
 // the operation, including one that has since stopped or been deleted.
 const SETTLED_STATES = new Set([
   'completed', 'failed', 'error', 'terminated',
-  'running', 'sleeping', 'stopped', 'archived',
+  'running', 'idle', 'sleeping', 'stopped', 'archived', 'deleted',
 ])
 export const operationFinished = (state?: string) => SETTLED_STATES.has(state ?? '')
 
@@ -41,10 +43,12 @@ export function operationMessage(op: Pick<RecoveryOperation, 'state' | 'kind' | 
       return capture ? 'Recovery point created.' : 'The new sandbox is ready.'
     case 'running':
       return 'The new sandbox is running.'
+    case 'idle':
     case 'sleeping':
     case 'stopped':
     case 'archived':
-      return 'The new sandbox was created and is now stopped.'
+      return `The new sandbox was created and is now ${op.state}.`
+    case 'deleted':
     case 'terminated':
       return 'The new sandbox was created and has since been deleted.'
     case 'failed':
@@ -264,7 +268,9 @@ export function BackupsCard() {
             ) : points.error ? (
               <SettingsNote tone="bad">Couldn't load recovery points. Try again in a moment.</SettingsNote>
             ) : list.length === 0 ? (
-              <SettingsNote>None yet.</SettingsNote>
+              <ListEmpty compact icon={History} title="No recovery points">
+                Back up this sandbox to save a point you can restore or fork.
+              </ListEmpty>
             ) : (
               list.map((point) => (
                 <SettingsRow

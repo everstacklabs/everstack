@@ -1,3 +1,5 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { LogIn, LogOut } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import { NavigationButtons } from '../common/navigation-buttons'
 import { JsonViewer } from '@/ui/json-viewer'
@@ -266,9 +268,9 @@ export function EvalItemSheet({
                   />
                 </div>
               ) : (
-                <div className="text-xs text-brand-main-400">
-                  No input data
-                </div>
+                <ListEmpty compact icon={LogIn} title="No input">
+                  This example has no recorded input.
+                </ListEmpty>
               )}
             </div>
 
@@ -286,9 +288,9 @@ export function EvalItemSheet({
                   />
                 </div>
               ) : (
-                <div className="text-xs text-brand-main-400">
-                  No output data
-                </div>
+                <ListEmpty compact icon={LogOut} title="No output">
+                  This example has no recorded output.
+                </ListEmpty>
               )}
             </div>
 

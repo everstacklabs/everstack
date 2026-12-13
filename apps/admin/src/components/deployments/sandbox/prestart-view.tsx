@@ -53,11 +53,11 @@ export function PrestartView({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 overflow-auto bg-[var(--term-bg)]">
-        <div className="max-w-5xl px-6 py-10 sm:px-14 sm:py-14">
+        <div className="max-w-5xl wrap-anywhere px-4 py-7 sm:px-14 sm:py-14">
           <h2 className="font-head text-2xl font-semibold tracking-tight text-brand-main-50">{title}</h2>
           <p className="mt-1.5 max-w-2xl text-base text-brand-main-400">{lead}</p>
 
-          <div className="mt-9 grid gap-x-14 gap-y-10 lg:grid-cols-2">
+          <div className="mt-9 grid grid-cols-1 gap-x-14 gap-y-10 lg:grid-cols-2">
             <section aria-labelledby="prestart-rows">
               <h3 id="prestart-rows" className="mb-2.5 text-xs font-medium text-brand-main-400">
                 {rowsLabel}
@@ -102,7 +102,7 @@ export function PrestartView({
           </div>
 
           {notice && <div className="mt-10">{notice}</div>}
-          <div className={notice ? 'mt-4 flex flex-wrap items-center gap-3.5' : 'mt-10 flex flex-wrap items-center gap-3.5'}>
+          <div className={`flex flex-wrap items-center gap-3.5 [&>button]:h-auto [&>button]:max-w-full [&>button]:whitespace-normal ${notice ? 'mt-4' : 'mt-10'}`}>
             {action}
             {note && <span className="text-sm text-brand-main-400">{note}</span>}
           </div>

@@ -4702,9 +4702,7 @@ func (s *Server) ListSandboxInstances(ctx context.Context, req *connect.Request[
 				continue
 			}
 			pb := sandboxInstanceToProto(inst)
-			periodEnd := time.Now()
-			if !inst.BillingEndedAt.IsZero() {
-			}
+			s.populateInstanceBillingSnapshot(ctx, pb, inst)
 			protoInstances = append(protoInstances, pb)
 		}
 	} else {
@@ -4809,6 +4807,7 @@ func (s *Server) ListSandboxInstances(ctx context.Context, req *connect.Request[
 		}
 	}
 
+	s.enrichSandboxInstances(ctx, tenantID, protoInstances)
 	return connect.NewResponse(&agentspb.ListSandboxInstancesResponse{
 		Instances: protoInstances,
 		Total:     int32(len(protoInstances)),
@@ -4838,6 +4837,7 @@ func (s *Server) listSandboxInstancesViaRepo(
 		pb := s.sandboxLifecycleDetail(ctx, row, now)
 		protoInstances = append(protoInstances, pb)
 	}
+	s.enrichSandboxInstances(ctx, tenantID, protoInstances)
 	return connect.NewResponse(&agentspb.ListSandboxInstancesResponse{Instances: protoInstances, Total: int32(total)}), nil
 }
 
@@ -4870,6 +4870,7 @@ func lifecycleRowToProto(row *sandboxlc.Row) *agentspb.SandboxInstance {
 		CreatedAt:      timestamppb.New(row.CreatedAt),
 		Name:           row.Name,
 		LifecycleState: sandbox.PublicLifecycleState(row.LifecycleState, sandbox.Status(row.Status)),
+		RuntimeState:   sandbox.RuntimeState(row.LifecycleState, sandbox.Status(row.Status)),
 		// agent_healthy is a real-time signal, not persisted in the
 		// DB. DB-row reads are typically used for listing terminated
 		// sandboxes where in-guest health is irrelevant; we report
@@ -4891,6 +4892,12 @@ func lifecycleRowToProto(row *sandboxlc.Row) *agentspb.SandboxInstance {
 	}
 	pb.AutoArchiveAfterDays = int32(row.AutoArchiveAfterDays)
 	pb.AutoDeleteAfterDays = int32(row.AutoDeleteAfterDays)
+	if row.LastUsedAt.Valid {
+		pb.LastUsedAt = timestamppb.New(row.LastUsedAt.Time)
+	}
+	if row.StoppedAt.Valid {
+		pb.StoppedAt = timestamppb.New(row.StoppedAt.Time)
+	}
 	if row.ArchivedAt.Valid {
 		pb.ArchivedAt = timestamppb.New(row.ArchivedAt.Time)
 	}
@@ -4980,20 +4987,30 @@ func (s *Server) GetSandboxInstance(ctx context.Context, req *connect.Request[ag
 		}
 	}
 	pb := sandboxInstanceToProto(inst)
+	fromRepo := false
 	// Only enrich an instance already resolved in the caller's scope, using its canonical ID.
 	if s.lifecycleRepo != nil {
 		row, err := s.lifecycleRepo.GetByID(dbCtx, inst.ID)
 		if err == nil && row.ID == inst.ID && row.TenantID == scope.SandboxTenantID() {
+			fromRepo = true
 			detail := s.sandboxLifecycleDetail(ctx, &row, time.Now())
 			pb.AutoStopConfigured = detail.AutoStopConfigured
 			pb.AutoStopInterval, pb.AutoArchiveInterval, pb.AutoDeleteInterval = detail.AutoStopInterval, detail.AutoArchiveInterval, detail.AutoDeleteInterval
 			pb.Labels, pb.ErrorReason, pb.ArchivedAt = detail.Labels, detail.ErrorReason, detail.ArchivedAt
 			pb.State, pb.LifecycleState, pb.DesiredState, pb.Status = detail.State, detail.LifecycleState, detail.DesiredState, detail.Status
-			pb.Persistent, pb.KeepWarm = detail.Persistent, detail.KeepWarm
+			pb.RuntimeState, pb.StoppedAt = detail.RuntimeState, detail.StoppedAt
+			if detail.LastUsedAt.AsTime().After(pb.LastUsedAt.AsTime()) {
+				pb.LastUsedAt = detail.LastUsedAt
+			}
+			pb.Persistent, pb.KeepWarm, pb.AgentId = detail.Persistent, detail.KeepWarm, detail.AgentId
 			pb.BillingStartedAt, pb.BillingEndedAt = detail.BillingStartedAt, detail.BillingEndedAt
 			pb.CurrentComputeCostUsd, pb.CurrentComputeSeconds = detail.CurrentComputeCostUsd, detail.CurrentComputeSeconds
 		}
 	}
+	if !fromRepo {
+		s.populateInstanceBillingSnapshot(ctx, pb, inst)
+	}
+	s.enrichSandboxInstances(dbCtx, scope.SandboxTenantID(), []*agentspb.SandboxInstance{pb})
 	return connect.NewResponse(&agentspb.GetSandboxInstanceResponse{Instance: pb}), nil
 }
 
@@ -5987,6 +6004,13 @@ func publicBackendLabel(name string) string {
 	}
 }
 
+func (s *Server) populateInstanceBillingSnapshot(ctx context.Context, pb *agentspb.SandboxInstance, inst *sandbox.Instance) {
+	periodEnd := inst.BillingEndedAt
+	if periodEnd.IsZero() {
+		periodEnd = time.Now()
+	}
+}
+
 func (s *Server) populateSandboxBillingSnapshot(
 	ctx context.Context,
 	pb *agentspb.SandboxInstance,
@@ -6021,6 +6045,7 @@ func sandboxInstanceToProto(inst *sandbox.Instance) *agentspb.SandboxInstance {
 		GitBranch:         inst.GitBranch,
 		GitCommitSha:      inst.GitCommitSHA,
 		LifecycleState:    sandbox.PublicLifecycleState(inst.LifecycleState, inst.Status),
+		RuntimeState:      sandbox.RuntimeState(inst.LifecycleState, inst.Status),
 		SshEnabled:        inst.Config.SSHEnabled,
 		Persistent:        inst.Persistent,
 		AgentId:           inst.AgentID,
@@ -6130,6 +6155,7 @@ func sandboxInstanceReadModelToProto(rm *agentsquery.SandboxInstanceReadModel) *
 		lifecycleState = rm.LifecycleState.String
 	}
 	pi.LifecycleState = sandbox.PublicLifecycleState(lifecycleState, sandbox.Status(rm.Status))
+	pi.RuntimeState = sandbox.RuntimeState(lifecycleState, sandbox.Status(rm.Status))
 	if rm.RevivableUntil.Valid {
 		pi.RevivableUntil = utils.ParseTimestamp(rm.RevivableUntil.String)
 	}

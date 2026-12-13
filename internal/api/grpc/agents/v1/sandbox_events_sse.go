@@ -151,9 +151,7 @@ func (s *Server) HandleSandboxEvents(w http.ResponseWriter, r *http.Request) {
 				// EventBus closed the channel (e.g. shutdown).
 				return
 			}
-			evt.LifecycleState = sandbox.PublicLifecycleState(evt.LifecycleState, sandbox.Status(evt.Status))
-			evt.Status = publicSandboxEventStatus(evt.Status)
-			payload, err := json.Marshal(evt)
+			payload, err := json.Marshal(sandboxEventForClient(evt))
 			if err != nil {
 				continue
 			}
@@ -169,6 +167,18 @@ func (s *Server) HandleSandboxEvents(w http.ResponseWriter, r *http.Request) {
 			flusher.Flush()
 		}
 	}
+}
+
+type sandboxClientEvent struct {
+	sandboxlc.Event
+	RuntimeState string `json:"runtime_state"`
+}
+
+func sandboxEventForClient(evt sandboxlc.Event) sandboxClientEvent {
+	runtime := sandbox.RuntimeState(evt.LifecycleState, sandbox.Status(evt.Status))
+	evt.LifecycleState = sandbox.PublicLifecycleState(evt.LifecycleState, sandbox.Status(evt.Status))
+	evt.Status = publicSandboxEventStatus(evt.Status)
+	return sandboxClientEvent{Event: evt, RuntimeState: runtime}
 }
 
 func publicSandboxEventStatus(status string) string {

@@ -1,3 +1,4 @@
+import { Bot as BotIcon } from 'lucide-react'
 import { forwardRef, useImperativeHandle, useState } from 'react'
 import { ui } from '@everstack/ui'
 import { ROW_DIVIDER, SkelRows } from '@everstack/ui/rows'
@@ -355,7 +356,7 @@ export const BotsPanel = forwardRef<
 
             {bots.isSuccess && list.length === 0 && (
                 <ListEmpty
-                    icon="lucide:bot"
+                    icon={BotIcon}
                     title="No bots connected"
                     action={inlineConnect ? <Button onClick={() => setConnectOpen(true)}>Connect a bot</Button> : undefined}
                 >
@@ -368,15 +369,15 @@ export const BotsPanel = forwardRef<
             {list.length > 0 && (
                 <ul className={cn(ROW_DIVIDER, 'es-rule-b')} aria-label="Bots">
                     {list.map((bot) => (
-                        <li key={bot.id} className="flex items-center gap-3 px-4 py-3">
+                        <li key={bot.id} className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-1 px-4 py-3 sm:flex sm:items-center">
                             <BotLogo kind={bot.kind} />
                             <div className="flex min-w-0 flex-1 flex-col gap-1">
                                 <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                                    <span className="truncate text-sm text-brand-main-50">{bot.name}</span>
+                                    <span className="text-sm text-brand-main-50 wrap-anywhere sm:truncate">{bot.name}</span>
                                     <span className="text-xs text-brand-main-400">{kindName(bot.kind)}</span>
                                     <SurfaceChips surfaces={bot.surfaces} />
                                 </span>
-                                <span className="flex flex-wrap gap-x-3 text-xs text-brand-main-400">
+                                <span className="flex min-w-0 flex-wrap gap-x-3 text-xs text-brand-main-400 wrap-anywhere">
                                     <span>
                                         Key <code className="font-mono">{shortKeyHint(bot.key_hint)}</code>
                                     </span>
@@ -390,9 +391,9 @@ export const BotsPanel = forwardRef<
                                     {bot.remote_agent && <span>Remote agent: {bot.remote_agent}</span>}
                                 </span>
                             </div>
-                            <div className="flex shrink-0 items-center gap-1">
-                                <Button variant="ghost" size="sm" onClick={() => setSetup({ bot })} aria-label={`Setup ${bot.name}`}>
-                                    Setup
+                            <div className="col-start-2 flex shrink-0 items-center justify-end gap-1">
+                                <Button variant="ghost" size="sm" onClick={() => setSetup({ bot })}>
+                                    Setup<span className="sr-only"> {bot.name}</span>
                                 </Button>
                                 <RowMenu label="Bot actions">
                                     <RowMenuItem

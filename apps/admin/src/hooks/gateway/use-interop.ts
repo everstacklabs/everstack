@@ -57,8 +57,6 @@ export function useA2aPublished(): UseQueryResult<Record<string, boolean>, Error
     })
 }
 
-type FlagSnapshot = { previous: [readonly unknown[], unknown][] }
-
 export function useSetA2aPublished() {
     const qc = useQueryClient()
     const orgId = useOrganizationId()
@@ -78,40 +76,51 @@ export function useSetA2aPublished() {
 
 // ─── MCP tool settings ──────────────────────────────────────────────
 
-const MCP_TOOLS_KEY = ['interop', 'mcp-tools']
+export interface InstanceMcpTool {
+    name: string
+    description: string
+    inputSchema: {
+        properties?: Record<string, { type: string; description?: string; minimum?: number; maximum?: number }>
+        required?: string[]
+    }
+    requires_write_tools?: boolean
+    requires_full_key?: boolean
+}
 
-export function useMcpToolSettings(): UseQueryResult<Record<string, boolean>, Error> {
+interface McpToolSettings {
+    tools: Record<string, boolean>
+    catalog?: InstanceMcpTool[]
+    write_tools_enabled?: boolean
+}
+
+export const MCP_WRITE_TOOLS = 'mcp_write_tools_enabled'
+const mcpToolsKey = (orgId: string) => ['interop', 'mcp-tools', orgId, getApiBaseUrl()] as const
+
+export function useMcpToolSettings() {
     const orgId = useOrganizationId()
     return useQuery({
-        queryKey: [...MCP_TOOLS_KEY, orgId],
-        queryFn: async () => (await apiGet<{ tools: Record<string, boolean> }>('/api/interop/mcp/tools')).tools ?? {},
+        queryKey: mcpToolsKey(orgId),
+        queryFn: () => apiGet<McpToolSettings>('/api/interop/mcp/tools'),
     })
 }
 
-export function useSetMcpTool(): UseMutationResult<
-    unknown,
-    Error,
-    { tool: string; enabled: boolean },
-    FlagSnapshot
-> {
+export function useSetMcpTool() {
     const qc = useQueryClient()
+    const key = mcpToolsKey(useOrganizationId())
     return useMutation({
-        mutationFn: ({ tool, enabled }) =>
+        mutationFn: ({ tool, enabled }: { tool: string; enabled: boolean }) =>
             apiSend('PUT', `/api/interop/mcp/tools/${encodeURIComponent(tool)}`, { enabled }),
-        onMutate: async ({ tool, enabled }) => {
-            await qc.cancelQueries({ queryKey: MCP_TOOLS_KEY })
-            const previous = qc.getQueriesData({ queryKey: MCP_TOOLS_KEY })
-            qc.setQueriesData<Record<string, boolean>>({ queryKey: MCP_TOOLS_KEY }, (old) => ({
-                ...(old ?? {}),
-                [tool]: enabled,
+        // Only reflect changes accepted by this instance. Access changes must
+        // never be applied to other organizations' cached settings.
+        onSuccess: (_, { tool, enabled }) => {
+            qc.setQueryData<McpToolSettings>(key, (old) => old && ({
+                ...old,
+                tools: { ...old.tools, [tool]: enabled },
+                write_tools_enabled: tool === MCP_WRITE_TOOLS ? enabled : old.write_tools_enabled,
             }))
-            return { previous }
         },
-        onError: (_err, _vars, ctx) => {
-            ctx?.previous.forEach(([key, data]) => qc.setQueryData(key, data))
-            toast.error('Failed to update tool exposure')
-        },
-        onSettled: () => qc.invalidateQueries({ queryKey: MCP_TOOLS_KEY }),
+        onError: () => toast.error('Failed to update MCP tool access'),
+        onSettled: () => qc.invalidateQueries({ queryKey: key, exact: true }),
     })
 }
 
@@ -175,7 +184,7 @@ const ADK_STATUS_KEY = ['interop', 'adk-status']
 export function useAdkStatus(): UseQueryResult<AdkStatus, Error> {
     const orgId = useOrganizationId()
     return useQuery({
-        queryKey: [...ADK_STATUS_KEY, orgId],
+        queryKey: [...ADK_STATUS_KEY, orgId, getApiBaseUrl()],
         queryFn: async () => apiGet<AdkStatus>('/api/interop/adk/status'),
     })
 }

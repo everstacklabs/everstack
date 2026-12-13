@@ -68,8 +68,18 @@ export function SandboxProvider({ children, initialSessionId, initialSandboxId, 
         // The single-instance read contains live fields. A newer list poll can
         // also observe a lifecycle change on a gateway without the event stream.
         const current = list.dataUpdatedAt > detail.dataUpdatedAt ? listed : item
+        // A live detail read may know about activity the inventory has yet
+        // to persist. Keep the latest observed use across either response.
+        const lastUsedAt = !listed.lastUsedAt || (item.lastUsedAt && Date.parse(item.lastUsedAt) > Date.parse(listed.lastUsedAt))
+            ? item.lastUsedAt : listed.lastUsedAt
         return rows.map(row => row.id === item.id ? { ...listed, ...item,
             status: current.status, lifecycleState: current.lifecycleState, state: current.state,
+            runtimeState: current.runtimeState, desiredState: current.desiredState, errorReason: current.errorReason,
+            billingStartedAt: current.billingStartedAt, billingEndedAt: current.billingEndedAt,
+            currentComputeCostUsd: current.currentComputeCostUsd, currentComputeSeconds: current.currentComputeSeconds,
+            lastComputeCostUsd: current.lastComputeCostUsd,
+            stoppedAt: current.stoppedAt, archivedAt: current.archivedAt, lastUsedAt,
+            autoStopInterval: current.autoStopInterval, autoStopConfigured: current.autoStopConfigured,
         } : row)
     }, [pinned, list.data, list.dataUpdatedAt, detail.data, detail.dataUpdatedAt])
     const isLoading = pinned ? detail.isLoading && list.isLoading : list.isLoading

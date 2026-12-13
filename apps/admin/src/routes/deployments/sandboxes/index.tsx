@@ -1,3 +1,4 @@
+import { LIST_BUCKETS } from '@/components/deployments/sandbox/sandbox-model'
 import { createFileRoute, Link, redirect } from '@tanstack/react-router'
 import { ArrowLeft, BookOpen } from 'lucide-react'
 import { z } from 'zod'
@@ -24,7 +25,7 @@ const SANDBOX_DOCS_URL = 'https://docs.everstack.ai/getting-started/sandboxes/ov
 // bookmarks, older emails), so it is accepted and redirected, never rendered.
 const sandboxSearchSchema = z.object({
     q: z.string().optional().catch(undefined),
-    show: z.enum(['started', 'busy', 'error', 'stopped', 'deleted']).optional().catch(undefined),
+    show: z.enum(LIST_BUCKETS).optional().catch(undefined),
     view: z.enum(['snapshots', 'volumes']).optional().catch(undefined),
     tab: z.string().optional().catch(undefined),
 })
@@ -106,7 +107,7 @@ function SandboxPage() {
                 show={show}
                 onShow={(next) => void navigate({ search: (prev) => ({ ...prev, show: next }), replace: true })}
                 onClearQuery={() => void navigate({ search: (prev) => ({ ...prev, q: undefined }), replace: true })}
-                empty={<EmptyStart />}
+                empty={<EmptyStart empty />}
             />
         </div>
     )

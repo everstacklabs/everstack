@@ -1,3 +1,4 @@
+import { Rocket } from 'lucide-react'
 import { useState } from 'react'
 import { ui } from '@everstack/ui'
 import { SkelRows } from '@everstack/ui/rows'
@@ -33,7 +34,7 @@ export function AgentDeploymentsTab({ agentId, agentName }: AgentDeploymentsTabP
                 <SkelRows count={3} label="Loading deployments" lead="dot" lines={1} meta flush className="es-rule-b" />
             ) : deployments.length === 0 ? (
                 <ListEmpty
-                    icon="lucide:rocket"
+                    icon={Rocket}
                     title="No API deployments"
                     action={<Button onClick={() => setShowDeploySheet(true)}>Deploy as API</Button>}
                 >

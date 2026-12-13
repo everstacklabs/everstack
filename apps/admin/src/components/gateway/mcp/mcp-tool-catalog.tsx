@@ -1,3 +1,4 @@
+import { Wrench } from 'lucide-react'
 import { ListError } from '@/components/layout/shell/list-error'
 import { useMemo } from 'react'
 import { useFederatedTools, useMcpServers } from '@/hooks/gateway/use-mcp'
@@ -97,7 +98,7 @@ export function McpToolCatalog({ onShowServers }: { onShowServers?: () => void }
                 <ListError title="Couldn't load MCP tools" error={error} onRetry={refetch} />
             ) : sourceTools.length === 0 ? (
                 <ListEmpty
-                    icon="lucide:wrench"
+                    icon={Wrench}
                     title="No tools discovered yet"
                     action={
                         (servers?.length ?? 0) === 0 && onShowServers ? (

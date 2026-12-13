@@ -1,6 +1,6 @@
 import { useState, useCallback, useMemo, useRef, useEffect } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
-import { ChevronDown, Bot, AlertTriangle } from 'lucide-react'
+import { ChevronDown, Bot, AlertTriangle, MessageSquareOff } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { create } from '@everstack/client'
 import {
@@ -205,7 +205,7 @@ function SessionView({ sessionId, agentId, initialModel }: { sessionId: string; 
 
   if (!effectiveSession) {
     return (
-      <ListEmpty icon="lucide:message-square-off" title="Session not found">
+      <ListEmpty icon={MessageSquareOff} title="Session not found">
         It may have been deleted. Start a new chat from the sidebar.
       </ListEmpty>
     )
@@ -367,9 +367,9 @@ function NewChatView({
             retry={retryPlatformAgent}
           />
         ) : !effectiveAgentId && !isPlatformAgentLoading && !isUserAgentsLoading ? (
-          <div className="es-raised rounded-lg px-3 py-2 text-center text-xs text-brand-main-400">
-            No agents available yet. Create one in Agents to start chatting.
-          </div>
+          <ListEmpty compact icon={Bot} title="No agents available yet">
+            Create an agent in Agents to start chatting.
+          </ListEmpty>
         ) : effectiveAgentId && platformAgentError && !platformAgentId ? (
           <div className="flex items-start gap-2 rounded-lg border border-warning-border bg-warning-surface/55 px-3 py-2 text-xs">
             <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-warning" />

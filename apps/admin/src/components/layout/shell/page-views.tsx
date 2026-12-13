@@ -16,26 +16,9 @@ import { useRef, type ReactNode } from 'react'
 import { cn } from '@everstack/utils/functions/cn'
 import { SlidingMark } from './sliding-tabs'
 
-/** A text tab: see PageViews. */
-export const VIEW_TAB =
-  'relative inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-[13px] font-medium text-brand-main-400 outline-none transition-colors hover:text-brand-main-100 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] aria-selected:text-brand-main-50'
+import { SUB_TAB as VIEW_TAB, SUB_TAB_ROW, tabKeyTarget } from '@everstack/ui/rows'
 
-/** The tab the arrow keys move to, or null for a key the tabs ignore. */
-export function tabKeyTarget(key: string, index: number, count: number): number | null {
-  if (count <= 0) return null
-  switch (key) {
-    case 'ArrowRight':
-      return (index + 1) % count
-    case 'ArrowLeft':
-      return (Math.max(index, 0) - 1 + count) % count
-    case 'Home':
-      return 0
-    case 'End':
-      return count - 1
-    default:
-      return null
-  }
-}
+export { VIEW_TAB, tabKeyTarget }
 
 export type PageView<T extends string> = {
   key: T
@@ -77,9 +60,10 @@ export function PageViews<T extends string>({
   return (
     <div
       ref={row}
+      data-sub-tabs=""
       role="tablist"
       aria-label={label}
-      className={cn('relative flex items-center gap-0.5 max-md:max-w-full max-md:overflow-x-auto max-md:scrollbar-hide', className)}
+      className={cn(SUB_TAB_ROW, className)}
       onKeyDown={(e) => {
         if (e.metaKey || e.ctrlKey || e.altKey) return
         const next = tabKeyTarget(e.key, selected, tabs.length)

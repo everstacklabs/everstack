@@ -1,5 +1,7 @@
+import { Minus } from 'lucide-react'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { SkelBlock } from '@everstack/ui/rows'
-import { ArrowDownRight, ArrowUpRight } from 'lucide-react'
+import { ArrowDownRight, ArrowUpRight, ChartNoAxesCombined, Wrench } from 'lucide-react'
 import { cn } from '@everstack/utils/functions/cn'
 import type { OutcomeSummary } from '@/hooks/observability/use-outcomes'
 import { deltaBadge } from '../metrics/delta'
@@ -109,9 +111,9 @@ export function OverviewTab({
           {valueState === 'loading' ? (
             <SkelBlock className="h-40" />
           ) : previousRuns === 0 ? (
-            <div className="rounded-md border border-dashed border-[var(--es-edge-strong)] px-3 py-4 text-xs text-brand-main-400">
-              The previous period has no scored runs, so there is nothing to compare against.
-            </div>
+            <ListEmpty compact icon={ChartNoAxesCombined} title="No comparison available">
+              The previous period has no scored runs.
+            </ListEmpty>
           ) : (
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
               <MoverList
@@ -176,9 +178,9 @@ function MoverList({
         {title}
       </div>
       {rows.length === 0 ? (
-        <div className="rounded-md border border-dashed border-[var(--es-edge-strong)] px-3 py-4 text-xs text-brand-main-400">
+        <ListEmpty compact icon={Minus} title="No significant change">
           {empty}
-        </div>
+        </ListEmpty>
       ) : (
         <div className="space-y-1.5">
           {rows.map((row) => (
@@ -224,9 +226,9 @@ function VerdictMix({
 }) {
   if (!shares) {
     return (
-      <div className="flex h-40 items-center justify-center text-center text-xs text-brand-main-400">
-        No fix attempts were judged in this range.
-      </div>
+      <ListEmpty compact icon={Wrench} title="No judged fixes">
+        Try a time range with evaluated fix attempts.
+      </ListEmpty>
     )
   }
   return (

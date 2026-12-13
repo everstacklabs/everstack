@@ -131,8 +131,8 @@ export function MemorySheet({
                 </SheetHeader>
                 <SheetBody className="scrollbar-macos min-w-0 overflow-x-hidden px-4 py-4">{shown.children}</SheetBody>
                 <SheetFooter className="flex-row flex-wrap items-center gap-3 px-4 py-3 sm:justify-between">
-                    <div className="min-w-0 flex-1 text-xs text-brand-main-400">{shown.note}</div>
-                    <div className="flex shrink-0 items-center gap-2">{shown.actions}</div>
+                    {shown.note && <div className="min-w-0 flex-[1_1_9rem] text-xs text-brand-main-400">{shown.note}</div>}
+                    <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2">{shown.actions}</div>
                 </SheetFooter>
             </SheetContent>
         </Sheet>

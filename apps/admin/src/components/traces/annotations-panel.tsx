@@ -1,3 +1,4 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { useState } from 'react'
 import { ui } from '@everstack/ui'
 import { MessageSquarePlus, Plus, Loader2, User } from 'lucide-react'
@@ -156,10 +157,9 @@ export function AnnotationsPanel({
       )}
 
       {annotations.length === 0 && !showAddForm ? (
-        <div className="flex flex-col items-center justify-center h-20 text-brand-main-50 gap-1.5 light:text-black">
-          <MessageSquarePlus className="size-5" />
-          <span className="text-[10px]">No annotations yet</span>
-        </div>
+        <ListEmpty compact icon={MessageSquarePlus} title="No annotations">
+          Add an annotation to share a note about this trace.
+        </ListEmpty>
       ) : (
         <div className="space-y-1.5">
           {annotations.map((a) => {

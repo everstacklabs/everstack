@@ -1,3 +1,4 @@
+import { MessageSquare, SearchX } from 'lucide-react'
 import { ListError } from '@/components/layout/shell/list-error'
 /**
  * The channel list: one row per channel with whether it is connected, its
@@ -243,7 +244,7 @@ export function ChannelList({ query, onQueryChange }: { query: string; onQueryCh
                 <ListError title="Couldn't load channels" error={error} onRetry={refetch} />
             ) : sourceChannels.length === 0 ? (
                 <ListEmpty
-                    icon="lucide:message-square"
+                    icon={MessageSquare}
                     title="No channels yet"
                 >
                     A channel connects an agent to Discord, Slack or Telegram, so people can talk to it where they already
@@ -251,7 +252,7 @@ export function ChannelList({ query, onQueryChange }: { query: string; onQueryCh
                 </ListEmpty>
             ) : rows.length === 0 ? (
                 <ListEmpty
-                    icon="lucide:search-x"
+                    icon={SearchX}
                     title="No channels match"
                     action={
                         <Button variant="outline" onClick={() => onQueryChange('')}>

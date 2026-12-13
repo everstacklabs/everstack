@@ -1,8 +1,9 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { FilterMenu, ToolbarSearch, QUIET_ICON_BUTTON, type FilterDimension } from '@/components/layout/shell/toolbar-controls'
 import { FloatingPanelContent, PanelNavigation } from '@/components/layout/shell/floating-panel'
 import { useMemo } from 'react'
 import { shortcutBlocked } from '../issues/shortcuts'
-import { ArrowUpRight, ChevronRight, ArrowDownWideNarrow } from 'lucide-react'
+import { ArrowUpRight, ChevronRight, ArrowDownWideNarrow, SearchX } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import { cn } from '@everstack/utils/functions/cn'
 import { DELTA_TONE_TEXT_CLASS } from '../metrics/delta'
@@ -88,9 +89,9 @@ export function ScoreExplorerTab({
       <Card className="rounded border-brand-main-700 bg-brand-main-950/80">
         <CardContent className="px-3">
           {shown.length === 0 ? (
-            <div className="flex h-40 items-center justify-center text-xs text-brand-main-400">
-              No score matches these filters.
-            </div>
+            <ListEmpty compact icon={SearchX} title="No matching scores">
+              Try a different search or change the filters.
+            </ListEmpty>
           ) : (
             <Table className="text-xs">
               <TableHeader className="[&_tr]:border-b-[var(--es-edge)]">

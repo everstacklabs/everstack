@@ -1,5 +1,6 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { ui } from '@everstack/ui'
-import { Plus, X, Triangle } from 'lucide-react'
+import { Plus, X, Triangle, ClipboardCheck } from 'lucide-react'
 import { useScoreConfigs } from '@/hooks/evaluations/use-score-configs'
 import { QUIET_BUTTON } from '@/components/layout/shell/toolbar-controls'
 import { replayMask } from '@/lib/replay-privacy'
@@ -43,9 +44,9 @@ export function ScorerPicker() {
                 </PopoverTrigger>
                 <PopoverContent align="end" sideOffset={6} className="w-64 p-1">
                     {all.length === 0 ? (
-                        <div className="px-2 py-3 text-center text-xs text-brand-main-400">
-                            No scorers yet. Create one in Scorers.
-                        </div>
+                        <ListEmpty compact icon={ClipboardCheck} title="No scorers">
+                            Create a scorer to evaluate these results.
+                        </ListEmpty>
                     ) : (
                         <div className="max-h-64 overflow-auto" {...replayMask}>
                             {all.map((c) => (

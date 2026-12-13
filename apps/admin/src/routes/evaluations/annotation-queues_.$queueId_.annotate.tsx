@@ -14,11 +14,11 @@ import { useSession } from '@/hooks/auth'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ui } from '@everstack/ui'
 import { Button } from '@everstack/ui/components'
-import { SkelBlock, SkelLine } from '@everstack/ui/rows'
+import { Segmented, SkelBlock, SkelLine } from '@everstack/ui/rows'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 import { DetailHeading, QuietIconButton } from '@/components/layout/shell/toolbar-controls'
-import { ExternalLink, Keyboard } from 'lucide-react'
+import { ExternalLink, Keyboard, CircleCheck, ClipboardCheck } from 'lucide-react'
 
 const { Input, Label, Textarea } = ui
 
@@ -281,7 +281,7 @@ function AnnotateTrooperPageContent() {
             </div>
           ) : !currentItem ? (
             <ListEmpty
-              icon="heroicons:check-circle"
+              icon={CircleCheck}
               title="All items annotated"
               action={
                 <Button
@@ -353,13 +353,13 @@ function AnnotateTrooperPageContent() {
               </h3>
 
               {relevantConfigs.length === 0 ? (
-                <p className="text-sm text-brand-main-400">
-                  No score configs assigned to this queue.
-                </p>
+                <ListEmpty compact icon={ClipboardCheck} title="No scorers assigned">
+                  Assign a scorer to this queue to start grading.
+                </ListEmpty>
               ) : (
                 relevantConfigs.map((config: any) => (
                   <div key={config.id} className="space-y-2">
-                    <Label className="text-brand-main-100">{config.name}</Label>
+                    <Label id={`score-label-${config.id}`} className="text-brand-main-100">{config.name}</Label>
                     {config.description && (
                       <p className="text-xs text-brand-main-400">
                         {config.description}
@@ -367,28 +367,12 @@ function AnnotateTrooperPageContent() {
                     )}
 
                     {config.dataType === 'boolean' ? (
-                      <div className="flex gap-2">
-                        <Button
-                          type="button"
-                          variant={
-                            scores[config.id] === 1 ? 'default' : 'outline'
-                          }
-                          aria-pressed={scores[config.id] === 1}
-                          onClick={() => handleScoreChange(config.id, 1)}
-                        >
-                          Yes
-                        </Button>
-                        <Button
-                          type="button"
-                          variant={
-                            scores[config.id] === 0 ? 'default' : 'outline'
-                          }
-                          aria-pressed={scores[config.id] === 0}
-                          onClick={() => handleScoreChange(config.id, 0)}
-                        >
-                          No
-                        </Button>
-                      </div>
+                      <Segmented
+                        label={config.name}
+                        value={scores[config.id]}
+                        options={[{ value: 1, label: 'Yes' }, { value: 0, label: 'No' }]}
+                        onChange={(score) => handleScoreChange(config.id, score)}
+                      />
                     ) : (
                       <Input
                         type="number"

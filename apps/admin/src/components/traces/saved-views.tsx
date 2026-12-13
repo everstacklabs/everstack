@@ -255,10 +255,10 @@ export function SavedViews({ path, search, onApply, className, quiet = false, su
                                                 <Tooltip content={copiedId === v.id ? 'Copied' : 'Copy link'}>
                                                     <button
                                                         type="button"
-                                                        aria-label={`Copy link to ${v.name}`}
                                                         onClick={() => copyViewLink(v)}
                                                         className={cn(QUIET_ICON_BUTTON, 'size-6')}
                                                     >
+                                                        <span className="sr-only">Copy link to {v.name}</span>
                                                         {copiedId === v.id ? (
                                                             <Check className="size-3.5 text-success" />
                                                         ) : (
@@ -269,11 +269,11 @@ export function SavedViews({ path, search, onApply, className, quiet = false, su
                                                 <Tooltip content="Delete">
                                                     <button
                                                         type="button"
-                                                        aria-label={`Delete ${v.name}`}
                                                         disabled={remove.isPending}
                                                         onClick={() => remove.mutate(v.id)}
                                                         className={cn(QUIET_ICON_BUTTON, 'size-6 hover:text-danger')}
                                                     >
+                                                        <span className="sr-only">Delete {v.name}</span>
                                                         <Trash2 className="size-3.5" />
                                                     </button>
                                                 </Tooltip>

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { ui } from '@everstack/ui'
-import { ChevronDown, Copy, Check } from 'lucide-react'
+import { ChevronDown, Copy, Check, Search as SearchIcon } from 'lucide-react'
 import { PageViews } from '@/components/layout/shell/page-views'
 import { QuietIconButton } from '@/components/layout/shell/toolbar-controls'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
@@ -117,7 +117,7 @@ export function ProviderModels({
         )}
         {!visible.length && (
           <ListEmpty
-            icon="lucide:search"
+            icon={SearchIcon}
             title={
               query
                 ? 'No matching models'

@@ -17,7 +17,7 @@ import {
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { Button, toast } from '@everstack/ui/components'
 import { SkelRows } from '@everstack/ui/rows'
-import { GitCompare } from 'lucide-react'
+import { GitCompare, NotebookPen, Search as SearchIcon, ChartNoAxesColumn } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import { useOutcomeDashboard } from '@/hooks/observability/use-outcomes'
 import type { Prompt } from '@/server/prompts'
@@ -365,9 +365,9 @@ function VerdictBreakdownTable({
     const entries = breakdown?.entries ?? []
     if (entries.length === 0) {
         return (
-            <div className="text-xs text-brand-main-400">
-                <span className="font-medium text-brand-main-200">{title}:</span> no labeled verdicts in this window.
-            </div>
+            <ListEmpty compact icon={ChartNoAxesColumn} title={title}>
+                No labeled verdicts in this time range.
+            </ListEmpty>
         )
     }
     return (

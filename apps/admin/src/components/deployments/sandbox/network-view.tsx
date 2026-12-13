@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import { ui } from '@everstack/ui'
-import { Search, ShieldCheck, ShieldOff, Globe } from 'lucide-react'
+import { Search, ShieldCheck, ShieldOff, Globe, ArrowDownToLine, SearchX } from 'lucide-react'
 import { useEgressPolicy, useSandboxStatsStream, useSandboxTraffic, useLifetimeIngress } from '@/hooks/deployments/use-sandbox'
 import { useAgent } from '@/hooks/deployments/use-agents'
 import type { EgressPolicy, NetworkHours, SandboxTrafficRow } from '@/server/sandbox'
@@ -58,12 +59,15 @@ export function NetworkView() {
                     ) : traffic.isLoading ? (
                         <Note>Loading…</Note>
                     ) : (
-                        <Note>No SSH connections or exposed-port requests recorded in this interval.</Note>
+                        <ListEmpty compact icon={ArrowDownToLine} title="No incoming traffic">
+                            No SSH connections or exposed-port requests recorded in this interval.
+                        </ListEmpty>
                     )}
                 </TrafficSection>
                 <TrafficSection title="Outbound DNS" targetLabel="Host" rows={outbound} kind="out">
-                    <Note>{traffic.error && !traffic.data ? 'DNS history unavailable.' : traffic.isLoading ? 'Loading…'
-                        : 'No DNS decisions recorded in this interval.'}</Note>
+                    {traffic.error && !traffic.data ? <Note tone="bad">DNS history unavailable.</Note>
+                        : traffic.isLoading ? <Note>Loading…</Note>
+                        : <ListEmpty compact icon={Globe} title="No DNS activity">No DNS decisions recorded in this interval.</ListEmpty>}
                 </TrafficSection>
                 <p className="px-4 py-2 text-xs text-brand-main-400">DNS decisions cover lookups through the Firecracker resolver. Direct IP connections bypass DNS.</p>
                 <LifetimeIngress sandboxId={activeSandboxId} />
@@ -98,7 +102,8 @@ function LifetimeIngress({ sandboxId }: { sandboxId?: string }) {
         <details className="border-t border-[var(--es-edge)]" onToggle={e => setOpen(e.currentTarget.open)}>
             <summary className="cursor-pointer px-4 py-2 text-xs text-brand-main-300">Lifetime ingress totals</summary>
             {open && <TrafficSection title="Lifetime ingress" targetLabel="Port" kind="in" rows={byTarget(query.data, 'in')}>
-                <Note>{query.isLoading ? 'Loading…' : query.error ? 'Couldn’t load lifetime totals.' : 'No ingress recorded.'}</Note>
+                {query.isLoading ? <Note>Loading…</Note> : query.error ? <Note tone="bad">Couldn’t load lifetime totals.</Note>
+                    : <ListEmpty compact icon={ArrowDownToLine} title="No ingress">Incoming requests appear here when a client connects.</ListEmpty>}
             </TrafficSection>}
         </details>
     )
@@ -224,7 +229,11 @@ function HostsPopover({ hosts, agentId }: { hosts: string[]; agentId: string | u
                         </li>
                     ))}
                     {shown.length === 0 && (
-                        <li className="px-2.5 py-2 text-[13px] text-brand-main-400">No host matches “{query.trim()}”.</li>
+                        <li className="px-2.5 py-2 text-[13px] text-brand-main-400">
+                            <ListEmpty compact icon={SearchX} title="No matching hosts">
+                            Try another hostname.
+                        </ListEmpty>
+                        </li>
                     )}
                 </ul>
                 <div className="mt-1 flex items-center justify-between border-t border-[var(--es-edge)] px-2.5 pt-2 pb-1 text-xs text-brand-main-450">
@@ -303,13 +312,15 @@ function TrafficSection({ title, targetLabel, rows, kind, children }: {
 }
 
 function TrafficRow({ row, kind, targetLabel }: { row: TargetTotals; kind: 'in' | 'out'; targetLabel: string }) {
+    const labelId = useId()
     const problems = kind === 'in'
         ? [row.failed > 0 && `${row.failed} failed`, row.refused > 0 && `${row.refused} refused`].filter(Boolean).join(', ')
         : row.blocked > 0 ? (row.blocked === row.count ? 'blocked' : `${row.blocked} blocked`) : 'allowed'
     const bad = kind === 'in' ? row.failed + row.refused > 0 : row.blocked > 0
     return (
-        <li className={`${ROW} min-h-10 border-b border-[var(--es-edge)] py-2`} aria-label={row.target === 'ssh' ? 'SSH' : `${targetLabel} ${row.target}`}>
-            <span className="truncate font-mono text-[13px] font-semibold text-brand-main-50">
+        <li className={`${ROW} min-h-10 border-b border-[var(--es-edge)] py-2`} aria-labelledby={labelId}>
+            <span id={labelId} className="sr-only">{row.target === 'ssh' ? 'SSH' : `${targetLabel} ${row.target}`}</span>
+            <span className="min-w-0 font-mono text-[13px] font-semibold text-brand-main-50 wrap-anywhere md:truncate">
                 {targetName(row.target, kind)}
             </span>
             <span className="text-[13px] tabular-nums text-brand-main-100">

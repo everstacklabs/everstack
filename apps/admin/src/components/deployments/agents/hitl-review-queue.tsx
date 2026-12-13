@@ -1,6 +1,7 @@
 import { SelectionCard } from '@/components/common/selection-card'
+import { ClipboardCheck, MessagesSquare } from 'lucide-react'
 import { ListError } from '@/components/layout/shell/list-error'
-import { SlidingTabsList, SEGMENTED_LIST_CLASS } from '@/components/layout/shell/sliding-tabs'
+import { SlidingTabsList, SlidingTabsTrigger } from '@everstack/ui/rows'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
@@ -39,7 +40,7 @@ const {
   SelectValue,
   Tabs,
   TabsContent,
-  TabsTrigger,
+
   Textarea,
 } = ui
 
@@ -236,7 +237,7 @@ export function HitlReviewQueue() {
 
   if (reviews.length === 0) {
     return (
-      <ListEmpty icon="lucide:clipboard-check" title="No approvals yet">
+      <ListEmpty icon={ClipboardCheck} title="No approvals yet">
         An approval shows up here when an agent reaches a human-in-the-loop rule. Add one to risky tools, such as deploys, deletes, billing actions or outside messages.
       </ListEmpty>
     )
@@ -277,13 +278,13 @@ export function HitlReviewQueue() {
               audit trail.
             </p>
           </div>
-          <SlidingTabsList className={SEGMENTED_LIST_CLASS}>
-            <TabsTrigger className="py-1" value="pending">
+          <SlidingTabsList>
+            <SlidingTabsTrigger value="pending">
               Pending
-            </TabsTrigger>
-            <TabsTrigger className="py-1" value="history">
+            </SlidingTabsTrigger>
+            <SlidingTabsTrigger value="history">
               History
-            </TabsTrigger>
+            </SlidingTabsTrigger>
           </SlidingTabsList>
         </div>
 
@@ -458,7 +459,7 @@ function ReviewWorkspace({
 }: ReviewWorkspaceProps) {
   if (reviews.length === 0) {
     return (
-      <ListEmpty icon="lucide:clipboard-check" title={emptyTitle}>
+      <ListEmpty icon={ClipboardCheck} title={emptyTitle}>
         {emptyDescription}
       </ListEmpty>
     )
@@ -749,9 +750,9 @@ function ReviewDetailPanel({
               Failed to load session context.
             </div>
           ) : relevantTurns.length === 0 ? (
-            <div className="text-sm text-white/55 light:text-black/55">
-              No transcript context available for this review yet.
-            </div>
+            <ListEmpty compact icon={MessagesSquare} title="No transcript">
+              This review has no conversation history.
+            </ListEmpty>
           ) : (
             <div className="space-y-3">
               {triggeringTurn?.userInput && (

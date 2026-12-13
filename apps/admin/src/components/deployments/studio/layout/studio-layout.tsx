@@ -1,4 +1,4 @@
-import { ui } from '@everstack/ui'
+import { ui, useMediaQuery } from '@everstack/ui'
 import { StudioToolbar } from './studio-toolbar'
 import { StudioContent } from './studio-content'
 import { useStudioKeyboard } from '../hooks/use-studio-keyboard'
@@ -14,6 +14,7 @@ interface StudioLayoutProps {
 
 export function StudioLayout({ previewVersion = null }: StudioLayoutProps) {
     useStudioKeyboard()
+    const { isDesktop } = useMediaQuery()
     const isTestPanelOpen = useExecutionStore((s) => s.isTestPanelOpen)
     const panelPosition = useExecutionStore((s) => s.panelPosition)
 
@@ -34,7 +35,7 @@ export function StudioLayout({ previewVersion = null }: StudioLayoutProps) {
         )
     }
 
-    if (panelPosition === 'bottom') {
+    if (!isDesktop || panelPosition === 'bottom') {
         return (
             <div className="flex h-full min-h-0 flex-col">
                 <StudioToolbar />

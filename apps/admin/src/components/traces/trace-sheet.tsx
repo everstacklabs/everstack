@@ -148,7 +148,7 @@ export const TraceSheet = memo(function TraceSheet({ trace }: TraceSheetProps) {
                         style={{ minHeight: PANE_BAR_H, paddingLeft: DETAIL_GUTTER, paddingRight: DETAIL_GUTTER }}
                     >
                         <div className='@max-[32rem]/tree:basis-full'>
-                            <Segmented value={view} options={VIEWS} onChange={setView} />
+                            <Segmented label="View" value={view} options={VIEWS} onChange={setView} />
                         </div>
                         {view === 'waterfall' && (
                             <>

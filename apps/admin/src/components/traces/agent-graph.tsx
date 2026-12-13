@@ -1,3 +1,4 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { isSpanError } from '@/utils/span-status'
 import { useMemo } from 'react'
 import {
@@ -13,7 +14,7 @@ import {
   type NodeProps,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
-import { AlertTriangle } from 'lucide-react'
+import { AlertTriangle, Network } from 'lucide-react'
 import { Iconify } from '@everstack/ui'
 import type { Span } from '@everstack/proto/everstack/traces/v1/traces_pb'
 import { getSpanDisplayConfig } from '@/utils/span-title-name-map'
@@ -229,7 +230,9 @@ export function AgentGraph({
   )
 
   if (spans.length === 0) {
-    return <div className="flex-1 flex items-center justify-center text-brand-main-50 text-xs light:text-black">No spans to graph</div>
+    return <ListEmpty icon={Network} title="No spans to graph">
+      Recorded spans appear here as a graph.
+    </ListEmpty>
   }
 
   return (

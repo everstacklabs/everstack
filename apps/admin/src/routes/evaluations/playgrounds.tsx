@@ -1,3 +1,4 @@
+import { Blocks, Search as SearchIcon } from 'lucide-react'
 import { FeatureGatedError } from '@/components/ee/feature-gated-error'
 import { useMemo } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
@@ -194,7 +195,7 @@ function PlaygroundsPageContent() {
             ) : all.length === 0 ? (
                 <div className="min-h-0 flex-1 overflow-y-auto">
                     <ListEmpty
-                        icon="lucide:blocks"
+                        icon={Blocks}
                         title="Get started with playgrounds"
                     >
                         Playgrounds are a workspace for rapidly iterating on prompts, models, scorers and
@@ -226,7 +227,7 @@ function PlaygroundsPageContent() {
                 </div>
             ) : filtered.length === 0 ? (
                 <ListEmpty
-                    icon="lucide:search"
+                    icon={SearchIcon}
                     title="No playgrounds match"
                     action={
                         <Button variant="outline" onClick={() => setQuery('')}>

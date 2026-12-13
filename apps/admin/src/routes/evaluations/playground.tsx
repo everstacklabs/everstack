@@ -1,3 +1,4 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -74,6 +75,14 @@ const LINK =
     'inline-flex items-center gap-1.5 text-brand-main-200 underline decoration-[var(--es-edge-strong)] underline-offset-4 transition-colors hover:text-brand-main-50'
 
 type WorkbenchMode = 'try' | 'dataset' | 'compare'
+type PlaygroundPane = 'tasks' | 'editor' | 'settings' | 'results'
+
+const PANES: PageView<PlaygroundPane>[] = [
+    { key: 'tasks', label: 'Tasks' },
+    { key: 'editor', label: 'Editor' },
+    { key: 'settings', label: 'Settings' },
+    { key: 'results', label: 'Results' },
+]
 
 const playgroundSearchSchema = z.object({
     /** Bind the editor to a saved playground document. */
@@ -168,6 +177,7 @@ function EvaluationsPlaygroundPage() {
     const anyRunning = useAnyRunning()
 
     const [mode, setMode] = useState<WorkbenchMode>('try')
+    const [pane, setPane] = useState<PlaygroundPane>('editor')
     const [selectedVariantId, setSelectedVariantId] = useState<string | null>(null)
     const [datasetPayload, setDatasetPayload] = useState<AddToDatasetPayload | null>(null)
     const [savePromptVariant, setSavePromptVariant] = useState<PlaygroundVariant | null>(null)
@@ -258,10 +268,13 @@ function EvaluationsPlaygroundPage() {
     }
 
     return (
-        <div className="flex h-full w-full flex-col overflow-hidden">
+        <div className="@container/playground flex h-full min-w-0 w-full flex-col overflow-hidden">
             <PlaygroundToolbar
                 mode={mode}
-                setMode={setMode}
+                setMode={(next) => {
+                    setMode(next)
+                    setPane(next === 'try' ? 'editor' : 'results')
+                }}
                 playgroundId={playgroundId}
                 playgroundName={playgroundName}
                 setPlaygroundName={setPlaygroundName}
@@ -275,8 +288,14 @@ function EvaluationsPlaygroundPage() {
                 anyRunning={anyRunning}
                 onLoadPrompt={() => setLoadPromptOpen(true)}
                 onSavePrompt={() => activeVariant && setSavePromptVariant(activeVariant)}
-                onRunActive={() => activeVariant && void runVariant(activeVariant, metadata)}
-                onRunAll={() => void runAll(metadata)}
+                onRunActive={() => {
+                    setPane('results')
+                    if (activeVariant) void runVariant(activeVariant, metadata)
+                }}
+                onRunAll={() => {
+                    setPane('results')
+                    void runAll(metadata)
+                }}
                 onStopActive={() => activeVariant && stop(activeVariant.id)}
                 onStopAll={stopAll}
                 onClear={clearRuns}
@@ -289,12 +308,25 @@ function EvaluationsPlaygroundPage() {
                 />
             )}
 
-            <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_280px] min-[1280px]:grid-cols-[minmax(0,1fr)_330px] grid-rows-[minmax(280px,52%)_minmax(0,1fr)] overflow-hidden">
-                <div className="grid min-h-0 grid-cols-[160px_minmax(0,1fr)] min-[1280px]:grid-cols-[230px_minmax(0,1fr)] border-b border-[var(--es-edge)]">
+            {/* Keep the editor mounted when the rails collapse so drafts and
+                scroll positions survive switching panels on narrow screens. */}
+            <div className="shrink-0 border-b border-[var(--es-edge)] px-2 py-1.5 @min-[54rem]/playground:hidden">
+                <PageViews label="Playground panels" value={pane} onChange={setPane} tabs={PANES} />
+            </div>
+            <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-1 overflow-hidden @min-[54rem]/playground:grid-cols-[minmax(0,1fr)_280px] @min-[54rem]/playground:grid-rows-[minmax(0,52%)_minmax(0,1fr)] @min-[70rem]/playground:grid-cols-[minmax(0,1fr)_330px]">
+                <div className={cn(
+                    'grid min-h-0 min-w-0 grid-cols-1 grid-rows-1 @min-[54rem]/playground:grid-cols-[160px_minmax(0,1fr)] @min-[54rem]/playground:border-b @min-[70rem]/playground:grid-cols-[230px_minmax(0,1fr)] border-[var(--es-edge)]',
+                    pane !== 'tasks' && '@max-[54rem]/playground:[&>aside]:hidden',
+                    pane !== 'editor' && '@max-[54rem]/playground:[&>section]:hidden',
+                    (pane === 'results' || pane === 'settings') && '@max-[54rem]/playground:hidden',
+                )}>
                     <TaskRail
                         variants={variants}
                         selectedVariantId={activeVariant?.id}
-                        onSelect={setSelectedVariantId}
+                        onSelect={(id) => {
+                            setSelectedVariantId(id)
+                            setPane('editor')
+                        }}
                         onRemove={(id) => {
                             removeVariant(id)
                             if (selectedVariantId === id) {
@@ -313,7 +345,10 @@ function EvaluationsPlaygroundPage() {
                         />
                     )}
                 </div>
-                <div className="col-start-2 row-span-2 row-start-1 grid min-h-0 border-l border-[var(--es-edge)]">
+                <div className={cn(
+                    'grid min-h-0 min-w-0 @min-[54rem]/playground:col-start-2 @min-[54rem]/playground:row-span-2 @min-[54rem]/playground:row-start-1 @min-[54rem]/playground:border-l border-[var(--es-edge)]',
+                    pane !== 'settings' && '@max-[54rem]/playground:hidden',
+                )}>
                     {activeVariant && (
                         <SettingsRail
                             variant={activeVariant}
@@ -325,7 +360,10 @@ function EvaluationsPlaygroundPage() {
                     )}
                 </div>
 
-                <div className="col-start-1 row-start-2 min-h-0">
+                <div className={cn(
+                    'min-h-0 min-w-0 @min-[54rem]/playground:col-start-1 @min-[54rem]/playground:row-start-2',
+                    pane !== 'results' && '@max-[54rem]/playground:hidden',
+                )}>
                     {mode === 'try' && activeVariant ? (
                         <TryConsole
                             variant={activeVariant}
@@ -438,7 +476,7 @@ function PlaygroundToolbar({
                                 onChange={(event) => setPlaygroundName(event.target.value)}
                                 placeholder="Untitled playground"
                                 aria-label="Playground name"
-                                className="min-w-24 max-w-64 rounded-sm bg-transparent font-medium text-brand-main-50 outline-none [field-sizing:content] placeholder:text-brand-main-450 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]"
+                                className="min-w-0 max-w-[min(16rem,40vw)] rounded-sm bg-transparent font-medium text-brand-main-50 outline-none [field-sizing:content] placeholder:text-brand-main-450 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]"
                             />
                         ) : (
                             'Playground'
@@ -552,7 +590,7 @@ function TaskRail({
     onRemove: (id: string) => void
 }) {
     return (
-        <aside className="flex min-h-0 flex-col border-r border-[var(--es-edge)]">
+        <aside className="flex min-h-0 flex-col @min-[54rem]/playground:border-r border-[var(--es-edge)]">
             <div className={PANE_HEADER}>
                 <h2 className={PANE_TITLE}>Tasks</h2>
                 <span className="font-mono text-[11px] tabular-nums text-brand-main-450">
@@ -621,7 +659,7 @@ function TaskRail({
                                             onRemove(variant.id)
                                         }
                                     }}
-                                    className="-mr-1 grid size-5 shrink-0 place-items-center rounded text-brand-main-400 opacity-0 outline-none transition-colors hover:bg-[var(--es-hover)] hover:text-brand-main-50 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] group-hover:opacity-100"
+                                    className="-mr-1 grid size-5 shrink-0 place-items-center rounded text-brand-main-400 opacity-0 outline-none transition-colors hover:bg-[var(--es-hover)] hover:text-brand-main-50 [@media(hover:none)]:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] group-hover:opacity-100"
                                     aria-label="Remove task"
                                 >
                                     <X className="size-3.5" />
@@ -659,7 +697,7 @@ function PromptStudio({
     const canDiff = Boolean(baseVariant && activeVariant.id !== baseVariant.id)
 
     return (
-        <section className="flex min-h-0 min-w-0 flex-col border-r border-[var(--es-edge)]">
+        <section className="flex min-h-0 min-w-0 flex-col">
             <div className={cn(PANE_HEADER, 'justify-between gap-3')}>
                 <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
                     <div className="flex items-center gap-2">
@@ -966,7 +1004,7 @@ function TryConsole({
 
     return (
         <section className="grid h-full min-h-0 grid-cols-1 grid-rows-[minmax(0,1fr)_minmax(0,1fr)] overflow-hidden min-[1280px]:grid-cols-[minmax(0,1fr)_minmax(280px,34%)] min-[1280px]:grid-rows-1">
-            <div className="min-h-0 overflow-auto border-r border-[var(--es-edge)] px-4 py-3">
+            <div className="min-h-0 overflow-auto border-b border-[var(--es-edge)] px-4 py-3 min-[1280px]:border-b-0 min-[1280px]:border-r">
                 <h2 className={cn(PANE_TITLE, 'mb-3')}>
                     <Sparkles className="size-3.5 text-brand-main-400" aria-hidden />
                     Sample run
@@ -1021,9 +1059,9 @@ function TryConsole({
                 ) : streaming ? (
                     <div className="text-[13px] text-brand-main-400">Waiting for first token</div>
                 ) : (
-                    <div className="text-[13px] leading-relaxed text-brand-main-400">
-                        Run the selected task to keep a raw completion alongside the sample console.
-                    </div>
+                    <ListEmpty compact icon={MessageSquare} title="No output yet">
+                        Run the selected task to see its response here.
+                    </ListEmpty>
                 )}
             </aside>
         </section>

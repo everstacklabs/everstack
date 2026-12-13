@@ -7,59 +7,18 @@
  * did not return: a missing field gives an empty phrase, not a default.
  */
 import type { SandboxInstance, SandboxTemplate } from '@/server/sandbox'
-import { sandboxLifecycle } from './lifecycle'
+import { phaseIsBusy, phaseIsRunning, phaseIsStopped, sandboxPhase, type SandboxPhase } from './lifecycle'
 
-// ─── State ──────────────────────────────────────────────────────────
-
-export type SandboxPhase =
-  | 'starting'
-  | 'started'
-  | 'stopping'
-  | 'stopped'
-  | 'archiving'
-  | 'archived'
-  | 'error'
-  | 'deleting'
-  | 'deleted'
+export { phaseIsBusy, sandboxPhase, type SandboxPhase }
 
 export type SandboxTone = 'ok' | 'warn' | 'bad' | 'idle'
-
-const PHASE_BY_STATE: Record<string, SandboxPhase> = {
-  pending: 'starting',
-  provisioning: 'starting',
-  creating: 'starting',
-  reviving: 'starting',
-  restoring: 'starting',
-  starting: 'starting',
-  running: 'started',
-  started: 'started',
-  stopping: 'stopping',
-  stopped: 'stopped',
-  sleeping: 'stopped',
-  archiving: 'archiving',
-  archived: 'archived',
-  failed: 'error',
-  error: 'error',
-  terminating: 'deleting',
-  deleting: 'deleting',
-  destroying: 'deleting',
-  terminated: 'deleted',
-  deleted: 'deleted',
-  destroyed: 'deleted',
-}
-
-/** One of nine phases for any row, whichever vocabulary the gateway used. */
-export function sandboxPhase(inst: SandboxInstance): SandboxPhase {
-  const internal = sandboxLifecycle(inst)?.trim().toLowerCase() ?? ''
-  const fromInternal = PHASE_BY_STATE[internal]
-  if (fromInternal) return fromInternal
-  const fromPublic = PHASE_BY_STATE[inst.state?.trim().toLowerCase() ?? '']
-  return fromPublic ?? 'stopped'
-}
 
 const PHASE_LABEL: Record<SandboxPhase, string> = {
   starting: 'Starting',
   started: 'Started',
+  idle: 'Idle',
+  sleeping: 'Sleeping',
+  unknown: 'Unknown',
   stopping: 'Stopping',
   stopped: 'Stopped',
   archiving: 'Archiving',
@@ -72,6 +31,9 @@ const PHASE_LABEL: Record<SandboxPhase, string> = {
 const PHASE_TONE: Record<SandboxPhase, SandboxTone> = {
   starting: 'warn',
   started: 'ok',
+  idle: 'ok',
+  sleeping: 'idle',
+  unknown: 'idle',
   stopping: 'warn',
   stopped: 'idle',
   archiving: 'warn',
@@ -83,8 +45,6 @@ const PHASE_TONE: Record<SandboxPhase, SandboxTone> = {
 
 export const phaseLabel = (phase: SandboxPhase) => PHASE_LABEL[phase]
 export const phaseTone = (phase: SandboxPhase) => PHASE_TONE[phase]
-/** Work is under way and the row will change on its own. */
-export const phaseIsBusy = (phase: SandboxPhase) => PHASE_TONE[phase] === 'warn'
 
 /** The name people use. Never an internal id. */
 export function sandboxTitle(inst: Pick<SandboxInstance, 'name' | 'shortCode'> | undefined): string {
@@ -315,28 +275,29 @@ export function keptByAgent(inst: StopFields): boolean {
 
 /** Minutes of idleness before it stops, or undefined when it does not or we were not told. */
 export function autoStopMinutes(inst: StopFields): number | undefined {
-  if (keptByAgent(inst)) return undefined
   const minutes = inst.autoStopInterval ?? 0
   return minutes > 0 ? minutes : undefined
 }
 
 /**
- * The list's "Stops" cell. It says the rule, not a countdown: the list rows
- * carry no last-use time, so "in 14 min" would be a guess.
+ * Show the policy, not a countdown. A shell or agent can keep a machine awake.
  */
 export function stopsWords(
   inst: SandboxInstance,
   now = Date.now(),
 ): { text: string; quiet: boolean; title: string } {
   const phase = sandboxPhase(inst)
-  if (phase === 'started' || phase === 'starting') {
-    if (keptByAgent(inst)) return { text: 'kept by its agent', quiet: true, title: '' }
+  if (phaseIsRunning(phase) || phase === 'starting') {
     const minutes = autoStopMinutes(inst)
-    return { text: minutes ? `after ${idleWords(minutes)} idle` : '', quiet: false, title: '' }
+    if (minutes) return { text: `after ${idleWords(minutes)} idle`, quiet: false, title: '' }
+    if (inst.autoStopInterval === 0 && inst.autoStopConfigured) return { text: 'disabled', quiet: true, title: '' }
+    if (keptByAgent(inst)) return { text: 'agent policy', quiet: true, title: 'Uses the agent’s idle policy' }
+    return { text: '', quiet: false, title: '' }
   }
-  if (phase === 'stopped') {
+  if (phaseIsStopped(phase)) {
     const ago = timeAgo(inst.stoppedAt, now)
-    return { text: ago ? `stopped ${ago}` : '', quiet: true, title: exactTime(inst.stoppedAt) }
+    const verb = phase === 'sleeping' ? 'went to sleep' : 'stopped'
+    return { text: ago ? `${verb} ${ago}` : '', quiet: true, title: exactTime(inst.stoppedAt) }
   }
   if (phase === 'archived') {
     const ago = timeAgo(inst.archivedAt, now)
@@ -430,10 +391,27 @@ export function bytesWords(bytes: number | undefined): string {
   return `${index === 0 || value >= 100 ? Math.round(value) : value.toFixed(1)} ${units[index]}`
 }
 
-/** "$0.06". Empty for nothing or less than a cent, so a zero is never shown as a cost. */
+const smallCost = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })
+
+/** Keep short runs visible, without rounding a positive amount down to zero. */
 export function costWords(usd: number | undefined): string {
-  if (usd === undefined || !Number.isFinite(usd) || usd < 0.005) return ''
-  return `$${usd.toFixed(2)}`
+  if (usd === undefined || !Number.isFinite(usd) || usd < 0) return ''
+  if (usd > 0 && usd < 0.0001) return '<$0.0001'
+  return `$${usd < 1 ? smallCost.format(usd) : usd.toFixed(2)}`
+}
+
+/** Read one billing window. The end is pinned before the ledger write completes. */
+export function sandboxRunCost(inst: SandboxInstance) {
+  const active = phaseIsRunning(sandboxPhase(inst))
+  const hasWindow = !!inst.billingStartedAt || active
+  // Protobuf JSON omits a zero in the current window. The optional ledger
+  // field preserves zero explicitly, so absence there means unknown.
+  const amount = hasWindow
+    ? inst.currentComputeCostUsd ?? (inst.billingStartedAt ? 0 : undefined)
+    : inst.lastComputeCostUsd
+  const value = costWords(amount)
+  if (!value) return undefined
+  return { value, label: hasWindow && !inst.billingEndedAt ? 'This run' : 'Last run' }
 }
 
 /**
@@ -448,14 +426,11 @@ export function isBilledTier(managedCloud: boolean, tier: string | undefined): b
 // ─── The list ───────────────────────────────────────────────────────
 
 /** The groups the list's footer counts, and filters by. */
-export type ListBucket = 'started' | 'busy' | 'error' | 'stopped' | 'deleted'
+export const LIST_BUCKETS = ['started', 'idle', 'busy', 'sleeping', 'stopped', 'archived', 'error', 'deleted', 'unknown'] as const
+export type ListBucket = (typeof LIST_BUCKETS)[number]
 
 export function listBucket(phase: SandboxPhase): ListBucket {
-  if (phase === 'started') return 'started'
-  if (phase === 'error') return 'error'
-  if (phase === 'stopped' || phase === 'archived') return 'stopped'
-  if (phase === 'deleted') return 'deleted'
-  return 'busy'
+  return phaseIsBusy(phase) ? 'busy' : phase
 }
 
 export type ListCounts = Record<ListBucket, number> & {
@@ -466,7 +441,10 @@ export type ListCounts = Record<ListBucket, number> & {
 }
 
 export function listCounts(instances: SandboxInstance[]): ListCounts {
-  const counts: ListCounts = { started: 0, busy: 0, error: 0, stopped: 0, deleted: 0, total: 0, busyLabel: 'changing' }
+  const counts: ListCounts = {
+    started: 0, idle: 0, busy: 0, sleeping: 0, stopped: 0, archived: 0,
+    error: 0, deleted: 0, unknown: 0, total: 0, busyLabel: 'changing',
+  }
   const busy = new Set<SandboxPhase>()
   for (const inst of instances) {
     const phase = sandboxPhase(inst)
@@ -489,10 +467,11 @@ export function listRows(
 ): SandboxInstance[] {
   const needle = opts.query?.trim().toLowerCase() ?? ''
   return instances.filter((inst) => {
-    const bucket = listBucket(sandboxPhase(inst))
+    const phase = sandboxPhase(inst)
+    const bucket = listBucket(phase)
     if (opts.show ? bucket !== opts.show : bucket === 'deleted') return false
     if (!needle) return true
-    const hay = [inst.name, inst.shortCode, opts.words?.(inst)].filter(Boolean).join(' ').toLowerCase()
+    const hay = [inst.name, inst.shortCode, phaseLabel(phase), opts.words?.(inst)].filter(Boolean).join(' ').toLowerCase()
     return needle.split(/\s+/).every((word) => hay.includes(word))
   })
 }

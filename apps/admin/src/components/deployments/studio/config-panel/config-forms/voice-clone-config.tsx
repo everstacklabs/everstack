@@ -1,6 +1,8 @@
-import { SlidingTabsList, SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS } from '@/components/layout/shell/sliding-tabs'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { AudioLines } from 'lucide-react'
+import { SlidingTabsList, SlidingTabsTrigger } from '@everstack/ui/rows'
 import { useState } from 'react'
-import { Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Slider, Textarea, Tabs, TabsTrigger, TabsContent } from '@everstack/ui/components'
+import { Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Slider, Switch, Textarea, Tabs, TabsContent } from '@everstack/ui/components'
 import type { VoiceCloneConfig } from '../../types'
 import { useVoiceProfiles } from '@/hooks/deployments/use-voice'
 
@@ -14,10 +16,10 @@ export function VoiceCloneConfigForm({ config, onChange }: Props) {
 
     return (
         <Tabs value={tab} onValueChange={setTab} className="space-y-4">
-            <SlidingTabsList className={SEGMENTED_LIST_CLASS}>
-                <TabsTrigger value="general" className={SEGMENTED_TRIGGER_CLASS}>General</TabsTrigger>
-                <TabsTrigger value="audio" className={SEGMENTED_TRIGGER_CLASS}>Audio</TabsTrigger>
-                <TabsTrigger value="post" className={SEGMENTED_TRIGGER_CLASS}>Post</TabsTrigger>
+            <SlidingTabsList>
+                <SlidingTabsTrigger value="general">General</SlidingTabsTrigger>
+                <SlidingTabsTrigger value="audio">Audio</SlidingTabsTrigger>
+                <SlidingTabsTrigger value="post">Post</SlidingTabsTrigger>
             </SlidingTabsList>
 
             <TabsContent value="general" className="space-y-4 mt-0 scrollbar-macos">
@@ -74,9 +76,9 @@ export function VoiceCloneConfigForm({ config, onChange }: Props) {
                             </SelectContent>
                         </Select>
                     ) : (
-                        <p className="text-xs text-brand-main-500 py-1">
-                            No voice profiles. Create one in the Voice page.
-                        </p>
+                        <ListEmpty compact icon={AudioLines} title="No voice profiles">
+                            Create a voice profile to use it here.
+                        </ListEmpty>
                     )}
                 </div>
                 <div className="space-y-1.5">
@@ -198,13 +200,11 @@ export function VoiceCloneConfigForm({ config, onChange }: Props) {
                             Normalize volume and apply noise gate to reduce background noise.
                         </p>
                     </div>
-                    <button
-                        type="button"
-                        onClick={() => onChange({ ...config, enhancement: !config.enhancement })}
-                        className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full transition-colors ${config.enhancement ? 'bg-brand-main-50' : 'bg-brand-main-700'}`}
-                    >
-                        <span className={`pointer-events-none inline-block h-4 w-4 transform rounded-full shadow-sm ring-0 transition-transform mt-0.5 ${config.enhancement ? 'translate-x-4 ml-0.5 bg-brand-main-950' : 'translate-x-0.5 bg-white'}`} />
-                    </button>
+                    <Switch
+                        aria-label="Audio Enhancement"
+                        checked={Boolean(config.enhancement)}
+                        onCheckedChange={(enhancement) => onChange({ ...config, enhancement })}
+                    />
                 </div>
 
                 <div className="space-y-1.5">

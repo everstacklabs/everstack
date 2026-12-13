@@ -109,12 +109,18 @@ describe('SandboxSettingsPage', () => {
         state.instance = { ...running, persistent: true, autoStopInterval: undefined }
         render(<SandboxSettingsPage />)
         expect(screen.getByRole('combobox', { name: 'Stop when idle' }).textContent).toContain('Set by its agent')
-        expect(document.body.textContent).toContain('Kept awake by its agent')
+        expect(document.body.textContent).toContain('Uses its agent’s idle policy')
         expect(document.body.textContent).toContain('Its agent decides when it stops.')
         cleanup()
         state.instance = { ...running, persistent: true, autoStopInterval: 30 }
         render(<SandboxSettingsPage />)
         expect(document.body.textContent).toContain('It never stops while its agent is working.')
+        expect(document.body.textContent).toContain('Stops after 30')
+        cleanup()
+        state.instance = { ...running, persistent: true, autoStopInterval: 0, autoStopConfigured: true }
+        render(<SandboxSettingsPage />)
+        expect(document.body.textContent).toContain('Never stops on its own')
+        expect(document.body.textContent).not.toContain('Set by its agent')
     })
 
     it('names the owning agent', () => {

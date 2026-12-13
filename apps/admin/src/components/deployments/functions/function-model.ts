@@ -32,9 +32,9 @@ export function modeOf(kind: FunctionKind): ExecutionMode {
 
 /** The runtimes the sandbox maps (executor/isolated.go mapRuntime), canonical value first. */
 export const RUNTIMES = [
-  { value: 'python3', label: 'Python', aliases: ['python3', 'python'] },
-  { value: 'nodejs20', label: 'Node', aliases: ['nodejs20', 'node20', 'node'] },
-  { value: 'deno', label: 'Deno', aliases: ['deno'] },
+  { value: 'python3', label: 'Python', aliases: ['python3', 'python'], language: 'python', file: 'function.py' },
+  { value: 'nodejs20', label: 'Node', aliases: ['nodejs20', 'node20', 'node'], language: 'javascript', file: 'function.mjs' },
+  { value: 'deno', label: 'Deno', aliases: ['deno'], language: 'typescript', file: 'function.ts' },
 ] as const
 
 export function runtimeOption(runtime: string | undefined) {

@@ -98,7 +98,7 @@ describe('AutomationsView', () => {
         state.webhooks = []
         state.cronError = new Error('boom')
         render(<AutomationsView />)
-        expect(text()).not.toContain('Run on a schedule')
+        expect(text()).not.toContain('No automations')
         expect(text()).toContain('Couldn’t load this sandbox’s cron jobs')
     })
 
@@ -106,8 +106,9 @@ describe('AutomationsView', () => {
         state.crons = []
         state.webhooks = []
         render(<AutomationsView />)
-        expect(text()).toContain('Run on a schedule')
-        expect(text()).toContain('Run when called')
+        expect(text()).toContain('No automations')
+        expect(text()).toContain('Run commands on a schedule')
+        expect(screen.getByRole('button', { name: 'New cron job' })).toBeTruthy()
         fireEvent.click(screen.getByRole('button', { name: 'New webhook' }))
         expect(text()).toContain('webhook dialog open')
     })
@@ -115,7 +116,7 @@ describe('AutomationsView', () => {
     it('keeps an empty kind visible with a way to add one', () => {
         state.webhooks = []
         render(<AutomationsView />)
-        expect(screen.getByRole('region', { name: 'Webhooks' }).textContent).toContain('None yet.')
+        expect(screen.getByRole('region', { name: 'Webhooks' }).textContent).toContain('No webhooks')
         fireEvent.click(screen.getByRole('button', { name: 'New webhook' }))
         expect(text()).toContain('webhook dialog open')
     })

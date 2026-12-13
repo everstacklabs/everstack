@@ -34,6 +34,8 @@ func TestProcessLogReaderIncremental(t *testing.T) {
 
 func TestProcessLogReaderRedactsAcrossReads(t *testing.T) {
 	r := &processLogReader{}
+	out := r.feed([]byte("-----BEGIN " + "PRIVATE KEY-----\nMIIEvQIBADAN"))
+	out += r.feed([]byte("BgkqhkiG9w0BAQEFAASC\n-----END PRIVATE KEY-----\nafter\n"))
 	if strings.Contains(out, "MIIE") {
 		t.Fatalf("key body kept across reads: %q", out)
 	}
