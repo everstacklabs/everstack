@@ -2570,6 +2570,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					// measurement return 0 (under-billing, logged not errored).
 					agentsServer.SetVolumeStore(objectStore, bucket)
 					if vm := agents.NewVolumeUsageMeter(agentsDB, objectStore, bucket, sandboxMgr.EffectiveDiskRateUSD); vm != nil {
+						agentsServer.SetVolumeUsageMeter(vm)
 						go vm.Run(ctx)
 						logger.WithFields("bucket", bucket).Info("sandbox: volume usage meter started")
 					}

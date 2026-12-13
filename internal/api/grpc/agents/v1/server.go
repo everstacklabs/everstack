@@ -111,8 +111,9 @@ type Server struct {
 
 	// volumeStore/volumeBucket back persistent sandbox volumes with object
 	// storage (reuses the sandbox R2 store). nil/empty = metadata-only volumes.
-	volumeStore  storage.ObjectStore
-	volumeBucket string
+	volumeStore      storage.ObjectStore
+	volumeBucket     string
+	volumeUsageMeter *VolumeUsageMeter
 
 	// volumeProvisioner mints per-tenant R2 buckets + bucket-scoped credentials
 	// for everstack-volume mounts (may be nil when R2/CF is unconfigured).

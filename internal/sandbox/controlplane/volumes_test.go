@@ -134,3 +134,13 @@ func (r *fakeVolumeRepo) ListVolumes(_ context.Context, tenantID string) ([]Volu
 func (r *fakeVolumeRepo) DeleteVolume(_ context.Context, _, _ string) error {
 	return nil
 }
+
+func TestVolumeRejectsUnrepresentableCapacity(t *testing.T) {
+	svc := NewVolumeService(&fakeVolumeRepo{}, nil)
+	for _, n := range []int64{-1, 1 << 33, 1<<34 + 1} {
+		_, err := svc.CreateVolume(t.Context(), CreateVolumeRequest{Scope: sandbox.TenantInstanceScope{TenantID: "a"}, Name: "storage", SizeGB: n})
+		if !errors.Is(err, ErrVolumeSizeInvalid) {
+			t.Errorf("size %d should be rejected, got %v", n, err)
+		}
+	}
+}

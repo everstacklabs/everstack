@@ -23,6 +23,12 @@ type sandboxUsageCostBreakdown struct {
 	TotalUSD    float64 `json:"total_usd"`
 }
 
+// EffectiveDiskRateUSD returns the per-GiB-hour storage rate for a tenant,
+// including any tier multiplier, resolved from the same runtime-config pricing
+// source the sandbox meter uses. Returns 0 when pricing is disabled or the
+// manager/db is unavailable. Used by the volume metering sweep so volume
+// storage estimates use the disk rate. Volume measurements are separate
+// from the root-disk allowance and never enter this compute counter.
 func (m *SandboxManager) EffectiveDiskRateUSD(ctx context.Context, tenantID string) float64 {
 	if m == nil {
 		return 0
