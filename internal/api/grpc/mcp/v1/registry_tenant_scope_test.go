@@ -170,3 +170,37 @@ func TestRegistryTenantScopedLookups(t *testing.T) {
 		t.Fatalf("FindServerForToolForTenant(owner) = (%q, %v), want (7, true)", id, ok)
 	}
 }
+
+func TestIdleMCPReleaseAndHydration(t *testing.T) {
+	s, endpoint, mock := victimSetup(t)
+	ctx := context.Background()
+	reg := s.registry
+	active := false
+	reg.SetTenantActiveFn(func(_ context.Context, id string) bool { return id != "tenant-a" || active })
+	if n := reg.ReleaseTenant("tenant-b"); n != 0 || !reg.OwnedBy("tenant-a", "7") {
+		t.Fatal("released a sibling connection")
+	}
+	if n := reg.ReleaseTenant("tenant-a"); n != 1 || reg.OwnedBy("tenant-a", "7") || reg.ReleaseTenant("tenant-a") != 0 {
+		t.Fatal("failed to release the paused tenant exactly once")
+	}
+	if err := s.HydrateRegistryForTenant(ctx, "tenant-a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.Register(ctx, mcp.ServerConfig{ID: "7", Name: "paused", TenantID: "tenant-a", URL: endpoint.URL, TransportType: mcp.TransportStreamableHTTP}); err == nil || endpoint.toolLists.Load() != 0 {
+		t.Fatal("connected to a paused endpoint")
+	}
+	active = true
+	mock.ExpectQuery("FROM mcp_servers").WithArgs("tenant-a").WillReturnRows(
+		sqlmock.NewRows([]string{"id", "name", "url", "transport_type", "auth_type", "auth_config", "headers", "stdio_config", "tenant_id"}).
+			AddRow(7, "server", endpoint.URL, string(mcp.TransportStreamableHTTP), "none", "{}", "{}", "{}", "tenant-a"))
+	if err := s.HydrateRegistryForTenant(ctx, "tenant-a"); err != nil {
+		t.Fatal(err)
+	}
+	if !reg.OwnedBy("tenant-a", "7") || endpoint.toolLists.Load() != 1 {
+		t.Fatal("resume did not restore enabled tools")
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+	reg.ReleaseTenant("tenant-a")
+}

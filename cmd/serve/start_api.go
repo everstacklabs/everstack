@@ -3601,17 +3601,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 	}
 
-	if pausedTenants != nil {
-		var workloads pausedTenantWorkloads
-		if sandboxMgr != nil {
-			workloads = sandboxMgr
-		}
-		var connectors pausedTenantConnectors
-		if channelMgr != nil {
-			connectors = channelMgr
-		}
-	}
-
 	// ─── Storage service (created early so voice + workflows can use it) ──
 	storageServer := storagesvc.CreateServerWithSecurityDeps(ctx, nil, initRes.Primary.RW, storageCredentialStore, nil)
 	managedStorage, err := buildManagedStorageRuntime(
@@ -3729,8 +3718,14 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	}
 
 	// Register MCP Gateway gRPC service (Connect)
+	var managedMCP *mcp.Registry
+	var hydrateMCP func(context.Context, string) error
 	if agentsDB != nil {
 		mcpRegistry := mcp.NewRegistry(nil)
+		if pausedTenants != nil {
+			mcpRegistry.SetTenantActiveFn(pausedTenants.ActiveFn())
+			managedMCP = mcpRegistry
+		}
 		// A stdio MCP server is a child process of this gateway, started
 		// with this process's environment and privileges. On a managed
 		// gateway every tenant shares that process, so tenant-configured
@@ -3777,6 +3772,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		})
 		mcpHealth.Start()
 		mcpServer := mcpsvc.CreateServer(ctx, agentsDB, mcpRegistry, mcpHealth)
+		hydrateMCP = mcpServer.HydrateRegistryForTenant
 		if err := apis.RegisterService(ctx, mcpServer); err != nil {
 			return nil, err
 		}
@@ -3926,6 +3922,28 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		} else {
 			logger.Warn("mcp: inbound server not mounted (no primary DB for API-key auth)")
 		}
+	}
+
+	// Release per-instance connections and caches on every gateway replica.
+	// Saved configuration stays in the DB and is available again on resume.
+	if pausedTenants != nil {
+		var workloads pausedTenantWorkloads
+		if sandboxMgr != nil {
+			workloads = sandboxMgr
+		}
+		var connectors pausedTenantConnectors
+		if channelMgr != nil {
+			connectors = channelMgr
+		}
+		sweeper := newPausedTenantSweeper(pausedTenants, workloads, connectors)
+		sweeper.release = func(id string) {
+			gwServer.ReleaseTenantProviders(id)
+			if managedMCP != nil {
+				managedMCP.ReleaseTenant(id)
+			}
+		}
+		sweeper.hydrate = hydrateMCP
+		sweeper.start(ctx)
 	}
 
 	// Register Events gRPC service (Connect) — gated by audit_logs feature

@@ -48,6 +48,7 @@ const (
 	ReasonOverLimitChoice    = "over_limit_choice"
 	ReasonOverLimitAuto      = "over_limit_auto"
 	ReasonExtraBillingUnpaid = "extra_billing_unpaid"
+	ReasonIdle               = "idle"
 )
 
 // IsOverLimitReason reports whether a pause came from the instance-limit flow.
@@ -95,10 +96,13 @@ func (t Tenant) hostLabel() string {
 // has tens of rows, so the whole table is cheaper to hold than a
 // per-key cache: no query per request, no per-host growth.
 type snapshot struct {
-	byID     map[string]Tenant
-	byLabel  map[string]Tenant
-	byDomain map[string]Tenant
-	loadedAt time.Time
+	byID map[string]Tenant
+	// Older runtime rows can be keyed by the organization. Never stop
+	// those workloads while a sibling instance is still active.
+	pausedOrgs map[string]bool
+	byLabel    map[string]Tenant
+	byDomain   map[string]Tenant
+	loadedAt   time.Time
 }
 
 // Checker answers tenant status and host lookups from an in-memory snapshot
@@ -231,18 +235,26 @@ func (c *Checker) load(ctx context.Context, maxAge time.Duration) (*snapshot, er
 		prev := c.snap.Load()
 		if prev != nil {
 			// Keep serving the last known state; retry after another TTL.
-			c.snap.Store(&snapshot{byID: prev.byID, byLabel: prev.byLabel, byDomain: prev.byDomain, loadedAt: c.now()})
+			previous := *prev
+			previous.loadedAt = c.now()
+			c.snap.Store(&previous)
 		}
 		return prev, err
 	}
 	s := &snapshot{
-		byID:     make(map[string]Tenant, len(rows)),
-		byLabel:  make(map[string]Tenant, len(rows)),
-		byDomain: map[string]Tenant{},
-		loadedAt: c.now(),
+		byID:       make(map[string]Tenant, len(rows)),
+		pausedOrgs: make(map[string]bool),
+		byLabel:    make(map[string]Tenant, len(rows)),
+		byDomain:   map[string]Tenant{},
+		loadedAt:   c.now(),
 	}
 	for _, t := range rows {
 		s.byID[t.InstanceID] = t
+		if org := t.OrganizationID; org != "" {
+			if _, seen := s.pausedOrgs[org]; !seen || t.Active() {
+				s.pausedOrgs[org] = !t.Active()
+			}
+		}
 		if l := t.hostLabel(); l != "" {
 			s.byLabel[l] = t
 		}
@@ -280,14 +292,24 @@ func (c *Checker) Lookup(ctx context.Context, instanceID string) (Tenant, bool, 
 // triggers, schedules and agent turns must stop (tenantlive, managed
 // gateways only).
 func (c *Checker) Active(ctx context.Context, tenantID string) bool {
+	tenantID = strings.TrimSpace(tenantID)
 	if tenantlive.Deleted(tenantID) {
 		return false
 	}
-	t, found, err := c.Lookup(ctx, tenantID)
+	if c == nil || c.db == nil || tenantID == "" {
+		return true
+	}
+	s, err := c.current(ctx, c.ttl)
 	if err != nil {
 		logger.WithFields("tenant_id", tenantID).WithError(err).Warn("tenantstatus: snapshot reload failed; using the last known state")
 	}
-	return !found || t.Active()
+	if s == nil {
+		return true
+	}
+	if t, found := s.byID[tenantID]; found {
+		return t.Active()
+	}
+	return !s.pausedOrgs[tenantID]
 }
 
 // ActiveFn adapts Active to the func type the background loops take.
@@ -295,6 +317,9 @@ func (c *Checker) ActiveFn() func(ctx context.Context, tenantID string) bool {
 	return func(ctx context.Context, tenantID string) bool { return c.Active(ctx, tenantID) }
 }
 
+// ListPaused returns paused instance IDs and the legacy workload keys of
+// organizations whose instances are all paused, from a
+// snapshot no older than the TTL (call Refresh first for a fresh answer).
 func (c *Checker) ListPaused(ctx context.Context) ([]string, error) {
 	if c == nil || c.db == nil {
 		return nil, nil
@@ -307,6 +332,11 @@ func (c *Checker) ListPaused(ctx context.Context) ([]string, error) {
 	for id, t := range s.byID {
 		if !t.Active() {
 			ids = append(ids, id)
+		}
+	}
+	for org, paused := range s.pausedOrgs {
+		if _, instance := s.byID[org]; paused && !instance {
+			ids = append(ids, org)
 		}
 	}
 	sort.Strings(ids)
@@ -488,6 +518,7 @@ type PausedError struct {
 	Reason     string `json:"reason"`
 	Message    string `json:"message"`
 	BillingURL string `json:"billing_url,omitempty"`
+	ResumeURL  string `json:"resume_url,omitempty"`
 }
 
 // BillingURL is the cloud billing page for an org ("" without an app URL).
@@ -498,11 +529,27 @@ func BillingURL(cloudAppURL, orgSlug string) string {
 	return strings.TrimRight(cloudAppURL, "/") + "/" + orgSlug + "/settings/billing"
 }
 
+// WritePaused returns 403 for a plan limit and 503 for a stop or inactivity.
+// Verified browser navigations go to the appropriate recovery page.
 func WritePaused(w http.ResponseWriter, r *http.Request, apiRequest bool, reason, billingURL string) {
 	overLimit := IsOverLimitReason(reason)
 	body := ErrorBody{Error: PausedError{Type: "instance_paused", Code: "instance_paused", BillingURL: billingURL}}
 	status := http.StatusServiceUnavailable
-	if overLimit {
+	if reason == ReasonIdle {
+		// billingURL is supplied only for a verified member on the managed
+		// gateway. Never disclose the org slug on an anonymous refusal.
+		body.Error.BillingURL = ""
+		body.Error.Reason = "idle"
+		body.Error.Message = "This instance was paused due to inactivity. Resume it from your Everstack organization overview."
+		if strings.HasSuffix(billingURL, "/settings/billing") {
+			body.Error.ResumeURL = strings.TrimSuffix(billingURL, "/settings/billing")
+			if !apiRequest && body.Error.ResumeURL != "" {
+				w.Header().Set("Cache-Control", "no-store")
+				http.Redirect(w, r, body.Error.ResumeURL, http.StatusFound)
+				return
+			}
+		}
+	} else if overLimit {
 		status = http.StatusForbidden
 		body.Error.Reason = "over_plan_instance_limit"
 		body.Error.Message = "This instance is paused because your organization is over its plan's instance limit. Resume it, pause another instance, upgrade your plan, or pay for extra instances"
@@ -532,8 +579,7 @@ func WritePaused(w http.ResponseWriter, r *http.Request, apiRequest bool, reason
 // IsAPIRequest reports whether r is an API call rather than a browser
 // navigation (Connect RPC, REST prefixes, JSON or gRPC content types).
 func IsAPIRequest(r *http.Request) bool {
-	p := r.URL.Path
-	if strings.HasPrefix(p, "/everstack.") || strings.HasPrefix(p, "/v1/") || strings.HasPrefix(p, "/api/") {
+	if apiPath(r.URL.Path) {
 		return true
 	}
 	ct := r.Header.Get("Content-Type")
@@ -617,8 +663,19 @@ func ServeAndRecordUse(w http.ResponseWriter, r *http.Request, next http.Handler
 // countsAsUse limits last-use recording to API paths; the console's static
 // assets answer 200 without auth.
 func countsAsUse(r *http.Request) bool {
-	p := r.URL.Path
-	return strings.HasPrefix(p, "/everstack.") || strings.HasPrefix(p, "/v1/") || strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/openai/")
+	if r.Method == http.MethodOptions {
+		return false
+	}
+	switch r.URL.Path {
+	case "/everstack.auth.v1.AuthService/GetAuthMode", "/everstack.auth.v1.AuthService/GetSession", "/api/health", "/v1/health":
+		return false
+	}
+	return apiPath(r.URL.Path)
+}
+
+func apiPath(p string) bool {
+	return strings.HasPrefix(p, "/everstack.") || strings.HasPrefix(p, "/v1/") || strings.HasPrefix(p, "/api/") ||
+		strings.HasPrefix(p, "/openai/") || p == "/mcp" || strings.HasPrefix(p, "/a2a/")
 }
 
 // statusRecorder captures the response status without hiding the

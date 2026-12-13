@@ -102,6 +102,9 @@ type Plan struct {
 	Highlight     bool         `json:"highlight"`
 	SeatLimit     int          `json:"seat_limit"`
 	InstanceLimit int          `json:"instance_limit"`
+	// InstanceIdleDays is the rolling inactivity window for managed instances.
+	// Zero or absent means exempt. Never fall back to Starter for a missing tier.
+	InstanceIdleDays int `json:"instance_idle_days,omitempty"`
 	// Backups are the plan's application-backup caps. Plan fields rather
 	// than usage_limits: license activation rejects unknown hard-cap types.
 	Backups *BackupEntitlements `json:"backups,omitempty"`

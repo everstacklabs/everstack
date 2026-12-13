@@ -113,6 +113,9 @@ func (s *Server) HydrateRegistryForTenant(ctx context.Context, tenantID string) 
 	if tenantID == "" {
 		return errors.New("tenant id is required")
 	}
+	if !s.registry.TenantActive(ctx, tenantID) {
+		return nil
+	}
 
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT id, name, url, transport_type, auth_type, auth_config, headers, stdio_config, tenant_id
