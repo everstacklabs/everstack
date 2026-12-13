@@ -647,7 +647,7 @@ func (s *Server) buildChannelSessionLoop(
 		sandboxCfg:  sandboxConfig,
 		hasAskUser:  hasAskUser,
 		initialState: &agentrt.LoopState{
-			TurnNumber:         int32(len(swt.Turns)),
+			TurnNumber:         swt.LastTurnNumber(),
 			Messages:           messages,
 			PriorSessionTokens: int(swt.Session.TotalTokens),
 		},

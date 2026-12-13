@@ -995,7 +995,7 @@ func (s *Server) buildTrooperLoopInput(
 		spawnConfig: spawnConfig,
 		sandboxCfg:  sandboxConfig,
 		initialState: &agentrt.LoopState{
-			TurnNumber:         int32(len(swt.Turns)),
+			TurnNumber:         swt.LastTurnNumber(),
 			Messages:           messages,
 			PriorSessionTokens: int(swt.Session.TotalTokens),
 		},

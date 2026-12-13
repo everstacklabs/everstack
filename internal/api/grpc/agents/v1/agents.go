@@ -1937,7 +1937,7 @@ func (s *Server) RunTurn(ctx context.Context, req *connect.Request[agentspb.RunT
 	}
 
 	// Check max turns (0 = unlimited)
-	nextTurnNumber := int32(len(swt.Turns)) + 1
+	nextTurnNumber := swt.LastTurnNumber() + 1
 	if agent.MaxTurns > 0 && nextTurnNumber > agent.MaxTurns {
 		// Auto-complete the session when max turns are reached
 		completeCmd := agentscmd.NewCompleteSessionCommand(tenantID, swt.Session.ID, contextkeys.GetUserID(ctx), "")
@@ -2450,7 +2450,7 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 
 	// Check session-level max turns BEFORE auto-wake to avoid waking a sandbox
 	// only to immediately reject the turn.
-	nextStreamTurnNumber := int32(len(swt.Turns)) + 1
+	nextStreamTurnNumber := swt.LastTurnNumber() + 1
 	if agent.MaxTurns > 0 && nextStreamTurnNumber > agent.MaxTurns {
 		completeCmd := agentscmd.NewCompleteSessionCommand(tenantID, swt.Session.ID, "", "")
 		_ = sys.CommandBus.Dispatch(ctx, completeCmd)
@@ -3321,7 +3321,7 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 	config := agentrt.SessionRunnerConfig{
 		LoopConfig: loopConfig,
 		InitialState: &agentrt.LoopState{
-			TurnNumber:         int32(len(swt.Turns)), // so loop's TurnNumber++ gives the correct next turn
+			TurnNumber:         swt.LastTurnNumber(), // so loop's TurnNumber++ gives the correct next turn
 			Messages:           messages,
 			PriorSessionTokens: int(swt.Session.TotalTokens),
 		},

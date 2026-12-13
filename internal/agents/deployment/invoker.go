@@ -214,7 +214,7 @@ func (inv *Invoker) buildHistoryFromTurns(agentCfg *AgentConfig, swt *agentsquer
 	}
 
 	return &sessionHistory{
-		turnNumber:  int32(len(swt.Turns)),
+		turnNumber:  swt.LastTurnNumber(),
 		totalTokens: int(swt.Session.TotalTokens),
 		messages:    messages,
 	}

@@ -532,7 +532,7 @@ func (h *SessionByIDQueryHandler) Handle(ctx context.Context, q query.Query) (in
 		SELECT `+sessionTurnColumns+` FROM agent_session_turns
 		WHERE session_id = $1 ORDER BY created_at ASC, turn_number ASC
 	`, qry.ID); err != nil {
-		logger.WithFields("error", err.Error()).Warn("failed to fetch session turns")
+		return nil, fmt.Errorf("fetch session turns: %w", err)
 	}
 
 	return &SessionWithTurns{Session: session, Turns: turns}, nil
@@ -542,6 +542,16 @@ func (h *SessionByIDQueryHandler) Handle(ctx context.Context, q query.Query) (in
 type SessionWithTurns struct {
 	Session AgentSessionReadModel       `json:"session"`
 	Turns   []AgentSessionTurnReadModel `json:"turns"`
+}
+
+// LastTurnNumber returns the highest ordinal even when some turns arrived
+// late or were never checkpointed. TurnCount describes actual rows only.
+func (s *SessionWithTurns) LastTurnNumber() int32 {
+	var last int32
+	for _, t := range s.Turns {
+		last = max(last, t.TurnNumber)
+	}
+	return last
 }
 
 // ListSessionsQueryHandler handles ListAgentSessions queries.
