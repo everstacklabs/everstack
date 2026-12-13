@@ -59,8 +59,13 @@ func (t *Task) finish(status, message string) {
 	t.FinishedAt = &t.Events[len(t.Events)-1].At
 }
 func (t *Task) active() bool { return t.Status == "running" || t.Status == "cancelling" }
+
+// A model is required for every editing task. An empty model persists an
+// offline test run in both summaries and full transcripts, including on replay.
+func (t Task) TestOnly() bool { return t.Model == "" }
+
 func (t *Task) CanSteer() bool {
-	return t.Status == "running" && len(t.Attempts) < t.MaxAttempts && len(t.Controls) < 12
+	return !t.TestOnly() && t.Status == "running" && len(t.Attempts) < t.MaxAttempts && len(t.Controls) < 12
 }
 
 const taskCols = `project_id,id,base_version,status,model,created_at,finished_at,lease_until,lease_until<=clock_timestamp()`
@@ -185,6 +190,7 @@ func (s *Store) expire(ctx context.Context, tx *sql.Tx) error {
 type Start struct {
 	RequestID, ProjectID, Prompt, Model string
 	BaseVersion, MaxAttempts            int
+	TestOnly                            bool `json:",omitempty"` // keep fingerprints for pre-existing requests stable
 }
 
 // Start returns true exactly once. A retry after a lost response always
@@ -194,7 +200,14 @@ func (s *Store) Start(ctx context.Context, in Start) (Task, bool, error) {
 		in.MaxAttempts = 1
 	}
 	in.Prompt = strings.TrimSpace(in.Prompt)
-	if !requestID.MatchString(in.RequestID) || in.BaseVersion <= 0 || !modelName.MatchString(in.Model) || !validText(in.Model, 160) ||
+	if !requestID.MatchString(in.RequestID) || in.BaseVersion <= 0 {
+		return Task{}, false, invalid("supply a request ID and a saved project version")
+	}
+	if in.TestOnly {
+		if in.Model != "" || in.Prompt != "" || in.MaxAttempts != 1 {
+			return Task{}, false, invalid("test runs take no model or instructions and run exactly once")
+		}
+	} else if !modelName.MatchString(in.Model) || !validText(in.Model, 160) ||
 		in.MaxAttempts < 1 || in.MaxAttempts > 3 || in.Prompt == "" || !validText(in.Prompt, 4000) {
 		return Task{}, false, invalid("supply a request ID, version, model, 1 to 3 attempts and instructions without credentials (4,000 bytes maximum)")
 	}
@@ -309,7 +322,7 @@ func (s *Store) Control(ctx context.Context, in Control) error {
 			t.Guidance = append(t.Guidance, in.Message)
 			t.event("steer", in.Message)
 		case "accept":
-			if t.Status != "passed" || t.Suggested == nil || t.ProposedDigest != in.ProposedDigest {
+			if t.TestOnly() || t.Status != "passed" || t.Suggested == nil || t.ProposedDigest != in.ProposedDigest {
 				return ErrConflict
 			}
 			base, err := s.get(ctx, tx, t.ProjectID, 0)

@@ -40,6 +40,9 @@ const (
 	EventGitCloneFail     EventType = "git.clone.fail"
 
 	// Lifecycle events
+	EventSandboxResized    EventType = "sandbox.resized"
+	EventDesktopStarted    EventType = "sandbox.desktop.started"
+	EventDesktopControl    EventType = "sandbox.desktop.control"
 	EventSandboxStopped    EventType = "sandbox.stopped"
 	EventSandboxRevived    EventType = "sandbox.revived"
 	EventSandboxTerminated EventType = "sandbox.terminated"

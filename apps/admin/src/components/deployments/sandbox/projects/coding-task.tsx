@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Download, FileDiff, History, Play, RefreshCw, Square } from 'lucide-react'
 import { ui } from '@everstack/ui'
-import { SkelRows } from '@everstack/ui/rows'
+import { SkelRows, SlidingTabsList, SlidingTabsTrigger } from '@everstack/ui/rows'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { ListError } from '@/components/layout/shell/list-error'
 import { QUIET_BUTTON } from '@/components/layout/shell/toolbar-controls'
@@ -12,7 +12,8 @@ import { projects, type CodingTask, type Control, type Project, type TaskSummary
 import { ActionError, field, group, heading, note, useProjectAction, type Open } from './controls'
 import { amount, isActive, receipt, totals } from './project-utils'
 
-const { Button } = ui
+const { Button, Tabs } = ui
+const taskKind = (t: TaskSummary) => t.testOnly ? 'Offline tests' : t.model || 'Coding agent'
 const textBox = 'w-full min-w-0 resize-y rounded-md border border-[var(--es-edge-strong)] bg-[var(--es-hover)] px-3 py-2 text-[13px] leading-5 outline-none focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]'
 const opened = (t: TaskSummary) => new Date(t.createdAt).toLocaleString()
 const statusColor = (t: TaskSummary) => t.status === 'passed' || t.status === 'accepted' ? 'text-emerald-500'
@@ -21,30 +22,50 @@ const statusColor = (t: TaskSummary) => t.status === 'passed' || t.status === 'a
 export function StartTask({ project, open, latest, disabled }: {
   project: Project; open: Open; latest?: TaskSummary; disabled: boolean
 }) {
+  const [mode, setMode] = useState('agent')
   const [model, choose] = useState('')
   const [prompt, instruct] = useState('')
   const [limit, attempts] = useState(1)
-  const start = useProjectAction((input: { model: string; prompt: string; limit: number }, id) =>
-    projects.start(project.projectId, project.version, input.model, input.prompt, input.limit, id),
+  const start = useProjectAction((input: { testOnly: true } | { model: string; prompt: string; limit: number }, id) =>
+    'testOnly' in input
+      ? projects.test(project.projectId, project.version, id)
+      : projects.start(project.projectId, project.version, input.model, input.prompt, input.limit, id),
   (task) => open(task.projectId, task.taskId))
   const busy = isActive(latest)
   return (
     <aside className="grid min-w-0 content-start gap-3">
-      <h2 className={heading}>Coding agent</h2>
+      {!disabled && !busy && project.version === project.head ? (
+        <Tabs value={mode} onValueChange={(value) => { setMode(value); start.reset() }}>
+          <SlidingTabsList aria-label="Run a project">
+            <SlidingTabsTrigger value="agent" disabled={start.isPending}>Coding agent</SlidingTabsTrigger>
+            <SlidingTabsTrigger value="test" disabled={start.isPending}>Tests only</SlidingTabsTrigger>
+          </SlidingTabsList>
+        </Tabs>
+      ) : <h2 className={heading}>Project tasks</h2>}
       {latest && (
         <button className="grid min-w-0 gap-1 rounded-md border border-[var(--es-edge)] p-3 text-left hover:bg-[var(--es-hover)]"
           onClick={() => open(project.projectId, latest.taskId)}>
           <span className={group}><History className="size-3.5" aria-hidden />
             {busy ? 'Rejoin task' : 'Last task'}<span className={`ml-auto capitalize ${statusColor(latest)}`}>{latest.status}</span>
           </span>
-          <span className="truncate text-xs text-brand-main-300">v{latest.baseVersion} · {latest.model} · {opened(latest)}</span>
+          <span className="truncate text-xs text-brand-main-300">v{latest.baseVersion} · {taskKind(latest)} · {opened(latest)}</span>
         </button>
       )}
       {project.version !== project.head ? (
         <p className={note}>Open the latest version or save a new version from this source to run a task.</p>
       ) : busy ? (
         <p className={note}>The task keeps running after you leave. Rejoin it to follow progress or cancel.</p>
-      ) : !disabled && (
+      ) : !disabled && (mode === 'test' ? (
+        <>
+          <h2 className={heading}>Run tests on v{project.version}</h2>
+          <code className="min-w-0 wrap-anywhere rounded-md border border-[var(--es-edge)] bg-[var(--es-hover)] p-3 font-mono text-[13px]">{project.runner === 'python' ? 'python3 -B' : 'node'} {project.testPath}</code>
+          <p className={note}>Run the saved test file once in a fresh offline sandbox. Only compute is billed. Your files stay unchanged.</p>
+          <ActionError error={start.error} />
+          <Button size="sm" className="justify-self-start" onClick={() => start.mutate({ testOnly: true })} disabled={start.isPending}>
+            <Play className="size-3.5" aria-hidden />{start.isPending ? 'Starting…' : 'Run tests'}
+          </Button>
+        </>
+      ) : (
         <>
           <label className="grid min-w-0 gap-1.5">Task for v{project.version}
             <textarea className={textBox} rows={4} value={prompt} onChange={(e) => instruct(e.target.value)}
@@ -63,7 +84,7 @@ export function StartTask({ project, open, latest, disabled }: {
             <Play className="size-3.5" aria-hidden />{start.isPending ? 'Starting…' : 'Start task'}
           </Button>
         </>
-      )}
+      ))}
     </aside>
   )
 }
@@ -79,7 +100,7 @@ export function TaskHistory({ scope, projectId, open }: { scope: string; project
   if (!history.data) return <SkelRows count={4} lines={1} label="Loading tasks" flush />
   if (!history.data.tasks.length) return <ListEmpty icon={History} title="No tasks" action={
     <button className={QUIET_BUTTON} onClick={() => open(projectId)}>Open source</button>
-  }>Choose a model and give it a task from the source view.</ListEmpty>
+  }>Run tests or ask a coding agent to edit a saved version from the source view.</ListEmpty>
   return (
     <>
       {history.data.tasks.map((t) => (
@@ -87,7 +108,7 @@ export function TaskHistory({ scope, projectId, open }: { scope: string; project
           className="es-rule-b flex w-full min-w-0 flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 text-left hover:bg-[var(--es-hover)]">
           <span className={`w-24 capitalize ${statusColor(t)}`}>{t.status}</span>
           <span>v{t.baseVersion}</span>
-          <span className="min-w-0 flex-1 basis-40 wrap-anywhere">{t.model}</span>
+          <span className="min-w-0 flex-1 basis-40 wrap-anywhere">{taskKind(t)}</span>
           <span className="font-mono text-xs text-brand-main-300">{t.taskId.slice(0, 8)}</span>
           <span className="text-brand-main-300 tabular-nums">{opened(t)}</span>
         </button>
@@ -101,7 +122,7 @@ export function TaskHistory({ scope, projectId, open }: { scope: string; project
 }
 
 function Receipt({ task }: { task: CodingTask }) {
-  const costs = totals(task.attempts)
+  const costs = totals(task.attempts, task.testOnly)
   const pending = task.attempts.some((a) => a.computeStatus === 'running' || a.computeStatus === 'pending')
 }
 
@@ -144,14 +165,14 @@ export function TaskDetail({ scope, project, taskId, open, canEdit }: {
     <div className="flex min-w-0 flex-wrap items-start gap-6 p-4">
       <div className="grid min-w-0 flex-[2_1_30rem] gap-3">
         <div className={group}>
-          <h2 className={heading}>Task on v{t.baseVersion}</h2>
+          <h2 className={heading}>{t.testOnly ? 'Tests' : 'Task'} on v{t.baseVersion}</h2>
           <span role="status" className={`capitalize ${statusColor(t)}`}>{t.status}</span>
           <button aria-label="Refresh task" className={`${QUIET_BUTTON} ml-auto`} onClick={() => void result.refetch()}><RefreshCw aria-hidden /></button>
           {canEdit && t.status === 'running' && <button className={QUIET_BUTTON} disabled={control.isPending}
             onClick={() => control.mutate({ action: 'cancel' })}><Square aria-hidden />Cancel task</button>}
         </div>
-        <p className="whitespace-pre-wrap wrap-anywhere">{t.prompt}</p>
-        <p className={note}>{t.model} · {t.attempts.length} of {t.maxAttempts} attempts · {opened(t)}</p>
+        {t.prompt && <p className="whitespace-pre-wrap wrap-anywhere">{t.prompt}</p>}
+        <p className={note}>{taskKind(t)} · {!t.testOnly && <>{t.attempts.length} of {t.maxAttempts} attempts · </>}{opened(t)}</p>
         {result.error && <p role="alert" className={note}>Connection lost. Showing the last update while reconnecting.</p>}
         {canEdit && t.canSteer && <div className="flex min-w-0 flex-wrap gap-2">
           <input aria-label="Additional instructions" className={`${field} flex-1 basis-48`} value={message} maxLength={1000}
@@ -160,7 +181,7 @@ export function TaskDetail({ scope, project, taskId, open, canEdit }: {
             disabled={control.isPending || !message.trim()}>Send guidance</Button>
         </div>}
         <ActionError error={control.error} />
-        {t.diff ? (
+        {t.testOnly ? null : t.diff ? (
           <>
             <div className={`${group} justify-between`}>
               <h3 className={heading}>Proposed changes</h3>

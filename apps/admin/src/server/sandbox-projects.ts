@@ -10,7 +10,8 @@ export type TaskSummary = {
   taskId: string
   baseVersion: number
   status: 'running' | 'cancelling' | 'cancelled' | 'interrupted' | 'failed' | 'passed' | 'accepted'
-  model: string
+  model?: string
+  testOnly?: boolean
   createdAt: string
   finishedAt?: string
 }
@@ -31,7 +32,7 @@ export type Attempt = {
   computeSeconds?: number
 }
 export type CodingTask = TaskSummary & {
-  prompt: string
+  prompt?: string
   maxAttempts: number
   events: TaskEvent[]
   attempts: Attempt[]
@@ -73,6 +74,8 @@ export const projects = {
   },
   start: async (projectId: string, baseVersion: number, model: string, prompt: string, maxAttempts: number, requestId: string) =>
     task(await sandboxRPC<unknown, TaskResponse>('StartSandboxCodingTask', { projectId, baseVersion, model, prompt, maxAttempts, requestId })),
+  test: async (projectId: string, baseVersion: number, requestId: string) =>
+    task(await sandboxRPC<unknown, TaskResponse>('StartSandboxCodingTask', { projectId, baseVersion, testOnly: true, requestId })),
   getTask: async (projectId: string, taskId: string, previous?: CodingTask, signal?: AbortSignal) => {
     const prior = previous?.taskId === taskId && previous.projectId === projectId ? previous : undefined
     const data = await sandboxRPC<unknown, TaskResponse>('GetSandboxCodingTask', {

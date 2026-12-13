@@ -137,6 +137,18 @@ When creating a sandbox, you typically choose:
 - optional Tailscale VPN (`tailscaleAuthKey`) for private network access
 - optional storage mounts for S3, R2, GCS, or Azure Blob
 
+## Change the size of a saved sandbox
+
+For an eligible standalone managed sandbox, open **Settings → Size on next start** after sleep or archive. Choose a size offered by the instance, check the estimated rate when available and select **Save size**. Compute stays off until you wake or restore the sandbox. The saved workspace, disk size and charges already recorded stay unchanged.
+
+The gateway requires a verified workspace save and settled billing. Agent-managed machines and active app deployments cannot use this path. If another user wakes or changes the sandbox while you are making a selection, refresh the details before trying again.
+
+API clients can read `resizeRevision` from `GetSandboxInstance` and choose a CPU and memory pair from `ListSandboxMachines`. Pass the revision back as `expectedRevision` on `ResizeSandbox`. For example, a 2 vCPU, 2 GB profile takes `cpuMillicores` of 2000 and `memoryMb` of 2048. Omit `diskMb`.
+
+## Track usage
+
+**Sandboxes → Usage** shows compute windows for a selected UTC month, including completed runs and deleted sandboxes. Sort by cost and export the report to review usage. A running estimate can change until the billing window settles.
+
 ## Snapshots and volumes
 
 **Snapshots** are named, reusable environment templates. Create one from a public image and reference it by name when creating sandboxes. The `everstack-python` and `everstack-node` catalog images include pre-installed LSP servers.
@@ -153,6 +165,8 @@ Read [Functions vs Sandboxes](/getting-started/functions-vs-sandboxes) for the f
 
 ## Next steps
 
+- Use [Projects](/getting-started/sandboxes/projects) to run saved tests or review a coding agent's proposed changes.
+- Use [Computer Use](/getting-started/sandboxes/computer-use) to open a private desktop and take control from automation.
 - Use [Automation](/getting-started/sandboxes/automation) to design cron-driven and webhook-driven workers.
 - Use [Networking](/getting-started/sandboxes/networking) to expose ports, use signed URLs, and understand egress policy.
 - Use [Shell & Files](/getting-started/sandboxes/shell-and-files) to work interactively inside a sandbox.

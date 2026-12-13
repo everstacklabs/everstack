@@ -723,7 +723,7 @@ export function SandboxCreateForm({
               <SwitchRow
                 label="Desktop"
                 on={form.computerUse}
-                meta="browser and desktop automation"
+                meta="open a private desktop in Console and share control with automation"
                 onChange={(computerUse) => setForm({ ...form, computerUse })}
               />
               <Row

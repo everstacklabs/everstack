@@ -11,7 +11,7 @@ import (
 	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 )
 
-func TestResizeSandboxReturnsUnimplementedUntilRuntimeResizeExists(t *testing.T) {
+func TestResizeSandboxRequiresManagedLifecycle(t *testing.T) {
 	t.Parallel()
 
 	mgr := &sandbox.SandboxManager{}
@@ -31,7 +31,7 @@ func TestResizeSandboxReturnsUnimplementedUntilRuntimeResizeExists(t *testing.T)
 		MemoryMb:      2048,
 	}))
 	if connect.CodeOf(err) != connect.CodeUnimplemented {
-		t.Fatalf("expected resize to be unimplemented, got %v", err)
+		t.Fatalf("expected unmanaged resize to be unsupported, got %v", err)
 	}
 }
 

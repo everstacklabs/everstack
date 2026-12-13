@@ -17,6 +17,7 @@ import type { SandboxInstance } from '@/server/sandbox'
 import { replayMask } from '@/lib/replay-privacy'
 import { useActiveInstance } from './sandbox-context'
 import { continuityFacts, workspaceNeedsReview } from './continuity'
+import { SavedSize } from './saved-size'
 import { ContinuityPanel } from './continuity-panel'
 import { isSandboxError, isSandboxRunning, isSandboxStopped } from './lifecycle'
 import { errorSentence, exactTime, keptByAgent, phaseIsBusy, phaseLabel, sandboxPhase, sandboxSpec, sandboxTitle, sizeName, specWords, timeAgo } from './sandbox-model'
@@ -117,6 +118,7 @@ export function ProblemBand({ instance }: { instance: SandboxInstance }) {
 
 function SummaryCard({ instance }: { instance: SandboxInstance }) {
   const { data: catalog } = useSandboxMachines()
+  const canEdit = usePermissions().can('resource:edit')
   const spec = sandboxSpec(instance)
   const size = sizeName(spec, catalog?.sizes ?? [])
   const words = specWords(spec, true)
@@ -150,6 +152,7 @@ function SummaryCard({ instance }: { instance: SandboxInstance }) {
       </div>
       <button type="button" className={SETTINGS_LINK} onClick={copyIds}>Copy IDs for support</button>
       <ContinuityPanel instance={instance} />
+      {canEdit && instance.resizeRevision && <SavedSize instance={instance} sizes={catalog?.sizes ?? []} />}
     </section>
   )
 }

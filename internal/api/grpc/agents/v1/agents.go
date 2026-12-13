@@ -4851,6 +4851,11 @@ func (s *Server) listSandboxInstancesViaRepo(
 func (s *Server) sandboxLifecycleDetail(ctx context.Context, row *sandboxlc.Row, now time.Time) *agentspb.SandboxInstance {
 	pb := lifecycleRowToProto(row)
 	pb.Continuity = s.sandboxContinuity(row)
+	if pb.Continuity.SaveState == "verified" && s.sandboxMgr.SupportsMachineClass(sandbox.LinuxCPUClass) {
+		if _, custom := s.sandboxMgr.MachineSizes(row.TenantID); !custom {
+			_, pb.ResizeRevision = row.SavedMachine()
+		}
+	}
 	if row.BillingStartedAt.Valid {
 		var cfg sandbox.InstanceConfig
 		if err := json.Unmarshal(row.Config, &cfg); err == nil {
@@ -4915,14 +4920,7 @@ func lifecycleRowToProto(row *sandboxlc.Row) *agentspb.SandboxInstance {
 	if row.BillingEndedAt.Valid {
 		pb.BillingEndedAt = timestamppb.New(row.BillingEndedAt.Time)
 	}
-	if len(row.Config) > 0 {
-		var configMap map[string]interface{}
-		if err := json.Unmarshal(row.Config, &configMap); err == nil {
-			if cfg, err := structpb.NewStruct(configMap); err == nil {
-				pb.Config = cfg
-			}
-		}
-	}
+	pb.Config = storedSandboxSettings(row.Config)
 
 	// Daytona-style public surface: clients branch on `state` (label
 	// vocabulary) and the minute intervals; lifecycle_state and the
@@ -5002,6 +5000,7 @@ func (s *Server) GetSandboxInstance(ctx context.Context, req *connect.Request[ag
 		if err == nil && row.ID == inst.ID && row.TenantID == scope.SandboxTenantID() {
 			fromRepo = true
 			detail := s.sandboxLifecycleDetail(ctx, &row, time.Now())
+			applySavedSandboxSettings(pb, detail)
 			pb.AutoStopConfigured = detail.AutoStopConfigured
 			pb.AutoStopInterval, pb.AutoArchiveInterval, pb.AutoDeleteInterval = detail.AutoStopInterval, detail.AutoArchiveInterval, detail.AutoDeleteInterval
 			pb.Labels, pb.ErrorReason, pb.ArchivedAt = detail.Labels, detail.ErrorReason, detail.ArchivedAt
@@ -6035,6 +6034,60 @@ func (s *Server) populateSandboxBillingSnapshot(
 	pb.CurrentComputeCostUsd = cost
 }
 
+// Public config is a selection of settings. Guest environment variables,
+// allocation IDs, restore references and host paths are private to the runner.
+func storedSandboxSettings(data []byte) *structpb.Struct {
+	var stored map[string]any
+	if json.Unmarshal(data, &stored) != nil || stored == nil {
+		return nil
+	}
+	public := make(map[string]any)
+	for _, key := range []string{"machine_class", "image", "cpu_limit", "memory_mb", "disk_mb", "timeout_seconds", "network_mode", "network_block_all", "network_allow_cidrs", "allowed_hosts", "work_dir", "git_repo_url", "git_branch", "git_installation_id", "ssh_enabled", "coding_agent", "computer_use"} {
+		if v, ok := stored[key]; ok {
+			public[key] = v
+		}
+	}
+	if env, ok := stored["env_vars"].(map[string]any); ok {
+		if env["SANDBOX_COMPUTER_USE"] == "1" {
+			public["computer_use"] = true
+		}
+		if env["SANDBOX_NETWORK_BLOCK_ALL"] == "1" {
+			public["network_block_all"] = true
+			if raw, ok := env["SANDBOX_NETWORK_ALLOW_CIDRS"].(string); ok && raw != "" {
+				var cidrs []any
+				for _, cidr := range strings.Split(raw, ",") {
+					cidrs = append(cidrs, cidr)
+				}
+				public["network_allow_cidrs"] = cidrs
+			}
+		}
+	}
+	cfg, _ := structpb.NewStruct(public)
+	return cfg
+}
+
+// A cached instance may predate its name, a completed stop or a resize.
+func applySavedSandboxSettings(pb, detail *agentspb.SandboxInstance) {
+	pb.ResizeRevision = detail.ResizeRevision
+	if detail.Name != "" {
+		pb.Name = detail.Name
+	}
+	if detail.Config == nil {
+		return
+	}
+	if pb.Config == nil {
+		pb.Config = &structpb.Struct{Fields: map[string]*structpb.Value{}}
+	}
+	for key, value := range detail.Config.Fields {
+		pb.Config.Fields[key] = value
+	}
+	for key, alias := range map[string]string{"cpu_limit": "cpuLimit", "memory_mb": "memoryMb", "disk_mb": "diskMb", "computer_use": "computerUse"} {
+		if v := detail.Config.Fields[key]; v != nil {
+			pb.Config.Fields[alias] = v
+		}
+	}
+}
+
 func sandboxInstanceToProto(inst *sandbox.Instance) *agentspb.SandboxInstance {
 	pi := &agentspb.SandboxInstance{
 		Id:                inst.ID,
@@ -6098,6 +6151,10 @@ func sandboxInstanceToProto(inst *sandbox.Instance) *agentspb.SandboxInstance {
 		"networkMode":     string(inst.Config.NetworkMode),
 		"work_dir":        inst.Config.WorkDir,
 		"workDir":         inst.Config.WorkDir,
+	}
+	if inst.Config.EnvVars["SANDBOX_COMPUTER_USE"] == "1" {
+		configMap["computer_use"] = true
+		configMap["computerUse"] = true
 	}
 	if inst.Config.CodingAgent != "" {
 		// Lets "start another like this" carry the picked agent over.
@@ -6179,14 +6236,7 @@ func sandboxInstanceReadModelToProto(rm *agentsquery.SandboxInstanceReadModel) *
 	if rm.ShortCode.Valid {
 		pi.ShortCode = rm.ShortCode.String
 	}
-	if len(rm.Config) > 0 {
-		var configMap map[string]interface{}
-		if err := json.Unmarshal(rm.Config, &configMap); err == nil {
-			if cfg, err := structpb.NewStruct(configMap); err == nil {
-				pi.Config = cfg
-			}
-		}
-	}
+	pi.Config = storedSandboxSettings(rm.Config)
 	return pi
 }
 

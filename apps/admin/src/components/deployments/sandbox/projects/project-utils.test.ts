@@ -37,6 +37,20 @@ describe('Sandbox projects', () => {
     expect(receipt(first)).not.toContain('private')
   })
 
+  it('runs a pinned test without a model, prompt or retry and reports only settled usage', async () => {
+    const attempt = { ...base, modelEstimateUsd: undefined }
+    const task = { ...first, testOnly: true, model: undefined, attempts: [attempt] }
+    const fetch = vi.fn().mockResolvedValue(Response.json(task))
+    vi.stubGlobal('fetch', fetch)
+    const run = await projects.test('project', 1, 'request')
+    expect(run.testOnly).toBe(true)
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ projectId: 'project', baseVersion: 1, requestId: 'request', testOnly: true })
+    expect(JSON.parse(receipt(run))).toMatchObject({ testOnly: true, modelEstimateUsd: 0, estimatedTotalUsd: 0.000037 })
+    expect(receipt(run)).not.toContain('private')
+    expect(totals([{ ...attempt, computeStatus: 'pending' }], true).estimatedTotalUsd).toBeUndefined()
+    expect(totals([{ ...attempt, settledComputeUsd: undefined }], true).estimatedTotalUsd).toBeUndefined()
+  })
+
   it('resumes from the recorded sequence and rejects gaps', async () => {
     const next = { sequence: 2, at: '', kind: 'editing', message: 'Editing' }
     const fetch = vi.fn().mockResolvedValueOnce(Response.json({ ...first, cursor: 2, events: [next] }))

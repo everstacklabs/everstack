@@ -108,6 +108,19 @@ func (s *Store) Run(parent context.Context, t Task, plan Planner, run Runner) {
 	if err != nil {
 		return
 	}
+	if t.TestOnly() {
+		if err := w.change(ctx, func(current *Task) error {
+			if current.Status != "running" || !current.TestOnly() || len(current.Attempts) != 0 {
+				return ErrInterrupted
+			}
+			current.Attempts = []Attempt{{Outcome: "testing", ComputeStatus: "not_started"}}
+			current.event("testing", "Running the saved test entry in a fresh offline sandbox.")
+			return nil
+		}); err == nil {
+			w.test(ctx, run, base.Source, 0, 0)
+		}
+		return
+	}
 	source := base.Source
 	feedback := ""
 	for i := 0; i < t.MaxAttempts; i++ {
@@ -184,46 +197,61 @@ func (s *Store) Run(parent context.Context, t Task, plan Planner, run Runner) {
 			continue
 		}
 		source = next
-		result := run(ctx, source, func(id string) error {
-			return w.change(ctx, func(current *Task) error {
-				a := &current.Attempts[i]
-				a.SandboxID = id
-				a.ComputeStatus = "running"
-				current.event("allocated", "Sandbox allocated.")
-				return nil
-			})
-		})
-		err = w.record(ctx, func(current *Task) error {
-			a := &current.Attempts[i]
-			a.Outcome = result.Outcome
-			a.Output = result.Output
-			a.ComputeStatus = result.ComputeStatus
-			a.FirstCommandMS = result.FirstCommandMS
-			a.WorkloadReadyMS = result.WorkloadReadyMS
-			finished = true
-			switch {
-			case result.ComputeStatus == "cleanup_pending":
-				current.finish("failed", "Sandbox cleanup is unconfirmed. Check its state and billing before retrying.")
-			case current.Status == "cancelling":
-				a.Outcome = "cancelled"
-				current.finish("cancelled", "Task cancelled. Sandbox released.")
-			case ctx.Err() != nil || result.Outcome == "runner_error":
-				current.finish("failed", "Could not complete the offline test. Check runtime availability and limits.")
-			case result.Outcome == "passed" && len(guidance) == len(current.Guidance):
-				current.finish("passed", "Test command passed. Review the diff before saving.")
-			case i+1 == t.MaxAttempts:
-				current.finish("failed", "Test command did not pass within the attempt limit.")
-			default:
-				finished = false
-				feedback = result.Outcome + "\n" + result.Output
-				current.event("retry", "Revising the change using the latest instructions and test result.")
-			}
-			return nil
-		})
-		if err != nil || finished {
+		var retry bool
+		feedback, retry = w.test(ctx, run, source, i, len(guidance))
+		if !retry {
 			return
 		}
 	}
+}
+
+// Both task modes use the same allocation, cancellation, cleanup and receipt
+// path. Only a model edit may loop with feedback from the preceding attempt.
+func (w worker) test(ctx context.Context, run Runner, source Source, i, guidanceCount int) (string, bool) {
+	retry := false
+	var feedback string
+	result := run(ctx, source, func(id string) error {
+		return w.change(ctx, func(current *Task) error {
+			if current.Status != "running" {
+				return ErrInterrupted
+			}
+			a := &current.Attempts[i]
+			a.SandboxID = id
+			a.ComputeStatus = "running"
+			current.event("allocated", "Sandbox allocated.")
+			return nil
+		})
+	})
+	err := w.record(ctx, func(current *Task) error {
+		a := &current.Attempts[i]
+		a.Outcome = result.Outcome
+		a.Output = result.Output
+		a.ComputeStatus = result.ComputeStatus
+		a.FirstCommandMS = result.FirstCommandMS
+		a.WorkloadReadyMS = result.WorkloadReadyMS
+
+		switch {
+		case result.ComputeStatus == "cleanup_pending":
+			current.finish("failed", "Sandbox cleanup is unconfirmed. Check its state and billing before retrying.")
+		case current.Status == "cancelling":
+			a.Outcome = "cancelled"
+			current.finish("cancelled", "Task cancelled. Sandbox released.")
+		case ctx.Err() != nil || result.Outcome == "runner_error":
+			current.finish("failed", "Could not complete the offline test. Check runtime availability and limits.")
+		case result.Outcome == "passed" && current.TestOnly():
+			current.finish("passed", "Tests passed on the saved version.")
+		case result.Outcome == "passed" && guidanceCount == len(current.Guidance):
+			current.finish("passed", "Test command passed. Review the diff before saving.")
+		case i+1 == current.MaxAttempts:
+			current.finish("failed", "Test command did not pass within the attempt limit.")
+		default:
+			retry = true
+			feedback = result.Outcome + "\n" + result.Output
+			current.event("retry", "Revising the change using the latest instructions and test result.")
+		}
+		return nil
+	})
+	return feedback, err == nil && retry
 }
 
 func (w worker) record(ctx context.Context, fn func(*Task) error) error {

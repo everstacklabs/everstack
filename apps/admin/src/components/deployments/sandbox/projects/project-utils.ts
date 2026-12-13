@@ -60,12 +60,13 @@ export function amount(value?: number) {
 
 // A missing cost is never a free attempt. Preserve both parts and their units
 // in the export so a reader can distinguish an estimate from a ledger entry.
-export function totals(attempts: Attempt[]) {
+export function totals(attempts: Attempt[], testOnly = false) {
   let compute: number | undefined = 0
-  let model: number | undefined = attempts.length ? 0 : undefined
+  let model: number | undefined = testOnly || attempts.length ? 0 : undefined
   for (const a of attempts) {
     if (a.computeStatus !== 'not_started') {
     }
+    if (testOnly) continue
     if (a.modelEstimateUsd == null) model = undefined
     else if (model != null) model += a.modelEstimateUsd
   }
@@ -77,7 +78,8 @@ export function receipt(t: CodingTask) {
   const { projectId, taskId, model, baseVersion, createdAt, finishedAt, status, acceptedVersion, proposedDigest } = t
   return JSON.stringify({
     projectId, taskId, model, baseVersion, createdAt, finishedAt, status, acceptedVersion, proposedDigest,
-    ...totals(t.attempts),
+    testOnly: !!t.testOnly,
+    ...totals(t.attempts, t.testOnly),
     attempts: t.attempts.map(({ output: _output, ...rest }) => rest),
   }, null, 2)
 }
