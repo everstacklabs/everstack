@@ -172,7 +172,7 @@ export function ExpirationPicker({
               className={cn(
                 "rounded-sm px-2 py-1.5 text-xs transition-colors",
                 selected
-                  ? "bg-brand-secondary-500/20 text-brand-secondary-100 light:text-brand-secondary-800"
+                  ? "bg-[color:var(--es-vault-choice-bg,color-mix(in_oklab,var(--color-brand-secondary-500)_20%,transparent))] text-[color:var(--es-vault-choice-fg,var(--color-brand-secondary-100))] light:text-[color:var(--es-vault-choice-fg,var(--color-brand-secondary-800))]"
                   : "text-brand-main-200 hover:text-brand-main-50",
               )}
             >

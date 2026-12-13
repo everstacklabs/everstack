@@ -206,12 +206,82 @@ html[data-theme='light'] {
   --es-focus-edge:
     0 0 0 1px color-mix(in srgb, var(--color-brand-main-50) 70%, transparent),
     0 0 0 4px color-mix(in srgb, var(--color-brand-main-50) 12%, transparent);
+  --es-date-range-fill: var(--es-press);
+  --es-date-endpoint-bg: var(--color-brand-main-50);
+  --es-date-endpoint-fg: var(--color-brand-main-950);
+  --es-date-time-focus: var(--es-focus-edge);
+  --es-row-menu-focus: var(--es-focus);
+  --es-info-tip-focus: var(--es-focus);
+
+  --es-vault-profile-border: var(--color-brand-main-200);
+  --es-vault-profile-bg: var(--es-press);
+  --es-vault-profile-mark: var(--color-brand-main-50);
+  --es-vault-choice-bg: var(--color-brand-main-50);
+  --es-vault-choice-fg: var(--color-brand-main-950);
+
+  --es-plan-highlight-border: var(--color-brand-main-200);
+  --es-plan-highlight-bg: var(--es-hover);
+  --es-plan-accent: var(--color-brand-main-50);
+  --es-plan-accent-fg: var(--color-brand-main-950);
+  --es-plan-marker-glow: transparent;
+  --es-plan-divider: var(--es-edge-strong);
+  --es-plan-action-border: var(--color-brand-main-200);
+  --es-plan-action-hover-border: var(--color-brand-main-50);
+  --es-plan-action-muted-fg: var(--color-brand-main-200);
+
+  --es-badge-bg: var(--es-hover);
+  --es-badge-border: var(--es-edge);
+  --es-badge-fg: var(--es-text-idle);
+  --es-badge-hover-bg: var(--es-press);
 }
 html[data-theme='light'] {
   --ring: var(--color-brand-main-400);
   --sidebar-ring: var(--color-brand-main-400);
   --accent: var(--color-brand-main-800);
   --sidebar-accent: var(--color-brand-main-700);
+  --es-badge-fg: var(--color-brand-main-300);
+}
+[data-slot='date-time-day'][data-range-middle] {
+  box-shadow: inset 0 -2px var(--color-brand-main-200);
+}
+[data-slot='date-time-day']:focus-visible > span:first-child {
+  outline: 2px solid var(--es-focus);
+  outline-offset: -2px;
+}
+[data-slot='date-time-day'][aria-pressed='true']:focus-visible > span:first-child {
+  outline-color: var(--es-date-endpoint-fg);
+}
+[data-slot='plan-action']:focus-visible {
+  outline: 2px solid var(--es-focus);
+  outline-offset: 2px;
+}
+[data-slot='plan-action']:disabled:not([data-highlighted]) {
+  opacity: 1;
+  color: var(--es-plan-action-muted-fg);
+}
+[data-slot='plan-action'][data-highlighted]:hover:not(:disabled) {
+  --es-plan-action-bg: var(--color-brand-main-200);
+  filter: none;
+}
+
+/* Only replace the badge defaults that survived the caller's class overrides. */
+:is([data-variant='default'], [data-variant='active'])[data-slot='badge'] {
+  &.border-brand-secondary-500\/35:where(:not(html[data-theme='light'] *)),
+  &.light\:border-brand-secondary-300:where(html[data-theme='light'] *) {
+    border-color: var(--es-badge-border);
+  }
+  &.bg-brand-secondary-500\/15:where(:not(html[data-theme='light'] *)),
+  &.light\:bg-brand-secondary-200:where(html[data-theme='light'] *) {
+    background-color: var(--es-badge-bg);
+  }
+  &.text-brand-secondary-100,
+  &.light\:text-brand-secondary-900:where(html[data-theme='light'] *) {
+    color: var(--es-badge-fg) !important;
+  }
+  &.\[a\&\]\:hover\:bg-brand-secondary-500\/20:where(a:hover:not(html[data-theme='light'] *)),
+  &.light\:\[a\&\]\:hover\:bg-brand-secondary-300:where(html[data-theme='light'] a:hover) {
+    background-color: var(--es-badge-hover-bg);
+  }
 }
 /* Tailwind ring utilities on shared controls (Button's violet ring, Switch
    and radio ring-ring) take the neutral focus colour. */
