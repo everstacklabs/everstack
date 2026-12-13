@@ -58,14 +58,14 @@ export interface Coach {
 const box = (r: Rect, h = r.h): CSSProperties => ({ left: r.x, top: r.y, width: r.w, height: h })
 
 const NODE =
-  'absolute rounded-xl text-left outline-none transition-[box-shadow,background-color,opacity] duration-300 ease-out-strong focus-visible:ring-2 focus-visible:ring-brand-secondary-500/60'
+  'absolute rounded-xl text-left outline-none transition-[box-shadow,background-color,opacity] duration-300 ease-out-strong focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]'
 // Nodes wear the neutral button's face. The control tint is see-through in
 // dark, and wires run under the nodes, so it is painted over the page colour.
 const NODE_SOLID =
   'bg-brand-main-900 bg-[image:linear-gradient(var(--es-control-bg),var(--es-control-bg))] shadow-[var(--es-shadow-button)] hover:bg-[image:linear-gradient(var(--es-hover),var(--es-hover)),linear-gradient(var(--es-control-bg),var(--es-control-bg))]'
 // Not connected yet: a dashed outline, still opaque so no wire shows through.
 const NODE_GHOST =
-  'bg-brand-main-900 outline-dashed outline-[1.5px] -outline-offset-[1.5px] outline-[var(--es-edge-strong)] hover:outline-brand-secondary-500'
+  'bg-brand-main-900 outline-dashed outline-[1.5px] -outline-offset-[1.5px] outline-[var(--es-edge-strong)] hover:outline-brand-main-300'
 
 // The first-visit intro: when each piece arrives, in ms. Callers first, then
 // the gateway, the providers it reaches, what hangs below it, the wires
@@ -176,7 +176,7 @@ function Hot({
       style={{ left: rect.x, top: rect.y, height: rect.h, width: rect.w || undefined, ...delay(intro) }}
       className={cn(
         intro !== undefined && 'ob-pop',
-        'absolute inline-flex items-center gap-1.5 whitespace-nowrap rounded-full pl-1 pr-2.5 text-xs font-medium outline-none transition-[background-color,color,box-shadow,transform] duration-200 ease-out-strong active:scale-[0.97] focus-visible:ring-2 focus-visible:ring-brand-secondary-500/60 motion-reduce:active:scale-100',
+        'absolute inline-flex items-center gap-1.5 whitespace-nowrap rounded-full pl-1 pr-2.5 text-xs font-medium outline-none transition-[background-color,color,box-shadow,transform] duration-200 ease-out-strong active:scale-[0.97] focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] motion-reduce:active:scale-100',
         selected
           ? 'bg-brand-main-50 text-brand-main-950'
           : // The control tint is see-through in dark, and wires run under these pills: paint it over the page colour.
@@ -229,7 +229,7 @@ function StartHere({ rect, below, onOpen }: { rect: Rect; below: boolean; onOpen
       data-ob="start-here"
       onClick={onOpen}
       style={{ left: rect.x, top: below ? rect.y + rect.h + 8 : rect.y - 33 }}
-      className="ob-start absolute z-10 inline-flex h-6 items-center whitespace-nowrap rounded-full bg-brand-main-50 px-2.5 text-xs font-semibold text-brand-main-950 shadow-[var(--es-shadow-floating)] outline-none focus-visible:ring-2 focus-visible:ring-brand-secondary-500/60"
+      className="ob-start absolute z-10 inline-flex h-6 items-center whitespace-nowrap rounded-full bg-brand-main-50 px-2.5 text-xs font-semibold text-brand-main-950 shadow-[var(--es-shadow-floating)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]"
     >
       Start here
       <span

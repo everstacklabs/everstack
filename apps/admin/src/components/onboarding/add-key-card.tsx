@@ -147,14 +147,14 @@ export function AddKeyCard({
       onSubmit={(e) => void submit(e)}
       aria-label="Add your own provider key"
       className={cn(
-        'space-y-3 rounded border border-brand-secondary-500/30 bg-brand-secondary-500/[0.06] px-3.5 py-3 text-xs leading-5',
+        'space-y-3 rounded border border-[var(--es-edge)] bg-[var(--es-control-bg)] px-3.5 py-3 text-xs leading-5',
         className,
       )}
     >
       <div className="flex items-start gap-2">
         <Iconify.Icon
           icon="ph:key-bold"
-          className="mt-0.5 size-3.5 shrink-0 text-brand-secondary-300"
+          className="mt-0.5 size-3.5 shrink-0 text-brand-main-300"
         />
         <p className="font-medium text-brand-main-50">{title}</p>
       </div>
@@ -179,9 +179,9 @@ export function AddKeyCard({
                 onClick={() => setProvider(p.name)}
                 onKeyDown={(e) => onRadioKey(e, i)}
                 className={cn(
-                  'inline-flex items-center gap-1.5 rounded border px-2.5 py-1 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-secondary-400/60',
+                  'inline-flex items-center gap-1.5 rounded border px-2.5 py-1 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]',
                   selected
-                    ? 'border-brand-secondary-500/60 bg-brand-secondary-500/15 text-brand-secondary-100'
+                    ? 'border-[var(--es-edge-strong)] bg-[var(--es-press)] text-brand-main-50'
                     : 'border-brand-main-700 bg-brand-main-900 text-brand-main-200 hover:border-brand-main-500 hover:text-brand-main-50',
                 )}
               >
@@ -194,7 +194,7 @@ export function AddKeyCard({
             <button
               type="button"
               onClick={onOtherProvider}
-              className="rounded px-1 text-[11px] text-brand-main-300 underline-offset-2 transition-colors hover:text-brand-main-100 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-secondary-400/60"
+              className="rounded px-1 text-[11px] text-brand-main-300 underline-offset-2 transition-colors hover:text-brand-main-100 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]"
             >
               Other providers
             </button>
