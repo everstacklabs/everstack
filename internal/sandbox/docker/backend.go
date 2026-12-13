@@ -181,10 +181,16 @@ func (b *DockerBackend) Create(ctx context.Context, id string, config sandbox.In
 		imageName = b.config.ImagePrefix + ":base"
 	}
 
-	// Pull image if needed
-	if b.config.AutoPull {
-		if err := b.ensureImage(ctx, imageName); err != nil {
+	// Inspect once on the common path. Recheck after a pull or local build
+	// so new and cached images use the same startup contract.
+	inspected, _, inspectErr := b.client.ImageInspectWithRaw(ctx, imageName)
+	if inspectErr != nil && b.config.AutoPull {
+		if err := b.pullOrBuild(ctx, imageName); err != nil {
 			return nil, fmt.Errorf("failed to ensure image %s: %w", imageName, err)
+		}
+		inspected, _, inspectErr = b.client.ImageInspectWithRaw(ctx, imageName)
+		if inspectErr != nil {
+			return nil, fmt.Errorf("inspect sandbox image after pull: %w", inspectErr)
 		}
 	}
 
@@ -257,7 +263,6 @@ func (b *DockerBackend) Create(ctx context.Context, id string, config sandbox.In
 
 	containerConfig := &container.Config{
 		Image:      imageName,
-		Cmd:        []string{"sh", "-c", initCmd}, // Create dirs then keep alive
 		WorkingDir: workDir,
 		Env:        envSlice,
 		// Run as UID/GID 1000 to match tmpfs ownership. Without CAP_DAC_OVERRIDE
@@ -265,6 +270,12 @@ func (b *DockerBackend) Create(ctx context.Context, id string, config sandbox.In
 		User:   "1000:1000",
 		Labels: labels,
 	}
+
+	var entrypoint []string
+	if inspected.Config != nil {
+		entrypoint = inspected.Config.Entrypoint
+	}
+	setSandboxInit(containerConfig, entrypoint, initCmd)
 
 	networkMode := "none"
 	switch config.NetworkMode {
@@ -804,17 +815,25 @@ func (b *DockerBackend) Healthy(ctx context.Context) error {
 // known images at startup, eliminating the 10–30s first-pull stall on the
 // first sandbox create.
 func (b *DockerBackend) EnsureImage(ctx context.Context, imageName string) error {
-	return b.ensureImage(ctx, imageName)
-}
-
-func (b *DockerBackend) ensureImage(ctx context.Context, imageName string) error {
-	// 1. Check local
-	_, _, err := b.client.ImageInspectWithRaw(ctx, imageName)
-	if err == nil {
+	if _, _, err := b.client.ImageInspectWithRaw(ctx, imageName); err == nil {
 		return nil
 	}
+	return b.pullOrBuild(ctx, imageName)
+}
 
-	// 2. Try pull from registry
+// Docker appends Cmd to an image ENTRYPOINT. Published sandbox images
+// inherit ["sleep", "infinity"], which would run "sleep infinity sh -c ..."
+// and exit before the first command. Preserve real entrypoints (e.g. Chromium).
+func setSandboxInit(cfg *container.Config, entry []string, script string) {
+	cfg.Cmd = []string{"sh", "-c", script}
+	if len(entry) == 2 && entry[1] == "infinity" && (entry[0] == "sleep" || entry[0] == "/bin/sleep" || entry[0] == "/usr/bin/sleep") {
+		cfg.Entrypoint = []string{"/bin/sh", "-c"}
+		cfg.Cmd = []string{script}
+	}
+}
+
+func (b *DockerBackend) pullOrBuild(ctx context.Context, imageName string) error {
+	// Try the registry before building locally.
 	logger.WithFields("image", imageName).Info("docker_sandbox: pulling image")
 	reader, pullErr := b.client.ImagePull(ctx, imageName, image.PullOptions{})
 	if pullErr == nil {
