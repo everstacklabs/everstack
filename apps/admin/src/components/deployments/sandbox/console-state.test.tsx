@@ -56,7 +56,7 @@ describe('ConsoleState', () => {
       autoStopInterval: 15,
     })} />)
     expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('warm-koi is stopped')
-    expect(text()).toContain('Stopped 3 days ago. Nothing is running, so no compute is billed. Its files are kept.')
+    expect(text()).toContain('Stopped 3 days ago. There is no confirmed copy of /workspace for this run.')
     for (const label of ['Image', 'Size', 'Network', 'Code', 'SSH', 'Auto-stop']) expect(screen.getByText(label)).toBeTruthy()
     expect(text()).toContain('acme/storefront')
     expect(text()).toContain('evs sandbox ssh warm-koi')
@@ -66,8 +66,8 @@ describe('ConsoleState', () => {
     expect(text()).toContain('After 15 min idle')
     expect(text()).toMatch(/Start is available until/)
     const footer = screen.getByRole('contentinfo', { name: 'Sandbox status' })
-    expect(footer.textContent).toContain('files in /workspace are kept')
-    expect(footer.textContent).toContain('no compute billed while stopped')
+    expect(footer.textContent).toContain('Workspace recovery unconfirmed')
+    expect(footer.textContent).toContain('Compute stopped')
     fireEvent.click(screen.getByRole('button', { name: 'Start warm-koi' }))
     expect(revive).toHaveBeenCalledWith('sbx_1', expect.anything())
   })
@@ -80,7 +80,7 @@ describe('ConsoleState', () => {
     expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('warm-koi is sleeping')
     expect(text()).toContain('Went to sleep 1 day ago')
     expect(text()).toContain('After 30 min idle')
-    expect(text()).toContain('no compute billed while sleeping')
+    expect(text()).toContain('Compute stopped')
     fireEvent.click(screen.getByRole('button', { name: 'Wake warm-koi' }))
     expect(revive).toHaveBeenCalledWith('sbx_1', expect.anything())
   })
@@ -103,7 +103,7 @@ describe('ConsoleState', () => {
   it.each([
     ['reviving', 'Starting warm-koi', 'Your shell opens here as soon as the machine is up.', 'Starting'],
     ['pending', 'Starting warm-koi', 'Your shell opens here as soon as the machine is up.', 'Starting'],
-    ['stopping', 'Stopping warm-koi', 'Its files are kept. You can start it again once it has stopped.', 'Stopping'],
+    ['stopping', 'Stopping warm-koi', 'Saving /workspace before stopping. Compute can continue until the machine is released.', 'Stopping'],
   ])('shows %s as a busy state', (lifecycleState, title, detail, word) => {
     render(<ConsoleState loading={false} instance={sandbox({ lifecycleState })} />)
     expect(screen.getByRole('heading', { level: 2 }).textContent).toBe(title)
@@ -115,22 +115,22 @@ describe('ConsoleState', () => {
   it('says why a failed sandbox stopped and offers Recover', () => {
     render(<ConsoleState loading={false} instance={sandbox({ lifecycleState: 'error', errorReason: 'vm_not_found' })} />)
     expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('warm-koi stopped unexpectedly')
-    expect(text()).toContain('Its machine went away. Recover tries to bring it back; Recreate makes a new one from the same settings.')
+    expect(text()).toContain('Its machine went away. Recover tries to bring it back. Recreate makes a new one from the same settings.')
     expect(screen.getByRole('contentinfo', { name: 'Sandbox status' }).textContent).toContain('its machine went away')
     fireEvent.click(screen.getByRole('button', { name: 'Recover' }))
     expect(recover).toHaveBeenCalledWith('sbx_1', expect.anything())
     expect(screen.getByRole('button', { name: 'Recreate' })).toBeTruthy()
   })
 
-  it('offers Start on an archived sandbox, and says why only when its setting did it', () => {
+  it('offers Restore without inventing a save or inferring a reason from dates', () => {
     const { rerender } = render(<ConsoleState loading={false} instance={sandbox({ lifecycleState: 'archived', stoppedAt: iso(-8 * day), archivedAt: iso(-day), autoArchiveAfterDays: 7 })} />)
     expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('warm-koi is archived')
-    expect(text()).toContain('It was archived after 7 days stopped, its auto-archive setting. Its files are kept and Start brings it back.')
+    expect(text()).toContain('There is no confirmed copy of /workspace for this run.')
     rerender(<ConsoleState loading={false} instance={sandbox({ lifecycleState: 'archived', stoppedAt: iso(-2 * day), archivedAt: iso(-day), autoArchiveAfterDays: 7 })} />)
     expect(text()).not.toContain('auto-archive setting')
-    expect(text()).toContain('Its files are kept and Start brings it back.')
-    expect(screen.getByRole('contentinfo', { name: 'Sandbox status' }).textContent).toContain('files kept')
-    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    expect(text()).toContain('Stop reason · Not recorded')
+    expect(screen.getByRole('contentinfo', { name: 'Sandbox status' }).textContent).toContain('No verified save recorded')
+    fireEvent.click(screen.getByRole('button', { name: 'Restore' }))
     expect(revive).toHaveBeenCalledWith('sbx_1', expect.anything())
   })
 

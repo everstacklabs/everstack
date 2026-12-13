@@ -726,6 +726,7 @@ message SandboxInstance {
   // Cost of the most recently completed compute window, when no current
   // window is open. A recorded zero is distinct from missing usage history.
   optional double last_compute_cost_usd = 102;
+  SandboxContinuity continuity = 103;
 }
 
 // SandboxExecution represents a single command execution within a sandbox.
@@ -2897,4 +2898,16 @@ message EstimateSandboxRecoveryCostResponse {
   int64 restored_bytes = 9;
   int64 scanned_bytes = 10; // Internal cost evidence, never customer work charges.
   google.protobuf.Timestamp period_start = 11;
+}
+
+// Evidence for a sleep archive, independent of named filesystem checkpoints.
+// Keys, digests, host paths and internal errors never cross this boundary.
+message SandboxContinuity {
+  string scope = 1; // workspace
+  string save_state = 2; // none, saving, retrying, verified, local, unverified, too_large, restore_failed, unavailable
+  google.protobuf.Timestamp last_verified_at = 3;
+  int64 saved_bytes = 4;
+  int64 limit_bytes = 5;
+  string stop_reason = 6; // idle_timeout, requested, app_policy, or absent for unknown
+  bool durable_storage = 7;
 }

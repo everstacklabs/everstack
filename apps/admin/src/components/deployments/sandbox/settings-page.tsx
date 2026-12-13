@@ -16,6 +16,7 @@ import { usePermissions } from '@/hooks/auth/use-permissions'
 import type { SandboxInstance } from '@/server/sandbox'
 import { replayMask } from '@/lib/replay-privacy'
 import { useActiveInstance } from './sandbox-context'
+import { ContinuityPanel } from './continuity-panel'
 import { isSandboxError, isSandboxRunning, isSandboxStopped } from './lifecycle'
 import { errorSentence, exactTime, keptByAgent, phaseIsBusy, phaseLabel, sandboxPhase, sandboxSpec, sandboxTitle, sizeName, specWords, timeAgo } from './sandbox-model'
 import { ConsoleConfirm } from './console-panel'
@@ -86,7 +87,7 @@ export function ProblemBand({ instance }: { instance: SandboxInstance }) {
       </span>
       <div className="min-w-0 flex-1">
         <p className="text-[13px] font-medium text-brand-main-50">{title}</p>
-        <p className="text-[13px] text-brand-main-300">{errorSentence(instance.errorReason)}{failed ? '' : ' Files in /workspace are kept; anything that was running has ended.'}</p>
+        <p className="text-[13px] text-brand-main-300">{errorSentence(instance.errorReason)}</p>
       </div>
       <Link to="/deployments/sandboxes/$sandboxId/activity" params={{ sandboxId: instance.id }} className={SETTINGS_LINK}>
         See what happened
@@ -146,6 +147,7 @@ function SummaryCard({ instance }: { instance: SandboxInstance }) {
         </p>
       </div>
       <button type="button" className={SETTINGS_LINK} onClick={copyIds}>Copy IDs for support</button>
+      <ContinuityPanel instance={instance} />
     </section>
   )
 }

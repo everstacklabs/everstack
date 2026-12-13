@@ -96,6 +96,15 @@ export interface SandboxInstance {
   currentComputeCostUsd?: number
   /** Last settled run, populated when there is no active billing window. */
   lastComputeCostUsd?: number
+  continuity?: {
+    scope?: string
+    saveState?: string
+    lastVerifiedAt?: string
+    savedBytes?: number | string
+    limitBytes?: number | string
+    stopReason?: string
+    durableStorage?: boolean
+  }
   expiresAt: string
   lastUsedAt?: string
   idleRetentionSecs?: number

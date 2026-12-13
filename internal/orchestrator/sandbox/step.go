@@ -337,6 +337,11 @@ func Step(ctx context.Context, ex Executor, row Row) (Row, error) {
 			// Durable copy in object storage; nothing on local disk.
 			next.WorkspaceSnapshotRef = sqlNullStringEmpty()
 			next.WorkspaceArchiveRef = nullable(workspaceRef)
+			if _, ok := snapshot.WorkspaceReceipt(workspaceRef, snapshot.WorkspaceOwner{
+				TenantID: row.TenantID, SandboxID: row.ID, Incarnation: row.Incarnation, RunID: row.WorkspaceRunID,
+			}); ok {
+				next.WorkspaceVerifiedAt = sql.NullTime{Time: time.Now().UTC(), Valid: true}
+			}
 		case workspaceRef != "":
 			// Legacy local tarball (object storage not configured).
 			next.WorkspaceSnapshotRef = nullable(workspaceRef)

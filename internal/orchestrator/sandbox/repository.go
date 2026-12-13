@@ -77,6 +77,8 @@ type Row struct {
 	ShortCode      sql.NullString `db:"short_code"`
 	// Workspace data refs threaded through stop/archive/revive so the
 	// reconciler-driven lifecycle is data-preserving.
+	SleepReason          sql.NullString `db:"sleep_reason"`
+	WorkspaceVerifiedAt  sql.NullTime   `db:"workspace_verified_at"`
 	WorkspaceSnapshotRef sql.NullString `db:"workspace_snapshot_ref"` // local tarball path written at stop
 	WorkspaceArchiveRef  sql.NullString `db:"workspace_archive_ref"`  // object-storage marker written at archive
 	// Recoverable error state plumbing.
@@ -581,6 +583,8 @@ func (r *Repository) ApplyTransition(ctx context.Context, leaderID string, next 
 		    reconcile_after     = CASE WHEN nxt.state <> $2::text THEN NOW() ELSE $8 END,
 		    workspace_snapshot_ref = $9,
 		    workspace_archive_ref  = $10,
+		    workspace_verified_at = COALESCE($21::timestamptz, si.workspace_verified_at),
+		    sleep_reason = CASE WHEN $2::text = 'running' AND nxt.state <> 'stopping' THEN NULL ELSE si.sleep_reason END,
 		    reconcile_attempts  = 0,
 		    -- Forward progress clears the auto-recovery counter: any
 		    -- successful transition (incl. error→reviving→running) means
@@ -628,7 +632,7 @@ func (r *Repository) ApplyTransition(ctx context.Context, leaderID string, next 
 		next.ReconcileAfter,
 		next.WorkspaceSnapshotRef, next.WorkspaceArchiveRef,
 		leaderID, next.BillingStartedAt, next.Notice, next.OverrideDesired, next.CreateRunner, next.ReviveRunner,
-		next.RevivedCPU, next.RevivedMemoryMB, next.WorkspaceRunID, next.Config,
+		next.RevivedCPU, next.RevivedMemoryMB, next.WorkspaceRunID, next.Config, next.WorkspaceVerifiedAt,
 	).Scan(&committedState)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrLeaseLost
@@ -947,6 +951,10 @@ func (r *Repository) MarkError(ctx context.Context, id, reason, runID string) er
 const setDesiredStateQuery = `
 		UPDATE sandbox_instances
 		SET desired_state = $2::text,
+		    sleep_reason = CASE
+		        WHEN $2::text = 'sleeping' AND desired_state IS DISTINCT FROM 'sleeping'
+		          AND lifecycle_state NOT IN ('sleeping','stopped','archived','stopping') THEN $3::text
+		        ELSE sleep_reason END,
 		    lifecycle_state = CASE
 		        WHEN $2::text = 'sleeping'   AND lifecycle_state = 'running'           THEN 'stopping'
 		        WHEN $2::text = 'archived'   AND lifecycle_state IN ('sleeping','stopped') THEN 'archiving'
@@ -966,7 +974,7 @@ const setDesiredStateQuery = `
 		WHERE id = $1`
 
 func (r *Repository) SetDesiredState(ctx context.Context, id, desired string) error {
-	res, err := r.db.ExecContext(ctx, setDesiredStateQuery, id, desired)
+	res, err := r.db.ExecContext(ctx, setDesiredStateQuery, id, desired, "requested")
 	if err != nil {
 		return fmt.Errorf("SetDesiredState: %w", err)
 	}
@@ -1006,7 +1014,7 @@ func (r *Repository) SetDesiredStateWithLimit(
 		return err
 	}
 
-	res, err := tx.ExecContext(ctx, setDesiredStateQuery, id, desired)
+	res, err := tx.ExecContext(ctx, setDesiredStateQuery, id, desired, "requested")
 	if err != nil {
 		return fmt.Errorf("SetDesiredStateWithLimit: update: %w", err)
 	}

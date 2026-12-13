@@ -40,6 +40,7 @@ vi.mock('./sandbox-row-menu', () => ({
     useSandboxQuestion: () => ({ question: null, ask: vi.fn(), close: vi.fn() }),
 }))
 
+vi.mock('./use-sandbox-billed', () => ({ useSandboxBilled: () => true }))
 import { SandboxSettingsPage } from './settings-page'
 
 const running = {
