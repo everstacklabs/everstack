@@ -238,11 +238,14 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 
 	// Tailscale VPN: inject auth key as env var for sandbox-agent.
 	if tsKey := msg.GetTailscaleAuthKey(); tsKey != "" {
-		if cfg.EnvVars == nil {
-			cfg.EnvVars = make(map[string]string)
+		if err := s.sandboxMgr.ValidateTailscaleAccess(ctx, tenantID); err != nil {
+			if errors.Is(err, sandbox.ErrTailscalePlan) {
+				return nil, connect.NewError(connect.CodePermissionDenied, err)
+			}
 		}
-		cfg.EnvVars["SANDBOX_TAILSCALE_AUTH_KEY"] = tsKey
-		cfg.TailscaleAuthKey = tsKey
+		if err := s.sandboxMgr.StoreTailnetKey(&cfg, tenantID, sessionID, tsKey); err != nil {
+			return nil, connect.NewError(connect.CodeUnavailable, err)
+		}
 	}
 
 	// Storage mounts: serialize to JSON and inject as env var.

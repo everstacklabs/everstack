@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/coder/websocket"
 
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/gorilla/mux"
@@ -212,8 +214,15 @@ func (s *Server) openShellWebSocket(w http.ResponseWriter, r *http.Request, sess
 	// After websocket.Accept hijacks the HTTP connection, r.Context() is
 	// cancelled by the HTTP server (the request is "done" from its perspective).
 	// Use a fresh context for Docker operations so they don't fail immediately.
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
 	defer cancel()
+	peer, _, _ := net.SplitHostPort(r.RemoteAddr)
+	caller := sandbox.ShellCaller{Transport: "websocket", UserID: contextkeys.GetAuthenticatedUserID(ctx), CredentialID: contextkeys.GetAPIKeyID(ctx), PeerIP: peer}
+	if caller.UserID == "" && caller.CredentialID == "" && !contextkeys.HasVerifiedTenantPrincipal(ctx) {
+		// This branch reached the upgrade after verification of the signed key fingerprint.
+		caller.CredentialID = r.URL.Query().Get("fp")
+	}
+	ctx = sandbox.WithShellCaller(ctx, caller)
 
 	// Open a shell session in the sandbox. The ?shell_session=<id>
 	// query param drives client-side single-flight: every connect for

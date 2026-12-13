@@ -2394,6 +2394,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		// by pricing. Self-hosted runtimes keep custom resource sizing because
 		// the customer owns the underlying infrastructure.
 		sandboxMgr.SetManagedMachineProfilesRequired(managedGateway)
+		managedFirecracker := managedGateway && (sandboxMgr.BackendName() == "firecracker" || sandboxMgr.BackendName() == "firecracker-agent")
+		sandboxMgr.SetCloudAuditMetadata(managedFirecracker)
 		if agentsDB != nil {
 			sandboxMgr.SetDB(agentsDB)
 			// Tell firecracker agents which rootfs images are still
@@ -2995,6 +2997,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				logger.WithError(err).Error("gateway: failed to create")
 			} else {
 				gw.Proxy().SetPortDialer(sandboxMgr.PortDialer())
+				if managedGateway && (sandboxMgr.BackendName() == "firecracker" || sandboxMgr.BackendName() == "firecracker-agent") {
+					gw.Proxy().EnableAccessLog()
+				}
 				agentsServer.SetSandboxApps(appService)
 				if appService != nil {
 					go appService.Run(ctx)

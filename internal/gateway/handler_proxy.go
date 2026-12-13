@@ -46,7 +46,8 @@ type ProxyHandler struct {
 	// Nil treats every tenant as active.
 	tenantActiveFn atomic.Pointer[func(ctx context.Context, tenantID string) bool]
 	// traffic, when set, counts every request proxied to a sandbox port.
-	traffic TrafficRecorder
+	traffic      TrafficRecorder
+	recordAccess bool
 }
 
 // TrafficRecorder counts requests proxied to a sandbox's exposed ports.
@@ -59,6 +60,9 @@ type TrafficRecorder interface {
 func (h *ProxyHandler) SetTrafficRecorder(rec TrafficRecorder) {
 	h.traffic = rec
 }
+
+// EnableAccessLog sends per-request metadata through the operational log exporter.
+func (h *ProxyHandler) EnableAccessLog() { h.recordAccess = true }
 
 // NewProxyHandler creates a new reverse proxy handler.
 func NewProxyHandler(lookup PortMappingLookup, transport *TransportPool) *ProxyHandler {
@@ -357,13 +361,28 @@ func (h *ProxyHandler) proxyToBackend(w http.ResponseWriter, r *http.Request, ma
 		return
 	}
 
-	if h.traffic != nil {
+	if h.traffic != nil || h.recordAccess {
+		started := time.Now()
 		sw := &statusWriter{ResponseWriter: w}
 		w = sw
 		defer func() {
+			if h.recordAccess {
+				// Preview URLs, headers and arbitrary HTTP method strings can contain credentials.
+				method := r.Method
+				switch method {
+				case "GET", "HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "CONNECT", "TRACE":
+				default:
+					method = "OTHER"
+				}
+				logger.WithCategory(logger.CategoryOperational).WithLogEvent("sandbox.ingress").SetFields(
+					"tenant_id", mapping.TenantID, "sandbox_id", mapping.SandboxID,
+					"port", mapping.Port, "http_method", method,
+					"http_status", sw.status, "duration_ms", time.Since(started).Milliseconds(),
+				).Info("Sandbox preview request")
+			}
 			// A client that left before the app answered gets a 502 from the
 			// error handler; that is not the app failing, so it isn't counted.
-			if r.Context().Err() != nil && sw.status >= 500 {
+			if h.traffic == nil || (r.Context().Err() != nil && sw.status >= 500) {
 				return
 			}
 			h.traffic.RecordIngress(mapping.TenantID, mapping.SandboxID, mapping.Port, sw.status)
