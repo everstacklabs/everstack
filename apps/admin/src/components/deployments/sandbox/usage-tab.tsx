@@ -15,10 +15,14 @@ import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { costWords } from './sandbox-model'
 import { computeTime, usageCsv } from './usage'
 
-const { Tabs } = ui
+const { Tabs, Tooltip, TooltipProvider } = ui
 const PAGE_SIZE = 50
 const button = `${QUIET_BUTTON} disabled:pointer-events-none disabled:opacity-50`
-const price = (usd: number) => <span className="tabular-nums" title={`$${usd}`}>{costWords(usd)}</span>
+const price = (usd: number) => (
+  <Tooltip content={<span {...replayMask}>${usd}</span>}>
+    <span {...replayMask} className="tabular-nums">{costWords(usd)}</span>
+  </Tooltip>
+)
 const columns: ColumnConfig<SandboxUsageRow>[] = [
   {
     id: 'name', header: 'Sandbox', mobilePrimary: true, sizing: 'fluid', minWidth: 156, sortable: true,
@@ -48,7 +52,7 @@ type Page = { offset: number, revision?: string, asOf?: string }
 export function SandboxUsageTab() {
   const { data: session } = useSession()
   const scope = [window.location.host, session?.user?.organizations?.[0]?.id, session?.user?.user?.id]
-  return <UsageReport key={JSON.stringify(scope)} scope={scope} />
+  return <TooltipProvider><UsageReport key={JSON.stringify(scope)} scope={scope} /></TooltipProvider>
 }
 
 function UsageReport({ scope }: { scope: Array<string | undefined> }) {

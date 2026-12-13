@@ -15,10 +15,13 @@ export function ContinuityPanel({ instance }: { instance: SandboxInstance }) {
   return (
     <div className="min-w-0 basis-full border-t border-[var(--es-edge)] pt-3">
       <dl aria-label="Recovery and compute" className="grid gap-x-5 gap-y-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr))]">
-        {rows.map(([label, value, title]) => value && (
+        {rows.map(([label, value, exact]) => value && (
           <div key={label} className="min-w-0">
             <dt className="text-xs text-brand-main-400">{label}</dt>
-            <dd title={title || undefined} className="mt-1 text-[13px] text-brand-main-100 tabular-nums wrap-anywhere">{value}</dd>
+            <dd className="mt-1 text-[13px] text-brand-main-100 tabular-nums wrap-anywhere">
+              {value}
+              {exact && <span className="mt-0.5 block text-xs text-brand-main-400">{exact}</span>}
+            </dd>
           </div>
         ))}
       </dl>
