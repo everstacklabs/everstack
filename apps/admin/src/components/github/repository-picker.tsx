@@ -372,7 +372,7 @@ export function RepositoryPickerView({
               {missingAccount ?? 'Connect it once to pick from your repositories.'}
             </p>
             <div className="mt-3 flex items-center justify-center gap-2">
-              <a href={CONNECT_GITHUB_HREF} target="_blank" rel="noreferrer" className={POPOVER_BUTTON}>
+              <a {...replayBlock} href={CONNECT_GITHUB_HREF} target="_blank" rel="noreferrer" className={POPOVER_BUTTON}>
                 Connect GitHub
                 <Iconify.Icon aria-hidden icon="lucide:external-link" className="size-3 text-brand-main-400" />
               </a>
@@ -442,7 +442,7 @@ export function RepositoryPickerView({
             <span>
               Private repositories need the Build plan or higher. Public repositories work on every plan.{' '}
               {privateLocked.href && (
-                <a href={privateLocked.href} target="_blank" rel="noreferrer" className="font-medium text-brand-main-100 underline decoration-dashed decoration-[var(--es-edge-strong)] underline-offset-4 hover:text-brand-main-50">
+                <a {...replayBlock} href={privateLocked.href} target="_blank" rel="noreferrer" className="font-medium text-brand-main-100 underline decoration-dashed decoration-[var(--es-edge-strong)] underline-offset-4 hover:text-brand-main-50">
                   See plans
                 </a>
               )}

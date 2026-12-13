@@ -13,7 +13,7 @@ import { SkelRows } from '@everstack/ui/rows'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { ListError } from '@/components/layout/shell/list-error'
 import { RowMenu, RowMenuItem } from '@/components/layout/shell/row-menu'
-import { replayMask } from '@/lib/replay-privacy'
+import { replayBlock, replayMask } from '@/lib/replay-privacy'
 import type { AppStatus, Release } from '@/server/sandbox-app'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { PHRASE, Sep, StatusLine, StatusRight, Strong } from '../status-line'
@@ -64,11 +64,11 @@ function SourceCell({ release, status }: { release: Release; status: StatusName 
       )}
       {(status === 'failed' || status === 'unhealthy') && release.detail && (
         gatewayWasBusy(release) ? (
-          <span title={release.detail} className="shrink-0 text-sm text-brand-main-300">
+          <span {...replayBlock} title={release.detail} className="shrink-0 text-sm text-brand-main-300">
             Gateway busy, try again
           </span>
         ) : (
-          <span title={release.detail} className="min-w-0 truncate text-sm text-danger">
+          <span {...replayBlock} title={release.detail} className="min-w-0 truncate text-sm text-danger">
             {release.detail}
           </span>
         )
@@ -82,7 +82,7 @@ export function ActorName({ actor }: { actor: Actor | undefined }) {
   if (!actor.known) {
     // An id nobody here can be named by: an API key's, or a member who has left.
     return (
-      <span title={actor.name} className="font-mono text-xs text-brand-main-400" {...replayMask}>
+      <span title={actor.name} className="font-mono text-xs text-brand-main-400" {...replayBlock}>
         {actor.name.length > 12 ? `${actor.name.slice(0, 8)}…` : actor.name}
       </span>
     )
@@ -130,7 +130,7 @@ function DeploymentsFooter({
       {app.published && app.url && (
         <>
           <Sep />
-          <a href={app.url} target="_blank" rel="noopener noreferrer" className={PHRASE} {...replayMask}>
+          <a href={app.url} target="_blank" rel="noopener noreferrer" className={PHRASE} {...replayBlock}>
             {host}
           </a>
         </>

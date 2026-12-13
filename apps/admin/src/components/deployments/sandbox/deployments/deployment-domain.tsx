@@ -30,7 +30,7 @@ function hostOf(url: string | undefined): string {
 }
 
 /** One DNS record to add: its type, name and value, each selectable, the value copyable. */
-function DnsRecord({ type, name, value }: { type: string; name: string; value: string }) {
+function DnsRecord({ type, name, value }: { type: 'CNAME' | 'TXT'; name: string; value: string }) {
   const [copied, setCopied] = useState(false)
   return (
     <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 border-t border-[var(--es-edge)] py-2.5 first:border-t-0 first:pt-0 last:pb-0">
@@ -39,7 +39,7 @@ function DnsRecord({ type, name, value }: { type: string; name: string; value: s
       <span className="min-w-0 flex-1 basis-48 break-all font-mono text-xs text-brand-main-100" {...replayMask}>{value}</span>
       <button
         type="button"
-        aria-label={`Copy the ${type} value`}
+        aria-label={type === 'CNAME' ? 'Copy the CNAME value' : 'Copy the TXT value'}
         className={SETTINGS_LINK}
         onClick={() => {
           void navigator.clipboard?.writeText(value)

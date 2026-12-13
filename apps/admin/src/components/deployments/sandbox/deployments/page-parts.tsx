@@ -3,7 +3,7 @@
  * card, a labelled field, a checkbox line, and the row that keeps the
  * page's one action in reach.
  */
-import type { ReactNode } from 'react'
+import { useId, type ReactNode } from 'react'
 import { ui } from '@everstack/ui'
 import { Button } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
@@ -16,9 +16,10 @@ export const FIELD = 'h-8 text-[13px]'
 export const META = 'text-brand-main-400'
 
 export function Section({ title, children }: { title: string; children: ReactNode }) {
+  const headingId = useId()
   return (
-    <section aria-label={title} className="min-w-0">
-      <h2 className="mb-2.5 text-[13px] font-medium text-brand-main-200">{title}</h2>
+    <section aria-labelledby={headingId} className="min-w-0">
+      <h2 id={headingId} className="mb-2.5 text-[13px] font-medium text-brand-main-200">{title}</h2>
       <div className={cn(CARD, 'space-y-4 p-4')}>{children}</div>
     </section>
   )
