@@ -10,6 +10,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync/atomic"
@@ -37,11 +39,18 @@ func TestSandboxPrivateRepoPlan(t *testing.T) {
 func TestSandboxGitRepositoryScopesTenantAndCredentials(t *testing.T) {
 	const token = "ghs_checkout_token"
 	var mints atomic.Int32
-	var wrongRepo, public, missingVisibility, privateHidden atomic.Bool
+	var wrongRepo, public, missingVisibility, privateHidden, sizeLookup atomic.Bool
 	const repo = "acme/source"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/"+repo:
+			if sizeLookup.Load() {
+				if r.Header.Get("Authorization") != "Bearer "+token {
+					t.Error("private repository size lookup must use the scoped credential")
+				}
+				_, _ = w.Write([]byte(`{"full_name":"acme/source","private":true,"size":2048}`))
+				return
+			}
 			if r.Header.Get("Authorization") != "" {
 				t.Error("visibility lookup exposed credentials")
 			}
@@ -51,7 +60,7 @@ func TestSandboxGitRepositoryScopesTenantAndCredentials(t *testing.T) {
 			case missingVisibility.Load():
 				_, _ = w.Write([]byte(`{"full_name":"acme/source"}`))
 			case public.Load():
-				_, _ = w.Write([]byte(`{"full_name":"acme/source","private":false}`))
+				_, _ = w.Write([]byte(`{"full_name":"acme/source","private":false,"size":2048}`))
 			default:
 				_, _ = w.Write([]byte(`{"full_name":"acme/source","private":true}`))
 			}
@@ -174,6 +183,32 @@ func TestSandboxGitRepositoryScopesTenantAndCredentials(t *testing.T) {
 	}
 	t.Run("gateway checkout transfers only the tree", func(t *testing.T) {
 		assertHostGitTransfer(t, access, token)
+	})
+
+	t.Run("Docker size preflight", func(t *testing.T) {
+		t.Setenv("EVS_SANDBOX_GIT_MAX_REPO_MB", "1")
+		m.backend = &gitImportGuardBackend{name: "docker"}
+		m.globalConfig.DataDir = t.TempDir()
+		cfg := SandboxConfig{GitRepoURL: repo, GitInstallationID: 42}
+		sizeLookup.Store(true)
+		expectOwner("org-a")
+		_, _, _, err := m.cloneRepo(gitPlanContext(t.Context(), "inst-a", "basic"), "oversize-private", "inst-a", cfg)
+		if err == nil || !strings.Contains(err.Error(), "repository size (2048 KB) exceeds limit (1024 KB)") {
+			t.Fatalf("private clone did not enforce the size preflight: %v", err)
+		}
+		sizeLookup.Store(false)
+		missingVisibility.Store(false)
+		public.Store(true)
+		expectOwner("org-a")
+		_, _, _, err = m.cloneRepo(gitPlanContext(t.Context(), "inst-a", "free"), "oversize-public", "inst-a", cfg)
+		if err == nil || !strings.Contains(err.Error(), "repository size (2048 KB) exceeds limit (1024 KB)") {
+			t.Fatalf("public clone did not enforce the size preflight: %v", err)
+		}
+		for _, id := range []string{"oversize-private", "oversize-public"} {
+			if _, err := os.Stat(filepath.Join(m.dataDir(), id)); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("size preflight reached clone setup for %s: %v", id, err)
+			}
+		}
 	})
 
 	expectOwner("org-a")

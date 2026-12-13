@@ -43,6 +43,33 @@ func (m *SandboxManager) dataDir() string {
 	return dir
 }
 
+// Bash job control puts the writer and Git's children in their own process
+// group so a size breach stops the active pack download and checkout.
+const gitCloneSizeMonitor = `
+clone_with_size_limit() {
+  local dir=$1 limit=$4 child size
+  set -m
+  clone_repo "$1" "$2" "$3" &
+  child=$!
+  trap 'kill -KILL -- "-$child" 2>/dev/null || true; exit 1' HUP INT TERM
+  while kill -0 "$child" 2>/dev/null; do
+    if size=$(du -sk -- "$dir" 2>/dev/null); then
+      size=${size%%[!0-9]*}
+      if [ "$size" -gt "$limit" ]; then
+        kill -KILL -- "-$child" 2>/dev/null || true
+        wait "$child" 2>/dev/null || true
+        echo "repository exceeded clone size limit" >&2
+        return 1
+      fi
+    fi
+    sleep 0.2
+  done
+  wait "$child"
+  trap - HUP INT TERM
+  set +m
+}
+`
+
 // cloneRepo performs a shallow git clone using a helper Docker container.
 // The clone runs as uid 1000:1000 (the sandbox user) so files have correct ownership.
 // The credential arrives through stdin. Returns the HEAD SHA and on-disk repo size.
@@ -58,11 +85,17 @@ func (m *SandboxManager) cloneRepo(ctx context.Context, sandboxID, tenantID stri
 	if err != nil {
 		return "", "", 0, err
 	}
-	access, err := m.OpenGitHubRepository(ctx, tenantID, config.GitRepoURL, config.GitInstallationID)
+	access, repoInfo, err := m.openGitHubRepository(ctx, tenantID, config.GitRepoURL, config.GitInstallationID, true)
 	if err != nil {
 		return "", "", 0, err
 	}
 	defer access.Close(ctx)
+	maxRepoMB := envInt("EVS_SANDBOX_GIT_MAX_REPO_MB", 500)
+	maxRepoKB := int64(maxRepoMB) * 1024
+	maxRepoBytes := maxRepoKB * 1024
+	if repoInfo != nil && int64(repoInfo.Size) > maxRepoKB {
+		return "", "", 0, fmt.Errorf("repository size (%d KB) exceeds limit (%d KB)", repoInfo.Size, maxRepoKB)
+	}
 
 	// Create a clean host-side clone directory.
 	// Clone retries may reuse the same sandbox ID, so stale partial checkouts
@@ -86,11 +119,12 @@ func (m *SandboxManager) cloneRepo(ctx context.Context, sandboxID, tenantID stri
 	// bind mount retains the source without any stored credentials.
 	cmd := exec.CommandContext(cloneCtx, "docker", "run", "--rm", "-i",
 		"-v", repoHostPath+":/clone",
-		"-u", "1000:1000", DefaultBaseImage,
-		"/bin/sh", "-ec", "IFS= read -r EVS_GIT_HTTP_HEADER\n"+gitNetworking+gitCloneScript+`
+		"-u", "1000:1000", "--entrypoint", "/usr/bin/timeout", DefaultBaseImage,
+		"--kill-after=5s", "4m45s", "/bin/bash", "-ec", "IFS= read -r EVS_GIT_HTTP_HEADER\n"+gitNetworking+gitCloneScript+gitCloneSizeMonitor+`
 cd /tmp
-clone_repo /tmp/repo "$1" "$2"
-tar -C /tmp/repo -cf - . | tar -C /clone -xf -`, "clone", cloneURL, config.GitBranch,
+set -o pipefail
+clone_with_size_limit /tmp/repo "$1" "$2" "$3"
+tar -C /tmp/repo -cf - . | tar -C /clone -xf -`, "clone", cloneURL, config.GitBranch, strconv.FormatInt(maxRepoKB, 10),
 	)
 	header := ""
 	if access != nil {
@@ -127,9 +161,7 @@ tar -C /tmp/repo -cf - . | tar -C /clone -xf -`, "clone", cloneURL, config.GitBr
 		_ = os.RemoveAll(filepath.Join(m.dataDir(), sandboxID))
 		return "", "", 0, fmt.Errorf("failed to measure cloned repo size: %w", sizeErr)
 	}
-	maxRepoMB := envInt("EVS_SANDBOX_GIT_MAX_REPO_MB", 500)
-	maxRepoBytes := int64(maxRepoMB) * 1024 * 1024
-	if maxRepoBytes > 0 && actualSizeBytes > maxRepoBytes {
+	if actualSizeBytes > maxRepoBytes {
 		_ = os.RemoveAll(filepath.Join(m.dataDir(), sandboxID))
 		return "", "", 0, fmt.Errorf("cloned repository size (%d bytes) exceeds hard limit (%d bytes)", actualSizeBytes, maxRepoBytes)
 	}

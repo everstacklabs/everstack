@@ -88,6 +88,18 @@ func (a *App) OpenRepository(ctx context.Context, installationID int64, owner, n
 
 func (r *RepositoryAccess) RepositoryName() string { return r.repo.FullName }
 
+// Repository retrieves metadata using only the scoped checkout credential.
+func (r *RepositoryAccess) Repository(ctx context.Context) (*Repository, error) {
+	var repo Repository
+	if err := r.app.repositoryRequest(ctx, http.MethodGet, "/repos/"+r.repo.FullName, r.token, nil, http.StatusOK, &repo); err != nil {
+		return nil, err
+	}
+	if !strings.EqualFold(repo.FullName, r.repo.FullName) || repo.Size < 0 {
+		return nil, ErrRepositoryAccess
+	}
+	return &repo, nil
+}
+
 func (r *RepositoryAccess) HTTPHeader() string {
 	return "Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+r.token))
 }

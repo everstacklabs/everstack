@@ -69,53 +69,59 @@ func PrivateRepoDeployAllowed(ctx context.Context) bool {
 // before each authenticated fetch. tenantID is the verified sandbox owner from
 // the request or the owner stored with an already authorized background job.
 func (m *SandboxManager) OpenGitHubRepository(ctx context.Context, tenantID, raw string, installationID int64) (*github.RepositoryAccess, error) {
+	access, _, err := m.openGitHubRepository(ctx, tenantID, raw, installationID, false)
+	return access, err
+}
+
+func (m *SandboxManager) openGitHubRepository(ctx context.Context, tenantID, raw string, installationID int64, includeMetadata bool) (*github.RepositoryAccess, *github.Repository, error) {
 	if installationID == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	owner, repo, err := parseGitHubRepoURL(raw)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if tenantID == "" || installationID < 0 {
-		return nil, github.ErrRepositoryAccess
+		return nil, nil, github.ErrRepositoryAccess
 	}
 	key := ""
 	if contextkeys.HasVerifiedTenantPrincipal(ctx) {
 		if contextkeys.GetTenantID(ctx) != tenantID {
-			return nil, github.ErrRepositoryAccess
+			return nil, nil, github.ErrRepositoryAccess
 		}
 		key, err = github.AuthorizedTenantID(ctx, "")
 		if err != nil {
-			return nil, github.ErrRepositoryAccess
+			return nil, nil, github.ErrRepositoryAccess
 		}
 	}
 	if key == "" || key == tenantID {
 		key = m.githubTenantID(ctx, tenantID)
 	}
 	if m.db == nil {
-		return nil, github.ErrRepositoryAccess
+		return nil, nil, github.ErrRepositoryAccess
 	}
 	store := github.NewStore(m.db)
 	installation, err := store.GetInstallationForTenant(ctx, key, installationID)
 	if err != nil || !strings.EqualFold(owner, installation.AccountLogin) {
-		return nil, github.ErrRepositoryAccess
+		return nil, nil, github.ErrRepositoryAccess
 	}
 	app := m.githubApp
 	if app == nil || (installation.AppID != 0 && app.AppID() != installation.AppID) {
 		app, _, err = store.LoadAppClientForTenant(ctx, key)
 		if err != nil || (installation.AppID != 0 && app.AppID() != installation.AppID) {
-			return nil, github.ErrRepositoryAccess
+			return nil, nil, github.ErrRepositoryAccess
 		}
 	}
 	// A linked public repository can be fetched anonymously even when the
 	// tenant cannot use installation credentials.
-	if _, err := app.PublicRepository(ctx, owner, repo); err != nil {
+	info, err := app.PublicRepository(ctx, owner, repo)
+	if err != nil {
 		if errors.Is(err, github.ErrRepositoryNotPublic) {
-			return nil, ErrPrivateRepoPlan
+			return nil, nil, ErrPrivateRepoPlan
 		}
-		return nil, err
+		return nil, nil, err
 	}
-	return nil, nil
+	return nil, info, nil
 }
 
 // ValidateGitImport runs at request admission before either creation path
