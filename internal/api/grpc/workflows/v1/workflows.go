@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"connectrpc.com/connect"
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
@@ -23,9 +25,30 @@ import (
 	"github.com/everstacklabs/everstack/internal/workflows/engine"
 	"github.com/everstacklabs/everstack/internal/workflows/engine/executors"
 	workflowspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/workflows/v1"
+	"github.com/jackc/pgx/v5/pgconn"
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
+
+func workflowSaveError(err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "uq_workflows_tenant_name" {
+		return workflowNameConflict()
+	}
+	logger.WithError(err).Error("failed to save workflow")
+	return connect.NewError(connect.CodeInternal, errors.New("failed to save workflow"))
+}
+
+func workflowNameConflict() error {
+	return connect.NewError(connect.CodeAlreadyExists, errors.New("A workflow with this name already exists. Choose another name."))
+}
+
+func checkWorkflowName(name string) error {
+	if strings.TrimSpace(name) == "" || utf8.RuneCountInString(name) > 255 {
+		return connect.NewError(connect.CodeInvalidArgument, errors.New("Enter a workflow name between 1 and 255 characters."))
+	}
+	return nil
+}
 
 func (s *Server) CreateWorkflow(ctx context.Context, req *connect.Request[workflowspb.CreateWorkflowRequest]) (*connect.Response[workflowspb.CreateWorkflowResponse], error) {
 	sys, err := cqrs.GetSystemFromContext(ctx)
@@ -51,6 +74,21 @@ func (s *Server) CreateWorkflow(ctx context.Context, req *connect.Request[workfl
 		return nil, connect.NewError(connect.CodeResourceExhausted, err)
 	}
 
+	if err := checkWorkflowName(req.Msg.GetName()); err != nil {
+		return nil, err
+	}
+	// Avoid persisting an unprojectable create event for an already taken
+	// name. The unique constraint still resolves concurrent creations.
+	if s.db != nil {
+		var taken bool
+		if err := s.db.GetContext(ctx, &taken, "SELECT EXISTS (SELECT 1 FROM workflows WHERE tenant_id = $1 AND name = $2)", tenantID, req.Msg.GetName()); err != nil {
+			return nil, workflowSaveError(err)
+		}
+		if taken {
+			return nil, workflowNameConflict()
+		}
+	}
+
 	// Serialize nodes, edges, viewport to JSON bytes
 	nodesJSON, _ := json.Marshal(nodesToMaps(req.Msg.GetNodes()))
 	edgesJSON, _ := json.Marshal(edgesToMaps(req.Msg.GetEdges()))
@@ -71,7 +109,7 @@ func (s *Server) CreateWorkflow(ctx context.Context, req *connect.Request[workfl
 	)
 
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, workflowSaveError(err)
 	}
 
 	resp := &workflowspb.CreateWorkflowResponse{
@@ -233,11 +271,8 @@ func (s *Server) UpdateWorkflow(ctx context.Context, req *connect.Request[workfl
 	}
 
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, workflowSaveError(err)
 	}
-
-	// Brief sleep to allow the event bus projection goroutine to complete
-	time.Sleep(100 * time.Millisecond)
 
 	// Re-query the workflow to return the updated version
 	q := workflowsquery.NewGetWorkflowByIDQuery(req.Msg.GetId(), tenantID)
@@ -341,6 +376,9 @@ func (s *Server) SaveWorkflowDraft(ctx context.Context, req *connect.Request[wor
 	argIdx := 1
 
 	if req.Msg.Name != nil {
+		if err := checkWorkflowName(*req.Msg.Name); err != nil {
+			return nil, err
+		}
 		setClauses = append(setClauses, fmt.Sprintf("name = $%d", argIdx))
 		args = append(args, *req.Msg.Name)
 		argIdx++
@@ -350,13 +388,13 @@ func (s *Server) SaveWorkflowDraft(ctx context.Context, req *connect.Request[wor
 		args = append(args, *req.Msg.Description)
 		argIdx++
 	}
-	if len(req.Msg.GetNodes()) > 0 {
+	if req.Msg.GetReplaceGraph() || len(req.Msg.GetNodes()) > 0 {
 		nodesJSON, _ := json.Marshal(nodesToMaps(req.Msg.GetNodes()))
 		setClauses = append(setClauses, fmt.Sprintf("nodes = $%d", argIdx))
 		args = append(args, nodesJSON)
 		argIdx++
 	}
-	if len(req.Msg.GetEdges()) > 0 {
+	if req.Msg.GetReplaceGraph() || len(req.Msg.GetEdges()) > 0 {
 		edgesJSON, _ := json.Marshal(edgesToMaps(req.Msg.GetEdges()))
 		setClauses = append(setClauses, fmt.Sprintf("edges = $%d", argIdx))
 		args = append(args, edgesJSON)
@@ -382,14 +420,18 @@ func (s *Server) SaveWorkflowDraft(ctx context.Context, req *connect.Request[wor
 		argIdx+1,
 	)
 
-	if _, err := s.db.ExecContext(ctx, query, args...); err != nil {
-		logger.WithFields("workflow_id", workflowID, "error", err.Error()).Error("failed to save workflow draft")
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to save draft: %w", err))
+	result, err := s.db.ExecContext(ctx, query, args...)
+	if err != nil {
+		return nil, workflowSaveError(err)
+	}
+
+	if count, err := result.RowsAffected(); err == nil && count == 0 {
+		return nil, connect.NewError(connect.CodeNotFound, errWorkflowNotFound)
 	}
 
 	// Re-query to return updated workflow
 	var rm workflowsquery.WorkflowReadModel
-	err := s.db.GetContext(ctx, &rm,
+	err = s.db.GetContext(ctx, &rm,
 		"SELECT * FROM workflows WHERE id = $1 AND tenant_id = $2",
 		workflowID, tenantID,
 	)
@@ -424,6 +466,9 @@ func (s *Server) PublishWorkflow(ctx context.Context, req *connect.Request[workf
 	if err != nil {
 		if errors.Is(err, errWorkflowNotFound) {
 			return nil, connect.NewError(connect.CodeNotFound, err)
+		}
+		if connect.CodeOf(err) == connect.CodeFailedPrecondition {
+			return nil, err
 		}
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -518,6 +563,10 @@ func (a *connectStreamAdapter) Send(msg *workflowspb.ExecuteWorkflowEvent) error
 }
 
 func (s *Server) executeWorkflowInternal(ctx context.Context, req *connect.Request[workflowspb.ExecuteWorkflowRequest], stream streamSender, triggerType string) error {
+	return s.runGraph(ctx, req, stream, triggerType, nil)
+}
+
+func (s *Server) runGraph(ctx context.Context, req *connect.Request[workflowspb.ExecuteWorkflowRequest], stream streamSender, triggerType string, test *engine.TestOptions) error {
 	if triggerType == "" {
 		triggerType = "manual"
 	}
@@ -538,7 +587,11 @@ func (s *Server) executeWorkflowInternal(ctx context.Context, req *connect.Reque
 	}
 
 	// 2. Build executable graph
-	graph, err := engine.BuildGraph(rm.Nodes, rm.Edges)
+	build := engine.BuildGraph
+	if test != nil && test.StopAfter != "" {
+		build = engine.BuildPartialGraph
+	}
+	graph, err := build(rm.Nodes, rm.Edges)
 	if err != nil {
 		return connect.NewError(connect.CodeInvalidArgument, err)
 	}
@@ -546,6 +599,7 @@ func (s *Server) executeWorkflowInternal(ctx context.Context, req *connect.Reque
 	// 3. Create execution context from request messages
 	ec := engine.NewExecutionContext()
 	ec.Gateway = s.gateway
+	ec.Test = test
 
 	// Generate execution identity
 	executionID, correlationID := workflowRunIdentity(ctx)
@@ -558,13 +612,20 @@ func (s *Server) executeWorkflowInternal(ctx context.Context, req *connect.Reque
 	// Streaming is only enabled when the response node's config has streaming=true.
 	for _, node := range graph.Nodes {
 		if node.Type == "response" {
-			ec.StreamingEnabled = node.GetConfigBool("streaming")
+			ec.StreamingEnabled = node.GetConfigBool("streaming") && node.GetConfigString("template") == ""
 			logger.WithFields(
 				"workflow_id", workflowID,
 				"response_node_id", node.ID,
 				"streaming_enabled", ec.StreamingEnabled,
-				"response_config", fmt.Sprintf("%v", node.Config),
 			).Info("workflow execution: response node streaming config")
+			break
+		}
+	}
+
+	// Never stream an unvalidated answer from a structured agent.
+	for _, node := range graph.Nodes {
+		if node.Agent.Output != nil {
+			ec.StreamingEnabled = false
 			break
 		}
 	}
@@ -584,17 +645,18 @@ func (s *Server) executeWorkflowInternal(ctx context.Context, req *connect.Reque
 		ec.Metadata[k] = v
 	}
 
+	privacy := engine.NewRunPrivacy(graph, ec.Metadata)
 	// 3a. Insert execution record (running) — use a background context so it
 	// doesn't block/fail if the request context is cancelled.
-	if s.db != nil && !workflowRunAlreadyInserted(ctx) {
+	if test == nil && s.db != nil && !workflowRunAlreadyInserted(ctx) {
 		inputJSON, _ := json.Marshal(req.Msg.GetMessages())
-		metadataJSON, _ := json.Marshal(req.Msg.GetMetadata())
-		triggerMetadataJSON, _ := json.Marshal(workflowRunTriggerMetadata(ctx))
+		metadataJSON, _ := json.Marshal(privacy.Metadata(ec.Metadata))
+		triggerMetadataJSON, _ := json.Marshal(privacy.Metadata(workflowRunTriggerMetadata(ctx)))
 		dbCtx, dbCancel := context.WithTimeout(context.Background(), 10*time.Second)
 		_, dbErr := s.db.ExecContext(dbCtx, `INSERT INTO workflow_executions
 			(id, workflow_id, tenant_id, correlation_id, trigger_type, trigger_metadata, status, input_messages, request_metadata, started_at)
 			VALUES ($1, $2, $3, $4, $5, $6, 'running', $7, $8, NOW())`,
-			executionID, workflowID, tenantID, correlationID, triggerType, triggerMetadataJSON, inputJSON, metadataJSON)
+			executionID, workflowID, tenantID, correlationID, triggerType, triggerMetadataJSON, privacy.JSON(inputJSON), metadataJSON)
 		dbCancel()
 		if dbErr != nil {
 			logger.WithFields("execution_id", executionID, "error", dbErr.Error()).
@@ -608,7 +670,11 @@ func (s *Server) executeWorkflowInternal(ctx context.Context, req *connect.Reque
 	firstEvent := true
 
 	ec.OnEvent = func(evt engine.ExecutionEvent) error {
-		collectedEvents = append(collectedEvents, evt)
+		// Keep complete, scrubbed replies in history. Token fragments can
+		// split a credential across events and duplicate a large answer.
+		if test == nil && evt.Type != "chunk" {
+			collectedEvents = append(collectedEvents, evt)
+		}
 
 		protoEvt := &workflowspb.ExecuteWorkflowEvent{
 			Type:         evt.Type,
@@ -671,8 +737,18 @@ func (s *Server) executeWorkflowInternal(ctx context.Context, req *connect.Reque
 	eng.RegisterExecutor(&executors.StateExecutor{Store: stateStore})
 	eng.RegisterExecutor(&executors.NotifyExecutor{Notifier: s.notifier})
 	eng.RegisterExecutor(&executors.IfElseExecutor{})
+	eng.RegisterExecutor(&executors.SetFieldsExecutor{})
+	eng.RegisterExecutor(&executors.ItemsExecutor{})
+	eng.RegisterExecutor(&executors.MergeExecutor{})
+	eng.RegisterExecutor(&executors.SwitchExecutor{})
+	eng.RegisterExecutor(&executors.WaitExecutor{})
+	eng.RegisterExecutor(&executors.StopExecutor{})
+	eng.RegisterExecutor(&executors.WorkspaceExecutor{Actions: s.actions})
+	eng.RegisterExecutor(&executors.MCPToolExecutor{Actions: s.actions})
+	eng.RegisterExecutor(&executors.SubWorkflowExecutor{Runner: s})
 	eng.RegisterExecutor(&executors.ResponseExecutor{})
 	eng.RegisterExecutor(&executors.AgentExecutor{
+		Actions: s.actions, Children: s,
 		ServerCtx:      s.ctx,
 		ToolLoop:       s.toolLoop,
 		MemoryStore:    s.memoryStore,
@@ -703,8 +779,8 @@ func (s *Server) executeWorkflowInternal(ctx context.Context, req *connect.Reque
 	logger.WithFields("workflow_id", workflowID, "tenant_id", tenantID, "execution_id", executionID).
 		Info("executing workflow")
 
-	execErr := eng.Execute(ctx, graph, ec)
-	if shouldFlushPendingWorkflowState(ctx, execErr) {
+	execErr := eng.Execute(withChildScope(ctx), graph, ec)
+	if test == nil && !ec.RecoveredError && shouldFlushPendingWorkflowState(ctx, execErr) {
 		for key, value := range ec.PendingStateWrites {
 			if err := stateStore.Put(ctx, tenantID, workflowID, key, value); err != nil {
 				execErr = fmt.Errorf("commit workflow state: %w", err)
@@ -718,17 +794,20 @@ func (s *Server) executeWorkflowInternal(ctx context.Context, req *connect.Reque
 	// background context so it does NOT block the handler from returning.
 	// Blocking here keeps the stream open, which leaves the frontend's
 	// isExecuting stuck at true.
-	if s.db != nil {
+	if test == nil && s.db != nil {
 		finalStatus := "completed"
 		var errorMsg string
 		if execErr != nil {
 			finalStatus = "failed"
-			errorMsg = execErr.Error()
+			errorMsg = privacy.Text(execErr.Error())
 		}
 
-		outputContent := ec.LastAssistantContent()
+		outputContent := privacy.Text(ec.LastAssistantContent())
 		resolvedModel := ec.ResolvedModel
 		resolvedProvider := ec.ResolvedProvider
+		if ec.ServedModel != "" {
+			resolvedModel, resolvedProvider = ec.ServedModel, ec.ServedProvider
+		}
 
 		var promptTokens, completionTokens, totalTokens int32
 		if ec.Response != nil {
@@ -739,6 +818,7 @@ func (s *Server) executeWorkflowInternal(ctx context.Context, req *connect.Reque
 
 		nodeTimingsJSON, _ := json.Marshal(ec.NodeTimings)
 		ledgerJSON, _ := ec.Ledger.MarshalJSON()
+		ledgerJSON = privacy.JSON(ledgerJSON)
 
 		type eventRecord struct {
 			Type         string            `json:"type"`
@@ -766,6 +846,7 @@ func (s *Server) executeWorkflowInternal(ctx context.Context, req *connect.Reque
 			})
 		}
 		eventsJSON, _ := json.Marshal(eventRecords)
+		eventsJSON = privacy.JSON(eventsJSON)
 
 		updateExecution := func() {
 			dbCtx, dbCancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -794,7 +875,7 @@ func (s *Server) executeWorkflowInternal(ctx context.Context, req *connect.Reque
 	}
 
 	if execErr != nil {
-		logger.WithFields("workflow_id", workflowID, "execution_id", executionID, "error", execErr.Error()).
+		logger.WithFields("workflow_id", workflowID, "execution_id", executionID, "error", privacy.Text(execErr.Error())).
 			Error("workflow execution failed")
 		return connect.NewError(connect.CodeInternal, execErr)
 	}
@@ -927,11 +1008,7 @@ func (s *Server) ListWorkflowExecutions(ctx context.Context, req *connect.Reques
 			}
 		}
 
-		// Parse request metadata
-		var meta map[string]string
-		if json.Unmarshal(row.RequestMetadata, &meta) == nil {
-			exec.RequestMetadata = meta
-		}
+		protectExecutionHistory(exec, row.RequestMetadata)
 
 		// Don't include events_json in list (too large); only in GetWorkflowExecution
 		executions = append(executions, exec)
@@ -1046,12 +1123,6 @@ func (s *Server) GetWorkflowExecution(ctx context.Context, req *connect.Request[
 		}
 	}
 
-	// Parse request metadata
-	var meta map[string]string
-	if json.Unmarshal(row.RequestMetadata, &meta) == nil {
-		exec.RequestMetadata = meta
-	}
-
 	// Include raw events JSON for replay
 	if len(row.Events) > 0 {
 		exec.EventsJson = string(row.Events)
@@ -1062,6 +1133,7 @@ func (s *Server) GetWorkflowExecution(ctx context.Context, req *connect.Request[
 		exec.LedgerJson = string(row.Ledger)
 	}
 
+	protectExecutionHistory(exec, row.RequestMetadata)
 	return connect.NewResponse(&workflowspb.GetWorkflowExecutionResponse{
 		Execution: exec,
 	}), nil
@@ -1131,11 +1203,33 @@ func (s *Server) replayWorkflowExecutionInternal(ctx context.Context, req *conne
 			TenantId:   tenantID,
 			WorkflowId: row.WorkflowID,
 			Messages:   msgs,
-			Metadata:   meta,
+			Metadata:   engine.NewRunPrivacy(nil, meta).Metadata(meta),
 		},
 	}
 
 	return s.executeWorkflowInternal(ctx, execReq, stream, "replay")
+}
+
+// Filter legacy rows too. A reader may access historical runs that predate
+// credential filtering. Never replay a stored Authorization header.
+func protectExecutionHistory(exec *workflowspb.WorkflowExecution, metadata []byte) {
+	var original map[string]string
+	if err := json.Unmarshal(metadata, &original); err != nil {
+		original = nil
+	}
+	filter := engine.NewRunPrivacy(nil, original)
+	exec.RequestMetadata = filter.Metadata(original)
+	exec.OutputContent = filter.Text(exec.OutputContent)
+	exec.ErrorMessage = filter.Text(exec.ErrorMessage)
+	for _, msg := range exec.InputMessages {
+		msg.Content = filter.Text(msg.Content)
+	}
+	if exec.LedgerJson != "" {
+		exec.LedgerJson = string(filter.JSON([]byte(exec.LedgerJson)))
+	}
+	if exec.EventsJson != "" {
+		exec.EventsJson = string(filter.JSON([]byte(exec.EventsJson)))
+	}
 }
 
 // Helper functions
@@ -1203,9 +1297,10 @@ func readModelToProto(rm *workflowsquery.WorkflowReadModel) *workflowspb.Workflo
 		var vp map[string]interface{}
 		if err := json.Unmarshal(rm.Viewport, &vp); err == nil {
 			wf.Viewport = &workflowspb.WorkflowViewport{
-				X:    getFloatField(vp, "x"),
-				Y:    getFloatField(vp, "y"),
-				Zoom: getFloatField(vp, "zoom"),
+				X:          getFloatField(vp, "x"),
+				Y:          getFloatField(vp, "y"),
+				Zoom:       getFloatField(vp, "zoom"),
+				NodeDesign: getStringField(vp, "nodeDesign"),
 			}
 		}
 	}
@@ -1251,11 +1346,12 @@ func edgesToMaps(edges []*workflowspb.WorkflowEdge) []map[string]interface{} {
 }
 
 func viewportToMap(vp *workflowspb.WorkflowViewport) map[string]interface{} {
-	return map[string]interface{}{
-		"x":    vp.GetX(),
-		"y":    vp.GetY(),
-		"zoom": vp.GetZoom(),
+	viewport := map[string]interface{}{"x": vp.GetX(), "y": vp.GetY(), "zoom": vp.GetZoom()}
+	switch vp.GetNodeDesign() {
+	case "flow", "cards", "compact":
+		viewport["nodeDesign"] = vp.GetNodeDesign()
 	}
+	return viewport
 }
 
 func getStringField(m map[string]interface{}, key string) string {
@@ -1594,9 +1690,10 @@ func reconstructWorkflowFromEvents(events []workflowsquery.WorkflowVersionEntryR
 			var vp map[string]interface{}
 			if json.Unmarshal(vpData, &vp) == nil {
 				wf.Viewport = &workflowspb.WorkflowViewport{
-					X:    getFloatField(vp, "x"),
-					Y:    getFloatField(vp, "y"),
-					Zoom: getFloatField(vp, "zoom"),
+					X:          getFloatField(vp, "x"),
+					Y:          getFloatField(vp, "y"),
+					Zoom:       getFloatField(vp, "zoom"),
+					NodeDesign: getStringField(vp, "nodeDesign"),
 				}
 			}
 		}
@@ -1790,9 +1887,10 @@ func snapshotRowToProto(workflowID, tenantID string, version int32, name string,
 		var vp map[string]interface{}
 		if err := json.Unmarshal(viewport, &vp); err == nil {
 			wf.Viewport = &workflowspb.WorkflowViewport{
-				X:    getFloatField(vp, "x"),
-				Y:    getFloatField(vp, "y"),
-				Zoom: getFloatField(vp, "zoom"),
+				X:          getFloatField(vp, "x"),
+				Y:          getFloatField(vp, "y"),
+				Zoom:       getFloatField(vp, "zoom"),
+				NodeDesign: getStringField(vp, "nodeDesign"),
 			}
 		}
 	}

@@ -26,6 +26,25 @@ func (e *ResponseExecutor) Execute(ctx context.Context, node *engine.GraphNode, 
 	output := map[string]interface{}{
 		"streaming": ec.StreamingEnabled,
 	}
+	if template := node.GetConfigString("template"); template != "" {
+		value, err := ec.MapValue(template, nil)
+		if err != nil {
+			return fail("response template: %w", err)
+		}
+		content := engine.Text(value)
+		if len(content) > maxDataBytes {
+			return fail("response template exceeds 1 MiB")
+		}
+		previous := ec.Response
+		setAutomationResponse(ec, content)
+		if previous != nil {
+			ec.Response.Model = previous.Model
+			ec.Response.Usage = previous.Usage
+		}
+		output["content"] = content
+		ec.SetNodeData("content_length", fmt.Sprint(len(content)))
+		return engine.NodeResult{Output: output}
+	}
 
 	// Check for audio output from upstream nodes (TTS, VoiceClone).
 	if audioB64 := resolveAudioVariable(ec); audioB64 != "" {
@@ -45,14 +64,14 @@ func (e *ResponseExecutor) Execute(ctx context.Context, node *engine.GraphNode, 
 		return engine.NodeResult{NextHandle: "", Output: output}
 	}
 
-	if ec.Response == nil && !ec.StreamingEnabled {
+	if ec.Response == nil {
 		// A workflow made only of code steps has no model answer. Its result
 		// is the last function's output, so return that instead of failing.
 		if text, ok := ec.Variables["function_result_text"].(string); ok {
 			setFunctionResponse(ec, text)
 		}
 	}
-	if ec.Response == nil && !ec.StreamingEnabled {
+	if ec.Response == nil {
 		// An automation (fetch, compare, notify) has no model answer either.
 		// Its result is a summary of the steps that ran. Gate on what ran,
 		// not on the graph, so a branch that skipped the model still ends
@@ -112,6 +131,7 @@ func setFunctionResponse(ec *engine.ExecutionContext, text string) {
 // automationNodeTypes are steps that do real work without producing a model
 // answer. A run whose only work was these still has a result.
 var automationNodeTypes = map[string]bool{
+	"setFields": true, "items": true, "merge": true, "webhook": true, "mcpTool": true, "subWorkflow": true, "workspace": true,
 	"httpRequest": true,
 	"state":       true,
 	"notify":      true,

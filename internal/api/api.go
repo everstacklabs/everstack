@@ -27,6 +27,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/api/internalauth"
 	apilic "github.com/everstacklabs/everstack/internal/api/policy"
 	"github.com/everstacklabs/everstack/internal/api/service/registry"
+	"github.com/everstacklabs/everstack/internal/api/workflowactions"
 	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	rtconfig "github.com/everstacklabs/everstack/internal/domain/runtime_config"
@@ -52,6 +53,7 @@ type API struct {
 	router          *mux.Router
 	hostHeaders     []string
 	connectServices map[string][]string
+	workflowActions workflowactions.Registry
 	grpcGateway     http.Handler
 	grpcGatewayMux  *runtime.ServeMux
 	grpcEndpoint    string
@@ -72,6 +74,8 @@ func (a *API) ListGrpcServices() []string {
 	sort.Strings(services)
 	return services
 }
+
+func (a *API) WorkflowActions() *workflowactions.Registry { return &a.workflowActions }
 
 func (a *API) ListGrpcMethods() []string {
 	methods := make([]string, 0)
@@ -394,6 +398,7 @@ func (a *API) registerConnectServer(service grpcserver.ConnectServer) {
 		connect.WithCompressMinBytes(compressMinBytes),
 	}
 	prefix, handler := service.RegisterConnectServer(handlerOpts...)
+	a.workflowActions.Register(prefix, service.FileDescriptor(), handler)
 	methods := service.FileDescriptor().Services().Get(0).Methods()
 	methodNames := make([]string, methods.Len())
 	for i := 0; i < methods.Len(); i++ {

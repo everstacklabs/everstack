@@ -18,6 +18,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/query"
 	workflowsquery "github.com/everstacklabs/everstack/internal/query/handlers/workflows"
 	"github.com/everstacklabs/everstack/internal/workflows/engine"
+	"github.com/everstacklabs/everstack/internal/workflows/engine/executors"
 	workflowspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/workflows/v1"
 	"github.com/google/uuid"
 )
@@ -169,14 +170,15 @@ func (s *Server) StartWorkflowRun(ctx context.Context, params RunWorkflowParams)
 	if err != nil {
 		return "", fmt.Errorf("encode workflow input: %w", err)
 	}
-	triggerMetadataJSON, err := json.Marshal(params.TriggerMetadata)
+	privacy := engine.NewRunPrivacy(nil, params.TriggerMetadata)
+	triggerMetadataJSON, err := json.Marshal(privacy.Metadata(params.TriggerMetadata))
 	if err != nil {
 		return "", fmt.Errorf("encode trigger metadata: %w", err)
 	}
 	if _, err := s.db.ExecContext(ctx, `INSERT INTO workflow_executions
 		(id, workflow_id, tenant_id, correlation_id, trigger_type, trigger_metadata, status, input_messages, request_metadata, started_at)
 		VALUES ($1, $2, $3, $4, $5, $6, 'running', $7, '{}'::jsonb, NOW())`,
-		executionID, params.WorkflowID, params.TenantID, correlationID, params.TriggerType, triggerMetadataJSON, inputJSON); err != nil {
+		executionID, params.WorkflowID, params.TenantID, correlationID, params.TriggerType, triggerMetadataJSON, privacy.JSON(inputJSON)); err != nil {
 		return "", fmt.Errorf("insert workflow execution: %w", err)
 	}
 
@@ -388,6 +390,13 @@ func (s *Server) publishWorkflowForTenant(ctx context.Context, tenantID, workflo
 			return 0, errWorkflowNotFound
 		}
 		return 0, fmt.Errorf("read workflow for publish: %w", err)
+	}
+	graph, err := engine.BuildGraph(workflow.Nodes, workflow.Edges)
+	if err == nil {
+		err = executors.ValidateForPublish(graph)
+	}
+	if err != nil {
+		return 0, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("workflow is not ready to publish: %w", err))
 	}
 	version := workflow.Version + 1
 	if _, err := tx.ExecContext(ctx, `UPDATE workflows SET version = $1, enabled = true, updated_at = NOW()

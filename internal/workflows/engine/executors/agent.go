@@ -13,6 +13,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/functions/toolloop"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
+	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/fastpath"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/memory"
 	"github.com/everstacklabs/everstack/internal/query"
@@ -38,6 +39,8 @@ import (
 //
 // Handles: "out" on success. Returns an error on execution failure.
 type AgentExecutor struct {
+	Actions   ActionCaller
+	Children  ChildRunner
 	ServerCtx context.Context       // Server context with CQRS system
 	ToolLoop  *toolloop.LoopManager // Tool loop manager
 
@@ -61,6 +64,11 @@ func (e *AgentExecutor) Execute(ctx context.Context, node *engine.GraphNode, ec 
 	tenantID := contextkeys.GetTenantID(ctx)
 	spanCtx, span := telemetry.StartGatewaySpan(ctx, "studio.agent.execute", telemetry.WithTenantID(tenantID))
 	ctx = spanCtx
+	if ec.Test != nil {
+		// A live test must exercise the model, and must not seed a reply
+		// containing sample data in the gateway's exact or semantic cache.
+		ctx = fastpath.WithEngine(ctx, nil)
+	}
 	startTime := time.Now()
 	var execErr error
 	defer func() {
@@ -80,10 +88,25 @@ func (e *AgentExecutor) Execute(ctx context.Context, node *engine.GraphNode, ec 
 	// ---------------------------------------------------------------
 	// 1. Load agent configuration (DB or inline)
 	// ---------------------------------------------------------------
+	node, err := connectedAgent(node, ec)
+	if err != nil {
+		return engine.NodeResult{Error: err}
+	}
+	parser, err := node.AgentOutputParser()
+	if err != nil {
+		return engine.NodeResult{Error: err}
+	}
 	agentDef, err := e.resolveAgentConfig(ctx, node)
 	if err != nil {
 		execErr = fmt.Errorf("agent executor: %w", err)
 		return engine.NodeResult{Error: fmt.Errorf("agent executor: %w", err)}
+	}
+	if m := node.Agent.Model; m != nil {
+		agentDef.Model = strings.TrimSpace(m.GetConfigString("model"))
+	}
+	fallback, err := agentFallback(node.Agent, agentDef)
+	if err != nil {
+		return engine.NodeResult{Error: err}
 	}
 	span.SetAttributes(
 		attribute.String(attrs.AgentID, agentDef.ID),
@@ -96,7 +119,7 @@ func (e *AgentExecutor) Execute(ctx context.Context, node *engine.GraphNode, ec 
 	// 2. Build LoopConfig from node config + agent defaults
 	// ---------------------------------------------------------------
 	loopCfg := agentrt.DefaultLoopConfig()
-	loopCfg.EnableStreaming = ec.StreamingEnabled
+	loopCfg.EnableStreaming = ec.StreamingEnabled && parser == nil
 
 	if maxIter := node.GetConfigInt("maxIterations"); maxIter > 0 {
 		loopCfg.MaxIterations = int32(maxIter)
@@ -123,6 +146,9 @@ func (e *AgentExecutor) Execute(ctx context.Context, node *engine.GraphNode, ec 
 	if systemPrompt != "" && ec.Ledger != nil {
 		systemPrompt = ec.Ledger.InterpolateTemplate(systemPrompt, ec)
 	}
+	if parser != nil {
+		systemPrompt = strings.TrimSpace(systemPrompt + "\n\n" + parser.Instruction)
+	}
 
 	// ---------------------------------------------------------------
 	// 4. Build sampling params: base from ec, override with agent/node config
@@ -141,16 +167,42 @@ func (e *AgentExecutor) Execute(ctx context.Context, node *engine.GraphNode, ec 
 	if mt := node.GetConfigInt("maxTokens"); mt > 0 {
 		sampling.MaxTokens = mt
 	}
+	if m := node.Agent.Model; m != nil {
+		if m.Config["temperature"] != nil {
+			if v := m.GetConfigFloat("temperature"); v < 0 || v > 2 {
+				return fail("model temperature must be between 0 and 2")
+			} else {
+				sampling.Temperature = v
+			}
+		}
+		if v := m.GetConfigInt("maxTokens"); v > 0 {
+			sampling.MaxTokens = v
+		}
+	}
 
 	// ---------------------------------------------------------------
 	// 5. Extract user input from messages
 	// ---------------------------------------------------------------
 	userInput := extractLastUserInput(ec)
+	if template := node.GetConfigString("inputTemplate"); template != "" {
+		mapped, err := ec.MapValue(template, nil)
+		if err != nil {
+			return fail("agent input: %w", err)
+		}
+		userInput = engine.Text(mapped)
+	}
+	skills, err := resolveAgentSkills(node, ec, agentDef)
+	if err != nil {
+		return engine.NodeResult{Error: err}
+	}
 
 	// ---------------------------------------------------------------
 	// 5b. Memory pre-query: inject relevant context from vector memory
 	// ---------------------------------------------------------------
 	memoryEnabled := node.GetConfigBool("memoryEnabled")
+	if memoryEnabled && node.Agent.Memory != nil && (e.MemoryStore == nil || e.MemoryEmbedder == nil) {
+		return fail("connected vector memory is unavailable")
+	}
 	var memoryResultsCount int
 	span.SetAttributes(attribute.Bool("agent.memory.enabled", memoryEnabled))
 	telemetry.AddSpanEvent(span, "agent.memory.pre_query.start")
@@ -171,6 +223,9 @@ func (e *AgentExecutor) Execute(ctx context.Context, node *engine.GraphNode, ec 
 
 		embModel := e.MemoryModel
 		coll, collErr := e.MemoryStore.GetCollection(ctx, tenantID, memCollection)
+		if node.Agent.Memory != nil && (collErr != nil || coll == nil || coll.TenantID != tenantID) {
+			return fail("connected memory collection is unavailable")
+		}
 		if collErr == nil && coll != nil {
 			if coll.EmbeddingModel != "" {
 				embModel = coll.EmbeddingModel
@@ -181,6 +236,9 @@ func (e *AgentExecutor) Execute(ctx context.Context, node *engine.GraphNode, ec 
 					TopK:     memTopK,
 					MinScore: memMinScore,
 				})
+				if qErr != nil && node.Agent.Memory != nil {
+					return fail("connected memory query failed")
+				}
 				if qErr == nil && len(results) > 0 {
 					memoryResultsCount = len(results)
 					var memCtx strings.Builder
@@ -194,8 +252,12 @@ func (e *AgentExecutor) Execute(ctx context.Context, node *engine.GraphNode, ec 
 							{Type: "text", Text: strPtr(memCtx.String())},
 						},
 					}
-					// Prepend memory context to ec.Messages for downstream injection
-					ec.Messages = append([]gw.Message{memMsg}, ec.Messages...)
+					if node.Agent.Memory != nil {
+						// The connected collection belongs only to this agent.
+						systemPrompt = strings.TrimSpace(systemPrompt + "\n\n" + memCtx.String())
+					} else {
+						ec.Messages = append([]gw.Message{memMsg}, ec.Messages...)
+					}
 
 					logger.WithFields(
 						"collection", memCollection,
@@ -204,6 +266,9 @@ func (e *AgentExecutor) Execute(ctx context.Context, node *engine.GraphNode, ec 
 					telemetry.AddSpanEvent(span, "agent.memory.pre_query.results", attribute.Int("result_count", len(results)))
 				}
 			} else {
+				if node.Agent.Memory != nil {
+					return fail("connected memory embedding failed")
+				}
 				logger.WithFields("error", embErr.Error()).
 					Warn("agent executor: memory pre-query embedding failed")
 				telemetry.AddSpanEvent(span, "agent.memory.pre_query.error", attribute.String("error", embErr.Error()))
@@ -236,6 +301,14 @@ func (e *AgentExecutor) Execute(ctx context.Context, node *engine.GraphNode, ec 
 		if len(ec.Messages) > 0 {
 			msgs := make([]gw.Message, len(ec.Messages))
 			copy(msgs, ec.Messages)
+			// Loop.Run appends the active user message. Avoid submitting it
+			// twice, particularly when the node maps its own input.
+			if msgs[len(msgs)-1].Role == gw.RoleUser && userInput != "" {
+				msgs = msgs[:len(msgs)-1]
+			}
+			if m := node.Agent.Memory; m != nil && m.GetConfigString("mode") == "history" {
+				msgs = conversationWindow(msgs, m.GetConfigInt("turns"))
+			}
 			state.Messages = msgs
 		}
 		if systemPrompt != "" {
@@ -279,33 +352,25 @@ func (e *AgentExecutor) Execute(ctx context.Context, node *engine.GraphNode, ec 
 	sessionID := fmt.Sprintf("wfx_%s_%s", ec.ExecutionID, node.ID)
 
 	loopInput := &agentrt.LoopInput{
-		TenantID:     tenantID,
-		AgentID:      agentDef.ID,
-		SessionID:    sessionID,
-		Model:        agentDef.Model,
-		SystemPrompt: systemPrompt,
-		Tools:        agentDef.Tools,
-		Sampling:     sampling,
-		UserInput:    userInput,
-	}
-
-	// For inherit mode, Loop.Run appends user input on its own, and only
-	// prepends system prompt when state.Messages is empty. Since we already
-	// copied ec.Messages (which may include a system prompt), clear
-	// SystemPrompt from LoopInput when messages already contain one.
-	if contextMode == "inherit" && len(state.Messages) > 0 {
-		if state.Messages[0].Role == gw.RoleSystem {
-			// System prompt already present in conversation; let the agent's
-			// system prompt be injected as an additional system message only
-			// if it differs from what is already there.
-			// Loop.Run checks len(state.Messages) == 0 before adding system
-			// prompt, so it won't duplicate.
-		}
+		FallbackConfig: fallback,
+		TenantID:       tenantID,
+		AgentID:        agentDef.ID,
+		SessionID:      sessionID,
+		Model:          agentDef.Model,
+		SystemPrompt:   systemPrompt,
+		Tools:          agentDef.Tools,
+		Skills:         skills,
+		Sampling:       sampling,
+		UserInput:      userInput,
 	}
 
 	// ---------------------------------------------------------------
 	// 8. Create Emitter with event sink adapter bridging to ec.OnEvent
 	// ---------------------------------------------------------------
+	tools, err := e.connectedTools(node, ec, agentDef)
+	if err != nil {
+		return engine.NodeResult{Error: err}
+	}
 	emitter := agentrt.NewEmitter()
 	defer emitter.Close()
 
@@ -318,6 +383,9 @@ func (e *AgentExecutor) Execute(ctx context.Context, node *engine.GraphNode, ec 
 			nodeType:    node.Type,
 			nodeLabel:   node.Label,
 			onEvent:     ec.OnEvent,
+			tools:       tools,
+			agent:       node,
+			test:        ec.Test,
 			artifacts:   e.StorageServer,
 		}
 		emitter.AddSink(adapter)
@@ -328,6 +396,19 @@ func (e *AgentExecutor) Execute(ctx context.Context, node *engine.GraphNode, ec 
 	// without an interceptor, so browser_* calls could be proposed by the model
 	// but never executed.
 	browserCtx := e.attachSyntheticTools(ctx, agentDef, loopInput, sessionID, tenantID, emitter, startTime)
+	if len(loopInput.Skills) > 0 {
+		if loopInput.Interceptor == nil || !loopInput.Interceptor.IsSyntheticTool("use_skill") {
+			return fail("agent skills could not be enabled")
+		}
+		// The standard runtime adds the manifest to a fresh conversation.
+		// An inherited history already has messages, so supply it here.
+		if len(state.Messages) > 0 {
+			state.Messages = ensureSystemPrompt(state.Messages, agentrt.SkillManifest(loopInput.Skills))
+		} else if loopInput.SystemPrompt == "" {
+			loopInput.SystemPrompt = "Use the available skills when relevant."
+		}
+		ec.SetNodeData("skill_count", fmt.Sprint(len(loopInput.Skills)))
+	}
 	if browserCtx != nil {
 		defer func() {
 			closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
@@ -339,6 +420,9 @@ func (e *AgentExecutor) Execute(ctx context.Context, node *engine.GraphNode, ec 
 	// ---------------------------------------------------------------
 	// 9. Create runtime Engine and Loop, then run synchronously
 	// ---------------------------------------------------------------
+	if err := e.registerConnectedTools(loopInput, tools); err != nil {
+		return engine.NodeResult{Error: err}
+	}
 	loop := agentrt.NewLoop(ec.Gateway, e.ToolLoop, emitter, loopCfg)
 
 	logger.WithFields(
@@ -391,7 +475,21 @@ func (e *AgentExecutor) Execute(ctx context.Context, node *engine.GraphNode, ec 
 	// ---------------------------------------------------------------
 	// 10. Convert final LoopState to ChatCompletionResponse
 	// ---------------------------------------------------------------
-	resp := buildAgentResponse(agentDef.Model, finalState)
+	var structured any
+	if parser != nil {
+		structured, err = parser.Parse(finalState.LastAssistantText)
+		if err != nil {
+			return engine.NodeResult{Error: err}
+		}
+		ec.SetVariable("agent_structured", structured)
+	}
+	served := finalState.LastModel
+	if served == "" {
+		served = agentDef.Model
+	}
+	ec.SetNodeData("model", served)
+	ec.SetNodeData("provider", finalState.LastProvider)
+	resp := buildAgentResponse(served, finalState)
 	ec.Response = resp
 
 	// Append assistant message to ec.Messages so downstream nodes see this output.
@@ -409,8 +507,9 @@ func (e *AgentExecutor) Execute(ctx context.Context, node *engine.GraphNode, ec 
 		ec.SetNodeData("total_tokens", fmt.Sprintf("%d", resp.Usage.TotalTokens))
 	}
 
-	// Output preview
-	if finalState.LastAssistantText != "" {
+	// Test replies are delivered via stream-only output_json. Do not
+	// copy sample data into the operational node log.
+	if ec.Test == nil && finalState.LastAssistantText != "" {
 		preview := finalState.LastAssistantText
 		if len(preview) > 200 {
 			preview = preview[:200]
@@ -431,7 +530,8 @@ func (e *AgentExecutor) Execute(ctx context.Context, node *engine.GraphNode, ec 
 	output := map[string]interface{}{
 		"agent_id":      agentDef.ID,
 		"agent_name":    agentDef.Name,
-		"model":         agentDef.Model,
+		"model":         served,
+		"provider":      finalState.LastProvider,
 		"content":       finalState.LastAssistantText,
 		"finish_reason": finalState.FinishReason,
 		"iterations":    finalState.IterationCount,
@@ -443,6 +543,9 @@ func (e *AgentExecutor) Execute(ctx context.Context, node *engine.GraphNode, ec 
 		},
 	}
 
+	if parser != nil {
+		output["structured"] = structured
+	}
 	if memoryEnabled {
 		ec.SetNodeData("memory_results", fmt.Sprintf("%d", memoryResultsCount))
 	}
@@ -479,6 +582,9 @@ func (e *AgentExecutor) Execute(ctx context.Context, node *engine.GraphNode, ec 
 
 			embModel := e.MemoryModel
 			coll, err := e.MemoryStore.GetCollection(storeCtx, tenantID, memCollection)
+			if node.Agent.Memory != nil && (err != nil || coll == nil || coll.TenantID != tenantID) {
+				return // Never recreate a removed connected collection.
+			}
 			if err != nil || coll == nil {
 				coll, err = e.MemoryStore.CreateCollection(storeCtx, tenantID, memory.CollectionOptions{
 					Name:               memCollection,
@@ -600,8 +706,8 @@ func (e *AgentExecutor) parseInlineAgent(raw interface{}) (*agentConfig, error) 
 	if name, ok := inlineMap["name"].(string); ok && name != "" {
 		cfg.Name = name
 	}
-	if model, ok := inlineMap["model"].(string); ok && model != "" {
-		cfg.Model = model
+	if model, ok := inlineMap["model"].(string); ok {
+		cfg.Model = strings.TrimSpace(model)
 	}
 	if sp, ok := inlineMap["systemPrompt"].(string); ok {
 		cfg.SystemPrompt = sp
@@ -660,6 +766,9 @@ func (e *AgentExecutor) loadAgentFromDB(ctx context.Context, agentID string) (*a
 		return nil, fmt.Errorf("unexpected data type for agent %s", agentID)
 	}
 
+	if agentDef == nil || agentDef.TenantID != tenantID || agentDef.ID != agentID {
+		return nil, fmt.Errorf("agent %s not found", agentID)
+	}
 	if !agentDef.Enabled {
 		return nil, fmt.Errorf("agent %s is disabled", agentID)
 	}

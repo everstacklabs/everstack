@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -22,6 +23,9 @@ import (
 //
 // Implements agentrt.EventSink.
 type AgentEventSinkAdapter struct {
+	tools       map[string]*connectedTool
+	agent       *engine.GraphNode
+	test        *engine.TestOptions
 	ctx         context.Context
 	tenantID    string
 	executionID string
@@ -32,6 +36,7 @@ type AgentEventSinkAdapter struct {
 	artifacts   browserArtifactStore
 
 	browserSequence atomic.Int64
+	skillCalls      sync.Map // tool-call ID -> connected skill ID
 }
 
 type browserArtifactStore interface {
@@ -54,6 +59,9 @@ func (a *AgentEventSinkAdapter) OnEvent(evt agentrt.Event) error {
 		return nil
 	}
 
+	if evt.Type == agentrt.EventLLMChunk && a.agent != nil && a.agent.Agent.Output != nil {
+		return nil // Never forward unvalidated JSON, even from a streaming provider.
+	}
 	if evt.Type == agentrt.EventBrowserScreenshot {
 		evt = a.persistBrowserSnapshot(evt)
 	}
@@ -264,6 +272,63 @@ func (a *AgentEventSinkAdapter) mapEvent(evt agentrt.Event) engine.ExecutionEven
 		}
 		base.Data["sequence"] = fmt.Sprintf("%d", a.browserSequence.Add(1))
 		base.Data["browser_session_id"] = evt.SessionID
+	}
+
+	if a.agent != nil && a.agent.Agent.Output != nil {
+		// turn.end fires before the node has validated the assembled reply.
+		delete(base.Data, "assistant_text")
+	}
+	if len(a.tools) != 0 || (a.agent != nil && len(a.agent.Agent.Skills) != 0) {
+		// Individual calls above already use the workflow redaction policy.
+		delete(base.Data, "tool_calls_json")
+	}
+	if tool := a.tools[evt.ToolName]; tool != nil && base.Data != nil {
+		base.Data["connector_id"] = tool.node.ID
+		if a.test == nil {
+			delete(base.Data, "tool_args")
+			delete(base.Data, "tool_result")
+		} else {
+			// A truncated JSON preview cannot be pinned. Connected tools
+			// already bound their result to the test output limit. Keep it
+			// intact on the test stream only, never in production events.
+			if evt.Type == agentrt.EventToolCallEnd && evt.ToolSuccess && len(evt.ToolResult) <= 256<<10 {
+				base.Data["tool_result"] = evt.ToolResult
+			}
+			if _, pinned := a.test.PinnedOutputs[tool.node.ID]; pinned {
+				base.Data["pinned"] = "true"
+			}
+		}
+	}
+	if evt.ToolName == "use_skill" && a.agent != nil && base.Data != nil {
+		// Tool results include the full instructions. Keep them out of history.
+		delete(base.Data, "tool_result")
+		var args struct {
+			SkillName string `json:"skill_name"`
+		}
+		if json.Unmarshal([]byte(evt.ToolArgs), &args) == nil {
+			for _, s := range a.agent.Agent.Skills {
+				if s.GetConfigString("name") == args.SkillName {
+					base.Data["connector_id"] = s.ID
+					if evt.ToolCallID != "" && evt.Type == agentrt.EventToolCallStart {
+						a.skillCalls.Store(evt.ToolCallID, s.ID)
+					}
+				}
+			}
+		}
+		if evt.Type == agentrt.EventToolCallEnd || evt.Type == agentrt.EventToolCallError {
+			if id, ok := a.skillCalls.LoadAndDelete(evt.ToolCallID); ok {
+				base.Data["connector_id"] = id.(string)
+			}
+		}
+	}
+	if a.agent != nil && a.agent.Agent.Fallback != nil && (evt.Type == agentrt.EventFallbackTriggered || evt.Type == agentrt.EventFallbackSucceeded || evt.Type == agentrt.EventFallbackFailed) {
+		if base.Data == nil {
+			base.Data = map[string]string{}
+		}
+		base.Data["connector_id"] = a.agent.Agent.Fallback.ID
+		base.Data["attempt"] = fmt.Sprint(evt.FallbackAttempt)
+		base.Data["from_model"] = evt.FallbackFromModel
+		base.Data["to_model"] = evt.FallbackToModel
 	}
 
 	// Ensure timestamp is set

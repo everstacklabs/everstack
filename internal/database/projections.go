@@ -158,8 +158,9 @@ func (pm *ProjectionManager) registerEventHandlers() error {
 		return err
 	}
 
-	// Workflows projections
-	if err := pm.bus.Subscribe(
+	// A successful draft create/update must be immediately readable by Studio.
+	// Surface constraint failures before returning the new workflow ID.
+	if err := pm.bus.SubscribeCritical(
 		"workflow-created-projection",
 		"workflow.created",
 		"workflows",
@@ -167,7 +168,7 @@ func (pm *ProjectionManager) registerEventHandlers() error {
 	); err != nil {
 		return err
 	}
-	if err := pm.bus.Subscribe(
+	if err := pm.bus.SubscribeCritical(
 		"workflow-updated-projection",
 		"workflow.updated",
 		"workflows",

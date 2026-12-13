@@ -108,15 +108,19 @@ func (h *UseSkillHandler) Execute(ctx context.Context, args map[string]interface
 
 	// Read the skill file from the sandbox filesystem
 	skillPath := fmt.Sprintf("/skills/%s/SKILL.md", skillName)
-	content, err := h.readSkillFromSandbox(ctx, skillPath)
-	if err != nil {
-		// Fallback: use the in-memory content from the skill entry
-		logger.WithFields(
-			"skill_name", skillName,
-			"path", skillPath,
-			"error", err.Error(),
-		).Warn("use_skill: failed to read skill from sandbox, using in-memory fallback")
-		content = found.Content
+	content := found.Content
+	if h.SandboxCtx != nil && h.SandboxCtx.Manager != nil {
+		var err error
+		content, err = h.readSkillFromSandbox(ctx, skillPath)
+		if err != nil {
+			// Fallback: use the in-memory content from the skill entry
+			logger.WithFields(
+				"skill_name", skillName,
+				"path", skillPath,
+				"error", err.Error(),
+			).Warn("use_skill: failed to read skill from sandbox, using in-memory fallback")
+			content = found.Content
+		}
 	}
 
 	durationMs := time.Since(start).Milliseconds()

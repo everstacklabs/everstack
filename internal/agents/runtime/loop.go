@@ -147,6 +147,8 @@ type LoopState struct {
 	PriorSessionTokens int // Total tokens from all prior turns in this session
 	FinishReason       string
 	LastAssistantText  string
+	LastModel          string // Model that served the most recent successful call, including fallback.
+	LastProvider       string
 	Done               bool
 	ToolResults        map[string]ToolResultMeta // Tool call results keyed by tool_call_id (reset per turn)
 	// TurnStartIndex marks where the current turn's model output begins in
@@ -267,6 +269,25 @@ type SkillEntry struct {
 	Content     string
 }
 
+// SkillManifest describes available skills without preloading their contents.
+func SkillManifest(skills []SkillEntry) string {
+	if len(skills) == 0 {
+		return ""
+	}
+	var sb strings.Builder
+	sb.WriteString("## Available Skills\n")
+	sb.WriteString("When a request matches one of these skills, call `use_skill` to load its full instructions before proceeding.\n")
+	for _, s := range skills {
+		desc := s.Description
+		if desc == "" {
+			desc = s.Name
+		}
+		sb.WriteString(fmt.Sprintf("- %s: %s\n", s.Name, desc))
+	}
+	sb.WriteString("Use `use_skill` instead of reading skill files directly with other tools.")
+	return sb.String()
+}
+
 // AgentMemoryProvider is the interface for persistent agent memory.
 type AgentMemoryProvider interface {
 	RetrieveContext(ctx context.Context, agentID, tenantID, userInput string, userID *string) (string, []string, error)
@@ -374,18 +395,7 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 		// Inject skills manifest into system prompt (skills content is loaded
 		// dynamically via the use_skill tool from the sandbox filesystem).
 		if len(input.Skills) > 0 {
-			var sb strings.Builder
-			sb.WriteString("## Available Skills\n")
-			sb.WriteString("When a request matches one of these skills, call `use_skill` to load its full instructions before proceeding.\n")
-			for _, s := range input.Skills {
-				desc := s.Description
-				if desc == "" {
-					desc = s.Name
-				}
-				sb.WriteString(fmt.Sprintf("- %s: %s\n", s.Name, desc))
-			}
-			sb.WriteString("Use `use_skill` instead of reading skill files directly with other tools.")
-			skillsManifest = sb.String()
+			skillsManifest = SkillManifest(input.Skills)
 			systemPrompt += "\n\n" + skillsManifest
 		}
 
@@ -775,9 +785,6 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 		var rateLimitBackoffs = [3]time.Duration{15 * time.Second, 30 * time.Second, 60 * time.Second}
 		for rateLimitAttempt := 0; ; rateLimitAttempt++ {
 			resp, usedProvider, err = l.callWithFallback(turnCtx, chatProvider, input.Model, req, input, state, onChunk)
-			if usedProvider != nil {
-				chatProvider = usedProvider
-			}
 			if err == nil || !retrypolicy.IsRateLimitError(err) || rateLimitAttempt >= maxRateLimitRetries {
 				break
 			}
@@ -835,6 +842,12 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 			return state, fmt.Errorf("LLM call failed: %w", err)
 		}
 
+		// A fallback belongs to this call. The next iteration rebuilds
+		// the primary model request and must use its original provider.
+		state.LastModel, state.LastProvider = resp.Model, ""
+		if named, ok := usedProvider.(interface{ Name() string }); ok {
+			state.LastProvider = named.Name()
+		}
 		// Accumulate usage. Cache buckets (read/write) live on PromptDetails
 		// and are accumulated separately so the turn-level breakdown survives
 		// multi-call turns.
@@ -875,10 +888,8 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 			if resp.Model != "" {
 				turnSpan.SetAttributes(attribute.String(attrs.ModelServed, resp.Model))
 			}
-			if named, ok := chatProvider.(interface{ Name() string }); ok {
-				if name := named.Name(); name != "" {
-					turnSpan.SetAttributes(attribute.String(attrs.Provider, name))
-				}
+			if state.LastProvider != "" {
+				turnSpan.SetAttributes(attribute.String(attrs.Provider, state.LastProvider))
 			}
 			if resp.Usage.PromptDetails != nil || resp.Usage.CompletionDetails != nil {
 				var pd, cd *attrs.TokenBreakdown
@@ -919,6 +930,8 @@ func (l *Loop) Run(ctx context.Context, state *LoopState, input *LoopInput) (*Lo
 			},
 			Data: map[string]interface{}{
 				"latency_ms": llmDuration,
+				"model":      state.LastModel,
+				"provider":   state.LastProvider,
 			},
 		})
 
@@ -2294,6 +2307,9 @@ func (l *Loop) callWithFallback(
 	// Try the primary model first
 	resp, err := l.executeLLMCall(ctx, primaryProvider, req, onChunk, input.SessionID, state.TurnNumber)
 	if err == nil {
+		if resp.Model == "" {
+			resp.Model = req.Model
+		}
 		return resp, primaryProvider, nil
 	}
 
@@ -2351,6 +2367,9 @@ func (l *Loop) callWithFallback(
 
 			resp, err = l.executeLLMCall(ctx, fbProvider, fbReq, onChunk, input.SessionID, state.TurnNumber)
 			if err == nil {
+				if resp.Model == "" {
+					resp.Model = fbReq.Model
+				}
 				l.emitter.Emit(Event{
 					Type:              EventFallbackSucceeded,
 					SessionID:         input.SessionID,

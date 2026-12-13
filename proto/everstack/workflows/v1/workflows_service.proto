@@ -9,6 +9,11 @@ import "protoc-gen-openapiv2/options/annotations.proto";
 option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/workflows/v1;workflows";
 
 service WorkflowsService {
+  // List available Everstack workflow actions
+  rpc ListWorkflowActions(ListWorkflowActionsRequest) returns (ListWorkflowActionsResponse) {
+    option (google.api.http) = {get: "/v1/workflow-actions"};
+  }
+
   rpc CreateWorkflow(CreateWorkflowRequest) returns (CreateWorkflowResponse) {
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
       responses: {
@@ -75,6 +80,14 @@ service WorkflowsService {
     };
     option (google.api.http) = {
       post: "/v1/workflows/{workflow_id}/execute"
+      body: "*"
+    };
+  }
+
+  // Test a workflow with isolated state and optional pinned outputs
+  rpc TestWorkflow(TestWorkflowRequest) returns (stream ExecuteWorkflowEvent) {
+    option (google.api.http) = {
+      post: "/v1/workflows/{workflow_id}/test"
       body: "*"
     };
   }
