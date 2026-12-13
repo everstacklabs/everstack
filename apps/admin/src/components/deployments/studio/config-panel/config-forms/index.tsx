@@ -1,6 +1,10 @@
+import { AgentMemoryForm, AgentSkillForm, ModelForm, OutputForm } from './agent-resources'
+import { AgentToolForm } from './agent-tool-config'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { Settings2 } from 'lucide-react'
-import type { StudioNodeType, NodeConfig } from '../../types'
+import { ChildForm, ToolForm, WorkspaceForm } from './integrations'
+import { ItemsForm, MergeForm, SetFieldsForm, StopForm, SwitchForm, WaitForm } from './data-config'
+import type { StudioNodeType, NodeConfig, AutomationConfigs } from '../../types'
 import { StartConfigForm } from './start-config'
 import { AuthConfigForm } from './auth-config'
 import { RateLimiterConfigForm } from './rate-limiter-config'
@@ -31,6 +35,34 @@ interface ConfigFormProps {
 
 export function ConfigFormForType({ nodeType, config, onChange }: ConfigFormProps) {
     switch (nodeType) {
+        case 'agentModel':
+            return <ModelForm config={config as AutomationConfigs['agentModel']} onChange={onChange} />
+        case 'agentMemory':
+            return <AgentMemoryForm config={config as AutomationConfigs['agentMemory']} onChange={onChange} />
+        case 'agentSkill':
+            return <AgentSkillForm config={config as AutomationConfigs['agentSkill']} onChange={onChange} />
+        case 'agentOutput':
+            return <OutputForm config={config as AutomationConfigs['agentOutput']} onChange={onChange} />
+        case 'agentTool':
+            return <AgentToolForm config={config as AutomationConfigs['agentTool']} onChange={onChange} />
+        case 'subWorkflow':
+            return <ChildForm config={config as AutomationConfigs['subWorkflow']} onChange={onChange} />
+        case 'workspace':
+            return <WorkspaceForm config={config as AutomationConfigs['workspace']} onChange={onChange} />
+        case 'mcpTool':
+            return <ToolForm config={config as AutomationConfigs['mcpTool']} onChange={onChange} />
+        case 'stop':
+            return <StopForm config={config as AutomationConfigs['stop']} onChange={onChange} />
+        case 'wait':
+            return <WaitForm config={config as AutomationConfigs['wait']} onChange={onChange} />
+        case 'switch':
+            return <SwitchForm config={config as AutomationConfigs['switch']} onChange={onChange} />
+        case 'merge':
+            return <MergeForm config={config as AutomationConfigs['merge']} onChange={onChange} />
+        case 'setFields':
+            return <SetFieldsForm config={config as AutomationConfigs['setFields']} onChange={onChange} />
+        case 'items':
+            return <ItemsForm config={config as AutomationConfigs['items']} onChange={onChange} />
         case 'start':
             return <StartConfigForm config={config as any} onChange={onChange as any} />
         case 'auth':

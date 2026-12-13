@@ -1,3 +1,4 @@
+import { hint, MappedText } from '../fields'
 import { Label, Switch, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@everstack/ui/components'
 import type { ResponseConfig } from '../../types'
 
@@ -6,6 +7,8 @@ interface Props { config: ResponseConfig; onChange: (config: ResponseConfig) => 
 export function ResponseConfigForm({ config, onChange }: Props) {
     return (
         <div className="space-y-4">
+            <MappedText label="Response template" value={config.template ?? ''} rows={4} placeholder="Use the latest response" onChange={(template) => onChange({ ...config, template })} />
+            <p className={hint}>Use an expression such as <code>{'{{$prev.items}}'}</code> to return structured data. Templates send one final response.</p>
             <div className="space-y-1.5">
                 <Label className="text-sm text-brand-main-200">Format</Label>
                 <Select value={config.format} onValueChange={(v) => onChange({ ...config, format: v })}>
@@ -20,7 +23,7 @@ export function ResponseConfigForm({ config, onChange }: Props) {
             </div>
             <div className="flex items-center justify-between">
                 <Label className="text-sm text-brand-main-200">Streaming</Label>
-                <Switch checked={config.streaming} onCheckedChange={(v) => onChange({ ...config, streaming: v })} />
+                <Switch disabled={!!config.template} checked={!config.template && config.streaming} onCheckedChange={(v) => onChange({ ...config, streaming: v })} />
             </div>
             <div className="flex items-center justify-between">
                 <Label className="text-sm text-brand-main-200">Include Usage</Label>

@@ -1,8 +1,9 @@
 import {
+  BookOpen, Boxes, Braces, Cable, Clock3, Combine, Cpu, FilePenLine, ListFilter, OctagonX, Split, Workflow, Wrench,
   Bell, Bot, Brain, Cloud, Code, Copy, Database, Gauge, GitBranch, GitFork,
   Globe, Mic, Play, Scale, Send, Shield, ShieldAlert, ShieldCheck, Volume2, Webhook,
 } from 'lucide-react'
-import type { HandleDef, NodeTypeMeta, StudioNodeType } from './types'
+import type { HandleDef, NodeTypeMeta, StudioNodeType, SwitchRule } from './types'
 
 // Default config factory functions for each node type
 export const defaultStartConfig = () => ({
@@ -188,6 +189,20 @@ export const defaultVoiceCloneConfig = () => ({
   speakerBoost: 0,
 })
 
+const input: HandleDef = { type: 'target', id: 'in', position: 'top' }
+const output: HandleDef = { type: 'source', id: 'out', position: 'bottom', label: 'Out' }
+const fallback: HandleDef = { type: 'source', id: 'fallback', position: 'bottom', label: 'Other' }
+const firstCase: SwitchRule = { id: 'case1', label: 'Match', source: '$input', operator: 'equals', value: '' }
+
+export const canRouteErrors = new Set<StudioNodeType>([
+  'agent', 'httpRequest', 'webhook', 'notify', 'memory', 'function', 'mcpTool', 'subWorkflow', 'workspace', 'setFields', 'merge', 'items',
+])
+
+export const pinnable = new Set<StudioNodeType>([
+  'agentTool', 'httpRequest', 'webhook', 'notify', 'function', 'provider', 'agent', 'memory',
+  'mcpTool', 'subWorkflow', 'workspace', 'stt', 'tts', 'voiceClone',
+])
+
 export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
   start: {
     type: 'start',
@@ -298,9 +313,33 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     ],
     defaultConfig: defaultProviderConfig(),
   },
+  agentModel: {
+    type: 'agentModel', label: 'Chat model', category: 'agentResource', color: '#38bdf8', Icon: Cpu,
+    handles: [{ type: 'target', id: 'binding', position: 'right' }], defaultConfig: { model: '', attempts: 1 },
+  },
+  agentMemory: {
+    type: 'agentMemory', label: 'Agent memory', category: 'agentResource', color: '#a78bfa', Icon: Brain,
+    handles: [{ type: 'target', id: 'binding', position: 'right' }],
+    defaultConfig: { mode: 'history', turns: 5, collection: 'default', topK: 5, minScore: 0, storeResponses: false },
+  },
+  agentTool: {
+    type: 'agentTool', label: 'Agent tool', category: 'agentResource', color: '#fb923c', Icon: Wrench,
+    handles: [{ type: 'target', id: 'binding', position: 'left' }],
+    defaultConfig: { kind: 'workspace', name: '', description: '', inputs: [], settings: { action: '', arguments: {} } },
+  },
+  agentSkill: {
+    type: 'agentSkill', label: 'Skill', category: 'agentResource', color: '#2dd4bf', Icon: BookOpen,
+    handles: [{ type: 'target', id: 'binding', position: 'left' }], defaultConfig: { name: '' },
+  },
+  agentOutput: {
+    type: 'agentOutput', label: 'Output parser', category: 'agentResource', color: '#f472b6', Icon: Braces,
+    handles: [{ type: 'target', id: 'binding', position: 'left' }],
+    defaultConfig: { schema: { type: 'object', properties: { answer: { type: 'string' } }, required: ['answer'], additionalProperties: false } },
+  },
   agent: {
     type: 'agent',
     label: 'Agent',
+    description: 'Connect a model, memory, tools, skills, fallback and structured JSON output',
     category: 'ai',
     color: '#f59e0b', // amber-500
     Icon: Bot,
@@ -395,6 +434,51 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     ],
     defaultConfig: defaultNotifyConfig(),
   },
+  setFields: {
+    type: 'setFields', label: 'Set fields', category: 'data', color: '#0d9488', Icon: FilePenLine,
+    description: 'Map data into typed variables',
+    handles: [input, output], defaultConfig: { fields: { message: '{{$input}}' } },
+  },
+  items: {
+    type: 'items', label: 'Transform list', category: 'data', color: '#0284c7', Icon: ListFilter,
+    description: 'Filter, map, sort, deduplicate, limit, count, sum or flatten',
+    handles: [input, output], defaultConfig: { operation: 'filter', source: '$input.items', field: '', operator: 'exists' },
+  },
+  merge: {
+    type: 'merge', label: 'Merge data', category: 'data', color: '#6366f1', Icon: Combine,
+    description: 'Combine objects, append, zip or join lists',
+    handles: [input, output], defaultConfig: { operation: 'append', left: '$input.items', right: '$prev.items' },
+  },
+  switch: {
+    type: 'switch', label: 'Switch', category: 'logic', color: '#db2777', Icon: Split,
+    description: 'Take the first matching branch or a fallback',
+    handles: [input, { ...output, id: firstCase.id, label: firstCase.label }, fallback], defaultConfig: { cases: [firstCase] },
+  },
+  wait: {
+    type: 'wait', label: 'Wait', category: 'logic', color: '#ca8a04', Icon: Clock3,
+    description: 'Delay the next step up to 60 seconds',
+    handles: [input, output], defaultConfig: { seconds: 1 },
+  },
+  stop: {
+    type: 'stop', label: 'Stop with error', category: 'logic', color: '#e11d48', Icon: OctagonX,
+    description: 'End a run with a custom failure message',
+    handles: [input], defaultConfig: { message: 'Stopped by workflow' },
+  },
+  mcpTool: {
+    type: 'mcpTool', label: 'MCP tool', category: 'integrations', color: '#16a34a', Icon: Cable,
+    description: 'Call a tool on a connected MCP server',
+    handles: [input, output], defaultConfig: { serverId: '', toolName: '', arguments: {} },
+  },
+  workspace: {
+    type: 'workspace', label: 'Everstack action', category: 'integrations', color: '#2563eb', Icon: Boxes,
+    description: 'Use workspace services, storage, datasets and more',
+    handles: [input, output], defaultConfig: { action: '', arguments: {} },
+  },
+  subWorkflow: {
+    type: 'subWorkflow', label: 'Run workflow', category: 'integrations', color: '#7c3aed', Icon: Workflow,
+    description: 'Call a published workflow once or loop over items',
+    handles: [input, output], defaultConfig: { workflowId: '', forEach: false, source: '$prev.items', input: '', concurrency: 1 },
+  },
   response: {
     type: 'response',
     label: 'Response',
@@ -480,6 +564,16 @@ export const NODE_CATEGORIES: Array<{
     ),
   },
   {
+    category: 'integrations',
+    label: 'Integrations',
+    nodes: Object.values(NODE_REGISTRY).filter((n) => n.category === 'integrations'),
+  },
+  {
+    category: 'data',
+    label: 'Data',
+    nodes: Object.values(NODE_REGISTRY).filter((n) => n.category === 'data'),
+  },
+  {
     category: 'logic',
     label: 'Logic',
     nodes: Object.values(NODE_REGISTRY).filter((n) => n.category === 'logic'),
@@ -493,32 +587,7 @@ export const NODE_CATEGORIES: Array<{
 
 // Get default config for a node type
 export function getDefaultConfig(type: StudioNodeType) {
-  const fns: Record<StudioNodeType, () => unknown> = {
-    start: defaultStartConfig,
-    auth: defaultAuthConfig,
-    rateLimiter: defaultRateLimiterConfig,
-    cache: defaultCacheConfig,
-    router: defaultRouterConfig,
-    loadBalancer: defaultLoadBalancerConfig,
-    inputGuardrails: defaultInputGuardrailsConfig,
-    outputGuardrails: defaultOutputGuardrailsConfig,
-    provider: defaultProviderConfig,
-    agent: defaultAgentConfig,
-    function: defaultFunctionConfig,
-    httpRequest: defaultHttpRequestConfig,
-    webhook: defaultWebhookConfig,
-    ifElse: defaultIfElseConfig,
-    state: defaultStateConfig,
-    notify: defaultNotifyConfig,
-    memory: defaultMemoryConfig,
-    response: defaultResponseConfig,
-    tts: defaultTTSConfig,
-    stt: defaultSTTConfig,
-    voiceClone: defaultVoiceCloneConfig,
-  }
-  const fn = fns[type]
-  if (!fn) return {}
-  return fn()
+  return structuredClone(NODE_REGISTRY[type]?.defaultConfig ?? {})
 }
 
 const STATE_CHANGE_HANDLES: HandleDef[] = [
@@ -542,6 +611,15 @@ export function getNodeHandles(
   ) {
     return STATE_CHANGE_HANDLES
   }
+  const options = config as { cases?: SwitchRule[]; onError?: string } | undefined
+  if (type === 'switch' && Array.isArray(options?.cases)) {
+    return [input, ...options.cases.filter((c) => c?.id).map((rule, i) => ({
+      ...output, id: rule.id, label: rule.label || 'Case ' + (i + 1),
+    })), fallback]
+  }
+  if (canRouteErrors.has(type) && options?.onError === 'branch') {
+    return [...meta.handles, { ...output, id: 'error', label: 'Error' }]
+  }
   return meta.handles
 }
 
@@ -556,14 +634,14 @@ export function pruneEdgesForNodeHandles<E extends { source: string; sourceHandl
   type: StudioNodeType,
   config: unknown,
 ): E[] {
-  if (type !== 'state') return edges
+  if (type !== 'state' && type !== 'switch' && !canRouteErrors.has(type)) return edges
   const valid = new Set(
     getNodeHandles(type, config)
       .filter((h) => h.type === 'source')
       .map((h) => h.id),
   )
   const next = edges.filter(
-    (e) => e.source !== nodeId || !e.sourceHandle || valid.has(e.sourceHandle),
+    (e) => e.source !== nodeId || !e.sourceHandle || (type === 'agent' && e.sourceHandle.startsWith('ai:')) || valid.has(e.sourceHandle),
   )
   return next.length === edges.length ? edges : next
 }
@@ -579,6 +657,12 @@ export function previewNodeConfig(
   edges: Array<{ source: string; sourceHandle?: string | null; source_handle?: string | null }>,
 ): Record<string, unknown> {
   const config = getDefaultConfig(type) as Record<string, unknown>
+  const outputs = edges.filter((edge) => edge.source === nodeId)
+    .map((edge) => edge.sourceHandle ?? edge.source_handle)
+  if (type === 'switch') {
+    config.cases = [...new Set(outputs)].filter((id) => id && id !== 'fallback').map((id) => ({ id, label: id }))
+  }
+  if (canRouteErrors.has(type) && outputs.includes('error')) config.onError = 'branch'
   if (type !== 'state') return config
   const branches = edges.some((e) => {
     if (e.source !== nodeId) return false

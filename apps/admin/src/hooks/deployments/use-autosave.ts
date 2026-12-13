@@ -1,278 +1,168 @@
 import { useEffect, useRef, useCallback, useState } from 'react'
-import { useNavigate } from '@tanstack/react-router'
+import { Code, ConnectError } from '@everstack/client'
+import { listWorkflows } from '@/server/workflows'
+import { starters } from '@/components/deployments/studio/starters'
+import { useBlocker, useNavigate } from '@tanstack/react-router'
 import { useStudioStore } from '@/stores/studio-store'
 import { useCreateWorkflow, useSaveWorkflowDraft } from '@/hooks/deployments/use-workflows'
-import type { StudioNodeData } from '@/components/deployments/studio/types'
+import { workflowGraph } from '@/components/deployments/studio/utils/draft'
 
-type AutosaveStatus = 'idle' | 'saving' | 'saved' | 'error'
+type AutosaveStatus = 'idle' | 'pending' | 'saving' | 'saved' | 'error'
 
-interface AutosaveResult {
-    status: AutosaveStatus
-    lastSavedAt: Date | null
-    error: Error | null
-    flush: () => void
+function draft() {
+    const { nodes, edges, name, description, viewport } = useStudioStore.getState()
+    return { ...workflowGraph(nodes, edges), name, description, viewport }
 }
 
-function buildWorkflowNodes(nodes: ReturnType<typeof useStudioStore.getState>['nodes']) {
-    return nodes.map((n) => {
-        const data = n.data as StudioNodeData
-        return {
-            id: n.id,
-            type: data.nodeType,
-            label: data.label,
-            position: n.position,
-            config: data.config as Record<string, any>,
-        }
-    })
-}
+const snapshot = () => JSON.stringify(draft())
 
-function buildWorkflowEdges(edges: ReturnType<typeof useStudioStore.getState>['edges']) {
-    return edges.map((e) => ({
-        id: e.id,
-        source: e.source,
-        target: e.target,
-        sourceHandle: e.sourceHandle ?? undefined,
-        targetHandle: e.targetHandle ?? undefined,
-    }))
-}
-
-function takeSnapshot() {
-    const { nodes, edges, name, description, viewport, variables } = useStudioStore.getState()
-    return JSON.stringify({ nodes, edges, name, description, viewport, variables })
-}
-
-const DEBOUNCE_MS = 1000
-const RETRY_MS = 5000
-
-export function useAutosave(): AutosaveResult {
+export function useAutosave() {
     const navigate = useNavigate()
     const createWorkflow = useCreateWorkflow()
     const saveDraft = useSaveWorkflowDraft()
-
     const [status, setStatus] = useState<AutosaveStatus>('idle')
     const [lastSavedAt, setLastSavedAt] = useState<Date | null>(null)
     const [error, setError] = useState<Error | null>(null)
+    const api = useRef({ navigate, createWorkflow, saveDraft })
+    api.current = { navigate, createWorkflow, saveDraft }
+    const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+    const pending = useRef<Promise<boolean> | null>(null)
+    const saved = useRef('')
+    const mounted = useRef(false)
+    const leaving = useRef(false)
 
-    // Keep latest references so `save` callback stays stable
-    const createWorkflowRef = useRef(createWorkflow)
-    const saveDraftRef = useRef(saveDraft)
-    const navigateRef = useRef(navigate)
-    createWorkflowRef.current = createWorkflow
-    saveDraftRef.current = saveDraft
-    navigateRef.current = navigate
-
-    const lastSavedSnapshotRef = useRef<string | null>(null)
-    const savingRef = useRef(false)
-    const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-    const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-    const dirtyRef = useRef(false)
-    const skipNextChangeRef = useRef(false)
-
-    // Stable save function — never changes reference
-    const save = useCallback(async () => {
-        if (savingRef.current) return
-        const currentSnapshot = takeSnapshot()
-
-        // Skip if nothing changed
-        if (lastSavedSnapshotRef.current === currentSnapshot) {
-            dirtyRef.current = false
-            return
-        }
-
-        savingRef.current = true
-        dirtyRef.current = false
-        setStatus('saving')
-        setError(null)
-
-        // Clear any pending retry
-        if (retryTimerRef.current) {
-            clearTimeout(retryTimerRef.current)
-            retryTimerRef.current = null
-        }
-
-        try {
-            const state = useStudioStore.getState()
-            const workflowNodes = buildWorkflowNodes(state.nodes)
-            const workflowEdges = buildWorkflowEdges(state.edges)
-
-            if (state.workflowId) {
-                const res = await saveDraftRef.current.mutateAsync({
-                    id: state.workflowId,
-                    name: state.name,
-                    description: state.description,
-                    nodes: workflowNodes,
-                    edges: workflowEdges,
-                    viewport: state.viewport,
-                })
-                if (res.workflow) {
-                    // Only sync server-side metadata (version, enabled) without
-                    // overwriting nodes/edges/name — the store may have changed
-                    // during the async save (e.g. a version restore).
-                    skipNextChangeRef.current = true
+    // Share a single writer with Publish. Re-check the graph after every
+    // request so an edit made during a save cannot be published one save late.
+    const flush = useCallback(function flush(): Promise<boolean> {
+        clearTimeout(timer.current)
+        if (pending.current) return pending.current
+        if (saved.current === snapshot()) return Promise.resolve(true)
+        const write = async () => {
+            let createdId: string | undefined
+            setStatus('saving')
+            setError(null)
+            try {
+                do {
+                    const { workflowId, tenantId } = useStudioStore.getState()
+                    const body = draft()
+                    const create = async () => {
+                        try {
+                            return await api.current.createWorkflow.mutateAsync(body)
+                        } catch (err) {
+                            const { starterId } = useStudioStore.getState()
+                            const autoName = starters().find((s) => s.id === starterId)?.name ?? 'Untitled Workflow'
+                            if (!(err instanceof ConnectError && err.code === Code.AlreadyExists) || body.name !== autoName || !mounted.current) throw err
+                            const names = new Set((await listWorkflows()).workflows.map((w) => w.name))
+                            const current = useStudioStore.getState()
+                            if (!mounted.current || current.tenantId !== tenantId || current.workflowId !== workflowId || current.name !== body.name) throw err
+                            let suffix = 2
+                            while (names.has(autoName + ' ' + suffix)) suffix++
+                            body.name = autoName + ' ' + suffix
+                            current.setName(body.name)
+                            return api.current.createWorkflow.mutateAsync(body)
+                        }
+                    }
+                    const { workflow } = workflowId
+                        ? await api.current.saveDraft.mutateAsync({ id: workflowId, ...body })
+                        : await create()
+                    const sent = JSON.stringify(body)
                     const current = useStudioStore.getState()
+                    if (!mounted.current || workflowId !== current.workflowId || tenantId !== current.tenantId) return false
+                    if (!workflow?.id) throw new Error('The gateway did not confirm the save')
+                    if (!workflowId) createdId = workflow.id
+                    saved.current = sent
                     useStudioStore.setState({
-                        // Don't let server's enabled=true override local draft state
-                        enabled: current.publishedSnapshot
-                            ? current.enabled
-                            : (res.workflow.enabled ?? current.enabled),
-                        version: res.workflow.version ?? current.version,
+                        workflowId: workflow.id,
+                        tenantId: workflow.tenantId || tenantId,
+                        enabled: current.publishedSnapshot ? current.enabled : workflow.enabled,
+                        version: workflow.version,
                     })
-                }
-            } else {
-                const res = await createWorkflowRef.current.mutateAsync({
-                    name: state.name,
-                    description: state.description,
-                    nodes: workflowNodes,
-                    edges: workflowEdges,
-                    viewport: state.viewport,
-                })
-                if (res.workflow?.id) {
-                    const current = useStudioStore.getState()
-                    skipNextChangeRef.current = true
-                    current.setWorkflowData({
-                        id: res.workflow.id,
-                        name: current.name,
-                        description: current.description,
-                        nodes: current.nodes,
-                        edges: current.edges,
-                        viewport: current.viewport,
-                        enabled: res.workflow.enabled ?? false,
-                        version: res.workflow.version ?? 1,
-                        variables: current.variables,
-                    })
-                    navigateRef.current({
+                } while (saved.current !== snapshot())
+                setLastSavedAt(new Date())
+                setStatus('saved')
+                if (createdId && !leaving.current) {
+                    void api.current.navigate({
                         to: '/deployments/studio/$workflowId',
-                        params: { workflowId: res.workflow.id },
+                        params: { workflowId: createdId },
                         replace: true,
                     })
                 }
-            }
-
-            // Track what was actually sent to the server, not the current
-            // store state — the store may have changed during the await
-            // (e.g. a version restore) and we need the next save to detect
-            // that difference.
-            lastSavedSnapshotRef.current = currentSnapshot
-            setLastSavedAt(new Date())
-            setStatus('saved')
-        } catch (err) {
-            setError(err instanceof Error ? err : new Error(String(err)))
-            setStatus('error')
-            dirtyRef.current = true
-
-            // Auto-retry after delay
-            retryTimerRef.current = setTimeout(() => {
-                retryTimerRef.current = null
-                save()
-            }, RETRY_MS)
-        } finally {
-            savingRef.current = false
-
-            // If the store changed while the save was in flight (e.g. a
-            // version restore happened during the network round-trip),
-            // schedule another save so the new state gets persisted.
-            if (dirtyRef.current) {
-                if (timerRef.current) clearTimeout(timerRef.current)
-                timerRef.current = setTimeout(() => {
-                    save()
-                }, DEBOUNCE_MS)
+                return true
+            } catch (err) {
+                if (mounted.current) {
+                    setError(err instanceof Error ? err : new Error(String(err)))
+                    setStatus('error')
+                    if (!(err instanceof ConnectError) || [Code.Unavailable, Code.DeadlineExceeded].includes(err.code)) {
+                        timer.current = setTimeout(flush, 5000)
+                    }
+                }
+                return false
+            } finally {
+                pending.current = null
             }
         }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+        pending.current = write()
+        return pending.current
     }, [])
 
-    // Flush: cancel debounce timer and save immediately
-    const flush = useCallback(() => {
-        if (timerRef.current) {
-            clearTimeout(timerRef.current)
-            timerRef.current = null
-        }
-        // Mark dirty so save() proceeds even if the debounce hasn't set it yet
-        dirtyRef.current = true
-        if (!savingRef.current) {
-            save()
-        }
-    }, [save])
+    // Browser unload is handled separately below. In-app navigation can
+    // wait for the last edit, including a save that is already in flight.
+    useBlocker({
+        enableBeforeUnload: false,
+        shouldBlockFn: async () => {
+            if (!pending.current && saved.current === snapshot()) return false
+            if (leaving.current) return true
+            leaving.current = true
+            try {
+                if (await flush()) return false
+                return !window.confirm('Studio could not save your latest changes. Leave without saving them?')
+            } finally {
+                leaving.current = false
+            }
+        },
+    })
 
-    // Subscribe to all store changes and debounce save
     useEffect(() => {
-        lastSavedSnapshotRef.current = takeSnapshot()
-        let initialized = false
-
-        const unsub = useStudioStore.subscribe(() => {
-            // Skip the very first notification (initial state or setWorkflowData from route loader)
-            if (!initialized) {
-                initialized = true
-                lastSavedSnapshotRef.current = takeSnapshot()
+        mounted.current = true
+        saved.current = snapshot()
+        const unsub = useStudioStore.subscribe((state, prev) => {
+            if (state.nodes === prev.nodes && state.edges === prev.edges && state.name === prev.name &&
+                state.description === prev.description && state.viewport === prev.viewport) return
+            if (pending.current) return
+            clearTimeout(timer.current)
+            if (snapshot() === saved.current) {
+                setStatus('saved')
                 return
             }
-
-            // Skip internal changes (e.g. metadata sync after save).
-            // Don't update lastSavedSnapshotRef here — no actual save happened,
-            // so the ref should still reflect the last persisted state.
-            if (skipNextChangeRef.current) {
-                skipNextChangeRef.current = false
-                return
-            }
-
-            dirtyRef.current = true
-
-            if (timerRef.current) clearTimeout(timerRef.current)
-            timerRef.current = setTimeout(() => {
-                save()
-            }, DEBOUNCE_MS)
+            setStatus('pending')
+            timer.current = setTimeout(flush, 800)
         })
-
-        // If no initialization callback fires shortly after mount, mark as
-        // initialized so the first real user change isn't swallowed.
-        const initTimer = setTimeout(() => {
-            if (!initialized) {
-                initialized = true
-                lastSavedSnapshotRef.current = takeSnapshot()
+        const hide = () => {
+            if (document.visibilityState === 'hidden') void flush()
+        }
+        const leave = (event: BeforeUnloadEvent) => {
+            if (pending.current || saved.current !== snapshot()) {
+                void flush()
+                event.preventDefault()
             }
-        }, 100)
-
+        }
+        const saveKey = (event: KeyboardEvent) => {
+            if ((event.metaKey || event.ctrlKey) && event.key === 's') {
+                event.preventDefault()
+                void flush()
+            }
+        }
+        document.addEventListener('visibilitychange', hide)
+        window.addEventListener('beforeunload', leave)
+        window.addEventListener('keydown', saveKey)
         return () => {
             unsub()
-            clearTimeout(initTimer)
-            if (timerRef.current) clearTimeout(timerRef.current)
-            if (retryTimerRef.current) clearTimeout(retryTimerRef.current)
+            mounted.current = false
+            clearTimeout(timer.current)
+            document.removeEventListener('visibilitychange', hide)
+            window.removeEventListener('beforeunload', leave)
+            window.removeEventListener('keydown', saveKey)
         }
-    }, [save])
-
-    // Flush immediately when the tab becomes hidden (user switching away)
-    useEffect(() => {
-        const handler = () => {
-            if (document.visibilityState === 'hidden') {
-                flush()
-            }
-        }
-        document.addEventListener('visibilitychange', handler)
-        return () => document.removeEventListener('visibilitychange', handler)
-    }, [flush])
-
-    // Flush on beforeunload + show warning if still dirty/saving
-    useEffect(() => {
-        const handler = (e: BeforeUnloadEvent) => {
-            flush()
-            if (dirtyRef.current || savingRef.current) {
-                e.preventDefault()
-            }
-        }
-        window.addEventListener('beforeunload', handler)
-        return () => window.removeEventListener('beforeunload', handler)
-    }, [flush])
-
-    // Cmd/Ctrl+S to save immediately
-    useEffect(() => {
-        const handler = (e: KeyboardEvent) => {
-            if ((e.metaKey || e.ctrlKey) && e.key === 's') {
-                e.preventDefault()
-                flush()
-            }
-        }
-        window.addEventListener('keydown', handler)
-        return () => window.removeEventListener('keydown', handler)
     }, [flush])
 
     return { status, lastSavedAt, error, flush }

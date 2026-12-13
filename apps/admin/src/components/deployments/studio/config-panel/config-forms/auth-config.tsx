@@ -1,4 +1,4 @@
-import { Icon } from '@iconify/react'
+import { Plus, X } from 'lucide-react'
 import { Button, Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@everstack/ui/components'
 import type { AuthConfig } from '../../types'
 
@@ -89,7 +89,7 @@ export function AuthConfigForm({ config, onChange }: Props) {
                         <div className="flex items-center justify-between">
                             <Label className="text-sm text-brand-main-200">Custom Headers</Label>
                             <Button variant="ghost" size="sm" onClick={addWebhookHeader} className="h-7 gap-1 text-xs">
-                                <Icon icon="lucide:plus" className="h-3 w-3" /> Add
+                                <Plus aria-hidden className="h-3 w-3" /> Add
                             </Button>
                         </div>
                         {Object.entries(config.webhookHeaders ?? {}).map(([key, value]) => (
@@ -97,7 +97,7 @@ export function AuthConfigForm({ config, onChange }: Props) {
                                 <Input value={key} onChange={(e) => updateWebhookHeader(key, e.target.value, value)} placeholder="Header" className="flex-1 bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50 text-xs h-8" />
                                 <Input value={value} onChange={(e) => updateWebhookHeader(key, key, e.target.value)} placeholder="Value" className="flex-1 bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50 text-xs h-8" />
                                 <button onClick={() => removeWebhookHeader(key)} className="p-1 text-brand-main-400 hover:text-danger">
-                                    <Icon icon="lucide:x" className="h-3.5 w-3.5" />
+                                    <X aria-hidden className="h-3.5 w-3.5" />
                                 </button>
                             </div>
                         ))}

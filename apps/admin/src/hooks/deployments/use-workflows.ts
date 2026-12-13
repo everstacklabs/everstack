@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient, type UseMutationResult, type UseQueryResult } from '@tanstack/react-query'
 import {
     listWorkflows,
+    listWorkflowActions,
     getWorkflow,
     createWorkflow,
     updateWorkflow,
@@ -35,7 +36,7 @@ function useOrganizationId(): string {
     return session?.user?.organizations?.[0]?.id ?? ''
 }
 
-export function useWorkflows(params: Omit<ListWorkflowsParams, 'tenantId'> = {}): UseQueryResult<Workflow[], Error> {
+export function useWorkflows(params: Omit<ListWorkflowsParams, 'tenantId'> = {}, enabled = true): UseQueryResult<Workflow[], Error> {
     const orgId = useOrganizationId()
 
     return useQuery({
@@ -44,7 +45,7 @@ export function useWorkflows(params: Omit<ListWorkflowsParams, 'tenantId'> = {})
             const response = await listWorkflows({ ...params, tenantId: orgId })
             return response.workflows ?? []
         },
-        enabled: !!orgId,
+        enabled: enabled && !!orgId,
         refetchOnWindowFocus: true,
         refetchOnMount: true,
         staleTime: 0,
@@ -164,5 +165,16 @@ export function useUnpublishWorkflow(): UseMutationResult<UnpublishWorkflowRespo
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: WORKFLOWS_QUERY_KEY })
         },
+    })
+}
+
+export function useWorkflowActions(enabled = true) {
+    const orgId = useOrganizationId()
+    return useQuery({
+        queryKey: ['workflow-actions', orgId],
+        queryFn: listWorkflowActions,
+        enabled: enabled && !!orgId,
+        staleTime: 60_000,
+        retry: false,
     })
 }

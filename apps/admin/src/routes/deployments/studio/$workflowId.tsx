@@ -1,10 +1,8 @@
 import { createFileRoute, Link } from '@tanstack/react-router'
-import { useEffect, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { z } from 'zod'
 import { StudioLayout } from '@/components/deployments/studio'
-import { useStudioStore } from '@/stores/studio-store'
-import { useWorkflow } from '@/hooks/deployments/use-workflows'
-import { convertProtoNodesToStudio, convertProtoEdgesToStudio } from '@/components/deployments/studio/utils/convert-workflow'
+import { useStudioWorkflow } from '@/components/deployments/studio/hooks/use-studio-workflow'
 import { ArrowLeft, TriangleAlert } from 'lucide-react'
 import { SkelBlock, SkelLine } from '@everstack/ui/rows'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
@@ -23,37 +21,9 @@ export const Route = createFileRoute('/deployments/studio/$workflowId')({
 function EditWorkflowPage() {
     const { workflowId } = Route.useParams()
     const { version: previewVersion } = Route.useSearch()
-    const { data: workflow, isLoading, error } = useWorkflow(workflowId)
-    const setWorkflowData = useStudioStore((s) => s.setWorkflowData)
-    const storeWorkflowId = useStudioStore((s) => s.workflowId)
+    const { ready, isLoading, error } = useStudioWorkflow(workflowId)
 
-    // The store is already populated when navigating from a fresh save (toolbar sets it
-    // before navigating). Use it directly to avoid a race condition where the backend
-    // projection hasn't written the row to the DB yet.
-    const storeHasWorkflow = storeWorkflowId === workflowId
-
-    useEffect(() => {
-        if (workflow && workflow.id !== storeWorkflowId) {
-            const rawNodes = workflow.nodes ?? []
-            const nodes = convertProtoNodesToStudio(rawNodes)
-            const edges = convertProtoEdgesToStudio(workflow.edges ?? [], rawNodes)
-            setWorkflowData({
-                id: workflow.id,
-                tenantId: workflow.tenantId,
-                name: workflow.name,
-                description: workflow.description,
-                nodes,
-                edges,
-                viewport: workflow.viewport
-                    ? { x: workflow.viewport.x, y: workflow.viewport.y, zoom: workflow.viewport.zoom }
-                    : undefined,
-                enabled: workflow.enabled ?? true,
-                version: workflow.version ?? 1,
-            })
-        }
-    }, [workflow, storeWorkflowId, setWorkflowData])
-
-    if (storeHasWorkflow) {
+    if (ready) {
         return <StudioLayout previewVersion={previewVersion ?? null} />
     }
 
@@ -80,7 +50,7 @@ function EditWorkflowPage() {
         )
     }
 
-    return <StudioLayout previewVersion={previewVersion ?? null} />
+    return <EditorFrameSkeleton />
 }
 
 /** The start of the editor's row: the way back to the list renders for real. */

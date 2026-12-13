@@ -4,19 +4,8 @@ import {
     ExternalLink,
     Play,
 } from 'lucide-react'
-import {
-    ReactFlow,
-    ReactFlowProvider,
-    type Node,
-    type Edge,
-    Background,
-    BackgroundVariant,
-} from '@xyflow/react'
-import '@xyflow/react/dist/style.css'
+import { WorkflowSketch } from '../studio/canvas/workflow-sketch'
 
-import { NODE_REGISTRY, previewNodeConfig } from '../studio/node-registry'
-import type { StudioNodeType, StudioNodeData, NodeConfig } from '../studio/types'
-import ReadOnlyStudioNode from '../studio/canvas/read-only-studio-node'
 import { executeWorkflow } from '@/server/workflow-execution'
 import { useSession } from '@/hooks/auth/use-auth'
 import { ui } from '@everstack/ui'
@@ -52,12 +41,6 @@ interface WorkflowResultData {
     edges: WorkflowEdge[]
     studio_url: string
 }
-
-// ---------------------------------------------------------------------------
-// Node types — reuse the real Studio node (read-only variant)
-// ---------------------------------------------------------------------------
-
-const cardNodeTypes = { studioNode: ReadOnlyStudioNode }
 
 // ---------------------------------------------------------------------------
 // WorkflowResultCard
@@ -108,53 +91,6 @@ export function WorkflowResultCard({ resultJson }: { resultJson: string }) {
         )
     }
 
-    // Build node type lookup
-    const nodeTypeMap = new Map(parsed.nodes.map((n) => [n.id, n.type]))
-
-    // Transform into proper StudioNode format so ReadOnlyStudioNode renders correctly
-    const rfNodes: Node[] = parsed.nodes.map((n, i) => {
-        const nodeType = (n.type in NODE_REGISTRY ? n.type : 'start') as StudioNodeType
-        const defaultCfg = previewNodeConfig(nodeType, n.id, parsed.edges)
-        return {
-            id: n.id,
-            type: 'studioNode',
-            position: { x: 100, y: i * 140 },
-            data: {
-                nodeType,
-                label: n.label || NODE_REGISTRY[nodeType]?.label || nodeType,
-                config: defaultCfg as NodeConfig,
-                isConfigured: n.status === 'ready',
-            } satisfies StudioNodeData,
-            draggable: false,
-            connectable: false,
-            selectable: false,
-        }
-    })
-
-    const rfEdges: Edge[] = parsed.edges.map((e) => {
-        let sh = e.sourceHandle ?? e.source_handle
-        let th = e.targetHandle ?? e.target_handle
-
-        if (!sh || sh === 'null') {
-            const srcType = nodeTypeMap.get(e.source) as StudioNodeType | undefined
-            sh = (srcType && NODE_REGISTRY[srcType]?.handles.find((h) => h.type === 'source')?.id) ?? 'out'
-        }
-        if (!th || th === 'null') {
-            const tgtType = nodeTypeMap.get(e.target) as StudioNodeType | undefined
-            th = (tgtType && NODE_REGISTRY[tgtType]?.handles.find((h) => h.type === 'target')?.id) ?? 'in'
-        }
-
-        return {
-            id: e.id,
-            source: e.source,
-            target: e.target,
-            sourceHandle: sh,
-            targetHandle: th,
-            style: { stroke: '#ffffff20', strokeWidth: 1.5 },
-            animated: true,
-        }
-    })
-
     const needsConfig = parsed.nodes.some((n) => n.status === 'needs_config')
 
     return (
@@ -180,26 +116,7 @@ export function WorkflowResultCard({ resultJson }: { resultJson: string }) {
 
             {/* React Flow canvas — same nodes as Studio */}
             <div className="rounded-lg border border-brand-main-700/30 bg-brand-main-950/50 overflow-hidden" style={{ height: 300 }}>
-                <ReactFlowProvider>
-                    <ReactFlow
-                        nodes={rfNodes}
-                        edges={rfEdges}
-                        nodeTypes={cardNodeTypes}
-                        nodesDraggable={false}
-                        nodesConnectable={false}
-                        elementsSelectable={false}
-                        panOnDrag={false}
-                        zoomOnScroll={false}
-                        zoomOnPinch={false}
-                        zoomOnDoubleClick={false}
-                        preventScrolling={false}
-                        fitView
-                        fitViewOptions={{ padding: 0.3 }}
-                        proOptions={{ hideAttribution: true }}
-                    >
-                        <Background variant={BackgroundVariant.Dots} gap={16} size={0.5} color="#ffffff08" />
-                    </ReactFlow>
-                </ReactFlowProvider>
+                <WorkflowSketch graph={parsed} />
             </div>
 
             {/* Action buttons */}

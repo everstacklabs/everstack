@@ -1,20 +1,7 @@
-import { useMemo } from 'react'
-import { Link } from '@tanstack/react-router'
-import {
-    ReactFlow,
-    ReactFlowProvider,
-    type Node,
-    type Edge,
-    Background,
-    BackgroundVariant,
-} from '@xyflow/react'
-import '@xyflow/react/dist/style.css'
 import { ExternalLink } from 'lucide-react'
 import { ui } from '@everstack/ui'
-
-import { NODE_REGISTRY, previewNodeConfig } from '../studio/node-registry'
-import type { StudioNodeType, StudioNodeData, NodeConfig } from '../studio/types'
-import ReadOnlyStudioNode from '../studio/canvas/read-only-studio-node'
+import { Link } from '@tanstack/react-router'
+import { WorkflowSketch } from '../studio/canvas/workflow-sketch'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -35,72 +22,10 @@ export interface WorkflowPreviewData {
 }
 
 // ---------------------------------------------------------------------------
-// Node types — reuse the real Studio node (read-only variant)
-// ---------------------------------------------------------------------------
-
-const previewNodeTypes = { studioNode: ReadOnlyStudioNode }
-
-// ---------------------------------------------------------------------------
 // WorkflowPreviewPanel
 // ---------------------------------------------------------------------------
 
 export function WorkflowPreviewPanel({ data }: { data: WorkflowPreviewData }) {
-    const chartMode = ui.useChartMode()
-    const isLight = chartMode === 'light'
-    const nodeTypeMap = useMemo(
-        () => new Map(data.nodes.map((n) => [n.id, n.type])),
-        [data.nodes],
-    )
-
-    const rfNodes: Node[] = useMemo(
-        () =>
-            data.nodes.map((n, i) => {
-                const nodeType = (n.type in NODE_REGISTRY ? n.type : 'start') as StudioNodeType
-                const defaultCfg = previewNodeConfig(nodeType, n.id, data.edges)
-                return {
-                    id: n.id,
-                    type: 'studioNode',
-                    position: { x: 50, y: i * 150 },
-                    data: {
-                        nodeType,
-                        label: n.label || NODE_REGISTRY[nodeType]?.label || nodeType,
-                        config: defaultCfg as NodeConfig,
-                        isConfigured: n.status === 'ready',
-                    } satisfies StudioNodeData,
-                    draggable: false,
-                    connectable: false,
-                    selectable: false,
-                }
-            }),
-        [data.nodes, data.edges],
-    )
-
-    const rfEdges: Edge[] = useMemo(
-        () =>
-            data.edges.map((e) => {
-                let sh = e.sourceHandle
-                let th = e.targetHandle
-                if (!sh || sh === 'null') {
-                    const t = nodeTypeMap.get(e.source) as StudioNodeType | undefined
-                    sh = (t && NODE_REGISTRY[t]?.handles.find((h) => h.type === 'source')?.id) ?? 'out'
-                }
-                if (!th || th === 'null') {
-                    const t = nodeTypeMap.get(e.target) as StudioNodeType | undefined
-                    th = (t && NODE_REGISTRY[t]?.handles.find((h) => h.type === 'target')?.id) ?? 'in'
-                }
-                return {
-                    id: e.id,
-                    source: e.source,
-                    target: e.target,
-                    sourceHandle: sh,
-                    targetHandle: th,
-                    style: { stroke: isLight ? '#00000025' : '#ffffff25', strokeWidth: 1.5 },
-                    animated: true,
-                }
-            }),
-        [data.edges, nodeTypeMap, isLight],
-    )
-
     const needsConfig = data.nodes.some((n) => n.status === 'needs_config')
 
     return (
@@ -129,26 +54,7 @@ export function WorkflowPreviewPanel({ data }: { data: WorkflowPreviewData }) {
 
             {/* React Flow canvas — uses the same node component as Studio */}
             <div className="flex-1 min-h-0">
-                <ReactFlowProvider>
-                    <ReactFlow
-                        nodes={rfNodes}
-                        edges={rfEdges}
-                        nodeTypes={previewNodeTypes}
-                        nodesDraggable={false}
-                        nodesConnectable={false}
-                        elementsSelectable={false}
-                        panOnDrag
-                        zoomOnScroll
-                        zoomOnPinch
-                        zoomOnDoubleClick={false}
-                        preventScrolling
-                        fitView
-                        fitViewOptions={{ padding: 0.3 }}
-                        proOptions={{ hideAttribution: true }}
-                    >
-                        <Background variant={BackgroundVariant.Dots} gap={20} size={0.5} color={isLight ? '#00000008' : '#ffffff08'} />
-                    </ReactFlow>
-                </ReactFlowProvider>
+                <WorkflowSketch graph={data} interactive />
             </div>
 
             {/* Actions */}
