@@ -100,7 +100,7 @@ export function CodeInput({ value, onChange, language, label, id, disabled, plac
     >
       {file && (
         <div className="flex h-8 items-center justify-between gap-2 border-b border-[var(--es-edge)] bg-[var(--es-hover)] px-3 text-xs">
-          <span className="font-mono text-brand-main-200">{file}</span>
+          <span className="min-w-0 truncate font-mono text-brand-main-200">{file}</span>
           {preview ? (
             <button
               type="button"
@@ -114,7 +114,7 @@ export function CodeInput({ value, onChange, language, label, id, disabled, plac
               Use example
             </button>
           ) : (
-            <span className="text-brand-main-400">{lines > 0 && `${lines} ${lines === 1 ? 'line' : 'lines'}`}</span>
+            <span className="shrink-0 text-brand-main-400">{lines > 0 && `${lines} ${lines === 1 ? 'line' : 'lines'}`}</span>
           )}
         </div>
       )}

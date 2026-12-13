@@ -19,6 +19,8 @@ const gate = vi.hoisted(() => ({ isBlocked: false, isCE: false }))
 const server = vi.hoisted(() => ({ getAlertRule: vi.fn(), updateAlertRule: vi.fn() }))
 const link = vi.hoisted(() => vi.fn())
 
+// Keep remote icon loading from scheduling callbacks after jsdom is gone.
+vi.mock('@iconify/react', () => ({ Icon: () => null }))
 vi.mock('@/hooks/observability/use-alerts', () => ({
   useOrganizationId: () => 'org',
   useAlertRulesQuiet: (active: boolean) => {

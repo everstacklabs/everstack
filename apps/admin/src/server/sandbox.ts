@@ -320,6 +320,8 @@ export function snakeToCamel<T>(obj: unknown): T {
 // ConnectRPC unary calls use POST with JSON body to procedure paths.
 // Response JSON uses camelCase (protobuf JSON mapping), no conversion needed.
 
+export { connectRPC as sandboxRPC }
+
 async function connectRPC<TReq, TResp>(
   method: string,
   body: TReq,
