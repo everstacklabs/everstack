@@ -19,7 +19,8 @@ type Runtime interface {
 	RequireSandboxBilling(string) error
 	ExecBySandboxID(context.Context, string, sandbox.ExecRequest) (*sandbox.ExecResult, error)
 	ObserveExec(context.Context, string, string, sandbox.ExecRequest) (*sandbox.ExecResult, error)
-	CheckoutAuthenticatedGitHubRelease(ctx context.Context, sandboxID, dir, url, ref string, access *github.RepositoryAccess) (string, error)
+	CheckoutAuthenticatedGitHubRelease(ctx context.Context, sandboxID, dir, url, ref string, access *github.RepositoryAccess, output func(string)) (string, error)
+	ReleaseOutputRedactor(context.Context, string, string) func(string) string
 	ConcurrentSandboxLimit(string) int
 	ConcurrencyScope(context.Context, string) sandbox.TenantScope
 }

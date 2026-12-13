@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -19,14 +20,14 @@ import (
 // CheckoutAuthenticatedGitHubRelease fetches on the gateway. Firecracker gives
 // the sandbox login passwordless sudo, so a separate uid inside the VM cannot
 // protect an installation credential. The guest receives only the checkout.
-func (m *SandboxManager) CheckoutAuthenticatedGitHubRelease(ctx context.Context, id, dir, url, ref string, access *github.RepositoryAccess) (string, error) {
+func (m *SandboxManager) CheckoutAuthenticatedGitHubRelease(ctx context.Context, id, dir, url, ref string, access *github.RepositoryAccess, output func(string)) (string, error) {
 	if access == nil || !strings.EqualFold(url, "https://github.com/"+access.RepositoryName()+".git") {
 		return "", ErrGitImportFailed
 	}
-	return m.copyAuthenticatedCheckout(ctx, id, dir, url, ref, access, true)
+	return m.copyAuthenticatedCheckout(ctx, id, dir, url, ref, access, true, output)
 }
 
-func (m *SandboxManager) copyAuthenticatedCheckout(ctx context.Context, id, dir, url, ref string, access *github.RepositoryAccess, release bool) (string, error) {
+func (m *SandboxManager) copyAuthenticatedCheckout(ctx context.Context, id, dir, url, ref string, access *github.RepositoryAccess, release bool, output func(string)) (string, error) {
 	if !SupportsGuestGitCheckout(m.BackendName()) {
 		return "", ErrUnsupportedBackend
 	}
@@ -59,12 +60,20 @@ git rev-parse HEAD`
 	// Give the supervisor time to signal Git's process group on cancellation.
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = 5 * time.Second
-	output, err := cmd.Output()
-	// Child diagnostics may reflect the credential or contents of the checkout.
+	var stderr gitCheckoutTail
+	if output != nil {
+		cmd.Stderr = &stderr
+	}
+	stdout, err := cmd.Output()
+	// Child diagnostics can reflect the credential. Scrub the exact token
+	// and derived Basic header before diagnostics can leave this method.
+	if output != nil {
+		output(access.Redact(stderr.String()))
+	}
 	if err != nil {
 		return "", ErrGitImportFailed
 	}
-	sha, err := gitCommandResult(&ExecResult{Stdout: string(output)}, nil)
+	sha, err := gitCommandResult(&ExecResult{Stdout: string(stdout)}, nil)
 	if err != nil {
 		return "", err
 	}
@@ -149,4 +158,35 @@ tmp=$(mktemp -d "$parent/.checkout.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 cat -- "$1"/*.part | tar -xzf - -C "$tmp" --no-same-owner --no-same-permissions
 `+install, "git-tree", staging, dir)
+}
+
+// gitCheckoutTail drains Git's diagnostics while retaining a bounded tail.
+type gitCheckoutTail struct {
+	data []byte
+	cut  bool
+}
+
+func (t *gitCheckoutTail) Write(p []byte) (int, error) {
+	const limit = 256 << 10
+	n := len(p)
+	if n >= limit {
+		t.cut = t.cut || len(t.data) != 0 || n > limit
+		t.data = append(t.data[:0], p[n-limit:]...)
+		return n, nil
+	}
+	if discard := len(t.data) + n - limit; discard > 0 {
+		t.cut = true
+		t.data = t.data[:copy(t.data, t.data[discard:])]
+	}
+	t.data = append(t.data, p...)
+	return n, nil
+}
+
+func (t *gitCheckoutTail) String() string {
+	if t.cut {
+		// The first bytes may start partway through a credential.
+		_, tail, _ := bytes.Cut(t.data, []byte{'\n'})
+		return string(tail)
+	}
+	return string(t.data)
 }

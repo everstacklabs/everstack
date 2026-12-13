@@ -1,11 +1,14 @@
 package v1
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"strconv"
+
+	"github.com/gorilla/mux"
 
 	"github.com/everstacklabs/everstack/internal/github"
 	"github.com/everstacklabs/everstack/internal/sandbox"
@@ -32,7 +35,8 @@ func (s *Server) HandleSandboxApp(w http.ResponseWriter, r *http.Request) {
 	}
 	// A capability lookup must never trigger a health request against a guest.
 	w.Header().Set("Cache-Control", "no-store")
-	if r.Method == http.MethodGet && r.URL.Query().Get("capabilities") == "1" {
+	release := mux.Vars(r)["release_id"]
+	if release == "" && r.Method == http.MethodGet && r.URL.Query().Get("capabilities") == "1" {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]bool{
 			"enabled":             service != nil,
@@ -43,6 +47,10 @@ func (s *Server) HandleSandboxApp(w http.ResponseWriter, r *http.Request) {
 	}
 	if service == nil {
 		writeJSONError(w, http.StatusServiceUnavailable, "sandbox app hosting is not enabled")
+		return
+	}
+	if release != "" {
+		s.handleSandboxRelease(w, r, service, tenant, inst.ID, release)
 		return
 	}
 	var d apps.Deployment
@@ -104,5 +112,20 @@ func (s *Server) HandleSandboxApp(w http.ResponseWriter, r *http.Request) {
 	default:
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(d)
+	}
+}
+
+func (s *Server) handleSandboxRelease(w http.ResponseWriter, r *http.Request, service *apps.Service, tenant, id, release string) {
+	logs, err := service.ReleaseLogs(r.Context(), tenant, id, release, r.URL.Query().Get("after"))
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		writeJSONError(w, http.StatusNotFound, "release not found")
+	case errors.Is(err, apps.ErrReleaseLogCursor):
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+	case err != nil:
+		writeJSONError(w, http.StatusServiceUnavailable, "app hosting unavailable")
+	default:
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(logs)
 	}
 }

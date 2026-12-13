@@ -80,7 +80,7 @@ func assertHostGitTransfer(t *testing.T, access *github.RepositoryAccess, token 
 
 	guest := &gitTreeGuest{t: t, token: token}
 	m := &SandboxManager{backend: guest}
-	got, err := m.copyAuthenticatedCheckout(t.Context(), "id", "/workspace/release", server.URL+"/source.git", "main", access, true)
+	got, err := m.copyAuthenticatedCheckout(t.Context(), "id", "/workspace/release", server.URL+"/source.git", "main", access, true, nil)
 	if err != nil || got != want || authenticated.Load() == 0 {
 		t.Fatalf("gateway Git checkout: sha=%q authenticated requests=%d err=%v", got, authenticated.Load(), err)
 	}

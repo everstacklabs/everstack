@@ -108,7 +108,16 @@ func (s *Service) launch(ctx context.Context, j *job, id string) string {
 		if err := s.recordPhase(ctx, *j, "build"); err != nil {
 			return "Could not record build."
 		}
-		if _, err := s.guest(ctx, id, 3*time.Minute, "runuser", "-u", "sandbox", "--", "sh", "-ec", `cd "$1" && exec /bin/sh -ec "$2"`, "build", dir, cfg.Build); err != nil {
+		command := []string{"runuser", "-u", "sandbox", "--", "sh", "-ec", `cd "$1" && exec /bin/sh -ec "$2"`, "build", dir, cfg.Build}
+		tag := "evs-build-" + j.Lease
+		if j.Pending && releaseLogsAllowed(ctx, j.Tenant) {
+			command = append([]string{"systemd-cat", "--identifier=" + tag}, command...)
+		}
+		err := s.followReleaseOutput(ctx, *j, id, "build", "SYSLOG_IDENTIFIER="+tag, func() error {
+			_, err := s.guest(ctx, id, 3*time.Minute, command...)
+			return err
+		})
+		if err != nil {
 			return "Build failed. Check the build command and dependencies."
 		}
 	}
@@ -135,18 +144,34 @@ s.bind(("0.0.0.0",int(sys.argv[1])))`, port); err != nil {
 	if err := s.recordPhase(ctx, *j, "readiness"); err != nil {
 		return "Could not record readiness."
 	}
-	if _, err := s.guest(ctx, id, 15*time.Second, "systemd-run", "--unit="+unit, "--collect", "--uid=sandbox", "--property=Type=exec", "--property=Restart=always", "--property=RestartSec=3s", "--property=TimeoutStopSec=8s", "--property=StandardOutput=journal", "--property=StandardError=journal", "--working-directory="+dir, "--setenv=PORT="+port, "--", "/bin/sh", "-ec", strings.ReplaceAll(cfg.Start, "$", "$$")); err != nil {
+	start := []string{"systemd-run", "--unit=" + unit, "--collect", "--uid=sandbox", "--property=Type=exec", "--property=Restart=always", "--property=RestartSec=3s", "--property=TimeoutStopSec=8s", "--property=StandardOutput=journal", "--property=StandardError=journal", "--working-directory=" + dir, "--setenv=PORT=" + port, "--", "/bin/sh", "-ec", strings.ReplaceAll(cfg.Start, "$", "$$")}
+	result, err := s.Runtime.ExecBySandboxID(ctx, id, sandbox.ExecRequest{
+		Command: start, WorkDir: "/workspace", Timeout: 15 * time.Second, SilentLog: true, MaxOutputBytes: 8192,
+	})
+	if result != nil {
+		s.captureReleaseOutput(ctx, *j, id, "start", result.Stdout, result.Stderr)
+	}
+	if err != nil || result == nil || result.ExitCode != 0 || result.TimedOut {
 		return "Could not start the guest service."
 	}
-	for attempt := 0; attempt < 20; attempt++ {
-		if s.releaseHealthy(ctx, *j, id) {
-			return ""
+	err = s.followReleaseOutput(ctx, *j, id, "start", "_SYSTEMD_UNIT="+unit, func() error {
+		for attempt := 0; attempt < 20; attempt++ {
+			if s.releaseHealthy(ctx, *j, id) {
+				return nil
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(time.Second):
+			}
 		}
-		select {
-		case <-ctx.Done():
-			return "Readiness timed out."
-		case <-time.After(time.Second):
-		}
+		return ErrUnhealthy
+	})
+	if err == nil {
+		return ""
+	}
+	if !errors.Is(err, ErrUnhealthy) {
+		return "Readiness timed out."
 	}
 	s.recordUnitTail(ctx, j.Tenant, id, j.Key)
 	_, _ = s.guest(ctx, id, 10*time.Second, "systemctl", "stop", unit)

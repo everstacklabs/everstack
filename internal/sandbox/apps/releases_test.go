@@ -46,13 +46,17 @@ func (g *guest) ConcurrentSandboxLimit(string) int { return 10 }
 func (g *guest) ConcurrencyScope(context.Context, string) sandbox.TenantScope {
 	return sandbox.SingleTenantScope("t")
 }
-func (g *guest) CheckoutAuthenticatedGitHubRelease(_ context.Context, _, _, _, _ string, access *github.RepositoryAccess) (string, error) {
+func (g *guest) CheckoutAuthenticatedGitHubRelease(_ context.Context, _, _, _, _ string, access *github.RepositoryAccess, _ func(string)) (string, error) {
 	if access == nil {
 		return "", errors.New("missing checkout credentials")
 	}
 	g.authenticatedCheckouts++
 	return sha, nil
 }
+func (g *guest) ReleaseOutputRedactor(context.Context, string, string) func(string) string {
+	return func(output string) string { return output }
+}
+
 func (g *guest) ObserveExec(_ context.Context, _, id string, req sandbox.ExecRequest) (*sandbox.ExecResult, error) {
 	if !g.units[id+"/"+req.Command[len(req.Command)-1]] {
 		return &sandbox.ExecResult{ExitCode: 1}, nil
@@ -95,7 +99,7 @@ func (r records) LookupCNAME(context.Context, string) (string, error) {
 
 func setup(t *testing.T) (*Service, *guest) {
 	db := pgscratch.New(t, "releases")
-	for _, name := range []string{"orchestrator/sandbox/testdata/sandbox_instances.sql", "database/migrations/sql/postgres/sandbox_apps_20261212000200/up.sql", "database/migrations/sql/postgres/sandbox_app_releases_20261212000300/up.sql", "database/migrations/sql/postgres/sandbox_release_details_20261213002000/up.sql"} {
+	for _, name := range []string{"orchestrator/sandbox/testdata/sandbox_instances.sql", "database/migrations/sql/postgres/sandbox_apps_20261212000200/up.sql", "database/migrations/sql/postgres/sandbox_app_releases_20261212000300/up.sql", "database/migrations/sql/postgres/sandbox_release_details_20261213002000/up.sql", "database/migrations/sql/postgres/sandbox_app_release_logs_20261213002100/up.sql"} {
 		b, err := os.ReadFile("../../" + name)
 		if err != nil {
 			t.Fatal(err)

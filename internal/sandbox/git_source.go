@@ -286,7 +286,7 @@ printf '%s' missing`, url, config.GitBranch)
 		if err != nil || result == nil || result.ExitCode != 0 || result.TimedOut || result.Stdout != "missing" {
 			return gitCommandResult(result, err)
 		}
-		return m.copyAuthenticatedCheckout(ctx, id, "/workspace/repo", url, config.GitBranch, access, false)
+		return m.copyAuthenticatedCheckout(ctx, id, "/workspace/repo", url, config.GitBranch, access, false, nil)
 	}
 	req := guestGitCloneRequest(url, config.GitBranch, envInt("EVS_SANDBOX_GIT_MAX_REPO_MB", 500))
 	result, err := m.execWithGitCredentialGuard(ctx, id, req)
