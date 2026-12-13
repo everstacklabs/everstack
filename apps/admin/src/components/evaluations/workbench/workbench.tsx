@@ -36,6 +36,7 @@ import { Answers, BenchScores } from './answers'
 import {
   changes,
   draftProblem,
+  draftSummary,
   experiment,
   initialDraft,
   payload,
@@ -148,14 +149,11 @@ function explanation(
   const errors = page?.failed ?? run.failedItems
   if (errors)
     return `${countLabel(errors, 'row')} failed. Open this run to inspect errors or retry failed rows.`
-  const lead =
-    m?.original !== undefined && m.draft !== undefined
-      ? `${m.name} improved on ${m.better} of ${countLabel(m.count, 'row')} and fell on ${m.worse}. `
-      : ''
+  const lead = draftSummary(m)
   if (subset === 'worse')
     return (
       lead +
-      'These rows were chosen because the original score fell. Check the full dataset before deciding.'
+      'Only rows that got worse were selected. Check the full dataset before deciding.'
     )
   if (subset === 'random')
     return lead + 'This is a random sample. Run all rows for a full comparison.'

@@ -212,6 +212,12 @@ export function useRefreshLicense() {
   return useMutation({
     mutationFn: async () => {
       const response = await refreshLicenseStatus()
+      // Older gateways omit the catalog on usage-only refreshes. Confirm an
+      // empty response against the status endpoint instead of carrying old
+      // grants over a plan change.
+      if (!Object.keys(response.availableFeatures ?? {}).length) {
+        return normalizeResponse(await getLicenseStatus())
+      }
       return normalizeResponse({
         license: response.license,
         usage: response.usage,
@@ -220,7 +226,7 @@ export function useRefreshLicense() {
       } as GetLicenseMonitorStatusResponse)
     },
     onSuccess: (newData) => {
-
+      queryClient.setQueryData(licenseKeys.status(), newData)
     },
     // Show loading state for at least 500ms for better UX
     meta: {

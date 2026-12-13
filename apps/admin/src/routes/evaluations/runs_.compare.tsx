@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
 import { SkelRows } from '@everstack/ui/rows'
-import { ArrowLeftRight, Download, FileDiff } from 'lucide-react'
+import { ArrowLeft, ArrowLeftRight, Download, FileDiff } from 'lucide-react'
 import { useCompareEvalRuns, useEvalRuns } from '@/hooks/evaluations/use-evals'
 import { useOrganizationId } from '@/hooks/evaluations/use-evaluation-org'
 import { listComparisonRows } from '@/server/evals'
@@ -101,6 +101,10 @@ function Comparison({
     a && b
       ? `${runName(b)} against ${a.isBaseline ? 'the baseline, ' : ''}${runName(a).toLowerCase()}`
       : 'Compare runs'
+  const backTo = sameEvaluation
+    ? `/evaluations/${b.evaluationId}`
+    : '/evaluations/runs'
+  const backLabel = sameEvaluation ? b.name : 'All runs'
   const inputs = a && b ? compareInputs(a, b) : undefined
   const active = report?.evalRuns.some(
     (r) => r.status === 'pending' || r.status === 'running',
@@ -116,16 +120,20 @@ function Comparison({
   return (
     <div className="@container flex h-full min-w-0 flex-col text-[13px] text-brand-main-100">
       <PageToolbar>
-        <div className="min-w-0 flex-1 basis-0">
-          <DetailHeading
-            backTo={
-              sameEvaluation
-                ? `/evaluations/${b.evaluationId}`
-                : '/evaluations/runs'
-            }
-            backLabel={sameEvaluation ? b.name : 'All runs'}
-            title={title}
-          />
+        <div
+          className="flex min-w-0 flex-1 items-center gap-1 md:hidden"
+          {...replayMask}
+        >
+          <Link to={backTo} className={QUIET_BUTTON}>
+            <ArrowLeft />
+            <span className="sr-only">{backLabel}</span>
+          </Link>
+          <h1 className="truncate text-[13px] font-medium text-brand-main-50">
+            {a && b ? `${runName(b)} vs ${runName(a).toLowerCase()}` : title}
+          </h1>
+        </div>
+        <div className="hidden min-w-0 flex-1 basis-0 md:block">
+          <DetailHeading backTo={backTo} backLabel={backLabel} title={title} />
         </div>
         <Link
           className={QUIET_BUTTON}

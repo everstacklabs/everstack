@@ -239,7 +239,13 @@ export function sourceName(run: EvalRun) {
 
 export function metricValue(m: PlaygroundMetric, n?: number) {
   if (n === undefined) return '–'
-  if (m.kind === 'cost') return costText(n)
+  if (m.kind === 'cost') {
+    if (n <= 0 || n >= 1) return costText(n)
+    if (n < 0.000001) return '<0.0001¢'
+    return (
+      (100 * n).toLocaleString('en-US', { maximumSignificantDigits: 2 }) + '¢'
+    )
+  }
   if (m.kind === 'words')
     return n.toLocaleString(undefined, { maximumFractionDigits: 1 })
   if (m.isBoolean) return `${Math.round(n * m.count)} of ${m.count}`
@@ -260,7 +266,24 @@ export function metricDetail(m: PlaygroundMetric) {
   }
   const delta = m.draft - m.original
   if (!delta) return 'No change'
-  if (m.kind === 'cost')
-    return `${Math.abs((100 * delta) / m.original).toFixed(1)}% ${delta > 0 ? 'more' : 'less'}`
+  if (m.kind === 'cost') {
+    if (m.original <= 0) return 'No earlier price'
+    const change = Math.abs((100 * delta) / m.original)
+    return `${change < 0.05 ? '<0.1' : change.toFixed(1)}% ${delta > 0 ? 'more' : 'less'}`
+  }
   return `${Number(Math.abs(delta).toFixed(1))} ${delta > 0 ? 'longer' : 'shorter'}`
+}
+
+export function draftSummary(m?: PlaygroundMetric) {
+  if (!m?.count || m.original === undefined || m.draft === undefined) return ''
+  const rows = countLabel(m.count, 'row')
+  const every = m.count === 1 ? 'the only row' : `all ${rows}`
+  if (m.better === m.count) return `${m.name} improved on ${every}. `
+  if (m.worse === m.count) return `${m.name} fell on ${every}. `
+  if (!m.better && !m.worse) return `${m.name} stayed the same on ${every}. `
+  if (!m.better)
+    return `${m.name} fell on ${m.worse} of ${rows} with no improvements. `
+  if (!m.worse)
+    return `${m.name} improved on ${m.better} of ${rows} with no declines. `
+  return `${m.name} improved on ${m.better} of ${rows} and fell on ${m.worse}. `
 }

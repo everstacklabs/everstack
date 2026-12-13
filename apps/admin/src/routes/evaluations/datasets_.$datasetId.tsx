@@ -55,7 +55,7 @@ import {
   exampleConversation,
 } from '@/components/evaluations/examples'
 import { Picker } from '@/components/evaluations/definition-fields'
-import { readable } from '@/components/evaluations/results'
+import { inputPreview, readable } from '@/components/evaluations/results'
 import { countLabel } from '@/components/evaluations/outcomes'
 import { useEvaluations } from '@/hooks/evaluations/use-evals'
 import { type DatasetItem, listDatasetItems } from '@/server/datasets'
@@ -492,7 +492,7 @@ function DatasetDetailPageContent() {
       minWidth: 175,
       render: (item) => (
         <span className="truncate text-[13px] text-brand-main-50">
-          {readable(item.input).replace(/\s+/g, ' ')}
+          {inputPreview(item.input).replace(/\s+/g, ' ')}
         </span>
       ),
     },

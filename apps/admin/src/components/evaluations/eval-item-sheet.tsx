@@ -17,7 +17,8 @@ import {
 } from '@/components/layout/shell/toolbar-controls'
 import { PageViews } from '@/components/layout/shell/page-views'
 import { JsonViewer } from '@/ui/json-viewer'
-import { readable, replayExample, scoresFor } from './results'
+import { InputDetails } from './input-details'
+import { inputPreview, readable, replayExample, scoresFor } from './results'
 import type { EvalRun, EvalRunItem } from '@/server/evals'
 
 const { Sheet, SheetHeader, SheetBody, SheetContent, SheetTitle } = ui
@@ -278,7 +279,8 @@ export function EvalItemSheet({
           {view === 'response' ? (
             <>
               <Content title="Input">
-                {readable(item.input) || 'No input recorded'}
+                {inputPreview(item.input) || 'No input recorded'}
+                <InputDetails value={item.input} expanded />
               </Content>
               <Content title="Response">
                 {readable(item.output) || 'No response recorded'}

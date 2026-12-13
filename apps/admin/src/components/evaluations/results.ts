@@ -46,6 +46,40 @@ export function readable(value: unknown): string {
   return Object.keys(v).length ? JSON.stringify(v, null, 2) : ''
 }
 
+// A row can include retrieved passages and template variables alongside the
+// question. Only split the display. Replays, exports and editors use the source.
+export function inputParts(value: unknown) {
+  const whole = () => ({
+    preview: readable(value),
+    fields: [] as [string, unknown][],
+  })
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    return whole()
+  const row = value as Record<string, unknown>
+  if (row.role || Array.isArray(row.tool_calls)) return whole()
+  const primary = Array.isArray(row.messages)
+    ? 'messages'
+    : [
+        'question',
+        'query',
+        'content',
+        'prompt',
+        'input',
+        'text',
+        'request',
+        'instruction',
+      ].find((k) => Object.hasOwn(row, k) && row[k] != null && row[k] !== '')
+  if (!primary) return whole()
+  const preview =
+    primary === 'messages'
+      ? readable({ messages: row.messages })
+      : readable(row[primary])
+  if (!preview.trim()) return whole()
+  return { preview, fields: Object.entries(row).filter(([k]) => k !== primary) }
+}
+
+export const inputPreview = (value: unknown) => inputParts(value).preview
+
 export function scoresFor(item: EvalRunItem) {
   const scores = item.scores ?? {}
   const names = new Set(

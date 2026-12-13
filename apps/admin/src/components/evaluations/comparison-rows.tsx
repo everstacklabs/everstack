@@ -31,7 +31,8 @@ import {
   type Pair,
   type Report,
 } from './comparison'
-import { readable } from './results'
+import { InputDetails } from './input-details'
+import { inputPreview, readable } from './results'
 
 const line = 'border-b border-[var(--es-edge)]'
 const muted = 'text-xs text-brand-main-300'
@@ -268,7 +269,7 @@ export function ComparisonRows({
                   <th key={m.name}>
                     <button
                       className={cn(
-                        'block w-full truncate text-left hover:underline',
+                        'line-clamp-2 w-full text-left leading-4 hover:underline',
                         m === focus && 'text-brand-main-100',
                       )}
                       type="button"
@@ -320,7 +321,7 @@ export function ComparisonRows({
                       </td>
                       <td className="text-brand-main-50">
                         <span className={clamp}>
-                          {readable(row.input) ||
+                          {inputPreview(row.input) ||
                             responseText(row.inputPreview) ||
                             'Empty input'}
                         </span>
@@ -386,8 +387,8 @@ export function ComparisonRows({
                                 ? 'same'
                                 : m.isBoolean
                                   ? d.delta < 0
-                                    ? 'now false'
-                                    : 'now true'
+                                    ? 'now fails'
+                                    : 'now passes'
                                   : deltaText(d.delta)}
                             </div>
                           </td>
@@ -529,6 +530,7 @@ function ExpandedAnswer({
             {expected}
           </p>
         )}
+        <InputDetails value={row.input} />
         {!expected &&
           !score?.reason &&
           !row.candidateError &&

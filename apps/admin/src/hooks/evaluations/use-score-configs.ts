@@ -19,11 +19,16 @@ export function useScoreConfigs(): UseQueryResult<ScoreConfig[], Error> {
     return useQuery({
         queryKey: [...SCORE_CONFIGS_KEY, orgId],
         queryFn: async () => {
-            const scorers:ScoreConfig[]=[]
-            for(;;){
-                const page=await listScoreConfigs({tenantId:orgId,includeUses:true,limit:200,offset:scorers.length})
+            const scorers: ScoreConfig[] = []
+            for (;;) {
+                const page = await listScoreConfigs({
+                    tenantId: orgId,
+                    includeUses: true,
+                    limit: 200,
+                    offset: scorers.length,
+                })
                 scorers.push(...page.scoreConfigs)
-                if(!page.scoreConfigs.length||scorers.length>=page.total)return scorers
+                if (!page.scoreConfigs.length || scorers.length >= page.total) return scorers
             }
         },
         enabled: !!orgId,

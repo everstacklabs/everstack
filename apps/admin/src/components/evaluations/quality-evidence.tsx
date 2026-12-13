@@ -13,7 +13,12 @@ import type {
   TrafficMeasure,
 } from '@/server/evals'
 import { meanText, deltaText } from './comparison'
-import { datasetIssue, type LiveEvidence, type QualityRow } from './quality'
+import {
+  qualityComparison,
+  datasetIssue,
+  type LiveEvidence,
+  type QualityRow,
+} from './quality'
 import { gradeKind } from './review'
 import { countLabel, automatic } from './outcomes'
 import { trafficScorer, liveOutcome } from './traffic'
@@ -55,7 +60,7 @@ function DatasetResult({
   const navigate = useNavigate()
   const issue = datasetIssue(m)
   const completed = m.status === 'completed'
-  const compare = completed && m.baselineRunId && !m.isBaseline
+  const compare = qualityComparison(m)
   const bool = gradeKind(scorer) === 'boolean'
   const delta =
     m.baselineMean !== undefined && m.pairedMean !== undefined
@@ -88,12 +93,11 @@ function DatasetResult({
         </RunLink>
         {compare && delta !== undefined && m.baselineMean !== undefined ? (
           <span className={cn(muted, issue === 'regression' && 'text-danger')}>
-            {delta === 0
-              ? 'Unchanged'
-              : `${deltaText(delta, bool)} from ${meanText(m.baselineMean, bool)}`}
-            {m.paired > 0 && m.paired !== m.total
-              ? ` on ${m.paired} pairs`
-              : null}
+            {m.paired > 0 && m.paired !== m.total && m.pairedMean !== undefined
+              ? `${meanText(m.baselineMean, bool)} → ${meanText(m.pairedMean, bool)} on ${countLabel(m.paired, 'pair')}`
+              : delta === 0
+                ? 'Unchanged'
+                : `${deltaText(delta, bool)} from ${meanText(m.baselineMean, bool)}`}
           </span>
         ) : m.isBaseline ? (
           <span className={muted}>Baseline</span>
@@ -113,8 +117,9 @@ function DatasetResult({
       )}
       {issue === 'regression' && (
         <p className="text-danger">
-          Fell on {m.datasetName}
-          {m.paired > 0 && `, ${m.worse} of ${m.paired} rows got worse`}
+          {m.paired > 0
+            ? `${m.worse} of ${m.paired} answers got worse on ${m.datasetName}`
+            : `Score fell on ${m.datasetName}`}
         </p>
       )}
       {m.minimum !== undefined &&
@@ -181,10 +186,7 @@ function DatasetResult({
               'inline-flex h-7 items-center rounded-md border border-[var(--es-edge-strong)] bg-background px-2.5 font-medium no-underline hover:bg-[var(--es-hover)]',
           )}
           to="/evaluations/runs/compare"
-          search={{
-            runs: `${m.baselineRunId},${m.runId}`,
-            measure: m.scorerId,
-          }}
+          search={compare}
         >
           {issue ? 'See why' : 'Compare with baseline'}
         </Link>

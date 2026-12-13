@@ -19,7 +19,8 @@ import { QUIET_BUTTON } from '@/components/layout/shell/toolbar-controls'
 import { getTrace, getTraceByID } from '@/server/traces'
 import type { AnnotationQueueItem } from '@/server/annotations'
 import { replayMask } from '@/lib/replay-privacy'
-import { readable, scoresFor } from './results'
+import { InputDetails } from './input-details'
+import { inputPreview, readable, scoresFor } from './results'
 import { fieldHint } from './definition-fields'
 
 const row = 'border-b border-[var(--es-edge)] px-4 py-3.5'
@@ -136,7 +137,8 @@ function RunSource({ item }: { item: AnnotationQueueItem }) {
         {traceId && <TraceLink id={traceId} />}
       </div>
       <SourceRow icon={CircleUserRound} label="Input">
-        {readable(sample.input) || 'No input recorded'}
+        {inputPreview(sample.input) || 'No input recorded'}
+        <InputDetails value={sample.input} expanded />
       </SourceRow>
       {Array.isArray(prompt) && prompt.length > 0 && (
         <SourceRow icon={ScrollText} label="Prompt">

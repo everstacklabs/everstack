@@ -28,6 +28,7 @@ import {
   describeMeasure,
   buildQualityRows,
   datasetIssue,
+  qualityComparison,
   type QualityRow,
 } from './quality'
 import { EvidenceCells, type EvidenceState } from './quality-evidence'
@@ -67,6 +68,18 @@ function QualitySummary({
     .find((row) => row.reviews.some((m) => m.waiting))
     ?.reviews.find((m) => m.waiting)
   const issue = run && datasetIssue(run)
+  const comparison =
+    run && issue === 'regression' ? qualityComparison(run) : undefined
+  const headline = run && regressed && (
+    <>
+      {issue === 'failed'
+        ? `The latest ${regressed.scorer.name} run failed`
+        : issue === 'incomplete'
+          ? `${regressed.scorer.name} has incomplete results`
+          : `${regressed.scorer.name} ${issue === 'regression' ? 'fell' : 'missed its minimum'}`}{' '}
+      on {run.datasetName}.
+    </>
+  )
   const count = rows.length
   return (
     <div className="px-4 py-3.5 text-sm leading-relaxed [overflow-wrap:anywhere]">
@@ -77,20 +90,25 @@ function QualitySummary({
             ? 'Some sources are unavailable.'
             : `No open issues across ${countLabel(total, 'measure')}.`}
       </strong>{' '}
-      {run && regressed && (
+      {headline && (
         <>
-          <Link
-            to="/evaluations/runs/$runId"
-            params={{ runId: run.runId }}
-            className="text-danger hover:underline"
-          >
-            {issue === 'failed'
-              ? `The latest ${regressed.scorer.name} run failed`
-              : issue === 'incomplete'
-                ? `${regressed.scorer.name} has incomplete results`
-                : `${regressed.scorer.name} ${issue === 'regression' ? 'fell' : 'missed its minimum'}`}{' '}
-            on {run.datasetName}.
-          </Link>{' '}
+          {comparison ? (
+            <Link
+              to="/evaluations/runs/compare"
+              search={comparison}
+              className="text-danger hover:underline"
+            >
+              {headline}
+            </Link>
+          ) : (
+            <Link
+              to="/evaluations/runs/$runId"
+              params={{ runId: run.runId }}
+              className="text-danger hover:underline"
+            >
+              {headline}
+            </Link>
+          )}{' '}
         </>
       )}
       {sample && flagged && (

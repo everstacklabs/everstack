@@ -49,6 +49,20 @@ export function datasetIssue(m: DatasetMeasure) {
     return 'minimum'
 }
 
+// Preserve the baseline captured by this run, even if another run has
+// been promoted since. Both entry points should focus the same scorer.
+export function qualityComparison(m: DatasetMeasure) {
+  if (
+    m.status !== 'completed' ||
+    !m.baselineRunId ||
+    !m.runId ||
+    m.isBaseline ||
+    m.runId === m.baselineRunId
+  )
+    return
+  return { runs: `${m.baselineRunId},${m.runId}`, measure: m.scorerId }
+}
+
 export function trafficSummary(m: TrafficMeasure) {
   let scored = 0,
     numeric = 0,

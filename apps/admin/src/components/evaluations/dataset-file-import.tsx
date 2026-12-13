@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { FileUp } from 'lucide-react'
 import { Button } from '@everstack/ui/components'
 import { parseExamples, type Example } from './examples'
-import { readable } from './results'
+import { InputDetails } from './input-details'
+import { inputPreview, readable } from './results'
 import { evaluationErrorClass } from './evaluation-form'
 
 export function DatasetFileImport({
@@ -100,8 +101,9 @@ export function DatasetFileImport({
             {rows.slice(0, 5).map((item, i) => (
               <div key={i} className="space-y-1 p-3 text-xs">
                 <div className="line-clamp-3 whitespace-pre-wrap break-words text-brand-main-100">
-                  {readable(item.input)}
+                  {inputPreview(item.input)}
                 </div>
+                <InputDetails value={item.input} />
                 <div className="line-clamp-2 whitespace-pre-wrap break-words text-brand-main-400">
                   {readable(item.expectedOutput) || 'No reference answer'}
                 </div>

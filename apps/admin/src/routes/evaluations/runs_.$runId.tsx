@@ -41,7 +41,11 @@ import {
   triggerText,
 } from '@/components/evaluations/outcomes'
 import { RunActions } from '@/components/evaluations/run-actions'
-import { readable, scoresFor } from '@/components/evaluations/results'
+import {
+  inputPreview,
+  readable,
+  scoresFor,
+} from '@/components/evaluations/results'
 import type { EvalRun } from '@/server/evals'
 
 const searchSchema = z.object({
@@ -392,7 +396,7 @@ function Results({ run }: { run: EvalRun }) {
                     onClick={() => update({ item: row.id })}
                   >
                     <span className="line-clamp-2 whitespace-pre-wrap break-words text-brand-main-50">
-                      {readable(row.input) || 'Empty input'}
+                      {inputPreview(row.input) || 'Empty input'}
                     </span>
                     <span
                       className={cn(

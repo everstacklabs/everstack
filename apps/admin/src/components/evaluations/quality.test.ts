@@ -8,7 +8,12 @@ import {
   ScoreConfigSchema,
   TrafficMeasureSchema,
 } from '@everstack/proto/everstack/datasets/v1/datasets_pb'
-import { buildQualityRows, datasetIssue, trafficSummary } from './quality'
+import {
+  qualityComparison,
+  buildQualityRows,
+  datasetIssue,
+  trafficSummary,
+} from './quality'
 import { gradeEntry, gradeLabel, labelsFor, shortcuts } from './review'
 import { liveOutcome, readFilters, toFilter, trafficScorer } from './traffic'
 import { runOutcome, runScores, runSummary } from './outcomes'
@@ -39,6 +44,23 @@ const traffic = create(TrafficMeasureSchema, {
 })
 
 describe('Quality overview', () => {
+  it('opens the captured run pair with the selected scorer, never a self-comparison', () => {
+    const current = {
+      ...measure('faith'),
+      runId: 'candidate',
+      baselineRunId: 'original',
+    }
+    expect(qualityComparison(current)).toEqual({
+      runs: 'original,candidate',
+      measure: 'faith',
+    })
+    expect(qualityComparison({ ...current, status: 'running' })).toBeUndefined()
+    expect(qualityComparison({ ...current, isBaseline: true })).toBeUndefined()
+    expect(
+      qualityComparison({ ...current, baselineRunId: 'candidate' }),
+    ).toBeUndefined()
+    expect(qualityComparison({ ...current, baselineRunId: '' })).toBeUndefined()
+  })
   it('weights numeric traffic by observations, keeping counts and missing values distinct', () => {
     expect(trafficSummary(traffic)).toEqual({ mean: 0.9, scored: 12, flags: 1 })
     expect(

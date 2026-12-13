@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import { create } from '@everstack/client'
-import { EvalRunSchema } from '@everstack/proto/everstack/datasets/v1/datasets_pb'
+import {
+  EvalRunSchema,
+  PlaygroundMetricSchema,
+} from '@everstack/proto/everstack/datasets/v1/datasets_pb'
 import { PromptVersionSchema } from '@everstack/proto/everstack/prompts/v1/prompts_pb'
 import {
   editorSearch,
@@ -11,6 +14,9 @@ import {
 import { optionalFlag, optionalPage } from '../route-values'
 import {
   changes,
+  metricDetail,
+  metricValue,
+  draftSummary,
   draftProblem,
   editDraft,
   experiment,
@@ -109,5 +115,46 @@ describe('draft handoffs', () => {
     })
     expect(scheduleParts('0,15 3 * * *').mode).toBe('custom')
     expect(makeCron('off', '04:01', '')).toBe('')
+  })
+})
+
+describe('draft feedback', () => {
+  const score = create(PlaygroundMetricSchema, {
+    kind: 'score',
+    name: 'Faithfulness',
+    original: 0.5,
+    draft: 0.9,
+    count: 8,
+    better: 8,
+  })
+  it('describes declines and unchanged rows including partial coverage', () => {
+    expect(draftSummary(score).trim()).toBe(
+      'Faithfulness improved on all 8 rows.',
+    )
+    expect(draftSummary({ ...score, count: 24 }).trim()).toBe(
+      'Faithfulness improved on 8 of 24 rows with no declines.',
+    )
+    expect(draftSummary({ ...score, count: 10, worse: 1 })).toContain(
+      'fell on 1',
+    )
+    expect(draftSummary({ ...score, worse: 1, better: 0 })).toContain(
+      'fell on 1 of 8',
+    )
+    expect(draftSummary({ ...score, draft: undefined })).toBe('')
+    expect(draftSummary({ ...score, count: 0 })).toBe('')
+  })
+  it('formats tiny price estimates and never divides by a zero price', () => {
+    const cost = create(PlaygroundMetricSchema, {
+      kind: 'cost',
+      count: 8,
+      original: 0.000032,
+      draft: 0.000039,
+    })
+    expect(metricValue(cost, cost.original)).toBe('0.0032¢')
+    expect(metricValue(cost, cost.draft)).toBe('0.0039¢')
+    expect(metricValue(cost, 0.00000001)).toBe('<0.0001¢')
+    expect(metricValue(cost, 1.2)).toBe('$1.20')
+    expect(metricDetail(cost)).toBe('21.9% more')
+    expect(metricDetail({ ...cost, original: 0 })).toBe('No earlier price')
   })
 })

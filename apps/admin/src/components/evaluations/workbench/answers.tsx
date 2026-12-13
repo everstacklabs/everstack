@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { ui } from '@everstack/ui'
 import { Link } from '@tanstack/react-router'
 import { ArrowUpRight, ChevronRight } from 'lucide-react'
 import { cn } from '@everstack/utils/functions/cn'
@@ -6,11 +7,12 @@ import { QUIET_BUTTON } from '@/components/layout/shell/toolbar-controls'
 import { useRequestTrace } from '@/components/playground/use-run-trace'
 import { usePermissions } from '@/hooks/auth'
 import { useReviewQuality } from '@/hooks/evaluations/use-evals'
-import type { EvalRun, PlaygroundPage } from '@/server/evals'
+import type { EvalRun, PlaygroundPage, PlaygroundMetric } from '@/server/evals'
 import { InlineReview } from './inline-review'
 import { ReviewAction } from '../eval-item-sheet'
-import { readable } from '../results'
-import { meanText, responseText, type Pair } from '../comparison'
+import { InputDetails } from '../input-details'
+import { inputPreview, readable } from '../results'
+import { costText, meanText, responseText, type Pair } from '../comparison'
 import { metricDetail, metricValue, sourceName } from './draft'
 
 const muted = 'text-xs leading-[1.55] text-brand-main-300'
@@ -21,6 +23,45 @@ const arrow = (
     aria-label="to"
   />
 )
+
+function MetricValues({ metric: m }: { metric: PlaygroundMetric }) {
+  const values = (
+    <span className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5 text-xs tabular-nums">
+      {m.original !== undefined && (
+        <span className="min-w-0 text-brand-main-300 [overflow-wrap:anywhere]">
+          {metricValue(m, m.original)}
+        </span>
+      )}
+      {m.draft !== undefined && (
+        <span className="inline-flex min-w-0 items-center gap-0.5 font-medium text-brand-main-50">
+          {m.original !== undefined && arrow}
+          <span className="min-w-0 [overflow-wrap:anywhere]">
+            {metricValue(m, m.draft)}
+          </span>
+        </span>
+      )}
+    </span>
+  )
+  if (m.kind !== 'cost') return values
+  const costs = [m.original, m.draft]
+    .filter((n): n is number => n !== undefined)
+    .map(costText)
+  return (
+    <ui.TooltipProvider>
+      <ui.Tooltip
+        content={`Estimated response cost · ${costs.join(' → ')} · ${m.count} priced ${m.count === 1 ? 'pair' : 'pairs'}`}
+        openOnClick
+      >
+        <button
+          type="button"
+          className="block max-w-full cursor-help text-start"
+        >
+          {values}
+        </button>
+      </ui.Tooltip>
+    </ui.TooltipProvider>
+  )
+}
 
 export function BenchScores({
   page,
@@ -39,25 +80,13 @@ export function BenchScores({
         <div className="grid auto-cols-[minmax(8rem,1fr)] grid-flow-col divide-x divide-[var(--es-edge)] overflow-auto scrollbar-macos">
           {metrics.map((m) => (
             <div
-              className="space-y-0.5 px-3 py-2 first:pl-4"
+              className="min-w-0 space-y-0.5 px-3 py-2 first:pl-4"
               key={m.kind + '-' + m.name}
             >
               <div className={cn(muted, 'line-clamp-2 break-words')}>
                 {m.name}
               </div>
-              <div className="flex items-center gap-1 whitespace-nowrap text-[13px] tabular-nums">
-                {m.original !== undefined && (
-                  <span className="text-brand-main-300">
-                    {metricValue(m, m.original)}
-                  </span>
-                )}
-                {m.original !== undefined && m.draft !== undefined && arrow}
-                {m.draft !== undefined && (
-                  <span className="font-medium text-brand-main-50">
-                    {metricValue(m, m.draft)}
-                  </span>
-                )}
-              </div>
+              <MetricValues metric={m} />
               <div className={cn(muted, 'text-[11.5px]')}>
                 {metricDetail(m)}
               </div>
@@ -84,16 +113,19 @@ function GradeValues({ row, started }: { row: Pair; started: boolean }) {
   )
   if (!entries.length) return null
   return (
-    <div className="flex shrink-0 flex-col items-end gap-1.5 text-right text-xs">
+    <span className="col-start-2 flex min-w-0 flex-wrap items-start gap-x-4 gap-y-1.5 text-xs @[520px]:col-auto @[520px]:flex-col @[520px]:items-end @[520px]:text-right">
       {entries.map(([name, value]) => {
         const d = row.scorerDeltas.find((s) => s.name === name)
         const bool = typeof value === 'boolean' || d?.isBoolean
         const format = (v: number) => (bool ? (v ? 'Yes' : 'No') : meanText(v))
         return (
-          <div key={name} className="min-w-0 max-w-full">
-            <div
+          <span
+            key={name}
+            className="flex min-w-0 max-w-full flex-col-reverse @[520px]:flex-col"
+          >
+            <span
               className={cn(
-                'flex flex-wrap items-center justify-end gap-1 tabular-nums text-brand-main-50',
+                'flex flex-wrap items-center gap-1 tabular-nums text-brand-main-50 @[520px]:justify-end',
                 d && d.delta < 0 && 'text-danger',
               )}
             >
@@ -114,14 +146,14 @@ function GradeValues({ row, started }: { row: Pair; started: boolean }) {
                       : 'No'
                     : String(value)}
               </span>
-            </div>
+            </span>
             <span className="mt-0.5 block break-words text-[11.5px] leading-4 text-brand-main-300">
               {name}
             </span>
-          </div>
+          </span>
         )
       })}
-    </div>
+    </span>
   )
 }
 
@@ -163,6 +195,7 @@ function RowEvidence({
           {expected}
         </p>
       )}
+      <InputDetails value={row.input} />
       {notes.map(([k, v]) => (
         <p key={k}>
           <span className="font-medium text-brand-main-50">
@@ -263,7 +296,7 @@ function Answer({
       <button
         type="button"
         aria-expanded={open}
-        className="grid w-full grid-cols-[1.65rem_minmax(0,1fr)_minmax(4rem,18%)] items-start gap-2 px-4 py-2.5 text-left text-[13px] leading-[1.55] hover:bg-[var(--es-hover)] focus-visible:outline-offset-[-3px] @[520px]:grid-cols-[2rem_minmax(0,1fr)_minmax(5rem,16%)]"
+        className="grid w-full grid-cols-[1.65rem_minmax(0,1fr)] items-start gap-2 px-4 py-2.5 text-left text-[13px] leading-[1.55] hover:bg-[var(--es-hover)] focus-visible:outline-offset-[-3px] @[520px]:grid-cols-[2rem_minmax(0,1fr)_minmax(5.5rem,16%)]"
         onClick={() => setOpen(!open)}
       >
         <span className="tabular-nums text-brand-main-300">
@@ -273,7 +306,9 @@ function Answer({
           <span
             className={cn('block text-brand-main-300', !open && 'line-clamp-2')}
           >
-            {readable(row.input) || row.inputPreview || 'Empty input'}
+            {inputPreview(row.input) ||
+              responseText(row.inputPreview) ||
+              'Empty input'}
           </span>
           {draft && (
             <span
@@ -301,7 +336,7 @@ function Answer({
         {pending ? (
           <span
             className={cn(
-              'ml-auto mt-1.5 h-2 w-12 max-w-full rounded bg-[var(--es-press)]',
+              'col-start-2 mt-1.5 h-2 w-12 max-w-full rounded bg-[var(--es-press)] @[520px]:col-auto @[520px]:ml-auto',
               !ended && 'motion-safe:animate-pulse',
             )}
           />
