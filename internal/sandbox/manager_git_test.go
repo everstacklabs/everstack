@@ -25,7 +25,7 @@ clone_repo() {
   sleep 10
   touch -- "$2"
 }
-clone_with_size_limit "$1" "$2" "" 16
+checkout_with_size_limit "$1" 16 clone_repo "$1" "$2" ""
 `, "test", target, finished)
 	out, err := cmd.CombinedOutput()
 	if ctx.Err() != nil || err == nil || !strings.Contains(string(out), "repository exceeded clone size limit") {

@@ -46,10 +46,11 @@ func (m *SandboxManager) dataDir() string {
 // Bash job control puts the writer and Git's children in their own process
 // group so a size breach stops the active pack download and checkout.
 const gitCloneSizeMonitor = `
-clone_with_size_limit() {
-  local dir=$1 limit=$4 child size
+checkout_with_size_limit() {
+  local dir=$1 limit=$2 child size
+  shift 2
   set -m
-  clone_repo "$1" "$2" "$3" &
+  "$@" &
   child=$!
   trap 'kill -KILL -- "-$child" 2>/dev/null || true; exit 1' HUP INT TERM
   while kill -0 "$child" 2>/dev/null; do
@@ -123,7 +124,7 @@ func (m *SandboxManager) cloneRepo(ctx context.Context, sandboxID, tenantID stri
 		"--kill-after=5s", "285s", "/bin/bash", "-ec", "IFS= read -r EVS_GIT_HTTP_HEADER\n"+gitNetworking+gitCloneScript+gitCloneSizeMonitor+`
 cd /tmp
 set -o pipefail
-clone_with_size_limit /tmp/repo "$1" "$2" "$3"
+checkout_with_size_limit /tmp/repo "$3" clone_repo /tmp/repo "$1" "$2"
 tar -C /tmp/repo -cf - . | tar -C /clone -xf -`, "clone", cloneURL, config.GitBranch, strconv.FormatInt(maxRepoKB, 10),
 	)
 	header := ""

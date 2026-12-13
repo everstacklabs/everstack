@@ -7,7 +7,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/github"
@@ -40,19 +42,23 @@ func (m *SandboxManager) copyAuthenticatedCheckout(ctx context.Context, id, dir,
 	defer os.RemoveAll(tmp)
 
 	repo := filepath.Join(tmp, "repo")
-	script := gitCloneScript + `
-clone_repo "$1" "$2" "$3"
+	maxKB := int64(envInt("EVS_SANDBOX_GIT_MAX_REPO_MB", 500)) * 1024
+	script := gitCloneScript + gitCloneSizeMonitor + `
+checkout_with_size_limit "$1" "$4" clone_repo "$1" "$2" "$3"
 git -C "$1" rev-parse HEAD`
 	if release {
-		script = gitFetch + `
+		script = gitFetch + gitCloneSizeMonitor + `
 mkdir -- "$1"
 cd "$1"
-fetch_release "$2" "$3"
+checkout_with_size_limit "$1" "$4" fetch_release "$2" "$3"
 git rev-parse HEAD`
 	}
-	cmd := exec.CommandContext(ctx, "/bin/sh", "-ec", gitNetworking+script, "git-source", repo, url, ref)
+	cmd := exec.CommandContext(ctx, "bash", "-ec", gitNetworking+script, "git-source", repo, url, ref, strconv.FormatInt(maxKB, 10))
 	cmd.Dir = tmp
 	cmd.Env = append(os.Environ(), "EVS_GIT_HTTP_HEADER="+access.HTTPHeader())
+	// Give the supervisor time to signal Git's process group on cancellation.
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = 5 * time.Second
 	output, err := cmd.Output()
 	// Child diagnostics may reflect the credential or contents of the checkout.
 	if err != nil {
@@ -62,8 +68,7 @@ git rev-parse HEAD`
 	if err != nil {
 		return "", err
 	}
-	maxBytes := int64(envInt("EVS_SANDBOX_GIT_MAX_REPO_MB", 500)) * 1024 * 1024
-	if size, err := directorySizeBytes(repo); err != nil || size > maxBytes {
+	if size, err := directorySizeBytes(repo); err != nil || size > maxKB*1024 {
 		return "", ErrGitImportFailed
 	}
 	if err := m.copyGitCheckout(ctx, id, dir, repo, release); err != nil {
