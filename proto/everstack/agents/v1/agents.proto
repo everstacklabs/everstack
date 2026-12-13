@@ -723,6 +723,9 @@ message SandboxInstance {
   // compute) from stopped, and idle (running, no active agent turn) from
   // running. Transitions use the lifecycle_state vocabulary. Never a target.
   string runtime_state = 101;
+  // Cost of the most recently completed compute window, when no current
+  // window is open. A recorded zero is distinct from missing usage history.
+  optional double last_compute_cost_usd = 102;
 }
 
 // SandboxExecution represents a single command execution within a sandbox.

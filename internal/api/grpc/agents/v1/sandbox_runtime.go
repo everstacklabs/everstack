@@ -4,11 +4,64 @@ import (
 	"context"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/lib/logger"
 	sandboxlc "github.com/everstacklabs/everstack/internal/orchestrator/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 	"github.com/lib/pq"
 )
+
+func (s *Server) enrichSandboxInstances(ctx context.Context, tenantID string, instances []*agentspb.SandboxInstance) {
+	s.applyAgentSandboxState(ctx, tenantID, instances)
+	s.applyLastComputeCost(ctx, tenantID, instances)
+}
+
+// Closing a run clears the live billing timestamps in the same transaction
+// that records its cost. Read the last settled window for this page in one
+// query. Never reprice it from the machine's current size or today's rates.
+func (s *Server) applyLastComputeCost(ctx context.Context, tenantID string, instances []*agentspb.SandboxInstance) {
+	if s.db == nil || tenantID == "" {
+		return
+	}
+	candidates := make(map[string]*agentspb.SandboxInstance)
+	ids := make([]string, 0, len(instances))
+	for _, inst := range instances {
+		if inst.GetTenantId() != tenantID || inst.Id == "" || inst.BillingStartedAt != nil ||
+			inst.RuntimeState == sandbox.PublicLifecycleRunning || inst.RuntimeState == sandbox.PublicRuntimeIdle {
+			continue
+		}
+		candidates[inst.Id] = inst
+		ids = append(ids, inst.Id)
+	}
+	if len(ids) == 0 {
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, 350*time.Millisecond)
+	defer cancel()
+	var charges []struct {
+		ID   string  `db:"sandbox_id"`
+		Cost float64 `db:"cost_total_usd"`
+	}
+	if err := s.db.SelectContext(ctx, &charges, `
+		SELECT DISTINCT ON (sandbox_id) sandbox_id, cost_total_usd
+		FROM sandbox_usage_records
+		WHERE tenant_id = $1 AND sandbox_id = ANY($2)
+		ORDER BY sandbox_id, period_start DESC, period_end DESC, id DESC`,
+		tenantID, pq.Array(ids)); err != nil {
+		// History is optional. Keep the inventory available and the cost
+		// absent on a failed read, distinct from an actual zero-cost run.
+		if ctx.Err() != context.Canceled {
+			logger.WithFields("error", err.Error()).Warn("sandbox: could not load last compute costs")
+		}
+		return
+	}
+	for i := range charges {
+		if inst := candidates[charges[i].ID]; inst != nil {
+			inst.LastComputeCostUsd = &charges[i].Cost
+		}
+	}
+}
 
 // applyAgentSandboxState refines running workspaces with the agent turn
 // signal. The legacy manager also records sleeping on the agent when it
