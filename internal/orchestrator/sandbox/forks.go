@@ -117,6 +117,8 @@ func (r *Repository) InsertFork(ctx context.Context, row Row, a ForkAdmission, l
 	}
 	if limit != runtimesandbox.UnlimitedSandboxLimit {
 		var used int
+		err = tx.GetContext(ctx, &used, `SELECT COUNT(*) FROM sandbox_instances WHERE tenant_id=ANY($1::text[])
+ AND `+runtimesandbox.ConcurrentReservationSQL, scope.AliasArray())
 		if err != nil {
 			return nil, err
 		}

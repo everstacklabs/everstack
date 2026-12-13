@@ -39,7 +39,6 @@ type RunnerCapacity struct {
 
 type RunnerFeatures struct {
 	WorkspaceSnapshot bool
-	DockerCPSnapshot  bool
 	VMSnapshot        bool
 	VMRestore         bool
 	GitImport         bool

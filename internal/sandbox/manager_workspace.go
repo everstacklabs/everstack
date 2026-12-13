@@ -56,7 +56,7 @@ const (
 	// RestoreFailedCustomerMessage is shown to the customer (error_reason)
 	// when a wake cannot restore the saved workspace.
 	RestoreFailedCustomerMessage = "This sandbox could not be started because its saved /workspace from the last sleep is missing or damaged. " +
-		"We did not start it with an empty workspace. Delete this sandbox and create a new one, or contact support."
+		"We did not start it with an empty workspace. Check available recovery points or contact support before deleting anything."
 
 	workspaceUploadTimeout   = 3 * time.Minute
 	workspaceDownloadTimeout = 3 * time.Minute
@@ -139,7 +139,7 @@ func isTransportSizeCapError(err error) bool {
 		return false
 	}
 	msg := err.Error()
-	return strings.Contains(msg, "exceeds cap") || strings.Contains(msg, "snapshot too large")
+	return errors.Is(err, ErrWorkspaceTooLarge) || strings.Contains(msg, "exceeds cap") || strings.Contains(msg, "snapshot too large")
 }
 
 // refuseSleep records a refused sleep: it restarts the in-memory idle clock

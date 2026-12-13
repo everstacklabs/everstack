@@ -75,6 +75,7 @@
   "/everstack.agents.v1.AgentsService/ListSandboxEvents": "sandboxes.read",
   "/everstack.agents.v1.AgentsService/ListSandboxExecutions": "sandboxes.read",
   "/everstack.agents.v1.AgentsService/ListSandboxInstances": "sandboxes.read",
+  "/everstack.agents.v1.AgentsService/ListSandboxUsage": "sandboxes.read",
   "/everstack.agents.v1.AgentsService/ListSandboxSSHTokens": "sandboxes.read",
   "/everstack.agents.v1.AgentsService/ListSandboxTemplates": "sandboxes.read",
   "/everstack.agents.v1.AgentsService/ListSandboxVolumes": "sandboxes.read",

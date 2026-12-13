@@ -13,7 +13,7 @@ import { SkelRows } from '@everstack/ui/rows'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { ListError } from '@/components/layout/shell/list-error'
 import { usePermissions } from '@/hooks/auth/use-permissions'
-import { replayMask } from '@/lib/replay-privacy'
+import { replayBlock, replayMask } from '@/lib/replay-privacy'
 import { cn } from '@/lib/utils'
 import type { AppStatus, AppTarget, Release } from '@/server/sandbox-app'
 import { useSandboxContext } from '../sandbox-context'
@@ -50,7 +50,7 @@ const ACTION = 'h-7 gap-1.5 px-2.5 text-[13px]'
 /** A moment as words, with the exact time on hover. */
 function Moment({ value }: { value: string | undefined }) {
   if (!value) return null
-  return <time dateTime={value} title={new Date(value).toLocaleString()}>{friendlyTime(value)}</time>
+  return <time {...replayBlock} dateTime={value} title={new Date(value).toLocaleString()}>{friendlyTime(value)}</time>
 }
 
 /** One fact about the release: its name on the left, its value beside it. */
@@ -75,7 +75,6 @@ function Copy({ value, label }: { value: string; label: string }) {
   return (
     <button
       type="button"
-      aria-label={label}
       className={cn(SETTINGS_LINK, 'ml-3')}
       onClick={() => {
         void navigator.clipboard?.writeText(value)
@@ -83,7 +82,8 @@ function Copy({ value, label }: { value: string; label: string }) {
         window.setTimeout(() => setCopied(false), 1500)
       }}
     >
-      {copied ? 'Copied' : 'Copy'}
+      <span className="sr-only">{label}</span>
+      <span aria-hidden>{copied ? 'Copied' : 'Copy'}</span>
     </button>
   )
 }
@@ -138,7 +138,7 @@ function HealthCard({ app, release, status }: { app: AppStatus; release: Release
         </Fact>
         {app.url && (
           <Fact label="Address">
-            <a href={app.url} target="_blank" rel="noopener noreferrer" className={cn(SETTINGS_LINK, 'break-all text-[13px]')} {...replayMask}>
+            <a {...replayBlock} href={app.url} target="_blank" rel="noopener noreferrer" className={cn(SETTINGS_LINK, 'break-all text-[13px]')}>
               {app.url}
             </a>
           </Fact>
@@ -235,7 +235,7 @@ export function DeploymentDetail({
             <p className={cn('mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px]', META)}>
               {sha &&
                 (url ? (
-                  <a href={url} target="_blank" rel="noopener noreferrer" className="font-mono text-xs text-brand-main-100 underline decoration-dashed decoration-[var(--es-edge-strong)] underline-offset-4 hover:text-brand-main-50">
+                  <a {...replayBlock} href={url} target="_blank" rel="noopener noreferrer" className="font-mono text-xs text-brand-main-100 underline decoration-dashed decoration-[var(--es-edge-strong)] underline-offset-4 hover:text-brand-main-50">
                     {sha}
                   </a>
                 ) : (
@@ -265,7 +265,7 @@ export function DeploymentDetail({
           <div className="flex shrink-0 flex-wrap items-center gap-2">
             {current && app.published && app.url && (
               <Button asChild variant="outline" className={ACTION}>
-                <a href={app.url} target="_blank" rel="noopener noreferrer">
+                <a {...replayBlock} href={app.url} target="_blank" rel="noopener noreferrer">
                   Visit
                   <Iconify.Icon aria-hidden icon="lucide:arrow-up-right" className="size-3.5" />
                 </a>
@@ -346,7 +346,7 @@ export function DeploymentDetail({
               }
             >
               {kind === 'github' && release.repo ? (
-                <a href={release.repo} target="_blank" rel="noopener noreferrer" className={cn(SETTINGS_LINK, 'text-[13px]')} {...replayMask}>
+                <a {...replayBlock} href={release.repo} target="_blank" rel="noopener noreferrer" className={cn(SETTINGS_LINK, 'text-[13px]')}>
                   {repoName(release.repo)}
                 </a>
               ) : (

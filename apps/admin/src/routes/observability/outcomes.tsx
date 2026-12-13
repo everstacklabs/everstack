@@ -20,7 +20,7 @@ import {
   type OutcomesContext,
   type ValueState,
 } from '@/components/observability/outcomes/outcome-ui'
-import { downloadText } from '@/components/observability/outcomes/outcomes-export'
+import { downloadText } from '@/lib/download-text'
 import { OverviewTab } from '@/components/observability/outcomes/overview-tab'
 import { TrendsTab } from '@/components/observability/outcomes/trends-tab'
 import { ScoreExplorerTab, ScoreExplorerControls } from '@/components/observability/outcomes/score-explorer-tab'

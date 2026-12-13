@@ -1,10 +1,13 @@
 import { LIST_BUCKETS } from '@/components/deployments/sandbox/sandbox-model'
 import { createFileRoute, Link, redirect } from '@tanstack/react-router'
-import { ArrowLeft, BookOpen } from 'lucide-react'
+import { ArrowLeft, BookOpen, ChartNoAxesColumn } from 'lucide-react'
+import { useMediaQuery } from '@everstack/ui'
 import { z } from 'zod'
 import { SnapshotsTab, VolumesTab } from '@/components/deployments/sandbox'
 import { EmptyStart } from '@/components/deployments/sandbox/empty-start'
 import { SandboxesList } from '@/components/deployments/sandbox/sandboxes-list'
+import { SandboxUsageTab } from '@/components/deployments/sandbox/usage-tab'
+import { useSandboxBilled } from '@/components/deployments/sandbox/use-sandbox-billed'
 import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import {
     OverflowMenu,
@@ -26,7 +29,7 @@ const SANDBOX_DOCS_URL = 'https://docs.everstack.ai/getting-started/sandboxes/ov
 const sandboxSearchSchema = z.object({
     q: z.string().optional().catch(undefined),
     show: z.enum(LIST_BUCKETS).optional().catch(undefined),
-    view: z.enum(['snapshots', 'volumes']).optional().catch(undefined),
+    view: z.enum(['snapshots', 'volumes', 'usage']).optional().catch(undefined),
     tab: z.string().optional().catch(undefined),
 })
 
@@ -45,17 +48,20 @@ function SandboxPage() {
     const navigate = Route.useNavigate()
     const { can } = usePermissions()
 
-    if (view) {
+    const billed = useSandboxBilled()
+    const { isMobile } = useMediaQuery()
+
+    if (view && (view !== 'usage' || billed)) {
         return (
             <div className="flex h-full w-full flex-col">
                 <PageTabsTrailing>
                     <Link to="/deployments/sandboxes" className={QUIET_BUTTON}>
                         <ArrowLeft aria-hidden className="size-3.5" />
-                        All sandboxes
+                        <span className="max-[380px]:sr-only">All sandboxes</span>
                     </Link>
                 </PageTabsTrailing>
                 <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-                    {view === 'snapshots' ? <SnapshotsTab /> : <VolumesTab />}
+                    {view === 'usage' ? <SandboxUsageTab /> : view === 'snapshots' ? <SnapshotsTab /> : <VolumesTab />}
                 </div>
             </div>
         )
@@ -73,7 +79,13 @@ function SandboxPage() {
                         placeholder="Search sandboxes"
                         label="Search sandboxes"
                     />
-                    <ToolbarDivider />
+                    {!isMobile && <ToolbarDivider />}
+                    {billed && !isMobile && (
+                        <Link to="/deployments/sandboxes" search={{ view: 'usage' }} aria-label="Sandbox usage" className={QUIET_BUTTON}>
+                            <ChartNoAxesColumn aria-hidden className="size-3.5" />
+                            <span className="max-lg:sr-only">Usage</span>
+                        </Link>
+                    )}
                     <a href={SANDBOX_DOCS_URL} target="_blank" rel="noreferrer" className={`${QUIET_BUTTON} max-md:hidden`}>
                         <BookOpen aria-hidden className="size-3.5" />
                         Docs
@@ -82,6 +94,12 @@ function SandboxPage() {
                     <OverflowMenu
                         label="More"
                         actions={[
+                            ...(billed && isMobile ? [{
+                                key: 'usage',
+                                label: 'Sandbox usage',
+                                icon: <ChartNoAxesColumn aria-hidden />,
+                                onSelect: () => void navigate({ search: { view: 'usage' } }),
+                            }] : []),
                             {
                                 key: 'snapshots',
                                 label: 'Snapshots',

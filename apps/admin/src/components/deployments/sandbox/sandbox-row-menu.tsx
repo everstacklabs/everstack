@@ -24,6 +24,7 @@ import { OverflowMenu, QuietIconButton, type OverflowAction } from '@/components
 import { cleanErrorMessage } from '@/lib/feature-gate-error'
 import { replayMask } from '@/lib/replay-privacy'
 import type { SandboxInstance } from '@/server/sandbox'
+import { workspaceNeedsReview } from './continuity'
 import { phaseIsRunning, phaseIsStopped } from './lifecycle'
 import { phaseIsBusy, sandboxPhase, sandboxTitle } from './sandbox-model'
 import { PHRASE } from './status-line'
@@ -146,6 +147,7 @@ export function SandboxRowActions({
   const archive = useArchiveSandbox()
   const phase = sandboxPhase(instance)
   const id = instance.id
+  const review = workspaceNeedsReview(instance)
 
   // Nothing to press while it is on its way somewhere.
   if (phaseIsBusy(phase) || phase === 'unknown') return null
@@ -172,7 +174,7 @@ export function SandboxRowActions({
     actions.push('separator')
   }
   if (phaseIsStopped(phase)) actions.push({ key: 'archive', label: 'Archive', onSelect: () => run(archive) })
-  if (phase === 'error' && canCreate) {
+  if (phase === 'error' && canCreate && !review) {
     actions.push({
       key: 'recreate',
       label: 'Recreate',
@@ -211,7 +213,10 @@ export function SandboxRowActions({
   return (
     // The row opens the sandbox on click; its controls must not.
     <div className="flex items-center justify-end gap-2" onClick={(event) => event.stopPropagation()}>
-      {phase === 'error' && (
+      {review && phase === 'error' && (
+        <button type="button" className={PHRASE} onClick={() => open('/deployments/sandboxes/$sandboxId')}>Review</button>
+      )}
+      {!review && phase === 'error' && (
         <button type="button" className={PHRASE} disabled={working} onClick={() => run(recover)}>
           Recover
         </button>

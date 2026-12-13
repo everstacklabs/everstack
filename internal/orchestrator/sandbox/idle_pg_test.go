@@ -38,6 +38,12 @@ func TestPGIdleCheckerHonorsSavedIntervals(t *testing.T) {
 		return []sandbox.IdleSleepCandidate{{ID: "disabled", IdleBefore: cutoff}, {ID: "longer", IdleBefore: cutoff}, {ID: "fallback", IdleBefore: cutoff}, {ID: "revived", IdleBefore: cutoff}}
 	}
 	checker.tick(t.Context())
+	for _, id := range []string{"shorter", "fallback"} {
+		row, err := repo.GetByID(t.Context(), id)
+		if err != nil || row.SleepReason.String != "idle_timeout" {
+			t.Errorf("%s sleep cause %q, %v", id, row.SleepReason.String, err)
+		}
+	}
 	for id, want := range map[string]string{"disabled": "running", "longer": "running", "shorter": "sleeping", "busy": "running", "trigger": "running", "fallback": "sleeping", "revived": "running"} {
 		var got string
 		if err := db.Get(&got, "SELECT desired_state FROM sandbox_instances WHERE id=$1", id); err != nil {

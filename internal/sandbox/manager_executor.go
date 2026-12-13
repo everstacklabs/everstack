@@ -165,36 +165,15 @@ func (m *SandboxManager) ExecuteStop(ctx context.Context, sandboxID string) (str
 	snapshotCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 
-	// Same dispatch order as the legacy stop: native Snapshotter,
-	// docker cp fallback, universal exec-based tar for everything else.
-	var snapshotErr error
-	switch {
-	case backendImplementsSnapshotter(m.backend):
-		snapshotErr = m.backend.(Snapshotter).Snapshot(snapshotCtx, sandboxID, "/workspace", snapshotPath)
-	case m.backend.Name() == "docker":
-		snapshotErr = m.dockerSnapshot(snapshotCtx, inst.ContainerID, snapshotPath)
-	default:
-		snapshotErr = m.execSnapshot(snapshotCtx, sandboxID, snapshotPath)
-	}
+	snapshotErr := m.saveWorkspaceArchive(snapshotCtx, sandboxID, snapshotPath)
 	if snapshotErr != nil {
 		_ = os.Remove(snapshotPath)
 		snapshotPath = ""
 		if isTransportSizeCapError(snapshotErr) {
 			return "", m.refuseSleep(sandboxID, NewWorkspaceTooLarge(0, m.WorkspaceMaxBytes()))
 		}
-		// A dead VM cannot be snapshotted; that is not a reason to
-		// wedge the stop. Degrade to "stop without snapshot" when EITHER:
-		//   - the backend reports the VM gone, OR
-		//   - the snapshot error itself is a dead-guest signature
-		//     (vsock socket missing, guest agent unreachable, EOF).
-		// The second clause matters because fcagent's Status can still
-		// report a sandbox as present from a stale route after its
-		// firecracker process died, so relying on Status alone made
-		// ExecuteStop retry the doomed snapshot until reconcile_attempts
-		// hit the cap and the row wedged in error (observed on dev:
-		// "dial unix .../vsock.sock: connect: no such file").
-		_, statusErr := m.backend.Status(ctx, sandboxID)
-		if statusErr == nil && !isDeadGuestSnapshotError(snapshotErr) {
+		// Even a live VM can lose the guest transport during capture.
+		if !m.backendConfirmsAbsent(ctx, sandboxID) {
 			return "", fmt.Errorf("snapshot failed: %w", snapshotErr)
 		}
 		logger.WithFields("sandbox_id", sandboxID, "error", snapshotErr.Error()).
@@ -245,7 +224,7 @@ func (m *SandboxManager) ExecuteStop(ctx context.Context, sandboxID string) (str
 	if err := m.backend.Destroy(ctx, sandboxID); err != nil {
 		// One retry, then accept "already gone" as success.
 		if retryErr := m.backend.Destroy(ctx, sandboxID); retryErr != nil {
-			if _, statusErr := m.backend.Status(ctx, sandboxID); statusErr == nil {
+			if !m.backendConfirmsAbsent(ctx, sandboxID) {
 				return "", fmt.Errorf("destroy during stop: %w", retryErr)
 			}
 		}
@@ -455,15 +434,7 @@ func (m *SandboxManager) provisionRevive(ctx context.Context, id, snapshotRef, a
 	if snapshotPath != "" {
 		restoreCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		defer cancel()
-		var restoreErr error
-		switch {
-		case backendImplementsSnapshotter(m.backend):
-			restoreErr = m.backend.(Snapshotter).Restore(restoreCtx, id, snapshotPath, "/workspace")
-		case m.backend.Name() == "docker":
-			restoreErr = m.dockerRestore(restoreCtx, inst.ContainerID, snapshotPath)
-		default:
-			restoreErr = m.execRestore(restoreCtx, id, snapshotPath)
-		}
+		restoreErr := m.restoreWorkspaceArchive(restoreCtx, id, snapshotPath)
 		if restoreErr != nil {
 			// Self-clean the half-created VM; the reconciler retries
 			// the whole revive from scratch.
@@ -559,7 +530,7 @@ func (m *SandboxManager) ExecuteTerminate(ctx context.Context, sandboxID string)
 	if err := m.backend.Destroy(ctx, sandboxID); err != nil {
 		// Tolerate "already gone"; everything else gets surfaced so
 		// the reconciler retries (step treats NotFound as success).
-		if _, statusErr := m.backend.Status(ctx, sandboxID); statusErr == nil {
+		if !m.backendConfirmsAbsent(ctx, sandboxID) {
 			return fmt.Errorf("destroy during terminate: %w", err)
 		}
 	}
@@ -673,31 +644,6 @@ func (m *SandboxManager) ListFilesBySandboxID(ctx context.Context, sandboxID, pa
 		return nil, err
 	}
 	return m.backend.ListFiles(ctx, sandboxID, path)
-}
-
-// isDeadGuestSnapshotError reports whether a snapshot failure is the
-// signature of a guest that is already gone — the in-VM tar can't run
-// because the vsock channel / guest agent is unreachable. Such a stop
-// must proceed without a snapshot rather than retry into the
-// reconcile-attempt cap.
-func isDeadGuestSnapshotError(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := err.Error()
-	for _, sig := range []string{
-		"vsock.sock",
-		"connect: no such file",
-		"failed to connect to guest agent",
-		"connection refused",
-		"use of closed network connection",
-		"EOF",
-	} {
-		if strings.Contains(msg, sig) {
-			return true
-		}
-	}
-	return false
 }
 
 // registerInstanceInMemory inserts an instance into the manager's

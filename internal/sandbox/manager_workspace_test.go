@@ -31,6 +31,8 @@ type workspaceFakeBackend struct {
 
 	tarball     []byte
 	snapshotErr error
+	statusErr   error
+	destroyErr  error
 	guestGone   bool
 	restored    []byte
 	created     int
@@ -88,12 +90,15 @@ func (b *workspaceFakeBackend) Create(_ context.Context, id string, _ InstanceCo
 func (b *workspaceFakeBackend) Destroy(context.Context, string) error {
 	b.log.add("destroy")
 	b.destroyed++
-	return nil
+	return b.destroyErr
 }
 
 func (b *workspaceFakeBackend) Status(_ context.Context, id string) (*Instance, error) {
+	if b.statusErr != nil {
+		return nil, b.statusErr
+	}
 	if b.guestGone {
-		return nil, errors.New("sandbox not found")
+		return nil, &SandboxAbsentError{Err: errors.New("sandbox not found")}
 	}
 	return &Instance{ID: id}, nil
 }
@@ -307,6 +312,46 @@ func setTestWorkspaceStore(m *SandboxManager, store snapshot.Store) {
 	m.r2SnapshotMu.Lock()
 	m.r2Snapshots = store
 	m.r2SnapshotMu.Unlock()
+}
+
+func TestExecuteStopRetainsWorkspaceOnInconclusiveFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		capture, probe error
+	}{
+		{"live after unexpected EOF", errors.New("transfer: unexpected EOF"), nil},
+		{"temporary guest disconnect", errors.New("dial vsock.sock: connection refused"), nil},
+		{"unreachable daemon", errors.New("transfer interrupted"), context.DeadlineExceeded},
+		{"route missing", errors.New("transfer interrupted"), ErrSandboxRouteMissing},
+		{"not found wording alone", errors.New("transfer interrupted"), errors.New("host not found")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			log := &callLog{}
+			backend := &workspaceFakeBackend{log: log, snapshotErr: tc.capture, statusErr: tc.probe}
+			m := newWorkspaceTestManager(t, backend)
+			withSQL(t, m, "", "")
+			setTestWorkspaceStore(m, newFakeWorkspaceStore(log))
+			runningInstance(m)
+			ref, err := m.ExecuteStop(t.Context(), "sbx-1")
+			if !errors.Is(err, tc.capture) || ref != "" || backend.destroyed != 0 {
+				t.Fatalf("unsafe stop: ref=%q err=%v destroys=%d", ref, err, backend.destroyed)
+			}
+		})
+	}
+}
+
+func TestDestroyRequiresConfirmedAbsence(t *testing.T) {
+	failed := errors.New("remove failed")
+	backend := &workspaceFakeBackend{log: &callLog{}, destroyErr: failed, statusErr: context.DeadlineExceeded}
+	m := newWorkspaceTestManager(t, backend)
+	if err := m.destroyBackendAndConfirmGone(t.Context(), "sbx-1"); !errors.Is(err, failed) {
+		t.Fatalf("ambiguous destroy accepted: %v", err)
+	}
+	backend.statusErr = nil
+	backend.guestGone = true
+	if err := m.destroyBackendAndConfirmGone(t.Context(), "sbx-1"); err != nil {
+		t.Fatalf("confirmed absence failed: %v", err)
+	}
 }
 
 func TestExecuteStopUploadsBeforeDestroy(t *testing.T) {

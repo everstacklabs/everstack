@@ -141,7 +141,6 @@ func (b *DockerBackend) RunnerCapabilities() sandbox.RunnerCapabilities {
 		Health:    sandbox.RunnerHealthDockerDaemon,
 		Features: sandbox.RunnerFeatures{
 			WorkspaceSnapshot: true,
-			DockerCPSnapshot:  true,
 			GitImport:         true,
 			PortExposure:      true,
 			PortDetection:     true,
@@ -232,8 +231,11 @@ func (b *DockerBackend) Create(ctx context.Context, id string, config sandbox.In
 	if config.RepoHostPath != "" {
 		repoSymlink = " && ln -sf /repo " + workDir + "/repo"
 	}
+	// PID 1 ignores an unhandled SIGTERM. Keep the shell as PID 1 so it
+	// acknowledges Docker stop immediately instead of charging the entire
+	// grace period while an idle sleep waits to be killed.
 	initCmd := fmt.Sprintf(
-		"mkdir -p %[1]s/.npm-global/bin %[1]s/.npm-cache %[1]s/.tmp %[1]s/.pip-packages/bin %[1]s/.cargo/bin %[1]s/.go/bin%[2]s && exec sleep infinity",
+		"mkdir -p %[1]s/.npm-global/bin %[1]s/.npm-cache %[1]s/.tmp %[1]s/.pip-packages/bin %[1]s/.cargo/bin %[1]s/.go/bin%[2]s && { trap 'exit 0' TERM INT; sleep infinity & wait $!; }",
 		workDir, repoSymlink,
 	)
 
@@ -765,6 +767,9 @@ func (b *DockerBackend) removeContainer(ctx context.Context, id string, options 
 // Status returns the current state of a sandbox container.
 func (b *DockerBackend) Status(ctx context.Context, id string) (*sandbox.Instance, error) {
 	inspect, err := b.client.ContainerInspect(ctx, id)
+	if client.IsErrNotFound(err) {
+		return nil, &sandbox.SandboxAbsentError{Err: err}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to inspect container: %w", err)
 	}
@@ -884,7 +889,7 @@ func (b *DockerBackend) buildImage(ctx context.Context, imageName string) error 
 }
 
 // Logs returns a stream of sandbox logs captured from exec and shell output.
-// Docker's ContainerLogs API only captures PID 1 (sleep infinity) output, which
+// Docker's ContainerLogs API only captures PID 1 (the idle shell) output, which
 // is always empty. Instead we stream from the application-level log buffer.
 func (b *DockerBackend) Logs(ctx context.Context, id string, opts sandbox.LogsOptions) (io.ReadCloser, error) {
 	sl := b.getOrCreateLogs(id)

@@ -39,6 +39,7 @@ import {
   type SandboxTone,
 } from './sandbox-model'
 import { Sep, Spinner, StateWord, StatusLine, StatusRight } from './status-line'
+import { continuityFacts } from './continuity'
 import { useSandboxBilled } from './use-sandbox-billed'
 
 const ICON_TONE: Record<SandboxTone, string> = {
@@ -164,11 +165,11 @@ const BUSY_COPY: Record<string, { title: (name: string) => string; detail: strin
   },
   stopping: {
     title: (name) => `Stopping ${name}`,
-    detail: 'Its files are kept. You can start it again once it has stopped.',
+    detail: 'Saving /workspace before stopping. Compute can continue until the machine is released.',
   },
   archiving: {
     title: (name) => `Archiving ${name}`,
-    detail: 'Its files are being moved to storage. Start brings them back.',
+    detail: 'Updating the archive. Wait for the gateway to confirm the saved copy.',
   },
   deleting: {
     title: (name) => `Deleting ${name}`,
@@ -235,7 +236,13 @@ function StoppedState({ instance }: { instance: SandboxInstance }) {
   const repo = repoWords(instance.gitRepoUrl)
   const sizeLong = specWords(words.spec, true)
 
-  const rows: PrestartRow[] = []
+  const facts = continuityFacts(instance, billed)
+  const rows: PrestartRow[] = [
+    { label: 'Recovery', value: facts.scope, detail: 'Files outside /workspace require separate storage.' },
+    { label: 'Last verified save', value: facts.save, detail: facts.verifiedAt || undefined },
+    { label: 'Stop reason', value: facts.reason },
+  ]
+  if (facts.billing) rows.push({ label: 'Billing', value: facts.billing })
   if (words.image.name) rows.push({ label: 'Image', value: words.image.name, detail: words.image.includes })
   if (sizeLong) {
     rows.push(words.size ? { label: 'Size', value: words.size, detail: sizeLong } : { label: 'Size', value: sizeLong })
@@ -278,11 +285,12 @@ function StoppedState({ instance }: { instance: SandboxInstance }) {
   const machine = [words.image.name, words.size ?? specWords(words.spec)].filter(Boolean).join(' on ')
   const steps: PrestartStep[] = [
     {
-      title: 'Boots the same machine',
+      title: 'Boots a fresh machine',
       // The rules sit beside the steps on a wide page and above them on a narrow one.
       detail: machine ? <>{machine}, with the network rules <span className="lg:hidden">above</span><span className="max-lg:hidden">on the left</span></> : undefined,
     },
-    { title: 'Brings back /workspace', detail: 'with the files you left there' },
+    { title: facts.verified ? 'Restores /workspace' : 'Checks for a saved workspace',
+      detail: facts.verified ? 'Restores the files saved when the sandbox went to sleep.' : 'Files from the previous run may be unavailable.' },
     { title: 'Opens a new shell on this page', detail: 'previous shell sessions have ended' },
   ]
   if (minutes) {
@@ -294,8 +302,7 @@ function StoppedState({ instance }: { instance: SandboxInstance }) {
 
   const lead = [
     stoppedAgo ? `${sleeping ? 'Went to sleep' : 'Stopped'} ${stoppedAgo}.` : '',
-    billed ? 'Nothing is running, so no compute is billed.' : 'Nothing is running.',
-    'Its files are kept.',
+    facts.alert || 'The saved workspace will be verified again before boot.',
   ]
     .filter(Boolean)
     .join(' ')
@@ -322,9 +329,7 @@ function StoppedState({ instance }: { instance: SandboxInstance }) {
         <StatusLine label="Sandbox status">
           <StateWord tone="idle">{sleeping ? 'Sleeping' : 'Stopped'}</StateWord>
           <Sep />
-          <span>
-            files in <span className="font-mono">/workspace</span> are kept
-          </span>
+          <span>{facts.verified ? '/workspace verified at save' : 'Workspace recovery unconfirmed'}</span>
           {usedAgo && (
             <>
               <Sep />
@@ -333,7 +338,7 @@ function StoppedState({ instance }: { instance: SandboxInstance }) {
           )}
           {billed && (
             <StatusRight>
-              <span>no compute billed while {state}</span>
+              <span>{facts.billing}</span>
             </StatusRight>
           )}
         </StatusLine>
@@ -350,7 +355,8 @@ function ErrorState({ instance }: { instance: SandboxInstance }) {
   const recover = useRecoverSandbox()
   const recreate = useRecreateSandbox()
   const busy = recover.isPending || recreate.isPending
-  const why = errorSentence(instance.errorReason)
+  const facts = continuityFacts(instance, useSandboxBilled())
+  const why = facts.alert ? `${facts.alert} ${facts.next}.` : errorSentence(instance.errorReason)
   return (
     <Page
       footer={
@@ -365,8 +371,16 @@ function ErrorState({ instance }: { instance: SandboxInstance }) {
         tone="bad"
         icon={<TriangleAlert aria-hidden className="size-6" />}
         title={<span {...replayMask}>{name} stopped unexpectedly</span>}
-        actions={
+        actions={facts.alert ? (
           <>
+            <Link to="/deployments/sandboxes/$sandboxId/activity" params={{ sandboxId: instance.id }} className="text-sm underline underline-offset-4">
+              Review activity
+            </Link>
+            <Link to="/deployments/sandboxes/$sandboxId/settings" params={{ sandboxId: instance.id }} hash="backups" className="text-sm underline underline-offset-4">
+              Sandbox settings
+            </Link>
+          </>
+        ) : <>
             <Button
               size="sm"
               disabled={busy}
@@ -401,7 +415,11 @@ function ErrorState({ instance }: { instance: SandboxInstance }) {
           </>
         }
       >
-        {why} Recover tries to bring it back; Recreate makes a new one from the same settings.
+        {why} {facts.alert ? (
+          <span className="mt-3 block text-xs wrap-anywhere">
+            {[facts.scope, `Last verified save · ${facts.save}`, `Stop reason · ${facts.reason}`, facts.billing].filter(Boolean).join(' • ')}
+          </span>
+        ) : 'Recover tries to bring it back. Recreate makes a new one from the same settings.'}
       </CenterState>
     </Page>
   )
@@ -409,31 +427,18 @@ function ErrorState({ instance }: { instance: SandboxInstance }) {
 
 // ─── Archived ───────────────────────────────────────────────────────
 
-/**
- * "It was archived after 7 days stopped, its auto-archive setting." Only
- * when the dates show the setting did it; a hand-archived sandbox gets no
- * reason rather than a wrong one.
- */
-function autoArchiveWords(inst: SandboxInstance): string {
-  const days = inst.autoArchiveAfterDays ?? 0
-  const stopped = Date.parse(inst.stoppedAt ?? '')
-  const archived = Date.parse(inst.archivedAt ?? '')
-  if (days <= 0 || !Number.isFinite(stopped) || !Number.isFinite(archived)) return ''
-  if (Math.round((archived - stopped) / 86_400_000) !== days) return ''
-  return `It was archived after ${days} ${days === 1 ? 'day' : 'days'} stopped, its auto-archive setting. `
-}
-
 function ArchivedState({ instance }: { instance: SandboxInstance }) {
   const name = sandboxTitle(instance)
   const start = useReviveSandbox()
   const ago = timeAgo(instance.archivedAt)
+  const facts = continuityFacts(instance, useSandboxBilled())
   return (
     <Page
       footer={
         <StatusLine label="Sandbox status">
           <StateWord tone="idle">Archived</StateWord>
           <Sep />
-          <span>files kept</span>
+          <span>{facts.save}</span>
           {ago && (
             <>
               <Sep />
@@ -453,11 +458,14 @@ function ArchivedState({ instance }: { instance: SandboxInstance }) {
             onClick={() => start.mutate(instance.id, { onError: (error) => toast.error(error.message) })}
           >
             {start.isPending ? <Spinner /> : <Play aria-hidden className="size-3.5" />}
-            Start
+            Restore
           </Button>
         }
       >
-        {autoArchiveWords(instance)}Its files are kept and Start brings it back.
+        {facts.alert || 'Restore checks the saved workspace before boot.'}
+        <span className="mt-3 block text-xs wrap-anywhere">
+          {[facts.scope, `Last verified save · ${facts.save}`, `Stop reason · ${facts.reason}`, facts.billing].filter(Boolean).join(' • ')}
+        </span>
       </CenterState>
     </Page>
   )
