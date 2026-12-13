@@ -247,3 +247,17 @@ func (t Total) PricingStatus() string {
 	}
 	return "priced"
 }
+
+// Len and Since let a sequential workflow identify the calls made by
+// one node, including parallel child runs that have already joined.
+func (r *Recorder) Len() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.calls)
+}
+
+func (r *Recorder) Since(offset int) []Call {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]Call(nil), r.calls[offset:]...)
+}

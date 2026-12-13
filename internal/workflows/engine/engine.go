@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/inferenceusage"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/cache"
@@ -79,7 +80,9 @@ func (e *Engine) Execute(ctx context.Context, graph *Graph, ec *ExecutionContext
 	// surface as a real trace tree.
 	runCtx, runSpan := telemetry.StartWorkflowRunSpan(ctx, ec.WorkflowID, ec.ExecutionID, ec.TenantID)
 	defer runSpan.End()
-	ctx = runCtx
+	ctx, finishUsage := inferenceusage.Scope(runCtx, ec.Usage())
+	defer finishUsage()
+	defer func() { inferenceusage.AnnotateSpan(runSpan, ec.Usage().Calls()) }()
 
 	emitEvent := func(evt ExecutionEvent) {
 		evt.Timestamp = time.Now()
@@ -147,6 +150,7 @@ func (e *Engine) Execute(ctx context.Context, graph *Graph, ec *ExecutionContext
 		// Execute the node (wrapped in a per-node span that nests under the run).
 		nodeCtx, nodeSpan := telemetry.StartWorkflowNodeSpan(ctx, currentNode.ID, currentNode.Type, currentNode.Label)
 		ec.ClearNodeData()
+		before := ec.Usage().Len()
 		nodeStart := time.Now()
 		var result NodeResult
 		var substituted bool
@@ -166,6 +170,12 @@ func (e *Engine) Execute(ctx context.Context, graph *Graph, ec *ExecutionContext
 		durationMs := time.Since(nodeStart).Milliseconds()
 		ec.NodeTimings[currentNode.ID] = durationMs
 		nodeSpan.SetAttributes(attribute.Int64(attrs.LatencyMs, durationMs))
+
+		// Include failed calls and nested tools. Per-node output can still
+		// expose the final provider answer independently.
+		nodeCalls := ec.Usage().Since(before)
+		WriteUsage(ec.NodeData, nodeCalls)
+		inferenceusage.AnnotateSpan(nodeSpan, nodeCalls)
 
 		// Record node output in the execution ledger
 		outputData := result.Output
@@ -329,11 +339,7 @@ func (e *Engine) Execute(ctx context.Context, graph *Graph, ec *ExecutionContext
 	if ec.RecoveredError {
 		doneData["recovered"] = "true"
 	}
-	if ec.Response != nil {
-		doneData["total_tokens"] = fmt.Sprintf("%d", ec.Response.Usage.TotalTokens)
-		doneData["prompt_tokens"] = fmt.Sprintf("%d", ec.Response.Usage.PromptTokens)
-		doneData["completion_tokens"] = fmt.Sprintf("%d", ec.Response.Usage.CompletionTokens)
-	}
+	WriteUsage(doneData, ec.Usage().Calls())
 	// Always include response content in done data as a fallback for the frontend.
 	if responseContent != "" {
 		doneData["response_content"] = responseContent

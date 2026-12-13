@@ -32,7 +32,7 @@ func (f *fakeProviderExecutor) Execute(_ context.Context, _ *engine.GraphNode, e
 	}
 	answer := "provider answer"
 	msg := gw.Message{Role: gw.RoleAssistant, Content: []gw.ContentPart{{Type: "text", Text: &answer}}}
-	ec.Response = &gw.ChatCompletionResponse{ID: "r1", Model: "gpt-4o-mini", Choices: []gw.Choice{{Message: msg}}}
+	ec.Response = &gw.ChatCompletionResponse{ID: "r1", Model: "gpt-4o-mini", Usage: gw.Usage{PromptTokens: 20, CompletionTokens: 1, TotalTokens: 21}, Choices: []gw.Choice{{Message: msg}}}
 	ec.Messages = append(ec.Messages, msg)
 	return engine.NodeResult{NextHandle: "out"}
 }
@@ -102,6 +102,8 @@ func TestWorkflowCacheRoundTrip(t *testing.T) {
 
 			if ec := run("tenant-a"); !ec.CacheHit {
 				t.Fatalf("second identical run by the same tenant missed (provider calls=%d)", provider.calls.Load())
+			} else if calls := ec.Usage().Calls(); len(calls) != 1 || !calls[0].Priceable() || calls[0].USD != 0 || calls[0].Input != 20 {
+				t.Fatalf("cache should have an explicit free receipt, got %+v", calls)
 			}
 			if ec := run("tenant-b"); ec.CacheHit {
 				t.Fatal("another tenant's identical run hit tenant A's entry")
