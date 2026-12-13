@@ -147,6 +147,8 @@ it('asks the gateway for what is typed, once the typing stops, and lists its ans
     fireEvent.change(screen.getByLabelText('Search repositories'), { target: { value: 'bill' } })
     // Nothing is asked while the person is still typing.
     expect(asked.filter(Boolean)).toEqual([])
+    // The rows on screen are the last answer, narrowed to what is typed: Enter never picks a stale row.
+    expect(screen.getAllByRole('option').map((row) => row.textContent)).toEqual([expect.stringContaining('acme/billing')])
     act(() => void vi.advanceTimersByTime(300))
     expect(new Set(asked.filter(Boolean))).toEqual(new Set(['bill']))
     expect(screen.getAllByRole('option').map((row) => row.textContent)).toEqual([expect.stringContaining('acme/billing')])

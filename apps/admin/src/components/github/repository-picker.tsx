@@ -228,8 +228,9 @@ export function RepositoryPickerView({
   const account = accounts?.find((item) => item.id === accountId) ?? accounts?.[0]
   const shown = useMemo(() => {
     const term = query.trim().toLowerCase()
-    // With server search the list is already the answer.
-    if (!term || search) return repos ?? []
+    // With server search the list is the gateway's answer, but to what was typed a
+    // moment ago: filtering it here too keeps Enter from picking a row that no longer matches.
+    if (!term) return repos ?? []
     return (repos ?? []).filter((repo) => repo.fullName.toLowerCase().includes(term))
   }, [repos, query, search])
   const count = Math.max(total ?? 0, repos?.length ?? 0)

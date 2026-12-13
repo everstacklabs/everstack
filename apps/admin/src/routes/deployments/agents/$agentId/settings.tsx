@@ -736,8 +736,9 @@ function EnvironmentCards({
                   : [],
               gitRepoUrl: gitRepoUrl.trim() || undefined,
               gitBranch: gitBranch.trim() || undefined,
-              // Always sent: 0 clears a saved installation (a public address, or no repository).
-              gitInstallationId: gitRepoUrl.trim() ? gitInstallationId : 0,
+              // 0 clears a saved installation (a typed public address). With no repository
+              // it is left out: the gateway keeps the saved repository, so it keeps its installation too.
+              gitInstallationId: gitRepoUrl.trim() ? gitInstallationId : undefined,
               sshEnabled,
             },
           }
