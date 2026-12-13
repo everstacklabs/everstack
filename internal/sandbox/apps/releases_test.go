@@ -27,6 +27,7 @@ type guest struct {
 	broken                 map[string]bool
 	units                  map[string]bool
 	authenticatedCheckouts int
+	checkoutErr            error
 }
 
 const sha = "12abcd3412abcd3412abcd3412abcd3412abcd34"
@@ -52,7 +53,7 @@ func (g *guest) CheckoutAuthenticatedGitHubRelease(_ context.Context, _, _, _, _
 		return "", errors.New("missing checkout credentials")
 	}
 	g.authenticatedCheckouts++
-	return sha, nil
+	return sha, g.checkoutErr
 }
 func (g *guest) ReleaseOutputRedactor(context.Context, string, string) func(string) string {
 	return func(output string) string { return output }
@@ -100,7 +101,14 @@ func (r records) LookupCNAME(context.Context, string) (string, error) {
 
 func setup(t *testing.T) (*Service, *guest) {
 	db := pgscratch.New(t, "releases")
-	for _, name := range []string{"orchestrator/sandbox/testdata/sandbox_instances.sql", "database/migrations/sql/postgres/sandbox_apps_20261212000200/up.sql", "database/migrations/sql/postgres/sandbox_app_releases_20261212000300/up.sql", "database/migrations/sql/postgres/sandbox_release_details_20261213002000/up.sql", "database/migrations/sql/postgres/sandbox_app_release_logs_20261213002100/up.sql"} {
+	for _, name := range []string{
+		"orchestrator/sandbox/testdata/sandbox_instances.sql",
+		"database/migrations/sql/postgres/sandbox_apps_20261212000200/up.sql",
+		"database/migrations/sql/postgres/sandbox_app_releases_20261212000300/up.sql",
+		"database/migrations/sql/postgres/sandbox_release_details_20261213002000/up.sql",
+		"database/migrations/sql/postgres/sandbox_app_release_logs_20261213002100/up.sql",
+		"database/migrations/sql/postgres/sandbox_app_release_log_ordinals_20261213002300/up.sql",
+	} {
 		b, err := os.ReadFile("../../" + name)
 		if err != nil {
 			t.Fatal(err)

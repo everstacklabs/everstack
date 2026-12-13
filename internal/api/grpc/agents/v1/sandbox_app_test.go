@@ -27,7 +27,14 @@ func (d appDialer) DialPort(ctx context.Context, id string, port int) (net.Conn,
 
 func TestPGSandboxApp(t *testing.T) {
 	db := pgscratch.New(t, "app")
-	for _, file := range []string{"orchestrator/sandbox/testdata/sandbox_instances.sql", "database/migrations/sql/postgres/sandbox_apps_20261212000200/up.sql", "database/migrations/sql/postgres/sandbox_app_releases_20261212000300/up.sql", "database/migrations/sql/postgres/sandbox_release_details_20261213002000/up.sql", "database/migrations/sql/postgres/sandbox_app_release_logs_20261213002100/up.sql"} {
+	for _, file := range []string{
+		"orchestrator/sandbox/testdata/sandbox_instances.sql",
+		"database/migrations/sql/postgres/sandbox_apps_20261212000200/up.sql",
+		"database/migrations/sql/postgres/sandbox_app_releases_20261212000300/up.sql",
+		"database/migrations/sql/postgres/sandbox_release_details_20261213002000/up.sql",
+		"database/migrations/sql/postgres/sandbox_app_release_logs_20261213002100/up.sql",
+		"database/migrations/sql/postgres/sandbox_app_release_log_ordinals_20261213002300/up.sql",
+	} {
 		b, err := os.ReadFile("../../../../" + file)
 		if err != nil {
 			t.Fatal(err)

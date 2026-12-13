@@ -44,6 +44,12 @@ func (s *Service) checkout(ctx context.Context, j *job, id, dir string) string {
 			output = func(text string) { s.captureReleaseOutput(ctx, *j, id, "checkout", text) }
 		}
 		sha, err = s.Runtime.CheckoutAuthenticatedGitHubRelease(ctx, j.Tenant, id, dir, url, ref, access, output)
+		if errors.Is(err, sandbox.ErrGitCheckoutBusy) {
+			return "Too many deployments are running on this gateway; try again shortly"
+		}
+		if errors.Is(err, sandbox.ErrHostGitCheckoutUnsupported) {
+			return "Authenticated Git checkout is unsupported on this gateway platform"
+		}
 		if err != nil {
 			return "Git checkout failed. Check repository access and ref."
 		}

@@ -13,6 +13,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/github"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/google/uuid"
+	"github.com/jmoiron/sqlx"
 	"github.com/lib/pq"
 )
 
@@ -152,10 +153,28 @@ func (s *Service) queue(ctx context.Context, tenant, id, inc string, d Deploymen
 	if _, err = tx.ExecContext(ctx, `INSERT INTO sandbox_app_releases(id,app_label,spec,state,created_by) VALUES($1,$2,$3,'queued',$4)`, key, d.Label, string(raw), createdBy); err != nil {
 		return Deployment{}, err
 	}
+	if err := pruneReleaseHistory(ctx, tx, tenant, id, d.Label); err != nil {
+		return Deployment{}, err
+	}
 	if err = tx.Commit(); err != nil {
 		return Deployment{}, err
 	}
 	return s.Status(ctx, tenant, id)
+}
+
+const releaseHistoryLimit = 20
+
+// The caller holds the app row lock and has inserted the new release. Older
+// active, published-port and pending releases are kept until their pointers
+// are cleared. Deleting a release also deletes its logs.
+func pruneReleaseHistory(ctx context.Context, tx *sqlx.Tx, tenant, id, label string) error {
+	_, err := tx.ExecContext(ctx, `DELETE FROM sandbox_app_releases r USING sandbox_apps a
+ WHERE a.tenant_id=$1 AND a.sandbox_id=$2 AND a.label=$3 AND r.app_label=a.label
+ AND r.id IS DISTINCT FROM a.active_release AND r.id IS DISTINCT FROM a.pending_release
+ AND r.id IS DISTINCT FROM a.port_release
+ AND r.id IN (SELECT id FROM sandbox_app_releases WHERE app_label=$3
+              ORDER BY created_at DESC,id DESC OFFSET $4)`, tenant, id, label, releaseHistoryLimit)
+	return err
 }
 
 var (
@@ -215,7 +234,11 @@ func (s *Service) promote(ctx context.Context, j job, run string) error {
 	if !sandbox.SupportsGuestGitCheckout(backend) {
 		return ErrManagedBackend
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE sandbox_app_releases SET state='retired' WHERE id=$1`, old); err != nil {
+	// A subsequent deployment can prune this release after we commit.
+	var retiredSpec []byte
+	err = tx.GetContext(ctx, &retiredSpec, `UPDATE sandbox_app_releases SET state='retired'
+ WHERE id=$1 AND app_label=$2 RETURNING spec`, old, j.Label)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, `DELETE FROM sandbox_app_targets t USING sandbox_app_releases r
@@ -255,8 +278,8 @@ func (s *Service) promote(ctx context.Context, j job, run string) error {
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	if old != "" {
-		s.stopRetired(ctx, j, old)
+	if len(retiredSpec) > 0 {
+		s.stopRetired(ctx, j, old, retiredSpec)
 	}
 	return nil
 }

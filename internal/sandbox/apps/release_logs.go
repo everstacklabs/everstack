@@ -16,9 +16,10 @@ import (
 )
 
 const (
-	releaseLogMaxBytes  = 1 << 20
-	releaseLogLineBytes = 4096
-	releaseLogPageSize  = 200
+	releaseLogMaxBytes     = 1 << 20
+	releaseLogLineBytes    = 4096
+	releaseLogPageSize     = 200
+	releaseLogCursorPrefix = "v1:"
 )
 
 var ErrReleaseLogCursor = errors.New("invalid release log cursor")
@@ -40,20 +41,32 @@ func (s *Service) ReleaseLogs(ctx context.Context, tenant, id, release, after st
 	if after == "" {
 		after = "0"
 	}
-	cursor, err := strconv.ParseInt(after, 10, 64)
-	if err != nil || cursor < 0 || strconv.FormatInt(cursor, 10) != after {
+	value, versioned := strings.CutPrefix(after, releaseLogCursorPrefix)
+	cursor, err := strconv.ParseInt(value, 10, 64)
+	if err != nil || cursor < 0 || strconv.FormatInt(cursor, 10) != value {
 		return ReleaseLogsPage{}, ErrReleaseLogCursor
+	}
+	if !versioned {
+		// Replay the retained tail for clients with a pre-upgrade cursor.
+		// Seeking by a legacy global sequence would expose other releases.
+		cursor, after = 0, "0"
 	}
 	allowed := releaseLogsAllowed(ctx, tenant)
 	var raw []byte
 	err = s.DB.GetContext(ctx, &raw, `SELECT COALESCE((
- SELECT json_agg(line ORDER BY seq) FROM (
-  SELECT seq,seq::text AS cursor,phase,timestamp,text FROM sandbox_app_release_logs
-  WHERE release_id=r.id AND seq>$4 AND $6 ORDER BY seq LIMIT $5
+ SELECT json_agg(json_build_object('cursor',concat($7::text,line.ordinal),
+  'phase',line.phase,'timestamp',line.timestamp,'text',line.text) ORDER BY line.ordinal) FROM (
+  SELECT GREATEST(r.log_lines_pruned,$4::bigint) + row_number() OVER (ORDER BY l.seq) AS ordinal,
+   l.phase,l.timestamp,l.text
+  FROM (
+   SELECT seq,phase,timestamp,text FROM sandbox_app_release_logs
+   WHERE release_id=r.id AND $6 ORDER BY seq
+   OFFSET GREATEST($4::bigint-r.log_lines_pruned,0) LIMIT $5
+  ) l
  ) AS line), '[]'::json)
  FROM sandbox_app_releases r JOIN sandbox_apps a ON a.label=r.app_label
  JOIN sandbox_instances s ON `+sameApp+`
- WHERE a.tenant_id=$1 AND a.sandbox_id=$2 AND r.id=$3`, tenant, id, release, cursor, releaseLogPageSize+1, allowed)
+ WHERE a.tenant_id=$1 AND a.sandbox_id=$2 AND r.id=$3`, tenant, id, release, cursor, releaseLogPageSize+1, allowed, releaseLogCursorPrefix)
 	if err != nil {
 		return ReleaseLogsPage{}, err
 	}

@@ -51,6 +51,8 @@ func (b *gitTreeGuest) WriteFile(_ context.Context, _, path string, data []byte)
 
 func assertHostGitTransfer(t *testing.T, access *github.RepositoryAccess, token string) {
 	t.Helper()
+	t.Setenv("NO_PROXY", "127.0.0.1")
+	t.Setenv("no_proxy", "127.0.0.1")
 	root := t.TempDir()
 	source := filepath.Join(root, "source")
 	git := func(args ...string) string {
@@ -202,15 +204,37 @@ func TestHostGitCheckoutIsolatesEnvironment(t *testing.T) {
 	t.Setenv("GATEWAY_TEST_SECRET", "do-not-inherit")
 	t.Setenv("GIT_ALLOW_PROTOCOL", "file:http")
 	t.Setenv("GIT_TERMINAL_PROMPT", "1")
+	t.Setenv("GIT_CONFIG_COUNT", "99")
+	t.Setenv("ALL_PROXY", "http://unlisted.example.test")
+	for key, value := range map[string]string{
+		"HTTPS_PROXY":   "http://upper-tls.example.test",
+		"HTTP_PROXY":    "http://upper.example.test",
+		"NO_PROXY":      "",
+		"https_proxy":   "http://lower-tls.example.test",
+		"http_proxy":    "http://lower.example.test",
+		"no_proxy":      "localhost",
+		"SSL_CERT_FILE": "/test/ca.pem",
+		"SSL_CERT_DIR":  "/test/certs",
+	} {
+		t.Setenv(key, value)
+	}
 	dir := t.TempDir()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	cmd := hostGitCheckoutCommand(ctx, dir, filepath.Join(dir, "repo"), "", "", 64, "test-header", true)
 	cmd.Args[2] = `
-test -z "${GATEWAY_TEST_SECRET-}${BASH_ENV-}"
+test -z "${GATEWAY_TEST_SECRET-}${BASH_ENV-}${GIT_CONFIG_COUNT-}${ALL_PROXY-}"
 test "$HOME" -ef .
 test "$GIT_ALLOW_PROTOCOL" = https
 test "$GIT_TERMINAL_PROMPT" = 0
+test "$HTTPS_PROXY" = http://upper-tls.example.test
+test "$HTTP_PROXY" = http://upper.example.test
+test "${NO_PROXY-unset}" = ''
+test "$https_proxy" = http://lower-tls.example.test
+test "$http_proxy" = http://lower.example.test
+test "$no_proxy" = localhost
+test "$SSL_CERT_FILE" = /test/ca.pem
+test "$SSL_CERT_DIR" = /test/certs
 IFS= read -r header
 test "$header" = test-header
 `
@@ -219,7 +243,31 @@ test "$header" = test-header
 	}
 }
 
+func TestHostGitCheckoutLimitsGitMemory(t *testing.T) {
+	for _, release := range []bool{false, true} {
+		dir := t.TempDir()
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		cmd := hostGitCheckoutCommand(ctx, dir, filepath.Join(dir, "repo"), "", "", 64, "", release)
+		setup, _, ok := strings.Cut(cmd.Args[2], gitNetworking)
+		if !ok {
+			cancel()
+			t.Fatal("missing Git setup")
+		}
+		cmd.Args[2] = setup + `
+test "$(git config --get pack.threads)" = 1
+test "$(git config --get core.bigFileThreshold)" = 16m
+`
+		_, err := runHostGitCheckout(ctx, cancel, cmd, 64)
+		cancel()
+		if err != nil {
+			t.Fatalf("Git memory settings for release=%t: %v", release, err)
+		}
+	}
+}
+
 func TestHostGitCheckoutCancellationStopsGitTransport(t *testing.T) {
+	t.Setenv("NO_PROXY", "127.0.0.1")
+	t.Setenv("no_proxy", "127.0.0.1")
 	started, disconnected := make(chan struct{}), make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		close(started)
@@ -268,7 +316,7 @@ func TestHostGitCheckoutSlotsBoundTenantAndGateway(t *testing.T) {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
-		free, err := slots.acquire(ctx, tenant)
+		free, err := slots.acquire(ctx, tenant, hostGitCheckoutSlotWait)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -276,13 +324,11 @@ func TestHostGitCheckoutSlotsBoundTenantAndGateway(t *testing.T) {
 	}
 	blocked := func(tenant string) {
 		t.Helper()
-		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
-		defer cancel()
-		free, err := slots.acquire(ctx, tenant)
+		free, err := slots.acquire(t.Context(), tenant, 50*time.Millisecond)
 		if err == nil {
 			free()
 		}
-		if !errors.Is(err, context.DeadlineExceeded) {
+		if !errors.Is(err, ErrGitCheckoutBusy) {
 			t.Fatalf("tenant %s unexpectedly acquired a slot: %v", tenant, err)
 		}
 	}
@@ -294,6 +340,11 @@ func TestHostGitCheckoutSlotsBoundTenantAndGateway(t *testing.T) {
 		defer hold(fmt.Sprint(i))()
 	}
 	blocked("extra")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := slots.acquire(ctx, "extra", hostGitCheckoutSlotWait); !errors.Is(err, context.Canceled) {
+		t.Fatalf("parent cancellation was reported as slot exhaustion: %v", err)
+	}
 	freeFirst()
 	defer hold("extra")()
 }

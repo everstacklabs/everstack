@@ -19,6 +19,7 @@ import (
 
 	"github.com/everstacklabs/everstack/internal/github"
 	"github.com/everstacklabs/everstack/internal/lib/pgscratch"
+	"github.com/everstacklabs/everstack/internal/sandbox"
 )
 
 type scopedGitHub struct{ app *github.App }
@@ -99,6 +100,23 @@ func TestPGPrivateDeploymentMetadataAndSecretHandling(t *testing.T) {
 	}
 	if mints.Load() != 2 || revocations.Load() != mints.Load() {
 		t.Fatalf("expected separate authorization and checkout credentials, both revoked: %d issued, %d revoked", mints.Load(), revocations.Load())
+	}
+	for _, tc := range []struct {
+		err    error
+		detail string
+	}{
+		{sandbox.ErrGitCheckoutBusy, "Too many deployments are running on this gateway; try again shortly"},
+		{sandbox.ErrHostGitCheckoutUnsupported, "Authenticated Git checkout is unsupported on this gateway platform"},
+	} {
+		g.checkoutErr = tc.err
+		req.Port++
+		if _, err := s.Deploy(t.Context(), "t", "main", req); err != nil {
+			t.Fatal(err)
+		}
+		failed := cycle(t, s)
+		if failed.History[0].State != ReleaseFailed || failed.History[0].Detail != tc.detail || failed.Active != r.ID {
+			t.Fatalf("expected a user-safe checkout failure with the live release preserved: %+v", failed)
+		}
 	}
 }
 

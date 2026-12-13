@@ -22,9 +22,14 @@ func (s *Service) publishRunningPort(ctx context.Context, tenant, id, incarnatio
 		return Deployment{}, err
 	}
 	release := uuid.NewString()
+	tx, err := s.DB.BeginTxx(ctx, nil)
+	if err != nil {
+		return Deployment{}, err
+	}
+	defer tx.Rollback()
 	// Record the readiness result in the same transaction as the revision
 	// check and route update. A failed candidate preserves the former route.
-	err = s.DB.QueryRowContext(ctx, `
+	err = tx.QueryRowContext(ctx, `
  WITH running AS (
     SELECT s.id,a.port_release FROM sandbox_instances s JOIN sandbox_apps a ON `+sameApp+`
     WHERE s.id=$1 AND `+owner+`=$2 AND s.workspace_incarnation=$3 AND s.workspace_run_id=$4 AND `+live+`
@@ -55,6 +60,12 @@ func (s *Service) publishRunningPort(ctx context.Context, tenant, id, incarnatio
 		return Deployment{}, ErrChanged
 	}
 	if err != nil {
+		return Deployment{}, err
+	}
+	if err := pruneReleaseHistory(ctx, tx, tenant, id, d.Label); err != nil {
+		return Deployment{}, err
+	}
+	if err := tx.Commit(); err != nil {
 		return Deployment{}, err
 	}
 	if probeErr != nil {

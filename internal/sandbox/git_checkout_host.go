@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/github"
@@ -23,9 +22,15 @@ import (
 const (
 	hostGitCheckoutLimit          = 8
 	hostGitCheckoutLimitPerTenant = 2
+	hostGitCheckoutSlotWait       = 60 * time.Second
+	hostGitCheckoutTimeout        = 90 * time.Second
 )
 
-var errHostGitCheckoutTooLarge = errors.New("repository exceeded clone size limit")
+var (
+	ErrGitCheckoutBusy            = errors.New("too many deployments are running on this gateway; try again shortly")
+	ErrHostGitCheckoutUnsupported = errors.New("authenticated Git checkout is unsupported on this gateway platform")
+	errHostGitCheckoutTooLarge    = errors.New("repository exceeded clone size limit")
+)
 
 // hostGitCheckoutSlots shares the gateway disk budget between sandbox imports
 // and application releases. Waiters for a busy tenant hold no gateway slot.
@@ -36,10 +41,12 @@ type hostGitCheckoutSlots struct {
 	changed  chan struct{}
 }
 
-func (s *hostGitCheckoutSlots) acquire(ctx context.Context, tenant string) (func(), error) {
+func (s *hostGitCheckoutSlots) acquire(ctx context.Context, tenant string, wait time.Duration) (func(), error) {
+	ctx, cancel := context.WithTimeoutCause(ctx, wait, ErrGitCheckoutBusy)
+	defer cancel()
 	for {
 		s.mu.Lock()
-		if err := ctx.Err(); err != nil {
+		if err := context.Cause(ctx); err != nil {
 			s.mu.Unlock()
 			return nil, err
 		}
@@ -68,7 +75,7 @@ func (s *hostGitCheckoutSlots) acquire(ctx context.Context, tenant string) (func
 		select {
 		case <-changed:
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return nil, context.Cause(ctx)
 		}
 	}
 }
@@ -90,13 +97,19 @@ func (m *SandboxManager) copyAuthenticatedCheckout(ctx context.Context, tenant, 
 	if tenant == "" || access == nil {
 		return "", ErrGitImportFailed
 	}
-	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
-	defer cancel()
-	freeSlot, err := m.hostGitCheckouts.acquire(ctx, tenant)
+	if !hostGitCheckoutSupported {
+		return "", ErrHostGitCheckoutUnsupported
+	}
+	freeSlot, err := m.hostGitCheckouts.acquire(ctx, tenant, hostGitCheckoutSlotWait)
+	if errors.Is(err, ErrGitCheckoutBusy) {
+		return "", err
+	}
 	if err != nil {
 		return "", ErrGitImportFailed
 	}
 	defer freeSlot()
+	ctx, cancel := context.WithTimeout(ctx, hostGitCheckoutTimeout)
+	defer cancel()
 
 	maxKB := gitMaxRepoKB()
 	info, err := access.Repository(ctx)
@@ -145,6 +158,10 @@ func hostGitCheckoutCommand(ctx context.Context, tmp, repo, url, ref string, max
 	const setup = `
 ulimit -f "$4"
 IFS= read -r EVS_GIT_HTTP_HEADER
+# Keep index-pack single-threaded and stream large checkout blobs.
+git() {
+  command git -c pack.threads=1 -c core.bigFileThreshold=16m "$@"
+}
 `
 	script := gitCloneScript + `
 clone_repo "$1" "$2" "$3"
@@ -159,24 +176,19 @@ git rev-parse HEAD`
 	cmd := exec.CommandContext(ctx, "/bin/bash", "-ec", setup+gitNetworking+script, "git-source", repo, url, ref, strconv.FormatInt(maxKB, 10))
 	cmd.Dir = tmp
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + tmp, "LANG=C", "GIT_ALLOW_PROTOCOL=https", "GIT_TERMINAL_PROMPT=0"}
-	cmd.Stdin = strings.NewReader(header + "\n")
-	// Leave Bash job control off so the shell and Git share one process group.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error {
-		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		if err == syscall.ESRCH {
-			return os.ErrProcessDone
+	for _, key := range []string{"HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR"} {
+		if value, ok := os.LookupEnv(key); ok {
+			cmd.Env = append(cmd.Env, key+"="+value)
 		}
-		return err
 	}
-	cmd.WaitDelay = time.Second
+	cmd.Stdin = strings.NewReader(header + "\n")
 	return cmd
 }
 
 func runHostGitCheckout(ctx context.Context, cancel context.CancelFunc, cmd *exec.Cmd, maxKB int64) ([]byte, error) {
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
-	if err := cmd.Start(); err != nil {
+	if err := startHostGitCheckout(cmd); err != nil {
 		return nil, err
 	}
 	done := make(chan error, 1)
@@ -215,7 +227,7 @@ func checkHostGitCheckoutSize(ctx context.Context, dir string, remaining int64) 
 			if err == nil {
 				// Count filesystem allocation as well as logical bytes, including
 				// directories and small files that round up to full disk blocks.
-				remaining -= max(info.Size(), info.Sys().(*syscall.Stat_t).Blocks*512)
+				remaining -= max(info.Size(), hostGitAllocatedBytes(info))
 				if remaining < 0 {
 					return errHostGitCheckoutTooLarge
 				}

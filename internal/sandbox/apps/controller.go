@@ -275,11 +275,7 @@ func (s *Service) target(ctx context.Context, j job, m machine, run string, want
 
 // Stop only units created by this controller, after the routing transaction
 // commits. Never select processes by port or run cleanup on a reused ID.
-func (s *Service) stopRetired(ctx context.Context, j job, old string) {
-	var raw []byte
-	if err := s.DB.GetContext(ctx, &raw, `SELECT spec FROM sandbox_app_releases WHERE id=$1 AND app_label=$2 AND state='retired'`, old, j.Label); err != nil {
-		return
-	}
+func (s *Service) stopRetired(ctx context.Context, j job, old string, raw []byte) {
 	var cfg spec
 	if json.Unmarshal(raw, &cfg) != nil {
 		return
