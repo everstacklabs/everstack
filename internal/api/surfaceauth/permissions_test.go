@@ -1,6 +1,7 @@
 package surfaceauth
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/everstacklabs/everstack/internal/lib/apikey"
@@ -74,5 +75,79 @@ func TestEvaluationCheckPermission(t *testing.T) {
 	if !HTTP(key, "POST", "/v1/evaluations/e/checks") || !HTTP(key, "GET", "/v1/evaluations/e/checks/r") ||
 		HTTP(key, "GET", "/v1/evaluations/e") || HTTP(key, "POST", "/v1/eval-runs") || HTTP(key, "POST", "/v1/chat/completions") {
 		t.Fatal("CI scope does not match HTTP routes")
+	}
+}
+
+func TestEvaluationReadAccess(t *testing.T) {
+	const eval = "/everstack.datasets.v1.EvalService/"
+	const review = "/everstack.annotations.v1.AnnotationService/"
+	type route struct{ procedure, verb, path string }
+	evals := []route{
+		{eval + "GetEvaluation", "GET", "/v1/evaluations/e"},
+		{eval + "ListEvaluations", "GET", "/v1/evaluations"},
+		{eval + "GetEvalRun", "GET", "/v1/eval-runs/r"},
+		{eval + "ListEvalRuns", "GET", "/v1/eval-runs"},
+		{eval + "GetEvalRunSummary", "GET", "/v1/eval-runs/r/summary"},
+		{eval + "GetDatasetQuality", "POST", "/v1/evaluations/quality/datasets"},
+		{eval + "GetTrafficQuality", "POST", "/v1/evaluations/quality/traffic"},
+	}
+	annotations := []route{
+		{review + "GetQueue", "GET", "/v1/annotation-queues/q"},
+		{review + "ListQueues", "GET", "/v1/annotation-queues"},
+		{review + "GetQueueStats", "GET", "/v1/annotation-queues/q/stats"},
+	}
+	agreement := route{eval + "GetReviewQuality", "POST", "/v1/evaluations/quality/reviews"}
+	all := append(slices.Concat(evals, annotations), agreement)
+	for _, tc := range []struct {
+		name    string
+		scopes  []string
+		allowed []route
+	}{
+		{"empty", nil, nil},
+		{"evals", []string{"evals.read"}, evals},
+		{"annotations", []string{"annotations.read"}, annotations},
+		{"both", []string{"evals.read", "annotations.read"}, all},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			caps, err := apikey.PermissionCapabilities("restricted", tc.scopes)
+			if err != nil {
+				t.Fatal(err)
+			}
+			allowed := map[string]bool{}
+			for _, r := range tc.allowed {
+				allowed[r.procedure] = true
+			}
+			for procedure := range procedureRules {
+				want := allowed[procedure]
+				if Procedure(caps, procedure) != want || HTTP(caps, "POST", procedure) != want {
+					t.Errorf("RPC or Connect permission for %s should be %v", procedure, want)
+				}
+			}
+			for _, r := range all {
+				if HTTP(caps, r.verb, r.path) != allowed[r.procedure] {
+					t.Errorf("REST permission mismatch for %s %s", r.verb, r.path)
+				}
+			}
+			for _, r := range []route{
+				{"", "POST", "/v1/eval-runs"}, {"", "POST", "/v1/evaluations/e/checks"},
+				{"", "GET", "/v1/eval-runs/r/items"}, {"", "GET", "/v1/annotation-queues/q/items"},
+				{"", "DELETE", "/v1/evaluations/e"}, {"", "POST", "/v1/chat/completions"},
+			} {
+				if HTTP(caps, r.verb, r.path) {
+					t.Errorf("unexpected access to %s %s", r.verb, r.path)
+				}
+			}
+		})
+	}
+	for _, caps := range [][]string{
+		{apikey.ReadOnlyPolicy},
+		{apikey.RestrictedPolicy, "api:observability.read", "api:eval_checks.write"},
+		{string(apikey.SurfaceInference)},
+	} {
+		for _, r := range all {
+			if Procedure(caps, r.procedure) || HTTP(caps, "POST", r.procedure) || HTTP(caps, r.verb, r.path) {
+				t.Errorf("existing scoped key %v gained %s", caps, r.procedure)
+			}
+		}
 	}
 }

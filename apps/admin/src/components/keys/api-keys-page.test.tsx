@@ -114,6 +114,36 @@ describe('API key top bar controls', () => {
   })
 })
 describe('API key permission matrix', () => {
+  it('keeps evaluation and review reads out of a customised Read only preset', async () => {
+    const client = setup()
+    fireEvent.click(await screen.findByRole('button', { name: 'Details' }))
+    for (const label of ['Evaluations', 'Review queues']) {
+      expect(access(label, 'None').getAttribute('aria-checked')).toBe('true')
+      expect(access(label, 'Write').hasAttribute('disabled')).toBe(true)
+    }
+    fireEvent.click(access('Agents', 'None'))
+    fireEvent.click(screen.getByRole('button', { name: 'Save permissions' }))
+    await waitFor(() => expect(client.updateApiKey).toHaveBeenCalled())
+    const { scopes } = client.updateApiKey.mock.calls[0]![0].permissions
+    expect(scopes).toContain('models.read')
+    expect(scopes).not.toContain('evals.read')
+    expect(scopes).not.toContain('annotations.read')
+  })
+  it('grants only the two selected read scopes for review quality', async () => {
+    const client = setup()
+    fireEvent.click(await screen.findByRole('button', { name: 'Details' }))
+    fireEvent.click(profile('Restricted'))
+    fireEvent.click(access('Review queues', 'Read'))
+    expect(access('Evaluations', 'None').getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(access('Evaluations', 'Read'))
+    expect(access('Evaluation checks', 'None').getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(screen.getByRole('button', { name: 'Save permissions' }))
+    await waitFor(() => expect(client.updateApiKey).toHaveBeenCalled())
+    expect(client.updateApiKey.mock.calls[0]![0].permissions).toEqual({
+      mode: ApiKeyPermissionMode.RESTRICTED,
+      scopes: ['annotations.read', 'evals.read'],
+    })
+  })
   it('starts a Restricted copy of the preset when one row is changed', async () => {
     const client = setup(
       true,

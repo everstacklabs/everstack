@@ -2,9 +2,10 @@ package surfaceauth
 
 // Member permissions and API key scopes are independent.
 type rule struct {
-	Access string // resource.view, resource.read, resource.write or resource.delete; empty only for Exempt
-	Key    string // Legacy API key scope; empty means denied to scoped keys
-	Exempt string // Specific reason this is not an instance resource
+	Access  string // resource.view, resource.read, resource.write or resource.delete; empty only for Exempt
+	Key     string // API key scope, empty means denied to scoped keys
+	AlsoKey string // When present, scoped keys must carry both grants
+	Exempt  string // Specific reason this is not an instance resource
 }
 
 // Explicit registry: unlisted operations (including new RPCs) are denied for
@@ -176,8 +177,8 @@ var procedureRules = map[string]rule{
 
 	// everstack.annotations.v1.AnnotationService (see proto/everstack/annotations/v1/annotations_service.proto).
 	"/everstack.annotations.v1.AnnotationService/CreateQueue":          {Access: "annotations.write"},
-	"/everstack.annotations.v1.AnnotationService/GetQueue":             {Access: "annotations.read"},
-	"/everstack.annotations.v1.AnnotationService/ListQueues":           {Access: "annotations.read"},
+	"/everstack.annotations.v1.AnnotationService/GetQueue":             {Access: "annotations.read", Key: "annotations.read"},
+	"/everstack.annotations.v1.AnnotationService/ListQueues":           {Access: "annotations.read", Key: "annotations.read"},
 	"/everstack.annotations.v1.AnnotationService/UpdateQueue":          {Access: "annotations.write"},
 	"/everstack.annotations.v1.AnnotationService/DeleteQueue":          {Access: "annotations.delete"},
 	"/everstack.annotations.v1.AnnotationService/AddItemToQueue":       {Access: "annotations.write"},
@@ -187,7 +188,7 @@ var procedureRules = map[string]rule{
 	"/everstack.annotations.v1.AnnotationService/SubmitAnnotation":   {Access: "annotations.write"},
 	"/everstack.annotations.v1.AnnotationService/SkipItem":           {Access: "annotations.write"},
 	"/everstack.annotations.v1.AnnotationService/ListQueueItems":     {Access: "annotations.read"},
-	"/everstack.annotations.v1.AnnotationService/GetQueueStats":      {Access: "annotations.read"},
+	"/everstack.annotations.v1.AnnotationService/GetQueueStats":      {Access: "annotations.read", Key: "annotations.read"},
 	"/everstack.annotations.v1.AnnotationService/PopulateFromTraces": {Access: "annotations.write"},
 
 	// everstack.api_key.v1.ApiKeyService (see proto/everstack/api_key/v1/api_key_service.proto).
@@ -299,19 +300,19 @@ var procedureRules = map[string]rule{
 
 	// everstack.datasets.v1.EvalService (see proto/everstack/datasets/v1/datasets_service.proto).
 	"/everstack.datasets.v1.EvalService/SaveEvaluation":         {Access: "evals.write"},
-	"/everstack.datasets.v1.EvalService/GetEvaluation":          {Access: "evals.read"},
-	"/everstack.datasets.v1.EvalService/ListEvaluations":        {Access: "evals.read"},
+	"/everstack.datasets.v1.EvalService/GetEvaluation":          {Access: "evals.read", Key: "evals.read"},
+	"/everstack.datasets.v1.EvalService/ListEvaluations":        {Access: "evals.read", Key: "evals.read"},
 	"/everstack.datasets.v1.EvalService/DeleteEvaluation":       {Access: "evals.delete"},
 	"/everstack.datasets.v1.EvalService/StartEvaluationCheck":   {Access: "evals.write", Key: "eval_checks.write"},
 	"/everstack.datasets.v1.EvalService/GetEvaluationCheck":     {Access: "evals.read", Key: "eval_checks.write"},
 	"/everstack.datasets.v1.EvalService/CreateEvalRun":          {Access: "evals.write"},
-	"/everstack.datasets.v1.EvalService/GetEvalRun":             {Access: "evals.read"},
-	"/everstack.datasets.v1.EvalService/ListEvalRuns":           {Access: "evals.read"},
+	"/everstack.datasets.v1.EvalService/GetEvalRun":             {Access: "evals.read", Key: "evals.read"},
+	"/everstack.datasets.v1.EvalService/ListEvalRuns":           {Access: "evals.read", Key: "evals.read"},
 	"/everstack.datasets.v1.EvalService/CancelEvalRun":          {Access: "evals.write"},
 	"/everstack.datasets.v1.EvalService/DeleteEvalRun":          {Access: "evals.delete"},
 	"/everstack.datasets.v1.EvalService/RetryEvalRun":           {Access: "evals.write"},
 	"/everstack.datasets.v1.EvalService/GetEvalRunItems":        {Access: "evals.read"},
-	"/everstack.datasets.v1.EvalService/GetEvalRunSummary":      {Access: "evals.read"},
+	"/everstack.datasets.v1.EvalService/GetEvalRunSummary":      {Access: "evals.read", Key: "evals.read"},
 	"/everstack.datasets.v1.EvalService/CompareEvalRuns":        {Access: "evals.read"},
 	"/everstack.datasets.v1.EvalService/ListComparisonRows":     {Access: "evals.read"},
 	"/everstack.datasets.v1.EvalService/SetBaseline":            {Access: "evals.write"},
@@ -321,9 +322,9 @@ var procedureRules = map[string]rule{
 	"/everstack.datasets.v1.EvalService/UpdateEvalSchedule":     {Access: "evals.write"},
 	"/everstack.datasets.v1.EvalService/DeleteEvalSchedule":     {Access: "evals.delete"},
 	"/everstack.datasets.v1.EvalService/GetPlaygroundPage":      {Access: "evals.read"},
-	"/everstack.datasets.v1.EvalService/GetDatasetQuality":      {Access: "evals.read"},
-	"/everstack.datasets.v1.EvalService/GetTrafficQuality":      {Access: "evals.read"},
-	"/everstack.datasets.v1.EvalService/GetReviewQuality":       {Access: "annotations.read"},
+	"/everstack.datasets.v1.EvalService/GetDatasetQuality":      {Access: "evals.read", Key: "evals.read"},
+	"/everstack.datasets.v1.EvalService/GetTrafficQuality":      {Access: "evals.read", Key: "evals.read"},
+	"/everstack.datasets.v1.EvalService/GetReviewQuality":       {Access: "annotations.read", Key: "annotations.read", AlsoKey: "evals.read"},
 	"/everstack.datasets.v1.EvalService/ListRunScores":          {Access: "evals.read"},
 	"/everstack.datasets.v1.EvalService/ListTrafficScores":      {Access: "evals.read"},
 	"/everstack.datasets.v1.EvalService/ListReviewScores":       {Access: "annotations.read"},

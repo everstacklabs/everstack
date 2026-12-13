@@ -55,6 +55,16 @@ func TestKeyScopesGolden(t *testing.T) {
 	if got, want := keyScopes(), goldenScopes(t); !reflect.DeepEqual(got, want) {
 		t.Fatalf("API key scopes changed: got %v, want %v", got, want)
 	}
+	for proc, r := range procedureRules {
+		if r.AlsoKey != additionalScopes[proc] {
+			t.Errorf("additional key scope for %s: got %q, want %q", proc, r.AlsoKey, additionalScopes[proc])
+		}
+	}
+}
+
+// Independent of the registry so removing the second grant fails the golden tests.
+var additionalScopes = map[string]string{
+	"/everstack.datasets.v1.EvalService/GetReviewQuality": "evals.read",
 }
 
 func TestKeyBehaviorGolden(t *testing.T) {
@@ -72,7 +82,8 @@ func TestKeyBehaviorGolden(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			for procedure := range procedureRules {
 				scope, present := golden[procedure]
-				want := caps == nil || (present && apikey.Permits(caps, scope))
+				extra := additionalScopes[procedure]
+				want := caps == nil || (present && apikey.Permits(caps, scope) && (extra == "" || apikey.Permits(caps, extra)))
 				if got := Procedure(caps, procedure); got != want {
 					t.Errorf("%s: got %v, want %v", procedure, got, want)
 				}
@@ -152,7 +163,7 @@ func TestHTTPRoutesGolden(t *testing.T) {
 	permissionRoutesOnce.Do(loadPermissionRoutes)
 	var got []routeTriple
 	for _, r := range permissionRoutes {
-		got = append(got, routeTriple{r.method, r.path.String(), r.scope})
+		got = append(got, routeTriple{r.method, r.path.String(), r.access.Key})
 	}
 	want := goldenRoutes(t)
 	sortRoutes := func(routes []routeTriple) {
@@ -211,6 +222,9 @@ func TestGatewayProcedureCoverage(t *testing.T) {
 		}
 		if r.Key != "" && !apikey.ValidPermission(r.Key) {
 			classifyFailure(t, procedure, "invalid Key "+r.Key)
+		}
+		if r.AlsoKey != "" && (r.Key == "" || r.Key == r.AlsoKey || !apikey.ValidPermission(r.AlsoKey)) {
+			classifyFailure(t, procedure, "invalid AlsoKey "+r.AlsoKey)
 		}
 	}
 }

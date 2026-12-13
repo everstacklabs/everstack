@@ -57,6 +57,15 @@ Edit the saved evaluation and set its schedule and time zone. For example,
 run time. Disable the schedule to keep the evaluation available for manual
 and CI runs. Scheduled runs count toward the same run allowance.
 
+## Read quality from a reporting job
+
+Under **Vault → API keys**, choose **Restricted** and give **Evaluations**
+read access (`evals.read`) to read saved configurations, runs, summaries,
+dataset quality and live quality. For review quality, also give **Review
+queues** read access (`annotations.read`). The key can see statistics for
+queues it can access. Neither grant can start a run or read individual
+answer rows. See [API key permissions](/getting-started/vault/api-keys/#permission-profiles).
+
 ## Check a change in CI
 
 Copy the command from the saved evaluation. Install the `everstack-eval`

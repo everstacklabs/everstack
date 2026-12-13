@@ -14,10 +14,11 @@ type Resource = {
   description: string;
   read?: boolean;
   write?: boolean;
+  // A sensitive read that the generic Read only preset does not include.
+  explicitRead?: boolean;
 };
 
-// Mirrors apikey.ValidPermission on the gateway: models and api_keys are
-// read-only, inference/a2a/telemetry/eval_checks are write-only, the rest take both.
+// Mirrors apikey.ValidPermission and apikey.Permits on the gateway.
 export const permissionGroups: { label: string; resources: Resource[] }[] = [
   {
     label: "Models and inference",
@@ -35,16 +36,35 @@ export const permissionGroups: { label: string; resources: Resource[] }[] = [
         write: true,
       },
       {
-        id: "eval_checks",
-        label: "Evaluation checks",
-        description: "Run saved evaluations and read aggregate results. Uses your model budget.",
-        write: true,
-      },
-      {
         id: "providers",
         label: "Providers",
         description: "Provider connections and model discovery",
         read: true,
+        write: true,
+      },
+    ],
+  },
+  {
+    label: "Evaluations and review",
+    resources: [
+      {
+        id: "evals",
+        label: "Evaluations",
+        description: "Saved configurations, run summaries and quality on datasets and live traffic",
+        read: true,
+        explicitRead: true,
+      },
+      {
+        id: "annotations",
+        label: "Review queues",
+        description: "Visible queues and statistics. Review quality also requires Evaluations read access.",
+        read: true,
+        explicitRead: true,
+      },
+      {
+        id: "eval_checks",
+        label: "Evaluation checks",
+        description: "Run saved evaluations and read aggregate results. Uses your model budget.",
         write: true,
       },
     ],
@@ -115,7 +135,7 @@ export const permissionGroups: { label: string; resources: Resource[] }[] = [
       {
         id: "observability",
         label: "Observability",
-        description: "Traces, logs and evaluations",
+        description: "Traces, trace scores and logs",
         read: true,
         write: true,
       },
@@ -161,7 +181,8 @@ function effectiveScopes(draft: PermissionDraft): string[] {
     (["read", "write"] as const)
       .filter(
         (action) =>
-          resource[action] && (draft.mode === Mode.ALL || action === "read"),
+          resource[action] &&
+          (draft.mode === Mode.ALL || (action === "read" && !resource.explicitRead)),
       )
       .map((action) => `${resource.id}.${action}`),
   );
@@ -249,7 +270,7 @@ const presets = [
   {
     mode: Mode.READ_ONLY,
     label: "Read only",
-    hint: "Read access everywhere. No inference or writes",
+    hint: "Standard reads. Excludes evaluations, reviews, inference and writes.",
   },
 ];
 
