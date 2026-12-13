@@ -159,7 +159,7 @@ func (i *IdleChecker) tick(ctx context.Context) {
 	// Hold each row lock until its sleep request is written, so a concurrent
 	// settings update is ordered with respect to the idle decision.
 	for _, id := range rows {
-		if _, err := tx.ExecContext(ctx, setDesiredStateQuery, id, DesireSleeping); err != nil {
+		if _, err := tx.ExecContext(ctx, setDesiredStateQuery, id, DesireSleeping, "idle_timeout"); err != nil {
 			logger.WithError(err).Warn("sandbox_idle_checker: failed to mark idle sandbox")
 			return
 		}
@@ -169,7 +169,7 @@ func (i *IdleChecker) tick(ctx context.Context) {
 		// gateway replica. Check both against the row at the write itself.
 		res, err := tx.ExecContext(ctx, setDesiredStateQuery+i.appSleepGuard("sandbox_instances")+` AND auto_stop_minutes IS NULL
 			AND lifecycle_state = 'running' AND desired_state = 'running'
-			AND (last_used_at IS NULL OR last_used_at < $3)`, candidate.ID, DesireSleeping, candidate.IdleBefore)
+			AND (last_used_at IS NULL OR last_used_at < $4)`, candidate.ID, DesireSleeping, "idle_timeout", candidate.IdleBefore)
 		if err != nil {
 			logger.WithError(err).Warn("sandbox_idle_checker: failed to mark special candidate")
 			return

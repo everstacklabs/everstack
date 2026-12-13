@@ -2742,7 +2742,7 @@ func (m *SandboxManager) destroyAndMeterForShutdown(ctx context.Context, inst *I
 	}
 	destroyErr := m.backend.Destroy(ctx, inst.ID)
 	if destroyErr != nil {
-		if _, statusErr := m.backend.Status(ctx, inst.ID); statusErr == nil {
+		if !m.backendConfirmsAbsent(ctx, inst.ID) {
 			m.markDestroyedWithReason(inst.ID, destroyErr, "system")
 			return destroyErr
 		}
@@ -2759,6 +2759,35 @@ func (m *SandboxManager) destroyAndMeterForShutdown(ctx context.Context, inst *I
 	return nil
 }
 
+// A timeout, missing route or guest socket error cannot prove that a
+// workspace is gone. Ask the durable owner and every peer on routed
+// deployments, even when the gateway no longer has a cached instance.
+func (m *SandboxManager) backendConfirmsAbsent(ctx context.Context, id string) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	if remote, ok := m.backend.(interface {
+		RemoteSandboxMissing(context.Context, string, string, string) bool
+	}); ok {
+		var owner, node string
+		if m.db != nil {
+			err := m.db.QueryRowContext(ctx, `SELECT COALESCE(agent_target,''), COALESCE(create_runner,'') FROM sandbox_instances WHERE id=$1`, id).Scan(&owner, &node)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return false
+			}
+		}
+		if owner == "" {
+			if inst := m.findInstanceBySandboxID(id); inst != nil {
+				owner, node = inst.AgentTarget, inst.RunnerNode
+			}
+		}
+		return owner != "" && remote.RemoteSandboxMissing(ctx, id, owner, node)
+	}
+	_, err := m.backend.Status(ctx, id)
+	var absent *SandboxAbsentError
+	return errors.As(err, &absent)
+}
+
 // destroyBackendAndConfirmGone normalizes idempotent teardown. Backends can
 // return an error when a resource disappeared between lookup and destroy; if a
 // follow-up status probe also cannot find it, compute is gone and the caller
@@ -2766,7 +2795,7 @@ func (m *SandboxManager) destroyAndMeterForShutdown(ctx context.Context, inst *I
 // destroy error is preserved and billing must remain open.
 func (m *SandboxManager) destroyBackendAndConfirmGone(ctx context.Context, sandboxID string) error {
 	if err := m.backend.Destroy(ctx, sandboxID); err != nil {
-		if _, statusErr := m.backend.Status(ctx, sandboxID); statusErr == nil {
+		if !m.backendConfirmsAbsent(ctx, sandboxID) {
 			return err
 		}
 		logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).
@@ -3158,6 +3187,16 @@ func (m *SandboxManager) concurrentSandboxCountIn(
 	ids := make(map[string]struct{})
 	if m != nil && m.db != nil && scope.Key != "" {
 		var persisted []string
+		if err := m.db.SelectContext(ctx, &persisted, `
+			SELECT id
+			FROM sandbox_instances
+			WHERE tenant_id = ANY($1::text[])
+			  AND id <> $2
+			  AND `+ConcurrentReservationSQL,
+			scope.AliasArray(), excludeSandboxID,
+		); err != nil {
+			return 0, fmt.Errorf("count concurrent sandboxes: %w", err)
+		}
 		for _, id := range persisted {
 			ids[id] = struct{}{}
 		}
@@ -3375,7 +3414,7 @@ func (m *SandboxManager) BackendDestroy(ctx context.Context, sandboxID string) e
 	inst, _ := m.findInstanceBySandboxIDWithDBFallback(ctx, sandboxID)
 	destroyErr := m.backend.Destroy(ctx, sandboxID)
 	if destroyErr != nil {
-		if _, statusErr := m.backend.Status(ctx, sandboxID); statusErr == nil {
+		if !m.backendConfirmsAbsent(ctx, sandboxID) {
 			m.markDestroyedWithReason(sandboxID, destroyErr, "system")
 			return destroyErr
 		}
@@ -3906,10 +3945,8 @@ func (m *SandboxManager) markDestroyedWithReason(sandboxID string, destroyErr er
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	// A confirmed direct destruction is terminal with or without a
-	// reconciler. Otherwise each ephemeral session (e.g. a scorer test)
-	// leaves a running lifecycle behind and consumes a slot indefinitely.
-	// Only a reconciler can take over an unconfirmed destruction.
+	// A confirmed destroy is terminal even when no reconciler is installed.
+	// Failed direct cleanup keeps its slot until the backend confirms release.
 	updateLifecycle := destroyErr == nil || reconcilerOwned
 	if _, err := m.db.ExecContext(ctx, q, status, errStr, reason, sandboxID, destroyErr == nil, updateLifecycle); err != nil {
 		logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).

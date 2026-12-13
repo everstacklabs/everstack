@@ -728,6 +728,7 @@ message SandboxInstance {
   // Cost of the most recently completed compute window, when no current
   // window is open. A recorded zero is distinct from missing usage history.
   optional double last_compute_cost_usd = 102;
+  SandboxContinuity continuity = 103;
 }
 
 // SandboxExecution represents a single command execution within a sandbox.
@@ -2899,4 +2900,59 @@ message EstimateSandboxRecoveryCostResponse {
   int64 restored_bytes = 9;
   int64 scanned_bytes = 10; // Internal cost evidence, never customer work charges.
   google.protobuf.Timestamp period_start = 11;
+}
+
+// Evidence for a sleep archive, independent of named filesystem checkpoints.
+// Keys, digests, host paths and internal errors never cross this boundary.
+message SandboxContinuity {
+  string scope = 1; // workspace
+  string save_state = 2; // none, saving, retrying, verified, local, unverified, too_large, restore_failed, unavailable
+  google.protobuf.Timestamp last_verified_at = 3;
+  int64 saved_bytes = 4;
+  int64 limit_bytes = 5;
+  string stop_reason = 6; // idle_timeout, requested, app_policy, or absent for unknown
+  bool durable_storage = 7;
+}
+
+// UTC compute allocations for the authenticated instance. Settled amounts
+// come from the immutable ledger. Estimates include closes awaiting commit.
+message ListSandboxUsageRequest {
+  string month = 1; // YYYY-MM in UTC. Empty means this month. "all" means lifetime.
+  string sort = 2; // cost_desc (default), cost_asc, seconds_desc, seconds_asc, name_asc, name_desc
+  int32 limit = 3;
+  int32 offset = 4;
+  google.protobuf.Timestamp as_of = 5; // Reuse the first page's timestamp on subsequent pages.
+  string revision = 6; // Abort if the dataset changed while exporting.
+  google.protobuf.Timestamp start_time = 7; // Custom range instead of month.
+  google.protobuf.Timestamp end_time = 8; // Exclusive.
+}
+
+message SandboxUsageRow {
+  string sandbox_id = 1;
+  string name = 2;
+  string short_code = 3;
+  bool deleted = 4;
+  int64 compute_seconds = 5;
+  int64 runs = 6;
+  double settled_usd = 7;
+  double estimated_usd = 8;
+  double total_usd = 9;
+  bool has_estimate = 10;
+}
+
+message ListSandboxUsageResponse {
+  repeated SandboxUsageRow rows = 1;
+  int32 total = 2;
+  int64 compute_seconds = 3;
+  int64 runs = 4;
+  double settled_usd = 5;
+  double estimated_usd = 6;
+  double total_usd = 7;
+  double deleted_usd = 8;
+  google.protobuf.Timestamp start_time = 9;
+  google.protobuf.Timestamp end_time = 10;
+  google.protobuf.Timestamp as_of = 11;
+  string revision = 12;
+  int32 estimated_count = 13;
+  int32 deleted_count = 14;
 }

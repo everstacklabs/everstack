@@ -44,6 +44,7 @@ var procedureRules = map[string]rule{
 	"/everstack.agents.v1.AgentsService/EstimateSandboxRecoveryCost": {Access: "sandboxes.read"},
 	"/everstack.agents.v1.AgentsService/CreateSandbox":               {Access: "sandboxes.write", Key: "sandboxes.write"},
 	"/everstack.agents.v1.AgentsService/GetSandboxOverview":          {Access: "sandboxes.read", Key: "sandboxes.read"},
+	"/everstack.agents.v1.AgentsService/ListSandboxUsage":            {Access: "sandboxes.read", Key: "sandboxes.read"},
 	"/everstack.agents.v1.AgentsService/ListSandboxInstances":        {Access: "sandboxes.read", Key: "sandboxes.read"},
 	"/everstack.agents.v1.AgentsService/GetSandboxInstance":          {Access: "sandboxes.read", Key: "sandboxes.read"},
 	"/everstack.agents.v1.AgentsService/DestroySandbox":              {Access: "sandboxes.delete", Key: "sandboxes.write"},

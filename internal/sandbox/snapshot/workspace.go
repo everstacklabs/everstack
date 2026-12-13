@@ -116,6 +116,17 @@ func ParseWorkspaceRef(s string) (ref WorkspaceRef, ok bool, err error) {
 	return WorkspaceRef{Key: k, SHA256: sum, SizeBytes: size}, true, nil
 }
 
+// WorkspaceReceipt returns only the size of a verified upload reference
+// bound to this exact generation of the workspace. This is evidence of a
+// past write. Download still verifies the stored bytes before boot.
+func WorkspaceReceipt(raw string, owner WorkspaceOwner) (int64, bool) {
+	ref, ok, err := ParseWorkspaceRef(raw)
+	if err != nil || !ok || owner.validate(true) != nil || !keyUnder(ref.Key, RunPrefix(owner), 1) {
+		return 0, false
+	}
+	return ref.SizeBytes, true
+}
+
 // IsWorkspaceObjectRef reports whether s is an object-storage workspace ref
 // (well-formed or not).
 func IsWorkspaceObjectRef(s string) bool { return strings.HasPrefix(s, workspaceRefScheme) }

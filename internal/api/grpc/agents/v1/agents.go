@@ -4843,6 +4843,7 @@ func (s *Server) listSandboxInstancesViaRepo(
 
 func (s *Server) sandboxLifecycleDetail(ctx context.Context, row *sandboxlc.Row, now time.Time) *agentspb.SandboxInstance {
 	pb := lifecycleRowToProto(row)
+	pb.Continuity = s.sandboxContinuity(row)
 	if row.BillingStartedAt.Valid {
 		var cfg sandbox.InstanceConfig
 		if err := json.Unmarshal(row.Config, &cfg); err == nil {
@@ -4998,7 +4999,7 @@ func (s *Server) GetSandboxInstance(ctx context.Context, req *connect.Request[ag
 			pb.AutoStopInterval, pb.AutoArchiveInterval, pb.AutoDeleteInterval = detail.AutoStopInterval, detail.AutoArchiveInterval, detail.AutoDeleteInterval
 			pb.Labels, pb.ErrorReason, pb.ArchivedAt = detail.Labels, detail.ErrorReason, detail.ArchivedAt
 			pb.State, pb.LifecycleState, pb.DesiredState, pb.Status = detail.State, detail.LifecycleState, detail.DesiredState, detail.Status
-			pb.RuntimeState, pb.StoppedAt = detail.RuntimeState, detail.StoppedAt
+			pb.RuntimeState, pb.StoppedAt, pb.Continuity = detail.RuntimeState, detail.StoppedAt, detail.Continuity
 			if detail.LastUsedAt.AsTime().After(pb.LastUsedAt.AsTime()) {
 				pb.LastUsedAt = detail.LastUsedAt
 			}

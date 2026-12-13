@@ -71,7 +71,7 @@ export function intervalConsequence(kind: IntervalKind, minutes: number | undefi
   if (minutes === undefined) return 'Uses the default for this deployment.'
   if (kind === 'stop') {
     return minutes > 0
-      ? `With no shell input, commands or preview traffic for ${durationLabel(minutes)}, it stops. Files in /workspace are kept; running processes end.`
+      ? `With no shell input, commands or preview traffic for ${durationLabel(minutes)}, it tries to save /workspace and stop. Running processes end when it stops.`
       : 'It keeps running, and keeps billing, until you stop it.'
   }
   if (kind === 'archive') {

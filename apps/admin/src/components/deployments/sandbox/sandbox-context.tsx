@@ -77,7 +77,7 @@ export function SandboxProvider({ children, initialSessionId, initialSandboxId, 
             runtimeState: current.runtimeState, desiredState: current.desiredState, errorReason: current.errorReason,
             billingStartedAt: current.billingStartedAt, billingEndedAt: current.billingEndedAt,
             currentComputeCostUsd: current.currentComputeCostUsd, currentComputeSeconds: current.currentComputeSeconds,
-            lastComputeCostUsd: current.lastComputeCostUsd,
+            lastComputeCostUsd: current.lastComputeCostUsd, continuity: current.continuity,
             stoppedAt: current.stoppedAt, archivedAt: current.archivedAt, lastUsedAt,
             autoStopInterval: current.autoStopInterval, autoStopConfigured: current.autoStopConfigured,
         } : row)

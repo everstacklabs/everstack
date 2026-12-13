@@ -81,7 +81,7 @@ func TestApplyTransitionMaintainsLifecycleTimestamps(t *testing.T) {
 			"leader-1",
 			sql.NullTime{},
 			"",
-			false, next.CreateRunner, next.ReviveRunner, next.RevivedCPU, next.RevivedMemoryMB, next.WorkspaceRunID, next.Config,
+			false, next.CreateRunner, next.ReviveRunner, next.RevivedCPU, next.RevivedMemoryMB, next.WorkspaceRunID, next.Config, next.WorkspaceVerifiedAt,
 		).
 		WillReturnRows(sqlmock.NewRows([]string{"lifecycle_state"}).AddRow(next.LifecycleState))
 	mock.ExpectCommit()
@@ -114,7 +114,7 @@ func TestApplyTransitionWritesNoticeToErrorReason(t *testing.T) {
 			sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
 			sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
 			sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
-			"saved workspace is missing", false, next.CreateRunner, next.ReviveRunner, next.RevivedCPU, next.RevivedMemoryMB, next.WorkspaceRunID, next.Config,
+			"saved workspace is missing", false, next.CreateRunner, next.ReviveRunner, next.RevivedCPU, next.RevivedMemoryMB, next.WorkspaceRunID, next.Config, next.WorkspaceVerifiedAt,
 		).
 		WillReturnRows(sqlmock.NewRows([]string{"lifecycle_state"}).AddRow("error"))
 	mock.ExpectCommit()

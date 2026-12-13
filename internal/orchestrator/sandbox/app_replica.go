@@ -61,7 +61,7 @@ func (r *Repository) ScaleAppReplica(ctx context.Context, peer AppReplica, desir
 	if err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, setDesiredStateQuery, id, desired); err != nil {
+	if _, err = tx.ExecContext(ctx, setDesiredStateQuery, id, desired, "app_policy"); err != nil {
 		return err
 	}
 	return tx.Commit()

@@ -47,6 +47,8 @@ CREATE TABLE sandbox_instances (
     auto_archive_minutes integer,
     auto_delete_minutes integer,
     workspace_archive_ref text,
+    sleep_reason text,
+    workspace_verified_at timestamp with time zone,
     recovery_attempts integer DEFAULT 0 NOT NULL,
     billing_started_at timestamp with time zone,
     billing_ended_at timestamp with time zone,

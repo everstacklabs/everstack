@@ -383,12 +383,12 @@ export function scheduleWords(expression: string | undefined): string {
 // ─── Numbers ────────────────────────────────────────────────────────
 
 /** "0 B", "48.2 MB", "3.1 GB". */
-export function bytesWords(bytes: number | undefined): string {
+export function bytesWords(bytes: number | undefined, binaryLabels = false): string {
   if (!bytes || !Number.isFinite(bytes) || bytes <= 0) return '0 B'
-  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  const units = binaryLabels ? ['B', 'KiB', 'MiB', 'GiB', 'TiB'] : ['B', 'KB', 'MB', 'GB', 'TB']
   const index = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)))
   const value = bytes / 1024 ** index
-  return `${index === 0 || value >= 100 ? Math.round(value) : value.toFixed(1)} ${units[index]}`
+  return `${index === 0 || value >= 100 || (binaryLabels && Number.isInteger(value)) ? Math.round(value) : value.toFixed(1)} ${units[index]}`
 }
 
 const smallCost = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })

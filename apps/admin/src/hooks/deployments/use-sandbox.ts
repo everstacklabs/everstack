@@ -277,6 +277,7 @@ export function applyLifecycleEventToCache(
     const next = {
       ...prev,
       runtimeState: evt.runtime_state,
+      continuity: undefined, // refreshed from the next authoritative read
       lifecycleState: evt.lifecycle_state,
       status: evt.status,
       state: undefined,

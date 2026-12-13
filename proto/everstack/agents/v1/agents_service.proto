@@ -273,6 +273,11 @@ service AgentsService {
     option (google.api.http) = {get: "/v1/sandbox/overview"};
   }
 
+  // Includes billed windows for deleted sandboxes. Never accepts a tenant override.
+  rpc ListSandboxUsage(ListSandboxUsageRequest) returns (ListSandboxUsageResponse) {
+    option (google.api.http) = {get: "/v1/sandbox/usage"};
+  }
+
   rpc ListSandboxInstances(ListSandboxInstancesRequest) returns (ListSandboxInstancesResponse) {
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
       responses: {

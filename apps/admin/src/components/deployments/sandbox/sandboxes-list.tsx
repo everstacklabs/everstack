@@ -45,6 +45,7 @@ import {
 import { SandboxQuestions, SandboxRowActions, useSandboxQuestion } from './sandbox-row-menu'
 import { SandboxesFooter } from './sandboxes-footer'
 import { StateWord } from './status-line'
+import { continuityFacts } from './continuity'
 import { useSandboxBilled } from './use-sandbox-billed'
 
 /** The agent that keeps a sandbox, by name, as a way to it. */
@@ -177,7 +178,7 @@ export function SandboxesList({
             {inst.agentId && <AgentChip agentId={inst.agentId} />}
             {phase === 'error' && (
               <span {...replayMask} className="min-w-0 truncate text-sm text-danger group-data-[slot=table-record]/record:whitespace-normal group-data-[slot=table-record]/record:wrap-anywhere">
-                {errorSentence(inst.errorReason)}
+                {continuityFacts(inst, false).alert || errorSentence(inst.errorReason)}
               </span>
             )}
           </div>
