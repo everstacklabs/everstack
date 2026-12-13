@@ -61,9 +61,19 @@ type QueueStatsReadModel struct {
 	SkippedItems    int32  `db:"skipped_items" json:"skipped_items"`
 }
 
-// queueColumns feeds QueueReadModel from `annotation_queues`.
+// queueColumns feeds QueueReadModel from `annotation_queues`. The pending and
+// completed counters are computed from annotation_queue_items with the same
+// definitions GetQueueStats uses, so the queue list and the queue detail can
+// never disagree. The stored items_pending/items_completed columns were only
+// ever incremented on add and never on completion or skip.
 const queueColumns = `id, tenant_id, name, description, status, score_config_ids, assignment_mode,
-	annotators, auto_populate_config, items_pending, items_completed, created_at, updated_at`
+	annotators, auto_populate_config, created_at, updated_at,
+	(SELECT COUNT(*) FROM annotation_queue_items qi
+		WHERE qi.queue_id = annotation_queues.id AND qi.tenant_id = annotation_queues.tenant_id
+			AND qi.status = 'pending')::int AS items_pending,
+	(SELECT COUNT(*) FROM annotation_queue_items qi
+		WHERE qi.queue_id = annotation_queues.id AND qi.tenant_id = annotation_queues.tenant_id
+			AND qi.status = 'completed')::int AS items_completed`
 
 // queueItemColumns feeds QueueItemReadModel from `annotation_queue_items`.
 const queueItemColumns = `id, queue_id, tenant_id, trace_id, observation_id, assigned_to, assigned_at,

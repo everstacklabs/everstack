@@ -1631,6 +1631,7 @@ func datasetToProto(rm *datasetsquery.DatasetReadModel) *datasetspb.Dataset {
 		Id:        rm.ID,
 		TenantId:  rm.TenantID,
 		Name:      rm.Name,
+		ItemCount: rm.ItemCount,
 		CreatedAt: utils.ParseTimestamp(rm.CreatedAt),
 		UpdatedAt: utils.ParseTimestamp(rm.UpdatedAt),
 	}

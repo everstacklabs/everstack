@@ -24,6 +24,9 @@ type DatasetReadModel struct {
 	CreatedAt   string         `db:"created_at" json:"created_at"`
 	UpdatedAt   string         `db:"updated_at" json:"updated_at"`
 	ArchivedAt  sql.NullString `db:"archived_at" json:"archived_at"`
+	// ItemCount is the number of active items, computed at read time so it
+	// can never drift from dataset_items.
+	ItemCount int32 `db:"item_count" json:"item_count"`
 }
 
 // DatasetItemReadModel maps to dataset_items table.
@@ -124,7 +127,9 @@ type EvalRunItemReadModel struct {
 // list in step with its struct tags and with the migrated schema.
 
 // datasetColumns feeds DatasetReadModel from `datasets`.
-const datasetColumns = `id, tenant_id, name, description, metadata, created_at, updated_at, archived_at`
+const datasetColumns = `id, tenant_id, name, description, metadata, created_at, updated_at, archived_at,
+	(SELECT COUNT(*) FROM dataset_items di
+		WHERE di.dataset_id = datasets.id AND di.tenant_id = datasets.tenant_id AND di.status = 'active')::int AS item_count`
 
 // datasetItemColumns feeds DatasetItemReadModel from `dataset_items`.
 const datasetItemColumns = `id, dataset_id, tenant_id, input, expected_output, metadata,
