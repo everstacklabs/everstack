@@ -236,15 +236,15 @@ func GetPlaygroundPage(ctx context.Context, db *sqlx.DB, tenant string, selectio
 		var words, cost = PlaygroundMetric{Name: "Words per answer", Kind: "words"}, PlaygroundMetric{Name: "Cost per answer", Kind: "cost"}
 		err = tx.QueryRowContext(ctx, `WITH completed AS (
             SELECT a.output->>'content' AS before_text,b.output->>'content' AS after_text,
-                   a.cost AS before_cost,b.cost AS after_cost
+                   `+comparableAnswerCost("a.")+` AS before_cost,`+comparableAnswerCost("b.")+` AS after_cost
             FROM eval_run_items a JOIN eval_run_items b ON a.dataset_item_id=b.dataset_item_id AND a.tenant_id=b.tenant_id
             WHERE a.tenant_id=$1 AND a.eval_run_id=$2 AND b.eval_run_id=$3 AND a.status='completed' AND b.status='completed'
         ) SELECT count(*) FILTER (WHERE before_text IS NOT NULL AND after_text IS NOT NULL),
             avg(cardinality(regexp_split_to_array(trim(before_text),'\s+'))) FILTER (WHERE after_text IS NOT NULL),
             avg(cardinality(regexp_split_to_array(trim(after_text),'\s+'))) FILTER (WHERE before_text IS NOT NULL),
-            count(*) FILTER (WHERE before_cost>0 AND after_cost>0),
-            avg(before_cost) FILTER (WHERE before_cost>0 AND after_cost>0),
-            avg(after_cost) FILTER (WHERE before_cost>0 AND after_cost>0)
+            count(*) FILTER (WHERE before_cost IS NOT NULL AND after_cost IS NOT NULL),
+            avg(before_cost) FILTER (WHERE before_cost IS NOT NULL AND after_cost IS NOT NULL),
+            avg(after_cost) FILTER (WHERE before_cost IS NOT NULL AND after_cost IS NOT NULL)
             FROM completed`, tenant, src.Selection.RunID, draft).
 			Scan(&words.Count, &words.Original, &words.Draft, &cost.Count, &cost.Original, &cost.Draft)
 		if err != nil {

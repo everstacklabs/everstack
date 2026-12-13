@@ -10,8 +10,42 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/api/internalauth"
+	"github.com/everstacklabs/everstack/internal/evaluations"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	usagepb "github.com/everstacklabs/everstack/pkg/grpc/everstack/usage/v1"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 )
+
+func TestEvaluationPrivateReceiptWinsAndCannotBeSpoofedByRemote(t *testing.T) {
+	clearGatewayOverrides(t)
+	header := evaluations.EncodeInference(&usagepb.InferenceReceipt{EstimatedUsd: proto.Float64(0), CallCount: 1, InputTokens: 10})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Grpc-Metadata-"+evaluations.InferenceHeader, header)
+		w.Header().Set("Grpc-Metadata-"+evaluations.EstimatedCostHeader, "0.8")
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"Answer"}}],"usage":{"answer_inference":{"estimatedUsd":0.9},"grading_inference":{"estimatedUsd":0.9}}}`)
+	}))
+	defer srv.Close()
+	t.Setenv("EVS_EVAL_RUNNER_GATEWAY_URL", srv.URL)
+	for _, key := range []string{"", "explicit"} {
+		t.Setenv("EVS_EVAL_RUNNER_API_KEY", key)
+		result, err := callGateway(t.Context(), "org", "d", map[string]any{"model": "local"}, time.Second)
+		require.NoError(t, err)
+		price := result.inference()
+		if key == "" {
+			require.NotNil(t, price.EstimatedUsd)
+			require.Zero(t, *price.EstimatedUsd)
+			require.EqualValues(t, 10, price.InputTokens)
+		} else {
+			require.Nil(t, price.EstimatedUsd)
+			require.EqualValues(t, 1, price.UnpricedCalls)
+		}
+		data, err := itemUsage(result.data, price, nil)
+		require.NoError(t, err)
+		require.NotContains(t, string(data), "0.9")
+		require.NotContains(t, string(data), "grading_inference")
+	}
+}
 
 func clearGatewayOverrides(t *testing.T) {
 	t.Helper()

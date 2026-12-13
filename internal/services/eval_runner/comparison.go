@@ -585,13 +585,13 @@ func ComputeComparison(ctx context.Context, db *sqlx.DB, tenantID, baselineRunID
 	scorerResults := measures.compare(pairs)
 
 	// Paired cost/latency deltas over pairs where BOTH sides completed
-	// (failed items have zeroed metrics that would poison the bootstrap).
+	// so failed work is visible in history without skewing quality comparisons.
 	var costA, costB, latA, latB []float64
 	for _, p := range pairs {
 		if p.base.Status != "completed" || p.cand.Status != "completed" {
 			continue
 		}
-		if p.base.Cost.Valid && p.cand.Cost.Valid && p.base.Cost.Float64 > 0 && p.cand.Cost.Float64 > 0 {
+		if p.base.Cost.Valid && p.cand.Cost.Valid {
 			costA = append(costA, p.base.Cost.Float64)
 			costB = append(costB, p.cand.Cost.Float64)
 		}
@@ -663,10 +663,17 @@ func loadComparisonRun(ctx context.Context, db *sqlx.DB, tenantID, runID string)
 	return &run, nil
 }
 
+// Historic zeroes are ambiguous. Count a free answer only if its
+// immutable snapshot explicitly recorded an estimate of zero.
+// alias is a SQL constant at each call site.
+func comparableAnswerCost(alias string) string {
+	return `CASE WHEN ` + alias + `cost > 0 OR (` + alias + `cost = 0 AND ` + alias + `token_usage->'answer_inference'->'estimatedUsd' = '0'::jsonb) THEN ` + alias + `cost END`
+}
+
 // Both the summary and drill-down use this lightweight pass. Fetch the
 // full text only for the visible page, even on runs with very long outputs.
 func loadComparisonItems(ctx context.Context, db sqlx.ExtContext, tenantID, runID string) ([]comparisonItemRow, error) {
-	cols := `id, dataset_item_id, input_hash, scores, cost, latency_ms, status, error`
+	cols := `id, dataset_item_id, input_hash, scores, ` + comparableAnswerCost("") + ` AS cost, latency_ms, status, error`
 	var items []comparisonItemRow
 	// Ordered by created_at (id tiebreak) so occurrence ranks for duplicate
 	// hashes are deterministic.
