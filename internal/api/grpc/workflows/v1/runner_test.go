@@ -200,7 +200,7 @@ func TestStartWorkflowRunCallerDeadlineCancelsAndRecordsFailureWithoutStateFlush
 	mock.ExpectExec(`UPDATE workflow_executions`).WithArgs(
 		"failed", sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
 		sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), containsSQLArg("context deadline exceeded"),
-		sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), "tenant-a",
+		sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), "tenant-a", sqlmock.AnyArg(),
 	).WillReturnResult(sqlmock.NewResult(0, 1))
 
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
@@ -259,7 +259,7 @@ func TestStartWorkflowRunWithoutModelStepCompletesAndCommitsState(t *testing.T) 
 	mock.ExpectExec(`UPDATE workflow_executions`).WithArgs(
 		"completed", sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
 		sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
-		sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), "tenant-a",
+		sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), "tenant-a", sqlmock.AnyArg(),
 	).WillReturnResult(sqlmock.NewResult(0, 1))
 
 	if _, err := s.StartWorkflowRun(context.Background(), RunWorkflowParams{WorkflowID: "workflow-1", TenantID: "tenant-a"}); err != nil {
@@ -337,7 +337,7 @@ func TestShippedMonitorRecipeDetectsChangeThroughRunner(t *testing.T) {
 			mock.ExpectExec(`UPDATE workflow_executions`).WithArgs(
 				"completed", sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
 				sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
-				sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), "tenant-a",
+				sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), "tenant-a", sqlmock.AnyArg(),
 			).WillReturnResult(sqlmock.NewResult(0, 1))
 
 			if _, err := s.StartWorkflowRun(context.Background(), RunWorkflowParams{WorkflowID: "workflow-1", TenantID: "tenant-a"}); err != nil {
