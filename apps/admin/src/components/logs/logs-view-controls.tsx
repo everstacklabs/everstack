@@ -128,7 +128,10 @@ export function LogsViewControls({
               type="button"
               aria-pressed={isLive}
               onClick={toggleLive}
-              className="inline-flex items-center gap-1.5 px-2.5 outline-none transition-colors hover:bg-[var(--es-hover)] focus-visible:bg-[var(--es-hover)]"
+              className={cn(
+                'inline-flex items-center gap-1.5 px-2.5 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--es-focus)]',
+                isLive ? 'bg-[var(--es-press)] font-medium text-brand-main-50 shadow-[var(--es-selected-shadow)]' : 'text-brand-main-200 hover:bg-[var(--es-hover)] hover:text-brand-main-50',
+              )}
             >
               {isLive ? (
                 <span className="relative grid size-2 place-items-center" aria-hidden>

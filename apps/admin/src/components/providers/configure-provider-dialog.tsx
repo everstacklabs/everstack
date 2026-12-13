@@ -477,19 +477,20 @@ export function ConfigureProviderDialog({ open, onOpenChange, providerName }: Co
                                         <div key={model.name} className="group/model">
                                             <button
                                                 type="button"
+                                                aria-pressed={selectedModels.has(model.name)}
                                                 onClick={() => {
                                                     toggleModel(model.name)
                                                 }}
                                                 className={cn(
-                                                    'w-full flex items-start gap-3 p-3 rounded-sm transition-all text-left',
+                                                    'w-full flex items-start gap-3 p-3 rounded-sm border transition-colors text-left',
                                                     selectedModels.has(model.name)
-                                                        ? 'bg-blue-600/20 border border-blue-500/50 ring-1 ring-blue-500/30'
-                                                        : 'bg-brand-main-700 border border-brand-main-600 hover:bg-brand-main-600'
+                                                        ? 'border-[var(--es-selected-border)] bg-[var(--es-press)]'
+                                                        : 'bg-brand-main-700 border-brand-main-600 hover:bg-[var(--es-hover)]'
                                                 )}
                                             >
                                                 <div className="flex items-center justify-center mt-0.5">
                                                     {selectedModels.has(model.name) ? (
-                                                        <Iconify.Icon icon="heroicons:check-circle-solid" className="size-5 text-info" />
+                                                        <Iconify.Icon icon="heroicons:check-circle" className="size-5 text-brand-main-50" />
                                                     ) : (
                                                         <div className="size-5 rounded-full border-2 border-brand-main-400" />
                                                     )}
@@ -529,17 +530,18 @@ export function ConfigureProviderDialog({ open, onOpenChange, providerName }: Co
                                         <div key={model.modelName} className="group/model">
                                             <button
                                                 type="button"
+                                                aria-pressed={selectedModels.has(model.modelName)}
                                                 onClick={() => toggleModel(model.modelName)}
                                                 className={cn(
-                                                    'w-full flex items-start gap-3 p-3 rounded-sm transition-all text-left',
+                                                    'w-full flex items-start gap-3 p-3 rounded-sm border transition-colors text-left',
                                                     selectedModels.has(model.modelName)
-                                                        ? 'bg-success-surface-strong border border-success-border ring-1 ring-success-border'
-                                                        : 'bg-brand-main-700 border border-brand-main-600 hover:bg-brand-main-600'
+                                                        ? 'border-[var(--es-selected-border)] bg-[var(--es-press)]'
+                                                        : 'bg-brand-main-700 border-brand-main-600 hover:bg-[var(--es-hover)]'
                                                 )}
                                             >
                                                 <div className="flex items-center justify-center mt-0.5">
                                                     {selectedModels.has(model.modelName) ? (
-                                                        <Iconify.Icon icon="heroicons:check-circle-solid" className="size-5 text-success" />
+                                                        <Iconify.Icon icon="heroicons:check-circle" className="size-5 text-brand-main-50" />
                                                     ) : (
                                                         <div className="size-5 rounded-full border-2 border-brand-main-400" />
                                                     )}

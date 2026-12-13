@@ -178,9 +178,9 @@ function Hot({
         intro !== undefined && 'ob-pop',
         'absolute inline-flex items-center gap-1.5 whitespace-nowrap rounded-full pl-1 pr-2.5 text-xs font-medium outline-none transition-[background-color,color,box-shadow,transform] duration-200 ease-out-strong active:scale-[0.97] focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] motion-reduce:active:scale-100',
         selected
-          ? 'bg-brand-main-50 text-brand-main-950'
-          : // The control tint is see-through in dark, and wires run under these pills: paint it over the page colour.
-            'bg-brand-main-900 bg-[image:linear-gradient(var(--es-control-bg),var(--es-control-bg))] text-brand-main-50 shadow-[var(--es-shadow-control)] hover:bg-[image:linear-gradient(var(--es-hover),var(--es-hover))]',
+          ? 'bg-brand-main-900 bg-[image:linear-gradient(var(--es-press),var(--es-press))] text-brand-main-50 shadow-[var(--es-selected-shadow)]'
+          : // Paint the translucent tint over the page colour to cover the wires.
+            'bg-brand-main-900 bg-[image:linear-gradient(var(--es-control-bg),var(--es-control-bg))] text-brand-main-200 shadow-[var(--es-shadow-control)] hover:bg-[image:linear-gradient(var(--es-hover),var(--es-hover))] hover:text-brand-main-50',
       )}
     >
       <span
@@ -188,14 +188,13 @@ function Hot({
           'grid size-5 shrink-0 place-items-center rounded-full text-[11px] font-semibold',
           done
             ? 'bg-[var(--es-ok)] text-brand-main-950'
-            : selected
-              ? 'bg-brand-main-950 text-brand-main-50'
-              : 'bg-[var(--es-press)]',
+            : 'bg-[var(--es-press)]',
         )}
       >
         {locked ? <Lock className="size-3" /> : done ? <Check className="size-3" strokeWidth={2.5} /> : index + 1}
       </span>
       <span className="truncate">{track.name}</span>
+      {selected && <Check aria-hidden className="size-3 shrink-0" />}
       <span aria-hidden className="ml-auto flex gap-[3px] pl-1">
         {track.steps.map((id) => (
           <i

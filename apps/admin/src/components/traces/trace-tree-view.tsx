@@ -286,7 +286,7 @@ function SpanRow({
             className={cn(
                 'relative grid cursor-pointer items-center transition-colors',
                 selected
-                    ? 'bg-white/[0.05] shadow-[inset_2px_0_0_var(--color-brand-main-300)] light:bg-black/[0.04]'
+                    ? 'bg-[var(--es-press)] font-medium text-brand-main-50 shadow-[var(--es-selected-shadow)]'
                     : 'hover:bg-[var(--es-hover)]',
                 dim && !selected && 'opacity-50',
             )}

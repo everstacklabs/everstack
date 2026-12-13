@@ -798,7 +798,7 @@ function Spine({
                 className={cn(
                   'flex size-7 items-center justify-center rounded border text-[11px] font-semibold',
                   step.complete
-                    ? 'border-brand-main-50 bg-brand-main-50 text-brand-main-950'
+                    ? 'border-[var(--es-selected-border)] bg-[var(--es-press)] text-brand-main-50'
                     : isCurrent
                       ? 'border-[var(--es-edge-strong)] bg-[var(--es-press)] text-brand-main-50'
                       : 'border-brand-main-700 bg-brand-main-900 text-brand-main-300',
@@ -825,6 +825,7 @@ function Spine({
               <button
                 type="button"
                 onClick={() => onSelectStep?.(step.id)}
+                aria-current={isCurrent ? 'step' : undefined}
                 className={cn(
                   'text-left text-sm transition-colors',
                   onSelectStep && 'hover:text-brand-main-50',

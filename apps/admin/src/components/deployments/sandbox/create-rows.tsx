@@ -96,7 +96,7 @@ function Choice({
   children?: ReactNode
 }) {
   return (
-    <div className={cn('rounded-md', on && 'bg-[var(--es-press)]')}>
+    <div className={cn('rounded-md', on && 'bg-[var(--es-press)] ring-1 ring-inset ring-[var(--es-selected-border)]')}>
       <button
         type="button"
         role="radio"

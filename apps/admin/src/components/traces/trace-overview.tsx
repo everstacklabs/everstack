@@ -20,7 +20,7 @@ import { TONE_CLASS, kindStyle, traceKindStyle } from '@/utils/trace-kind-style'
 import { fmtCost, fmtDuration, fmtTokens } from './trace-grid'
 import { QUIET_ICON_BUTTON } from './saved-views'
 import { DETAIL_GUTTER, PANE_PAD } from './trace-detail-layout'
-import { MarkdownText, Segmented, UnderlineTabs } from './trace-detail-parts'
+import { MarkdownText, Segmented, TraceTabs } from './trace-detail-parts'
 import {
   Chip,
   ErrorSection,
@@ -1752,7 +1752,7 @@ function TraceExecutionSummary({
           className="flex-1 flex flex-col overflow-hidden"
         >
           <div data-slot="detail-pane-tabs-bar" className="mt-3">
-            <UnderlineTabs
+            <TraceTabs
               value={summaryTab}
               tabs={[
                 { value: 'io', label: 'Overview' },
@@ -3213,7 +3213,7 @@ function SpanDetailView({
         </div>
 
         <div className="sticky top-0 z-20 mt-3 bg-[var(--es-sheet-bg)]">
-          <UnderlineTabs
+          <TraceTabs
             value={tab}
             tabs={tabs}
             onChange={onTabChange}

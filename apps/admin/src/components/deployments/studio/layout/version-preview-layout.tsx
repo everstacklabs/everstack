@@ -113,19 +113,36 @@ function SidebarVersionEntry({
 }) {
     const hasDetails = entry.details && entry.details.length > 0
     const isExpandable = hasDetails || entry.changes.length > 0
+    const versionBadge = (
+        <Badge
+            variant="outline"
+            className={cn(
+                'h-4 px-1.5 py-0 font-mono text-[10px]',
+                isSelected
+                    ? 'border-transparent bg-[var(--es-press)] font-medium text-brand-main-50 shadow-[var(--es-selected-shadow)]'
+                    : isLatest
+                        ? 'border-[var(--es-edge-strong)] text-brand-main-50'
+                        : 'border-[var(--es-edge)] text-brand-main-300',
+            )}
+        >
+            v{entry.version}
+        </Badge>
+    )
 
     return (
-        <div className="relative flex gap-3">
+        <div className="relative flex gap-3" aria-current={isSelected || undefined}>
             {/* Timeline dot */}
-            <div className="relative z-10 mt-1.5 flex-shrink-0">
+            <div className="relative z-10 mt-1.5 flex-shrink-0" aria-hidden>
                 <div
-                    className={`h-[15px] w-[15px] rounded-full border-2 ${isSelected
-                        ? 'border-brand-main-50 bg-brand-main-50'
+                    className={`grid size-[15px] place-items-center rounded-full border ${isSelected
+                        ? 'border-[var(--es-selected-border)] bg-[var(--es-press)] text-brand-main-50'
                         : isLatest
                             ? 'border-brand-main-200 bg-[var(--es-press)]'
                             : 'border-[var(--es-edge-strong)] bg-[var(--es-raised-bg)]'
                         }`}
-                />
+                >
+                    {isSelected && <Check className="size-2.5" strokeWidth={2.5} />}
+                </div>
             </div>
 
             {/* Content */}
@@ -136,16 +153,7 @@ function SidebarVersionEntry({
                             <div className="flex items-start justify-between gap-2">
                                 <div className="min-w-0 flex-1">
                                     <div className="flex items-center gap-2 mb-0.5">
-                                        <Badge
-                                            className={`text-[10px] px-1.5 py-0 h-4 font-mono font-normal ${isSelected
-                                                ? 'bg-brand-main-50 text-brand-main-950 border border-brand-main-50'
-                                                : isLatest
-                                                    ? 'bg-[var(--es-press)] text-brand-main-50 border border-[var(--es-edge-strong)]'
-                                                    : 'bg-transparent text-brand-main-300 border border-[var(--es-edge)]'
-                                                }`}
-                                        >
-                                            v{entry.version}
-                                        </Badge>
+                                        {versionBadge}
                                         <span className="text-[11px] text-brand-main-400">
                                             {formatTimestampRelative(entry.timestamp)}
                                         </span>
@@ -192,16 +200,7 @@ function SidebarVersionEntry({
                 ) : (
                     <div>
                         <div className="flex items-center gap-2 mb-1">
-                            <Badge
-                                className={`text-[10px] px-1.5 py-0 h-4 font-mono font-normal ${isSelected
-                                    ? 'bg-brand-main-50 text-brand-main-950 border border-brand-main-50'
-                                    : isLatest
-                                        ? 'bg-[var(--es-press)] text-brand-main-50 border border-[var(--es-edge-strong)]'
-                                        : 'bg-transparent text-brand-main-300 border border-[var(--es-edge)]'
-                                    }`}
-                            >
-                                v{entry.version}
-                            </Badge>
+                            {versionBadge}
                             <span className="text-[11px] text-brand-main-400">
                                 {formatTimestampRelative(entry.timestamp)}
                             </span>

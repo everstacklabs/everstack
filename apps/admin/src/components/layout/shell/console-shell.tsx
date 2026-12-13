@@ -13,7 +13,6 @@ import {
   type CSSProperties,
   type PropsWithChildren,
   type ReactNode,
-  type RefObject,
 } from 'react'
 import { Link } from '@tanstack/react-router'
 import { ui, useMediaQuery } from '@everstack/ui'
@@ -355,30 +354,9 @@ function TopBar({
 
 /* ── Frame ──────────────────────────────────────────────────────────────── */
 
-function TabIndicator({
-  navRef,
-  watch,
-}: {
-  navRef: RefObject<HTMLElement | null>
-  watch: string
-}) {
-  const style = useSlidingEdges(navRef, '[data-tab-on]', watch)
-  if (!style) return null
-  return (
-    <span
-      aria-hidden
-      className={cn(
-        SLIDING_MARK,
-        'bottom-0 h-0.5 rounded-full bg-brand-main-50',
-      )}
-      style={style}
-    />
-  )
-}
-
 type FrameTab = { href: string; label: string; badge?: string; on: boolean; externalHref?: string }
 
-/** The frame's header: underline tabs, with page actions at the right. */
+/** The frame's tabs and page actions. */
 function FrameTabs({
   tabs,
   watch,
@@ -405,10 +383,10 @@ function FrameTabs({
       >
         {tabs.map((tab) => {
           const cls = cn(
-            'relative flex shrink-0 items-center gap-1.5 whitespace-nowrap pb-3 pt-3.5 text-sm font-medium outline-none transition-colors focus-visible:text-brand-main-50',
+            'relative my-1.5 flex min-h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-sm outline-none transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--es-focus)]',
             tab.on
-              ? 'text-brand-main-50'
-              : 'text-brand-main-300 hover:text-brand-main-50 light:text-brand-main-450',
+              ? 'font-medium text-brand-main-50'
+              : 'text-brand-main-200 hover:bg-[var(--es-hover)] hover:text-brand-main-50',
           )
           const body = (
             <>
@@ -443,7 +421,7 @@ function FrameTabs({
             </Link>
           )
         })}
-        <TabIndicator navRef={ref} watch={watch} />
+        <SlidingMark rowRef={ref} watch={watch} variant="pill" />
       </nav>
       {trailing}
     </div>

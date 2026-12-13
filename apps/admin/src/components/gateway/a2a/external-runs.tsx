@@ -286,7 +286,7 @@ export function ExternalRuns({
                 <button
                   key={item.id}
                   type="button"
-                  className={`block w-full border-b border-[var(--es-edge)] px-3 py-3 text-left transition-colors last:border-b-0 hover:bg-[var(--es-hover)] ${selectedRun === item.id ? 'bg-[var(--es-hover)]' : ''}`}
+                  className={`block w-full border-b border-[var(--es-edge)] px-3 py-3 text-left transition-colors last:border-b-0 ${selectedRun === item.id ? 'bg-[var(--es-press)] font-medium text-brand-main-50 shadow-[var(--es-selected-shadow)]' : 'text-brand-main-200 hover:bg-[var(--es-hover)] hover:text-brand-main-50'}`}
                   onClick={() => {
                     setSelectedRun(item.id)
                     action.reset()

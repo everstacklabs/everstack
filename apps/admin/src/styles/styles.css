@@ -277,26 +277,32 @@ html[data-theme='light'] {
   --es-focus-edge:
     0 0 0 1px color-mix(in srgb, var(--color-brand-main-50) 70%, transparent),
     0 0 0 4px color-mix(in srgb, var(--color-brand-main-50) 12%, transparent);
+  --es-selected-border: color-mix(in srgb, var(--color-brand-main-50) 28%, transparent);
+  --es-selected-shadow: inset 0 0 0 0.5px var(--es-edge-strong);
+  --es-switch-on-bg: var(--color-brand-main-200);
   --es-date-range-fill: var(--es-press);
-  --es-date-endpoint-bg: var(--color-brand-main-50);
-  --es-date-endpoint-fg: var(--color-brand-main-950);
+  --es-date-endpoint-bg: var(--es-press);
+  --es-date-endpoint-fg: var(--color-brand-main-50);
+  --es-date-endpoint-shadow: var(--es-selected-shadow);
   --es-date-time-focus: var(--es-focus-edge);
   --es-row-menu-focus: var(--es-focus);
   --es-info-tip-focus: var(--es-focus);
 
   /* Selected choices read like the segmented tabs: a pressed fill and a
      strong hairline, never a solid ink block. */
-  --es-vault-profile-border: color-mix(in srgb, var(--color-brand-main-50) 28%, transparent);
+  --es-vault-profile-border: var(--es-selected-border);
   --es-vault-profile-bg: var(--es-press);
   --es-vault-profile-mark: var(--color-brand-main-50);
   --es-vault-choice-bg: var(--es-press);
   --es-vault-choice-fg: var(--color-brand-main-50);
   --es-vault-choice-ring: var(--es-edge-strong);
 
-  --es-plan-highlight-border: var(--color-brand-main-200);
-  --es-plan-highlight-bg: var(--es-hover);
+  --es-plan-highlight-border: var(--es-selected-border);
+  --es-plan-highlight-bg: var(--es-press);
   --es-plan-accent: var(--color-brand-main-50);
-  --es-plan-accent-fg: var(--color-brand-main-950);
+  --es-plan-accent-fg: var(--color-brand-main-50);
+  --es-plan-badge-bg: var(--es-raised-bg);
+  --es-plan-action-bg: var(--es-press);
   --es-plan-marker-glow: transparent;
   --es-plan-divider: var(--es-edge-strong);
   --es-plan-action-border: var(--color-brand-main-200);
@@ -318,12 +324,24 @@ html[data-theme='light'] {
 [data-slot='date-time-day'][data-range-middle] {
   box-shadow: inset 0 -2px var(--color-brand-main-200);
 }
+[data-slot='date-time-day'][aria-pressed='true'] > span:first-child {
+  background-color: var(--es-date-endpoint-bg);
+  color: var(--es-date-endpoint-fg);
+  box-shadow: var(--es-date-endpoint-shadow);
+}
 [data-slot='date-time-day']:focus-visible > span:first-child {
   outline: 2px solid var(--es-focus);
   outline-offset: -2px;
 }
 [data-slot='date-time-day'][aria-pressed='true']:focus-visible > span:first-child {
   outline-color: var(--es-date-endpoint-fg);
+}
+[data-slot='plan-badge'] {
+  background-image: linear-gradient(var(--es-press), var(--es-press));
+  box-shadow: var(--es-selected-shadow);
+}
+[data-slot='plan-action'][data-highlighted] {
+  box-shadow: var(--es-selected-shadow);
 }
 [data-slot='plan-action']:focus-visible {
   outline: 2px solid var(--es-focus);
@@ -334,7 +352,7 @@ html[data-theme='light'] {
   color: var(--es-plan-action-muted-fg);
 }
 [data-slot='plan-action'][data-highlighted]:hover:not(:disabled) {
-  --es-plan-action-bg: var(--color-brand-main-200);
+  background-image: linear-gradient(var(--es-hover), var(--es-hover));
   filter: none;
 }
 
@@ -370,17 +388,187 @@ html[data-theme='light'] {
   ):focus-visible {
   --tw-ring-color: var(--es-focus);
 }
-/* Checked controls take the ink: a solid box with a paper tick. */
-[data-slot='checkbox']:is([data-state='checked'], [data-state='indeterminate']) {
-  border-color: var(--color-brand-main-50);
-  background-color: var(--color-brand-main-50);
-  color: var(--color-brand-main-950);
+/* Shared controls use the console's pressed selection in this app. */
+[data-slot='vault-segments'] {
+  border-color: transparent;
+  background-color: var(--es-control-bg);
+  box-shadow: inset 0 0 0 0.5px var(--es-edge);
+}
+[data-slot='vault-segments'] > [role='radio']:not([aria-checked='true']):hover {
+  background-color: var(--es-hover);
+}
+[data-slot='vault-segments'] > [role='radio'][aria-checked='true'] {
+  background-color: var(--es-press);
+  box-shadow: var(--es-selected-shadow);
+  color: var(--color-brand-main-50);
+  font-weight: 500;
+}
+[data-slot='tabs-list'] {
+  background-color: var(--es-control-bg);
+}
+html:is([data-theme='dark'], [data-theme='light']) [data-slot='tabs-trigger'] {
+  color: var(--color-brand-main-200) !important;
+}
+html:is([data-theme='dark'], [data-theme='light']) [data-slot='tabs-trigger']:is(:hover, [data-state='active']) {
+  color: var(--color-brand-main-50) !important;
+}
+[data-slot='tabs-trigger']:not([data-state='active']):hover {
+  background-color: var(--es-hover);
+}
+[data-slot='tabs-trigger'][data-state='active'],
+html[data-theme] [data-slot='tabs-trigger'][data-state='active'],
+[data-slot='tabs-pill'],
+html[data-theme] [data-slot='tabs-pill'] {
+  background-color: var(--es-press);
+  box-shadow: var(--es-selected-shadow);
+}
+html[data-theme] [data-slot='tabs-list'][data-sliding]:has(> [data-slot='tabs-pill']) > [data-slot='tabs-trigger'][data-state='active'] {
+  background-color: transparent;
+  box-shadow: none;
+}
+[data-slot='tabs-trigger'][data-state='active'] {
+  font-weight: 500;
+}
+[data-slot='tabs-trigger']:focus-visible {
+  outline: 2px solid var(--es-focus);
+  outline-offset: -2px;
+}
+
+[data-slot='calendar'] .rdp-range_middle {
+  background-color: var(--es-date-range-fill);
+}
+[data-slot='calendar'] .rdp-range_start:not(.rdp-range_end) {
+  background: linear-gradient(90deg, transparent 50%, var(--es-date-range-fill) 50%);
+}
+[data-slot='calendar'] .rdp-range_end:not(.rdp-range_start) {
+  background: linear-gradient(90deg, var(--es-date-range-fill) 50%, transparent 50%);
+}
+[data-slot='calendar'] .rdp-range_start.rdp-range_end {
+  background: transparent;
+}
+[data-slot='calendar'] [data-button][data-today-only='true'] {
+  background-color: var(--es-control-bg);
+  color: var(--color-brand-main-50);
+}
+[data-slot='calendar'] [data-button]:hover:not(:disabled) {
+  background-image: linear-gradient(var(--es-hover), var(--es-hover));
+}
+[data-slot='calendar'] [data-button]:is([data-selected-single='true'], [data-range-start='true'], [data-range-end='true']) {
+  background-color: var(--es-date-endpoint-bg);
+  color: var(--es-date-endpoint-fg) !important;
+  box-shadow: var(--es-date-endpoint-shadow);
+  font-weight: 500;
+}
+[data-slot='calendar'] [data-button][data-range-middle='true'] {
+  color: var(--es-date-endpoint-fg);
+}
+[data-slot='calendar'] [data-button]:focus-visible {
+  outline: 2px solid var(--es-focus);
+  outline-offset: -2px;
+}
+
+:is(
+  [data-slot='toggle'][data-state='on'],
+  [data-slot='select-item'][data-state='checked'],
+  [data-slot='command-item'][data-selected='true'],
+  [data-slot='table-row'][data-state='selected'],
+  [data-slot='dropdown-menu-checkbox-item'][data-state='checked'],
+  [data-slot='dropdown-menu-checkbox-item'][data-state='indeterminate'],
+  [data-slot='dropdown-menu-radio-item'][data-state='checked'],
+  [data-slot='context-menu-checkbox-item'][data-state='checked'],
+  [data-slot='context-menu-checkbox-item'][data-state='indeterminate'],
+  [data-slot='context-menu-radio-item'][data-state='checked']
+) {
+  background-color: var(--es-press);
+  box-shadow: var(--es-selected-shadow);
+  color: var(--color-brand-main-50);
+  font-weight: 500;
+}
+[data-slot='select-item'][data-highlighted]:not([data-state='checked']) {
+  background-color: var(--es-hover);
+  color: var(--color-brand-main-50);
+}
+:is(
+  [data-slot='select-item'],
+  [data-slot='dropdown-menu-checkbox-item'],
+  [data-slot='dropdown-menu-radio-item'],
+  [data-slot='context-menu-checkbox-item'],
+  [data-slot='context-menu-radio-item']
+)[data-highlighted]:is([data-state='checked'], [data-state='indeterminate']) {
+  outline: 1px solid var(--es-focus);
+  outline-offset: -1px;
+}
+
+:is(
+  [data-slot='checkbox']:is([data-state='checked'], [data-state='indeterminate']),
+  [data-slot='radio-group-item'][data-state='checked']
+) {
+  border-color: var(--es-selected-border);
+  background-color: var(--es-press);
+  color: var(--color-brand-main-50);
+}
+[data-slot='radio-group-indicator'] > svg {
+  fill: currentColor;
 }
 [data-slot='switch'][data-state='checked'] {
-  background-color: var(--color-brand-main-50);
+  background-color: var(--es-switch-on-bg);
 }
 [data-slot='switch'][data-state='checked'] > [data-slot='switch-thumb'] {
   background-color: var(--color-brand-main-950);
+}
+
+@media (forced-colors: none) {
+  @layer base {
+    input:is([type='checkbox'], [type='radio']) {
+      appearance: none;
+      display: inline-grid;
+      place-content: center;
+      inline-size: 1rem;
+      block-size: 1rem;
+      flex-shrink: 0;
+      vertical-align: middle;
+      border: 1px solid var(--color-brand-main-400);
+      border-radius: 0.25rem;
+      color: var(--color-brand-main-50);
+    }
+  }
+  input[type='radio'] {
+    border-radius: 50%;
+  }
+  input:is([type='radio']:checked, [type='checkbox']:checked, [type='checkbox']:indeterminate) {
+    border-color: var(--es-selected-border);
+    background-color: var(--es-press);
+  }
+  input[type='radio']:checked::before {
+    content: '';
+    inline-size: 0.45rem;
+    block-size: 0.45rem;
+    border-radius: 50%;
+    background-color: currentColor;
+  }
+  input[type='checkbox']:checked::before {
+    content: '';
+    inline-size: 0.32rem;
+    block-size: 0.57rem;
+    border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0;
+    transform: translateY(-0.06rem) rotate(45deg);
+  }
+  input[type='checkbox']:indeterminate::before {
+    content: '';
+    inline-size: 0.5rem;
+    block-size: 1.5px;
+    border: 0;
+    background-color: currentColor;
+    transform: none;
+  }
+  input:is([type='checkbox'], [type='radio']):focus-visible {
+    outline: 2px solid var(--es-focus);
+    outline-offset: 2px;
+  }
+  input:is([type='checkbox'], [type='radio']):disabled {
+    opacity: 0.5;
+  }
 }
 
 /* File-type icons for eza and the prompt's ❯, sized to Geist Mono's cell.
