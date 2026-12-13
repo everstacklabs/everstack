@@ -107,6 +107,10 @@ export function PopulateQueueSheet({
       >
         <SheetHeader>
           <SheetTitle>Add responses to review</SheetTitle>
+          <ui.SheetDescription className="sr-only">
+            Choose an evaluation run, live traces or a dataset to send to this
+            queue.
+          </ui.SheetDescription>
         </SheetHeader>
         <SheetBody className={evaluationSheetBodyClass}>
           <PageViews

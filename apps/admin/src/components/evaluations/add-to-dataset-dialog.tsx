@@ -253,11 +253,11 @@ function CaptureExample({
               if (!busy) setMode(v)
             }}
           />
-          <p className={`${fieldHint} mt-2`}>
+          <ui.SheetDescription className={`${fieldHint} mt-2`}>
             {mode === 'row'
               ? `Save the input from this ${source ?? 'response'} and choose a reference answer.`
               : 'Save the input, answer and metadata together as one input for testing a scorer.'}
-          </p>
+          </ui.SheetDescription>
           <div className="space-y-2 py-4">
             {creating ? (
               <>

@@ -254,6 +254,10 @@ function TraceImporter({
       >
         <SheetHeader>
           <SheetTitle>Import from traces</SheetTitle>
+          <ui.SheetDescription className="sr-only">
+            Search traces, preview the conversation and select inputs to add to
+            the dataset.
+          </ui.SheetDescription>
         </SheetHeader>
         <form
           className="space-y-2 border-b border-[var(--es-edge)] px-4 py-3 sm:px-6"

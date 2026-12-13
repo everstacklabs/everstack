@@ -319,6 +319,9 @@ function DatasetsPageContent() {
         >
           <SheetHeader>
             <SheetTitle>Create Dataset</SheetTitle>
+            <ui.SheetDescription className="sr-only">
+              Name the dataset and describe the behavior its examples will test.
+            </ui.SheetDescription>
           </SheetHeader>
 
           <form

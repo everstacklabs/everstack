@@ -88,6 +88,11 @@ export function DatasetSettings({
       >
         <SheetHeader>
           <SheetTitle>{freeze ? 'Save a version' : 'Edit dataset'}</SheetTitle>
+          <ui.SheetDescription className="sr-only">
+            {freeze
+              ? 'Capture the current examples in a reusable version.'
+              : 'Update the dataset name and description.'}
+          </ui.SheetDescription>
         </SheetHeader>
         <SheetBody className={evaluationSheetBodyClass}>
           {freeze && (

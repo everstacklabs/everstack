@@ -201,6 +201,9 @@ export function ExampleSheet({
           <SheetTitle>
             {readOnly ? 'Example' : item ? 'Edit example' : 'Add examples'}
           </SheetTitle>
+          <ui.SheetDescription className="sr-only">
+            Inspect the example input, optional reference answer and metadata.
+          </ui.SheetDescription>
         </SheetHeader>
         <SheetBody className={evaluationSheetBodyClass} {...replayBlock}>
           {!item && (
