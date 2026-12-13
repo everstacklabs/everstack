@@ -113,6 +113,13 @@ type Plan struct {
 	Features    []Feature          `json:"features"`
 	UsageLimits []UsageLimit       `json:"usage_limits"`
 
+	// CreditGrantUSD is the monthly grant for eligible self-hosted
+	// subscriptions only. Cloud uses per-resource UsageLimits. Its one-time
+	// signup credit comes from SandboxComputePricing.StarterCreditUSD.
+	// InferenceCapUSD caps the share of the grant spendable
+	// on platform-key inference. The retention window is the plan's
+	// SESSION_RETENTION_DAYS usage limit; retention beyond it bills at
+	// CreditPricing.RetentionPerGiBMonth.
 	CreditGrantUSD  float64 `json:"credit_grant_usd,omitempty"`
 	InferenceCapUSD float64 `json:"inference_cap_usd,omitempty"`
 	CreditRollover  bool    `json:"credit_rollover,omitempty"`
