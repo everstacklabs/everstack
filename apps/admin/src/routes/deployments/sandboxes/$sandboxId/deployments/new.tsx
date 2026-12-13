@@ -26,7 +26,12 @@ function NewDeploymentRoute() {
         sandboxId={sandboxId}
         fromId={from}
         rollbackId={rollback}
-        onDone={toList}
+        // Straight to the new deployment's page, to watch it build.
+        onDone={(releaseId) =>
+          releaseId
+            ? void navigate({ to: '/deployments/sandboxes/$sandboxId/deployments/$releaseId', params: { sandboxId, releaseId } })
+            : toList()
+        }
         onCancel={toList}
       />
     </div>

@@ -49,6 +49,8 @@ export function useDeployments(sandboxId: string) {
     error: query.error,
     refetch: () => void query.refetch(),
     isFetching: query.isFetching,
+    /** The history has been read since this page opened, so what it lacks is really missing. */
+    isFresh: query.isFetchedAfterMount,
     hasOlder: query.hasNextPage,
     loadOlder: () => {
       if (query.hasNextPage && !query.isFetchingNextPage) void query.fetchNextPage()
@@ -71,8 +73,12 @@ export function useDeployment(sandboxId: string, releaseId: string) {
   return {
     ...deployments,
     release,
-    /** Still looking: the first page is loading, or older pages are being walked. */
-    searching: !release && (deployments.isLoading || !!hasOlder),
+    /**
+     * Still looking: the first page is loading or was read before this page
+     * opened (a deployment started since would not be in it), or older pages
+     * are being walked.
+     */
+    searching: !release && !error && (deployments.isLoading || !deployments.isFresh || !!hasOlder),
   }
 }
 
