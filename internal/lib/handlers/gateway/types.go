@@ -108,13 +108,14 @@ type SamplingParams struct {
 // inclusive PromptTokens. Surfaces that care about *billable cost*
 // read the buckets and apply per-bucket pricing.
 type TokenDetails struct {
-	CachedTokens     int `json:"cached_tokens,omitempty"`      // CacheReadTokens + CacheWriteTokens (legacy aggregate; kept for back-compat)
-	CacheReadTokens  int `json:"cache_read_tokens,omitempty"`  // Cache hits — re-using a prior request's cached prefix
-	CacheWriteTokens int `json:"cache_write_tokens,omitempty"` // Cache writes — tokens written into the provider cache this call
-	ReasoningTokens  int `json:"reasoning_tokens,omitempty"`   // o1/o3 reasoning models
-	AudioTokens      int `json:"audio_tokens,omitempty"`       // Multimodal audio input/output
-	TextTokens       int `json:"text_tokens,omitempty"`        // Text tokens (when separated from audio); not used for cache split
-	ImageTokens      int `json:"image_tokens,omitempty"`       // Vision model image tokens
+	CachedTokens       int `json:"cached_tokens,omitempty"`         // CacheReadTokens + CacheWriteTokens (legacy aggregate; kept for back-compat)
+	CacheReadTokens    int `json:"cache_read_tokens,omitempty"`     // Cache hits — re-using a prior request's cached prefix
+	CacheWriteTokens   int `json:"cache_write_tokens,omitempty"`    // Cache writes — tokens written into the provider cache this call
+	CacheWrite1hTokens int `json:"cache_write_1h_tokens,omitempty"` // Subset of CacheWriteTokens with a one-hour lifetime
+	ReasoningTokens    int `json:"reasoning_tokens,omitempty"`      // o1/o3 reasoning models
+	AudioTokens        int `json:"audio_tokens,omitempty"`          // Multimodal audio input/output
+	TextTokens         int `json:"text_tokens,omitempty"`           // Text tokens (when separated from audio); not used for cache split
+	ImageTokens        int `json:"image_tokens,omitempty"`          // Vision model image tokens
 }
 
 // Usage describes token usage for a request.
@@ -141,7 +142,7 @@ func (u *Usage) CacheReadCount() int {
 	// Prefer explicit buckets whenever either one is present. Falling back to
 	// the aggregate for a write-only request would incorrectly price every
 	// cache write as a cache read.
-	if u.PromptDetails.CacheReadTokens > 0 || u.PromptDetails.CacheWriteTokens > 0 {
+	if u.PromptDetails.CacheReadTokens != 0 || u.PromptDetails.CacheWriteTokens != 0 {
 		return u.PromptDetails.CacheReadTokens
 	}
 	return u.PromptDetails.CachedTokens
@@ -156,6 +157,14 @@ func (u *Usage) CacheWriteCount() int {
 		return 0
 	}
 	return u.PromptDetails.CacheWriteTokens
+}
+
+// CacheWrite1hCount reports the one-hour subset of CacheWriteCount.
+func (u *Usage) CacheWrite1hCount() int {
+	if u == nil || u.PromptDetails == nil {
+		return 0
+	}
+	return u.PromptDetails.CacheWrite1hTokens
 }
 
 // Choice represents a single non-streaming choice from the model.

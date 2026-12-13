@@ -21,26 +21,46 @@ type PendingOutput struct {
 	mu             sync.Mutex
 	reasoningChars int
 	promptKnown    bool
+	prompt         PendingPrompt
+}
+
+// PendingPrompt preserves the served model and cache tiers even if the
+// stream ends before the first chunk or the final usage message.
+type PendingPrompt struct {
+	Model                                                              string
+	InputTokens, CacheReadTokens, CacheWriteTokens, CacheWrite1hTokens int
 }
 
 // SetPromptUsage records the request's exact prompt usage in the gateway's
 // convention: promptTokens includes cacheRead and cacheWrite.
 func (p *PendingOutput) SetPromptUsage(promptTokens, cacheRead, cacheWrite int) {
+	p.SetPromptDetails(PendingPrompt{InputTokens: promptTokens, CacheReadTokens: cacheRead, CacheWriteTokens: cacheWrite})
+}
+
+func (p *PendingOutput) SetPromptDetails(prompt PendingPrompt) {
 	if p == nil {
 		return
 	}
 	p.mu.Lock()
 	p.promptKnown = true
+	p.prompt = prompt
 	p.mu.Unlock()
 }
 
 // PromptUsage reports the prompt usage set by SetPromptUsage; ok is false
 // when the provider reported none.
 func (p *PendingOutput) PromptUsage() (promptTokens, cacheRead, cacheWrite int, ok bool) {
+	prompt, ok := p.PromptDetails()
+	return prompt.InputTokens, prompt.CacheReadTokens, prompt.CacheWriteTokens, ok
+}
+
+func (p *PendingOutput) PromptDetails() (PendingPrompt, bool) {
 	if p == nil {
+		return PendingPrompt{}, false
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	return p.prompt, p.promptKnown
 }
 
 type pendingOutputKey struct{}
