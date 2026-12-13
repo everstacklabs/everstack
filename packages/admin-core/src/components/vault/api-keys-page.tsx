@@ -123,6 +123,7 @@ export function ApiKeysPage({
   renderLoadError,
   renderTable,
   renderSummary,
+  renderLoading,
   emptyState,
 }: {
   client?: ApiKeysClient;
@@ -140,6 +141,8 @@ export function ApiKeysPage({
     retrying: boolean;
     onRetry: () => unknown;
   }) => ReactNode;
+  /** The page while keys load, given the columns the loaded table will have. */
+  renderLoading?: (state: { headers: string[] }) => ReactNode;
 }) {
   const config = useApiConfig();
   const client = useMemo(
@@ -443,7 +446,8 @@ export function ApiKeysPage({
           </div>
         )}
 
-        {keys.isPending && <ApiKeysSkeleton />}
+        {keys.isPending &&
+          (renderLoading ? renderLoading({ headers: tableHeaders }) : <ApiKeysSkeleton />)}
         {keys.error &&
           (renderLoadError ? (
             renderLoadError({
