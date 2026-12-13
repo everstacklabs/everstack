@@ -4367,7 +4367,7 @@ export function SessionTimeline({
 
           {/* Input area */}
           {isActive && (
-            <div className="shrink-0 border-t border-[var(--es-edge)]">
+            <div className="shrink-0">
               <div className="mx-auto max-w-3xl px-4 py-3">
                 {/* Queued message banner */}
                 {queuedMessage && (
