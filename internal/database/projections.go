@@ -1346,10 +1346,10 @@ func (pm *ProjectionManager) handleAgentCreated(ctx context.Context, event Event
 			sandbox_env_vars, sandbox_ssh_enabled, sandbox_git_repo_url, sandbox_git_branch,
 			db_sqlite_path, db_lancedb_path, db_redb_path,
 			max_concurrent_workers, worker_pool_config,
-			created_at, updated_at
+			created_at, updated_at, sandbox_git_installation_id
 		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
 		          $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34,
-		          $35, $36, $37, $38, $39, $40, $41, $42::timestamptz, $43::timestamptz)
+		          $35, $36, $37, $38, $39, $40, $41, $42::timestamptz, $43::timestamptz, $44::text::bigint)
 		ON CONFLICT (id) DO UPDATE SET
 			name=EXCLUDED.name, description=EXCLUDED.description, model=EXCLUDED.model,
 			system_prompt=EXCLUDED.system_prompt, tools=EXCLUDED.tools, config=EXCLUDED.config,
@@ -1368,6 +1368,7 @@ func (pm *ProjectionManager) handleAgentCreated(ctx context.Context, event Event
 			sandbox_allowed_hosts=EXCLUDED.sandbox_allowed_hosts,
 			sandbox_env_vars=EXCLUDED.sandbox_env_vars, sandbox_ssh_enabled=EXCLUDED.sandbox_ssh_enabled,
 			sandbox_git_repo_url=EXCLUDED.sandbox_git_repo_url, sandbox_git_branch=EXCLUDED.sandbox_git_branch,
+			sandbox_git_installation_id=EXCLUDED.sandbox_git_installation_id,
 			db_sqlite_path=EXCLUDED.db_sqlite_path, db_lancedb_path=EXCLUDED.db_lancedb_path,
 			db_redb_path=EXCLUDED.db_redb_path, max_concurrent_workers=EXCLUDED.max_concurrent_workers,
 			worker_pool_config=EXCLUDED.worker_pool_config, updated_at=EXCLUDED.updated_at
@@ -1384,7 +1385,7 @@ func (pm *ProjectionManager) handleAgentCreated(ctx context.Context, event Event
 		envVarsJSON, payload["sandbox_ssh_enabled"], payload["sandbox_git_repo_url"], payload["sandbox_git_branch"],
 		payload["db_sqlite_path"], payload["db_lancedb_path"], payload["db_redb_path"],
 		payload["max_concurrent_workers"], workerPoolJSON,
-		payload["created_at"], payload["updated_at"],
+		payload["created_at"], payload["updated_at"], payload["sandbox_git_installation_id"],
 	)
 	if err == nil {
 		onboarding.Mark(ctx, getString(payload, "tenant_id"), onboarding.A1, nil)
@@ -1583,6 +1584,11 @@ func (pm *ProjectionManager) handleAgentUpdated(ctx context.Context, event Event
 	}
 	if v, ok := payload["sandbox_ssh_enabled"]; ok {
 		setClauses = append(setClauses, fmt.Sprintf("sandbox_ssh_enabled = $%d", argIndex))
+		args = append(args, v)
+		argIndex++
+	}
+	if v, ok := payload["sandbox_git_installation_id"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("sandbox_git_installation_id = $%d::text::bigint", argIndex))
 		args = append(args, v)
 		argIndex++
 	}

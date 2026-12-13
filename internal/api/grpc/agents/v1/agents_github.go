@@ -153,9 +153,15 @@ func (s *Server) ListGitHubRepositories(ctx context.Context, req *connect.Reques
 	perPage := int(req.Msg.GetPerPage())
 	query := req.Msg.GetQuery()
 
-	repos, total, err := appClient.ListRepositories(ctx, installationID, page, perPage, query)
+	repos, total, err := s.githubStore.ListRepositories(ctx, appClient, tenantID, installationID, page, perPage, query)
+	if errors.Is(err, github.ErrRepositorySearchPage) {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	if errors.Is(err, github.ErrRepositorySearchLimit) {
+		return nil, connect.NewError(connect.CodeResourceExhausted, err)
+	}
 	if err != nil {
-		logger.WithFields("installation_id", installationID, "error", err.Error()).
+		logger.WithFields("installation_id", installationID).
 			Error("github: failed to list repositories")
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}

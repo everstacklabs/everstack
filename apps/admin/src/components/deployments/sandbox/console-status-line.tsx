@@ -7,7 +7,7 @@ import { cn } from '@/lib/utils'
 import { CONSOLE_META, CONSOLE_SECONDARY } from './console-panel'
 import { LOCALHOST_PREVIEW_HINT, canSuggestPreviewPort, comparePreviewPorts, isLocalPreviewPort, useDetectedPorts } from './ports-tab'
 import { ShellIdleWarning } from './shell-idle-warning'
-import { autoStopMinutes, costWords, idleWords, keptByAgent, phaseLabel, sandboxPhase } from './sandbox-model'
+import { autoStopMinutes, idleWords, keptByAgent, phaseLabel, sandboxPhase, sandboxRunCost } from './sandbox-model'
 import { phaseIsRunning } from './lifecycle'
 import { useSandboxBilled } from './use-sandbox-billed'
 
@@ -76,7 +76,7 @@ export function ConsoleStatusLine({ instance, ordinal, state, resumed, otherShel
     .sort(comparePreviewPorts)[0]
   const localhost = port !== undefined && isLocalPreviewPort(listening, port)
   const billed = useSandboxBilled()
-  const cost = billed ? costWords(instance.currentComputeCostUsd) : ''
+  const cost = billed ? sandboxRunCost(instance) : undefined
   // A shell cut off with its sandbox says what the sandbox is doing, in the
   // words the header and the rest of the console use.
   const phase = sandboxPhase(instance)
@@ -132,7 +132,7 @@ export function ConsoleStatusLine({ instance, ordinal, state, resumed, otherShel
           </span>
         )}
         {port && cost && <Sep />}
-        {cost && <span><span className={CONSOLE_SECONDARY}>{cost}</span> since it started</span>}
+        {cost && <span><span className={CONSOLE_SECONDARY}>{cost.value}</span> {cost.label.toLowerCase()}</span>}
       </span>
     </footer>
   )

@@ -3,6 +3,7 @@ package sandbox
 import (
 	"errors"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -445,8 +446,15 @@ func ParseSandboxConfig(config map[string]interface{}) (SandboxConfig, error) {
 	if gitBranch, ok := sandboxMap["git_branch"].(string); ok {
 		cfg.GitBranch = gitBranch
 	}
-	if installationID, ok := sandboxMap["git_installation_id"].(float64); ok {
+	switch installationID := sandboxMap["git_installation_id"].(type) {
+	case float64:
 		cfg.GitInstallationID = int64(installationID)
+	case string:
+		id, err := strconv.ParseInt(installationID, 10, 64)
+		if err != nil {
+			return SandboxConfig{}, ErrGitSource
+		}
+		cfg.GitInstallationID = id
 	}
 	if sshEnabled, ok := sandboxMap["ssh_enabled"].(bool); ok {
 		cfg.SSHEnabled = sshEnabled

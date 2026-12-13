@@ -187,6 +187,7 @@ func (b *FCAgentBackend) RunnerCapabilities() sandbox.RunnerCapabilities {
 		Health:    sandbox.RunnerHealthRemoteAgent,
 		Features: sandbox.RunnerFeatures{
 			WorkspaceSnapshot: true,
+			GitImport:         true,
 			PortExposure:      true,
 			PortDetection:     true,
 			PersistentShell:   true,

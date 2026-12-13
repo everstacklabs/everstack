@@ -435,6 +435,25 @@ func normalizedOptionalString(raw *string) *string {
 // Agent CRUD
 // ============================================================================
 
+// Reuse the sandbox creation admission check for a linked installation.
+func (s *Server) validateAgentGitInstallation(ctx context.Context, tenantID, repo, branch string, installationID int64) error {
+	if installationID == 0 {
+		return nil
+	}
+	if installationID < 0 || repo == "" {
+		return sandboxGitAdmissionError(sandbox.ErrGitSource)
+	}
+	if s.sandboxMgr == nil {
+		return connect.NewError(connect.CodeUnavailable, errors.New("sandbox GitHub validation is unavailable"))
+	}
+	if err := s.sandboxMgr.ValidateLinkedGitImport(ctx, tenantID, sandbox.SandboxConfig{
+		GitRepoURL: repo, GitBranch: branch, GitInstallationID: installationID,
+	}); err != nil {
+		return sandboxGitAdmissionError(err)
+	}
+	return nil
+}
+
 func (s *Server) CreateAgent(ctx context.Context, req *connect.Request[agentspb.CreateAgentRequest]) (*connect.Response[agentspb.CreateAgentResponse], error) {
 
 	sys, err := cqrs.GetSystemFromContext(ctx)
@@ -461,6 +480,16 @@ func (s *Server) CreateAgent(ctx context.Context, req *connect.Request[agentspb.
 	}
 	if err := sandbox.ValidateSandboxName(sandboxConfig.Name); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+
+	sc := req.Msg.GetSandboxConfig()
+	if err := s.validateAgentGitInstallation(ctx, tenantID, sc.GetGitRepoUrl(), sc.GetGitBranch(), sc.GetGitInstallationId()); err != nil {
+		return nil, err
+	}
+	if sandboxConfig.GitInstallationID != 0 {
+		if err := s.validateAgentGitInstallation(ctx, tenantID, sandboxConfig.GitRepoURL, sandboxConfig.GitBranch, sandboxConfig.GitInstallationID); err != nil {
+			return nil, err
+		}
 	}
 
 	mode := protoAgentModeToString(req.Msg.GetMode())
@@ -614,6 +643,10 @@ func (s *Server) CreateAgent(ctx context.Context, req *connect.Request[agentspb.
 		userID,
 		"", // traceID
 	)
+
+	if sc != nil {
+		cmd.SandboxGitInstallationID = sc.GitInstallationId
+	}
 
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
 		return nil, agentSaveError(err, req.Msg.GetName())
@@ -934,6 +967,9 @@ func (s *Server) UpdateAgent(ctx context.Context, req *connect.Request[agentspb.
 		if err := sandbox.ValidateSandboxName(sandboxConfig.Name); err != nil {
 			return nil, connect.NewError(connect.CodeInvalidArgument, err)
 		}
+		if err := s.validateAgentGitInstallation(ctx, tenantID, sandboxConfig.GitRepoURL, sandboxConfig.GitBranch, sandboxConfig.GitInstallationID); err != nil {
+			return nil, err
+		}
 	}
 	if req.Msg.MaxTurns != nil {
 		cmd.MaxTurns = req.Msg.MaxTurns
@@ -1072,13 +1108,24 @@ func (s *Server) UpdateAgent(ctx context.Context, req *connect.Request[agentspb.
 		}
 		sshEnabled := sc.GetSshEnabled()
 		cmd.SandboxSSHEnabled = &sshEnabled
-		gitURL := sc.GetGitRepoUrl()
-		if gitURL != "" {
+		gitURL, gitBranch := rm.SandboxGitRepoURL.String, rm.SandboxGitBranch.String
+		if sc.GetGitRepoUrl() != "" {
+			gitURL = sc.GetGitRepoUrl()
 			cmd.SandboxGitRepoURL = &gitURL
 		}
-		gitBranch := sc.GetGitBranch()
-		if gitBranch != "" {
+		if sc.GetGitBranch() != "" {
+			gitBranch = sc.GetGitBranch()
 			cmd.SandboxGitBranch = &gitBranch
+		}
+		installation := rm.SandboxGitInstallationID.Int64
+		if sc.GitInstallationId != nil {
+			installation = sc.GetGitInstallationId()
+			cmd.SandboxGitInstallationID = sc.GitInstallationId
+		}
+		if cmd.SandboxGitInstallationID != nil || cmd.SandboxGitRepoURL != nil || cmd.SandboxGitBranch != nil {
+			if err := s.validateAgentGitInstallation(ctx, tenantID, gitURL, gitBranch, installation); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if req.Msg.GetDatabaseConfig() != nil {
@@ -2581,6 +2628,11 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 	sandboxConfig, err := sandbox.ParseSandboxConfig(agentConfig)
 	if err != nil {
 		return connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	if agent.SandboxGitInstallationID.Valid {
+		sandboxConfig.GitInstallationID = agent.SandboxGitInstallationID.Int64
+		sandboxConfig.GitRepoURL = agent.SandboxGitRepoURL.String
+		sandboxConfig.GitBranch = agent.SandboxGitBranch.String
 	}
 	forkConfig := agentrt.ParseForkConfig(agentConfig)
 	monitorConfig := agentrt.ParseMonitorConfig(agentConfig)
@@ -4249,6 +4301,14 @@ func agentReadModelToProto(rm *agentsquery.AgentDefinitionReadModel) *agentspb.A
 		agent.ActiveRevisionId = rm.ActiveRevisionID.String
 	}
 
+	if rm.LifecycleMode != "persistent" && rm.SandboxGitInstallationID.Valid {
+		agent.SandboxConfig = &agentspb.AgentSandboxConfig{
+			GitRepoUrl:        rm.SandboxGitRepoURL.String,
+			GitBranch:         rm.SandboxGitBranch.String,
+			GitInstallationId: &rm.SandboxGitInstallationID.Int64,
+		}
+	}
+
 	// Identity (only populated for persistent agents)
 	if rm.LifecycleMode == "persistent" {
 		agent.Identity = &agentspb.AgentIdentity{
@@ -4280,6 +4340,9 @@ func agentReadModelToProto(rm *agentsquery.AgentDefinitionReadModel) *agentspb.A
 		sbCfg.AllowedHosts = rm.SandboxAllowedHosts
 		if rm.SandboxSSHEnabled.Valid {
 			sbCfg.SshEnabled = rm.SandboxSSHEnabled.Bool
+		}
+		if rm.SandboxGitInstallationID.Valid {
+			sbCfg.GitInstallationId = &rm.SandboxGitInstallationID.Int64
 		}
 		if rm.SandboxGitRepoURL.Valid {
 			sbCfg.GitRepoUrl = rm.SandboxGitRepoURL.String
@@ -4639,9 +4702,7 @@ func (s *Server) ListSandboxInstances(ctx context.Context, req *connect.Request[
 				continue
 			}
 			pb := sandboxInstanceToProto(inst)
-			periodEnd := time.Now()
-			if !inst.BillingEndedAt.IsZero() {
-			}
+			s.populateInstanceBillingSnapshot(ctx, pb, inst)
 			protoInstances = append(protoInstances, pb)
 		}
 	} else {
@@ -4746,7 +4807,7 @@ func (s *Server) ListSandboxInstances(ctx context.Context, req *connect.Request[
 		}
 	}
 
-	s.applyAgentSandboxState(ctx, tenantID, protoInstances)
+	s.enrichSandboxInstances(ctx, tenantID, protoInstances)
 	return connect.NewResponse(&agentspb.ListSandboxInstancesResponse{
 		Instances: protoInstances,
 		Total:     int32(len(protoInstances)),
@@ -4776,7 +4837,7 @@ func (s *Server) listSandboxInstancesViaRepo(
 		pb := s.sandboxLifecycleDetail(ctx, row, now)
 		protoInstances = append(protoInstances, pb)
 	}
-	s.applyAgentSandboxState(ctx, tenantID, protoInstances)
+	s.enrichSandboxInstances(ctx, tenantID, protoInstances)
 	return connect.NewResponse(&agentspb.ListSandboxInstancesResponse{Instances: protoInstances, Total: int32(total)}), nil
 }
 
@@ -4926,10 +4987,12 @@ func (s *Server) GetSandboxInstance(ctx context.Context, req *connect.Request[ag
 		}
 	}
 	pb := sandboxInstanceToProto(inst)
+	fromRepo := false
 	// Only enrich an instance already resolved in the caller's scope, using its canonical ID.
 	if s.lifecycleRepo != nil {
 		row, err := s.lifecycleRepo.GetByID(dbCtx, inst.ID)
 		if err == nil && row.ID == inst.ID && row.TenantID == scope.SandboxTenantID() {
+			fromRepo = true
 			detail := s.sandboxLifecycleDetail(ctx, &row, time.Now())
 			pb.AutoStopConfigured = detail.AutoStopConfigured
 			pb.AutoStopInterval, pb.AutoArchiveInterval, pb.AutoDeleteInterval = detail.AutoStopInterval, detail.AutoArchiveInterval, detail.AutoDeleteInterval
@@ -4944,7 +5007,10 @@ func (s *Server) GetSandboxInstance(ctx context.Context, req *connect.Request[ag
 			pb.CurrentComputeCostUsd, pb.CurrentComputeSeconds = detail.CurrentComputeCostUsd, detail.CurrentComputeSeconds
 		}
 	}
-	s.applyAgentSandboxState(dbCtx, scope.SandboxTenantID(), []*agentspb.SandboxInstance{pb})
+	if !fromRepo {
+		s.populateInstanceBillingSnapshot(ctx, pb, inst)
+	}
+	s.enrichSandboxInstances(dbCtx, scope.SandboxTenantID(), []*agentspb.SandboxInstance{pb})
 	return connect.NewResponse(&agentspb.GetSandboxInstanceResponse{Instance: pb}), nil
 }
 
@@ -5935,6 +6001,13 @@ func publicBackendLabel(name string) string {
 		return "isolated"
 	default:
 		return name
+	}
+}
+
+func (s *Server) populateInstanceBillingSnapshot(ctx context.Context, pb *agentspb.SandboxInstance, inst *sandbox.Instance) {
+	periodEnd := inst.BillingEndedAt
+	if periodEnd.IsZero() {
+		periodEnd = time.Now()
 	}
 }
 

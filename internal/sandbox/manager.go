@@ -90,7 +90,8 @@ type SandboxManager struct {
 	githubApp *github.App
 	// githubTenantKey maps a sandbox tenant id to the key GitHub rows are
 	// stored under (see SetGitHubTenantKeyResolver).
-	githubTenantKey github.TenantKeyResolver
+	githubTenantKey  github.TenantKeyResolver
+	hostGitCheckouts hostGitCheckoutSlots
 
 	// createSem limits concurrent sandbox creations to prevent system overload.
 	createSem *semaphore.Weighted
@@ -1049,6 +1050,12 @@ func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessio
 		Metered:        meteredCeiling,
 	}
 
+	if config.GitInstallationID != 0 {
+		instanceConfig.GitRepoURL = config.GitRepoURL
+		instanceConfig.GitBranch = config.GitBranch
+		instanceConfig.GitInstallationID = config.GitInstallationID
+	}
+
 	// Reserve slot
 	placeholder := &Instance{
 		ID:             sandboxID,
@@ -1079,7 +1086,7 @@ func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessio
 	defer m.createSem.Release(1)
 
 	m.shadowAdmitCompute(tenantID, ComputeSurfaceSandboxCreate)
-	inst, err := m.createBackendInstance(ctx, sandboxID, instanceConfig)
+	inst, err := m.createWithGitImport(ctx, sandboxID, instanceConfig)
 	if err != nil {
 		m.mu.Lock()
 		delete(m.instances, sessionID)
@@ -1554,6 +1561,13 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 	if err := ValidateSandboxName(config.Name); err != nil {
 		return nil, err
 	}
+	if err := validGitImport(config.GitRepoURL, config.GitBranch, config.GitInstallationID); err != nil {
+		return nil, err
+	}
+	if config.GitRepoURL != "" && !m.supportsGitImport() {
+		return nil, ErrUnsupportedBackend
+	}
+	lazyGitForSession := config.GitRepoURL != "" && !SupportsGuestGitCheckout(m.BackendName()) && m.lazyGitCloneEnabledForSession(sessionID)
 	if err := m.RequireSandboxBilling(tenantID); err != nil {
 		return nil, err
 	}
@@ -1591,8 +1605,8 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 	if ok && inst.Status == StatusRunning {
 		// If config now requires a git repo but the running sandbox lacks one,
 		// tear down the old sandbox so we can recreate with the repo mounted.
-		needsGitUpgrade := config.GitRepoURL != "" && config.GitInstallationID > 0 &&
-			inst.Config.RepoHostPath == "" && !m.lazyGitCloneEnabledForSession(sessionID)
+		needsGitUpgrade := config.GitRepoURL != "" && inst.Config.RepoHostPath == "" &&
+			inst.Config.GitCommitSHA == "" && !lazyGitForSession
 		// If network mode or allowed hosts changed, recreate so the new
 		// network policy takes effect (e.g. deny → whitelist/allow).
 		needsNetworkUpgrade := networkConfigChanged(inst, config)
@@ -1637,8 +1651,8 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 			return nil, ErrSessionOwnedElsewhere
 		}
 		if inst.Status == StatusRunning {
-			needsGitUpgrade := config.GitRepoURL != "" && config.GitInstallationID > 0 &&
-				inst.Config.RepoHostPath == "" && !m.lazyGitCloneEnabledForSession(sessionID)
+			needsGitUpgrade := config.GitRepoURL != "" && inst.Config.RepoHostPath == "" &&
+				inst.Config.GitCommitSHA == "" && !lazyGitForSession
 			needsNetworkUpgrade := networkConfigChanged(inst, config)
 			if !needsGitUpgrade && !needsNetworkUpgrade {
 				inst.LastUsedAt = time.Now()
@@ -1765,21 +1779,11 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 		BrowserSidecar:    config.BrowserSidecar,
 	}
 
-	// Git import: clone repo to host-side directory before container creation.
-	if config.GitRepoURL != "" && config.GitInstallationID <= 0 {
-		m.mu.Unlock()
-		return nil, fmt.Errorf("git_installation_id is required when git_repo_url is set")
-	}
-	if config.GitRepoURL != "" && !CapabilitiesForBackend(m.backend).Features.GitImport {
-		m.mu.Unlock()
-		return nil, ErrUnsupportedBackend
-	}
 	if config.GitRepoURL == "" {
 		logger.WithFields("session_id", sessionID, "sandbox_id", sandboxID).
 			Debug("sandbox_manager: no git_repo_url configured, skipping git clone")
 	}
-	lazyGitForSession := m.lazyGitCloneEnabledForSession(sessionID)
-	if config.GitRepoURL != "" && config.GitInstallationID > 0 && lazyGitForSession {
+	if lazyGitForSession {
 		// Lazy clone: record the deferral now and let EnsureRepoReady run the
 		// clone on-demand later. Eager-clone path runs inside finalizeCreate so
 		// it does not block async callers.
@@ -1790,7 +1794,7 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 		}, nil, "")
 	}
 
-	eagerClone := config.GitRepoURL != "" && config.GitInstallationID > 0 && !lazyGitForSession
+	eagerClone := config.GitRepoURL != "" && !lazyGitForSession
 
 	// Reserve a slot with a pending placeholder so we can release the write
 	// lock before the expensive backend.Create call. The placeholder carries
@@ -1871,7 +1875,8 @@ func (m *SandboxManager) directCreateLifecycleState() string {
 // semaphore acquisition, backend.Create, and post-create persistence. Called
 // either inline (sync GetOrCreate) or from a goroutine (GetOrCreateAsync).
 func (m *SandboxManager) finalizeCreate(ctx context.Context, placeholder *Instance, instanceConfig InstanceConfig, config SandboxConfig, sandboxID, sessionID, tenantID, image string, eagerClone bool) (*Instance, error) {
-	if eagerClone {
+	guestClone := eagerClone && SupportsGuestGitCheckout(m.BackendName())
+	if eagerClone && !guestClone {
 		m.recordEvent(sandboxID, sessionID, tenantID, EventGitCloneStart, "Cloning git repository", map[string]interface{}{
 			"repo":           config.GitRepoURL,
 			"branch":         config.GitBranch,
@@ -1929,6 +1934,21 @@ func (m *SandboxManager) finalizeCreate(ctx context.Context, placeholder *Instan
 		m.recordEvent(sandboxID, sessionID, tenantID, EventError, "Failed to create sandbox", map[string]interface{}{"error": err.Error()}, nil, err.Error())
 		m.markPlaceholderFailed(placeholder, err)
 		return nil, fmt.Errorf("failed to create sandbox: %w", err)
+	}
+
+	if guestClone {
+		m.seedRouteFromInstance(inst)
+		commit, cloneErr := m.cloneRepoInGuest(ctx, sandboxID, instanceConfig)
+		if cloneErr != nil {
+			cloneErr = m.cleanupFailedGitImport(ctx, sandboxID, cloneErr)
+			m.removePlaceholder(sessionID, sandboxID, placeholder)
+			m.recordEvent(sandboxID, sessionID, tenantID, EventGitCloneFail, "Git clone failed", nil, nil, cloneErr.Error())
+			m.markPlaceholderFailed(placeholder, cloneErr)
+			return nil, cloneErr
+		}
+		instanceConfig.GitCommitSHA = commit
+		inst.Config.GitCommitSHA = commit
+		m.recordEvent(sandboxID, sessionID, tenantID, EventGitClone, "Git clone completed", map[string]interface{}{"commit_sha": commit}, nil, "")
 	}
 
 	now := time.Now()
@@ -2055,13 +2075,13 @@ func (m *SandboxManager) EnsureRepoReady(ctx context.Context, sessionID string) 
 	if !ok {
 		return nil, nil, fmt.Errorf("no sandbox for session %s", sessionID)
 	}
-	if strings.TrimSpace(inst.Config.GitRepoURL) == "" || inst.Config.GitInstallationID <= 0 {
+	if strings.TrimSpace(inst.Config.GitRepoURL) == "" || SupportsGuestGitCheckout(m.BackendName()) {
 		return inst, nil, nil
 	}
 	if inst.Config.RepoHostPath != "" {
 		return inst, nil, nil
 	}
-	if !CapabilitiesForBackend(m.backend).Features.GitImport {
+	if !m.supportsGitImport() {
 		return nil, nil, ErrUnsupportedBackend
 	}
 	if err := m.RequireSandboxBilling(inst.Config.TenantID); err != nil {
@@ -2241,7 +2261,7 @@ func (m *SandboxManager) Exec(ctx context.Context, sessionID string, req ExecReq
 
 	defer m.touchLastUsed(sessionID)
 	start := time.Now()
-	result, err := m.backend.Exec(execCtx, inst.ID, req)
+	result, err := m.execWithGitCredentialGuard(execCtx, inst.ID, req)
 
 	durationMs := time.Since(start).Milliseconds()
 	m.recordExecHistory(inst, req, strings.Join(req.Command, " "), start, durationMs, result, err)

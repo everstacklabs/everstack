@@ -1,7 +1,7 @@
 import { ListError } from '@/components/layout/shell/list-error'
 /**
  * The sandbox list: one row per sandbox with its state, name, size, image,
- * when it stops and what it has cost since it started. Rows change as the
+ * when it stops and the cost of its current or last run. Rows change as the
  * sandboxes do; the sentence underneath counts them and filters by group.
  */
 import { useMemo, type ReactNode } from 'react'
@@ -11,7 +11,7 @@ import { Button } from '@everstack/ui/components'
 import { SkelRows } from '@everstack/ui/rows'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
-import { isSandboxRunning, phaseIsStopped } from './lifecycle'
+import { phaseIsStopped } from './lifecycle'
 import { useAgents } from '@/hooks/deployments/use-agents'
 import {
   useSandboxInstances,
@@ -25,7 +25,6 @@ import { replayMask } from '@/lib/replay-privacy'
 import { cn } from '@/lib/utils'
 import type { SandboxInstance } from '@/server/sandbox'
 import {
-  costWords,
   errorSentence,
   imageWords,
   listCounts,
@@ -34,6 +33,7 @@ import {
   phaseLabel,
   phaseTone,
   sandboxPhase,
+  sandboxRunCost,
   sandboxSpec,
   sandboxTitle,
   sizeName,
@@ -227,15 +227,19 @@ export function SandboxesList({
       ? [
           {
             id: 'cost',
-            header: 'Cost since start',
-            width: 130,
-            minWidth: 110,
-            align: 'right' as const,
-            render: (inst: SandboxInstance) => (
-              <span className="tabular-nums text-brand-main-200">
-                {isSandboxRunning(inst) ? costWords(inst.currentComputeCostUsd) : ''}
-              </span>
-            ),
+            header: 'Compute cost',
+            width: 165,
+            minWidth: 150,
+            render: (inst: SandboxInstance) => {
+              const cost = sandboxRunCost(inst)
+              if (!cost) return <span className="text-brand-main-400">Unavailable</span>
+              return (
+                <span className="inline-flex flex-wrap items-baseline gap-x-1.5 tabular-nums text-brand-main-200">
+                  <span>{cost.value}</span>
+                  <span className="text-xs text-brand-main-400">{cost.label}</span>
+                </span>
+              )
+            },
           },
         ]
       : []),

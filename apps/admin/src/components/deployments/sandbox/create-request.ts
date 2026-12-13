@@ -200,20 +200,7 @@ export const mountTakesEndpoint = (type: string) =>
 export const bucketWord = (type: string) =>
   type === 'azure' ? 'Container' : 'Bucket'
 
-/** `owner/repo` or `https://github.com/owner/repo`, taken apart. */
-export function parseGitHubRepo(
-  value: string,
-): { owner: string; repo: string; fullName: string } | null {
-  const raw = value.trim()
-  if (!raw) return null
-  const prefix = 'https://github.com/'
-  const path = (raw.startsWith(prefix) ? raw.slice(prefix.length) : raw)
-    .replace(/\.git$/, '')
-    .replace(/^\/+|\/+$/g, '')
-  const [owner, repo] = path.split('/')
-  if (!owner || !repo) return null
-  return { owner, repo, fullName: `${owner}/${repo}` }
-}
+export { parseGitHubRepo } from '@/components/github/repo'
 
 /** A rough IPv4/prefix shape; the gateway checks it properly. */
 export function isLikelyCidr(value: string): boolean {

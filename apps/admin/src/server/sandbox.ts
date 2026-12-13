@@ -94,6 +94,8 @@ export interface SandboxInstance {
   /** Server-calculated current window usage at response time. */
   currentComputeSeconds?: number
   currentComputeCostUsd?: number
+  /** Last settled run, populated when there is no active billing window. */
+  lastComputeCostUsd?: number
   expiresAt: string
   lastUsedAt?: string
   idleRetentionSecs?: number

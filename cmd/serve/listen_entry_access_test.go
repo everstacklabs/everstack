@@ -30,6 +30,8 @@ func TestListenAndServeCookieEntryPolicyPool(t *testing.T) {
 			e.AddOrgMembership(t, org, "owner")
 			e.Exec(t, `INSERT INTO everstack.workspaces(id,organization_id,slug,name,gateway_url) VALUES($1,$2,'entry','Entry','https://instance.test')`, workspace, org)
 			host := "entry-" + strings.ReplaceAll(instance.String(), "-", "")[26:] + ".example.test"
+			e.Exec(t, `INSERT INTO everstack.managed_instances(id,organization_id,workspace_id,slug,gateway_url,version)
+ VALUES($1,$2,$3,'entry',$4,'test')`, instance, org, workspace, "https://"+host)
 			e.Exec(t, `INSERT INTO everstack.tenant_config(instance_id,organization_id,workspace_id,slug,org_slug,schema_name,gateway_url) VALUES($1,$2,$3,'entry','org',$4,$5)`, instance, org, workspace, "tenant_"+instance.String()[:8], "https://"+host)
 			token := e.LegacySession(t)
 			prevDB, prevManaged := cookieSessionAuthDB, enterprise.ManagedGateway()

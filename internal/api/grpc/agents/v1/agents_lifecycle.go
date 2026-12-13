@@ -1699,6 +1699,9 @@ func buildProvisionConfigFromReadModel(rm *agentsquery.AgentDefinitionReadModel,
 		GitBranch:      gitBranch,
 		BrowserSidecar: browserSidecar,
 		WorkDir:        workDir,
+
+		GitInstallationID: rm.SandboxGitInstallationID.Int64,
+
 		Identity: trooper.IdentityFiles{
 			SoulMD:     rm.SoulMD,
 			IdentityMD: rm.IdentityMD,
@@ -1899,6 +1902,9 @@ func (s *Server) detectInfraChanges(rm *agentsquery.AgentDefinitionReadModel, cm
 		return true
 	}
 	if cmd.SandboxSSHEnabled != nil && *cmd.SandboxSSHEnabled != rm.SandboxSSHEnabled.Bool {
+		return true
+	}
+	if cmd.SandboxGitInstallationID != nil && *cmd.SandboxGitInstallationID != rm.SandboxGitInstallationID.Int64 {
 		return true
 	}
 	if cmd.SandboxGitRepoURL != nil && *cmd.SandboxGitRepoURL != rm.SandboxGitRepoURL.String {

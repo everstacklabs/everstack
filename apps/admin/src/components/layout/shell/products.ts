@@ -426,6 +426,32 @@ export function agentInPath(pathname: string): string | null {
   return id
 }
 
+/**
+ * One sandbox's pages: the tabs at the top of the frame while a sandbox is
+ * open. `segment` is the path under the sandbox; a page with pages of its
+ * own below it (a deployment, the new-deployment form) keeps its tab lit.
+ */
+export const sandboxPages = [
+  { segment: '', label: 'Console' },
+  { segment: 'deployments', label: 'Deployments', nested: true },
+  { segment: 'automations', label: 'Automations' },
+  { segment: 'activity', label: 'Activity' },
+  { segment: 'logs', label: 'Logs' },
+  { segment: 'network', label: 'Network' },
+  { segment: 'settings', label: 'Settings' },
+] as const satisfies readonly { segment: string; label: string; nested?: boolean }[]
+
+/** The tabs of the sandbox at `pathname`, with the one that is open marked. */
+export function sandboxTabs(sandboxId: string, pathname: string): { href: string; label: string; on: boolean }[] {
+  const base = `/deployments/sandboxes/${encodeURIComponent(sandboxId)}`
+  const here = pathname.replace(/\/$/, '')
+  return sandboxPages.map((page) => {
+    const href = page.segment ? `${base}/${page.segment}` : base
+    const nested = 'nested' in page && page.nested
+    return { href, label: page.label, on: here === href || (nested && here.startsWith(`${href}/`)) }
+  })
+}
+
 export function sandboxInPath(pathname: string): string | null {
   const segment = pathname.match(/^\/deployments\/sandboxes\/([^/]+)/)?.[1]
   if (!segment) return null

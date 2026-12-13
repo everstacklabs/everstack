@@ -391,10 +391,27 @@ export function bytesWords(bytes: number | undefined): string {
   return `${index === 0 || value >= 100 ? Math.round(value) : value.toFixed(1)} ${units[index]}`
 }
 
-/** "$0.06". Empty for nothing or less than a cent, so a zero is never shown as a cost. */
+const smallCost = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })
+
+/** Keep short runs visible, without rounding a positive amount down to zero. */
 export function costWords(usd: number | undefined): string {
-  if (usd === undefined || !Number.isFinite(usd) || usd < 0.005) return ''
-  return `$${usd.toFixed(2)}`
+  if (usd === undefined || !Number.isFinite(usd) || usd < 0) return ''
+  if (usd > 0 && usd < 0.0001) return '<$0.0001'
+  return `$${usd < 1 ? smallCost.format(usd) : usd.toFixed(2)}`
+}
+
+/** Read one billing window. The end is pinned before the ledger write completes. */
+export function sandboxRunCost(inst: SandboxInstance) {
+  const active = phaseIsRunning(sandboxPhase(inst))
+  const hasWindow = !!inst.billingStartedAt || active
+  // Protobuf JSON omits a zero in the current window. The optional ledger
+  // field preserves zero explicitly, so absence there means unknown.
+  const amount = hasWindow
+    ? inst.currentComputeCostUsd ?? (inst.billingStartedAt ? 0 : undefined)
+    : inst.lastComputeCostUsd
+  const value = costWords(amount)
+  if (!value) return undefined
+  return { value, label: hasWindow && !inst.billingEndedAt ? 'This run' : 'Last run' }
 }
 
 /**

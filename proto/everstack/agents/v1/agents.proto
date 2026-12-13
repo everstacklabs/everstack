@@ -113,6 +113,8 @@ message AgentSandboxConfig {
   string git_branch = 11;
   // When set, links the agent to an existing sandbox instead of creating a new one.
   optional string linked_session_id = 12;
+  // Tenant-owned GitHub installation. Omit to keep the current value on update; zero clears it.
+  optional int64 git_installation_id = 13 [(validate.rules).int64.gte = 0];
 }
 
 // AgentDatabaseConfig holds paths for agent-local databases within the sandbox.
@@ -723,6 +725,9 @@ message SandboxInstance {
   // compute) from stopped, and idle (running, no active agent turn) from
   // running. Transitions use the lifecycle_state vocabulary. Never a target.
   string runtime_state = 101;
+  // Cost of the most recently completed compute window, when no current
+  // window is open. A recorded zero is distinct from missing usage history.
+  optional double last_compute_cost_usd = 102;
 }
 
 // SandboxExecution represents a single command execution within a sandbox.

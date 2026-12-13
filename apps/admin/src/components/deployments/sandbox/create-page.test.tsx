@@ -74,6 +74,7 @@ vi.mock('@/hooks/license/use-license-status', () => ({ useLicenseStatus: () => (
 vi.mock('@/hooks/integrations/use-github', () => ({
   useGitHubInstallations: () => ({ data: [], isLoading: false }),
   useGitHubRepositories: () => ({ data: undefined, isLoading: false }),
+  useGitHubRepositorySearch: () => ({ repositories: undefined, total: 0, isLoading: false, isError: false, refetch: () => {} }),
   useGitHubBranches: () => ({ data: [], isLoading: false }),
 }))
 vi.mock('@/lib/cloud-mode', () => ({ isCloudManaged: () => state.managed, getCloudBillingUrl: () => 'https://cloud.example/billing' }))
