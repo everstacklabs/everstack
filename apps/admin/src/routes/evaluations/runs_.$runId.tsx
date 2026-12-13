@@ -8,7 +8,13 @@ import { RelativeTime } from '@everstack/admin-core'
 import { ui } from '@everstack/ui'
 import { Button } from '@everstack/ui/components'
 import { SkelRows } from '@everstack/ui/rows'
-import { ChevronRight, Flag } from 'lucide-react'
+import {
+  CircleAlert,
+  FlaskConical,
+  ListChecks,
+  ChevronRight,
+  Flag,
+} from 'lucide-react'
 import { Code, ConnectError } from '@everstack/client'
 import { FeatureKey } from '@/config/features'
 import { FeatureGatedError } from '@/components/ee/feature-gated-error'
@@ -91,7 +97,7 @@ function RunPage() {
         />
       ) : query.error && !(query.error instanceof ConnectError) ? (
         <ListEmpty
-          icon="lucide:circle-alert"
+          icon={CircleAlert}
           title="Could not load this run"
           action={
             <Button variant="outline" onClick={() => void query.refetch()}>
@@ -102,7 +108,7 @@ function RunPage() {
           {query.error.message}
         </ListEmpty>
       ) : (
-        <ListEmpty icon="lucide:flask-conical" title="Run unavailable">
+        <ListEmpty icon={FlaskConical} title="Run unavailable">
           This run was deleted or is outside this workspace.
         </ListEmpty>
       )}
@@ -343,7 +349,7 @@ function Results({ run }: { run: EvalRun }) {
           />
         ) : !rows.length ? (
           <ListEmpty
-            icon="lucide:list-checks"
+            icon={ListChecks}
             title={
               filter || keyword
                 ? 'No matching examples'

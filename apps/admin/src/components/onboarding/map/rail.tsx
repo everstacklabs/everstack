@@ -189,7 +189,7 @@ export function TrackRail({
         <button
           type="button"
           onClick={() => onOpen('kit')}
-          className="mt-3 flex w-full items-center gap-2.5 rounded-lg bg-brand-main-800 px-3 py-2 text-left text-xs font-medium text-brand-main-50 outline-none transition-colors duration-150 hover:bg-brand-main-700 focus-visible:ring-2 focus-visible:ring-brand-secondary-500/60"
+          className="mt-3 flex w-full items-center gap-2.5 rounded-lg bg-brand-main-800 px-3 py-2 text-left text-xs font-medium text-brand-main-50 outline-none transition-colors duration-150 hover:bg-brand-main-700 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]"
         >
           <BotMessageSquare className="size-3.5 shrink-0" />
           Or hand this part to your coding agent
@@ -245,7 +245,7 @@ export function TrackRail({
                   <button
                     type="button"
                     onClick={() => onSelect(id)}
-                    className="block w-full rounded text-left text-sm font-medium text-brand-main-200 outline-none transition-colors duration-150 hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-brand-secondary-500/60"
+                    className="block w-full rounded text-left text-sm font-medium text-brand-main-200 outline-none transition-colors duration-150 hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]"
                   >
                     {step.title}
                   </button>

@@ -104,7 +104,7 @@ function StudioNodeComponent({ id, data, selected }: NodeProps<StudioNode>) {
 
     // Build version diff overlay classes
     const diffClasses = isDiffHighlighted
-        ? 'ring ring-brand-secondary-400/80 border-brand-secondary-400/60 shadow-[0_0_12px_rgba(251,191,36,0.3)]'
+        ? 'ring ring-warning-border border-warning-border shadow-[0_0_12px_rgba(251,191,36,0.3)]'
         : ''
 
     return (
@@ -126,7 +126,7 @@ function StudioNodeComponent({ id, data, selected }: NodeProps<StudioNode>) {
             {/* Node body */}
             <div
                 className={`rounded-lg border bg-brand-main-800 px-4 py-3 shadow-lg transition-all ${selected
-                    ? 'ring-3 ring-brand-secondary-500 border-transparent'
+                    ? 'ring-3 ring-brand-main-100 border-transparent'
                     : 'border-brand-main-600 hover:border-brand-main-500'
                     } ${executionClasses} ${diffClasses}`}
             >
@@ -136,7 +136,7 @@ function StudioNodeComponent({ id, data, selected }: NodeProps<StudioNode>) {
                         className="flex h-7 w-7 items-center justify-center rounded"
                         style={{ backgroundColor: `${meta.color}20`, color: meta.color }}
                     >
-                        <Icon icon={meta.icon} className="h-4 w-4" />
+                        <meta.Icon aria-hidden className="h-4 w-4" />
                     </div>
                     <div className="flex-1 min-w-0">
                         <div className="text-sm font-medium text-white light:text-brand-main-50 truncate">
@@ -156,7 +156,7 @@ function StudioNodeComponent({ id, data, selected }: NodeProps<StudioNode>) {
 
                 {/* Version diff indicator */}
                 {isDiffHighlighted && (
-                    <div className="mt-2 flex items-center gap-1 text-[10px] text-brand-secondary-300 border-t border-brand-secondary-400/20 pt-1.5">
+                    <div className="mt-2 flex items-center gap-1 text-[10px] text-warning border-t border-warning-border pt-1.5">
                         <Icon icon="lucide:history" className="h-3 w-3" />
                         Changed in v{versionDiff.activeVersion}
                     </div>

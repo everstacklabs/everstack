@@ -69,7 +69,7 @@ export function AgentCardBlock({ data }: AgentCardBlockProps) {
             {isDeleted ? (
               <Trash2 className="size-4 text-danger" />
             ) : (
-              <Bot className="size-4 text-brand-secondary-400" />
+              <Bot className="size-4 text-brand-main-300" />
             )}
           </div>
           <div className="min-w-0">
@@ -78,7 +78,7 @@ export function AgentCardBlock({ data }: AgentCardBlockProps) {
                 {name || id}
               </span>
               {action && actionLabel(action) && (
-                <span className="shrink-0 rounded bg-brand-secondary-500/20 px-1.5 py-0.5 text-[10px] font-medium text-brand-secondary-300">
+                <span className="shrink-0 rounded bg-[var(--es-press)] px-1.5 py-0.5 text-[10px] font-medium text-brand-main-200">
                   {actionLabel(action)}
                 </span>
               )}

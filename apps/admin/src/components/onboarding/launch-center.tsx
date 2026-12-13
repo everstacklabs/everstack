@@ -1,4 +1,4 @@
-import { SlidingTabsList } from '@/components/layout/shell/sliding-tabs'
+import { SlidingTabsList, SlidingTabsTrigger } from '@everstack/ui/rows'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { replayMask } from '@/lib/replay-privacy'
 import { useNavigate, useSearch } from '@tanstack/react-router'
@@ -51,7 +51,7 @@ import {
 
 const {
   Tabs,
-  TabsTrigger,
+
   CodeBlock,
   CodeBlockBody,
   CodeBlockContent,
@@ -347,11 +347,11 @@ function OnboardingFrame({
     >
       <div
         aria-hidden
-        className="pointer-events-none absolute -left-40 -top-48 size-[36rem] rounded-full bg-brand-secondary-700/20 blur-[150px]"
+        className="pointer-events-none absolute -left-40 -top-48 size-[36rem] rounded-full bg-brand-main-50/5 blur-[150px]"
       />
       <div
         aria-hidden
-        className="pointer-events-none absolute -bottom-40 right-0 size-[28rem] rounded-full bg-brand-secondary-900/40 blur-[150px]"
+        className="pointer-events-none absolute -bottom-40 right-0 size-[28rem] rounded-full bg-brand-main-50/[0.03] blur-[150px]"
       />
       <div className="relative grid h-full grid-cols-1 lg:grid-cols-[minmax(0,440px)_minmax(0,1fr)]">
         <div className="flex flex-col overflow-y-auto border-b border-brand-main-800 px-8 py-10 lg:border-b-0 lg:border-r scrollbar-macos">
@@ -384,7 +384,7 @@ function PathChooser({
       left={
         <div className="flex min-h-full flex-col">
           <div className="flex flex-1 flex-col justify-center py-10">
-            <p className="text-xs font-medium uppercase tracking-[0.2em] text-brand-secondary-300">
+            <p className="text-xs font-medium uppercase tracking-[0.2em] text-brand-main-300">
               First run
             </p>
             <h1 className="mt-4 text-3xl font-semibold leading-tight tracking-tight md:text-4xl">
@@ -413,9 +413,9 @@ function PathChooser({
                 transition={{ delay: index * 0.06, duration: 0.3 }}
                 type="button"
                 onClick={() => onSelect(path.id)}
-                className="group flex w-full items-center gap-4 rounded border border-brand-main-700 bg-brand-main-900/60 p-4 text-left transition-colors hover:border-brand-secondary-500/50 hover:bg-brand-main-800"
+                className="group flex w-full items-center gap-4 rounded border border-brand-main-700 bg-brand-main-900/60 p-4 text-left transition-colors hover:border-[var(--es-edge-strong)] hover:bg-brand-main-800"
               >
-                <span className="flex size-11 shrink-0 items-center justify-center rounded border border-brand-main-600 bg-brand-main-800 text-brand-secondary-300 transition-colors group-hover:border-brand-secondary-500/40 group-hover:bg-brand-secondary-500/10">
+                <span className="flex size-11 shrink-0 items-center justify-center rounded border border-brand-main-600 bg-brand-main-800 text-brand-main-200 transition-colors group-hover:border-[var(--es-edge-strong)] group-hover:bg-[var(--es-hover)] group-hover:text-brand-main-50">
                   <Iconify.Icon icon={path.icon} className="size-5" />
                 </span>
                 <span className="min-w-0 flex-1">
@@ -437,7 +437,7 @@ function PathChooser({
                   </span>
                   <Iconify.Icon
                     icon="lucide:arrow-right"
-                    className="size-4 text-brand-main-300 transition-transform group-hover:translate-x-0.5 group-hover:text-brand-secondary-300"
+                    className="size-4 text-brand-main-300 transition-transform group-hover:translate-x-0.5 group-hover:text-brand-main-50"
                   />
                 </span>
               </motion.button>
@@ -625,7 +625,7 @@ function ConsoleWizard({
               <button
                 type="button"
                 onClick={onChangePath}
-                className="inline-flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.16em] text-brand-secondary-300 transition-colors hover:text-brand-secondary-200"
+                className="inline-flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.16em] text-brand-main-200 transition-colors hover:text-brand-main-50"
               >
                 {pathConfig.title}
                 <span className="text-brand-main-500">·</span>
@@ -798,9 +798,9 @@ function Spine({
                 className={cn(
                   'flex size-7 items-center justify-center rounded border text-[11px] font-semibold',
                   step.complete
-                    ? 'border-brand-secondary-500 bg-brand-secondary-500 text-brand-main-950'
+                    ? 'border-[var(--es-selected-border)] bg-[var(--es-press)] text-brand-main-50'
                     : isCurrent
-                      ? 'border-brand-secondary-400 bg-brand-secondary-400/15 text-brand-secondary-200'
+                      ? 'border-[var(--es-edge-strong)] bg-[var(--es-press)] text-brand-main-50'
                       : 'border-brand-main-700 bg-brand-main-900 text-brand-main-300',
                 )}
               >
@@ -815,7 +815,7 @@ function Spine({
                   className={cn(
                     'my-1.5 w-px flex-1',
                     step.complete
-                      ? 'bg-brand-secondary-500/40'
+                      ? 'bg-brand-main-400'
                       : 'bg-brand-main-700',
                   )}
                 />
@@ -825,6 +825,7 @@ function Spine({
               <button
                 type="button"
                 onClick={() => onSelectStep?.(step.id)}
+                aria-current={isCurrent ? 'step' : undefined}
                 className={cn(
                   'text-left text-sm transition-colors',
                   onSelectStep && 'hover:text-brand-main-50',
@@ -865,7 +866,7 @@ function ProviderQuickPick({
             key={provider.name}
             type="button"
             onClick={() => onSelect(provider.name)}
-            className="inline-flex items-center gap-2 rounded border border-brand-main-700 bg-brand-main-900 px-3 py-1.5 text-sm text-brand-main-100 transition-colors hover:border-brand-secondary-500/50 hover:bg-brand-main-800"
+            className="inline-flex items-center gap-2 rounded border border-brand-main-700 bg-brand-main-900 px-3 py-1.5 text-sm text-brand-main-100 transition-colors hover:border-[var(--es-edge-strong)] hover:bg-brand-main-800"
           >
             <Iconify.Icon icon={provider.icon} className="size-4" />
             {provider.label}
@@ -972,11 +973,11 @@ function ApiKeyPill({ keyValue }: { keyValue: string }) {
         type="button"
         onClick={handle}
         title="Click to reveal and copy"
-        className="group flex w-full max-w-sm items-center gap-2 rounded border-2 border-dashed border-brand-main-600 bg-brand-main-900/60 px-3 py-2.5 text-left transition-colors hover:border-brand-secondary-500/60 hover:bg-brand-main-900"
+        className="group flex w-full max-w-sm items-center gap-2 rounded border-2 border-dashed border-brand-main-600 bg-brand-main-900/60 px-3 py-2.5 text-left transition-colors hover:border-[var(--es-edge-strong)] hover:bg-brand-main-900"
       >
         <Iconify.Icon
           icon="ph:key-bold"
-          className="size-3.5 shrink-0 text-brand-secondary-300"
+          className="size-3.5 shrink-0 text-brand-main-300"
         />
         <span
           {...replayMask}
@@ -1032,7 +1033,7 @@ function GalleryShell({
       className="mx-auto w-full max-w-2xl"
     >
       <div className="mb-4">
-        <span className="text-[11px] font-medium uppercase tracking-[0.16em] text-brand-secondary-300">
+        <span className="text-[11px] font-medium uppercase tracking-[0.16em] text-brand-main-300">
           {eyebrow}
         </span>
         <h2 className="mt-1 text-lg font-semibold text-brand-main-50">
@@ -1158,10 +1159,10 @@ function AgentGallery({
             className={cn(
               'group flex w-full flex-col gap-2 rounded border bg-brand-main-900 p-3.5 text-left transition-colors disabled:cursor-default',
               isActive
-                ? 'border-brand-secondary-400 bg-brand-main-800/80'
+                ? 'border-[var(--es-edge-strong)] bg-[var(--es-press)]'
                 : template.accent
-                  ? 'border-brand-secondary-500/40 hover:border-brand-secondary-400 hover:bg-brand-main-800'
-                  : 'border-brand-main-700 hover:border-brand-secondary-500/50 hover:bg-brand-main-800',
+                  ? 'border-[var(--es-edge-strong)] hover:bg-brand-main-800'
+                  : 'border-brand-main-700 hover:border-[var(--es-edge-strong)] hover:bg-brand-main-800',
             )}
           >
             <div className="flex items-center gap-2.5">
@@ -1169,7 +1170,7 @@ function AgentGallery({
                 className={cn(
                   'flex size-8 shrink-0 items-center justify-center rounded',
                   template.accent || isActive
-                    ? 'bg-brand-secondary-500/15 text-brand-secondary-200'
+                    ? 'bg-[var(--es-press)] text-brand-main-50'
                     : 'bg-brand-main-800 text-brand-main-100',
                 )}
               >
@@ -1192,7 +1193,7 @@ function AgentGallery({
                 </span>
               )}
               {isActive && (
-                <span className="ml-auto inline-flex items-center gap-1 rounded bg-brand-secondary-500/15 px-1.5 py-0.5 text-[10px] text-brand-secondary-200">
+                <span className="ml-auto inline-flex items-center gap-1 rounded bg-[var(--es-press)] px-1.5 py-0.5 text-[10px] text-brand-main-100">
                   <Iconify.Icon icon="lucide:check" className="size-3" />
                   Selected
                 </span>
@@ -1404,8 +1405,8 @@ function SandboxGallery({
             className={cn(
               'group flex w-full items-center gap-3 rounded border bg-brand-main-900 p-3.5 text-left transition-colors disabled:cursor-default',
               isActive
-                ? 'border-brand-secondary-400 bg-brand-main-800/80'
-                : 'border-brand-main-700 hover:border-brand-secondary-500/50 hover:bg-brand-main-800',
+                ? 'border-[var(--es-edge-strong)] bg-[var(--es-press)]'
+                : 'border-brand-main-700 hover:border-[var(--es-edge-strong)] hover:bg-brand-main-800',
             )}
           >
             <span className="flex size-8 shrink-0 items-center justify-center rounded bg-brand-main-800 text-brand-main-100">
@@ -1432,7 +1433,7 @@ function SandboxGallery({
                   </span>
                 )}
                 {isActive && !isPending && (
-                  <span className="inline-flex items-center gap-1 rounded bg-brand-secondary-500/15 px-1.5 py-0.5 text-[10px] text-brand-secondary-200">
+                  <span className="inline-flex items-center gap-1 rounded bg-[var(--es-press)] px-1.5 py-0.5 text-[10px] text-brand-main-100">
                     <Iconify.Icon icon="lucide:check" className="size-3" />
                     {cloud ? 'Ready' : 'Added'}
                   </span>
@@ -1456,7 +1457,7 @@ function SandboxGallery({
         type="button"
         onClick={onScratch}
         disabled={!!pendingId}
-        className="group flex w-full items-center gap-3 rounded border border-dashed border-brand-main-700 bg-brand-main-900/50 p-3.5 text-left transition-colors hover:border-brand-secondary-500/50 hover:bg-brand-main-800 disabled:cursor-default"
+        className="group flex w-full items-center gap-3 rounded border border-dashed border-brand-main-700 bg-brand-main-900/50 p-3.5 text-left transition-colors hover:border-[var(--es-edge-strong)] hover:bg-brand-main-800 disabled:cursor-default"
       >
         <span className="flex size-8 shrink-0 items-center justify-center rounded bg-brand-main-800 text-brand-main-100">
           <Iconify.Icon icon="lucide:sliders-horizontal" className="size-4" />
@@ -1576,7 +1577,7 @@ function ConsoleTerminal({
               </>
             ) : mode === 'listening' ? (
               <>
-                <span className="size-1.5 animate-pulse rounded-full bg-brand-secondary-400" />
+                <span className="size-1.5 animate-pulse rounded-full bg-brand-main-50" />
                 listening
               </>
             ) : (
@@ -1639,15 +1640,14 @@ function CodeHero({
     >
       <div className="flex items-center justify-between gap-2 border-b border-brand-main-800 px-2 py-1.5">
         <Tabs value={lang} onValueChange={(v) => setLang(v as SnippetLang)}>
-          <SlidingTabsList className="inline-flex h-auto gap-0.5 rounded !bg-transparent p-0 !shadow-none">
+          <SlidingTabsList>
             {SNIPPET_TABS.map((tab) => (
-              <TabsTrigger
+              <SlidingTabsTrigger
                 key={tab.value}
                 value={tab.value}
-                className="relative rounded px-2.5 py-1 text-xs transition-colors"
               >
                 {tab.label}
-              </TabsTrigger>
+              </SlidingTabsTrigger>
             ))}
           </SlidingTabsList>
         </Tabs>
@@ -1732,8 +1732,8 @@ function TerminalOutput({
           </>
         ) : mode === 'listening' ? (
           <>
-            <span className="size-1.5 animate-pulse rounded-full bg-brand-secondary-400" />
-            <span className="text-brand-secondary-200">
+            <span className="size-1.5 animate-pulse rounded-full bg-brand-main-50" />
+            <span className="text-brand-main-100">
               listening for your first request
             </span>
           </>
@@ -1765,7 +1765,7 @@ function HostedInstanceScreen({
       left={
         <div className="flex min-h-full flex-col">
           <div className="flex flex-1 flex-col justify-center py-10">
-            <p className="text-xs font-medium uppercase tracking-[0.2em] text-brand-secondary-300">
+            <p className="text-xs font-medium uppercase tracking-[0.2em] text-brand-main-300">
               Hosted
             </p>
             <h1 className="mt-4 text-3xl font-semibold leading-tight tracking-tight md:text-4xl">
@@ -1806,22 +1806,23 @@ function HostedInstanceScreen({
           transition={{ duration: 0.35, ease: 'easeOut' }}
           className="mx-auto w-full max-w-md rounded border border-brand-main-700 bg-brand-main-900/60 p-6 text-center"
         >
-          <div className="mx-auto mb-4 flex size-14 items-center justify-center rounded border border-brand-secondary-500/30 bg-brand-secondary-500/10 text-brand-secondary-300">
+          <div className="mx-auto mb-4 flex size-14 items-center justify-center rounded border border-[var(--es-edge)] bg-[var(--es-press)] text-brand-main-200">
             <Iconify.Icon icon="lucide:cloud" className="size-7" />
           </div>
           <p className="text-sm leading-6 text-brand-main-100">
             Spin up a managed Everstack instance in a click, then come back and
             connect.
           </p>
-          <a
-            href="https://app.everstack.ai"
-            target="_blank"
-            rel="noreferrer"
-            className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded bg-brand-secondary-500 px-5 py-2.5 text-sm font-medium text-brand-main-950 transition-colors hover:bg-brand-secondary-400"
-          >
-            Open Everstack Cloud
-            <Iconify.Icon icon="lucide:arrow-up-right" className="size-4" />
-          </a>
+          <Button asChild className="mt-5 w-full gap-2">
+            <a
+              href="https://app.everstack.ai"
+              target="_blank"
+              rel="noreferrer"
+            >
+              Open Everstack Cloud
+              <Iconify.Icon icon="lucide:arrow-up-right" className="size-4" />
+            </a>
+          </Button>
         </motion.div>
       }
     />
@@ -1883,7 +1884,7 @@ function CompletionScreen({
               initial={{ scale: 0.6, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               transition={{ type: 'spring', stiffness: 240, damping: 18 }}
-              className="mb-6 flex size-12 items-center justify-center rounded border border-brand-secondary-500/40 bg-brand-secondary-500/15 text-brand-secondary-200"
+              className="mb-6 flex size-12 items-center justify-center rounded border border-[var(--es-edge-strong)] bg-[var(--es-press)] text-brand-main-50"
             >
               <Iconify.Icon icon="lucide:check" className="size-6" />
             </motion.div>

@@ -1,3 +1,4 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { useMemo, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import {
@@ -133,20 +134,23 @@ function LibraryList({
             </Button>
           </div>
         ) : !filtered.length ? (
-          <div className="grid justify-items-center gap-3 p-8 text-center text-sm text-brand-main-100">
-            <BookOpen className="size-5" />
-            {search
-              ? 'No matching playgrounds'
-              : 'Saved setups will appear here.'}
-            {search && (
-              <button
-                className="text-brand-secondary-300"
-                onClick={() => setSearch('')}
-              >
-                Clear search
-              </button>
-            )}
-          </div>
+          <ListEmpty
+            compact
+            icon={BookOpen}
+            title={search ? 'No matching playgrounds' : 'No saved playgrounds'}
+            action={
+              search && (
+                <button
+                  className="text-sm text-brand-main-100 underline underline-offset-4"
+                  onClick={() => setSearch('')}
+                >
+                  Clear search
+                </button>
+              )
+            }
+          >
+            {!search && 'Save this setup to use it again.'}
+          </ListEmpty>
         ) : (
           filtered.map((p) => {
             const tasks = Array.isArray(p.config?.variants)

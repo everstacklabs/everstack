@@ -1,7 +1,9 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { useMemo } from 'react'
 import {
     Check, Clock, FileText, GitBranch, Globe, Play, Power, SquareTerminal, Terminal, TriangleAlert, Webhook,
     type LucideIcon,
+    Activity,
 } from 'lucide-react'
 import { useSandboxEvents } from '@/hooks/deployments/use-sandbox'
 import { normalizeEvent, type SandboxEvent } from './events-tab'
@@ -125,9 +127,9 @@ export function EventsList({ events, isLoading, error }: {
             ) : error && events.length === 0 ? (
                 <p className="border-t border-[var(--es-edge)] px-4 py-6 text-[13px] text-danger">Couldn’t load events: {error.message}</p>
             ) : events.length === 0 ? (
-                <p className="border-t border-[var(--es-edge)] px-4 py-6 text-[13px] text-brand-main-400">
-                    Nothing has happened yet. Commands, file changes, ports and runs show up here as they happen.
-                </p>
+                <ListEmpty icon={Activity} title="No events">
+                    Commands, file changes, ports and runs appear here as they happen.
+                </ListEmpty>
             ) : (
                 <ol className="border-t border-[var(--es-edge)]">
                     {events.map((event) => (
@@ -156,7 +158,7 @@ function EventRow({ event, longest }: { event: SandboxEvent; longest: number }) 
             </span>
             <span className="min-w-0">
                 <span className={`block truncate text-[13px] ${failed ? 'text-danger' : 'text-brand-main-100'}`}>{eventLabel(event)}</span>
-                {detail && <span className="block truncate font-mono text-xs text-brand-main-400" title={detail}>{detail}</span>}
+                {detail && <span className="block font-mono text-xs text-brand-main-400 wrap-anywhere">{detail}</span>}
             </span>
             <span className="hidden items-center gap-2 text-xs tabular-nums text-brand-main-400 sm:flex">
                 {width > 0 && (

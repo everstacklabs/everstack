@@ -105,21 +105,23 @@ Set `autoArchiveAfterDays: 7` so stopped sandboxes archive automatically after a
 
 ## Lifecycle model
 
-Sandboxes have an extended lifecycle with archive support:
+The dashboard uses the observed runtime state in the sandbox list, console and actions. A requested change can take time to finish. For example, a sandbox that is still stopping cannot wake yet.
 
-| State | Description |
-|-------|-------------|
-| `running` | Active and reachable |
-| `sleeping` | VM stopped, workspace preserved. Can be revived. |
-| `archived` | VM terminated, workspace in cold storage. Restorable. |
-| `terminated` | Permanently deleted |
+| Dashboard | Runtime state | What it means |
+| --- | --- | --- |
+| Starting | `creating` or `restoring` | The gateway is creating the sandbox or restoring its workspace. |
+| Started | `running` | The sandbox is running. |
+| Idle | `idle` | The sandbox is still running. A persistent agent can be between turns. |
+| Stopping | `stopping` | A stop or sleep is in progress. |
+| Sleeping | `sleeping` | Compute has stopped. Use **Wake** to resume the workspace. |
+| Stopped | `stopped` | The runtime reported a stop. Use **Start** when available. |
+| Archiving or Archived | `archiving` or `archived` | The workspace is moving to storage or is available to restore. |
+| Error | `failed` | Check the failure details and available recovery actions. |
+| Deleting or Deleted | `deleting` or `deleted` | Deletion is in progress or complete. |
 
-- **Stop** → `sleeping`. Workspace is preserved. Revivable.
-- **Revive** → back to `running` from `sleeping`.
-- **Auto-archive** → `archived` after `autoArchiveAfterDays` (default 7). Restorable via `/restore`.
-- **Restore** → back to `running` from `archived`.
-- **Auto-delete** → `terminated` after `autoDeleteAfterDays` (default never).
-- **Terminate** → permanently destroys the sandbox.
+In the Agents API, `SandboxInstance.runtimeState` preserves distinctions such as `idle` and `sleeping`. The older `state` and `lifecycleState` fields can report `stopped` for a sleeping sandbox. Lifecycle events include `runtime_state`. The desired state records the requested destination. Use the observed state to decide when a transition has completed.
+
+Auto-stop controls how long an unused sandbox can stay running. Archive and deletion policies control how long the workspace is retained after compute stops. Check the sandbox's **Settings** before relying on a particular retention time.
 
 ## Creation options
 

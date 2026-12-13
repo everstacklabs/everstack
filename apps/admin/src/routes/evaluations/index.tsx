@@ -1,6 +1,7 @@
 import { Quality } from '@/components/evaluations/quality-overview'
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
 import {
+  FlaskConical,
   ArrowRight,
   Clock3,
   Database,
@@ -452,7 +453,7 @@ function FirstEval({ canCreate }: { canCreate: boolean }) {
   return (
     <div>
       <ListEmpty
-        icon="lucide:flask-conical"
+        icon={FlaskConical}
         title="Run the same test every time you change a prompt"
         action={
           canCreate && (

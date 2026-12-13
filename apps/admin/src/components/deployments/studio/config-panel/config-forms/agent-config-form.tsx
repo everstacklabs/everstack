@@ -280,7 +280,7 @@ export function AgentConfigForm({ config, onChange }: Props) {
             <div className="mt-0.5 flex size-7 shrink-0 items-center justify-center border border-brand-main-600 bg-brand-main-900 rounded">
               <Icon
                 icon="lucide:mouse-pointer-click"
-                className="size-3.5 text-brand-secondary-300"
+                className="size-3.5 text-brand-main-300"
               />
             </div>
             <div className="min-w-0">

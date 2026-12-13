@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
+import { PlugZap } from 'lucide-react'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { useNavigate } from '@tanstack/react-router'
 import { Iconify } from '@everstack/ui/icons'
 import { Badge, Button, Textarea } from '@everstack/ui/components'
@@ -517,29 +519,15 @@ function RunnerSkeleton() {
 
 function NoModelNotice({ onConnect }: { onConnect: () => void }) {
   return (
-    <div
-      role="status"
-      className="flex items-start gap-3 rounded border border-warning-border bg-warning-surface px-3 py-2.5"
-    >
-      <Iconify.Icon
-        icon="lucide:plug-zap"
-        className="mt-0.5 size-4 shrink-0 text-warning"
-      />
-      <div className="min-w-0 flex-1 space-y-2">
-        <div>
-          <p className="text-xs font-medium text-brand-main-50">
-            No model to send to yet
-          </p>
-          <p className="mt-0.5 text-xs leading-5 text-brand-main-200">
-            Connect OpenAI, Anthropic, or another provider and enable a model.
-            The test request and the snippet above switch to it.
-          </p>
-        </div>
-        <Button size="sm" onClick={onConnect} className="gap-2">
-          <Iconify.Icon icon="hugeicons:ai-lock" className="size-4" />
-          Connect a provider
-        </Button>
-      </div>
+    <div role="status">
+      <ListEmpty
+        compact
+        icon={PlugZap}
+        title="No model to send to yet"
+        action={<Button size="sm" onClick={onConnect}>Connect a provider</Button>}
+      >
+        Connect a provider and enable a model to send your first test request.
+      </ListEmpty>
     </div>
   )
 }
@@ -575,7 +563,7 @@ function ChatBubble({
 }) {
   if (turn.role === 'user') {
     return (
-      <div className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap break-words rounded border border-brand-secondary-500/30 bg-brand-secondary-500/10 px-3 py-1.5 text-xs leading-5 text-brand-secondary-100">
+      <div className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap break-words rounded border border-[var(--es-edge)] bg-[var(--es-press)] px-3 py-1.5 text-xs leading-5 text-brand-main-50">
         {turn.content}
       </div>
     )

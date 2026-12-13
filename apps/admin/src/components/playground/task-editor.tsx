@@ -47,7 +47,7 @@ export const taskName = (task: PlaygroundVariant) =>
   task.model ||
   (task.type === 'prompt' ? 'Prompt' : task.type)
 const field =
-  'w-full rounded-md border border-brand-main-600 bg-brand-main-950 px-2.5 py-2 text-sm text-brand-main-50 outline-none focus:border-brand-secondary-500 placeholder:text-brand-main-200'
+  'w-full rounded-md border border-brand-main-600 bg-brand-main-950 px-2.5 py-2 text-sm text-brand-main-50 outline-none focus:border-[var(--es-edge-strong)] placeholder:text-brand-main-200'
 
 export function ModelMark({ model }: { model: string }) {
   const provider = model.startsWith('@') ? model.slice(1).split('/')[0] : ''
@@ -61,7 +61,7 @@ export function ModelMark({ model }: { model: string }) {
       }
     />
   ) : (
-    <Blocks className="size-4 shrink-0 text-brand-secondary-300" />
+    <Blocks className="size-4 shrink-0 text-brand-main-50" />
   )
 }
 
@@ -163,7 +163,7 @@ function ModelControl({
           {isLoading && <p className="p-2">Loading models…</p>}
           {isError && (
             <button
-              className="p-2 text-brand-secondary-300"
+              className="p-2 text-brand-main-50"
               onClick={() => void refetch()}
             >
               Couldn’t load models. Retry
@@ -187,7 +187,7 @@ function ModelControl({
           ))}
           {filter.trim() && !matches.includes(filter.trim()) && (
             <button
-              className="w-full break-all p-2 text-left text-brand-secondary-300 hover:bg-brand-main-700"
+              className="w-full break-all p-2 text-left text-brand-main-50 hover:bg-brand-main-700"
               onClick={() => choose(filter.trim())}
             >
               Use “{filter.trim()}”
@@ -232,7 +232,7 @@ function Parameters({ task }: { task: PlaygroundVariant }) {
         <div className="flex items-center justify-between">
           <strong className="text-sm text-brand-main-50">Model settings</strong>
           <button
-            className="text-brand-secondary-300"
+            className="text-brand-main-50"
             onClick={() =>
               update(task.id, {
                 temperature: 0.7,
@@ -253,7 +253,7 @@ function Parameters({ task }: { task: PlaygroundVariant }) {
               <span className="font-mono">{task[key] ?? 'Default'}</span>
             </span>
             <input
-              className="w-full accent-brand-secondary-500"
+              className="w-full accent-brand-main-50"
               type="range"
               min={0}
               max={key === 'temperature' ? 2 : 1}
@@ -351,7 +351,7 @@ export function ModelBar({ disabled = false }: { disabled?: boolean }) {
           className="flex min-w-0 items-center rounded-lg border border-brand-main-600 bg-brand-main-950 text-brand-main-50"
         >
           {variants.length > 1 && (
-            <span className="pl-2.5 font-mono text-[11px] text-brand-secondary-300">
+            <span className="pl-2.5 font-mono text-[11px] text-brand-main-50">
               {letter(index)}
             </span>
           )}

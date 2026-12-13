@@ -14,7 +14,8 @@ const { Button, Input, Label } = ui
  * Nothing here reads the router or the auth hooks: the parts only draw.
  */
 
-export const authLinkClass = 'font-medium text-brand-secondary-400 underline-offset-4 hover:underline'
+/** Link colour on auth pages: ink text, underline on hover. */
+export const authLinkClass = 'font-medium text-brand-main-50 underline-offset-4 hover:underline'
 
 /**
  * Inputs are 16px below `md` so iOS Safari does not zoom the page when a

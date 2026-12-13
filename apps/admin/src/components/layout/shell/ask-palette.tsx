@@ -4,12 +4,13 @@
  * text to the platform assistant as a new chat, the same way the home page
  * does.
  */
+import { SearchX, Sparkles } from 'lucide-react'
+import { ListEmpty } from './list-empty'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ui } from '@everstack/ui'
 import { cn } from '@everstack/utils/functions/cn'
-import { Iconify } from '@everstack/ui/icons'
 import { toast } from '@everstack/ui/components'
 import { useSession } from '@/hooks/auth/use-auth'
 import { useAgents } from '@/hooks/deployments/use-agents'
@@ -73,7 +74,7 @@ function AskRow({
   if (status === 'no-provider') {
     return (
       <CommandItem value={ASK_VALUE} onSelect={onSetUp} className={ITEM}>
-        <Iconify.Icon icon="lucide:sparkles" className="size-4 text-brand-secondary-500" />
+        <Sparkles aria-hidden className="size-4 text-brand-main-300" />
         <span className="min-w-0 truncate">Connect a model provider to ask</span>
         <span className={HINT}>Set up</span>
       </CommandItem>
@@ -87,7 +88,7 @@ function AskRow({
       onSelect={onAsk}
       className={cn(ITEM, 'data-[disabled=true]:opacity-100')}
     >
-      <Iconify.Icon icon="lucide:sparkles" className="size-4 text-brand-secondary-500" />
+      <Sparkles aria-hidden className="size-4 text-brand-main-300" />
       {text ? (
         <>
           <span className="min-w-0 truncate" {...replayMask}>
@@ -280,8 +281,10 @@ export function AskPalette({
             className="h-13 py-0 text-[15px] placeholder:text-brand-main-400"
           />
           <CommandList className="max-h-[min(440px,60vh)] scroll-py-1.5 px-1.5 pb-1.5">
-            <CommandEmpty className="py-8 text-center text-sm text-brand-main-400">
-              Nothing matches.
+            <CommandEmpty className="py-0">
+              <ListEmpty compact icon={SearchX} title="No matches">
+                Try another page or agent name.
+              </ListEmpty>
             </CommandEmpty>
             {!pagesFirst && assistantGroup}
             <CommandGroup heading="Pages" className={GROUP}>

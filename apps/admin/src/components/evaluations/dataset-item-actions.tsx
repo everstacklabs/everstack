@@ -385,7 +385,7 @@ export function ImportFromTracesButton() {
                     key={trace.traceId}
                     className={`flex items-start gap-3 px-6 py-3 cursor-pointer transition-colors ${
                       selectedTraceIds.has(trace.traceId)
-                        ? 'bg-brand-secondary-600/10'
+                        ? 'bg-[var(--es-press)] shadow-[var(--es-selected-shadow)]'
                         : 'hover:bg-brand-main-900/70'
                     }`}
                     onClick={() => toggleTrace(trace.traceId)}

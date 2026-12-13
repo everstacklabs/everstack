@@ -1,3 +1,5 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { Zap } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useAgent } from '@/hooks/deployments/use-agents'
 import { useWorkflows } from '@/hooks/deployments/use-workflows'
@@ -293,6 +295,7 @@ export function AgentTriggersTab({ agentId }: { agentId: string }) {
     },
     {
       id: 'name',
+      mobilePrimary: true,
       header: 'Name',
       width: 240,
       minWidth: 160,
@@ -842,18 +845,8 @@ function SectionHeader({ title, count, tone }: { title: string; count?: number; 
   )
 }
 
-/** A quiet sentence in place of a section's rows. */
-/** A section's empty row: what is missing, and at most one action (clear the search). */
 function EmptyAutomationState({ title, description, action }: { title: string; description: string; action?: ReactNode }) {
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-[var(--es-edge)] px-4 py-3 text-[13px]">
-      <p className="min-w-0 flex-1">
-        <span className="text-brand-main-100">{title}.</span>{' '}
-        <span className="text-brand-main-400">{description}</span>
-      </p>
-      {action}
-    </div>
-  )
+  return <ListEmpty compact icon={Zap} title={title} action={action}>{description}</ListEmpty>
 }
 
 function BulkActionBar({

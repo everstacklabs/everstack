@@ -1,4 +1,5 @@
 import { getInitials } from '@/lib/member-display'
+import { SUB_TAB, SUB_TAB_ROW } from '@everstack/ui/rows'
 import { SlidingMark } from '@/components/layout/shell/sliding-tabs'
 import { useEffect, useRef, useState } from 'react'
 import { ui } from '@everstack/ui'
@@ -67,7 +68,7 @@ export function UserMenu() {
         <button
           type="button"
           aria-label="Account menu"
-          className="grid size-8 place-items-center rounded-full outline-none transition-shadow focus-visible:ring-2 focus-visible:ring-brand-secondary-500/50 data-[state=open]:ring-2 data-[state=open]:ring-brand-secondary-300"
+          className="grid size-8 place-items-center rounded-full outline-none transition-shadow focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] data-[state=open]:ring-2 data-[state=open]:ring-brand-main-300"
         >
           {avatar('size-7')}
         </button>
@@ -99,9 +100,9 @@ export function UserMenu() {
             value={themeMounted ? selectedTheme : undefined}
             onValueChange={setTheme}
             aria-label="Theme"
-            className="relative grid grid-cols-3 gap-0.5 rounded-lg bg-[var(--es-press)] p-0.5 shadow-[inset_0_0_0_0.5px_var(--es-edge)]"
+            className={cn(SUB_TAB_ROW, "grid grid-cols-3")}
           >
-            <SlidingMark rowRef={themeRef} watch={selectedTheme} variant="pill" className="es-control rounded-md" />
+            <SlidingMark rowRef={themeRef} watch={selectedTheme} variant="pill" />
             {themeOptions.map((option) => {
               const selected = selectedTheme === option.value
               return (
@@ -111,10 +112,9 @@ export function UserMenu() {
                   onSelect={(e: Event) => e.preventDefault()}
                   data-tab-on={selected || undefined}
                   className={cn(
-                    'relative flex h-7 cursor-pointer items-center justify-center gap-1.5 rounded-md p-0 text-xs transition-colors [&>span:first-child]:hidden',
-                    selected
-                      ? 'text-brand-main-50 focus:text-brand-main-50'
-                      : 'text-brand-main-300 hover:text-brand-main-50 focus:bg-[var(--es-hover)] focus:text-brand-main-50',
+                    SUB_TAB,
+                    'cursor-pointer px-1 py-0 focus:text-brand-main-50 [&>span:first-child]:hidden',
+                    selected && 'text-brand-main-50',
                   )}
                 >
                   <Iconify.Icon icon={option.icon} className="size-3.5" />

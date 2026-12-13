@@ -10,7 +10,7 @@ import {
 const { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } = ui
 
 const fieldCls =
-  'w-full rounded border border-brand-main-600 bg-brand-main-800/40 px-2.5 py-1.5 text-xs text-brand-main-100 outline-none focus:border-brand-secondary-500/50'
+  'w-full rounded border border-brand-main-600 bg-brand-main-800/40 px-2.5 py-1.5 text-xs text-brand-main-100 outline-none focus:border-[var(--es-edge-strong)]'
 const labelCls = 'text-[10px] uppercase tracking-wide text-brand-main-300'
 
 /**

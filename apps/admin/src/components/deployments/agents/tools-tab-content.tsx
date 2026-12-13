@@ -1,5 +1,6 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { useMemo, useState } from 'react'
-import { Search } from 'lucide-react'
+import { Search, SearchX } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import { Iconify } from '@everstack/ui/icons'
 import { TOOL_CATALOG, type ToolCategoryDef } from './tool-catalog'
@@ -229,7 +230,7 @@ export function ToolsTabContent({
                 <Checkbox
                   checked={selectedTools.includes(fn.name)}
                   onCheckedChange={() => toggleTool(fn.name)}
-                  className="mt-0.5 border-brand-main-600 data-[state=checked]:bg-brand-secondary-500 data-[state=checked]:border-brand-secondary-500"
+                  className="mt-0.5 border-brand-main-600"
                 />
                 <div className="min-w-0">
                   <div className="text-xs font-medium text-white/85 truncate light:text-black/85">
@@ -251,9 +252,9 @@ export function ToolsTabContent({
         availableFunctions.length === 0 &&
         mcpToolsByServer.length === 0 &&
         searchLower && (
-          <div className="text-center py-8 text-sm text-white/40 light:text-black/40">
-            No tools matching "{search}"
-          </div>
+          <ListEmpty compact icon={SearchX} title="No matching tools">
+            Try another tool name or clear your search.
+          </ListEmpty>
         )}
     </div>
   )
@@ -319,11 +320,11 @@ function ToolCategorySection({
           // @ts-expect-error -- radix indeterminate
           indeterminate={someSelected}
           onCheckedChange={handleGroupToggle}
-          className="border-brand-main-600 data-[state=checked]:bg-brand-secondary-500 data-[state=checked]:border-brand-secondary-500"
+          className="border-brand-main-600"
         />
         <Iconify.Icon
           icon={category.icon}
-          className="h-4 w-4 text-brand-secondary-400 shrink-0"
+          className="h-4 w-4 text-brand-main-300 shrink-0"
         />
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2">
@@ -375,13 +376,13 @@ function ToolCategorySection({
                   ? toggleRuntimeTool(tool.name)
                   : toggleTool(tool.name)
               }
-              className="mt-0.5 border-brand-main-600 data-[state=checked]:bg-brand-secondary-500 data-[state=checked]:border-brand-secondary-500"
+              className="mt-0.5 border-brand-main-600"
             />
             <div className="min-w-0">
               <div className="flex items-center gap-2 text-xs font-medium text-white/85 light:text-black/85">
                 <span className="truncate">{tool.label}</span>
                 {tool.isRuntime ? (
-                  <span className="text-[10px] text-brand-secondary-300/70">
+                  <span className="text-[10px] text-brand-main-300">
                     Built-in
                   </span>
                 ) : tool.isExplicit ? (
@@ -434,11 +435,11 @@ function FunctionsCategoryHeader({
         // @ts-expect-error -- radix indeterminate
         indeterminate={someSelected}
         onCheckedChange={handleGroupToggle}
-        className="border-brand-main-600 data-[state=checked]:bg-brand-secondary-500 data-[state=checked]:border-brand-secondary-500"
+        className="border-brand-main-600"
       />
       <Iconify.Icon
         icon="heroicons:bolt-slash"
-        className="h-4 w-4 text-brand-secondary-400 shrink-0"
+        className="h-4 w-4 text-brand-main-300 shrink-0"
       />
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2">
@@ -494,11 +495,11 @@ function McpServerSection({
           // @ts-expect-error -- radix indeterminate
           indeterminate={someSelected}
           onCheckedChange={handleGroupToggle}
-          className="border-brand-main-600 data-[state=checked]:bg-brand-secondary-500 data-[state=checked]:border-brand-secondary-500"
+          className="border-brand-main-600"
         />
         <Iconify.Icon
           icon="heroicons:server-stack"
-          className="h-4 w-4 text-brand-secondary-400 shrink-0"
+          className="h-4 w-4 text-brand-main-300 shrink-0"
         />
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2">
@@ -524,12 +525,12 @@ function McpServerSection({
             <Checkbox
               checked={selectedTools.includes(tool.name)}
               onCheckedChange={() => toggleTool(tool.name)}
-              className="mt-0.5 border-brand-main-600 data-[state=checked]:bg-brand-secondary-500 data-[state=checked]:border-brand-secondary-500"
+              className="mt-0.5 border-brand-main-600"
             />
             <div className="min-w-0">
               <div className="flex items-center gap-2 text-xs font-medium text-white/85 light:text-black/85">
                 <span className="truncate">{tool.toolName}</span>
-                <span className="text-[10px] text-brand-secondary-300/70">
+                <span className="text-[10px] text-brand-main-300">
                   MCP
                 </span>
               </div>

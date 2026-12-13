@@ -1,3 +1,4 @@
+import { TriangleAlert, Bot, Search as SearchIcon } from 'lucide-react'
 import { PageSummary } from '@/components/layout/shell/page-summary'
 import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { ToolbarSearch } from '@/components/layout/shell/toolbar-controls'
@@ -26,7 +27,7 @@ export function A2aPublishTable() {
     if (failed.length) {
         return (
             <ListEmpty
-                icon="lucide:triangle-alert"
+                icon={TriangleAlert}
                 title="Could not check publishing status"
                 action={
                     <Button variant="outline" onClick={() => failed.forEach((query) => void query.refetch())}>
@@ -46,7 +47,7 @@ export function A2aPublishTable() {
     if (!agents.data.length)
         return (
             <ListEmpty
-                icon="lucide:bot"
+                icon={Bot}
                 title="No agents to publish"
                 action={
                     <Button variant="outline" asChild>
@@ -89,7 +90,7 @@ export function A2aPublishTable() {
             </PageSummary>
             {!rows.some(matches) && (
                 <ListEmpty
-                    icon="lucide:search"
+                    icon={SearchIcon}
                     title="No matching agents"
                     action={
                         <Button variant="outline" onClick={() => setSearch('')}>

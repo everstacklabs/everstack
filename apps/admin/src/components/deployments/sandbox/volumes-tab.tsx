@@ -1,3 +1,4 @@
+import { Database } from 'lucide-react'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { ListError } from '@/components/layout/shell/list-error'
 import { useState } from 'react'
@@ -71,13 +72,10 @@ export function VolumesTab() {
             <div className="flex items-center gap-3 px-4 py-2 border-b border-brand-main-600">
                 <span className="text-xs text-white/40 light:text-black/40">{volumes.length} volume{volumes.length === 1 ? '' : 's'}</span>
                 <div className="flex-1" />
-                <button
-                    onClick={() => setDialogOpen(true)}
-                    className="flex items-center gap-1 text-xs bg-brand-secondary-600/20 text-brand-secondary-300 border border-brand-secondary-500/30 rounded px-2.5 py-1 hover:bg-brand-secondary-600/30"
-                >
+                <Button size="sm" className="h-7" onClick={() => setDialogOpen(true)}>
                     <Iconify.Icon icon="heroicons:plus" className="size-3" />
                     New Volume
-                </button>
+                </Button>
             </div>
 
             {/* Content */}
@@ -89,7 +87,7 @@ export function VolumesTab() {
                 ) : error ? (
                     <ListError title="Couldn't load volumes" error={error} onRetry={refetch} />
                 ) : volumes.length === 0 ? (
-                    <ListEmpty icon="heroicons:circle-stack" title="No volumes">
+                    <ListEmpty icon={Database} title="No volumes">
                         Create a persistent volume to share data across sandboxes and survive restarts.
                     </ListEmpty>
                 ) : (

@@ -12,7 +12,13 @@ import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { Button, toast } from '@everstack/ui/components'
 import { SkelRows } from '@everstack/ui/rows'
 import { formatTimestamp } from '@everstack/utils/functions/index'
-import { Flag, Trash2, Copy } from 'lucide-react'
+import {
+  FlaskConical,
+  Search as SearchIcon,
+  Flag,
+  Trash2,
+  Copy,
+} from 'lucide-react'
 import {
   EvaluationViews,
   OutcomeLabel,
@@ -404,7 +410,7 @@ function EvalRunsPageContent() {
           onRetry={refetch}
         />
       ) : allRuns.length === 0 ? (
-        <ListEmpty icon="lucide:flask-conical" title="No eval runs yet">
+        <ListEmpty icon={FlaskConical} title="No eval runs yet">
           Test a model or prompt against a dataset, then compare responses. To
           run from code,{' '}
           <a
@@ -419,7 +425,7 @@ function EvalRunsPageContent() {
         </ListEmpty>
       ) : filteredRuns.length === 0 ? (
         <ListEmpty
-          icon="lucide:search"
+          icon={SearchIcon}
           title="No runs match"
           action={
             <Button

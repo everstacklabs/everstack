@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import {
+  ListChecks,
+  CircleAlert,
   ArrowRight,
   ChevronLeft,
   ChevronRight,
@@ -72,7 +74,7 @@ function QueuePage() {
         <SkelRows count={5} label="Loading queue" />
       ) : (
         <ListEmpty
-          icon="lucide:list-checks"
+          icon={ListChecks}
           title="Could not open this queue"
           action={
             <Button variant="outline" onClick={() => void query.refetch()}>
@@ -202,7 +204,7 @@ function QueueDetail({ queue }: { queue: AnnotationQueue }) {
         <SkelRows count={5} label="Loading examples" />
       ) : items.isError ? (
         <ListEmpty
-          icon="lucide:circle-alert"
+          icon={CircleAlert}
           title="Could not load examples"
           action={
             <Button variant="outline" onClick={() => void items.refetch()}>
@@ -214,7 +216,7 @@ function QueueDetail({ queue }: { queue: AnnotationQueue }) {
         </ListEmpty>
       ) : !rows.length ? (
         <ListEmpty
-          icon="lucide:list-checks"
+          icon={ListChecks}
           title={
             count ? 'No examples in this view' : 'No examples to review yet'
           }

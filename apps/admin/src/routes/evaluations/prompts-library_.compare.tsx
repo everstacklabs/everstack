@@ -4,7 +4,7 @@ import { createFileRoute, Link } from '@tanstack/react-router'
 import { z } from 'zod'
 import { ui } from '@everstack/ui'
 import { SkelBlock, SkelRows } from '@everstack/ui/rows'
-import { ArrowLeftRight } from 'lucide-react'
+import { FileText, GitCompare, GitBranch, ArrowLeftRight } from 'lucide-react'
 import { cn } from '@everstack/utils/functions/cn'
 import { FeatureKey } from '@/config/features'
 import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
@@ -167,14 +167,11 @@ function PromptCompareContent() {
       </div>
 
       {promptsError || leftError || rightError ? (
-        <ListEmpty icon="lucide:file-text" title="Couldn’t load the versions">
+        <ListEmpty icon={FileText} title="Couldn’t load the versions">
           {(promptsError ?? leftError ?? rightError)?.message}
         </ListEmpty>
       ) : !both ? (
-        <ListEmpty
-          icon="lucide:git-compare"
-          title="Pick a prompt version on each side"
-        >
+        <ListEmpty icon={GitCompare} title="Pick a prompt version on each side">
           See the messages side by side with a word diff, and how the config
           changed.
         </ListEmpty>
@@ -202,7 +199,7 @@ function PromptCompareContent() {
           </Section>
         </div>
       ) : !left || !right ? (
-        <ListEmpty icon="lucide:git-branch" title="Version unavailable">
+        <ListEmpty icon={GitBranch} title="Version unavailable">
           Choose an available version on each side.
         </ListEmpty>
       ) : (

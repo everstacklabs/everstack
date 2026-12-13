@@ -1,3 +1,5 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { Bot } from 'lucide-react'
 import { AgentCardBlock } from './agent-card-block'
 
 interface AgentListBlockProps {
@@ -10,9 +12,9 @@ export function AgentListBlock({ data }: AgentListBlockProps) {
 
   if (agents.length === 0) {
     return (
-      <div className="my-2 rounded-lg border border-brand-main-600 bg-brand-main-800/60 p-4 text-center">
-        <p className="text-sm text-white/50 light:text-black/50">No agents found.</p>
-      </div>
+      <ListEmpty compact icon={Bot} title="No agents found">
+        Try a different name or create an agent.
+      </ListEmpty>
     )
   }
 

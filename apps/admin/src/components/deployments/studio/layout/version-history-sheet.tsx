@@ -1,3 +1,4 @@
+import { TriangleAlert, Clock } from 'lucide-react'
 import { useCallback, useState } from 'react'
 import { Icon } from '@iconify/react'
 import { ui } from '@everstack/ui'
@@ -229,13 +230,13 @@ export function VersionHistorySheet({ open, onOpenChange }: VersionHistorySheetP
                     )}
 
                     {!isLoading && error && (
-                        <ListEmpty icon="lucide:triangle-alert" title="Could not load version history">
+                        <ListEmpty icon={TriangleAlert} title="Could not load version history">
                             {error.message}
                         </ListEmpty>
                     )}
 
                     {!isLoading && !error && sortedVersions.length === 0 && (
-                        <ListEmpty icon="lucide:clock" title="No version history yet">
+                        <ListEmpty icon={Clock} title="No version history yet">
                             Changes appear here after saving.
                         </ListEmpty>
                     )}

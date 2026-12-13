@@ -4,6 +4,8 @@
  * chat, then one 32px row per chat with its age, which turns into a menu on
  * hover.
  */
+import { MessageSquare, Plus } from 'lucide-react'
+import { ListEmpty } from '../shell/list-empty'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { Iconify } from '@everstack/ui/icons'
@@ -23,7 +25,7 @@ const PLATFORM_SESSIONS_KEY = ['platform-sessions']
 
 /** The label's trailing control: the same 20px box as Your stack's +. */
 const LABEL_BUTTON =
-  '-my-1 grid size-5 place-items-center rounded text-brand-main-400 outline-none hover:bg-[var(--es-hover)] hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-brand-secondary-500/50'
+  '-my-1 grid size-5 place-items-center rounded text-brand-main-400 outline-none hover:bg-[var(--es-hover)] hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]'
 
 export function ChatSessionsList() {
   const navigate = useNavigate()
@@ -44,7 +46,7 @@ export function ChatSessionsList() {
     staleTime: Infinity,
   })
 
-  const { data: sessionsResp, isLoading } = useQuery({
+  const { data: sessionsResp, isLoading, isError, isSuccess, refetch } = useQuery({
     queryKey: [...PLATFORM_SESSIONS_KEY, platformAgent?.id],
     queryFn: async () => {
       if (!platformAgent?.id) throw new Error('No platform agent')
@@ -80,7 +82,7 @@ export function ChatSessionsList() {
             title="New chat"
             className={LABEL_BUTTON}
           >
-            <Iconify.Icon icon="lucide:plus" className="size-3.5" />
+            <Plus aria-hidden className="size-3.5" />
           </button>
         }
       >
@@ -95,8 +97,15 @@ export function ChatSessionsList() {
             </div>
           ))}
 
-        {!isLoading && sessions.length === 0 && (
-          <p className="px-2 py-1.5 text-xs text-brand-main-500">No chats yet</p>
+        {isError && sessions.length === 0 && (
+          <button type="button" className="px-2 py-1.5 text-xs text-brand-main-400" onClick={() => void refetch()}>
+            Couldn’t load chats. Try again
+          </button>
+        )}
+        {isSuccess && sessions.length === 0 && (
+          <ListEmpty compact icon={MessageSquare} title="No chats yet">
+            Your conversations will appear here.
+          </ListEmpty>
         )}
 
         {sessions.map((session) => {
@@ -147,7 +156,7 @@ function ChatMenu({ sessionId }: { sessionId: string }) {
         <button
           type="button"
           aria-label="Chat actions"
-          className="absolute right-1.5 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded text-brand-main-400 pointer-events-none opacity-0 outline-none transition-opacity [@media(hover:none)]:hidden hover:bg-[var(--es-hover)] hover:text-brand-main-50 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-brand-secondary-500/50 group-hover/chat:pointer-events-auto group-hover/chat:opacity-100 group-has-[:focus-visible]/chat:pointer-events-auto group-has-[:focus-visible]/chat:opacity-100 data-[state=open]:pointer-events-auto data-[state=open]:bg-[var(--es-hover)] data-[state=open]:opacity-100"
+          className="absolute right-1.5 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded text-brand-main-400 pointer-events-none opacity-0 outline-none transition-opacity [@media(hover:none)]:hidden hover:bg-[var(--es-hover)] hover:text-brand-main-50 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] group-hover/chat:pointer-events-auto group-hover/chat:opacity-100 group-has-[:focus-visible]/chat:pointer-events-auto group-has-[:focus-visible]/chat:opacity-100 data-[state=open]:pointer-events-auto data-[state=open]:bg-[var(--es-hover)] data-[state=open]:opacity-100"
         >
           <Iconify.Icon icon="lucide:ellipsis" className="size-4" />
         </button>

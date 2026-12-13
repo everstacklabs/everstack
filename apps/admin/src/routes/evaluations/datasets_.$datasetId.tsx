@@ -14,11 +14,17 @@ import {
 import { usePermissions } from '@/hooks/auth'
 import { usePermissionSet } from '@/hooks/authz/use-permission-set'
 import { Button, toast } from '@everstack/ui/components'
-import { SkelRows } from '@everstack/ui/rows'
+import {
+  SkelRows,
+  SlidingTabsList,
+  SlidingTabsTrigger,
+} from '@everstack/ui/rows'
 import { ui } from '@everstack/ui'
 import { ResponsiveTable, type ColumnConfig, type RowAction } from '@/ui/table'
 import { formatTimestamp } from '@everstack/utils/functions/index'
 import {
+  Database,
+  Search as SearchIcon,
   Code2,
   Copy,
   ExternalLink,
@@ -62,12 +68,8 @@ import { type DatasetItem, listDatasetItems } from '@/server/datasets'
 import { FeatureGatedError } from '@/components/ee/feature-gated-error'
 import { replayBlock } from '@/lib/replay-privacy'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
-import {
-  SlidingTabsList,
-  SEGMENTED_LIST_CLASS,
-} from '@/components/layout/shell/sliding-tabs'
 
-const { Tabs, TabsTrigger } = ui
+const { Tabs } = ui
 
 /** The raised card the console's pages use. */
 const CARD = 'es-raised rounded-[10px]'
@@ -309,17 +311,11 @@ function EmptyDatasetDropzone({ onFile }: { onFile: (file: File) => void }) {
                 setSelectedSdk(value as SdkExample['id'])
               }
             >
-              <SlidingTabsList
-                className={`${SEGMENTED_LIST_CLASS} grid w-full grid-cols-3`}
-              >
+              <SlidingTabsList>
                 {SDK_EXAMPLES.map((example) => (
-                  <TabsTrigger
-                    key={example.id}
-                    value={example.id}
-                    className="py-1 text-xs transition-colors"
-                  >
+                  <SlidingTabsTrigger key={example.id} value={example.id}>
                     {example.label}
-                  </TabsTrigger>
+                  </SlidingTabsTrigger>
                 ))}
               </SlidingTabsList>
             </Tabs>
@@ -639,7 +635,7 @@ function DatasetDetailPageContent() {
           onRetry={details.refetch}
         />
       ) : !dataset ? (
-        <ListEmpty icon="heroicons:circle-stack" title="Dataset not found">
+        <ListEmpty icon={Database} title="Dataset not found">
           This dataset is unavailable.
         </ListEmpty>
       ) : (
@@ -734,7 +730,7 @@ function DatasetDetailPageContent() {
           )}
           {version && !versions.isPending && !pinned ? (
             <ListEmpty
-              icon="lucide:history"
+              icon={History}
               title="Version unavailable"
               action={
                 <Button variant="outline" onClick={() => changeVersion('')}>
@@ -753,7 +749,7 @@ function DatasetDetailPageContent() {
             />
           ) : !total && term ? (
             <ListEmpty
-              icon="lucide:search"
+              icon={SearchIcon}
               title="No matching examples"
               action={
                 <Button variant="outline" onClick={() => setQuery('')}>
@@ -766,10 +762,7 @@ function DatasetDetailPageContent() {
               onFile={(file) => setDraft({ tab: 'file', file })}
             />
           ) : !total ? (
-            <ListEmpty
-              icon="heroicons:circle-stack"
-              title="No examples in this dataset"
-            />
+            <ListEmpty icon={Database} title="No examples in this dataset" />
           ) : (
             <div className="flex min-h-0 flex-1 flex-col" {...replayBlock}>
               <ResponsiveTable

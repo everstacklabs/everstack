@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"hash/maphash"
 	"io"
+	"maps"
 	"net"
 	"path/filepath"
 	"sort"
@@ -306,6 +307,12 @@ func (b *FirecrackerBackend) create(ctx context.Context, id string, config sandb
 	if err := validateVMID(id); err != nil {
 		return nil, err
 	}
+	tailnetKey := ""
+	if cloudEgressMode(config.NetworkMode) && config.EnvVars[sandbox.TailscaleKeyEnv] != "" {
+		tailnetKey = config.EnvVars[sandbox.TailscaleKeyEnv]
+		config.EnvVars = maps.Clone(config.EnvVars)
+		delete(config.EnvVars, sandbox.TailscaleKeyEnv)
+	}
 	b.mu.Lock()
 
 	// A gateway may have lost the original create response. The allocation ID
@@ -346,6 +353,18 @@ func (b *FirecrackerBackend) create(ctx context.Context, id string, config sandb
 	if err != nil {
 		b.mu.Unlock()
 		return nil, fmt.Errorf("failed to create VM: %w", err)
+	}
+
+	if tailnetKey != "" {
+		// The allocation lock serializes this ID. Other sandboxes should
+		// continue to make progress while the customer's tailnet responds.
+		b.mu.Unlock()
+		err := joinGuestTailnet(ctx, vm, id, tailnetKey)
+		if err != nil {
+			b.pool.Release(context.Background(), vm)
+			return nil, err
+		}
+		b.mu.Lock()
 	}
 
 	b.vms[id] = vm

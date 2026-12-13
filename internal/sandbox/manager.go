@@ -21,6 +21,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/github"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/sandbox/snapshot"
+	"github.com/everstacklabs/everstack/internal/services/encryption"
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 	"github.com/google/uuid"
@@ -53,6 +54,8 @@ var ErrConcurrentSandboxLimit = errors.New("concurrent sandbox limit reached")
 // SandboxManager is a process-level registry mapping sessions to sandbox instances.
 // Analogous to runtime.SessionManager for agents.
 type SandboxManager struct {
+	cloudNetworkAccess CloudNetworkAccess
+	tailnetCipher      *encryption.CredentialCipher
 	backend            Backend
 	globalConfig       GlobalSandboxConfig
 	instances          map[string]*Instance // sessionID → Instance
@@ -145,6 +148,7 @@ type SandboxManager struct {
 	// match the fixed, publicly priced resource tuples. It remains false for
 	// self-hosted runtimes, where customers provide and pay for the compute.
 	managedMachineProfiles atomic.Bool
+	cloudAuditMetadata     atomic.Bool
 
 	// registry is the shared cross-replica metadata store for sandbox
 	// routing/recovery. Writes are best-effort (logged on failure, do
@@ -1970,6 +1974,11 @@ func (m *SandboxManager) createBackendInstance(ctx context.Context, sandboxID st
 	if config.MachineClass != "" && !m.SupportsMachineClass(config.MachineClass) {
 		return nil, fmt.Errorf("%w: machine class %s", ErrUnsupportedBackend, config.MachineClass)
 	}
+	requested := config
+	config, err := m.prepareCloudLaunch(ctx, config)
+	if err != nil {
+		return nil, err
+	}
 	if config.OwnerRunID == "" {
 		config.OwnerRunID = uuid.NewString()
 	}
@@ -1986,7 +1995,11 @@ func (m *SandboxManager) createBackendInstance(ctx context.Context, sandboxID st
 		config.Fork = nil
 		return forker.ForkFilesystem(ctx, spec.SourceID, spec.SourceRunID, sandboxID, config, spec.RequireReflink)
 	}
-	return m.backend.Create(ctx, sandboxID, config)
+	inst, err := m.backend.Create(ctx, sandboxID, config)
+	if m.cloudNetworkAccess != nil {
+		inst = preserveRequestedNetwork(inst, requested)
+	}
+	return inst, err
 }
 
 // removePlaceholder evicts a pending instance from the in-memory maps if it
@@ -2205,16 +2218,24 @@ func (m *SandboxManager) Exec(ctx context.Context, sessionID string, req ExecReq
 	m.mu.RUnlock()
 
 	if !ok {
-		return nil, fmt.Errorf("no sandbox for session %s", sessionID)
+		return nil, fmt.Errorf("no sandbox for session %s: %w", sessionID, ErrSandboxNotRunning)
+	}
+	if req.HistorySource == loghistory.SourceAutomation &&
+		(!instanceBelongsToTenant(inst, req.automationTenant) ||
+			(inst.Config.TenantID == "" && m.SessionUsableByTenant(ctx, sessionID, req.automationTenant) != nil)) {
+		return nil, ErrSessionOwnedElsewhere
 	}
 
-	cmdStr := strings.Join(req.Command, " ")
+	cmdStr := m.execTelemetryCommand(req.Command)
+	if req.HistorySource == loghistory.SourceAutomation {
+		cmdStr = loghistory.RedactString(loghistory.EnvironmentRedactor(inst.Config.EnvVars, req.Env)(cmdStr))
+	}
 	m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventExecStart, "Executing command", map[string]interface{}{"command": cmdStr}, nil, "")
 
 	// Telemetry span for the command execution (traces-module-replan M1-T2).
 	// This is distinct from the operational recordEvent above: the span is a
 	// first-class sandbox observation that nests under the active agent turn.
-	execCtx, span := telemetry.StartSandboxExecSpan(ctx, inst.ID, sandboxExecOp(req.Command))
+	execCtx, span := telemetry.StartSandboxExecSpan(ctx, inst.ID, execProgramName(req.Command))
 	defer span.End()
 	span.SetAttributes(attribute.String(attrs.SandboxCommand, truncateForAttr(cmdStr, maxSandboxCmdAttr)))
 
@@ -2223,16 +2244,17 @@ func (m *SandboxManager) Exec(ctx context.Context, sessionID string, req ExecReq
 	result, err := m.backend.Exec(execCtx, inst.ID, req)
 
 	durationMs := time.Since(start).Milliseconds()
-	m.recordExecHistory(inst, req, cmdStr, start, durationMs, result, err)
+	m.recordExecHistory(inst, req, strings.Join(req.Command, " "), start, durationMs, result, err)
 	if err != nil {
 		span.SetAttributes(attribute.Int64(attrs.SandboxDurationMs, durationMs))
-		telemetry.RecordError(span, err)
+		eventErr := m.execTelemetryError(err)
+		telemetry.RecordError(span, eventErr)
 		// If the container/VM is gone, purge stale in-memory state so the
 		// next ensureSandbox call will create a fresh sandbox.
 		if errors.Is(err, ErrSandboxNotRunning) {
 			m.purgeStaleSandbox(sessionID, inst.ID)
 		}
-		m.recordExecDone(inst, inst.ID, sessionID, inst.Config.TenantID, "Execution failed", map[string]interface{}{"command": cmdStr, "error": err.Error()}, &durationMs, err.Error())
+		m.recordExecDone(inst, inst.ID, sessionID, inst.Config.TenantID, "Execution failed", map[string]interface{}{"command": cmdStr, "error": eventErr.Error()}, &durationMs, eventErr.Error())
 		return nil, err
 	}
 
@@ -3633,8 +3655,6 @@ func (m *SandboxManager) Shell(ctx context.Context, sessionID string, cmd []stri
 		inst = dbInst
 	}
 
-	m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventShellOpen, "Shell session opened", nil, nil, "")
-
 	m.TouchActivity(sessionID, "shell_open")
 	// Every open, not only id-less ones: the console mints its own tab id,
 	// so even the very first shell arrives with one. The guest launches
@@ -3644,6 +3664,7 @@ func (m *SandboxManager) Shell(ctx context.Context, sessionID string, cmd []stri
 	if err != nil {
 		return nil, err
 	}
+	m.observeShell(ctx, inst, sessionID, sess)
 	if isUserSandbox(inst) {
 		onboarding.Mark(ctx, inst.Config.TenantID, onboarding.S3, nil)
 	}
@@ -3666,7 +3687,6 @@ func (m *SandboxManager) ShellBySandboxID(ctx context.Context, sandboxID string,
 	if err != nil {
 		return nil, fmt.Errorf("no sandbox with id %s: %w", sandboxID, err)
 	}
-	m.recordEvent(inst.ID, inst.Config.SessionID, inst.Config.TenantID, EventShellOpen, "Shell session opened (SSH)", nil, nil, "")
 
 	m.TouchActivityBySandboxID(sandboxID, "ssh_shell_open")
 	m.primeCodingAgent(ctx, inst)
@@ -3674,6 +3694,7 @@ func (m *SandboxManager) ShellBySandboxID(ctx context.Context, sandboxID string,
 	if err != nil {
 		return nil, err
 	}
+	m.observeShell(ctx, inst, inst.Config.SessionID, sess)
 	if isUserSandbox(inst) {
 		onboarding.Mark(ctx, inst.Config.TenantID, onboarding.S3, nil)
 	}

@@ -3,6 +3,8 @@ package sandbox
 import "strings"
 
 const (
+	PublicRuntimeIdle        = "idle"
+	PublicRuntimeSleeping    = "sleeping"
 	PublicLifecycleCreating  = "creating"
 	PublicLifecycleRunning   = "running"
 	PublicLifecycleStopping  = "stopping"
@@ -14,6 +16,32 @@ const (
 	PublicLifecycleDeleted   = "deleted"
 	PublicLifecycleFailed    = "failed"
 )
+
+// RuntimeState retains the distinctions lost in the two compatibility
+// vocabularies. A desired state, an old last-use timestamp or a quiet CPU
+// cannot establish that a workspace has finished going to sleep.
+func RuntimeState(lifecycleState string, status Status) string {
+	lifecycle := strings.ToLower(strings.TrimSpace(lifecycleState))
+	current := strings.ToLower(strings.TrimSpace(string(status)))
+	if lifecycle == "" {
+		lifecycle = current
+	}
+	switch lifecycle {
+	case PublicRuntimeSleeping:
+		return PublicRuntimeSleeping
+	case PublicRuntimeIdle:
+		return PublicRuntimeIdle
+	case LifecycleStopped:
+		if current == PublicRuntimeSleeping {
+			return PublicRuntimeSleeping
+		}
+	case LifecycleRunning:
+		if current == PublicRuntimeIdle {
+			return PublicRuntimeIdle
+		}
+	}
+	return PublicLifecycleState(lifecycle, status)
+}
 
 // PublicLifecycleState maps internal manager/reconciler states to the public
 // Daytona-style lifecycle vocabulary used by APIs and UI.

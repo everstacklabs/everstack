@@ -1,3 +1,5 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { History, ListChecks, Text } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { create } from 'zustand'
 import { replayMask } from '@/lib/replay-privacy'
@@ -258,7 +260,7 @@ export function ExternalRuns({
       )}
       {(remotes.length > 0 || !!runs.data?.length || runs.isError || runs.isLoading) && (
         <div
-          className="grid min-w-0 border-t border-[var(--es-edge)] lg:col-span-2 lg:grid-cols-[minmax(280px,2fr)_3fr]"
+          className={`grid min-w-0 border-t border-[var(--es-edge)] lg:col-span-2 ${runs.data?.length || selectedRun ? 'lg:grid-cols-[minmax(280px,2fr)_3fr]' : ''}`}
           {...replayMask}
         >
           <div className="min-w-0 border-[var(--es-edge)] lg:border-r">
@@ -275,14 +277,16 @@ export function ExternalRuns({
               </p>
             )}
             {!runs.isLoading && !runs.isError && runs.data?.length === 0 && (
-              <p className="p-3 text-xs text-brand-main-400">No runs yet.</p>
+              <ListEmpty compact icon={History} title="No runs">
+                Send a task to a remote agent to see its progress here.
+              </ListEmpty>
             )}
             <div className="max-h-96 overflow-auto">
               {runs.data?.map((item) => (
                 <button
                   key={item.id}
                   type="button"
-                  className={`block w-full border-b border-[var(--es-edge)] px-3 py-3 text-left transition-colors last:border-b-0 hover:bg-[var(--es-hover)] ${selectedRun === item.id ? 'bg-[var(--es-hover)]' : ''}`}
+                  className={`block w-full border-b border-[var(--es-edge)] px-3 py-3 text-left transition-colors last:border-b-0 ${selectedRun === item.id ? 'bg-[var(--es-press)] font-medium text-brand-main-50 shadow-[var(--es-selected-shadow)]' : 'text-brand-main-200 hover:bg-[var(--es-hover)] hover:text-brand-main-50'}`}
                   onClick={() => {
                     setSelectedRun(item.id)
                     action.reset()
@@ -300,9 +304,11 @@ export function ExternalRuns({
               ))}
             </div>
           </div>
-          <div className="min-w-0 border-[var(--es-edge)] p-4 max-lg:border-t" aria-live="polite">
+          <div className="min-w-0 border-[var(--es-edge)] p-4 max-lg:border-t" aria-live="polite" hidden={!runs.data?.length && !selectedRun}>
             {!selectedRun && (
-              <p className="text-sm text-brand-main-400">Select a run to inspect its status and result.</p>
+              <ListEmpty compact icon={ListChecks} title="No run selected">
+                Choose a recent run to see its status and result.
+              </ListEmpty>
             )}
             {detail.isFetching && !run && <p className="text-sm text-brand-main-300">Loading run…</p>}
             {detail.isError && (
@@ -388,7 +394,9 @@ export function ExternalRuns({
                     </pre>
                   </div>
                 ) : (
-                  <p className="mt-4 text-xs text-brand-main-400">No text output received.</p>
+                  <ListEmpty compact icon={Text} title="No text output">
+                    The remote agent returned no text for this run.
+                  </ListEmpty>
                 )}
               </>
             )}

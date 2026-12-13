@@ -1,7 +1,12 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { History } from 'lucide-react'
 import { useEffect } from 'react'
 import { Icon } from '@iconify/react'
 import { useExecutionStore } from '@/stores/execution-store'
 import { useStudioStore } from '@/stores/studio-store'
+import { ui } from '@everstack/ui'
+
+const { Button } = ui
 
 function formatTimestamp(unixMs: bigint | number): string {
     const ms = typeof unixMs === 'bigint' ? Number(unixMs) : unixMs
@@ -68,16 +73,9 @@ export function ExecutionHistory() {
 
     if (executions.length === 0) {
         return (
-            <div className="flex flex-col items-center justify-center py-12">
-                <div className="relative mb-5">
-                    <div className="absolute inset-0 bg-brand-secondary-500/15 rounded-full blur-lg" />
-                    <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-3">
-                        <Icon icon="lucide:history" className="size-6 text-brand-secondary-400" />
-                    </div>
-                </div>
-                <h3 className="text-sm font-medium text-white light:text-brand-main-50 mb-1">No executions yet</h3>
-                <p className="text-xs text-white/40 light:text-black/40">Execute the workflow to see history here</p>
-            </div>
+            <ListEmpty compact icon={History} title="No executions">
+                Run this workflow to see its execution history.
+            </ListEmpty>
         )
     }
 

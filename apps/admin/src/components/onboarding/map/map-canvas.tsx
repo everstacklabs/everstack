@@ -58,14 +58,14 @@ export interface Coach {
 const box = (r: Rect, h = r.h): CSSProperties => ({ left: r.x, top: r.y, width: r.w, height: h })
 
 const NODE =
-  'absolute rounded-xl text-left outline-none transition-[box-shadow,background-color,opacity] duration-300 ease-out-strong focus-visible:ring-2 focus-visible:ring-brand-secondary-500/60'
+  'absolute rounded-xl text-left outline-none transition-[box-shadow,background-color,opacity] duration-300 ease-out-strong focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]'
 // Nodes wear the neutral button's face. The control tint is see-through in
 // dark, and wires run under the nodes, so it is painted over the page colour.
 const NODE_SOLID =
   'bg-brand-main-900 bg-[image:linear-gradient(var(--es-control-bg),var(--es-control-bg))] shadow-[var(--es-shadow-button)] hover:bg-[image:linear-gradient(var(--es-hover),var(--es-hover)),linear-gradient(var(--es-control-bg),var(--es-control-bg))]'
 // Not connected yet: a dashed outline, still opaque so no wire shows through.
 const NODE_GHOST =
-  'bg-brand-main-900 outline-dashed outline-[1.5px] -outline-offset-[1.5px] outline-[var(--es-edge-strong)] hover:outline-brand-secondary-500'
+  'bg-brand-main-900 outline-dashed outline-[1.5px] -outline-offset-[1.5px] outline-[var(--es-edge-strong)] hover:outline-brand-main-300'
 
 // The first-visit intro: when each piece arrives, in ms. Callers first, then
 // the gateway, the providers it reaches, what hangs below it, the wires
@@ -176,11 +176,11 @@ function Hot({
       style={{ left: rect.x, top: rect.y, height: rect.h, width: rect.w || undefined, ...delay(intro) }}
       className={cn(
         intro !== undefined && 'ob-pop',
-        'absolute inline-flex items-center gap-1.5 whitespace-nowrap rounded-full pl-1 pr-2.5 text-xs font-medium outline-none transition-[background-color,color,box-shadow,transform] duration-200 ease-out-strong active:scale-[0.97] focus-visible:ring-2 focus-visible:ring-brand-secondary-500/60 motion-reduce:active:scale-100',
+        'absolute inline-flex items-center gap-1.5 whitespace-nowrap rounded-full pl-1 pr-2.5 text-xs font-medium outline-none transition-[background-color,color,box-shadow,transform] duration-200 ease-out-strong active:scale-[0.97] focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] motion-reduce:active:scale-100',
         selected
-          ? 'bg-brand-main-50 text-brand-main-950'
-          : // The control tint is see-through in dark, and wires run under these pills: paint it over the page colour.
-            'bg-brand-main-900 bg-[image:linear-gradient(var(--es-control-bg),var(--es-control-bg))] text-brand-main-50 shadow-[var(--es-shadow-control)] hover:bg-[image:linear-gradient(var(--es-hover),var(--es-hover))]',
+          ? 'bg-brand-main-900 bg-[image:linear-gradient(var(--es-press),var(--es-press))] text-brand-main-50 shadow-[var(--es-selected-shadow)]'
+          : // Paint the translucent tint over the page colour to cover the wires.
+            'bg-brand-main-900 bg-[image:linear-gradient(var(--es-control-bg),var(--es-control-bg))] text-brand-main-200 shadow-[var(--es-shadow-control)] hover:bg-[image:linear-gradient(var(--es-hover),var(--es-hover))] hover:text-brand-main-50',
       )}
     >
       <span
@@ -188,14 +188,13 @@ function Hot({
           'grid size-5 shrink-0 place-items-center rounded-full text-[11px] font-semibold',
           done
             ? 'bg-[var(--es-ok)] text-brand-main-950'
-            : selected
-              ? 'bg-brand-main-950 text-brand-main-50'
-              : 'bg-[var(--es-press)]',
+            : 'bg-[var(--es-press)]',
         )}
       >
         {locked ? <Lock className="size-3" /> : done ? <Check className="size-3" strokeWidth={2.5} /> : index + 1}
       </span>
       <span className="truncate">{track.name}</span>
+      {selected && <Check aria-hidden className="size-3 shrink-0" />}
       <span aria-hidden className="ml-auto flex gap-[3px] pl-1">
         {track.steps.map((id) => (
           <i
@@ -229,7 +228,7 @@ function StartHere({ rect, below, onOpen }: { rect: Rect; below: boolean; onOpen
       data-ob="start-here"
       onClick={onOpen}
       style={{ left: rect.x, top: below ? rect.y + rect.h + 8 : rect.y - 33 }}
-      className="ob-start absolute z-10 inline-flex h-6 items-center whitespace-nowrap rounded-full bg-brand-main-50 px-2.5 text-xs font-semibold text-brand-main-950 shadow-[var(--es-shadow-floating)] outline-none focus-visible:ring-2 focus-visible:ring-brand-secondary-500/60"
+      className="ob-start absolute z-10 inline-flex h-6 items-center whitespace-nowrap rounded-full bg-brand-main-50 px-2.5 text-xs font-semibold text-brand-main-950 shadow-[var(--es-shadow-floating)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]"
     >
       Start here
       <span
@@ -282,6 +281,7 @@ export function MapCanvas({
   const D = (id: string) => lit.has(id)
   const connected = D(AGENT_CONNECTED)
   const showAgentNode = connected || D('r1') || D('r2')
+  const app = tall && !showAgentNode ? { ...layout.app, x: 0, w: layout.width } : layout.app
   const modelCalls = D('r1') || D('r2') || D('a2')
   const sandOpen = D('s1')
   const sandH = sandOpen ? layout.sandOpenH : layout.sand.h
@@ -291,7 +291,7 @@ export function MapCanvas({
     if (!coach) return null
     const t = coach.target
     if (t === 'n-cc') return layout.cc
-    if (t === 'n-app') return layout.app
+    if (t === 'n-app') return app
     if (t === 'n-gw') return layout.gw
     if (t === 'n-sand') return { ...layout.sand, h: sandH }
     if (t === 'n-agent') return layout.agent
@@ -373,7 +373,7 @@ export function MapCanvas({
         type="button"
         data-ob="n-app"
         onClick={() => onOpen('route')}
-        style={{ ...box(layout.app), ...delay(at(INTRO.app)) }}
+        style={{ ...box(app), ...delay(at(INTRO.app)) }}
         className={cn(enter, NODE, NODE_SOLID, tall ? 'px-3 py-2' : 'p-3.5')}
       >
         <span className="flex items-center gap-2 font-semibold">
@@ -386,7 +386,9 @@ export function MapCanvas({
           )}
         </span>
         <span className={cn('block truncate text-xs text-brand-main-400', tall ? 'mt-0.5' : 'mt-1.5')}>
-          {D('r2') ? 'Calling through your gateway' : 'Calls a model today, or will'}
+          {tall && showAgentNode
+            ? D('r2') ? 'Using the gateway' : 'Calls a model'
+            : D('r2') ? 'Calling through your gateway' : 'Calls a model today, or will'}
         </span>
         {!tall && (
           <span className="mt-2 block truncate rounded-md bg-brand-main-800 px-2 py-1 font-mono text-xs text-brand-main-100">
@@ -485,7 +487,7 @@ export function MapCanvas({
               : 'ready\n$ '}
           </span>
         ) : (
-          <span className="mt-1 block truncate text-xs text-brand-main-400">A Linux machine in seconds</span>
+          <span className="mt-1 block truncate text-xs text-brand-main-400">{tall ? 'A Linux machine' : 'A Linux machine in seconds'}</span>
         )}
       </button>
 

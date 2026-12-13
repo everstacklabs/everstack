@@ -13,7 +13,19 @@ import { copyToClipboard } from '@everstack/utils/functions/clipboard'
 import { formatRelativeTime, formatTimestamp } from '@everstack/utils/functions/datetime'
 import { lazy, Suspense, startTransition, useState, useRef, useEffect, useMemo } from 'react'
 import type { ReactNode } from 'react'
-import { GitBranch, Layers, Zap, User, Hash, Database, Brain } from 'lucide-react'
+import {
+  GitBranch,
+  Layers,
+  Zap,
+  User,
+  Hash,
+  Database,
+  Brain,
+  SearchX,
+  ListTree,
+  Radio,
+  CircleAlert,
+} from 'lucide-react'
 import { Route } from '@/routes/observability/traces'
 import { TIME_RANGE_LABELS } from '@/lib/time-ranges'
 import type { TimeRangePreset } from '@/stores/logs-store'
@@ -62,7 +74,7 @@ function SearchEmptyState({
     const rangeLabel = TIME_RANGE_LABELS[currentRange as TimeRangePreset] ?? 'this range'
     return (
         <ListEmpty
-            icon='tabler:search-off'
+            icon={SearchX}
             title={`No matches in ${rangeLabel.replace('Last ', 'the last ')}`}
             action={
                 wider.length > 0 ? (
@@ -757,6 +769,7 @@ export const TracesTable = ({
         },
         {
             id: 'trace_name',
+            mobilePrimary: true,
             header: 'Trace Name',
             width: 190,
             minWidth: 120,
@@ -1394,7 +1407,7 @@ export const TracesTable = ({
                 rowClassName={(trace) => cn(
                     'transition-colors',
                     trace.traceId === selectedTraceId
-                        ? 'bg-brand-secondary-500/20'
+                        ? 'bg-[var(--es-press)]'
                         : 'hover:bg-brand-main-700/30',
                 )}
                 rowRefs={rowRefs}
@@ -1406,13 +1419,13 @@ export const TracesTable = ({
                     error ? (
                         <ListError title="Couldn't load traces" error={error} onRetry={onRetry} />
                     ) : hasInstanceData === false && pageTraces.length === 0 && !isLoading ? (
-                        <ListEmpty icon='lucide:list-tree' title='No traces yet'>
+                        <ListEmpty icon={ListTree} title='No traces yet'>
                             Configure an API key in the gateway settings and send a request through the gateway. Its
                             trace appears here as it arrives.
                         </ListEmpty>
                     ) : pageTraces.length === 0 ? (
                         isLiveMode ? (
-                            <ListEmpty icon='lucide:radio' title='Listening for traces'>
+                            <ListEmpty icon={Radio} title='Listening for traces'>
                                 New traces appear here as they arrive.
                             </ListEmpty>
                         ) : hasActiveFilters ? (
@@ -1432,7 +1445,7 @@ export const TracesTable = ({
                                 }
                             />
                         ) : (
-                            <ListEmpty icon='tabler:search-off' title='No traces in this time range'>
+                            <ListEmpty icon={SearchX} title='No traces in this time range'>
                                 Widen the range to look further back.
                             </ListEmpty>
                         )
@@ -1474,7 +1487,7 @@ export const TracesTable = ({
                             <TraceSheetOpeningState />
                         )
                     ) : selectedTraceId ? (
-                        <ListEmpty icon='tabler:alert-circle' title='Trace not found'>
+                        <ListEmpty icon={CircleAlert} title='Trace not found'>
                             Trace ID: <span className='font-mono'>{selectedTraceId}</span>
                         </ListEmpty>
                     ) : null}

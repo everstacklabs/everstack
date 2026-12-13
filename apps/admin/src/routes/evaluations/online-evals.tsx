@@ -7,7 +7,15 @@ import { Button, toast } from '@everstack/ui/components'
 import { ui } from '@everstack/ui'
 import { RelativeTime } from '@everstack/admin-core'
 import { SkelRows } from '@everstack/ui/rows'
-import { ChevronRight, Pause, Pencil, Play, Radio, Trash2 } from 'lucide-react'
+import {
+  Search as SearchIcon,
+  ChevronRight,
+  Pause,
+  Pencil,
+  Play,
+  Radio,
+  Trash2,
+} from 'lucide-react'
 import { FeatureKey } from '@/config/features'
 import { FeatureGatedError } from '@/components/ee/feature-gated-error'
 import { usePermissions } from '@/hooks/auth'
@@ -124,7 +132,7 @@ function LiveTraffic() {
           <EvaluationViews view="live" />
         </PageToolbar>
         <ListEmpty
-          icon="lucide:radio"
+          icon={Radio}
           title="Live rule unavailable"
           action={
             <Link to="/evaluations/online-evals" search={{}} className={link}>
@@ -217,7 +225,7 @@ function RuleList({
         />
       ) : !all.length ? (
         <ListEmpty
-          icon="lucide:radio"
+          icon={Radio}
           title="Score live traffic"
           action={
             create && (
@@ -333,7 +341,7 @@ function RuleList({
               </>
             ) : (
               <ListEmpty
-                icon="lucide:search"
+                icon={SearchIcon}
                 title="No matching rules"
                 action={
                   <button

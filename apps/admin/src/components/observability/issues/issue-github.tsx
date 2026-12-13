@@ -1,9 +1,10 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link } from '@tanstack/react-router'
 import { ui } from '@everstack/ui'
 import { Iconify } from '@everstack/ui/icons'
 import { toast } from '@everstack/ui/components'
-import { Lock, Globe, X, ExternalLink, RefreshCw } from 'lucide-react'
+import { Lock, Globe, X, ExternalLink, RefreshCw, Link2, SearchX, FolderGit2 } from 'lucide-react'
 import { cn } from '@everstack/utils/functions/cn'
 import type { GitHubIssueInstallation, GitHubIssueRepository, GitHubLink } from '@everstack/proto/everstack/issues/v1/issues_pb'
 import { evaluationInputClass, evaluationTextareaClass } from '@/components/evaluations/evaluation-form'
@@ -294,7 +295,9 @@ export function IssueGitHubPanel({ fingerprint, links }: { fingerprint: string; 
           ))}
         </ul>
       ) : (
-        state?.kind === 'ready' && <p className="text-[13px] text-brand-main-450">No linked GitHub issues yet.</p>
+        state?.kind === 'ready' && <ListEmpty compact icon={Link2} title="No linked GitHub issues">
+          Linked issues and pull requests appear here.
+        </ListEmpty>
       )}
       {state?.kind === 'ready' && creating && (
         <CreateGitHubIssueDialog
@@ -347,7 +350,7 @@ function RepoList({
                 className={cn(
                   'flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs',
                   active
-                    ? 'bg-brand-secondary-600/20 text-brand-secondary-200 light:text-brand-secondary-700'
+                    ? 'bg-[var(--es-press)] text-brand-main-50'
                     : 'text-white/75 hover:bg-brand-main-800/60 light:text-black/75',
                 )}
               >
@@ -364,7 +367,11 @@ function RepoList({
             </li>
           )
         })}
-        {shown.length === 0 && <li className="px-3 py-2 text-xs text-white/40 light:text-black/40">No repositories match.</li>}
+        {shown.length === 0 && <li className="px-3 py-2 text-xs text-white/40 light:text-black/40">
+          <ListEmpty compact icon={SearchX} title="No matching repositories">
+          Try a different repository name.
+        </ListEmpty>
+        </li>}
       </ul>
     </div>
   )
@@ -483,7 +490,9 @@ export function CreateGitHubIssueDialog({
             {repos.isPending && <div className="h-24 animate-pulse rounded-md bg-brand-main-800/40" />}
             {repos.isError && <p className="text-xs text-danger">Could not list the repositories. Close and try again.</p>}
             {repos.data && repos.data.repositories.length === 0 && (
-              <p className={MUTED}>This installation has no repositories selected. Add one to the installation on GitHub.</p>
+              <ListEmpty compact icon={FolderGit2} title="No repositories selected">
+                Add a repository to the installation on GitHub.
+              </ListEmpty>
             )}
             {repos.data && repos.data.repositories.length > 0 && (
               <RepoList

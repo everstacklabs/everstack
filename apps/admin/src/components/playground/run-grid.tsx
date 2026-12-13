@@ -1,3 +1,4 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { structToText } from '@/lib/evaluation-template'
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -5,7 +6,7 @@ import { Link } from '@tanstack/react-router'
 import { ui } from '@everstack/ui'
 import {
   Activity,
-  AlertTriangle,
+  CircleCheck,
   BarChart3,
   ChevronLeft,
   ChevronRight,
@@ -193,7 +194,7 @@ export function RunGrid() {
               onClick={() => setView(id)}
               className={`inline-flex items-center gap-1.5 rounded px-2 py-1 text-xs transition-colors ${
                 view === id
-                  ? 'bg-brand-secondary-500/10 text-brand-secondary-200 ring-1 ring-brand-secondary-500/25'
+                  ? 'bg-[var(--es-press)] text-brand-main-50 shadow-[var(--es-selected-shadow)]'
                   : 'text-brand-main-300 hover:bg-brand-main-800/70 hover:text-brand-main-50'
               }`}
             >
@@ -216,7 +217,7 @@ export function RunGrid() {
               addRow()
               setView('grid')
             }}
-            className="inline-flex items-center gap-1 rounded border border-brand-main-700 bg-brand-main-950/20 px-2 py-1 text-xs text-brand-main-200 transition-colors hover:border-brand-secondary-500/60 hover:text-brand-main-50"
+            className="inline-flex items-center gap-1 rounded border border-brand-main-700 bg-brand-main-950/20 px-2 py-1 text-xs text-brand-main-200 transition-colors hover:border-[var(--es-edge-strong)] hover:text-brand-main-50"
           >
             <Plus className="h-3 w-3" />
             Add row
@@ -352,7 +353,7 @@ function DatasetMenu() {
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          className="inline-flex items-center gap-1.5 rounded border border-brand-main-700 bg-brand-main-950/20 px-2 py-1 text-xs text-brand-main-200 transition-colors hover:border-brand-secondary-500/60 hover:text-brand-main-50"
+          className="inline-flex items-center gap-1.5 rounded border border-brand-main-700 bg-brand-main-950/20 px-2 py-1 text-xs text-brand-main-200 transition-colors hover:border-[var(--es-edge-strong)] hover:text-brand-main-50"
         >
           <Database className="h-3.5 w-3.5" />
           {pendingId ? 'Loading…' : (datasetName ?? 'Attach dataset')}
@@ -360,9 +361,9 @@ function DatasetMenu() {
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-60">
         {(datasets ?? []).length === 0 ? (
-          <div className="px-2 py-2 text-xs text-brand-main-300">
-            No datasets yet
-          </div>
+          <ListEmpty compact icon={Database} title="No datasets">
+            Create a dataset to attach examples here.
+          </ListEmpty>
         ) : (
           (datasets ?? []).map((dataset) => (
             <DropdownMenuItem
@@ -402,22 +403,23 @@ function DatasetMenu() {
 
 function EmptyDataset({ onAdd }: { onAdd: () => void }) {
   return (
-    <div className="flex min-h-0 flex-1 overflow-auto p-5">
-      <div className="m-auto max-w-sm text-center">
-        <Table2 className="mx-auto mb-4 size-7 text-brand-secondary-300" />
-        <h2 className="text-lg font-medium">Test more than one input</h2>
-        <p className="mt-2 text-sm leading-relaxed text-brand-main-100">
-          Add an input and an optional expected answer per row, or attach a
-          dataset above.
-        </p>
-        <button
-          onClick={onAdd}
-          className="mt-5 inline-flex items-center gap-2 rounded-lg border border-brand-main-600 px-3 py-2 text-sm hover:bg-brand-main-800"
-        >
-          <Plus className="size-4" />
-          Add first case
-        </button>
-      </div>
+    <div className="flex min-h-0 flex-1 items-center overflow-auto p-5">
+      <ListEmpty
+        icon={Database}
+        title="Test more than one input"
+        action={
+          <button
+            type="button"
+            onClick={onAdd}
+            className="inline-flex items-center gap-2 rounded-md border border-[var(--es-edge-strong)] px-3 py-2 text-sm hover:bg-[var(--es-hover)]"
+          >
+            <Plus className="size-4" /> Add first case
+          </button>
+        }
+      >
+        Add an input and an optional expected answer per row, or attach a
+        dataset above.
+      </ListEmpty>
     </div>
   )
 }
@@ -517,7 +519,7 @@ function SummaryView({
                 >
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-2">
-                      <span className="text-xs font-semibold text-brand-secondary-300">
+                      <span className="text-xs font-semibold text-brand-main-50">
                         {taskLabel(index)}
                       </span>
                       <div className="min-w-0">
@@ -563,9 +565,9 @@ function SummaryView({
           Failure stream
         </div>
         {failureEntries.length === 0 ? (
-          <div className="px-4 py-5 text-xs leading-relaxed text-brand-main-100">
-            No failing cells recorded for this run.
-          </div>
+          <ListEmpty compact icon={CircleCheck} title="No failures">
+            There are no failing cells in this run.
+          </ListEmpty>
         ) : (
           <div className="divide-y divide-brand-main-800/70">
             {failureEntries.slice(0, 12).map((entry) => (
@@ -624,9 +626,7 @@ function GridView({
                 key={variant.id}
                 className="min-w-[200px] border-l border-brand-main-800 px-4 py-2 font-medium"
               >
-                <span className="text-brand-secondary-300">
-                  {taskLabel(index)}
-                </span>
+                <span className="text-brand-main-50">{taskLabel(index)}</span>
                 <span className="ml-2 text-brand-main-200">
                   {variant.model || variant.type}
                 </span>
@@ -643,7 +643,7 @@ function GridView({
             >
               <td className="w-[280px] px-4 py-3">
                 <div className="flex items-start gap-2">
-                  <button className="rounded px-1.5 py-1 text-xs tabular-nums text-brand-secondary-300 hover:bg-brand-main-700">
+                  <button className="rounded px-1.5 py-1 text-xs tabular-nums text-brand-main-50 hover:bg-brand-main-700">
                     <span className="sr-only">Inspect row </span>
                     {rowIndex + 1}
                   </button>
@@ -677,12 +677,12 @@ function GridView({
                   placeholder="Expected output (optional)"
                   onClick={(e) => e.stopPropagation()}
                   onChange={(e) => setExpected(row.id, e.target.value)}
-                  className="block w-full resize-y border-t border-brand-main-700 bg-transparent py-2 pl-7 text-xs text-brand-main-50 outline-none placeholder:text-brand-main-200 focus:border-brand-secondary-500"
+                  className="block w-full resize-y border-t border-brand-main-700 bg-transparent py-2 pl-7 text-xs text-brand-main-50 outline-none placeholder:text-brand-main-200 focus:border-[var(--es-edge-strong)]"
                 />
                 <div className="flex items-center gap-3 pl-7 text-xs text-brand-main-100">
                   <button
                     disabled={running || !variants.some(isTaskRunnable)}
-                    className="inline-flex items-center gap-1 hover:text-brand-secondary-300 disabled:opacity-40"
+                    className="inline-flex items-center gap-1 hover:text-brand-main-50 disabled:opacity-40"
                     onClick={(e) => {
                       e.stopPropagation()
                       for (const v of variants.filter(isTaskRunnable))
@@ -694,9 +694,7 @@ function GridView({
                     <Play className="size-3" />
                     Run row
                   </button>
-                  <button className="hover:text-brand-secondary-300">
-                    Details
-                  </button>
+                  <button className="hover:text-brand-main-50">Details</button>
                 </div>
               </td>
               {variants.map((variant) => (
@@ -730,13 +728,11 @@ function FailuresView({
 }) {
   if (failureEntries.length === 0) {
     return (
-      <div className="flex min-h-0 flex-1 items-center justify-center p-8 text-center">
-        <div>
-          <AlertTriangle className="mx-auto mb-3 h-7 w-7 text-white/20" />
-          <div className="text-sm font-medium text-brand-main-100 light:text-brand-main-50">
-            No failures in the current results
-          </div>
-        </div>
+      <div className="flex min-h-0 flex-1 items-center justify-center">
+        <ListEmpty
+          icon={CircleCheck}
+          title="No failures in the current results"
+        />
       </div>
     )
   }
@@ -785,7 +781,7 @@ function FailureItem({
       }`}
     >
       <div className="flex items-center gap-2 text-xs">
-        <span className="font-semibold text-brand-secondary-300">
+        <span className="font-semibold text-brand-main-50">
           {taskLabel(entry.variantIndex)}
         </span>
         <span className="text-brand-main-200">Row {entry.rowIndex + 1}</span>
@@ -808,7 +804,7 @@ function FailureItem({
             correlationId: entry.cell.correlationId,
           })}
           onClick={(event) => event.stopPropagation()}
-          className="mt-2 inline-flex text-xs text-brand-secondary-300 hover:text-brand-secondary-200"
+          className="mt-2 inline-flex text-xs text-brand-main-50 hover:text-brand-main-50"
         >
           View trace
         </Link>
@@ -835,13 +831,11 @@ function DiffView({
 
   if (!base || !compare) {
     return (
-      <div className="flex min-h-0 flex-1 items-center justify-center p-8 text-center">
-        <div className="max-w-sm">
-          <GitCompare className="mx-auto mb-3 h-7 w-7 text-white/20" />
-          <div className="text-sm font-medium text-brand-main-100 light:text-brand-main-50">
-            Add a second task to compare outputs
-          </div>
-        </div>
+      <div className="flex min-h-0 flex-1 items-center justify-center">
+        <ListEmpty
+          icon={GitCompare}
+          title="Add a second task to compare outputs"
+        />
       </div>
     )
   }
@@ -913,7 +907,7 @@ function DiffOutput({ cell }: { cell: CellState }) {
     return <span className="text-xs text-brand-main-100">Queued</span>
   }
   if (cell.status === 'running' || cell.status === 'scoring') {
-    return <span className="text-xs text-brand-secondary-300">Running</span>
+    return <span className="text-xs text-brand-main-50">Running</span>
   }
   if (cell.status === 'error') {
     return <span className="text-xs text-danger">{cell.error ?? 'Error'}</span>
@@ -1016,7 +1010,7 @@ function RowDetailDrawer({
                 : void runRow()
             }
             disabled={!running && !variants.some(isTaskRunnable)}
-            className="inline-flex items-center gap-1.5 rounded border border-brand-secondary-500/50 bg-brand-secondary-500/10 px-2 py-1 text-xs text-brand-secondary-200 transition-colors hover:text-brand-secondary-100 disabled:border-brand-main-800 disabled:bg-transparent disabled:text-brand-main-400"
+            className="inline-flex items-center gap-1.5 rounded border border-[var(--es-selected-border)] bg-[var(--es-press)] px-2 py-1 text-xs text-brand-main-50 transition-colors hover:text-brand-main-50 disabled:border-brand-main-800 disabled:bg-transparent disabled:text-brand-main-400"
           >
             <Play className="h-3.5 w-3.5" />
             {running ? 'Stop' : 'Run row'}
@@ -1077,7 +1071,7 @@ function LayoutMenu({
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          className="ml-2 inline-flex items-center gap-1.5 rounded border border-brand-main-700 bg-brand-main-950/20 px-2 py-1 text-xs text-brand-main-200 transition-colors hover:border-brand-secondary-500/60 hover:text-brand-main-50"
+          className="ml-2 inline-flex items-center gap-1.5 rounded border border-brand-main-700 bg-brand-main-950/20 px-2 py-1 text-xs text-brand-main-200 transition-colors hover:border-[var(--es-edge-strong)] hover:text-brand-main-50"
         >
           <Icon className="h-3.5 w-3.5" />
           {active.label}
@@ -1149,7 +1143,7 @@ function RowEditor({ row, rowIndex }: { row: GridRow; rowIndex: number }) {
                   ...params,
                   trace: row.sourceTraceId,
                 })}
-                className="mt-1 block truncate text-brand-secondary-300 hover:text-brand-secondary-200"
+                className="mt-1 block truncate text-brand-main-50 hover:text-brand-main-50"
               >
                 Source trace {row.sourceTraceId.slice(0, 12)}
               </Link>
@@ -1184,7 +1178,7 @@ function DatasetTextArea({
         rows={rows}
         placeholder={placeholder}
         onChange={(event) => onChange(event.target.value)}
-        className="w-full resize-y rounded border border-brand-main-800 bg-brand-main-900/25 px-2 py-2 text-xs leading-relaxed text-brand-main-100 outline-none placeholder:text-brand-main-400 focus:border-brand-secondary-500/60"
+        className="w-full resize-y rounded border border-brand-main-800 bg-brand-main-900/25 px-2 py-2 text-xs leading-relaxed text-brand-main-100 outline-none placeholder:text-brand-main-400 focus:border-[var(--es-edge-strong)]"
       />
     </label>
   )
@@ -1275,7 +1269,7 @@ function TraceRailItem({
               ...params,
               trace: cell.traceId,
             })}
-            className="shrink-0 text-[10px] text-brand-secondary-300 hover:text-brand-secondary-200"
+            className="shrink-0 text-[10px] text-brand-main-50 hover:text-brand-main-50"
           >
             Open
           </Link>
@@ -1286,11 +1280,15 @@ function TraceRailItem({
       ) : spans.length > 0 ? (
         <MiniTraceWaterfall spans={spans} />
       ) : (
-        <div className="mt-2 text-[10px] leading-relaxed text-brand-main-400">
+        <ListEmpty
+          compact
+          icon={Activity}
+          title={cell.traceId ? 'No spans' : 'No trace'}
+        >
           {cell.traceId
-            ? 'Trace returned no spans yet.'
-            : 'No trace available yet.'}
-        </div>
+            ? 'This trace has no recorded spans.'
+            : 'Run this cell to capture a trace.'}
+        </ListEmpty>
       )}
     </div>
   )
@@ -1339,7 +1337,7 @@ function TaskResultPane({
         </div>
         <button
           type="button"
-          className="p-1 text-brand-main-400 transition-colors hover:text-brand-secondary-300"
+          className="p-1 text-brand-main-400 transition-colors hover:text-brand-main-50"
           title="Run this task for the selected row"
           aria-label="Run task for this row"
           disabled={running || !isTaskRunnable(variant)}
@@ -1396,7 +1394,7 @@ function TracePanel({
                 ...params,
                 trace: cell.traceId,
               })}
-              className="text-[10px] text-brand-secondary-300 hover:text-brand-secondary-200"
+              className="text-[10px] text-brand-main-50 hover:text-brand-main-50"
             >
               Open trace
             </Link>
@@ -1437,11 +1435,15 @@ function TracePanel({
         ) : spans.length > 0 ? (
           <TraceWaterfall spans={spans} compact />
         ) : (
-          <div className="text-xs text-brand-main-100">
+          <ListEmpty
+            compact
+            icon={Activity}
+            title={cell.traceId ? 'No spans' : 'No trace'}
+          >
             {cell.traceId
-              ? 'No spans returned for this trace yet.'
-              : 'No trace available yet.'}
-          </div>
+              ? 'This trace has no recorded spans.'
+              : 'Run this cell to capture a trace.'}
+          </ListEmpty>
         )}
       </section>
     </div>
@@ -1472,11 +1474,15 @@ function TimelinePanel({
       ) : spans.length > 0 ? (
         <TraceWaterfall spans={spans} />
       ) : (
-        <div className="rounded border border-brand-main-800 bg-brand-main-900/20 px-3 py-4 text-xs leading-relaxed text-brand-main-100">
+        <ListEmpty
+          compact
+          icon={Activity}
+          title={cell.traceId ? 'No spans' : 'No trace'}
+        >
           {cell.traceId
-            ? 'No spans returned for this trace yet.'
-            : 'No trace available yet.'}
-        </div>
+            ? 'This trace has no recorded spans.'
+            : 'Run this cell to capture a trace.'}
+        </ListEmpty>
       )}
     </div>
   )
@@ -1500,9 +1506,9 @@ function TraceWaterfall({
   const rows = useMemo(() => buildWaterfallRows(spans), [spans])
   if (rows.length === 0) {
     return (
-      <div className="rounded border border-brand-main-800 bg-brand-main-900/20 px-3 py-4 text-xs text-brand-main-100">
-        No trace spans available.
-      </div>
+      <ListEmpty compact icon={Activity} title="No spans">
+        This trace has no recorded spans.
+      </ListEmpty>
     )
   }
 
@@ -1789,14 +1795,18 @@ function spanWaterfallColors(
 
 function OutputBlock({ cell }: { cell: CellState }) {
   if (cell.status === 'idle') {
-    return <div className="text-xs text-brand-main-100">No output yet.</div>
+    return (
+      <ListEmpty compact icon={FileText} title="No output">
+        Run this cell to see the response.
+      </ListEmpty>
+    )
   }
   if (
     cell.status === 'queued' ||
     cell.status === 'running' ||
     cell.status === 'scoring'
   ) {
-    return <div className="text-xs text-brand-secondary-300">Running</div>
+    return <div className="text-xs text-brand-main-50">Running</div>
   }
   if (cell.status === 'error') {
     return <div className="text-xs text-danger">{cell.error ?? 'Error'}</div>
@@ -1907,7 +1917,7 @@ function CellView({
       <div className="whitespace-pre-wrap text-xs leading-relaxed text-brand-main-100">
         {cell.text}
         {cell.status === 'running' && (
-          <span className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse bg-brand-secondary-400 align-text-bottom" />
+          <span className="ml-0.5 inline-block h-3.5 w-1.5 motion-safe:animate-pulse bg-brand-main-200 align-text-bottom" />
         )}
       </div>
       {cell.status === 'scoring' && (
@@ -1928,7 +1938,7 @@ function CellView({
               correlationId: cell.correlationId,
             })}
             onClick={(event) => event.stopPropagation()}
-            className="text-[10px] text-brand-main-400 hover:text-brand-secondary-300"
+            className="text-[10px] text-brand-main-400 hover:text-brand-main-50"
           >
             View trace
           </Link>
@@ -1958,7 +1968,7 @@ function ScoreMarks({ scores }: { scores: CellState['scores'] }) {
                 : fail
                   ? 'text-danger'
                   : hasPositiveScore({ status: 'done', text: '', scores })
-                    ? 'text-brand-secondary-200'
+                    ? 'text-brand-main-50'
                     : 'text-brand-main-100'
             }
           >

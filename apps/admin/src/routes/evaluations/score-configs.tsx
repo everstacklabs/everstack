@@ -20,7 +20,7 @@ import {
   automatic,
   scoreText,
 } from '@/components/evaluations/outcomes'
-import { Pencil, Trash2, Play } from 'lucide-react'
+import { Hash, Search as SearchIcon, Pencil, Trash2, Play } from 'lucide-react'
 import { usePermissions } from '@/hooks/auth'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
@@ -347,14 +347,14 @@ function ScoreConfigsPageContent() {
           onRetry={refetch}
         />
       ) : allConfigs.length === 0 ? (
-        <ListEmpty icon="mynaui:hash-hexagon" title="No scorers yet">
+        <ListEmpty icon={Hash} title="No scorers yet">
           Check an answer with a built-in rule, ask a model to judge it, or
           define how reviewers should grade it. You can test a draft before
           saving.
         </ListEmpty>
       ) : filteredConfigs.length === 0 ? (
         <ListEmpty
-          icon="lucide:search"
+          icon={SearchIcon}
           title="No scorers match"
           action={
             <Button

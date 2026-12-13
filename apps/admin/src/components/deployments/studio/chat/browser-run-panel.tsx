@@ -1,3 +1,5 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { MousePointerClick } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Icon } from '@iconify/react'
 import { getPresignedDownloadURL } from '@/server/storage'
@@ -207,22 +209,9 @@ export function BrowserRunPanel({ events, tenantId }: BrowserRunPanelProps) {
 
   if (steps.length === 0) {
     return (
-      <div className="flex min-h-[320px] flex-col items-center justify-center p-8 text-center">
-        <div className="flex size-10 items-center justify-center border border-brand-main-600 bg-brand-main-800 rounded">
-          <Icon
-            icon="lucide:mouse-pointer-click"
-            className="size-5 text-brand-secondary-300"
-          />
-        </div>
-        <p className="mt-4 text-sm font-medium text-brand-main-100">
-          No browser run in this execution
-        </p>
-        <p className="mt-1 max-w-sm text-xs leading-5 text-brand-main-400">
-          Enable Computer use on an inline agent, or select an agent with
-          browser automation enabled. Actions and retained snapshots will appear
-          here.
-        </p>
-      </div>
+      <ListEmpty compact icon={MousePointerClick} title="No browser run in this execution">
+        Enable computer use on an inline agent or choose an agent with browser automation.
+      </ListEmpty>
     )
   }
 
@@ -321,18 +310,19 @@ export function BrowserRunPanel({ events, tenantId }: BrowserRunPanelProps) {
                   key={`${step.sequence}-${step.event.type}-${step.event.timestamp ?? 0}`}
                   type="button"
                   disabled={!interactive}
+                  aria-pressed={interactive ? selected : undefined}
                   onClick={() =>
                     step.artifactId && setSelectedArtifactId(step.artifactId)
                   }
-                  className={`grid w-full grid-cols-[2rem_1.25rem_minmax(0,1fr)_3rem] items-center border-b border-brand-main-800 px-2 py-2 text-left transition-colors ${
+                  className={`grid w-full grid-cols-[2rem_1.25rem_minmax(0,1fr)_3rem] items-center border-b border-l-2 border-brand-main-800 px-2 py-2 text-left transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--es-focus)] ${
                     selected
-                      ? 'bg-brand-secondary-500/10'
+                      ? 'border-l-brand-main-200 bg-[var(--es-press)]'
                       : interactive
-                        ? 'hover:bg-brand-main-900'
-                        : ''
+                        ? 'border-l-transparent hover:bg-brand-main-900'
+                        : 'border-l-transparent'
                   }`}
                 >
-                  <span className="font-mono text-[9px] text-brand-main-500">
+                  <span className="font-mono text-[9px] text-brand-main-300">
                     {String(step.sequence).padStart(2, '0')}
                   </span>
                   <span
@@ -340,7 +330,7 @@ export function BrowserRunPanel({ events, tenantId }: BrowserRunPanelProps) {
                       step.kind === 'error'
                         ? 'bg-danger-surface text-danger'
                         : step.kind === 'snapshot'
-                          ? 'bg-brand-secondary-500/10 text-brand-secondary-300'
+                          ? 'bg-[var(--es-press)] text-brand-main-50'
                           : 'bg-brand-main-800 text-brand-main-300'
                     }`}
                   >
@@ -350,11 +340,11 @@ export function BrowserRunPanel({ events, tenantId }: BrowserRunPanelProps) {
                     <span className="block truncate text-[11px] font-medium text-brand-main-100">
                       {step.title}
                     </span>
-                    <span className="mt-0.5 block truncate text-[10px] text-brand-main-400">
+                    <span className="mt-0.5 block truncate text-[10px] text-brand-main-300">
                       {step.detail}
                     </span>
                   </span>
-                  <span className="text-right font-mono text-[9px] text-brand-main-500">
+                  <span className="text-right font-mono text-[9px] text-brand-main-300">
                     {formatElapsed(step.event.timestamp, startedAt)}
                   </span>
                 </button>

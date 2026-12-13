@@ -1,3 +1,4 @@
+import { replayBlock } from '@/lib/replay-privacy'
 import { useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Code, ConnectError } from '@everstack/client'
@@ -151,6 +152,7 @@ export function DataRetentionPage() {
           >
             <span className="text-[13px] text-brand-main-50">{orgOn ? 'On' : 'Off'}</span>
             <a
+              {...replayBlock}
               href={getCloudOrganizationUrl('settings/data-policies', organization?.slug)}
               target="_blank"
               rel="noopener noreferrer"

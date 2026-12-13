@@ -1,7 +1,8 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { automatic } from '@/components/evaluations/outcomes'
 import { Link } from '@tanstack/react-router'
 import { ui } from '@everstack/ui'
-import { Plus, X, Triangle } from 'lucide-react'
+import { Plus, X, Triangle, ClipboardCheck } from 'lucide-react'
 import { useScoreConfigs } from '@/hooks/evaluations/use-score-configs'
 import { usePlaygroundStore } from '@/stores/playground-store'
 
@@ -35,12 +36,12 @@ export function ScorerPicker() {
         <PopoverTrigger asChild>
           <button
             type="button"
-            className="inline-flex items-center gap-1 rounded border border-brand-main-700 bg-brand-main-950/20 px-2 py-1 text-xs text-brand-main-200 transition-colors hover:border-brand-secondary-500/60 hover:text-brand-main-50"
+            className="inline-flex items-center gap-1 rounded border border-brand-main-700 bg-brand-main-950/20 px-2 py-1 text-xs text-brand-main-200 transition-colors hover:border-[var(--es-edge-strong)] hover:text-brand-main-50"
           >
             <Plus className="h-3 w-3" />
             Scorer
             {selected.length > 0 && (
-              <span className="ml-0.5 text-brand-secondary-300">
+              <span className="ml-0.5 text-brand-main-50">
                 {selected.length}
               </span>
             )}
@@ -48,12 +49,18 @@ export function ScorerPicker() {
         </PopoverTrigger>
         <PopoverContent align="end" className="w-64 p-1">
           {all.length === 0 ? (
-            <div className="px-2 py-3 text-center text-xs text-brand-main-300">
-              No automated scorers.{' '}
-              <Link to="/evaluations/score-configs/new" className="underline">
-                Create one
+            <ListEmpty
+              compact
+              icon={ClipboardCheck}
+              title="No automated scorers"
+            >
+              <Link
+                to="/evaluations/score-configs/new"
+                className="underline underline-offset-4"
+              >
+                Create a scorer
               </Link>
-            </div>
+            </ListEmpty>
           ) : (
             <div className="max-h-64 overflow-auto">
               {all.map((c) => (
@@ -65,7 +72,7 @@ export function ScorerPicker() {
                     checked={selectedIds.includes(c.id)}
                     onCheckedChange={() => toggle(c.id)}
                   />
-                  <Triangle className="h-3 w-3 text-brand-secondary-300 shrink-0" />
+                  <Triangle className="h-3 w-3 text-brand-main-50 shrink-0" />
                   <span className="truncate">{c.name}</span>
                 </label>
               ))}
@@ -78,7 +85,7 @@ export function ScorerPicker() {
         <Badge
           key={c.id}
           variant="outline"
-          className="gap-1 border-brand-secondary-500/40 bg-transparent text-brand-secondary-200 text-[11px]"
+          className="gap-1 border-[var(--es-selected-border)] bg-transparent text-brand-main-50 text-[11px]"
         >
           {c.name}
           <button

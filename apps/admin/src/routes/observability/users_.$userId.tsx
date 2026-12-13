@@ -1,3 +1,4 @@
+import { TriangleAlert, SearchX } from 'lucide-react'
 import { createFileRoute } from '@tanstack/react-router'
 import { useTraceUser } from '@/hooks/observability/use-users'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
@@ -38,11 +39,11 @@ function UserDetailPage() {
             <div className="flex h-full w-full flex-col">
                 {header}
                 {error ? (
-                    <ListEmpty icon="lucide:triangle-alert" title="Could not load this user">
+                    <ListEmpty icon={TriangleAlert} title="Could not load this user">
                         {(error as Error).message}
                     </ListEmpty>
                 ) : (
-                    <ListEmpty icon="lucide:search-x" title="User not found">
+                    <ListEmpty icon={SearchX} title="User not found">
                         No user with this ID in the stored traces.
                     </ListEmpty>
                 )}

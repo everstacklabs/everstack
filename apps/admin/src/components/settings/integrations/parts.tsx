@@ -18,7 +18,7 @@ const CHIP_BUTTON =
 export function Section({ label, headline, actions, children, id }: {
   id: string
   label: string
-  headline: ReactNode
+  headline?: ReactNode
   actions?: ReactNode
   children?: ReactNode
 }) {
@@ -27,9 +27,9 @@ export function Section({ label, headline, actions, children, id }: {
       <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-3 px-4 pt-4 pb-3">
         <div className="min-w-0 flex-1 basis-80">
           <p id={`${id}-label`} className="mb-2 text-[13px] font-medium text-brand-main-200">{label}</p>
-          <PageSummary className="p-0">{headline}</PageSummary>
+          {headline && <PageSummary className="p-0">{headline}</PageSummary>}
         </div>
-        {actions && <div className="flex shrink-0 items-center gap-2 max-md:w-full max-md:[&>*:last-child]:flex-1">{actions}</div>}
+        {actions && <div className="flex max-w-full flex-wrap items-center gap-2 max-md:[&>*:last-child]:min-w-0">{actions}</div>}
       </div>
       {children}
     </section>

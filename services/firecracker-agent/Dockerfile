@@ -28,7 +28,7 @@ FROM alpine:3.20
 # sandbox asks for more disk than base.ext4 provides. Without it the
 # agent still boots VMs, it just provisions them at the base size and
 # logs loudly (see applyDiskSize).
-RUN apk add --no-cache ca-certificates iptables iproute2 e2fsprogs e2fsprogs-extra
+RUN apk add --no-cache ca-certificates iptables nftables iproute2 e2fsprogs e2fsprogs-extra
 
 COPY --from=builder /firecracker-agent /usr/local/bin/firecracker-agent
 

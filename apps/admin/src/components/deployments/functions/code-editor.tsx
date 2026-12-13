@@ -1,5 +1,5 @@
 import { useRef, useEffect } from 'react'
-import Editor, { type Monaco } from '@monaco-editor/react'
+import Editor, { type Monaco } from '@/lib/monaco'
 import { type editor } from 'monaco-editor'
 import { cn } from '@/lib/utils'
 

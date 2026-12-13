@@ -1,13 +1,14 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { FloatingPanelContent } from '@/components/layout/shell/floating-panel'
 import { showAlertPlanError } from '@/lib/alert-plan-error'
 import { NotificationTargetSheet } from '@/components/observability/alerts/destination-sheet'
 import { destinationFor, targetTypeLabel } from '@/components/observability/alerts/destinations'
 import { useState, useCallback, useEffect, useMemo } from 'react'
-import { Check, ChevronDown } from 'lucide-react'
+import { Check, ChevronDown, ChartNoAxesColumn } from 'lucide-react'
 import { cn } from '@everstack/utils/functions/cn'
 import { Button, toast } from '@everstack/ui/components'
 import { ui } from '@everstack/ui'
-import { SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS, SlidingTabsList } from '@/components/layout/shell/sliding-tabs'
+import { SlidingTabsList, SlidingTabsTrigger } from '@everstack/ui/rows'
 import {
     useCreateAlertRule,
     useUpdateAlertRule,
@@ -51,7 +52,7 @@ const {
     Switch,
     Tabs,
     TabsContent,
-    TabsTrigger,
+
     Textarea,
     Popover,
     PopoverContent,
@@ -144,7 +145,7 @@ export function TargetMultiSelect({
                             </legend>
                             {items.map(t => (
                                 <label key={t.id} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-brand-main-800">
-                                    <input type="checkbox" checked={selected.includes(t.id)} onChange={() => toggle(t.id)} className="size-3.5 accent-brand-secondary-500" />
+                                    <input type="checkbox" checked={selected.includes(t.id)} onChange={() => toggle(t.id)} className="size-3.5 accent-brand-main-50" />
                                     <span className="min-w-0 flex-1 truncate">{t.name}</span>
                                     {!t.enabled && <span className="text-xs text-brand-main-300">Off</span>}
                                 </label>
@@ -235,7 +236,7 @@ function ScoreMetricFields({
                         aria-label="Score"
                         className={cn(
                             SELECT_TRIGGER,
-                            'flex items-center gap-2 rounded-md border px-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-brand-secondary-500/50',
+                            'flex items-center gap-2 rounded-md border px-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]',
                         )}
                     >
                         <span className={cn('min-w-0 flex-1 truncate', !name && 'text-brand-main-400')}>
@@ -261,8 +262,10 @@ function ScoreMetricFields({
                                 <p className="py-6 text-center text-sm text-brand-main-400">Loading scores…</p>
                             ) : (
                                 !typed && (
-                                    <CommandEmpty className="px-3 py-6 text-center text-sm text-brand-main-400">
-                                        No scores in the last 30 days. Type a name to watch one your code will send.
+                                    <CommandEmpty className="py-0">
+                                        <ListEmpty compact icon={ChartNoAxesColumn} title="No recent scores">
+                                        Type the name of a score your code will send.
+                                    </ListEmpty>
                                     </CommandEmpty>
                                 )
                             )}
@@ -460,10 +463,10 @@ export function AlertRuleSheet({ open, onOpenChange, mode, rule }: AlertRuleShee
 
                 <form onSubmit={handleSubmit} className="flex-1 flex flex-col min-h-0">
                     <Tabs value={activeTab} onValueChange={setActiveTab} className="flex-1 flex flex-col min-h-0">
-                        <SlidingTabsList className={`mt-2 ml-4 ${SEGMENTED_LIST_CLASS}`}>
-                            <TabsTrigger value="condition" className={SEGMENTED_TRIGGER_CLASS}>Condition</TabsTrigger>
-                            <TabsTrigger value="settings" className={SEGMENTED_TRIGGER_CLASS}>Settings</TabsTrigger>
-                            <TabsTrigger value="notify" className={SEGMENTED_TRIGGER_CLASS}>Notify</TabsTrigger>
+                        <SlidingTabsList className="mt-2 mx-4">
+                            <SlidingTabsTrigger value="condition">Condition</SlidingTabsTrigger>
+                            <SlidingTabsTrigger value="settings">Settings</SlidingTabsTrigger>
+                            <SlidingTabsTrigger value="notify">Notify</SlidingTabsTrigger>
                         </SlidingTabsList>
 
                         <div className="flex-1 overflow-y-auto scrollbar-macos pb-10 px-4">
@@ -473,9 +476,9 @@ export function AlertRuleSheet({ open, onOpenChange, mode, rule }: AlertRuleShee
                                     <div className="space-y-2">
                                         <Label className="text-white light:text-brand-main-50 font-medium">Metric</Label>
                                         <Tabs value={metricSource} onValueChange={v => setMetricSource(v as MetricSource)}>
-                                            <SlidingTabsList className={SEGMENTED_LIST_CLASS}>
-                                                <TabsTrigger value="traffic" className={SEGMENTED_TRIGGER_CLASS}>Traffic</TabsTrigger>
-                                                <TabsTrigger value="score" className={SEGMENTED_TRIGGER_CLASS}>Score</TabsTrigger>
+                                            <SlidingTabsList>
+                                                <SlidingTabsTrigger value="traffic">Traffic</SlidingTabsTrigger>
+                                                <SlidingTabsTrigger value="score">Score</SlidingTabsTrigger>
                                             </SlidingTabsList>
                                         </Tabs>
                                         {metricSource === 'traffic' ? (

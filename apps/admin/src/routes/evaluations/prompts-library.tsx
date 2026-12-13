@@ -15,7 +15,7 @@ import { useDeletePrompt, usePrompts } from '@/hooks/evaluations/use-prompts'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { Button, toast } from '@everstack/ui/components'
 import { SkelRows } from '@everstack/ui/rows'
-import { GitCompare } from 'lucide-react'
+import { NotebookPen, Search as SearchIcon, GitCompare } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import { useOutcomeDashboard } from '@/hooks/observability/use-outcomes'
 import type { Prompt } from '@/server/prompts'
@@ -438,13 +438,13 @@ function PromptsLibraryContent() {
           onRetry={refetch}
         />
       ) : allPrompts.length === 0 ? (
-        <ListEmpty icon="lucide:notebook-pen" title="No prompts yet">
+        <ListEmpty icon={NotebookPen} title="No prompts yet">
           Create versioned prompt templates here, or save a conversation
           directly from the playground.
         </ListEmpty>
       ) : shown.length === 0 ? (
         <ListEmpty
-          icon="lucide:search"
+          icon={SearchIcon}
           title="No prompts match"
           action={
             <Button

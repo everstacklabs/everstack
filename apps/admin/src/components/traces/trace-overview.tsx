@@ -1,3 +1,4 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { isSpanError } from '@/utils/span-status'
 import { Route } from '@/routes/observability/traces'
 import { replayMask } from '@/lib/replay-privacy'
@@ -85,6 +86,10 @@ import {
   ArrowUpRight,
   ArrowDownRight,
   Plus,
+  FileText,
+  FileJson,
+  ListFilter,
+  ChartNoAxesColumn,
 } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from '@tanstack/react-router'
@@ -1319,7 +1324,9 @@ function EmbeddingSummaryView({ rawData }: { rawData: unknown }) {
   if (typeof rawData === 'string' && rawData) {
     return <div className="px-3 py-2.5 text-[13px] break-words whitespace-pre-wrap text-brand-main-50">{rawData}</div>
   }
-  return <div className="px-3 py-2.5 text-[12.5px] text-brand-main-450">No embedding data captured</div>
+  return <ListEmpty compact icon={Database} title="No embedding data">
+    This span has no recorded embedding.
+  </ListEmpty>
 }
 
 function IOViewer({
@@ -1409,11 +1416,15 @@ function IOViewer({
         </div>
       )
     }
-    return <div className="px-3 py-2.5 text-[12.5px] text-brand-main-450">No content captured</div>
+    return <ListEmpty compact icon={FileText} title="No content">
+      No content was captured for this payload.
+    </ListEmpty>
   }
 
   const renderJson = () => {
-    if (!rawData) return <div className="px-3 py-2.5 text-[12.5px] text-brand-main-450">No data captured</div>
+    if (!rawData) return <ListEmpty compact icon={FileJson} title="No data">
+      This payload has no recorded data.
+    </ListEmpty>
     if (typeof parsedJson === 'object' && parsedJson !== null) {
       return (
         <div className={cn('px-3 py-2.5', NEUTRAL_JSON)}>
@@ -1596,7 +1607,7 @@ function IOViewModeToggle({
   onChange: (m: IOViewMode) => void
 }) {
   return (
-    <Segmented
+    <Segmented label="View"
       value={mode}
       options={[
         { value: 'formatted', label: 'Formatted' },
@@ -1625,10 +1636,9 @@ function TraceExecutionSummary({
 
   if (!summary) {
     return (
-      <div className="flex flex-col items-center justify-center h-64 text-zinc-500 gap-2">
-        <Activity className="size-8 opacity-20" />
-        <span className="text-xs">No trace summary available</span>
-      </div>
+      <ListEmpty icon={Activity} title="No trace summary">
+        The summary appears when trace data is available.
+      </ListEmpty>
     )
   }
 
@@ -2598,7 +2608,7 @@ function GuardrailSummaryPanel({
         <Shield
           className={cn(
             'h-4 w-4',
-            guardrails.hasBlock ? 'text-danger' : 'text-brand-secondary-300',
+            guardrails.hasBlock ? 'text-danger' : 'text-brand-main-300',
           )}
         />
         <span className="text-xs font-medium text-brand-main-50 light:text-brand-main-50">
@@ -2651,9 +2661,6 @@ function GuardrailSummaryPanel({
   )
 }
 
-// The canonical brand tab design, matching the agents sheet so tabs look the
-// same across the app: a bordered segmented TabsList with brand-secondary pill
-// triggers. Use these on every Tabs in this view.
 // eventTone maps a span-event name to a semantic tint + icon. Color is a signal
 // (error/warn/start/end), not decoration — everything else is neutral.
 function eventTone(name: string): {
@@ -3247,21 +3254,15 @@ function SpanDetailView({
                     )}
                 </>
               ) : (
-                <div className="flex flex-col items-center justify-center gap-2 py-12 text-center">
-                  <span className={cn('grid size-8 place-items-center rounded-lg', TONE_CLASS[kind.tone])}>
-                    <KindIcon className="size-4" aria-hidden />
-                  </span>
-                  <p className="text-[13px] text-brand-main-200">
-                    {hasSuppressedTracePayload
-                      ? 'No span-local input or output captured'
-                      : `No messages on this ${kind.label.toLowerCase()} span`}
-                  </p>
-                  <p className="max-w-xs text-xs text-brand-main-400">
-                    {hasSuppressedTracePayload
-                      ? 'This span only carries the trace-level payload; open the root span or the trace summary to read it.'
-                      : `${kind.label} spans record their work as attributes and events.`}
-                  </p>
-                </div>
+                <ListEmpty
+                  compact
+                  icon={KindIcon}
+                  title={hasSuppressedTracePayload ? 'No span input or output' : 'No messages'}
+                >
+                  {hasSuppressedTracePayload
+                    ? 'Open the root span or trace summary to read the input and output.'
+                    : `${kind.label} spans record their work as attributes and events.`}
+                </ListEmpty>
               )}
             </div>
           ))}
@@ -3290,7 +3291,9 @@ function SpanDetailView({
                     <StreamingMetricsCard span={span} />
                   </div>
                 ) : (
-                  <div className="px-3 py-2.5 text-[12.5px] text-brand-main-450">No metrics recorded</div>
+                  <ListEmpty compact icon={ChartNoAxesColumn} title="No metrics">
+                    This span has no recorded measurements.
+                  </ListEmpty>
                 )}
               </div>
               {/* Filter attributes by key or value for fast scanning. Its 8px
@@ -3327,12 +3330,9 @@ function SpanDetailView({
 
                 if (groups.length === 0) {
                   return (
-                    <div className="flex h-32 flex-col items-center justify-center gap-2 text-brand-main-400">
-                      <Search className="size-5" />
-                      <span className="text-xs">
-                        {q ? 'No attributes match this filter' : 'No attributes on this span'}
-                      </span>
-                    </div>
+                    <ListEmpty compact icon={ListFilter} title={q ? 'No matching attributes' : 'No attributes'}>
+                      {q ? 'Try another key or value.' : 'This span has no recorded attributes.'}
+                    </ListEmpty>
                   )
                 }
 
@@ -3361,10 +3361,9 @@ function SpanDetailView({
                   ))}
                 </div>
               ) : (
-                <div className="flex h-40 flex-col items-center justify-center gap-2 text-brand-main-400">
-                  <Activity className="size-5" />
-                  <span className="text-xs">No events on this span</span>
-                </div>
+                <ListEmpty compact icon={Activity} title="No events">
+                  This span has no recorded events.
+                </ListEmpty>
               )}
             </div>
           ))}

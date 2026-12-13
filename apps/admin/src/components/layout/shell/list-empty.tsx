@@ -1,26 +1,35 @@
-/**
- * An empty list, said in the list's place: the list's mark, what is missing,
- * one line on why it matters, and the one action that fills it. First built
- * for Alerts; every admin list uses it so empty pages read the same.
- *
- * It sits where the rows would, full width, never in a card of its own.
- */
 import type { ReactNode } from 'react'
+import type { LucideIcon } from 'lucide-react'
+import { cn } from '@/lib/utils'
 import { RuleIcon } from '@everstack/ui/rows'
 
-// List density may tighten rows, but empty pages keep the same spacing.
-export const LIST_EMPTY_CLASS = 'grid justify-items-center px-6 py-16 text-center [--spacing:0.25rem]'
-
+/** Empty rows stay at the same density as the reference Storage view. A list
+ * inside another surface needs less vertical room but the same mark and type. */
 export function ListEmpty({
-  icon,
+  icon: Mark,
   title,
   children,
   action,
+  compact = false,
 }: {
-  /** An Iconify name, the same mark the list's rows lead with. */
-  icon: string
-  title: string
+  icon: LucideIcon
+  title: ReactNode
   children?: ReactNode
   action?: ReactNode
+  compact?: boolean
 }) {
+  return (
+    <div
+      data-slot="list-empty"
+      className={cn(
+        'grid w-full min-w-0 grid-cols-1 justify-items-center px-4 text-center wrap-anywhere whitespace-normal [--spacing:0.25rem] sm:px-6',
+        compact ? 'py-6' : 'py-12 sm:py-16',
+      )}
+    >
+      <RuleIcon icon={<Mark aria-hidden className="size-4" />} className="mb-3 size-9 rounded-lg" />
+      <p className="max-w-full text-balance text-sm font-medium text-brand-main-50">{title}</p>
+      {children && <div className="mt-1 max-w-lg text-balance text-sm font-normal text-brand-main-200">{children}</div>}
+      {action && <div className="mt-4 flex max-w-full flex-wrap items-center justify-center gap-2">{action}</div>}
+    </div>
+  )
 }

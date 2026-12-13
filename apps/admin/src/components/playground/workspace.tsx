@@ -1,3 +1,4 @@
+import { Segmented } from '@everstack/ui/rows'
 import { OpenWorkbench } from '@/components/evaluations/workbench/open-workbench'
 import { usesRowInput } from '@/lib/evaluation-template'
 import { useEffect, useRef, useState } from 'react'
@@ -123,7 +124,7 @@ function Setup({ status, retry }: { status: string; retry: () => void }) {
         <>
           <input
             aria-label="Playground name"
-            className="w-36 min-w-0 rounded bg-transparent px-2 py-1 text-sm font-medium outline-none focus:ring-1 focus:ring-brand-secondary-500"
+            className="w-36 min-w-0 rounded bg-transparent px-2 py-1 text-sm font-medium outline-none focus:ring-1 focus:ring-[var(--es-focus)]"
             value={playgroundName ?? ''}
             placeholder="Untitled playground"
             onChange={(e) => setPlaygroundName(e.target.value)}
@@ -422,37 +423,27 @@ function Workspace({
   return (
     <div className="@container max-md:h-[calc(100dvh-2.5rem)] flex h-full min-h-0 w-full flex-col overflow-hidden bg-brand-main-950 text-brand-main-50">
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-brand-main-700 px-3 py-2 @xl:px-5">
-        <div className="flex items-center gap-1 rounded-lg bg-brand-main-900 p-1 text-xs font-medium">
-          {[false, true].map((c) => (
-            <button
-              key={String(c)}
-              disabled={busy}
-              aria-pressed={cases === c}
-              onClick={() => {
-                setCases(c)
-                follow.current = true
-              }}
-              className={
-                'inline-flex items-center gap-2 rounded-md px-3 py-1.5 ' +
-                (cases === c
-                  ? 'bg-brand-main-700 shadow-sm'
-                  : 'text-brand-main-100 hover:text-brand-main-50')
-              }
-            >
-              {c ? (
-                <>
-                  <Table2 className="size-3.5" />
-                  Test cases{rows.length ? ' (' + rows.length + ')' : ''}
-                </>
-              ) : (
-                <>
-                  <MessageSquare className="size-3.5" />
-                  Chat
-                </>
-              )}
-            </button>
-          ))}
-        </div>
+        <Segmented
+          label="Playground mode"
+          value={cases ? 'cases' : 'chat'}
+          options={[
+            {
+              value: 'chat',
+              label: 'Chat',
+              icon: <MessageSquare className="size-3.5" />,
+            },
+            {
+              value: 'cases',
+              label: rows.length ? `Test cases (${rows.length})` : 'Test cases',
+              icon: <Table2 className="size-3.5" />,
+            },
+          ]}
+          disabled={busy}
+          onChange={(mode) => {
+            setCases(mode === 'cases')
+            follow.current = true
+          }}
+        />
         <div className="flex min-w-0 flex-wrap items-center gap-1">
           <OpenWorkbench disabled={busy} />
           {!cases && !busy && <ExperimentsButton tasks={prepared} />}
@@ -609,7 +600,7 @@ function Workspace({
                 </button>
               )}
               <button
-                className="inline-flex items-center gap-1 text-brand-secondary-300"
+                className="inline-flex items-center gap-1 text-brand-main-50"
                 onClick={() => setEdit(!edit)}
               >
                 {edit ? (
@@ -623,13 +614,13 @@ function Workspace({
               </button>
             </div>
           )}
-          <div className="overflow-hidden rounded-2xl border border-brand-main-600 bg-brand-main-900 shadow-sm focus-within:border-brand-secondary-500/80">
+          <div className="overflow-hidden rounded-2xl border border-brand-main-600 bg-brand-main-900 shadow-sm focus-within:border-[var(--es-edge-strong)]">
             {compose
               ? shared !== undefined
                 ? input(shared, updateDraft, 'Prompt')
                 : variants.map((v, i) => (
                     <div key={v.id} className="border-b border-brand-main-700">
-                      <p className="px-4 pt-2 text-xs font-medium text-brand-secondary-300">
+                      <p className="px-4 pt-2 text-xs font-medium text-brand-main-50">
                         {letter(i)} · {shortName(taskName(v))}
                       </p>
                       {input(
@@ -680,7 +671,7 @@ function Workspace({
                     .slice(0, draftMessage(v) ? -1 : undefined)
                     .some((m) => m.text.trim()),
                 ) && (
-                  <span className="text-xs text-brand-secondary-300">
+                  <span className="text-xs text-brand-main-50">
                     Includes prior messages
                   </span>
                 )}

@@ -24,7 +24,7 @@ const TILE = 'relative grid size-8 place-items-center rounded-lg border border-[
 // The shell on screen takes the sidebar's selected-row finish (ROW_ON in
 // layout/shell/sidebar.tsx). The rest are bare, and hover sits one step
 // between the two.
-const TILE_ON = 'bg-[var(--es-press)] font-medium text-brand-main-50'
+const TILE_ON = 'bg-[var(--es-press)] font-medium text-brand-main-50 shadow-[var(--es-selected-shadow)]'
 const TILE_OFF = 'text-brand-main-300 group-hover/tile:bg-[var(--es-hover)] group-hover/tile:text-brand-main-50 light:text-brand-main-450'
 const TILE_BUTTON = cn('flex w-full flex-col items-center gap-1.5 rounded-md py-1', FOCUS)
 const CAPTION = 'text-[11px] leading-none'
@@ -90,7 +90,7 @@ export function ShellRail({ sandboxId, sessions, open, activeId, unread, onSelec
                 <button type="button" aria-current={active ? 'true' : undefined} onClick={() => onSelect(row.id)} className={TILE_BUTTON}>
                   <span className={cn(TILE, active ? TILE_ON : TILE_OFF, unattended && 'border-dashed')}>
                     <span className="sr-only">Shell </span>{index + 1}
-                    {fresh && <span className="absolute -top-1 -right-1 size-2 rounded-full bg-brand-secondary-500 ring-2 ring-[var(--term-bg)] group-focus-within/tile:opacity-0 group-hover/tile:opacity-0"><span className="sr-only">, new output</span></span>}
+                    {fresh && <span className="absolute -top-1 -right-1 size-2 rounded-full bg-brand-main-50 ring-2 ring-[var(--term-bg)] group-focus-within/tile:opacity-0 group-hover/tile:opacity-0"><span className="sr-only">, new output</span></span>}
                   </span>
                   <span className={cn(CAPTION, CONSOLE_META)}>{caption}</span>
                 </button>

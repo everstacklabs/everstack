@@ -22,7 +22,7 @@ const { Switch, Button } = ui
 
 /** The list's columns, shared by the header and every row (desktop). */
 export const ROW_GRID =
-  'md:grid md:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)_minmax(0,0.75fr)_minmax(0,1.05fr)_200px] md:items-center '
+  '@min-[62rem]/functions:grid @min-[62rem]/functions:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)_minmax(11.5rem,0.85fr)_minmax(0,1.05fr)_200px] @min-[62rem]/functions:items-center '
 
 /** What the function calls: a method and URL, or the code it runs. */
 export function Target({ fn, short }: { fn: Function; short?: boolean }) {
@@ -125,7 +125,7 @@ export function FunctionRow({
         type="button"
         onClick={onRun}
         disabled={off}
-        className="h-7 gap-1.5 px-2.5 text-xs max-md:hidden"
+        className="h-7 gap-1.5 px-2.5 text-xs @max-[62rem]/functions:hidden"
       >
         <Iconify.Icon icon="lucide:play" />
         Run
@@ -157,24 +157,24 @@ export function FunctionRow({
             onClick={onToggle}
             className="min-w-0 flex-1 rounded text-left outline-none focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]"
           >
-            <Signature fn={fn} muted={off} className="block" />
+            <Signature fn={fn} muted={off} className="block @max-[62rem]/functions:whitespace-normal @max-[62rem]/functions:wrap-anywhere" />
           </button>
-          <div className="md:hidden">{controls}</div>
+          <div className="@min-[62rem]/functions:hidden">{controls}</div>
         </div>
         {firstLine ? (
-          <p className="truncate text-xs text-brand-main-400">
+          <p className="text-xs text-brand-main-400 wrap-anywhere @min-[62rem]/functions:line-clamp-2">
             <span className="text-[var(--es-bad)]" {...replayMask}>
               {firstLine}
             </span>
             {state.lastWorked && <> · last worked <RelativeTime value={state.lastWorked.startedAtMs} /></>}
           </p>
         ) : (
-          <p className={cn('truncate text-xs', 'text-brand-main-400')} {...replayMask}>
+          <p className="text-xs text-brand-main-400 wrap-anywhere @min-[62rem]/functions:line-clamp-2" {...replayMask}>
             {fn.description || 'No description yet'}
           </p>
         )}
         {/* Phone: the other columns as one line */}
-        <p className="mt-1 flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs text-brand-main-400 md:hidden">
+        <p className="mt-1 flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs text-brand-main-400 @min-[62rem]/functions:hidden">
           {state.loading ? <SkelLine className="w-20" /> : <RunWords fn={fn} state={state} error={runsError} />}
           <span aria-hidden="true">·</span>
           <Target fn={fn} short />
@@ -183,11 +183,11 @@ export function FunctionRow({
         </p>
       </div>
 
-      <div className="hidden min-w-0 md:block">
+      <div className="hidden min-w-0 @min-[62rem]/functions:block">
         <Target fn={fn} />
       </div>
 
-      <div className="hidden min-w-0 items-center gap-1.5 md:flex">
+      <div className="hidden min-w-0 items-center gap-1.5 @min-[62rem]/functions:flex">
         {holders.length === 0 ? (
           <span className="text-[13px] text-brand-main-400">No agent yet</span>
         ) : (
@@ -198,7 +198,7 @@ export function FunctionRow({
         )}
       </div>
 
-      <div className="hidden min-w-0 items-center gap-3 text-[13px] md:flex">
+      <div className="hidden min-w-0 items-center gap-3 text-[13px] @min-[62rem]/functions:flex">
         {state.loading ? (
           <>
             <RunTicks ticks={ticks} />
@@ -214,7 +214,7 @@ export function FunctionRow({
         )}
       </div>
 
-      <div className="hidden justify-end md:flex">{controls}</div>
+      <div className="hidden justify-end @min-[62rem]/functions:flex">{controls}</div>
     </div>
   )
 }

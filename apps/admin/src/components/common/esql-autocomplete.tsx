@@ -430,7 +430,7 @@ export function DialectFilterBar({ dialect, className, variant = 'row' }: { dial
                                             key={op}
                                             type="button"
                                             onClick={() => insertOperator(op)}
-                                            className="h-6 min-w-6 rounded-md bg-[var(--es-control-bg)] px-1.5 font-mono text-[11.5px] text-brand-secondary-300 shadow-[inset_0_0_0_0.5px_var(--es-edge)] outline-none transition-colors hover:bg-[var(--es-hover)] hover:text-brand-secondary-200 light:text-brand-secondary-600 light:hover:text-brand-secondary-700"
+                                            className="h-6 min-w-6 rounded-md bg-[var(--es-control-bg)] px-1.5 font-mono text-[11.5px] text-brand-main-100 shadow-[inset_0_0_0_0.5px_var(--es-edge)] outline-none transition-colors hover:bg-[var(--es-hover)] hover:text-brand-main-50"
                                         >
                                             {op}
                                         </button>

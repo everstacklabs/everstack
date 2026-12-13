@@ -160,7 +160,7 @@ export function AddKnowledgeSheet({
                     onDrop={onDrop}
                     className={cn(
                         'flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-[var(--es-edge-strong)] px-4 py-5 text-[13px] text-brand-main-200 transition-colors hover:bg-[var(--es-hover)] focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] focus-visible:outline-none',
-                        dragging && 'border-brand-secondary-500 bg-[var(--es-hover)]',
+                        dragging && 'bg-[var(--es-hover)] ring-1 ring-inset ring-[var(--es-edge-strong)]',
                     )}
                 >
                     <Upload className="size-4 text-brand-main-400" aria-hidden />

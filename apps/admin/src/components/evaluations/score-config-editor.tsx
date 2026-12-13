@@ -2,9 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { usePermissions } from '@/hooks/auth'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { Button, toast } from '@everstack/ui/components'
-import { SkelBlock, SkelRows } from '@everstack/ui/rows'
+import { Segmented, SkelBlock, SkelRows } from '@everstack/ui/rows'
 import { ui } from '@everstack/ui'
 import {
+  Hash,
   Check,
   FlaskConical,
   Play,
@@ -634,7 +635,7 @@ export function ScoreConfigEditorPage({
       <div className="flex h-full w-full flex-col overflow-y-auto scrollbar-macos">
         {toolbar}
         {loadError ? (
-          <ListEmpty icon="mynaui:hash-hexagon" title="Could not load scorer">
+          <ListEmpty icon={Hash} title="Could not load scorer">
             <button
               type="button"
               className={QUIET_BUTTON}
@@ -644,7 +645,7 @@ export function ScoreConfigEditorPage({
             </button>
           </ListEmpty>
         ) : configs && !existing ? (
-          <ListEmpty icon="mynaui:hash-hexagon" title="Scorer not found">
+          <ListEmpty icon={Hash} title="Scorer not found">
             This scorer does not exist or has been deleted.
           </ListEmpty>
         ) : (
@@ -741,37 +742,25 @@ export function ScoreConfigEditorPage({
               title="Scorer type"
               sub="Choose how this scorer grades a response."
             >
-              {/* A segmented choice, not a set of actions: its options keep their own element. */}
-              <div className="flex flex-wrap gap-1 rounded-lg bg-[var(--es-control-bg)] p-0.5 shadow-[inset_0_0_0_0.5px_var(--es-edge)]">
-                {TYPE_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    aria-pressed={draft.scorerType === opt.value}
-                    onClick={() =>
-                      setDraft((cur) => ({
-                        ...cur,
-                        scorerType: opt.value,
-                        outputType:
-                          opt.value === 'builtin'
-                            ? ((checks.find(
-                                (m) => m.dataType.toLowerCase() === cur.check,
-                              )?.outputType || 'boolean') as OutputType)
-                            : opt.value === 'llm_judge'
-                              ? cur.outputType
-                              : 'numeric',
-                      }))
-                    }
-                    className={`rounded px-2.5 py-1.5 text-xs font-medium outline-none transition-[color,background-color,transform] duration-150 ease-out-strong focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 ${
-                      draft.scorerType === opt.value
-                        ? 'bg-[var(--es-press)] text-brand-main-50'
-                        : 'text-brand-main-300 hover:text-brand-main-50'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
+              <Segmented
+                label="Scorer type"
+                value={draft.scorerType}
+                options={TYPE_OPTIONS}
+                onChange={(type) =>
+                  setDraft((cur) => ({
+                    ...cur,
+                    scorerType: type,
+                    outputType:
+                      type === 'builtin'
+                        ? ((checks.find(
+                            (m) => m.dataType.toLowerCase() === cur.check,
+                          )?.outputType || 'boolean') as OutputType)
+                        : type === 'llm_judge'
+                          ? cur.outputType
+                          : 'numeric',
+                  }))
+                }
+              />
               {isJudge && (
                 <div>
                   <span className="mb-1.5 block text-xs text-brand-main-400">
@@ -1463,7 +1452,7 @@ function PassThreshold({
           step="0.05"
           value={value || '0'}
           onChange={(e) => onChange(e.target.value)}
-          className="flex-1 accent-brand-secondary-500"
+          className="flex-1 accent-brand-main-50"
         />
         <span className="w-10 text-right font-mono text-xs tabular-nums text-brand-main-200">
           {value ? Number(value).toFixed(2) : '-'}

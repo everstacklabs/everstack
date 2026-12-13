@@ -35,7 +35,7 @@ export function KpiChartCard({
 }: {
   title: string
   info?: string
-  value: string
+  value?: string
   valueState: 'loading' | 'error' | 'ready'
   badge: DeltaBadge | null
   chartState: WidgetState
@@ -60,14 +60,14 @@ export function KpiChartCard({
               <div className="mt-1">
                 <WidgetError compact onRetry={onRetryValue} />
               </div>
-            ) : (
+            ) : value == null && chartState === 'empty' ? null : (
               <div
                 className={cn(
                   'mt-1 font-mono font-semibold text-white tracking-normal light:text-brand-main-50',
                   large ? 'text-3xl' : 'text-xl',
                 )}
               >
-                {value}
+                {value ?? 'No data'}
               </div>
             )}
           </div>

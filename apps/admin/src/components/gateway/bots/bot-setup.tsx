@@ -1,3 +1,5 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { Bot } from 'lucide-react'
 import { Fragment, useMemo, useState, type ReactNode } from 'react'
 import { ui } from '@everstack/ui'
 import { CodeBox, CopyField } from '@/components/gateway/interop/copy-field'
@@ -232,11 +234,15 @@ export function BotSetup({
         [kind, surfaces, gatewayUrl, apiKey, model, agentId],
     )
     if (!setup) {
-        return <p className={`text-sm ${mutedClass}`}>There are no setup steps for this bot type.</p>
+        return <ListEmpty compact icon={Bot} title="No setup steps">
+            This bot type has no additional setup instructions.
+        </ListEmpty>
     }
     const { kind: entry, merged, sections } = setup
     if (sections.length === 0) {
-        return <p className={`text-sm ${mutedClass}`}>This bot has no surfaces enabled. Edit it to choose some.</p>
+        return <ListEmpty compact icon={Bot} title="No surfaces enabled">
+            Edit this bot to choose which services it can use.
+        </ListEmpty>
     }
     // Only a copy that carries the key counts as having saved it.
     const onCopyText = (text: string) => (apiKey && onCopy && text.includes(apiKey) ? onCopy : undefined)

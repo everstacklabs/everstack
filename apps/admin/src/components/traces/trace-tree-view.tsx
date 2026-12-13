@@ -6,6 +6,7 @@
  * SPAN_INDENT per level; connector lines run through the centre of each
  * ancestor's chevron slot and turn into each child with a rounded elbow.
  */
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import {
   Fragment,
   forwardRef,
@@ -19,7 +20,7 @@ import {
 } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { ChevronDown, ChevronRight, Loader2 } from 'lucide-react'
+import { ChevronDown, ChevronRight, Loader2, GitFork } from 'lucide-react'
 import type {
   Span,
   SpanTreeNode,
@@ -361,7 +362,7 @@ function SpanRow({
       className={cn(
         'relative grid cursor-pointer items-center transition-colors',
         selected
-          ? 'bg-white/[0.05] shadow-[inset_2px_0_0_var(--color-brand-main-300)] light:bg-black/[0.04]'
+          ? 'bg-[var(--es-press)] font-medium text-brand-main-50 shadow-[var(--es-selected-shadow)]'
           : 'hover:bg-[var(--es-hover)]',
         dim && !selected && 'opacity-50',
       )}
@@ -840,18 +841,14 @@ export const TraceTree = forwardRef<TraceTreeViewRef, TraceTreeProps>(
     }
     if (!treeRoot || rows.length === 0) {
       return (
-        <div className="flex h-64 flex-col items-center justify-center gap-1 px-6 text-center text-[13px] text-brand-main-400">
-          {searchActive ? (
-            <>
-              <span>No spans match this search</span>
-              <span className="text-xs text-brand-main-450">
-                Searches span name, type, status and attributes.
-              </span>
-            </>
-          ) : (
-            'No spans in this trace'
-          )}
-        </div>
+        <ListEmpty
+          icon={GitFork}
+          title={searchActive ? 'No matching spans' : 'No spans'}
+        >
+          {searchActive
+            ? 'Search by span name, type, status or attribute.'
+            : 'This trace has no recorded spans.'}
+        </ListEmpty>
       )
     }
 

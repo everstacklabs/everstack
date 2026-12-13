@@ -1,3 +1,4 @@
+import { Route } from 'lucide-react'
 import { ListError } from '@/components/layout/shell/list-error'
 import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -54,6 +55,7 @@ export function LinkedTracesTable({ sessionId, userId, limit = 100 }: LinkedTrac
         },
         {
             id: 'name',
+            mobilePrimary: true,
             header: 'Name',
             width: 200,
             minWidth: 120,
@@ -108,7 +110,7 @@ export function LinkedTracesTable({ sessionId, userId, limit = 100 }: LinkedTrac
     }
 
     if (traces.length === 0) {
-        return <ListEmpty icon="lucide:route" title={`No traces for this ${sessionId ? 'session' : 'user'}`} />
+        return <ListEmpty icon={Route} title={`No traces for this ${sessionId ? 'session' : 'user'}`} />
     }
 
     return (
@@ -117,7 +119,6 @@ export function LinkedTracesTable({ sessionId, userId, limit = 100 }: LinkedTrac
             data={traces}
             enableResizing={true}
             minTableWidth="100%"
-            emptyMessage="No traces."
             onRowClick={(t: any) =>
                 navigate({
                     to: '/observability/traces',

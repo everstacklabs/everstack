@@ -1,9 +1,14 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { Terminal, Webhook } from 'lucide-react'
 import { useState } from 'react'
 import { useSandboxWebhooks, useDeleteWebhook } from '@/hooks/deployments/use-sandbox'
 import { useSandboxContext, SandboxSessionPicker } from './sandbox-context'
 import { Loader, toast } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
+import { ui } from '@everstack/ui'
 import { CreateWebhookDialog } from './create-webhook-dialog'
+
+const { Button } = ui
 
 
 // ─── Helpers ──────────────────────────────────────────────────────────
@@ -50,31 +55,18 @@ export function WebhooksTab() {
 
                 <div className="flex-1" />
 
-                <button
-                    onClick={() => setDialogOpen(true)}
-                    disabled={!sessionId}
-                    className="flex items-center gap-1 text-xs bg-brand-secondary-600/20 text-brand-secondary-300 border border-brand-secondary-500/30 rounded px-2.5 py-1 hover:bg-brand-secondary-600/30 disabled:opacity-50"
-                >
+                <Button size="sm" className="h-7" onClick={() => setDialogOpen(true)} disabled={!sessionId}>
                     <Iconify.Icon icon="heroicons:plus" className="size-3" />
                     New Webhook
-                </button>
+                </Button>
             </div>
 
             {/* Content */}
             <div className="flex-1 overflow-y-auto">
                 {!sessionId ? (
-                    <div className="flex flex-col items-center justify-center h-full pb-16">
-                        <div className="relative mb-6">
-                            <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
-                            <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
-                                <Iconify.Icon icon="heroicons:bolt" className="size-8 text-brand-secondary-400" />
-                            </div>
-                        </div>
-                        <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No session selected</h3>
-                        <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
-                            Select a running session to manage webhooks.
-                        </p>
-                    </div>
+                    <ListEmpty icon={Terminal} title="No session selected">
+                        Select a running session to manage webhooks.
+                    </ListEmpty>
                 ) : isLoading ? (
                     <div className="flex-1 flex items-center justify-center h-full">
                         <Loader loaderText="Loading webhooks..." />
@@ -84,18 +76,9 @@ export function WebhooksTab() {
                         Error loading webhooks: {error.message}
                     </div>
                 ) : webhooks.length === 0 ? (
-                    <div className="flex flex-col items-center justify-center h-full pb-16">
-                        <div className="relative mb-6">
-                            <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
-                            <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
-                                <Iconify.Icon icon="heroicons:bolt" className="size-8 text-brand-secondary-400" />
-                            </div>
-                        </div>
-                        <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No webhooks</h3>
-                        <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
-                            Create a webhook to trigger sandbox commands via HTTP.
-                        </p>
-                    </div>
+                    <ListEmpty icon={Webhook} title="No webhooks">
+                        Create a webhook to run a sandbox command over HTTP.
+                    </ListEmpty>
                 ) : (
                     <div className="p-4">
                         <table className="w-full text-sm">
@@ -122,7 +105,7 @@ export function WebhooksTab() {
                                             {wh.path ? (
                                                 <button
                                                     onClick={() => handleCopyUrl(`/wh/${wh.path}`)}
-                                                    className="flex items-center gap-1 text-brand-secondary-400 hover:text-brand-secondary-300 font-mono text-xs group"
+                                                    className="flex items-center gap-1 text-brand-main-200 hover:text-brand-main-50 font-mono text-xs group"
                                                     title="Click to copy"
                                                 >
                                                     <span className="max-w-[180px] truncate">/wh/{wh.path}</span>

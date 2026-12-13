@@ -252,6 +252,100 @@ function DeviceAuthorizationPage() {
     (organization) => organization.id === selectedOrgId,
   )
 
+  return (
+    <AuthLayout>
+      <AuthHeading
+        badge={<AuthBadgeIcon icon="lucide:terminal" />}
+        title={`Connect ${clientLabel}`}
+        description="Only continue if you started this request from your own terminal."
+      />
+
+      <div className="flex items-center justify-between gap-4 rounded-lg border border-brand-main-600 bg-brand-main-800 px-4 py-3.5">
+        <span className="text-sm text-brand-main-200">Code</span>
+        <span className="font-mono text-lg font-semibold tracking-widest text-brand-main-50">
+          {userCode}
+        </span>
+      </div>
+
+      <div className="grid gap-2.5">
+        <h2 className="text-sm font-medium text-brand-main-50">This grants</h2>
+        <ul className="grid gap-2">
+          <PermissionRow label="Full CLI access to the selected organization" />
+          <PermissionRow label="Access to sandboxes, deployments, and operational data" />
+          <PermissionRow label="A 90-day credential stored by the CLI on this device" />
+        </ul>
+      </div>
+
+      {organizations.length > 1 ? (
+        <fieldset className="grid gap-2">
+          <legend className="mb-2 text-sm font-medium text-brand-main-50">
+            Organization
+          </legend>
+          {organizations.map((organization) => (
+            <label
+              key={organization.id}
+              className="flex cursor-pointer items-center gap-3 rounded-lg border border-brand-main-600 px-3.5 py-3 text-sm transition-colors hover:border-brand-main-500 has-[:checked]:border-[var(--es-selected-border)] has-[:checked]:bg-[var(--es-press)] has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[var(--es-focus)]"
+            >
+              <input
+                type="radio"
+                name="device-organization"
+                value={organization.id}
+                checked={organization.id === selectedOrgId}
+                onChange={() => setSelectedOrgId(organization.id)}
+                className="size-4 accent-brand-main-50 outline-none"
+              />
+              <span className="min-w-0 truncate font-medium text-brand-main-50">
+                {organization.name}
+              </span>
+              <span className="ml-auto truncate font-mono text-xs text-brand-main-200">
+                {organization.slug}
+              </span>
+            </label>
+          ))}
+        </fieldset>
+      ) : user ? (
+        <p className="text-sm text-brand-main-200">
+          Signed in as <AuthStrong>{user.email}</AuthStrong>
+          {selectedOrganization ? (
+            <>
+              {' '}
+              in <AuthStrong>{selectedOrganization.name}</AuthStrong>
+            </>
+          ) : null}
+          .
+        </p>
+      ) : null}
+
+      {error && (
+        <AuthNotice tone="error" focusOnShow>
+          {error}
+        </AuthNotice>
+      )}
+
+      <AuthActions>
+        <Button
+          type="button"
+          size="lg"
+          className="w-full"
+          onClick={() => void approve()}
+          disabled={!selectedOrgId || isApproving}
+          aria-busy={isApproving || undefined}
+        >
+          {isApproving ? <AuthSpinner /> : null}
+          Authorize {clientLabel}
+        </Button>
+        <Button
+          type="button"
+          variant="transparent"
+          size="lg"
+          className="w-full"
+          onClick={() => window.close()}
+        >
+          Cancel
+        </Button>
+      </AuthActions>
+    </AuthLayout>
+  )
 }
 
 function PermissionRow({ label }: { label: string }) {

@@ -122,7 +122,9 @@ function Response({
         'min-w-0 [overflow-wrap:anywhere] ' +
         (compare
           ? 'rounded-xl border p-4 ' +
-            (selected ? 'border-brand-secondary-500' : 'border-brand-main-600')
+            (selected
+              ? 'border-[var(--es-selected-border)]'
+              : 'border-brand-main-600')
           : '')
       }
     >
@@ -174,7 +176,7 @@ function Response({
           The model returned an empty response.
         </p>
       )}
-      <div className="space-y-3 overflow-x-auto text-sm leading-6 [&_a]:text-brand-secondary-300 [&_a]:underline [&_pre]:overflow-auto [&_pre]:rounded-lg [&_pre]:bg-brand-main-800 [&_pre]:p-3 [&_code]:text-xs [&_ul]:list-disc [&_ol]:list-decimal [&_ul]:pl-5 [&_ol]:pl-5 [&_th]:border [&_td]:border [&_td]:p-2 [&_th]:p-2 [&_h2]:font-semibold [&_h3]:font-semibold">
+      <div className="space-y-3 overflow-x-auto text-sm leading-6 [&_a]:text-brand-main-50 [&_a]:underline [&_pre]:overflow-auto [&_pre]:rounded-lg [&_pre]:bg-brand-main-800 [&_pre]:p-3 [&_code]:text-xs [&_ul]:list-disc [&_ol]:list-decimal [&_ul]:pl-5 [&_ol]:pl-5 [&_th]:border [&_td]:border [&_td]:p-2 [&_th]:p-2 [&_h2]:font-semibold [&_h3]:font-semibold">
         {raw || running || task.outputFormat === 'json_object' ? (
           <div className="whitespace-pre-wrap">{run.text}</div>
         ) : (
@@ -299,7 +301,7 @@ function Response({
                 trace,
                 correlationId: trace ? undefined : run.correlationId,
               }}
-              className="inline-flex items-center gap-1 text-brand-secondary-300"
+              className="inline-flex items-center gap-1 text-brand-main-50"
             >
               <Activity className="size-3.5" />
               Trace
@@ -309,7 +311,7 @@ function Response({
             <Link
               to="/observability/traces/compare"
               search={{ a: baseTrace || fromTrace, b: trace }}
-              className="inline-flex items-center gap-1 text-brand-secondary-300"
+              className="inline-flex items-center gap-1 text-brand-main-50"
             >
               <GitCompare className="size-3.5" />
               {baseTrace ? 'Compare traces' : 'Compare with original'}

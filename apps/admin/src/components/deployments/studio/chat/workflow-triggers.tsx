@@ -1,3 +1,5 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { Zap } from 'lucide-react'
 import { useMemo } from 'react'
 import { Icon } from '@iconify/react'
 import { Link } from '@tanstack/react-router'
@@ -38,18 +40,9 @@ export function WorkflowTriggers() {
 
     if (triggers.length === 0) {
         return (
-            <div className="flex flex-col items-center justify-center py-12 px-6 text-center">
-                <div className="relative mb-5">
-                    <div className="absolute inset-0 bg-brand-secondary-500/15 rounded-full blur-lg" />
-                    <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-3">
-                        <Icon icon="lucide:zap" className="size-6 text-brand-secondary-400" />
-                    </div>
-                </div>
-                <h3 className="text-sm font-medium text-white light:text-brand-main-50 mb-1">No triggers</h3>
-                <p className="text-xs text-white/40 light:text-black/40">
-                    Ask an agent to schedule this workflow, or add one from an agent's Automations tab.
-                </p>
-            </div>
+            <ListEmpty compact icon={Zap} title="No triggers">
+                Schedule this workflow from an agent’s Automations tab.
+            </ListEmpty>
         )
     }
 

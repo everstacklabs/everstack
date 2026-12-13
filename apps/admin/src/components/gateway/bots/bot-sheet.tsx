@@ -53,7 +53,7 @@ export function BotSheet({
                 <SheetHeader className="min-w-0 items-center gap-3 py-3 pl-2">
                     {shown.kind && <BotLogo kind={shown.kind} size="md" />}
                     <div className="min-w-0">
-                        <SheetTitle className="truncate text-base font-semibold text-white light:text-brand-main-50">
+                        <SheetTitle className="line-clamp-3 text-base font-semibold wrap-anywhere text-white light:text-brand-main-50">
                             {shown.title}
                         </SheetTitle>
                         {shown.description && (

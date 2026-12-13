@@ -16,7 +16,7 @@ import { Button, toast } from '@everstack/ui/components'
 import { ui } from '@everstack/ui'
 import { SkelRows } from '@everstack/ui/rows'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
-import { Trash2 } from 'lucide-react'
+import { ListChecks, Search as SearchIcon, Trash2 } from 'lucide-react'
 import { usePermissions } from '@/hooks/auth'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
@@ -301,13 +301,13 @@ function AnnotationQueuesPageContent() {
           onRetry={refetch}
         />
       ) : allQueues.length === 0 ? (
-        <ListEmpty icon="hugeicons:queue-02" title="No review queues yet">
+        <ListEmpty icon={ListChecks} title="No review queues yet">
           Create a queue with grading criteria, then add results from an eval or
           a trace.
         </ListEmpty>
       ) : filteredQueues.length === 0 ? (
         <ListEmpty
-          icon="lucide:search"
+          icon={SearchIcon}
           title="No queues match"
           action={
             <Button

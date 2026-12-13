@@ -3,6 +3,8 @@
  * tokens for it. Shown on the sandbox's Settings page and in the Console's
  * SSH dialog.
  */
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { KeyRound } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import {
   useCreateSandboxSSHToken,
@@ -374,7 +376,9 @@ export function SSHAccessPanel({
         {tokensLoading ? (
           <p className={QUIET}>Loading tokens…</p>
         ) : activeTokens.length === 0 ? (
-          <p className={QUIET}>No active tokens.</p>
+          <ListEmpty compact icon={KeyRound} title="No active tokens">
+            Create a token to connect to this sandbox over SSH.
+          </ListEmpty>
         ) : (
           <ul className="divide-y divide-[var(--es-edge)] rounded-lg border border-[var(--es-edge)]">
             {activeTokens.map((token) => (
@@ -509,7 +513,7 @@ function CopyField({
     <div className="flex items-start gap-2 rounded-lg border border-[var(--es-edge)] bg-brand-main-950/40 py-1.5 pl-3 pr-1.5">
       <code className="min-w-0 flex-1 break-all py-1 font-mono text-[13px] leading-6 text-brand-main-100">
         {prefix && <span className="mr-2 text-brand-main-400">{prefix}</span>}
-        {prefix ? <span className="text-brand-secondary-300">{value}</span> : <SSHCommand command={value} />}
+        {prefix ? <span className="text-brand-main-50">{value}</span> : <SSHCommand command={value} />}
       </code>
       <Button
         variant="ghost"
@@ -614,7 +618,7 @@ function SSHCommand({ command }: { command: string }) {
   const [, program, user, host, rest] = match
   return (
     <>
-      <span className="text-brand-secondary-300">{program}</span>{' '}
+      <span className="text-brand-main-50">{program}</span>{' '}
       <span className="text-success">{user}</span>
       <span className="text-brand-main-400">@</span>
       <span className="text-info">{host}</span>

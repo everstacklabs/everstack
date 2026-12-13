@@ -399,9 +399,16 @@ func (m *SandboxManager) provisionRevive(ctx context.Context, id, snapshotRef, a
 		if err != nil || !current {
 			return nil, fmt.Errorf("%w: verify current revive assignment: %v", ErrCreateOutcomeUnknown, err)
 		}
-		inst, err := fleet.ReviveAssigned(ctx, id, cfg, probeToken, snapshotPath)
+		launchCfg, err := m.prepareCloudLaunch(ctx, cfg)
+		if err != nil {
+			return nil, err
+		}
+		inst, err := fleet.ReviveAssigned(ctx, id, launchCfg, probeToken, snapshotPath)
 		if err != nil {
 			return nil, fmt.Errorf("%w: dispatch revive: %w", ErrCreateOutcomeUnknown, err)
+		}
+		if m.cloudNetworkAccess != nil {
+			inst = preserveRequestedNetwork(inst, cfg)
 		}
 		return inst, nil
 	}
@@ -594,10 +601,11 @@ func (m *SandboxManager) ExecBySandboxID(ctx context.Context, sandboxID string, 
 	start := time.Now()
 	result, execErr := m.backend.Exec(ctx, sandboxID, req)
 	durationMs := time.Since(start).Milliseconds()
-	cmdStr := strings.Join(req.Command, " ")
-	m.recordExecHistory(inst, req, cmdStr, start, durationMs, result, execErr)
+	cmdStr := m.execTelemetryCommand(req.Command)
+	m.recordExecHistory(inst, req, strings.Join(req.Command, " "), start, durationMs, result, execErr)
 	if execErr != nil {
-		m.recordExecDone(inst, sandboxID, inst.Config.SessionID, inst.Config.TenantID, "Execution failed", map[string]interface{}{"command": cmdStr, "error": execErr.Error()}, &durationMs, execErr.Error())
+		eventErr := m.execTelemetryError(execErr)
+		m.recordExecDone(inst, sandboxID, inst.Config.SessionID, inst.Config.TenantID, "Execution failed", map[string]interface{}{"command": cmdStr, "error": eventErr.Error()}, &durationMs, eventErr.Error())
 		return nil, execErr
 	}
 	m.recordExecDone(inst, sandboxID, inst.Config.SessionID, inst.Config.TenantID, "Execution completed", map[string]interface{}{

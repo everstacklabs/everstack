@@ -75,11 +75,13 @@ func (b *KubernetesBackend) Exec(ctx context.Context, id string, req sandbox.Exe
 	// Check for timeout
 	if execCtx.Err() != nil {
 		return &sandbox.ExecResult{
-			ExitCode:   -1,
-			Stdout:     truncateOutput(stdout.String()),
-			Stderr:     truncateOutput(stderr.String()),
-			DurationMs: duration,
-			TimedOut:   true,
+			ExitCode:        -1,
+			Stdout:          truncateOutput(stdout.String()),
+			Stderr:          truncateOutput(stderr.String()),
+			DurationMs:      duration,
+			TimedOut:        true,
+			StdoutTruncated: stdout.Truncated(),
+			StderrTruncated: stderr.Truncated(),
 		}, nil
 	}
 
@@ -111,11 +113,12 @@ func (b *KubernetesBackend) Exec(ctx context.Context, id string, req sandbox.Exe
 	}
 
 	return &sandbox.ExecResult{
-		ExitCode:   exitCode,
-		Stdout:     truncateOutput(stdout.String()),
-		Stderr:     truncateOutput(stderr.String()),
-		DurationMs: duration,
-		TimedOut:   false,
+		ExitCode:        exitCode,
+		Stdout:          truncateOutput(stdout.String()),
+		Stderr:          truncateOutput(stderr.String()),
+		DurationMs:      duration,
+		StdoutTruncated: stdout.Truncated(),
+		StderrTruncated: stderr.Truncated(),
 	}, nil
 }
 

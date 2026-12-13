@@ -1,5 +1,5 @@
 import { useReactFlow } from '@xyflow/react'
-import { Icon } from '@iconify/react'
+import { Grid3X3, Lock, Map, Maximize2, Minus, Plus, Unlock, type LucideIcon } from 'lucide-react'
 import { useStudioStore } from '@/stores/studio-store'
 
 interface CanvasControlsProps {
@@ -24,10 +24,10 @@ export function CanvasControls({
     const zoomPercentage = Math.round(zoom * 100)
 
     return (
-        <div className="absolute bottom-4 left-4 z-10 flex items-center overflow-hidden rounded-lg border border-brand-main-600 bg-brand-main-800/90 shadow-lg backdrop-blur-sm">
+        <div className="absolute bottom-4 left-4 z-10 max-w-[calc(100%-2rem)] flex items-center overflow-hidden rounded-lg border border-brand-main-600 bg-brand-main-800/90 shadow-lg backdrop-blur-sm">
             {/* Zoom out */}
             <ControlButton
-                icon="lucide:minus"
+                icon={Minus}
                 title="Zoom out"
                 onClick={() => zoomOut()}
             />
@@ -39,7 +39,7 @@ export function CanvasControls({
 
             {/* Zoom in */}
             <ControlButton
-                icon="lucide:plus"
+                icon={Plus}
                 title="Zoom in"
                 onClick={() => zoomIn()}
             />
@@ -48,7 +48,7 @@ export function CanvasControls({
 
             {/* Fit to view */}
             <ControlButton
-                icon="lucide:maximize-2"
+                icon={Maximize2}
                 title="Fit to view"
                 onClick={() => fitView({ padding: 0.2 })}
             />
@@ -57,7 +57,7 @@ export function CanvasControls({
 
             {/* Lock / unlock interactivity */}
             <ControlButton
-                icon={isLocked ? 'lucide:lock' : 'lucide:unlock'}
+                icon={isLocked ? Lock : Unlock}
                 title={isLocked ? 'Unlock canvas' : 'Lock canvas'}
                 onClick={onToggleLock}
                 isActive={isLocked}
@@ -65,7 +65,7 @@ export function CanvasControls({
 
             {/* Snap to grid */}
             <ControlButton
-                icon="lucide:grid-3x3"
+                icon={Grid3X3}
                 title={isSnapToGrid ? 'Disable snap to grid' : 'Enable snap to grid'}
                 onClick={onToggleSnapToGrid}
                 isActive={isSnapToGrid}
@@ -73,7 +73,7 @@ export function CanvasControls({
 
             {/* Minimap toggle */}
             <ControlButton
-                icon="lucide:map"
+                icon={Map}
                 title={isMinimapPinned ? 'Auto-hide minimap' : 'Pin minimap'}
                 onClick={onToggleMinimap}
                 isActive={isMinimapPinned}
@@ -83,16 +83,29 @@ export function CanvasControls({
 }
 
 function ControlButton({
-    icon,
+    icon: Icon,
     title,
     onClick,
     isActive,
 }: {
-    icon: string
+    icon: LucideIcon
     title: string
     onClick: () => void
     isActive?: boolean
 }) {
+    return (
+        <button
+            onClick={onClick}
+            aria-label={title}
+            title={title}
+            className={`flex h-8 w-8 items-center justify-center transition-colors ${isActive
+                    ? 'bg-[var(--es-press)] text-brand-main-50'
+                    : 'text-brand-main-300 hover:bg-brand-main-700 hover:text-white light:hover:text-brand-main-50'
+                } light:hover:text-brand-main-50`}
+        >
+            <Icon aria-hidden className="h-3.5 w-3.5" />
+        </button>
+    )
 }
 
 function Separator() {

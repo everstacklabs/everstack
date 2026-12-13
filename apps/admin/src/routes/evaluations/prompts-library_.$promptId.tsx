@@ -14,7 +14,15 @@ import { Button, Input, toast } from '@everstack/ui/components'
 import { SkelBlock, SkelLine, SkelRows } from '@everstack/ui/rows'
 import { cn } from '@everstack/utils/functions/cn'
 import { formatTimestamp } from '@everstack/utils/functions/index'
-import { FlaskConical, GitCompare, Play, Tag, X } from 'lucide-react'
+import {
+  FileText,
+  GitBranch,
+  FlaskConical,
+  GitCompare,
+  Play,
+  Tag,
+  X,
+} from 'lucide-react'
 import { usePermissions } from '@/hooks/auth'
 import {
   usePlaygroundStore,
@@ -244,7 +252,7 @@ function PromptDetailContent() {
       <div className="flex h-full flex-col">
         {toolbar}
         <ListEmpty
-          icon="lucide:file-text"
+          icon={FileText}
           title="Couldn’t load this prompt"
           action={
             <Button
@@ -268,7 +276,7 @@ function PromptDetailContent() {
     return (
       <div className="flex flex-col h-full w-full overflow-hidden">
         {toolbar}
-        <ListEmpty icon="lucide:file-text" title="Prompt not found">
+        <ListEmpty icon={FileText} title="Prompt not found">
           This prompt does not exist or has been deleted.
         </ListEmpty>
       </div>
@@ -300,7 +308,7 @@ function PromptDetailContent() {
       )}
 
       {sorted.length === 0 ? (
-        <ListEmpty icon="lucide:git-branch" title="No versions yet">
+        <ListEmpty icon={GitBranch} title="No versions yet">
           {editable
             ? 'Select New version to write the first messages, or save a conversation from Playground.'
             : 'The author has not saved any messages yet.'}

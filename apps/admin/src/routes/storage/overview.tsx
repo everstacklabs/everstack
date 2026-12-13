@@ -3,7 +3,7 @@ import { RelativeTime } from '@everstack/admin-core'
 import { ListError } from '@/components/layout/shell/list-error'
 import { useMemo, useRef, useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
-import { ChevronRight, RefreshCw, Upload } from 'lucide-react'
+import { ChevronRight, RefreshCw, Upload, Database, FolderOpen, Files as FilesIcon } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import { Button, toast } from '@everstack/ui/components'
 import { RuleIcon, SkelRows } from '@everstack/ui/rows'
@@ -222,7 +222,7 @@ function StoragePage() {
                                     {quota > 0n && (
                                         <div className="h-2 overflow-hidden rounded-full bg-[var(--es-press)]">
                                             <div
-                                                className="h-full rounded-full bg-brand-secondary-400"
+                                                className="h-full rounded-full bg-brand-main-50"
                                                 style={{
                                                     width: Math.min(100, (Number(used) / Number(quota)) * 100) + '%',
                                                 }}
@@ -241,7 +241,7 @@ function StoragePage() {
                         {noConfig && (
                             <ListEmpty
                                 title="Connect your first bucket"
-                                icon="lucide:database"
+                                icon={Database}
                             >
                                 Store datasets, uploads and agent artifacts in your own storage.
                             </ListEmpty>
@@ -392,7 +392,7 @@ function StoragePage() {
                                         setDetail('')
                                     }}
                                 >
-                                    <RuleIcon icon="lucide:folder" className="text-brand-secondary-400" />
+                                    <RuleIcon icon="lucide:folder" className="text-brand-main-300" />
                                     <span className="min-w-0 flex-1 truncate">
                                         {entry.name || '/'}
                                         <span className={sub}>
@@ -453,7 +453,7 @@ function StoragePage() {
                         )}
                         {pages.isSuccess && !entries.length && (
                             <ListEmpty
-                                icon="lucide:folder-open"
+                                icon={FolderOpen}
                                 title={
                                     partial
                                         ? 'No matches in loaded files'
@@ -497,7 +497,7 @@ function StoragePage() {
                             </div>
                         ))}
                         {pages.isSuccess && !groups.length && (
-                            <ListEmpty icon="lucide:files" title="No files to break down" />
+                            <ListEmpty icon={FilesIcon} title="No files to break down" />
                         )}
                     </>
                 )}

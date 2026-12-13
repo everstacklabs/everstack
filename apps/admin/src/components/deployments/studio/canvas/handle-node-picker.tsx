@@ -1,5 +1,4 @@
 import { useEffect, useRef } from 'react'
-import { Icon } from '@iconify/react'
 import { useStudioStore } from '@/stores/studio-store'
 import { NODE_CATEGORIES } from '../node-registry'
 import type { StudioNodeData, StudioNodeType } from '../types'
@@ -73,7 +72,7 @@ export function HandleNodePicker() {
                                         color: disabled ? undefined : meta.color,
                                     }}
                                 >
-                                    <Icon icon={meta.icon} className="h-3.5 w-3.5" />
+                                    <meta.Icon aria-hidden className="h-3.5 w-3.5" />
                                 </span>
                                 <span>{meta.label}</span>
                             </button>

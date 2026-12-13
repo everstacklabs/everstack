@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
 import { z } from 'zod'
-import { Keyboard } from 'lucide-react'
+import { CircleAlert, ListChecks, Keyboard } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import { Button, toast } from '@everstack/ui/components'
 import { SkelRows } from '@everstack/ui/rows'
@@ -113,7 +113,7 @@ function ReviewPage() {
       </PageToolbar>
       {error ? (
         <ListEmpty
-          icon="lucide:circle-alert"
+          icon={CircleAlert}
           title="Could not load this review"
           action={
             <Button
@@ -134,7 +134,7 @@ function ReviewPage() {
         <SkelRows count={5} label="Loading example" />
       ) : (
         <ListEmpty
-          icon="lucide:list-checks"
+          icon={ListChecks}
           title={
             id
               ? 'Example unavailable'

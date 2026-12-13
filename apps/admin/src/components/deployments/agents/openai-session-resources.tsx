@@ -1,3 +1,5 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { Files } from 'lucide-react'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ui } from '@everstack/ui'
@@ -178,7 +180,9 @@ export function OpenAISessionResources({
           <summary className="cursor-pointer font-medium">Files</summary>
           {artifacts.isPending && <p role="status">Loading retained files…</p>}
           {artifacts.data?.data.length === 0 && (
-            <p className="text-muted-foreground">No retained files yet.</p>
+            <ListEmpty compact icon={Files} title="No retained files">
+              Files retained by this session appear here.
+            </ListEmpty>
           )}
           {artifacts.data?.data.map((item) => (
             <div

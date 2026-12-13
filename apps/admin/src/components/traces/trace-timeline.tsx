@@ -1,9 +1,10 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { isSpanError, canonicalSpanStatus } from '@/utils/span-status'
 import { useQuery } from '@tanstack/react-query'
 import { getTraceByID } from '@/server/traces'
 import type { Span } from '@everstack/proto/everstack/traces/v1/traces_pb'
 import { ui } from '@everstack/ui'
-import { Loader2, ChevronDown, ChevronRight, Maximize2 } from 'lucide-react'
+import { Loader2, ChevronDown, ChevronRight, Maximize2, GanttChart } from 'lucide-react'
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { cn } from '@everstack/utils/functions/cn'
 import { Route } from '@/routes/observability/traces'
@@ -138,7 +139,7 @@ function TimelineSpanBar({ span, startTime, endTime, rowIndex, hierarchyDepth, h
                     "absolute left-0 right-0 border-b border-white/5 light:border-black/5 transition-all cursor-pointer",
                     "hover:bg-white/5 light:hover:bg-black/5",
                     rowIndex === 0 && "border-t border-white/10 light:border-black/10",
-                    isSelected && "bg-brand-secondary-600/30 border-brand-secondary-500/30",
+                    isSelected && "bg-[var(--es-press)] border-[var(--es-edge-strong)]",
                     isHovered && !isSelected && "bg-white/[0.03] light:bg-black/[0.03]"
                 )}
                 style={{
@@ -220,7 +221,7 @@ function TimelineSpanBar({ span, startTime, endTime, rowIndex, hierarchyDepth, h
                     {/* Expand/collapse chevron */}
                     {hasChildren ? (
                         <div
-                            className="flex-shrink-0 flex items-center justify-center w-4 h-4 rounded bg-brand-secondary-600/30 hover:bg-brand-secondary-600/50 transition"
+                            className="flex-shrink-0 flex items-center justify-center w-4 h-4 rounded bg-[var(--es-press)] hover:bg-[var(--es-hover)] transition"
                             onClick={(e) => {
                                 e.stopPropagation()
                                 onToggleExpand()
@@ -287,8 +288,8 @@ function TimelineSpanBar({ span, startTime, endTime, rowIndex, hierarchyDepth, h
                     }>
                         <div
                             className={cn(
-                                "absolute rounded transition-all text-brand-secondary-500 cursor-pointer pointer-events-auto",
-                                isSelected && "ring-2 ring-brand-secondary-500 ring-offset-1 ring-offset-brand-main-700",
+                                "absolute rounded transition-all cursor-pointer pointer-events-auto",
+                                isSelected && "ring-2 ring-brand-main-50 ring-offset-1 ring-offset-brand-main-700",
                                 isHovered && !isSelected && "ring-1 ring-white/30 light:ring-black/30"
                             )}
                             style={{
@@ -312,7 +313,7 @@ function TimelineSpanBar({ span, startTime, endTime, rowIndex, hierarchyDepth, h
                         >
                             {/* Duration label inside bar */}
                             {widthPercent > 5 && (
-                                <div className="px-2 text-[10px] text-brand-secondary-700 font-semibold truncate leading-6 flex items-center h-full">
+                                <div className="px-2 text-[10px] text-brand-main-50 font-semibold truncate leading-6 flex items-center h-full">
                                     {formatDuration(span.duration)}
                                 </div>
                             )}
@@ -431,9 +432,9 @@ export function TraceTimeline({ traceId, onSpanHover, selectedSpanId }: TraceTim
 
     if (!spans || spans.length === 0) {
         return (
-            <div className="flex items-center justify-center h-64 text-brand-main-50 light:text-black">
-                No spans found for this trace
-            </div>
+            <ListEmpty icon={GanttChart} title="No spans">
+                This trace has no recorded spans.
+            </ListEmpty>
         )
     }
 
@@ -567,7 +568,7 @@ export function TraceTimeline({ traceId, onSpanHover, selectedSpanId }: TraceTim
                         {(zoomRange.start > 0 || zoomRange.end < 100) && (
                             <>
                                 <div
-                                    className="absolute select-none inset-y-0 bg-brand-secondary-500/10 border-l-2 border-r-2 border-brand-secondary-500/50"
+                                    className="absolute select-none inset-y-0 bg-brand-main-50/[0.06] border-l-2 border-r-2 border-brand-main-300"
                                     style={{
                                         left: `${zoomRange.start}%`,
                                         width: `${zoomRange.end - zoomRange.start}%`,

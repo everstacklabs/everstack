@@ -40,7 +40,7 @@ function MessageRow({
     })
   }
   return (
-    <div className="rounded-lg border border-brand-main-600 bg-brand-main-900/60 transition-colors focus-within:border-brand-secondary-500/80">
+    <div className="rounded-lg border border-brand-main-600 bg-brand-main-900/60 transition-colors focus-within:border-[var(--es-edge-strong)]">
       <div className="flex items-center gap-2 px-3 pt-2 text-xs text-brand-main-100">
         <select
           aria-label="Message role"
@@ -61,7 +61,7 @@ function MessageRow({
         {templating &&
           ['{{input}}', '{{expected}}'].map((variable) => (
             <button
-              className="font-mono text-[11px] hover:text-brand-secondary-300"
+              className="font-mono text-[11px] hover:text-brand-main-50"
               key={variable}
               title="Insert variable"
               onClick={() => insert(variable)}

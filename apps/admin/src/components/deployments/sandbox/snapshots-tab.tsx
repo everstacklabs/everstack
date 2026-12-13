@@ -1,3 +1,4 @@
+import { Camera } from 'lucide-react'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { ListError } from '@/components/layout/shell/list-error'
 import { useState } from 'react'
@@ -89,13 +90,10 @@ export function SnapshotsTab() {
             <div className="flex items-center gap-3 px-4 py-2 border-b border-brand-main-600">
                 <span className="text-xs text-white/40 light:text-black/40">{snapshots.length} snapshot{snapshots.length === 1 ? '' : 's'}</span>
                 <div className="flex-1" />
-                <button
-                    onClick={() => setDialogOpen(true)}
-                    className="flex items-center gap-1 text-xs bg-brand-secondary-600/20 text-brand-secondary-300 border border-brand-secondary-500/30 rounded px-2.5 py-1 hover:bg-brand-secondary-600/30"
-                >
+                <Button size="sm" className="h-7" onClick={() => setDialogOpen(true)}>
                     <Iconify.Icon icon="heroicons:plus" className="size-3" />
                     New Snapshot
-                </button>
+                </Button>
             </div>
 
             {/* Content */}
@@ -107,7 +105,7 @@ export function SnapshotsTab() {
                 ) : error ? (
                     <ListError title="Couldn't load snapshots" error={error} onRetry={refetch} />
                 ) : snapshots.length === 0 ? (
-                    <ListEmpty icon="heroicons:camera" title="No snapshots">
+                    <ListEmpty icon={Camera} title="No snapshots">
                         Create a named snapshot to pre-bake an environment and launch sandboxes from it.
                     </ListEmpty>
                 ) : (

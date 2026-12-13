@@ -1,3 +1,4 @@
+import { KeyRound } from 'lucide-react'
 import { RelativeTime } from '@everstack/admin-core'
 import { ListError } from '@/components/layout/shell/list-error'
 import { useState } from 'react'
@@ -52,7 +53,7 @@ export function SSHKeysSection() {
     if (keys.length === 0) {
         return (
             <ListEmpty
-                icon="heroicons:key"
+                icon={KeyRound}
                 title="No SSH keys yet"
             >
                 Add a public key to reach your running sandboxes over SSH. Keys are scoped to your user within this

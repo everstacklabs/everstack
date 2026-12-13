@@ -1,8 +1,9 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { ui } from '@everstack/ui'
 import { Button, toast } from '@everstack/ui/components'
-import { GitCompare } from 'lucide-react'
+import { GitCompare, FlaskConical } from 'lucide-react'
 import { cn } from '@everstack/utils/functions/cn'
 import { QUIET_BUTTON } from '@/components/layout/shell/toolbar-controls'
 import { formatTimestamp } from '@everstack/utils/functions/index'
@@ -71,7 +72,12 @@ export function CompareRunsButton({
   return (
     <>
       {appearance === 'quiet' ? (
-        <button type="button" onClick={openSheet} aria-label="Choose runs to compare" className={QUIET_BUTTON}>
+        <button
+          type="button"
+          onClick={openSheet}
+          aria-label="Choose runs to compare"
+          className={QUIET_BUTTON}
+        >
           <GitCompare aria-hidden />
           {/* A phone keeps the mark; the name stays as the accessible label. */}
           <span className="max-md:hidden">{label}</span>
@@ -92,9 +98,9 @@ export function CompareRunsButton({
           </SheetHeader>
           <SheetBody className={evaluationSheetBodyClass}>
             {!runs || runs.length === 0 ? (
-              <p className="text-xs text-white/50 light:text-black/50">
-                No eval runs yet.
-              </p>
+              <ListEmpty icon={FlaskConical} title="No evaluation runs">
+                Start a run to compare its results here.
+              </ListEmpty>
             ) : (
               <div className="space-y-1.5">
                 {runs.map((run) => {
@@ -106,6 +112,9 @@ export function CompareRunsButton({
                       onClick={() => toggle(run.id)}
                       className={cn(
                         `${evaluationPanelClass} flex w-full items-center gap-3 px-3 py-2 text-left transition-colors`,
+                        checked
+                          ? 'border-[var(--es-edge-strong)] bg-[var(--es-press)]'
+                          : 'hover:border-brand-main-500 hover:bg-brand-main-900/70',
                       )}
                     >
                       <input
@@ -115,8 +124,14 @@ export function CompareRunsButton({
                         className="rounded border-brand-main-600 pointer-events-none"
                       />
                       <span className="min-w-0 flex-1">
-                        <span className="block text-xs font-medium text-brand-secondary-100 truncate">
-                          {run.name}{run.runNumber>0&&<span className="font-normal text-brand-main-300"> · Run {run.runNumber}</span>}
+                        <span className="block text-xs font-medium text-brand-main-50 truncate">
+                          {run.name}
+                          {run.runNumber > 0 && (
+                            <span className="font-normal text-brand-main-300">
+                              {' '}
+                              · Run {run.runNumber}
+                            </span>
+                          )}
                         </span>
                         <span className="block text-[10px] text-white/40 mt-0.5 light:text-black/40">
                           {(run as { status?: string }).status ?? 'unknown'}

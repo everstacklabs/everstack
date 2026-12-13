@@ -1,5 +1,5 @@
 import { Icon } from '@iconify/react'
-import { Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@everstack/ui/components'
+import { Button, Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@everstack/ui/components'
 import type { AuthConfig } from '../../types'
 
 interface Props { config: AuthConfig; onChange: (config: AuthConfig) => void }
@@ -88,9 +88,9 @@ export function AuthConfigForm({ config, onChange }: Props) {
                     <div className="space-y-2">
                         <div className="flex items-center justify-between">
                             <Label className="text-sm text-brand-main-200">Custom Headers</Label>
-                            <button onClick={addWebhookHeader} className="flex items-center gap-1 text-xs text-brand-secondary-400 hover:text-brand-secondary-300">
+                            <Button variant="ghost" size="sm" onClick={addWebhookHeader} className="h-7 gap-1 text-xs">
                                 <Icon icon="lucide:plus" className="h-3 w-3" /> Add
-                            </button>
+                            </Button>
                         </div>
                         {Object.entries(config.webhookHeaders ?? {}).map(([key, value]) => (
                             <div key={key} className="flex gap-2 items-center">

@@ -4,7 +4,15 @@ import { z } from 'zod'
 import { ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
 import { SkelRows } from '@everstack/ui/rows'
-import { ArrowLeft, ArrowLeftRight, Download, FileDiff } from 'lucide-react'
+import {
+  GitCompare,
+  CircleAlert,
+  ListX,
+  ArrowLeft,
+  ArrowLeftRight,
+  Download,
+  FileDiff,
+} from 'lucide-react'
 import { useCompareEvalRuns, useEvalRuns } from '@/hooks/evaluations/use-evals'
 import { useOrganizationId } from '@/hooks/evaluations/use-evaluation-org'
 import { listComparisonRows } from '@/server/evals'
@@ -65,7 +73,7 @@ function ComparePage() {
           />
         </PageToolbar>
         <ListEmpty
-          icon="lucide:git-compare"
+          icon={GitCompare}
           title="Compare two runs"
           action={<CompareRunsButton initialRunIds={ids} label="Pick runs" />}
         >
@@ -177,7 +185,7 @@ function Comparison({
           <SkelRows label="Comparing runs" count={6} />
         ) : query.isError ? (
           <ListEmpty
-            icon="lucide:circle-alert"
+            icon={CircleAlert}
             title="Could not compare these runs"
             action={
               <button
@@ -191,7 +199,7 @@ function Comparison({
             {query.error.message}
           </ListEmpty>
         ) : !report || !a || !b ? (
-          <ListEmpty icon="lucide:list-x" title="Run unavailable">
+          <ListEmpty icon={ListX} title="Run unavailable">
             Choose two runs from this workspace.
           </ListEmpty>
         ) : active ? (

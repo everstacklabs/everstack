@@ -7,6 +7,8 @@ import { destinations } from './destinations'
 import { NotificationTargetType as Type } from '@everstack/proto/everstack/alerts/v1/alerts_pb'
 import type { NotificationTarget } from '@/server/alerts'
 
+// Keep provider icons offline so their requests cannot outlive the test DOM.
+vi.mock('@iconify/react', () => ({ Icon: () => null }))
 vi.mock('./slack-connection', () => ({ SlackConnection: () => null }))
 const api = vi.hoisted(() => ({ create: vi.fn(), update: vi.fn(), test: vi.fn(), createRule: vi.fn(), channels: vi.fn() }))
 vi.mock('@/hooks/observability/use-alerts', () => ({

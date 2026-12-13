@@ -356,7 +356,7 @@ export function IOSection({
                 <span className='ml-auto flex shrink-0 items-center gap-0.5 pl-1'>
                     {mode && onModeChange && (
                         <span className='mr-1'>
-                            <Segmented value={mode} options={MODE_OPTIONS} onChange={onModeChange} />
+                            <Segmented label="View" value={mode} options={MODE_OPTIONS} onChange={onModeChange} />
                         </span>
                     )}
                     {onFoldAll && (

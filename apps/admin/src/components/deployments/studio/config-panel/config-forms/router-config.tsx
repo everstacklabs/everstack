@@ -1,4 +1,6 @@
-import { Input, Label } from '@everstack/ui/components'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { Waypoints } from 'lucide-react'
+import { Button, Input, Label } from '@everstack/ui/components'
 import { Icon } from '@iconify/react'
 import type { RouterConfig } from '../../types'
 
@@ -20,9 +22,9 @@ export function RouterConfigForm({ config, onChange }: Props) {
         <div className="space-y-4">
             <div className="flex items-center justify-between">
                 <Label className="text-sm text-brand-main-200">Model Mappings</Label>
-                <button onClick={addMapping} className="flex items-center gap-1 text-xs text-brand-secondary-400 hover:text-brand-secondary-300">
+                <Button variant="ghost" size="sm" onClick={addMapping} className="h-7 gap-1 text-xs">
                     <Icon icon="lucide:plus" className="h-3 w-3" /> Add
-                </button>
+                </Button>
             </div>
             {config.mappings.map((m, i) => (
                 <div key={i} className="flex gap-2 items-start">
@@ -36,7 +38,9 @@ export function RouterConfigForm({ config, onChange }: Props) {
                 </div>
             ))}
             {config.mappings.length === 0 && (
-                <p className="text-xs text-brand-main-500">No mappings. Click Add to create one.</p>
+                <ListEmpty compact icon={Waypoints} title="No mappings">
+                    Add a mapping to route requests to a model.
+                </ListEmpty>
             )}
         </div>
     )

@@ -281,14 +281,14 @@ export function MapShell({
           <button
             type="button"
             onClick={onDismiss}
-            className="rounded text-xs text-brand-main-400 outline-none transition-colors duration-150 hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-brand-secondary-500/60"
+            className="rounded text-xs text-brand-main-400 outline-none transition-colors duration-150 hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]"
           >
             Skip for now
           </button>
         )}
       </div>
       <div
-        className="flex items-center gap-2"
+        className={cn('flex max-w-full flex-wrap items-center gap-2', !total && 'hidden')}
         role="img"
         aria-label={`${nLit} of ${total} steps lit`}
       >
@@ -327,7 +327,7 @@ export function MapShell({
       <span className="grid size-[26px] shrink-0 place-items-center rounded-full bg-brand-main-50 text-xs font-semibold text-brand-main-950">
         2
       </span>
-      <div className="min-w-[14rem] flex-1">
+      <div className="min-w-0 flex-[1_1_14rem]">
         <b className="block text-sm font-semibold text-brand-main-50">Now hand the rest to your coding agent</b>
         <span className="mt-0.5 block text-xs leading-snug text-brand-main-200">
           One prompt, our MCP server and the SDK. It wires your code, adds tracing and checks its work, and
@@ -393,8 +393,9 @@ export function MapShell({
     <div
       key={layout.id}
       className={cn(
-        'absolute left-0 top-0 origin-top-left animate-in fade-in-0 duration-200 motion-reduce:animate-none',
-        moving && 'transition-transform duration-[600ms] ease-in-out-strong motion-reduce:duration-200 motion-reduce:ease-linear',
+        // A transform-based entrance would override the fitted scale on the first frames.
+        'absolute left-0 top-0 origin-top-left animate-[ob-fade_200ms_ease-out_both] motion-reduce:animate-none',
+        moving && 'transition-transform duration-[600ms] ease-in-out-strong motion-reduce:transition-none',
         failed && !ready && 'opacity-60',
       )}
       style={{ transform: `translate(${fit.x}px, ${fit.y}px) scale(${fit.scale})` }}
@@ -459,7 +460,7 @@ export function MapShell({
         {!layout.title && title}
         {hud}
         {/* The coach label sits above the top row of boxes. */}
-        <div className="relative mt-3" style={{ height: fit.stageHeight }}>
+        <div className="relative mt-3 overflow-clip [overflow-clip-margin:16px]" style={{ height: fit.stageHeight }}>
           {drawn && cam}
         </div>
         {handoff}

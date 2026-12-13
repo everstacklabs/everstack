@@ -1,6 +1,5 @@
 import { memo, useMemo } from 'react'
 import { Handle, Position, type NodeProps } from '@xyflow/react'
-import { Icon } from '@iconify/react'
 import type { StudioNode, StudioNodeData } from '../types'
 import { NODE_REGISTRY, getNodeHandles } from '../node-registry'
 
@@ -44,7 +43,7 @@ function ReadOnlyStudioNodeComponent({ data, selected }: NodeProps<StudioNode>) 
             <div
                 className={`rounded-lg border bg-brand-main-800 px-4 py-3 shadow-lg transition-all ${
                     selected
-                        ? 'ring-3 ring-brand-secondary-500 border-transparent'
+                        ? 'ring-3 ring-brand-main-100 border-transparent'
                         : 'border-brand-main-600'
                 }`}
             >
@@ -54,7 +53,7 @@ function ReadOnlyStudioNodeComponent({ data, selected }: NodeProps<StudioNode>) 
                         className="flex h-7 w-7 items-center justify-center rounded"
                         style={{ backgroundColor: `${meta.color}20`, color: meta.color }}
                     >
-                        <Icon icon={meta.icon} className="h-4 w-4" />
+                        <meta.Icon aria-hidden className="h-4 w-4" />
                     </div>
                     <div className="flex-1 min-w-0">
                         <div className="text-sm font-medium text-white light:text-brand-main-50 truncate">

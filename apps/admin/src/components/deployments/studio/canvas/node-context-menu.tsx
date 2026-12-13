@@ -57,14 +57,14 @@ export function NodeContextMenu({ menu, onClose }: NodeContextMenuProps) {
             >
                 <DropdownMenuItem
                     onSelect={handleSettings}
-                    className="text-brand-main-50 border border-transparent hover:border-brand-secondary-500/50 hover:bg-brand-secondary-500/15"
+                    className="text-brand-main-50 border border-transparent hover:border-[var(--es-edge-strong)] hover:bg-[var(--es-hover)]"
                 >
                     <Settings className="h-4 w-4 text-brand-main-300" />
                     Settings
                 </DropdownMenuItem>
                 <DropdownMenuItem
                     onSelect={handleDuplicate}
-                    className="text-brand-main-50 border border-transparent hover:border-brand-secondary-500/50  hover:bg-brand-secondary-500/15"
+                    className="text-brand-main-50 border border-transparent hover:border-[var(--es-edge-strong)] hover:bg-[var(--es-hover)]"
                 >
                     <Copy className="h-4 w-4 text-brand-main-300" />
                     Duplicate

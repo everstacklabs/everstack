@@ -1,3 +1,4 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import type { ReactNode } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
@@ -15,8 +16,8 @@ import { getSandboxInstance } from '@/server/sandbox'
 import { agentState } from '@/components/deployments/agents/agent-list'
 import { TOOL_CATALOG, WORKFLOW_RUNTIME_TOOLS } from '@/components/deployments/agents/tool-catalog'
 import { StateWord } from '@/components/deployments/sandbox/status-line'
-import { CARD, SettingsCard, SettingsNote, SettingsRow, friendlyTime } from '@/components/deployments/sandbox/settings-rows'
-import { Bot } from 'lucide-react'
+import { CARD, SettingsCard, SettingsRow, friendlyTime } from '@/components/deployments/sandbox/settings-rows'
+import { Bot, Wrench } from 'lucide-react'
 import { replayMask } from '@/lib/replay-privacy'
 
 export const Route = createFileRoute('/deployments/agents/$agentId/overview')({
@@ -321,12 +322,12 @@ function OverviewRoute() {
   return (
     <div className="h-full overflow-y-auto">
       <div className="space-y-7 p-4 pb-10 md:p-6">
-        <section aria-label="Summary" className={`${CARD} flex flex-wrap items-center gap-x-4 gap-y-2 p-4`}>
+        <section aria-label="Summary" className={`${CARD} flex flex-wrap items-center gap-x-4 gap-y-3 p-4 max-sm:items-start`}>
           <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-[var(--es-control-bg)] text-brand-main-300">
             <Bot className="size-4" aria-hidden="true" />
           </span>
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-[15px] font-medium text-brand-main-50" {...replayMask}>{agent.name}</p>
+          <div className="min-w-0 flex-[1_1_12rem] wrap-anywhere">
+            <p className="truncate text-[15px] max-sm:whitespace-normal font-medium text-brand-main-50" {...replayMask}>{agent.name}</p>
             <p className="mt-0.5 text-xs text-brand-main-400">
               {agent.description ? <span {...replayMask}>{agent.description}</span> : facts.join(' · ')}
             </p>
@@ -336,7 +337,7 @@ function OverviewRoute() {
           {!agent.enabled && isPersistent && <span className="text-[13px] text-brand-main-400">Disabled</span>}
         </section>
 
-        <div className="grid gap-7 lg:grid-cols-2">
+        <div className="grid min-w-0 grid-cols-1 gap-7 xl:grid-cols-2">
           <SettingsCard
             id="runtime"
             title="Runtime"
@@ -404,7 +405,9 @@ function OverviewRoute() {
             sub={configuredTools.length > 0 ? `${configuredTools.length.toLocaleString()} saved on the agent, the rest follow from its settings` : 'None saved on the agent; all follow from its settings'}
           >
             {runtimeToolGroups.length === 0 ? (
-              <SettingsNote>This agent has no tools saved and none follow from its settings.</SettingsNote>
+              <ListEmpty compact icon={Wrench} title="No tools">
+                Add tools in the agent settings to make them available during a run.
+              </ListEmpty>
             ) : (
               runtimeToolGroups.map((group) => (
                 <SettingsRow

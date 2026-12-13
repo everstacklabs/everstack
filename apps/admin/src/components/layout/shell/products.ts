@@ -1,3 +1,5 @@
+import { Telescope, Route, FlaskConical, Bot, Box, SquareFunction, Library, Settings, type LucideIcon } from 'lucide-react'
+
 /**
  * The admin console's products and their pages. The sidebar lists the
  * products; the open product's pages are the tabs at the top of the frame.
@@ -33,7 +35,7 @@ export type ProductPage = {
 export type Product = {
   id: ProductId
   label: string
-  icon: string
+  Icon: LucideIcon
   pages: ProductPage[]
 }
 
@@ -65,7 +67,7 @@ export function buildProducts(f: ProductFlags): {
     {
       id: 'observability',
       label: 'Observability',
-      icon: 'lucide:telescope',
+      Icon: Telescope,
       pages: [
         { label: 'Logs', href: '/observability/logs', icon: 'tabler:logs' },
         {
@@ -113,7 +115,7 @@ export function buildProducts(f: ProductFlags): {
     {
       id: 'gateway',
       label: 'Gateway',
-      icon: 'lucide:route',
+      Icon: Route,
       pages: [
         {
           label: 'Config',
@@ -127,7 +129,7 @@ export function buildProducts(f: ProductFlags): {
           icon: 'hugeicons:ai-lock',
         },
         { label: 'API keys', href: '/vault/api-keys', icon: 'ph:key-bold' },
-        { label: 'MCP servers', href: '/gateway/mcp', inlineActions: true, icon: 'octicon:mcp-16' },
+        { label: 'MCP', href: '/gateway/mcp', inlineActions: true, icon: 'octicon:mcp-16' },
         { label: 'A2A', href: '/gateway/a2a', inlineActions: true, icon: 'lucide:waypoints' },
         { label: 'Bots', href: '/gateway/bots', icon: 'lucide:bot' },
         ...(f.guardrails
@@ -144,7 +146,7 @@ export function buildProducts(f: ProductFlags): {
     {
       id: 'evaluations',
       label: 'Evaluations',
-      icon: 'lucide:flask-conical',
+      Icon: FlaskConical,
       pages: [
         { label: 'Evals', href: '/evaluations', icon: 'lucide:flask-conical', exact: true, inlineActions: true, badge: b.evaluations },
         { label: 'Playground', href: '/evaluations/playgrounds', icon: 'fluent:play-28-regular', inlineActions: true, badge: b.evaluations },
@@ -157,7 +159,7 @@ export function buildProducts(f: ProductFlags): {
     {
       id: 'agents',
       label: 'Agents',
-      icon: 'lucide:bot',
+      Icon: Bot,
       pages: [
         {
           label: 'Studio',
@@ -186,7 +188,7 @@ export function buildProducts(f: ProductFlags): {
     {
       id: 'sandboxes',
       label: 'Sandboxes',
-      icon: 'lucide:box',
+      Icon: Box,
       pages: [
         {
           label: 'Sandboxes',
@@ -206,7 +208,7 @@ export function buildProducts(f: ProductFlags): {
     {
       id: 'functions',
       label: 'Functions',
-      icon: 'lucide:square-function',
+      Icon: SquareFunction,
       pages: [
         {
           label: 'Functions',
@@ -218,7 +220,7 @@ export function buildProducts(f: ProductFlags): {
     {
       id: 'memory',
       label: 'Memory',
-      icon: 'lucide:library',
+      Icon: Library,
       pages: [
         { label: 'Memory', href: '/deployments/memory', inlineActions: true, icon: 'lucide:brain' },
       ],
@@ -228,7 +230,7 @@ export function buildProducts(f: ProductFlags): {
   const settings: Product = {
     id: 'settings',
     label: 'Settings',
-    icon: 'lucide:settings',
+    Icon: Settings,
     pages: [
       {
         label: 'General',
