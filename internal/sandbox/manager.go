@@ -1049,6 +1049,12 @@ func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessio
 		Metered:        meteredCeiling,
 	}
 
+	if config.GitInstallationID != 0 {
+		instanceConfig.GitRepoURL = config.GitRepoURL
+		instanceConfig.GitBranch = config.GitBranch
+		instanceConfig.GitInstallationID = config.GitInstallationID
+	}
+
 	// Reserve slot
 	placeholder := &Instance{
 		ID:             sandboxID,
@@ -1079,7 +1085,7 @@ func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessio
 	defer m.createSem.Release(1)
 
 	m.shadowAdmitCompute(tenantID, ComputeSurfaceSandboxCreate)
-	inst, err := m.createBackendInstance(ctx, sandboxID, instanceConfig)
+	inst, err := m.createWithGitImport(ctx, sandboxID, instanceConfig)
 	if err != nil {
 		m.mu.Lock()
 		delete(m.instances, sessionID)

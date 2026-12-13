@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -186,6 +187,9 @@ func (h *AgentsCommandHandler) handleCreateAgent(ctx context.Context, cmd *Creat
 		"updated_at":              now.Format(time.RFC3339),
 		"correlation_id":          correlationID,
 	}
+	if cmd.SandboxGitInstallationID != nil {
+		payload["sandbox_git_installation_id"] = strconv.FormatInt(*cmd.SandboxGitInstallationID, 10)
+	}
 
 	data, _ := json.Marshal(payload)
 	return []database.Event{{
@@ -315,6 +319,9 @@ func (h *AgentsCommandHandler) handleUpdateAgent(ctx context.Context, cmd *Updat
 	}
 	if cmd.SandboxSSHEnabled != nil {
 		payload["sandbox_ssh_enabled"] = *cmd.SandboxSSHEnabled
+	}
+	if cmd.SandboxGitInstallationID != nil {
+		payload["sandbox_git_installation_id"] = strconv.FormatInt(*cmd.SandboxGitInstallationID, 10)
 	}
 	if cmd.SandboxGitRepoURL != nil {
 		payload["sandbox_git_repo_url"] = *cmd.SandboxGitRepoURL

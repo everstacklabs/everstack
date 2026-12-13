@@ -60,6 +60,35 @@ func (m *SandboxManager) ExecuteCreate(ctx context.Context, sandboxID string, cf
 	if cfg.CreateRunner != "" && m.BackendName() != "firecracker-agent" {
 		return nil, fmt.Errorf("%w: configured backend cannot contact assigned runner", ErrCreateOutcomeUnknown)
 	}
+	inst, err := m.createWithGitImport(ctx, sandboxID, cfg)
+	if err != nil {
+		return nil, err
+	}
+	// Backend.Create returns a fresh instance without manager-only
+	// fields; carry them over from the config so trooper handling and
+	// idle policy see the right flags.
+	if strings.TrimSpace(inst.AgentID) == "" {
+		inst.AgentID = strings.TrimSpace(cfg.AgentID)
+	}
+	if inst.AgentID != "" {
+		inst.Persistent = true
+	}
+	// Meter allocated compute from the point provisioning has actually
+	// completed. The durable row receives this exact boundary from Step;
+	// CreatedAt remains the sandbox identity timestamp.
+	inst.BillingStartedAt = time.Now().UTC()
+	inst.BillingEndedAt = time.Time{}
+	m.registerInstanceInMemory(inst, cfg.SessionID)
+	if cfg.AgentID == "" && !cfg.AgentSession {
+		onboarding.Mark(ctx, cfg.TenantID, onboarding.S1, nil)
+	}
+	m.recordEvent(sandboxID, cfg.SessionID, cfg.TenantID, EventCreated, "Sandbox created", nil, nil, "")
+	return inst, nil
+}
+
+// createWithGitImport provisions the workspace and completes the checkout
+// before the caller exposes a running instance.
+func (m *SandboxManager) createWithGitImport(ctx context.Context, sandboxID string, cfg InstanceConfig) (*Instance, error) {
 	importRepo := cfg.GitRepoURL != "" && cfg.Fork == nil && cfg.Restore == nil
 	guestClone := importRepo && SupportsGuestGitCheckout(m.BackendName())
 	if importRepo && !guestClone {
@@ -88,25 +117,6 @@ func (m *SandboxManager) ExecuteCreate(ctx context.Context, sandboxID string, cf
 	inst.GitRepoURL, inst.GitBranch, inst.GitCommitSHA = cfg.GitRepoURL, cfg.GitBranch, cfg.GitCommitSHA
 	inst.Config.GitRepoURL, inst.Config.GitBranch = cfg.GitRepoURL, cfg.GitBranch
 	inst.Config.GitCommitSHA, inst.Config.GitInstallationID = cfg.GitCommitSHA, cfg.GitInstallationID
-	// Backend.Create returns a fresh instance without manager-only
-	// fields; carry them over from the config so trooper handling and
-	// idle policy see the right flags.
-	if strings.TrimSpace(inst.AgentID) == "" {
-		inst.AgentID = strings.TrimSpace(cfg.AgentID)
-	}
-	if inst.AgentID != "" {
-		inst.Persistent = true
-	}
-	// Meter allocated compute from the point provisioning has actually
-	// completed. The durable row receives this exact boundary from Step;
-	// CreatedAt remains the sandbox identity timestamp.
-	inst.BillingStartedAt = time.Now().UTC()
-	inst.BillingEndedAt = time.Time{}
-	m.registerInstanceInMemory(inst, cfg.SessionID)
-	if cfg.AgentID == "" && !cfg.AgentSession {
-		onboarding.Mark(ctx, cfg.TenantID, onboarding.S1, nil)
-	}
-	m.recordEvent(sandboxID, cfg.SessionID, cfg.TenantID, EventCreated, "Sandbox created", nil, nil, "")
 	return inst, nil
 }
 

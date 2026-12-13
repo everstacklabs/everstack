@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/everstacklabs/everstack/internal/commands"
+	"github.com/google/uuid"
 )
 
 // CreateAgentCommand creates a new agent definition.
@@ -52,6 +52,8 @@ type CreateAgentCommand struct {
 	MaxConcurrentWorkers  int32                  `json:"max_concurrent_workers"`
 	WorkerPoolConfig      map[string]interface{} `json:"worker_pool_config"`
 	AutoProvision         bool                   `json:"auto_provision"`
+
+	SandboxGitInstallationID *int64 `json:"sandbox_git_installation_id,omitempty"`
 }
 
 func NewCreateAgentCommand(
@@ -88,50 +90,50 @@ func NewCreateAgentCommand(
 			UserID:    userID,
 			TraceID:   traceID,
 		},
-		TenantID:            tenantID,
-		Name:                name,
-		Description:         description,
-		Model:               model,
-		SystemPrompt:        systemPrompt,
-		Tools:               tools,
-		Config:              config,
-		MaxTurns:            maxTurns,
-		MaxToolCallsPerTurn: maxToolCallsPerTurn,
-		Mode:                mode,
-		MaxSteps:            maxSteps,
-		TaskPermissionMode:  taskPermissionMode,
-		Hidden:              hidden,
-		Color:               color,
-		WorkingDirectory:    workingDirectory,
-		MentionAlias:            mentionAlias,
-		LifecycleMode:           lifecycleMode,
-		Icon:                    icon,
-		SoulMD:                  soulMD,
-		IdentityMD:              identityMD,
-		UserMD:                  userMD,
-		RoleMD:                  roleMD,
-		SandboxImage:            sandboxImage,
-		SandboxCPULimit:         sandboxCPULimit,
-		SandboxMemoryMB:         sandboxMemoryMB,
-		SandboxDiskMB:           sandboxDiskMB,
-		SandboxTimeoutSeconds:   sandboxTimeoutSeconds,
-		SandboxNetworkMode:      sandboxNetworkMode,
-		SandboxAllowedHosts:     sandboxAllowedHosts,
-		SandboxEnvVars:          sandboxEnvVars,
-		SandboxSSHEnabled:       sandboxSSHEnabled,
-		SandboxGitRepoURL:       sandboxGitRepoURL,
-		SandboxGitBranch:        sandboxGitBranch,
-		DBSqlitePath:            dbSqlitePath,
-		DBLanceDBPath:           dbLanceDBPath,
-		DBRedbPath:              dbRedbPath,
-		MaxConcurrentWorkers:    maxConcurrentWorkers,
-		WorkerPoolConfig:        workerPoolConfig,
-		AutoProvision:           autoProvision,
+		TenantID:              tenantID,
+		Name:                  name,
+		Description:           description,
+		Model:                 model,
+		SystemPrompt:          systemPrompt,
+		Tools:                 tools,
+		Config:                config,
+		MaxTurns:              maxTurns,
+		MaxToolCallsPerTurn:   maxToolCallsPerTurn,
+		Mode:                  mode,
+		MaxSteps:              maxSteps,
+		TaskPermissionMode:    taskPermissionMode,
+		Hidden:                hidden,
+		Color:                 color,
+		WorkingDirectory:      workingDirectory,
+		MentionAlias:          mentionAlias,
+		LifecycleMode:         lifecycleMode,
+		Icon:                  icon,
+		SoulMD:                soulMD,
+		IdentityMD:            identityMD,
+		UserMD:                userMD,
+		RoleMD:                roleMD,
+		SandboxImage:          sandboxImage,
+		SandboxCPULimit:       sandboxCPULimit,
+		SandboxMemoryMB:       sandboxMemoryMB,
+		SandboxDiskMB:         sandboxDiskMB,
+		SandboxTimeoutSeconds: sandboxTimeoutSeconds,
+		SandboxNetworkMode:    sandboxNetworkMode,
+		SandboxAllowedHosts:   sandboxAllowedHosts,
+		SandboxEnvVars:        sandboxEnvVars,
+		SandboxSSHEnabled:     sandboxSSHEnabled,
+		SandboxGitRepoURL:     sandboxGitRepoURL,
+		SandboxGitBranch:      sandboxGitBranch,
+		DBSqlitePath:          dbSqlitePath,
+		DBLanceDBPath:         dbLanceDBPath,
+		DBRedbPath:            dbRedbPath,
+		MaxConcurrentWorkers:  maxConcurrentWorkers,
+		WorkerPoolConfig:      workerPoolConfig,
+		AutoProvision:         autoProvision,
 	}
 }
 
 func (c CreateAgentCommand) AggregateID() string { return c.ID }
-func (c CreateAgentCommand) CommandType() string  { return "CreateAgent" }
+func (c CreateAgentCommand) CommandType() string { return "CreateAgent" }
 func (c CreateAgentCommand) Validate() error {
 	if c.Name == "" {
 		return fmt.Errorf("name cannot be empty")
@@ -186,6 +188,8 @@ type UpdateAgentCommand struct {
 	DBRedbPath            *string                `json:"db_redb_path,omitempty"`
 	MaxConcurrentWorkers  *int32                 `json:"max_concurrent_workers,omitempty"`
 	WorkerPoolConfig      map[string]interface{} `json:"worker_pool_config,omitempty"`
+
+	SandboxGitInstallationID *int64 `json:"sandbox_git_installation_id,omitempty"`
 }
 
 func NewUpdateAgentCommand(agentID, tenantID, userID, traceID string) *UpdateAgentCommand {
@@ -202,7 +206,7 @@ func NewUpdateAgentCommand(agentID, tenantID, userID, traceID string) *UpdateAge
 }
 
 func (c UpdateAgentCommand) AggregateID() string { return c.AgentID }
-func (c UpdateAgentCommand) CommandType() string  { return "UpdateAgent" }
+func (c UpdateAgentCommand) CommandType() string { return "UpdateAgent" }
 func (c UpdateAgentCommand) Validate() error {
 	if c.AgentID == "" {
 		return fmt.Errorf("agent_id cannot be empty")
@@ -231,7 +235,7 @@ func NewDeleteAgentCommand(agentID, tenantID, userID, traceID string) *DeleteAge
 }
 
 func (c DeleteAgentCommand) AggregateID() string { return c.AgentID }
-func (c DeleteAgentCommand) CommandType() string  { return "DeleteAgent" }
+func (c DeleteAgentCommand) CommandType() string { return "DeleteAgent" }
 func (c DeleteAgentCommand) Validate() error {
 	if c.AgentID == "" {
 		return fmt.Errorf("agent_id cannot be empty")
@@ -243,10 +247,10 @@ func (c DeleteAgentCommand) Validate() error {
 // Exactly one of AgentID or TrooperID must be set.
 type CreateSessionCommand struct {
 	commands.BaseCommand
-	TenantID    string                 `json:"tenant_id"`
-	AgentID     string                 `json:"agent_id"`
+	TenantID  string                 `json:"tenant_id"`
+	AgentID   string                 `json:"agent_id"`
 	TrooperID string                 `json:"trooper_id,omitempty"`
-	Metadata    map[string]interface{} `json:"metadata"`
+	Metadata  map[string]interface{} `json:"metadata"`
 }
 
 func NewCreateSessionCommand(tenantID, agentID string, metadata map[string]interface{}, userID, traceID string) *CreateSessionCommand {
@@ -264,7 +268,7 @@ func NewCreateSessionCommand(tenantID, agentID string, metadata map[string]inter
 }
 
 func (c CreateSessionCommand) AggregateID() string { return c.ID }
-func (c CreateSessionCommand) CommandType() string  { return "CreateAgentSession" }
+func (c CreateSessionCommand) CommandType() string { return "CreateAgentSession" }
 func (c CreateSessionCommand) Validate() error {
 	if c.AgentID == "" && c.TrooperID == "" {
 		return fmt.Errorf("agent_id is required")
@@ -295,7 +299,7 @@ func NewRunTurnCommand(tenantID, sessionID, userInput, userID, traceID string) *
 }
 
 func (c RunTurnCommand) AggregateID() string { return c.SessionID }
-func (c RunTurnCommand) CommandType() string  { return "RunAgentTurn" }
+func (c RunTurnCommand) CommandType() string { return "RunAgentTurn" }
 func (c RunTurnCommand) Validate() error {
 	if c.SessionID == "" {
 		return fmt.Errorf("session_id cannot be empty")
@@ -327,7 +331,7 @@ func NewCancelSessionCommand(tenantID, sessionID, userID, traceID string) *Cance
 }
 
 func (c CancelSessionCommand) AggregateID() string { return c.SessionID }
-func (c CancelSessionCommand) CommandType() string  { return "CancelAgentSession" }
+func (c CancelSessionCommand) CommandType() string { return "CancelAgentSession" }
 func (c CancelSessionCommand) Validate() error {
 	if c.SessionID == "" {
 		return fmt.Errorf("session_id cannot be empty")
@@ -384,7 +388,7 @@ func NewCompleteTurnCommand(sessionID string, turnNumber, expectedTurnCount int3
 }
 
 func (c CompleteTurnCommand) AggregateID() string { return c.SessionID }
-func (c CompleteTurnCommand) CommandType() string  { return "CompleteAgentTurn" }
+func (c CompleteTurnCommand) CommandType() string { return "CompleteAgentTurn" }
 func (c CompleteTurnCommand) Validate() error {
 	if c.SessionID == "" {
 		return fmt.Errorf("session_id cannot be empty")
@@ -413,7 +417,7 @@ func NewCompleteSessionCommand(tenantID, sessionID, userID, traceID string) *Com
 }
 
 func (c CompleteSessionCommand) AggregateID() string { return c.SessionID }
-func (c CompleteSessionCommand) CommandType() string  { return "CompleteAgentSession" }
+func (c CompleteSessionCommand) CommandType() string { return "CompleteAgentSession" }
 func (c CompleteSessionCommand) Validate() error {
 	if c.SessionID == "" {
 		return fmt.Errorf("session_id cannot be empty")
@@ -460,7 +464,7 @@ func NewRequestApprovalCommand(
 }
 
 func (c RequestApprovalCommand) AggregateID() string { return c.ReviewID }
-func (c RequestApprovalCommand) CommandType() string  { return "RequestApproval" }
+func (c RequestApprovalCommand) CommandType() string { return "RequestApproval" }
 func (c RequestApprovalCommand) Validate() error {
 	if c.ReviewID == "" {
 		return fmt.Errorf("review_id cannot be empty")
@@ -492,7 +496,7 @@ func NewProvisionAgentCommand(agentID, tenantID, userID, traceID string) *Provis
 }
 
 func (c ProvisionAgentCommand) AggregateID() string { return c.AgentID }
-func (c ProvisionAgentCommand) CommandType() string  { return "ProvisionAgent" }
+func (c ProvisionAgentCommand) CommandType() string { return "ProvisionAgent" }
 func (c ProvisionAgentCommand) Validate() error {
 	if c.AgentID == "" {
 		return fmt.Errorf("agent_id cannot be empty")
@@ -521,7 +525,7 @@ func NewSleepAgentCommand(agentID, tenantID, userID, traceID string) *SleepAgent
 }
 
 func (c SleepAgentCommand) AggregateID() string { return c.AgentID }
-func (c SleepAgentCommand) CommandType() string  { return "SleepAgent" }
+func (c SleepAgentCommand) CommandType() string { return "SleepAgent" }
 func (c SleepAgentCommand) Validate() error {
 	if c.AgentID == "" {
 		return fmt.Errorf("agent_id cannot be empty")
@@ -550,7 +554,7 @@ func NewWakeAgentCommand(agentID, tenantID, userID, traceID string) *WakeAgentCo
 }
 
 func (c WakeAgentCommand) AggregateID() string { return c.AgentID }
-func (c WakeAgentCommand) CommandType() string  { return "WakeAgent" }
+func (c WakeAgentCommand) CommandType() string { return "WakeAgent" }
 func (c WakeAgentCommand) Validate() error {
 	if c.AgentID == "" {
 		return fmt.Errorf("agent_id cannot be empty")
@@ -591,7 +595,7 @@ func NewCreateAgentLinkCommand(tenantID, sourceAgentID, targetType, targetID, ta
 }
 
 func (c CreateAgentLinkCommand) AggregateID() string { return c.ID }
-func (c CreateAgentLinkCommand) CommandType() string  { return "CreateAgentLink" }
+func (c CreateAgentLinkCommand) CommandType() string { return "CreateAgentLink" }
 func (c CreateAgentLinkCommand) Validate() error {
 	if c.SourceAgentID == "" {
 		return fmt.Errorf("source_agent_id cannot be empty")
@@ -623,7 +627,7 @@ func NewDeleteAgentLinkCommand(linkID, tenantID, userID, traceID string) *Delete
 }
 
 func (c DeleteAgentLinkCommand) AggregateID() string { return c.LinkID }
-func (c DeleteAgentLinkCommand) CommandType() string  { return "DeleteAgentLink" }
+func (c DeleteAgentLinkCommand) CommandType() string { return "DeleteAgentLink" }
 func (c DeleteAgentLinkCommand) Validate() error {
 	if c.LinkID == "" {
 		return fmt.Errorf("link_id cannot be empty")
@@ -654,7 +658,7 @@ func NewBindAgentChannelCommand(tenantID, agentID, channelConfigID, userID, trac
 }
 
 func (c BindAgentChannelCommand) AggregateID() string { return c.ID }
-func (c BindAgentChannelCommand) CommandType() string  { return "BindAgentChannel" }
+func (c BindAgentChannelCommand) CommandType() string { return "BindAgentChannel" }
 func (c BindAgentChannelCommand) Validate() error {
 	if c.AgentID == "" {
 		return fmt.Errorf("agent_id cannot be empty")
@@ -688,7 +692,7 @@ func NewUnbindAgentChannelCommand(tenantID, agentID, channelConfigID, userID, tr
 }
 
 func (c UnbindAgentChannelCommand) AggregateID() string { return c.AgentID }
-func (c UnbindAgentChannelCommand) CommandType() string  { return "UnbindAgentChannel" }
+func (c UnbindAgentChannelCommand) CommandType() string { return "UnbindAgentChannel" }
 func (c UnbindAgentChannelCommand) Validate() error {
 	if c.AgentID == "" {
 		return fmt.Errorf("agent_id cannot be empty")

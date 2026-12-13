@@ -26,6 +26,14 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+func sandboxGitAdmissionError(err error) error {
+	code := connect.CodeInvalidArgument
+	if errors.Is(err, sandbox.ErrPrivateRepoPlan) || errors.Is(err, github.ErrRepositoryAccess) {
+		code = connect.CodePermissionDenied
+	}
+	return connect.NewError(code, err)
+}
+
 // CreateSandbox implements AgentsServiceHandler.CreateSandbox via ConnectRPC.
 func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentspb.CreateSandboxRequest]) (*connect.Response[agentspb.CreateSandboxResponse], error) {
 	msg := req.Msg
@@ -330,11 +338,7 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 	if err := s.sandboxMgr.ValidateGitImport(ctx, tenantID, cfg); err != nil {
-		code := connect.CodeInvalidArgument
-		if errors.Is(err, sandbox.ErrPrivateRepoPlan) || errors.Is(err, github.ErrRepositoryAccess) {
-			code = connect.CodePermissionDenied
-		}
-		return nil, connect.NewError(code, err)
+		return nil, sandboxGitAdmissionError(err)
 	}
 	admissionCtx, admissionCancel := context.WithTimeout(ctx, 3*time.Second)
 	defer admissionCancel()

@@ -86,7 +86,7 @@ func (m *SandboxManager) cloneRepo(ctx context.Context, sandboxID, tenantID stri
 	if err != nil {
 		return "", "", 0, err
 	}
-	access, repoInfo, err := m.openGitHubRepository(ctx, tenantID, config.GitRepoURL, config.GitInstallationID, true)
+	access, repoInfo, err := m.openGitHubRepository(ctx, tenantID, config.GitRepoURL, config.GitInstallationID, true, false)
 	if err != nil {
 		return "", "", 0, err
 	}

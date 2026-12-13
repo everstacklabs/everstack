@@ -69,11 +69,11 @@ func PrivateRepoDeployAllowed(ctx context.Context) bool {
 // before each authenticated fetch. tenantID is the verified sandbox owner from
 // the request or the owner stored with an already authorized background job.
 func (m *SandboxManager) OpenGitHubRepository(ctx context.Context, tenantID, raw string, installationID int64) (*github.RepositoryAccess, error) {
-	access, _, err := m.openGitHubRepository(ctx, tenantID, raw, installationID, false)
+	access, _, err := m.openGitHubRepository(ctx, tenantID, raw, installationID, false, false)
 	return access, err
 }
 
-func (m *SandboxManager) openGitHubRepository(ctx context.Context, tenantID, raw string, installationID int64, includeMetadata bool) (*github.RepositoryAccess, *github.Repository, error) {
+func (m *SandboxManager) openGitHubRepository(ctx context.Context, tenantID, raw string, installationID int64, includeMetadata, verifyPublicAccess bool) (*github.RepositoryAccess, *github.Repository, error) {
 	if installationID == 0 {
 		return nil, nil, nil
 	}
@@ -121,19 +121,36 @@ func (m *SandboxManager) openGitHubRepository(ctx context.Context, tenantID, raw
 		}
 		return nil, nil, err
 	}
+	if verifyPublicAccess {
+		access, err := app.OpenRepository(ctx, installationID, owner, repo)
+		access.Close(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
 	return nil, info, nil
 }
 
 // ValidateGitImport runs at request admission before either creation path
 // allocates a sandbox. OpenGitHubRepository repeats authorization at checkout.
 func (m *SandboxManager) ValidateGitImport(ctx context.Context, tenantID string, config SandboxConfig) error {
+	return m.validateGitImport(ctx, tenantID, config, false)
+}
+
+// ValidateLinkedGitImport also confirms the installation includes a public
+// repository. The eventual public checkout can still proceed anonymously.
+func (m *SandboxManager) ValidateLinkedGitImport(ctx context.Context, tenantID string, config SandboxConfig) error {
+	return m.validateGitImport(ctx, tenantID, config, true)
+}
+
+func (m *SandboxManager) validateGitImport(ctx context.Context, tenantID string, config SandboxConfig, verifyPublicAccess bool) error {
 	if err := validGitImport(config.GitRepoURL, config.GitBranch, config.GitInstallationID); err != nil {
 		return err
 	}
 	if config.GitRepoURL != "" && !m.supportsGitImport() {
 		return ErrUnsupportedBackend
 	}
-	access, err := m.OpenGitHubRepository(ctx, tenantID, config.GitRepoURL, config.GitInstallationID)
+	access, _, err := m.openGitHubRepository(ctx, tenantID, config.GitRepoURL, config.GitInstallationID, false, verifyPublicAccess)
 	access.Close(ctx)
 	return err
 }
