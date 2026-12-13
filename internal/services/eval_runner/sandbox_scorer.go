@@ -63,9 +63,10 @@ func (s *SandboxScorer) ensureSandbox(ctx context.Context, sessionID, tenantID s
 		CPULimit:       1,
 		MemoryMB:       512,
 		TimeoutSeconds: 60,
-		NetworkMode:    "whitelist",
-		AllowedHosts:   []string{"localhost", "127.0.0.1"},
-		Name:           sessionID,
+		// Scorers only need stdin and stdout. Deny outbound traffic entirely
+		// so a gateway without an allowlist proxy can run them offline.
+		NetworkMode: string(sandbox.NetworkDeny),
+		Name:        sessionID,
 	}
 
 	_, err := s.manager.GetOrCreate(sandbox.WithAgentSandbox(ctx), sessionID, tenantID, sbxCfg)

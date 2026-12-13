@@ -32,6 +32,7 @@ import {
 import { scoreOutput, type ScoreMap } from '@/server/scoring'
 import { ModelPicker } from '@/components/providers/model-picker'
 import { CodeEditor } from '@/components/deployments/functions/code-editor'
+import { codeExamples, type CodeLanguage } from './code-examples'
 import { MustacheTextarea } from './mustache-textarea'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { ScorerHistory } from './score-history'
@@ -79,14 +80,7 @@ const {
 
 // Implementation type: how the score is computed. Maps to scorer_type on the
 // wire and to a legacy data_type (which the backend command still validates).
-type ScorerType =
-  | 'builtin'
-  | 'llm_judge'
-  | 'dag'
-  | 'typescript'
-  | 'javascript'
-  | 'python'
-  | 'manual'
+type ScorerType = 'builtin' | 'llm_judge' | 'dag' | CodeLanguage | 'manual'
 type OutputType = 'numeric' | 'boolean' | 'categorical' | 'choice'
 type MessageDraft = { role: string; content: string }
 type ChoiceDraft = { choice: string; score: string }
@@ -108,7 +102,7 @@ type Draft = {
   passThreshold: string
   minValue: string
   maxValue: string
-  scorerCode: string
+  codeDrafts: Partial<Record<CodeLanguage, string>>
   categories: string
   check: string
   params: ReturnType<typeof readBuiltinParams>
@@ -153,7 +147,7 @@ const emptyDraft: Draft = {
   passThreshold: '',
   minValue: '',
   maxValue: '',
-  scorerCode: '',
+  codeDrafts: {},
   categories: '',
   check: 'builtin_exact_match',
   params: {},
@@ -167,7 +161,7 @@ function slugify(name: string): string {
     .replace(/^-+|-+$/g, '')
 }
 
-function isCodeType(t: ScorerType): boolean {
+function isCodeType(t: ScorerType): t is CodeLanguage {
   return t === 'typescript' || t === 'javascript' || t === 'python'
 }
 
@@ -216,16 +210,23 @@ function draftFromMetric(metric: BuiltinMetric): Draft {
   }
 }
 
+// The runner also accepts these abbreviated names on older scorers.
+function editorType(type: string): ScorerType {
+  if (type === 'js') return 'javascript'
+  if (type === 'ts') return 'typescript'
+  return type as ScorerType
+}
+
 function draftFromConfig(cfg: ScoreConfig): Draft {
   const dagDraft = decodeDagDefinition(cfg.dagDefinition)
   const scorerType =
-    (cfg.scorerType as ScorerType) ||
+    editorType(cfg.scorerType) ||
     (cfg.dataType.toLowerCase().startsWith('builtin_')
       ? 'builtin'
       : dagDraft
         ? 'dag'
         : cfg.scorerCode
-          ? (cfg.scorerLanguage as ScorerType) || 'typescript'
+          ? editorType(cfg.scorerLanguage) || 'typescript'
           : cfg.evalPrompt ||
               cfg.messages.length ||
               cfg.dataType === 'LLM_JUDGE'
@@ -278,7 +279,9 @@ function draftFromConfig(cfg: ScoreConfig): Draft {
     passThreshold: cfg.passThreshold != null ? String(cfg.passThreshold) : '',
     minValue: cfg.minValue != null ? String(cfg.minValue) : '',
     maxValue: cfg.maxValue != null ? String(cfg.maxValue) : '',
-    scorerCode: cfg.scorerCode || '',
+    codeDrafts: isCodeType(scorerType)
+      ? { [scorerType]: cfg.scorerCode || '' }
+      : {},
     categories: Object.values(cfg.categories ?? {})
       .filter((v) => typeof v === 'string')
       .join('\n'),
@@ -383,7 +386,19 @@ export function ScoreConfigEditorPage({
       slug: cur.slugTouched ? cur.slug : slugify(name),
     }))
 
+  // Drafts stay local to this editor. Only send the selected language.
+  const language = isCodeType(draft.scorerType) ? draft.scorerType : undefined
+  const code = language
+    ? (draft.codeDrafts[language] ?? codeExamples[language])
+    : undefined
+  const setCode = (language: CodeLanguage, value: string) =>
+    setDraft((cur) => ({
+      ...cur,
+      codeDrafts: { ...cur.codeDrafts, [language]: value },
+    }))
   const buildParams = (): Omit<CreateScoreConfigParams, 'tenantId'> => {
+    if (language && !code?.trim())
+      throw new Error('Add code or use the example before testing or saving.')
     if (dagErrors.length) throw new Error(dagErrors[0])
     const categories = draft.categories
       .split('\n')
@@ -484,13 +499,9 @@ export function ScoreConfigEditorPage({
         draft.passThreshold
           ? Number(draft.passThreshold)
           : undefined,
-      scorerCode: isCodeType(draft.scorerType)
-        ? draft.scorerCode || undefined
-        : undefined,
-      scorerLanguage: isCodeType(draft.scorerType)
-        ? draft.scorerType
-        : undefined,
-      useSandbox: isCodeType(draft.scorerType),
+      scorerCode: code,
+      scorerLanguage: language,
+      useSandbox: !!language,
     }
   }
 
@@ -534,7 +545,6 @@ export function ScoreConfigEditorPage({
   const isJudge = draft.scorerType === 'llm_judge'
   const isDag = draft.scorerType === 'dag'
   const isChoice = isJudge && draft.outputType === 'choice'
-  const isCode = isCodeType(draft.scorerType)
   const isManual = draft.scorerType === 'manual'
 
   const handleTestResult = (scores: ScoreMap) => {
@@ -949,19 +959,34 @@ export function ScoreConfigEditorPage({
               </Section>
             )}
 
-            {isCode && (
+            {language && code !== undefined && (
               <Section
                 title="Scorer code"
-                sub="Receives { input, output, expected, metadata }; returns a score."
+                sub="Read one JSON object from stdin. Print JSON with a numeric score and an optional reason."
+                action={
+                  !code.trim() && (
+                    <button
+                      type="button"
+                      className={QUIET_BUTTON}
+                      onClick={() => setCode(language, codeExamples[language])}
+                    >
+                      Use example
+                    </button>
+                  )
+                }
               >
                 <CodeEditor
-                  value={draft.scorerCode}
-                  onChange={(v) => update('scorerCode', v)}
-                  language={
-                    draft.scorerType as 'typescript' | 'javascript' | 'python'
-                  }
+                  key={language}
+                  value={code}
+                  onChange={(v) => setCode(language, v)}
+                  language={language}
                   height="320px"
                 />
+                <p className="text-xs text-brand-main-400">
+                  Each row includes <code>input</code>, <code>output</code>,{' '}
+                  <code>expected_output</code>, <code>context</code> and{' '}
+                  <code>metadata</code>.
+                </p>
               </Section>
             )}
 
@@ -1086,12 +1111,12 @@ export function ScoreConfigEditorPage({
               </Section>
             )}
 
-            {(isCode || isBuiltin) && (
+            {(language || isBuiltin) && (
               <Section
                 title="Output"
                 sub={
-                  isCode
-                    ? 'Code runs in an isolated sandbox.'
+                  language
+                    ? 'Code runs in an isolated sandbox without network access.'
                     : 'Set an optional threshold for individual scores.'
                 }
               >

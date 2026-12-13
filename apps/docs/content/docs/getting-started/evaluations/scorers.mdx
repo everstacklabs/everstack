@@ -19,7 +19,7 @@ to grade a response.
 | Built-in | Check an exact match, required text, a regular expression, response length, JSON structure or another supported rule. |
 | LLM judge | Ask a configured model to apply a rubric. Specify the examples and evidence it should consider. |
 | Decision graph | Ask a sequence of questions and follow the edges to a result. Inspect the path during testing. |
-| TypeScript, JavaScript or Python | Write a project-specific check using the editor's starter function. Execution requires a configured sandbox. |
+| TypeScript, JavaScript or Python | Write a project-specific check using the editor's example program. Execution requires a configured sandbox. |
 | Human review | Collect a yes/no answer, number or category in a [review queue](/getting-started/evaluations/annotations). |
 
 A judge can return a number between zero and one, a boolean, a category,
@@ -33,6 +33,30 @@ In a judge message, `{{input}}`, `{{output}}`, `{{expected_output}}` (also
 retrieved context when available, then the example's `input.context` field,
 then the full input. The judge substitutes variables once. Text such as
 `{{expected}}` inside an answer stays part of the answer.
+
+## Write a code scorer
+
+Choose Python, JavaScript or TypeScript to start with a working text comparison.
+The example trims each answer and checks for an exact match. It accepts a
+string or an object with a text `content` field. Give it a reference answer
+when testing. Each language keeps its own edits while the editor is open.
+Saving stores only the selected program.
+
+Everstack runs the program in an isolated sandbox without network access.
+The program reads one JSON object from standard input for each row. It
+contains `input`, `output`, `expected_output`, `context` and `metadata`.
+For example, a row with a plain text reference might look like this.
+
+```json
+{"input":"Which airport uses LHR?","output":{"content":"Heathrow"},"expected_output":"Heathrow","context":"","metadata":{}}
+```
+
+Print one JSON object to standard output with a numeric `score` and an
+optional `reason`. Send any diagnostic logging to standard error.
+
+```json
+{"score":1,"reason":"Answers match."}
+```
 
 ## Test the definition
 
