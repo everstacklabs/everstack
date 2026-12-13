@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/everstacklabs/everstack/internal/commands"
+	"github.com/everstacklabs/everstack/internal/evaluations"
 )
 
 // CreateQueueCommand creates a new annotation queue.
@@ -200,10 +201,11 @@ func (c AddItemToQueueCommand) Validate() error {
 // Only the gateway may set this, after reading the attributed score from
 // ClickHouse. Public queue-item inputs cannot supply a previous decision.
 type LiveReviewEvidence struct {
-	RuleID    string   `json:"rule_id"`
-	ScorerID  string   `json:"scorer_id"`
-	Threshold *float64 `json:"threshold,omitempty"`
-	Value     any      `json:"value"`
+	ChoiceScores []evaluations.ChoiceScore `json:"choice_scores,omitempty"`
+	RuleID       string                    `json:"rule_id"`
+	ScorerID     string                    `json:"scorer_id"`
+	Threshold    *float64                  `json:"threshold,omitempty"`
+	Value        any                       `json:"value"`
 }
 
 type BatchItem struct {

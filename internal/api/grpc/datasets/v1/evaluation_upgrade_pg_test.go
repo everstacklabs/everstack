@@ -80,6 +80,13 @@ func TestPGEvaluationUpgrade(t *testing.T) {
 	if err := db.Get(&ok, `SELECT run_trigger='manual' AND run_number=0 FROM eval_runs WHERE id='third'`); err != nil || !ok {
 		t.Fatalf("manual run reclassified: %v", err)
 	}
+	// Old imports could store string counts and placeholders in JSONB. One
+	// incomplete summary must not hide other measures or appear as a zero.
+	db.MustExec(`UPDATE eval_runs SET scorer_config_ids='{accuracy}',score_summary='{"scores":[{"name":"Correct","count":"unknown","avgScore":"n/a"}]}' WHERE id='third'`)
+	if measures, err := eval.DatasetQuality(ctx, db, "org", ""); err != nil || len(measures) != 1 ||
+		measures[0].RunID != "third" || measures[0].Mean != nil || measures[0].Scored != 0 {
+		t.Fatalf("incomplete historical summary blocked quality: %+v (%v)", measures, err)
+	}
 	live, err := eval.GetSamplingEvalRule(ctx, db, "live", "org")
 	if err != nil || live == nil || live.Enabled || live.Revision != 1 || live.EvaluationID.Valid || !live.LastProcessedTraceAt.Valid {
 		t.Fatalf("sampling rule changed: %+v (%v)", live, err)

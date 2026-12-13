@@ -136,4 +136,27 @@ func TestSamplingAcrossStores(t *testing.T) {
 	if err != nil || saved.LastProcessedTraceID != "b" || saved.LastRunError == "" || saved.ClaimUntil.Valid {
 		t.Fatalf("bad error checkpoint: %+v err %v", saved, err)
 	}
+
+	t.Run("live choice flags preserve the original score mapping", func(t *testing.T) {
+		if _, err := pg.Exec(`INSERT INTO score_configs (id,tenant_id,name,data_type,eval_prompt,eval_model,scorer_type,output_type,choice_scores,pass_threshold)
+          VALUES('choice','t','Clarity','LLM_JUDGE','Grade clarity','example','llm_judge','choice',
+           '[{"choice":"Clear","score":1},{"choice":"Unclear","score":0}]',0.7)`); err != nil {
+			t.Fatal(err)
+		}
+		rule = &SamplingEvalRuleRecord{TenantID: "t", Name: "Grade clarity", ScorerConfigIDs: pq.StringArray{"choice"}, Enabled: true, LookbackSeconds: 3600, SampleRate: 1}
+		if err := SaveSamplingEvalRule(ctx, pg, rule); err != nil {
+			t.Fatal(err)
+		}
+		r.judgeCall = func(context.Context, string, []map[string]any, map[string]any, map[string]any) (string, error) {
+			return `{"choice":"Unclear"}`, nil
+		}
+		run(2)
+		if _, err := pg.Exec(`UPDATE score_configs SET choice_scores='[]' WHERE id='choice'`); err != nil {
+			t.Fatal(err)
+		}
+		flags, err := r.FlaggedTraffic(ctx, "t", rule.ID, "choice", 7, 10, nil)
+		if err != nil || len(flags) != 2 || len(flags[0].ChoiceScores) != 2 || flags[0].ChoiceScores[1].Choice != "Unclear" || flags[0].ChoiceScores[1].Score != 0 {
+			t.Fatalf("choice evidence %+v, %v", flags, err)
+		}
+	})
 }

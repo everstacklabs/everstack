@@ -46,3 +46,19 @@ func TestTemplateContextAndInputFields(t *testing.T) {
 		t.Fatalf("rendered: %q", got)
 	}
 }
+
+func TestJudgePromptPreservesEvidence(t *testing.T) {
+	input := map[string]any{"content": "Ask {{output}}", "context": "Policy {{metadata}}"}
+	got := buildJudgePrompt("{{input}}|{{output}}|{{context}}|{{expected}}|{{expected_output}}|{{metadata}}", input,
+		"Answer {{expected}}", "Reference {{context}}", "Notes", "")
+	want := `{"content":"Ask {{output}}","context":"Policy {{metadata}}"}|"Answer {{expected}}"|Policy {{metadata}}|"Reference {{context}}"|"Reference {{context}}"|"Notes"`
+	if got != want {
+		t.Errorf("judge received modified evidence: %q, want %q", got, want)
+	}
+	if got := buildJudgePrompt("{{context}}", input, nil, nil, "Notes", "Retrieved {{metadata}}"); got != "Retrieved {{metadata}}" {
+		t.Errorf("retrieved context must take precedence verbatim: %q", got)
+	}
+	if got := buildJudgePrompt("{{context}}", map[string]any{"query": "legacy"}, nil, nil, nil, ""); got != `{"query":"legacy"}` {
+		t.Errorf("legacy fallback lost: %q", got)
+	}
+}

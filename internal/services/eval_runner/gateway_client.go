@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -18,6 +20,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/everstacklabs/everstack/internal/api/internalauth"
+	"github.com/everstacklabs/everstack/internal/evaluations"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	traces "github.com/everstacklabs/everstack/internal/query/handlers/traces"
 )
@@ -59,6 +62,7 @@ var gatewayHTTPClient = &http.Client{
 }
 
 type gatewayResult struct {
+	estimatedUSD  float64
 	data          map[string]any
 	correlationID string
 	latencyMS     int64
@@ -136,19 +140,18 @@ func callGateway(ctx context.Context, tenantID, sessionID string, payload map[st
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return result, fmt.Errorf("gateway request failed (HTTP %d)", resp.StatusCode)
 	}
-	const maxResponse = 32 << 20
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
+	if payload != nil && internalauth.IsInternalRequest(req) {
+		raw := resp.Header.Get("Grpc-Metadata-" + evaluations.EstimatedCostHeader)
+		if price, err := strconv.ParseFloat(raw, 64); err == nil && price > 0 && !math.IsInf(price, 0) {
+			result.estimatedUSD = price
+		}
+	}
+	result.data, err = evaluations.ReadGatewayResult(resp.Body)
 	result.latencyMS = time.Since(start).Milliseconds()
 	if err != nil {
-		return result, errors.New("could not read gateway response")
+		return result, err
 	}
-	if len(raw) > maxResponse {
-		return result, errors.New("gateway response exceeds 32 MiB")
-	}
-	if json.Unmarshal(raw, &result.data) != nil {
-		return result, errors.New("invalid JSON from evaluation gateway")
-	}
-	if payload != nil && extractChatOutput(result.data) == nil {
+	if payload != nil && evaluations.CompletionMessage(result.data) == nil {
 		return result, errors.New("gateway returned no model response")
 	}
 	return result, nil
@@ -163,7 +166,7 @@ func GenerateText(ctx context.Context, tenantID string, payload map[string]any, 
 	if err != nil {
 		return "", err
 	}
-	content := extractJudgeContent(result.data)
+	content := evaluations.CompletionText(result.data)
 	if strings.TrimSpace(content) == "" {
 		return "", errors.New("empty response from model")
 	}

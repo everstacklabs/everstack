@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/evaluations"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 )
@@ -51,10 +52,7 @@ type ScoreConfigModelParams struct {
 	ToolChoice  *string  `json:"tool_choice,omitempty"`
 }
 
-type ScoreConfigChoice struct {
-	Choice string  `json:"choice"`
-	Score  float64 `json:"score"`
-}
+type ScoreConfigChoice = evaluations.ChoiceScore
 
 type scoreConfigRow struct {
 	ID             string   `db:"id"`
@@ -371,17 +369,23 @@ func buildJudgePrompt(template string, input, output, expectedOutput, metadata i
 	contextStr := retrievedContext
 	if contextStr == "" {
 		contextStr = string(inputJSON)
+		if row, ok := input.(map[string]any); ok {
+			if source, present := row["context"]; present {
+				contextStr = templateText(source)
+			}
+		}
 	}
 
-	result := template
-	result = strings.ReplaceAll(result, "{{input}}", string(inputJSON))
-	result = strings.ReplaceAll(result, "{{output}}", string(outputJSON))
-	result = strings.ReplaceAll(result, "{{expected_output}}", string(expectedJSON))
-	result = strings.ReplaceAll(result, "{{expected}}", string(expectedJSON))
-	result = strings.ReplaceAll(result, "{{context}}", contextStr)
-	result = strings.ReplaceAll(result, "{{metadata}}", string(metadataJSON))
-
-	return result
+	// Only the judge template is executable. Tokens in an answer, reference
+	// or retrieved document must reach the judge as literal evidence.
+	return strings.NewReplacer(
+		"{{input}}", string(inputJSON),
+		"{{output}}", string(outputJSON),
+		"{{expected_output}}", string(expectedJSON),
+		"{{expected}}", string(expectedJSON),
+		"{{context}}", contextStr,
+		"{{metadata}}", string(metadataJSON),
+	).Replace(template)
 }
 
 // buildJudgeMessages builds the chat messages for an LLM-judge call: a
@@ -577,40 +581,6 @@ func (r *Runner) resolveEvalModel(ctx context.Context, tenantID, configModel str
 	logger.WithFields("tenant_id", tenantID, "model", model).Info("eval_runner: resolved eval model")
 	evalModelCache.set(tenantID, model)
 	return model, nil
-}
-
-// extractJudgeContent extracts the text content from a chat completion response.
-func extractJudgeContent(resp map[string]interface{}) string {
-	choices, ok := resp["choices"].([]interface{})
-	if !ok || len(choices) == 0 {
-		return ""
-	}
-	choice, ok := choices[0].(map[string]interface{})
-	if !ok {
-		return ""
-	}
-	msg, ok := choice["message"].(map[string]interface{})
-	if !ok {
-		return ""
-	}
-	// The gateway's /v1/chat/completions returns proto-JSON, where content may
-	// be a plain string OR an array of content parts [{type,text}, ...].
-	// Accept both so the judge parse never silently sees "".
-	switch c := msg["content"].(type) {
-	case string:
-		return c
-	case []interface{}:
-		var b strings.Builder
-		for _, part := range c {
-			if pm, ok := part.(map[string]interface{}); ok {
-				if txt, ok := pm["text"].(string); ok {
-					b.WriteString(txt)
-				}
-			}
-		}
-		return b.String()
-	}
-	return ""
 }
 
 func coerceToBool(v interface{}) bool {

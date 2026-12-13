@@ -175,4 +175,56 @@ func TestPGReviewSources(t *testing.T) {
 	if hidden, links, err := eval.ReviewQuality(ctx, db, tenant, "b", "", candidate.ID, 7, []string{"draft-itema"}); err != nil || len(hidden) != 0 || len(links) != 0 {
 		t.Fatalf("leaked review %+v, %+v, %v", hidden, links, err)
 	}
+
+	t.Run("scored choices use the rubric saved with each answer", func(t *testing.T) {
+		// The current definition no longer agrees with the older score mapping.
+		choice := cmd.NewCreateScoreConfigCommand(tenant, "Clarity", "LLM_JUDGE", "", "a", "", nil, nil, nil, "Judge clarity", "sample", "", "", false, "clarity", "llm_judge", "choice", nil, nil,
+			[]cmd.ScoreConfigChoiceScorePayload{{Choice: "Clear", Score: 0.3}, {Choice: "Unclear", Score: 1}, {Choice: "New label", Score: 0}}, false, nil, nil)
+		dispatch(choice)
+		check := cmd.NewCreateEvalRunCommand(tenant, ds.ID, "Clarity test", "", "model", "sample", "a", "", nil, []string{choice.ID}, "")
+		dispatch(check)
+		if _, err := db.Exec(`UPDATE eval_runs SET status='completed',total_items=1,completed_items=1,
+            scorer_snapshot=jsonb_build_array(jsonb_build_object('id',$2::text,'name','Clarity','choice_scores',
+              '[{"choice":"Clear","score":1},{"choice":"Unclear","score":0}]'::jsonb)) WHERE id=$1`, check.ID, choice.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`INSERT INTO eval_run_items (id,eval_run_id,dataset_item_id,tenant_id,status,scores)
+           SELECT 'graded-choice',$1,dataset_item_id,tenant_id,'completed','{"Clarity":1}'::jsonb FROM eval_run_items WHERE id='itema'`, check.ID); err != nil {
+			t.Fatal(err)
+		}
+		queue := ann.NewCreateQueueCommand(tenant, "Check clarity", "", "active", "manual", []string{choice.ID}, []string{"a"}, "", "a", "")
+		dispatch(queue)
+		minimum := 0.7
+		flag := &ann.LiveReviewEvidence{ScorerID: choice.ID, RuleID: "clarity-check", Value: 0.2, Threshold: &minimum,
+			ChoiceScores: []eval.ScoreConfigChoice{{Choice: "Clear", Score: 1}, {Choice: "Unclear", Score: 0}}}
+		batch := ann.NewAddItemsToQueueBatchCommand(tenant, queue.ID, []ann.BatchItem{
+			{EvalRunItemID: "graded-choice"},
+			{TraceID: "agrees-on-threshold", LiveEvidence: flag},
+			{TraceID: "disagrees", LiveEvidence: flag},
+			{TraceID: "unknown-at-the-time", LiveEvidence: flag},
+		}, "a", "")
+		dispatch(batch)
+		for i, value := range []string{"Clear", "Unclear", "Clear", "New label"} {
+			id := batch.Items[i].ID
+			if err := database.ApplyAnnotationReview(ctx, db, &database.AnnotationReview{
+				TenantID: tenant, ItemID: id, UserID: "a", CompletedBy: "a", CompletedAt: now, Status: "completed",
+				Scores: []database.ReviewGrade{{ID: "grade-" + id, ScoreConfigID: choice.ID, Value: value, CreatedAt: now}},
+			}, false); err != nil {
+				t.Fatal(err)
+			}
+		}
+		health, _, err := eval.ReviewQuality(ctx, db, tenant, "a", "", "", 7, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range health {
+			if row.ScorerID == choice.ID {
+				if row.Reviewed != 4 || row.Comparable != 3 || row.Agreed != 2 {
+					t.Fatalf("choice agreement %+v", row)
+				}
+				return
+			}
+		}
+		t.Fatal("choice measure missing")
+	})
 }

@@ -2,6 +2,7 @@ package eval_runner
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/jmoiron/sqlx"
@@ -34,8 +35,11 @@ type DatasetMeasure struct {
 }
 
 func DatasetQuality(ctx context.Context, db *sqlx.DB, tenant, evaluation string) ([]DatasetMeasure, error) {
-	var result []DatasetMeasure
-	err := db.SelectContext(ctx, &result, `
+	var records []struct {
+		DatasetMeasure
+		Stats, Threshold, Delta []byte
+	}
+	err := db.SelectContext(ctx, &records, `
 WITH latest AS (
     SELECT DISTINCT ON (r.schedule_id, r.dataset_id,
         CASE WHEN r.schedule_id IS NULL THEN r.eval_target_id END, scorer.id)
@@ -53,14 +57,8 @@ WITH latest AS (
 SELECT l.scorer_id,COALESCE(r.schedule_id,'') AS evaluation_id,r.id AS run_id,r.run_number,r.name AS run_name,
        r.dataset_id,d.name AS dataset_name,r.status,r.created_at,COALESCE(r.eval_target_id,'') AS model,
        r.failure_reason,r.total_items AS total,r.failed_items AS failed,r.is_baseline,
-       COALESCE((summary.v->>'count')::integer,0) AS scored,
-       (summary.v->>'avgScore')::float8 AS mean,(gate.v->>'minimum')::float8 AS minimum,
-       COALESCE(b.id,'') AS baseline_run_id,
-       (pair.v->>'baseline_avg')::float8 AS baseline_mean,
-       (pair.v->>'current_avg')::float8 AS paired_mean,
-       COALESCE((pair.v->>'pairs')::integer,0) AS paired,
-       COALESCE((pair.v->>'worse')::integer,0) AS worse,
-       COALESCE(pair.v->>'verdict',CASE WHEN pair.v->>'regressed'='true' THEN 'regression' ELSE '' END) AS verdict
+       summary.v AS stats,gate.v->'minimum' AS threshold,
+       COALESCE(b.id,'') AS baseline_run_id,pair.v AS delta
 FROM latest l JOIN eval_runs r ON r.tenant_id=$1 AND r.id=l.id
     JOIN datasets d ON d.tenant_id=$1 AND d.id=r.dataset_id AND d.archived_at IS NULL
     JOIN score_configs c ON c.tenant_id=$1 AND c.id=l.scorer_id AND NOT c.is_archived
@@ -72,7 +70,40 @@ FROM latest l JOIN eval_runs r ON r.tenant_id=$1 AND r.id=l.id
     LEFT JOIN LATERAL (SELECT pair_item AS v FROM jsonb_array_elements(CASE WHEN jsonb_typeof(r.regression_result->'scores')='array' THEN r.regression_result->'scores' END) pair_item
         WHERE b.id IS NOT NULL AND (pair_item->>'scorer_id'=l.scorer_id OR (pair_item->>'scorer_id' IS NULL AND pair_item->>'score_name'=COALESCE(frozen.name,c.name))) LIMIT 1) pair ON TRUE
 ORDER BY r.created_at DESC,r.id DESC,l.scorer_id`, tenant, evaluation)
-	return result, err
+	if err != nil {
+		return nil, err
+	}
+	// Decode each historic JSON fragment independently. Casting JSON text in
+	// SQL would let one old, malformed count break the entire quality view.
+	result := make([]DatasetMeasure, 0, len(records))
+	for _, row := range records {
+		m := row.DatasetMeasure
+		var stats scoreStatistic
+		if json.Unmarshal(row.Stats, &stats) == nil && stats.Count >= 0 {
+			m.Scored, m.Mean = stats.Count, stats.AvgScore
+		}
+		var minimum *float64
+		if json.Unmarshal(row.Threshold, &minimum) == nil {
+			m.Minimum = minimum
+		}
+		var pair struct {
+			Baseline     *float64 `json:"baseline_avg"`
+			Current      *float64 `json:"current_avg"`
+			Pairs, Worse int32
+			Verdict      string
+			Regressed    bool
+		}
+		if len(row.Delta) != 0 && json.Unmarshal(row.Delta, &pair) == nil &&
+			pair.Pairs >= 0 && pair.Worse >= 0 && pair.Worse <= pair.Pairs {
+			m.BaselineMean, m.PairedMean = pair.Baseline, pair.Current
+			m.Paired, m.Worse, m.Verdict = pair.Pairs, pair.Worse, pair.Verdict
+			if m.Verdict == "" && pair.Regressed {
+				m.Verdict = "regression"
+			}
+		}
+		result = append(result, m)
+	}
+	return result, nil
 }
 
 type TrafficDay struct {
@@ -184,7 +215,8 @@ WITH visible AS (
            (i.status='completed' AND i.completed_at>=now()-$5 * interval '1 day'))
 ), graded AS (
     SELECT v.queue_id,v.queue_name,v.id,v.waiting,v.assigned_to,v.priority,v.created_at,
-           s.scorer_id,g.value AS human,
+           s.scorer_id,g.value AS grade,
+           CASE WHEN v.live_evidence->>'scorer_id'=s.scorer_id THEN v.live_evidence->'choice_scores' ELSE f.choices END AS choices,
            CASE WHEN v.live_evidence->>'scorer_id'=s.scorer_id THEN v.live_evidence->'value' ELSE e.scores->f.name END AS automatic,
            CASE WHEN v.live_evidence->>'scorer_id'=s.scorer_id THEN (v.live_evidence->>'threshold')::float8 ELSE f.threshold END AS threshold
     FROM visible v CROSS JOIN LATERAL (
@@ -195,18 +227,29 @@ WITH visible AS (
     LEFT JOIN annotation_item_scores g ON g.queue_item_id=v.id AND g.tenant_id=$1 AND g.score_config_id=s.scorer_id
     LEFT JOIN eval_run_items e ON e.tenant_id=$1 AND e.id=v.eval_run_item_id AND e.eval_run_id=v.eval_run_id AND e.status='completed'
     LEFT JOIN LATERAL (
-        SELECT cfg->>'name' AS name, (cfg->>'pass_threshold')::float8 AS threshold
-        FROM jsonb_array_elements(v.scorer_snapshot) cfg WHERE cfg->>'id'=s.scorer_id LIMIT 1
+        SELECT cfg->>'name' AS name, (cfg->>'pass_threshold')::float8 AS threshold, cfg->'choice_scores' AS choices
+        FROM jsonb_array_elements(CASE WHEN jsonb_typeof(v.scorer_snapshot)='array' THEN v.scorer_snapshot END) cfg
+        WHERE cfg->>'id'=s.scorer_id LIMIT 1
     ) f ON TRUE
+),
+-- Reviewers pick a label, while scored choices produce a number. Only map
+-- the label through the rubric recorded with this answer. An unknown label
+-- still counts as reviewed, but gives us no comparable numeric value.
+normalized AS (
+    SELECT g.*,CASE WHEN jsonb_typeof(g.grade)='string' AND jsonb_typeof(g.automatic)='number'
+        THEN (SELECT c->'score' FROM jsonb_array_elements(CASE WHEN jsonb_typeof(g.choices)='array' THEN g.choices END) c
+            WHERE c->'choice'=g.grade AND jsonb_typeof(c->'score')='number' LIMIT 1)
+        ELSE g.grade END AS human
+    FROM graded g
 ), matched AS (
     SELECT *,CASE
         WHEN jsonb_typeof(human)<>jsonb_typeof(automatic) THEN NULL
         WHEN jsonb_typeof(human)='number' AND threshold IS NOT NULL THEN ((human#>>'{}')::float8>=threshold)=((automatic#>>'{}')::float8>=threshold)
         WHEN jsonb_typeof(human) IN ('number','boolean','string') THEN human=automatic
-    END AS agreement FROM graded
+    END AS agreement FROM normalized
 )
 SELECT queue_id,queue_name,scorer_id, count(*) FILTER(WHERE waiting) AS waiting,
-       count(*) FILTER(WHERE NOT waiting AND human IS NOT NULL) AS reviewed,
+       count(*) FILTER(WHERE NOT waiting AND grade IS NOT NULL) AS reviewed,
        count(agreement) AS comparable,count(*) FILTER(WHERE agreement) AS agreed,
        COALESCE((array_agg(id ORDER BY (assigned_to=$2) DESC,priority DESC,created_at,id)
           FILTER(WHERE waiting AND (assigned_to='' OR assigned_to=$2)))[1],'') AS next_item_id
@@ -229,9 +272,10 @@ const liveFlagSQL = `ifNull((DataType='BOOLEAN' AND BooleanValue=0) OR
                (DataType='NUMERIC' AND JSONHas(Metadata,'pass_threshold') AND NumericValue<JSONExtractFloat(Metadata,'pass_threshold')),0)`
 
 type FlaggedAnswer struct {
-	TraceID   string
-	Value     any
-	Threshold *float64
+	ChoiceScores []ScoreConfigChoice
+	TraceID      string
+	Value        any
+	Threshold    *float64
 }
 
 // Visit at most one page at a time. Include already queued trace IDs in the
@@ -244,7 +288,8 @@ func (r *Runner) FlaggedTraffic(ctx context.Context, tenant, rule, scorer string
 		return nil, invalidEvaluation("invalid live selection")
 	}
 	rows, err := r.chConn.Query(ctx, `SELECT TraceId,argMax(DataType,(Timestamp,ScoreId)),
-        argMax(ifNull(NumericValue,0),(Timestamp,ScoreId)),argMax(JSONExtractFloat(Metadata,'pass_threshold'),(Timestamp,ScoreId))
+        argMax(ifNull(NumericValue,0),(Timestamp,ScoreId)),argMax(JSONExtractFloat(Metadata,'pass_threshold'),(Timestamp,ScoreId)),
+        argMax(JSONExtractRaw(Metadata,'choice_scores'),(Timestamp,ScoreId))
         FROM otel_trace_scores
         WHERE TenantId=? AND Source='EVAL' AND ConfigId=? AND JSONExtractString(Metadata,'sampling_rule_id')=?
         AND Timestamp>=? AND Timestamp<=now64(6) AND `+liveFlagSQL+`
@@ -255,9 +300,9 @@ func (r *Runner) FlaggedTraffic(ctx context.Context, tenant, rule, scorer string
 	defer rows.Close()
 	var result []FlaggedAnswer
 	for rows.Next() {
-		var id, kind string
+		var id, kind, choices string
 		var number, threshold float64
-		if err := rows.Scan(&id, &kind, &number, &threshold); err != nil {
+		if err := rows.Scan(&id, &kind, &number, &threshold, &choices); err != nil {
 			return nil, err
 		}
 		if id != "" && !used[id] {
@@ -265,6 +310,11 @@ func (r *Runner) FlaggedTraffic(ctx context.Context, tenant, rule, scorer string
 			if kind == "NUMERIC" {
 				answer.Value = number
 				answer.Threshold = &threshold
+				if choices != "" {
+					if err := json.Unmarshal([]byte(choices), &answer.ChoiceScores); err != nil {
+						return nil, err
+					}
+				}
 			}
 			result = append(result, answer)
 		}

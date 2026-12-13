@@ -45,9 +45,9 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"io"
 	"math"
 	"net/http"
+	"net/url"
 	"os"
 	"sort"
 	"strconv"
@@ -56,6 +56,7 @@ import (
 
 	"google.golang.org/protobuf/types/known/structpb"
 
+	"github.com/everstacklabs/everstack/internal/evaluations"
 	datasetspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/datasets/v1"
 	datasetsconnect "github.com/everstacklabs/everstack/pkg/grpc/everstack/datasets/v1/datasetsconnect"
 )
@@ -757,7 +758,7 @@ func envOr(key, def string) string {
 //
 // Persona model + target model both talk through the configured base URL
 // (default: production gateway). Auth comes from --api-key. Each turn lands
-// in /observability/traces with the scenario id stamped as metadata.
+// in /observability/traces under the same scenario session id.
 func simulateCmd(args []string) int {
 	fs := flag.NewFlagSet("simulate", flag.ContinueOnError)
 	persona := fs.String("persona", "", "Persona prompt for the simulated user (required)")
@@ -776,9 +777,9 @@ func simulateCmd(args []string) int {
 	if *apiKey == "" {
 		*apiKey = os.Getenv("EVERSTACK_API_KEY")
 	}
-	if *persona == "" || *target == "" || *apiKey == "" {
+	if strings.TrimSpace(*persona) == "" || strings.TrimSpace(*target) == "" || *apiKey == "" || *maxTurns <= 0 || *timeout <= 0 || fs.NArg() != 0 {
 		fs.Usage()
-		fmt.Fprintln(os.Stderr, "\n--persona, --target, --api-key (or EVERSTACK_API_KEY) are required.")
+		fmt.Fprintln(os.Stderr, "\nProvide --persona, --target, EVERSTACK_API_KEY, positive limits and no positional arguments.")
 		return exitUsageOrServer
 	}
 	if *personaModel == "" {
@@ -810,8 +811,9 @@ func simulateCmd(args []string) int {
 		if nextPersonaText != "" {
 			personaText = nextPersonaText
 			nextPersonaText = ""
+			personaHistory = append(personaHistory, chatMsg{Role: "assistant", Content: personaText})
 		} else {
-			seed := "(start of conversation — initiate your role)"
+			seed := "(start of conversation, initiate your role)"
 			for k := len(targetHistory) - 1; k >= 0; k-- {
 				if targetHistory[k].Role == "assistant" {
 					seed = targetHistory[k].Content
@@ -848,8 +850,8 @@ func simulateCmd(args []string) int {
 		}
 	}
 
-	logf("\nDone. Traces grouped under metadata.everstack.scenario_id=%s — view at %s/observability/traces?metadata=everstack.scenario_id=%s",
-		*scenarioID, *baseURL, *scenarioID)
+	logf("\nDone. Open the conversation at %s/observability/traces?sessionId=%s",
+		strings.TrimRight(*baseURL, "/"), url.QueryEscape(*scenarioID))
 	return exitOK
 }
 
@@ -868,35 +870,29 @@ func cliChatCompletion(ctx context.Context, baseURL, apiKey, model string, messa
 			"everstack.source":      "simulation",
 		},
 	})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/v1/chat/completions", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(baseURL, "/")+"/v1/chat/completions", bytes.NewReader(body))
 	if err != nil {
 		return "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("x-session-id", scenarioID)
 	resp, err := evaluationHTTPClient(apiKey).Do(req)
 	if err != nil {
 		return "", err
 	}
 	defer resp.Body.Close()
-	rb, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("upstream %d: %s", resp.StatusCode, string(rb))
+		return "", fmt.Errorf("gateway request failed (HTTP %d)", resp.StatusCode)
 	}
-	var m map[string]interface{}
-	if err := json.Unmarshal(rb, &m); err != nil {
+	result, err := evaluations.ReadGatewayResult(resp.Body)
+	if err != nil {
 		return "", err
 	}
-	choices, _ := m["choices"].([]interface{})
-	if len(choices) == 0 {
-		return "", fmt.Errorf("empty choices")
+	answer := evaluations.CompletionText(result)
+	if strings.TrimSpace(answer) == "" {
+		return "", fmt.Errorf("gateway returned no text for the simulation")
 	}
-	first, _ := choices[0].(map[string]interface{})
-	msg, _ := first["message"].(map[string]interface{})
-	if msg == nil {
-		return "", fmt.Errorf("no message in choices")
-	}
-	s, _ := msg["content"].(string)
-	return s, nil
+	return answer, nil
 }
 
 func truncate(s string, n int) string {

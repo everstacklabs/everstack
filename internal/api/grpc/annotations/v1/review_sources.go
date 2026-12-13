@@ -106,7 +106,7 @@ func (s *Server) reviewBatch(ctx context.Context, tenant string, m *pb.AddItemsT
 		}
 		for _, answer := range answers {
 			rows = append(rows, annotationscmd.BatchItem{TraceID: answer.TraceID, LiveEvidence: &annotationscmd.LiveReviewEvidence{
-				RuleID: m.TrafficRuleId, ScorerID: m.ScorerId, Value: answer.Value, Threshold: answer.Threshold,
+				RuleID: m.TrafficRuleId, ScorerID: m.ScorerId, Value: answer.Value, Threshold: answer.Threshold, ChoiceScores: answer.ChoiceScores,
 			}})
 		}
 	} else if m.EvalRunId != "" {

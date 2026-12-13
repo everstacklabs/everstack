@@ -398,9 +398,7 @@ func materialRegression(pc pairedComparison) bool {
 func compositeVerdict(in compositeInputs) (ComparisonGrade, string) {
 	// 1. Not enough shared data to say anything.
 	if in.Coverage < 0.5 {
-		return GradeInsufficientData, fmt.Sprintf(
-			"only %.0f%% of items could be paired between the two runs (need at least 50%%)",
-			in.Coverage*100)
+		return GradeInsufficientData, "Fewer than half the examples matched. Compare runs on the same dataset version."
 	}
 	allInsufficient := true
 	var regressed, improved []string
@@ -416,7 +414,7 @@ func compositeVerdict(in compositeInputs) (ComparisonGrade, string) {
 		}
 	}
 	if allInsufficient {
-		return GradeInsufficientData, "no scorer had enough paired samples for a significance test"
+		return GradeInsufficientData, fmt.Sprintf("No shared scorer had at least %d valid pairs.", comparisonMinN)
 	}
 
 	// 2. Operational regressions: significant AND material cost/latency
@@ -427,19 +425,19 @@ func compositeVerdict(in compositeInputs) (ComparisonGrade, string) {
 
 	var drivers []string
 	if len(regressed) > 0 {
-		drivers = append(drivers, "scorer regression: "+strings.Join(regressed, ", "))
+		drivers = append(drivers, measureNames(regressed)+" fell.")
 	}
 	if len(improved) > 0 {
-		drivers = append(drivers, "scorer improvement: "+strings.Join(improved, ", "))
+		drivers = append(drivers, measureNames(improved)+" improved.")
 	}
 	if costReg {
-		drivers = append(drivers, fmt.Sprintf("cost up %s per item", relDeltaLabel(in.Cost)))
+		drivers = append(drivers, fmt.Sprintf("Estimated cost per answer rose %s.", relDeltaLabel(in.Cost)))
 	}
 	if latReg {
-		drivers = append(drivers, fmt.Sprintf("latency up %s per item", relDeltaLabel(in.Latency)))
+		drivers = append(drivers, fmt.Sprintf("Mean response time rose %s.", relDeltaLabel(in.Latency)))
 	}
 	if errReg {
-		drivers = append(drivers, fmt.Sprintf("error rate up %.0f points", in.ErrorRateDelta*100))
+		drivers = append(drivers, fmt.Sprintf("The error rate rose %.1f percentage points.", in.ErrorRateDelta*100))
 	}
 
 	// 3-4. Decide.
@@ -449,19 +447,19 @@ func compositeVerdict(in compositeInputs) (ComparisonGrade, string) {
 
 	switch {
 	case anyScorerRegression && anyScorerImprovement:
-		return GradeTradeoff, joinRationale(drivers)
+		return GradeTradeoff, strings.Join(drivers, " ")
 	case anyScorerRegression:
-		return GradeRegression, joinRationale(drivers)
+		return GradeRegression, strings.Join(drivers, " ")
 	case anyScorerImprovement && opsRegression:
-		return GradeTradeoff, joinRationale(drivers)
+		return GradeTradeoff, strings.Join(drivers, " ")
 	case anyScorerImprovement:
-		return GradeImprovement, joinRationale(drivers)
+		return GradeImprovement, strings.Join(drivers, " ")
 	case opsRegression:
 		// Quality flat but the candidate is materially more expensive,
 		// slower, or crashier: that is a regression, not a tie.
-		return GradeRegression, joinRationale(append(drivers, "quality unchanged"))
+		return GradeRegression, strings.Join(append(drivers, "No scorer showed a significant change."), " ")
 	default:
-		return GradeTie, "no significant difference in quality, cost, latency, or error rate"
+		return GradeTie, "No significant change in the available scores, response times, cost or error rate."
 	}
 }
 
@@ -473,11 +471,11 @@ func relDeltaLabel(pc pairedComparison) string {
 	return fmt.Sprintf("%.0f%%", pc.meanDiff/base*100)
 }
 
-func joinRationale(drivers []string) string {
-	if len(drivers) == 0 {
-		return "no significant drivers"
+func measureNames(names []string) string {
+	if len(names) < 3 {
+		return strings.Join(names, " and ")
 	}
-	return strings.Join(drivers, "; ")
+	return strings.Join(names[:len(names)-1], ", ") + ", and " + names[len(names)-1]
 }
 
 // ---------------------------------------------------------------------------

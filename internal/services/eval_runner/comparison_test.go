@@ -497,3 +497,18 @@ func TestComparisonExcludesChangedInputAtSameID(t *testing.T) {
 		t.Fatal("lost legacy match")
 	}
 }
+
+func TestComparisonExplanationIncludesBothSidesAndErrors(t *testing.T) {
+	grade, why := compositeVerdict(compositeInputs{
+		Coverage: 1,
+		Scorers: []ScorerResult{
+			{Name: "Faithfulness", Verdict: verdictRegression},
+			{Name: "Policy correctness", Verdict: verdictRegression},
+			{Name: "Tone", Verdict: verdictImprovement},
+		},
+		ErrorRateDelta: 0.075,
+	})
+	if grade != GradeTradeoff || why != "Faithfulness and Policy correctness fell. Tone improved. The error rate rose 7.5 percentage points." {
+		t.Fatalf("unexpected tradeoff explanation: %v %q", grade, why)
+	}
+}

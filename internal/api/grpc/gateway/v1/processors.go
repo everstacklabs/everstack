@@ -1184,6 +1184,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 			resp.Usage.CacheReadCount(),
 			resp.Usage.CacheWriteCount(),
 		)
+		reportEvaluationCost(ctx, costDetails)
 		attrs.SetCostDetails(span, costDetails.EstimatedUSD, costDetails.ActualUSD, costDetails.SavingsUSD, costDetails.CarbonSavedGrams, costDetails.PricingModel)
 
 		// Record Prometheus metrics for tokens and cost

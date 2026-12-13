@@ -30,19 +30,24 @@ type GateResult struct {
 	Passed bool
 }
 
+type scoreStatistic struct {
+	Name     string
+	AvgScore *float64
+	Count    int32
+}
+
 func GateResults(raw, summary []byte, total int32, status string) []GateResult {
 	var gates []Gate
 	if len(raw) == 0 || json.Unmarshal(raw, &gates) != nil {
 		return nil
 	}
 	var stats struct {
-		Scores []struct {
-			Name     string
-			AvgScore *float64
-			Count    int32
-		}
+		Scores []scoreStatistic
 	}
-	_ = json.Unmarshal(summary, &stats)
+	if err := json.Unmarshal(summary, &stats); err != nil {
+		// A partially decoded summary cannot establish that a gate passed.
+		stats.Scores = nil
+	}
 	out := make([]GateResult, 0, len(gates))
 	for _, gate := range gates {
 		g := GateResult{Gate: gate}

@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/everstacklabs/everstack/internal/evaluations"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	traces "github.com/everstacklabs/everstack/internal/query/handlers/traces"
@@ -191,6 +192,11 @@ func (r *Runner) ExecuteSamplingRule(ctx context.Context, tenant, ruleID string)
 			score.Metadata = map[string]any{"sampling_rule_id": ruleID, "sampling_rule_revision": rule.Revision}
 			if cfg.PassThreshold != nil {
 				score.Metadata["pass_threshold"] = *cfg.PassThreshold
+				// Only numeric flags can become live choice reviews. Keep
+				// their score mapping, never the judge prompt or code.
+				if n, ok := result.Value.(float64); ok && n < *cfg.PassThreshold && effectiveOutputType(cfg) == "choice" {
+					score.Metadata["choice_scores"] = cfg.ChoiceScores
+				}
 			}
 			score.TenantID = tenant
 			batch = append(batch, score)
@@ -239,7 +245,7 @@ func trafficScoreInput(sample traces.TrafficSample) ScoreInput {
 	in := ScoreInput{Input: parseMaybeJSON(sample.Input), Output: parseMaybeJSON(sample.Output)}
 	switch val := in.Output.(type) {
 	case []any:
-		if msg := extractChatOutput(map[string]any{"choices": val}); msg != nil {
+		if msg := evaluations.CompletionMessage(map[string]any{"choices": val}); msg != nil {
 			in.Output = msg
 		} else if len(val) > 0 {
 			if last, ok := val[len(val)-1].(map[string]any); ok && last["role"] == "assistant" {
@@ -247,7 +253,7 @@ func trafficScoreInput(sample traces.TrafficSample) ScoreInput {
 			}
 		}
 	case map[string]any:
-		if msg := extractChatOutput(val); msg != nil {
+		if msg := evaluations.CompletionMessage(val); msg != nil {
 			in.Output = msg
 		}
 	}

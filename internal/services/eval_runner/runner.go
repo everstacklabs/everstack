@@ -18,6 +18,7 @@ import (
 	"github.com/lib/pq"
 
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
+	"github.com/everstacklabs/everstack/internal/evaluations"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/memory"
@@ -814,7 +815,12 @@ func (r *Runner) runModelEval(ctx context.Context, run evalRunRow, item pendingI
 	if err != nil {
 		return nil, nil, result.latencyMS, result.correlationID, 0, err
 	}
-	return extractChatOutput(result.data), extractTokenUsage(result.data), result.latencyMS, result.correlationID, responseCost(result.data, metrics.CalculateCostWithCacheTokens), nil
+	cost := result.estimatedUSD
+	if cost == 0 {
+		// Remote gateways and older servers may only report token counts.
+		cost = responseCost(result.data, metrics.CalculateCostWithCacheTokens)
+	}
+	return evaluations.CompletionMessage(result.data), extractTokenUsage(result.data), result.latencyMS, result.correlationID, cost, nil
 }
 
 func buildChatRequest(input interface{}, model string) map[string]interface{} {
@@ -885,20 +891,6 @@ func buildChatRequest(input interface{}, model string) map[string]interface{} {
 			"messages": []map[string]interface{}{
 				{"role": "user", "content": v},
 			},
-		}
-	}
-	return nil
-}
-
-func extractChatOutput(resp map[string]interface{}) interface{} {
-	if choices, ok := resp["choices"].([]interface{}); ok && len(choices) > 0 {
-		if choice, ok := choices[0].(map[string]interface{}); ok {
-			if msg, ok := choice["message"].(map[string]interface{}); ok {
-				return msg
-			}
-			if text, ok := choice["text"]; ok {
-				return map[string]interface{}{"role": "assistant", "content": text}
-			}
 		}
 	}
 	return nil

@@ -7,6 +7,13 @@ import (
 	"strings"
 )
 
+// ChoiceScore is a named grade with a numeric value. Capturing the mapping
+// with an answer lets us interpret a human grade after the scorer is edited.
+type ChoiceScore struct {
+	Choice string  `json:"choice"`
+	Score  float64 `json:"score"`
+}
+
 // ScorerSpec contains only the facts needed to interpret legacy scorers.
 // Review and reporting can determine the type without loading code or prompts.
 type ScorerSpec struct {

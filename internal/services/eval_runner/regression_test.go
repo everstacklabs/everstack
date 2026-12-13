@@ -34,4 +34,8 @@ func TestGatesRequireCompleteScores(t *testing.T) {
 	if GateResults(gates, []byte("{}"), 1, "completed")[0].Passed {
 		t.Fatal("missing score passed")
 	}
+	partial := []byte(`{"scores":[{"name":"Recall","avgScore":0.8,"count":2},{"name":"Other","count":"missing"}]}`)
+	if result := GateResults(gates, partial, 2, "completed")[0]; result.Passed || result.Actual != nil {
+		t.Fatal("a partially decoded summary passed")
+	}
 }

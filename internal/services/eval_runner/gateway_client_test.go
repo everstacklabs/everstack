@@ -90,3 +90,27 @@ func TestEvaluationGatewayFailureDetails(t *testing.T) {
 		}
 	}
 }
+
+func TestEvaluationGatewayCost(t *testing.T) {
+	clearGatewayOverrides(t)
+	for _, tc := range []struct {
+		header, key string
+		want        float64
+	}{
+		{"0.00000035", "", 3.5e-7},
+		{"not a price", "", 0}, {"NaN", "", 0}, {"+Inf", "", 0}, {"-1", "", 0},
+		{"0.02", "explicit", 0},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Grpc-Metadata-X-Evs-Eval-Cost-Usd", tc.header)
+			_, _ = io.WriteString(w, `{"result":{"choices":[{"message":{"content":"Answer"}}]}}`)
+		}))
+		t.Setenv("EVS_EVAL_RUNNER_GATEWAY_URL", srv.URL)
+		t.Setenv("EVS_EVAL_RUNNER_API_KEY", tc.key)
+		result, err := callGateway(contextkeys.WithTenantID(t.Context(), "org"), "org", "d", map[string]any{"model": "local"}, time.Second)
+		srv.Close()
+		if err != nil || result.estimatedUSD != tc.want {
+			t.Fatalf("header %s got %g want %g, err %v", tc.header, result.estimatedUSD, tc.want, err)
+		}
+	}
+}
