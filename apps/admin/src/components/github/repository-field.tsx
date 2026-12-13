@@ -12,10 +12,11 @@
  * installation 0, because the gateway asks for the plan whenever a clone
  * carries an installation.
  */
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { ui } from '@everstack/ui'
 import { Iconify } from '@everstack/ui/icons'
-import { useGitHubAllRepositories, useGitHubBranches, useGitHubInstallations } from '@/hooks/integrations/use-github'
+import { useGitHubBranches, useGitHubInstallations, useGitHubRepositorySearch } from '@/hooks/integrations/use-github'
+import type { GitHubRepository } from '@/server/github'
 import { usePrivateRepos, type PrivateRepoAccess } from '@/hooks/integrations/use-private-repos'
 import { cloneInstallationId } from '@/lib/private-repo-plan'
 import { cn } from '@/lib/utils'
@@ -39,14 +40,38 @@ const BRANCH_PAGE = { page: 1, perPage: 100 } as const
 
 type Refetchable = { refetch?: () => unknown; isError?: boolean; isLoading: boolean }
 
+const toPickerRepo = (repo: GitHubRepository): PickerRepo => ({
+  id: String(repo.id),
+  fullName: repo.fullName,
+  private: repo.private,
+  defaultBranch: repo.defaultBranch,
+  language: repo.language,
+})
+
+/** What is typed, a moment after the typing stops. */
+function useSettled(value: string, ms = 250): string {
+  const [settled, setSettled] = useState(value)
+  useEffect(() => {
+    // Clearing the field shows the first page again at once.
+    if (!value) {
+      setSettled('')
+      return
+    }
+    const id = window.setTimeout(() => setSettled(value), ms)
+    return () => window.clearTimeout(id)
+  }, [value, ms])
+  return settled
+}
+
 /**
- * The connected accounts and one account's repositories. Every page the
- * installation shares is loaded (the gateway's `query` only filters the page
- * it fetched), so the picker searches all of them in the browser.
+ * The connected accounts and one account's repositories. The gateway
+ * searches everything the installation shares, so the picker asks it for
+ * what is typed instead of loading every page and filtering in the browser.
  */
 export function useRepositorySource(installationId: number) {
   const installations = useGitHubInstallations() as ReturnType<typeof useGitHubInstallations> & Refetchable
-  const repositories = useGitHubAllRepositories(installationId)
+  const [term, setTerm] = useState('')
+  const repositories = useGitHubRepositorySearch(installationId, useSettled(term))
   const accounts: PickerAccount[] | undefined = useMemo(
     () =>
       installations.data?.map((item) => ({
@@ -58,24 +83,15 @@ export function useRepositorySource(installationId: number) {
     [installations.data, installations.isLoading],
   )
   const listed = repositories.repositories
-  const repos: PickerRepo[] | undefined = useMemo(
-    () =>
-      listed?.map((repo) => ({
-        id: String(repo.id),
-        fullName: repo.fullName,
-        private: repo.private,
-        defaultBranch: repo.defaultBranch,
-        language: repo.language,
-      })),
-    // The hook hands back a new array each render; its length and total say when it changed.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [listed?.length, repositories.total, installationId],
-  )
+  const repos = useMemo(() => listed?.map(toPickerRepo), [listed])
   const status: PickerStatus = repositories.isError ? 'error' : repositories.isLoading ? 'loading' : 'ready'
   return {
     accounts,
     accountsFailed: installations.isError === true,
     repos: repos ?? (status === 'ready' ? [] : undefined),
+    /** How many repositories match the search, listed or not. */
+    total: repositories.total,
+    search: { value: term, onChange: setTerm },
     status,
     retry: () => {
       void installations.refetch?.()
@@ -159,6 +175,11 @@ export function RepositoryPicker({
   const first = installations?.[0]?.installationId ?? 0
   const active = fixedInstallation ? held : Number(browsing) || held || owned || first
   const source = useRepositorySource(active)
+  // The chosen repository may not be on the page that is listed, so it is
+  // asked for by name: the closed field still says whether it is private.
+  const chosen = parseGitHubRepo(value)?.fullName ?? ''
+  const lookup = useGitHubRepositorySearch(active, chosen, { enabled: chosen !== '' })
+  const chosenPrivate = lookup.repositories?.find((repo) => repo.fullName.toLowerCase() === chosen.toLowerCase())?.private
   const plan = usePrivateRepos()
   const access = privateRepos === false ? undefined : (privateRepos ?? plan)
   const accounts = fixedInstallation ? source.accounts?.filter((item) => item.id === String(held)) : source.accounts
@@ -171,7 +192,10 @@ export function RepositoryPicker({
       accountsFailed={source.accountsFailed}
       accountId={String(active || '')}
       onAccountChange={setBrowsing}
+      valuePrivate={chosenPrivate}
       repos={source.repos}
+      total={source.total}
+      search={source.search}
       status={active > 0 ? source.status : 'ready'}
       onRetry={source.retry}
       onSelect={(repo, account) =>

@@ -1,5 +1,4 @@
-import { useEffect } from 'react'
-import { useInfiniteQuery, useQuery, useMutation, useQueryClient, type UseQueryResult, type UseMutationResult } from '@tanstack/react-query'
+import { useQuery, useMutation, useQueryClient, type UseQueryResult, type UseMutationResult } from '@tanstack/react-query'
 import {
     listGitHubInstallations,
     linkGitHubInstallation,
@@ -67,45 +66,44 @@ export function useGitHubRepositories(
     })
 }
 
-/** GitHub returns at most 100 repositories a page. */
-const REPO_PAGE_SIZE = 100
-/** Enough for any installation a picker can sensibly list. */
-const REPO_PAGE_CAP = 10
+/** How many repositories a picker lists at once. Searching reaches the rest. */
+const REPO_SEARCH_PAGE = 50
+/** The gateway refuses a longer search. */
+const REPO_SEARCH_MAX = 256
 
 /**
- * Every repository an installation shares, for a picker that searches them
- * in the browser. The gateway's `query` only filters the page it fetched,
- * so the pages are read one after another until the total is reached.
+ * One page of an installation's repositories for a picker, searched by the
+ * gateway across everything the installation shares. The last answer stays
+ * on screen while the next one loads, so the list does not blink as the
+ * person types.
  */
-export function useGitHubAllRepositories(installationId: number): {
+export function useGitHubRepositorySearch(
+    installationId: number,
+    search: string,
+    options?: { enabled?: boolean }
+): {
     repositories: GitHubRepository[] | undefined
+    /** How many repositories match, on this page or not. */
     total: number
     isLoading: boolean
     isError: boolean
     refetch: () => void
 } {
     const { orgId, isSessionReady } = useOrganizationContext()
-    const query = useInfiniteQuery({
-        queryKey: [...GITHUB_REPOS_KEY, orgId, installationId, 'all'],
-        queryFn: ({ pageParam }) => listGitHubRepositories(orgId, installationId, { page: pageParam, perPage: REPO_PAGE_SIZE }),
-        initialPageParam: 1,
-        getNextPageParam: (last, pages) => {
-            const loaded = pages.reduce((sum, page) => sum + page.repositories.length, 0)
-            return last.repositories.length > 0 && loaded < last.total && pages.length < REPO_PAGE_CAP ? pages.length + 1 : undefined
-        },
-        enabled: isSessionReady && !!orgId && installationId > 0,
+    const term = search.trim().slice(0, REPO_SEARCH_MAX)
+    const query = useQuery({
+        queryKey: [...GITHUB_REPOS_KEY, orgId, installationId, 'search', term],
+        queryFn: () => listGitHubRepositories(orgId, installationId, { query: term || undefined, page: 1, perPage: REPO_SEARCH_PAGE }),
+        enabled: (options?.enabled ?? true) && isSessionReady && !!orgId && installationId > 0,
+        // Never another account's repositories: only this installation's last answer.
+        placeholderData: (previous, previousQuery) => (previousQuery?.queryKey[2] === installationId ? previous : undefined),
         staleTime: 60 * 1000,
         refetchOnWindowFocus: false,
         retry: false,
     })
-    const { hasNextPage, isFetchingNextPage, isError, fetchNextPage } = query
-    useEffect(() => {
-        if (hasNextPage && !isFetchingNextPage && !isError) void fetchNextPage()
-    }, [hasNextPage, isFetchingNextPage, isError, fetchNextPage])
-    const pages = query.data?.pages
     return {
-        repositories: pages?.flatMap((page) => page.repositories),
-        total: pages?.[0]?.total ?? 0,
+        repositories: query.data?.repositories,
+        total: query.data?.total ?? 0,
         isLoading: query.isLoading,
         isError: query.isError,
         refetch: () => void query.refetch(),

@@ -169,10 +169,12 @@ export type RepositoryPickerViewProps = {
   urlPlaceholder?: string
   urlHint?: ReactNode
   /**
-   * Server-side search, once the gateway searches past the page it fetched.
+   * Server-side search: `repos` is then the gateway's answer to `value`.
    * Without it the picker filters the loaded repositories in the browser.
    */
   search?: { value: string; onChange: (value: string) => void }
+  /** How many repositories there are (or match the search) when `repos` is one page of them. */
+  total?: number
   /**
    * Private repositories are listed but cannot be chosen (the plan does not
    * include them). `hint` says why in a few words; `href` is where to upgrade.
@@ -207,6 +209,7 @@ export function RepositoryPickerView({
   urlPlaceholder = 'https://github.com/owner/repo',
   urlHint,
   search,
+  total,
   privateLocked,
   rowNote,
   rowDisabled,
@@ -229,6 +232,7 @@ export function RepositoryPickerView({
     if (!term || search) return repos ?? []
     return (repos ?? []).filter((repo) => repo.fullName.toLowerCase().includes(term))
   }, [repos, query, search])
+  const count = Math.max(total ?? 0, repos?.length ?? 0)
   const selected = parsed ? repos?.find((repo) => repo.fullName === parsed.fullName) : undefined
   const isPrivate = selected?.private ?? valuePrivate
   const typeUrl = () => {
@@ -392,7 +396,8 @@ export function RepositoryPickerView({
         ) : (
           <>
             <p className="px-4 pt-2.5 pb-1 text-xs text-brand-main-300">
-              {(repos?.length ?? 0).toLocaleString()} {(repos?.length ?? 0) === 1 ? 'repository' : 'repositories'} shared with Everstack
+              {count.toLocaleString()} {count === 1 ? 'repository' : 'repositories'} {search && query.trim() ? 'found' : 'shared with Everstack'}
+              {count > shown.length && `. Showing the first ${shown.length.toLocaleString()}; search to find the rest.`}
             </p>
             <ul id={listId} role="listbox" aria-label="Repositories" className="max-h-64 overflow-auto px-2 pb-2">
               {shown.map((repo) => {

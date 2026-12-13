@@ -1,25 +1,27 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { RepositoryPicker } from './repository-field'
 import { RepositoryPickerView, type RepositoryPickerViewProps } from './repository-picker'
 import { parseGitHubRepo } from './repo'
 import { cloneInstallationId, planAllowsPrivateRepos, privateRepoPlanName } from '@/lib/private-repo-plan'
 
+const asked = vi.hoisted(() => [] as string[])
+
 vi.mock('@iconify/react', () => ({ Icon: () => null }))
 // The wired picker's reads: one connected account sharing three repositories.
 vi.mock('@/hooks/integrations/use-github', () => ({
   useGitHubInstallations: () => ({ data: [{ installationId: 7, accountLogin: 'acme', accountType: 'Organization', repositorySelection: 'all' }], isLoading: false }),
-  useGitHubAllRepositories: () => ({
-    repositories: [
+  // The gateway's search, stood in for: the installation's repositories that hold what was asked for.
+  useGitHubRepositorySearch: (_installationId: number, search: string) => {
+    asked.push(search)
+    const all = [
       { id: 1, fullName: 'acme/site', private: false, defaultBranch: 'main' },
       { id: 2, fullName: 'acme/billing', private: true, defaultBranch: 'main' },
-    ],
-    total: 2,
-    isLoading: false,
-    isError: false,
-    refetch: () => {},
-  }),
+    ]
+    const repositories = all.filter((repo) => repo.fullName.includes(search))
+    return { repositories, total: repositories.length, isLoading: false, isError: false, refetch: () => {} }
+  },
   useGitHubBranches: () => ({ data: undefined, isLoading: false }),
 }))
 vi.mock('@/hooks/license/use-license-status', () => ({ useLicenseStatus: () => ({ data: { license: { tier: 'free' }, gateway: { edition: 'cloud' } } }) }))
@@ -132,4 +134,29 @@ it('hands a repository back with its installation when the plan includes private
   fireEvent.click(screen.getByRole('combobox', { name: 'Repository' }))
   fireEvent.click(rowOf('acme/billing'))
   expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ fullName: 'acme/billing', installationId: 7, private: true }))
+})
+
+it('asks the gateway for what is typed, once the typing stops, and lists its answer', () => {
+  vi.useFakeTimers()
+  try {
+    render(<RepositoryPicker value="" onChange={() => {}} privateRepos={{ allowed: true, hint: 'Build plan', upgradeUrl: '/settings/billing' }} />)
+    fireEvent.click(screen.getByRole('combobox', { name: 'Repository' }))
+    expect(screen.getAllByRole('option')).toHaveLength(2)
+    asked.length = 0
+    fireEvent.change(screen.getByLabelText('Search repositories'), { target: { value: 'bil' } })
+    fireEvent.change(screen.getByLabelText('Search repositories'), { target: { value: 'bill' } })
+    // Nothing is asked while the person is still typing.
+    expect(asked.filter(Boolean)).toEqual([])
+    act(() => void vi.advanceTimersByTime(300))
+    expect(new Set(asked.filter(Boolean))).toEqual(new Set(['bill']))
+    expect(screen.getAllByRole('option').map((row) => row.textContent)).toEqual([expect.stringContaining('acme/billing')])
+    expect(screen.getByText(/1 repository found/)).toBeTruthy()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('says whether the chosen repository is private when it is not on the listed page', () => {
+  render(<RepositoryPicker value="https://github.com/acme/billing" installationId={7} onChange={() => {}} />)
+  expect(screen.getByRole('combobox', { name: 'Repository' }).textContent).toContain('Private')
 })
