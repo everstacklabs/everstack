@@ -496,7 +496,7 @@ function RulesTab({
 
             {!rules?.length ? (
                 <EmptyCard icon="lucide:bell" title="No alert rules yet">
-                    Create your own, or add the built-in rules for error rate, latency and cost from the menu beside it.
+                    Create your own, or start from the built-in rules for error rate, latency and cost in the menu next to Create alert rule.
                 </EmptyCard>
             ) : !shown.length ? (
                 <EmptyCard
