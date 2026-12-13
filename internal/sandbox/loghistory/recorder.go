@@ -512,6 +512,10 @@ func (r *Recorder) renderEvent(e Event) []Row {
 	if e.IsError {
 		level = LevelError
 	}
+	source := e.Source
+	if source == "" {
+		source = SourceLifecycle
+	}
 	line := strings.TrimSpace(RedactString(e.Message))
 	if line == "" {
 		line = e.Type
@@ -523,7 +527,7 @@ func (r *Recorder) renderEvent(e Event) []Row {
 		TS:        at.UTC(),
 		BlockID:   uuid.NewString(),
 		Stream:    StreamSystem,
-		Source:    SourceLifecycle,
+		Source:    source,
 		Level:     level,
 		Line:      strings.Clone(truncate(line, r.opts.LineMaxBytes)),
 		ExpiresAt: r.expiry(e.TenantID, at),

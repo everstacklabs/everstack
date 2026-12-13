@@ -105,8 +105,8 @@ func TestCronSkipsPausedTenantButAdvancesNextRun(t *testing.T) {
 	mock.ExpectQuery(`SELECT pg_try_advisory_lock`).WithArgs("cron_7").
 		WillReturnRows(sqlmock.NewRows([]string{"locked"}).AddRow(true))
 	// Only next_run_at moves: no run_count/error_count bump and no trigger row.
-	mock.ExpectExec(`UPDATE sandbox_crons SET\s+next_run_at = \$1,\s+updated_at = NOW\(\)\s+WHERE id = \$2`).
-		WithArgs(sqlmock.AnyArg(), int64(7)).
+	mock.ExpectExec(`UPDATE sandbox_crons SET\s+next_run_at = \$1,\s+updated_at = NOW\(\)\s+WHERE id = \$2 AND tenant_id = \$3`).
+		WithArgs(sqlmock.AnyArg(), int64(7), "inst-paused").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec(`SELECT pg_advisory_unlock`).WithArgs("cron_7").
 		WillReturnResult(sqlmock.NewResult(0, 0))

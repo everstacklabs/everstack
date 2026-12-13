@@ -332,6 +332,8 @@ type ExecRequest struct {
 	// gateway subsystems, never from a request.
 	HistorySource string `json:"-"`
 	HistoryLabel  string `json:"-"`
+	// automationTenant binds a scheduled exec to its owner if the session is remapped.
+	automationTenant string
 }
 
 // ExecResult contains the output of a sandbox command execution.

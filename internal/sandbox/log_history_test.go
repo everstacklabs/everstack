@@ -91,7 +91,7 @@ func TestProcessHistoryWatchCaps(t *testing.T) {
 		m.instancesBySandbox[id] = inst
 		m.mu.Unlock()
 		for i := 0; i < count; i++ {
-			m.RecordProcessSessionExec(inst, "test", fmt.Sprintf("/test/%d", i), "", time.Now(), nil)
+			m.WatchProcessSessionExec(inst, "test", fmt.Sprintf("/test/%d", i), time.Now(), nil, nil)
 		}
 	}
 	watch("tenant", "sandbox-a", 3) // 2 admitted
@@ -123,7 +123,7 @@ func TestProcessHistoryWatchStopsOnInstanceChange(t *testing.T) {
 			rec := loghistory.NewRecorder(&loghistory.MemStore{}, loghistory.Options{})
 			t.Cleanup(rec.Close)
 			m.SetLogHistoryRecorder(rec)
-			m.RecordProcessSessionExec(inst, "test", "/test", "", time.Now(), nil)
+			m.WatchProcessSessionExec(inst, "test", "/test", time.Now(), nil, nil)
 			select {
 			case <-backend.polled:
 			case <-time.After(time.Second):

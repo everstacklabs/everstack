@@ -10,10 +10,11 @@ import (
 const (
 	// processLogChunk is the most one guest read returns.
 	processLogChunk = 64 << 10
-	// processLogLineMax cuts an unfinished line that keeps growing. The rest
-	// of that line is skipped, so a secret is never split across two lines.
-	processLogLineMax = 16 << 10
-	processLogOmitted = "[more output not kept]"
+	// processLogLineMax bounds unfinished lines. An oversized unfinished
+	// line is dropped so a trailing credential cannot be cut in half.
+	processLogLineMax   = 16 << 10
+	processLogOmitted   = "[more output not kept]"
+	processLogLineLimit = 2000
 )
 
 // processLogReader turns a process session's guest log, read at growing
@@ -25,11 +26,13 @@ type processLogReader struct {
 	// offset is how many bytes of the guest file were consumed.
 	offset int64
 	kept   int
+	lines  int
 	line   []byte
 	// skipping discards the rest of a line that was already cut.
-	skipping bool
-	full     bool
-	red      loghistory.Redactor
+	skipping  bool
+	full      bool
+	red       loghistory.Redactor
+	redactEnv func(string) string
 }
 
 // done reports whether the cap was reached: nothing more will be kept, so
@@ -50,7 +53,9 @@ func (r *processLogReader) feed(chunk []byte) string {
 			if !r.skipping {
 				r.line = append(r.line, chunk...)
 				if len(r.line) > processLogLineMax {
-					r.emit(&out, r.line[:processLogLineMax])
+					// Carry PEM state forward without retaining a partial line.
+					r.red.Line(string(r.line))
+					r.emit(&out, []byte("[long line not kept]"))
 					r.line = r.line[:0]
 					r.skipping = true
 				}
@@ -68,6 +73,11 @@ func (r *processLogReader) feed(chunk []byte) string {
 		if r.full {
 			break
 		}
+	}
+	if r.offset > processHistoryReadLimit && !r.full {
+		r.full = true
+		r.line = nil
+		out.WriteString(processLogOmitted + "\n")
 	}
 	return out.String()
 }
@@ -89,14 +99,19 @@ func (r *processLogReader) emit(out *strings.Builder, raw []byte) {
 	}
 	// Count raw lines and their newlines against the cap, as the
 	// completion-time read did; the marker follows the last whole line.
-	if r.kept+len(raw)+1 > processHistoryReadLimit {
+	if r.lines == processLogLineLimit-1 || r.kept+len(raw)+1 > processHistoryReadLimit {
 		r.full = true
 		out.WriteString(processLogOmitted + "\n")
 		r.line = r.line[:0]
 		return
 	}
+	r.lines++
 	r.kept += len(raw) + 1
 	line := strings.ToValidUTF8(strings.TrimSuffix(string(raw), "\r"), "�")
-	out.WriteString(r.red.Line(line))
+	line = r.red.Line(line)
+	if r.redactEnv != nil {
+		line = r.redactEnv(line)
+	}
+	out.WriteString(line)
 	out.WriteByte('\n')
 }

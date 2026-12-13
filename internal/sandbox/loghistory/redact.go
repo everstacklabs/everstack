@@ -2,6 +2,7 @@ package loghistory
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -18,8 +19,9 @@ var (
 	reSecretPrefix   = regexp.MustCompile(`(?i)(?:^|[\s;|&(])(?:--?(?:password|passwd|token|api[-_]?key|secret|client-secret|access-key|license-key)(?:=|[ \t]+)|-p)|\b` + secretName + `\b["']?[ \t]*[=:][ \t]*`)
 	reNetRC          = regexp.MustCompile(`(?im)(?:^[ \t]*|\b(?:machine|default)\b[^\r\n]*?[ \t])(?:password|passwd)[ \t]+`)
 	reEscapedJSON    = regexp.MustCompile(`(?i)(\\"` + secretName + `\\"[ \t]*:[ \t]*\\")(?:[^"\\]|\\{2}.|\\{3}")*(\\")`)
-	rePrivateHeaders = regexp.MustCompile(`(?i)(["'])(authorization|cookie|set-cookie):[ \t]*(?:(?:Bearer|Basic|Token)[ \t]+)?`)
-	rePlainHeader    = regexp.MustCompile(`(?im)(^|[ \t])(authorization|cookie|set-cookie):[ \t]*((?:Bearer|Basic|Token)[ \t]+)?[^\r\n]*`)
+	rePrivateHeaders = regexp.MustCompile(`(?i)(["'])(authorization|proxy-authorization|cookie|set-cookie):[ \t]*(?:(?:Bearer|Basic|Token)[ \t]+)?`)
+	reJSONHeader     = regexp.MustCompile(`(?i)("(?:authorization|proxy-authorization|cookie|set-cookie)"[ \t]*:[ \t]*")(?:[^"\\]|\\.)*(")`)
+	rePlainHeader    = regexp.MustCompile(`(?im)(^|[ \t])(authorization|proxy-authorization|cookie|set-cookie):[ \t]*((?:Bearer|Basic|Token)[ \t]+)?[^\r\n]*`)
 	reAuthHeader     = regexp.MustCompile(`(?i)\b(bearer|basic)\s+([a-z0-9._~+/=-]+)`)
 	reURLCreds       = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*://)[^/\s@]+@`)
 	reSignedQuery    = regexp.MustCompile(`(?im)((?:^|[?& \t])(?:x-amz-signature|sig)=)[^&\s#"'<>]+`)
@@ -33,6 +35,35 @@ var (
 	rePEMBegin       = regexp.MustCompile(`-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----`)
 	rePEMEnd         = regexp.MustCompile(`-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----`)
 )
+
+// EnvironmentRedactor removes configured values even when an app prints them
+// without their variable names. Match longer values first when they overlap.
+func EnvironmentRedactor(environments ...map[string]string) func(string) string {
+	values := map[string]struct{}{}
+	for _, env := range environments {
+		for _, value := range env {
+			for line := range strings.SplitSeq(value, "\n") {
+				line = strings.TrimSuffix(line, "\r")
+				if line != "" {
+					values[line] = struct{}{}
+				}
+			}
+		}
+	}
+	if len(values) == 0 {
+		return func(s string) string { return s }
+	}
+	keys := make([]string, 0, len(values))
+	for value := range values {
+		keys = append(keys, value)
+	}
+	slices.SortFunc(keys, func(a, b string) int { return len(b) - len(a) })
+	pairs := make([]string, 0, 2*len(keys))
+	for _, value := range keys {
+		pairs = append(pairs, value, Redacted)
+	}
+	return strings.NewReplacer(pairs...).Replace
+}
 
 // Redactor carries PEM state across the lines of a block.
 type Redactor struct {
@@ -78,6 +109,7 @@ func redactLine(s string) string {
 	// A header supplied as a quoted shell argument ends at that quote.
 	// Process these before plain headers so the following arguments survive.
 	s = redactQuotedHeaders(s)
+	s = reJSONHeader.ReplaceAllString(s, "${1}"+Redacted+"${2}")
 	s = rePlainHeader.ReplaceAllString(s, "${1}${2}: ${3}"+Redacted)
 	s = reURLCreds.ReplaceAllString(s, "${1}"+Redacted+"@")
 	s = reSignedQuery.ReplaceAllString(s, "${1}"+Redacted)

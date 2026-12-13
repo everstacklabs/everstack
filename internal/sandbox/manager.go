@@ -2217,11 +2217,19 @@ func (m *SandboxManager) Exec(ctx context.Context, sessionID string, req ExecReq
 	inst, ok := m.instances[sessionID]
 	m.mu.RUnlock()
 
+	if req.HistorySource == loghistory.SourceAutomation &&
+		(!instanceBelongsToTenant(inst, req.automationTenant) ||
+			(inst.Config.TenantID == "" && m.SessionUsableByTenant(ctx, sessionID, req.automationTenant) != nil)) {
+		return nil, ErrSessionOwnedElsewhere
+	}
 	if !ok {
 		return nil, fmt.Errorf("no sandbox for session %s", sessionID)
 	}
 
 	cmdStr := m.execTelemetryCommand(req.Command)
+	if req.HistorySource == loghistory.SourceAutomation {
+		cmdStr = loghistory.RedactString(loghistory.EnvironmentRedactor(inst.Config.EnvVars, req.Env)(cmdStr))
+	}
 	m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventExecStart, "Executing command", map[string]interface{}{"command": cmdStr}, nil, "")
 
 	// Telemetry span for the command execution (traces-module-replan M1-T2).

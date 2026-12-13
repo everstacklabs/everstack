@@ -26,56 +26,57 @@ func (m *SandboxManager) LogHistoryEnabled() bool {
 	return m.logHistory.Load() != nil
 }
 
-// ObserveExec runs a read-only command for a gateway log follower: no live
-// log entry, no exec event and no user activity that would keep the sandbox
-// awake. Only a running sandbox this gateway knows is read.
-func (m *SandboxManager) ObserveExec(ctx context.Context, sandboxID string, req ExecRequest) (*ExecResult, error) {
-	inst := m.findInstanceBySandboxID(sandboxID)
-	if inst == nil || !processWatchRunning(inst) {
+// ObserveExec runs a gateway follower's read without recording an exec or
+// touching activity. The expected tenant comes from the follower's scoped lookup.
+func (m *SandboxManager) ObserveExec(ctx context.Context, tenantID, sandboxID string, req ExecRequest) (*ExecResult, error) {
+	inst := m.historyInstance(ctx, tenantID, sandboxID)
+	if inst == nil {
+		return nil, ErrSandboxNotRunning
+	}
+	active := m.processWatchTarget(inst)
+	if !active(ctx) {
 		return nil, ErrSandboxNotRunning
 	}
 	req.SilentLog = true
-	return m.backend.Exec(ctx, sandboxID, req)
+	result, err := m.backend.Exec(ctx, sandboxID, req)
+	if err == nil && !active(ctx) {
+		return nil, ErrSandboxNotRunning
+	}
+	return result, err
 }
 
-// RecordSandboxExec records a block a gateway subsystem ran in a sandbox.
-// Tenant, sandbox and session come from the manager's instance record, never
-// from the caller. A record without a tenant is dropped and counted.
-func (m *SandboxManager) RecordSandboxExec(ctx context.Context, sandboxID string, block loghistory.ExecBlock) {
-	recorder := m.logHistory.Load()
-	if recorder == nil {
-		return
-	}
-	inst, ok := m.historyInstance(ctx, recorder, sandboxID)
-	if !ok {
-		return
-	}
-	block.TenantID, block.SandboxID, block.SessionID = inst.Config.TenantID, inst.ID, inst.Config.SessionID
-	recorder.RecordExec(block)
-}
-
-// RecordSandboxLines records lines a gateway follower read from a sandbox,
-// scoped like RecordSandboxExec.
-func (m *SandboxManager) RecordSandboxLines(ctx context.Context, sandboxID string, batch loghistory.LineBatch) {
+// RecordSandboxLines records a follower's batch using the sandbox's own scope
+// and redacts any configured environment values before the batch is queued.
+func (m *SandboxManager) RecordSandboxLines(ctx context.Context, tenantID, sandboxID string, batch loghistory.LineBatch) {
 	recorder := m.logHistory.Load()
 	if recorder == nil || len(batch.Lines) == 0 {
 		return
 	}
-	inst, ok := m.historyInstance(ctx, recorder, sandboxID)
-	if !ok {
+	inst := m.historyInstance(ctx, tenantID, sandboxID)
+	if inst == nil {
+		recorder.DropBlock()
 		return
 	}
 	batch.TenantID, batch.SandboxID, batch.SessionID = inst.Config.TenantID, inst.ID, inst.Config.SessionID
+	redact := loghistory.EnvironmentRedactor(inst.Config.EnvVars)
+	for i := range batch.Lines {
+		batch.Lines[i].Text = redact(batch.Lines[i].Text)
+	}
 	recorder.RecordLines(batch)
 }
 
-func (m *SandboxManager) historyInstance(ctx context.Context, recorder *loghistory.Recorder, sandboxID string) (*Instance, bool) {
-	inst, err := m.findInstanceBySandboxIDWithDBFallback(ctx, sandboxID)
-	if err != nil || inst == nil || inst.ID != sandboxID || inst.Config.TenantID == "" {
-		recorder.DropBlock()
-		return nil, false
+func (m *SandboxManager) historyInstance(ctx context.Context, tenantID, sandboxID string) *Instance {
+	if tenantID == "" || sandboxID == "" {
+		return nil
 	}
-	return inst, true
+	inst := m.findInstanceBySandboxID(sandboxID)
+	if inst == nil {
+		inst, _ = m.LookupInstanceByIDFromDBScoped(ctx, sandboxID, tenantID)
+	}
+	if inst == nil || inst.ID != sandboxID || inst.Config.TenantID != tenantID {
+		return nil
+	}
+	return inst
 }
 
 func (m *SandboxManager) recordExecHistory(inst *Instance, req ExecRequest, command string, start time.Time, durationMs int64, result *ExecResult, err error) {
@@ -83,7 +84,12 @@ func (m *SandboxManager) recordExecHistory(inst *Instance, req ExecRequest, comm
 	if recorder == nil || req.SilentLog {
 		return
 	}
-	recorder.RecordExec(execHistoryBlock(inst, req, command, start, durationMs, result, err))
+	block := execHistoryBlock(inst, req, command, start, durationMs, result, err)
+	if req.HistorySource == loghistory.SourceAutomation {
+		redact := loghistory.EnvironmentRedactor(inst.Config.EnvVars, req.Env)
+		block.Command, block.Stdout, block.Stderr = redact(block.Command), redact(block.Stdout), redact(block.Stderr)
+	}
+	recorder.RecordExec(block)
 }
 
 // execHistoryBlock takes the tenant, sandbox and session from the manager's
@@ -131,9 +137,10 @@ func AutomationLabel(kind, name string) string {
 }
 
 // automationRequest attributes an exec to a cron or webhook.
-func automationRequest(req ExecRequest, kind, name string) ExecRequest {
+func automationRequest(req ExecRequest, tenantID, kind, name string) ExecRequest {
+	req.automationTenant = tenantID
 	req.HistorySource = loghistory.SourceAutomation
-	req.HistoryLabel = AutomationLabel(kind, name)
+	req.HistoryLabel = AutomationLabel(kind, loghistory.RedactString(name))
 	return req
 }
 
@@ -197,38 +204,47 @@ func (l *processLogWatchLimiter) release(tenantID, sandboxID string) {
 	}
 }
 
-// RecordProcessSessionExec records the real command after the silent process
-// runner completes. For sync commands, output is the log already read by the
-// handler. A nil result means the launcher returned before the command completed.
-func (m *SandboxManager) RecordProcessSessionExec(inst *Instance, command, commandPath, output string, start time.Time, result *ExecResult) {
+// RecordProcessSessionExec records a completed command when a live watch
+// could not be admitted. Its output is the same log the handler already read.
+func (m *SandboxManager) RecordProcessSessionExec(inst *Instance, command, output string, start time.Time, env map[string]string, result *ExecResult) {
+	recorder := m.logHistory.Load()
+	if recorder == nil || inst == nil || inst.Config.TenantID == "" || result == nil {
+		return
+	}
+	redact := loghistory.EnvironmentRedactor(inst.Config.EnvVars, env)
+	recorder.RecordExec(loghistory.ExecBlock{
+		TenantID: inst.Config.TenantID, SandboxID: inst.ID, SessionID: inst.Config.SessionID,
+		Start: start, Command: redact(command), Stdout: boundedProcessHistoryOutput(redact(output)),
+		Source: loghistory.SourceProcess, DurationMs: time.Since(start).Milliseconds(),
+		ExitCode: result.ExitCode, TimedOut: result.TimedOut,
+	})
+}
+
+// WatchProcessSessionExec follows the command log until its exit file appears.
+// Synchronous callers pass a buffered result channel to complete the watch even
+// if the command timed out before writing the exit file.
+func (m *SandboxManager) WatchProcessSessionExec(inst *Instance, command, commandPath string, start time.Time, env map[string]string, completed <-chan *ExecResult) bool {
 	recorder := m.logHistory.Load()
 	if recorder == nil || inst == nil || inst.Config.TenantID == "" {
-		return
+		return false
 	}
+	if !m.processLogObservers.acquire(inst.Config.TenantID, inst.ID) {
+		if completed == nil {
+			recorder.DropBlock()
+		}
+		return false
+	}
+	redact := loghistory.EnvironmentRedactor(inst.Config.EnvVars, env)
 	block := loghistory.ExecBlock{
 		TenantID: inst.Config.TenantID, SandboxID: inst.ID, SessionID: inst.Config.SessionID,
-		Start: start, Command: command,
+		Start: start, Command: loghistory.RedactCommand(redact(command)),
 	}
-	if result != nil {
-		block.ExitCode, block.TimedOut = result.ExitCode, result.TimedOut
-		block.DurationMs = time.Since(start).Milliseconds()
-		block.Stdout = boundedProcessHistoryOutput(output)
-		block.Source = loghistory.SourceProcess
-		recorder.RecordExec(block)
-		return
-	}
-
-	if !m.processLogObservers.acquire(block.TenantID, block.SandboxID) {
-		recorder.DropBlock()
-		return
-	}
-	// Limit command memory retained while waiting for the detached process.
-	block.Command = loghistory.RedactCommand(block.Command)
 	active := m.processWatchTarget(inst)
 	go func() {
 		defer m.processLogObservers.release(block.TenantID, block.SandboxID)
-		m.watchProcessSessionExit(recorder, block, commandPath, active)
+		m.watchProcessSessionExit(recorder, block, commandPath, active, redact, completed)
 	}()
+	return true
 }
 
 func (m *SandboxManager) processWatchTarget(inst *Instance) func(context.Context) bool {
@@ -272,19 +288,21 @@ func processWatchRunning(inst *Instance) bool {
 	return inst.Status == StatusRunning && (inst.LifecycleState == "" || inst.LifecycleState == LifecycleRunning)
 }
 
-// watchProcessSessionExit records a detached process session while it runs:
+// watchProcessSessionExit records a process session while it runs:
 // each poll reads the exit marker and the log bytes written since the last
 // poll in one silent guest command, and new whole lines go to history as
 // parts of one block. The final part carries the exit row.
-func (m *SandboxManager) watchProcessSessionExit(recorder *loghistory.Recorder, block loghistory.ExecBlock, commandPath string, active func(context.Context) bool) {
+func (m *SandboxManager) watchProcessSessionExit(recorder *loghistory.Recorder, block loghistory.ExecBlock, commandPath string, active func(context.Context) bool, redactEnv func(string) string, completed <-chan *ExecResult) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
 	defer cancel()
 	next := time.NewTimer(0)
 	defer next.Stop()
 	delay := processPollFast
-	reader := &processLogReader{}
+	reader := &processLogReader{redactEnv: redactEnv}
 	parts := processParts{recorder: recorder, block: block, id: uuid.NewString()}
 	for {
+		var result *ExecResult
+		finished := false
 		select {
 		case <-ctx.Done():
 			recorder.DropBlock()
@@ -292,21 +310,27 @@ func (m *SandboxManager) watchProcessSessionExit(recorder *loghistory.Recorder, 
 		case <-recorder.Done():
 			return
 		case <-next.C:
+		case result = <-completed:
+			finished = true
 		}
 		if !active(ctx) {
 			recorder.DropBlock()
 			return
 		}
 		raw, chunk, ok := m.pollProcessSession(ctx, block.SandboxID, commandPath, reader)
-		if !ok {
+		if !ok && !finished {
 			next.Reset(delay)
 			delay = min(delay*2, processPollIdle)
 			continue
 		}
+		if !active(ctx) {
+			recorder.DropBlock()
+			return
+		}
 		out := reader.feed(chunk)
 		code, err := strconv.ParseUint(strings.TrimSpace(raw), 10, 8)
-		if err != nil {
-			parts.write(out, false, 0)
+		if !finished && (completed != nil || err != nil) {
+			parts.write(out, false)
 			// Poll again soon while output flows, so Live stays close.
 			if len(chunk) == processLogChunk {
 				delay = processPollFast
@@ -336,7 +360,14 @@ func (m *SandboxManager) watchProcessSessionExit(recorder *loghistory.Recorder, 
 			recorder.DropBlock()
 			return
 		}
-		parts.write(out, true, int(code))
+		if !finished {
+			result = &ExecResult{ExitCode: int(code)}
+		}
+		parts.block.Failed = result == nil
+		if result != nil {
+			parts.block.ExitCode, parts.block.TimedOut = result.ExitCode, result.TimedOut
+		}
+		parts.write(out, true)
 		return
 	}
 }
@@ -356,8 +387,8 @@ type processParts struct {
 	next     uint32
 }
 
-func (p *processParts) write(out string, final bool, code int) {
-	if !final && (out == "" || p.next >= loghistory.MaxBlockParts-1) {
+func (p *processParts) write(out string, final bool) {
+	if !final && ((out == "" && p.next > 0) || p.next >= loghistory.MaxBlockParts-1) {
 		return
 	}
 	b := p.block
@@ -368,7 +399,6 @@ func (p *processParts) write(out string, final bool, code int) {
 	}
 	b.Stdout = out
 	if final {
-		b.ExitCode = code
 		b.DurationMs = time.Since(p.block.Start).Milliseconds()
 	}
 	p.next = min(p.next+1, loghistory.MaxBlockParts-1)
@@ -443,19 +473,21 @@ func (m *SandboxManager) recordLifecycleHistory(sandboxID, sessionID, tenantID s
 	if recorder == nil {
 		return
 	}
+	source := loghistory.SourceLifecycle
 	switch eventType {
+	case EventCronTrigger, EventWebhookTrigger:
+		source = loghistory.SourceAutomation
 	case EventError, EventSandboxError, EventGitCloneFail:
 		failed = true
 	case EventCreated, EventReady, EventSandboxStopped, EventSandboxRevived,
 		EventSandboxTerminated, EventSandboxArchived, EventDestroyStart, EventDestroyed,
 		EventGitCloneDeferred, EventGitCloneStart, EventGitClone,
-		EventShellOpen, EventShellClose, EventPortExpose, EventPortUnexpose,
-		EventCronTrigger, EventWebhookTrigger:
+		EventShellOpen, EventShellClose, EventPortExpose, EventPortUnexpose:
 	default:
 		return
 	}
 	recorder.RecordEvent(loghistory.Event{
 		TenantID: tenantID, SandboxID: sandboxID, SessionID: sessionID,
-		At: time.Now(), Type: string(eventType), Message: message, IsError: failed,
+		At: time.Now(), Type: string(eventType), Message: message, IsError: failed, Source: source,
 	})
 }

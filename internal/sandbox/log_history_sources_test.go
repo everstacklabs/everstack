@@ -46,8 +46,8 @@ func TestProcessLogReaderCutsLongLines(t *testing.T) {
 	r := &processLogReader{}
 	long := strings.Repeat("a", processLogLineMax+10)
 	out := r.feed([]byte(long))
-	if len(out) != processLogLineMax+1 {
-		t.Fatalf("overlong line not cut at the line cap: %d bytes", len(out))
+	if out != "[long line not kept]\n" {
+		t.Fatalf("partial line was retained: %q", out)
 	}
 	// The rest of that line is skipped, so a split value never becomes a
 	// line of its own.
@@ -136,7 +136,7 @@ func TestProcessHistoryRecordsWhileRunning(t *testing.T) {
 	t.Cleanup(rec.Close)
 	m.SetLogHistoryRecorder(rec)
 
-	m.RecordProcessSessionExec(inst, "npm run build", "/s/cmd", "", time.Now(), nil)
+	m.WatchProcessSessionExec(inst, "npm run build", "/s/cmd", time.Now(), nil, nil)
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		var exit bool
@@ -199,6 +199,37 @@ func sortedBySeq(rows []loghistory.Row) []string {
 	return out
 }
 
+func TestSynchronousProcessHistoryStreamsAndRecordsTimeout(t *testing.T) {
+	guest := &processGuest{log: []string{"still running with configured-value\n"}}
+	inst := &Instance{ID: "sbx_p", Status: StatusRunning, Config: InstanceConfig{TenantID: "owner"}}
+	m := &SandboxManager{backend: guest, instancesBySandbox: map[string]*Instance{inst.ID: inst}}
+	store := &loghistory.MemStore{}
+	rec := loghistory.NewRecorder(store, loghistory.Options{FlushInterval: 10 * time.Millisecond})
+	t.Cleanup(rec.Close)
+	m.SetLogHistoryRecorder(rec)
+
+	completed := make(chan *ExecResult, 1)
+	if !m.WatchProcessSessionExec(inst, "wait", "/s/cmd", time.Now(), map[string]string{"OPTION": "configured-value"}, completed) {
+		t.Fatal("did not admit watcher")
+	}
+	waitForLine := func(want string) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			for _, row := range store.Rows() {
+				if strings.Contains(row.Line, want) {
+					return
+				}
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("did not record %q: %v", want, store.Rows())
+	}
+	waitForLine("still running with [REDACTED]")
+	completed <- &ExecResult{ExitCode: -1, TimedOut: true}
+	waitForLine("timed_out=true")
+}
+
 func TestAutomationLabel(t *testing.T) {
 	for _, tc := range []struct{ kind, name, want string }{
 		{"cron", "nightly", "cron nightly"},
@@ -223,7 +254,12 @@ func TestAutomationExecAttribution(t *testing.T) {
 	rec := loghistory.NewRecorder(store, loghistory.Options{})
 	t.Cleanup(rec.Close)
 	m.SetLogHistoryRecorder(rec)
-	req := automationRequest(ExecRequest{Command: []string{"sh", "-c", "backup"}}, "cron", "nightly")
+	req := automationRequest(ExecRequest{Command: []string{"sh", "-c", "backup"}}, "owner", "cron", "nightly")
+	foreign := req
+	foreign.automationTenant = "other"
+	if _, err := m.Exec(t.Context(), inst.Config.SessionID, foreign); !errors.Is(err, ErrSessionOwnedElsewhere) {
+		t.Fatalf("foreign automation exec returned %v", err)
+	}
 	if _, err := m.Exec(context.Background(), inst.Config.SessionID, req); err != nil {
 		t.Fatal(err)
 	}
@@ -247,47 +283,41 @@ func TestAutomationExecAttribution(t *testing.T) {
 	}
 }
 
-func TestCronSkipTarget(t *testing.T) {
-	c := SandboxCron{SandboxID: "sbx_a", TenantID: "owner"}
-	own := &Instance{ID: "sbx_a", Config: InstanceConfig{TenantID: "owner"}}
-	for _, tc := range []struct {
-		name string
-		inst *Instance
-		err  error
-		want bool
-	}{
-		{"own stopped sandbox", own, nil, true},
-		{"lookup failed", own, errors.New("no row"), false},
-		{"missing", nil, nil, false},
-		{"other tenant", &Instance{ID: "sbx_a", Config: InstanceConfig{TenantID: "other"}}, nil, false},
-		{"no tenant on record", &Instance{ID: "sbx_a"}, nil, false},
-		{"different id", &Instance{ID: "sbx_b", Config: InstanceConfig{TenantID: "owner"}}, nil, false},
-	} {
-		if got := cronSkipTarget(tc.inst, tc.err, c); got != tc.want {
-			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
-		}
+func TestCronSkippedHistory(t *testing.T) {
+	inst := &Instance{ID: "sbx_a", Config: InstanceConfig{TenantID: "owner", SessionID: "sess"}}
+	m := &SandboxManager{instancesBySandbox: map[string]*Instance{inst.ID: inst}}
+	store := &loghistory.MemStore{}
+	rec := loghistory.NewRecorder(store, loghistory.Options{})
+	t.Cleanup(rec.Close)
+	m.SetLogHistoryRecorder(rec)
+	m.recordCronSkipped(SandboxCron{TenantID: "other", SandboxID: inst.ID, Name: "foreign"}, "instance is paused")
+	m.recordCronSkipped(SandboxCron{TenantID: "owner", SandboxID: inst.ID, Name: "nightly"}, "instance is paused")
+	rec.Close()
+	rows := store.Rows()
+	if len(rows) != 1 || rows[0].Source != loghistory.SourceAutomation || rows[0].TenantID != "owner" ||
+		rows[0].SandboxID != inst.ID || rows[0].Line != "Cron 'nightly' skipped: instance is paused" {
+		t.Fatalf("rows = %+v", rows)
 	}
 }
 
 func TestRecordSandboxLinesTakesScopeFromInstance(t *testing.T) {
-	inst := &Instance{ID: "sbx_app", Status: StatusRunning, Config: InstanceConfig{SessionID: "sess", TenantID: "owner"}}
+	inst := &Instance{ID: "sbx_app", Status: StatusRunning, Config: InstanceConfig{SessionID: "sess", TenantID: "owner", EnvVars: map[string]string{"CUSTOM": "sensitive-value"}}}
 	m := &SandboxManager{instancesBySandbox: map[string]*Instance{inst.ID: inst}}
 	store := &loghistory.MemStore{}
 	rec := loghistory.NewRecorder(store, loghistory.Options{})
 	t.Cleanup(rec.Close)
 	m.SetLogHistoryRecorder(rec)
 	ctx := context.Background()
-	m.RecordSandboxLines(ctx, inst.ID, loghistory.LineBatch{
+	m.RecordSandboxLines(ctx, "owner", inst.ID, loghistory.LineBatch{
 		TenantID: "forged", SandboxID: "forged", Source: loghistory.SourceApp,
-		Lines: []loghistory.OutputLine{{At: time.Now(), Stream: loghistory.StreamStdout, Text: "hi"}},
+		Lines: []loghistory.OutputLine{{At: time.Now(), Stream: loghistory.StreamStdout, Text: "hi sensitive-value"}},
 	})
-	m.RecordSandboxLines(ctx, "sbx_unknown", loghistory.LineBatch{
+	m.RecordSandboxLines(ctx, "other", inst.ID, loghistory.LineBatch{
 		Source: loghistory.SourceApp, Lines: []loghistory.OutputLine{{Text: "nope"}},
 	})
-	m.RecordSandboxExec(ctx, inst.ID, loghistory.ExecBlock{TenantID: "forged", Command: "release k build: make", Source: loghistory.SourceApp})
 	rec.Close()
 	rows := store.Rows()
-	if len(rows) != 3 { // one line, plus $ and exit of the step
+	if len(rows) != 1 || rows[0].Line != "hi [REDACTED]" {
 		t.Fatalf("got %d rows: %+v", len(rows), rows)
 	}
 	for _, row := range rows {
@@ -296,6 +326,6 @@ func TestRecordSandboxLinesTakesScopeFromInstance(t *testing.T) {
 		}
 	}
 	if rec.Stats().BlocksDropped != 1 {
-		t.Fatalf("unknown sandbox not counted as dropped: %+v", rec.Stats())
+		t.Fatalf("foreign tenant not counted as dropped: %+v", rec.Stats())
 	}
 }

@@ -24,8 +24,7 @@ const (
 	SourceExec      = "exec"
 	SourceLifecycle = "lifecycle"
 	SourceShell     = "shell"
-	// SourceApp is a deployed app: release checkout, build and start steps,
-	// and the running service's output.
+	// SourceApp is output from a deployed app’s service.
 	SourceApp = "app"
 	// SourceProcess is a REST process session, read while it runs.
 	SourceProcess = "process"
@@ -129,6 +128,7 @@ type Event struct {
 	At        time.Time
 	Type      string
 	Message   string
+	Source    string
 	IsError   bool
 }
 

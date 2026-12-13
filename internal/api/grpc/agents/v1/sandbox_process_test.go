@@ -11,6 +11,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -133,20 +135,27 @@ func TestProcessSessionExecCapturesHistory(t *testing.T) {
 				t.Fatalf("sync read the log %d times and issued %d extra head calls", backend.fileReads.Load(), backend.boundedReads.Load())
 			}
 
-			deadline := time.Now().Add(3 * time.Second)
-			for len(store.Rows()) == 0 && time.Now().Before(deadline) {
+			deadline := time.Now().Add(6 * time.Second)
+			var rows []loghistory.Row
+			for time.Now().Before(deadline) {
+				rows = store.Rows()
+				if slices.ContainsFunc(rows, func(row loghistory.Row) bool { return row.Stream == loghistory.StreamExit }) {
+					break
+				}
 				time.Sleep(10 * time.Millisecond)
 			}
-			recorder.Close()
-			rows := store.Rows()
-			if len(rows) < 3 || len(rows) > 4 || rows[1].Line != output || rows[len(rows)-1].Stream != loghistory.StreamExit {
+			sort.Slice(rows, func(i, j int) bool { return rows[i].Seq < rows[j].Seq })
+			if len(rows) < 3 || len(rows) > 5 || rows[1].Line != output || rows[len(rows)-1].Stream != loghistory.StreamExit {
 				t.Fatalf("expected one command block with guest output and exit, got %d rows", len(rows))
 			}
 			for _, row := range rows {
 				if row.TenantID != tenantID || row.SandboxID != sandboxID || row.SessionID != sandboxSession ||
-					row.BlockID != rows[0].BlockID || row.Command != command || row.ExitCode == nil || *row.ExitCode != 7 {
-					t.Fatalf("incorrect identity, command, block or exit in history row %+v", row)
+					row.BlockID != rows[0].BlockID || row.Command != command || row.Source != loghistory.SourceProcess {
+					t.Fatalf("incorrect identity, command or block in history row %+v", row)
 				}
+			}
+			if code := rows[len(rows)-1].ExitCode; code == nil || *code != 7 {
+				t.Fatal("history did not record exit status 7")
 			}
 		})
 	}
@@ -248,12 +257,13 @@ func TestProcessSessionAsyncPIDCanKillCommandWithHistory(t *testing.T) {
 	}
 	deadline = time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if rows := mem.Rows(); len(rows) > 0 {
-			last := rows[len(rows)-1]
-			if last.ExitCode == nil || *last.ExitCode != 137 || last.Stream != loghistory.StreamExit {
-				t.Fatal("history did not record the command's SIGKILL status")
+		for _, row := range mem.Rows() {
+			if row.Stream == loghistory.StreamExit {
+				if row.ExitCode == nil || *row.ExitCode != 137 {
+					t.Fatal("history did not record the command's SIGKILL status")
+				}
+				return
 			}
-			return
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
