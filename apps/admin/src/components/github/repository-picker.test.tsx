@@ -1,11 +1,28 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
+import { RepositoryPicker } from './repository-field'
 import { RepositoryPickerView, type RepositoryPickerViewProps } from './repository-picker'
 import { parseGitHubRepo } from './repo'
 import { cloneInstallationId, planAllowsPrivateRepos, privateRepoPlanName } from '@/lib/private-repo-plan'
 
 vi.mock('@iconify/react', () => ({ Icon: () => null }))
+// The wired picker's reads: one connected account sharing three repositories.
+vi.mock('@/hooks/integrations/use-github', () => ({
+  useGitHubInstallations: () => ({ data: [{ installationId: 7, accountLogin: 'acme', accountType: 'Organization', repositorySelection: 'all' }], isLoading: false }),
+  useGitHubAllRepositories: () => ({
+    repositories: [
+      { id: 1, fullName: 'acme/site', private: false, defaultBranch: 'main' },
+      { id: 2, fullName: 'acme/billing', private: true, defaultBranch: 'main' },
+    ],
+    total: 2,
+    isLoading: false,
+    isError: false,
+    refetch: () => {},
+  }),
+  useGitHubBranches: () => ({ data: undefined, isLoading: false }),
+}))
+vi.mock('@/hooks/license/use-license-status', () => ({ useLicenseStatus: () => ({ data: { license: { tier: 'free' }, gateway: { edition: 'cloud' } } }) }))
 
 afterEach(cleanup)
 
@@ -93,4 +110,26 @@ it('reads owner/repo and github.com addresses, and nothing else', () => {
   expect(parseGitHubRepo('https://github.com/acme/site.git')?.fullName).toBe('acme/site')
   expect(parseGitHubRepo('https://gitlab.com/acme/site')).toBeNull()
   expect(parseGitHubRepo('')).toBeNull()
+})
+
+const rowOf = (name: string) => screen.getAllByRole('option').find((row) => row.textContent?.includes(name)) as HTMLButtonElement
+
+it('hands a public repository back without an installation on a plan without private repositories', () => {
+  // No `privateRepos` given: the instance's plan (free, above) decides.
+  const onChange = vi.fn()
+  render(<RepositoryPicker value="" onChange={onChange} />)
+  fireEvent.click(screen.getByRole('combobox', { name: 'Repository' }))
+  expect(rowOf('acme/billing').disabled).toBe(true)
+  fireEvent.click(rowOf('acme/billing'))
+  expect(onChange).not.toHaveBeenCalled()
+  fireEvent.click(rowOf('acme/site'))
+  expect(onChange).toHaveBeenCalledWith({ fullName: 'acme/site', url: 'https://github.com/acme/site', installationId: 0, accountId: 7, private: false, defaultBranch: 'main' })
+})
+
+it('hands a repository back with its installation when the plan includes private repositories', () => {
+  const onChange = vi.fn()
+  render(<RepositoryPicker value="" onChange={onChange} privateRepos={{ allowed: true, hint: 'Build plan', upgradeUrl: '/settings/billing' }} />)
+  fireEvent.click(screen.getByRole('combobox', { name: 'Repository' }))
+  fireEvent.click(rowOf('acme/billing'))
+  expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ fullName: 'acme/billing', installationId: 7, private: true }))
 })

@@ -17,7 +17,7 @@ import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { ListError } from '@/components/layout/shell/list-error'
 import { usePermissions } from '@/hooks/auth/use-permissions'
 import { getCloudBillingUrl, isCloudManaged } from '@/lib/cloud-mode'
-import { privateRepoPlanName } from '@/lib/private-repo-plan'
+import { cloneInstallationId, privateRepoPlanName } from '@/lib/private-repo-plan'
 import { replayMask } from '@/lib/replay-privacy'
 import { cn } from '@/lib/utils'
 import type { AppAction, AppStatus, Release } from '@/server/sandbox-app'
@@ -165,11 +165,17 @@ function DeployForm({
   // A managed release owns the route; a port can only be published while none does.
   const portAllowed = !current || releaseKind(current) === 'running_port'
   const choices = SOURCES.filter((source) => (source.id === 'port' ? portAllowed : managedReleases))
+  // Start from the kind of the deployment being repeated; otherwise from a
+  // repository, which is what a deployment usually is.
   const first: SourceKind =
-    seedKind === 'github' && managedReleases ? 'git' : seedKind === 'workspace' && managedReleases ? 'workspace' : managedReleases && !portAllowed ? 'git' : portAllowed ? 'port' : 'git'
+    seedKind === 'workspace' ? 'workspace' : seedKind === 'running_port' && portAllowed ? 'port' : 'git'
   const [source, setSource] = useState<SourceKind>(choices.some((choice) => choice.id === first) ? first : (choices[0]?.id ?? 'port'))
   const [repo, setRepo] = useState(seedKind === 'github' ? (seed?.repo ?? '') : '')
-  const [installationId, setInstallationId] = useState(seedKind === 'github' ? (seed?.installation_id ?? 0) : 0)
+  // The gateway asks for the paid plan whenever a clone carries an installation,
+  // so a plan without private repositories redeploys without the earlier one.
+  const seedInstallation = seedKind === 'github' ? (seed?.installation_id ?? 0) : 0
+  const [installationId, setInstallationId] = useState(cloneInstallationId(seedInstallation, privateRepos))
+  const [seededRepo] = useState(seedKind === 'github' ? (seed?.repo ?? '') : '')
   const [ref, setRef] = useState(seedKind === 'github' && seed?.ref && seed.ref !== 'HEAD' ? seed.ref : '')
   const [build, setBuild] = useState(seed?.build ?? '')
   const [start, setStart] = useState(seed?.start || 'npm start')
@@ -226,7 +232,8 @@ function DeployForm({
                     ref: ref.trim() || 'HEAD',
                     ...(installationId > 0 ? { installation_id: installationId } : {}),
                     pool,
-                    minimum: Number(minimum) || 1,
+                    // Never more than there are machines: this sandbox and its replicas.
+                    minimum: Math.min(Math.max(1, Math.floor(Number(minimum)) || 1), pool.length + 1),
                     rpm: Number(rpm) || 600,
                   }
                 : {}),
@@ -310,6 +317,11 @@ function DeployForm({
                     missingAccount="Connect it in Settings, Integrations, to pick from your repositories. A public repository can be deployed from its URL."
                   />
                 </Field>
+                {seedInstallation > 0 && !privateRepos && repo === seededRepo && (
+                  <p className={cn('text-xs', META)}>
+                    The earlier deployment was cloned through your GitHub account. This plan clones without it, so this deploys only if the repository is public.
+                  </p>
+                )}
                 {repo.trim() && (
                   <Field label="Branch, tag or SHA" hint="Every machine checks out the same commit.">
                     <BranchPicker allowRef installationId={installationId} repo={repo} value={ref} onChange={setRef} />

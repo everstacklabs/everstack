@@ -230,3 +230,22 @@ it('says hosting is off instead of offering a form', async () => {
   await screen.findByText('Deployments are not available here')
   expect(screen.queryByRole('button', { name: 'Deploy' })).toBeNull()
 })
+
+it('redeploys without the earlier installation once the plan has no private repositories', async () => {
+  const live = release({ id: 'r1', state: 'live', installation_id: 42, commit_sha: 'a'.repeat(40), start: 'node .', minimum: 3 })
+  const { posts } = open(
+    { published: true, healthy: true, port: 3000, active_release: 'r1', history: [live] },
+    { enabled: true, managed_releases: true, private_repo_deploy: false },
+    { fromId: 'r1' },
+  )
+  await screen.findByRole('heading', { name: 'Redeploy' })
+  expect(screen.getByText(/deploys only if the repository is public/)).toBeTruthy()
+  setPort('Unused port', '3001')
+  confirm()
+  fireEvent.click(deployButton())
+  await waitFor(() => expect(posts).toHaveLength(1))
+  const source = posts[0].source as Record<string, unknown>
+  expect('installation_id' in source).toBe(false)
+  // The release asked for three running, but no replica is chosen now.
+  expect(source).toMatchObject({ pool: [], minimum: 1 })
+})
