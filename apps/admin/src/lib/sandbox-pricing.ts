@@ -24,6 +24,8 @@ export interface SandboxMachineProfile {
   diskMb: number
 }
 
+const rawPlansPricing = plansConfig.sandbox_compute_pricing
+const DEFAULT_TIER_MULTIPLIERS = rawPlansPricing.tier_multipliers
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value)
@@ -31,6 +33,14 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
     : undefined
 }
 
+// mergeSandboxPricing in the gateway checks snake_case first and skips
+// invalid values before trying the UI alias.
+function toNumber(config: unknown, alias: unknown, fallback: number): number {
+  for (const value of [config, alias]) {
+    if (typeof value === 'number' && Number.isFinite(value)) return value
+  }
+  return fallback
+}
 
 function toBoolean(value: unknown, fallback: boolean): boolean {
   if (typeof value === 'boolean') return value
@@ -50,8 +60,6 @@ function parseTierMultipliers(value: unknown): Record<string, number> {
   return parsed
 }
 
-
-
 function formatProfileLabel(profile: SandboxMachineProfile): string {
   const memory =
     profile.memoryMb < 1024
@@ -60,8 +68,19 @@ function formatProfileLabel(profile: SandboxMachineProfile): string {
   return `${profile.label} (${profile.cpu} vCPU, ${memory}, ${profile.diskMb / 1024} GiB)`
 }
 
-
 /** The managed machine catalog, sourced from the same plan config as pricing. */
+export const SANDBOX_MACHINE_PROFILES = rawPlansPricing.sizes
+  .map((size) => ({
+    id: size.id,
+    label: size.label,
+    cpu: size.vcpu,
+    memoryMb: size.memory_gib * 1024,
+    diskMb: size.disk_gib * 1024,
+  }))
+  .map((profile) => ({
+    ...profile,
+    label: formatProfileLabel(profile),
+  }))
 
 const rawPlans = (
   plansConfig as unknown as {
@@ -98,17 +117,60 @@ export function sandboxMachineProfilesForTier(
 
 const DEFAULT_SANDBOX_PRICING: SandboxPricingConfig = {
   enabled: true,
+  currency: rawPlansPricing.currency,
+  cpuPerHourUsd: rawPlansPricing.cpu_per_vcpu_hour,
+  memoryGbPerHourUsd: rawPlansPricing.memory_per_gib_hour,
+  diskGbPerHourUsd: rawPlansPricing.disk_per_gib_hour,
+  platformFeePerHourUsd: rawPlansPricing.platform_per_sandbox_hour,
+  includedDiskGib: rawPlansPricing.included_disk_gib,
+  diskTier2ThresholdGib: rawPlansPricing.disk_tier2_threshold_gib,
+  diskTier2Multiplier: rawPlansPricing.disk_tier2_multiplier,
   tierMultipliers: DEFAULT_TIER_MULTIPLIERS,
+}
+
+/** Match tieredDiskCostUSD, which charges the higher rate only on the
+ * portion of root disk above the second threshold. */
+export function sandboxDiskBands(
+  diskGib: number,
+  pricing: SandboxPricingConfig,
+) {
+  const included = Math.max(0, pricing.includedDiskGib)
+  const rate = pricing.diskGbPerHourUsd
+  if (!Number.isFinite(diskGib) || diskGib <= included || rate <= 0) return []
+
+  const threshold = pricing.diskTier2ThresholdGib
+  const mult = pricing.diskTier2Multiplier
+  const premium =
+    threshold > included && mult > 0 ? Math.max(0, diskGib - threshold) : 0
+  const bands = [{ gib: diskGib - included - premium, rate }]
+  if (premium > 0) bands.push({ gib: premium, rate: rate * mult })
+  return bands
 }
 
 export function estimateDiskHourlyUsd(
   diskGib: number,
   pricing: SandboxPricingConfig,
 ): number {
-  const included = Math.max(0, pricing.includedDiskGib)
+  return sandboxDiskBands(diskGib, pricing).reduce(
+    (sum, band) => sum + band.rate * band.gib,
+    0,
+  )
+}
 
-  const threshold = pricing.diskTier2ThresholdGib
-  const mult = pricing.diskTier2Multiplier
+/** Estimated hourly cost before applying any Cloud allowances. */
+export function estimateSandboxHourlyUsd(
+  shape: Pick<SandboxMachineProfile, 'cpu' | 'memoryMb' | 'diskMb'>,
+  pricing: SandboxPricingConfig,
+  tier: string,
+): number {
+  if (!pricing.enabled) return 0
+  const raw =
+    shape.cpu * pricing.cpuPerHourUsd +
+    (shape.memoryMb / 1024) * pricing.memoryGbPerHourUsd +
+    estimateDiskHourlyUsd(shape.diskMb / 1024, pricing) +
+    pricing.platformFeePerHourUsd
+  const multiplier = pricing.tierMultipliers[tier] ?? 1
+  return raw * (Number.isFinite(multiplier) && multiplier > 0 ? multiplier : 1)
 }
 
 export function resolveSandboxPricing(
@@ -122,32 +184,51 @@ export function resolveSandboxPricing(
     return DEFAULT_SANDBOX_PRICING
   }
 
+  const currency =
+    typeof pricing.currency === 'string' && pricing.currency !== ''
+      ? pricing.currency
+      : DEFAULT_SANDBOX_PRICING.currency
 
   return {
     enabled: toBoolean(pricing.enabled, DEFAULT_SANDBOX_PRICING.enabled),
     currency,
     cpuPerHourUsd: toNumber(
+      pricing.cpu_per_hour_usd,
+      pricing.cpuPerHourUsd,
       DEFAULT_SANDBOX_PRICING.cpuPerHourUsd,
     ),
     memoryGbPerHourUsd: toNumber(
+      pricing.memory_gb_per_hour_usd,
+      pricing.memoryGbPerHourUsd,
       DEFAULT_SANDBOX_PRICING.memoryGbPerHourUsd,
     ),
     diskGbPerHourUsd: toNumber(
+      pricing.disk_gb_per_hour_usd,
+      pricing.diskGbPerHourUsd,
       DEFAULT_SANDBOX_PRICING.diskGbPerHourUsd,
     ),
     platformFeePerHourUsd: toNumber(
+      pricing.platform_fee_per_hour_usd,
+      pricing.platformFeePerHourUsd,
       DEFAULT_SANDBOX_PRICING.platformFeePerHourUsd,
     ),
     includedDiskGib: toNumber(
+      pricing.included_disk_gib,
+      pricing.includedDiskGib,
       DEFAULT_SANDBOX_PRICING.includedDiskGib,
     ),
     diskTier2ThresholdGib: toNumber(
+      pricing.disk_tier2_threshold_gib,
+      pricing.diskTier2ThresholdGib,
       DEFAULT_SANDBOX_PRICING.diskTier2ThresholdGib,
     ),
     diskTier2Multiplier: toNumber(
+      pricing.disk_tier2_multiplier,
+      pricing.diskTier2Multiplier,
       DEFAULT_SANDBOX_PRICING.diskTier2Multiplier,
     ),
     tierMultipliers: parseTierMultipliers(
+      asRecord(pricing.tier_multipliers) ?? pricing.tierMultipliers,
     ),
   }
 }

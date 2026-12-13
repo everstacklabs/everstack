@@ -8,6 +8,8 @@
  * Secrets are the one exception: a line names the environment variable to
  * read, never the value typed here.
  */
+import type { SandboxMachineProfile } from '@/lib/sandbox-pricing'
+export { estimateSandboxHourlyUsd as hourlyEstimate } from '@/lib/sandbox-pricing'
 import type {
   CreateSandboxParams,
   SandboxCodingAgent,
@@ -591,20 +593,16 @@ export function startBlocker(
   return ''
 }
 
-/** What an hour of this sandbox costs while it runs; 0 where pricing is off. */
-export function hourlyEstimate(
-  form: Pick<CreateForm, 'cpu' | 'memoryMb' | 'diskMb'>,
-  tier: string,
-): number {
-  if (!pricing.enabled) return 0
-  return raw * (pricing.tierMultipliers[tier] ?? 1)
-}
-
-/** "$0.07", or to four places under a cent. '' for nothing, so a zero is never shown as a price. */
+/** Show the hourly rate to micro-dollar precision, even below a cent. */
 export function priceWords(amount: number, currency: string): string {
   if (!Number.isFinite(amount) || amount <= 0) return ''
-  const figure = amount.toFixed(amount >= 0.01 ? 2 : 4)
-  return currency === 'USD' ? `$${figure}` : `${currency} ${figure}`
+  const prefix = currency === 'USD' ? '$' : `${currency} `
+  if (amount < 0.000001) return `<${prefix}0.000001`
+  return prefix + amount.toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 6,
+    useGrouping: false,
+  })
 }
 
 /**
