@@ -120,7 +120,7 @@ func (m *SandboxManager) cloneRepo(ctx context.Context, sandboxID, tenantID stri
 	cmd := exec.CommandContext(cloneCtx, "docker", "run", "--rm", "-i",
 		"-v", repoHostPath+":/clone",
 		"-u", "1000:1000", "--entrypoint", "/usr/bin/timeout", DefaultBaseImage,
-		"--kill-after=5s", "4m45s", "/bin/bash", "-ec", "IFS= read -r EVS_GIT_HTTP_HEADER\n"+gitNetworking+gitCloneScript+gitCloneSizeMonitor+`
+		"--kill-after=5s", "285s", "/bin/bash", "-ec", "IFS= read -r EVS_GIT_HTTP_HEADER\n"+gitNetworking+gitCloneScript+gitCloneSizeMonitor+`
 cd /tmp
 set -o pipefail
 clone_with_size_limit /tmp/repo "$1" "$2" "$3"
