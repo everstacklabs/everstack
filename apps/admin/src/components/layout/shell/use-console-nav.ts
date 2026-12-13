@@ -1,3 +1,4 @@
+import { getCloudBillingUrl, isCloudManaged } from '@/lib/cloud-mode'
 import { useEffect, useMemo } from 'react'
 import { useDisplayedPathname } from './use-displayed-pathname'
 import { useQueryClient } from '@tanstack/react-query'
@@ -105,6 +106,7 @@ export function useConsoleNav() {
         customDomain: !!featureSet?.has(FeatureKey.CUSTOM_DOMAIN),
         catalog: !!featureSet?.has(FeatureKey.AI_GATEWAY_SETTINGS),
         canManageBilling,
+        cloudBillingUrl: isCloudManaged() ? getCloudBillingUrl() : undefined,
         badges: {
           metrics: badge(FeatureKey.ADVANCED_ANALYTICS, 'Pro'),
           alerts: undefined,

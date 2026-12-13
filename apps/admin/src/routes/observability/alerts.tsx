@@ -269,7 +269,6 @@ function AlertsPageContent() {
                         category={search.category}
                         onClearCategory={() => update({ category: undefined })}
                         onAddBuiltins={() => setAddingBuiltins(true)}
-                        onCreateRule={() => setCreatingRule(true)}
                     />
                 )}
                 {tab === 'history' && <HistoryTab status={search.status} onClearStatus={() => update({ status: undefined })} />}
@@ -405,12 +404,10 @@ function RulesTab({
     category,
     onClearCategory,
     onAddBuiltins,
-    onCreateRule,
 }: {
     category: string | undefined
     onClearCategory: () => void
     onAddBuiltins: () => void
-    onCreateRule: () => void
 }) {
     const [editRule, setEditRule] = useState<AlertRule | null>(null)
     const [targetsRule, setTargetsRule] = useState<AlertRule | null>(null)
@@ -498,8 +495,8 @@ function RulesTab({
             )}
 
             {!rules?.length ? (
-                <EmptyCard icon="lucide:bell" title="No alert rules yet" action={<Button onClick={onCreateRule}>Create alert rule</Button>}>
-                    Create your own, or add the built-in rules for error rate, latency and cost from the menu beside it.
+                <EmptyCard icon="lucide:bell" title="No alert rules yet">
+                    Create your own, or start from the built-in rules for error rate, latency and cost in the menu next to Create alert rule.
                 </EmptyCard>
             ) : !shown.length ? (
                 <EmptyCard
@@ -787,7 +784,6 @@ function TargetsTab() {
     const navigate = Route.useNavigate()
     const [editTarget, setEditTarget] = useState<NotificationTarget | null>(null)
     const [deleting, setDeleting] = useState<NotificationTarget | null>(null)
-    const [creating, setCreating] = useState(false)
     const { data: targets, isLoading, error, refetch } = useNotificationTargets()
     const { data: channels } = useChannels({}, targets?.some(t => t.targetType === NotificationTargetType.CHANNEL) ?? false)
     const updateTarget = useUpdateNotificationTarget()
@@ -841,11 +837,7 @@ function TargetsTab() {
     return (
         <TabBody>
             {!targets?.length ? (
-                <EmptyCard
-                    icon="lucide:send"
-                    title="No destinations yet"
-                    action={<Button onClick={() => setCreating(true)}>New destination</Button>}
-                >
+                <EmptyCard icon="lucide:send" title="No destinations yet">
                     Choose a destination to receive alerts from your rules.
                 </EmptyCard>
             ) : (
@@ -908,7 +900,6 @@ function TargetsTab() {
                 </ul>
             )}
 
-            <NotificationTargetSheet mode="create" open={creating} onOpenChange={setCreating} />
             <NotificationTargetSheet
                 mode="edit"
                 target={editTarget ?? undefined}

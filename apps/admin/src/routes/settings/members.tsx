@@ -117,11 +117,7 @@ function MembersSettingsPage() {
             {explicitMembers.length === 0 && (
               <section aria-label="Instance members">
                 <SectionHeading title="Instance members" count={0} />
-                <ListEmpty
-                  icon="lucide:users"
-                  title="No instance members yet"
-                  action={addMember ? <Button onClick={addMember}>Add member</Button> : undefined}
-                >
+                <ListEmpty icon="lucide:users" title="No instance members yet">
                   Add organization members to give them access to this instance.
                 </ListEmpty>
               </section>
@@ -194,6 +190,14 @@ function MembersSettingsPage() {
           open={showAddDialog}
           onOpenChange={setShowAddDialog}
           workspaceId={workspaceId}
+          onInvite={
+            canInvite
+              ? () => {
+                  setShowAddDialog(false)
+                  setInviting(true)
+                }
+              : undefined
+          }
         />
       )}
       <InviteMemberDialog open={inviting} onOpenChange={setInviting} />

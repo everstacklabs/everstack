@@ -26,6 +26,8 @@ export type ProductPage = {
   exact?: boolean
   /** Keep page actions alongside the product tabs even on phones. */
   inlineActions?: boolean
+  /** Lives in another app: links open it in a new tab instead of routing. */
+  externalHref?: string
 }
 
 export type Product = {
@@ -40,6 +42,8 @@ export type ProductFlags = {
   customDomain: boolean
   catalog: boolean
   canManageBilling: boolean
+  /** Set on cloud-managed instances, where billing lives in the Cloud console. */
+  cloudBillingUrl?: string
   badges: {
     metrics?: string
     alerts?: string
@@ -293,6 +297,7 @@ export function buildProducts(f: ProductFlags): {
               href: '/settings/billing',
               inlineActions: true,
               icon: 'stash:billing-info-duotone',
+              externalHref: f.cloudBillingUrl,
             },
           ]
         : []),

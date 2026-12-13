@@ -58,7 +58,6 @@ function StudioListPage() {
                     <ListEmpty
                         icon="lucide:workflow"
                         title="No workflows yet"
-                        action={create && <Button onClick={create}>New workflow</Button>}
                     >
                         A workflow chains agents, models and tools into steps. Test it here, then run it from an agent or a trigger.
                     </ListEmpty>

@@ -39,6 +39,7 @@ const ALLOWED: Allowed[] = [
   { file: 'components/playground/task-test-panel.tsx', attribute: 'title', expression: 'readinessError ?? undefined', reason: READINESS },
   { file: 'routes/evaluations/playground.tsx', attribute: 'title', expression: "activeVariant ? (taskReadinessError(activeVariant, 'quick') ?? undefined) : undefined", reason: READINESS },
   { file: 'components/layout/shell/sidebar.tsx', attribute: 'href', expression: 'href', reason: 'outside links from code constants (pricing, docs)' },
+  { file: 'components/layout/shell/console-shell.tsx', attribute: 'href', expression: 'tab.externalHref', reason: 'the Cloud billing URL, built from the cloud console base and org slug' },
   { file: 'components/layout/shell/sidebar.tsx', attribute: 'href', expression: 'action.href', reason: 'assistant actions link to code constants (pricing)' },
   { file: 'components/layout/sidebar/help-menu.tsx', attribute: 'title', expression: 'info?.commit || undefined', reason: 'gateway build commit' },
   { file: 'components/catalog/catalog-update-banner.tsx', attribute: 'aria-label', expression: '`Dismiss model catalog ${latest.version} notification`', reason: 'catalog version' },

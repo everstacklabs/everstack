@@ -238,7 +238,6 @@ function AnnotationQueuesPageContent() {
         <ListEmpty
           icon="hugeicons:queue-02"
           title="No annotation queues yet"
-          action={newQueue ? <Button onClick={newQueue}>New queue</Button> : undefined}
         >
           Queue trace or dataset items for human review, attach scorers, and turn the annotations into eval signal.
         </ListEmpty>

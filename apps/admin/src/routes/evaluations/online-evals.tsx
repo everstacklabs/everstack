@@ -346,7 +346,6 @@ function OnlineEvalsPageContent() {
         <ListEmpty
           icon="lucide:activity"
           title="No online eval rules yet"
-          action={newRule ? <Button onClick={newRule}>New rule</Button> : undefined}
         >
           Sample a slice of live traces and run your scorers on them automatically, so quality trends show up where
           users actually are.

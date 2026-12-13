@@ -551,7 +551,7 @@ function ProductPanel({
         {product.pages.map((page) => {
           const on = pageIsOn(page, pathname)
           return (
-            <RowLink key={page.href} to={page.href} on={on}>
+            <RowLink key={page.href} to={page.externalHref ? undefined : page.href} href={page.externalHref} on={on}>
               <Iconify.Icon
                 icon={page.icon}
                 className={cn(
@@ -613,7 +613,8 @@ function ProductRow({
             {product.pages.map((page) => (
               <RowLink
                 key={page.href}
-                to={page.href}
+                to={page.externalHref ? undefined : page.href}
+                href={page.externalHref}
                 on={pageIsOn(page, nav.pathname)}
                 onNavigate={onNavigate}
               >

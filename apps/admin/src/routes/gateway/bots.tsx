@@ -12,7 +12,7 @@ function BotsPage() {
     const panel = useRef<BotsPanelHandle>(null)
     // One list and no views: the page's one action sits at the end of the
     // product tabs, and stays there when the list is empty (the empty list
-    // repeats it, as on every list page).
+    // does not repeat it).
 
     return (
         <div className="flex h-full w-full flex-col overflow-auto">

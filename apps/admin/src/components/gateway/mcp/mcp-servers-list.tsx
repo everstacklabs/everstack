@@ -45,8 +45,8 @@ function healthColor(status: string) {
     }
 }
 
-/** The registered servers; `onRegister` is offered from the empty list. */
-export function McpServersList({ onRegister }: { onRegister?: () => void }) {
+/** The registered servers; Register server sits in the page's header row. */
+export function McpServersList() {
     const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null)
     const [deleteConfirmName, setDeleteConfirmName] = useState<string>('')
     const [editServer, setEditServer] = useState<McpServer | null>(null)
@@ -230,7 +230,6 @@ export function McpServersList({ onRegister }: { onRegister?: () => void }) {
                 <ListEmpty
                     icon="octicon:mcp-16"
                     title="No MCP servers registered"
-                    action={onRegister && <Button onClick={onRegister}>Register server</Button>}
                 >
                     Register an MCP server to expose its tools through the gateway.
                 </ListEmpty>

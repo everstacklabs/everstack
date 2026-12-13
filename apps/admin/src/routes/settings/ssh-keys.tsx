@@ -43,7 +43,7 @@ function SSHKeysPage() {
                 </div>
             </PageTabsTrailing>
             <div className="min-h-0 flex-1 overflow-y-auto">
-                <SSHKeysSection onAdd={add} />
+                <SSHKeysSection />
             </div>
             <AddSSHKeyDialog open={adding} onOpenChange={setAdding} />
         </div>

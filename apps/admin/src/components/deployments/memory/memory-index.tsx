@@ -85,9 +85,7 @@ export function MemoryIndex({ search, onSearch }: { search: string; onSearch: (q
                         value={search}
                         onChange={onSearch}
                     />
-                ) : collections.isSuccess ? (
-                    <span className="px-1 text-[13px] text-brand-main-200">No collections yet</span>
-                ) : (
+                ) : collections.isSuccess ? null : (
                     <ToolbarSearch
                         compact
                         label="Search collections"
@@ -116,7 +114,7 @@ export function MemoryIndex({ search, onSearch }: { search: string; onSearch: (q
     } else if (collections.isLoading || (agents.isLoading && hasCollections)) {
         body = <IndexLoading />
     } else if (!hasCollections) {
-        body = <FirstUse agentNames={(agents.data ?? []).map((a) => a.name)} onCreate={() => setCreating(true)} />
+        body = <FirstUse agentNames={(agents.data ?? []).map((a) => a.name)} />
     } else if (!health) {
         // Collections loaded, agents did not: which agent reads what is unknown,
         // so nothing is called "not attached".
@@ -214,16 +212,12 @@ function IndexLoading() {
     )
 }
 
-function FirstUse({ agentNames, onCreate }: { agentNames: string[]; onCreate: () => void }) {
-    const steps: { title: string; detail: ReactNode; action?: ReactNode }[] = [
+// The header's Create collection starts step 1, so the steps carry no buttons of their own.
+function FirstUse({ agentNames }: { agentNames: string[] }) {
+    const steps: { title: string; detail: ReactNode }[] = [
         {
             title: 'Create a collection',
             detail: 'Name it after what it holds, for example product-docs. The embedding model comes from your gateway settings.',
-            action: (
-                <Button variant="outline" className={ACTION} onClick={onCreate}>
-                    Create collection
-                </Button>
-            ),
         },
         { title: 'Add knowledge and ask it a question', detail: 'Paste text or drop in files, then check that the right passages come back.' },
         {
@@ -259,7 +253,6 @@ function FirstUse({ agentNames, onCreate }: { agentNames: string[]; onCreate: ()
                             <p className={cn('text-[13px]', i === 0 ? 'font-medium text-brand-main-50' : 'text-brand-main-200')}>{s.title}</p>
                             <p className="text-xs text-brand-main-400">{s.detail}</p>
                         </div>
-                        {s.action}
                     </li>
                 ))}
             </ol>

@@ -375,7 +375,7 @@ function TabIndicator({
   )
 }
 
-type FrameTab = { href: string; label: string; badge?: string; on: boolean }
+type FrameTab = { href: string; label: string; badge?: string; on: boolean; externalHref?: string }
 
 /** The frame's header: underline tabs, with page actions at the right. */
 function FrameTabs({
@@ -399,28 +399,46 @@ function FrameTabs({
         aria-label="Pages"
         className={cn("relative flex min-w-[var(--active-tab-width,0px)] flex-1 items-end gap-5 overflow-x-auto scrollbar-hide", compact ? "max-xl:gap-3 max-sm:gap-2.5" : "max-md:-mx-4 max-md:w-[calc(100%+2rem)] max-md:flex-none max-md:px-4 max-md:es-rule-b")}
       >
-        {tabs.map((tab) => (
-          <Link
-            key={tab.href}
-            to={tab.href as never}
-            aria-current={tab.on ? 'page' : undefined}
-            activeOptions={{ exact: true }}
-            data-tab-on={tab.on || undefined}
-            className={cn(
-              'relative flex shrink-0 items-center gap-1.5 whitespace-nowrap pb-3 pt-3.5 text-sm font-medium outline-none transition-colors focus-visible:text-brand-main-50',
-              tab.on
-                ? 'text-brand-main-50'
-                : 'text-brand-main-300 hover:text-brand-main-50 light:text-brand-main-450',
-            )}
-          >
-            {tab.label}
-            {tab.badge && (
-              <span className="rounded-sm bg-[var(--es-press)] px-1.5 text-xs leading-5 font-medium text-brand-main-400">
-                {tab.badge}
-              </span>
-            )}
-          </Link>
-        ))}
+        {tabs.map((tab) => {
+          const cls = cn(
+            'relative flex shrink-0 items-center gap-1.5 whitespace-nowrap pb-3 pt-3.5 text-sm font-medium outline-none transition-colors focus-visible:text-brand-main-50',
+            tab.on
+              ? 'text-brand-main-50'
+              : 'text-brand-main-300 hover:text-brand-main-50 light:text-brand-main-450',
+          )
+          const body = (
+            <>
+              {tab.label}
+              {tab.badge && (
+                <span className="rounded-sm bg-[var(--es-press)] px-1.5 text-xs leading-5 font-medium text-brand-main-400">
+                  {tab.badge}
+                </span>
+              )}
+            </>
+          )
+          // A page that lives in another app opens there, in a new tab.
+          if (tab.externalHref) {
+            return (
+              <a key={tab.href} href={tab.externalHref} target="_blank" rel="noreferrer" className={cls}>
+                {body}
+                <Iconify.Icon icon="lucide:arrow-up-right" aria-hidden className="size-3.5 text-brand-main-400" />
+                <span className="sr-only">(opens in a new tab)</span>
+              </a>
+            )
+          }
+          return (
+            <Link
+              key={tab.href}
+              to={tab.href as never}
+              aria-current={tab.on ? 'page' : undefined}
+              activeOptions={{ exact: true }}
+              data-tab-on={tab.on || undefined}
+              className={cls}
+            >
+              {body}
+            </Link>
+          )
+        })}
         <TabIndicator navRef={ref} watch={watch} />
       </nav>
       {trailing}
@@ -442,6 +460,7 @@ function ProductTabs({
     label: page.label,
     badge: page.badge,
     on: nav.tab?.href === page.href,
+    externalHref: page.externalHref,
   }))
   return (
     <FrameTabs
