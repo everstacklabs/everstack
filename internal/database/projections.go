@@ -356,8 +356,13 @@ func (pm *ProjectionManager) registerEventHandlers() error {
 		return err
 	}
 
+	// Eval create projections are critical (applied before Dispatch returns):
+	// the command handlers check that a target or parent row belongs to the
+	// caller's tenant, and SDKs, the CLI and the GitHub action use a returned
+	// id immediately, so the row must exist by the time the create responds.
+
 	// Dataset projections
-	if err := pm.bus.Subscribe("dataset-created-projection", "dataset.created", "datasets", pm.handleDatasetCreated); err != nil {
+	if err := pm.bus.SubscribeCritical("dataset-created-projection", "dataset.created", "datasets", pm.handleDatasetCreated); err != nil {
 		return err
 	}
 	if err := pm.bus.Subscribe("dataset-updated-projection", "dataset.updated", "datasets", pm.handleDatasetUpdated); err != nil {
@@ -368,7 +373,7 @@ func (pm *ProjectionManager) registerEventHandlers() error {
 	}
 
 	// Dataset item projections
-	if err := pm.bus.Subscribe("dataset-item-created-projection", "dataset_item.created", "datasets", pm.handleDatasetItemCreated); err != nil {
+	if err := pm.bus.SubscribeCritical("dataset-item-created-projection", "dataset_item.created", "datasets", pm.handleDatasetItemCreated); err != nil {
 		return err
 	}
 	if err := pm.bus.Subscribe("dataset-item-updated-projection", "dataset_item.updated", "datasets", pm.handleDatasetItemUpdated); err != nil {
@@ -379,7 +384,7 @@ func (pm *ProjectionManager) registerEventHandlers() error {
 	}
 
 	// Score config projections
-	if err := pm.bus.Subscribe("score-config-created-projection", "score_config.created", "datasets", pm.handleScoreConfigCreated); err != nil {
+	if err := pm.bus.SubscribeCritical("score-config-created-projection", "score_config.created", "datasets", pm.handleScoreConfigCreated); err != nil {
 		return err
 	}
 	if err := pm.bus.Subscribe("score-config-updated-projection", "score_config.updated", "datasets", pm.handleScoreConfigUpdated); err != nil {
@@ -390,7 +395,7 @@ func (pm *ProjectionManager) registerEventHandlers() error {
 	}
 
 	// Eval run projections
-	if err := pm.bus.Subscribe("eval-run-created-projection", "eval_run.created", "eval_runs", pm.handleEvalRunCreated); err != nil {
+	if err := pm.bus.SubscribeCritical("eval-run-created-projection", "eval_run.created", "eval_runs", pm.handleEvalRunCreated); err != nil {
 		return err
 	}
 	if err := pm.bus.Subscribe("eval-run-cancelled-projection", "eval_run.cancelled", "eval_runs", pm.handleEvalRunCancelled); err != nil {
@@ -418,7 +423,7 @@ func (pm *ProjectionManager) registerEventHandlers() error {
 	}
 
 	// Annotation queue projections
-	if err := pm.bus.Subscribe("annotation-queue-created-projection", "annotation_queue.created", "annotation_queues", pm.handleAnnotationQueueCreated); err != nil {
+	if err := pm.bus.SubscribeCritical("annotation-queue-created-projection", "annotation_queue.created", "annotation_queues", pm.handleAnnotationQueueCreated); err != nil {
 		return err
 	}
 	if err := pm.bus.Subscribe("annotation-queue-updated-projection", "annotation_queue.updated", "annotation_queues", pm.handleAnnotationQueueUpdated); err != nil {
@@ -429,7 +434,7 @@ func (pm *ProjectionManager) registerEventHandlers() error {
 	}
 
 	// Annotation queue item projections
-	if err := pm.bus.Subscribe("annotation-item-added-projection", "annotation_queue_item.added", "annotation_queue_items", pm.handleAnnotationItemAdded); err != nil {
+	if err := pm.bus.SubscribeCritical("annotation-item-added-projection", "annotation_queue_item.added", "annotation_queue_items", pm.handleAnnotationItemAdded); err != nil {
 		return err
 	}
 	if err := pm.bus.Subscribe("annotation-item-completed-projection", "annotation_queue_item.completed", "annotation_queue_items", pm.handleAnnotationItemCompleted); err != nil {

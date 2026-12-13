@@ -235,3 +235,24 @@ func TestPGAnnotationQueueLoop(t *testing.T) {
 		}
 	}
 }
+
+// SDKs, the CLI and the GitHub action create a parent and immediately use the
+// returned id. The ownership checks read the parent row, so the parent's
+// create projection must have applied by the time Dispatch returns.
+func TestPGCreateThenUseImmediately(t *testing.T) {
+	s := newEvalStack(t, "create_then_use")
+	const tenant = "tenant-a"
+	for i := 0; i < 100; i++ {
+		ds := datasetscmd.NewCreateDatasetCommand(tenant, "ds-"+time.Now().Format("150405.000000000"), "", "user-a", "", nil)
+		s.dispatch(t, ds)
+		s.dispatch(t, datasetscmd.NewCreateDatasetItemCommand(tenant, ds.ID, "user-a", "", map[string]interface{}{"q": i}, nil, nil, "", ""))
+		s.dispatch(t, datasetscmd.NewCreateEvalRunCommand(tenant, ds.ID, "run", "", "model", "gpt", "user-a", "", nil, nil, ""))
+		sc := datasetscmd.NewCreateScoreConfigCommand(tenant, "sc-"+ds.ID, "NUMERIC", "", "user-a", "",
+			nil, nil, nil, "", "", "", "", false, "", "", "", nil, nil, nil, false, nil, nil)
+		s.dispatch(t, sc)
+		s.dispatch(t, datasetscmd.NewDeleteScoreConfigCommand(sc.ID, tenant, "user-a", ""))
+		q := annotationscmd.NewCreateQueueCommand(tenant, "q-"+ds.ID, "", "active", "manual", nil, nil, "", "user-a", "")
+		s.dispatch(t, q)
+		s.dispatch(t, annotationscmd.NewAddItemToQueueCommand(tenant, q.ID, "trace", "", 0, "user-a", ""))
+	}
+}
