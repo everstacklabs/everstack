@@ -66,6 +66,8 @@ func (s *Service) nextProbe(ctx context.Context) (func(), error) {
 }
 
 func (s *Service) unitActive(ctx context.Context, id, key string) bool {
+	// TODO(feat/sandbox-app-logs): use ObserveExec with the release tenant so
+	// background probes do not extend the sandbox activity lease.
 	_, err := s.guest(ctx, id, 5*time.Second, "systemctl", "is-active", "--quiet", "evs-release-"+key+".service")
 	return err == nil
 }
