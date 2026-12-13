@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -175,7 +176,8 @@ func (a *App) repositoryRequest(ctx context.Context, method, path, credential st
 	if resp.StatusCode != status {
 		return ErrRepositoryAccess
 	}
-	if result != nil && json.NewDecoder(resp.Body).Decode(result) != nil {
+	const maxRepositoryResponseBytes = 1 << 20
+	if result != nil && json.NewDecoder(io.LimitReader(resp.Body, maxRepositoryResponseBytes)).Decode(result) != nil {
 		return ErrRepositoryAccess
 	}
 	return nil

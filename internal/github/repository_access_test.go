@@ -2,6 +2,8 @@ package github
 
 import (
 	"bytes"
+	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -29,5 +31,31 @@ func TestScopedRepositoryRevocationLogsFailureWithoutToken(t *testing.T) {
 	access.Close(t.Context())
 	if logs := output.String(); !strings.Contains(logs, "could not revoke sandbox repository token") || strings.Contains(logs, token) {
 		t.Fatal("expected a warning that omits the credential and response body")
+	}
+}
+
+func TestScopedCommitResponseSizeLimit(t *testing.T) {
+	const token = "test-installation-token"
+	const subject = "Subject"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		message := subject
+		if strings.HasSuffix(r.URL.Path, "/large") {
+			message = strings.Repeat("x", 1<<20)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"commit": map[string]any{
+			"message": message, "author": map[string]string{"name": "Test"},
+		}})
+	}))
+	defer server.Close()
+
+	access := &RepositoryAccess{
+		app: &App{apiBase: server.URL, httpClient: server.Client()}, token: token,
+		repo: Repository{FullName: "example/repo"},
+	}
+	if got, err := access.Commit(t.Context(), "commit"); err != nil || got.Message != subject {
+		t.Fatalf("normal commit metadata: %+v %v", got, err)
+	}
+	if _, err := access.Commit(t.Context(), "large"); !errors.Is(err, ErrRepositoryAccess) {
+		t.Fatalf("oversize GitHub response error: %v", err)
 	}
 }

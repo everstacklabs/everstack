@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/everstacklabs/everstack/internal/github"
 	"github.com/everstacklabs/everstack/internal/sandbox"
@@ -66,11 +67,26 @@ func (s *Service) checkout(ctx context.Context, j *job, id, dir string) string {
 	}
 	_, err = s.DB.ExecContext(ctx, `UPDATE sandbox_app_releases r SET commit_sha=$2,commit_message=$3,commit_author=$4
  FROM sandbox_apps a WHERE r.id=$1 AND r.state='building' AND a.pending_release=r.id AND a.lease=$5`,
-		j.Key, sha, metadata.Message, metadata.Author, j.Lease)
+		j.Key, sha, commitSubject(metadata.Message), metadata.Author, j.Lease)
 	if err != nil {
 		return "Could not save the source revision."
 	}
 	return ""
+}
+
+func commitSubject(message string) string {
+	const maxSubjectBytes = 1024
+	if newline := strings.IndexAny(message, "\r\n"); newline >= 0 {
+		message = message[:newline]
+	}
+	if len(message) <= maxSubjectBytes {
+		return message
+	}
+	end := maxSubjectBytes
+	for !utf8.RuneStart(message[end]) {
+		end--
+	}
+	return message[:end]
 }
 
 func (s *Service) recordPhase(ctx context.Context, j job, phase string) error {

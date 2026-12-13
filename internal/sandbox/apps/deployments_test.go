@@ -33,6 +33,7 @@ func (g scopedGitHub) OpenGitHubRepository(ctx context.Context, tenant, repo str
 func TestPGPrivateDeploymentMetadataAndSecretHandling(t *testing.T) {
 	s, g := setup(t)
 	const token = "ghs_release_test_secret"
+	subject := strings.Repeat("x", 1023)
 	var mints, revocations atomic.Int32
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -47,7 +48,7 @@ func TestPGPrivateDeploymentMetadataAndSecretHandling(t *testing.T) {
 				t.Error("commit lookup did not use the scoped credential")
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"commit": map[string]any{
-				"message": "First commit", "author": map[string]string{"name": "Release author"},
+				"message": subject + "🌱\n\nCommit body", "author": map[string]string{"name": "Release author"},
 			}})
 		case r.Method == http.MethodDelete && r.URL.Path == "/installation/token":
 			revocations.Add(1)
@@ -77,7 +78,7 @@ func TestPGPrivateDeploymentMetadataAndSecretHandling(t *testing.T) {
 	}
 	r := cycle(t, s).History[0]
 	if r.State != ReleaseLive || r.CreatedBy != req.CreatedBy || r.InstallationID != 42 || r.Build != "npm ci" ||
-		r.Start != "npm start" || r.CommitSHA != sha || r.CommitMessage != "First commit" || r.CommitAuthor != "Release author" ||
+		r.Start != "npm start" || r.CommitSHA != sha || r.CommitMessage != subject || r.CommitAuthor != "Release author" ||
 		r.QueuedAt.IsZero() || r.StartedAt == nil || r.CheckoutAt == nil || r.BuildAt == nil || r.ReadinessAt == nil ||
 		r.LiveAt == nil || r.FinishedAt == nil || r.DurationMs == nil || *r.DurationMs < 0 ||
 		r.StartedAt.Before(r.QueuedAt) || r.CheckoutAt.Before(*r.StartedAt) || r.BuildAt.Before(*r.CheckoutAt) ||
@@ -98,6 +99,20 @@ func TestPGPrivateDeploymentMetadataAndSecretHandling(t *testing.T) {
 	}
 	if mints.Load() != 2 || revocations.Load() != mints.Load() {
 		t.Fatalf("expected separate authorization and checkout credentials, both revoked: %d issued, %d revoked", mints.Load(), revocations.Load())
+	}
+}
+
+func TestCommitSubject(t *testing.T) {
+	for _, tc := range []struct{ message, want string }{
+		{"", ""},
+		{"A subject\n\nA commit body", "A subject"},
+		{"A subject\r\nA commit body", "A subject"},
+		{strings.Repeat("x", 1025), strings.Repeat("x", 1024)},
+		{strings.Repeat("x", 1023) + "🌱", strings.Repeat("x", 1023)},
+	} {
+		if got := commitSubject(tc.message); got != tc.want {
+			t.Fatalf("subject length=%d, want %d", len(got), len(tc.want))
+		}
 	}
 }
 
