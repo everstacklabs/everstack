@@ -1799,7 +1799,7 @@ func (pm *ProjectionManager) handleAgentSessionCreated(ctx context.Context, even
 		revisionID = rid
 	}
 
-	_, err := pm.db.ExecContext(ctx, `
+	result, err := pm.db.ExecContext(ctx, `
 		INSERT INTO agent_sessions (
 			id, tenant_id, agent_id, trooper_id, revision_id,
 			status, turn_count, total_tokens, metadata, created_at, updated_at
@@ -1807,14 +1807,26 @@ func (pm *ProjectionManager) handleAgentSessionCreated(ctx context.Context, even
 			$1, $2, $3, $4, $5,
 			$6, $7, $8, $9, $10::timestamptz, $11::timestamptz
 		)
-		ON CONFLICT (id) DO UPDATE SET
-			status=EXCLUDED.status, updated_at=EXCLUDED.updated_at
+		ON CONFLICT (id) DO UPDATE SET id=EXCLUDED.id
+		WHERE agent_sessions.tenant_id=EXCLUDED.tenant_id
+		  AND agent_sessions.agent_id IS NOT DISTINCT FROM EXCLUDED.agent_id
+		  AND agent_sessions.trooper_id IS NOT DISTINCT FROM EXCLUDED.trooper_id
 	`,
 		payload["id"], payload["tenant_id"], agentID, trooperID, revisionID, payload["status"],
 		payload["turn_count"], payload["total_tokens"], metadataJSON,
 		payload["created_at"], payload["updated_at"],
 	)
-	return err
+	if err != nil {
+		return err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return fmt.Errorf("agent session identity conflict")
+	}
+	return nil
 }
 
 // handleAgentSessionCompleted updates session status to completed/failed.

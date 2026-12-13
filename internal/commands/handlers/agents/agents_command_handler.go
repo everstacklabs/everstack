@@ -551,7 +551,8 @@ func (h *AgentsCommandHandler) handleCompleteTurn(_ context.Context, cmd *Comple
 		calls = "[]"
 	}
 	turnData, err := json.Marshal(database.AgentTurnCompleted{
-		ID: cmd.ID, SessionID: cmd.SessionID, TurnNumber: cmd.TurnNumber, ExpectedTurnCount: cmd.ExpectedTurnCount,
+		TenantID: cmd.TenantID,
+		ID:       cmd.ID, SessionID: cmd.SessionID, TurnNumber: cmd.TurnNumber, ExpectedTurnCount: cmd.ExpectedTurnCount,
 		Status: turnStatus, UserInput: cmd.UserInput, AssistantOutput: cmd.AssistantOutput,
 		ToolCalls: json.RawMessage(calls), Timeline: json.RawMessage(cmd.Timeline),
 		PromptTokens: int(cmd.PromptTokens), CompletionTokens: int(cmd.CompletionTokens), TotalTokens: int(cmd.TotalTokens),
@@ -573,6 +574,7 @@ func (h *AgentsCommandHandler) handleCompleteTurn(_ context.Context, cmd *Comple
 	// If session status changed, emit session event
 	if cmd.SessionStatus == "completed" || cmd.SessionStatus == "failed" || cmd.SessionStatus == "waiting_for_input" {
 		sessionPayload := map[string]interface{}{
+			"tenant_id":    cmd.TenantID,
 			"session_id":   cmd.SessionID,
 			"status":       cmd.SessionStatus,
 			"updated_at":   now.Format(time.RFC3339),

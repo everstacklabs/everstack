@@ -3,6 +3,7 @@ package deployment
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"sync"
@@ -118,9 +119,15 @@ type sessionHistory struct {
 // loaded and trimmed to the history budget. Otherwise a new session is created via CQRS.
 func (inv *Invoker) loadOrCreateSession(ctx context.Context, dep *Deployment, agentCfg *AgentConfig, sessionID string, isExplicitSession bool) (*sessionHistory, string, error) {
 	// Try to load existing session if a session_id was provided and we have a query bus
-	if isExplicitSession && inv.queryBus != nil {
+	if dep.TrackSessions && isExplicitSession && inv.queryBus != nil {
 		swt, err := inv.loadSessionWithRetry(ctx, sessionID, dep.TenantID)
+		if err != nil && !errors.Is(err, errSessionMissing) {
+			return nil, "", err
+		}
 		if err == nil && swt != nil {
+			if !swt.Session.AgentID.Valid || swt.Session.AgentID.String != dep.AgentID || swt.Session.TenantID != dep.TenantID {
+				return nil, "", fmt.Errorf("session does not belong to this deployment")
+			}
 			// Session exists — build history from prior turns
 			hist := inv.buildHistoryFromTurns(agentCfg, swt)
 			return hist, sessionID, nil
@@ -143,14 +150,14 @@ func (inv *Invoker) loadOrCreateSession(ctx context.Context, dep *Deployment, ag
 		}, "", "")
 		cmd.ID = sessionID
 		if err := inv.commandBus.Dispatch(ctx, cmd); err != nil {
-			logger.WithFields("error", err.Error(), "session_id", sessionID).Warn("deployment: failed to register session in CQRS")
+			return nil, "", fmt.Errorf("register deployment session: %w", err)
 		}
-		// Small delay for eventual consistency — the projection needs to process the event
-		time.Sleep(50 * time.Millisecond)
 	}
 
 	return &sessionHistory{isNewSession: true}, sessionID, nil
 }
+
+var errSessionMissing = errors.New("session not found")
 
 // loadSessionWithRetry queries the CQRS read model with retries for eventual consistency.
 func (inv *Invoker) loadSessionWithRetry(ctx context.Context, sessionID, tenantID string) (*agentsquery.SessionWithTurns, error) {
@@ -175,7 +182,7 @@ func (inv *Invoker) loadSessionWithRetry(ctx context.Context, sessionID, tenantI
 			time.Sleep(100 * time.Millisecond)
 		}
 	}
-	return nil, fmt.Errorf("session %s not found", sessionID)
+	return nil, errSessionMissing
 }
 
 // buildHistoryFromTurns converts stored session turns into LoopState messages,
@@ -300,6 +307,27 @@ func resolveInvokeConfig(dep *Deployment, agentCfg *AgentConfig, req *InvokeRequ
 
 // InvokeSync creates or continues a session, runs it to completion, and returns the final output.
 func (inv *Invoker) InvokeSync(ctx context.Context, dep *Deployment, req *InvokeRequest) (*InvokeResponse, error) {
+	return inv.invoke(ctx, dep, req, nil, nil)
+}
+
+// InvokeStream emits the run as SSE and returns the same usage as InvokeSync.
+func (inv *Invoker) InvokeStream(ctx context.Context, dep *Deployment, req *InvokeRequest, w http.ResponseWriter) (*InvokeResponse, error) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		return nil, fmt.Errorf("streaming not supported")
+	}
+
+	// Set SSE headers
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+	flusher.Flush()
+
+	return inv.invoke(ctx, dep, req, w, flusher)
+}
+
+func (inv *Invoker) invoke(ctx context.Context, dep *Deployment, req *InvokeRequest, w http.ResponseWriter, flusher http.Flusher) (*InvokeResponse, error) {
 	start := time.Now()
 
 	// Deserialize agent config from snapshot
@@ -346,10 +374,11 @@ func (inv *Invoker) InvokeSync(ctx context.Context, dep *Deployment, req *Invoke
 			MaxIterations: int32(cfg.maxTurns),
 		},
 		ForceTerminalStatus: true,
+		SkipSessionStorage:  !dep.TrackSessions,
 	}
 
 	// For continuing sessions, inject prior conversation as InitialState
-	if !hist.isNewSession && len(hist.messages) > 0 {
+	if !hist.isNewSession {
 		runnerConfig.InitialState = &agentrt.LoopState{
 			TurnNumber:         hist.turnNumber,
 			Messages:           hist.messages,
@@ -363,220 +392,91 @@ func (inv *Invoker) InvokeSync(ctx context.Context, dep *Deployment, req *Invoke
 		return nil, fmt.Errorf("prepare session: %w", err)
 	}
 
-	// Collect events via a channel sink
-	eventCh := make(chan agentrt.Event, 256)
-	emitter.AddSink(agentrt.EventSinkFunc(func(e agentrt.Event) error {
-		select {
-		case eventCh <- e:
-		default:
-		}
-		return nil
-	}))
-
-	// Create a cancellable context for the timeout
-	runCtx, cancel := context.WithTimeout(ctx, cfg.timeout)
-	defer cancel()
-
-	if err := inv.sessionMgr.LaunchSession(runCtx, sessionID, loopInput); err != nil {
-		return nil, fmt.Errorf("launch session: %w", err)
+	runner := inv.sessionMgr.GetRunner(sessionID)
+	if runner == nil {
+		return nil, fmt.Errorf("deployment session unavailable")
 	}
 
-	// Collect results
-	var (
-		finalOutput      string
-		turns            int
-		promptTokens     int
-		completionTokens int
-		status           = string(InvocationCompleted)
-		errMsg           string
-	)
-
-	for {
-		select {
-		case evt, ok := <-eventCh:
-			if !ok {
-				goto done
-			}
-			switch evt.Type {
-			case agentrt.EventTurnEnd:
-				turns++
-				if text, ok := evt.Data["assistant_text"].(string); ok && text != "" {
-					finalOutput = text
-				}
-				if evt.Usage != nil {
-					promptTokens += evt.Usage.PromptTokens
-					completionTokens += evt.Usage.CompletionTokens
-				}
-			case agentrt.EventSessionEnd:
-				goto done
-			case agentrt.EventSessionError:
-				status = string(InvocationFailed)
-				if msg, ok := evt.Data["error"].(string); ok {
-					errMsg = msg
-				}
-				goto done
-			}
-		case <-runCtx.Done():
-			status = string(InvocationTimeout)
-			errMsg = "invocation timed out"
-			goto done
-		}
-	}
-
-done:
-	duration := int(time.Since(start).Milliseconds())
-
-	return &InvokeResponse{
-		SessionID:  sessionID,
-		Status:     status,
-		Output:     finalOutput,
-		Turns:      turns,
-		Tokens:     InvokeTokens{Prompt: promptTokens, Completion: completionTokens},
-		DurationMs: duration,
-		Error:      errMsg,
-	}, nil
-}
-
-// InvokeStream creates or continues a session and streams SSE events to the
-// ResponseWriter. Returns a summary of the run (status, turns, tokens, output
-// preview) so the caller can complete the invocation record — without it,
-// streamed invocations would be stuck in 'running'.
-func (inv *Invoker) InvokeStream(ctx context.Context, dep *Deployment, req *InvokeRequest, w http.ResponseWriter) (*InvokeResponse, error) {
-	start := time.Now()
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		return nil, fmt.Errorf("streaming not supported")
-	}
-
-	// Set SSE headers
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("X-Accel-Buffering", "no")
-	flusher.Flush()
-
-	// Deserialize agent config
-	var agentCfg AgentConfig
-	if err := json.Unmarshal(dep.AgentConfigSnapshot, &agentCfg); err != nil {
-		return nil, fmt.Errorf("invalid agent config snapshot: %w", err)
-	}
-
-	cfg := resolveInvokeConfig(dep, &agentCfg, req)
-
-	// Load existing session or create a new one
-	isExplicitSession := req.SessionID != ""
-	hist, sessionID, err := inv.loadOrCreateSession(ctx, dep, &agentCfg, req.SessionID, isExplicitSession)
-	if err != nil {
-		return nil, fmt.Errorf("session setup: %w", err)
-	}
-
-	// Build loop input
-	loopInput := &agentrt.LoopInput{
-		TenantID:     dep.TenantID,
-		AgentID:      dep.AgentID,
-		SessionID:    sessionID,
-		Model:        agentCfg.Model,
-		SystemPrompt: agentCfg.SystemPrompt,
-		Tools:        agentCfg.Tools,
-		UserInput:    req.Message,
-	}
-
-	if interceptor := inv.buildInterceptor(ctx, dep, &agentCfg); interceptor != nil {
-		loopInput.Interceptor = interceptor
-	}
-
-	// Build session runner config with conversation history. Force terminal
-	// status so the SessionManager marks the session "completed" after the
-	// run — deployment invocations are discrete requests with no live
-	// runner waiting between them, and leaving the status at
-	// "waiting_for_input" causes the UI to open SSE subscribes that loop
-	// on 204 until the retry budget is exhausted.
-	runnerConfig := agentrt.SessionRunnerConfig{
-		LoopConfig: agentrt.LoopConfig{
-			MaxIterations: int32(cfg.maxTurns),
-		},
-		ForceTerminalStatus: true,
-	}
-
-	if !hist.isNewSession && len(hist.messages) > 0 {
-		runnerConfig.InitialState = &agentrt.LoopState{
-			TurnNumber:         hist.turnNumber,
-			Messages:           hist.messages,
-			PriorSessionTokens: hist.totalTokens,
-		}
-	}
-
-	emitter, err := inv.sessionMgr.PrepareSession(ctx, sessionID, dep.AgentID, dep.TenantID, loopInput, runnerConfig)
-	if err != nil {
-		return nil, fmt.Errorf("prepare session: %w", err)
-	}
-
-	// Track summary stats while streaming so the handler can complete the
-	// invocation record after the stream finishes.
+	// The stream is only a delivery mechanism. Usage comes from the runner's
+	// final snapshot, including failed attempts, independent of the number of
+	// notifications delivered or dropped. While waiting, keep completed-turn
+	// totals as a fallback for an unresponsive provider past the deadline.
+	var mu sync.Mutex
 	summary := &InvokeResponse{SessionID: sessionID, Status: string(InvocationCompleted)}
-	var summaryMu sync.Mutex
-
-	doneCh := make(chan struct{})
+	finished := false
 	emitter.AddSink(agentrt.EventSinkFunc(func(e agentrt.Event) error {
-		data, err := json.Marshal(e)
-		if err != nil {
-			logger.WithFields("error", err.Error()).Warn("deployment: failed to marshal SSE event")
+		mu.Lock()
+		defer mu.Unlock()
+		if finished {
 			return nil
 		}
-		fmt.Fprintf(w, "event: %s\ndata: %s\n\n", e.Type, data)
-		flusher.Flush()
-
-		summaryMu.Lock()
-		switch e.Type {
-		case agentrt.EventTurnEnd:
+		if e.Type == agentrt.EventTurnEnd && e.Usage != nil {
 			summary.Turns++
 			if text, ok := e.Data["assistant_text"].(string); ok && text != "" {
 				summary.Output = text
 			}
-			if e.Usage != nil {
-				summary.Tokens.Prompt += e.Usage.PromptTokens
-				summary.Tokens.Completion += e.Usage.CompletionTokens
-			}
-		case agentrt.EventSessionError:
-			summary.Status = string(InvocationFailed)
-			if msg, ok := e.Data["error"].(string); ok {
-				summary.Error = msg
-			}
+			summary.Tokens.Prompt += e.Usage.PromptTokens
+			summary.Tokens.Completion += e.Usage.CompletionTokens
 		}
-		summaryMu.Unlock()
-
-		if e.Type == agentrt.EventSessionEnd || e.Type == agentrt.EventSessionError {
-			select {
-			case <-doneCh:
-			default:
-				close(doneCh)
+		if w != nil && ctx.Err() == nil {
+			data, err := json.Marshal(e)
+			if err != nil {
+				return err
 			}
+			if _, err = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", e.Type, data); err != nil {
+				return err
+			}
+			flusher.Flush()
 		}
 		return nil
 	}))
 
-	runCtx, cancel := context.WithTimeout(ctx, cfg.timeout)
+	// SessionManager detaches the runner from the HTTP stream. A disconnected
+	// client must not truncate the invocation record. Bound work by the
+	// deployment's own timeout and give cancellation time to settle usage.
+	runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.timeout)
 	defer cancel()
-
 	if err := inv.sessionMgr.LaunchSession(runCtx, sessionID, loopInput); err != nil {
 		return nil, fmt.Errorf("launch session: %w", err)
 	}
-
-	// Wait for completion or timeout
+	timedOut := false
+	complete := false
 	select {
-	case <-doneCh:
+	case <-runner.Done():
+		complete = true
 	case <-runCtx.Done():
-		fmt.Fprintf(w, "event: error\ndata: {\"error\":\"timeout\"}\n\n")
-		flusher.Flush()
-		summaryMu.Lock()
-		summary.Status = string(InvocationTimeout)
-		summary.Error = "invocation timed out"
-		summaryMu.Unlock()
+		timedOut = true
+		runner.Cancel()
+		select {
+		case <-runner.Done():
+			complete = true
+		case <-time.After(10 * time.Second):
+		}
 	}
 
-	summaryMu.Lock()
+	mu.Lock()
+	defer mu.Unlock()
+	finished = true
+	if complete {
+		state := runner.State()
+		summary.Turns = int(state.TurnNumber - hist.turnNumber)
+		summary.Tokens = InvokeTokens{Prompt: state.CumulativeUsage.PromptTokens, Completion: state.CumulativeUsage.CompletionTokens}
+		if state.LastAssistantText != "" {
+			summary.Output = state.LastAssistantText
+		}
+		if err := runner.LastError(); err != nil {
+			summary.Status = string(InvocationFailed)
+			summary.Error = err.Error()
+		}
+	}
+	if timedOut {
+		summary.Status = string(InvocationTimeout)
+		summary.Error = "invocation timed out"
+		if w != nil && ctx.Err() == nil {
+			fmt.Fprint(w, "event: error\ndata: {\"error\":\"timeout\"}\n\n")
+			flusher.Flush()
+		}
+	}
 	summary.DurationMs = int(time.Since(start).Milliseconds())
-	out := *summary
-	summaryMu.Unlock()
-	return &out, nil
+	return summary, nil
 }

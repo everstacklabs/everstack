@@ -16,6 +16,8 @@ import (
 
 // SessionRunnerConfig configures a session runner.
 type SessionRunnerConfig struct {
+	// Untracked deployments have no agent_sessions row.
+	SkipSessionStorage bool
 	// OnRunUsage is called once for work started by this invocation, even if
 	// the response stream has already been closed. Excludes previous runs.
 	OnRunUsage      func([]inferenceusage.Call)

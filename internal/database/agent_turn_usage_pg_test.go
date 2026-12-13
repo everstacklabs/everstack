@@ -141,3 +141,41 @@ func TestPGTurnUsageMigrationRepairsOnlyCounters(t *testing.T) {
 	pgscratch.MustExec(t, db, turnSQL(t, turnUsageMigration, "down"), turnSQL(t, turnUsageMigration, "up"))
 	checkSession(t, db, s, 2, 90)
 }
+
+func TestPGTurnUsageTenantGuard(t *testing.T) {
+	db, s, tenant := turnDB(t)
+	pgscratch.MustExec(t, db, turnSQL(t, turnUsageMigration, "up"))
+	pm := NewProjectionManager(db, nil)
+	event := turnEvent(s, 1, 1)
+	var data map[string]any
+	require.NoError(t, json.Unmarshal(event.Payload, &data))
+	data["tenant_id"] = uuid.NewString()
+	event.Payload, _ = json.Marshal(data)
+	require.Error(t, pm.handleAgentTurnCompleted(t.Context(), event))
+	checkSession(t, db, s, 0, 0)
+	data["tenant_id"] = tenant
+	event.Payload, _ = json.Marshal(data)
+	require.NoError(t, pm.handleAgentTurnCompleted(t.Context(), event))
+	checkSession(t, db, s, 1, 12)
+}
+
+func TestPGSessionRegistrationRejectsMismatchedOwnerAndPreservesReplay(t *testing.T) {
+	db, s, tenant := turnDB(t)
+	pgscratch.MustExec(t, db, `ALTER TABLE agent_sessions ADD COLUMN trooper_id UUID, ADD COLUMN revision_id UUID;
+ UPDATE agent_sessions SET status='completed',turn_count=4,total_tokens=17`)
+	var agent string
+	require.NoError(t, db.Get(&agent, `SELECT agent_id FROM agent_sessions WHERE id=$1`, s))
+	pm := NewProjectionManager(db, nil)
+	register := func(tenantID string) error {
+		data, err := json.Marshal(map[string]any{"id": s, "agent_id": agent, "tenant_id": tenantID, "status": "created", "turn_count": 0, "total_tokens": 0,
+			"created_at": time.Now(), "updated_at": time.Now()})
+		require.NoError(t, err)
+		return pm.handleAgentSessionCreated(t.Context(), Event{Payload: data})
+	}
+	require.Error(t, register(uuid.NewString()))
+	require.NoError(t, register(tenant))
+	checkSession(t, db, s, 4, 17)
+	var status string
+	require.NoError(t, db.Get(&status, `SELECT status FROM agent_sessions WHERE id=$1`, s))
+	require.Equal(t, "completed", status)
+}

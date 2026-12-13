@@ -2057,6 +2057,7 @@ func (s *Server) RunTurn(ctx context.Context, req *connect.Request[agentspb.RunT
 		result.Error,
 		sessionStatus,
 	)
+	completeTurnCmd.TenantID = swt.Session.TenantID
 	completeTurnCmd.ModelCalls = result.ModelCalls
 	completeTurnCmd.CacheReadInputTokens = result.CacheReadTokens
 	completeTurnCmd.CacheWriteInputTokens = result.CacheWriteTokens

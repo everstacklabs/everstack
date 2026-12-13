@@ -348,6 +348,7 @@ func (c CancelSessionCommand) Validate() error {
 // cache-write breakdown and apply per-bucket billing rates.
 type CompleteTurnCommand struct {
 	commands.BaseCommand
+	TenantID              string                `json:"tenant_id,omitempty"`
 	ModelCalls            []inferenceusage.Call `json:"model_calls,omitempty"`
 	SessionID             string                `json:"session_id"`
 	TurnNumber            int32                 `json:"turn_number"`

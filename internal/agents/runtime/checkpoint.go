@@ -21,7 +21,7 @@ func NewCheckpointBuilder(sys *cqrs.System) *CheckpointBuilder {
 
 // BuildFunc returns a checkpoint function for a specific session.
 // The returned function dispatches a CompleteTurnCommand to persist turn data.
-func (b *CheckpointBuilder) BuildFunc(sessionID, userInput string) func(ctx context.Context, state *LoopState) error {
+func (b *CheckpointBuilder) BuildFunc(sessionID, userInput, tenantID string) func(ctx context.Context, state *LoopState) error {
 	return func(ctx context.Context, state *LoopState) error {
 		if b.sys == nil || b.sys.CommandBus == nil {
 			logger.WithFields("session_id", sessionID).Warn("checkpoint: CQRS system not available, skipping")
@@ -138,6 +138,7 @@ func (b *CheckpointBuilder) BuildFunc(sessionID, userInput string) func(ctx cont
 			errMsg,
 			sessionStatus,
 		)
+		cmd.TenantID = tenantID
 		cmd.ModelCalls = state.TurnCalls
 		cmd.CacheReadInputTokens = int32(state.TurnUsage.CacheReadTokens)
 		cmd.CacheWriteInputTokens = int32(state.TurnUsage.CacheWriteTokens)

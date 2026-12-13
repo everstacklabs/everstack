@@ -16,6 +16,7 @@ import (
 // AgentTurnCompleted is the durable turn event. ModelCalls is absent on
 // pre-migration events. Never reconstruct its prices from mutable settings.
 type AgentTurnCompleted struct {
+	TenantID              string                `json:"tenant_id,omitempty"`
 	ID                    string                `json:"id"`
 	SessionID             string                `json:"session_id"`
 	TurnNumber            int32                 `json:"turn_number"`
@@ -102,7 +103,7 @@ func (pm *ProjectionManager) handleAgentTurnCompleted(ctx context.Context, event
 	// Lock before inserting any turn. The later recount gets a fresh snapshot
 	// including every turn committed by the preceding holder of this lock.
 	var tenant string
-	if err := tx.GetContext(ctx, &tenant, `SELECT tenant_id::text FROM agent_sessions WHERE id=$1 FOR UPDATE`, t.SessionID); err != nil {
+	if err := tx.GetContext(ctx, &tenant, `SELECT tenant_id::text FROM agent_sessions WHERE id=$1 AND ($2='' OR tenant_id::text=$2) FOR UPDATE`, t.SessionID, t.TenantID); err != nil {
 		return fmt.Errorf("lock agent session: %w", err)
 	}
 	err = tx.QueryRowContext(ctx, `
@@ -119,9 +120,9 @@ func (pm *ProjectionManager) handleAgentTurnCompleted(ctx context.Context, event
 			completed_at=EXCLUDED.completed_at, timeline=COALESCE(EXCLUDED.timeline, agent_session_turns.timeline),
 			model_calls=EXCLUDED.model_calls
 		WHERE agent_session_turns.completed_at IS NULL
-					OR EXCLUDED.completed_at > agent_session_turns.completed_at
-					OR (EXCLUDED.completed_at=agent_session_turns.completed_at
-									AND agent_session_turns.model_calls IS NULL AND EXCLUDED.model_calls IS NOT NULL)
+		   OR EXCLUDED.completed_at > agent_session_turns.completed_at
+		   OR (EXCLUDED.completed_at=agent_session_turns.completed_at
+		       AND agent_session_turns.model_calls IS NULL AND EXCLUDED.model_calls IS NOT NULL)
 		RETURNING id::text, created_at`,
 		t.ID, t.SessionID, t.TurnNumber, t.Status, t.UserInput, t.AssistantOutput, []byte(t.ToolCalls),
 		t.PromptTokens, t.CompletionTokens, t.TotalTokens, t.CacheReadInputTokens, t.CacheWriteInputTokens,
