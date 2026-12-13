@@ -32,8 +32,8 @@ type Source struct {
 	Build          string   `json:"build,omitempty"`
 	Start          string   `json:"start"`
 	Pool           []string `json:"pool,omitempty"`
-	Minimum        int      `json:"minimum,omitempty"`
-	RPM            int      `json:"rpm,omitempty"`
+	Minimum        int      `json:"minimum"`
+	RPM            int      `json:"rpm"`
 }
 type spec struct {
 	Source

@@ -1,3 +1,5 @@
+DELETE FROM sandbox_app_releases WHERE COALESCE(spec->>'start','')='';
+
 DROP INDEX sandbox_app_history_idx;
 CREATE INDEX sandbox_app_history_idx ON sandbox_app_releases(app_label, created_at DESC);
 

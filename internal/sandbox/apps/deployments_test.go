@@ -11,6 +11,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -227,4 +228,30 @@ func TestPGManagedReleaseHealthAndBackends(t *testing.T) {
 	g.broken["main"] = true
 	probe()
 	verify(ReleaseUnhealthy) // Unit still runs, but HTTP readiness is failing.
+}
+
+func TestPGRunningPortSpecWorksOnOlderGatewayAndRollback(t *testing.T) {
+	s, _ := setup(t)
+	ctx := t.Context()
+	d, err := s.Deploy(ctx, "t", "main", Request{Public: true, Port: 3000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var minimum, rpm int
+	if err := s.DB.QueryRowContext(ctx, `SELECT (spec->>'minimum')::int,(spec->>'rpm')::int
+ FROM sandbox_app_releases WHERE id=$1`, d.Active).Scan(&minimum, &rpm); err != nil || minimum != 0 || rpm != 0 {
+		t.Fatalf("older gateway cannot read running-port spec: minimum=%d rpm=%d err=%v", minimum, rpm, err)
+	}
+	pgscratch.MustExec(t, s.DB, `INSERT INTO sandbox_app_releases(id,app_label,spec,state)
+ SELECT 'managed',label,'{"start":"npm start","minimum":1,"rpm":600}'::jsonb,'retired' FROM sandbox_apps
+ UNION ALL SELECT 'old-running-port',label,'{}','retired' FROM sandbox_apps`)
+	down, err := os.ReadFile("../../database/migrations/sql/postgres/sandbox_release_details_20261213002000/down.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pgscratch.MustExec(t, s.DB, string(down))
+	var remaining []string
+	if err := s.DB.Select(&remaining, `SELECT id FROM sandbox_app_releases`); err != nil || len(remaining) != 1 || remaining[0] != "managed" {
+		t.Fatalf("rollback must preserve only managed releases: %v %v", remaining, err)
+	}
 }
