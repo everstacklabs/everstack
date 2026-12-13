@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"strings"
@@ -239,7 +241,7 @@ func TestLeaseReclaimResetsStaleRunningItemsAndCompletes(t *testing.T) {
 	if len(claims) != 1 || claims[0].ID != run.ID || claims[0].LeaseEpoch != 8 {
 		t.Fatalf("claims=%+v, want one reclaim at epoch 8", claims)
 	}
-	if err := reclaimer.resetStaleRunningItems(ctx, run.ID); err != nil {
+	if err := reclaimer.resetStaleRunningItems(ctx, claims[0]); err != nil {
 		t.Fatalf("reset stale items: %v", err)
 	}
 	var pending int
@@ -274,7 +276,7 @@ func TestLeaseFencedZombieResultWriteRejectedAfterReclaim(t *testing.T) {
 	if len(claims) != 1 {
 		t.Fatalf("zombie claims=%+v, want one", claims)
 	}
-	if err := zombie.resetStaleRunningItems(ctx, run.ID); err != nil {
+	if err := zombie.resetStaleRunningItems(ctx, claims[0]); err != nil {
 		t.Fatalf("zombie reset: %v", err)
 	}
 	claimedRun, err := zombie.getClaimedRun(ctx, run.ID, claims[0].LeaseEpoch)
@@ -314,7 +316,7 @@ func TestLeaseFencedZombieResultWriteRejectedAfterReclaim(t *testing.T) {
 	if len(reclaims) != 1 || reclaims[0].LeaseEpoch != claims[0].LeaseEpoch+1 {
 		t.Fatalf("reclaims=%+v, want next epoch after %+v", reclaims, claims[0])
 	}
-	if err := reclaimer.resetStaleRunningItems(ctx, run.ID); err != nil {
+	if err := reclaimer.resetStaleRunningItems(ctx, reclaims[0]); err != nil {
 		t.Fatalf("reset stale: %v", err)
 	}
 
@@ -437,6 +439,15 @@ func newLeaseHarness(t *testing.T) *leaseHarness {
 		t.Fatalf("create schema: %v", err)
 	}
 
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/chat/completions" {
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","content":"real model result"}}]}`)
+	}))
+	t.Cleanup(gateway.Close)
+	t.Setenv("MF_EVAL_RUNNER_GATEWAY_URL", gateway.URL)
 	h := &leaseHarness{
 		dsn:    dsnWithSearchPath(dsn, schema),
 		schema: schema,
@@ -564,7 +575,7 @@ func setupLeaseSchema(ctx context.Context, t *testing.T, db *sqlx.DB) {
 			updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 			lease_owner TEXT,
 			lease_expires_at TIMESTAMPTZ,
-			lease_epoch BIGINT NOT NULL DEFAULT 0
+			lease_epoch BIGINT NOT NULL DEFAULT 0, scorer_snapshot JSONB, processing_failures INT DEFAULT 0, failure_reason TEXT DEFAULT '', run_trigger TEXT DEFAULT 'manual', schedule_id TEXT, is_baseline BOOLEAN DEFAULT false, baseline_run_id TEXT, regression_result JSONB
 		);
 
 		CREATE TABLE eval_run_items (
@@ -575,13 +586,14 @@ func setupLeaseSchema(ctx context.Context, t *testing.T, db *sqlx.DB) {
 			status VARCHAR(50) NOT NULL DEFAULT 'pending',
 			output JSONB,
 			trace_id VARCHAR(255) DEFAULT '',
+            correlation_id TEXT DEFAULT '',
 			latency_ms BIGINT DEFAULT 0,
 			cost DOUBLE PRECISION DEFAULT 0,
 			token_usage JSONB DEFAULT '{}',
 			error TEXT DEFAULT '',
 			scores JSONB DEFAULT '{}',
 			input_canonical JSONB,
-			input_hash TEXT,
+			input_hash TEXT, sample JSONB,
 			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 			updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 		);
@@ -622,7 +634,7 @@ func (h *leaseHarness) insertRun(ctx context.Context, t *testing.T, db *sqlx.DB,
 		INSERT INTO eval_runs (
 			id, tenant_id, dataset_id, name, status, eval_target_type,
 			eval_target_id, eval_config, scorer_config_ids
-		) VALUES ($1, $2, $3, $4, $5, '', '', '{}'::jsonb, '{}'::text[])
+		) VALUES ($1, $2, $3, $4, $5, 'model', 'test-model', '{}'::jsonb, '{}'::text[])
 	`, runID, tenantID, datasetID, "run "+runID, status); err != nil {
 		t.Fatalf("insert eval run: %v", err)
 	}
@@ -632,8 +644,8 @@ func (h *leaseHarness) insertRun(ctx context.Context, t *testing.T, db *sqlx.DB,
 		TenantID:       tenantID,
 		DatasetID:      datasetID,
 		Status:         status,
-		EvalTargetType: "",
-		EvalTargetID:   "",
+		EvalTargetType: "model",
+		EvalTargetID:   "test-model",
 		EvalConfig:     []byte(`{}`),
 	}
 }
@@ -651,7 +663,7 @@ func newLeaseTestRunner(db *sqlx.DB, workerID string) *Runner {
 func processClaim(ctx context.Context, t *testing.T, r *Runner, claim claimedEvalRun) {
 	t.Helper()
 
-	if err := r.resetStaleRunningItems(ctx, claim.ID); err != nil {
+	if err := r.resetStaleRunningItems(ctx, claim); err != nil {
 		t.Fatalf("reset stale items: %v", err)
 	}
 	run, err := r.getClaimedRun(ctx, claim.ID, claim.LeaseEpoch)
@@ -672,5 +684,43 @@ func assertRunTerminal(ctx context.Context, t *testing.T, db *sqlx.DB, runID, wa
 	}
 	if status != want {
 		t.Fatalf("run status=%s, want %s", status, want)
+	}
+}
+
+func TestLeaseProgressCountsOnlyFinishedItemsOnce(t *testing.T) {
+	h := newLeaseHarness(t)
+	db := h.openDB(t)
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	run := h.insertRun(ctx, t, db, "pending", 3)
+	r := newLeaseTestRunner(db, "worker-progress")
+	claims, err := r.claimRuns(ctx)
+	if err != nil || len(claims) != 1 {
+		t.Fatalf("claim %v, %v", claims, err)
+	}
+	if err := r.ensureRunItems(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	items, err := r.listPendingItems(ctx, run)
+	if err != nil || len(items) != 3 {
+		t.Fatalf("missing items: %v", err)
+	}
+	for i, state := range []string{"completed", "failed"} {
+		id := items[i].ID
+		if _, err := db.ExecContext(ctx, "UPDATE eval_run_items SET status='running' WHERE id=$1", id); err != nil {
+			t.Fatal(err)
+		}
+		result := evalItemResult{status: state, outputJSON: []byte("{}"), scoresJSON: []byte("{}"), tokenJSON: []byte("{}")}
+		if err := r.writeItemResult(ctx, run, id, claims[0].LeaseEpoch, result); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.writeItemResult(ctx, run, id, claims[0].LeaseEpoch, result); !errors.Is(err, errEvalRunLeaseLost) {
+			t.Fatalf("duplicate finish accepted: %v", err)
+		}
+		var completed, failed int
+		if err := db.QueryRowContext(ctx, "SELECT completed_items,failed_items FROM eval_runs WHERE id=$1 AND status='running'", run.ID).Scan(&completed, &failed); err != nil || completed != 1 || failed != i {
+			t.Fatalf("after %s: %d completed, %d failed, %v", state, completed, failed, err)
+		}
 	}
 }

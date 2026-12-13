@@ -535,3 +535,9 @@ func splitMetadataPredicate(pred string) (key string, value string, ok bool) {
 	}
 	return "", "", false
 }
+
+// Search and live rules accept the same SDK and JSON metadata.
+const traceMetadataMatch = `countIf((mapContains(SpanAttributes, ?) AND SpanAttributes[?] = ?)
+			OR (JSONHas(SpanAttributes['trace.metadata'], ?) AND
+				(JSONExtractString(SpanAttributes['trace.metadata'], ?) = ?
+				 OR JSONExtractRaw(SpanAttributes['trace.metadata'], ?) = ?))) > 0`

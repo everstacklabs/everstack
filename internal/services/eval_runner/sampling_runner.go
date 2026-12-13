@@ -4,13 +4,20 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
+	"github.com/everstacklabs/everstack/internal/evaluations"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	traces "github.com/everstacklabs/everstack/internal/query/handlers/traces"
+	"github.com/everstacklabs/everstack/internal/retention"
 	"github.com/everstacklabs/everstack/internal/telemetry/scores"
 )
 
@@ -42,270 +49,220 @@ type SamplingRunSummary struct {
 // instead; sampling rules specifically need the trace-score sink. Call
 // from start_api after the recorder is built.
 func (r *Runner) SetScoreRecorder(rec *scores.Recorder) {
+	r.depsMu.Lock()
+	defer r.depsMu.Unlock()
 	r.scoreRecorder = rec
 }
 
-// ExecuteSamplingRule runs the rule one tick: loads the rule, queries
-// matching traces since last_processed_trace_at (or now - lookback),
-// samples by stable hash, scores each, persists scores, updates rule
-// telemetry.
-//
-// Idempotent on partial failure: the row-by-row scorer + record path
-// writes per trace, so a mid-run crash leaves the rule's
-// last_processed_trace_at pointing at the latest successful trace and the
-// next tick picks up from there. The rule's last_run_error captures the
-// first error message; subsequent traces in the same tick still process.
-func (r *Runner) ExecuteSamplingRule(ctx context.Context, tenantID, ruleID string) (*SamplingRunSummary, error) {
-	summary := &SamplingRunSummary{}
-	if r.scoreRecorder == nil {
-		summary.ErrorMessage = "no score recorder configured — start_api must call runner.SetScoreRecorder"
-		return summary, fmt.Errorf("%s", summary.ErrorMessage)
+// ExecuteSamplingRule is shared by the manual action and scheduler. A bounded,
+// per-rule lease excludes concurrent triggers without holding a database
+// connection open during model calls. The score batch is atomic per trace.
+func (r *Runner) ExecuteSamplingRule(ctx context.Context, tenant, ruleID string) (summary *SamplingRunSummary, runErr error) {
+	summary = &SamplingRunSummary{}
+	if tenant == "" || ruleID == "" {
+		return summary, invalidEvaluation("provide a live evaluation")
 	}
-	if r.chConn == nil {
-		summary.ErrorMessage = "no clickhouse connection — runner cannot pull traces"
-		return summary, fmt.Errorf("%s", summary.ErrorMessage)
+	ctx = contextkeys.WithTenantID(ctx, tenant)
+	if retention.Enabled(ctx) {
+		return summary, retention.ErrContentPersistence
 	}
-
-	rule, err := GetSamplingEvalRule(ctx, r.db, ruleID, tenantID)
-	if err != nil {
-		summary.ErrorMessage = "load rule: " + err.Error()
-		return summary, err
+	if !r.tenantGate.active(ctx, tenant) {
+		return summary, invalidEvaluation("this workspace is paused")
 	}
-	if !rule.Enabled {
-		return summary, nil
+	r.depsMu.RLock()
+	recorder := r.scoreRecorder
+	r.depsMu.RUnlock()
+	if r.chConn == nil || recorder == nil {
+		return summary, ErrTrafficUnavailable
 	}
-	if len(rule.ScorerConfigIDs) == 0 {
-		summary.ErrorMessage = "rule has no scorer_config_ids — nothing to do"
-		return summary, nil
+	if r.db == nil {
+		return summary, errors.New("missing evaluation database")
 	}
-
-	// Tenant context — every CH query relies on tenant.id in attributes.
-	if tenantID == "" {
-		tenantID = rule.TenantID
-	}
-
-	configs, err := r.loadScoreConfigs(ctx, tenantID, []string(rule.ScorerConfigIDs))
-	if err != nil {
-		summary.ErrorMessage = "load configs: " + err.Error()
-		_ = MarkSamplingRuleRun(ctx, r.db, ruleID, tenantID, 0, time.Time{}, summary.ErrorMessage)
-		return summary, err
-	}
-	if len(configs) == 0 {
-		summary.ErrorMessage = "all scorer configs are missing or archived"
-		_ = MarkSamplingRuleRun(ctx, r.db, ruleID, tenantID, 0, time.Time{}, summary.ErrorMessage)
-		return summary, nil
-	}
-
-	since := time.Now().Add(-time.Duration(rule.LookbackSeconds) * time.Second).UTC()
-	if rule.LastProcessedTraceAt.Valid && rule.LastProcessedTraceAt.Time.After(since) {
-		since = rule.LastProcessedTraceAt.Time.UTC()
-	}
-
-	traces, latestTraceAt, err := r.pullSampledTraces(ctx, tenantID, rule, since)
-	if err != nil {
-		summary.ErrorMessage = "pull traces: " + err.Error()
-		_ = MarkSamplingRuleRun(ctx, r.db, ruleID, tenantID, 0, time.Time{}, summary.ErrorMessage)
-		return summary, err
-	}
-	summary.TracesMatched = len(traces)
-
-	// Apply sample rate via stable hash (FNV-32). Same trace either
-	// consistently in or out across re-runs, so replaying a tick doesn't
-	// double-score and idempotency holds.
-	sampled := make([]traceForScoring, 0, len(traces))
-	for _, t := range traces {
-		if stableSample(rule.ID, t.TraceID, rule.SampleRate) {
-			sampled = append(sampled, t)
+	token := uuid.NewString()
+	var rule SamplingEvalRuleRecord
+	err := r.db.GetContext(ctx, &rule, `UPDATE sampling_eval_rules
+        SET claim_token=$3,claim_until=now()+interval '3 minutes'
+        WHERE id=$1 AND tenant_id=$2 AND enabled AND (claim_until IS NULL OR claim_until<now())
+        RETURNING `+samplingEvalRuleColumns, ruleID, tenant, token)
+	if errors.Is(err, sql.ErrNoRows) {
+		rec, getErr := GetSamplingEvalRule(ctx, r.db, ruleID, tenant)
+		if getErr != nil {
+			return summary, getErr
 		}
+		if !rec.Enabled {
+			return summary, invalidEvaluation("resume this live evaluation before running it")
+		}
+		return summary, ErrSamplingBusy
 	}
-	summary.TracesSampled = len(sampled)
-
-	var firstErr string
-	scoresWritten := 0
-	for _, tr := range sampled {
+	if err != nil {
+		return summary, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	var checkpoint traces.TrafficSample
+	defer func() {
+		// Preserve the last successful cursor on empty and failed scans. Use
+		// a detached deadline so a closed browser cannot strand the claim.
+		finish, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer stop()
+		if runErr != nil && summary.ErrorMessage == "" {
+			summary.ErrorMessage = "Could not finish sampling. Check the trace store and try again."
+			if errors.Is(runErr, ErrInvalidEvaluation) {
+				summary.ErrorMessage = runErr.Error()
+			}
+			if ctx.Err() != nil {
+				summary.ErrorMessage = "Sampling stopped early. Run again to continue from the last saved trace."
+			}
+		}
+		var at any
+		if !checkpoint.At.IsZero() {
+			at = checkpoint.At
+		}
+		result, err := r.db.ExecContext(finish, `UPDATE sampling_eval_rules
+            SET last_run_at=now(),last_run_trace_count=$4,last_run_matched=$5,last_run_scores=$6,last_run_error=$7,
+                last_processed_trace_at=COALESCE($8::timestamptz,last_processed_trace_at),
+                last_processed_trace_id=CASE WHEN $8::timestamptz IS NULL THEN last_processed_trace_id ELSE $9 END,
+                claim_until=NULL,claim_token=NULL WHERE id=$1 AND tenant_id=$2 AND claim_token=$3`,
+			ruleID, tenant, token, summary.TracesSampled, summary.TracesMatched, summary.ScoresRecorded, summary.ErrorMessage, at, checkpoint.ID)
+		if err == nil {
+			if n, _ := result.RowsAffected(); n != 1 {
+				err = ErrEvaluationChanged
+			}
+		}
+		if err != nil {
+			summary.ErrorMessage = "Could not save the sampling checkpoint. Check recorded scores before retrying."
+			runErr = errors.Join(runErr, err)
+		}
+	}()
+	configs, err := rule.validate(ctx, r.db)
+	if err != nil {
+		return summary, err
+	}
+	filter, err := traces.ParseTrafficFilter(rule.FilterPredicate)
+	if err != nil {
+		return summary, err
+	}
+	start := time.Now().UTC().Add(-time.Duration(rule.LookbackSeconds) * time.Second)
+	cohort, err := traces.TrafficSamples(ctx, r.chConn, tenant, filter, start, rule.LastProcessedTraceAt.Time, rule.LastProcessedTraceID)
+	if err != nil {
+		return summary, err
+	}
+	written, err := r.recordedSamples(ctx, tenant, ruleID, cohort)
+	if err != nil {
+		return summary, err
+	}
+	namespace := "sampling-" + token
+	defer r.cleanupScorers(ctx, namespace, configs)
+	for _, sample := range cohort {
+		if err := ctx.Err(); err != nil {
+			return summary, err
+		}
+		if written[sample.ID] {
+			checkpoint = sample
+			continue
+		}
+		summary.TracesMatched++
+		if !stableSample(rule.ID, sample.ID, rule.SampleRate) {
+			checkpoint = sample
+			continue
+		}
+		if !r.tenantGate.active(ctx, tenant) {
+			return summary, invalidEvaluation("this workspace is paused")
+		}
+		var active bool
+		if err := r.db.GetContext(ctx, &active, `SELECT EXISTS(SELECT 1 FROM sampling_eval_rules WHERE id=$1 AND tenant_id=$2 AND claim_token=$3 AND enabled AND claim_until>now())`, ruleID, tenant, token); err != nil {
+			return summary, err
+		}
+		if !active {
+			return summary, nil
+		}
+		summary.TracesSampled++
+		in := trafficScoreInput(sample)
+		batch := make([]*scores.Score, 0, len(configs))
 		for _, cfg := range configs {
-			var (
-				result    *ScoreResult
-				scorerErr error
-			)
-			switch {
-			case IsBuiltinScorer(cfg.DataType):
-				var matched bool
-				result, matched, scorerErr = runBuiltinScorer(ctx, cfg, tr.Input, tr.Output, nil, nil, tr.Context)
-				if !matched {
-					continue
-				}
-			case cfg.EvalPrompt != "" || len(cfg.Messages) > 0:
-				result, scorerErr = r.runScorer(ctx, tenantID, cfg, tr.Input, tr.Output, nil, nil, tr.Context)
-			default:
-				continue
+			result, err := r.score(ctx, tenant, namespace, in, cfg)
+			if err != nil || result == nil {
+				summary.ErrorMessage = fmt.Sprintf("Could not score this trace with %q. Test the scorer and retry.", cfg.Name)
+				return summary, errors.New(summary.ErrorMessage)
 			}
-			if scorerErr != nil {
-				logger.WithError(scorerErr).WithFields(map[string]interface{}{
-					"rule_id":  rule.ID,
-					"trace_id": tr.TraceID,
-					"scorer":   cfg.Name,
-				}).Warn("sampling runner: scorer failed")
-				if firstErr == "" {
-					firstErr = cfg.Name + ": " + scorerErr.Error()
-				}
-				continue
-			}
-			if result == nil {
-				continue
-			}
-
-			score := scoreFromResult(tr.TraceID, cfg, result, rule.ID, tr.Environment)
+			score := scoreFromResult(sample.ID, cfg, result, ruleID, sample.Environment)
 			if score == nil {
-				continue
+				return summary, invalidEvaluation(fmt.Sprintf("%q returned an unexpected score type", cfg.Name))
 			}
-			// The rule's tenant owns the score; Environment is the trace's
-			// deployment environment, which the customer controls.
-			score.TenantID = tenantID
-			if err := r.scoreRecorder.Record(ctx, score); err != nil {
-				if firstErr == "" {
-					firstErr = "record: " + err.Error()
+			score.Metadata = map[string]any{"sampling_rule_id": ruleID, "sampling_rule_revision": rule.Revision}
+			if cfg.PassThreshold != nil {
+				score.Metadata["pass_threshold"] = *cfg.PassThreshold
+				// Only numeric flags can become live choice reviews. Keep
+				// their score mapping, never the judge prompt or code.
+				if n, ok := result.Value.(float64); ok && n < *cfg.PassThreshold && effectiveOutputType(cfg) == "choice" {
+					score.Metadata["choice_scores"] = cfg.ChoiceScores
 				}
-				continue
 			}
-			scoresWritten++
+			score.TenantID = tenant
+			batch = append(batch, score)
 		}
+		if err := recorder.RecordBatch(ctx, batch); err != nil {
+			return summary, err
+		}
+		summary.ScoresRecorded += len(batch)
+		checkpoint = sample
 	}
-	summary.ScoresRecorded = scoresWritten
-
-	finalLastProcessed := latestTraceAt
-	if finalLastProcessed.IsZero() {
-		finalLastProcessed = time.Now().UTC()
-	}
-	summary.ErrorMessage = firstErr
-	if err := MarkSamplingRuleRun(ctx, r.db, ruleID, tenantID, summary.TracesSampled, finalLastProcessed, firstErr); err != nil {
-		logger.WithError(err).Warn("sampling runner: mark run")
-	}
-
 	return summary, nil
 }
 
-// traceForScoring is one trace's distilled IO + tenant context for the
-// scorer call. Pulled with a single GROUP BY query per tick.
-type traceForScoring struct {
-	TraceID     string
-	Timestamp   time.Time
-	Input       interface{}
-	Output      interface{}
-	Context     string
-	Environment string
-}
+var ErrTrafficUnavailable = errors.New("live scoring requires a configured ClickHouse trace store")
 
-// pullSampledTraces runs the filter against otel_traces and returns the
-// candidate trace cohort (still pre-sampling). One row per trace with the
-// root-span input/output already extracted.
-//
-// Filter predicate keys honoured (subset of ListRichTracesRequest):
-//
-//	environment, user_id, session_id, thread_id, model, provider, tags[].
-//
-// Anything else is ignored for now (and is logged in a follow-up).
-func (r *Runner) pullSampledTraces(ctx context.Context, tenantID string, rule *SamplingEvalRuleRecord, since time.Time) ([]traceForScoring, time.Time, error) {
-	filter := map[string]interface{}{}
-	if len(rule.FilterPredicate) > 0 {
-		_ = json.Unmarshal(rule.FilterPredicate, &filter)
+// The two stores cannot commit atomically. Check previously written batches
+// after a crash or a failed checkpoint instead of charging for them again.
+func (r *Runner) recordedSamples(ctx context.Context, tenant, ruleID string, cohort []traces.TrafficSample) (map[string]bool, error) {
+	if len(cohort) == 0 {
+		return nil, nil
 	}
-
-	conds := []string{
-		"SpanAttributes['tenant.id'] = ?",
-		"Timestamp > ?",
+	ids := make([]string, len(cohort))
+	for i, t := range cohort {
+		ids[i] = t.ID
 	}
-	args := []interface{}{tenantID, since}
-
-	getStr := func(k string) string {
-		if v, ok := filter[k]; ok {
-			if s, ok := v.(string); ok && s != "" {
-				return s
-			}
-		}
-		return ""
-	}
-	if v := getStr("environment"); v != "" {
-		conds = append(conds, "ResourceAttributes['deployment.environment'] = ?")
-		args = append(args, v)
-	}
-	if v := getStr("user_id"); v != "" {
-		conds = append(conds, "SpanAttributes['trace.user_id'] = ?")
-		args = append(args, v)
-	}
-	if v := getStr("session_id"); v != "" {
-		conds = append(conds, "SpanAttributes['trace.session_id'] = ?")
-		args = append(args, v)
-	}
-	if v := getStr("thread_id"); v != "" {
-		conds = append(conds, "SpanAttributes['trace.thread_id'] = ?")
-		args = append(args, v)
-	}
-	if v := getStr("model"); v != "" {
-		conds = append(conds, "SpanAttributes['llm.model'] = ?")
-		args = append(args, v)
-	}
-	if v := getStr("provider"); v != "" {
-		conds = append(conds, "SpanAttributes['llm.provider'] = ?")
-		args = append(args, v)
-	}
-	if tagsRaw, ok := filter["tags"]; ok {
-		if tags, ok := tagsRaw.([]interface{}); ok {
-			for _, t := range tags {
-				if s, ok := t.(string); ok && s != "" {
-					conds = append(conds, "SpanAttributes['trace.tags'] LIKE ?")
-					args = append(args, "%"+s+"%")
-				}
-			}
-		}
-	}
-
-	// One row per trace. We pull the root span's IO + a max timestamp.
-	// LIMIT keeps a runaway rule from melting the DB.
-	const maxTracesPerTick = 1000
-	q := fmt.Sprintf(`
-		SELECT
-			TraceId,
-			max(Timestamp) AS ts,
-			maxIf(SpanAttributes['trace.input'], ParentSpanId = '') AS input,
-			maxIf(SpanAttributes['trace.output'], ParentSpanId = '') AS output,
-			any(ResourceAttributes['deployment.environment']) AS environment
-		FROM otel_traces
-		WHERE %s
-		GROUP BY TraceId
-		ORDER BY ts ASC
-		LIMIT %d
-	`, strings.Join(conds, " AND "), maxTracesPerTick)
-
-	rows, err := r.chConn.Query(ctx, q, args...)
+	rows, err := r.chConn.Query(ctx, `SELECT DISTINCT TraceId FROM otel_trace_scores
+        WHERE TenantId=? AND TraceId IN (?) AND Source='EVAL' AND JSONExtractString(Metadata,'sampling_rule_id')=?`, tenant, ids, ruleID)
 	if err != nil {
-		return nil, time.Time{}, err
+		return nil, err
 	}
 	defer rows.Close()
-
-	out := []traceForScoring{}
-	var latest time.Time
+	result := make(map[string]bool)
 	for rows.Next() {
-		var (
-			traceID, inputStr, outputStr, env string
-			ts                                time.Time
-		)
-		if err := rows.Scan(&traceID, &ts, &inputStr, &outputStr, &env); err != nil {
-			logger.WithError(err).Warn("sampling runner: scan trace")
-			continue
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
 		}
-		if ts.After(latest) {
-			latest = ts
-		}
-		out = append(out, traceForScoring{
-			TraceID:     traceID,
-			Timestamp:   ts,
-			Input:       parseMaybeJSON(inputStr),
-			Output:      parseMaybeJSON(outputStr),
-			Environment: env,
-		})
+		result[id] = true
 	}
-	return out, latest, nil
+	return result, rows.Err()
+}
+
+// Convert a gateway choices array into the same assistant message shape as
+// offline runs. Keep tool calls and genuine structured outputs intact.
+func trafficScoreInput(sample traces.TrafficSample) ScoreInput {
+	in := ScoreInput{Input: parseMaybeJSON(sample.Input), Output: parseMaybeJSON(sample.Output)}
+	switch val := in.Output.(type) {
+	case []any:
+		if msg := evaluations.CompletionMessage(map[string]any{"choices": val}); msg != nil {
+			in.Output = msg
+		} else if len(val) > 0 {
+			if last, ok := val[len(val)-1].(map[string]any); ok && last["role"] == "assistant" {
+				in.Output = last
+			}
+		}
+	case map[string]any:
+		if msg := evaluations.CompletionMessage(val); msg != nil {
+			in.Output = msg
+		}
+	}
+	if msg, ok := in.Output.(map[string]any); ok && msg["role"] == "assistant" {
+		if text, ok := contentText(msg["content"]); ok {
+			msg["content"] = text
+		}
+	}
+	return in
 }
 
 // parseMaybeJSON returns the JSON-parsed value if the string parses,
@@ -471,6 +428,7 @@ func StartSamplingScheduler(ctx context.Context, runner *Runner) *SamplingSchedu
 		leaderKey:    "sampling-eval-runner",
 		stop:         make(chan struct{}),
 	}
+	s.SetTenantActiveFn(runner.tenantGate.active)
 	go s.run(ctx)
 	logger.Info("sampling eval scheduler started")
 	return s
@@ -533,7 +491,8 @@ func (s *SamplingScheduler) tick(ctx context.Context) {
 	err = s.runner.db.SelectContext(ctx, &due, `
 		SELECT id, tenant_id FROM sampling_eval_rules
 		WHERE enabled = TRUE
-		  AND interval_seconds > 0
+		  AND (claim_until IS NULL OR claim_until < NOW())
+          AND interval_seconds > 0
 		  AND (last_run_at IS NULL OR last_run_at + (interval_seconds * INTERVAL '1 second') <= NOW())
 		ORDER BY COALESCE(last_run_at, to_timestamp(0)) ASC
 		LIMIT 200
@@ -558,6 +517,13 @@ func (s *SamplingScheduler) tick(ctx context.Context) {
 		}
 		summary, err := s.runner.ExecuteSamplingRule(ctx, r.TenantID, r.ID)
 		if err != nil {
+			logger.WithFields(map[string]interface{}{
+				"rule_id": r.ID,
+				"tenant":  r.TenantID,
+				"sampled": summary.TracesSampled,
+				"matched": summary.TracesMatched,
+				"scores":  summary.ScoresRecorded,
+			}).Warn("sampling scheduler: execute rule")
 			continue
 		}
 		logger.WithFields(map[string]interface{}{

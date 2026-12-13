@@ -12,6 +12,7 @@ const sectionResources: Record<string, string> = {
   'deployments/troopers': 'agents',
   'evaluations/annotation-queues': 'annotations',
   'evaluations/datasets': 'datasets',
+  'evaluations/new': 'evals',
   'evaluations/online-evals': 'evals',
   'evaluations/playground': 'inference',
   'evaluations/playgrounds': 'inference',
@@ -50,7 +51,7 @@ const sectionResources: Record<string, string> = {
 }
 
 export function pageResource(pathname: string): string | null {
-  const [section, page] = pathname.split('/').filter(Boolean)
+  const [section, page, child] = pathname.split('/').filter(Boolean)
   // Home, account settings and onboarding operate on the signed-in person.
   if (!section || section === 'start' || (section === 'account' && page === 'profile') ||
       (section === 'settings' && page === 'ssh-keys')) return null
@@ -62,5 +63,10 @@ export function pageResource(pathname: string): string | null {
     if (section === 'gateway') return 'settings'
     if (section === 'deployments') return 'workflows'
   }
-  return sectionResources[[section, page].join('/')] ?? 'unclassified'
+  // The router resolves named libraries before /evaluations/$evaluationId.
+  // Older schedules can have text IDs, so mirror that order here.
+  const named = sectionResources[[section, page].join('/')]
+  if (named) return named
+  if (section === 'evaluations' && page && !child) return 'evals'
+  return 'unclassified'
 }

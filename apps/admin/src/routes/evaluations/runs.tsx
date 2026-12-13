@@ -1,3 +1,4 @@
+import { ui } from '@everstack/ui'
 import { FeatureGatedError } from '@/components/ee/feature-gated-error'
 import { replayMask } from '@/lib/replay-privacy'
 import { useMemo, useState } from 'react'
@@ -12,17 +13,24 @@ import { Button, toast } from '@everstack/ui/components'
 import { SkelRows } from '@everstack/ui/rows'
 import { formatTimestamp } from '@everstack/utils/functions/index'
 import {
-  Activity,
-  Clock,
-  Check,
-  X,
-  Trash2,
-  Flag,
-  TrendingDown,
   FlaskConical,
   Search as SearchIcon,
+  Flag,
+  Trash2,
+  Copy,
 } from 'lucide-react'
-import { ui } from '@everstack/ui'
+import {
+  EvaluationViews,
+  OutcomeLabel,
+} from '@/components/evaluations/overview-controls'
+import {
+  runOutcome,
+  runSummary,
+  targetName,
+  triggerText,
+} from '@/components/evaluations/outcomes'
+import { useDatasets } from '@/hooks/evaluations/use-datasets'
+import type { EvalRun } from '@/server/evals'
 import { usePermissions } from '@/hooks/auth'
 import { CompareRunsButton } from '@/components/evaluations/eval-run-select-sheet'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
@@ -48,7 +56,13 @@ const {
   AlertDialogTitle,
 } = ui
 
-const RUN_STATUSES = ['running', 'completed', 'failed', 'cancelled'] as const
+const RUN_STATUSES = [
+  'pending',
+  'running',
+  'completed',
+  'failed',
+  'cancelled',
+] as const
 type RunStatusView = 'all' | (typeof RUN_STATUSES)[number]
 
 const runsSearchSchema = z.object({
@@ -64,30 +78,22 @@ const MEMORY_KEYS = ['status'] as const
 export const Route = createFileRoute('/evaluations/runs')({
   component: EvalRunsPage,
   validateSearch: runsSearchSchema,
-  beforeLoad: restorePageMemory('eval-runs', MEMORY_KEYS, (s) => runsSearchSchema.safeParse(s).success),
+  beforeLoad: restorePageMemory(
+    'eval-runs',
+    MEMORY_KEYS,
+    (s) => runsSearchSchema.safeParse(s).success,
+  ),
 })
 
 const EVAL_RUNS_DOCS_URL =
   'https://docs.everstack.ai/getting-started/evaluations/runs'
 
 const STATUS_LABELS: Record<(typeof RUN_STATUSES)[number], string> = {
+  pending: 'Queued',
   running: 'Running',
   completed: 'Completed',
   failed: 'Failed',
   cancelled: 'Cancelled',
-}
-
-function StatusIcon({ status }: { status?: string }) {
-  const s = status?.toLowerCase()
-  if (s === 'completed')
-    return <Check className="h-4 w-4 text-success" />
-  if (s === 'running')
-    return <Activity className="h-4 w-4 text-info" />
-  if (s === 'failed')
-    return <X className="h-4 w-4 text-danger" />
-  if (s === 'cancelled')
-    return <X className="h-4 w-4 text-brand-main-400" />
-  return <Clock className="h-4 w-4 text-warning" />
 }
 
 function EvalRunsPage() {
@@ -138,34 +144,58 @@ function EvalRunsPageContent() {
     }
   }
 
+  const { data: datasets } = useDatasets()
+  const names = useMemo(
+    () => new Map(datasets?.map((d) => [d.id, d.name])),
+    [datasets],
+  )
   const allRuns = runs ?? []
   const query = (search.search ?? '').trim().toLowerCase()
   // Narrowed by search and the filters, before the status view: the view
   // counts say how many of what is in reach sit in each status.
   const narrowed = useMemo(
     () =>
-      allRuns.filter((run: any) => {
+      allRuns.filter((run: EvalRun) => {
         if (search.target && run.evalTargetType !== search.target) return false
         if (search.dataset && run.datasetId !== search.dataset) return false
         if (!query) return true
-        return [run.name, run.datasetName, run.datasetId, run.evalTargetType, run.status, run.id]
+        return [
+          run.name,
+          names.get(run.datasetId),
+          run.datasetId,
+          run.evalTargetType,
+          targetName(run),
+          triggerText(run),
+          run.status,
+          runOutcome(run).label,
+          run.id,
+        ]
           .filter(Boolean)
           .join(' ')
           .toLowerCase()
           .includes(query)
       }),
-    [allRuns, search.target, search.dataset, query],
+    [allRuns, search.target, search.dataset, query, names],
   )
   const filteredRuns = useMemo(
-    () => (statusView === 'all' ? narrowed : narrowed.filter((run: any) => run.status?.toLowerCase() === statusView)),
+    () =>
+      statusView === 'all'
+        ? narrowed
+        : narrowed.filter(
+            (run: EvalRun) => run.status?.toLowerCase() === statusView,
+          ),
     [narrowed, statusView],
   )
 
-  const statusCount = (status: string) => narrowed.filter((run: any) => run.status?.toLowerCase() === status).length
+  const statusCount = (status: string) =>
+    narrowed.filter((run: EvalRun) => run.status?.toLowerCase() === status)
+      .length
   // A status with no runs is no view worth a tab, unless it is the open one.
   const statusTabs: PageView<RunStatusView>[] = [
     { key: 'all', label: 'All', count: narrowed.length },
-    ...RUN_STATUSES.filter((st) => statusCount(st) > 0 || st === statusView).map((st) => ({
+    ...RUN_STATUSES.filter(
+      (st) => statusCount(st) > 0 || st === statusView,
+    ).map((st) => ({
       key: st,
       label: STATUS_LABELS[st],
       count: statusCount(st),
@@ -174,37 +204,75 @@ function EvalRunsPageContent() {
   ]
 
   // Filter by what the runs actually hold.
-  const tally = (key: (run: any) => string | undefined, label: (v: string, run: any) => string) => {
+  const tally = (
+    key: (run: EvalRun) => string | undefined,
+    label: (v: string, run: EvalRun) => string,
+  ) => {
     const seen = new Map<string, { label: string; count: number }>()
     for (const run of allRuns) {
       const v = key(run)
       if (!v) continue
       const cur = seen.get(v)
-      seen.set(v, { label: cur?.label ?? label(v, run), count: (cur?.count ?? 0) + 1 })
+      seen.set(v, {
+        label: cur?.label ?? label(v, run),
+        count: (cur?.count ?? 0) + 1,
+      })
     }
-    return [...seen].map(([value, o]) => ({ value, ...o })).sort((a, b) => a.label.localeCompare(b.label))
+    return [...seen]
+      .map(([value, o]) => ({ value, ...o }))
+      .sort((a, b) => a.label.localeCompare(b.label))
   }
-  const targetOptions = tally((r) => r.evalTargetType, (v) => v.charAt(0).toUpperCase() + v.slice(1))
-  const datasetOptions = tally((r) => r.datasetId, (v, r) => r.datasetName || v)
+  const targetOptions = tally(
+    (r) => r.evalTargetType,
+    (v) => v.charAt(0).toUpperCase() + v.slice(1),
+  )
+  const datasetOptions = tally(
+    (r) => r.datasetId,
+    (v, r) => names.get(r.datasetId) || v,
+  )
   const filters: FilterDimension[] = [
     ...(targetOptions.length > 1 || search.target
-      ? [{ key: 'target', label: 'Target', value: search.target, options: targetOptions, onChange: (v: string | undefined) => update({ target: v }) }]
+      ? [
+          {
+            key: 'target',
+            label: 'Target',
+            value: search.target,
+            options: targetOptions,
+            onChange: (v: string | undefined) => update({ target: v }),
+          },
+        ]
       : []),
     ...(datasetOptions.length > 1 || search.dataset
-      ? [{ key: 'dataset', label: 'Dataset', value: search.dataset, options: datasetOptions, onChange: (v: string | undefined) => update({ dataset: v }) }]
+      ? [
+          {
+            key: 'dataset',
+            label: 'Dataset',
+            value: search.dataset,
+            options: datasetOptions,
+            onChange: (v: string | undefined) => update({ dataset: v }),
+          },
+        ]
       : []),
   ]
-  const newRun = canCreate ? () => void navigate({ to: '/evaluations/runs/new' }) : undefined
+  const newRun = canCreate
+    ? () => void navigate({ to: '/evaluations/runs/new' })
+    : undefined
 
-  const columns: ColumnConfig<any>[] = [
+  const columns: ColumnConfig<EvalRun>[] = [
     {
       id: 'name',
       header: 'Name',
       width: 220,
       minWidth: 140,
-      render: (run: any) => (
+      render: (run: EvalRun) => (
         <span className="flex items-center gap-1.5 truncate text-xs font-medium text-brand-main-50">
           {run.name}
+          {run.runNumber > 0 && (
+            <span className="font-normal text-brand-main-300">
+              {' '}
+              · Run {run.runNumber}
+            </span>
+          )}
           {run.isBaseline && (
             <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-warning-border bg-warning-surface-strong px-1 py-0.5 text-[10px] font-medium text-warning">
               <Flag className="h-2.5 w-2.5" /> Baseline
@@ -215,51 +283,51 @@ function EvalRunsPageContent() {
     },
     {
       id: 'status',
-      header: 'Status',
-      width: 80,
-      minWidth: 60,
-      render: (run: any) => (
-        <span className="flex items-center gap-1.5">
-          <StatusIcon status={run.status} />
-          {run.regressionResult?.hasRegression && (
-            <span title="Regression detected">
-              <TrendingDown className="h-3.5 w-3.5 text-danger" />
-            </span>
-          )}
+      header: 'Result',
+      width: 146,
+      minWidth: 120,
+      render: (run) => <OutcomeLabel result={runOutcome(run)} />,
+    },
+    {
+      id: 'target',
+      header: 'Target',
+      width: 172,
+      minWidth: 100,
+      render: (run) => (
+        <span className="truncate text-xs text-brand-main-100">
+          {targetName(run)}
         </span>
       ),
     },
     {
       id: 'dataset',
       header: 'Dataset',
-      width: 180,
-      minWidth: 120,
-      render: (run: any) => (
+      width: 148,
+      minWidth: 90,
+      render: (run) => (
         <span className="truncate text-xs text-brand-main-100">
-          {run.datasetName ?? run.datasetId}
+          {names.get(run.datasetId) ?? 'Unavailable'}
         </span>
       ),
     },
     {
-      id: 'target',
-      header: 'Target',
-      width: 120,
-      minWidth: 80,
-      render: (run: any) => (
-        <span className="truncate text-xs text-brand-main-100 capitalize">
-          {run.evalTargetType}
+      id: 'scores',
+      header: 'Scores or progress',
+      width: 225,
+      minWidth: 125,
+      render: (run) => (
+        <span className="truncate text-xs tabular-nums text-brand-main-100">
+          {runSummary(run)}
         </span>
       ),
     },
     {
-      id: 'progress',
-      header: 'Progress',
-      width: 120,
-      minWidth: 80,
-      render: (run: any) => (
-        <span className="text-xs text-brand-main-100 font-mono">
-          {run.completedItems ?? 0}/{run.totalItems ?? 0}
-        </span>
+      id: 'trigger',
+      header: 'Source',
+      width: 90,
+      minWidth: 70,
+      render: (run) => (
+        <span className="text-xs text-brand-main-200">{triggerText(run)}</span>
       ),
     },
     {
@@ -267,7 +335,7 @@ function EvalRunsPageContent() {
       header: 'Created',
       width: 160,
       minWidth: 140,
-      render: (run: any) => (
+      render: (run: EvalRun) => (
         <span className="truncate text-xs text-brand-main-100">
           {run.createdAt ? formatTimestamp(run.createdAt) : '-'}
         </span>
@@ -277,18 +345,26 @@ function EvalRunsPageContent() {
 
   return (
     <div className="flex flex-col h-full w-full overflow-hidden">
+      <PageToolbar>
+        <EvaluationViews view="runs" />
+      </PageToolbar>
       {allRuns.length > 0 && (
-        <PageToolbar>
+        <div className="border-b border-[var(--es-edge)] px-3 py-2">
           <PageViews<RunStatusView>
             label="Run status"
             value={statusView}
-            onChange={(value) => update({ status: value === 'all' ? undefined : value })}
+            onChange={(value) =>
+              update({ status: value === 'all' ? undefined : value })
+            }
             tabs={statusTabs}
           />
-        </PageToolbar>
+        </div>
       )}
       <PageTabsTrailing>
-        <div className="flex items-center gap-1.5 empty:hidden max-sm:gap-0.5" {...replayMask}>
+        <div
+          className="flex items-center gap-1.5 empty:hidden max-sm:gap-0.5"
+          {...replayMask}
+        >
           {(allRuns.length > 0 || !!search.search) && (
             <ToolbarSearch
               compact
@@ -298,23 +374,45 @@ function EvalRunsPageContent() {
               onChange={(q) => update({ search: q || undefined })}
             />
           )}
-          <FilterMenu compact dimensions={filters} onClearAll={() => update({ target: undefined, dataset: undefined })} />
+          <FilterMenu
+            compact
+            dimensions={filters}
+            onClearAll={() => update({ target: undefined, dataset: undefined })}
+          />
           {allRuns.length > 1 && <CompareRunsButton appearance="quiet" />}
-          {newRun && <PrimaryAction compact label="New run" className="h-7" onClick={newRun} />}
+          {newRun && (
+            <PrimaryAction
+              compact
+              label="New run"
+              className="h-7"
+              onClick={newRun}
+            />
+          )}
         </div>
       </PageTabsTrailing>
 
       {isLoading ? (
-        <SkelRows count={6} label="Loading runs" lead="dot" lines={1} meta trail="icon" flush className="es-rule-b" />
+        <SkelRows
+          count={6}
+          label="Loading runs"
+          lead="dot"
+          lines={1}
+          meta
+          trail="icon"
+          flush
+          className="es-rule-b"
+        />
       ) : error ? (
-        <FeatureGatedError featureKey={FeatureKey.EVALUATIONS} featureName="Runs" error={error} onRetry={refetch} />
+        <FeatureGatedError
+          featureKey={FeatureKey.EVALUATIONS}
+          featureName="Runs"
+          error={error}
+          onRetry={refetch}
+        />
       ) : allRuns.length === 0 ? (
-        <ListEmpty
-          icon={FlaskConical}
-          title="No eval runs yet"
-        >
-          Run a dataset through a model or agent, grade the outputs with your scorers, and compare runs over time. Runs
-          can also start from code:{' '}
+        <ListEmpty icon={FlaskConical} title="No eval runs yet">
+          Test a model or prompt against a dataset, then compare responses. To
+          run from code,{' '}
           <a
             href={EVAL_RUNS_DOCS_URL}
             target="_blank"
@@ -332,7 +430,14 @@ function EvalRunsPageContent() {
           action={
             <Button
               variant="outline"
-              onClick={() => update({ search: undefined, target: undefined, dataset: undefined, status: undefined })}
+              onClick={() =>
+                update({
+                  search: undefined,
+                  target: undefined,
+                  dataset: undefined,
+                  status: undefined,
+                })
+              }
             >
               Clear search and filters
             </Button>
@@ -345,22 +450,39 @@ function EvalRunsPageContent() {
           enableResizing={true}
           minTableWidth="100%"
           emptyMessage="No evaluation runs match this view."
-          onRowClick={(run: any) =>
+          onRowClick={(run: EvalRun) =>
             navigate({
               to: '/evaluations/runs/$runId',
               params: { runId: run.id },
             })
           }
-          rowKey={(run: any) => run.id}
+          rowKey={(run: EvalRun) => run.id}
           rowActions={[
-            {
-              label: 'Delete',
-              icon: <Trash2 className="w-4 h-4" />,
-              variant: 'destructive',
-              onClick: (run: any) => {
-                setDeleteTarget({ id: run.id, name: run.name })
-              },
-            },
+            ...(canCreate
+              ? [
+                  {
+                    label: 'Use as new eval',
+                    icon: <Copy className="size-4" />,
+                    onClick: (run: EvalRun) =>
+                      void navigate({
+                        to: '/evaluations/new',
+                        search: { fromRun: run.id },
+                      }),
+                  },
+                ]
+              : []),
+            ...(can('resource:delete')
+              ? [
+                  {
+                    label: 'Delete',
+                    icon: <Trash2 className="w-4 h-4" />,
+                    variant: 'destructive' as const,
+                    onClick: (run: EvalRun) => {
+                      setDeleteTarget({ id: run.id, name: run.name })
+                    },
+                  },
+                ]
+              : []),
           ]}
         />
       )}
@@ -381,10 +503,7 @@ function EvalRunsPageContent() {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={handleDelete}
-              variant="destructive"
-            >
+            <AlertDialogAction onClick={handleDelete} variant="destructive">
               {deleteMutation.isPending ? 'Deleting...' : 'Delete'}
             </AlertDialogAction>
           </AlertDialogFooter>

@@ -1,315 +1,348 @@
-import { ListEmpty } from '@/components/layout/shell/list-empty'
-import { LogIn, LogOut } from 'lucide-react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Link, useNavigate } from '@tanstack/react-router'
+import { ArrowLeft, ArrowRight, ListChecks, Play } from 'lucide-react'
 import { ui } from '@everstack/ui'
-import { NavigationButtons } from '../common/navigation-buttons'
-import { JsonViewer } from '@/ui/json-viewer'
+import { toast } from '@everstack/ui/components'
 import { cn } from '@everstack/utils/functions/cn'
+import { usePermissions } from '@/hooks/auth'
 import {
-  evaluationSheetBodyClass,
-  evaluationSheetContentClass,
-} from '@/components/evaluations/evaluation-form'
+  activeReviewQueues,
+  useAnnotationQueues,
+  useAddItemToQueue,
+} from '@/hooks/evaluations/use-annotations'
+import { useRequestTrace } from '@/components/playground/use-run-trace'
+import { usePlaygroundStore } from '@/stores/playground-store'
+import {
+  QuietIconButton,
+  QUIET_BUTTON,
+} from '@/components/layout/shell/toolbar-controls'
+import { PageViews } from '@/components/layout/shell/page-views'
+import { JsonViewer } from '@/ui/json-viewer'
+import { InputDetails } from './input-details'
+import { inputPreview, readable, replayExample, scoresFor } from './results'
+import type { EvalRun, EvalRunItem } from '@/server/evals'
 
-const { Sheet, SheetHeader, SheetBody, SheetContent, SheetTitle, Badge } = ui
+const { Sheet, SheetHeader, SheetBody, SheetContent, SheetTitle } = ui
+const section = 'space-y-2 border-b border-[var(--es-edge)] px-5 py-4'
+const caption = 'text-xs font-medium text-brand-main-300'
 
-const statusMap: Record<string, { className: string; label: string }> = {
-  pending: { className: 'bg-warning-surface-strong text-warning', label: 'Pending' },
-  running: { className: 'bg-info-surface-strong text-info', label: 'Running' },
-  completed: {
-    className: 'bg-success-surface-strong text-success',
-    label: 'Completed',
-  },
-  failed: { className: 'bg-danger-surface-strong text-danger', label: 'Failed' },
-}
-
-function isNonEmpty(val: unknown): val is Record<string, unknown> {
+export function ReviewAction({
+  traceId,
+  exampleId,
+  scorerId,
+}: {
+  traceId?: string
+  exampleId?: string
+  scorerId?: string
+}) {
+  const { can } = usePermissions()
+  const [open, setOpen] = useState(false)
+  const queues = useAnnotationQueues(open)
+  const active = activeReviewQueues(queues.data, scorerId)
+  const add = useAddItemToQueue()
   return (
-    !!val && typeof val === 'object' && Object.keys(val as object).length > 0
+    <ui.Popover open={open} onOpenChange={setOpen}>
+      <ui.PopoverTrigger asChild>
+        <button className={QUIET_BUTTON}>
+          <ListChecks />
+          Send to review
+        </button>
+      </ui.PopoverTrigger>
+      <ui.PopoverContent className="es-floating max-h-72 w-64 overflow-y-auto p-2 text-[13px]">
+        {queues.isPending ? (
+          <p className="p-2">Loading queues…</p>
+        ) : queues.isError ? (
+          <button
+            className={QUIET_BUTTON}
+            onClick={() => void queues.refetch()}
+          >
+            Retry loading queues
+          </button>
+        ) : (
+          active.map((q) => (
+            <button
+              type="button"
+              key={q.id}
+              className={cn(QUIET_BUTTON, 'w-full')}
+              disabled={add.isPending}
+              onClick={() =>
+                add.mutate(
+                  { queueId: q.id, traceId, evalRunItemId: exampleId },
+                  {
+                    onSuccess: () => {
+                      setOpen(false)
+                      toast.success('Added to review')
+                    },
+                    onError: (err) => toast.error(err.message),
+                  },
+                )
+              }
+            >
+              <span className="truncate">{q.name}</span>
+              {scorerId && q.scoreConfigIds.includes(scorerId) && (
+                <span className="ml-auto shrink-0 text-xs text-brand-main-300">
+                  Same measure
+                </span>
+              )}
+            </button>
+          ))
+        )}
+        {can('resource:create') && (
+          <Link
+            to="/evaluations/annotation-queues/new"
+            search={{ example: exampleId, trace: traceId, scorer: scorerId }}
+            className={QUIET_BUTTON}
+          >
+            Create a queue
+          </Link>
+        )}
+        {!can('resource:create') && queues.isSuccess && !active.length && (
+          <p className="p-2">No active queues available</p>
+        )}
+      </ui.PopoverContent>
+    </ui.Popover>
   )
 }
 
-interface EvalItemSheetProps {
-  item: any | null
-  open: boolean
-  onClose: () => void
-  onPrevious: () => void
-  onNext: () => void
-  canGoPrevious: boolean
-  canGoNext: boolean
+function Content({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className={section}>
+      <h3 className={caption}>{title}</h3>
+      <div className="select-text whitespace-pre-wrap break-words text-[13px] leading-relaxed text-brand-main-100">
+        {children}
+      </div>
+    </section>
+  )
 }
 
 export function EvalItemSheet({
   item,
-  open,
+  run,
   onClose,
   onPrevious,
   onNext,
-  canGoPrevious,
-  canGoNext,
-}: EvalItemSheetProps) {
-  if (!item) return null
-
-  const status = statusMap[item.status?.toLowerCase()] ?? statusMap.pending
-  const hasInput = isNonEmpty(item.input)
-  const hasOutput = isNonEmpty(item.output)
-  const hasExpectedOutput = isNonEmpty(item.expectedOutput)
-  const hasScores = isNonEmpty(item.scores)
-  const hasTokenUsage = isNonEmpty(item.tokenUsage)
-
+}: {
+  item: EvalRunItem
+  run: EvalRun
+  onClose: () => void
+  onPrevious?: () => void
+  onNext?: () => void
+}) {
+  const { can } = usePermissions()
+  const navigate = useNavigate()
+  const title = useRef<HTMLHeadingElement>(null)
+  const [view, setView] = useState<'response' | 'raw'>('response')
+  const time = item.updatedAt
+    ? Number(item.updatedAt.seconds) * 1000
+    : undefined
+  const trace = useRequestTrace(
+    item.traceId ? undefined : item.correlationId,
+    time,
+  )
+  const traceId = item.traceId || trace?.traceId
+  const scores = scoresFor(item)
+  const total =
+    item.tokenUsage?.total_tokens ??
+    item.tokenUsage?.totalTokens ??
+    trace?.tokens
+  const cost = item.cost > 0 ? item.cost : trace?.cost
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (
+        e.altKey ||
+        e.ctrlKey ||
+        e.metaKey ||
+        (e.target as HTMLElement).closest(
+          'input,textarea,[role="menu"],[contenteditable="true"]',
+        )
+      )
+        return
+      const move =
+        e.key === 'ArrowDown'
+          ? onNext
+          : e.key === 'ArrowUp'
+            ? onPrevious
+            : undefined
+      if (move) {
+        e.preventDefault()
+        move()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onNext, onPrevious])
   return (
-    <Sheet open={open} onOpenChange={onClose}>
+    <Sheet
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose()
+      }}
+    >
       <SheetContent
+        onOpenAutoFocus={(event) => {
+          event.preventDefault()
+          title.current?.focus()
+        }}
         side="right"
-        className={`${evaluationSheetContentClass} sm:max-w-[760px]`}
+        className="flex h-full w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-[680px]"
       >
-        <SheetHeader className="w-full">
-          <SheetTitle className="w-full">
-            <div className="flex w-full items-center justify-between gap-3">
-              <div className="flex min-w-0 items-center gap-2 py-2.5 text-sm font-semibold text-brand-main-50">
-                <NavigationButtons
-                  canGoPrevious={canGoPrevious}
-                  canGoNext={canGoNext}
-                  onPrevious={onPrevious}
-                  onNext={onNext}
-                  previousLabel="Previous item"
-                  nextLabel="Next item"
-                  iconClassName="size-3"
-                />
-                <span className="font-mono text-xs text-brand-main-200">
-                  {item.id?.substring(0, 12)}...
-                </span>
-              </div>
-              <Badge variant="secondary" className={status.className}>
-                {status.label}
-              </Badge>
-            </div>
-          </SheetTitle>
+        <SheetHeader className="border-b border-[var(--es-edge)] px-5 py-3">
+          <div className="flex items-center gap-1">
+            <QuietIconButton
+              label="Previous example"
+              icon={<ArrowLeft />}
+              disabled={!onPrevious}
+              onClick={onPrevious}
+            />
+            <QuietIconButton
+              label="Next example"
+              icon={<ArrowRight />}
+              disabled={!onNext}
+              onClick={onNext}
+            />
+            <SheetTitle
+              ref={title}
+              tabIndex={-1}
+              className="ml-1 truncate pr-8 text-sm outline-none"
+            >
+              Example · {item.status}
+            </SheetTitle>
+            <ui.SheetDescription className="sr-only">
+              Inspect the input, response and scores. Use the previous and next
+              buttons to move between examples.
+            </ui.SheetDescription>
+          </div>
         </SheetHeader>
-        <SheetBody className={evaluationSheetBodyClass}>
-          <div className="space-y-4">
-            {/* Overview */}
-            <div className="space-y-2 border-b border-[var(--es-edge)] pb-4">
-              <h3 className="text-[13px] font-medium text-brand-main-200">
-                Overview
-              </h3>
-              <div className="grid grid-cols-3 gap-3 text-sm">
-                <div className="space-y-1">
-                  <div className="text-xs text-brand-main-400">
-                    Status
-                  </div>
-                  <Badge variant="secondary" className={status.className}>
-                    {status.label}
-                  </Badge>
-                </div>
-                <div className="space-y-1">
-                  <div className="text-xs text-brand-main-400">
-                    Latency
-                  </div>
-                  <div className="font-mono text-xs text-brand-main-100">
-                    {item.latencyMs ? `${item.latencyMs}ms` : '-'}
-                  </div>
-                </div>
-                <div className="space-y-1">
-                  <div className="text-xs text-brand-main-400">
-                    Cost
-                  </div>
-                  <div className="font-mono text-xs text-brand-main-100">
-                    {item.cost ? `$${Number(item.cost).toFixed(4)}` : '-'}
-                  </div>
-                </div>
-                {item.traceId && (
-                  <div className="space-y-1">
-                    <div className="text-xs text-brand-main-400">
-                      Trace ID
-                    </div>
-                    <div className="break-all font-mono text-xs text-brand-main-100">
-                      {item.traceId}
-                    </div>
-                  </div>
-                )}
-                {item.datasetItemId && (
-                  <div className="space-y-1">
-                    <div className="text-xs text-brand-main-400">
-                      Dataset item
-                    </div>
-                    <div className="break-all font-mono text-xs text-brand-main-100">
-                      {item.datasetItemId}
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Error */}
-            {item.error && (
-              <div className="space-y-2 border-b border-[var(--es-edge)] pb-4">
-                <h3 className="text-sm font-semibold text-danger">Error</h3>
-                <pre className="max-h-[150px] overflow-y-auto whitespace-pre-wrap rounded-md border border-danger-border bg-danger-surface p-3 text-xs text-danger scrollbar-macos">
-                  {item.error}
-                </pre>
-              </div>
-            )}
-
-            {/* Scores */}
-            {hasScores && (
-              <div className="space-y-2 border-b border-[var(--es-edge)] pb-4">
-                <h3 className="text-[13px] font-medium text-brand-main-200">
-                  Scores
-                </h3>
-                <div className="grid grid-cols-3 gap-3">
-                  {Object.entries(item.scores)
-                    .filter(
-                      ([name]) =>
-                        !name.endsWith('_reason') && !name.endsWith('_error'),
-                    )
-                    .map(([name, value]) => {
-                      const reason = item.scores[name + '_reason'] as
-                        | string
-                        | undefined
-                      const error = item.scores[name + '_error'] as
-                        | string
-                        | undefined
-                      return (
-                        <div
-                          key={name}
-                          className="rounded-md border border-[var(--es-edge)] bg-[var(--es-control-bg)] p-3"
-                        >
-                          <div className="truncate text-xs text-brand-main-400">
-                            {name}
-                          </div>
-                          <div
-                            className={cn(
-                              'mt-1 text-lg font-semibold tabular-nums',
-                              value === true
-                                ? 'text-success'
-                                : value === false
-                                  ? 'text-danger'
-                                  : 'text-brand-main-50',
-                            )}
-                          >
-                            {value === true
-                              ? 'Pass'
-                              : value === false
-                                ? 'Fail'
-                                : typeof value === 'number'
-                                  ? value.toFixed(2)
-                                  : String(value)}
-                          </div>
-                          {reason && (
-                            <p className="mt-1.5 text-[11px] leading-relaxed text-brand-main-300">
-                              {reason}
-                            </p>
-                          )}
-                          {error && (
-                            <p className="mt-1.5 text-[11px] leading-relaxed text-danger">
-                              {error}
-                            </p>
-                          )}
-                        </div>
-                      )
-                    })}
-                </div>
-              </div>
-            )}
-
-            {/* Token usage */}
-            {hasTokenUsage && (
-              <div className="space-y-2 border-b border-[var(--es-edge)] pb-4">
-                <h3 className="text-[13px] font-medium text-brand-main-200">
-                  Token usage
-                </h3>
-                <div className="grid grid-cols-3 gap-3 text-sm">
-                  {item.tokenUsage.prompt_tokens != null && (
-                    <div className="space-y-1">
-                      <div className="text-xs text-brand-main-400">
-                        Input
-                      </div>
-                      <div className="font-mono text-brand-main-100">
-                        {Number(item.tokenUsage.prompt_tokens).toLocaleString()}
-                      </div>
-                    </div>
-                  )}
-                  {item.tokenUsage.completion_tokens != null && (
-                    <div className="space-y-1">
-                      <div className="text-xs text-brand-main-400">
-                        Output
-                      </div>
-                      <div className="font-mono text-brand-main-100">
-                        {Number(
-                          item.tokenUsage.completion_tokens,
-                        ).toLocaleString()}
-                      </div>
-                    </div>
-                  )}
-                  {item.tokenUsage.total_tokens != null && (
-                    <div className="space-y-1">
-                      <div className="text-xs text-brand-main-400">
-                        Total
-                      </div>
-                      <div className="font-mono text-brand-main-100">
-                        {Number(item.tokenUsage.total_tokens).toLocaleString()}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* Input */}
-            <div className="space-y-2 border-b border-[var(--es-edge)] pb-4">
-              <h3 className="text-[13px] font-medium text-brand-main-200">
-                Input
-              </h3>
-              {hasInput ? (
-                <div className="max-h-[300px] overflow-auto rounded-md border border-[var(--es-edge)] bg-[var(--es-control-bg)] p-3 scrollbar-macos">
-                  <JsonViewer
-                    data={item.input}
-                    collapsed={false}
-                    showControls={true}
-                  />
-                </div>
+        <div className="flex flex-wrap items-center justify-between gap-1 border-b border-[var(--es-edge)] px-4 py-2">
+          <PageViews<'response' | 'raw'>
+            value={view}
+            tabs={[
+              { key: 'response', label: 'Response' },
+              { key: 'raw', label: 'JSON' },
+            ]}
+            label="Example view"
+            onChange={setView}
+          />
+          <div className="flex flex-wrap items-center gap-1">
+            {can('resource:edit') &&
+              (item.status === 'completed' ? (
+                <ReviewAction exampleId={item.id} />
               ) : (
-                <ListEmpty compact icon={LogIn} title="No input">
-                  This example has no recorded input.
-                </ListEmpty>
-              )}
-            </div>
-
-            {/* Output */}
-            <div className="space-y-2 border-b border-[var(--es-edge)] pb-4">
-              <h3 className="text-[13px] font-medium text-brand-main-200">
-                Output
-              </h3>
-              {hasOutput ? (
-                <div className="max-h-[300px] overflow-auto rounded-md border border-[var(--es-edge)] bg-[var(--es-control-bg)] p-3 scrollbar-macos">
-                  <JsonViewer
-                    data={item.output}
-                    collapsed={false}
-                    showControls={true}
-                  />
-                </div>
-              ) : (
-                <ListEmpty compact icon={LogOut} title="No output">
-                  This example has no recorded output.
-                </ListEmpty>
-              )}
-            </div>
-
-            {/* Expected output */}
-            {hasExpectedOutput && (
-              <div className="space-y-2 pb-4">
-                <h3 className="text-[13px] font-medium text-brand-main-200">
-                  Expected output
-                </h3>
-                <div className="max-h-[300px] overflow-auto rounded-md border border-[var(--es-edge)] bg-[var(--es-control-bg)] p-3 scrollbar-macos">
-                  <JsonViewer
-                    data={item.expectedOutput}
-                    collapsed={false}
-                    showControls={true}
-                  />
-                </div>
-              </div>
+                traceId && <ReviewAction traceId={traceId} />
+              ))}
+            {can('resource:create') && (
+              <button
+                type="button"
+                className={QUIET_BUTTON}
+                onClick={() => {
+                  usePlaygroundStore
+                    .getState()
+                    .stageConversation(replayExample(run, item))
+                  void navigate({ to: '/evaluations/playground' })
+                }}
+              >
+                <Play />
+                Try in Playground
+              </button>
             )}
           </div>
+        </div>
+        <SheetBody
+          className="min-h-0 flex-1 overflow-y-auto p-0 scrollbar-macos"
+          key={item.id}
+        >
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-[var(--es-edge)] px-5 py-3 text-xs tabular-nums text-brand-main-300">
+            <span>{run.evalTargetId}</span>
+            {item.latencyMs > 0n && (
+              <span>{item.latencyMs.toLocaleString()} ms</span>
+            )}
+            {typeof total === 'number' && total > 0 && (
+              <span>{total.toLocaleString()} tokens</span>
+            )}
+            {cost !== undefined && (
+              <span>
+                {cost.toLocaleString(undefined, {
+                  style: 'currency',
+                  currency: 'USD',
+                  maximumFractionDigits: 6,
+                })}
+              </span>
+            )}
+            {traceId && (
+              <Link
+                to="/observability/traces"
+                search={{ trace: traceId }}
+                className="text-brand-main-100 underline underline-offset-4"
+              >
+                Open trace
+              </Link>
+            )}
+          </div>
+          {item.error && (
+            <div
+              role="alert"
+              className="break-words border-b border-danger-border bg-danger-surface px-5 py-3 text-[13px] text-danger"
+            >
+              {item.error}
+            </div>
+          )}
+          {view === 'response' ? (
+            <>
+              <Content title="Input">
+                {inputPreview(item.input) || 'No input recorded'}
+                <InputDetails value={item.input} expanded />
+              </Content>
+              <Content title="Response">
+                {readable(item.output) || 'No response recorded'}
+              </Content>
+              {readable(item.expectedOutput) && (
+                <Content title="Expected answer">
+                  {readable(item.expectedOutput)}
+                </Content>
+              )}
+              {!!scores.length && (
+                <section className={section}>
+                  <h3 className={caption}>Scores and reasons</h3>
+                  {scores.map((s) => (
+                    <div
+                      key={s.name}
+                      className="rounded-md bg-[var(--es-hover)] px-3 py-2 text-[13px]"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 font-medium">
+                        <span className="break-words">{s.name}</span>
+                        <span
+                          className={
+                            s.low ? 'text-danger' : 'text-brand-main-100'
+                          }
+                        >
+                          {s.label}
+                        </span>
+                      </div>
+                      {s.detail && (
+                        <p className="mt-1 whitespace-pre-wrap break-words leading-relaxed text-brand-main-200">
+                          {s.detail}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </section>
+              )}
+            </>
+          ) : (
+            <div className="p-4">
+              <JsonViewer
+                data={{
+                  input: item.input,
+                  output: item.output,
+                  expectedOutput: item.expectedOutput,
+                  scores: item.scores,
+                  usage: item.tokenUsage,
+                  error: item.error,
+                  traceId,
+                }}
+              />
+            </div>
+          )}
         </SheetBody>
       </SheetContent>
     </Sheet>

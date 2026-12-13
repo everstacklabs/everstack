@@ -30,15 +30,6 @@ type dagEdge struct {
 	NodeID string `json:"node_id"`
 }
 
-func hasDagDefinition(data []byte) bool {
-	trimmed := strings.TrimSpace(string(data))
-	return len(trimmed) > 2 && trimmed != "null"
-}
-
-func HasDagDefinition(data []byte) bool {
-	return hasDagDefinition(data)
-}
-
 func ValidateDagDefinition(data []byte) error {
 	_, err := parseDagDefinition(data)
 	return err

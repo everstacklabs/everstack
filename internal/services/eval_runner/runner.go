@@ -1,22 +1,15 @@
 package eval_runner
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/everstacklabs/everstack/internal/api/internalauth"
-	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
-	"github.com/everstacklabs/everstack/internal/retention"
-	"io"
-	"net/http"
-	"os"
-	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
@@ -25,27 +18,24 @@ import (
 	"github.com/lib/pq"
 
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
+	"github.com/everstacklabs/everstack/internal/evaluations"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/memory"
-	"github.com/everstacklabs/everstack/internal/query"
-	traceshandler "github.com/everstacklabs/everstack/internal/query/handlers/traces"
+	"github.com/everstacklabs/everstack/internal/retention"
 	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
 	"github.com/everstacklabs/everstack/internal/telemetry/scores"
 )
 
 // RunnerOpts configures the eval runner with optional dependencies.
 type RunnerOpts struct {
-	DB          *sqlx.DB
-	CHConn      clickhouse.Conn
-	VectorStore memory.VectorStore       // optional
-	Embedder    memory.EmbedderInterface // optional
-	SandboxMgr  *sandbox.SandboxManager  // optional
-
-	// AllowUnsandboxedScorers is a server-gated escape hatch: when true, code
-	// scorers with use_sandbox=false run in-process on this host. Default
-	// false — code scorers execute arbitrary user code, so without this flag
-	// they either run in a sandbox or fail closed.
-	AllowUnsandboxedScorers bool
+	TenantActive TenantActiveFunc
+	DB           *sqlx.DB
+	CHConn       clickhouse.Conn
+	VectorStore  memory.VectorStore       // optional
+	Embedder     memory.EmbedderInterface // optional
+	SandboxMgr   *sandbox.SandboxManager  // optional
 }
 
 // RegressionNotifier is called when a regression is detected after a run completes.
@@ -61,15 +51,14 @@ type Runner struct {
 	claimBatch   int
 	workerID     string
 
-	retriever     *EvalRetriever     // nil if no vector store
-	sandboxScorer *SandboxScorer     // nil if no sandbox manager
+	judgeCall     judgeCallFunc
+	retriever     *EvalRetriever // nil if no vector store
+	sandboxScorer *SandboxScorer // nil if no sandbox manager
+	// These dependencies are wired after the worker starts. Readers take
+	// a snapshot before invoking them so the lock never spans network I/O.
+	depsMu        sync.RWMutex
 	regNotifier   RegressionNotifier // nil until set via SetRegressionNotifier
 	scoreRecorder *scores.Recorder   // nil until set via SetScoreRecorder (used by sampling runner)
-	judgeCall     judgeCallFunc
-
-	// allowUnsandboxedScorers gates in-process execution of code scorers with
-	// use_sandbox=false. Zero value (false) means such scorers are refused.
-	allowUnsandboxedScorers bool
 
 	tenantGate tenantGate
 }
@@ -93,10 +82,14 @@ func (r *Runner) SetTenantActiveFn(fn func(ctx context.Context, tenantID string)
 // SetRegressionNotifier sets the notifier that fires alerts on regressions.
 // Called after alert system initialization (which happens after runner start).
 func (r *Runner) SetRegressionNotifier(n RegressionNotifier) {
+	r.depsMu.Lock()
+	defer r.depsMu.Unlock()
 	r.regNotifier = n
 }
 
 type evalRunRow struct {
+	ScorerSnapshot   []byte         `db:"scorer_snapshot"`
+	Scorers          []ScoreConfig  `db:"-"`
 	ID               string         `db:"id"`
 	TenantID         string         `db:"tenant_id"`
 	DatasetID        string         `db:"dataset_id"`
@@ -127,8 +120,6 @@ func Start(ctx context.Context, opts RunnerOpts) *Runner {
 		leaseTTL:     defaultEvalRunLeaseTTL,
 		claimBatch:   defaultEvalRunClaimBatch,
 		workerID:     uuid.New().String(),
-
-		allowUnsandboxedScorers: opts.AllowUnsandboxedScorers,
 	}
 
 	// Wire retriever if vector store is available
@@ -141,6 +132,7 @@ func Start(ctx context.Context, opts RunnerOpts) *Runner {
 		r.sandboxScorer = NewSandboxScorer(opts.SandboxMgr)
 	}
 
+	r.SetTenantActiveFn(opts.TenantActive)
 	go r.loop(ctx)
 	return r
 }
@@ -160,6 +152,9 @@ func (r *Runner) loop(ctx context.Context) {
 }
 
 func (r *Runner) tick(ctx context.Context) {
+	if r.db == nil || ctx.Err() != nil {
+		return
+	}
 	claims, err := r.claimRuns(ctx)
 	if err != nil {
 		logger.WithError(err).Warn("eval_runner: failed to claim runs")
@@ -167,9 +162,9 @@ func (r *Runner) tick(ctx context.Context) {
 	}
 
 	for _, claim := range claims {
-		if err := r.resetStaleRunningItems(ctx, claim.ID); err != nil {
+		if err := r.resetStaleRunningItems(ctx, claim); err != nil {
 			logger.WithFields("eval_run_id", claim.ID).WithError(err).Warn("eval_runner: failed to reset stale running items")
-			r.releaseLeaseOnNonTerminalExit(claim.ID, claim.LeaseEpoch)
+			r.recordFailure(claim.ID, claim.LeaseEpoch, err)
 			continue
 		}
 
@@ -179,7 +174,7 @@ func (r *Runner) tick(ctx context.Context) {
 				continue
 			}
 			logger.WithFields("eval_run_id", claim.ID).WithError(err).Warn("eval_runner: failed to load claimed run")
-			r.releaseLeaseOnNonTerminalExit(claim.ID, claim.LeaseEpoch)
+			r.recordFailure(claim.ID, claim.LeaseEpoch, err)
 			continue
 		}
 
@@ -197,6 +192,7 @@ func (r *Runner) tick(ctx context.Context) {
 }
 
 type claimedEvalRun struct {
+	TenantID   string `db:"tenant_id"`
 	ID         string `db:"id"`
 	LeaseEpoch int64  `db:"lease_epoch"`
 }
@@ -211,6 +207,33 @@ func (r *Runner) claimRuns(ctx context.Context) ([]claimedEvalRun, error) {
 		batch = defaultEvalRunClaimBatch
 	}
 
+	// The process-wide polling context has no organization. Resolving it
+	// would fail closed for every tenant. Read identifiers only, then resolve
+	// each tenant before claiming a lease or reading any customer content.
+	var tenants []string
+	if err := r.db.SelectContext(ctx, &tenants, `
+		SELECT tenant_id FROM eval_runs
+		WHERE status IN ('pending','running')
+			AND (lease_owner IS NULL OR lease_expires_at < NOW())
+			AND ($1 = '' OR tenant_id = $1)
+		GROUP BY tenant_id ORDER BY MIN(created_at), tenant_id`,
+		contextkeys.ExtractTenantID(ctx)); err != nil {
+		return nil, err
+	}
+	allowed := make([]string, 0, batch)
+	for _, tenant := range tenants {
+		if tenant == "" || retention.Enabled(contextkeys.WithTenantID(ctx, tenant)) {
+			continue
+		}
+		allowed = append(allowed, tenant)
+		if len(allowed) == batch {
+			break
+		}
+	}
+	if len(allowed) == 0 {
+		return nil, nil
+	}
+
 	var claims []claimedEvalRun
 	err := r.db.SelectContext(ctx, &claims, `
 		UPDATE eval_runs
@@ -223,14 +246,14 @@ func (r *Runner) claimRuns(ctx context.Context) ([]claimedEvalRun, error) {
 		WHERE id IN (
 			SELECT id
 			FROM eval_runs
-			WHERE status IN ('pending','running')
+			WHERE tenant_id = ANY($4) AND status IN ('pending','running')
 				AND (lease_owner IS NULL OR lease_expires_at < NOW())
 			ORDER BY created_at
 			FOR UPDATE SKIP LOCKED
 			LIMIT $3
 		)
-		RETURNING id, lease_epoch
-	`, r.workerID, ttlSeconds, batch)
+		RETURNING id, tenant_id, lease_epoch
+	`, r.workerID, ttlSeconds, batch, pq.Array(allowed))
 	return claims, err
 }
 
@@ -256,12 +279,15 @@ func (r *Runner) deferPausedRun(ctx context.Context, run evalRunRow, leaseEpoch 
 	}
 }
 
-func (r *Runner) resetStaleRunningItems(ctx context.Context, runID string) error {
+func (r *Runner) resetStaleRunningItems(ctx context.Context, claim claimedEvalRun) error {
 	_, err := r.db.ExecContext(ctx, `
-		UPDATE eval_run_items
+		UPDATE eval_run_items i
 		SET status = 'pending', updated_at = NOW()
-		WHERE eval_run_id = $1 AND status = 'running'
-	`, runID)
+		FROM eval_runs r
+		WHERE i.eval_run_id = $1 AND i.tenant_id = $2 AND i.status = 'running'
+		  AND r.id = i.eval_run_id AND r.tenant_id = i.tenant_id
+		  AND r.lease_owner = $3 AND r.lease_epoch = $4 AND r.status = 'running'
+	`, claim.ID, claim.TenantID, r.workerID, claim.LeaseEpoch)
 	return err
 }
 
@@ -270,15 +296,17 @@ func (r *Runner) getClaimedRun(ctx context.Context, runID string, leaseEpoch int
 	err := r.db.GetContext(ctx, &run, `
 		SELECT
 			id, tenant_id, dataset_id, COALESCE(dataset_version_id, '') AS dataset_version_id,
-			status, eval_target_type, eval_target_id, eval_config, scorer_config_ids
+			status, eval_target_type, eval_target_id, eval_config, scorer_config_ids, scorer_snapshot
 		FROM eval_runs
 		WHERE id = $1 AND lease_owner = $2 AND lease_epoch = $3 AND status = 'running'
 	`, runID, r.workerID, leaseEpoch)
 	return run, err
 }
 
-func (r *Runner) processRun(ctx context.Context, run evalRunRow, leaseEpoch int64) error {
+func (r *Runner) processRun(ctx context.Context, run evalRunRow, leaseEpoch int64) (runErr error) {
 	ctx = agentrt.ContextWithTenantIdentity(ctx, run.TenantID)
+	// Do not start a lease heartbeat or register database finalizers under a
+	// policy that prohibits persistence.
 	if retention.Enabled(ctx) {
 		return retention.ErrContentPersistence
 	}
@@ -286,7 +314,16 @@ func (r *Runner) processRun(ctx context.Context, run evalRunRow, leaseEpoch int6
 	defer cancel()
 	stopHeartbeat := r.startLeaseHeartbeat(ctx, run.ID, leaseEpoch, cancel)
 	defer stopHeartbeat()
-	defer r.releaseLeaseOnNonTerminalExit(run.ID, leaseEpoch)
+	defer func() {
+		if errors.Is(runErr, retention.ErrContentPersistence) {
+			return
+		}
+		if runErr != nil && !errors.Is(runErr, context.Canceled) && !errors.Is(runErr, errEvalRunLeaseLost) {
+			r.recordFailure(run.ID, leaseEpoch, runErr)
+			return
+		}
+		r.releaseLeaseOnNonTerminalExit(run.ID, leaseEpoch)
+	}()
 
 	status, err := r.getRunStatus(ctx, run.ID, run.TenantID)
 	if err != nil {
@@ -301,6 +338,31 @@ func (r *Runner) processRun(ctx context.Context, run evalRunRow, leaseEpoch int6
 		}
 	}
 
+	if run.EvalTargetType == "chat" || run.EvalTargetType == "completion" {
+		run.EvalTargetType = "model"
+	}
+	if run.EvalTargetType != "model" {
+		return invalidEvaluation("this target cannot run. Choose a model or prompt")
+	}
+	if len(run.ScorerSnapshot) > 0 {
+		if err := json.Unmarshal(run.ScorerSnapshot, &run.Scorers); err != nil {
+			return err
+		}
+	} else if len(run.ScorerConfigIDs) > 0 {
+		run.Scorers, err = r.loadScoreConfigs(ctx, run.TenantID, run.ScorerConfigIDs)
+		if err != nil {
+			return err
+		}
+	}
+	defer r.cleanupScorers(ctx, evalRunSandboxNamespace(run.ID, leaseEpoch), run.Scorers)
+	if len(run.Scorers) != len(run.ScorerConfigIDs) {
+		return invalidEvaluation("a selected scorer is unavailable")
+	}
+	for _, cfg := range run.Scorers {
+		if err := ValidateAutomatedScorer(cfg); err != nil {
+			return invalidEvaluation(err.Error())
+		}
+	}
 	if err := r.ensureRunItems(ctx, run); err != nil {
 		return err
 	}
@@ -330,7 +392,7 @@ func (r *Runner) processRun(ctx context.Context, run evalRunRow, leaseEpoch int6
 			return err
 		}
 		if len(items) == 0 {
-			return r.finalizeRun(ctx, run.ID, run.TenantID, leaseEpoch)
+			return r.finalizeRun(ctx, run.ID, run.TenantID, leaseEpoch, run.Scorers)
 		}
 
 		for _, item := range items {
@@ -338,16 +400,12 @@ func (r *Runner) processRun(ctx context.Context, run evalRunRow, leaseEpoch int6
 				return err
 			}
 			if err := r.processItem(ctx, run, item, leaseEpoch); err != nil {
-				if errors.Is(err, errEvalRunLeaseLost) {
-					return err
-				}
-				logger.WithFields("eval_run_id", run.ID, "item_id", item.ID).WithError(err).Warn("eval_runner: item failed")
+				// Model and scorer failures are persisted per item. A write
+				// failure must leave this batch and count toward the retry cap.
+				return err
 			}
 		}
 
-		if err := r.updateRunStats(ctx, run.ID, run.TenantID); err != nil {
-			return err
-		}
 	}
 }
 
@@ -406,6 +464,29 @@ func (r *Runner) heartbeatLease(ctx context.Context, runID string, leaseEpoch in
 	`, runID, r.workerID, leaseEpoch, ttlSeconds)
 }
 
+// Record only internal processing failures. A pause or a lost lease is not
+// an attempt. Never expose a database or provider error body to the console.
+func (r *Runner) recordFailure(id string, epoch int64, cause error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	reason := "The worker could not finish this evaluation after three attempts."
+	terminal := errors.Is(cause, ErrInvalidEvaluation)
+	if terminal {
+		reason = cause.Error()
+	}
+	_, err := r.db.ExecContext(ctx, `UPDATE eval_runs SET
+        processing_failures=processing_failures+1,
+        status=CASE WHEN $3 OR processing_failures>=2 THEN 'failed' ELSE 'pending' END,
+        failure_reason=CASE WHEN $3 OR processing_failures>=2 THEN $4 ELSE '' END,
+        completed_at=CASE WHEN $3 OR processing_failures>=2 THEN NOW() END,
+        lease_owner=NULL,lease_expires_at=NULL,updated_at=NOW()
+        WHERE id=$1 AND lease_epoch=$2 AND status='running' AND lease_owner=$5`,
+		id, epoch, terminal, reason, r.workerID)
+	if err != nil {
+		logger.WithError(err).Warn("could not record evaluation failure")
+	}
+}
+
 func (r *Runner) releaseLeaseOnNonTerminalExit(runID string, leaseEpoch int64) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -445,29 +526,45 @@ func (r *Runner) ensureRunItems(ctx context.Context, run evalRunRow) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	type datasetItemID struct {
-		ID    string `db:"id"`
-		Input []byte `db:"input"`
+	// Freeze membership and samples once, including for an unversioned
+	// dataset. Reclaims and retries reuse those same inputs and references.
+	var owner string
+	if err := tx.GetContext(ctx, &owner, `SELECT id FROM eval_runs WHERE id=$1 AND tenant_id=$2 FOR UPDATE`, run.ID, run.TenantID); err != nil {
+		return err
 	}
-	var items []datasetItemID
+	var started bool
+	if err := tx.GetContext(ctx, &started, `SELECT EXISTS(SELECT 1 FROM eval_run_items WHERE eval_run_id=$1 AND tenant_id=$2)`, run.ID, run.TenantID); err != nil {
+		return err
+	}
+	if started {
+		return tx.Commit()
+	}
+	if _, ok := parseEvalConfig(run.EvalConfig)["playground"]; ok {
+		return invalidEvaluation("the original playground rows are unavailable")
+	}
+	type sampleRow struct {
+		ID     string `db:"id"`
+		Input  []byte `db:"input"`
+		Sample []byte `db:"sample"`
+	}
+	var items []sampleRow
+	const fields = `input,jsonb_build_object('input',input,'expected_output',expected_output,'metadata',metadata,
+        'source_trace_id',source_trace_id,'source_observation_id',source_observation_id) AS sample`
 	if run.DatasetVersionID != "" {
-		if err := tx.SelectContext(ctx, &items, `
-			SELECT COALESCE(source_dataset_item_id, id) AS id, input
-			FROM dataset_version_items
-			WHERE dataset_version_id = $1 AND tenant_id = $2
-		`, run.DatasetVersionID, run.TenantID); err != nil {
-			return err
-		}
+		err = tx.SelectContext(ctx, &items, `SELECT COALESCE(source_dataset_item_id,id) AS id,`+fields+`
+            FROM dataset_version_items WHERE dataset_version_id=$1 AND tenant_id=$2
+            AND EXISTS(SELECT 1 FROM dataset_versions WHERE id=$1 AND tenant_id=$2 AND dataset_id=$3)
+            ORDER BY created_at,id`, run.DatasetVersionID, run.TenantID, run.DatasetID)
 	} else {
-		if err := tx.SelectContext(ctx, &items, `
-			SELECT id, input
-			FROM dataset_items
-			WHERE dataset_id = $1 AND tenant_id = $2 AND status = 'active'
-		`, run.DatasetID, run.TenantID); err != nil {
-			return err
-		}
+		err = tx.SelectContext(ctx, &items, `SELECT id,`+fields+` FROM dataset_items
+            WHERE dataset_id=$1 AND tenant_id=$2 AND status='active' ORDER BY created_at,id`, run.DatasetID, run.TenantID)
 	}
-
+	if err != nil {
+		return err
+	}
+	if len(items) == 0 {
+		return invalidEvaluation("this dataset has no active examples")
+	}
 	now := time.Now()
 	for _, item := range items {
 		var canonicalParam interface{}
@@ -483,10 +580,10 @@ func (r *Runner) ensureRunItems(ctx context.Context, run evalRunRow) error {
 		_, err = tx.ExecContext(ctx, `
 			INSERT INTO eval_run_items (
 				id, eval_run_id, dataset_item_id, tenant_id, status,
-				input_canonical, input_hash, created_at, updated_at
-			) VALUES ($1, $2, $3, $4, 'pending', $5::jsonb, $6, $7, $8)
+				input_canonical, input_hash, created_at, updated_at, sample
+			) VALUES ($1, $2, $3, $4, 'pending', $5::jsonb, $6, $7, $8,$9::jsonb)
 			ON CONFLICT (eval_run_id, dataset_item_id) DO NOTHING
-		`, uuid.New().String(), run.ID, item.ID, run.TenantID, canonicalParam, hashParam, now, now)
+		`, uuid.New().String(), run.ID, item.ID, run.TenantID, canonicalParam, hashParam, now, now, item.Sample)
 		if err != nil {
 			return err
 		}
@@ -505,43 +602,21 @@ func (r *Runner) ensureRunItems(ctx context.Context, run evalRunRow) error {
 
 func (r *Runner) listPendingItems(ctx context.Context, run evalRunRow) ([]pendingItemRow, error) {
 	var items []pendingItemRow
-	if run.DatasetVersionID != "" {
-		err := r.db.SelectContext(ctx, &items, `
-			SELECT
-				eri.id,
-				eri.dataset_item_id,
-				dvi.input,
-				dvi.expected_output,
-				dvi.source_trace_id,
-				dvi.source_observation_id,
-				dvi.metadata
-			FROM eval_run_items eri
-			JOIN dataset_version_items dvi
-				ON COALESCE(dvi.source_dataset_item_id, dvi.id) = eri.dataset_item_id
-				AND dvi.dataset_version_id = $2
-				AND dvi.tenant_id = $3
-			WHERE eri.eval_run_id = $1 AND eri.tenant_id = $3 AND eri.status = 'pending'
-			ORDER BY eri.created_at ASC
-			LIMIT 25
-		`, run.ID, run.DatasetVersionID, run.TenantID)
-		return items, err
-	}
-
+	// Rows that predate snapshots resolve their original pinned version
+	// before falling back to the live dataset.
 	err := r.db.SelectContext(ctx, &items, `
-		SELECT
-			eri.id,
-			eri.dataset_item_id,
-			di.input,
-			di.expected_output,
-			di.source_trace_id,
-			di.source_observation_id,
-			di.metadata
-		FROM eval_run_items eri
-		JOIN dataset_items di ON di.id = eri.dataset_item_id
-		WHERE eri.eval_run_id = $1 AND eri.tenant_id = $2 AND eri.status = 'pending'
-		ORDER BY eri.created_at ASC
-		LIMIT 25
-	`, run.ID, run.TenantID)
+        SELECT eri.id,eri.dataset_item_id,
+            COALESCE(eri.sample->'input',v.input,di.input) AS input,
+            COALESCE(eri.sample->'expected_output',v.expected_output,di.expected_output) AS expected_output,
+            COALESCE(eri.sample->'metadata',v.metadata,di.metadata) AS metadata,
+            COALESCE(eri.sample->>'source_trace_id',v.source_trace_id,di.source_trace_id,'') AS source_trace_id,
+            COALESCE(eri.sample->>'source_observation_id',v.source_observation_id,di.source_observation_id,'') AS source_observation_id
+        FROM eval_run_items eri
+        LEFT JOIN dataset_items di ON di.id=eri.dataset_item_id AND di.tenant_id=eri.tenant_id AND eri.sample IS NULL
+        LEFT JOIN dataset_version_items v ON v.source_dataset_item_id=eri.dataset_item_id AND v.dataset_version_id=$3
+            AND v.tenant_id=eri.tenant_id AND eri.sample IS NULL
+        WHERE eri.eval_run_id=$1 AND eri.tenant_id=$2 AND eri.status='pending'
+        ORDER BY eri.created_at,eri.id LIMIT 25`, run.ID, run.TenantID, run.DatasetVersionID)
 	return items, err
 }
 
@@ -557,139 +632,51 @@ func (r *Runner) processItem(ctx context.Context, run evalRunRow, item pendingIt
 	// it processes was selected with run.TenantID known.
 	startRes, err := r.db.ExecContext(ctx, `
 		UPDATE eval_run_items SET status = 'running', updated_at = NOW()
-		WHERE id = $1 AND tenant_id = $2 AND status = 'pending'
-	`, item.ID, run.TenantID)
+		WHERE id = $1 AND tenant_id = $2 AND status = 'pending' AND eval_run_id=$3
+        AND EXISTS (SELECT 1 FROM eval_runs WHERE id=$3 AND tenant_id=$2 AND lease_epoch=$4 AND status='running')
+    `, item.ID, run.TenantID, run.ID, leaseEpoch)
 	if err != nil {
 		return err
 	}
 	if rows, err := startRes.RowsAffected(); err != nil {
 		return err
 	} else if rows != 1 {
-		return nil
+		return errEvalRunLeaseLost
 	}
 
-	var (
-		output             interface{}
-		traceID            string
-		latencyMs          int64
-		cost               float64
-		tokenUsage         = map[string]interface{}{}
-		scores             = map[string]interface{}{}
-		errMsg             string
-		status             = "completed"
-		fromExpectedOutput bool
-	)
-
-	if run.EvalTargetType == "model" {
-		modelOutput, modelUsage, modelLatencyMs, modelErr := r.runModelEval(ctx, run, item)
-		if modelErr != nil {
-			errMsg = modelErr.Error()
-			status = "failed"
-		} else {
-			output = modelOutput
-			tokenUsage = modelUsage
-			latencyMs = modelLatencyMs
-		}
-	} else if item.SourceTraceID != "" && r.chConn != nil {
-		traceID = item.SourceTraceID
-		trace, traceErr := r.getTrace(ctx, traceID)
-		if traceErr != nil {
-			traceID = ""
-		} else {
-			if trace.TraceOutput != "" {
-				if parsed, parseErr := parseJSON(trace.TraceOutput); parseErr == nil {
-					output = parsed
-				} else {
-					output = map[string]interface{}{"raw": trace.TraceOutput}
-				}
-			} else {
-				traceID = ""
-			}
-			latencyMs = trace.TotalDuration / int64(time.Millisecond)
-			cost = trace.TotalCost
-		}
+	var output any
+	var latencyMs int64
+	var errMsg string
+	tokenUsage := map[string]any{}
+	scores := map[string]any{}
+	status := "completed"
+	if run.EvalTargetType != "model" {
+		return invalidEvaluation("unsupported target")
 	}
-
-	if status != "failed" && output == nil && len(item.ExpectedOutput) > 0 {
-		if parsed, parseErr := parseJSONBytes(item.ExpectedOutput); parseErr == nil {
-			if m, ok := parsed.(map[string]interface{}); !ok || len(m) > 0 {
-				output = parsed
-				fromExpectedOutput = true
-				if errMsg == "" && traceID == "" && item.SourceTraceID != "" {
-					errMsg = "trace not found; used dataset expected_output"
+	var correlationID string
+	var cost float64
+	output, tokenUsage, latencyMs, correlationID, cost, err = r.runModelEval(ctx, run, item)
+	if err != nil {
+		status, errMsg = "failed", err.Error()
+	} else if output == nil {
+		status, errMsg = "failed", "The model did not return a message."
+	} else if len(run.Scorers) > 0 {
+		in := ScoreInput{Input: parseJSONBytesNoErr(item.Input), Output: output, ExpectedOutput: parseJSONBytesNoErr(item.ExpectedOutput), Metadata: parseJSONBytesNoErr(item.Metadata)}
+		if r.retriever != nil {
+			if cfg := parseRetrievalConfig(run.EvalConfig); cfg.Enabled {
+				in.RetrievedContext, err = r.retriever.Retrieve(ctx, item, cfg)
+				if err != nil {
+					status, errMsg = "failed", "Could not retrieve scoring context."
 				}
 			}
 		}
-	}
-
-	if status != "failed" && output == nil && len(item.Input) > 0 {
-		if parsed, parseErr := parseJSONBytes(item.Input); parseErr == nil {
-			if m, ok := parsed.(map[string]interface{}); !ok || len(m) > 0 {
-				output = parsed
-				if errMsg == "" && traceID == "" && item.SourceTraceID != "" {
-					errMsg = "trace not found; used dataset input"
+		if status == "completed" {
+			scores = r.ScoreOutput(ctx, run.TenantID, evalRunSandboxNamespace(run.ID, leaseEpoch), in, run.Scorers)
+			for _, cfg := range run.Scorers {
+				if _, ok := scores[cfg.Name]; !ok {
+					status, errMsg = "failed", fmt.Sprintf("%s could not score this example.", cfg.Name)
+					break
 				}
-			}
-		}
-	}
-
-	if output == nil {
-		if errMsg == "" {
-			if item.SourceTraceID != "" {
-				errMsg = "trace not found and no dataset output available"
-			} else {
-				errMsg = "no output available for evaluation"
-			}
-		}
-		status = "failed"
-	}
-
-	if output != nil && len(item.ExpectedOutput) > 0 && !fromExpectedOutput {
-		expected, _ := parseJSONBytes(item.ExpectedOutput)
-		matched := reflect.DeepEqual(output, expected)
-		matched = matchContentField(matched, output, expected)
-		scores["exact_match"] = matched
-	}
-
-	// Run scorers if configured
-	if len(run.ScorerConfigIDs) > 0 && status != "failed" {
-		configs, loadErr := r.loadScoreConfigs(ctx, run.TenantID, run.ScorerConfigIDs)
-		if loadErr != nil {
-			logger.WithError(loadErr).Warn("eval_runner: failed to load score configs")
-		} else {
-			var parsedInput interface{}
-			if len(item.Input) > 0 {
-				parsedInput, _ = parseJSONBytes(item.Input)
-			}
-			var parsedExpected interface{}
-			if len(item.ExpectedOutput) > 0 {
-				parsedExpected, _ = parseJSONBytes(item.ExpectedOutput)
-			}
-			var parsedMeta interface{}
-			if len(item.Metadata) > 0 {
-				parsedMeta, _ = parseJSONBytes(item.Metadata)
-			}
-
-			// Retrieve RAG context if configured
-			var retrievedContext string
-			if r.retriever != nil {
-				retrievalCfg := parseRetrievalConfig(run.EvalConfig)
-				if retrievalCfg.Enabled {
-					retrievedContext, _ = r.retriever.Retrieve(ctx, item, retrievalCfg)
-				}
-			}
-
-			// Shared scorer dispatch (see score_output.go). The namespace scopes
-			// any sandbox execution by run and lease epoch.
-			scoreResults := r.ScoreOutput(ctx, run.TenantID, evalRunSandboxNamespace(run.ID, leaseEpoch), ScoreInput{
-				Input:            parsedInput,
-				Output:           output,
-				ExpectedOutput:   parsedExpected,
-				Metadata:         parsedMeta,
-				RetrievedContext: retrievedContext,
-			}, configs)
-			for k, v := range scoreResults {
-				scores[k] = v
 			}
 		}
 	}
@@ -699,14 +686,14 @@ func (r *Runner) processItem(ctx context.Context, run evalRunRow, item pendingIt
 	scoresJSON, _ := json.Marshal(scores)
 
 	return r.writeItemResult(ctx, run, item.ID, leaseEpoch, evalItemResult{
-		status:     status,
-		outputJSON: outputJSON,
-		traceID:    traceID,
-		latencyMs:  latencyMs,
-		cost:       cost,
-		tokenJSON:  tokenJSON,
-		errMsg:     errMsg,
-		scoresJSON: scoresJSON,
+		status:        status,
+		outputJSON:    outputJSON,
+		correlationID: correlationID,
+		latencyMs:     latencyMs,
+		cost:          cost,
+		tokenJSON:     tokenJSON,
+		errMsg:        errMsg,
+		scoresJSON:    scoresJSON,
 	})
 }
 
@@ -715,14 +702,15 @@ func evalRunSandboxNamespace(runID string, leaseEpoch int64) string {
 }
 
 type evalItemResult struct {
-	status     string
-	outputJSON []byte
-	traceID    string
-	latencyMs  int64
-	cost       float64
-	tokenJSON  []byte
-	errMsg     string
-	scoresJSON []byte
+	status        string
+	outputJSON    []byte
+	correlationID string
+	traceID       string
+	latencyMs     int64
+	cost          float64
+	tokenJSON     []byte
+	errMsg        string
+	scoresJSON    []byte
 }
 
 func (r *Runner) writeItemResult(ctx context.Context, run evalRunRow, itemID string, leaseEpoch int64, result evalItemResult) error {
@@ -730,17 +718,28 @@ func (r *Runner) writeItemResult(ctx context.Context, run evalRunRow, itemID str
 	if retention.Enabled(ctx) {
 		return retention.ErrContentPersistence
 	}
+	// Lock the live attempt before its item. A stop/retry either sees the
+	// answer and its increment together, or fences both out. Finalization
+	// computes full score distributions just once, not every 25 examples.
 	writeRes, err := r.db.ExecContext(ctx, `
-		UPDATE eval_run_items
-		SET status = $2, output = $3, trace_id = $4, latency_ms = $5, cost = $6,
-			token_usage = $7, error = $8, scores = $9, updated_at = NOW()
-		WHERE id = $1 AND tenant_id = $10
-			AND EXISTS (
-				SELECT 1
-				FROM eval_runs
-				WHERE id = $11 AND lease_epoch = $12
-			)
-	`, itemID, result.status, result.outputJSON, result.traceID, result.latencyMs, result.cost, result.tokenJSON, result.errMsg, result.scoresJSON, run.TenantID, run.ID, leaseEpoch)
+		WITH owner AS (
+			SELECT id FROM eval_runs
+			WHERE id=$11 AND tenant_id=$10 AND lease_epoch=$12 AND status='running'
+			FOR UPDATE
+		), finished AS (
+			UPDATE eval_run_items i
+			SET status=$2, output=$3, trace_id=$4, latency_ms=$5, cost=$6,
+				token_usage=$7, error=$8, scores=$9, updated_at=NOW(), correlation_id=$13
+			FROM owner
+			WHERE i.id=$1 AND i.tenant_id=$10 AND i.eval_run_id=owner.id AND i.status='running'
+			RETURNING i.eval_run_id, i.status
+		)
+		UPDATE eval_runs r
+		SET completed_items = r.completed_items + (f.status='completed')::int,
+			failed_items = r.failed_items + (f.status='failed')::int, updated_at=NOW()
+		FROM finished f
+		WHERE r.id=f.eval_run_id AND r.tenant_id=$10 AND r.lease_epoch=$12 AND r.status='running'
+	`, itemID, result.status, result.outputJSON, result.traceID, result.latencyMs, result.cost, result.tokenJSON, result.errMsg, result.scoresJSON, run.TenantID, run.ID, leaseEpoch, result.correlationID)
 	if err != nil {
 		return err
 	}
@@ -752,10 +751,10 @@ func (r *Runner) writeItemResult(ctx context.Context, run evalRunRow, itemID str
 	return nil
 }
 
-func (r *Runner) runModelEval(ctx context.Context, run evalRunRow, item pendingItemRow) (interface{}, map[string]interface{}, int64, error) {
+func (r *Runner) runModelEval(ctx context.Context, run evalRunRow, item pendingItemRow) (interface{}, map[string]interface{}, int64, string, float64, error) {
 	input, err := parseJSONBytes(item.Input)
 	if err != nil {
-		return nil, nil, 0, fmt.Errorf("failed to parse input: %w", err)
+		return nil, nil, 0, "", 0, fmt.Errorf("failed to parse input: %w", err)
 	}
 
 	model := run.EvalTargetID
@@ -776,7 +775,7 @@ func (r *Runner) runModelEval(ctx context.Context, run evalRunRow, item pendingI
 		}
 	}
 	if model == "" {
-		return nil, nil, 0, fmt.Errorf("model target not specified")
+		return nil, nil, 0, "", 0, fmt.Errorf("model target not specified")
 	}
 
 	cfg := parseEvalConfig(run.EvalConfig)
@@ -801,84 +800,27 @@ func (r *Runner) runModelEval(ctx context.Context, run evalRunRow, item pendingI
 		reqPayload = buildChatRequest(input, model)
 	}
 	if reqPayload == nil {
-		return nil, nil, 0, fmt.Errorf("unable to build chat request from dataset input")
+		return nil, nil, 0, "", 0, fmt.Errorf("unable to build chat request from dataset input")
 	}
 
 	// Ensure non-streaming so we get a single JSON response
 	reqPayload["stream"] = false
 
-	if cfg != nil {
-		mergeEvalConfig(reqPayload, cfg)
+	for key, value := range modelOptions(cfg) {
+		reqPayload[key] = value
 	}
 
-	body, _ := json.Marshal(reqPayload)
-	url := evalRunnerGatewayURL()
-
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url+"/v1/chat/completions", bytes.NewReader(body))
+	// Every run on this dataset shares one session in Observability.
+	result, err := callGateway(ctx, run.TenantID, run.DatasetID, reqPayload, 90*time.Second)
 	if err != nil {
-		return nil, nil, 0, fmt.Errorf("failed to build request: %w", err)
+		return nil, nil, result.latencyMS, result.correlationID, 0, err
 	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	if key := os.Getenv("MF_EVAL_RUNNER_API_KEY"); key != "" {
-		httpReq.Header.Set("x-evs-api-key", key)
-		httpReq.Header.Set("x-mf-api-key", key) // legacy alias (rolling-deploy safe)
-	} else {
-		// Internal service-to-service call — bypass gateway auth via same-origin indicator.
-		// The HTTP middleware accepts this and marks the request as TenantAuthenticated;
-		// the gRPC-gateway also forwards it so the Connect interceptor can accept it.
-		internalauth.SetHeader(httpReq.Header)
+	cost := result.estimatedUSD
+	if cost == 0 {
+		// Remote gateways and older servers may only report token counts.
+		cost = responseCost(result.data, metrics.CalculateCostWithCacheTokens)
 	}
-	// Always pass the run's tenant_id so the gateway's provider-config /
-	// metrics path resolves to the correct tenant. Without this, the
-	// downstream tenant-scoped lookups all hit "tenant context missing"
-	// even though the request authenticates fine. Honored by the HTTP
-	// api_key_interceptor only when paired with same-origin or a valid
-	// API key, so this header alone isn't a tenant-spoof vector.
-	if run.TenantID != "" {
-		httpReq.Header.Set("x-tenant-id", run.TenantID)
-	}
-	// Group every trace produced by this eval under the experiment (its
-	// dataset), so all runs over the same dataset share one session in the
-	// observability Sessions view. Honored by the gateway's caller-supplied
-	// session override (extractSessionID reads x-session-id).
-	if run.DatasetID != "" {
-		httpReq.Header.Set("x-session-id", run.DatasetID)
-	}
-
-	client := &http.Client{Timeout: 90 * time.Second}
-	start := time.Now()
-	resp, err := client.Do(httpReq)
-	if err != nil {
-		return nil, nil, 0, fmt.Errorf("model request failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	respBody, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, nil, 0, fmt.Errorf("model request failed: %s", string(respBody))
-	}
-
-	var respMap map[string]interface{}
-	if err := json.Unmarshal(respBody, &respMap); err != nil {
-		return nil, nil, 0, fmt.Errorf("failed to parse model response: %w", err)
-	}
-
-	output := extractChatOutput(respMap)
-	usage := extractTokenUsage(respMap)
-	latencyMs := time.Since(start).Milliseconds()
-	return output, usage, latencyMs, nil
-}
-
-// GatewayURL is the base URL eval code uses to call this gateway's own
-// OpenAI-compatible API. Callers outside the runner (scorer generation) use
-// it too, so every self-call honours the same override and default port.
-func GatewayURL() string { return evalRunnerGatewayURL() }
-
-func evalRunnerGatewayURL() string {
-	if v := os.Getenv("MF_EVAL_RUNNER_GATEWAY_URL"); v != "" {
-		return v
-	}
-	return "http://localhost:8089"
+	return evaluations.CompletionMessage(result.data), extractTokenUsage(result.data), result.latencyMS, result.correlationID, cost, nil
 }
 
 func buildChatRequest(input interface{}, model string) map[string]interface{} {
@@ -906,8 +848,11 @@ func buildChatRequest(input interface{}, model string) map[string]interface{} {
 				},
 			}
 		}
-		if msgs, ok := v["input"]; ok {
-			return map[string]interface{}{"model": model, "messages": msgs}
+		if msgs, ok := v["input"].([]any); ok {
+			return map[string]any{"model": model, "messages": msgs}
+		}
+		if text, ok := v["input"].(string); ok {
+			return buildChatRequest(text, model)
 		}
 		if text, ok := v["text"]; ok {
 			return map[string]interface{}{
@@ -951,20 +896,6 @@ func buildChatRequest(input interface{}, model string) map[string]interface{} {
 	return nil
 }
 
-func extractChatOutput(resp map[string]interface{}) interface{} {
-	if choices, ok := resp["choices"].([]interface{}); ok && len(choices) > 0 {
-		if choice, ok := choices[0].(map[string]interface{}); ok {
-			if msg, ok := choice["message"].(map[string]interface{}); ok {
-				return msg
-			}
-			if text, ok := choice["text"]; ok {
-				return map[string]interface{}{"role": "assistant", "content": text}
-			}
-		}
-	}
-	return resp
-}
-
 func extractTokenUsage(resp map[string]interface{}) map[string]interface{} {
 	if usage, ok := resp["usage"].(map[string]interface{}); ok {
 		return usage
@@ -983,21 +914,6 @@ func parseEvalConfig(raw []byte) map[string]interface{} {
 	return out
 }
 
-func mergeEvalConfig(dst map[string]interface{}, cfg map[string]interface{}) {
-	for k, v := range cfg {
-		// Skip keys that are not gateway chat-completion params: the model is
-		// applied separately, and prompt_messages/templating/messages are
-		// prompt-template inputs consumed by renderPromptTemplate above.
-		switch k {
-		case "model", "prompt_messages", "templating", "messages":
-			continue
-		}
-		if _, exists := dst[k]; !exists {
-			dst[k] = v
-		}
-	}
-}
-
 // extractPromptMessages returns the eval config's prompt template messages, or
 // nil if none are configured.
 func extractPromptMessages(cfg map[string]interface{}) []interface{} {
@@ -1010,7 +926,7 @@ func extractPromptMessages(cfg map[string]interface{}) []interface{} {
 	return nil
 }
 
-var promptVarRe = regexp.MustCompile(`\{\{\s*(input|expected)\s*\}\}`)
+var promptVarRe = regexp.MustCompile(`\{\{\s*(input|expected|context|input\.[a-zA-Z0-9_.-]+)\s*\}\}`)
 
 // renderPromptTemplate substitutes {{input}}/{{expected}} into each template
 // message's content and returns chat-completion messages. Mirrors the
@@ -1032,10 +948,22 @@ func renderPromptTemplate(msgs []interface{}, input, expected interface{}, engin
 		content, _ := mm["content"].(string)
 		if engine != "none" {
 			content = promptVarRe.ReplaceAllStringFunc(content, func(tok string) string {
-				if strings.Contains(tok, "expected") {
+				name := strings.TrimSpace(tok[2 : len(tok)-2])
+				switch name {
+				case "expected":
 					return expStr
+				case "input":
+					return inStr
 				}
-				return inStr
+				value := input
+				for _, field := range strings.Split(strings.TrimPrefix(name, "input."), ".") {
+					obj, ok := value.(map[string]any)
+					if !ok {
+						return ""
+					}
+					value = obj[field]
+				}
+				return templateText(value)
 			})
 		}
 		out = append(out, map[string]interface{}{"role": role, "content": content})
@@ -1057,8 +985,13 @@ func templateText(v interface{}) string {
 	case bool:
 		return strconv.FormatBool(t)
 	case map[string]interface{}:
-		for _, k := range []string{"input", "value", "text", "output", "expected", "expected_output"} {
+		for _, k := range []string{"input", "value", "text", "output", "expected", "expected_output", "content", "prompt"} {
 			if val, ok := t[k]; ok {
+				if k == "content" {
+					if text, ok := contentText(val); ok {
+						return text
+					}
+				}
 				return templateText(val)
 			}
 		}
@@ -1086,30 +1019,7 @@ func parseJSONBytesNoErr(raw []byte) interface{} {
 	return out
 }
 
-func matchContentField(current bool, output interface{}, expected interface{}) bool {
-	if current {
-		return true
-	}
-	outMap, ok := output.(map[string]interface{})
-	if !ok {
-		return false
-	}
-	expMap, ok := expected.(map[string]interface{})
-	if !ok {
-		return false
-	}
-	oc, ok := outMap["content"]
-	if !ok {
-		return false
-	}
-	ec, ok := expMap["content"]
-	if !ok {
-		return false
-	}
-	return reflect.DeepEqual(oc, ec)
-}
-
-func (r *Runner) updateRunStats(ctx context.Context, runID, tenantID string) error {
+func (r *Runner) updateRunStats(ctx context.Context, runID, tenantID string, leaseEpoch int64) error {
 	var total, completed, failed int
 	err := r.db.QueryRowContext(ctx, `
 		SELECT
@@ -1123,21 +1033,28 @@ func (r *Runner) updateRunStats(ctx context.Context, runID, tenantID string) err
 		return err
 	}
 
-	scoreSummary, err := r.buildScoreSummary(ctx, runID, completed)
+	scoreSummary, err := r.buildScoreSummary(ctx, runID, tenantID, completed)
 	if err != nil {
 		return err
 	}
 
-	_, err = r.db.ExecContext(ctx, `
+	res, err := r.db.ExecContext(ctx, `
 		UPDATE eval_runs
 		SET total_items = $2, completed_items = $3, failed_items = $4,
 			score_summary = $5, updated_at = NOW()
-		WHERE id = $1 AND tenant_id = $6
-	`, runID, total, completed, failed, scoreSummary, tenantID)
+		WHERE id = $1 AND tenant_id = $6 AND lease_epoch=$7 AND status='running'
+	`, runID, total, completed, failed, scoreSummary, tenantID, leaseEpoch)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err == nil && n != 1 {
+		return errEvalRunLeaseLost
+	}
 	return err
 }
 
-func (r *Runner) finalizeRun(ctx context.Context, runID, tenantID string, leaseEpoch int64) error {
+func (r *Runner) finalizeRun(ctx context.Context, runID, tenantID string, leaseEpoch int64, scorers []ScoreConfig) error {
 	var pending int
 	if err := r.db.GetContext(ctx, &pending, `
 		SELECT COUNT(*) FROM eval_run_items
@@ -1146,9 +1063,12 @@ func (r *Runner) finalizeRun(ctx context.Context, runID, tenantID string, leaseE
 		return err
 	}
 	if pending > 0 {
-		return nil
+		return fmt.Errorf("incomplete evaluation items remain")
 	}
 
+	if err := r.updateRunStats(ctx, runID, tenantID, leaseEpoch); err != nil {
+		return err
+	}
 	var failed int
 	if err := r.db.GetContext(ctx, &failed, `
 		SELECT COUNT(*) FROM eval_run_items
@@ -1164,8 +1084,9 @@ func (r *Runner) finalizeRun(ctx context.Context, runID, tenantID string, leaseE
 
 	res, err := r.db.ExecContext(ctx, `
 		UPDATE eval_runs
-		SET status = $2,
-			completed_at = NOW(),
+		SET status = $2::varchar,
+            failure_reason=CASE WHEN $2::varchar='failed' THEN 'Some examples failed. Open the failed rows for details.' ELSE '' END,
+            completed_at = NOW(),
 			lease_owner = NULL,
 			lease_expires_at = NULL,
 			updated_at = NOW()
@@ -1187,26 +1108,24 @@ func (r *Runner) finalizeRun(ctx context.Context, runID, tenantID string, leaseE
 
 	// Clean up sandboxes for this run after this caller wins the terminal
 	// transition; stale finalizers must not reap the current owner's sandboxes.
-	if r.sandboxScorer != nil {
-		r.sandboxScorer.DestroyRunSandboxes(ctx, runID)
-	}
+	r.cleanupScorers(ctx, runID, scorers)
 
 	// Run regression detection against baseline (best-effort, don't fail the run)
 	if finalStatus == "completed" {
-		if regResult, regErr := CheckRegression(ctx, r.db, runID); regErr != nil {
+		if regResult, regErr := CheckRegression(ctx, r.db, tenantID, runID); regErr != nil {
 			logger.WithError(regErr).Warn("regression check failed for run ", runID)
 		} else if regResult != nil {
-			if storeErr := StoreRegressionResult(ctx, r.db, runID, regResult); storeErr != nil {
+			if storeErr := StoreRegressionResult(ctx, r.db, tenantID, runID, leaseEpoch, regResult); storeErr != nil {
 				logger.WithError(storeErr).Warn("failed to store regression result for run ", runID)
+				return nil
 			}
 			if regResult.HasRegression {
 				logger.Warn("regression detected in eval run ", runID, " vs baseline ", regResult.BaselineRunID)
-				if r.regNotifier != nil {
-					// Fetch tenant ID for the alert
-					var tenantID string
-					if tErr := r.db.GetContext(ctx, &tenantID, `SELECT tenant_id FROM eval_runs WHERE id = $1`, runID); tErr == nil {
-						r.regNotifier.NotifyRegression(ctx, tenantID, runID, regResult)
-					}
+				r.depsMu.RLock()
+				notifier := r.regNotifier
+				r.depsMu.RUnlock()
+				if notifier != nil {
+					notifier.NotifyRegression(ctx, tenantID, runID, regResult)
 				}
 			}
 		}
@@ -1215,93 +1134,44 @@ func (r *Runner) finalizeRun(ctx context.Context, runID, tenantID string, leaseE
 	return nil
 }
 
-func (r *Runner) getTrace(ctx context.Context, traceID string) (*query.TraceReadModel, error) {
-	if r.chConn == nil {
-		return nil, fmt.Errorf("clickhouse unavailable")
-	}
-	handler := traceshandler.NewGetTraceHandler(r.chConn)
-	q := traceshandler.NewGetTraceQuery(traceID, "", "")
-	res, err := handler.Handle(ctx, q)
-	if err != nil {
-		return nil, err
-	}
-	trace, ok := res.(*query.TraceReadModel)
-	if !ok || trace == nil {
-		return nil, fmt.Errorf("trace not found")
-	}
-	return trace, nil
-}
-
-type scoreSummaryRow struct {
-	Key      string  `db:"key"`
-	AvgScore float64 `db:"avg_score"`
-	MinScore float64 `db:"min_score"`
-	MaxScore float64 `db:"max_score"`
-	Count    int     `db:"count"`
-}
-
-func (r *Runner) buildScoreSummary(ctx context.Context, runID string, completed int) ([]byte, error) {
+// Numeric scores include boolean pass rates. Keep label counts separate:
+// missing data, mixed types and a grade of zero must never be conflated.
+// Bound the size of the distribution copied into every run history response.
+func (r *Runner) buildScoreSummary(ctx context.Context, runID, tenantID string, completed int) ([]byte, error) {
 	if completed == 0 {
 		return []byte("{}"), nil
 	}
-
-	var rows []scoreSummaryRow
-	err := r.db.SelectContext(ctx, &rows, `
-		SELECT
-			s.key,
-			AVG(
-				CASE
-					WHEN s.value::text = 'true' THEN 1.0
-					WHEN s.value::text = 'false' THEN 0.0
-					ELSE (s.value#>>'{}')::float
-				END
-			) AS avg_score,
-			MIN(
-				CASE
-					WHEN s.value::text = 'true' THEN 1.0
-					WHEN s.value::text = 'false' THEN 0.0
-					ELSE (s.value#>>'{}')::float
-				END
-			) AS min_score,
-			MAX(
-				CASE
-					WHEN s.value::text = 'true' THEN 1.0
-					WHEN s.value::text = 'false' THEN 0.0
-					ELSE (s.value#>>'{}')::float
-				END
-			) AS max_score,
-			COUNT(*) AS count
-		FROM eval_run_items,
-			jsonb_each(scores) AS s(key, value)
-		WHERE eval_run_id = $1
-			AND status = 'completed'
-			AND s.key NOT LIKE '%\_error'
-			AND s.key NOT LIKE '%\_reason'
-		GROUP BY s.key
-	`, runID)
-	if err != nil {
-		return nil, err
-	}
-
-	if len(rows) == 0 {
-		return []byte("{}"), nil
-	}
-
-	scores := make([]map[string]interface{}, 0, len(rows))
-	for _, row := range rows {
-		scores = append(scores, map[string]interface{}{
-			"name":     row.Key,
-			"avgScore": row.AvgScore,
-			"minScore": row.MinScore,
-			"maxScore": row.MaxScore,
-			"count":    row.Count,
-		})
-	}
-
-	payload := map[string]interface{}{
-		"scores": scores,
-	}
-	return json.Marshal(payload)
+	var summary []byte
+	err := r.db.GetContext(ctx, &summary, `
+WITH scored AS (
+    SELECT s.key,
+      CASE jsonb_typeof(s.value)
+        WHEN 'boolean' THEN CASE WHEN s.value='true'::jsonb THEN 1.0 ELSE 0.0 END
+        WHEN 'number' THEN (s.value#>>'{}')::float8
+      END AS numeric_value,
+      CASE WHEN jsonb_typeof(s.value)='string' THEN s.value#>>'{}' END AS label
+    FROM eval_run_items i CROSS JOIN LATERAL jsonb_each(i.scores) AS s(key,value)
+    WHERE i.eval_run_id=$1 AND i.tenant_id=$2 AND i.status='completed'
+      AND jsonb_typeof(s.value) IN ('number','boolean','string')
+      AND s.key NOT LIKE '%\_error' AND s.key NOT LIKE '%\_reason'
+), stats AS (
+    SELECT key,count(*) AS n, count(numeric_value) AS measured,
+           avg(numeric_value) AS mean,min(numeric_value) AS low,max(numeric_value) AS high
+    FROM scored GROUP BY key
+), labels AS (
+    SELECT key,label,count(*) AS n,row_number() OVER (PARTITION BY key ORDER BY count(*) DESC,label) AS rank
+    FROM scored WHERE label IS NOT NULL GROUP BY key,label
+), distribution AS (
+    SELECT key,jsonb_agg(jsonb_build_object('label',left(label,120),'count',n) ORDER BY rank) AS buckets
+    FROM labels WHERE rank<=8 GROUP BY key
+)
+SELECT CASE WHEN count(*)=0 THEN '{}'::jsonb ELSE jsonb_build_object('scores',jsonb_agg(
+    jsonb_build_object('name',s.key,'count',s.n) ||
+    CASE WHEN s.measured=s.n THEN jsonb_build_object('avgScore',s.mean,'minScore',s.low,'maxScore',s.high)
+         ELSE jsonb_build_object('labels',d.buckets) END
+    ORDER BY s.key)) END
+FROM stats s LEFT JOIN distribution d USING(key)`, runID, tenantID)
+	return summary, err
 }
 
 func parseJSON(raw string) (interface{}, error) {

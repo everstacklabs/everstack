@@ -1,3 +1,4 @@
+import { QueueStatus, type AnnotationQueue } from '@/server/annotations'
 import { RelativeTime } from '@everstack/admin-core'
 import { FeatureGatedError } from '@/components/ee/feature-gated-error'
 import { replayMask } from '@/lib/replay-privacy'
@@ -15,13 +16,16 @@ import { Button, toast } from '@everstack/ui/components'
 import { ui } from '@everstack/ui'
 import { SkelRows } from '@everstack/ui/rows'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
-import { Trash2, ListOrdered, Search as SearchIcon } from 'lucide-react'
+import { ListChecks, Search as SearchIcon, Trash2 } from 'lucide-react'
 import { usePermissions } from '@/hooks/auth'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { PageViews } from '@/components/layout/shell/page-views'
-import { PrimaryAction, ToolbarSearch } from '@/components/layout/shell/toolbar-controls'
+import {
+  PrimaryAction,
+  ToolbarSearch,
+} from '@/components/layout/shell/toolbar-controls'
 import { restorePageMemory, useRememberPage } from '@/lib/page-memory'
 
 const {
@@ -35,11 +39,14 @@ const {
   AlertDialogTitle,
 } = ui
 
-const QUEUE_VIEWS = ['all', 'pending', 'done'] as const
+const QUEUE_VIEWS = ['all', 'pending', 'done', 'paused', 'archived'] as const
 type QueueView = (typeof QUEUE_VIEWS)[number]
 
 const queuesSearchSchema = z.object({
-  view: z.enum(['pending', 'done']).optional().catch(undefined),
+  view: z
+    .enum(['pending', 'done', 'paused', 'archived'])
+    .optional()
+    .catch(undefined),
   search: z.string().optional().catch(undefined),
 })
 
@@ -49,16 +56,24 @@ const MEMORY_KEYS = ['view'] as const
 export const Route = createFileRoute('/evaluations/annotation-queues')({
   component: AnnotationQueuesPage,
   validateSearch: queuesSearchSchema,
-  beforeLoad: restorePageMemory('annotation-queues', MEMORY_KEYS, (s) => queuesSearchSchema.safeParse(s).success),
+  beforeLoad: restorePageMemory(
+    'annotation-queues',
+    MEMORY_KEYS,
+    (s) => queuesSearchSchema.safeParse(s).success,
+  ),
 })
 
 /**
  * A queue with items still to annotate needs review; one whose items are all
  * annotated is done. A queue with no items yet is neither, so only All lists it.
  */
-function queueState(queue: any): Exclude<QueueView, 'all'> | 'empty' {
-  if (Number(queue.itemsPending ?? 0) > 0) return 'pending'
-  return Number(queue.itemsCompleted ?? 0) > 0 ? 'done' : 'empty'
+function queueState(
+  queue: AnnotationQueue,
+): Exclude<QueueView, 'all'> | 'empty' {
+  if (queue.status === QueueStatus.PAUSED) return 'paused'
+  if (queue.status === QueueStatus.ARCHIVED) return 'archived'
+  if (queue.itemsPending + queue.itemsInProgress > 0) return 'pending'
+  return queue.itemsCompleted + queue.itemsSkipped > 0 ? 'done' : 'empty'
 }
 
 function AnnotationQueuesPage() {
@@ -104,7 +119,7 @@ function AnnotationQueuesPageContent() {
   const query = (search.search ?? '').trim().toLowerCase()
   const searched = useMemo(() => {
     if (!query) return allQueues
-    return allQueues.filter((queue: any) =>
+    return allQueues.filter((queue: AnnotationQueue) =>
       [
         queue.name,
         queue.description,
@@ -118,29 +133,35 @@ function AnnotationQueuesPageContent() {
         .includes(query),
     )
   }, [allQueues, query])
-  const filteredQueues = view === 'all' ? searched : searched.filter((q: any) => queueState(q) === view)
-  const viewCount = (v: Exclude<QueueView, 'all'>) => searched.filter((q: any) => queueState(q) === v).length
-  const newQueue = canCreate ? () => void navigate({ to: '/evaluations/annotation-queues/new' }) : undefined
+  const filteredQueues =
+    view === 'all'
+      ? searched
+      : searched.filter((q: AnnotationQueue) => queueState(q) === view)
+  const viewCount = (v: Exclude<QueueView, 'all'>) =>
+    searched.filter((q: AnnotationQueue) => queueState(q) === v).length
+  const newQueue = canCreate
+    ? () => void navigate({ to: '/evaluations/annotation-queues/new' })
+    : undefined
 
   const handleDelete = async () => {
     if (!deleteTarget) return
     try {
       await deleteMutation.mutateAsync(deleteTarget.id)
-      toast.success('Annotation queue deleted')
+      toast.success('Queue deleted')
       setDeleteTarget(null)
     } catch {
-      toast.error('Failed to delete annotation queue')
+      toast.error('Could not delete queue')
     }
   }
 
-  const columns: ColumnConfig<any>[] = useMemo(
+  const columns: ColumnConfig<AnnotationQueue>[] = useMemo(
     () => [
       {
         id: 'name',
         header: 'Name',
         width: 240,
         minWidth: 180,
-        render: (row: any) => (
+        render: (row: AnnotationQueue) => (
           <span className="truncate text-sm font-medium text-brand-main-50">
             {row.name}
           </span>
@@ -151,7 +172,7 @@ function AnnotationQueuesPageContent() {
         header: 'Description',
         width: 320,
         minWidth: 170,
-        render: (row: any) => (
+        render: (row: AnnotationQueue) => (
           <span className="truncate text-xs text-brand-main-400">
             {row.description || '-'}
           </span>
@@ -162,7 +183,7 @@ function AnnotationQueuesPageContent() {
         header: 'Scorers',
         width: 110,
         minWidth: 90,
-        render: (row: any) => (
+        render: (row: AnnotationQueue) => (
           <span className="text-xs tabular-nums text-brand-main-200">
             {(row.scoreConfigIds?.length ?? 0).toLocaleString()}
           </span>
@@ -173,13 +194,22 @@ function AnnotationQueuesPageContent() {
         header: 'Items',
         width: 220,
         minWidth: 170,
-        render: (row: any) => (
+        render: (row: AnnotationQueue) => (
           <div className="flex gap-1.5">
-            <span className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium ${Number(row.itemsPending ?? 0) > 0 ? 'bg-warning-surface-strong text-warning' : 'bg-[var(--es-hover)] text-brand-main-300'}`}>
-              {countLabel(row.itemsPending, 'pending')}
+            <span
+              className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium ${row.itemsPending + row.itemsInProgress > 0 ? 'bg-warning-surface-strong text-warning' : 'bg-[var(--es-hover)] text-brand-main-300'}`}
+            >
+              {row.status === QueueStatus.ACTIVE
+                ? countLabel(
+                    row.itemsPending + row.itemsInProgress,
+                    'to review',
+                  )
+                : row.status === QueueStatus.PAUSED
+                  ? 'Paused'
+                  : 'Archived'}
             </span>
             <span className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium bg-[var(--es-hover)] text-brand-main-300">
-              {countLabel(row.itemsCompleted, 'done')}
+              {countLabel(row.itemsCompleted + row.itemsSkipped, 'done')}
             </span>
           </div>
         ),
@@ -189,7 +219,7 @@ function AnnotationQueuesPageContent() {
         header: 'Created',
         width: 170,
         minWidth: 140,
-        render: (row: any) => (
+        render: (row: AnnotationQueue) => (
           <span className="truncate text-xs text-brand-main-100">
             <RelativeTime value={row.createdAt} />
           </span>
@@ -206,17 +236,32 @@ function AnnotationQueuesPageContent() {
           <PageViews<QueueView>
             label="Queue views"
             value={view}
-            onChange={(value) => update({ view: value === 'all' ? undefined : value })}
+            onChange={(value) =>
+              update({ view: value === 'all' ? undefined : value })
+            }
             tabs={[
               { key: 'all', label: 'All', count: searched.length },
-              { key: 'pending', label: 'To review', count: viewCount('pending') },
+              {
+                key: 'pending',
+                label: 'To review',
+                count: viewCount('pending'),
+              },
               { key: 'done', label: 'Done', count: viewCount('done') },
+              { key: 'paused', label: 'Paused', count: viewCount('paused') },
+              {
+                key: 'archived',
+                label: 'Archived',
+                count: viewCount('archived'),
+              },
             ]}
           />
         </PageToolbar>
       )}
       <PageTabsTrailing>
-        <div className="flex items-center gap-1.5 empty:hidden max-sm:gap-0.5" {...replayMask}>
+        <div
+          className="flex items-center gap-1.5 empty:hidden max-sm:gap-0.5"
+          {...replayMask}
+        >
           {(allQueues.length > 0 || !!search.search) && (
             <ToolbarSearch
               compact
@@ -226,27 +271,49 @@ function AnnotationQueuesPageContent() {
               onChange={(q) => update({ search: q || undefined })}
             />
           )}
-          {newQueue && <PrimaryAction compact label="New queue" className="h-7" onClick={newQueue} />}
+          {newQueue && (
+            <PrimaryAction
+              compact
+              label="New queue"
+              className="h-7"
+              onClick={newQueue}
+            />
+          )}
         </div>
       </PageTabsTrailing>
 
       {isLoading ? (
-        <SkelRows count={6} label="Loading annotation queues" lead="none" lines={1} meta trail="icon" flush className="es-rule-b" />
+        <SkelRows
+          count={6}
+          label="Loading annotation queues"
+          lead="none"
+          lines={1}
+          meta
+          trail="icon"
+          flush
+          className="es-rule-b"
+        />
       ) : error ? (
-        <FeatureGatedError featureKey={FeatureKey.EVALUATIONS} featureName="Annotation queues" error={error} onRetry={refetch} />
+        <FeatureGatedError
+          featureKey={FeatureKey.EVALUATIONS}
+          featureName="Annotation queues"
+          error={error}
+          onRetry={refetch}
+        />
       ) : allQueues.length === 0 ? (
-        <ListEmpty
-          icon={ListOrdered}
-          title="No annotation queues yet"
-        >
-          Queue trace or dataset items for human review, attach scorers, and turn the annotations into eval signal.
+        <ListEmpty icon={ListChecks} title="No review queues yet">
+          Create a queue with grading criteria, then add results from an eval or
+          a trace.
         </ListEmpty>
       ) : filteredQueues.length === 0 ? (
         <ListEmpty
           icon={SearchIcon}
           title="No queues match"
           action={
-            <Button variant="outline" onClick={() => update({ search: undefined, view: undefined })}>
+            <Button
+              variant="outline"
+              onClick={() => update({ search: undefined, view: undefined })}
+            >
               Clear search and view
             </Button>
           }
@@ -257,10 +324,10 @@ function AnnotationQueuesPageContent() {
           columns={columns}
           data={filteredQueues}
           enableResizing={true}
-          rowKey={(row: any) => row.id}
+          rowKey={(row: AnnotationQueue) => row.id}
           minTableWidth="100%"
           emptyMessage="No annotation queues match this search."
-          onRowClick={(row: any) =>
+          onRowClick={(row: AnnotationQueue) =>
             navigate({
               to: '/evaluations/annotation-queues/$queueId',
               params: { queueId: row.id },
@@ -271,7 +338,7 @@ function AnnotationQueuesPageContent() {
               label: 'Delete',
               icon: <Trash2 className="w-4 h-4" />,
               variant: 'destructive',
-              onClick: (row: any) => {
+              onClick: (row: AnnotationQueue) => {
                 setDeleteTarget({ id: row.id, name: row.name })
               },
             },

@@ -1,56 +1,41 @@
 package eval_runner
 
-import (
-	"testing"
-)
+import "testing"
 
-func TestParseScoreSummary(t *testing.T) {
-	tests := []struct {
-		name     string
-		input    []byte
-		expected map[string]float64
-	}{
-		{
-			name:     "empty",
-			input:    []byte("{}"),
-			expected: nil,
-		},
-		{
-			name:  "valid scores",
-			input: []byte(`{"scores":[{"name":"accuracy","avgScore":0.95,"minScore":0.8,"maxScore":1.0,"count":10},{"name":"latency","avgScore":0.7,"minScore":0.5,"maxScore":0.9,"count":10}]}`),
-			expected: map[string]float64{
-				"accuracy": 0.95,
-				"latency":  0.7,
-			},
-		},
-		{
-			name:     "nil input",
-			input:    nil,
-			expected: nil,
-		},
+func TestRegressionUsesPairedVerdictEvenWhenMeansDiffer(t *testing.T) {
+	cmp := &ComparisonResult{Overall: GradeInsufficientData, ScorerResults: []ScorerResult{{Name: "accuracy", BaselineMean: 1, CandidateMean: 0.5, MeanDiff: -0.5, Verdict: verdictInsufficient}}}
+	if r := regressionFromComparison("base", cmp); r.HasRegression || r.Scores[0].Regressed {
+		t.Fatal("a small sample must not trigger the old 5% gate")
 	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := parseScoreSummary(tt.input)
-			if tt.expected == nil {
-				if result != nil && len(result) > 0 {
-					t.Errorf("expected nil, got %v", result)
-				}
-				return
-			}
-			for k, v := range tt.expected {
-				if result[k] != v {
-					t.Errorf("score %s: expected %f, got %f", k, v, result[k])
-				}
-			}
-		})
+	cmp.Overall = GradeRegression
+	cmp.ScorerResults[0].Verdict = verdictRegression
+	if r := regressionFromComparison("base", cmp); !r.HasRegression || !r.Scores[0].Regressed || r.BaselineRunID != "base" {
+		t.Fatalf("lost regression: %+v", r)
+	}
+	cmp.Overall = GradeTradeoff
+	if r := regressionFromComparison("base", cmp); r.HasRegression || !r.Scores[0].Regressed {
+		t.Fatal("per-score changes must not override overall tradeoff")
 	}
 }
 
-func TestRegressionThreshold(t *testing.T) {
-	// A 5% drop should be detected
-	if RegressionThreshold != 0.05 {
-		t.Errorf("expected threshold 0.05, got %f", RegressionThreshold)
+func TestGatesRequireCompleteScores(t *testing.T) {
+	gates := []byte(`[{"minimum":0.8,"scorer_name":"Recall","scorer_config_id":"s"}]`)
+	summary := []byte(`{"scores":[{"name":"Recall","avgScore":0.8,"count":2}]}`)
+	for _, tc := range []struct {
+		status string
+		total  int32
+		pass   bool
+	}{{"completed", 2, true}, {"completed", 3, false}, {"failed", 2, false}, {"running", 2, false}, {"completed", 0, false}} {
+		results := GateResults(gates, summary, tc.total, tc.status)
+		if len(results) != 1 || results[0].Passed != tc.pass || (results[0].Actual != nil) != tc.pass {
+			t.Fatalf("%+v: %+v", tc, results)
+		}
+	}
+	if GateResults(gates, []byte("{}"), 1, "completed")[0].Passed {
+		t.Fatal("missing score passed")
+	}
+	partial := []byte(`{"scores":[{"name":"Recall","avgScore":0.8,"count":2},{"name":"Other","count":"missing"}]}`)
+	if result := GateResults(gates, partial, 2, "completed")[0]; result.Passed || result.Actual != nil {
+		t.Fatal("a partially decoded summary passed")
 	}
 }

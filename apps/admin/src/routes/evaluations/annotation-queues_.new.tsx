@@ -1,39 +1,21 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { FeatureKey } from '@/config/features'
-import { FeatureGateBanner } from '@/components/ee/feature-gate-banner'
+import { z } from 'zod'
 import { CreateAnnotationQueuePage } from '@/components/evaluations/create-annotation-queue-page'
-import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
+import { EvaluationsGate } from '@/components/evaluations/overview-controls'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 import { DetailHeading } from '@/components/layout/shell/toolbar-controls'
 
-export const Route = createFileRoute('/evaluations/annotation-queues_/new')({
-  component: NewAnnotationQueueRoute,
+export const Route=createFileRoute('/evaluations/annotation-queues_/new')({
+ validateSearch:z.object({example:z.string().optional(),trace:z.string().optional(),
+ comparison:z.string().optional(),scorer:z.string().optional(),rule:z.string().optional(),days:z.coerce.number().int().optional().catch(undefined)}),
+ component:NewQueue,
 })
 
-function NewAnnotationQueueRoute() {
-  const gate = useFeatureGate(FeatureKey.EVALUATIONS)
-
-  if (gate.isBlocked) {
-    return (
-      <FeatureGateBanner
-        featureName="Annotation Queues"
-        description="Human review queues for data labeling and quality assurance."
-        requiredTier="Pro"
-        upgradeUrl={gate.upgradeUrl}
-        isCE={gate.isCE}
-      />
-    )
-  }
-
-  return (
-    <>
-      {/* The page's one row: back to Queues. */}
-      <PageToolbar>
-        <div className="min-w-0 flex-1 basis-0">
-          <DetailHeading backTo="/evaluations/annotation-queues" backLabel="Queues" title="New queue" />
-        </div>
-      </PageToolbar>
-      <CreateAnnotationQueuePage />
-    </>
-  )
+function NewQueue(){
+ const search=Route.useSearch()
+ const selection=search.comparison?{comparisonId:search.comparison,scorerId:search.scorer}:search.rule&&search.scorer?{trafficRuleId:search.rule,scorerId:search.scorer,days:search.days??7}:undefined
+ return <EvaluationsGate>
+   <PageToolbar><DetailHeading backTo="/evaluations/annotation-queues" backLabel="Review" title="New queue"/></PageToolbar>
+   <CreateAnnotationQueuePage scorerId={search.scorer} selection={selection} exampleId={search.example} traceId={search.example?undefined:search.trace}/>
+ </EvaluationsGate>
 }

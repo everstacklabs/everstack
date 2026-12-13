@@ -1,92 +1,149 @@
 import { useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { toast } from '@everstack/ui/components'
+import { ui } from '@everstack/ui'
+import { Button, toast } from '@everstack/ui/components'
 import { FlaskConical } from 'lucide-react'
-import { QUIET_BUTTON } from '@/components/layout/shell/toolbar-controls'
+import { newDraft, taskConfig } from '@/components/evaluations/definition'
 import { useCreateEvalRun } from '@/hooks/evaluations/use-evals'
-import { usePlaygroundStore, type PlaygroundVariant } from '@/stores/playground-store'
+import { usePermissions } from '@/hooks/auth'
+import { getActiveOrgId } from '@/lib/active-org'
+import { datasetTask, isTaskRunnable } from '@/stores/playground-run-store'
+import {
+  newId,
+  usePlaygroundStore,
+  type PlaygroundVariant,
+} from '@/stores/playground-store'
+import { QUIET_BUTTON } from '@/components/layout/shell/toolbar-controls'
 
-/** Column label (A, B, C...) matching the task order. */
-const label = (i: number) => String.fromCharCode(65 + i)
-
-/** eval_config that lets the eval runner reproduce this task's prompt exactly. */
-function taskEvalConfig(v: PlaygroundVariant): Record<string, unknown> {
-    const cfg: Record<string, unknown> = {
-        prompt_messages: v.messages
-            .filter((m) => m.text.trim())
-            .map((m) => ({ role: m.role, content: m.text })),
-        templating: v.templating,
-        temperature: v.temperature,
+export function ExperimentsButton({
+  allowBatch = false,
+  tasks,
+}: {
+  allowBatch?: boolean
+  tasks?: PlaygroundVariant[]
+}) {
+  const { can } = usePermissions()
+  const client = useQueryClient()
+  const navigate = useNavigate()
+  const create = useCreateEvalRun()
+  const { variants, datasetId, scorerConfigIds, playgroundName } =
+    usePlaygroundStore()
+  const [busy, setBusy] = useState(false)
+  const [open, setOpen] = useState(false)
+  const candidates = (tasks ?? variants).flatMap((v, i) => {
+    if (v.type !== 'prompt' || !isTaskRunnable(v)) return []
+    const prepared = datasetTask(v)
+    if (prepared.templating === 'none') return []
+    return [
+      { v, config: taskConfig(prepared), letter: String.fromCharCode(65 + i) },
+    ]
+  })
+  if (!can('resource:create') || !candidates.length) return null
+  function stage({ v, config, letter }: (typeof candidates)[number]) {
+    const task = newId()
+    client.setQueryData(['eval-draft', getActiveOrgId(), task], {
+      ...newDraft({ dataset: datasetId }),
+      name: playgroundName ? `${playgroundName} · ${letter}` : '',
+      evalTargetId: v.model,
+      evalConfig: config,
+      scorerConfigIds,
+    })
+    setOpen(false)
+    void navigate({ to: '/evaluations/new', search: { task } })
+  }
+  async function batch() {
+    if (!datasetId || !candidates.length || busy) return
+    setBusy(true)
+    try {
+      const results = await Promise.allSettled(
+        candidates.map(({ v, config, letter }) =>
+          create.mutateAsync({
+            name: `${playgroundName?.trim() || 'Playground'} · ${letter}`,
+            datasetId,
+            evalTargetType: 'model',
+            evalTargetId: v.model,
+            evalConfig: config,
+            scorerConfigIds,
+          }),
+        ),
+      )
+      const ids = results.flatMap((r) =>
+        r.status === 'fulfilled' && r.value.evalRun ? [r.value.evalRun.id] : [],
+      )
+      const failure = results.find((r) => r.status === 'rejected')
+      if (failure?.status === 'rejected')
+        toast.error(
+          failure.reason instanceof Error
+            ? failure.reason.message
+            : 'A run could not be started.',
+        )
+      if (!ids.length) return
+      setOpen(false)
+      toast.success(`Started ${ids.length} of ${candidates.length} runs`)
+      if (ids.length === 2)
+        void navigate({
+          to: '/evaluations/runs/compare',
+          search: { runs: ids.join(',') },
+        })
+      else if (ids.length === 1)
+        void navigate({
+          to: '/evaluations/runs/$runId',
+          params: { runId: ids[0] },
+        })
+      else void navigate({ to: '/evaluations/runs' })
+    } finally {
+      setBusy(false)
     }
-    if (v.topP !== undefined) cfg.top_p = v.topP
-    if (v.maxTokens !== undefined) cfg.max_tokens = v.maxTokens
-    if (v.outputFormat === 'json_object') cfg.response_format = { type: 'json_object' }
-    return cfg
-}
-
-/**
- * Snapshots the current playground into persisted eval runs, one per task,
- * so a side-by-side interactive comparison becomes a durable, shareable
- * experiment. Reuses EvalService.CreateEvalRun (eval_target_type=model): the
- * runner renders each task's prompt template against the attached dataset and
- * scores it with the same scorers.
- */
-export function ExperimentsButton() {
-    const navigate = useNavigate()
-    const createEvalRun = useCreateEvalRun()
-    const [busy, setBusy] = useState(false)
-
-    const run = async () => {
-        const { variants, datasetId, scorerConfigIds, playgroundName } = usePlaygroundStore.getState()
-        const tasks = variants.filter((v) => v.model.trim())
-        if (!datasetId) {
-            toast.error('Attach a dataset before running experiments')
-            return
-        }
-        if (tasks.length === 0) {
-            toast.error('Add a model to at least one task first')
-            return
-        }
-
-        setBusy(true)
-        try {
-            const base = playgroundName?.trim() || 'Playground'
-            const results = await Promise.allSettled(
-                tasks.map((v) =>
-                    createEvalRun.mutateAsync({
-                        name: `${base} · ${label(variants.indexOf(v))}`,
-                        datasetId,
-                        evalTargetType: 'model',
-                        evalTargetId: v.model,
-                        evalConfig: taskEvalConfig(v) as never,
-                        scorerConfigIds,
-                    }),
-                ),
-            )
-            const failed = results.filter((r) => r.status === 'rejected').length
-            if (failed === tasks.length) {
-                toast.error('Failed to create experiments')
-                return
-            }
-            toast.success(
-                `Created ${tasks.length - failed} experiment${tasks.length - failed === 1 ? '' : 's'}`,
-            )
-            void navigate({ to: '/evaluations/runs' })
-        } finally {
-            setBusy(false)
-        }
-    }
-
-    return (
-        <button
-            type="button"
-            onClick={() => void run()}
-            disabled={busy}
-            className={QUIET_BUTTON}
-            title="Snapshot each task into a saved experiment (eval run) over the attached dataset"
-        >
-            <FlaskConical aria-hidden />
-            <span data-tab-label>{busy ? 'Creating experiments' : 'Experiments'}</span>
+  }
+  return (
+    <ui.Popover open={open} onOpenChange={setOpen}>
+      <ui.PopoverTrigger asChild>
+        <button type="button" className={QUIET_BUTTON}>
+          <FlaskConical />
+          Evaluate
         </button>
-    )
+      </ui.PopoverTrigger>
+      <ui.PopoverContent
+        align="end"
+        className="es-floating w-[min(22rem,90vw)] space-y-3 p-3 text-[13px] text-brand-main-100"
+      >
+        <p className="font-medium text-brand-main-50">Save an evaluation</p>
+        <p className="text-xs leading-5 text-brand-main-300">
+          Choose a prompt to reuse its messages, model settings and scorers.
+          Check the setup before running it.
+        </p>
+        {candidates.map((c) => (
+          <button
+            type="button"
+            key={c.v.id}
+            className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left hover:bg-[var(--es-hover)]"
+            onClick={() => stage(c)}
+          >
+            <span className="text-brand-main-400">{c.letter}</span>
+            <span className="truncate">{c.v.model}</span>
+            <span className="ml-auto shrink-0 text-xs">Set up</span>
+          </button>
+        ))}
+        {allowBatch && datasetId && (
+          <div className="space-y-2 border-t border-[var(--es-edge)] pt-3">
+            <p className="text-xs text-brand-main-300">
+              One-time runs use every saved example. Local edits and workflow
+              tasks stay here.
+            </p>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => void batch()}
+              disabled={busy}
+            >
+              {busy
+                ? 'Starting…'
+                : `Run ${candidates.length} prompt${candidates.length === 1 ? '' : 's'} on full dataset`}
+            </Button>
+          </div>
+        )}
+      </ui.PopoverContent>
+    </ui.Popover>
+  )
 }

@@ -1,6 +1,10 @@
 package eval_runner
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/everstacklabs/everstack/internal/evaluations"
+)
 
 func TestEffectiveScorerType(t *testing.T) {
 	cases := []struct {
@@ -74,17 +78,17 @@ func TestExtractJudgeContent_StringAndArray(t *testing.T) {
 			},
 		}
 	}
-	if got := extractJudgeContent(mk(`{"choice":"A"}`)); got != `{"choice":"A"}` {
+	if got := evaluations.CompletionText(mk(`{"choice":"A"}`)); got != `{"choice":"A"}` {
 		t.Fatalf("string content = %q", got)
 	}
 	arr := []interface{}{
 		map[string]interface{}{"type": "text", "text": `{"choice":`},
 		map[string]interface{}{"type": "text", "text": `"B"}`},
 	}
-	if got := extractJudgeContent(mk(arr)); got != `{"choice":"B"}` {
+	if got := evaluations.CompletionText(mk(arr)); got != `{"choice":"B"}` {
 		t.Fatalf("array content = %q, want joined parts", got)
 	}
-	if got := extractJudgeContent(map[string]interface{}{"choices": []interface{}{}}); got != "" {
+	if got := evaluations.CompletionText(map[string]interface{}{"choices": []interface{}{}}); got != "" {
 		t.Fatalf("empty choices = %q, want empty", got)
 	}
 }

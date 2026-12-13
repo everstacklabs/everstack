@@ -17,7 +17,7 @@ type Resource = {
 };
 
 // Mirrors apikey.ValidPermission on the gateway: models and api_keys are
-// read-only, inference/a2a/telemetry are write-only, the rest take both.
+// read-only, inference/a2a/telemetry/eval_checks are write-only, the rest take both.
 export const permissionGroups: { label: string; resources: Resource[] }[] = [
   {
     label: "Models and inference",
@@ -32,6 +32,12 @@ export const permissionGroups: { label: string; resources: Resource[] }[] = [
         id: "inference",
         label: "Inference",
         description: "Chat, Responses, embeddings, audio, images, rerank",
+        write: true,
+      },
+      {
+        id: "eval_checks",
+        label: "Evaluation checks",
+        description: "Run saved evaluations and read aggregate results. Uses your model budget.",
         write: true,
       },
       {

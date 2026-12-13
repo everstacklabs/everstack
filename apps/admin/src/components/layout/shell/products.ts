@@ -148,60 +148,12 @@ export function buildProducts(f: ProductFlags): {
       label: 'Evaluations',
       Icon: FlaskConical,
       pages: [
-        {
-          label: 'Overview',
-          href: '/evaluations',
-          icon: 'lucide:layout-dashboard',
-          exact: true,
-          badge: b.evaluations,
-        },
-        {
-          label: 'Playgrounds',
-          href: '/evaluations/playgrounds',
-          icon: 'fluent:play-28-regular',
-          badge: b.evaluations,
-        },
-        {
-          label: 'Prompts',
-          href: '/evaluations/prompts-library',
-          inlineActions: true,
-          icon: 'solar:library-line-duotone',
-          badge: b.prompts,
-        },
-        {
-          label: 'Datasets',
-          href: '/evaluations/datasets',
-          icon: 'lucide:database',
-          badge: b.evaluations,
-        },
-        {
-          label: 'Runs',
-          href: '/evaluations/runs',
-          inlineActions: true,
-          icon: 'lucide:play-circle',
-          badge: b.evaluations,
-        },
-        {
-          label: 'Annotation queues',
-          href: '/evaluations/annotation-queues',
-          inlineActions: true,
-          icon: 'hugeicons:queue-02',
-          badge: b.evaluations,
-        },
-        {
-          label: 'Score configs',
-          href: '/evaluations/score-configs',
-          inlineActions: true,
-          icon: 'mynaui:hash-hexagon',
-          badge: b.evaluations,
-        },
-        {
-          label: 'Online evals',
-          href: '/evaluations/online-evals',
-          inlineActions: true,
-          icon: 'lucide:activity',
-          badge: b.evaluations,
-        },
+        { label: 'Evals', href: '/evaluations', icon: 'lucide:flask-conical', exact: true, inlineActions: true, badge: b.evaluations },
+        { label: 'Playground', href: '/evaluations/playgrounds', icon: 'fluent:play-28-regular', inlineActions: true, badge: b.evaluations },
+        { label: 'Prompts', href: '/evaluations/prompts-library', icon: 'solar:library-line-duotone', inlineActions: true, badge: b.prompts },
+        { label: 'Datasets', href: '/evaluations/datasets', icon: 'lucide:database', badge: b.evaluations },
+        { label: 'Scorers', href: '/evaluations/score-configs', icon: 'mynaui:hash-hexagon', inlineActions: true, badge: b.evaluations },
+        { label: 'Review', href: '/evaluations/annotation-queues', icon: 'hugeicons:queue-02', inlineActions: true, badge: b.evaluations },
       ],
     },
     {
@@ -406,6 +358,8 @@ export function productForPath(
 // These top-level pages are reachable by URL without adding navigation tabs.
 // Exact matching keeps the title and inline controls policy off detail pages.
 const UNLISTED_PRODUCT_PAGES: ProductPage[] = [
+  { label: 'Runs', href: '/evaluations/runs', inlineActions: true, icon: 'lucide:play-circle' },
+  { label: 'Live traffic', href: '/evaluations/online-evals', inlineActions: true, icon: 'lucide:activity' },
   { label: 'Playground', href: '/evaluations/playground', exact: true, inlineActions: true, icon: 'lucide:play' },
 ]
 
@@ -438,6 +392,7 @@ export function activeTab(product: Product | null, pathname: string): ProductPag
     ['/settings/domain', ['/settings/general']],
     ['/evaluations/prompt-partials', ['/evaluations/prompts-library']],
     ['/evaluations/playground', ['/evaluations/playgrounds']],
+    ['/evaluations', ['/evaluations']],
   ]
   for (const [prefix, hrefs] of parents) {
     if (pathname === prefix || pathname.startsWith(`${prefix}/`)) {

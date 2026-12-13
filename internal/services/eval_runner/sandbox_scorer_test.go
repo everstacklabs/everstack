@@ -38,6 +38,9 @@ func TestSandboxPreservesAgentProvenance(t *testing.T) {
 	if !backend.created.AgentSession {
 		t.Fatal("internal sandbox classified as user sandbox")
 	}
+	if backend.created.NetworkMode != sandbox.NetworkDeny || len(backend.created.AllowedHosts) != 0 {
+		t.Fatal("scorers must run offline, even on gateways without an egress controller")
+	}
 	recorder.None(t)
 }
 

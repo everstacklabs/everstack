@@ -13,6 +13,7 @@ import { useVirtualizer } from '@tanstack/react-virtual'
 import { ChevronDown, ChevronRight, Loader2, GitFork } from 'lucide-react'
 import type { Span, SpanTreeNode } from '@everstack/proto/everstack/traces/v1/traces_pb'
 import { cn } from '@everstack/utils/functions/cn'
+import { getActiveOrgId } from '@/lib/active-org'
 import { getTraceTree } from '@/server/traces'
 import { Route } from '@/routes/observability/traces'
 import { replayMask } from '@/lib/replay-privacy'
@@ -500,9 +501,29 @@ function collectParentIds(node: SpanTreeNode | null | undefined, out: string[] =
 }
 
 export const TraceTreeView = forwardRef<TraceTreeViewRef, TraceTreeViewProps>(
-    ({ traceId, searchQuery, onAllExpandedChange }, ref) => {
+    (props, ref) => {
         const navigate = Route.useNavigate()
         const selectedSpanId = Route.useSearch({ select: (s) => s.span as string | undefined })
+        return (
+            <TraceTree
+                {...props}
+                ref={ref}
+                selectedSpanId={selectedSpanId}
+                onSelectSpan={(span) => void navigate({ search: (prev) => ({ ...prev, span }) })}
+            />
+        )
+    },
+)
+
+interface TraceTreeProps extends TraceTreeViewProps {
+    selectedSpanId?: string
+    onSelectSpan: (span: string) => void
+}
+
+// The tree can also be embedded in a review. Its parent owns selection
+// so the review can inspect a span without changing its queue URL.
+export const TraceTree = forwardRef<TraceTreeViewRef, TraceTreeProps>(
+    ({ traceId, searchQuery, onAllExpandedChange, selectedSpanId, onSelectSpan }, ref) => {
         const scrollRef = useRef<HTMLDivElement | null>(null)
         const [laneWidth, setLaneWidth] = useState(0)
         const observerRef = useRef<ResizeObserver | null>(null)
@@ -522,7 +543,7 @@ export const TraceTreeView = forwardRef<TraceTreeViewRef, TraceTreeViewProps>(
         const rowHeight = showMetadata ? SPAN_ROW_H_META : SPAN_ROW_H
 
         const { data: treeRoot, isLoading, error } = useQuery({
-            queryKey: ['trace-tree', traceId],
+            queryKey: ['trace-tree', getActiveOrgId(), traceId],
             queryFn: () => getTraceTree(traceId),
             enabled: !!traceId,
         })
@@ -642,7 +663,7 @@ export const TraceTreeView = forwardRef<TraceTreeViewRef, TraceTreeViewProps>(
                                             return next
                                         })
                                     }
-                                    onSelect={() => navigate({ search: (prev) => ({ ...prev, span: row.spanId }) })}
+                                    onSelect={() => onSelectSpan(row.spanId)}
                                 />
                             </div>
                         )
@@ -652,4 +673,5 @@ export const TraceTreeView = forwardRef<TraceTreeViewRef, TraceTreeViewProps>(
         )
     },
 )
+TraceTree.displayName = 'TraceTree'
 TraceTreeView.displayName = 'TraceTreeView'

@@ -2,231 +2,192 @@ package v1
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
-	"fmt"
+	"errors"
+	"time"
 
 	"connectrpc.com/connect"
-	eval_runner "github.com/everstacklabs/everstack/internal/services/eval_runner"
-	datasetspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/datasets/v1"
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/everstacklabs/everstack/internal/retention"
+	eval "github.com/everstacklabs/everstack/internal/services/eval_runner"
+	pb "github.com/everstacklabs/everstack/pkg/grpc/everstack/datasets/v1"
 )
 
-// --- Sampling Eval Rules CRUD ---
-
-func (s *EvalServer) CreateSamplingEvalRule(ctx context.Context, req *connect.Request[datasetspb.CreateSamplingEvalRuleRequest]) (*connect.Response[datasetspb.CreateSamplingEvalRuleResponse], error) {
-	sys, err := s.getSys(ctx)
-	if err != nil {
-		return nil, err
+func samplingError(err error) error {
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return connect.NewError(connect.CodeNotFound, errors.New("live evaluation not found"))
+	case errors.Is(err, eval.ErrTrafficUnavailable):
+		return connect.NewError(connect.CodeUnavailable, eval.ErrTrafficUnavailable)
+	case errors.Is(err, eval.ErrSamplingBusy), errors.Is(err, retention.ErrContentPersistence):
+		return connect.NewError(connect.CodeFailedPrecondition, err)
+	case errors.Is(err, eval.ErrInvalidEvaluation), errors.Is(err, eval.ErrEvaluationChanged):
+		return evaluationError(err)
+	default:
+		return connect.NewError(connect.CodeInternal, errors.New("could not access live evaluations"))
 	}
-	tenantID := getTenantID(ctx, req.Msg.GetTenantId())
-	ctx = ensureTenantSchema(ctx, tenantID)
-	db, err := getDBFromContext(ctx, sys)
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
-	}
-
-	var filterBytes []byte
-	if req.Msg.FilterPredicate != nil {
-		filterBytes, _ = json.Marshal(req.Msg.FilterPredicate.AsMap())
-	}
-
-	rec := &eval_runner.SamplingEvalRuleRecord{
-		TenantID:        tenantID,
-		Name:            req.Msg.GetName(),
-		Description:     req.Msg.GetDescription(),
-		FilterPredicate: filterBytes,
-		SampleRate:      req.Msg.GetSampleRate(),
-		ScorerConfigIDs: req.Msg.GetScorerConfigIds(),
-		LookbackSeconds: int(req.Msg.GetLookbackSeconds()),
-		IntervalSeconds: int(req.Msg.GetIntervalSeconds()),
-		Enabled:         req.Msg.GetEnabled(),
-	}
-	// Default to enabled if the field wasn't set (proto bool defaults to false).
-	if req.Msg.Enabled == nil {
-		rec.Enabled = true
-	}
-
-	if err := eval_runner.CreateSamplingEvalRule(ctx, db, rec); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
-	}
-
-	got, err := eval_runner.GetSamplingEvalRule(ctx, db, rec.ID, tenantID)
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
-	}
-	return connect.NewResponse(&datasetspb.CreateSamplingEvalRuleResponse{
-		Rule: samplingRuleToProto(got),
-	}), nil
 }
 
-func (s *EvalServer) GetSamplingEvalRule(ctx context.Context, req *connect.Request[datasetspb.GetSamplingEvalRuleRequest]) (*connect.Response[datasetspb.GetSamplingEvalRuleResponse], error) {
-	sys, err := s.getSys(ctx)
+func (s *EvalServer) CreateSamplingEvalRule(ctx context.Context, req *connect.Request[pb.CreateSamplingEvalRuleRequest]) (*connect.Response[pb.CreateSamplingEvalRuleResponse], error) {
+	db, tenant, err := s.evaluationDB(ctx)
 	if err != nil {
 		return nil, err
 	}
-	tenantID := getTenantID(ctx, req.Msg.GetTenantId())
-	ctx = ensureTenantSchema(ctx, tenantID)
-	db, err := getDBFromContext(ctx, sys)
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+	m := req.Msg
+	rec := &eval.SamplingEvalRuleRecord{TenantID: tenant, Name: m.Name, Description: m.GetDescription(),
+		ScorerConfigIDs: m.ScorerConfigIds, SampleRate: 1, Enabled: m.Enabled == nil || m.GetEnabled(), LookbackSeconds: 300, IntervalSeconds: int(m.GetIntervalSeconds()),
+		EvaluationID: sql.NullString{Valid: m.GetEvaluationId() != "", String: m.GetEvaluationId()}}
+	if m.SampleRate != nil {
+		rec.SampleRate = *m.SampleRate
 	}
-	got, err := eval_runner.GetSamplingEvalRule(ctx, db, req.Msg.GetId(), tenantID)
-	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, err)
+	if m.LookbackSeconds != nil {
+		rec.LookbackSeconds = int(*m.LookbackSeconds)
 	}
-	return connect.NewResponse(&datasetspb.GetSamplingEvalRuleResponse{
-		Rule: samplingRuleToProto(got),
-	}), nil
+	if m.FilterPredicate != nil {
+		rec.FilterPredicate, err = m.FilterPredicate.MarshalJSON()
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid filter"))
+		}
+	}
+	if err := eval.SaveSamplingEvalRule(ctx, db, rec); err != nil {
+		return nil, samplingError(err)
+	}
+	return connect.NewResponse(&pb.CreateSamplingEvalRuleResponse{Rule: samplingRuleToProto(rec)}), nil
 }
 
-func (s *EvalServer) ListSamplingEvalRules(ctx context.Context, req *connect.Request[datasetspb.ListSamplingEvalRulesRequest]) (*connect.Response[datasetspb.ListSamplingEvalRulesResponse], error) {
-	sys, err := s.getSys(ctx)
+func (s *EvalServer) GetSamplingEvalRule(ctx context.Context, req *connect.Request[pb.GetSamplingEvalRuleRequest]) (*connect.Response[pb.GetSamplingEvalRuleResponse], error) {
+	db, tenant, err := s.evaluationDB(ctx)
 	if err != nil {
 		return nil, err
 	}
-	tenantID := getTenantID(ctx, req.Msg.GetTenantId())
-	ctx = ensureTenantSchema(ctx, tenantID)
-	db, err := getDBFromContext(ctx, sys)
+	rec, err := eval.GetSamplingEvalRule(ctx, db, req.Msg.Id, tenant)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, samplingError(err)
 	}
-	enabledOnly := req.Msg.GetEnabledOnly()
-	limit := int(req.Msg.GetLimit())
-	offset := int(req.Msg.GetOffset())
-	rules, total, err := eval_runner.ListSamplingEvalRules(ctx, db, tenantID, enabledOnly, limit, offset)
+	return connect.NewResponse(&pb.GetSamplingEvalRuleResponse{Rule: samplingRuleToProto(rec)}), nil
+}
+
+func (s *EvalServer) ListSamplingEvalRules(ctx context.Context, req *connect.Request[pb.ListSamplingEvalRulesRequest]) (*connect.Response[pb.ListSamplingEvalRulesResponse], error) {
+	db, tenant, err := s.evaluationDB(ctx)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, err
 	}
-	out := make([]*datasetspb.SamplingEvalRule, 0, len(rules))
+	m := req.Msg
+	rules, total, err := eval.ListSamplingEvalRules(ctx, db, tenant, m.GetEvaluationId(), m.GetEnabledOnly(), int(m.GetLimit()), int(m.GetOffset()))
+	if err != nil {
+		return nil, samplingError(err)
+	}
+	out := &pb.ListSamplingEvalRulesResponse{Total: int32(total)}
 	for i := range rules {
-		out = append(out, samplingRuleToProto(&rules[i]))
+		out.Rules = append(out.Rules, samplingRuleToProto(&rules[i]))
 	}
-	return connect.NewResponse(&datasetspb.ListSamplingEvalRulesResponse{
-		Rules: out,
-		Total: int32(total),
-	}), nil
+	return connect.NewResponse(out), nil
 }
 
-func (s *EvalServer) UpdateSamplingEvalRule(ctx context.Context, req *connect.Request[datasetspb.UpdateSamplingEvalRuleRequest]) (*connect.Response[datasetspb.UpdateSamplingEvalRuleResponse], error) {
-	sys, err := s.getSys(ctx)
+func (s *EvalServer) UpdateSamplingEvalRule(ctx context.Context, req *connect.Request[pb.UpdateSamplingEvalRuleRequest]) (*connect.Response[pb.UpdateSamplingEvalRuleResponse], error) {
+	db, tenant, err := s.evaluationDB(ctx)
 	if err != nil {
 		return nil, err
 	}
-	tenantID := getTenantID(ctx, req.Msg.GetTenantId())
-	ctx = ensureTenantSchema(ctx, tenantID)
-	db, err := getDBFromContext(ctx, sys)
+	m := req.Msg
+	rec, err := eval.GetSamplingEvalRule(ctx, db, m.Id, tenant)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, samplingError(err)
 	}
-
-	updates := map[string]interface{}{}
-	if req.Msg.Name != nil {
-		updates["name"] = *req.Msg.Name
+	if m.ExpectedRevision != nil && *m.ExpectedRevision != rec.Revision {
+		return nil, samplingError(eval.ErrEvaluationChanged)
 	}
-	if req.Msg.Description != nil {
-		updates["description"] = *req.Msg.Description
+	pauseOnly := m.Enabled != nil && !*m.Enabled && m.Name == nil && m.Description == nil && m.SampleRate == nil && m.FilterPredicate == nil &&
+		m.LookbackSeconds == nil && m.IntervalSeconds == nil && len(m.ScorerConfigIds) == 0 && m.EvaluationId == nil
+	if pauseOnly {
+		if err := eval.PauseSamplingEvalRule(ctx, db, rec); err != nil {
+			return nil, samplingError(err)
+		}
+		return connect.NewResponse(&pb.UpdateSamplingEvalRuleResponse{Rule: samplingRuleToProto(rec)}), nil
 	}
-	if req.Msg.FilterPredicate != nil {
-		b, _ := json.Marshal(req.Msg.FilterPredicate.AsMap())
-		updates["filter_predicate"] = b
+	if m.Name != nil {
+		rec.Name = *m.Name
 	}
-	if req.Msg.SampleRate != nil {
-		updates["sample_rate"] = *req.Msg.SampleRate
+	if m.Description != nil {
+		rec.Description = *m.Description
 	}
-	if len(req.Msg.ScorerConfigIds) > 0 {
-		// Note: empty list intentionally not handled here — use a sentinel
-		// if we ever need "clear all scorers". For now non-empty replaces.
-		updates["scorer_config_ids"] = req.Msg.ScorerConfigIds
+	if m.SampleRate != nil {
+		rec.SampleRate = *m.SampleRate
 	}
-	if req.Msg.LookbackSeconds != nil {
-		updates["lookback_seconds"] = *req.Msg.LookbackSeconds
+	if m.LookbackSeconds != nil {
+		rec.LookbackSeconds = int(*m.LookbackSeconds)
 	}
-	if req.Msg.IntervalSeconds != nil {
-		updates["interval_seconds"] = *req.Msg.IntervalSeconds
+	if m.IntervalSeconds != nil {
+		rec.IntervalSeconds = int(*m.IntervalSeconds)
 	}
-	if req.Msg.Enabled != nil {
-		updates["enabled"] = *req.Msg.Enabled
+	if m.Enabled != nil {
+		rec.Enabled = *m.Enabled
 	}
-
-	if err := eval_runner.UpdateSamplingEvalRule(ctx, db, req.Msg.GetId(), tenantID, updates); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+	if m.EvaluationId != nil {
+		rec.EvaluationID = sql.NullString{String: *m.EvaluationId, Valid: *m.EvaluationId != ""}
 	}
-	got, err := eval_runner.GetSamplingEvalRule(ctx, db, req.Msg.GetId(), tenantID)
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+	if len(m.ScorerConfigIds) > 0 {
+		rec.ScorerConfigIDs = m.ScorerConfigIds
 	}
-	return connect.NewResponse(&datasetspb.UpdateSamplingEvalRuleResponse{
-		Rule: samplingRuleToProto(got),
-	}), nil
+	if m.FilterPredicate != nil {
+		rec.FilterPredicate, err = m.FilterPredicate.MarshalJSON()
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid filter"))
+		}
+	}
+	if err := eval.SaveSamplingEvalRule(ctx, db, rec); err != nil {
+		return nil, samplingError(err)
+	}
+	return connect.NewResponse(&pb.UpdateSamplingEvalRuleResponse{Rule: samplingRuleToProto(rec)}), nil
 }
 
-func (s *EvalServer) DeleteSamplingEvalRule(ctx context.Context, req *connect.Request[datasetspb.DeleteSamplingEvalRuleRequest]) (*connect.Response[datasetspb.DeleteSamplingEvalRuleResponse], error) {
-	sys, err := s.getSys(ctx)
+func (s *EvalServer) DeleteSamplingEvalRule(ctx context.Context, req *connect.Request[pb.DeleteSamplingEvalRuleRequest]) (*connect.Response[pb.DeleteSamplingEvalRuleResponse], error) {
+	db, tenant, err := s.evaluationDB(ctx)
 	if err != nil {
 		return nil, err
 	}
-	tenantID := getTenantID(ctx, req.Msg.GetTenantId())
-	ctx = ensureTenantSchema(ctx, tenantID)
-	db, err := getDBFromContext(ctx, sys)
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+	if err := eval.DeleteSamplingEvalRule(ctx, db, req.Msg.Id, tenant); err != nil {
+		return nil, samplingError(err)
 	}
-	if err := eval_runner.DeleteSamplingEvalRule(ctx, db, req.Msg.GetId(), tenantID); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
-	}
-	return connect.NewResponse(&datasetspb.DeleteSamplingEvalRuleResponse{Success: true}), nil
+	return connect.NewResponse(&pb.DeleteSamplingEvalRuleResponse{Success: true}), nil
 }
 
-// RunSamplingEvalRuleNow is the manual trigger — useful for one-off
-// scoring jobs and for testing rule predicates without waiting for the
-// polling scheduler tick.
-//
-// Delegates to the same eval_runner.Runner.ExecuteSamplingRule the
-// polling scheduler uses, so manual and automatic runs produce
-// identical output (same scorers, same sampling-hash decision, same
-// score-recorder path). Returns 503 if start_api hasn't wired the
-// runner (e.g. CE build without ClickHouse).
-func (s *EvalServer) RunSamplingEvalRuleNow(ctx context.Context, req *connect.Request[datasetspb.RunSamplingEvalRuleNowRequest]) (*connect.Response[datasetspb.RunSamplingEvalRuleNowResponse], error) {
+func (s *EvalServer) RunSamplingEvalRuleNow(ctx context.Context, req *connect.Request[pb.RunSamplingEvalRuleNowRequest]) (*connect.Response[pb.RunSamplingEvalRuleNowResponse], error) {
+	tenant, err := requireTenantID(ctx, "")
+	if err != nil {
+		return nil, err
+	}
 	if s.samplingRunner == nil {
-		return nil, connect.NewError(connect.CodeUnavailable,
-			fmt.Errorf("sampling runner not configured — start_api must call SetSamplingRunner (likely missing ClickHouse connection)"))
+		return nil, samplingError(eval.ErrTrafficUnavailable)
 	}
-
-	tenantID := getTenantID(ctx, req.Msg.GetTenantId())
-	ctx = ensureTenantSchema(ctx, tenantID)
-
-	summary, runErr := s.samplingRunner.ExecuteSamplingRule(ctx, tenantID, req.Msg.GetId())
-	if summary == nil {
-		summary = &eval_runner.SamplingRunSummary{}
+	summary, err := s.samplingRunner.ExecuteSamplingRule(ctx, tenant, req.Msg.Id)
+	// A failure after claiming a rule may have committed partial results.
+	// Return those counts with a safe, actionable explanation.
+	if err != nil && (summary == nil || summary.ErrorMessage == "") {
+		return nil, samplingError(err)
 	}
-	if runErr != nil && summary.ErrorMessage == "" {
-		summary.ErrorMessage = runErr.Error()
-	}
-
-	return connect.NewResponse(&datasetspb.RunSamplingEvalRuleNowResponse{
-		TracesMatched:  int32(summary.TracesMatched),
-		TracesSampled:  int32(summary.TracesSampled),
-		ScoresRecorded: int32(summary.ScoresRecorded),
-		Error:          summary.ErrorMessage,
-	}), nil
+	return connect.NewResponse(&pb.RunSamplingEvalRuleNowResponse{TracesMatched: int32(summary.TracesMatched), TracesSampled: int32(summary.TracesSampled), ScoresRecorded: int32(summary.ScoresRecorded), Error: summary.ErrorMessage}), nil
 }
 
-func samplingRuleToProto(rec *eval_runner.SamplingEvalRuleRecord) *datasetspb.SamplingEvalRule {
-	out := &datasetspb.SamplingEvalRule{
-		Id:                 rec.ID,
-		TenantId:           rec.TenantID,
-		Name:               rec.Name,
-		Description:        rec.Description,
-		SampleRate:         rec.SampleRate,
-		ScorerConfigIds:    []string(rec.ScorerConfigIDs),
-		LookbackSeconds:    int32(rec.LookbackSeconds),
-		IntervalSeconds:    int32(rec.IntervalSeconds),
-		Enabled:            rec.Enabled,
-		LastRunTraceCount:  int32(rec.LastRunTraceCount),
-		LastRunError:       rec.LastRunError,
-		CreatedAt:          timestamppb.New(rec.CreatedAt),
-		UpdatedAt:          timestamppb.New(rec.UpdatedAt),
+func samplingRuleToProto(rec *eval.SamplingEvalRuleRecord) *pb.SamplingEvalRule {
+	out := &pb.SamplingEvalRule{
+		Id: rec.ID, EvaluationId: rec.EvaluationID.String, Revision: rec.Revision,
+		LastRunMatched: int32(rec.LastRunMatched), LastRunScores: int32(rec.LastRunScores), Running: rec.ClaimUntil.Valid && rec.ClaimUntil.Time.After(time.Now()),
+		TenantId:          rec.TenantID,
+		Name:              rec.Name,
+		Description:       rec.Description,
+		SampleRate:        rec.SampleRate,
+		ScorerConfigIds:   []string(rec.ScorerConfigIDs),
+		LookbackSeconds:   int32(rec.LookbackSeconds),
+		IntervalSeconds:   int32(rec.IntervalSeconds),
+		Enabled:           rec.Enabled,
+		LastRunTraceCount: int32(rec.LastRunTraceCount),
+		LastRunError:      rec.LastRunError,
+		CreatedAt:         timestamppb.New(rec.CreatedAt),
+		UpdatedAt:         timestamppb.New(rec.UpdatedAt),
 	}
 	if len(rec.FilterPredicate) > 0 {
 		var asMap map[string]interface{}
@@ -243,4 +204,52 @@ func samplingRuleToProto(rec *eval_runner.SamplingEvalRuleRecord) *datasetspb.Sa
 		out.LastProcessedTraceAt = timestamppb.New(rec.LastProcessedTraceAt.Time)
 	}
 	return out
+}
+
+func (g *EvalGrpcServer) CreateSamplingEvalRule(ctx context.Context, req *pb.CreateSamplingEvalRuleRequest) (*pb.CreateSamplingEvalRuleResponse, error) {
+	resp, err := g.base.CreateSamplingEvalRule(ctx, connect.NewRequest(req))
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *EvalGrpcServer) GetSamplingEvalRule(ctx context.Context, req *pb.GetSamplingEvalRuleRequest) (*pb.GetSamplingEvalRuleResponse, error) {
+	resp, err := g.base.GetSamplingEvalRule(ctx, connect.NewRequest(req))
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *EvalGrpcServer) ListSamplingEvalRules(ctx context.Context, req *pb.ListSamplingEvalRulesRequest) (*pb.ListSamplingEvalRulesResponse, error) {
+	resp, err := g.base.ListSamplingEvalRules(ctx, connect.NewRequest(req))
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *EvalGrpcServer) UpdateSamplingEvalRule(ctx context.Context, req *pb.UpdateSamplingEvalRuleRequest) (*pb.UpdateSamplingEvalRuleResponse, error) {
+	resp, err := g.base.UpdateSamplingEvalRule(ctx, connect.NewRequest(req))
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *EvalGrpcServer) DeleteSamplingEvalRule(ctx context.Context, req *pb.DeleteSamplingEvalRuleRequest) (*pb.DeleteSamplingEvalRuleResponse, error) {
+	resp, err := g.base.DeleteSamplingEvalRule(ctx, connect.NewRequest(req))
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+func (g *EvalGrpcServer) RunSamplingEvalRuleNow(ctx context.Context, req *pb.RunSamplingEvalRuleNowRequest) (*pb.RunSamplingEvalRuleNowResponse, error) {
+	resp, err := g.base.RunSamplingEvalRuleNow(ctx, connect.NewRequest(req))
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
 }

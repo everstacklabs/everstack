@@ -1,3 +1,4 @@
+import { featureBlocked } from './feature-access'
 import { useFeature } from '@/hooks/use-features'
 import { useIsCommunityEdition, useLicenseStatus } from '@/hooks/license/use-license-status'
 import type { FeatureKeyType } from '@/config/features'
@@ -7,11 +8,11 @@ export { useIsCommunityEdition }
 export interface FeatureGateState {
     /** Feature available at current tier */
     isEnabled: boolean
-    /** Community edition (no access to any EE features) */
+    /** Community Edition deployment */
     isCE: boolean
     /** Dev mode — everything unlocked */
     isDev: boolean
-    /** No access at all — CE or cloud free/basic below required tier */
+    /** Feature unavailable on this deployment or plan */
     isBlocked: boolean
     /** Current tier string ('free' | 'basic' | 'pro' | 'enterprise') */
     tier: string
@@ -36,7 +37,7 @@ export function useFeatureGate(featureKey: FeatureKeyType): FeatureGateState {
         isEnabled: isDev || isEnabled,
         isCE,
         isDev,
-        isBlocked: isDev ? false : (isCE || !isEnabled),
+        isBlocked: featureBlocked(featureKey, isEnabled, isCE, isDev),
         tier,
         upgradeUrl: isCE ? 'https://everstack.ai/pricing' : '/settings/billing',
     }

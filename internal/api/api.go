@@ -24,6 +24,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/api/http/handlers"
 	httpmw "github.com/everstacklabs/everstack/internal/api/http/middleware"
 	http_mw "github.com/everstacklabs/everstack/internal/api/http/middleware/interceptors"
+	"github.com/everstacklabs/everstack/internal/api/internalauth"
 	apilic "github.com/everstacklabs/everstack/internal/api/policy"
 	"github.com/everstacklabs/everstack/internal/api/service/registry"
 	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
@@ -838,9 +839,12 @@ func withV1OpenAICompat(next http.Handler) http.Handler {
 			// header that bearer is the SDK's placeholder (createOpenAIConfig
 			// sends apiKey "everstack" plus x-evs-api-key) and is dropped
 			// unread; the header is the credential either way.
-			if key != "" || (explicit && hasBearerAuth(r.Header)) {
+			// Evaluation workers submit and consume OpenAI JSON. Normalize the
+			// response here as well so they never receive a raw RPC stream frame.
+			evaluation := r.URL.Path == "/v1/chat/completions" && internalauth.IsInternalRequest(r)
+			if key != "" || (explicit && hasBearerAuth(r.Header)) || evaluation {
 				r2 := r.Clone(r.Context())
-				if !explicit {
+				if !explicit && key != "" {
 					r2.Header.Set(common.EverstackApiKey, key)
 				}
 				r2.Header.Del(common.Authorization)

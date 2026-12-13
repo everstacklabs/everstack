@@ -3401,6 +3401,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	}
 
 	// ─── Eval Runner (started after memory + sandbox init) ──────────
+	evalrunner.ConfigureGatewayPort(int(config.Server.Config.Port))
 	var evalRunner *evalrunner.Runner
 	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
 		evalOpts := evalrunner.RunnerOpts{
@@ -3418,16 +3419,16 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 		// Code scorers run user code: sandbox-only. When no sandbox manager
 		// exists, code scorers fail closed by design (no in-process fallback).
-		evalOpts.AllowUnsandboxedScorers = false
-		evalRunner = evalrunner.Start(ctx, evalOpts)
 		if pausedTenants != nil {
+			evalOpts.TenantActive = pausedTenants.ActiveFn()
 		}
+		evalRunner = evalrunner.Start(ctx, evalOpts)
 		logger.Info("Eval runner started")
 
 		// Start eval scheduler for cron-based eval runs
-		evalScheduler := evalrunner.StartScheduler(ctx, initRes.Primary.RW)
-		if pausedTenants != nil {
-		}
+		scheduledEvals := datasets.CreateEvalServerWithContext(ctx)
+		scheduledEvals.SetDB(initRes.Primary.RW)
+		evalrunner.StartScheduler(ctx, initRes.Primary.RW, scheduledEvals.LaunchScheduledEvaluation, evalOpts.TenantActive)
 	}
 
 	// ─── Channel Connectors (Discord, Slack, Telegram) ──────────────
@@ -4075,9 +4076,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			// via RunSamplingEvalRuleNow.
 			if evalRunner != nil {
 				evalRunner.SetScoreRecorder(scoreRecorder)
-				samplingScheduler := evalrunner.StartSamplingScheduler(ctx, evalRunner)
-				if pausedTenants != nil {
-				}
+				evalrunner.StartSamplingScheduler(ctx, evalRunner)
 				logger.Info("sampling eval scheduler enabled (online eval on production traces)")
 			}
 			logger.Info("autoscorer: outcome scoring pipeline enabled for agent turns")
@@ -4227,6 +4226,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 	// Register Annotations gRPC service (Connect) - gated by evaluations feature
 	annotationsServer := annotations.CreateServerWithContext(ctx)
+	annotationsServer.SetSamplingRunner(evalRunner)
 	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
 		annotationsServer.SetDB(initRes.Primary.RW)
 	}

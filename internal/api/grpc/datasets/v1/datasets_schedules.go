@@ -36,7 +36,7 @@ func (s *EvalServer) SetBaseline(ctx context.Context, req *connect.Request[datas
 	}
 
 	if err := eval_runner.SetBaseline(ctx, db, tenantID, req.Msg.GetEvalRunId()); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, evaluationError(err)
 	}
 
 	// Fetch the updated run
@@ -104,7 +104,7 @@ func (s *EvalServer) CreateEvalSchedule(ctx context.Context, req *connect.Reques
 	}
 
 	if err := eval_runner.CreateSchedule(ctx, db, rec); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, evaluationError(err)
 	}
 
 	// Fetch back
@@ -213,7 +213,7 @@ func (s *EvalServer) UpdateEvalSchedule(ctx context.Context, req *connect.Reques
 	}
 
 	if err := eval_runner.UpdateSchedule(ctx, db, req.Msg.GetId(), tenantID, updates); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, evaluationError(err)
 	}
 
 	sched, err := eval_runner.GetSchedule(ctx, db, req.Msg.GetId(), tenantID)

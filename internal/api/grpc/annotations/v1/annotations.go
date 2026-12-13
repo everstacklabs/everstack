@@ -4,12 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/types/known/structpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
 	"github.com/everstacklabs/everstack/internal/api/grpc/planlimit"
 	annotationscmd "github.com/everstacklabs/everstack/internal/commands/handlers/annotations"
 	"github.com/everstacklabs/everstack/internal/cqrs"
+	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/enterprise"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/utils"
@@ -17,11 +22,13 @@ import (
 	annotationsquery "github.com/everstacklabs/everstack/internal/query/handlers/annotations"
 	traceshandler "github.com/everstacklabs/everstack/internal/query/handlers/traces"
 	annotationspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/annotations/v1"
-	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // getSys retrieves the CQRS system from the request context or the server's stored context.
 func (s *Server) getSys(ctx context.Context) (*cqrs.System, error) {
+	if strings.TrimSpace(contextkeys.GetTenantID(ctx)) == "" {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authenticated tenant required"))
+	}
 	sys, err := cqrs.GetSystemFromContext(ctx)
 	if err != nil && s.ctx != nil {
 		sys, err = cqrs.GetSystemFromContext(s.ctx)
@@ -43,10 +50,43 @@ func getTenantID(ctx context.Context, _ string) string {
 }
 
 func annotationCommandError(err error) error {
+	if errors.Is(err, database.ErrReviewConflict) {
+		return connect.NewError(connect.CodeAborted, database.ErrReviewConflict)
+	}
+	if errors.Is(err, database.ErrInvalidReview) {
+		return connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	var dbErr interface{ SQLState() string }
+	if errors.As(err, &dbErr) {
+		switch dbErr.SQLState() {
+		case "23505":
+			return connect.NewError(connect.CodeAlreadyExists, errors.New("a queue with this name or a review for this example already exists"))
+		case "22001":
+			return connect.NewError(connect.CodeInvalidArgument, errors.New("a name or reference exceeds the size limit"))
+		}
+	}
 	if errors.Is(err, annotationscmd.ErrAnnotationItemPermissionDenied) {
 		return connect.NewError(connect.CodePermissionDenied, errors.New("annotation item access denied"))
 	}
+	// NotFound, never PermissionDenied: a queue or score config of another
+	// tenant is reported exactly like a missing one.
+	if errors.Is(err, annotationscmd.ErrNotFound) {
+		return connect.NewError(connect.CodeNotFound, errors.New("not found"))
+	}
 	return connect.NewError(connect.CodeInternal, err)
+}
+
+// annotationActor is the identity recorded as completed_by / skipped_by. It
+// comes from the authenticated request, never from the request body: the
+// signed-in user, or the API key id for key-authenticated callers.
+func annotationActor(ctx context.Context) string {
+	if userID := contextkeys.GetAuthenticatedUserID(ctx); userID != "" {
+		return userID
+	}
+	if keyID := contextkeys.GetAPIKeyID(ctx); keyID != "" {
+		return "api_key:" + keyID
+	}
+	return ""
 }
 
 // ---------------------------------------------------------------------------
@@ -60,7 +100,7 @@ func (s *Server) CreateQueue(ctx context.Context, req *connect.Request[annotatio
 	}
 
 	tenantID := getTenantID(ctx, req.Msg.GetTenantId())
-	userID := contextkeys.GetUserID(ctx)
+	userID := annotationActor(ctx)
 
 	// annotation_queues has no deleted_at column (queues are hard deleted);
 	// counting on it failed every create once the cap applied.
@@ -87,8 +127,11 @@ func (s *Server) CreateQueue(ctx context.Context, req *connect.Request[annotatio
 		"",
 	)
 
+	if err := cmd.Validate(); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, annotationCommandError(err)
 	}
 	limitSlot.Confirm(ctx)
 
@@ -111,7 +154,7 @@ func (s *Server) GetQueue(ctx context.Context, req *connect.Request[annotationsp
 	}
 
 	tenantID := getTenantID(ctx, req.Msg.GetTenantId())
-	userID := contextkeys.GetUserID(ctx)
+	userID := annotationActor(ctx)
 
 	if err := s.assertQueueAnnotator(ctx, req.Msg.GetId(), tenantID, userID); err != nil {
 		return nil, err
@@ -154,11 +197,13 @@ func (s *Server) ListQueues(ctx context.Context, req *connect.Request[annotation
 	}
 
 	q := annotationsquery.NewListQueuesQuery(tenantID, status, int(req.Msg.GetLimit()), int(req.Msg.GetOffset()))
+	q.AnnotatorID = annotationActor(ctx)
 	res, err := sys.QueryBus.Execute(ctx, q)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 
+	var total int32
 	var queues []*annotationspb.AnnotationQueue
 	if res != nil {
 		var data interface{} = res
@@ -166,13 +211,16 @@ func (s *Server) ListQueues(ctx context.Context, req *connect.Request[annotation
 			data = resp.Data
 		}
 		if list, ok := data.([]annotationsquery.QueueReadModel); ok {
+			if len(list) > 0 {
+				total = list[0].Total
+			}
 			for i := range list {
 				queues = append(queues, queueReadModelToProto(&list[i]))
 			}
 		}
 	}
 
-	return connect.NewResponse(&annotationspb.ListQueuesResponse{Queues: queues}), nil
+	return connect.NewResponse(&annotationspb.ListQueuesResponse{Queues: queues, Total: total}), nil
 }
 
 func (s *Server) UpdateQueue(ctx context.Context, req *connect.Request[annotationspb.UpdateQueueRequest]) (*connect.Response[annotationspb.UpdateQueueResponse], error) {
@@ -182,8 +230,11 @@ func (s *Server) UpdateQueue(ctx context.Context, req *connect.Request[annotatio
 	}
 
 	tenantID := getTenantID(ctx, req.Msg.GetTenantId())
-	userID := contextkeys.GetUserID(ctx)
+	userID := annotationActor(ctx)
 
+	if err := s.assertQueueAnnotator(ctx, req.Msg.GetId(), tenantID, userID); err != nil {
+		return nil, err
+	}
 	cmd := annotationscmd.NewUpdateQueueCommand(req.Msg.GetId(), tenantID, userID, "")
 
 	if req.Msg.Name != nil {
@@ -203,15 +254,18 @@ func (s *Server) UpdateQueue(ctx context.Context, req *connect.Request[annotatio
 		am := assignmentModeToString(req.Msg.GetAssignmentMode())
 		cmd.AssignmentMode = &am
 	}
-	if len(req.Msg.GetAnnotators()) > 0 {
-		cmd.Annotators = req.Msg.GetAnnotators()
+	if req.Msg.ReplaceAnnotators || len(req.Msg.GetAnnotators()) > 0 {
+		cmd.Annotators = append([]string{}, req.Msg.GetAnnotators()...)
 	}
 	if req.Msg.AutoPopulateConfig != nil {
 		cmd.AutoPopulateConfig = req.Msg.AutoPopulateConfig
 	}
 
+	if err := cmd.Validate(); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, annotationCommandError(err)
 	}
 
 	return connect.NewResponse(&annotationspb.UpdateQueueResponse{
@@ -229,17 +283,26 @@ func (s *Server) DeleteQueue(ctx context.Context, req *connect.Request[annotatio
 	}
 
 	tenantID := getTenantID(ctx, req.Msg.GetTenantId())
-	userID := contextkeys.GetUserID(ctx)
+	userID := annotationActor(ctx)
 
+	if err := s.assertQueueAnnotator(ctx, req.Msg.GetId(), tenantID, userID); err != nil {
+		if connect.CodeOf(err) == connect.CodeNotFound {
+			return connect.NewResponse(&annotationspb.DeleteQueueResponse{Success: true}), nil
+		}
+		return nil, err
+	}
 	cmd := annotationscmd.NewDeleteQueueCommand(req.Msg.GetId(), tenantID, userID, "")
 
-	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+	if err := cmd.Validate(); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil && !errors.Is(err, annotationscmd.ErrNotFound) {
+		return nil, annotationCommandError(err)
 	}
 
 	return connect.NewResponse(&annotationspb.DeleteQueueResponse{
 		Success: true,
-		Message: "annotation queue deletion dispatched",
+		Message: "queue deleted",
 	}), nil
 }
 
@@ -254,7 +317,10 @@ func (s *Server) AddItemToQueue(ctx context.Context, req *connect.Request[annota
 	}
 
 	tenantID := getTenantID(ctx, req.Msg.GetTenantId())
-	userID := contextkeys.GetUserID(ctx)
+	userID := annotationActor(ctx)
+	if err := s.assertQueueAnnotator(ctx, req.Msg.GetQueueId(), tenantID, annotationActor(ctx)); err != nil {
+		return nil, err
+	}
 
 	cmd := annotationscmd.NewAddItemToQueueCommand(
 		tenantID,
@@ -266,16 +332,25 @@ func (s *Server) AddItemToQueue(ctx context.Context, req *connect.Request[annota
 		"",
 	)
 
+	cmd.EvalRunItemID = req.Msg.GetEvalRunItemId()
+	if cmd.EvalRunItemID != "" {
+		if err := requireSourceRead(ctx, "/everstack.datasets.v1.EvalService/GetEvalRunItems"); err != nil {
+			return nil, err
+		}
+	}
+	if err := cmd.Validate(); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, annotationCommandError(err)
 	}
 
 	return connect.NewResponse(&annotationspb.AddItemToQueueResponse{
 		Item: &annotationspb.AnnotationQueueItem{
 			Id:      cmd.ID,
 			QueueId: req.Msg.GetQueueId(),
-			TraceId: req.Msg.GetTraceId(),
-			Status:  annotationspb.QueueItemStatus_QUEUE_ITEM_STATUS_PENDING,
+			TraceId: req.Msg.GetTraceId(), EvalRunItemId: cmd.EvalRunItemID,
+			Status: annotationspb.QueueItemStatus_QUEUE_ITEM_STATUS_PENDING,
 		},
 	}), nil
 }
@@ -287,11 +362,29 @@ func (s *Server) AddItemsToQueueBatch(ctx context.Context, req *connect.Request[
 	}
 
 	tenantID := getTenantID(ctx, req.Msg.GetTenantId())
-	userID := contextkeys.GetUserID(ctx)
+	userID := annotationActor(ctx)
+	if err := s.assertQueueAnnotator(ctx, req.Msg.GetQueueId(), tenantID, annotationActor(ctx)); err != nil {
+		return nil, err
+	}
 
 	items := make([]annotationscmd.BatchItem, 0, len(req.Msg.GetItems()))
+	if req.Msg.EvalRunId != "" || req.Msg.DatasetId != "" || req.Msg.ZeroScores || req.Msg.MaxItems != 0 || req.Msg.ComparisonId != "" || req.Msg.ScorerId != "" || req.Msg.TrafficRuleId != "" || req.Msg.Days != 0 {
+		items, err = s.reviewBatch(ctx, tenantID, req.Msg)
+		if err != nil {
+			return nil, err
+		}
+		if len(items) == 0 {
+			return connect.NewResponse(&annotationspb.AddItemsToQueueBatchResponse{}), nil
+		}
+	}
 	for _, entry := range req.Msg.GetItems() {
+		if entry.GetEvalRunItemId() != "" {
+			if err := requireSourceRead(ctx, "/everstack.datasets.v1.EvalService/GetEvalRunItems"); err != nil {
+				return nil, err
+			}
+		}
 		items = append(items, annotationscmd.BatchItem{
+			EvalRunItemID: entry.GetEvalRunItemId(),
 			TraceID:       entry.GetTraceId(),
 			ObservationID: entry.GetObservationId(),
 			Priority:      entry.GetPriority(),
@@ -300,11 +393,18 @@ func (s *Server) AddItemsToQueueBatch(ctx context.Context, req *connect.Request[
 
 	cmd := annotationscmd.NewAddItemsToQueueBatchCommand(tenantID, req.Msg.GetQueueId(), items, userID, "")
 
+	if err := cmd.Validate(); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, annotationCommandError(err)
 	}
 
-	return connect.NewResponse(&annotationspb.AddItemsToQueueBatchResponse{
+	created := make([]*annotationspb.AnnotationQueueItem, 0, len(cmd.Items))
+	for _, item := range cmd.Items {
+		created = append(created, &annotationspb.AnnotationQueueItem{Id: item.ID, QueueId: cmd.QueueID, TenantId: tenantID, TraceId: item.TraceID, ObservationId: item.ObservationID, EvalRunItemId: item.EvalRunItemID, Priority: item.Priority, Status: annotationspb.QueueItemStatus_QUEUE_ITEM_STATUS_PENDING})
+	}
+	return connect.NewResponse(&annotationspb.AddItemsToQueueBatchResponse{Items: created,
 		AddedCount: int32(len(items)),
 	}), nil
 }
@@ -316,12 +416,15 @@ func (s *Server) GetNextItem(ctx context.Context, req *connect.Request[annotatio
 	}
 
 	tenantID := getTenantID(ctx, req.Msg.GetTenantId())
-	userID := contextkeys.GetUserID(ctx)
+	userID := annotationActor(ctx)
 
 	if err := s.assertQueueAnnotator(ctx, req.Msg.GetQueueId(), tenantID, userID); err != nil {
 		return nil, err
 	}
 
+	if userID == "" {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authenticated reviewer required"))
+	}
 	q := annotationsquery.NewGetNextItemQuery(tenantID, req.Msg.GetQueueId(), userID)
 	res, err := sys.QueryBus.Execute(ctx, q)
 	if err != nil {
@@ -336,6 +439,9 @@ func (s *Server) GetNextItem(ctx context.Context, req *connect.Request[annotatio
 		data = resp.Data
 	}
 
+	if data == nil {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("no pending items in queue"))
+	}
 	rm, ok := data.(*annotationsquery.QueueItemReadModel)
 	if !ok {
 		return nil, connect.NewError(connect.CodeInternal, errors.New("unexpected data type"))
@@ -351,7 +457,7 @@ func (s *Server) SubmitAnnotation(ctx context.Context, req *connect.Request[anno
 	}
 
 	tenantID := getTenantID(ctx, req.Msg.GetTenantId())
-	userID := contextkeys.GetUserID(ctx)
+	userID := annotationActor(ctx)
 
 	if err := s.assertItemQueueAnnotator(ctx, req.Msg.GetItemId(), tenantID, userID); err != nil {
 		return nil, err
@@ -361,17 +467,23 @@ func (s *Server) SubmitAnnotation(ctx context.Context, req *connect.Request[anno
 	for _, s := range req.Msg.GetScores() {
 		scores = append(scores, annotationscmd.ScoreEntry{
 			ScoreConfigID: s.GetScoreConfigId(),
-			ScoreID:       s.GetScoreId(),
+			ScoreID:       s.GetScoreId(), Reason: s.GetReason(), Value: s.GetValue().AsInterface(),
 		})
 	}
 
-	completedBy := req.Msg.GetCompletedBy()
+	// completed_by in the request is ignored: the actor is whoever
+	// authenticated this call.
+	completedBy := annotationActor(ctx)
 	if completedBy == "" {
-		completedBy = userID
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authenticated identity required to submit an annotation"))
 	}
 
 	cmd := annotationscmd.NewSubmitAnnotationCommand(tenantID, req.Msg.GetItemId(), completedBy, scores, userID, "")
+	cmd.ExpectedRevision = req.Msg.ExpectedRevision
 
+	if err := cmd.Validate(); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
 		return nil, annotationCommandError(err)
 	}
@@ -392,19 +504,24 @@ func (s *Server) SkipItem(ctx context.Context, req *connect.Request[annotationsp
 	}
 
 	tenantID := getTenantID(ctx, req.Msg.GetTenantId())
-	userID := contextkeys.GetUserID(ctx)
+	userID := annotationActor(ctx)
 
 	if err := s.assertItemQueueAnnotator(ctx, req.Msg.GetItemId(), tenantID, userID); err != nil {
 		return nil, err
 	}
 
-	skippedBy := req.Msg.GetSkippedBy()
+	// skipped_by in the request is ignored: the actor is whoever
+	// authenticated this call.
+	skippedBy := annotationActor(ctx)
 	if skippedBy == "" {
-		skippedBy = userID
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authenticated identity required to skip an annotation item"))
 	}
 
 	cmd := annotationscmd.NewSkipItemCommand(tenantID, req.Msg.GetItemId(), skippedBy, userID, "")
 
+	if err := cmd.Validate(); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
 		return nil, annotationCommandError(err)
 	}
@@ -424,7 +541,7 @@ func (s *Server) ListQueueItems(ctx context.Context, req *connect.Request[annota
 	}
 
 	tenantID := getTenantID(ctx, req.Msg.GetTenantId())
-	userID := contextkeys.GetUserID(ctx)
+	userID := annotationActor(ctx)
 
 	if err := s.assertQueueAnnotator(ctx, req.Msg.GetQueueId(), tenantID, userID); err != nil {
 		return nil, err
@@ -442,11 +559,13 @@ func (s *Server) ListQueueItems(ctx context.Context, req *connect.Request[annota
 	}
 
 	q := annotationsquery.NewListQueueItemsQuery(tenantID, req.Msg.GetQueueId(), status, assignedTo, int(req.Msg.GetLimit()), int(req.Msg.GetOffset()))
+	q.ItemID = req.Msg.GetItemId()
 	res, err := sys.QueryBus.Execute(ctx, q)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 
+	var total int32
 	var items []*annotationspb.AnnotationQueueItem
 	if res != nil {
 		var data interface{} = res
@@ -454,13 +573,16 @@ func (s *Server) ListQueueItems(ctx context.Context, req *connect.Request[annota
 			data = resp.Data
 		}
 		if list, ok := data.([]annotationsquery.QueueItemReadModel); ok {
+			if len(list) > 0 {
+				total = list[0].Total
+			}
 			for i := range list {
 				items = append(items, queueItemReadModelToProto(&list[i]))
 			}
 		}
 	}
 
-	return connect.NewResponse(&annotationspb.ListQueueItemsResponse{Items: items}), nil
+	return connect.NewResponse(&annotationspb.ListQueueItemsResponse{Items: items, Total: total}), nil
 }
 
 func (s *Server) GetQueueStats(ctx context.Context, req *connect.Request[annotationspb.GetQueueStatsRequest]) (*connect.Response[annotationspb.GetQueueStatsResponse], error) {
@@ -470,6 +592,9 @@ func (s *Server) GetQueueStats(ctx context.Context, req *connect.Request[annotat
 	}
 
 	tenantID := getTenantID(ctx, req.Msg.GetTenantId())
+	if err := s.assertQueueAnnotator(ctx, req.Msg.GetQueueId(), tenantID, annotationActor(ctx)); err != nil {
+		return nil, err
+	}
 
 	q := annotationsquery.NewGetQueueStatsQuery(tenantID, req.Msg.GetQueueId())
 	res, err := sys.QueryBus.Execute(ctx, q)
@@ -509,12 +634,20 @@ func (s *Server) PopulateFromTraces(ctx context.Context, req *connect.Request[an
 	}
 
 	tenantID := getTenantID(ctx, req.Msg.GetTenantId())
-	userID := contextkeys.GetUserID(ctx)
+	userID := annotationActor(ctx)
+	if err := s.assertQueueAnnotator(ctx, req.Msg.GetQueueId(), tenantID, annotationActor(ctx)); err != nil {
+		return nil, err
+	}
 
 	// Parse optional trace filter JSON
+	if err := requireSourceRead(ctx, "/everstack.traces.v1.TracesService/ListTraces"); err != nil {
+		return nil, err
+	}
 	var filter traceFilterCriteria
 	if req.Msg.TraceFilter != nil && *req.Msg.TraceFilter != "" {
-		if err := json.Unmarshal([]byte(*req.Msg.TraceFilter), &filter); err != nil {
+		decoder := json.NewDecoder(strings.NewReader(*req.Msg.TraceFilter))
+		decoder.DisallowUnknownFields()
+		if !json.Valid([]byte(*req.Msg.TraceFilter)) || decoder.Decode(&filter) != nil {
 			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid trace_filter JSON"))
 		}
 	}
@@ -533,15 +666,22 @@ func (s *Server) PopulateFromTraces(ctx context.Context, req *connect.Request[an
 	if filter.StartTime != "" {
 		if t, err := time.Parse(time.RFC3339, filter.StartTime); err == nil {
 			startTime = t
+		} else {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid start time"))
 		}
 	}
 	if filter.EndTime != "" {
 		if t, err := time.Parse(time.RFC3339, filter.EndTime); err == nil {
 			endTime = t
+		} else {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid end time"))
 		}
 	}
 
 	// Build ListTracesQuery
+	if !startTime.IsZero() && !endTime.IsZero() && !startTime.Before(endTime) {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("start time must precede end time"))
+	}
 	listQuery := traceshandler.NewListTracesQuery(
 		tenantID,
 		startTime,
@@ -558,6 +698,9 @@ func (s *Server) PopulateFromTraces(ctx context.Context, req *connect.Request[an
 	listQuery.FilterSessionID = filter.SessionID
 	listQuery.Environment = filter.Environment
 	listQuery.Tags = filter.Tags
+	listQuery.FilterThreadID = filter.ThreadID
+	listQuery.Metadata = filter.Metadata
+	listQuery.ExcludeOperational = true
 
 	// Execute trace query
 	res, err := sys.QueryBus.Execute(ctx, listQuery)
@@ -572,9 +715,11 @@ func (s *Server) PopulateFromTraces(ctx context.Context, req *connect.Request[an
 		if resp, ok := res.(*query.Response); ok {
 			data = resp.Data
 		}
-		if list, ok := data.([]query.TraceReadModel); ok {
-			traces = list
+		list, ok := data.([]query.TraceReadModel)
+		if !ok {
+			return nil, connect.NewError(connect.CodeInternal, errors.New("unexpected trace response"))
 		}
+		traces = list
 	}
 
 	if len(traces) == 0 {
@@ -583,18 +728,25 @@ func (s *Server) PopulateFromTraces(ctx context.Context, req *connect.Request[an
 		}), nil
 	}
 
-	// Build batch items from traces
-	items := make([]annotationscmd.BatchItem, 0, len(traces))
-	for _, t := range traces {
-		items = append(items, annotationscmd.BatchItem{
-			TraceID: t.TraceID,
-		})
+	ids := make([]string, 0, len(traces))
+	for _, trace := range traces {
+		ids = append(ids, trace.TraceID)
+	}
+	items, err := s.newTraceIDs(ctx, tenantID, req.Msg.QueueId, ids)
+	if err != nil {
+		return nil, err
+	}
+	if len(items) == 0 {
+		return connect.NewResponse(&annotationspb.PopulateFromTracesResponse{}), nil
 	}
 
 	// Dispatch batch add command
 	cmd := annotationscmd.NewAddItemsToQueueBatchCommand(tenantID, req.Msg.GetQueueId(), items, userID, "")
+	if err := cmd.Validate(); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, annotationCommandError(err)
 	}
 
 	return connect.NewResponse(&annotationspb.PopulateFromTracesResponse{
@@ -603,6 +755,8 @@ func (s *Server) PopulateFromTraces(ctx context.Context, req *connect.Request[an
 }
 
 type traceFilterCriteria struct {
+	ThreadID    string   `json:"thread_id,omitempty"`
+	Metadata    []string `json:"metadata,omitempty"`
 	Model       string   `json:"model,omitempty"`
 	Provider    string   `json:"provider,omitempty"`
 	StatusCode  string   `json:"status_code,omitempty"`
@@ -710,9 +864,9 @@ func queueReadModelToProto(rm *annotationsquery.QueueReadModel) *annotationspb.A
 		AssignmentMode: stringToAssignmentMode(rm.AssignmentMode),
 		Annotators:     rm.Annotators,
 		ItemsPending:   rm.ItemsPending,
-		ItemsCompleted: rm.ItemsCompleted,
-		CreatedAt:      utils.ParseTimestamp(rm.CreatedAt),
-		UpdatedAt:      utils.ParseTimestamp(rm.UpdatedAt),
+		ItemsCompleted: rm.ItemsCompleted, ItemsInProgress: rm.ItemsInProgress, ItemsSkipped: rm.ItemsSkipped,
+		CreatedAt: utils.ParseTimestamp(rm.CreatedAt),
+		UpdatedAt: utils.ParseTimestamp(rm.UpdatedAt),
 	}
 
 	if rm.Description.Valid {
@@ -728,6 +882,7 @@ func queueReadModelToProto(rm *annotationsquery.QueueReadModel) *annotationspb.A
 
 func queueItemReadModelToProto(rm *annotationsquery.QueueItemReadModel) *annotationspb.AnnotationQueueItem {
 	item := &annotationspb.AnnotationQueueItem{
+		EvalRunId: rm.EvalRunID, EvalRunItemId: rm.EvalRunItemID, ReviewRevision: rm.ReviewRevision,
 		Id:        rm.ID,
 		QueueId:   rm.QueueID,
 		TenantId:  rm.TenantID,
@@ -754,5 +909,15 @@ func queueItemReadModelToProto(rm *annotationsquery.QueueItemReadModel) *annotat
 		item.CompletedAt = timestamppb.New(rm.CompletedAt.Time)
 	}
 
+	var scores []database.ReviewGrade
+	if len(rm.Scores) > 0 && json.Unmarshal(rm.Scores, &scores) == nil {
+		for _, g := range scores {
+			score := &annotationspb.AnnotationItemScore{Id: g.ID, QueueItemId: rm.ID, TenantId: rm.TenantID, ScoreConfigId: g.ScoreConfigID, ScoreId: g.ScoreID, Reason: g.Reason, ScorerName: g.ScorerName, OutputType: g.OutputType, CreatedAt: timestamppb.New(g.CreatedAt)}
+			if g.Value != nil {
+				score.Value, _ = structpb.NewValue(g.Value)
+			}
+			item.Scores = append(item.Scores, score)
+		}
+	}
 	return item
 }

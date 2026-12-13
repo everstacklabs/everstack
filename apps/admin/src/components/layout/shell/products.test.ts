@@ -36,10 +36,8 @@ const OLD_SIDEBAR_HREFS = [
   '/evaluations',
   '/evaluations/playgrounds',
   '/evaluations/datasets',
-  '/evaluations/runs',
   '/evaluations/annotation-queues',
   '/evaluations/score-configs',
-  '/evaluations/online-evals',
   '/evaluations/prompts-library',
   '/vault/api-keys',
   '/vault/llm-providers',
@@ -74,6 +72,12 @@ describe('admin products', () => {
     for (const href of OLD_SIDEBAR_HREFS) expect(hrefs, href).toContain(href)
   })
 
+  it('groups run history and live traffic under Evals and keeps Prompts visible', () => {
+    const product = productForPath(all, '/evaluations')
+    expect(product?.pages.map((page) => page.label)).toEqual(['Evals', 'Playground', 'Prompts', 'Datasets', 'Scorers', 'Review'])
+    expect(activePage(product, '/evaluations/online-evals')?.label).toBe('Live traffic')
+  })
+
   it('finds the product and tab for nested pages', () => {
     expect(productForPath(all, '/vault/api-keys')?.id).toBe('gateway')
     expect(productForPath(all, '/sites/my-site')?.id).toBe('sandboxes')
@@ -87,7 +91,7 @@ describe('admin products', () => {
     expect(productForPath(all, '/')).toBeNull()
     const evals = productForPath(all, '/evaluations/runs/r1')
     expect(activePage(evals, '/evaluations/runs/r1')?.label).toBe('Runs')
-    expect(activePage(evals, '/evaluations')?.label).toBe('Overview')
+    expect(activePage(evals, '/evaluations')?.label).toBe('Evals')
     expect(activePage(evals, '/evaluations/datasets')?.label).toBe('Datasets')
   })
 
@@ -105,7 +109,11 @@ describe('admin products', () => {
     ['/settings/domain', 'Domain'],
     ['/evaluations/prompt-partials', 'Prompts'],
     ['/evaluations/prompts-library', 'Prompts'],
-    ['/evaluations/playground', 'Playgrounds'],
+    ['/evaluations/playground', 'Playground'],
+    ['/evaluations/runs', 'Evals'],
+    ['/evaluations/online-evals', 'Evals'],
+    ['/evaluations/new', 'Evals'],
+    ['/evaluations/saved-id', 'Evals'],
   ])('selects the parent tab for %s', (path, label) => {
     expect(activeTab(productForPath(all, path), path)?.label).toBe(label)
     expect(activeTab(productForPath(all, path + '/detail'), path + '/detail')?.label).toBe(label)

@@ -109,7 +109,7 @@ import {
   AddToDatasetDialog,
   type AddToDatasetPayload,
 } from '@/components/evaluations/add-to-dataset-dialog'
-import type { JsonObject } from '@/server/datasets'
+import { traceInput, traceReference } from '@/components/evaluations/trace-example'
 import { ScoresPanel } from './scores-panel'
 import { AnnotationsPanel } from './annotations-panel'
 import { TraceCostBreakdown } from './trace-cost-breakdown'
@@ -2539,22 +2539,6 @@ function MetricsCard({
   )
 }
 
-// Best-effort decode of a span attribute (JSON array/object or plain text)
-// into a dataset-item field.
-function attrToJsonObject(raw: string, key: string): JsonObject {
-  const trimmed = raw.trim()
-  if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
-    try {
-      const parsed = JSON.parse(trimmed)
-      if (Array.isArray(parsed)) return { [key]: parsed }
-      if (parsed && typeof parsed === 'object') return parsed as JsonObject
-    } catch {
-      // fall through to plain text
-    }
-  }
-  return { [key]: raw }
-}
-
 const GUARDRAIL_OUTCOME_STYLE: Record<
   GuardrailCheck['outcome'],
   { label: string; text: string; bg: string; border: string }
@@ -3159,10 +3143,8 @@ function SpanDetailView({
                     className={DETAIL_ACTION}
                     onClick={() =>
                       setDatasetPayload({
-                        input: attrToJsonObject(spanInput, 'messages'),
-                        expectedOutput: spanOutput
-                          ? attrToJsonObject(spanOutput, 'output')
-                          : undefined,
+                        input: traceInput(spanInput) ?? {},
+                        expectedOutput: traceReference(spanOutput),
                         metadata: actionModel ? { model: actionModel } : undefined,
                         sourceTraceId: span.traceId,
                         sourceObservationId: span.spanId,

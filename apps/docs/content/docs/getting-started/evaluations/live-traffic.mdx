@@ -1,0 +1,41 @@
+---
+title: Live traffic
+description: Sample recorded responses, investigate flags and send answers to reviewers.
+icon: Activity
+---
+
+A live rule grades responses already recorded in Observability. It does
+not generate a new answer for the customer. Start with a small sample to
+estimate how many responses need review and how much grading costs.
+
+## Set up a rule
+
+1. Open **Evaluations → Evals → Live traffic → New rule**, or choose **Watch live** from an evaluation or [Playground](/getting-started/evaluations/playground).
+2. Name the rule. Keep it standalone or link it to a saved evaluation so teammates can find both together. The rule has its own filters, scorers and schedule.
+3. Choose the model, provider or environment. Expand **Identity, tags and metadata** to limit the sample to a user, session, thread, tag or metadata value such as `region=west`. Only responses that match all filters are eligible.
+4. Add [automatic scorers](/getting-started/evaluations/scorers) that can grade an answer without a reference. Exact match, edit distance and reference-based tool checks need a dataset. Check judge prompts and custom code for reference requirements too.
+5. Enter the percentage to sample and how far back to look. Choose **On demand** for a manual check or an interval for regular checks. Enable the rule and save it.
+
+Choose a lookback at least as long as the interval. Otherwise, requests
+between windows can be missed. A rule remembers which traces it has
+checked. Repeating **Run now** with no new traffic can produce zero new
+scores even if the lookback includes previously scored answers.
+
+## Investigate a flag
+
+Open the rule and choose **Run now**. Check the sample and score counts,
+then open the score history. A boolean false or a numeric result below
+the threshold in effect when it was scored counts as a flag. Changing
+a threshold later does not reclassify earlier results.
+
+In **Quality**, select a period and open the flagged responses. Follow the
+trace to inspect the original request, or send the responses to
+[Review](/getting-started/evaluations/annotations) to check whether the
+scorer was right. Pause the rule when you want to stop collecting new
+scores without removing its configuration.
+
+## If there are no results
+
+- Check that recent matching traces contain responses. With a small sample, no responses may be selected.
+- Confirm that the rule is enabled and inspect the last check for errors.
+- For self-hosted deployments, verify trace recording, the ClickHouse connection and access to the selected judge model or sandbox. Model judges and code scorers can incur usage charges.

@@ -1,521 +1,948 @@
-import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { hasRowInput } from '@/lib/evaluation-template'
 import { useMemo, useState } from 'react'
-import { useNavigate } from '@tanstack/react-router'
-import { Button, toast } from '@everstack/ui/components'
-import { ui } from '@everstack/ui'
-import { Code2, Copy, Database, ExternalLink, Flag, Play, ClipboardCheck } from 'lucide-react'
-import { useGatewayModels } from '@/hooks/deployments/use-gateway-models'
-import { useDatasets } from '@/hooks/evaluations/use-datasets'
-import { useCreateEvalRun } from '@/hooks/evaluations/use-evals'
-import { useScoreConfigs } from '@/hooks/evaluations/use-score-configs'
-import {
-  EvaluationDisclosure,
-  EvaluationField,
-  EvaluationInlineAction,
-  evaluationErrorClass,
-  evaluationInputClass,
-  evaluationPanelClass,
-  evaluationSelectContentClass,
-  evaluationSelectTriggerClass,
-  evaluationTextareaClass,
-} from './evaluation-form'
+import { Link, useNavigate } from '@tanstack/react-router'
+import { ArrowUpRight, ChevronDown, Play, X } from 'lucide-react'
+import { Button, Input, toast } from '@everstack/ui/components'
+import { SkelRows } from '@everstack/ui/rows'
+import { cn } from '@everstack/utils/functions/cn'
 import { PlanLimitNotice } from '@/components/billing/plan-limit-notice'
-import { SlidingTabsList, SlidingTabsTrigger } from '@everstack/ui/rows'
 import { isPlanLimitError } from '@/lib/plan-limit-error'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import {
+  DetailHeading,
+  QUIET_BUTTON,
+  QuietIconButton,
+} from '@/components/layout/shell/toolbar-controls'
+import { PageViews } from '@/components/layout/shell/page-views'
+import { ModelPicker } from '@/components/providers/model-picker'
+import { usePermissions } from '@/hooks/auth'
+import {
+  useCreateEvalRun,
+  useEvalRun,
+  useLaunchEvaluation,
+  useSaveEvaluation,
+} from '@/hooks/evaluations/use-evals'
+import { ExampleSheet } from './example-sheet'
+import {
+  useCreateDataset,
+  useDatasets,
+  useDatasetVersions,
+} from '@/hooks/evaluations/use-datasets'
+import { usePrompts, usePromptVersions } from '@/hooks/evaluations/use-prompts'
+import {
+  useScoreConfigs,
+  useCreateScoreConfig,
+} from '@/hooks/evaluations/use-score-configs'
+import { useQueryClient } from '@tanstack/react-query'
+import { getActiveOrgId } from '@/lib/active-org'
+import type { Evaluation, EvaluationDraft } from '@/server/evals'
+import type { JsonObject, ScoreConfig } from '@/server/datasets'
+import { versionConfig } from '@/server/prompts'
+import { automatic, countLabel, scorerKind } from './outcomes'
+import {
+  newDraft,
+  makeCron,
+  promptConfig,
+  savedDraft,
+  scheduleParts,
+  type EditorSearch,
+} from './definition'
+import {
+  Check,
+  fieldClass,
+  fieldHint,
+  fieldRow,
+  FormRow,
+  Picker,
+  TimingFields,
+  type Timing,
+} from './definition-fields'
 
-const {
-  Input,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-  Tabs,
+type Props = { evaluation?: Evaluation; search?: EditorSearch; once?: boolean }
 
-  Textarea,
-} = ui
-
-/** The raised card the console's pages use. */
-const CARD = 'es-raised rounded-[10px]'
-/** A quiet inset inside a card: the run preview's fields. */
-const INSET = 'rounded-md border border-[var(--es-edge)] bg-[var(--es-control-bg)] p-3'
-
-const EVAL_RUNS_DOCS_URL =
-  'https://docs.everstack.ai/getting-started/evaluations/running-evals/'
-
-type EvalRunSdkExample = {
-  id: 'node' | 'python' | 'go'
-  label: string
-  language: string
-  code: string
+export function CreateEvalRunPage({
+  evaluation,
+  search = {},
+  once = false,
+}: Props) {
+  const { can } = usePermissions()
+  const client = useQueryClient()
+  const [handoff] = useState(() =>
+    search.task
+      ? client.getQueryData<EvaluationDraft>([
+          'eval-draft',
+          getActiveOrgId(),
+          search.task,
+        ])
+      : undefined,
+  )
+  const source = useEvalRun(search.fromRun ?? '')
+  const canEdit = can(evaluation ? 'resource:edit' : 'resource:create')
+  if (!canEdit)
+    return (
+      <div className="p-5 text-sm text-brand-main-200">
+        You need permission to {evaluation ? 'edit' : 'create'} evaluations.
+      </div>
+    )
+  if (search.fromRun && !source.data)
+    return source.isPending ? (
+      <SkelRows label="Loading run settings" />
+    ) : (
+      <div className="p-5 text-sm text-brand-main-200" role="alert">
+        Could not load that run.{' '}
+        <Link to="/evaluations/new" className="underline">
+          Start with a blank eval
+        </Link>
+      </div>
+    )
+  const draft = evaluation
+    ? savedDraft(evaluation)
+    : newDraft(search, source.data)
+  if (search.task && !handoff)
+    return (
+      <div className="p-5 text-sm text-brand-main-200" role="alert">
+        The Playground draft is no longer in this tab.{' '}
+        <Link to="/evaluations/playgrounds" className="underline">
+          Return to Playground
+        </Link>
+      </div>
+    )
+  return (
+    <DefinitionEditor
+      key={evaluation?.id || search.fromRun || search.task || 'new'}
+      initial={handoff ?? draft}
+      search={search}
+      once={once}
+    />
+  )
 }
 
-function quotedList(values: string[]) {
-  return values.map((value) => JSON.stringify(value)).join(', ')
-}
-
-function makeEvalRunSdkExamples({
-  datasetId,
-  runName,
-  scorerConfigIds,
+function DefinitionEditor({
+  initial,
+  search,
+  once,
 }: {
-  datasetId?: string
-  runName: string
-  scorerConfigIds: string[]
-}): EvalRunSdkExample[] {
-  const safeRunName = runName.trim() || 'support-regression-run'
-  const safeDatasetId = datasetId || 'dataset-id'
-  const scorers = quotedList(scorerConfigIds)
-
-  return [
-    {
-      id: 'node',
-      label: 'Node',
-      language: 'typescript',
-      code: `await client.evaluations.runs.create({
-  name: ${JSON.stringify(safeRunName)},
-  datasetId: ${JSON.stringify(safeDatasetId)},
-  evalTargetType: "model",
-  scorerConfigIds: [${scorers}],
-});`,
-    },
-    {
-      id: 'python',
-      label: 'Python',
-      language: 'python',
-      code: `client.evaluations.runs.create(
-    name=${JSON.stringify(safeRunName)},
-    dataset_id=${JSON.stringify(safeDatasetId)},
-    eval_target_type="model",
-    scorer_config_ids=[${scorers}],
-)`,
-    },
-    {
-      id: 'go',
-      label: 'Go',
-      language: 'go',
-      code: `_, err := client.Evaluations.Runs.Create(ctx, map[string]any{
-  "name": ${JSON.stringify(safeRunName)},
-  "datasetId": ${JSON.stringify(safeDatasetId)},
-  "evalTargetType": "model",
-  "scorerConfigIds": []string{${scorers}},
-})`,
-    },
-  ]
-}
-
-export function CreateEvalRunPage() {
+  initial: EvaluationDraft
+  search: EditorSearch
+  once: boolean
+}) {
   const navigate = useNavigate()
-  const { data: datasets } = useDatasets()
-  const { data: scoreConfigs, isLoading: loadingScorers, isError: scorersFailed } = useScoreConfigs()
-  const { data: gatewayModels } = useGatewayModels()
-  const createMutation = useCreateEvalRun()
-
-  const [name, setName] = useState('')
-  const [description, setDescription] = useState('')
-  const [datasetId, setDatasetId] = useState('')
-  const [targetType, setTargetType] = useState('model')
-  const [modelId, setModelId] = useState('')
-  const [selectedScorers, setSelectedScorers] = useState<string[]>([])
-  const [retrievalEnabled, setRetrievalEnabled] = useState(false)
-  const [retrievalCollections, setRetrievalCollections] = useState('')
-  const [retrievalTopK, setRetrievalTopK] = useState('5')
-  const [retrievalIncludeTrace, setRetrievalIncludeTrace] = useState(true)
-  const [advancedOpen, setAdvancedOpen] = useState(false)
-  const [selectedSdk, setSelectedSdk] =
-    useState<EvalRunSdkExample['id']>('node')
-
-  const selectedDataset = datasets?.find((dataset: any) => dataset.id === datasetId)
-  const selectedScorerConfigs = useMemo(
-    () =>
-      (scoreConfigs ?? []).filter((scoreConfig: any) =>
-        selectedScorers.includes(scoreConfig.id),
-      ),
-    [scoreConfigs, selectedScorers],
+  const [draft, setDraft] = useState(initial)
+  const update = (fields: Partial<EvaluationDraft>) =>
+    setDraft((prev) => ({ ...prev, ...fields }))
+  const [mode, setMode] = useState<'model' | 'prompt' | 'snapshot'>(
+    search.prompt
+      ? 'prompt'
+      : initial.evalConfig?.prompt_messages
+        ? 'snapshot'
+        : 'model',
+  )
+  const [promptId, setPromptId] = useState(
+    search.prompt ??
+      (typeof initial.evalConfig?.prompt_id === 'string'
+        ? initial.evalConfig.prompt_id
+        : ''),
+  )
+  const [version, setVersion] = useState(search.promptVersion)
+  const [timing, setTiming] = useState<Timing>(() => ({
+    ...scheduleParts(initial.cronExpression),
+    custom: initial.cronExpression,
+    timezone: initial.timezone,
+    enabled: initial.enabled,
+  }))
+  const [limits, setLimits] = useState<Record<string, string>>(() =>
+    Object.fromEntries(
+      initial.gates.map((g) => [g.scorerConfigId, String(g.minimum)]),
+    ),
+  )
+  const [message, setMessage] = useState('')
+  const [saved, setSaved] = useState<Evaluation>()
+  const [submit, setSubmit] = useState<'save' | 'run'>()
+  const [model, setModel] = useState<string>()
+  const [appendInput, setAppendInput] = useState(true)
+  const retrieval = initial.evalConfig?.retrieval
+  const original =
+    retrieval && typeof retrieval === 'object' && !Array.isArray(retrieval)
+      ? retrieval
+      : {}
+  const [retrieving, setRetrieving] = useState(original.enabled === true)
+  const [collections, setCollections] = useState(
+    Array.isArray(original.vector_collections)
+      ? original.vector_collections.join(', ')
+      : '',
+  )
+  const [topK, setTopK] = useState(String(original.top_k ?? 5))
+  const [includeTrace, setIncludeTrace] = useState(
+    original.include_trace_context !== false,
   )
 
-  const sdkExamples = makeEvalRunSdkExamples({
-    datasetId,
-    runName: name,
-    scorerConfigIds: selectedScorers,
-  })
-  const selectedExample =
-    sdkExamples.find((example) => example.id === selectedSdk) ?? sdkExamples[0]
+  const createDataset = useCreateDataset()
+  const [naming, setNaming] = useState(false)
+  const [datasetName, setDatasetName] = useState('')
+  const [addExample, setAddExample] = useState(false)
+  const datasets = useDatasets()
+  const versions = useDatasetVersions(draft.datasetId)
+  const scorers = useScoreConfigs()
+  const prompts = usePrompts()
+  const promptVersions = usePromptVersions(promptId)
+  const save = useSaveEvaluation()
+  const launch = useLaunchEvaluation()
+  const runOnce = useCreateEvalRun()
+  const error = save.error || launch.error || runOnce.error
+  const busy = !!submit
+  const dataset = datasets.data?.find((d) => d.id === draft.datasetId)
+  const pinned = versions.data?.find((v) => v.id === draft.datasetVersionId)
+  const examples = draft.datasetVersionId
+    ? pinned?.itemCount
+    : dataset?.itemCount
+  const prompt = prompts.data?.find((p) => p.id === promptId)
+  const selected = promptVersions.data?.find(
+    (v) => v.version === (version ?? prompt?.latestVersion),
+  )
+  const promptNeedsInput =
+    !!selected && !selected.messages.some((m) => hasRowInput(m.content))
+  const selectedModel =
+    model ??
+    (mode === 'prompt' ? versionConfig(selected).model : undefined) ??
+    draft.evalTargetId
+  const selectable = useMemo(
+    () => scorers.data?.filter(automatic) ?? [],
+    [scorers.data],
+  )
+  const selectedScorers = draft.scorerConfigIds.map((id) =>
+    selectable.find((sc) => sc.id === id),
+  )
+  const useSchedule = !once && timing.mode !== 'off'
+  const snapshot = Array.isArray(initial.evalConfig?.prompt_messages)
+  const canRun = !datasets.isPending && !scorers.isPending && !!examples
+  const minError = Object.values(limits).some(
+    (n) =>
+      !n.trim() ||
+      !Number.isFinite(Number(n)) ||
+      Number(n) < 0 ||
+      Number(n) > 1,
+  )
+  const issue = !selectedModel.trim()
+    ? 'Choose a model.'
+    : mode === 'prompt' && !selected
+      ? 'Choose a saved prompt version.'
+      : !dataset
+        ? 'Choose a dataset.'
+        : draft.datasetVersionId && !pinned
+          ? 'Choose an available dataset version.'
+          : !draft.scorerConfigIds.length && !once
+            ? 'Add an automated scorer.'
+            : selectedScorers.some((sc) => !sc)
+              ? 'Remove unavailable scorers.'
+              : minError
+                ? 'Enter a minimum from 0 to 1.'
+                : retrieving &&
+                    (!Number.isInteger(Number(topK)) ||
+                      Number(topK) < 1 ||
+                      Number(topK) > 100)
+                  ? 'Retrieve between 1 and 100 results.'
+                  : useSchedule &&
+                      (!timing.timezone.trim() ||
+                        !(timing.mode === 'custom'
+                          ? timing.custom.trim()
+                          : timing.time))
+                    ? 'Complete the schedule.'
+                    : !examples && useSchedule && timing.enabled
+                      ? 'Add examples or pause the schedule.'
+                      : !draft.name.trim()
+                        ? 'Give this eval a name.'
+                        : ''
+  const back = () =>
+    draft.id
+      ? void navigate({
+          to: '/evaluations/$evaluationId',
+          params: { evaluationId: draft.id },
+        })
+      : once
+        ? void navigate({ to: '/evaluations/runs' })
+        : void navigate({ to: '/evaluations' })
 
-  const toggleScorer = (id: string) => {
-    setSelectedScorers((current) =>
-      current.includes(id)
-        ? current.filter((scoreId) => scoreId !== id)
-        : [...current, id],
-    )
+  function add(s: ScoreConfig) {
+    if (draft.scorerConfigIds.includes(s.id)) return
+    update({ scorerConfigIds: [...draft.scorerConfigIds, s.id] })
+    if (s.passThreshold !== undefined && s.outputType !== 'categorical')
+      setLimits((prev) => ({ ...prev, [s.id]: String(s.passThreshold) }))
+  }
+  function removeLimit(id: string) {
+    setLimits((prev) => {
+      const next = { ...prev }
+      delete next[id]
+      return next
+    })
   }
 
-  const handleCreate = async (event: React.FormEvent) => {
-    event.preventDefault()
-
+  async function persist(start: boolean) {
+    if (busy || issue || (start && !canRun)) return
+    setSubmit(start ? 'run' : 'save')
+    setMessage('')
+    let definition = saved
     try {
-      const evalConfig: Record<string, any> = {}
-      if (retrievalEnabled) {
-        evalConfig.retrieval = {
+      const config: JsonObject =
+        mode === 'prompt' && selected
+          ? promptConfig(
+              selected,
+              prompt?.name ?? '',
+              promptNeedsInput && appendInput,
+            )
+          : mode === 'snapshot' || (!snapshot && mode === 'model')
+            ? { ...initial.evalConfig }
+            : {}
+      delete config.retrieval
+      delete config.dataset_version_id
+      delete config.model
+      if (retrieving)
+        config.retrieval = {
           enabled: true,
-          vector_collections: retrievalCollections
-            ? retrievalCollections
-                .split(',')
-                .map((collection) => collection.trim())
-                .filter(Boolean)
-            : [],
-          top_k: Number(retrievalTopK) || 5,
-          include_trace_context: retrievalIncludeTrace,
+          vector_collections: collections
+            .split(',')
+            .map((c) => c.trim())
+            .filter(Boolean),
+          top_k: Number(topK),
+          include_trace_context: includeTrace,
         }
+      const data: EvaluationDraft = {
+        ...draft,
+        name: draft.name.trim(),
+        evalConfig: config,
+        evalTargetId: selectedModel,
+        evalTargetType: 'model',
+        gates: draft.scorerConfigIds.flatMap((scorerConfigId) =>
+          limits[scorerConfigId] !== undefined
+            ? [{ scorerConfigId, minimum: Number(limits[scorerConfigId]) }]
+            : [],
+        ),
+        cronExpression: useSchedule
+          ? makeCron(timing.mode, timing.time, timing.custom)
+          : '',
+        timezone: timing.timezone.trim() || 'UTC',
+        enabled: useSchedule && timing.enabled,
       }
-
-      const result = await createMutation.mutateAsync({
-        name,
-        datasetId,
-        description: description || undefined,
-        evalTargetType: targetType,
-        evalTargetId: targetType === 'model' ? modelId || undefined : undefined,
-        scorerConfigIds: selectedScorers,
-        evalConfig: Object.keys(evalConfig).length > 0 ? evalConfig : undefined,
-      })
-
-      toast.success('Evaluation run started successfully')
-      const runId = (result as any)?.evalRun?.id
-      if (runId) {
+      if (once) {
+        const { evalRun } = await runOnce.mutateAsync({
+          ...data,
+          evalConfig: config,
+        })
+        if (!evalRun) throw new Error('The server did not return a run.')
         void navigate({
           to: '/evaluations/runs/$runId',
-          params: { runId },
+          params: { runId: evalRun.id },
         })
         return
       }
-      void navigate({ to: '/evaluations/runs' })
+      if (!definition) {
+        definition = await save.mutateAsync(data)
+        setSaved(definition)
+      }
+      if (start) {
+        const run = await launch.mutateAsync(definition)
+        void navigate({
+          to: '/evaluations/runs/$runId',
+          params: { runId: run.id },
+        })
+      } else {
+        void navigate({
+          to: '/evaluations/$evaluationId',
+          params: { evaluationId: definition.id },
+        })
+      }
     } catch (err) {
-      // A plan cap is shown inline with an Upgrade link, not as an error.
-      if (isPlanLimitError(err)) return
-      toast.error('Failed to start evaluation run')
+      setMessage(
+        err instanceof Error ? err.message : 'Could not complete this request.',
+      )
+    } finally {
+      setSubmit(undefined)
     }
   }
 
-  const copySdkExample = async () => {
-    await navigator.clipboard.writeText(selectedExample.code)
-    toast.success(`Copied ${selectedExample.label} example`)
-  }
-
   return (
-    <div className="h-full w-full overflow-y-auto p-4 pb-10 scrollbar-macos md:p-6">
-      <div className="mx-auto grid w-full min-w-0 max-w-6xl grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.08fr)_minmax(360px,0.92fr)]">
-        <section className={CARD}>
-          <div className="border-b border-[var(--es-edge)] px-5 py-4">
-            <h3 className="text-sm font-semibold text-brand-main-50">
-              Create evaluation run
-            </h3>
-          </div>
-
-          <form onSubmit={handleCreate} className="space-y-5 p-5">
-            {createMutation.error &&
-              (isPlanLimitError(createMutation.error) ? (
-                <PlanLimitNotice error={createMutation.error} />
-              ) : (
-                <div className={evaluationErrorClass}>
-                  {(createMutation.error as Error).message}
-                </div>
-              ))}
-
-            <EvaluationField label="Run name">
-              <Input
-                placeholder="Support regression run"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                required
-                className={evaluationInputClass}
-              />
-            </EvaluationField>
-
-            <EvaluationField
-              label="Dataset"
-              action={
-                <EvaluationInlineAction
-                  onClick={() => void navigate({ to: '/evaluations/datasets' })}
-                >
-                  Create or import dataset
-                </EvaluationInlineAction>
-              }
-            >
-              <Select value={datasetId} onValueChange={setDatasetId}>
-                <SelectTrigger className={evaluationSelectTriggerClass}>
-                  <SelectValue placeholder="Select a dataset" />
-                </SelectTrigger>
-                <SelectContent className={evaluationSelectContentClass}>
-                  {datasets?.map((dataset: any) => (
-                    <SelectItem key={dataset.id} value={dataset.id}>
-                      {dataset.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </EvaluationField>
-
-            <EvaluationField
-              label="Scorers"
-              action={
-                <EvaluationInlineAction
-                  onClick={() =>
-                    void navigate({ to: '/evaluations/score-configs/new' })
-                  }
-                >
-                  Create scorer
-                </EvaluationInlineAction>
-              }
-            >
-              <div
-                className={`${evaluationPanelClass} max-h-56 space-y-1 overflow-y-auto p-3`}
-              >
-                {loadingScorers ? (
-                  <p role="status" className="p-3 text-sm text-brand-main-400">Loading scorers…</p>
-                ) : scorersFailed ? (
-                  <p role="alert" className="p-3 text-sm text-danger">Could not load scorers.</p>
-                ) : !scoreConfigs?.length ? (
-                  <ListEmpty compact icon={ClipboardCheck} title="No scorers">
-                    Create a scorer to grade examples in this run.
-                  </ListEmpty>
-                ) : (
-                  scoreConfigs.map((scoreConfig: any) => (
-                    <label
-                      key={scoreConfig.id}
-                      className="flex cursor-pointer items-center gap-2 py-1 text-sm text-brand-main-100 hover:text-brand-main-50"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={selectedScorers.includes(scoreConfig.id)}
-                        onChange={() => toggleScorer(scoreConfig.id)}
-                        className="rounded border-brand-main-700"
-                      />
-                      <span className="min-w-0 flex-1 truncate">
-                        {scoreConfig.name}
-                      </span>
-                      <span className="shrink-0 text-xs text-brand-main-400">
-                        {scoreConfig.dataType}
-                      </span>
-                    </label>
-                  ))
-                )}
-              </div>
-            </EvaluationField>
-
-            <EvaluationDisclosure
-              label="Advanced"
-              open={advancedOpen}
-              onOpenChange={setAdvancedOpen}
-            >
-              <EvaluationField label="Description">
-                <Textarea
-                  placeholder="What are you evaluating?"
-                  value={description}
-                  onChange={(event: React.ChangeEvent<HTMLTextAreaElement>) =>
-                    setDescription(event.target.value)
-                  }
-                  rows={3}
-                  className={evaluationTextareaClass}
+    <div className="@container flex h-full min-w-0 flex-col text-[13px] text-brand-main-100">
+      <PageToolbar>
+        <DetailHeading
+          backTo={
+            draft.id
+              ? `/evaluations/${draft.id}`
+              : once
+                ? '/evaluations/runs'
+                : '/evaluations'
+          }
+          backLabel={draft.id ? 'Evaluation' : once ? 'All runs' : 'Evals'}
+          title={once ? 'One-time run' : draft.id ? 'Edit eval' : 'New eval'}
+        />
+        {!draft.id && !search.task && (
+          <Link
+            className={cn(QUIET_BUTTON, 'ml-auto')}
+            to={once ? '/evaluations/new' : '/evaluations/runs/new'}
+            search={search}
+          >
+            {once ? 'Create a reusable eval' : 'One-time run'}
+            <ArrowUpRight />
+          </Link>
+        )}
+      </PageToolbar>
+      <fieldset
+        disabled={busy || !!saved}
+        className="min-h-0 min-w-0 flex-1 overflow-y-auto scrollbar-macos"
+      >
+        <FormRow title="Check">
+          <PageViews<'model' | 'prompt' | 'snapshot'>
+            label="Evaluation target"
+            value={mode}
+            onChange={setMode}
+            tabs={[
+              { key: 'model', label: 'Model' },
+              { key: 'prompt', label: 'Saved prompt' },
+              ...(snapshot
+                ? [{ key: 'snapshot' as const, label: 'Captured prompt' }]
+                : []),
+            ]}
+          />
+          <div className={fieldRow}>
+            {mode === 'prompt' && (
+              <>
+                <Picker
+                  value={promptId}
+                  onChange={(id) => {
+                    setPromptId(id)
+                    setVersion(undefined)
+                    setAppendInput(true)
+                  }}
+                  placeholder="Choose prompt"
+                  options={(prompts.data ?? []).map((p) => ({
+                    id: p.id,
+                    label: p.name,
+                  }))}
+                  disabled={!prompts.data?.length}
                 />
-              </EvaluationField>
-
-              <EvaluationField label="Target type">
-                <Select value={targetType} onValueChange={setTargetType}>
-                  <SelectTrigger className={evaluationSelectTriggerClass}>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent className={evaluationSelectContentClass}>
-                    <SelectItem value="model">Model</SelectItem>
-                    <SelectItem value="agent">Agent</SelectItem>
-                    <SelectItem value="workflow">Workflow</SelectItem>
-                    <SelectItem value="function">Function</SelectItem>
-                  </SelectContent>
-                </Select>
-              </EvaluationField>
-
-              {targetType === 'model' && (
-                <EvaluationField label="Model">
-                  <Select value={modelId} onValueChange={setModelId}>
-                    <SelectTrigger className={evaluationSelectTriggerClass}>
-                      <SelectValue placeholder="Select a model (optional)" />
-                    </SelectTrigger>
-                    <SelectContent
-                      className={`${evaluationSelectContentClass} max-h-64`}
-                    >
-                      {gatewayModels && gatewayModels.length > 0 ? (
-                        gatewayModels.flatMap((provider) =>
-                          (provider.models ?? []).map((model) => (
-                            <SelectItem
-                              key={`${provider.provider}-${model}`}
-                              value={model}
-                            >
-                              {model} ({provider.provider})
-                            </SelectItem>
-                          )),
-                        )
-                      ) : (
-                        <SelectItem value="__none__" disabled>
-                          No models available
-                        </SelectItem>
-                      )}
-                    </SelectContent>
-                  </Select>
-                </EvaluationField>
-              )}
-
-              <div className="space-y-3">
-                <label className="flex items-center gap-2 text-sm text-brand-main-50">
-                  <input
-                    type="checkbox"
-                    checked={retrievalEnabled}
-                    onChange={(event) =>
-                      setRetrievalEnabled(event.target.checked)
-                    }
-                    className="rounded border-brand-main-600 bg-brand-main-900"
+                {promptId && (
+                  <Picker
+                    value={selected ? String(selected.version) : ''}
+                    onChange={(v) => setVersion(Number(v))}
+                    placeholder="Choose prompt version"
+                    options={(promptVersions.data ?? []).map((v) => ({
+                      id: String(v.version),
+                      label: `v${v.version}${v.labels.length ? ` · ${v.labels.join(', ')}` : ''}`,
+                    }))}
                   />
-                  Context retrieval
-                </label>
-                {retrievalEnabled && (
-                  <div className="space-y-4 border-l border-[var(--es-edge)] pl-4">
-                    <EvaluationField label="Vector collection IDs">
-                      <Input
-                        placeholder="collection-id-1, collection-id-2"
-                        value={retrievalCollections}
-                        onChange={(event) =>
-                          setRetrievalCollections(event.target.value)
-                        }
-                        className={evaluationInputClass}
-                      />
-                    </EvaluationField>
-                    <EvaluationField label="Top K">
-                      <Input
-                        type="number"
-                        placeholder="5"
-                        value={retrievalTopK}
-                        onChange={(event) => setRetrievalTopK(event.target.value)}
-                        className={`${evaluationInputClass} w-24`}
-                      />
-                    </EvaluationField>
-                    <label className="flex items-center gap-2 text-sm text-brand-main-100">
-                      <input
-                        type="checkbox"
-                        checked={retrievalIncludeTrace}
-                        onChange={(event) =>
-                          setRetrievalIncludeTrace(event.target.checked)
-                        }
-                        className="rounded border-brand-main-600 bg-brand-main-900"
-                      />
-                      Include trace context
-                    </label>
-                  </div>
                 )}
-              </div>
-            </EvaluationDisclosure>
-
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--es-edge)] pt-5">
+                <span className={fieldHint}>on</span>
+              </>
+            )}
+            <ModelPicker
+              value={selectedModel}
+              onChange={setModel}
+              placeholder="Choose a model"
+              className="h-8 rounded-md border-[var(--es-edge-strong)] bg-transparent text-[13px] !text-brand-main-100"
+            />
+          </div>
+          {mode === 'model' && (
+            <p className={fieldHint}>
+              Send each example straight to the model. Expected answers stay
+              with the scorers.
+            </p>
+          )}
+          {mode === 'snapshot' && (
+            <p className={fieldHint}>
+              Use the messages and settings captured with{' '}
+              {search.task ? 'this Playground task' : 'the original evaluation'}
+              .
+            </p>
+          )}
+          {mode === 'prompt' && (
+            <>
+              {prompts.isError || promptVersions.isError ? (
+                <p role="alert" className="text-danger">
+                  Could not load prompts.{' '}
+                  <button
+                    onClick={() =>
+                      void (
+                        prompts.isError ? prompts : promptVersions
+                      ).refetch()
+                    }
+                    className="underline"
+                  >
+                    Retry
+                  </button>
+                </p>
+              ) : !prompts.isPending && !prompts.data?.length ? (
+                <Link to="/evaluations/prompts-library" className="underline">
+                  Create a prompt in the library
+                </Link>
+              ) : (
+                <p className={fieldHint}>
+                  This eval keeps the selected version even if its labels move.
+                </p>
+              )}
+              {promptNeedsInput && (
+                <Check checked={appendInput} onChange={setAppendInput}>
+                  Append each example as a user message
+                </Check>
+              )}
+              {selected && (
+                <details className="max-w-3xl">
+                  <summary className="w-fit cursor-pointer text-brand-main-200">
+                    Preview messages
+                  </summary>
+                  {selected.messages.map((m, i) => (
+                    <div
+                      key={i}
+                      className="mt-2 whitespace-pre-wrap break-words border-l border-[var(--es-edge-strong)] pl-3"
+                    >
+                      <span className={fieldHint}>{m.role}</span>
+                      <p>{m.content}</p>
+                    </div>
+                  ))}
+                  {promptNeedsInput && appendInput && (
+                    <p className="mt-2 border-l border-[var(--es-edge-strong)] pl-3">
+                      {'{{input}}'}
+                    </p>
+                  )}
+                </details>
+              )}
+            </>
+          )}
+        </FormRow>
+        <FormRow title="Against">
+          <div className={fieldRow}>
+            <Picker
+              placeholder="Choose dataset"
+              value={draft.datasetId}
+              onChange={(datasetId) =>
+                update({ datasetId, datasetVersionId: '' })
+              }
+              disabled={!!draft.id || !datasets.data?.length}
+              options={(datasets.data ?? []).map((ds) => ({
+                id: ds.id,
+                label: ds.name,
+              }))}
+            />
+            {dataset && (
+              <Picker
+                value={draft.datasetVersionId || 'active'}
+                placeholder="Dataset version"
+                onChange={(id) =>
+                  update({ datasetVersionId: id === 'active' ? '' : id })
+                }
+                options={[
+                  {
+                    id: 'active',
+                    label: `Latest · ${countLabel(dataset.itemCount, 'example')}`,
+                  },
+                  ...(versions.data ?? []).map((v) => ({
+                    id: v.id,
+                    label: `v${v.versionNumber}${v.label ? ` · ${v.label}` : ''} · ${countLabel(v.itemCount, 'example')}`,
+                  })),
+                ]}
+              />
+            )}
+            {dataset && !pinned && (
+              <button
+                type="button"
+                className={QUIET_BUTTON}
+                onClick={() => setAddExample(true)}
+              >
+                Add examples
+              </button>
+            )}
+            {dataset && (
+              <Link
+                className={QUIET_BUTTON}
+                to="/evaluations/datasets/$datasetId"
+                params={{ datasetId: dataset.id }}
+                search={{ version: draft.datasetVersionId || undefined }}
+                target="_blank"
+              >
+                Open dataset
+                <ArrowUpRight />
+              </Link>
+            )}
+            {!draft.id && !naming && (
+              <button
+                type="button"
+                className={QUIET_BUTTON}
+                onClick={() => setNaming(true)}
+              >
+                New dataset
+              </button>
+            )}
+          </div>
+          {naming && (
+            <div className={fieldRow}>
+              <Input
+                className={cn(fieldClass, 'max-w-64')}
+                aria-label="New dataset name"
+                placeholder="Dataset name"
+                autoFocus
+                value={datasetName}
+                onChange={(e) => setDatasetName(e.target.value)}
+              />
               <Button
                 type="button"
-                variant="outline"
-                onClick={() => void navigate({ to: '/evaluations/runs' })}
-                disabled={createMutation.isPending}
+                size="sm"
+                disabled={!datasetName.trim() || createDataset.isPending}
+                onClick={() => {
+                  createDataset.mutate(
+                    { name: datasetName.trim() },
+                    {
+                      onSuccess: (res) => {
+                        if (!res.dataset) return
+                        update({
+                          datasetId: res.dataset.id,
+                          datasetVersionId: '',
+                        })
+                        setDatasetName('')
+                        setNaming(false)
+                        setAddExample(true)
+                      },
+                    },
+                  )
+                }}
+              >
+                Create and add examples
+              </Button>
+              <button
+                type="button"
+                className={QUIET_BUTTON}
+                onClick={() => {
+                  setNaming(false)
+                  createDataset.reset()
+                }}
               >
                 Cancel
-              </Button>
-              <Button
-                type="submit"
-                disabled={createMutation.isPending || !datasetId}
+              </button>
+              {createDataset.error && (
+                <p role="alert" className="text-xs text-danger">
+                  {createDataset.error.message}
+                </p>
+              )}
+            </div>
+          )}
+          {addExample && dataset && (
+            <ExampleSheet
+              datasetId={dataset.id}
+              draft={{}}
+              onClose={() => setAddExample(false)}
+            />
+          )}
+          {datasets.isError || versions.isError ? (
+            <p className="text-danger" role="alert">
+              Could not load {datasets.isError ? 'datasets' : 'versions'}.{' '}
+              <button
+                className="underline"
+                onClick={() =>
+                  void (datasets.isError ? datasets : versions).refetch()
+                }
               >
-                <Play className="h-4 w-4" />
-                {createMutation.isPending ? 'Starting...' : 'Start run'}
-              </Button>
-            </div>
-          </form>
-        </section>
-
-        <aside className="flex min-w-0 flex-col gap-4">
-          <section className={`${CARD} p-5`}>
-            <div className="mb-4 flex items-center gap-2">
-              <Flag className="h-4 w-4 text-brand-main-300" />
-              <h3 className="text-sm font-semibold text-brand-main-50">
-                Run preview
-              </h3>
-            </div>
-            <div className="grid grid-cols-1 gap-3 text-xs wrap-anywhere">
-              <div className={INSET}>
-                <div className="mb-1 text-brand-main-400">
-                  Dataset
-                </div>
-                <div className="flex min-w-0 items-center gap-2 text-brand-main-50">
-                  <Database className="h-3.5 w-3.5 shrink-0 text-brand-main-300" />
-                  <span className="truncate">
-                    {selectedDataset?.name ?? 'No dataset selected'}
-                  </span>
-                </div>
-              </div>
-              <div className={INSET}>
-                <div className="mb-2 text-brand-main-400">
-                  Scorers
-                </div>
-                {selectedScorerConfigs.length > 0 ? (
-                  <div className="flex flex-wrap gap-1.5">
-                    {selectedScorerConfigs.map((scoreConfig: any) => (
-                      <span
-                        key={scoreConfig.id}
-                        className="rounded border border-[var(--es-edge)] bg-[var(--es-hover)] px-2 py-1 text-brand-main-100"
-                      >
-                        {scoreConfig.name}
-                      </span>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="text-brand-main-300">
-                    No scorers selected
-                  </div>
-                )}
-              </div>
-            </div>
-          </section>
-
-          <section className={`${CARD} flex min-h-0 flex-col`}>
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--es-edge)] px-4 py-3">
-              <div className="flex min-w-0 items-center gap-2">
-                <Code2 className="h-3.5 w-3.5 text-brand-main-300" />
-                <span className="truncate text-xs font-medium text-brand-main-50">
-                  SDK example
+                Retry
+              </button>
+            </p>
+          ) : (
+            <p className={fieldHint}>
+              {!dataset
+                ? 'Choose a set of input examples and expected answers.'
+                : examples === 0
+                  ? 'Add examples before you run this eval.'
+                  : pinned
+                    ? 'This run uses a fixed set of examples.'
+                    : 'New runs use all active examples at launch.'}
+              {draft.id ? ' Create a new eval to change datasets.' : ''}
+            </p>
+          )}
+        </FormRow>
+        <FormRow title="Grade with">
+          <div className={fieldRow}>
+            {draft.scorerConfigIds.map((id, i) => (
+              <div
+                key={id}
+                className="inline-flex max-w-full items-center gap-2 rounded-md bg-[var(--es-hover)] pl-2.5"
+              >
+                <span className="truncate">
+                  {selectedScorers[i]?.name ??
+                    (scorers.isPending ? 'Loading…' : 'Unavailable scorer')}
                 </span>
+                <QuietIconButton
+                  label="Remove scorer"
+                  icon={<X />}
+                  onClick={() => {
+                    update({
+                      scorerConfigIds: draft.scorerConfigIds.filter(
+                        (k) => k !== id,
+                      ),
+                    })
+                    removeLimit(id)
+                  }}
+                />
               </div>
-              <div className="flex items-center gap-2">
-                <Button variant="outline" asChild>
-                  <a href={EVAL_RUNS_DOCS_URL} target="_blank" rel="noopener noreferrer">
-                    <ExternalLink className="h-3 w-3" />
-                    Docs
-                  </a>
-                </Button>
-                <Button variant="outline" onClick={copySdkExample}>
-                  <Copy className="h-3 w-3" />
-                  Copy
-                </Button>
-              </div>
+            ))}
+            {selectable.some(
+              (sc) => !draft.scorerConfigIds.includes(sc.id),
+            ) && (
+              <Picker
+                value=""
+                onChange={(id) => {
+                  const s = selectable.find((sc) => sc.id === id)
+                  if (s) add(s)
+                }}
+                placeholder="Add a scorer"
+                options={selectable
+                  .filter((s) => !draft.scorerConfigIds.includes(s.id))
+                  .map((sc) => ({ id: sc.id, label: sc.name }))}
+              />
+            )}
+            <Link
+              className={QUIET_BUTTON}
+              to="/evaluations/score-configs/new"
+              target="_blank"
+            >
+              New scorer
+              <ArrowUpRight />
+            </Link>
+          </div>
+          {scorers.isError ? (
+            <p role="alert" className="text-danger">
+              Could not load scorers.{' '}
+              <button
+                className="underline"
+                onClick={() => void scorers.refetch()}
+              >
+                Retry
+              </button>
+            </p>
+          ) : !scorers.isPending && !selectable.length ? (
+            <StarterScorer onCreated={add} />
+          ) : (
+            <p className={fieldHint}>
+              Automated scorers grade every response. Use Review for human
+              grades.
+            </p>
+          )}
+          <details className="group w-full max-w-2xl">
+            <summary className="flex w-fit cursor-pointer list-none items-center gap-1 text-xs text-brand-main-200">
+              <ChevronDown className="size-3 -rotate-90 group-open:rotate-0" />
+              Context retrieval{retrieving ? ' · On' : ''}
+            </summary>
+            <div className="mt-2 space-y-2">
+              <Check checked={retrieving} onChange={setRetrieving}>
+                Retrieve context for scorers
+              </Check>
+              {retrieving && (
+                <>
+                  <div className={fieldRow}>
+                    <Input
+                      aria-label="Vector collection IDs"
+                      className={cn(fieldClass, 'w-80')}
+                      value={collections}
+                      onChange={(e) => setCollections(e.target.value)}
+                      placeholder="Comma-separated collection IDs"
+                    />
+                    <label className={fieldRow}>
+                      Top results
+                      <Input
+                        type="number"
+                        className={cn(fieldClass, 'w-20')}
+                        min={1}
+                        max={100}
+                        value={topK}
+                        onChange={(e) => setTopK(e.target.value)}
+                      />
+                    </label>
+                  </div>
+                  <Check checked={includeTrace} onChange={setIncludeTrace}>
+                    Include context from the source trace
+                  </Check>
+                </>
+              )}
             </div>
-            <div className="space-y-4 p-4">
-              <Tabs value={selectedSdk} onValueChange={(value) => setSelectedSdk(value as EvalRunSdkExample['id'])}>
-                <SlidingTabsList>
-                  {sdkExamples.map((example) => (
-                    <SlidingTabsTrigger key={example.id} value={example.id}>
-                      {example.label}
-                    </SlidingTabsTrigger>
-                  ))}
-                </SlidingTabsList>
-              </Tabs>
-              <pre className="max-h-[260px] overflow-auto rounded-md border border-[var(--es-edge)] bg-[var(--es-control-bg)] p-4 text-xs leading-relaxed text-brand-main-200">
-                <code className={`language-${selectedExample.language}`}>
-                  {selectedExample.code}
-                </code>
-              </pre>
-            </div>
-          </section>
-        </aside>
+          </details>
+        </FormRow>
+        {!once && (
+          <FormRow title="Pass when">
+            {selectedScorers.some(Boolean) ? (
+              selectedScorers.map(
+                (sc) =>
+                  sc && (
+                    <div key={sc.id} className={fieldRow}>
+                      {sc.outputType === 'categorical' ? (
+                        <span>{sc.name} records a category.</span>
+                      ) : (
+                        <>
+                          <Check
+                            checked={limits[sc.id] !== undefined}
+                            onChange={(on) =>
+                              on
+                                ? setLimits((prev) => ({
+                                    ...prev,
+                                    [sc.id]: String(sc.passThreshold ?? 0.9),
+                                  }))
+                                : removeLimit(sc.id)
+                            }
+                          >
+                            <span className="w-40 truncate">{sc.name}</span>
+                          </Check>
+                          {limits[sc.id] !== undefined ? (
+                            <label className={fieldRow}>
+                              {sc.outputType === 'boolean'
+                                ? 'Share true'
+                                : 'Mean score'}{' '}
+                              is at least
+                              <Input
+                                className={cn(fieldClass, 'w-24 tabular-nums')}
+                                type="number"
+                                min={0}
+                                max={1}
+                                step="any"
+                                value={limits[sc.id]}
+                                onChange={(e) =>
+                                  setLimits((prev) => ({
+                                    ...prev,
+                                    [sc.id]: e.target.value,
+                                  }))
+                                }
+                              />
+                            </label>
+                          ) : (
+                            <span className={fieldHint}>Report only</span>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  ),
+              )
+            ) : (
+              <p className={fieldHint}>
+                Select a scorer to set an optional minimum.
+              </p>
+            )}
+            {Object.keys(limits).length > 0 && (
+              <p className={fieldHint}>
+                All minimums must hold across every example. Enter 0.9 for 90%.
+              </p>
+            )}
+          </FormRow>
+        )}
+        {!once && <TimingFields value={timing} set={setTiming} />}
+        <FormRow title={once ? 'Run name' : 'Eval name'}>
+          <Input
+            aria-label="Name"
+            className={cn(fieldClass, 'max-w-md')}
+            placeholder="Refund policy answers"
+            value={draft.name}
+            maxLength={512}
+            onChange={(e) => update({ name: e.target.value })}
+          />
+          <Input
+            aria-label="Description"
+            className={cn(fieldClass, 'max-w-xl')}
+            placeholder="What does this test check? (optional)"
+            value={draft.description}
+            onChange={(e) => update({ description: e.target.value })}
+          />
+        </FormRow>
+      </fieldset>
+      {(message || saved) && (
+        <div
+          className="border-t border-[var(--es-edge)] px-4 py-2 text-[13px]"
+          role="alert"
+        >
+          {saved && (
+            <p>
+              Eval saved. You can retry the run without saving a second copy.
+            </p>
+          )}
+          {isPlanLimitError(error) ? (
+            <PlanLimitNotice error={error} />
+          ) : (
+            <span className="text-danger">{message}</span>
+          )}
+        </div>
+      )}
+      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--es-edge)] px-4 py-3">
+        <p className={cn(fieldHint, 'mr-auto')} aria-live="polite">
+          {issue ||
+            (examples
+              ? `${countLabel(examples, 'example')} · ${countLabel(selectedScorers.filter((s) => s && scorerKind(s) === 'llm_judge').length, 'judge')} per example`
+              : 'Add examples before running.')}
+        </p>
+        {!saved && (
+          <button
+            type="button"
+            className={QUIET_BUTTON}
+            onClick={back}
+            disabled={busy}
+          >
+            Cancel
+          </button>
+        )}
+        {!once && (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={busy || !!issue}
+            onClick={() => void persist(false)}
+          >
+            {saved
+              ? 'Open eval'
+              : submit === 'save'
+                ? 'Saving…'
+                : draft.id
+                  ? 'Save changes'
+                  : 'Create eval'}
+          </Button>
+        )}
+        <Button
+          size="sm"
+          disabled={busy || !!issue || !canRun}
+          onClick={() => void persist(true)}
+        >
+          <Play className="size-3.5" />
+          {submit === 'run'
+            ? 'Starting…'
+            : once
+              ? 'Start run'
+              : saved
+                ? 'Retry run'
+                : draft.id
+                  ? 'Save and run'
+                  : 'Create and run'}
+        </Button>
       </div>
+    </div>
+  )
+}
+
+function StarterScorer({ onCreated }: { onCreated: (s: ScoreConfig) => void }) {
+  const create = useCreateScoreConfig()
+  async function add() {
+    try {
+      const { scoreConfig } = await create.mutateAsync({
+        name: 'Exact match',
+        dataType: 'BUILTIN_EXACT_MATCH',
+        scorerType: 'builtin',
+        outputType: 'boolean',
+        description: 'Checks whether the response matches the expected answer.',
+      })
+      if (scoreConfig) onCreated(scoreConfig)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not add scorer.')
+    }
+  }
+  return (
+    <div className={fieldRow}>
+      <Button
+        size="sm"
+        variant="outline"
+        onClick={() => void add()}
+        disabled={create.isPending}
+      >
+        Create exact match scorer
+      </Button>
+      <span className={fieldHint}>
+        Checks each response against its expected answer.
+      </span>
     </div>
   )
 }

@@ -1,438 +1,419 @@
-import { useState, useCallback, useEffect, useRef, type ReactNode } from 'react'
+import { useEffect } from 'react'
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
+import { z } from 'zod'
+import { CircleAlert, ListChecks, Keyboard } from 'lucide-react'
+import { ui } from '@everstack/ui'
+import { Button, toast } from '@everstack/ui/components'
+import { SkelRows } from '@everstack/ui/rows'
 import { FeatureKey } from '@/config/features'
-import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
 import { FeatureGateBanner } from '@/components/ee/feature-gate-banner'
+import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
+import { usePermissions } from '@/hooks/auth'
 import {
   useAnnotationQueue,
-  useQueueStats,
-  useSubmitAnnotation,
+  useNextReviewItem,
+  useQueueItems,
+  useSkipReviewItem,
 } from '@/hooks/evaluations/use-annotations'
+import { useReviewEditor } from '@/hooks/evaluations/use-review-editor'
 import { useScoreConfigs } from '@/hooks/evaluations/use-score-configs'
-import { getNextItem, skipItem } from '@/server/annotations'
-import { useSession } from '@/hooks/auth'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ui } from '@everstack/ui'
-import { Button } from '@everstack/ui/components'
-import { Segmented, SkelBlock, SkelLine } from '@everstack/ui/rows'
+import {
+  QueueStatus,
+  type AnnotationQueue,
+  type AnnotationQueueItem,
+} from '@/server/annotations'
+import type { ScoreConfig } from '@/server/datasets'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
-import { DetailHeading, QuietIconButton } from '@/components/layout/shell/toolbar-controls'
-import { ExternalLink, Keyboard, CircleCheck, ClipboardCheck } from 'lucide-react'
-
-const { Input, Label, Textarea } = ui
+import {
+  DetailHeading,
+  QUIET_BUTTON,
+} from '@/components/layout/shell/toolbar-controls'
+import { ReviewSource } from '@/components/evaluations/review-source'
+import { GradeField } from '@/components/evaluations/review-grades'
+import {
+  gradeLabel,
+  previousGrades,
+  shortcuts,
+} from '@/components/evaluations/review'
+import { fieldHint } from '@/components/evaluations/definition-fields'
+import { replayMask } from '@/lib/replay-privacy'
 
 export const Route = createFileRoute(
   '/evaluations/annotation-queues_/$queueId_/annotate',
 )({
-  component: AnnotateTrooperPage,
+  validateSearch: z.object({ item: z.string().optional() }),
+  component: ReviewRoute,
 })
 
-/**
- * The queue's counts in one summary card, a figure per cell. While the
- * stats load only the figures are placeholders; the labels render for real.
- */
-function QueueFigures({ figures }: { figures: Array<{ label: string; value?: ReactNode }> }) {
-  return (
-    <dl className="es-raised grid grid-cols-2 overflow-hidden rounded-[10px] md:grid-cols-5">
-      {figures.map((f) => (
-        <div key={f.label} className="min-w-0 px-4 py-3 shadow-[inset_-0.5px_-0.5px_0_var(--es-edge)]">
-          <dt className="truncate text-xs text-brand-main-400">{f.label}</dt>
-          <dd className="mt-1 text-[15px] font-medium tabular-nums text-brand-main-50">
-            {f.value === undefined ? <SkelLine className="my-1.5 w-10" /> : f.value}
-          </dd>
-        </div>
-      ))}
-    </dl>
-  )
-}
-
-/** A link in running text: the same quiet dashed underline as the settings pages. */
-const TEXT_LINK =
-  'inline-flex items-center gap-1 text-brand-main-100 underline decoration-dashed decoration-[var(--es-edge-strong)] underline-offset-4 hover:text-brand-main-50'
-
-function AnnotateTrooperPage() {
+function ReviewRoute() {
   const gate = useFeatureGate(FeatureKey.EVALUATIONS)
-
-  if (gate.isBlocked) {
+  if (gate.isBlocked)
     return (
       <FeatureGateBanner
-        featureName="Annotation Queues"
-        description="Human review queues for data labeling and quality assurance."
+        featureName="Review"
+        description="Grade examples and traces with your team."
         requiredTier="Pro"
         upgradeUrl={gate.upgradeUrl}
         isCE={gate.isCE}
       />
     )
-  }
-
-  return <AnnotateTrooperPageContent />
+  return <ReviewPage />
 }
 
-function AnnotateTrooperPageContent() {
+function ReviewPage() {
   const { queueId } = Route.useParams()
-  const navigate = useNavigate()
-  const { data: session } = useSession()
-  const orgId = session?.user?.organizations?.[0]?.id ?? ''
-  const { data: queue } = useAnnotationQueue(queueId)
-  const { data: stats, isLoading: statsLoading } = useQueueStats(queueId)
-  const { data: scoreConfigs } = useScoreConfigs()
-  const submitMutation = useSubmitAnnotation()
-  const queryClient = useQueryClient()
-
-  const [scores, setScores] = useState<Record<string, number>>({})
-  const [comment, setComment] = useState('')
-  const [isSkipping, setIsSkipping] = useState(false)
-  const [timeOnItemMs, setTimeOnItemMs] = useState(0)
-  const itemStartedAtRef = useRef<number>(Date.now())
-  const commentRef = useRef<HTMLTextAreaElement | null>(null)
-
-  // Fetch next item
-  const {
-    data: nextItemData,
-    isLoading: loadingNext,
-    refetch: refetchNext,
-  } = useQuery({
-    queryKey: ['annotation-next-item', orgId, queueId],
-    queryFn: async () => {
-      const response = await getNextItem({ tenantId: orgId, queueId })
-      return response
-    },
-    enabled: !!orgId && !!queueId,
-    refetchOnWindowFocus: false,
-    staleTime: 0,
+  const { item: id } = Route.useSearch()
+  const queue = useAnnotationQueue(queueId)
+  const configs = useScoreConfigs()
+  const { can } = usePermissions()
+  const editable =
+    can('resource:edit') && queue.data?.status === QueueStatus.ACTIVE
+  const next = useNextReviewItem(queueId, !id && editable)
+  const existing = useQueueItems(id ? queueId : '', { itemId: id, limit: 1 })
+  const item = id ? existing.data?.items.find((i) => i.id === id) : next.data
+  const query = id ? existing : next
+  const loading =
+    queue.isPending ||
+    configs.isPending ||
+    ((!!id || editable) && query.isPending)
+  const error = queue.error || configs.error || query.error
+  const fields = (queue.data?.scoreConfigIds ?? []).flatMap((scoreId) => {
+    const config = configs.data?.find((c) => c.id === scoreId && !c.isArchived)
+    return config ? [config] : []
   })
-
-  const currentItem = (nextItemData as any)?.item
-
-  // Reset the time-on-item clock when a new item loads.
-  useEffect(() => {
-    if (currentItem?.id) {
-      itemStartedAtRef.current = Date.now()
-      setTimeOnItemMs(0)
-    }
-  }, [currentItem?.id])
-
-  // Wall-clock tick for the time-on-item indicator. Annotators care
-  // about "how long am I spending on this item" more than any absolute
-  // SLA; the number shows up in the metric strip.
-  useEffect(() => {
-    if (!currentItem) return
-    const id = setInterval(
-      () => setTimeOnItemMs(Date.now() - itemStartedAtRef.current),
-      1000,
+  if (!error && !loading && item && queue.data)
+    return (
+      <GradeExample
+        key={item.id + '-' + item.reviewRevision}
+        queue={queue.data}
+        item={item}
+        configs={fields}
+        editable={editable}
+        single={!!id}
+      />
     )
-    return () => clearInterval(id)
-  }, [currentItem])
+  const back = (
+    <Link
+      className={QUIET_BUTTON}
+      to="/evaluations/annotation-queues/$queueId"
+      params={{ queueId }}
+    >
+      Back to queue
+    </Link>
+  )
+  return (
+    <>
+      <PageToolbar>
+        <DetailHeading
+          backTo={`/evaluations/annotation-queues/${queueId}`}
+          backLabel="Queue"
+          title={queue.data?.name || 'Review'}
+        />
+      </PageToolbar>
+      {error ? (
+        <ListEmpty
+          icon={CircleAlert}
+          title="Could not load this review"
+          action={
+            <Button
+              variant="outline"
+              onClick={() => {
+                if (queue.error) void queue.refetch()
+                if (configs.error) void configs.refetch()
+                if (query.error) void query.refetch()
+              }}
+            >
+              Retry
+            </Button>
+          }
+        >
+          {error.message}
+        </ListEmpty>
+      ) : loading ? (
+        <SkelRows count={5} label="Loading example" />
+      ) : (
+        <ListEmpty
+          icon={ListChecks}
+          title={
+            id
+              ? 'Example unavailable'
+              : !editable
+                ? 'Queue unavailable for grading'
+                : 'No more examples assigned to you'
+          }
+          action={back}
+        >
+          {id
+            ? 'This item may have been removed.'
+            : !editable
+              ? 'Check your permissions and whether the queue is active.'
+              : 'You can revisit completed reviews or add more examples in the queue.'}
+        </ListEmpty>
+      )}
+    </>
+  )
+}
 
-  const handleScoreChange = useCallback((configId: string, value: number) => {
-    setScores((prev) => ({ ...prev, [configId]: value }))
-  }, [])
-
-  const handleSubmit = async () => {
-    if (!currentItem) return
+function GradeExample({
+  queue,
+  item,
+  configs,
+  editable,
+  single,
+}: {
+  queue: AnnotationQueue
+  item: AnnotationQueueItem
+  configs: ScoreConfig[]
+  editable: boolean
+  single: boolean
+}) {
+  const navigate = useNavigate()
+  const queueId = queue.id
+  const skip = useSkipReviewItem()
+  const editor = useReviewEditor(item, configs, editable)
+  const { submit, draft, entries, correction, canGrade, update } = editor
+  const busy = submit.isPending || skip.isPending
+  const complete = editor.complete && !skip.isPending
+  const done = queue.itemsCompleted + queue.itemsSkipped
+  const total = done + queue.itemsPending + queue.itemsInProgress
+  const previous = item.scores.filter(
+    (g) => !configs.some((c) => c.id === g.scoreConfigId) || !g.value,
+  )
+  const back = () =>
+    void navigate({
+      to: '/evaluations/annotation-queues/$queueId',
+      params: { queueId },
+    })
+  function save() {
+    if (complete) void editor.save(single ? back : undefined)
+  }
+  async function skipItem() {
+    if (!canGrade || busy || correction) return
     try {
-      await submitMutation.mutateAsync({
-        queueId,
-        itemId: currentItem.id,
-        scores,
-        comment: comment || undefined,
-      })
-      setScores({})
-      setComment('')
-      await refetchNext()
-      queryClient.invalidateQueries({ queryKey: ['annotation-queue-stats'] })
-    } catch {
-      // Error handled by mutation
+      await skip.mutateAsync(item.id)
+      if (single) back()
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : 'Could not skip this review',
+      )
     }
   }
 
-  const handleSkip = async () => {
-    if (!currentItem) return
-    setIsSkipping(true)
-    try {
-      await skipItem({ tenantId: orgId, queueId, itemId: currentItem.id })
-      setScores({})
-      setComment('')
-      await refetchNext()
-      queryClient.invalidateQueries({ queryKey: ['annotation-queue-stats'] })
-    } finally {
-      setIsSkipping(false)
-    }
-  }
-
-  // Get the score configs relevant to this queue
-  const queueScoreConfigIds = (queue as any)?.scoreConfigIds ?? []
-  const relevantConfigs =
-    scoreConfigs?.filter((sc: any) => queueScoreConfigIds.includes(sc.id)) ?? []
-
-  // Keyboard shortcuts for high-volume annotators.
-  //   Enter / Cmd+Enter   submit
-  //   S                   skip
-  //   T                   open trace in new tab
-  //   1-9                 set first numeric scorer to N/10 (0.1..0.9)
-  //                       (Boolean scorers: 1 = Yes, 0 = No)
-  //   ?                   toggle help (TODO: surface as overlay)
-  //
-  // Skipped when the user is typing in the comment textarea.
   useEffect(() => {
-    if (!currentItem) return
-    const onKey = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null
-      const isText =
-        target instanceof HTMLTextAreaElement ||
-        target instanceof HTMLInputElement
-      // Allow Cmd/Ctrl+Enter to submit even from textarea.
-      const isSubmitCombo = e.key === 'Enter' && (e.metaKey || e.ctrlKey)
-
-      if (isText && !isSubmitCombo) return
-
-      if (isSubmitCombo) {
+    function handleKey(e: KeyboardEvent) {
+      if (
+        e.defaultPrevented ||
+        e.repeat ||
+        busy ||
+        !canGrade ||
+        e.altKey ||
+        document.querySelector('[role="dialog"][data-state="open"]')
+      )
+        return
+      const key = e.key.toLowerCase()
+      if ((e.metaKey || e.ctrlKey) && key === 'enter') {
         e.preventDefault()
-        handleSubmit()
+        save()
         return
       }
-      switch (e.key) {
-        case 'Enter':
-          e.preventDefault()
-          handleSubmit()
-          return
-        case 's':
-        case 'S':
-          e.preventDefault()
-          handleSkip()
-          return
-        case 't':
-        case 'T':
-          if (currentItem?.traceId) {
-            e.preventDefault()
-            window.open(
-              `/observability/traces?trace=${encodeURIComponent(currentItem.traceId)}`,
-              '_blank',
-            )
-          }
-          return
-      }
-      // 0-9: shortcut to set the first scorer's value.
-      if (e.key >= '0' && e.key <= '9' && relevantConfigs.length > 0) {
+      if (
+        e.metaKey ||
+        e.ctrlKey ||
+        (e.target as HTMLElement).closest(
+          'textarea,input,select,[contenteditable="true"],[role="menu"]',
+        )
+      )
+        return
+      if (
+        key === 'enter' &&
+        !(e.target as HTMLElement).closest('button,a,summary')
+      ) {
         e.preventDefault()
-        const first = relevantConfigs[0] as any
-        const n = Number(e.key)
-        if (first.dataType === 'boolean') {
-          handleScoreChange(first.id, n === 0 ? 0 : 1)
-        } else {
-          const min = Number(first.minValue ?? 0)
-          const max = Number(first.maxValue ?? 1)
-          const v = min + ((max - min) * n) / 10
-          handleScoreChange(first.id, Number(v.toFixed(3)))
-        }
+        save()
+        return
+      }
+      if (key === 's' && !correction) {
+        e.preventDefault()
+        skipItem()
+        return
+      }
+      if (key === 't' && item.traceId) {
+        e.preventDefault()
+        window.open(
+          `/observability/traces?trace=${encodeURIComponent(item.traceId)}`,
+          '_blank',
+          'noopener,noreferrer',
+        )
+        return
+      }
+      const first = configs[0]
+      if (!first) return
+      const choice = shortcuts(first).find((c) => c.key === key)
+      if (choice) {
+        e.preventDefault()
+        update(first.id, { value: choice.value })
       }
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [currentItem, relevantConfigs]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  const counts = stats as any
-  const pendingItems = counts?.pendingItems ?? 0
-  const count = (n: number | undefined) => (n ?? (statsLoading ? undefined : 0))?.toLocaleString()
-
+    window.addEventListener('keydown', handleKey)
+    return () => window.removeEventListener('keydown', handleKey)
+  })
   return (
-    <div className="flex flex-col h-full w-full overflow-hidden">
+    <>
       <PageToolbar>
         <div className="min-w-0 flex-1 basis-0">
           <DetailHeading
             backTo={`/evaluations/annotation-queues/${queueId}`}
             backLabel="Queue"
-            title={(queue as any)?.name ?? queueId}
-            meta={stats ? `${pendingItems.toLocaleString()} remaining` : undefined}
+            title={queue.name}
+            meta={
+              correction
+                ? `Review ${item.reviewRevision || 1}`
+                : `${done} of ${total} done`
+            }
           />
         </div>
-        {/* The shortcuts were a faint line under the stats; the row names them on demand. */}
-        <QuietIconButton
-          label="Keyboard shortcuts"
-          icon={<Keyboard className="size-4" />}
-          tooltip={
-            <span>
-              <kbd className="font-mono">Enter</kbd> submit, <kbd className="font-mono">S</kbd> skip,{' '}
-              <kbd className="font-mono">T</kbd> open trace, <kbd className="font-mono">0-9</kbd> set first score
-            </span>
-          }
-        />
-      </PageToolbar>
-      <div className="flex-shrink-0 p-3 pb-0">
-        <QueueFigures
-          figures={[
-            { label: 'Total', value: count(counts?.totalItems) },
-            { label: 'Remaining', value: count(counts?.pendingItems) },
-            { label: 'Completed', value: count(counts?.completedItems) },
-            { label: 'Skipped', value: count(counts?.skippedItems) },
-            { label: 'Time on item', value: currentItem ? `${Math.floor(timeOnItemMs / 1000)}s` : '-' },
-          ]}
-        />
-      </div>
-
-      <div className="flex-1 flex min-h-0 overflow-hidden">
-        {/* Left panel: the item under review */}
-        <div className="flex-1 overflow-auto p-4">
-          {loadingNext ? (
-            <div role="status" aria-label="Loading next item" className="space-y-3">
-              <SkelLine className="w-64" />
-              <SkelBlock className="min-h-[300px] rounded-[10px]" />
-            </div>
-          ) : !currentItem ? (
-            <ListEmpty
-              icon={CircleCheck}
-              title="All items annotated"
-              action={
-                <Button
-                  variant="outline"
-                  onClick={() =>
-                    navigate({
-                      to: '/evaluations/annotation-queues/$queueId',
-                      params: { queueId },
-                    })
-                  }
+        <div className="hidden h-1 w-24 overflow-hidden rounded-full bg-[var(--es-hover)] md:block">
+          <div
+            className="h-full bg-brand-main-100"
+            style={{ width: `${(100 * done) / Math.max(total, 1)}%` }}
+          />
+        </div>
+        {canGrade && (
+          <>
+            <ui.Popover>
+              <ui.PopoverTrigger asChild>
+                <button
+                  type="button"
+                  className={QUIET_BUTTON + ' max-sm:hidden'}
+                  aria-label="Keyboard shortcuts"
                 >
-                  Back to queue
-                </Button>
+                  <Keyboard />
+                </button>
+              </ui.PopoverTrigger>
+              <ui.PopoverContent className="es-floating w-72 space-y-2 p-3 text-[13px]">
+                <b>Keyboard shortcuts</b>
+                <p>Use the keys next to the first grade to select it.</p>
+                <p>⌘ / Ctrl + Enter to save</p>
+                {!correction && <p>S to skip</p>}
+                {item.traceId && <p>T to open the trace</p>}
+              </ui.PopoverContent>
+            </ui.Popover>
+            {!correction && (
+              <button
+                type="button"
+                disabled={busy}
+                className={QUIET_BUTTON}
+                onClick={skipItem}
+              >
+                Skip
+              </button>
+            )}
+            <Button size="sm" disabled={!complete} onClick={save}>
+              {submit.isPending
+                ? 'Saving…'
+                : correction
+                  ? 'Save correction'
+                  : single
+                    ? 'Save review'
+                    : 'Submit and next'}
+            </Button>
+          </>
+        )}
+      </PageToolbar>
+      <div
+        className="grid min-h-0 min-w-0 flex-1 grid-cols-1 content-start overflow-y-auto scrollbar-macos lg:grid-cols-[minmax(0,1fr)_minmax(20rem,35%)] lg:grid-rows-[minmax(0,1fr)] lg:overflow-hidden"
+        {...replayMask}
+      >
+        <div className="min-h-0 min-w-0 lg:flex lg:flex-col">
+          {queue.description && (
+            <p className="whitespace-pre-wrap break-words border-b border-[var(--es-edge)] px-4 py-3 text-[13px] text-brand-main-200">
+              {queue.description}
+            </p>
+          )}
+          <ReviewSource item={item} />
+        </div>
+        <aside
+          aria-label="Your grades"
+          className="min-h-0 min-w-0 border-[var(--es-edge)] scrollbar-macos max-lg:border-t lg:overflow-y-auto lg:border-l"
+        >
+          {!canGrade && (
+            <p
+              className={
+                fieldHint + ' border-b border-[var(--es-edge)] px-4 py-3'
               }
             >
-              There are no more pending items in this queue.
-            </ListEmpty>
-          ) : (
-            <div className="space-y-3">
-              <div className="flex items-center gap-4 text-xs">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-brand-main-400">
-                    Trace ID
-                  </span>
-                  <Link
-                    to="/observability/traces"
-                    search={{ trace: currentItem.traceId } as any}
-                    target="_blank"
-                    className={`${TEXT_LINK} font-mono`}
-                  >
-                    {currentItem.traceId}
-                    <ExternalLink className="h-3 w-3" />
-                  </Link>
-                </div>
-                {currentItem.observationId && (
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-brand-main-400">
-                      Observation
-                    </span>
-                    <span className="font-mono text-brand-main-50">
-                      {currentItem.observationId}
-                    </span>
-                  </div>
-                )}
-              </div>
-
-              <div className="es-raised min-h-[300px] rounded-[10px] p-4">
-                <p className="text-sm text-brand-main-400">
-                  Trace viewer will be integrated here. The trace data for{' '}
-                  {currentItem.traceId} would be displayed, showing the full
-                  request/response, model used, and any observations.
+              Read-only review
+            </p>
+          )}
+          {configs.length !== queue.scoreConfigIds.length && (
+            <p className="px-4 pt-4 text-xs text-warning">
+              A scorer is unavailable. Update the queue to replace it.
+            </p>
+          )}
+          {configs.length === 0 && (
+            <div className="p-4 text-[13px] text-brand-main-200">
+              Add a human scorer in queue settings before grading.
+            </div>
+          )}
+          {configs.map((config, i) => (
+            <GradeField
+              key={config.id}
+              first={i === 0}
+              config={config}
+              draft={draft[config.id]}
+              disabled={!canGrade || busy}
+              update={(change) => update(config.id, change)}
+            />
+          ))}
+          {previous.length > 0 && (
+            <div className="space-y-2 p-4 text-[13px]">
+              <h3 className="font-medium text-brand-main-100">Prior grades</h3>
+              {previous.map((g) => (
+                <p key={g.id}>
+                  {g.scorerName || 'Recorded grade'} ·{' '}
+                  {gradeLabel(previousGrades(item)[g.scoreConfigId]?.value) ||
+                    g.scoreId}
+                  {g.reason && ` · ${g.reason}`}
                 </p>
-                {currentItem.metadata && (
-                  <pre className="mt-4 overflow-auto font-mono text-xs text-brand-main-300">
-                    {JSON.stringify(currentItem.metadata, null, 2)}
-                  </pre>
-                )}
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Right panel: Score form */}
-        <div className="w-[380px] overflow-auto border-l border-[var(--es-edge)] p-4">
-          {currentItem && (
-            <div className="space-y-5">
-              <h3 className="text-[13px] font-medium text-brand-main-200">
-                Scores
-              </h3>
-
-              {relevantConfigs.length === 0 ? (
-                <ListEmpty compact icon={ClipboardCheck} title="No scorers assigned">
-                  Assign a scorer to this queue to start grading.
-                </ListEmpty>
-              ) : (
-                relevantConfigs.map((config: any) => (
-                  <div key={config.id} className="space-y-2">
-                    <Label id={`score-label-${config.id}`} className="text-brand-main-100">{config.name}</Label>
-                    {config.description && (
-                      <p className="text-xs text-brand-main-400">
-                        {config.description}
-                      </p>
-                    )}
-
-                    {config.dataType === 'boolean' ? (
-                      <Segmented
-                        label={config.name}
-                        value={scores[config.id]}
-                        options={[{ value: 1, label: 'Yes' }, { value: 0, label: 'No' }]}
-                        onChange={(score) => handleScoreChange(config.id, score)}
-                      />
-                    ) : (
-                      <Input
-                        type="number"
-                        min={config.minValue ?? 0}
-                        max={config.maxValue ?? 1}
-                        step={0.1}
-                        value={scores[config.id] ?? ''}
-                        onChange={(e) =>
-                          handleScoreChange(config.id, Number(e.target.value))
-                        }
-                        placeholder={`${config.minValue ?? 0} - ${config.maxValue ?? 1}`}
-                        className="w-full"
-                      />
-                    )}
-                  </div>
-                ))
-              )}
-
-              <div className="space-y-2">
-                <Label className="text-brand-main-100">
-                  Comment (optional)
-                </Label>
-                <Textarea
-                  ref={commentRef}
-                  value={comment}
-                  onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
-                    setComment(e.target.value)
-                  }
-                  rows={3}
-                  placeholder="Any additional notes... (Cmd+Enter to submit)"
-                />
-              </div>
-
-              <div className="flex gap-2 pt-2">
-                <Button
-                  variant="outline"
-                  className="flex-1"
-                  onClick={handleSkip}
-                  disabled={isSkipping}
-                >
-                  {isSkipping ? 'Skipping...' : 'Skip'}
-                </Button>
-                <Button
-                  className="flex-1"
-                  onClick={handleSubmit}
-                  disabled={submitMutation.isPending}
-                >
-                  {submitMutation.isPending ? 'Submitting...' : 'Submit'}
-                </Button>
-              </div>
-
-              {submitMutation.error && (
-                <div className="rounded-lg border border-danger-border bg-danger-surface p-3 text-sm text-danger">
-                  {(submitMutation.error as Error).message}
-                </div>
+              ))}
+              {canGrade && (
+                <p className={fieldHint}>
+                  Saving replaces the previous grades with the current criteria.
+                </p>
               )}
             </div>
           )}
-        </div>
+          {canGrade && configs.length > 0 && (
+            <div
+              className={
+                fieldHint + ' flex items-center justify-between gap-2 px-4 py-3'
+              }
+            >
+              <span role="status">
+                {entries.length} of {configs.length} graded
+              </span>
+              <Button
+                size="sm"
+                className="lg:hidden"
+                disabled={!complete}
+                onClick={save}
+              >
+                {correction
+                  ? 'Save correction'
+                  : single
+                    ? 'Save review'
+                    : 'Submit and next'}
+              </Button>
+            </div>
+          )}
+          {(submit.error || skip.error) && (
+            <p role="alert" className="px-4 py-2 text-[13px] text-danger">
+              {submit.error?.message || skip.error?.message}
+            </p>
+          )}
+        </aside>
       </div>
-    </div>
+    </>
   )
 }
