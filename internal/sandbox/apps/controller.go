@@ -147,7 +147,7 @@ s=socket.socket()
 s.bind(("0.0.0.0",int(sys.argv[1])))`, port); err != nil {
 		return "Port unavailable. Choose an unused port."
 	}
-	if _, err := s.guest(ctx, id, 15*time.Second, "systemd-run", "--unit="+unit, "--collect", "--uid=sandbox", "--property=Type=exec", "--property=Restart=always", "--property=RestartSec=3s", "--property=TimeoutStopSec=8s", "--working-directory="+dir, "--setenv=PORT="+port, "--", "/bin/sh", "-ec", strings.ReplaceAll(cfg.Start, "$", "$$")); err != nil {
+	if _, err := s.guest(ctx, id, 15*time.Second, "systemd-run", "--unit="+unit, "--collect", "--uid=sandbox", "--property=Type=exec", "--property=Restart=always", "--property=RestartSec=3s", "--property=TimeoutStopSec=8s", "--property=StandardOutput=journal", "--property=StandardError=journal", "--working-directory="+dir, "--setenv=PORT="+port, "--", "/bin/sh", "-ec", strings.ReplaceAll(cfg.Start, "$", "$$")); err != nil {
 		return "Could not start the guest service."
 	}
 	for attempt := 0; attempt < 20; attempt++ {
@@ -160,6 +160,7 @@ s.bind(("0.0.0.0",int(sys.argv[1])))`, port); err != nil {
 		case <-time.After(time.Second):
 		}
 	}
+	s.recordUnitTail(ctx, j.Tenant, id, j.Key)
 	_, _ = s.guest(ctx, id, 10*time.Second, "systemctl", "stop", unit)
 	return "Readiness failed. Check the port and health path."
 }

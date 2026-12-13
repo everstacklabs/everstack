@@ -234,21 +234,13 @@ describe('historyToLogRows', () => {
     const exec = (seq: number, stream: string, line: string, extra: Partial<HistoryRow> = {}): HistoryRow => ({
         ...base, ts: '2026-12-06T10:00:00.123456789Z', block_id: 'b1', seq, stream, source: 'exec', line, command: 'npm test', exit_code: 1, ...extra,
     })
-    const ids = () => {
-        const m = new Map<string, number>()
-        return (k: string) => {
-            if (!m.has(k)) m.set(k, m.size + 1)
-            return m.get(k)!
-        }
-    }
-
     it('folds an exec block into one command row', () => {
         const rows = historyToLogRows([
             exec(0, 'system', '$ npm test'),
             exec(1, 'stdout', 'running'),
             exec(2, 'stderr', 'FAIL', { level: 'error' }),
             exec(3, 'exit', 'exit_code=1 duration_ms=40', { level: 'error' }),
-        ], ids())
+        ])
         expect(rows).toHaveLength(1)
         expect(rows[0]).toMatchObject({ kind: 'command', source: 'api', title: 'npm test', failed: true, session: 's1' })
         expect(rows[0].output).toEqual([{ stream: 'stdout', text: 'running' }, { stream: 'stderr', text: 'FAIL' }])
@@ -256,7 +248,7 @@ describe('historyToLogRows', () => {
     })
 
     it('titles a block from its command when the head is on an unloaded page', () => {
-        const rows = historyToLogRows([exec(2, 'stdout', 'tail line'), exec(3, 'exit', 'exit_code=0 duration_ms=5', { exit_code: 0 })], ids())
+        const rows = historyToLogRows([exec(2, 'stdout', 'tail line'), exec(3, 'exit', 'exit_code=0 duration_ms=5', { exit_code: 0 })])
         expect(rows[0]).toMatchObject({ title: 'npm test', failed: false })
         expect(rows[0].output).toEqual([{ stream: 'stdout', text: 'tail line' }])
     })
@@ -265,15 +257,31 @@ describe('historyToLogRows', () => {
         const rows = historyToLogRows([
             { ...base, ts: '2026-12-06T09:00:00Z', block_id: 'e1', seq: 0, stream: 'system', source: 'lifecycle', line: 'sandbox created (backend=firecracker, vcpus=1)' },
             { ...base, ts: '2026-12-06T09:01:00Z', block_id: 'e2', seq: 0, stream: 'system', source: 'lifecycle', level: 'error', line: 'sandbox errored' },
-        ], ids())
+        ])
         expect(rows.map((r) => [r.kind, r.title, r.failed])).toEqual([['event', 'Sandbox created', false], ['event', 'Sandbox errored', true]])
         expect(rows[0].meta).toBe('firecracker · 1 vCPU')
     })
 
+    it('shows app output, groups process and automation output, and shows skipped runs', () => {
+        const rows = historyToLogRows([
+            exec(0, 'stdout', 'listening on :3000', { block_id: 'app', source: 'app', command: 'release a' }),
+            exec(0, 'system', '$ sleep 30', { block_id: 'p', source: 'process', command: 'sleep 30', exit_code: undefined }),
+            exec(65536, 'stdout', 'started', { block_id: 'p', source: 'process', command: 'sleep 30', exit_code: undefined }),
+            exec(0, 'system', '$ [cron nightly] backup', { block_id: 'run', source: 'automation', command: '[cron nightly] backup' }),
+            exec(0, 'system', "Cron 'nightly' skipped: instance is paused", { block_id: 'skip', source: 'automation', command: undefined }),
+        ])
+        expect(rows.map(({ source, kind }) => [source, kind])).toEqual([
+            ['app', 'output'], ['process', 'command'], ['automation', 'command'], ['automation', 'event'],
+        ])
+        expect(rows[0].title).toBe('listening on :3000')
+        expect(rows[1].output).toEqual([{ stream: 'stdout', text: 'started' }])
+        expect(rows[1].exit).toBeNull()
+        expect(rows[3].title).toContain('skipped: instance is paused')
+    })
+
     it('keeps the same id for a block across calls', () => {
-        const idFor = ids()
-        const first = historyToLogRows([exec(3, 'exit', 'exit_code=1 duration_ms=40')], idFor)
-        const second = historyToLogRows([exec(0, 'system', '$ npm test'), exec(3, 'exit', 'exit_code=1 duration_ms=40')], idFor)
+        const first = historyToLogRows([exec(3, 'exit', 'exit_code=1 duration_ms=40')])
+        const second = historyToLogRows([exec(0, 'system', '$ npm test'), exec(3, 'exit', 'exit_code=1 duration_ms=40')])
         expect(second[0].id).toBe(first[0].id)
     })
 })

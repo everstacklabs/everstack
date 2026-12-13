@@ -258,6 +258,7 @@ func (s *Service) promote(ctx context.Context, j job, run string) error {
 func (s *Service) Run(ctx context.Context) {
 	go s.renew(ctx)
 	go s.monitor(ctx)
+	go s.follow(ctx)
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	slots := make(chan struct{}, 8)

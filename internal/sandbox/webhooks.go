@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/sandbox/loghistory"
 	"golang.org/x/time/rate"
 )
 
@@ -188,12 +189,12 @@ func (wr *WebhookRouter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if len(cmd) == 0 {
 		cmd = []string{"sh", "-c", webhook.Command}
 	}
-	result, execErr := wr.manager.Exec(ctx, webhook.SessionID, ExecRequest{
+	result, execErr := wr.manager.Exec(ctx, webhook.SessionID, automationRequest(ExecRequest{
 		Command: cmd,
 		WorkDir: webhook.WorkDir,
 		Timeout: time.Duration(webhook.TimeoutSeconds) * time.Second,
 		Env:     map[string]string{"WEBHOOK_BODY": string(body), "WEBHOOK_METHOD": r.Method},
-	})
+	}, webhook.TenantID, "webhook", webhook.Name))
 
 	durationMs := time.Since(start).Milliseconds()
 	status := "completed"
@@ -212,7 +213,7 @@ func (wr *WebhookRouter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	wr.manager.touchLastUsed(webhook.SessionID)
 
 	// Record event
-	go wr.manager.recordEvent(webhook.SandboxID, webhook.SessionID, webhook.TenantID, EventWebhookTrigger, fmt.Sprintf("Webhook '%s' triggered", webhook.Name), map[string]interface{}{
+	go wr.manager.recordEvent(inst.ID, webhook.SessionID, webhook.TenantID, EventWebhookTrigger, fmt.Sprintf("Webhook '%s' triggered", loghistory.EnvironmentRedactor(inst.Config.EnvVars)(webhook.Name)), map[string]interface{}{
 		"webhook_id": webhook.ID,
 		"method":     r.Method,
 		"status":     status,
@@ -274,14 +275,19 @@ func (wr *WebhookRouter) recordTrigger(ctx context.Context, webhook SandboxWebho
 		sandboxID = webhook.SandboxID
 	}
 
-	headers, _ := json.Marshal(r.Header)
+	recordedHeaders := r.Header.Clone()
+	for _, key := range []string{"Authorization", "Proxy-Authorization", "Cookie", "Set-Cookie", "X-Webhook-Signature"} {
+		recordedHeaders.Del(key)
+	}
+	headers, _ := json.Marshal(recordedHeaders)
 
 	const triggerQ = `
 		INSERT INTO sandbox_triggers
 			(trigger_type, trigger_id, sandbox_id, status, error, duration_ms, webhook_method, webhook_headers, webhook_body)
 		VALUES ('webhook', $1, $2, $3, NULLIF($4, ''), $5, $6, $7, $8)`
 
-	bodyStr := string(body)
+	errStr = loghistory.RedactString(errStr)
+	bodyStr := loghistory.RedactString(string(body))
 	if len(bodyStr) > 10000 {
 		bodyStr = bodyStr[:10000] + "...(truncated)"
 	}
@@ -299,6 +305,6 @@ func (wr *WebhookRouter) recordTrigger(ctx context.Context, webhook SandboxWebho
 		WHERE id = $2`
 	db.ExecContext(ctx, updateQ, errStr, webhook.ID)
 
-	logger.WithFields("webhook_id", webhook.ID, "name", webhook.Name, "status", status).
+	logger.WithFields("webhook_id", webhook.ID, "status", status).
 		Info("webhook_router: trigger recorded")
 }

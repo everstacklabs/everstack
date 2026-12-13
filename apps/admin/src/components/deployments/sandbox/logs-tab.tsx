@@ -45,12 +45,18 @@ const SOURCE_LABEL: Record<LogRow['source'], string> = {
     system: 'Event',
     shell: 'Shell',
     api: 'API',
+    app: 'App',
+    process: 'Process',
+    automation: 'Automation',
 }
 
 const SOURCE_CLASS: Record<LogRow['source'], string> = {
-    system: 'bg-info-surface text-info',
-    shell: 'bg-neutral-surface text-brand-main-300',
+    system: 'bg-[var(--es-hover)] text-brand-main-300',
+    shell: 'bg-[var(--es-hover)] text-brand-main-300',
     api: 'bg-warning-surface text-warning',
+    app: 'bg-[var(--es-hover)] text-brand-main-300',
+    process: 'bg-[var(--es-hover)] text-brand-main-300',
+    automation: 'bg-[var(--es-hover)] text-brand-main-300',
 }
 
 type Mode = 'live' | 'history'
@@ -85,6 +91,12 @@ function rangeLabel(range: Range): string {
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
+const HISTORY_SOURCE_FILTERS = [
+    { label: 'App', term: '@source:app' },
+    { label: 'Process', term: '@source:process' },
+    { label: 'Automation', term: '@source:automation' },
+] satisfies EsqlQuickFilter[]
+
 const QUICK_FILTERS = [
     { label: 'stderr', term: '@stream:stderr', tone: 'danger' },
     { label: 'Errors', term: '@level:error', tone: 'danger' },
@@ -113,7 +125,7 @@ export function LogsTab() {
     const [mode, setMode] = useState<Mode>('live')
     const [query, setQuery] = useState('')
     const [range, setRange] = useState<Range>(() => presetRange('24h'))
-    const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => new Set())
+    const [expanded, setExpanded] = useState<ReadonlySet<LogRow['id']>>(() => new Set())
     const [autoScroll, setAutoScroll] = useState(true)
     const [showAll, setShowAll] = useState(false)
     const logsEndRef = useRef<HTMLDivElement>(null)
@@ -134,26 +146,15 @@ export function LogsTab() {
         to: range.to,
         filter,
         active: mode === 'history' && !historyOff,
+        following: range.key !== 'custom' && autoScroll,
     })
     const retentionDays = history.retentionDays ?? info.data?.retentionDays ?? null
     const enabled = history.enabled ?? info.data?.enabled ?? null
 
-    // Block ids to stable row ids, so expanded rows survive "Load older".
-    const blockIds = useRef(new Map<string, number>())
-    const idFor = useCallback((key: string) => {
-        const m = blockIds.current
-        let id = m.get(key)
-        if (id === undefined) {
-            id = m.size + 1
-            m.set(key, id)
-        }
-        return id
-    }, [])
-    const historyRows = useMemo(() => historyToLogRows(history.rows, idFor), [history.rows, idFor])
+    const historyRows = useMemo(() => historyToLogRows(history.rows), [history.rows])
 
     // Live's "Load older": history from before the live buffer, prepended
-    // above it. The live tail keeps streaming underneath; nothing newer is
-    // dropped. Ids are negative so they never meet the live rows' ids.
+    // above it. The live tail keeps streaming underneath.
     const [backfill, setBackfill] = useState<{ from: Date; to: Date } | null>(null)
     const older = useSandboxLogHistory(activeSandboxId, {
         from: backfill?.from ?? EPOCH,
@@ -161,20 +162,9 @@ export function LogsTab() {
         filter,
         active: mode === 'live' && backfill !== null && !historyOff,
     })
-    const olderIds = useRef(new Map<string, number>())
-    const olderIdFor = useCallback((key: string) => {
-        const m = olderIds.current
-        let id = m.get(key)
-        if (id === undefined) {
-            id = -(m.size + 1)
-            m.set(key, id)
-        }
-        return id
-    }, [])
-    const olderRows = useMemo(() => historyToLogRows(older.rows, olderIdFor), [older.rows, olderIdFor])
+    const olderRows = useMemo(() => historyToLogRows(older.rows), [older.rows])
     useEffect(() => {
         setBackfill(null)
-        olderIds.current = new Map()
     }, [activeSandboxId])
 
     const rows = mode === 'live' ? liveRows : historyRows
@@ -200,7 +190,7 @@ export function LogsTab() {
         setBackfill(null)
     }, [])
 
-    const toggle = useCallback((id: number) => {
+    const toggle = useCallback((id: LogRow['id']) => {
         setExpanded((prev) => {
             const next = new Set(prev)
             if (next.has(id)) next.delete(id)
@@ -332,7 +322,7 @@ export function LogsTab() {
                         onApply: applyQuery,
                         fields,
                         operators: true,
-                        quickFilters: QUICK_FILTERS,
+                        quickFilters: mode === 'history' ? [...QUICK_FILTERS, ...HISTORY_SOURCE_FILTERS] : QUICK_FILTERS,
                         isTermOn: (term) => hasQueryTerm(query, term),
                         onToggleTerm: (term) => applyQuery(toggleQueryTerm(query, term)),
                         docsHref: SEARCH_DOCS_URL,
@@ -562,8 +552,8 @@ function HistoryBody({
     status: 'idle' | 'loading' | 'ready' | 'error'
     error: HistoryError | null
     rows: LogRow[]
-    expanded: ReadonlySet<number>
-    onToggle: (id: number) => void
+    expanded: ReadonlySet<LogRow['id']>
+    onToggle: (id: LogRow['id']) => void
     hasMore: boolean
     loadingOlder: boolean
     olderError: HistoryError | null
@@ -693,7 +683,7 @@ function SkeletonRows({ count, bare }: { count: number; bare?: boolean }) {
         <li
             key={i}
             aria-hidden
-            className="grid grid-cols-[12px_minmax(0,auto)_1fr_auto] items-center gap-x-2.5 px-3 py-2 sm:grid-cols-[12px_92px_52px_1fr_auto]"
+            className="grid grid-cols-[12px_minmax(0,auto)_1fr_auto] items-center gap-x-2.5 px-3 py-2 sm:grid-cols-[12px_92px_70px_1fr_auto]"
         >
             <SkelBlock className="size-3 rounded-sm" />
             <SkelLine className="w-[78px]" />
@@ -726,6 +716,7 @@ function SkeletonRows({ count, bare }: { count: number; bare?: boolean }) {
 function sameRow(a: LogRow, b: LogRow): boolean {
     return (
         a.id === b.id &&
+        a.source === b.source &&
         a.title === b.title &&
         a.meta === b.meta &&
         a.failed === b.failed &&
@@ -744,7 +735,7 @@ const LogRowItem = memo(
     }: {
         row: LogRow
         open: boolean
-        onToggle: (id: number) => void
+        onToggle: (id: LogRow['id']) => void
     }) {
         const isCommand = row.kind === 'command'
         const bodyId = `log-row-${row.id}`
@@ -756,7 +747,7 @@ const LogRowItem = memo(
                     aria-expanded={open}
                     aria-controls={bodyId}
                     onClick={() => onToggle(row.id)}
-                    className={`grid w-full grid-cols-[12px_minmax(0,auto)_1fr_auto] sm:grid-cols-[12px_92px_52px_1fr_auto] items-center gap-x-2.5 px-3 py-1.5 text-left hover:bg-[var(--es-hover)] focus-visible:outline-none focus-visible:bg-[var(--es-hover)] ${
+                    className={`grid w-full grid-cols-[12px_auto_70px_minmax(0,1fr)_auto] sm:grid-cols-[12px_92px_70px_minmax(0,1fr)_auto] items-center gap-x-2.5 px-3 py-1.5 text-left hover:bg-[var(--es-hover)] focus-visible:outline-none focus-visible:bg-[var(--es-hover)] ${
                         open ? 'bg-[var(--es-press)]' : ''
                     }`}
                 >
@@ -771,7 +762,7 @@ const LogRowItem = memo(
                         {formatClock(row.time)}
                     </span>
                     <span
-                        className={`hidden sm:inline-block justify-self-start rounded px-1.5 py-px text-[11px] ${SOURCE_CLASS[row.source]}`}
+                        className={`justify-self-start rounded px-1.5 py-px text-[11px] ${SOURCE_CLASS[row.source]}`}
                     >
                         {SOURCE_LABEL[row.source]}
                     </span>
@@ -964,6 +955,9 @@ function sourceDescription(row: LogRow): string {
     if (row.source === 'api')
         return 'Exec API (an agent tool call or SDK request)'
     if (row.source === 'system') return 'Sandbox lifecycle'
+    if (row.source === 'app') return 'Deployed app'
+    if (row.source === 'process') return 'Process session command'
+    if (row.source === 'automation') return 'Scheduled or webhook run'
     return 'Interactive shell'
 }
 

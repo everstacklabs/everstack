@@ -234,7 +234,7 @@ func (s *Server) HandleProcessSessionExec(w http.ResponseWriter, r *http.Request
 			return
 		}
 		if captureHistory && res.ExitCode == 0 && !res.TimedOut {
-			s.sandboxMgr.RecordProcessSessionExec(inst, body.Command, commandPath, "", start, nil)
+			s.sandboxMgr.WatchProcessSessionExec(inst, body.Command, commandPath, start, body.Env, nil)
 		}
 		w.WriteHeader(http.StatusAccepted)
 		writeFSOK(w, map[string]interface{}{
@@ -247,7 +247,11 @@ func (s *Server) HandleProcessSessionExec(w http.ResponseWriter, r *http.Request
 	}
 
 	runner := []string{"sh", scriptPath}
+	var completed chan *sandbox.ExecResult
+	watching := false
 	if captureHistory {
+		completed = make(chan *sandbox.ExecResult, 1)
+		watching = s.sandboxMgr.WatchProcessSessionExec(inst, body.Command, commandPath, start, body.Env, completed)
 		runner = []string{"sh", "-c", runScript, "sh", scriptPath, exitPath}
 	}
 	res, err := s.sandboxMgr.ExecBySandboxID(r.Context(), inst.ID, sandbox.ExecRequest{
@@ -255,14 +259,17 @@ func (s *Server) HandleProcessSessionExec(w http.ResponseWriter, r *http.Request
 		Timeout:   timeout,
 		SilentLog: true, // runner plumbing; the user's command output is captured separately
 	})
+	if watching {
+		completed <- res
+	}
 	if err != nil {
 		writeJSONError(w, http.StatusBadGateway, err.Error())
 		return
 	}
 	rawOutput, _ := s.sandboxMgr.ReadFileBySandboxID(r.Context(), inst.ID, commandPath+".log")
 	output := string(rawOutput)
-	if captureHistory {
-		s.sandboxMgr.RecordProcessSessionExec(inst, body.Command, commandPath, output, start, res)
+	if captureHistory && !watching {
+		s.sandboxMgr.RecordProcessSessionExec(inst, body.Command, output, start, body.Env, res)
 	}
 	writeFSOK(w, map[string]interface{}{
 		"session_id": execSessionID,

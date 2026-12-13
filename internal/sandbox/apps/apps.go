@@ -37,6 +37,8 @@ type Service struct {
 	Domain       previewurl.Config
 	Runtime      Runtime
 	DNS          DNSResolver
+	// History records running app output to the sandbox log history. Nil leaves app logs off.
+	History History
 }
 
 type Request struct {
