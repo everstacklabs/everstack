@@ -8,7 +8,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
 import { SkelLine } from '@everstack/ui/rows'
-import { replayMask } from '@/lib/replay-privacy'
+import { replayBlock, replayMask } from '@/lib/replay-privacy'
 import type { ReleaseLogLine } from '@/server/sandbox-app'
 import { formatClock } from '../log-rows'
 import { useReleaseLogs } from './use-deployments'
@@ -127,14 +127,14 @@ export function ReleaseOutput({ sandboxId, releaseId, live }: { sandboxId: strin
         ) : (
           <>
             {groups.map((group) => (
-              <section key={group.at} aria-label={phaseLabel(group.phase)}>
+              <section key={group.at} {...replayBlock} aria-label={phaseLabel(group.phase)}>
                 <h4 className="sticky top-0 z-[1] border-b border-[var(--es-edge)] bg-brand-main-900 px-3 py-1 text-[11px] font-medium text-brand-main-400">
                   {phaseLabel(group.phase)}
                 </h4>
                 <ol className="py-1">
                   {group.lines.map((line, index) => (
                     <li key={line.cursor ?? `${group.at}-${index}`} className={ROW}>
-                      <span className="font-mono text-[11px] tabular-nums text-brand-main-400" title={line.timestamp}>
+                      <span className="font-mono text-[11px] tabular-nums text-brand-main-400" {...replayBlock} title={line.timestamp}>
                         {formatClock(line.timestamp ? new Date(line.timestamp) : null)}
                       </span>
                       <span className="min-w-0 whitespace-pre-wrap break-words font-mono text-xs text-brand-main-50" {...replayMask}>
