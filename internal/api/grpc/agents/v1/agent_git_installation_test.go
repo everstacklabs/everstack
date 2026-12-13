@@ -23,7 +23,10 @@ func TestUpdateAgentRejectsForeignGitHubInstallation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	t.Cleanup(func() { _ = db.Close() })
+	// This fixture checks installation ownership only. Do not start the
+	// legacy reaper while installing the mock database.
+	t.Setenv("EVS_SANDBOX_RECONCILER_ENABLED", "true")
 	manager := sandbox.NewManager(gitImportTestBackend{namedCatalogBackend{name: "docker"}}, sandbox.GlobalSandboxConfig{})
 	t.Cleanup(func() { _ = manager.DestroyAll(context.Background()) })
 	manager.SetDBForTest(sqlx.NewDb(db, "sqlmock"))

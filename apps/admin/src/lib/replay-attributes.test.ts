@@ -117,6 +117,8 @@ const ALLOWED: Allowed[] = [
   { file: 'components/layout/shell/page-views.tsx', attribute: 'aria-label', expression: 'label', reason: 'tab list name; every caller passes a literal (Status, Metrics views, Alerts views)' },
   { file: 'components/layout/shell/toolbar-controls.tsx', attribute: 'aria-label', expression: 'label', reason: 'icon button, overflow menu and search names; callers pass literals' },
   { file: 'components/layout/shell/row-menu.tsx', attribute: 'aria-label', expression: 'label', reason: 'row menu name; callers pass literals (Rule actions, Alert actions, Target actions, Bot actions)' },
+  { file: 'components/evaluations/score-config-editor.tsx', attribute: 'title', expression: 'metric.description || undefined', reason: 'template description from the built-in metric catalog, separate from the editable draft' },
+  { file: 'components/playground/message-composer.tsx', attribute: 'aria-label', expression: 'label', reason: 'one of three fixed role labels, never the message text' },
   // Shell controls' `label` props (rendered as aria-label) fed by product text.
   { file: 'components/evaluations/score-config-editor.tsx', attribute: 'label', expression: 'saveLabel', reason: PRODUCT_LABEL },
   { file: 'components/layout/topbar/action-components/button-action.tsx', attribute: 'label', expression: 'action.label', reason: PRODUCT_LABEL },
