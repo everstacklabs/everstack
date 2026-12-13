@@ -12,6 +12,7 @@ package v1
 import (
 	"context"
 	"crypto/subtle"
+	"errors"
 	"net"
 	"net/http"
 	"strings"
@@ -22,6 +23,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	"github.com/everstacklabs/everstack/internal/hosting"
 	"github.com/everstacklabs/everstack/internal/hosting/moderation"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
@@ -41,6 +43,13 @@ type Config struct {
 	Bucket string
 	// BaseDomain is the serving domain, e.g. "evs.run".
 	BaseDomain string
+	// HostLabelSuffix isolates sites on a shared wildcard, preserving the
+	// site's API slug and object keys. ReservedHostLabelSuffix protects the
+	// same address space on the deployment serving the broader wildcard.
+	HostLabelSuffix, ReservedHostLabelSuffix string
+	// Managed dashboards and device sessions need a real authorization
+	// decision even when the general entry policy is in shadow mode.
+	RequireMemberPermissions bool
 	// ClaimBaseURL is the page that finishes a claim, e.g. "https://evs.run/claim".
 	ClaimBaseURL string
 	// AllowAnonymous enables zero-credential PublishSite calls. It defaults to
@@ -227,5 +236,30 @@ func canonicalClientIP(value string) string {
 }
 
 func (s *Server) siteURL(slug string) string {
-	return "https://" + slug + "." + s.cfg.BaseDomain
+	return "https://" + slug + s.cfg.HostLabelSuffix + "." + s.cfg.BaseDomain
+}
+
+func (s *Server) validSiteSlug(slug string) bool {
+	return hosting.ValidSlug(slug) && len(slug+s.cfg.HostLabelSuffix) <= 63 &&
+		(s.cfg.ReservedHostLabelSuffix == "" || !strings.HasSuffix(slug+s.cfg.HostLabelSuffix, s.cfg.ReservedHostLabelSuffix))
+}
+
+func (s *Server) readyFor(ctx context.Context, permission string) error {
+	if err := s.ready(); err != nil {
+		return err
+	}
+	// API keys are scoped by the authenticator. Anonymous publishing is
+	// separately gated and has no authenticated principal.
+	if !s.cfg.RequireMemberPermissions || !contextkeys.IsDashboardUser(ctx) {
+		return nil
+	}
+	d, ok := entryaccess.RequestDecision(ctx)
+	if !ok {
+		return connect.NewError(connect.CodePermissionDenied, errors.New("no verified site access"))
+	}
+	d, ok = d.AwaitVerified(ctx, s.tenantID(ctx))
+	if !ok || !d.Perms.Has(permission) {
+		return connect.NewError(connect.CodePermissionDenied, entryaccess.ErrPermissionDenied)
+	}
+	return nil
 }

@@ -266,9 +266,21 @@ func TestCollisionRejectsEveryOperationBeforeMutation(t *testing.T) {
 			return s.policy.live
 		},
 		"mutable secret": func(s *resources) runtime.Object { s.secret.live.Immutable = ptr.To(false); return s.secret.live },
-		"credentials": func(s *resources) runtime.Object {
-			s.secret.live.Data["password"] = []byte("different")
+		"wrong verifier": func(s *resources) runtime.Object {
+			s.secret.live.Data["scram"][len(s.secret.live.Data["scram"])-2] ^= 1
 			return s.secret.live
+		},
+		"extra raw credential": func(s *resources) runtime.Object {
+			s.secret.live.Data["password"] = []byte(testResource(appservices.Postgres).Password)
+			return s.secret.live
+		},
+		"legacy password secret": func(s *resources) runtime.Object {
+			s.secret.live.Data = map[string][]byte{"password": []byte(testResource(appservices.Postgres).Password)}
+			return s.secret.live
+		},
+		"legacy credential mount": func(s *resources) runtime.Object {
+			s.set.live.Spec.Template.Spec.Volumes[1].Secret.Items = nil
+			return s.set.live
 		},
 		"claim owner": func(s *resources) runtime.Object {
 			s.claim.live.OwnerReferences = []metav1.OwnerReference{{Name: "app"}}
@@ -392,11 +404,12 @@ func TestDeleteConflictNeverRemovesReplacement(t *testing.T) {
 func TestPurgeWaitsForProtectedClaim(t *testing.T) {
 	d, client := testDriver(t)
 	ctx, r := t.Context(), testResource(appservices.Redis)
-	s := d.resources(r)
+	s, err := d.resources(r)
+	require.NoError(t, err)
 	now := metav1.Now()
 	s.claim.want.DeletionTimestamp = &now
 	s.policy.want.Spec.Ingress = nil
-	_, err := s.claim.api.Create(ctx, s.claim.want, metav1.CreateOptions{})
+	_, err = s.claim.api.Create(ctx, s.claim.want, metav1.CreateOptions{})
 	require.NoError(t, err)
 	_, err = s.policy.api.Create(ctx, s.policy.want, metav1.CreateOptions{})
 	require.NoError(t, err)

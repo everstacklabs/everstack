@@ -17,6 +17,7 @@ import (
 	"github.com/distribution/reference"
 	"github.com/everstacklabs/everstack/internal/sandbox/appservices"
 	"github.com/google/uuid"
+	lru "github.com/hashicorp/golang-lru/v2"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/kubernetes"
@@ -35,11 +36,12 @@ type Config struct {
 }
 
 // Driver expects a complete Resource on every operation, including the
-// original password for comparison with the immutable Secret.
+// original password to verify the immutable Secret on every inspection.
 type Driver struct {
-	client kubernetes.Interface
-	cfg    Config
-	dial   func(context.Context, string, string) (net.Conn, error)
+	client    kubernetes.Interface
+	cfg       Config
+	dial      func(context.Context, string, string) (net.Conn, error)
+	verifiers *lru.Cache[verifierKey, string]
 }
 
 var _ appservices.Driver = (*Driver)(nil)
@@ -58,8 +60,13 @@ func New(client kubernetes.Interface, cfg Config) (*Driver, error) {
 	case !validImage(cfg.PostgresImage) || !validImage(cfg.RedisImage):
 		return nil, errors.New("app services: explicit, versioned PostgreSQL and Redis images required")
 	}
+	// Bound retained verifiers to the maximum number of managed services.
+	verifiers, err := lru.New[verifierKey, string](16)
+	if err != nil {
+		return nil, err
+	}
 	dialer := &net.Dialer{Timeout: 5 * time.Second}
-	return &Driver{client: client, cfg: cfg, dial: dialer.DialContext}, nil
+	return &Driver{client: client, cfg: cfg, dial: dialer.DialContext, verifiers: verifiers}, nil
 }
 
 func validImage(image string) bool {
@@ -85,7 +92,10 @@ func (d *Driver) inspect(ctx context.Context, r appservices.Resource) (*resource
 		(r.Kind != appservices.Postgres && r.Kind != appservices.Redis) || !passwordPattern.MatchString(r.Password) {
 		return nil, errors.New("app services: invalid resource")
 	}
-	s := d.resources(r)
+	s, err := d.resources(r)
+	if err != nil {
+		return nil, err
+	}
 	if err := s.load(ctx); err != nil {
 		return nil, err
 	}

@@ -22,10 +22,11 @@ func (NoopPurger) PurgeSlug(context.Context, string) error { return nil }
 
 // CloudflarePurger purges {slug}.{baseDomain} via the zone purge API.
 type CloudflarePurger struct {
-	ZoneID     string
-	APIToken   string
-	BaseDomain string
-	HTTPClient *http.Client
+	ZoneID          string
+	APIToken        string
+	BaseDomain      string
+	HostLabelSuffix string
+	HTTPClient      *http.Client
 }
 
 func (p *CloudflarePurger) PurgeSlug(ctx context.Context, slug string) error {
@@ -36,7 +37,7 @@ func (p *CloudflarePurger) PurgeSlug(ctx context.Context, slug string) error {
 
 	// Host-based purge invalidates every cached URL for the site in one call.
 	body, err := json.Marshal(map[string]any{
-		"hosts": []string{fmt.Sprintf("%s.%s", slug, p.BaseDomain)},
+		"hosts": []string{fmt.Sprintf("%s%s.%s", slug, p.HostLabelSuffix, p.BaseDomain)},
 	})
 	if err != nil {
 		return err

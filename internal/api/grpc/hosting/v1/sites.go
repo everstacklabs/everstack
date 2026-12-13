@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"connectrpc.com/connect"
 	"github.com/jmoiron/sqlx"
@@ -79,7 +80,7 @@ const siteColumns = `id, slug, tenant_id, owner_user_id, status, spa_fallback, a
 // ─── PublishSite ────────────────────────────────────────────────────────
 
 func (s *Server) PublishSite(ctx context.Context, req *connect.Request[hostingpb.PublishSiteRequest]) (*connect.Response[hostingpb.PublishSiteResponse], error) {
-	if err := s.ready(); err != nil {
+	if err := s.readyFor(ctx, "sites.write"); err != nil {
 		return nil, err
 	}
 
@@ -155,7 +156,7 @@ func (s *Server) resolveAndRegister(ctx context.Context, tenantID, ip, requested
 	slug := strings.ToLower(strings.TrimSpace(requestedSlug))
 	var site *siteRow
 	if slug != "" {
-		if !hosting.ValidSlug(slug) {
+		if !s.validSiteSlug(slug) {
 			return "", 0, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid or reserved slug"))
 		}
 		existing, err := s.loadSiteBySlug(ctx, slug)
@@ -190,7 +191,8 @@ func (s *Server) resolveAndRegister(ctx context.Context, tenantID, ip, requested
 			if err != nil {
 				return "", 0, connect.NewError(connect.CodeInternal, errors.New("failed to generate slug"))
 			}
-			if hosting.IsReservedSlug(slug) {
+			if !s.validSiteSlug(slug) {
+				slug = ""
 				continue
 			}
 		}
@@ -278,7 +280,7 @@ func normalizeSitePath(raw string) (string, error) {
 	if p == "" {
 		return "", errors.New("file path is required")
 	}
-	if strings.HasPrefix(p, "/") || strings.ContainsAny(p, "\x00\r\n") || strings.Contains(p, "\\") || strings.Contains(p, "//") {
+	if strings.HasPrefix(p, "/") || strings.IndexFunc(p, unicode.IsControl) >= 0 || strings.Contains(p, "\\") || strings.Contains(p, "//") {
 		return "", fmt.Errorf("invalid path %q", raw)
 	}
 	cleaned := path.Clean(p)
@@ -296,7 +298,8 @@ func validateContentType(value string) error {
 		return nil
 	}
 	media, _, err := mime.ParseMediaType(value)
-	if err != nil || !strings.Contains(media, "/") || strings.ContainsAny(value, "\r\n\x00") || len(value) > 512 {
+	if err != nil || !strings.Contains(media, "/") || strings.TrimSpace(value) != value ||
+		strings.IndexFunc(value, func(r rune) bool { return r < 32 || r > 126 }) >= 0 || len(value) > 512 {
 		return errors.New("invalid content type")
 	}
 	return nil
@@ -392,6 +395,11 @@ func (s *Server) insertPublish(ctx context.Context, site *siteRow, slug, tenantI
 	}
 
 	for _, f := range files {
+		// R2's limit includes the site and version prefix. Reject the whole
+		// transaction before reserving a key the reaper cannot remove.
+		if len(hosting.ObjectKey(slug, version, f.path)) > 1024 {
+			return 0, connect.NewError(connect.CodeInvalidArgument, errors.New("site object key exceeds 1024 bytes"))
+		}
 		var sum any
 		if f.sha256 != "" {
 			sum = f.sha256
@@ -411,7 +419,7 @@ func (s *Server) insertPublish(ctx context.Context, site *siteRow, slug, tenantI
 // ─── FinalizeSite ───────────────────────────────────────────────────────
 
 func (s *Server) FinalizeSite(ctx context.Context, req *connect.Request[hostingpb.FinalizeSiteRequest]) (*connect.Response[hostingpb.FinalizeSiteResponse], error) {
-	if err := s.ready(); err != nil {
+	if err := s.readyFor(ctx, "sites.write"); err != nil {
 		return nil, err
 	}
 
@@ -770,7 +778,7 @@ func (s *Server) buildManifest(site *siteRow, version int32, files []siteFileRow
 // ─── Authenticated CRUD ─────────────────────────────────────────────────
 
 func (s *Server) GetSite(ctx context.Context, req *connect.Request[hostingpb.GetSiteRequest]) (*connect.Response[hostingpb.GetSiteResponse], error) {
-	if err := s.ready(); err != nil {
+	if err := s.readyFor(ctx, "sites.read"); err != nil {
 		return nil, err
 	}
 	site, err := s.requireOwnedSite(ctx, req.Msg.GetSlug())
@@ -781,7 +789,7 @@ func (s *Server) GetSite(ctx context.Context, req *connect.Request[hostingpb.Get
 }
 
 func (s *Server) ListSites(ctx context.Context, req *connect.Request[hostingpb.ListSitesRequest]) (*connect.Response[hostingpb.ListSitesResponse], error) {
-	if err := s.ready(); err != nil {
+	if err := s.readyFor(ctx, "sites.read"); err != nil {
 		return nil, err
 	}
 	tenantID := s.tenantID(ctx)
@@ -821,7 +829,7 @@ func (s *Server) ListSites(ctx context.Context, req *connect.Request[hostingpb.L
 }
 
 func (s *Server) UpdateSite(ctx context.Context, req *connect.Request[hostingpb.UpdateSiteRequest]) (*connect.Response[hostingpb.UpdateSiteResponse], error) {
-	if err := s.ready(); err != nil {
+	if err := s.readyFor(ctx, "sites.write"); err != nil {
 		return nil, err
 	}
 	ownedSite, err := s.requireOwnedSite(ctx, req.Msg.GetSlug())
@@ -895,7 +903,7 @@ func (s *Server) UpdateSite(ctx context.Context, req *connect.Request[hostingpb.
 }
 
 func (s *Server) DeleteSite(ctx context.Context, req *connect.Request[hostingpb.DeleteSiteRequest]) (*connect.Response[hostingpb.DeleteSiteResponse], error) {
-	if err := s.ready(); err != nil {
+	if err := s.readyFor(ctx, "sites.delete"); err != nil {
 		return nil, err
 	}
 	site, err := s.requireOwnedSiteForDelete(ctx, req.Msg.GetSlug())

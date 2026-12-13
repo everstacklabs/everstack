@@ -17,7 +17,7 @@ import (
 const versionPageSize = 25
 
 func (s *Server) ListSiteVersions(ctx context.Context, req *connect.Request[pb.ListSiteVersionsRequest]) (*connect.Response[pb.ListSiteVersionsResponse], error) {
-	if err := s.ready(); err != nil {
+	if err := s.readyFor(ctx, "sites.read"); err != nil {
 		return nil, err
 	}
 	site, err := s.requireOwnedSite(ctx, req.Msg.Slug)
@@ -64,7 +64,7 @@ func versionConflict() error {
 }
 
 func (s *Server) RollbackSite(ctx context.Context, req *connect.Request[pb.RollbackSiteRequest]) (*connect.Response[pb.RollbackSiteResponse], error) {
-	if err := s.ready(); err != nil {
+	if err := s.readyFor(ctx, "sites.write"); err != nil {
 		return nil, err
 	}
 	r := req.Msg
@@ -177,7 +177,7 @@ func (s *Server) RollbackSite(ctx context.Context, req *connect.Request[pb.Rollb
 // Deletion is explicit and durable. The cleanup worker waits out signed
 // uploads and keeps counting storage until every object is removed.
 func (s *Server) DeleteSiteVersion(ctx context.Context, req *connect.Request[pb.DeleteSiteVersionRequest]) (*connect.Response[pb.DeleteSiteVersionResponse], error) {
-	if err := s.ready(); err != nil {
+	if err := s.readyFor(ctx, "sites.delete"); err != nil {
 		return nil, err
 	}
 	site, err := s.requireOwnedSite(ctx, req.Msg.Slug)

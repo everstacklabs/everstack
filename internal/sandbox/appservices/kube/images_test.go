@@ -1,6 +1,7 @@
 package kube
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"os/exec"
@@ -23,7 +24,8 @@ func TestTemplateImages(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			d, _ := testDriver(t)
 			r := testResource(kind)
-			s := d.resources(r)
+			s, err := d.resources(r)
+			require.NoError(t, err)
 			pod := s.set.want.Spec.Template.Spec
 			c := pod.Containers[0]
 			args := []string{"run", "--rm", "--pull=never", "--network=none", "--read-only",
@@ -47,7 +49,9 @@ func TestTemplateImages(t *testing.T) {
 			cmd := exec.CommandContext(ctx, "docker", args...)
 			cmd.Stdin = strings.NewReader(script)
 			out, err := cmd.CombinedOutput()
-			require.NotContains(t, string(out), r.Password)
+			if bytes.Contains(out, []byte(r.Password)) || bytes.Contains(out, []byte("SCRAM-SHA-256$")) {
+				t.Fatal("database credentials appeared in template logs")
+			}
 			require.NoError(t, err, "%s", out)
 			require.Contains(t, string(out), "restart passed")
 		})
@@ -55,9 +59,25 @@ func TestTemplateImages(t *testing.T) {
 }
 
 const checkPostgres = `
+# Inspect arguments after shell expansion without printing them. Only the
+# test clients use PGPASSWORD. The bootstrap reads the verifier server-side.
+check_args() {
+	case "$*" in
+		*"$password"*|*'SCRAM-SHA-256$'*) exit 1 ;;
+	esac
+}
+psql() { check_args "$@"; command psql "$@"; }
+pg_ctl() { check_args "$@"; command pg_ctl "$@"; }
+initdb() { check_args "$@"; command initdb "$@"; }
 query() {
 	PGPASSWORD="$password" psql -X -w -At -h 127.0.0.1 -U app -d app -v ON_ERROR_STOP=1 -c "$1"
 }
+# A malformed verifier must not become a login password or publish PGDATA.
+mv /credentials/scram /credentials/original
+printf %s 'SCRAM-SHA-256$16384:malformed' > /credentials/scram
+if initialize; then exit 1; fi
+test ! -e "$PGDATA"
+mv /credentials/original /credentials/scram
 for run in 1 2; do
 	initialize
 	"$@" >/tmp/server.log 2>&1 &
@@ -68,12 +88,20 @@ for run in 1 2; do
 	done
 	test "$(query "select rolsuper or rolcreatedb or rolcreaterole or rolreplication or rolbypassrls from pg_roles where rolname = current_user")" = f
 	test "$(psql -X -w -At -h /tmp -U postgres -c "select passwd is null from pg_shadow where usename = 'postgres'")" = t
+	test "$(psql -X -w -At -h /tmp -U postgres -c "select rolpassword = pg_read_file('/credentials/scram') from pg_authid where rolname = 'app'")" = t
 	if PGPASSWORD="$password" psql -X -w -h 127.0.0.1 -U postgres -d app -c 'select 1' 2>/dev/null; then exit 1; fi
 	if PGPASSWORD=wrong psql -X -w -h 127.0.0.1 -U app -d app -c 'select 1' 2>/dev/null; then exit 1; fi
+	if PGPASSWORD="$(cat /credentials/scram)" psql -X -w -h 127.0.0.1 -U app -d app -c 'select 1' 2>/dev/null; then exit 1; fi
 	if test "$run" = 1; then query 'create table persisted as select 42 as value'; fi
 	test "$(query 'select value from persisted')" = 42
 	pg_ctl -D "$PGDATA" -w -m fast stop
 	wait "$pid"
+	cat /tmp/server.log
+	if test "$run" = 1; then
+		mv "$PGDATA/.everstack-scram-v1" /tmp/marker
+		if initialize; then exit 1; fi
+		mv /tmp/marker "$PGDATA/.everstack-scram-v1"
+	fi
 done
 echo "restart passed"
 `
