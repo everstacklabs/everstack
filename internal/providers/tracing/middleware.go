@@ -1,6 +1,7 @@
 package tracing
 
 import (
+	"cmp"
 	"context"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
+	"github.com/everstacklabs/everstack/internal/telemetry/modelusage"
 	"github.com/everstacklabs/everstack/internal/telemetry/tokens"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -239,19 +241,9 @@ func (m *TracingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 			attrs.SetLLMTokenBreakdown(span, promptBreakdown, completionBreakdown, perMessageTokens)
 		}
 
-		// Calculate costs if calculator is available
+		breakdown := m.costCalculator.CalculateUsageCost(m.provider.Name(), cmp.Or(resp.Model, req.Model), modelusage.FromChat(&resp.Usage))
+		attrs.SetLLMCatalogCost(span, breakdown)
 		if m.costCalculator != nil {
-			breakdown := m.costCalculator.CalculateCostWithCacheTokens(
-				m.provider.Name(),
-				resp.Model,
-				resp.Usage.PromptTokens,
-				resp.Usage.CompletionTokens,
-				resp.Usage.CacheReadCount(),
-				resp.Usage.CacheWriteCount(),
-			)
-
-			attrs.SetLLMCost(span, breakdown.InputCost+breakdown.CachedCost, breakdown.OutputCost, breakdown.EstimatedUSD)
-
 			// Also set usage_details JSON for consistency with cost_details
 			usageDetailsJSON := attrs.SerializeToJSON(map[string]int64{
 				"input":  int64(resp.Usage.PromptTokens),
@@ -272,13 +264,7 @@ func (m *TracingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 			// Also record latency
 			span.SetAttributes(attribute.Int64("latency_ms", latencyMs))
 		} else {
-			// Fallback to old method without cost breakdown
-			telemetry.RecordLLMMetrics(span,
-				int64(resp.Usage.PromptTokens),
-				int64(resp.Usage.CompletionTokens),
-				0.0,
-				latencyMs,
-			)
+			span.SetAttributes(attribute.Int64(attrs.LatencyMs, latencyMs))
 		}
 	}
 
@@ -452,22 +438,8 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 			attrs.SetLLMTokenBreakdown(span, promptBreakdown, completionBreakdown, nil)
 		}
 
-		// Calculate costs if calculator is available
-		if m.costCalculator != nil {
-			model := streamModel
-			if model == "" {
-				model = req.Model
-			}
-			breakdown := m.costCalculator.CalculateCostWithCacheTokens(
-				m.provider.Name(),
-				model,
-				streamUsage.PromptTokens,
-				streamUsage.CompletionTokens,
-				streamUsage.CacheReadCount(),
-				streamUsage.CacheWriteCount(),
-			)
-			attrs.SetLLMCost(span, breakdown.InputCost+breakdown.CachedCost, breakdown.OutputCost, breakdown.EstimatedUSD)
-		}
+		breakdown := m.costCalculator.CalculateUsageCost(m.provider.Name(), cmp.Or(streamModel, req.Model), modelusage.FromChat(streamUsage))
+		attrs.SetLLMCatalogCost(span, breakdown)
 	}
 	if streamModel != "" {
 		m.setModelMetricsIdentity(span, ctx, streamModel)
@@ -591,17 +563,8 @@ func (m *TracingMiddleware) Embed(ctx context.Context, req gw.EmbeddingsRequest)
 		}
 	}
 
-	// Calculate and record costs if calculator available
-	if m.costCalculator != nil {
-		breakdown := m.costCalculator.CalculateCost(
-			m.provider.Name(),
-			req.Model,
-			resp.Usage.PromptTokens,
-			0, // No output tokens for embeddings
-			0, // Embeddings are not served from a prompt cache
-		)
-		attrs.SetLLMCost(span, breakdown.InputCost, 0, breakdown.EstimatedUSD)
-	}
+	breakdown := m.costCalculator.CalculateUsageCost(m.provider.Name(), cmp.Or(resp.Model, req.Model), metrics.TokenUsage{Input: resp.Usage.PromptTokens})
+	attrs.SetLLMCatalogCost(span, breakdown)
 
 	// Record token usage
 	attrs.SetLLMTokens(span,
@@ -662,13 +625,14 @@ func tokenBreakdowns(usage *gw.Usage) (*attrs.TokenBreakdown, *attrs.TokenBreakd
 	var prompt, completion *attrs.TokenBreakdown
 	if usage.PromptDetails != nil {
 		prompt = &attrs.TokenBreakdown{
-			CachedTokens:     int64(usage.PromptDetails.CachedTokens),
-			CacheReadTokens:  int64(usage.PromptDetails.CacheReadTokens),
-			CacheWriteTokens: int64(usage.PromptDetails.CacheWriteTokens),
-			ReasoningTokens:  int64(usage.PromptDetails.ReasoningTokens),
-			AudioTokens:      int64(usage.PromptDetails.AudioTokens),
-			ImageTokens:      int64(usage.PromptDetails.ImageTokens),
-			TextTokens:       int64(usage.PromptDetails.TextTokens),
+			CachedTokens:       int64(usage.PromptDetails.CachedTokens),
+			CacheReadTokens:    int64(usage.PromptDetails.CacheReadTokens),
+			CacheWriteTokens:   int64(usage.PromptDetails.CacheWriteTokens),
+			CacheWrite1hTokens: int64(usage.PromptDetails.CacheWrite1hTokens),
+			ReasoningTokens:    int64(usage.PromptDetails.ReasoningTokens),
+			AudioTokens:        int64(usage.PromptDetails.AudioTokens),
+			ImageTokens:        int64(usage.PromptDetails.ImageTokens),
+			TextTokens:         int64(usage.PromptDetails.TextTokens),
 		}
 	}
 	if usage.CompletionDetails != nil {

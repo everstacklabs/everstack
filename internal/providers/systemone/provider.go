@@ -15,6 +15,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/services/api_key_selector"
 	"github.com/everstacklabs/everstack/internal/services/catalog"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
+	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
 	"github.com/everstacklabs/everstack/pkg/decision"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -103,13 +104,10 @@ func (p *Provider) Decide(ctx context.Context, r decision.Request) (decision.Res
 	}
 	span.SetAttributes(attribute.Int64("gen_ai.usage.input_tokens", result.Usage.InputTokens), attribute.Int64("gen_ai.usage.output_tokens", result.Usage.OutputTokens))
 	attrs.SetLLMTokens(span, result.Usage.InputTokens, result.Usage.OutputTokens, result.Usage.InputTokens+result.Usage.OutputTokens)
-	if p.catalog != nil {
-		if model, ok := p.catalog.GetModel(p.name, r.Model); ok {
-			inputCost := float64(result.Usage.InputTokens) * model.InputCostPer1k / 1000
-			outputCost := float64(result.Usage.OutputTokens) * model.OutputCostPer1k / 1000
-			attrs.SetLLMCost(span, inputCost, outputCost, inputCost+outputCost)
-		}
-	}
+	cost := metrics.NewCostCalculatorFromCache(p.catalog).CalculateUsageCost(p.name, r.Model, metrics.TokenUsage{
+		Input: int(result.Usage.InputTokens), Output: int(result.Usage.OutputTokens),
+	})
+	attrs.SetLLMCatalogCost(span, cost)
 	return result, nil
 }
 func (p *Provider) Chat(context.Context, gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {

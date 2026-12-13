@@ -115,22 +115,20 @@ func TestChatStampsCostForAnthropicWhenCatalogPresent(t *testing.T) {
 	}
 }
 
-// Characterises the exact production symptom this fix removes: with no
-// catalog the middleware falls through to RecordLLMMetrics, which stamps a
-// legacy `llm.cost` of 0 and never writes llm.cost.total. Finding `llm.cost`
-// and no `llm.cost.total` on a span is the fingerprint of a bundle that was
-// built without a catalog cache.
 func TestChatWithoutCatalogRecordsNoTotalCost(t *testing.T) {
-	attributes := chatSpanAttributes(t, nil)
+	a := chatSpanAttributes(t, nil)
+	if a["cost.unpriced"] != true || a["llm.cost"] != nil || a["llm.cost.total"] != nil {
+		t.Error("a missing catalog must leave the measured tokens explicitly unpriced")
+	}
+}
 
-	if _, ok := attributes["llm.cost.total"]; ok {
-		t.Error("llm.cost.total must not appear when no catalog is available")
+func TestCatalogSpanPriceProvenance(t *testing.T) {
+	a := chatSpanAttributes(t, anthropicCatalogCache(t))
+	if a["cost.source"] != "catalog.native" || a["cost.provider"] != "anthropic" || a["cost.model"] != "claude-opus-4-7" || a["cost.rate_version"] == nil || a["cost.actual_usd"] != nil {
+		t.Error("native estimate must identify provider, model and rate version")
 	}
-	legacy, ok := attributes["llm.cost"].(float64)
-	if !ok {
-		t.Fatalf("expected the legacy llm.cost fallback; attributes: %v", attributes)
-	}
-	if legacy != 0 {
-		t.Errorf("legacy llm.cost = %v, want 0", legacy)
+	a = chatSpanAttributes(t, catalog.NewCache())
+	if a["cost.unpriced"] != true || a["llm.cost.total"] != nil || a["cost.estimated_usd"] != nil || a["llm.cost_details"] != nil {
+		t.Errorf("missing catalog row represented as total=%v, unpriced=%v", a["llm.cost.total"], a["cost.unpriced"])
 	}
 }
