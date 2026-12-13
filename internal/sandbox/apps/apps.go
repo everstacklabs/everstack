@@ -114,6 +114,21 @@ func (s *Service) Status(ctx context.Context, tenant, id string) (Deployment, er
 }
 
 func (s *Service) StatusPage(ctx context.Context, tenant, id string, page HistoryPage) (Deployment, error) {
+	d, err := s.deploymentStatus(ctx, tenant, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		if page.Cursor != "" {
+			return Deployment{}, ErrHistoryPage
+		}
+		return Deployment{}, nil
+	}
+	if err != nil {
+		return Deployment{}, err
+	}
+	err = s.details(ctx, &d, page)
+	return d, err
+}
+
+func (s *Service) deploymentStatus(ctx context.Context, tenant, id string) (Deployment, error) {
 	var d Deployment
 	err := s.DB.GetContext(ctx, &d, `SELECT a.label,a.port,a.health_path,a.revision,a.keep_running,
  COALESCE(a.custom_domain,'') AS domain,COALESCE(a.verified_until>now(),false) AS verified,
@@ -124,19 +139,12 @@ func (s *Service) StatusPage(ctx context.Context, tenant, id string, page Histor
   OR (a.run_id=s.workspace_run_id AND `+live+`))) AS published
  FROM sandbox_apps a JOIN sandbox_instances s ON `+sameApp+`
  WHERE a.sandbox_id=$1 AND a.tenant_id=$2`, id, tenant)
-	if errors.Is(err, sql.ErrNoRows) {
-		if page.Cursor != "" {
-			return Deployment{}, ErrHistoryPage
-		}
-		return Deployment{}, nil
-	}
 	if err != nil {
 		return Deployment{}, err
 	}
 	d.URL = previewurl.SubdomainURL(s.Domain, d.Label)
 	d.KeepRunning = d.KeepRunning && d.Published
-	err = s.details(ctx, &d, page)
-	return d, err
+	return d, nil
 }
 
 func (s *Service) Unpublish(ctx context.Context, tenant, id string) error {

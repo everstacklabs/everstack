@@ -136,6 +136,13 @@ func TestPGSandboxApp(t *testing.T) {
 		}
 		return w.Body.Bytes()
 	}
+	releaseGet("other", d.Active, "/app/releases/id", 404)
+	releaseGet("tenant", "missing", "/app/releases/id", 404)
+	var release apps.Release
+	if err := json.Unmarshal(releaseGet("tenant", d.Active, "/app/releases/id", 200), &release); err != nil ||
+		release.ID != d.Active || release.Kind != "running_port" || release.CreatedBy != "publisher" {
+		t.Fatalf("single release: %+v %v", release, err)
+	}
 	releaseGet("other", d.Active, "/app/releases/id/logs", 404)
 	releaseGet("tenant", "missing", "/app/releases/id/logs", 404)
 	releaseGet("tenant", d.Active, "/app/releases/id/logs?after=-1", 400)

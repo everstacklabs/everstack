@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/gorilla/mux"
 
@@ -116,7 +117,13 @@ func (s *Server) HandleSandboxApp(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSandboxRelease(w http.ResponseWriter, r *http.Request, service *apps.Service, tenant, id, release string) {
-	logs, err := service.ReleaseLogs(r.Context(), tenant, id, release, r.URL.Query().Get("after"))
+	var result any
+	var err error
+	if strings.HasSuffix(r.URL.Path, "/logs") {
+		result, err = service.ReleaseLogs(r.Context(), tenant, id, release, r.URL.Query().Get("after"))
+	} else {
+		result, err = service.Release(r.Context(), tenant, id, release)
+	}
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		writeJSONError(w, http.StatusNotFound, "release not found")
@@ -126,6 +133,6 @@ func (s *Server) handleSandboxRelease(w http.ResponseWriter, r *http.Request, se
 		writeJSONError(w, http.StatusServiceUnavailable, "app hosting unavailable")
 	default:
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(logs)
+		_ = json.NewEncoder(w).Encode(result)
 	}
 }

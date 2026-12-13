@@ -66,6 +66,28 @@ const releaseFields = `id,state,detail,commit_sha,commit_sha AS commit,created_a
  COALESCE((spec->>'Port')::int,0) AS port,COALESCE(spec->>'Health','') AS health_path,
  COALESCE((spec->>'minimum')::int,0) AS minimum,COALESCE((spec->>'rpm')::int,0) AS rpm`
 
+// Release returns a single entry using the same projection and active target
+// health as the deployment's history.
+func (s *Service) Release(ctx context.Context, tenant, id, releaseID string) (Release, error) {
+	d, err := s.deploymentStatus(ctx, tenant, id)
+	if err != nil {
+		return Release{}, err
+	}
+	var r Release
+	if err := s.DB.GetContext(ctx, &r, `SELECT `+releaseFields+`
+ FROM sandbox_app_releases WHERE app_label=$1 AND id=$2`, d.Label, releaseID); err != nil {
+		return Release{}, err
+	}
+	if r.ID == d.Active && d.Active != d.PortRelease {
+		d.History = []Release{r}
+		if err := s.detailsHealth(ctx, &d); err != nil {
+			return Release{}, err
+		}
+		r = d.History[0]
+	}
+	return r, nil
+}
+
 func (s *Service) details(ctx context.Context, d *Deployment, page HistoryPage) error {
 	if page.Limit == 0 {
 		page.Limit = 12
@@ -117,6 +139,10 @@ func (s *Service) details(ctx context.Context, d *Deployment, page HistoryPage) 
 			}
 		}
 	}
+	return s.detailsHealth(ctx, d)
+}
+
+func (s *Service) detailsHealth(ctx context.Context, d *Deployment) error {
 	switch {
 	case d.Active != "" && d.Active != d.PortRelease:
 		if err := s.DB.SelectContext(ctx, &d.Targets, `SELECT t.sandbox_id AS id,t.wanted,t.detail,
