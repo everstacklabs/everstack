@@ -106,6 +106,9 @@ export function CompareRunsButton({
                       onClick={() => toggle(run.id)}
                       className={cn(
                         `${evaluationPanelClass} flex w-full items-center gap-3 px-3 py-2 text-left transition-colors`,
+                        checked
+                          ? 'border-[var(--es-edge-strong)] bg-[var(--es-press)]'
+                          : 'hover:border-brand-main-500 hover:bg-brand-main-900/70',
                       )}
                     >
                       <input
@@ -115,7 +118,7 @@ export function CompareRunsButton({
                         className="rounded border-brand-main-600 pointer-events-none"
                       />
                       <span className="min-w-0 flex-1">
-                        <span className="block text-xs font-medium text-brand-secondary-100 truncate">
+                        <span className="block text-xs font-medium text-brand-main-50 truncate">
                           {run.name}
                         </span>
                         <span className="block text-[10px] text-white/40 mt-0.5 light:text-black/40">

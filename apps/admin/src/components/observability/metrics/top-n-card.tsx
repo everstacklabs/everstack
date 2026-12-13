@@ -98,7 +98,7 @@ export function TopNCard({
                   )}
                 >
                   <div
-                    className="absolute inset-y-0 left-0 bg-brand-secondary-500/12"
+                    className="absolute inset-y-0 left-0 bg-brand-main-50/[0.07]"
                     style={{ width: `${width}%` }}
                   />
                   <div className="relative flex items-center justify-between gap-3">

@@ -347,7 +347,7 @@ function RepoList({
                 className={cn(
                   'flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs',
                   active
-                    ? 'bg-brand-secondary-600/20 text-brand-secondary-200 light:text-brand-secondary-700'
+                    ? 'bg-[var(--es-press)] text-brand-main-50'
                     : 'text-white/75 hover:bg-brand-main-800/60 light:text-black/75',
                 )}
               >

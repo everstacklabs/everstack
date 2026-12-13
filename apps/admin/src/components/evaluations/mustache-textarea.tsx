@@ -130,7 +130,7 @@ export function MustacheTextarea({
               key={v}
               type="button"
               onClick={() => insertVar(v)}
-              className="rounded border border-brand-main-700 bg-brand-main-900 px-1.5 py-0.5 font-mono text-[10px] text-brand-secondary-300 transition-colors hover:border-brand-secondary-500/60 light:border-brand-main-200 light:bg-white light:text-brand-secondary-700"
+              className="rounded border border-brand-main-700 bg-brand-main-900 px-1.5 py-0.5 font-mono text-[10px] text-brand-main-200 transition-colors hover:border-[var(--es-edge-strong)] hover:text-brand-main-50 light:border-brand-main-200 light:bg-white"
             >
               {`{{${v}}}`}
             </button>

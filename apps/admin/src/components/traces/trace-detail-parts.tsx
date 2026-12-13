@@ -185,7 +185,7 @@ export function Fold({ children, max, more = 'Show full text' }: { children: Rea
                 <button
                     type='button'
                     onClick={() => setOpen(!open)}
-                    className='px-3 pb-2.5 text-xs text-brand-secondary-300 hover:text-brand-secondary-200'
+                    className='px-3 pb-2.5 text-xs text-brand-main-300 hover:text-brand-main-50'
                 >
                     {open ? 'Show less' : more}
                 </button>

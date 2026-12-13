@@ -205,7 +205,7 @@ export function AddItemButton() {
               onClick={() => fileInputRef.current?.click()}
               className={`rounded border border-dashed p-5 text-center cursor-pointer transition-colors ${
                 isDragging
-                  ? 'border-brand-secondary-500 bg-brand-secondary-500/10'
+                  ? 'border-[var(--es-edge-strong)] bg-[var(--es-hover)]'
                   : fileItems.length > 0
                     ? 'border-success-border bg-success-surface/60'
                     : 'border-brand-main-600 bg-brand-main-950/60 hover:border-brand-main-500'
@@ -622,7 +622,7 @@ export function ImportFromTracesButton() {
                     key={trace.traceId}
                     className={`flex items-start gap-3 px-6 py-3 cursor-pointer transition-colors ${
                       selectedTraceIds.has(trace.traceId)
-                        ? 'bg-brand-secondary-600/10'
+                        ? 'bg-[var(--es-press)]'
                         : 'hover:bg-brand-main-900/70'
                     }`}
                     onClick={() => toggleTrace(trace.traceId)}

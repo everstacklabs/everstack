@@ -16,6 +16,7 @@ function bucketSpan(start: number, stepMs: number): string {
 }
 
 const INK_30 = 'color-mix(in srgb, var(--color-brand-main-50) 30%, transparent)'
+const INK_60 = 'color-mix(in srgb, var(--color-brand-main-50) 60%, transparent)'
 const INK_14 = 'color-mix(in srgb, var(--color-brand-main-50) 14%, transparent)'
 
 /**
@@ -60,7 +61,7 @@ export function IssueMiniTrend({
           : tone === 'spiking' && v > base * 2
             ? 'var(--color-danger-solid)'
             : tone === 'new'
-              ? 'var(--color-brand-secondary-500)'
+              ? INK_60
               : INK_30
       return { x: i * col + 1, y: height - h, w: Math.max(1, col - 2), h, fill }
     })

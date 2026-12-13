@@ -144,7 +144,7 @@ export function TargetMultiSelect({
                             </legend>
                             {items.map(t => (
                                 <label key={t.id} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-brand-main-800">
-                                    <input type="checkbox" checked={selected.includes(t.id)} onChange={() => toggle(t.id)} className="size-3.5 accent-brand-secondary-500" />
+                                    <input type="checkbox" checked={selected.includes(t.id)} onChange={() => toggle(t.id)} className="size-3.5 accent-brand-main-50" />
                                     <span className="min-w-0 flex-1 truncate">{t.name}</span>
                                     {!t.enabled && <span className="text-xs text-brand-main-300">Off</span>}
                                 </label>
@@ -235,7 +235,7 @@ function ScoreMetricFields({
                         aria-label="Score"
                         className={cn(
                             SELECT_TRIGGER,
-                            'flex items-center gap-2 rounded-md border px-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-brand-secondary-500/50',
+                            'flex items-center gap-2 rounded-md border px-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]',
                         )}
                     >
                         <span className={cn('min-w-0 flex-1 truncate', !name && 'text-brand-main-400')}>

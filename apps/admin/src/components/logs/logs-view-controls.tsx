@@ -132,8 +132,8 @@ export function LogsViewControls({
             >
               {isLive ? (
                 <span className="relative grid size-2 place-items-center" aria-hidden>
-                  <span className="absolute size-2 rounded-full bg-brand-secondary-500/60 motion-safe:animate-ping" />
-                  <span className="relative size-2 rounded-full bg-brand-secondary-500" />
+                  <span className="absolute size-2 rounded-full bg-brand-main-50/50 motion-safe:animate-ping" />
+                  <span className="relative size-2 rounded-full bg-brand-main-50" />
                 </span>
               ) : (
                 <Play className="size-3 text-brand-main-400" aria-hidden />

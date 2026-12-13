@@ -2598,7 +2598,7 @@ function GuardrailSummaryPanel({
         <Shield
           className={cn(
             'h-4 w-4',
-            guardrails.hasBlock ? 'text-danger' : 'text-brand-secondary-300',
+            guardrails.hasBlock ? 'text-danger' : 'text-brand-main-300',
           )}
         />
         <span className="text-xs font-medium text-brand-main-50 light:text-brand-main-50">
@@ -2652,7 +2652,7 @@ function GuardrailSummaryPanel({
 }
 
 // The canonical brand tab design, matching the agents sheet so tabs look the
-// same across the app: a bordered segmented TabsList with brand-secondary pill
+// same across the app: a bordered segmented TabsList with neutral pill
 // triggers. Use these on every Tabs in this view.
 // eventTone maps a span-event name to a semantic tint + icon. Color is a signal
 // (error/warn/start/end), not decoration — everything else is neutral.
