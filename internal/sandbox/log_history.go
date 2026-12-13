@@ -104,10 +104,20 @@ func execHistoryBlock(inst *Instance, req ExecRequest, command string, start tim
 		Source: req.HistorySource,
 	}
 	if result != nil && err == nil {
-		block.Stdout, block.Stderr = result.Stdout, result.Stderr
+		block.Stdout = completeExecOutput(result.Stdout, result.StdoutTruncated)
+		block.Stderr = completeExecOutput(result.Stderr, result.StderrTruncated)
 		block.ExitCode, block.TimedOut = result.ExitCode, result.TimedOut
 	}
 	return block
+}
+
+// A partial line can contain a secret prefix that the redactor cannot match.
+func completeExecOutput(output string, truncated bool) string {
+	if !truncated {
+		return output
+	}
+	end := strings.LastIndexByte(output, '\n') + 1
+	return output[:end] + "[more output not kept]"
 }
 
 // AutomationLabel names a cron or webhook run in history. The name is the
@@ -460,10 +470,7 @@ func boundedProcessHistoryOutput(output string) string {
 	if len(output) <= processHistoryReadLimit {
 		return output
 	}
-	// Drop the partial line before the recorder redacts the output.
-	// A truncated key could otherwise evade key-shape detection.
-	end := strings.LastIndexByte(output[:processHistoryReadLimit], '\n') + 1
-	return output[:end] + "[more output not kept]"
+	return completeExecOutput(output[:processHistoryReadLimit], true)
 }
 
 // The event envelope carries the ids already resolved by the sandbox

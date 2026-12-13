@@ -3,6 +3,7 @@ package sandbox
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -65,6 +66,43 @@ func TestManagerCapturesLogHistory(t *testing.T) {
 	if lines["by-session"] != 1 || lines["by-id"] != 1 ||
 		lines["password="+loghistory.Redacted] != 2 || lines["Sandbox ready"] != 1 {
 		t.Fatalf("unexpected history lines: %v", lines)
+	}
+}
+
+func TestExecHistoryDropsPartialLineFromCappedOutput(t *testing.T) {
+	const limit = 8192
+	const secret = "hunter2"
+	const secretPrefix = "hunt"
+	firstLine := strings.Repeat("x", limit-len(secretPrefix)-1)
+	stdout, stderr := NewCappedWriter(limit), NewCappedWriter(limit)
+	stdout.WriteString(firstLine + "\n" + secret)
+	stderr.WriteString(strings.Repeat("y", limit))
+	result := &ExecResult{
+		Stdout: stdout.String(), Stderr: stderr.String(),
+		StdoutTruncated: stdout.Truncated(), StderrTruncated: stderr.Truncated(),
+	}
+	inst := &Instance{ID: "sbx_a", Config: InstanceConfig{SessionID: "sess-a", TenantID: "owner", EnvVars: map[string]string{"PASSWORD": secret}}}
+	store := &loghistory.MemStore{}
+	recorder := loghistory.NewRecorder(store, loghistory.Options{})
+	t.Cleanup(recorder.Close)
+	m := &SandboxManager{}
+	m.SetLogHistoryRecorder(recorder)
+	req := automationRequest(ExecRequest{MaxOutputBytes: limit}, "owner", "cron", "capped")
+	m.recordExecHistory(inst, req, "backup", time.Now(), 1, result, nil)
+	recorder.Close()
+
+	lines := make(map[string]bool)
+	for _, row := range store.Rows() {
+		if strings.Contains(row.Line, secretPrefix) {
+			t.Fatal("partial password survived into history")
+		}
+		lines[row.Line] = true
+	}
+	if !lines[firstLine] || !lines["[more output not kept]"] || !lines[result.Stderr] {
+		t.Fatal("history must retain the complete lines and mark the capped stream")
+	}
+	if !strings.HasSuffix(result.Stdout, secretPrefix) {
+		t.Fatal("history modified the original result")
 	}
 }
 

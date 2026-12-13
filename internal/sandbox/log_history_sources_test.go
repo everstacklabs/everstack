@@ -200,7 +200,7 @@ func sortedBySeq(rows []loghistory.Row) []string {
 }
 
 func TestSynchronousProcessHistoryStreamsAndRecordsTimeout(t *testing.T) {
-	guest := &processGuest{log: []string{"still running with configured-value\n"}}
+	guest := &processGuest{log: []string{"still running in production with configured-value42\n"}}
 	inst := &Instance{ID: "sbx_p", Status: StatusRunning, Config: InstanceConfig{TenantID: "owner"}}
 	m := &SandboxManager{backend: guest, instancesBySandbox: map[string]*Instance{inst.ID: inst}}
 	store := &loghistory.MemStore{}
@@ -209,7 +209,8 @@ func TestSynchronousProcessHistoryStreamsAndRecordsTimeout(t *testing.T) {
 	m.SetLogHistoryRecorder(rec)
 
 	completed := make(chan *ExecResult, 1)
-	if !m.WatchProcessSessionExec(inst, "wait", "/s/cmd", time.Now(), map[string]string{"OPTION": "configured-value"}, completed) {
+	env := map[string]string{"OPTION": "configured-value42", "NODE_ENV": "production"}
+	if !m.WatchProcessSessionExec(inst, "wait", "/s/cmd", time.Now(), env, completed) {
 		t.Fatal("did not admit watcher")
 	}
 	waitForLine := func(want string) {
@@ -225,7 +226,7 @@ func TestSynchronousProcessHistoryStreamsAndRecordsTimeout(t *testing.T) {
 		}
 		t.Fatalf("did not record %q: %v", want, store.Rows())
 	}
-	waitForLine("still running with [REDACTED]")
+	waitForLine("still running in production with [REDACTED]")
 	completed <- &ExecResult{ExitCode: -1, TimedOut: true}
 	waitForLine("timed_out=true")
 }
@@ -255,6 +256,9 @@ func TestAutomationExecAttribution(t *testing.T) {
 	t.Cleanup(rec.Close)
 	m.SetLogHistoryRecorder(rec)
 	req := automationRequest(ExecRequest{Command: []string{"sh", "-c", "backup"}}, "owner", "cron", "nightly")
+	if _, err := m.Exec(t.Context(), "missing", req); !errors.Is(err, ErrSandboxNotRunning) {
+		t.Fatalf("missing sandbox for automation exec returned %v, want ErrSandboxNotRunning", err)
+	}
 	foreign := req
 	foreign.automationTenant = "other"
 	if _, err := m.Exec(t.Context(), inst.Config.SessionID, foreign); !errors.Is(err, ErrSessionOwnedElsewhere) {
@@ -301,7 +305,7 @@ func TestCronSkippedHistory(t *testing.T) {
 }
 
 func TestRecordSandboxLinesTakesScopeFromInstance(t *testing.T) {
-	inst := &Instance{ID: "sbx_app", Status: StatusRunning, Config: InstanceConfig{SessionID: "sess", TenantID: "owner", EnvVars: map[string]string{"CUSTOM": "sensitive-value"}}}
+	inst := &Instance{ID: "sbx_app", Status: StatusRunning, Config: InstanceConfig{SessionID: "sess", TenantID: "owner", EnvVars: map[string]string{"CUSTOM": "sensitive-value42"}}}
 	m := &SandboxManager{instancesBySandbox: map[string]*Instance{inst.ID: inst}}
 	store := &loghistory.MemStore{}
 	rec := loghistory.NewRecorder(store, loghistory.Options{})
@@ -310,7 +314,7 @@ func TestRecordSandboxLinesTakesScopeFromInstance(t *testing.T) {
 	ctx := context.Background()
 	m.RecordSandboxLines(ctx, "owner", inst.ID, loghistory.LineBatch{
 		TenantID: "forged", SandboxID: "forged", Source: loghistory.SourceApp,
-		Lines: []loghistory.OutputLine{{At: time.Now(), Stream: loghistory.StreamStdout, Text: "hi sensitive-value"}},
+		Lines: []loghistory.OutputLine{{At: time.Now(), Stream: loghistory.StreamStdout, Text: "hi sensitive-value42"}},
 	})
 	m.RecordSandboxLines(ctx, "other", inst.ID, loghistory.LineBatch{
 		Source: loghistory.SourceApp, Lines: []loghistory.OutputLine{{Text: "nope"}},

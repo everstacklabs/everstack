@@ -34,18 +34,34 @@ var (
 	reJWT            = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`)
 	rePEMBegin       = regexp.MustCompile(`-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----`)
 	rePEMEnd         = regexp.MustCompile(`-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----`)
+	reSecretEnvName  = regexp.MustCompile(`(?:^|[_.-])(?:TOKEN|SECRET|KEY|PASSWORD|PASSWD|PWD|PASS|AUTH|AUTHORIZATION|CREDENTIALS?|PRIVATE|DSN)(?:$|[_.-])`)
 )
 
-// EnvironmentRedactor removes configured values even when an app prints them
+const (
+	minEnvSecretBytes      = 8
+	minNamedEnvSecretBytes = 4
+)
+
+// EnvironmentRedactor removes likely secrets even when an app prints them
 // without their variable names. Match longer values first when they overlap.
 func EnvironmentRedactor(environments ...map[string]string) func(string) string {
 	values := map[string]struct{}{}
 	for _, env := range environments {
-		for _, value := range env {
-			for line := range strings.SplitSeq(value, "\n") {
-				line = strings.TrimSuffix(line, "\r")
-				if line != "" {
-					values[line] = struct{}{}
+		for name, value := range env {
+			name = strings.ToUpper(name)
+			if strings.HasPrefix(name, "WEBHOOK_") {
+				continue
+			}
+			namedSecret := reSecretEnvName.MatchString(name)
+			if isEnvSecret(value, namedSecret) {
+				values[value] = struct{}{}
+			}
+			if strings.Contains(value, "\n") {
+				for line := range strings.SplitSeq(value, "\n") {
+					line = strings.TrimSuffix(line, "\r")
+					if len(line) >= minEnvSecretBytes && isEnvSecret(line, namedSecret) {
+						values[line] = struct{}{}
+					}
 				}
 			}
 		}
@@ -63,6 +79,35 @@ func EnvironmentRedactor(environments ...map[string]string) func(string) string 
 		pairs = append(pairs, value, Redacted)
 	}
 	return strings.NewReplacer(pairs...).Replace
+}
+
+func isEnvSecret(value string, namedSecret bool) bool {
+	if len(value) < minNamedEnvSecretBytes {
+		return false
+	}
+	if namedSecret || reURLCreds.MatchString(value) {
+		return true
+	}
+	if len(value) < minEnvSecretBytes || strings.Contains(value, "://") {
+		return false
+	}
+	var lower, upper, digit, symbol bool
+	for _, c := range value {
+		switch {
+		case c >= 'a' && c <= 'z':
+			lower = true
+		case c >= 'A' && c <= 'Z':
+			upper = true
+		case c >= '0' && c <= '9':
+			digit = true
+		case c == '\r' || c == '\n':
+		case c == ' ' || c == '\t':
+			return false
+		default:
+			symbol = true
+		}
+	}
+	return (lower || upper) && digit || lower && upper && symbol
 }
 
 // Redactor carries PEM state across the lines of a block.

@@ -2217,13 +2217,13 @@ func (m *SandboxManager) Exec(ctx context.Context, sessionID string, req ExecReq
 	inst, ok := m.instances[sessionID]
 	m.mu.RUnlock()
 
+	if !ok {
+		return nil, fmt.Errorf("no sandbox for session %s: %w", sessionID, ErrSandboxNotRunning)
+	}
 	if req.HistorySource == loghistory.SourceAutomation &&
 		(!instanceBelongsToTenant(inst, req.automationTenant) ||
 			(inst.Config.TenantID == "" && m.SessionUsableByTenant(ctx, sessionID, req.automationTenant) != nil)) {
 		return nil, ErrSessionOwnedElsewhere
-	}
-	if !ok {
-		return nil, fmt.Errorf("no sandbox for session %s", sessionID)
 	}
 
 	cmdStr := m.execTelemetryCommand(req.Command)

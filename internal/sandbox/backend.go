@@ -343,6 +343,9 @@ type ExecResult struct {
 	Stderr     string `json:"stderr"`
 	DurationMs int64  `json:"duration_ms"`
 	TimedOut   bool   `json:"timed_out"`
+	// Truncation flags tell log history which streams were cut by MaxOutputBytes.
+	StdoutTruncated bool `json:"-"`
+	StderrTruncated bool `json:"-"`
 }
 
 // LogsOptions controls log retrieval behavior.
