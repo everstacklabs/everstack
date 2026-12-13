@@ -209,10 +209,12 @@ message GetUsageResponse {
   // Sandbox network data transfer this period (bytes).
   int64 network_rx_bytes = 10;
   int64 network_tx_bytes = 11;
+  // Gross sandbox usage before allowances and credit settlement. It accrues per
   // second while the VM is allocated, including idle time; sleeping and
   // stopped sandboxes do not accrue compute.
   int64 sandbox_compute_seconds = 12;
   int64 sandbox_compute_cost_micros = 13;
+  // Gross hosted-browser usage before allowances. Idle pool capacity is
   // excluded; the one-minute minimum and per-second increments are finalized
   // by the browser serving plane before this cumulative meter is reported.
   int64 browser_runtime_seconds = 14;
@@ -228,6 +230,12 @@ message GetUsageResponse {
   // metered instead of 0. Empty from servers older than this field, which
   // means render every field as before.
   repeated string unmetered_fields = 21;
+  // Net credit consumption posted during [period_start, period_end).
+  // Organization scope only. Absence means unavailable or inapplicable.
+  PeriodCreditUsage period_credit_usage = 22;
+  // The current monthly allowances may have a different window from the
+  // subscription (for example, on an annual plan).
+  ComputeAllowanceUsage compute_allowance_usage = 23;
 }
 
 // GetUsageHistoryRequest - Get time-series usage data for charts
@@ -1564,4 +1572,24 @@ message GetModelTrialResponse {
   // request.
   string model = 9;
   int32 max_output_tokens = 10;
+}
+
+// Amounts are signed microdollars. Refunds can exceed debits in this period.
+// Grants, purchases, expiries, holds, adjustments and invoices are excluded.
+message PeriodCreditUsage {
+  int64 spent_micros = 1;
+  int64 sandbox_micros = 2;
+  int64 browser_micros = 3;
+  int64 inference_micros = 4;
+}
+
+// CPU, memory and hosted browser usage in the current allowance window.
+// Excludes disk, other services, subscription charges and taxes.
+message ComputeAllowanceUsage {
+  google.protobuf.Timestamp period_start = 1;
+  google.protobuf.Timestamp period_end = 2;
+  int64 covered_micros = 3;
+  // Projected excess above each separate pool at the current usage rate.
+  // Omitted if there is not enough data for a projection.
+  optional int64 projected_overage_micros = 4;
 }
