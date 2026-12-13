@@ -3,8 +3,8 @@
  * line and stat strip and by the trace summary pane, so they cannot disagree.
  *
  * Precedence: provider and model come from the spans first (the primary
- * provider span, via `extractTraceSummary`), then the trace row. Numbers come
- * from the trace row first, then fall back to what the spans add up to.
+ * provider span, via `extractTraceSummary`), then the trace row. Cost is derived from the same spans as the breakdown when available.
+ * Duration and tokens use the row when available.
  */
 import { useQuery } from '@tanstack/react-query'
 import type { Span, Trace } from '@everstack/proto/everstack/traces/v1/traces_pb'
@@ -27,6 +27,8 @@ export type TraceFacts = {
     inputTokens: number
     outputTokens: number
     cost: number
+    pricedSpans: number
+    unpricedSpans: number
     spanCount: number
     errorCount: number
     failed: boolean
@@ -60,7 +62,9 @@ export function traceFacts(trace: Trace | undefined, spans: Span[] | undefined):
         totalTokens: rowTotal || summary?.tokens.totalTokens || 0,
         inputTokens: rowTotal ? rowIn : summary?.tokens.inputTokens || 0,
         outputTokens: rowTotal ? rowOut : summary?.tokens.outputTokens || 0,
-        cost: trace?.totalCost || summary?.cost || 0,
+        cost: summary?.cost ?? trace?.totalCost ?? 0,
+        pricedSpans: summary?.tokens.pricedSpans ?? (trace?.totalCost ? 1 : 0),
+        unpricedSpans: summary?.tokens.unpricedSpans ?? 0,
         spanCount: trace?.spanCount || list.length,
         errorCount: trace?.errorCount || spanErrors,
         failed: trace ? isSpanError(trace.status) : !!root && isSpanError(root.statusCode),

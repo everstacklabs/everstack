@@ -2,7 +2,8 @@ import { canonicalSpanStatus } from '@/utils/span-status'
 import type { Span } from '@everstack/proto/everstack/traces/v1/traces_pb'
 import { getAttr } from './traces-common'
 import { getProviderName, getSpanModelName } from './extract-provider-name'
-import { getSpanCostUSD, getSpanTokens, isGenerationSpan } from './span-metrics'
+import { traceCostJson, traceTokenSpans } from './trace-cost'
+import { getSpanTokens, isGenerationSpan } from './span-metrics'
 
 // A trace's token/cost-bearing spans are its LLM generations, whatever SDK
 // produced them (gateway provider.* spans, OTel GenAI, or coding agents like
@@ -20,6 +21,8 @@ export interface TraceSummaryMetrics {
   outputTokens: number
   totalTokens: number
   totalCost: number
+  pricedSpans: number
+  unpricedSpans: number
   latency: number
 }
 
@@ -75,19 +78,10 @@ export function aggregateTraceMetrics(spans: Span[]): TraceSummaryMetrics {
   let inputTokens = 0
   let outputTokens = 0
   let totalTokens = 0
-  let totalCost = 0
+  const { totalCost, rows, unpricedSpanIds } = traceCostJson(spans)
   let maxEndTime = BigInt(0)
   let minStartTime = BigInt(Number.MAX_SAFE_INTEGER)
-  // Prefer provider spans for token/cost aggregation. When none are
-  // present (provider hang, sampler drop, tracing config missing), fall
-  // back to agent turn spans which now mirror the same llm.tokens.* /
-  // llm.cost.* attributes (see loop.go). Never combine the two — agent
-  // turn spans are parents of provider spans and the values would
-  // double-count.
-  let tokenSpans = spans.filter(isProviderSpan)
-  if (tokenSpans.length === 0) {
-    tokenSpans = spans.filter(isAgentTurnSpan)
-  }
+  const tokenSpans = traceTokenSpans(spans)
 
   for (const span of tokenSpans) {
     // Coalesce token/cost across vocabularies (gateway, OTel GenAI, coding
@@ -97,7 +91,6 @@ export function aggregateTraceMetrics(spans: Span[]): TraceSummaryMetrics {
     inputTokens += t.input
     outputTokens += t.output
     totalTokens += t.total
-    totalCost += getSpanCostUSD(span)
   }
 
   for (const span of spans) {
@@ -132,6 +125,8 @@ export function aggregateTraceMetrics(spans: Span[]): TraceSummaryMetrics {
     outputTokens,
     totalTokens: totalTokens > 0 ? totalTokens : inputTokens + outputTokens,
     totalCost,
+    pricedSpans: rows.length,
+    unpricedSpans: unpricedSpanIds.length,
     latency,
   }
 }
@@ -221,13 +216,7 @@ export function extractTraceSummary(spans: Span[]): TraceSummary | null {
     status,
     latency: metrics.latency,
     cost: metrics.totalCost,
-    tokens: {
-      inputTokens: metrics.inputTokens,
-      outputTokens: metrics.outputTokens,
-      totalTokens: metrics.totalTokens,
-      totalCost: metrics.totalCost,
-      latency: metrics.latency,
-    },
+    tokens: metrics,
     output,
     correlationId,
   }

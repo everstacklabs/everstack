@@ -24,7 +24,7 @@ import { getSpanDisplayConfig } from '@/utils/span-title-name-map'
 import { safeBigIntToNumber } from '@/utils/trace-formatters'
 import { BAR_TONE_CLASS, TONE_CLASS, kindStyle, traceKindStyle, type KindStyle } from '@/utils/trace-kind-style'
 import { getProviderName } from '@/utils/extract-provider-name'
-import { getSpanCostUSD } from '@/utils/span-metrics'
+import { rollUpCosts } from '@/utils/trace-cost'
 import { categoryLabels } from '@/utils/span-display-helpers'
 import { getAttr } from '@/utils/traces-common'
 import { useTracesStore } from '@/stores/traces-store'
@@ -134,19 +134,6 @@ function rowSubtitle(span: Span, title: string): string | undefined {
     // The raw name stays in the row tooltip; repeat it only when the title hides it.
     if (span.spanName && !title.includes(span.spanName)) return span.spanName
     return cfg.subtitle && !title.includes(cfg.subtitle) ? cfg.subtitle : undefined
-}
-
-/** Own cost plus every descendant's, by span id. */
-function rollUpCosts(root: SpanTreeNode | null | undefined): Map<string, number> {
-    const out = new Map<string, number>()
-    const walk = (node: SpanTreeNode): number => {
-        let total = node.span ? getSpanCostUSD(node.span as Span) : 0
-        for (const child of node.children ?? []) total += walk(child)
-        if (node.span?.spanId) out.set(node.span.spanId, total)
-        return total
-    }
-    if (root) walk(root)
-    return out
 }
 
 // ---- ruler ------------------------------------------------------------------

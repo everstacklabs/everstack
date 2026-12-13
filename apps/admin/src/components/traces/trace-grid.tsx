@@ -1,3 +1,4 @@
+import { formatTraceCost } from '@/utils/trace-cost'
 import { TABLE_HEADER_BAND, TABLE_HEADER_CELL } from '@/ui/table-styles'
 /**
  * The traces list: one CSS grid template, built once from the column list
@@ -105,13 +106,12 @@ export function fmtTokens(n: number): string {
 
 export function fmtCost(v: number): string {
     if (!v || v <= 0) return '-'
-    if (v < 0.0001) return '<$0.0001'
-    return `$${v.toFixed(4)}`
+    return formatTraceCost(v)
 }
 
 function fmtTotal(v: number): string {
     if (v <= 0) return '$0'
-    return v < 0.01 ? `$${v.toFixed(4)}` : `$${v.toFixed(2)}`
+    return formatTraceCost(v)
 }
 
 function fmtCustom(raw: string | undefined, valueType: string): string {

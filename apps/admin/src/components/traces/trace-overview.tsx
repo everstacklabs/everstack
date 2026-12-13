@@ -15,7 +15,8 @@ import {
   getSpanOutputPayload,
   type SpanIOPayload,
 } from '@/utils/traces-common'
-import { getSpanCostUSD, getSpanTokens, getSpanTtftMs } from '@/utils/span-metrics'
+import { formatTraceCost, traceCostJson } from '@/utils/trace-cost'
+import { getSpanPrice, getSpanTokens, getSpanTtftMs } from '@/utils/span-metrics'
 import { TONE_CLASS, kindStyle, traceKindStyle } from '@/utils/trace-kind-style'
 import { fmtCost, fmtDuration, fmtTokens } from './trace-grid'
 import { QUIET_ICON_BUTTON } from './saved-views'
@@ -955,26 +956,6 @@ function traceTokensJson(summary: TraceSummary, spans: Span[]) {
   }
 }
 
-function traceCostJson(spans: Span[]) {
-  const rows = spans
-    .map((span) => {
-      const cost = getSpanCostUSD(span)
-      return {
-        spanId: span.spanId,
-        name: span.spanName,
-        observationType: getAttr(span, 'observation.type') || null,
-        cost,
-      }
-    })
-    .filter((row) => row.cost > 0)
-    .sort((a, b) => b.cost - a.cost)
-
-  return {
-    totalCost: rows.reduce((sum, row) => sum + row.cost, 0),
-    rows,
-  }
-}
-
 function spanIOJson({
   input,
   output,
@@ -1055,7 +1036,7 @@ function getSpanStreamingMetrics(span: Span): Record<string, number> {
 
 function getSpanSummaryMetrics(span: Span): Record<string, unknown> {
   const tokens = getSpanTokens(span)
-  const costUsd = getSpanCostUSD(span)
+  const costUsd = getSpanPrice(span)?.cost
   const summary: Record<string, unknown> = {
     'span.duration': span.duration,
   }
@@ -1067,7 +1048,7 @@ function getSpanSummaryMetrics(span: Span): Record<string, unknown> {
     summary['tokens.cache_creation'] = tokens.cacheWrite
   }
   if (tokens.total > 0) summary['tokens.total'] = tokens.total
-  if (costUsd > 0) summary['cost.total_usd'] = costUsd
+  if (costUsd != null) summary['cost.total_usd'] = costUsd
 
   return summary
 }
@@ -1475,13 +1456,13 @@ function IOViewer({
 function SpanCostBadges({ span }: { span: Span }) {
   const costInput = Number(getAttr(span, 'llm.cost.input') || 0)
   const costOutput = Number(getAttr(span, 'llm.cost.output') || 0)
-  const costTotal = Number(getAttr(span, 'llm.cost.total') || 0)
+  const costTotal = getSpanPrice(span)?.cost
 
-  if (costTotal === 0 && costInput === 0 && costOutput === 0) return null
+  if (costTotal == null && costInput === 0 && costOutput === 0) return null
 
   return (
     <div className="flex items-center gap-1.5">
-      {costTotal > 0 && <Chip className="tabular-nums">{formatCost(costTotal)}</Chip>}
+      {costTotal != null && <Chip className="tabular-nums">{formatCost(costTotal)}</Chip>}
       {costInput > 0 && <Chip className="tabular-nums">in {formatCost(costInput)}</Chip>}
       {costOutput > 0 && <Chip className="tabular-nums">out {formatCost(costOutput)}</Chip>}
     </div>
@@ -1731,7 +1712,10 @@ function TraceExecutionSummary({
             cells={[
               { label: 'Duration', value: facts.durationMs > 0 ? fmtDuration(facts.durationMs) : '0ms' },
               { label: 'Total tokens', value: fmtTokens(facts.totalTokens) },
-              { label: 'Cost', value: fmtCost(facts.cost) },
+              {
+                label: facts.unpricedSpans && facts.pricedSpans ? 'Cost subtotal' : 'Cost',
+                value: facts.pricedSpans ? formatTraceCost(facts.cost) : 'Unavailable',
+              },
               {
                 label: 'Spans',
                 value: (
@@ -2235,10 +2219,11 @@ function TraceExecutionSummary({
                     </div>
                     <div data-slot="detail-pane-card" className="rounded-[9px] px-3 py-2 shadow-[0_0_0_0.5px_var(--es-edge-strong)]">
                       <span className="text-xs text-zinc-400">
-                        Estimated Cost
+                        {summary.tokens.unpricedSpans && summary.tokens.pricedSpans ? 'Cost subtotal' : 'Cost'}
                       </span>
                       <p className="text-lg text-brand-main-50 mt-1">
-                        {formatCost(summary.cost)}
+                        {summary.tokens.pricedSpans ? formatTraceCost(summary.cost) : 'Unavailable'}
+                        {summary.tokens.unpricedSpans > 0 && ` · ${summary.tokens.unpricedSpans} unpriced`}
                       </p>
                     </div>
                   </div>
@@ -2925,7 +2910,7 @@ function SpanDetailView({
   // ---- metrics card ----
   const tokens = getSpanTokens(span)
   const reasoning = spanReasoningTokens(span)
-  const cost = getSpanCostUSD(span)
+  const cost = getSpanPrice(span)?.cost
   const costIn = Number(getAttr(span, 'llm.cost.input') || 0)
   const costOut = Number(getAttr(span, 'llm.cost.output') || 0)
   const ttft = getSpanTtftMs(span)
@@ -2989,12 +2974,12 @@ function SpanDetailView({
         .filter(Boolean)
         .join(' · '),
     })
-  if (cost > 0 || costIn > 0 || costOut > 0)
+  if (cost != null || costIn > 0 || costOut > 0)
     cells.push({
       label: 'Cost',
       value: (
         <>
-          {fmtCost(cost || costIn + costOut)}
+          {formatTraceCost(cost ?? costIn + costOut)}
           {(costIn > 0 || costOut > 0) && (
             <Unit>
               {fmtCost(costIn)} in · {fmtCost(costOut)} out

@@ -1,0 +1,69 @@
+import { expect, it, vi } from 'vitest'
+import { renderToStaticMarkup } from 'react-dom/server'
+import type { Span, SpanTreeNode } from '@everstack/proto/everstack/traces/v1/traces_pb'
+import { TraceCostBreakdown } from './trace-cost-breakdown'
+import { aggregateTraceMetrics } from '@/utils/trace-summary'
+import { traceCostJson, rollUpCosts } from '@/utils/trace-cost'
+
+vi.mock('@everstack/ui', () => ({
+    ui: { Card: 'section', CardTitle: 'h1', CardHeader: 'header', CardContent: 'main' },
+}))
+vi.mock('@/components/layout/shell/list-empty', () => ({ ListEmpty: 'div' }))
+vi.mock('@everstack/utils/functions/cn', () => ({ cn: (...s: unknown[]) => s.join(' ') }))
+vi.mock('lucide-react', () => ({ DollarSign: 'i' }))
+function span(id: string, name: string, value?: string, attr = 'llm.cost.total', parent = 'root'): Span {
+    return {
+        spanId: id,
+        spanName: name,
+        parentSpanId: id === 'root' ? '' : parent,
+        spanAttributes: value == null ? { 'llm.tokens.input': '10' } : { [attr]: value },
+    } as unknown as Span
+}
+const wrapper = span('root', 'gateway.chat', '0.05', 'cost.estimated_usd')
+const call = span('a', 'provider.openai', '0.05')
+const text = (spans: Span[]) =>
+    renderToStaticMarkup(<TraceCostBreakdown spans={spans} />)
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/\s+/g, ' ')
+
+it.each([
+    ['wrapper and provider', [wrapper, call], 0.05],
+    ['identical distinct retries', [wrapper, call, span('b', 'provider.openai', '0.05')], 0.1],
+    ['fallback and winner', [call, span('b', 'provider.anthropic', '0.06')], 0.11],
+    ['upstream cost only', [span('a', 'provider.openai', '0.05', 'cost_usd')], 0.05],
+    ['explicit OTel cost', [span('a', 'gen_ai.chat', '0.06', 'gen_ai.usage.cost')], 0.06],
+    ['only a wrapper was captured', [wrapper], 0.05],
+    ['replayed span id', [call, call], 0.05],
+    [
+        'missing intermediate price',
+        [wrapper, span('middle', 'router'), span('g', 'provider.llm', '0.06', 'cost_usd', 'middle')],
+        0.06,
+    ],
+    ['independent branch without provider span', [wrapper, call, span('t', 'agent.turn.2', '0.03')], 0.08],
+] as const)('%s: text, JSON and the trace header agree', (_, input, expected) => {
+    const spans = [...input]
+    expect(aggregateTraceMetrics(spans).totalCost).toBeCloseTo(expected, 8)
+    expect(traceCostJson(spans).totalCost).toBeCloseTo(expected, 8)
+    expect(Number(text(spans).match(/Total\s*\$([.0-9]+)/)?.[1])).toBeCloseTo(expected, 8)
+})
+it('keeps a known subtotal and identifies a missing price', () => {
+    const spans = [wrapper, call, span('b', 'provider.unknown')]
+    expect(aggregateTraceMetrics(spans)).toMatchObject({ pricedSpans: 1, unpricedSpans: 1 })
+    expect(traceCostJson(spans).unpricedSpanIds).toEqual(['b'])
+    expect(text(spans)).toContain('1 unpriced')
+    expect(text(spans)).toContain('Subtotal')
+})
+it('preserves explicit zero and positive sub-cent prices', () => {
+    const free = span('a', 'provider.free', '0', 'cost_usd')
+    free.spanAttributes['cost.estimated_usd'] = '0.2'
+    expect(traceCostJson([free]).rows[0].cost).toBe(0)
+    expect(text([free])).toContain('$0.00000')
+    expect(text([span('a', 'provider.small', '0.0000003')])).toContain('&lt;$0.00001')
+})
+it('rolls up only attributable costs through the tree', () => {
+    const $typeName = 'everstack.traces.v1.SpanTreeNode'
+    const tree: SpanTreeNode = { $typeName, span: wrapper, children: [{ $typeName, span: call, children: [] }] }
+    const totals = rollUpCosts(tree)
+    expect(totals.get('root')).toBe(0.05)
+    expect(totals.get('a')).toBe(0.05)
+})

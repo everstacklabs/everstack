@@ -1,11 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import type { Span } from '@everstack/proto/everstack/traces/v1/traces_pb'
-import {
-  getSpanTokens,
-  getSpanCostUSD,
-  getSpanTtftMs,
-  isGenerationSpan,
-} from './span-metrics'
+import { getSpanTokens, getSpanCostUSD, getSpanTtftMs, isGenerationSpan } from './span-metrics'
 
 // Minimal Span stub: the helpers only touch spanName + spanAttributes.
 function span(spanName: string, attrs: Record<string, unknown>): Span {
@@ -69,11 +64,43 @@ describe('getSpanTtftMs', () => {
 
 describe('isGenerationSpan', () => {
   it('recognises generations across SDKs and rejects non-LLM spans', () => {
-    expect(isGenerationSpan(span('claude_code.llm_request', { 'span.type': 'llm_request' }))).toBe(true)
+    expect(
+      isGenerationSpan(span('claude_code.llm_request', { 'span.type': 'llm_request' })),
+    ).toBe(true)
     expect(isGenerationSpan(span('provider.openai.chat', {}))).toBe(true)
     expect(isGenerationSpan(span('x', { 'observation.type': 'GENERATION' }))).toBe(true)
     expect(isGenerationSpan(span('gen_ai.chat', {}))).toBe(true)
     expect(isGenerationSpan(span('claude_code.tool', { 'span.type': 'tool' }))).toBe(false)
-    expect(isGenerationSpan(span('claude_code.interaction', { 'span.type': 'interaction' }))).toBe(false)
+    expect(
+      isGenerationSpan(span('claude_code.interaction', { 'span.type': 'interaction' })),
+    ).toBe(false)
+  })
+})
+
+describe('usage partitions and price provenance', () => {
+  it('treats dotted cache tokens as part of GenAI input', () => {
+    const tokens = getSpanTokens(
+      span('chat', {
+        'gen_ai.usage.input_tokens': '10000',
+        'gen_ai.usage.output_tokens': '15',
+        'gen_ai.usage.cache_read.input_tokens': '5000',
+        'gen_ai.usage.cache_creation.input_tokens': '4000',
+      }),
+    )
+    expect(tokens).toMatchObject({
+      input: 10000,
+      cacheRead: 5000,
+      cacheWrite: 4000,
+      total: 10015,
+    })
+  })
+  it('prefers recorded cost over an old conflicting estimate, including a real zero', () => {
+    expect(getSpanCostUSD(span('chat', { 'cost.estimated_usd': '8', cost_usd: '2' }))).toBe(2)
+    expect(
+      getSpanCostUSD(span('chat', { 'cost.estimated_usd': '8', 'gen_ai.usage.cost': '0' })),
+    ).toBe(0)
+    expect(getSpanCostUSD(span('chat', { 'llm.cost.total': 'NaN', cost_usd: '0.04' }))).toBe(
+      0.04,
+    )
   })
 })

@@ -4,6 +4,7 @@
  */
 
 import type { ReactNode } from 'react'
+import { formatTraceCost } from './trace-cost'
 import { Iconify } from '@everstack/ui/icons'
 
 /**
@@ -67,26 +68,8 @@ export function formatDuration(
  * @returns Formatted cost string with $ prefix
  */
 export function formatCost(cost: number | string | null | undefined): string {
-  if (cost == null) {
-    return '$0.00000'
-  }
-
-  const numericCost = typeof cost === 'string' ? parseFloat(cost) : cost
-
-  if (isNaN(numericCost)) {
-    return '$0.00000'
-  }
-
-  if (numericCost === 0) {
-    return '$0.00000'
-  }
-
-  // For very small costs, show as "< $0.00001"
-  if (numericCost > 0 && numericCost < 0.00001) {
-    return '<$0.00001'
-  }
-
-  return `$${numericCost.toFixed(5)}`
+  if (cost == null || cost === '') return 'Unavailable'
+  return formatTraceCost(Number(cost))
 }
 
 /**

@@ -35,6 +35,7 @@ const INPUT_TOKEN_KEYS = [
     'gen_ai.usage.input_tokens',
     'gen_ai.usage.prompt_tokens',
     'llm.token_count.prompt',
+    'llm.usage.prompt_tokens',
     'input_tokens',
 ] as const
 const OUTPUT_TOKEN_KEYS = [
@@ -42,31 +43,37 @@ const OUTPUT_TOKEN_KEYS = [
     'gen_ai.usage.output_tokens',
     'gen_ai.usage.completion_tokens',
     'llm.token_count.completion',
+    'llm.usage.completion_tokens',
     'output_tokens',
 ] as const
 const TOTAL_TOKEN_KEYS = [
     'llm.tokens.total',
     'gen_ai.usage.total_tokens',
     'llm.token_count.total',
+    'total_tokens',
+    'total_token_count',
 ] as const
 const CACHE_READ_KEYS = [
     'llm.tokens.cache_read',
     'llm.tokens.cached',
+    'gen_ai.usage.cache_read.input_tokens',
     'gen_ai.usage.cache_read_input_tokens',
+    'llm.token_count.cache_read',
     'cache_read_tokens',
 ] as const
 const CACHE_WRITE_KEYS = [
     'llm.tokens.cache_creation',
+    'llm.tokens.cache_write',
+    'gen_ai.usage.cache_creation.input_tokens',
+    'gen_ai.usage.cache_write.input_tokens',
+    'gen_ai.usage.cache_write_input_tokens',
+    'llm.token_count.cache_write',
     'gen_ai.usage.cache_creation_input_tokens',
     'cache_creation_tokens',
 ] as const
-const COST_KEYS = ['llm.cost.total', 'cost.estimated_usd', 'cost_usd'] as const
+const COST_KEYS = ['llm.cost.total', 'cost_usd', 'gen_ai.usage.cost', 'cost.estimated_usd'] as const
 // Time to first token. Native/OTel keys are nanoseconds; coding agents emit ms.
-const TTFT_NS_KEYS = [
-    'llm.stream.time_to_first_token',
-    'llm.time_to_first_token_ns',
-    'llm.ttft_ns',
-] as const
+const TTFT_NS_KEYS = ['llm.stream.time_to_first_token', 'llm.time_to_first_token_ns', 'llm.ttft_ns'] as const
 const TTFT_MS_KEYS = ['ttft_ms'] as const
 
 export interface SpanTokens {
@@ -74,7 +81,7 @@ export interface SpanTokens {
     output: number
     cacheRead: number
     cacheWrite: number
-    /** input + output + cache when no explicit total key is present. */
+    /** Inclusive input plus output. Bare coding-agent input omits cache. */
     total: number
 }
 
@@ -84,13 +91,29 @@ export function getSpanTokens(span: Span): SpanTokens {
     const cacheRead = firstNum(span, CACHE_READ_KEYS)
     const cacheWrite = firstNum(span, CACHE_WRITE_KEYS)
     const explicitTotal = firstNum(span, TOTAL_TOKEN_KEYS)
-    const total = explicitTotal > 0 ? explicitTotal : input + output + cacheRead + cacheWrite
+    // OTel / native input already includes cached tokens. Coding agents
+    // reporting bare input_tokens provide the cache partitions separately.
+    const bare =
+        getAttr(span, 'input_tokens') != null && !INPUT_TOKEN_KEYS.slice(0, -1).some((k) => getAttr(span, k) != null)
+    const total = explicitTotal > 0 ? explicitTotal : input + output + (bare ? cacheRead + cacheWrite : 0)
     return { input, output, cacheRead, cacheWrite, total }
 }
 
-/** Total LLM cost in USD for a span, across native + ingest-stamped keys. */
+/** Explicit amounts, including zero, precede catalog estimates. */
+export function getSpanPrice(span: Span): { cost: number; source: string } | undefined {
+    for (const key of COST_KEYS) {
+        const raw = getAttr(span, key)
+        if (raw == null || String(raw).trim() === '') continue
+        const cost = Number(raw)
+        if (!Number.isFinite(cost) || cost < 0) continue
+        if (cost === 0 && String(getAttr(span, 'cost.unpriced')) === 'true') continue
+        return { cost, source: key === 'cost.estimated_usd' ? getAttr(span, 'cost.source') || key : key }
+    }
+    return undefined
+}
+
 export function getSpanCostUSD(span: Span): number {
-    return firstNum(span, COST_KEYS)
+    return getSpanPrice(span)?.cost ?? 0
 }
 
 /** Time to first token in milliseconds, normalising ns sources to ms. */
@@ -114,5 +137,13 @@ export function isGenerationSpan(span: Span): boolean {
     const st = String(getAttr(span, 'span.type') ?? '').toLowerCase()
     if (st === 'llm_request' || st === 'generation' || st === 'llm') return true
     const name = span.spanName.toLowerCase()
-    return name.includes('llm_request') || name.startsWith('gen_ai')
+    return (
+        name.includes('llm_request') ||
+        name.startsWith('gen_ai') ||
+        Boolean(
+            getAttr(span, 'gen_ai.operation.name') ||
+            getAttr(span, 'gen_ai.usage.input_tokens') ||
+            getAttr(span, 'gen_ai.usage.output_tokens'),
+        )
+    )
 }
