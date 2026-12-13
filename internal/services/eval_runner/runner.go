@@ -987,6 +987,11 @@ func templateText(v interface{}) string {
 	case map[string]interface{}:
 		for _, k := range []string{"input", "value", "text", "output", "expected", "expected_output", "content", "prompt"} {
 			if val, ok := t[k]; ok {
+				if k == "content" {
+					if text, ok := contentText(val); ok {
+						return text
+					}
+				}
 				return templateText(val)
 			}
 		}

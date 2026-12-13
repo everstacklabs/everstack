@@ -31,6 +31,24 @@ function jsonText(value: unknown): string {
   )
 }
 
+// Gateway trace captures store text as an ordered list of content blocks.
+// Preserve the full JSON when any block carries non-text evidence.
+export function contentText(value: unknown): string | undefined {
+  if (typeof value === 'string') return value
+  if (!Array.isArray(value) || !value.length) return
+  let text = ''
+  for (const part of value) {
+    if (!isObject(part) || typeof part.text !== 'string') return
+    if (
+      part.type !== undefined &&
+      !['text', 'input_text', 'output_text'].includes(String(part.type))
+    )
+      return
+    text += part.text
+  }
+  return text
+}
+
 export function structToText(value: unknown): string {
   if (value == null) return ''
   if (isObject(value)) {
@@ -44,7 +62,10 @@ export function structToText(value: unknown): string {
       'content',
       'prompt',
     ]) {
-      if (Object.hasOwn(value, key)) return structToText(value[key])
+      if (!Object.hasOwn(value, key)) continue
+      if (key === 'content')
+        return contentText(value[key]) ?? structToText(value[key])
+      return structToText(value[key])
     }
     const keys = Object.keys(value)
     if (keys.length === 1) return structToText(value[keys[0]])

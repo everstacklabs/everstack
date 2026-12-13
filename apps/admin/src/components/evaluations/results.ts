@@ -1,4 +1,4 @@
-import { renderRow, structToText } from '@/lib/evaluation-template'
+import { contentText, renderRow, structToText } from '@/lib/evaluation-template'
 import type {
   EvalRun,
   EvalRunItem,
@@ -28,7 +28,7 @@ export function readable(value: unknown): string {
       .filter(Boolean)
       .join('\n')
   if (v.content !== undefined && (v.role || Object.keys(v).length === 1))
-    return readable(v.content)
+    return contentText(v.content) ?? readable(v.content)
   if ('text' in v && (v.type === 'text' || Object.keys(v).length === 1))
     return readable(v.text)
   if (Object.keys(v).length === 1) {

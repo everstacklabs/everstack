@@ -13,11 +13,19 @@ whose expected behavior you can explain.
 In **Evaluations → Datasets**, create a dataset or open an existing one.
 Work on the current dataset to add, edit and remove examples.
 
-- **By hand** works well for a small set of known failures. Enter text or use structured fields for inputs with multiple parts.
+- **Write** works well for a small set of known failures. Enter text or use structured fields for inputs with multiple parts.
 - **Import a file** for a batch of CSV, JSON or JSON Lines examples. Inspect the preview before importing.
-- **From traces** lets you reuse requests from Observability. Review the original output before treating it as a reference answer.
+- **Import from traces** searches Observability by time range, text or session ID. Expand a match to check the conversation and answer. Import up to 200 traces at once. By default, the full input and trace details are copied. Select **Use captured answers as references** only after checking the original answers. If the model returned several choices, the first is used. Missing answers stay blank.
 - **Generate examples** uses a configured model. Supply the context and instructions, choose a count and inspect the generated examples before saving a version.
-- **Safety examples** add test cases from the available categories. Choose the categories that apply to your application.
+- **Safety cases** add test cases from the available categories. Choose the categories that apply to your application.
+
+To save an individual response, open a generation span in **Observability**
+or an answer in **Playground** and choose **Add to dataset**. Check the input,
+answer and metadata, then choose a dataset or create one. **Edit JSON** lets
+you correct a field before saving. Use **Dataset example** and check
+**Use this answer as the reference** to set an answer key. **Scorer input**
+instead groups the input, answer and metadata in a single input object for
+testing a scorer. The source trace and span stay linked when available.
 
 Use representative cases alongside failures. A set built only from recent
 failures helps debug a particular change, but gives a biased estimate of

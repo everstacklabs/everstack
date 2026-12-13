@@ -331,7 +331,7 @@ function Response({
                 content: m.text,
               })),
             },
-            expectedOutput: { output: run.text },
+            expectedOutput: { content: run.text },
             metadata: { source: 'playground', model: request.variant.model },
             sourceTraceId: trace,
           }}

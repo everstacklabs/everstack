@@ -382,12 +382,14 @@ function DatasetDetailPageContent() {
   const archive = useDeleteDataset()
   const remove = useDeleteDatasetItem()
   const { can } = usePermissions()
-  const { permissions } = usePermissionSet([
-    { permission: 'resource:edit', object: `dataset:${datasetId}` },
-  ])
+  const roleCanEdit = can('resource:edit')
+  const { permissions } = usePermissionSet(
+    roleCanEdit
+      ? []
+      : [{ permission: 'resource:edit', object: `dataset:${datasetId}` }],
+  )
   const canEdit =
-    can('resource:edit') ||
-    permissions.has('resource:edit', `dataset:${datasetId}`)
+    roleCanEdit || permissions.has('resource:edit', `dataset:${datasetId}`)
   const writable = canEdit && !version
   const query = useExamplePage(datasetId, version, term, offset, pageSize)
   const rows = query.data?.items ?? []
@@ -602,7 +604,9 @@ function DatasetDetailPageContent() {
         </div>
         {dataset && (
           <>
-            {writable && <ImportFromTracesButton />}
+            {writable && (
+              <ImportFromTracesButton key={datasetId} datasetId={datasetId} />
+            )}
             {can('resource:create') && !!size && (
               <button
                 type="button"

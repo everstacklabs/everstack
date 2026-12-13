@@ -258,17 +258,8 @@ func trafficScoreInput(sample traces.TrafficSample) ScoreInput {
 		}
 	}
 	if msg, ok := in.Output.(map[string]any); ok && msg["role"] == "assistant" {
-		if parts, ok := msg["content"].([]any); ok && len(parts) > 0 {
-			var text strings.Builder
-			for _, raw := range parts {
-				part, _ := raw.(map[string]any)
-				s, ok := part["text"].(string)
-				if !ok {
-					return in
-				}
-				text.WriteString(s)
-			}
-			msg["content"] = text.String()
+		if text, ok := contentText(msg["content"]); ok {
+			msg["content"] = text
 		}
 	}
 	return in
