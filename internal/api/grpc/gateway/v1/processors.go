@@ -836,6 +836,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 					span.SetStatus(codes.Ok, "cache hit - exact")
 
 					perfTracker.EndStage(fpmetrics.StageCacheLookup)
+					reportEvaluationUsage(ctx, []inferenceusage.Call{inferenceusage.FromUsage(cachedProvider, cachedResp.Model, modelusage.FromChat(&cachedResp.Usage), true)})
 					return send(toProtoResponse(cachedResp))
 				}
 			}
@@ -975,6 +976,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 
 								perfTracker.EndStage(fpmetrics.StageSemanticLookup)
 								perfTracker.EndStage(fpmetrics.StageCacheLookup)
+								reportEvaluationUsage(ctx, []inferenceusage.Call{inferenceusage.FromUsage(semanticCachedProvider, cachedResp.Model, modelusage.FromChat(&cachedResp.Usage), true)})
 								return send(toProtoResponse(cachedResp))
 							}
 						} else {

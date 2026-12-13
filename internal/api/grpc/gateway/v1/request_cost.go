@@ -53,9 +53,7 @@ func (r *chatRequestUsage) report(ctx context.Context, s *Server, span trace.Spa
 	t, savings, cacheHit := inferenceusage.AnnotateSpan(span, calls)
 	in, out := int64(t.Input), int64(t.Output)
 	attrs.SetRootSpanBusinessMetrics(span, 0, 0, 0, 0, 0, 0, in, out, in+out, 0, 0, 0)
-	if t.Unpriced == 0 {
-		reportEvaluationCost(ctx, metrics.CostDetails{Priceable: true, EstimatedUSD: t.USD})
-	}
+	reportEvaluationUsage(ctx, calls)
 	fpmetrics.RecordTokens(in, out)
 	fpmetrics.RecordCost(t.InputUSD, t.OutputUSD, savings)
 	s.recordUsageMetrics(in, out, t.USD, savings, cacheHit)
