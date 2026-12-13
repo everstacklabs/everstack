@@ -64,7 +64,7 @@ export function AnnotationsPanel({
   })
 
   const inputCls =
-    'w-full bg-brand-main-700/50 text-xs text-brand-main-50 rounded px-2 py-1.5 border border-brand-main-500 focus:border-[var(--es-edge-strong)] outline-none transition-colors placeholder:text-brand-main-50 light:text-black light:placeholder:text-black'
+    'w-full bg-brand-main-700/50 text-xs text-brand-main-50 rounded px-2 py-1.5 border border-brand-main-500 focus:border-brand-main-300 outline-none transition-colors placeholder:text-brand-main-50 light:text-black light:placeholder:text-black'
 
   if (isLoading) {
     return (

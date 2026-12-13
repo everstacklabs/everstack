@@ -373,7 +373,7 @@ function renderHeaders(
             value={key}
             onChange={(e) => updateHeader(key, e.target.value, value)}
             placeholder="Key"
-            className="flex-1 rounded border border-brand-main-600 bg-brand-main-800 px-2 py-1 text-xs text-white light:text-brand-main-50 placeholder-brand-main-500 focus:border-[var(--es-edge-strong)] focus:outline-none"
+            className="flex-1 rounded border border-brand-main-600 bg-brand-main-800 px-2 py-1 text-xs text-white light:text-brand-main-50 placeholder-brand-main-500 focus:border-brand-main-300 focus:outline-none"
           />
           <input
             value={value}
@@ -387,7 +387,7 @@ function renderHeaders(
                 ? 'password'
                 : 'text'
             }
-            className="flex-1 rounded border border-brand-main-600 bg-brand-main-800 px-2 py-1 text-xs text-white light:text-brand-main-50 placeholder-brand-main-500 focus:border-[var(--es-edge-strong)] focus:outline-none"
+            className="flex-1 rounded border border-brand-main-600 bg-brand-main-800 px-2 py-1 text-xs text-white light:text-brand-main-50 placeholder-brand-main-500 focus:border-brand-main-300 focus:outline-none"
           />
           <button
             onClick={() => removeHeader(key)}
