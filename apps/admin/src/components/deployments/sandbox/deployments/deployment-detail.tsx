@@ -24,6 +24,7 @@ import {
   commitTitle,
   commitUrl,
   durationWords,
+  gatewayWasBusy,
   isCurrent,
   kindLabel,
   refWords,
@@ -37,6 +38,7 @@ import {
   shortSha,
   type ReleaseStep,
 } from './release-model'
+import { ReleaseOutput } from './release-output'
 import { INFO_BADGE, Status, type StatusName } from './status'
 import { useActors, useDeployment, useNow } from './use-deployments'
 
@@ -99,22 +101,6 @@ function StepRow({ step, now }: { step: ReleaseStep; now: number }) {
         <Status name={step.status} className="text-[13px]" />
       </span>
     </li>
-  )
-}
-
-/**
- * What the build and start commands printed.
- *
- * The gateway keeps none of it: a release records its steps and one
- * sentence about how it ended. Until it can serve a release's output
- * (GET /v1/sandbox/instances/{id}/app/releases/{release}/logs), this says
- * so plainly instead of showing an empty log.
- */
-function BuildOutput() {
-  return (
-    <SettingsNote>
-      Build output is not kept yet. A deployment records each step and how it ended, not what the commands printed. To see the output, run the command in this sandbox's Console.
-    </SettingsNote>
   )
 }
 
@@ -203,11 +189,12 @@ export function DeploymentDetail({
   onRollBack: (release: Release) => void
 }) {
   const { app, release, searching, error, refetch, isFetching } = useDeployment(sandboxId, releaseId)
+  const { instances } = useSandboxContext()
   const actorOf = useActors()
   const canEdit = usePermissions().can('resource:edit')
   const now = useNow(!!release && releaseIsBusy(release))
 
-  if (error && !app) return <ListError title="Couldn't load this deployment" error={error} onRetry={refetch} retrying={isFetching} />
+  if (error && (!app || !release)) return <ListError title="Couldn't load this deployment" error={error} onRetry={refetch} retrying={isFetching} />
   if (!app || searching) return <SkelRows count={5} label="Loading deployment" lines={1} meta flush className="es-rule-b" />
   if (!release) {
     return (
@@ -229,6 +216,8 @@ export function DeploymentDetail({
   const took = releaseDuration(release, now)
   const steps = releaseSteps(release, app)
   const failed = status === 'failed' || status === 'unhealthy'
+  // Where the release was put: this sandbox and the replicas chosen with it.
+  const placed = release.machines?.length ? release.machines : release.pool?.length ? [sandboxId, ...release.pool.filter((id) => id !== sandboxId)] : []
 
   return (
     <div className="min-h-0 flex-1 overflow-auto">
@@ -302,7 +291,22 @@ export function DeploymentDetail({
               <StepRow key={step.name} step={step} now={now} />
             ))}
           </ol>
-          {release.detail && <SettingsNote tone={failed ? 'bad' : undefined}>{release.detail}</SettingsNote>}
+          {release.detail &&
+            (gatewayWasBusy(release) ? (
+              <div role="status" className={cn(ROW, 'flex flex-wrap items-center gap-x-4 gap-y-2 py-3')}>
+                <p className="min-w-0 flex-1 basis-64 text-xs text-brand-main-200">
+                  Too many deployments were running on this gateway, so this one did not start. Nothing is wrong with the repository or the commands. Try again in a moment.
+                </p>
+                {canEdit && canRedeploy(release) && (
+                  <Button variant="outline" className={ACTION} onClick={() => onRedeploy(release)}>
+                    <Iconify.Icon aria-hidden icon="lucide:rotate-cw" className="size-3.5" />
+                    Try again
+                  </Button>
+                )}
+              </div>
+            ) : (
+              <SettingsNote tone={failed ? 'bad' : undefined}>{release.detail}</SettingsNote>
+            ))}
           {kind !== 'running_port' && (
             <dl>
               {(release.build ?? '').trim() && (
@@ -317,7 +321,11 @@ export function DeploymentDetail({
               )}
             </dl>
           )}
-          {kind === 'running_port' ? <SettingsNote>A running port is published as it is. Nothing is checked out, built or restarted.</SettingsNote> : <BuildOutput />}
+          {kind === 'running_port' ? (
+            <SettingsNote>A running port is published as it is. Nothing is checked out, built or restarted.</SettingsNote>
+          ) : (
+            <ReleaseOutput sandboxId={sandboxId} releaseId={release.id} live={releaseIsBusy(release)} />
+          )}
         </SettingsCard>
 
         <SettingsCard id="deployment-release" title="Release">
@@ -388,6 +396,21 @@ export function DeploymentDetail({
             {release.health_path && (
               <Fact label="Health check path">
                 <Mono>{release.health_path}</Mono>
+              </Fact>
+            )}
+            {placed.length > 1 && (
+              <Fact label="Placed on" detail={`This sandbox and ${placed.length - 1} ${placed.length === 2 ? 'replica' : 'replicas'}, as saved with the release.`}>
+                <ul aria-label="Placement" className="space-y-1">
+                  {placed.map((id) => {
+                    const name = instances.find((item) => item.id === id)?.name
+                    return (
+                      <li key={id} className="flex min-w-0 items-baseline gap-2">
+                        {name && <span className="truncate" {...replayMask}>{name}</span>}
+                        <span className={cn('truncate font-mono text-xs', META)} {...replayMask}>{id}</span>
+                      </li>
+                    )
+                  })}
+                </ul>
               </Fact>
             )}
             {kind === 'github' && !!release.minimum && (

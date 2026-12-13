@@ -4,11 +4,19 @@
  * application itself (state, URL, health, replicas) and is refetched while
  * a deployment is running.
  */
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCurrentWorkspace, useSession, useWorkspaceMembers } from '@/hooks/auth'
-import { sandboxApp, sandboxAppCapabilities, type AppAction } from '@/server/sandbox-app'
-import { mergeHistory } from './release-model'
+import {
+  sandboxApp,
+  sandboxAppCapabilities,
+  sandboxRelease,
+  sandboxReleaseLogs,
+  SandboxAppError,
+  type AppAction,
+  type ReleaseLogLine,
+} from '@/server/sandbox-app'
+import { mergeHistory, releaseIsBusy } from './release-model'
 
 const PAGE_SIZE = 25
 
@@ -60,25 +68,118 @@ export function useDeployments(sandboxId: string) {
 }
 
 /**
- * One deployment by id. The gateway has no read for a single release, so
- * older pages are walked until it turns up or history runs out.
+ * One deployment by id, read on its own so it is found wherever it sits in
+ * history. The application comes from the first page of history, which also
+ * says whether this release is the one serving traffic.
  */
 export function useDeployment(sandboxId: string, releaseId: string) {
   const deployments = useDeployments(sandboxId)
-  const { releases, hasOlder, isLoadingOlder, loadOlder, error } = deployments
-  const release = releases.find((item) => item.id === releaseId)
-  useEffect(() => {
-    if (!release && hasOlder && !isLoadingOlder && !error) loadOlder()
-  }, [release, hasOlder, isLoadingOlder, error, loadOlder])
+  const single = useQuery({
+    // Under the application's key, so a deploy or a rollback refreshes it.
+    queryKey: [...appKey(sandboxId), 'release', releaseId],
+    queryFn: ({ signal }) => sandboxRelease(sandboxId, releaseId, signal),
+    enabled: !!releaseId,
+    retry: false,
+    refetchInterval: (q) => (q.state.data && releaseIsBusy(q.state.data) ? 2500 : false),
+  })
+  const listed = releaseId ? deployments.releases.find((item) => item.id === releaseId) : undefined
+  // The history's row for the current release carries the health the gateway just probed.
+  const current = !!listed && deployments.app?.active_release === releaseId
+  const release = (current ? listed : single.data) ?? listed
+  const error = deployments.error ?? (release ? null : single.error)
   return {
     ...deployments,
     release,
-    /**
-     * Still looking: the first page is loading or was read before this page
-     * opened (a deployment started since would not be in it), or older pages
-     * are being walked.
-     */
-    searching: !release && !error && (deployments.isLoading || !deployments.isFresh || !!hasOlder),
+    error,
+    refetch: () => {
+      deployments.refetch()
+      void single.refetch()
+    },
+    isFetching: deployments.isFetching || single.isFetching,
+    /** Still looking: the release or the application has not been read yet. */
+    searching: !release && !error && (deployments.isLoading || single.isLoading),
+  }
+}
+
+type ReleaseLogs = {
+  status: 'idle' | 'loading' | 'ready' | 'error'
+  /** Oldest first. */
+  lines: ReleaseLogLine[]
+  error: Error | null
+}
+
+const NO_LOGS: ReleaseLogs = { status: 'idle', lines: [], error: null }
+const LOG_POLL_MS = 2000
+
+const pause = (ms: number, signal: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    const id = window.setTimeout(resolve, ms)
+    signal.addEventListener('abort', () => {
+      window.clearTimeout(id)
+      resolve()
+    })
+  })
+
+/**
+ * What a release's commands printed. Pages are read from the start with the
+ * gateway's cursor; while the release is queued or building the end is
+ * polled, and once it has finished the rest is read and the polling stops.
+ */
+export function useReleaseLogs(sandboxId: string, releaseId: string, { enabled, live }: { enabled: boolean; live: boolean }) {
+  const [state, setState] = useState<ReleaseLogs & { key: string }>({ ...NO_LOGS, key: '' })
+  const [attempt, setAttempt] = useState(0)
+  const liveRef = useRef(live)
+  liveRef.current = live
+  const key = `${sandboxId}/${releaseId}`
+
+  useEffect(() => {
+    if (!enabled || !releaseId) return
+    const controller = new AbortController()
+    const { signal } = controller
+    let cursor = ''
+    let lines: ReleaseLogLine[] = []
+    const seen = new Set<string>()
+    setState((prev) => (prev.key === key && prev.lines.length > 0 ? { ...prev, error: null, status: 'ready' } : { ...NO_LOGS, status: 'loading', key }))
+    void (async () => {
+      let restarted = false
+      while (!signal.aborted) {
+        // A read that starts after the release finished has all of its output.
+        const last = !liveRef.current
+        try {
+          const page = await sandboxReleaseLogs(sandboxId, releaseId, cursor || undefined, signal)
+          if (signal.aborted) return
+          const fresh = page.lines.filter((line) => !line.cursor || !seen.has(line.cursor))
+          for (const line of fresh) if (line.cursor) seen.add(line.cursor)
+          // The first read replaces what an earlier attempt left on screen.
+          if (fresh.length > 0 || !cursor) lines = cursor ? [...lines, ...fresh] : fresh
+          cursor = page.next_cursor
+          setState({ status: 'ready', lines, error: null, key })
+          if (page.has_more) continue
+          if (last) return
+        } catch (error) {
+          if (signal.aborted) return
+          // A cursor the gateway no longer accepts: read the output again from the start.
+          if (error instanceof SandboxAppError && error.status === 400 && cursor && !restarted) {
+            restarted = true
+            cursor = ''
+            seen.clear()
+            continue
+          }
+          setState({ status: 'error', lines, error: error instanceof Error ? error : new Error('Unable to load the build output.'), key })
+          return
+        }
+        await pause(LOG_POLL_MS, signal)
+      }
+    })()
+    return () => controller.abort()
+  }, [sandboxId, releaseId, enabled, key, attempt])
+
+  const current = state.key === key ? state : NO_LOGS
+  return {
+    status: enabled && current.status === 'idle' ? ('loading' as const) : current.status,
+    lines: current.lines,
+    error: current.error,
+    retry: () => setAttempt((n) => n + 1),
   }
 }
 

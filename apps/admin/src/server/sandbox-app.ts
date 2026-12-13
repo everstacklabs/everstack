@@ -30,6 +30,10 @@ export type Release = {
   health_path?: string
   minimum?: number
   rpm?: number
+  /** The other sandboxes this release may run on, as chosen when it was deployed. */
+  pool?: string[] | null
+  /** The sandboxes the release was placed on, this one first. Empty until it is placed. */
+  machines?: string[] | null
   /** The id of the user who triggered it. */
   created_by?: string
   created_at: string
@@ -41,6 +45,23 @@ export type Release = {
   live_at?: string
   finished_at?: string
   duration_ms?: number
+}
+
+/** One line a release's checkout, build or start printed. */
+export type ReleaseLogLine = {
+  /** Where this line sits in the release's output. Opaque: hand it back as `after`. */
+  cursor?: string
+  phase: 'checkout' | 'build' | 'start' | (string & {})
+  timestamp: string
+  text: string
+}
+
+export type ReleaseLogsPage = {
+  lines: ReleaseLogLine[]
+  /** Pass as `after` for the lines that follow. */
+  next_cursor: string
+  /** More lines are already waiting past this page. */
+  has_more: boolean
 }
 
 export type AppTarget = { id: string; ready: boolean; wanted: boolean; detail: string }
@@ -153,6 +174,63 @@ export async function sandboxApp(
     throw new Error(
       data?.error ||
         'Unable to load application hosting (HTTP ' + result.status + ').',
+    )
+  return data
+}
+
+/** A failed read, with the HTTP status that came back. */
+export class SandboxAppError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message)
+  }
+}
+
+function releaseUrl(id: string, releaseId: string) {
+  return appUrl(id) + '/releases/' + encodeURIComponent(releaseId)
+}
+
+/** One release by id, or null when this sandbox has no such release. */
+export async function sandboxRelease(
+  id: string,
+  releaseId: string,
+  signal?: AbortSignal,
+): Promise<Release | null> {
+  const result = await fetch(releaseUrl(id, releaseId), {
+    credentials: 'include',
+    cache: 'no-store',
+    signal,
+  })
+  if (result.status === 404) return null
+  const data = await result.json().catch(() => null)
+  if (!result.ok || typeof data?.id !== 'string')
+    throw new SandboxAppError(
+      data?.error || 'Unable to load this deployment (HTTP ' + result.status + ').',
+      result.status,
+    )
+  return data
+}
+
+/**
+ * What a release's commands printed, a page at a time, oldest first. `after`
+ * is the last page's `next_cursor`; leave it out for the start.
+ */
+export async function sandboxReleaseLogs(
+  id: string,
+  releaseId: string,
+  after?: string,
+  signal?: AbortSignal,
+): Promise<ReleaseLogsPage> {
+  const query = after ? '?after=' + encodeURIComponent(after) : ''
+  const result = await fetch(releaseUrl(id, releaseId) + '/logs' + query, {
+    credentials: 'include',
+    cache: 'no-store',
+    signal,
+  })
+  const data = await result.json().catch(() => null)
+  if (!result.ok || !Array.isArray(data?.lines))
+    throw new SandboxAppError(
+      data?.error || 'Unable to load the build output (HTTP ' + result.status + ').',
+      result.status,
     )
   return data
 }

@@ -68,7 +68,7 @@ export function DeploymentNew({
   const capabilities = useDeployCapabilities(sandboxId)
   const deployments = useDeployments(sandboxId)
   const wanted = rollbackId ?? fromId
-  // A deployment named in the address may be on an older page.
+  // A deployment named in the address is read on its own: it may be far back in history.
   const named = useDeployment(sandboxId, wanted ?? '')
   const { instance, loading: instanceLoading } = useActiveInstance()
   const canEdit = usePermissions().can('resource:edit')
@@ -82,6 +82,9 @@ export function DeploymentNew({
   }
   if (deployments.error && !deployments.app) {
     return <ListError title="Couldn't load deployments" error={deployments.error} onRetry={deployments.refetch} retrying={deployments.isFetching} />
+  }
+  if (wanted && named.error && !named.release) {
+    return <ListError title="Couldn't load that deployment" error={named.error} onRetry={named.refetch} retrying={named.isFetching} />
   }
   if (!deployments.app || !capabilities.data || instanceLoading || (wanted && named.searching)) {
     return <SkelRows count={4} label="Loading" lines={1} meta flush className="es-rule-b" />
@@ -182,7 +185,10 @@ function DeployForm({
   const [port, setPort] = useState('')
   const [health, setHealth] = useState(seed?.health_path || app.health_path || '/')
   const [keep, setKeep] = useState(app.keep_running ?? false)
-  const [pool, setPool] = useState<string[]>(() => app.targets?.filter((target) => target.id !== sandboxId).map((target) => target.id) ?? [])
+  // Redeploy starts from the replicas saved with that release; a new deployment from the ones serving now.
+  const [pool, setPool] = useState<string[]>(() =>
+    (redeploy && seed?.pool ? seed.pool : (app.targets?.map((target) => target.id) ?? [])).filter((id) => id !== sandboxId),
+  )
   const [minimum, setMinimum] = useState(String(seed?.minimum || 1))
   const [rpm, setRpm] = useState(String(seed?.rpm || 600))
   const [confirmed, setConfirmed] = useState(false)

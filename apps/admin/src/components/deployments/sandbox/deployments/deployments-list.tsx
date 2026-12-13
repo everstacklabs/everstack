@@ -19,6 +19,7 @@ import { PHRASE, Sep, StatusLine, StatusRight, Strong } from '../status-line'
 import {
   canRedeploy,
   canRollBack,
+  gatewayWasBusy,
   commitTitle,
   commitUrl,
   durationWords,
@@ -61,9 +62,15 @@ function SourceCell({ release, status }: { release: Release; status: StatusName 
         </>
       )}
       {(status === 'failed' || status === 'unhealthy') && release.detail && (
-        <span title={release.detail} className="min-w-0 truncate text-sm text-danger">
-          {release.detail}
-        </span>
+        gatewayWasBusy(release) ? (
+          <span title={release.detail} className="min-w-0 truncate text-sm text-brand-main-300">
+            Gateway busy, try again
+          </span>
+        ) : (
+          <span title={release.detail} className="min-w-0 truncate text-sm text-danger">
+            {release.detail}
+          </span>
+        )
       )}
     </div>
   )

@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, expect, it, vi } from 'vitest'
-import type { AppStatus, Release } from '@/server/sandbox-app'
+import type { AppStatus, Release, ReleaseLogLine } from '@/server/sandbox-app'
 import { DeploymentDetail } from './deployment-detail'
 
 vi.mock('@iconify/react', () => ({ Icon: () => null }))
@@ -29,8 +29,32 @@ function release(over: Partial<Release>): Release {
   return { id: 'r', state: 'retired', detail: '', kind: 'github', repo: 'https://github.com/acme/site', ref: 'main', port: 3000, created_at: at(600), ...over }
 }
 
-function show(releaseId: string, app: Partial<AppStatus>) {
-  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ published: false, revision: 1, keep_running: false, ...app })))
+type Stub = {
+  /** Releases the gateway serves one at a time but that are not on the first page of history. */
+  older?: Release[]
+  /** What the release's commands printed. */
+  lines?: ReleaseLogLine[]
+}
+
+/** The gateway: the application, one release by id, and a release's output. */
+function show(releaseId: string, app: Partial<AppStatus>, { older = [], lines = [] }: Stub = {}) {
+  const asked: string[] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      asked.push(url)
+      const single = /\/app\/releases\/([^/?]+)(\/logs)?/.exec(url)
+      if (!single) return Response.json({ published: false, revision: 1, keep_running: false, ...app })
+      if (single[2]) {
+        const after = new URL(url, 'http://gateway.test').searchParams.get('after')
+        const rest = after ? lines.slice(lines.findIndex((line) => line.cursor === after) + 1) : lines
+        return Response.json({ lines: rest, next_cursor: rest[rest.length - 1]?.cursor ?? after ?? '0', has_more: false })
+      }
+      const found = [...(app.history ?? []), ...older].find((item) => item.id === decodeURIComponent(single[1]))
+      return found ? Response.json(found) : Response.json({ error: 'release not found' }, { status: 404 })
+    }),
+  )
   const onBack = vi.fn()
   const onRedeploy = vi.fn()
   const onRollBack = vi.fn()
@@ -39,7 +63,7 @@ function show(releaseId: string, app: Partial<AppStatus>) {
       <DeploymentDetail sandboxId="sb1" releaseId={releaseId} onBack={onBack} onRedeploy={onRedeploy} onRollBack={onRollBack} />
     </QueryClientProvider>,
   )
-  return { onBack, onRedeploy, onRollBack }
+  return { onBack, onRedeploy, onRollBack, asked }
 }
 
 const stepStatuses = () =>
@@ -102,8 +126,8 @@ it('shows the current release: how it ended, its steps, its settings and the hea
   const build = screen.getByRole('region', { name: 'Build' })
   expect(within(build).getByText('npm ci && npm run build')).toBeTruthy()
   expect(within(build).getByText('node server.js')).toBeTruthy()
-  // No output is stored, and the page says so rather than showing an empty log.
-  expect(within(build).getByText(/Build output is not kept yet/)).toBeTruthy()
+  // A finished deployment with nothing kept says so rather than showing an empty log.
+  expect(await within(build).findByText('No build output')).toBeTruthy()
 
   const facts = screen.getByRole('region', { name: 'Release' })
   expect(within(facts).getByText(sha('b'))).toBeTruthy()
@@ -164,13 +188,68 @@ it('shows a published port without build steps, commands or a redeploy', async (
   expect((await screen.findByRole('heading', { level: 1 })).textContent).toBe('Port 3030')
   expect(stepStatuses()).toEqual(['Queued: succeeded', 'Checkout: skipped', 'Build: skipped', 'Readiness check: succeeded', 'Live: succeeded'])
   expect(screen.getByText(/A running port is published as it is/)).toBeTruthy()
-  expect(screen.queryByText(/Build output is not kept yet/)).toBeNull()
+  expect(screen.queryByRole('log', { name: 'Build output' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Redeploy' })).toBeNull()
 })
 
-it('says so when the deployment is not in the history', async () => {
+it('says so when the gateway has no such deployment', async () => {
   const { onBack } = show('nope', { published: true, port: 3000, active_release: 'r2', history: [live] })
   await screen.findByText("That deployment is not in this sandbox's history")
   fireEvent.click(screen.getByRole('button', { name: 'All deployments' }))
   expect(onBack).toHaveBeenCalled()
+})
+
+it('reads a deployment that is not on the first page of history on its own', async () => {
+  const buried = release({ id: 'r0', state: 'retired', commit_sha: sha('d'), commit_message: 'Start the project', created_at: at(90_000), live_at: at(89_000), finished_at: at(9000), start: 'node server.js' })
+  const { asked } = show('r0', { published: true, healthy: true, port: 3000, active_release: 'r2', history: [live] }, { older: [buried] })
+  await screen.findByRole('heading', { level: 1, name: 'Start the project' })
+  expect(asked.some((url) => url.endsWith('/app/releases/r0'))).toBe(true)
+  // No walk through older pages of history to find it.
+  expect(asked.some((url) => url.includes('cursor='))).toBe(false)
+})
+
+it('shows what the checkout, build and start printed, under the step that printed it', async () => {
+  const line = (n: number, phase: string, text: string): ReleaseLogLine => ({ cursor: `v1:${n}`, phase, timestamp: at(600 - n), text })
+  const lines = [line(1, 'checkout', 'Checked out ' + sha('b')), line(2, 'build', 'added 212 packages in 9s'), line(3, 'build', 'vite v6.0.1 building for production...'), line(4, 'start', 'listening on :3000')]
+  show('r2', { published: true, healthy: true, port: 3000, active_release: 'r2', history: [live] }, { lines })
+  const output = await screen.findByRole('log', { name: 'Build output' })
+  await within(output).findByText('listening on :3000')
+  expect([...output.querySelectorAll('section')].map((part) => `${part.getAttribute('aria-label')}: ${part.querySelectorAll('li').length}`)).toEqual(['Checkout: 1', 'Build: 2', 'Start: 1'])
+  expect(screen.getByText('4 lines')).toBeTruthy()
+  // A finished deployment is read once, not followed.
+  expect(screen.queryByText('Following')).toBeNull()
+})
+
+it('follows the output of a deployment that is still building', async () => {
+  const building = release({ id: 'r4', state: 'building', commit_sha: sha('e'), build: 'npm run build', start: 'npm start', created_at: at(20), queued_at: at(20), started_at: at(19), checkout_at: at(19), build_at: at(15) })
+  show('r4', { published: true, healthy: true, port: 3000, active_release: 'r2', pending_release: 'r4', history: [building, live] }, { lines: [{ cursor: 'v1:1', phase: 'build', timestamp: at(10), text: 'npm warn deprecated' }] })
+  const output = await screen.findByRole('log', { name: 'Build output' })
+  await within(output).findByText('npm warn deprecated')
+  expect(screen.getByText('Following')).toBeTruthy()
+})
+
+it('offers another try when the gateway was too busy to start the deployment', async () => {
+  const busy = release({
+    id: 'r5',
+    state: 'failed',
+    detail: 'Too many deployments are running on this gateway; try again shortly',
+    start: 'npm start',
+    created_at: at(60),
+    queued_at: at(60),
+    checkout_at: at(58),
+    finished_at: at(40),
+  })
+  const { onRedeploy } = show('r5', { published: true, healthy: true, port: 3000, active_release: 'r2', history: [busy, live] })
+  const note = await screen.findByText(/Too many deployments were running on this gateway/)
+  // Nothing is wrong with the deployment itself, so the note is not an error.
+  expect(note.className).not.toContain('text-danger')
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+  expect(onRedeploy).toHaveBeenCalledWith(expect.objectContaining({ id: 'r5' }))
+})
+
+it('names the sandboxes a release was placed on', async () => {
+  const scaled = { ...live, pool: ['sb2'], machines: ['sb1', 'sb2'] }
+  show('r2', { published: true, healthy: true, port: 3000, active_release: 'r2', history: [scaled] })
+  const placement = within(await screen.findByRole('list', { name: 'Placement' })).getAllByRole('listitem')
+  expect(placement.map((item) => item.textContent)).toEqual(['shopsb1', 'shop-2sb2'])
 })

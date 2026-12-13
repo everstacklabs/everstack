@@ -59,11 +59,17 @@ function open(
   props: Partial<Parameters<typeof DeploymentNew>[0]> = {},
 ) {
   const posts: Record<string, unknown>[] = []
-  const state = { published: false, revision: 1, keep_running: false, ...app }
+  const state: Partial<AppStatus> = { published: false, revision: 1, keep_running: false, ...app }
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
       if (url.endsWith('?capabilities=1')) return Response.json(capabilities)
+      // One release by id, as the gateway serves it.
+      const single = /\/app\/releases\/([^/?]+)$/.exec(url)
+      if (single) {
+        const found = (state.history ?? []).find((item) => item.id === decodeURIComponent(single[1]))
+        return found ? Response.json(found) : Response.json({ error: 'release not found' }, { status: 404 })
+      }
       if (init?.method === 'POST') {
         posts.push(JSON.parse(String(init.body)))
         return Response.json({ ...state, published: true, pending_release: 'r-new' })

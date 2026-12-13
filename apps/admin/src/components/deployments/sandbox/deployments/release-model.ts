@@ -44,6 +44,13 @@ export function releaseStatus(release: Release, app: AppRefs): StatusName {
 export const releaseIsBusy = (release: Release): boolean =>
   release.state === 'queued' || release.state === 'building'
 
+/**
+ * The deployment never started because the gateway was checking out too
+ * many at once. Nothing is wrong with it: deploying again is the fix.
+ */
+export const gatewayWasBusy = (release: Release): boolean =>
+  release.state === 'failed' && /^too many deployments are running/i.test((release.detail ?? '').trim())
+
 export function releaseKind(release: Release): ReleaseKind {
   return release.kind ?? (release.repo ? 'github' : 'workspace')
 }
