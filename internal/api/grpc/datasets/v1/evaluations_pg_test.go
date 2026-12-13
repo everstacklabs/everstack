@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/query"
 	queries "github.com/everstacklabs/everstack/internal/query/handlers/datasets"
+	"github.com/everstacklabs/everstack/internal/sandbox"
 	eval "github.com/everstacklabs/everstack/internal/services/eval_runner"
 	pb "github.com/everstacklabs/everstack/pkg/grpc/everstack/datasets/v1"
 )
@@ -414,6 +416,17 @@ func TestPGSavedEvaluationLifecycle(t *testing.T) {
 	}
 }
 
+type previewSandboxBackend struct {
+	sandbox.Backend
+	lists atomic.Int32
+}
+
+func (*previewSandboxBackend) Name() string { return "preview-test" }
+func (b *previewSandboxBackend) List(context.Context) ([]*sandbox.Instance, error) {
+	b.lists.Add(1)
+	return nil, nil
+}
+
 func TestPGScorerDraftAndReplacement(t *testing.T) {
 	db := migratedpg.New(t, "scorer_draft")
 	ctx, cancel := context.WithTimeout(contextkeys.WithTenantID(context.Background(), "test-team"), 30*time.Second)
@@ -430,7 +443,13 @@ func TestPGScorerDraftAndReplacement(t *testing.T) {
 	qb.RegisterHandler(queries.NewGetScoreConfigQueryHandler(db))
 	ctx = cqrs.WithSystem(ctx, &cqrs.System{CommandBus: cb, QueryBus: qb, ProjectionManager: pm})
 	s := &DatasetServer{db: db, ctx: ctx}
-	e := &EvalServer{db: db, ctx: ctx, samplingRunner: eval.Start(ctx, eval.RunnerOpts{DB: db})}
+	// Isolate calls made by previews from the periodic sandbox reaper.
+	t.Setenv("EVS_SANDBOX_RECONCILER_ENABLED", "true")
+	backend := &previewSandboxBackend{}
+	manager := sandbox.NewManager(backend, sandbox.GlobalSandboxConfig{MaxSandboxes: 1})
+	t.Cleanup(func() { _ = manager.DestroyAll(context.Background()) })
+	initialLists := backend.lists.Load()
+	e := &EvalServer{db: db, ctx: ctx, samplingRunner: eval.Start(ctx, eval.RunnerOpts{DB: db, SandboxMgr: manager})}
 	judge := &pb.CreateScoreConfigRequest{
 		Name: "Resolution", DataType: "LLM_JUDGE", ScorerType: proto.String("llm_judge"), OutputType: proto.String("choice"),
 		Slug: proto.String("resolution"), EvalModel: proto.String("judge/model"), PassThreshold: proto.Float64(.6),
@@ -484,6 +503,15 @@ func TestPGScorerDraftAndReplacement(t *testing.T) {
 	input.Draft = nil
 	input.ScorerConfigIds = []string{id}
 	score()
+	if backend.lists.Load() != initialLists {
+		t.Error("built-in previews should not enumerate the gateway's sandboxes")
+	}
+	for _, ids := range [][]string{{"unavailable"}, {id, id}} {
+		_, err := e.ScoreOutput(ctx, connect.NewRequest(&pb.ScoreOutputRequest{ScorerConfigIds: ids, Output: input.Output}))
+		if connect.CodeOf(err) != connect.CodeInvalidArgument {
+			t.Errorf("invalid scorer selection returned %v", err)
+		}
+	}
 	full.EvalPrompt = nil
 	if _, err := s.UpdateScoreConfig(ctx, connect.NewRequest(full)); connect.CodeOf(err) != connect.CodeInvalidArgument {
 		t.Fatalf("accepted missing needle: %v", err)

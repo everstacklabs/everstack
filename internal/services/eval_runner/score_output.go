@@ -36,10 +36,17 @@ func (r *Runner) ScoreOutputByConfigIDs(ctx context.Context, tenantID, namespace
 		return nil, err
 	}
 	if len(configs) != len(configIDs) {
-		return nil, fmt.Errorf("one or more scorers are unavailable")
+		return nil, invalidEvaluation("each selected scorer must be active and unique")
 	}
-	defer r.CleanupScorers(ctx, namespace)
-	return r.ScoreOutput(ctx, tenantID, namespace, in, configs), nil
+	return r.ScorePreview(ctx, tenantID, namespace, in, configs), nil
+}
+
+// ScorePreview owns the temporary sandbox for one interactive request.
+// Both saved scorers and unsaved drafts use this lifetime. A dataset or
+// traffic batch instead shares its sandbox across all rows.
+func (r *Runner) ScorePreview(ctx context.Context, tenantID, namespace string, in ScoreInput, configs []ScoreConfig) map[string]any {
+	defer r.cleanupScorers(ctx, namespace, configs)
+	return r.ScoreOutput(ctx, tenantID, namespace, in, configs)
 }
 
 // ScoreOutput runs the given score configs against a single output and returns
@@ -72,9 +79,17 @@ func (r *Runner) ScoreOutput(ctx context.Context, tenantID, namespace string, in
 	return scores
 }
 
-func (r *Runner) CleanupScorers(ctx context.Context, namespace string) {
-	if r.sandboxScorer != nil && namespace != "" {
-		r.sandboxScorer.DestroyRunSandboxes(context.WithoutCancel(ctx), namespace)
+func (r *Runner) cleanupScorers(ctx context.Context, namespace string, configs []ScoreConfig) {
+	if r.sandboxScorer == nil || namespace == "" {
+		return
+	}
+	// Prefix cleanup enumerates the backend to include any orphaned
+	// containers. Only a code scorer can have provisioned one.
+	for _, cfg := range configs {
+		if cfg.UseSandbox && cfg.ScorerCode != "" {
+			r.sandboxScorer.DestroyRunSandboxes(context.WithoutCancel(ctx), namespace)
+			return
+		}
 	}
 }
 

@@ -2,6 +2,7 @@ package v1
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -34,7 +35,7 @@ func (s *EvalServer) ScoreOutput(
 
 	if s.samplingRunner == nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition,
-			fmt.Errorf("eval runner not configured — start_api must call SetSamplingRunner"))
+			errors.New("the evaluation runner is unavailable"))
 	}
 
 	configIDs := req.Msg.GetScorerConfigIds()
@@ -71,13 +72,15 @@ func (s *EvalServer) ScoreOutput(
 		if err := eval_runner.ValidateAutomatedScorer(cfg); err != nil {
 			return nil, connect.NewError(connect.CodeInvalidArgument, err)
 		}
-		defer s.samplingRunner.CleanupScorers(ctx, namespace)
-		scores = s.samplingRunner.ScoreOutput(ctx, tenantID, namespace, in, []eval_runner.ScoreConfig{cfg})
+		scores = s.samplingRunner.ScorePreview(ctx, tenantID, namespace, in, []eval_runner.ScoreConfig{cfg})
 	} else {
 		scores, err = s.samplingRunner.ScoreOutputByConfigIDs(ctx, tenantID, namespace, in, configIDs)
 	}
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("scoring failed: %w", err))
+		if errors.Is(err, eval_runner.ErrInvalidEvaluation) {
+			return nil, evaluationError(err)
+		}
+		return nil, connect.NewError(connect.CodeInternal, errors.New("could not load the selected scorers"))
 	}
 
 	scoresStruct, err := structpb.NewStruct(sanitizeScores(scores))

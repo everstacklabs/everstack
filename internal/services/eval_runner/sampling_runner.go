@@ -152,7 +152,7 @@ func (r *Runner) ExecuteSamplingRule(ctx context.Context, tenant, ruleID string)
 		return summary, err
 	}
 	namespace := "sampling-" + token
-	defer r.CleanupScorers(ctx, namespace)
+	defer r.cleanupScorers(ctx, namespace, configs)
 	for _, sample := range cohort {
 		if err := ctx.Err(); err != nil {
 			return summary, err

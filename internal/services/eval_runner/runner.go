@@ -324,7 +324,6 @@ func (r *Runner) processRun(ctx context.Context, run evalRunRow, leaseEpoch int6
 		}
 		r.releaseLeaseOnNonTerminalExit(run.ID, leaseEpoch)
 	}()
-	defer r.CleanupScorers(ctx, evalRunSandboxNamespace(run.ID, leaseEpoch))
 
 	status, err := r.getRunStatus(ctx, run.ID, run.TenantID)
 	if err != nil {
@@ -355,6 +354,7 @@ func (r *Runner) processRun(ctx context.Context, run evalRunRow, leaseEpoch int6
 			return err
 		}
 	}
+	defer r.cleanupScorers(ctx, evalRunSandboxNamespace(run.ID, leaseEpoch), run.Scorers)
 	if len(run.Scorers) != len(run.ScorerConfigIDs) {
 		return invalidEvaluation("a selected scorer is unavailable")
 	}
@@ -392,7 +392,7 @@ func (r *Runner) processRun(ctx context.Context, run evalRunRow, leaseEpoch int6
 			return err
 		}
 		if len(items) == 0 {
-			return r.finalizeRun(ctx, run.ID, run.TenantID, leaseEpoch)
+			return r.finalizeRun(ctx, run.ID, run.TenantID, leaseEpoch, run.Scorers)
 		}
 
 		for _, item := range items {
@@ -1054,7 +1054,7 @@ func (r *Runner) updateRunStats(ctx context.Context, runID, tenantID string, lea
 	return err
 }
 
-func (r *Runner) finalizeRun(ctx context.Context, runID, tenantID string, leaseEpoch int64) error {
+func (r *Runner) finalizeRun(ctx context.Context, runID, tenantID string, leaseEpoch int64, scorers []ScoreConfig) error {
 	var pending int
 	if err := r.db.GetContext(ctx, &pending, `
 		SELECT COUNT(*) FROM eval_run_items
@@ -1108,9 +1108,7 @@ func (r *Runner) finalizeRun(ctx context.Context, runID, tenantID string, leaseE
 
 	// Clean up sandboxes for this run after this caller wins the terminal
 	// transition; stale finalizers must not reap the current owner's sandboxes.
-	if r.sandboxScorer != nil {
-		r.sandboxScorer.DestroyRunSandboxes(ctx, runID)
-	}
+	r.cleanupScorers(ctx, runID, scorers)
 
 	// Run regression detection against baseline (best-effort, don't fail the run)
 	if finalStatus == "completed" {
