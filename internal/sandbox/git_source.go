@@ -92,6 +92,9 @@ func (m *SandboxManager) OpenGitHubRepository(ctx context.Context, tenantID, raw
 	if key == "" || key == tenantID {
 		key = m.githubTenantID(ctx, tenantID)
 	}
+	if m.db == nil {
+		return nil, github.ErrRepositoryAccess
+	}
 	store := github.NewStore(m.db)
 	installation, err := store.GetInstallationForTenant(ctx, key, installationID)
 	if err != nil || !strings.EqualFold(owner, installation.AccountLogin) {
@@ -104,7 +107,15 @@ func (m *SandboxManager) OpenGitHubRepository(ctx context.Context, tenantID, raw
 			return nil, github.ErrRepositoryAccess
 		}
 	}
-	return app.OpenRepository(ctx, installationID, owner, repo)
+	// A linked public repository can be fetched anonymously even when the
+	// tenant cannot use installation credentials.
+	if _, err := app.PublicRepository(ctx, owner, repo); err != nil {
+		if errors.Is(err, github.ErrRepositoryNotPublic) {
+			return nil, ErrPrivateRepoPlan
+		}
+		return nil, err
+	}
+	return nil, nil
 }
 
 // ValidateGitImport runs at request admission before either creation path

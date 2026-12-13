@@ -31,9 +31,6 @@ func gitPlanContext(ctx context.Context, id, tier string) context.Context {
 
 func TestSandboxPrivateRepoPlan(t *testing.T) {
 	m := &SandboxManager{}
-	if _, err := m.OpenGitHubRepository(gitPlanContext(t.Context(), "instance", "free"), "instance", "acme/source", 42); !errors.Is(err, ErrPrivateRepoPlan) {
-		t.Fatalf("Starter should fail before querying installations: %v", err)
-	}
 	if access, err := m.OpenGitHubRepository(gitPlanContext(t.Context(), "instance", "free"), "instance", "acme/source", 0); err != nil || access != nil {
 		t.Fatalf("public checkout must not require a plan or GitHub App: %v", err)
 	}
@@ -42,10 +39,24 @@ func TestSandboxPrivateRepoPlan(t *testing.T) {
 func TestSandboxGitRepositoryScopesTenantAndCredentials(t *testing.T) {
 	const token = "ghs_checkout_token"
 	var mints atomic.Int32
-	var wrongRepo atomic.Bool
+	var wrongRepo, public, missingVisibility, privateHidden atomic.Bool
 	const repo = "acme/source"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/"+repo:
+			if r.Header.Get("Authorization") != "" {
+				t.Error("visibility lookup exposed credentials")
+			}
+			switch {
+			case privateHidden.Load():
+				w.WriteHeader(http.StatusNotFound)
+			case missingVisibility.Load():
+				_, _ = w.Write([]byte(`{"full_name":"acme/source"}`))
+			case public.Load():
+				_, _ = w.Write([]byte(`{"full_name":"acme/source","private":false}`))
+			default:
+				_, _ = w.Write([]byte(`{"full_name":"acme/source","private":true}`))
+			}
 		case r.Method == http.MethodPost && r.URL.Path == "/app/installations/42/access_tokens":
 			mints.Add(1)
 			var body struct {
@@ -118,6 +129,36 @@ func TestSandboxGitRepositoryScopesTenantAndCredentials(t *testing.T) {
 		mock.ExpectQuery(regexp.QuoteMeta(query)).WithArgs(int64(42), org).
 			WillReturnRows(sqlmock.NewRows([]string{"account_login", "app_id"}).AddRow("acme", 1))
 	}
+	public.Store(true)
+	for _, tier := range []string{"free", "unknown"} {
+		expectOwner("org-a")
+		access, err := m.OpenGitHubRepository(gitPlanContext(t.Context(), "inst-a", tier), "inst-a", repo, 42)
+		if err != nil || access != nil {
+			t.Fatalf("public repository should clone anonymously on %s: %v", tier, err)
+		}
+	}
+	public.Store(false)
+	for _, tier := range []string{"free", "unknown"} {
+		expectOwner("org-a")
+		if access, err := m.OpenGitHubRepository(gitPlanContext(t.Context(), "inst-a", tier), "inst-a", repo, 42); access != nil || !errors.Is(err, ErrPrivateRepoPlan) {
+			t.Fatalf("private repository on %s: %v", tier, err)
+		}
+	}
+	privateHidden.Store(true)
+	expectOwner("org-a")
+	if access, err := m.OpenGitHubRepository(gitPlanContext(t.Context(), "inst-a", "free"), "inst-a", repo, 42); access != nil || !errors.Is(err, ErrPrivateRepoPlan) {
+		t.Fatalf("repository hidden from anonymous requests: %v", err)
+	}
+	privateHidden.Store(false)
+	missingVisibility.Store(true)
+	expectOwner("org-a")
+	if access, err := m.OpenGitHubRepository(gitPlanContext(t.Context(), "inst-a", "free"), "inst-a", repo, 42); access != nil || !errors.Is(err, github.ErrRepositoryAccess) {
+		t.Fatalf("unconfirmed visibility should fail closed: %v", err)
+	}
+	if mints.Load() != 0 {
+		t.Fatal("ineligible checkout used installation credentials")
+	}
+
 	expectOwner("org-from-context")
 	access, err := m.OpenGitHubRepository(ctx, "inst-a", repo, 42)
 	if err != nil {

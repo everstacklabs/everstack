@@ -12,7 +12,28 @@ import (
 	"time"
 )
 
-var ErrRepositoryAccess = errors.New("GitHub installation cannot access this repository")
+var (
+	ErrRepositoryAccess    = errors.New("GitHub installation cannot access this repository")
+	ErrRepositoryNotPublic = errors.New("GitHub repository was not found publicly")
+)
+
+// PublicRepository confirms visibility without using an installation credential.
+func (a *App) PublicRepository(ctx context.Context, owner, name string) (*Repository, error) {
+	var result struct {
+		Repository
+		Private *bool `json:"private"`
+	}
+	if err := a.repositoryRequest(ctx, http.MethodGet, "/repos/"+owner+"/"+name, "", nil, http.StatusOK, &result); err != nil {
+		return nil, err
+	}
+	if result.Private == nil || !strings.EqualFold(result.FullName, owner+"/"+name) {
+		return nil, ErrRepositoryAccess
+	}
+	if *result.Private {
+		return nil, ErrRepositoryNotPublic
+	}
+	return &result.Repository, nil
+}
 
 // RepositoryAccess is a short-lived read credential for a single repository.
 // It is issued separately from the cache of installation-wide tokens.
@@ -115,7 +136,9 @@ func (a *App) repositoryRequest(ctx context.Context, method, path, credential st
 	if err != nil {
 		return ErrRepositoryAccess
 	}
-	req.Header.Set("Authorization", "Bearer "+credential)
+	if credential != "" {
+		req.Header.Set("Authorization", "Bearer "+credential)
+	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	if len(body) != 0 {
@@ -128,6 +151,9 @@ func (a *App) repositoryRequest(ctx context.Context, method, path, credential st
 		return ErrRepositoryAccess
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound && credential == "" {
+		return ErrRepositoryNotPublic
+	}
 	if resp.StatusCode != status {
 		return ErrRepositoryAccess
 	}
