@@ -9,6 +9,18 @@ import { apiKeysClient } from '@/server/api-keys'
 import { ApiKeysToolbar, useCanManageApiKeys } from '@/components/keys'
 import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 
+
+/** Fixed column widths by header; the key column takes the rest. */
+const COLUMN_WIDTHS: Record<string, number> = {
+  Key: 280,
+  Type: 130,
+  Permissions: 150,
+  Expires: 110,
+  'Last used': 110,
+  'Calls this month': 156,
+  'Spend this month': 160,
+}
+
 export const Route = createFileRoute('/vault/api-keys/')({ component: Vault })
 
 function Vault() {
@@ -36,10 +48,10 @@ function Vault() {
           <ResponsiveTable
             tableId="vault.api-keys"
             columns={headers.map((header, index) => ({
-              id: index === headers.length - 1 ? 'actions' : String(index),
+              id: index === headers.length - 1 ? 'actions' : header.toLowerCase().replace(/\s+/g, '-'),
               header,
-              width: index === 0 ? 280 : index === 1 ? 180 : index === headers.length - 1 ? 104 : index >= 4 ? 160 : 140,
-              minWidth: index === 0 ? 220 : index === headers.length - 1 ? 104 : 128,
+              width: index === headers.length - 1 ? 104 : (COLUMN_WIDTHS[header] ?? 140),
+              minWidth: index === 0 ? 220 : index === headers.length - 1 ? 104 : 104,
               sizing: index === 0 ? 'fluid' : 'fixed',
               align: index === headers.length - 1 ? 'right' : 'left',
               truncate: index !== headers.length - 1,
