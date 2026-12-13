@@ -49,7 +49,7 @@ describe('describeMetric', () => {
 
     it('words gateway metrics, including ones only built-ins use', () => {
         expect(describeMetric('p95_latency_ms')).toEqual({ label: 'p95 latency', unit: 'ms' })
-        expect(describeMetric('hourly_cost')).toEqual({ label: 'hourly cost', unit: 'USD' })
+        expect(describeMetric('hourly_cost')).toEqual({ label: 'window cost', unit: 'USD' })
     })
 
     it('falls back to the raw key', () => {

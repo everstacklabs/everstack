@@ -12,6 +12,7 @@ import (
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	traceshandler "github.com/everstacklabs/everstack/internal/query/handlers/traces"
 	"github.com/everstacklabs/everstack/internal/telemetry/otelstatus"
 	"github.com/everstacklabs/everstack/internal/telemetry/scores"
 	"github.com/google/uuid"
@@ -257,6 +258,11 @@ func (e *Evaluator) queryMetric(ctx context.Context, rule *AlertRuleRecord) (flo
 		return e.queryScoreMetric(ctx, rule)
 	}
 
+	switch rule.Metric {
+	case "total_cost", "hourly_cost", "avg_cost_per_request":
+		return e.queryCostAt(ctx, rule, time.Now())
+	}
+
 	// Try pre-aggregated table first; fall back to raw traces for metrics
 	// not available in the hourly table (percentiles, cache, carbon, etc.)
 	val, err := e.queryTraceMetric(ctx, rule)
@@ -341,10 +347,6 @@ func metricsHourlySelectExpr(metric string) (string, error) {
 		return "toFloat64(sum(request_count))", nil
 	case "requests_per_minute":
 		return "toFloat64(sum(request_count))", nil // approximate: total count in window
-	case "total_cost", "hourly_cost":
-		return "sum(total_cost)", nil
-	case "avg_cost_per_request":
-		return "if(sum(request_count) > 0, sum(total_cost) / sum(request_count), 0)", nil
 	case "total_tokens", "token_count":
 		return "toFloat64(sum(total_input_tokens) + sum(total_output_tokens))", nil
 	case "input_tokens":
@@ -557,9 +559,47 @@ func scoreMetricSelectExpr(metric string) (selectExpr string, scoreName string, 
 	return selectExpr, scoreName, nil
 }
 
+// queryCostAt evaluates the rule's configured duration, including when its
+// legacy metric name is hourly_cost. The hourly view has neither precise
+// boundaries nor individual call identities, so it cannot safely be mixed
+// with raw edge samples. The aggregate runs in ClickHouse.
+func (e *Evaluator) queryCostAt(ctx context.Context, rule *AlertRuleRecord, end time.Time) (float64, error) {
+	if rule.DurationSeconds <= 0 {
+		return 0, fmt.Errorf("cost alert duration must be positive")
+	}
+	var filters struct{ Model, Provider, Environment string }
+	if len(rule.Filters) > 0 {
+		if err := json.Unmarshal(rule.Filters, &filters); err != nil {
+			return 0, fmt.Errorf("invalid cost alert filters: %w", err)
+		}
+	}
+	start := end.Add(-time.Duration(rule.DurationSeconds) * time.Second)
+	calls, args := traceshandler.GenerationCostsSQL(rule.TenantID, start, end, filters.Model, filters.Provider, filters.Environment)
+	expr, err := metricSelectExprRaw(rule.Metric)
+	if err != nil {
+		return 0, err
+	}
+	sqlQuery := "SELECT " + expr + ", countIf(isNull(cost) AND had_usage) FROM (" + calls + ") SETTINGS max_execution_time = 30"
+	var value float64
+	var missing uint64
+	if err := e.chConn.QueryRow(ctx, sqlQuery, args...).Scan(&value, &missing); err != nil {
+		return 0, fmt.Errorf("query cost window: %w", err)
+	}
+	// A subtotal is sufficient evidence of a high-spend breach. It cannot
+	// safely resolve one or establish a low-spend breach.
+	if missing > 0 && !((rule.Operator == ">" || rule.Operator == ">=") && isBreached(rule.Operator, value, rule.Threshold)) {
+		return 0, errNoData
+	}
+	return value, nil
+}
+
 // queryTraceMetricRaw queries metrics directly from otel_traces for metrics not
 // available in the pre-aggregated hourly table (percentiles, cache, carbon, etc.).
 func (e *Evaluator) queryTraceMetricRaw(ctx context.Context, rule *AlertRuleRecord) (float64, error) {
+	switch rule.Metric {
+	case "total_cost", "hourly_cost", "avg_cost_per_request":
+		return e.queryCostAt(ctx, rule, time.Now())
+	}
 	window := time.Duration(rule.DurationSeconds) * time.Second
 	now := time.Now()
 	start := now.Add(-window)
@@ -662,10 +702,10 @@ func metricSelectExprRaw(metric string) (string, error) {
 		return "toFloat64(count()) / greatest(dateDiff('minute', min(Timestamp), max(Timestamp)), 1)", nil
 
 	// ─── Cost metrics ────────────────────────────────────────────────
-	case "total_cost":
-		return "sum(greatest(toFloat64OrZero(SpanAttributes['cost.estimated_usd']), toFloat64OrZero(SpanAttributes['llm.cost.total'])))", nil
+	case "total_cost", "hourly_cost":
+		return "ifNull(sum(cost),toFloat64(0))", nil
 	case "avg_cost_per_request":
-		return "sum(greatest(toFloat64OrZero(SpanAttributes['cost.estimated_usd']), toFloat64OrZero(SpanAttributes['llm.cost.total']))) / greatest(count(), 1)", nil
+		return "ifNull(sum(cost),toFloat64(0))/greatest(uniqExact(TraceId),1)", nil
 	case "cost_savings":
 		return "sum(toFloat64OrZero(SpanAttributes['cost.savings_usd']))", nil
 
@@ -688,8 +728,6 @@ func metricSelectExprRaw(metric string) (string, error) {
 		return "sum(toFloat64OrZero(SpanAttributes['carbon.saved_grams']))", nil
 
 	// Legacy aliases
-	case "hourly_cost":
-		return "sum(greatest(toFloat64OrZero(SpanAttributes['cost.estimated_usd']), toFloat64OrZero(SpanAttributes['llm.cost.total'])))", nil
 	case "token_count":
 		return "sum(toInt64OrZero(SpanAttributes['llm.tokens.total']))", nil
 
