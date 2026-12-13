@@ -286,6 +286,14 @@ func (r *Repository) InsertPendingWithLimit(
 		}
 
 		var used int
+		if err := tx.GetContext(ctx, &used, `
+			SELECT COUNT(*)
+			FROM sandbox_instances
+			WHERE tenant_id = ANY($1::text[])
+			  AND `+runtimesandbox.ConcurrentReservationSQL, scope.AliasArray()); err != nil {
+			rollback()
+			return Row{}, fmt.Errorf("InsertPendingWithLimit: count slots: %w", err)
+		}
 		if used >= limit {
 			rollback()
 			return Row{}, fmt.Errorf(
@@ -1066,6 +1074,14 @@ func lockReviveSlot(ctx context.Context, tx *sqlx.Tx, id string, limit int, scop
 		lifecycleState == StateArchived
 	if needsNewSlot {
 		var used int
+		if err := tx.GetContext(ctx, &used, `
+			SELECT COUNT(*)
+			FROM sandbox_instances
+			WHERE tenant_id = ANY($1::text[])
+			  AND id <> $2
+			  AND `+runtimesandbox.ConcurrentReservationSQL, scope.AliasArray(), id); err != nil {
+			return fmt.Errorf("SetDesiredStateWithLimit: count slots: %w", err)
+		}
 		if used >= limit {
 			return fmt.Errorf(
 				"%w: %d of %d slots are allocated; stop or sleep a sandbox before starting another",

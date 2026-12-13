@@ -3136,6 +3136,16 @@ func (m *SandboxManager) concurrentSandboxCountIn(
 	ids := make(map[string]struct{})
 	if m != nil && m.db != nil && scope.Key != "" {
 		var persisted []string
+		if err := m.db.SelectContext(ctx, &persisted, `
+			SELECT id
+			FROM sandbox_instances
+			WHERE tenant_id = ANY($1::text[])
+			  AND id <> $2
+			  AND `+ConcurrentReservationSQL,
+			scope.AliasArray(), excludeSandboxID,
+		); err != nil {
+			return 0, fmt.Errorf("count concurrent sandboxes: %w", err)
+		}
 		for _, id := range persisted {
 			ids[id] = struct{}{}
 		}
@@ -3884,7 +3894,10 @@ func (m *SandboxManager) markDestroyedWithReason(sandboxID string, destroyErr er
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	if _, err := m.db.ExecContext(ctx, q, status, errStr, reason, sandboxID, destroyErr == nil, reconcilerOwned); err != nil {
+	// A confirmed destroy is terminal even when no reconciler is installed.
+	// Failed direct cleanup keeps its slot until the backend confirms release.
+	updateLifecycle := destroyErr == nil || reconcilerOwned
+	if _, err := m.db.ExecContext(ctx, q, status, errStr, reason, sandboxID, destroyErr == nil, updateLifecycle); err != nil {
 		logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).
 			Warn("sandbox_manager: failed to mark instance destroyed in DB")
 	}

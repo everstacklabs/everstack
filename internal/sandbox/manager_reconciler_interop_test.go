@@ -3,10 +3,12 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"os"
 	"testing"
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/everstacklabs/everstack/internal/lib/pgscratch"
 	"github.com/jmoiron/sqlx"
 )
 
@@ -47,6 +49,39 @@ func TestMarkDestroyedMakesDirectCleanupTerminalForReconciler(t *testing.T) {
 
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("unmet SQL expectations: %v", err)
+	}
+}
+
+func TestPGDirectDestroyReleasesOnlyConfirmedSlots(t *testing.T) {
+	db := pgscratch.New(t, "sandbox_slot")
+	ddl, err := os.ReadFile("../orchestrator/sandbox/testdata/sandbox_instances.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pgscratch.MustExec(t, db, string(ddl))
+	manager := &SandboxManager{db: db}
+	const seed = `INSERT INTO sandbox_instances(id,session_id,tenant_id,backend,image,status,lifecycle_state,desired_state)
+		VALUES ($1,$1,'owner','docker','test','running','running','running')`
+	for _, mode := range []string{"false", "true"} {
+		t.Setenv("EVS_SANDBOX_RECONCILER_ENABLED", mode)
+		if _, err := db.Exec(seed, mode); err != nil {
+			t.Fatal(err)
+		}
+		manager.markDestroyedWithReason(mode, errors.New("not confirmed"), "manual")
+		if n, err := manager.ConcurrentSandboxCount(t.Context(), "owner", ""); err != nil || n != 1 {
+			t.Fatalf("mode %s: lost unconfirmed machine, slots=%d err=%v", mode, n, err)
+		}
+		manager.markDestroyedWithReason(mode, nil, "manual")
+		if n, err := manager.ConcurrentSandboxCount(t.Context(), "owner", ""); err != nil || n != 0 {
+			t.Fatalf("mode %s: retained destroyed machine, slots=%d err=%v", mode, n, err)
+		}
+	}
+	// Historical direct destroys could retain a running lifecycle. Never
+	// ignore a live compute window, even when the status looks terminal.
+	pgscratch.MustExec(t, db, `UPDATE sandbox_instances SET lifecycle_state='running', status='stopped'`,
+		`UPDATE sandbox_instances SET billing_started_at=now() WHERE id='true'`)
+	if n, err := manager.ConcurrentSandboxCount(t.Context(), "owner", ""); err != nil || n != 1 {
+		t.Fatalf("legacy rows: slots=%d err=%v", n, err)
 	}
 }
 
