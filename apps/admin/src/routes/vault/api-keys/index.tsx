@@ -1,5 +1,7 @@
+import { KeyRound } from 'lucide-react'
 import { PageSummary } from '@/components/layout/shell/page-summary'
 import { ResponsiveTable } from '@/ui/table'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { ListError } from '@/components/layout/shell/list-error'
 import { createFileRoute } from '@tanstack/react-router'
 import { ApiKeysPage } from '@everstack/admin-core'
@@ -20,6 +22,11 @@ function Vault() {
       <ApiKeysPage
         client={apiKeysClient}
         canManage={canManage}
+        emptyState={
+          <ListEmpty icon={KeyRound} title="No API keys">
+            {canManage ? 'Create a key for each application to track usage and control access.' : 'An administrator can create a key for each application.'}
+          </ListEmpty>
+        }
         renderSummary={({ count, active, calls, spend }) => (
           <PageSummary className="es-rule-b">
             <strong>{count}</strong>, {active} active. {calls} calls this month{spend ? `, ${spend} inference spend` : ''}.
@@ -29,7 +36,7 @@ function Vault() {
           <ResponsiveTable
             tableId="vault.api-keys"
             columns={headers.map((header, index) => ({
-              id: String(index),
+              id: index === headers.length - 1 ? 'actions' : String(index),
               header,
               width: index === 0 ? 280 : index === 1 ? 180 : index === headers.length - 1 ? 104 : index >= 4 ? 160 : 140,
               minWidth: index === 0 ? 220 : index === headers.length - 1 ? 104 : 128,

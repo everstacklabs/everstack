@@ -1,3 +1,4 @@
+import { Bot, SearchX } from 'lucide-react'
 import { ListError } from '@/components/layout/shell/list-error'
 /**
  * The agent list: one row per agent with its state, name, model, tools and
@@ -129,7 +130,7 @@ export function AgentList({
     if (sourceAgents.length === 0 && !filtered) {
         return (
             <ListEmpty
-                icon="lucide:bot"
+                icon={Bot}
                 title="No agents yet"
             >
                 An agent is a model with tools, memory and instructions. Run it from chat, a schedule, a webhook or a Studio workflow.
@@ -140,7 +141,7 @@ export function AgentList({
     if (rows.length === 0) {
         return (
             <ListEmpty
-                icon="lucide:search-x"
+                icon={SearchX}
                 title="No agents match"
                 action={onClearFilters && <Button variant="outline" onClick={onClearFilters}>Show all agents</Button>}
             >
@@ -187,11 +188,12 @@ export function AgentList({
         },
         {
             id: 'name',
+            mobilePrimary: true,
             header: 'Name',
             sizing: 'fluid',
             minWidth: 200,
             render: (agent) => (
-                <div className="flex min-w-0 items-center gap-2.5">
+                <div className="flex min-w-0 items-center gap-2.5 group-data-[slot=table-record]/record:flex-wrap group-data-[slot=table-record]/record:gap-y-1">
                     <span
                         aria-hidden
                         className="size-2 shrink-0 rounded-full bg-brand-main-400"
@@ -200,7 +202,7 @@ export function AgentList({
                     <span
                         // The name keeps its width; the description gives way first.
                         className={cn(
-                            'max-w-[24rem] shrink-0 truncate text-sm font-medium max-xl:max-w-full max-xl:shrink',
+                            'max-w-[24rem] shrink-0 truncate text-sm font-medium max-xl:max-w-full max-xl:shrink group-data-[slot=table-record]/record:min-w-0 group-data-[slot=table-record]/record:flex-1 group-data-[slot=table-record]/record:whitespace-normal group-data-[slot=table-record]/record:wrap-anywhere',
                             agent.enabled ? 'text-brand-main-50' : 'text-brand-main-300',
                         )}
                         {...replayMask}

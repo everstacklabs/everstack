@@ -1,3 +1,5 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { Layers, Box } from 'lucide-react'
 import { useState, useRef, useCallback } from 'react'
 import { Icon } from '@iconify/react'
 import { useExecutionStore, type ExecutionEvent } from '@/stores/execution-store'
@@ -216,16 +218,9 @@ export function NodeExecutionDetails({ staticEvents }: NodeExecutionDetailsProps
 
     if (completedNodes.length === 0) {
         return (
-            <div className="flex flex-col items-center justify-center py-12">
-                <div className="relative mb-5">
-                    <div className="absolute inset-0 bg-brand-main-50/5 rounded-full blur-lg" />
-                    <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-3">
-                        <Icon icon="lucide:layers" className="size-6 text-brand-main-300" />
-                    </div>
-                </div>
-                <h3 className="text-sm font-medium text-white light:text-brand-main-50 mb-1">No node execution data yet</h3>
-                <p className="text-xs text-white/40 light:text-black/40">Execute a workflow to see per-node details</p>
-            </div>
+            <ListEmpty compact icon={Layers} title="No node results">
+                Run the workflow to see the input and output for this node.
+            </ListEmpty>
         )
     }
 
@@ -233,6 +228,7 @@ export function NodeExecutionDetails({ staticEvents }: NodeExecutionDetailsProps
         <div className="flex flex-col gap-2 p-3">
             {completedNodes.map((event, idx) => {
                 const meta = NODE_REGISTRY[event.nodeType as StudioNodeType]
+                const NodeIcon = meta?.Icon ?? Box
                 const isError = event.type === 'node.error'
                 const data = event.data ?? {}
                 const audioBase64 = data['audio'] ?? data['tts_audio'] ?? data['voice_clone_audio']
@@ -257,10 +253,7 @@ export function NodeExecutionDetails({ staticEvents }: NodeExecutionDetailsProps
                                         color: meta?.color ?? '#9CA3AF',
                                     }}
                                 >
-                                    <Icon
-                                        icon={meta?.icon ?? 'lucide:box'}
-                                        className="h-3 w-3"
-                                    />
+                                    <NodeIcon aria-hidden className="h-3 w-3" />
                                 </div>
                                 <span className="text-xs font-medium text-white light:text-brand-main-50">
                                     {event.nodeLabel || event.nodeType}

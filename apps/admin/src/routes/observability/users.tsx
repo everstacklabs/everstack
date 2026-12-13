@@ -1,3 +1,4 @@
+import { Search as SearchIcon, Users as UsersIcon } from 'lucide-react'
 import { RelativeTime } from '@everstack/admin-core'
 import { ListError } from '@/components/layout/shell/list-error'
 import { useMemo } from 'react'
@@ -135,14 +136,14 @@ function UsersPage() {
                 <ListError title="Couldn't load users" error={error} onRetry={refetch} />
             ) : users.length === 0 && search.q ? (
                 <ListEmpty
-                    icon="lucide:search"
+                    icon={SearchIcon}
                     title="No users match"
                     action={<Button variant="outline" onClick={() => update({ q: undefined })}>Clear search</Button>}
                 >
                     No user ID in this window contains your search.
                 </ListEmpty>
             ) : users.length === 0 ? (
-                <ListEmpty icon="lucide:users" title="No users in this window">
+                <ListEmpty icon={UsersIcon} title="No users in this window">
                     Users appear when traces carry a user_id. Send traces with user IDs to track usage per user, or widen
                     the window.
                 </ListEmpty>

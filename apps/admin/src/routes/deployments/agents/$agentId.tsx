@@ -24,14 +24,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { getSandboxInstance } from '@/server/sandbox'
 import { useSession } from '@/hooks/auth/use-auth'
-import {
-  AlertTriangle,
-  Moon,
-  RefreshCw,
-  Terminal,
-  Box,
-  Workflow,
-} from 'lucide-react'
+import { AlertTriangle, Moon, RefreshCw, Terminal, Box, Workflow, TriangleAlert } from 'lucide-react'
 import { useSidePanelStore } from '@/stores/side-panel-store'
 import { Button } from '@everstack/ui/components'
 import { Spinner, StateWord } from '@/components/deployments/sandbox/status-line'
@@ -339,7 +332,7 @@ function AgentDetailLayout() {
     const notFound = !error || /not.?found/i.test(error.message)
     return (
       <ListEmpty
-        icon="lucide:triangle-alert"
+        icon={TriangleAlert}
         title={notFound ? 'Agent not found' : 'Could not load this agent'}
         action={
           <Link to="/deployments/agents" className="text-sm text-brand-main-100 underline decoration-dashed decoration-[var(--es-edge-strong)] underline-offset-4 hover:text-brand-main-50">

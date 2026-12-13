@@ -1,14 +1,15 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty';
 import { RowMenu } from '@/components/layout/shell/row-menu';
 import { TABLE_HEADER_BAND, TABLE_HEADER_CELL } from './table-styles';
 import { cn } from '@/lib/utils';
 import { replayMask } from '@/lib/replay-privacy';
 import { ArrowUpDown, ArrowUp, ArrowDown, ui } from '@everstack/ui';
-import { Check, Copy, Eye, GripVertical } from 'lucide-react';
+import { Check, Copy, Eye, GripVertical, Inbox, SearchX } from 'lucide-react';
 import { toast } from '@everstack/ui/components';
 import { copyToClipboard } from '@everstack/utils/functions/clipboard';
 const { Checkbox, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipProvider, DropdownMenuItem } = ui;
 import type { ReactNode } from 'react';
-import { memo, useState, useRef, useEffect, useCallback, useMemo } from 'react';
+import { memo, useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 
 export type SortDirection = 'asc' | 'desc' | null;
@@ -25,6 +26,8 @@ type ColumnValue = unknown;
 export interface ColumnConfig<T = any> {
     id: string;
     header: string;
+    /** Lead a narrow record with this column, ahead of its labelled fields. */
+    mobilePrimary?: boolean;
     width?: string | number;
     defaultWidth?: string | number;
     minWidth?: number;
@@ -277,6 +280,8 @@ function DataCellInner<T>({
     enableCellTooltips,
     enableOverflowTooltips,
     forceLeftAlign,
+    stacked = false,
+    primary = false,
 }: {
     row: T;
     column: ColumnConfig<T>;
@@ -284,6 +289,8 @@ function DataCellInner<T>({
     enableCellTooltips: boolean;
     enableOverflowTooltips: boolean;
     forceLeftAlign: boolean;
+    stacked?: boolean;
+    primary?: boolean;
 }) {
     const value = getCellValue(row, column);
     const content = column.render ? column.render(row) : stringifyValue(value);
@@ -350,7 +357,7 @@ function DataCellInner<T>({
             ? stringifyValue(value)
             : undefined;
     const showTools = !!preview || !!copyText;
-    const truncate = column.truncate !== false;
+    const truncate = !stacked && column.truncate !== false;
 
     const handleCopy = async (e: React.MouseEvent<HTMLButtonElement>) => {
         e.stopPropagation();
@@ -386,6 +393,9 @@ function DataCellInner<T>({
             {...replayMask}
             className={cn(
                 'min-w-0 max-w-full',
+                // Table cells often include an inline truncate span. On a
+                // narrow record let identifiers break at the column edge.
+                stacked && 'w-full wrap-anywhere [&>.truncate]:whitespace-normal [&>.truncate]:wrap-anywhere',
                 truncate ? 'w-fit truncate' : 'whitespace-normal break-words',
                 kindClass(column.kind),
             )}
@@ -413,20 +423,31 @@ function DataCellInner<T>({
         </div>
     );
 
+    if (stacked && (content === null || content === undefined || content === false || content === '')) return null;
+    const labelled = stacked && !primary && column.header && column.id !== 'actions';
     return (
         <div
+            data-record-field={stacked ? column.id : undefined}
             className={cn(
-                'group/cell flex min-w-0 items-center gap-2 overflow-hidden text-sm text-brand-main-50 light:text-black/90',
-                density === 'compact' ? 'px-3 py-1.5' : density === 'stream' ? 'px-4 py-2' : 'px-4 py-1.5',
-                column.id === 'actions' && 'pl-2 pr-4',
+                'group/cell flex min-w-0 items-center gap-2 text-sm text-brand-main-50 light:text-black/90',
+                !stacked && 'overflow-hidden',
+                !stacked && (density === 'compact' ? 'px-3 py-1.5' : density === 'stream' ? 'px-4 py-2' : 'px-4 py-1.5'),
+                !stacked && column.id === 'actions' && 'pl-2 pr-4',
                 forceLeftAlign ? alignClass('left') : alignClass(column.align),
                 column.className,
+                stacked && 'max-w-full px-0 py-0 wrap-anywhere',
+                primary && 'flex-1 font-medium',
             )}
         >
+            {labelled && (
+                <span className="w-[32%] max-w-32 shrink-0 self-start pt-0.5 text-xs leading-4 text-brand-main-400 wrap-anywhere">
+                    {column.header}
+                </span>
+            )}
             {body}
 
             {showTools && (
-                <div className="ml-auto flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/cell:opacity-100 focus-within:opacity-100">
+                <div className={cn('ml-auto flex shrink-0 items-center gap-0.5', !stacked && 'opacity-0 transition-opacity group-hover/cell:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100')}>
                     {preview && (
                         <Popover>
                             <PopoverTrigger asChild>
@@ -444,7 +465,7 @@ function DataCellInner<T>({
                                 align="end"
                                 side="bottom"
                                 sideOffset={6}
-                                className="max-h-96 w-96 overflow-auto border-brand-main-600 bg-brand-main-900 p-3 text-xs text-white/80 shadow-xl light:text-black/80"
+                                className="max-h-96 w-96 max-w-[calc(100vw-2rem)] overflow-auto border-brand-main-600 bg-brand-main-900 p-3 text-xs text-white/80 shadow-xl light:text-black/80"
                                 onClick={(e) => e.stopPropagation()}
                             >
                                 {preview}
@@ -476,7 +497,7 @@ export function ResponsiveTable<T = any>({
     data,
     onRowClick,
     isLoading = false,
-    emptyMessage = 'No data found.',
+    emptyMessage = <ListEmpty icon={Inbox} title="No data" />,
     minTableWidth = '1600px',
     rowClassName = '',
     renderRow,
@@ -570,8 +591,8 @@ export function ResponsiveTable<T = any>({
         persistOrder(storageTableId, reconcileColumnOrder(columns, columnOrder));
     }, [columnOrder, columns, enableColumnReorder, storageTableId]);
 
-    // Track container width
-    useEffect(() => {
+    // Sheets and split panes can be much narrower than the viewport.
+    useLayoutEffect(() => {
         const el = viewport;
         if (!el) return;
 
@@ -582,13 +603,54 @@ export function ResponsiveTable<T = any>({
         return () => ro.disconnect();
     }, [viewport]);
 
-    // Set up virtualizer for row virtualization
+    const orderedColumns = useMemo(
+        () => enableColumnReorder ? orderColumns(columns, columnOrder) : columns,
+        [columns, columnOrder, enableColumnReorder],
+    );
+
+    // Build all columns (selection + data + actions)
+    const allColumns = useMemo(
+        () => [
+            ...(enableSelection
+                ? [{ id: '__selection', header: '', width: 40, minWidth: 40, maxWidth: 40, sizing: 'fixed' as const, resizable: false }]
+                : []),
+            ...orderedColumns,
+            ...(rowActions?.length
+                ? [{ id: '__actions', header: '', width: 56, minWidth: 56, maxWidth: 56, sizing: 'fixed' as const, resizable: false }]
+                : []),
+        ],
+        [orderedColumns, enableSelection, rowActions?.length],
+    );
+
+    // Use the same constraints when deciding whether the grid fits and
+    // when rendering it. A flexible column can shrink to its minimum, but
+    // fixed or manually resized columns must retain their pixel widths.
+    const tracks = allColumns.map((col) => {
+        const width = getColumnWidthPx(col, columnWidths);
+        const flexible = !getMaxWidth(col) && !manuallyResizedColumns.has(col.id);
+        const minimum = flexible ? getMinWidth(col) : width;
+        const grow = (col as ColumnConfig<T>).grow ?? (col.sizing === 'fluid' ? 2 : 1);
+        return { width, minimum, grow, flexible };
+    });
+    const calculatedTableWidth = tracks.reduce((sum, track) => sum + track.width, 0);
+    const minimumTableWidth = tracks.reduce((sum, track) => sum + track.minimum, 0);
+    const shouldStretchToFill = calculatedTableWidth > 0 && minimumTableWidth <= containerWidth;
+    // Prefer records on tablets when the default layout would be cramped.
+    const stacked = !renderRow && containerWidth > 0 &&
+        (containerWidth < 688 || (containerWidth < 1024 && calculatedTableWidth > containerWidth));
+    // A record can wrap or expand. Use actual measured heights on narrow
+    // surfaces and keep the desktop stream's fixed-height fast path.
     const rowVirtualizer = useVirtualizer({
         count: enableVirtualization ? data.length : 0,
         getScrollElement: () => viewportRef.current,
+        estimateSize: () => stacked ? 60 + Math.min(columns.length, 5) * 30 : estimatedRowHeight,
         overscan: 5,
         enabled: enableVirtualization,
     });
+
+    useLayoutEffect(() => {
+        if (enableVirtualization) rowVirtualizer.measure();
+    }, [stacked, enableVirtualization, rowVirtualizer]);
 
     // Scroll to selected row when it changes
     useEffect(() => {
@@ -626,25 +688,6 @@ export function ResponsiveTable<T = any>({
         }
     }, [rowVirtualizer.getVirtualItems(), data.length, enableVirtualization, onScrollNearEnd]);
 
-
-    const orderedColumns = useMemo(
-        () => enableColumnReorder ? orderColumns(columns, columnOrder) : columns,
-        [columns, columnOrder, enableColumnReorder],
-    );
-
-    // Build all columns (selection + data + actions)
-    const allColumns = useMemo(
-        () => [
-            ...(enableSelection
-                ? [{ id: '__selection', header: '', width: 40, minWidth: 40, maxWidth: 40, sizing: 'fixed' as const, resizable: false }]
-                : []),
-            ...orderedColumns,
-            ...(rowActions?.length
-                ? [{ id: '__actions', header: '', width: 56, minWidth: 56, maxWidth: 56, sizing: 'fixed' as const, resizable: false }]
-                : []),
-        ],
-        [orderedColumns, enableSelection, rowActions?.length],
-    );
     const showSummaryRow = orderedColumns.some((column) => !!column.summary);
     const columnSummaries = useMemo(() => {
         const summaries = new Map<string, ReactNode | string | number | false | null | undefined>();
@@ -655,38 +698,12 @@ export function ResponsiveTable<T = any>({
         return summaries;
     }, [data, orderedColumns, showSummaryRow]);
 
-
-    const autoColumns = allColumns.filter(col => !manuallyResizedColumns.has(col.id));
-    const autoColumnsTotal = autoColumns.reduce((sum, col) => sum + getColumnWidthPx(col, columnWidths), 0);
-
-    const shouldStretchToFill = totalDesired > 0 && containerWidth > 0 && totalDesired < containerWidth;
-
-    // Generate grid template - use flexible units when stretching to fill
-    const gridTemplate = allColumns.map((col) => {
-        const minWidth = getMinWidth(col);
-        const maxWidth = getMaxWidth(col);
-
-        // If column has fixed max width (like actions), keep it fixed
-        if ((col as ColumnConfig<T>).sizing === 'fixed' || (maxWidth && maxWidth === widthPx)) {
-            return `${widthPx}px`;
-        }
-
-        // Manually resized columns keep their pixel width
-        if (manuallyResizedColumns.has(col.id)) {
-            return `${widthPx}px`;
-        }
-
-        // Use minmax with 1fr to allow columns to grow when stretching
-        if (shouldStretchToFill && !maxWidth) {
-            const grow = (col as ColumnConfig<T>).grow ?? ((col as ColumnConfig<T>).sizing === 'fluid' ? 2 : 1);
-            return `minmax(${minWidth}px, ${grow}fr)`;
-        }
-
-        return `${widthPx}px`;
-    }).join(' ');
+    const gridTemplate = tracks.map(({ width, minimum, grow, flexible }) =>
+        shouldStretchToFill && flexible ? `minmax(${minimum}px, ${grow}fr)` : `${width}px`
+    ).join(' ');
 
     // Sorting
-    const handleSort = useCallback((columnId: string) => {
+    const handleSort = useCallback((columnId: string, direction?: SortDirection) => {
         const column = columns.find(col => col.id === columnId);
         if (!column?.sortable && columnId !== 'time') return;
 
@@ -697,6 +714,7 @@ export function ResponsiveTable<T = any>({
         if (currentDir === 'asc') newDirection = 'desc';
         else if (currentDir === 'desc') newDirection = null;
 
+        if (direction !== undefined) newDirection = direction;
         setInternalSortColumn(newDirection ? columnId : undefined);
         setInternalSortDirection(newDirection);
         onSortChange?.(columnId, newDirection);
@@ -863,23 +881,350 @@ export function ResponsiveTable<T = any>({
     const isAllSelected = data.length > 0 && selectedRows.size === data.length;
     const isSomeSelected = selectedRows.size > 0 && selectedRows.size < data.length;
 
-    // Calculate explicit table width to ensure header and body are perfectly aligned
-    const calculatedTableWidth = allColumns.reduce((sum, col) => {
-        return sum + getColumnWidthPx(col, columnWidths);
-    }, 0);
-
+    const wrapperStyle: React.CSSProperties = stacked || shouldStretchToFill
+        ? { width: '100%' }
+        : { width: `${calculatedTableWidth}px`, minWidth: minTableWidth };
 
     // Ensure grid has explicit width for perfect alignment
     const gridStyle: React.CSSProperties = {
         gridTemplateColumns: gridTemplate,
         width: shouldStretchToFill ? '100%' : `${calculatedTableWidth}px`,
     };
-    const stateMessage = data.length === 0 ? (isLoading ? loadingState : emptyMessage) : null;
+    const stateMessage = data.length === 0 && isLoading ? loadingState : null;
 
     if (data.length === 0 && !isLoading) {
-        return <div className="h-full w-full overflow-auto" aria-live="polite">{emptyMessage}</div>;
+        return (
+            <div className="h-full w-full min-w-0 overflow-auto" aria-live="polite">
+                {typeof emptyMessage === 'string' ? (
+                    <ListEmpty icon={SearchX} title={emptyMessage.replace(/\.$/, '')}>
+                        Try a different search or change the filters.
+                    </ListEmpty>
+                ) : emptyMessage}
+            </div>
+        );
     }
 
+    // Keep a single row renderer so keyboard, actions, selection and the
+    // virtualized stream all use the same records in both layouts.
+    const primary = stacked
+        ? orderedColumns.find(column => column.mobilePrimary)
+            ?? orderedColumns.find(column => column.sizing === 'fluid' && column.header)
+            ?? orderedColumns.find(column => column.header)
+        : undefined;
+    const sortable = stacked && onSortChange
+        ? orderedColumns.filter(column => column.header && (column.sortable || column.id === 'time'))
+        : [];
+
+    const action = stacked ? orderedColumns.find(column => column.id === 'actions') : undefined;
+    const inlineMenu = action && primary && !rowActions?.length && typeof action.width === 'number' && action.width <= 80;
+    const fields = stacked ? orderedColumns.filter(column => column !== primary && column !== action) : orderedColumns;
+    const renderRecord = (row: T, index: number, top?: number) => {
+        const key = rowKey ? rowKey(row) : index;
+        const isSelected = selectedRows.has(key);
+        const rowClass = typeof rowClassName === 'function' ? rowClassName(row) : rowClassName;
+        const checkbox = enableSelection && (
+            <div className={cn('flex items-center text-brand-main-50', !stacked && 'px-4')}>
+                <Checkbox
+                    aria-label={`Select row ${index + 1}`}
+                    checked={isSelected}
+                    onCheckedChange={() => handleSelectRow(key)}
+                    onClick={(e) => e.stopPropagation()}
+                />
+            </div>
+        );
+        const renderCell = (column: ColumnConfig<T>) => (
+            <DataCell
+                key={column.id}
+                row={row}
+                column={column}
+                density={density}
+                stacked={stacked}
+                primary={column === primary}
+                enableCellTooltips={!stacked && enableCellTooltips}
+                enableOverflowTooltips={enableOverflowTooltips}
+                forceLeftAlign={stacked || forceLeftAlign}
+            />
+        );
+        const menu = rowActions && rowActions.length > 0 && (
+            <div className={cn(
+                'flex items-center justify-end text-sm text-brand-main-50',
+                !stacked && (density === 'compact' ? 'px-4 py-1.5' : 'px-4 py-2'),
+                !stacked && enableStickyActions && 'sticky right-0 z-10 bg-inherit',
+            )}>
+                <RowActionsMenu row={row} actions={rowActions} />
+            </div>
+        );
+        return (
+            <div
+                key={key}
+                data-index={index}
+                data-slot={stacked ? 'table-record' : undefined}
+                ref={el => {
+                    if (rowRefs) {
+                        if (el) rowRefs.current.set(key, el as unknown as HTMLTableRowElement);
+                        else rowRefs.current.delete(key);
+                    }
+                    if (stacked && enableVirtualization) rowVirtualizer.measureElement(el);
+                }}
+                className={cn(
+                    density === 'comfortable' && 'min-h-[49px]',
+                    'group/row grid border-b border-white/5 bg-[var(--es-raised-bg)] py-0 transition-colors light:border-black/5',
+                    onRowClick && 'cursor-pointer hover:bg-[color-mix(in_oklab,var(--color-brand-main-500)_30%,var(--es-raised-bg))]',
+                    isSelected && 'bg-[color-mix(in_oklab,var(--color-brand-main-50)_10%,var(--es-raised-bg))]',
+                    rowClass,
+                    stacked && 'group/record h-auto min-w-0 grid-cols-1 gap-y-2 border-[var(--es-edge)] px-4 py-3',
+                )}
+                style={{
+                    ...(stacked ? { width: '100%' } : gridStyle),
+                    ...(top !== undefined && {
+                        position: 'absolute', top: 0, left: 0,
+                        height: stacked ? undefined : estimatedRowHeight,
+                        transform: `translateY(${top}px)`,
+                    }),
+                }}
+                onClick={e => {
+                    if ((e.target as HTMLElement).closest('a,button,input,select,textarea,summary,[data-row-actions],[role="menuitem"]')) return;
+                    onRowClick?.(row);
+                }}
+            >
+                {stacked ? (
+                    <>
+                        {(checkbox || primary || menu) && (
+                            <div className="flex min-w-0 items-center gap-3">
+                                {checkbox}
+                                {primary && renderCell(primary)}
+                                {inlineMenu && <div className="shrink-0">{renderCell(action)}</div>}
+                                {menu}
+                            </div>
+                        )}
+                        {fields.slice(0, 5).map(renderCell)}
+                        {fields.length > 5 && (
+                            <details className="min-w-0">
+                                <summary className="cursor-pointer text-xs text-brand-main-300">More fields ({fields.length - 5})</summary>
+                                <div className="mt-2 grid min-w-0 grid-cols-1 gap-2">{fields.slice(5).map(renderCell)}</div>
+                            </details>
+                        )}
+                        {action && !inlineMenu && renderCell(action)}
+                    </>
+                ) : (
+                    <>
+                        {checkbox}
+                        {renderRow ? renderRow(row, orderedColumns) : orderedColumns.map(renderCell)}
+                        {menu}
+                    </>
+                )}
+            </div>
+        );
+    };
+
+    return (
+        <TooltipProvider>
+        <div className='w-full h-full min-h-0 flex flex-col overflow-hidden'>
+            <div className="relative min-h-0 flex-1 overflow-hidden">
+            {/* Scrollable container with sticky header */}
+            <div ref={attachViewport} className='h-full overflow-auto scrollbar-macos [scrollbar-color:var(--es-scroll-thumb)_transparent]'>
+                <div style={wrapperStyle}>
+                    {stacked ? (
+                        <>
+                            {(enableSelection || sortable.length > 0) && (
+                                <div className="sticky top-0 z-10 flex min-w-0 items-center gap-3 border-b border-[var(--es-edge)] bg-[var(--es-raised-bg)] px-4 py-2 text-xs text-brand-main-200">
+                                    {enableSelection && (
+                                        <label className="flex shrink-0 items-center gap-2">
+                                            <Checkbox checked={isSomeSelected ? 'indeterminate' : isAllSelected} onCheckedChange={handleSelectAll} />
+                                            Select all
+                                        </label>
+                                    )}
+                                    {sortable.length > 0 && (
+                                        <select
+                                            aria-label="Sort rows"
+                                            value={effectiveSortColumn && effectiveSortDirection ? `${effectiveSortDirection}:${effectiveSortColumn}` : ''}
+                                            className="ml-auto h-8 min-w-0 rounded-md bg-[var(--es-control-bg)] px-2"
+                                            onChange={e => {
+                                                const [direction, ...id] = e.target.value.split(':');
+                                                if (direction === 'asc' || direction === 'desc') handleSort(id.join(':'), direction);
+                                                else if (effectiveSortColumn) handleSort(effectiveSortColumn, null);
+                                            }}
+                                        >
+                                            <option value="">Default order</option>
+                                            {sortable.flatMap(col => [
+                                                <option key={`asc:${col.id}`} value={`asc:${col.id}`}>{col.header} ↑</option>,
+                                                <option key={`desc:${col.id}`} value={`desc:${col.id}`}>{col.header} ↓</option>,
+                                            ])}
+                                        </select>
+                                    )}
+                                </div>
+                            )}
+                            {showSummaryRow && (
+                                <div className="flex flex-wrap gap-x-4 gap-y-1 border-b border-[var(--es-edge)] px-4 py-2 text-xs text-brand-main-300">
+                                    {orderedColumns.map(column => {
+                                        const value = columnSummaries.get(column.id);
+                                        return value != null && value !== false && <div key={column.id}>{column.header} {value}</div>;
+                                    })}
+                                </div>
+                            )}
+                        </>
+                    ) : (
+                        <div ref={headerRef} className="sticky top-0 z-10 bg-brand-main-950">
+                            <div className={cn('grid', TABLE_HEADER_BAND)} style={gridStyle}>
+                                {allColumns.map((column) => {
+                                    const isSpecialCol = column.id === '__selection' || column.id === '__actions';
+                                    const isSorted = effectiveSortColumn === column.id;
+                                    const isSortable = !isSpecialCol && ((column as ColumnConfig<T>).sortable || column.id === 'time');
+                                    const isReorderable = isColumnReorderable(column);
+                                    const isDragging = draggingColumn === column.id;
+                                    const isDropTarget = dragOverColumn === column.id;
+                                    const headerLabel = (
+                                        <span className="truncate">{column.header}</span>
+                                    );
+
+                                    return (
+                                        <div
+                                            key={column.id}
+                                            data-column-id={column.id}
+                                            className={cn(
+                                                'group/header relative', TABLE_HEADER_CELL,
+                                                isSortable && 'cursor-pointer hover:bg-brand-main-900',
+                                                isDragging && 'opacity-45',
+                                                isDropTarget && 'bg-[var(--es-hover)] ring-1 ring-inset ring-[var(--es-edge-strong)]',
+                                                column.id === '__selection' && 'border-r-0',
+                                                column.id === '__actions' && enableStickyActions && 'sticky right-0 z-20 border-l border-brand-main-600 shadow-[-10px_0_18px_-16px_rgba(0,0,0,0.8)]',
+                                            )}
+                                            onClick={() => isSortable && handleSort(column.id)}
+                                            onDragOver={(e) => isReorderable && handleColumnDragOver(e, column.id)}
+                                            onDragLeave={() => dragOverColumn === column.id && setDragOverColumn(null)}
+                                            onDrop={(e) => isReorderable && handleColumnDrop(e, column.id)}
+                                        >
+                                            {column.id === '__selection' ? (
+                                                <Checkbox
+                                                    checked={isSomeSelected ? "indeterminate" : isAllSelected}
+                                                    onCheckedChange={handleSelectAll}
+                                                    onClick={(e) => e.stopPropagation()}
+
+                                                />
+                                            ) : column.id === '__actions' ? null : (
+                                                <div className="flex items-center gap-2 flex-1 min-w-0 overflow-hidden">
+                                                    {(column as ColumnConfig<T>).headerTooltip ? (
+                                                        <Tooltip content={(column as ColumnConfig<T>).headerTooltip}>
+                                                            {headerLabel}
+                                                        </Tooltip>
+                                                    ) : headerLabel}
+                                                    {isSortable && (
+                                                        <span className="shrink-0">
+                                                            {isSorted ? (
+                                                                effectiveSortDirection === 'asc' ?
+                                                                    <ArrowUp className="w-3 h-3 opacity-50" /> :
+                                                                    <ArrowDown className="w-3 h-3 opacity-50" />
+                                                            ) : (
+                                                                <ArrowUpDown className="w-3 h-3 opacity-50" />
+                                                            )}
+                                                        </span>
+                                                    )}
+                                                    {isReorderable && (
+                                                        <span
+                                                            draggable
+                                                            title="Drag to reorder column"
+                                                            className="ml-auto shrink-0 cursor-grab rounded p-0.5 text-white/25 opacity-0 transition-colors hover:bg-brand-main-700 hover:text-white/70 active:cursor-grabbing group-hover/header:opacity-100 light:text-black/25 light:hover:text-black/70"
+                                                            onClick={(e) => e.stopPropagation()}
+                                                            onMouseDown={(e) => e.stopPropagation()}
+                                                            onDragStart={(e) => handleColumnDragStart(e, column.id)}
+                                                            onDragEnd={handleColumnDragEnd}
+                                                        >
+                                                            <GripVertical className="size-3.5" />
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            )}
+
+                                            {/* Resize handle */}
+                                            {!isSpecialCol && enableResizing && (column as ColumnConfig<T>).resizable !== false && (
+                                                <div
+                                                    className={cn(
+                                                        'group absolute bottom-1 right-0 top-1 z-10 w-2 -mr-1 cursor-col-resize rounded-sm border-l border-transparent transition-colors',
+                                                        'hover:border-[var(--es-edge-strong)] hover:bg-[var(--es-hover)]',
+                                                        resizingColumn === column.id && 'border-[var(--es-edge-strong)] bg-[var(--es-press)]',
+                                                    )}
+                                                    onMouseDown={(e) => handleResizeStart(e, column.id)}
+                                                    onDoubleClick={(e) => handleResizeReset(e, column.id)}
+                                                >
+                                                    <div className={cn(
+                                                        'absolute inset-y-0 right-0.5 w-px rounded-full bg-brand-main-600/80 transition-colors',
+                                                        'group-hover:bg-brand-main-300',
+                                                        resizingColumn === column.id && 'bg-brand-main-50',
+                                                    )} />
+                                                </div>
+                                            )}
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                            {showSummaryRow && (
+                                <div className="grid border-b border-brand-main-700/70 bg-brand-main-900/80 shadow-[0_10px_22px_-22px_rgba(0,0,0,0.9)] light:bg-white/95" style={gridStyle}>
+                                    {allColumns.map((column) => {
+                                        const isSpecialCol = column.id === '__selection' || column.id === '__actions';
+                                        const typedColumn = column as ColumnConfig<T>;
+                                        const summary = !isSpecialCol ? columnSummaries.get(column.id) : null;
+
+                                        return (
+                                            <div
+                                                key={`${column.id}:summary`}
+                                                className={cn(
+                                                    'flex min-h-9 min-w-0 items-center overflow-hidden border-r border-brand-main-700/60 px-4 py-1.5 text-xs text-white/45 light:text-black/45',
+                                                    column.id === '__actions' && enableStickyActions && 'sticky right-0 z-20 border-l border-brand-main-600 bg-brand-main-900/95 shadow-[-10px_0_18px_-16px_rgba(0,0,0,0.8)] light:bg-white/95',
+                                                    !summary && 'text-white/20 light:text-black/20',
+                                                    forceLeftAlign ? alignClass('left') : alignClass(typedColumn.align),
+                                                )}
+                                            >
+                                                {summary ? (
+                                                    <div className="min-w-0 truncate">{summary}</div>
+                                                ) : null}
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            )}
+                        </div>
+                    )}
+
+                    {stateMessage ? null : (
+                        <>
+                            {enableVirtualization ? (
+                                <div className="relative w-full" style={{ height: rowVirtualizer.getTotalSize() }}>
+                                    {rowVirtualizer.getVirtualItems().map(item => renderRecord(data[item.index], item.index, item.start))}
+                                </div>
+                            ) : data.map((row, index) => renderRecord(row, index))}
+                            {isLoadingMore && data.length > 0 && (
+                                <div className="w-full py-4 flex items-center justify-center border-t border-white/5 light:border-black/5">
+                                    <div className="flex items-center gap-2 text-white/70 text-sm light:text-black/70">
+                                        <div className="w-4 h-4 border-2 border-white/30 border-t-white/70 rounded-full animate-spin light:border-black/30" />
+                                        <span>Loading more...</span>
+                                    </div>
+                                </div>
+                            )}
+                        </>
+                    )}
+                </div>
+            </div>
+            {stateMessage ? (
+                <div
+                    className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center px-4 text-white/70 light:text-black/70"
+                    aria-live="polite"
+                >
+                    <div className="pointer-events-auto max-w-full">
+                        {stateMessage}
+                    </div>
+                </div>
+            ) : null}
+            </div>
+            {!stacked && data.length > 0 && !shouldStretchToFill && containerWidth > 0 && (
+                <div className="flex h-8 shrink-0 items-center justify-end gap-2 px-4 text-xs text-brand-main-400 es-rule-t">
+                    <span>Scroll horizontally for more</span>
+                    <button type="button" aria-label="Scroll table left" className="rounded p-1 hover:bg-[var(--es-hover)]" onClick={() => viewportRef.current?.scrollBy({ left: -240, behavior: 'smooth' })}>←</button>
+                    <button type="button" aria-label="Scroll table right" className="rounded p-1 hover:bg-[var(--es-hover)]" onClick={() => viewportRef.current?.scrollBy({ left: 240, behavior: 'smooth' })}>→</button>
+                </div>
+            )}
+        </div>
+        </TooltipProvider>
+    );
 }
 
 // Use the same trigger and menu surface as the Agents list.

@@ -1,3 +1,4 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { Button, toast } from '@everstack/ui/components'
@@ -21,7 +22,7 @@ const { Input, Textarea } = ui
 export function CreateAnnotationQueuePage() {
   const navigate = useNavigate()
   const createMutation = useCreateQueue()
-  const { data: scoreConfigs } = useScoreConfigs()
+  const { data: scoreConfigs, isLoading: loadingScorers, isError: scorersFailed } = useScoreConfigs()
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const [selectedScoreConfigIds, setSelectedScoreConfigIds] = useState<
@@ -129,10 +130,14 @@ export function CreateAnnotationQueuePage() {
               <div
                 className={`${evaluationPanelClass} max-h-56 space-y-1 overflow-y-auto p-3`}
               >
-                {!scoreConfigs || scoreConfigs.length === 0 ? (
-                  <p className="text-sm text-brand-main-400">
-                    No score configs available.
-                  </p>
+                {loadingScorers ? (
+                  <p role="status" className="p-3 text-sm text-brand-main-400">Loading scorers…</p>
+                ) : scorersFailed ? (
+                  <p role="alert" className="p-3 text-sm text-danger">Could not load scorers.</p>
+                ) : !scoreConfigs?.length ? (
+                  <ListEmpty compact icon={ClipboardCheck} title="No scorers">
+                    Create a scorer to review items in this queue.
+                  </ListEmpty>
                 ) : (
                   scoreConfigs.map((scoreConfig: any) => (
                     <label

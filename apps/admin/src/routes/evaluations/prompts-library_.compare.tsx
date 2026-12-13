@@ -3,7 +3,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { z } from 'zod'
 import { ui } from '@everstack/ui'
 import { SkelBlock, SkelRows } from '@everstack/ui/rows'
-import { ArrowLeftRight } from 'lucide-react'
+import { ArrowLeftRight, GitCompare, GitBranch } from 'lucide-react'
 import { cn } from '@everstack/utils/functions/cn'
 import { FeatureKey } from '@/config/features'
 import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
@@ -132,7 +132,7 @@ function PromptCompareContent() {
             </div>
 
             {!both ? (
-                <ListEmpty icon="lucide:git-compare" title="Pick a prompt version on each side">
+                <ListEmpty icon={GitCompare} title="Pick a prompt version on each side">
                     See the messages side by side with a word diff, and how the config changed.
                 </ListEmpty>
             ) : !leftVersions || !rightVersions ? (
@@ -148,7 +148,7 @@ function PromptCompareContent() {
                     </Section>
                 </div>
             ) : !left || !right ? (
-                <ListEmpty icon="lucide:git-branch" title="One side has no versions yet">
+                <ListEmpty icon={GitBranch} title="One side has no versions yet">
                     Pick a prompt that has at least one version on each side.
                 </ListEmpty>
             ) : (

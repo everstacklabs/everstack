@@ -8,7 +8,17 @@ import { useMemo, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { ui } from '@everstack/ui'
 import { SkelBlock, SkelLine } from '@everstack/ui/rows'
-import { ArrowUpRight, Bot, ChevronRight, Link2, Plus, Search, Trash2, Unlink } from 'lucide-react'
+import {
+  ArrowUpRight,
+  Bot,
+  ChevronRight,
+  Link2,
+  Plus,
+  Search,
+  Trash2,
+  Unlink,
+  Library,
+} from 'lucide-react'
 import { cn } from '@everstack/utils/functions/cn'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 import { OverflowMenu } from '@/components/layout/shell/toolbar-controls'
@@ -98,7 +108,7 @@ export function CollectionPage({ collectionName }: { collectionName: string }) {
     } else if (collection.error instanceof MemoryServiceError && collection.error.status === 404) {
         body = (
             <ListEmpty
-                icon="lucide:library"
+                icon={Library}
                 title="Collection not found"
                 action={
                     <Button variant="outline" onClick={() => navigate({ to: '/deployments/memory' })}>
@@ -375,22 +385,24 @@ function AskResult({ ask, onRetry, scoped }: { ask: Ask; onRetry: () => void; sc
         )
     }
     const v = previewVerdict(ask.passages)
+    if (v.count === 0) {
+        return (
+            <ListEmpty compact icon={Search} title="No matching passages">
+                Try a different question or add more documents to this collection.
+                {ask.skipped.length > 0 && <span className="block text-warning" {...replayMask}>{joinNames(ask.skipped)} could not be searched.</span>}
+            </ListEmpty>
+        )
+    }
     return (
         <div>
             <p className="border-b border-[var(--es-edge)] px-4 py-2.5 text-xs text-brand-main-200">
-                {v.count === 0 ? (
-                    <strong className="font-medium text-brand-main-50">No passages came back.</strong>
-                ) : (
+                <strong className="font-medium text-brand-main-50">{plural(v.count, 'matching passage')}.</strong> The highest score is{' '}
+                {formatScore(v.best)}.
+                {v.weak > 0 && (
                     <>
-                        <strong className="font-medium text-brand-main-50">{plural(v.count, 'matching passage')}.</strong> The highest score is{' '}
-                        {formatScore(v.best)}.
-                        {v.weak > 0 && (
-                            <>
-                                {' '}
-                                {v.weak === 1 ? '1 is weak' : `${v.weak} are weak`} (under {WEAK_SCORE.toFixed(2)}).
-                                {' '}Agents get weak passages too: automatic retrieval has no minimum score.
-                            </>
-                        )}
+                        {' '}
+                        {v.weak === 1 ? '1 is weak' : `${v.weak} are weak`} (under {WEAK_SCORE.toFixed(2)}).
+                        {' '}Agents get weak passages too: automatic retrieval has no minimum score.
                     </>
                 )}
                 {ask.skipped.length > 0 && (
@@ -557,7 +569,9 @@ function LinkedSection({
                     <SkelLine className="w-24" />
                 </div>
             ) : linkedBy.length === 0 ? (
-                <p className="mt-2 text-xs text-brand-main-400">No agent this console can see reads it.</p>
+                <ListEmpty compact icon={Bot} title="No linked agents">
+                  No agents visible to you read this collection.
+                </ListEmpty>
             ) : (
                 <ul className="mt-1">
                     {linkedBy.map((a) => (

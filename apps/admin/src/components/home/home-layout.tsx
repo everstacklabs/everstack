@@ -93,15 +93,6 @@ export function HomeRowsLoading({ rows = 4 }: { rows?: number }) {
   )
 }
 
-/** A card with nothing in it: one quiet line, the height of a row. */
-export function HomeEmpty({ children }: { children: ReactNode }) {
-  return (
-    <p className="flex min-h-9 items-center px-2.5 text-xs text-brand-main-400">
-      {children}
-    </p>
-  )
-}
-
 /**
  * The composer's send button: primary once there is something to send.
  * `busy` covers both sending and the assistant still resolving.

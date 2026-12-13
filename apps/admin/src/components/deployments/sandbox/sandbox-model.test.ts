@@ -46,7 +46,7 @@ const NOW = Date.parse('2026-12-05T12:00:00Z')
 describe('sandboxPhase', () => {
   it('maps the internal lifecycle vocabulary', () => {
     expect(sandboxPhase(row({ lifecycleState: 'running' }))).toBe('started')
-    expect(sandboxPhase(row({ lifecycleState: 'sleeping' }))).toBe('stopped')
+    expect(sandboxPhase(row({ lifecycleState: 'sleeping' }))).toBe('sleeping')
     expect(sandboxPhase(row({ lifecycleState: 'reviving' }))).toBe('starting')
     expect(sandboxPhase(row({ lifecycleState: 'terminated' }))).toBe('deleted')
     expect(sandboxPhase(row({ lifecycleState: 'failed' }))).toBe('error')
@@ -55,7 +55,18 @@ describe('sandboxPhase', () => {
   it('falls back to the public label, then to the legacy status', () => {
     expect(sandboxPhase(row({ status: 'unknown', state: 'archived' }))).toBe('archived')
     expect(sandboxPhase(row({ status: 'running' }))).toBe('started')
-    expect(sandboxPhase(row({ status: 'something-new' }))).toBe('stopped')
+    expect(sandboxPhase(row({ status: 'something-new' }))).toBe('unknown')
+  })
+
+  it('prefers observations, preserving legacy sleep hints only for completed stops', () => {
+    expect(sandboxPhase(row({ runtimeState: 'sleeping', state: 'stopped', lifecycleState: 'stopped' }))).toBe('sleeping')
+    expect(sandboxPhase(row({ runtimeState: 'stopped', desiredState: 'sleeping' }))).toBe('stopped')
+    expect(sandboxPhase(row({ lifecycleState: 'stopped', desiredState: 'sleeping' }))).toBe('sleeping')
+    expect(sandboxPhase(row({ lifecycleState: 'stopping', desiredState: 'sleeping' }))).toBe('stopping')
+    expect(sandboxPhase(row({ status: 'SANDBOX_STATUS_IDLE' }))).toBe('idle')
+    expect(sandboxPhase(row({ lifecycleState: 'running', status: 'idle' }))).toBe('idle')
+    expect(sandboxPhase(row({ status: 'unspecified', desiredState: 'sleeping' }))).toBe('unknown')
+    expect(sandboxPhase(row({ status: 'toString' }))).toBe('unknown')
   })
 
   it('labels every phase in plain words', () => {
@@ -184,15 +195,17 @@ describe('stopsWords', () => {
     expect(autoStopMinutes(row({ autoStopInterval: 0 }))).toBeUndefined()
   })
 
-  it('says an agent keeps it', () => {
+  it('honors the saved interval for persistent agents, including explicit zero', () => {
     const words = stopsWords(row({ lifecycleState: 'running', persistent: true, autoStopInterval: 15 }), NOW)
-    expect(words.text).toBe('kept by its agent')
-    expect(autoStopMinutes(row({ keepWarm: true, autoStopInterval: 15 }))).toBeUndefined()
+    expect(words.text).toBe('after 15 min idle')
+    expect(autoStopMinutes(row({ keepWarm: true, autoStopInterval: 15 }))).toBe(15)
+    expect(stopsWords(row({ persistent: true, autoStopInterval: 0, autoStopConfigured: true })).text).toBe('disabled')
+    expect(stopsWords(row({ persistent: true })).text).toBe('agent policy')
   })
 
   it('uses the stop and archive times only when the row has them', () => {
     expect(stopsWords(row({ lifecycleState: 'sleeping', stoppedAt: '2026-12-02T12:00:00Z' }), NOW).text).toBe(
-      'stopped 3 days ago',
+      'went to sleep 3 days ago',
     )
     expect(stopsWords(row({ lifecycleState: 'sleeping' }), NOW).text).toBe('')
     expect(stopsWords(row({ lifecycleState: 'archived', archivedAt: '2026-11-23T12:00:00Z' }), NOW).text).toBe(
@@ -276,7 +289,7 @@ describe('the list', () => {
 
   it('counts each group and leaves deleted sandboxes out of the total', () => {
     const counts = listCounts(rows)
-    expect(counts).toMatchObject({ started: 1, busy: 1, error: 1, stopped: 2, deleted: 1, total: 5 })
+    expect(counts).toMatchObject({ started: 1, busy: 1, error: 1, stopped: 1, archived: 1, deleted: 1, total: 5 })
     expect(counts.busyLabel).toBe('starting')
   })
 
@@ -287,7 +300,8 @@ describe('the list', () => {
   it('hides deleted sandboxes until they are asked for', () => {
     expect(listRows(rows).map((r) => r.id)).toEqual(['a', 'b', 'c', 'd', 'e'])
     expect(listRows(rows, { show: 'deleted' }).map((r) => r.id)).toEqual(['f'])
-    expect(listRows(rows, { show: 'stopped' }).map((r) => r.id)).toEqual(['d', 'e'])
+    expect(listRows(rows, { show: 'stopped' }).map((r) => r.id)).toEqual(['d'])
+    expect(listRows(rows, { show: 'archived' }).map((r) => r.id)).toEqual(['e'])
   })
 
   it('searches the name, the short code and the words a caller adds', () => {

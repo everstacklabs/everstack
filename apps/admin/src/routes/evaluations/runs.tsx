@@ -19,6 +19,8 @@ import {
   Trash2,
   Flag,
   TrendingDown,
+  FlaskConical,
+  Search as SearchIcon,
 } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import { usePermissions } from '@/hooks/auth'
@@ -308,7 +310,7 @@ function EvalRunsPageContent() {
         <FeatureGatedError featureKey={FeatureKey.EVALUATIONS} featureName="Runs" error={error} onRetry={refetch} />
       ) : allRuns.length === 0 ? (
         <ListEmpty
-          icon="lucide:flask-conical"
+          icon={FlaskConical}
           title="No eval runs yet"
         >
           Run a dataset through a model or agent, grade the outputs with your scorers, and compare runs over time. Runs
@@ -325,7 +327,7 @@ function EvalRunsPageContent() {
         </ListEmpty>
       ) : filteredRuns.length === 0 ? (
         <ListEmpty
-          icon="lucide:search"
+          icon={SearchIcon}
           title="No runs match"
           action={
             <Button

@@ -133,6 +133,15 @@ export function ConsoleState({ instance, loading }: { instance: SandboxInstance 
     )
   }
   switch (sandboxPhase(instance)) {
+    case 'unknown':
+      return (
+        <Page>
+          <CenterState icon={<TriangleAlert aria-hidden className="size-6" />} title="Sandbox state unavailable" actions={<AllSandboxes />}>
+            Waiting for the gateway to report the current state.
+          </CenterState>
+        </Page>
+      )
+    case 'sleeping':
     case 'stopped':
       return <StoppedState instance={instance} />
     case 'error':
@@ -217,7 +226,9 @@ function StoppedState({ instance }: { instance: SandboxInstance }) {
   const billed = useSandboxBilled()
   const start = useReviveSandbox()
   const minutes = autoStopMinutes(instance)
-  const kept = keptByAgent(instance)
+  const sleeping = sandboxPhase(instance) === 'sleeping'
+  const verb = sleeping ? 'Wake' : 'Start'
+  const state = sleeping ? 'sleeping' : 'stopped'
   const stoppedAgo = timeAgo(instance.stoppedAt)
   const usedAgo = timeAgo(instance.lastUsedAt)
   const until = shortDate(instance.revivableUntil)
@@ -244,9 +255,7 @@ function StoppedState({ instance }: { instance: SandboxInstance }) {
       detail: <span className="font-mono" {...replayMask}>evs sandbox ssh {instance.name.trim()}</span>,
     })
   }
-  if (kept) {
-    rows.push({ label: 'Auto-stop', value: 'Kept by its agent', detail: 'it does not stop for being idle' })
-  } else if (minutes) {
+  if (minutes) {
     rows.push({
       label: 'Auto-stop',
       value: `After ${idleWords(minutes)} idle`,
@@ -260,6 +269,10 @@ function StoppedState({ instance }: { instance: SandboxInstance }) {
         </Link>
       ),
     })
+  } else if (instance.autoStopConfigured && instance.autoStopInterval === 0) {
+    rows.push({ label: 'Auto-stop', value: 'Disabled' })
+  } else if (keptByAgent(instance)) {
+    rows.push({ label: 'Auto-stop', value: 'Set by its agent' })
   }
 
   const machine = [words.image.name, words.size ?? specWords(words.spec)].filter(Boolean).join(' on ')
@@ -269,18 +282,18 @@ function StoppedState({ instance }: { instance: SandboxInstance }) {
       // The rules sit beside the steps on a wide page and above them on a narrow one.
       detail: machine ? <>{machine}, with the network rules <span className="lg:hidden">above</span><span className="max-lg:hidden">on the left</span></> : undefined,
     },
-    { title: 'Brings back /workspace', detail: 'exactly as it was when it stopped' },
-    { title: 'Opens a new shell on this page', detail: 'the shells from before the stop ended with it' },
+    { title: 'Brings back /workspace', detail: 'with the files you left there' },
+    { title: 'Opens a new shell on this page', detail: 'previous shell sessions have ended' },
   ]
   if (minutes) {
     steps.push({
-      title: `Stops again after ${idleWordsLong(minutes)} idle`,
+      title: `${sleeping ? 'Goes back to sleep' : 'Stops again'} after ${idleWordsLong(minutes)} idle`,
       detail: 'a shell, a command, a file change or a preview request each count as use',
     })
   }
 
   const lead = [
-    stoppedAgo ? `Stopped ${stoppedAgo}.` : '',
+    stoppedAgo ? `${sleeping ? 'Went to sleep' : 'Stopped'} ${stoppedAgo}.` : '',
     billed ? 'Nothing is running, so no compute is billed.' : 'Nothing is running.',
     'Its files are kept.',
   ]
@@ -289,11 +302,11 @@ function StoppedState({ instance }: { instance: SandboxInstance }) {
 
   return (
     <PrestartView
-      title={`${words.name} is stopped`}
+      title={`${words.name} is ${state}`}
       lead={lead}
-      rowsLabel="It will start as"
+      rowsLabel={sleeping ? "It will wake as" : "It will start as"}
       rows={rows}
-      stepsLabel="What Start does"
+      stepsLabel={`What ${verb} does`}
       steps={steps}
       action={
         <Button
@@ -301,13 +314,13 @@ function StoppedState({ instance }: { instance: SandboxInstance }) {
           onClick={() => start.mutate(instance.id, { onError: (error) => toast.error(error.message) })}
         >
           {start.isPending ? <Spinner /> : <Play aria-hidden className="size-3.5" />}
-          <span {...replayMask}>Start {words.name}</span>
+          <span {...replayMask}>{verb} {words.name}</span>
         </Button>
       }
-      note={until ? `Start is available until ${until}.` : undefined}
+      note={until ? `${verb} is available until ${until}.` : undefined}
       footer={
         <StatusLine label="Sandbox status">
-          <StateWord tone="idle">Stopped</StateWord>
+          <StateWord tone="idle">{sleeping ? 'Sleeping' : 'Stopped'}</StateWord>
           <Sep />
           <span>
             files in <span className="font-mono">/workspace</span> are kept
@@ -320,7 +333,7 @@ function StoppedState({ instance }: { instance: SandboxInstance }) {
           )}
           {billed && (
             <StatusRight>
-              <span>no compute billed while stopped</span>
+              <span>no compute billed while {state}</span>
             </StatusRight>
           )}
         </StatusLine>

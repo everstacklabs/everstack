@@ -1,9 +1,10 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { replayMask } from '@/lib/replay-privacy'
 import type { ReactNode } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { useLicenseStatus, useRefreshLicense, useLicenseInfo } from '@/hooks/license/use-license-status'
 import { Icon } from '@iconify/react'
-import { RefreshCw, ShieldCheck } from 'lucide-react'
+import { RefreshCw, ShieldCheck, Gauge } from 'lucide-react'
 import dayjs from 'dayjs'
 import relativeTime from 'dayjs/plugin/relativeTime'
 import { cn } from '@everstack/utils/functions/cn'
@@ -113,7 +114,7 @@ export function UsagePage() {
     const { license, usage, gateway } = data
     const lookups = usage.cache_hits + usage.cache_misses
     const hitRate = lookups > 0 ? (usage.cache_hits / lookups) * 100 : 0
-    const since = `Since ${dayjs(usage.last_reset).format('MMM D')}`
+    const since = usage.last_reset && dayjs(usage.last_reset).isValid() ? `Since ${dayjs(usage.last_reset).format('MMM D')}` : 'Since the last reset'
 
 
 }

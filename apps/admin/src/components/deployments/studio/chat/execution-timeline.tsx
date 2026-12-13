@@ -1,3 +1,5 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { Activity, Circle } from 'lucide-react'
 import { Icon } from '@iconify/react'
 import { useExecutionStore, type ExecutionEvent } from '@/stores/execution-store'
 import { NODE_REGISTRY } from '../node-registry'
@@ -19,15 +21,9 @@ export function ExecutionTimeline({ staticEvents }: ExecutionTimelineProps) {
 
     if (nodeEvents.length === 0) {
         return (
-            <div className="flex flex-col items-center justify-center py-10">
-                <div className="relative mb-5">
-                    <div className="absolute inset-0 bg-brand-main-50/5 rounded-full blur-lg" />
-                    <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-3">
-                        <Icon icon="lucide:activity" className="size-6 text-brand-main-300" />
-                    </div>
-                </div>
-                <p className="text-sm text-white/50 light:text-black/50">No execution events yet</p>
-            </div>
+            <ListEmpty compact icon={Activity} title="No execution events">
+                Events appear here as the workflow runs.
+            </ListEmpty>
         )
     }
 
@@ -35,6 +31,7 @@ export function ExecutionTimeline({ staticEvents }: ExecutionTimelineProps) {
         <div className="flex flex-col gap-1 py-2">
             {nodeEvents.map((nodeEvt, idx) => {
                 const meta = NODE_REGISTRY[nodeEvt.nodeType as StudioNodeType]
+                const NodeIcon = meta?.Icon ?? Circle
                 const isActive = !isStatic && nodeEvt.nodeId === activeNodeId
                 const isCompleted = nodeEvt.status === 'completed'
                 const isError = nodeEvt.status === 'error'
@@ -73,10 +70,7 @@ export function ExecutionTimeline({ staticEvents }: ExecutionTimelineProps) {
                                 color: meta?.color ?? '#999',
                             }}
                         >
-                            <Icon
-                                icon={meta?.icon ?? 'lucide:circle'}
-                                className="h-3 w-3"
-                            />
+                            <NodeIcon aria-hidden className="h-3 w-3" />
                         </div>
 
                         <span className="text-xs text-brand-main-200 truncate flex-1">

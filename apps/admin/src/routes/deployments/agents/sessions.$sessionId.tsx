@@ -1,3 +1,4 @@
+import { TriangleAlert } from 'lucide-react'
 import { useEffect } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { Button } from '@everstack/ui/components'
@@ -43,7 +44,7 @@ function SessionDetailPage() {
     if (error || !session) {
         return (
             <ListEmpty
-                icon="lucide:triangle-alert"
+                icon={TriangleAlert}
                 title={error ? 'Could not load this session' : 'Session not found'}
                 action={
                     <Button variant="outline" onClick={() => void navigate({ to: '/deployments/agents' })}>

@@ -141,6 +141,12 @@ func TestPostgresMCPWriteDefaultsAndSnapshot(t *testing.T) {
 		{"11111111-1111-1111-1111-111111111111", false}, {"console-sandbox", false},
 		{"22222222-2222-2222-2222-222222222222", true}, {"new-sandbox", true},
 	} {
+		if got, err := store.readWriteToolsEnabled(context.Background(), tc.tenant, nil); err != nil || got != tc.enabled {
+			t.Fatalf("dashboard default %s: %v %v", tc.tenant, got, err)
+		}
+		if settings, err := store.ToolSettings(context.Background(), tc.tenant); err != nil || len(settings) != 0 {
+			t.Fatalf("dashboard persisted an override for %s: %v %v", tc.tenant, settings, err)
+		}
 		if got, err := store.MCPWriteToolsEnabled(context.Background(), tc.tenant); err != nil || got != tc.enabled {
 			t.Fatalf("lazy %s: %v %v", tc.tenant, got, err)
 		}

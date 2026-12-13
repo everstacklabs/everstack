@@ -9,7 +9,7 @@ import { ui } from '@everstack/ui'
 import { usePopulateFromDataset, usePopulateFromTraces } from '@/hooks/evaluations/use-annotations'
 import { useDatasets } from '@/hooks/evaluations/use-datasets'
 import { useMetricsDimensionOptions } from '@/hooks/observability/use-metrics'
-import { SlidingTabsList } from '@/components/layout/shell/sliding-tabs'
+import { SlidingTabsList, SlidingTabsTrigger } from '@everstack/ui/rows'
 import {
   EvaluationField,
   evaluationInputClass,
@@ -35,7 +35,7 @@ const {
   SheetTitle,
   Tabs,
   TabsContent,
-  TabsTrigger,
+
 } = ui
 
 export function PopulateQueueSheet({
@@ -162,13 +162,13 @@ export function PopulateQueueSheet({
 
           <SheetBody className={evaluationSheetBodyClass}>
             <Tabs value={tab} onValueChange={setTab}>
-              <SlidingTabsList className="grid h-9 w-full grid-cols-2 rounded p-0.5">
-                <TabsTrigger value="traces" className="text-xs">
+              <SlidingTabsList>
+                <SlidingTabsTrigger value="traces">
                   From traces
-                </TabsTrigger>
-                <TabsTrigger value="dataset" className="text-xs">
+                </SlidingTabsTrigger>
+                <SlidingTabsTrigger value="dataset">
                   From dataset
-                </TabsTrigger>
+                </SlidingTabsTrigger>
               </SlidingTabsList>
 
               <TabsContent value="traces" className="mt-5 space-y-5">

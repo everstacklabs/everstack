@@ -196,7 +196,7 @@ export function StudioCanvas() {
                 <MiniMap
                     position="bottom-right"
                     pannable zoomable
-                    className="!bg-brand-main-900 !border-brand-main-600"
+                    className="!bg-brand-main-900 !border-brand-main-600 max-lg:mb-16! max-sm:h-[82px]! max-sm:w-[110px]!"
                     maskColor={isLight ? 'rgba(255, 255, 255, 0.6)' : 'rgba(0, 0, 0, 0.6)'}
                     nodeColor={isLight ? '#a3a3a3' : '#525252'}
                     style={{

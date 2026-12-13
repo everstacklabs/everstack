@@ -1,3 +1,4 @@
+import { TriangleAlert } from 'lucide-react'
 import { useEffect, type ReactNode } from 'react'
 import { Code, ConnectError } from '@everstack/client'
 import { useSignOut } from '@/hooks/auth'
@@ -26,7 +27,7 @@ export function ListError({ title, error, onRetry, children, retrying }: {
   return (
     <div role="alert">
       <ListEmpty
-        icon="lucide:triangle-alert"
+        icon={TriangleAlert}
         title={denied ? "You don't have access to this." : expired ? 'Your session ended. Sign in again to continue.' : title}
         action={denied ? undefined : expired ? <SignInAgain /> :
           <div className="flex items-center gap-2">

@@ -136,7 +136,7 @@ beforeEach(() => {
 })
 /** Opens a bot's row menu and picks one of its actions. */
 async function rowAction(name: string, action: string) {
-    const row = (await screen.findByText(name)).closest('li') as HTMLElement
+    const row = (await screen.findByRole('button', { name: `Setup ${name}` })).closest('li') as HTMLElement
     const trigger = within(row).getByRole('button', { name: 'Bot actions' })
     fireEvent.keyDown(trigger, { key: 'Enter' })
     fireEvent.click(await screen.findByRole('menuitem', { name: action }))

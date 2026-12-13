@@ -1,4 +1,4 @@
-import { SlidingTabsList } from '@/components/layout/shell/sliding-tabs'
+import { SlidingTabsList, SlidingTabsTrigger } from '@everstack/ui/rows'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { replayMask } from '@/lib/replay-privacy'
 import { useNavigate, useSearch } from '@tanstack/react-router'
@@ -51,7 +51,7 @@ import {
 
 const {
   Tabs,
-  TabsTrigger,
+
   CodeBlock,
   CodeBlockBody,
   CodeBlockContent,
@@ -1639,15 +1639,14 @@ function CodeHero({
     >
       <div className="flex items-center justify-between gap-2 border-b border-brand-main-800 px-2 py-1.5">
         <Tabs value={lang} onValueChange={(v) => setLang(v as SnippetLang)}>
-          <SlidingTabsList className="inline-flex h-auto gap-0.5 rounded !bg-transparent p-0 !shadow-none">
+          <SlidingTabsList>
             {SNIPPET_TABS.map((tab) => (
-              <TabsTrigger
+              <SlidingTabsTrigger
                 key={tab.value}
                 value={tab.value}
-                className="relative rounded px-2.5 py-1 text-xs transition-colors"
               >
                 {tab.label}
-              </TabsTrigger>
+              </SlidingTabsTrigger>
             ))}
           </SlidingTabsList>
         </Tabs>

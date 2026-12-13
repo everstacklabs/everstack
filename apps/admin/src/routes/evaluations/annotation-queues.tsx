@@ -15,7 +15,7 @@ import { Button, toast } from '@everstack/ui/components'
 import { ui } from '@everstack/ui'
 import { SkelRows } from '@everstack/ui/rows'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
-import { Trash2 } from 'lucide-react'
+import { Trash2, ListOrdered, Search as SearchIcon } from 'lucide-react'
 import { usePermissions } from '@/hooks/auth'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
@@ -236,14 +236,14 @@ function AnnotationQueuesPageContent() {
         <FeatureGatedError featureKey={FeatureKey.EVALUATIONS} featureName="Annotation queues" error={error} onRetry={refetch} />
       ) : allQueues.length === 0 ? (
         <ListEmpty
-          icon="hugeicons:queue-02"
+          icon={ListOrdered}
           title="No annotation queues yet"
         >
           Queue trace or dataset items for human review, attach scorers, and turn the annotations into eval signal.
         </ListEmpty>
       ) : filteredQueues.length === 0 ? (
         <ListEmpty
-          icon="lucide:search"
+          icon={SearchIcon}
           title="No queues match"
           action={
             <Button variant="outline" onClick={() => update({ search: undefined, view: undefined })}>

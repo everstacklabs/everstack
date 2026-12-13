@@ -1,8 +1,7 @@
-import { Icon } from '@iconify/react'
 import { Button, Input, toast } from '@everstack/ui/components'
-import { Check, ui } from '@everstack/ui'
+import { ui } from '@everstack/ui'
 import { Link } from '@tanstack/react-router'
-import { ArrowLeft } from 'lucide-react'
+import { ArrowLeft, Braces, Check, CircleAlert, History, Loader2, Play, Redo2, Settings, Undo2 } from 'lucide-react'
 
 import { StateWord } from '@/components/deployments/sandbox/status-line'
 import {
@@ -101,4 +100,159 @@ export function StudioToolbar() {
     const busy = publishWorkflow.isPending || unpublishWorkflow.isPending
     const published = enabled || publishedSnapshot !== null
 
+    // The editor's one row: back to the list, the workflow's name and link,
+    // then save state, history, undo and redo, settings, Test and Publish.
+    return (
+        <div className="flex w-full shrink-0 items-center gap-1.5 px-3 py-1.5 es-rule-b max-xl:flex-wrap max-sm:gap-x-1">
+            <Link to="/deployments/studio" className={cn(QUIET_BUTTON, 'focus-visible:ring-inset')}>
+                <ArrowLeft />
+                Workflows
+            </Link>
+            <ToolbarDivider />
+
+            <Input
+                value={name}
+                onChange={(e) => {
+                    setName(e.target.value)
+                    flush()
+                }}
+                aria-label="Workflow name"
+                className="h-7 w-56 min-w-0 text-[13px] max-sm:w-0 max-sm:flex-1"
+                placeholder="Workflow name"
+            />
+
+            {workflowId && (
+                <button
+                    type="button"
+                    title="Copy workflow link"
+                    onClick={() => handleCopy(`${window.location.origin}/deployments/studio/${workflowId}`)}
+                    className={cn(QUIET_BUTTON, 'min-w-0 font-mono text-xs max-sm:hidden')}
+                >
+                    <span className="truncate">{workflowId}</span>
+                    {isCopied && <Check className="text-brand-main-300" />}
+                </button>
+            )}
+
+            <div className="flex-1 max-sm:hidden" />
+
+            {/* Save state: said quietly; only a failure takes colour. */}
+            <span role="status" className="flex items-center gap-1.5 px-1 text-xs">
+                {autosaveStatus === 'saving' && (
+                    <span className="flex items-center gap-1 text-brand-main-400">
+                        <Loader2 className="size-3.5 animate-spin" />
+                        Saving...
+                    </span>
+                )}
+                {autosaveStatus === 'saved' && (
+                    <span className="flex items-center gap-1 text-brand-main-400">
+                        <Check className="size-3.5" />
+                        Saved
+                    </span>
+                )}
+                {autosaveStatus === 'error' && (
+                    <span className="flex items-center gap-1 text-danger">
+                        <CircleAlert className="size-3.5" />
+                        Save failed
+                    </span>
+                )}
+            </span>
+
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5 max-sm:w-full max-sm:gap-1">
+                <QuietIconButton
+                    label="Version history"
+                    icon={<History className="size-3.5" />}
+                    onClick={() => setIsVersionHistoryOpen(true)}
+                    disabled={!workflowId}
+                />
+                <QuietIconButton
+                    label="Undo"
+                    tooltip="Undo (Ctrl+Z)"
+                    icon={<Undo2 className="size-4" />}
+                    onClick={undo}
+                    disabled={past.length === 0}
+                />
+                <QuietIconButton
+                    label="Redo"
+                    tooltip="Redo (Ctrl+Shift+Z)"
+                    icon={<Redo2 className="size-4" />}
+                    onClick={redo}
+                    disabled={future.length === 0}
+                />
+                <TooltipProvider>
+                    <DropdownMenu>
+                        <Tooltip content="Settings">
+                            <DropdownMenuTrigger asChild>
+                                <button type="button" aria-label="Settings" className={QUIET_ICON_BUTTON}>
+                                    <Settings className="size-4" />
+                                </button>
+                            </DropdownMenuTrigger>
+                        </Tooltip>
+                        <DropdownMenuContent align="end" sideOffset={6} className="min-w-40">
+                            <DropdownMenuItem
+                                onSelect={() => setVariablesPanelOpen(true)}
+                                className="gap-2 text-[13px]"
+                            >
+                                <Braces className="size-3.5 text-brand-main-400" />
+                                Variables
+                            </DropdownMenuItem>
+                        </DropdownMenuContent>
+                    </DropdownMenu>
+                </TooltipProvider>
+
+                <ToolbarDivider />
+
+                {workflowId && (
+                    <span
+                        className="px-1"
+                        title={publishedSnapshot ? 'Unpublished changes; triggers run the published version' : undefined}
+                    >
+                        <StateWord tone={published ? 'ok' : 'idle'} className="whitespace-nowrap text-xs">
+                            {published ? `Published v${publishedSnapshot?.version ?? version}` : 'Draft'}
+                        </StateWord>
+                    </span>
+                )}
+
+                <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-7"
+                    onClick={() => useExecutionStore.getState().openTestPanel()}
+                    disabled={!workflowId}
+                >
+                    <Play className="size-3.5" />
+                    Test
+                </Button>
+
+                {workflowId && publishedSnapshot !== null && (
+                    <>
+                        <Button size="sm" variant="outline" className="h-7" onClick={cancelDraftChanges} disabled={busy}>
+                            Cancel
+                        </Button>
+                        <Button size="sm" className="h-7" onClick={handlePublish} disabled={busy}>
+                            {publishWorkflow.isPending && <Loader2 className="size-3.5 animate-spin" />}
+                            Publish
+                        </Button>
+                    </>
+                )}
+                {workflowId && publishedSnapshot === null && enabled && (
+                    <Button size="sm" variant="outline" className="h-7" onClick={handleMoveToDraft} disabled={busy}>
+                        {unpublishWorkflow.isPending && <Loader2 className="size-3.5 animate-spin" />}
+                        Move to draft
+                    </Button>
+                )}
+                {workflowId && publishedSnapshot === null && !enabled && (
+                    <Button size="sm" className="h-7" onClick={handlePublish} disabled={busy}>
+                        {publishWorkflow.isPending && <Loader2 className="size-3.5 animate-spin" />}
+                        Publish
+                    </Button>
+                )}
+            </div>
+
+            <VersionHistorySheet
+                open={isVersionHistoryOpen}
+                onOpenChange={setIsVersionHistoryOpen}
+            />
+            <VariablesSheet open={isVariablesPanelOpen} onOpenChange={setVariablesPanelOpen} />
+        </div>
+    )
 }

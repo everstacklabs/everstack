@@ -1,6 +1,8 @@
-import { SlidingTabsList, SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS } from '@/components/layout/shell/sliding-tabs'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { AudioLines } from 'lucide-react'
+import { SlidingTabsList, SlidingTabsTrigger } from '@everstack/ui/rows'
 import { useState } from 'react'
-import { Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Slider, Textarea, Tabs, TabsTrigger, TabsContent } from '@everstack/ui/components'
+import { Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Slider, Textarea, Tabs, TabsContent } from '@everstack/ui/components'
 import type { VoiceCloneConfig } from '../../types'
 import { useVoiceProfiles } from '@/hooks/deployments/use-voice'
 
@@ -14,10 +16,10 @@ export function VoiceCloneConfigForm({ config, onChange }: Props) {
 
     return (
         <Tabs value={tab} onValueChange={setTab} className="space-y-4">
-            <SlidingTabsList className={SEGMENTED_LIST_CLASS}>
-                <TabsTrigger value="general" className={SEGMENTED_TRIGGER_CLASS}>General</TabsTrigger>
-                <TabsTrigger value="audio" className={SEGMENTED_TRIGGER_CLASS}>Audio</TabsTrigger>
-                <TabsTrigger value="post" className={SEGMENTED_TRIGGER_CLASS}>Post</TabsTrigger>
+            <SlidingTabsList>
+                <SlidingTabsTrigger value="general">General</SlidingTabsTrigger>
+                <SlidingTabsTrigger value="audio">Audio</SlidingTabsTrigger>
+                <SlidingTabsTrigger value="post">Post</SlidingTabsTrigger>
             </SlidingTabsList>
 
             <TabsContent value="general" className="space-y-4 mt-0 scrollbar-macos">
@@ -74,9 +76,9 @@ export function VoiceCloneConfigForm({ config, onChange }: Props) {
                             </SelectContent>
                         </Select>
                     ) : (
-                        <p className="text-xs text-brand-main-500 py-1">
-                            No voice profiles. Create one in the Voice page.
-                        </p>
+                        <ListEmpty compact icon={AudioLines} title="No voice profiles">
+                            Create a voice profile to use it here.
+                        </ListEmpty>
                     )}
                 </div>
                 <div className="space-y-1.5">

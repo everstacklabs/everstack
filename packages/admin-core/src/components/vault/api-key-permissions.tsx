@@ -1,3 +1,4 @@
+import { Segmented } from "@everstack/ui/rows";
 import type { KeyboardEvent } from "react";
 import { cn } from "@everstack/utils/functions/cn";
 import {
@@ -334,7 +335,7 @@ export function ApiKeyPermissionsEditor({
                   className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-brand-main-700/70 px-3 py-2 last:border-b-0"
                 >
                   <div className="min-w-0">
-                    <div className="flex items-center gap-2 text-sm text-brand-main-50">
+                    <div className="flex flex-wrap items-center gap-2 text-sm text-brand-main-50">
                       {resource.label}
                       {writeOnly && (
                         <span className="rounded border border-warning-border bg-warning-surface px-1.5 py-px text-[10px] text-warning">
@@ -346,53 +347,23 @@ export function ApiKeyPermissionsEditor({
                       {resource.description}
                     </div>
                   </div>
-                  <div
-                    role="radiogroup"
-                    aria-label={`${resource.label} access`}
-                    onKeyDown={onRadioGroupKeyDown}
-                    className={cn(
-                      "inline-flex shrink-0 rounded border border-brand-main-600 bg-brand-main-950/60 p-0.5",
-                      !restricted && "opacity-70",
-                    )}
-                  >
-                    {(["none", "read", "write"] as const).map((option) => {
-                      const supported =
-                        option === "none" || Boolean(resource[option]);
-                      const selected = level === option;
-                      return (
-                        <button
-                          key={option}
-                          type="button"
-                          role="radio"
-                          aria-checked={selected}
-                          tabIndex={selected ? 0 : -1}
-                          disabled={disabled || !supported}
-                          title={
-                            supported
-                              ? undefined
-                              : `${resource.label} has no ${option} operations`
-                          }
-                          onClick={() => setLevel(resource, option)}
-                          className={cn(
-                            "min-w-14 rounded-sm px-2.5 py-1 text-xs transition-colors",
-                            selected
-                              ? option === "none"
-                                ? "bg-[color:var(--es-vault-choice-bg,var(--color-brand-main-600))] text-[color:var(--es-vault-choice-fg,var(--color-brand-main-50))]"
-                                : "bg-[color:var(--es-vault-choice-bg,color-mix(in_oklab,var(--color-brand-secondary-500)_20%,transparent))] text-[color:var(--es-vault-choice-fg,var(--color-brand-secondary-100))] light:text-[color:var(--es-vault-choice-fg,var(--color-brand-secondary-800))]"
-                              : supported
-                                ? "text-brand-main-200 hover:text-brand-main-50 disabled:hover:text-brand-main-200"
-                                : "cursor-not-allowed text-brand-main-400/60",
-                          )}
-                        >
-                          {option === "none"
-                            ? "None"
-                            : option === "read"
-                              ? "Read"
-                              : "Write"}
-                        </button>
-                      );
+                  <Segmented
+                    label={`${resource.label} access`}
+                    value={level}
+                    options={(["none", "read", "write"] as const).map((value) => {
+                      const supported = value === "none" || Boolean(resource[value]);
+                      return {
+                        value,
+                        label: value === "none" ? "None" : value === "read" ? "Read" : "Write",
+                        disabled: !supported,
+                        title: supported ? undefined : `${resource.label} has no ${value} operations`,
+                      };
                     })}
-                  </div>
+                    disabled={disabled}
+                    onChange={(value) => setLevel(resource, value)}
+                    className={cn("shrink-0", !restricted && "opacity-70")}
+                    optionClassName="min-w-14"
+                  />
                 </div>
               );
             })}

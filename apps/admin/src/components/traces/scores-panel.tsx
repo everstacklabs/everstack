@@ -1,3 +1,4 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { useState } from 'react'
 import { ui } from '@everstack/ui'
 import { cn } from '@everstack/utils/functions/cn'
@@ -188,10 +189,9 @@ export function ScoresPanel({
       )}
 
       {scores.length === 0 && !showAddForm ? (
-        <div className="flex flex-col items-center justify-center h-20 text-brand-main-50 gap-1.5 light:text-black">
-          <Star className="size-5" />
-          <span className="text-[10px]">No scores yet</span>
-        </div>
+        <ListEmpty compact icon={Star} title="No scores">
+          Scores for this trace appear here once it has been evaluated.
+        </ListEmpty>
       ) : (
         <div className="space-y-1.5">
           {Object.entries(groupedScores).map(([name, nameScores]) => (

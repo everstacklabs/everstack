@@ -5,7 +5,7 @@ import { StudioLayout } from '@/components/deployments/studio'
 import { useStudioStore } from '@/stores/studio-store'
 import { useWorkflow } from '@/hooks/deployments/use-workflows'
 import { convertProtoNodesToStudio, convertProtoEdgesToStudio } from '@/components/deployments/studio/utils/convert-workflow'
-import { ArrowLeft } from 'lucide-react'
+import { ArrowLeft, TriangleAlert } from 'lucide-react'
 import { SkelBlock, SkelLine } from '@everstack/ui/rows'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { QUIET_BUTTON, ToolbarDivider } from '@/components/layout/shell/toolbar-controls'
@@ -66,7 +66,7 @@ function EditWorkflowPage() {
             <div className="flex h-full min-h-0 flex-col">
                 <EditorRow />
                 <ListEmpty
-                    icon="lucide:triangle-alert"
+                    icon={TriangleAlert}
                     title="Could not load this workflow"
                     action={
                         <Link to="/deployments/studio" className="text-sm text-brand-main-100 underline decoration-dashed decoration-[var(--es-edge-strong)] underline-offset-4 hover:text-brand-main-50">

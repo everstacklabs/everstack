@@ -152,7 +152,7 @@ export function LogsViewControls({
             </button>
           </PopoverTrigger>
         </div>
-        <PopoverContent align="end" sideOffset={6} className="w-auto max-w-[calc(100vw-2rem)] p-0">
+        <PopoverContent align="end" sideOffset={6} collisionPadding={16} className="w-auto max-w-[calc(100vw-2rem)] p-0">
           <DateTimePicker
             dateRange={custom}
             onDateRangeChange={pickCustom}

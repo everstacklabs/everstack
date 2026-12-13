@@ -18,6 +18,7 @@ import {
 import { Link } from '@tanstack/react-router'
 import { ui, useMediaQuery } from '@everstack/ui'
 import { useSlidingEdges, SLIDING_MARK } from '@everstack/ui/hooks'
+import { Menu, X } from 'lucide-react'
 import { Iconify } from '@everstack/ui/icons'
 import { cn } from '@/lib/utils'
 import { EverstackLogo } from '@/components/brand/everstack-logo'
@@ -298,15 +299,14 @@ function WhereYouAre({ nav }: { nav: ConsoleNav }) {
 function TopBar({
   nav,
   collapsed,
-  onOpenDrawer,
   switcherRef,
 }: {
   nav: ConsoleNav
   collapsed: boolean
-  onOpenDrawer: () => void
   switcherRef: (node: HTMLElement | null) => void
 }) {
-  const { isMobile } = useMediaQuery()
+  const { isDesktop } = useMediaQuery()
+  const isMobile = !isDesktop
   // Cloud's bar: logo / organization / page, with the logo centred on the
   // sidebar's icons (the rail's when collapsed). ⌘\ collapses the sidebar.
   return (
@@ -316,16 +316,17 @@ function TopBar({
         !isMobile && collapsed ? 'pl-3' : 'pl-2.5',
       )}
     >
-      <div className="flex min-w-0 items-center gap-2">
+      <div className={cn("flex min-w-0 items-center gap-2", nav.sandboxId && "max-md:shrink-0")}>
         {isMobile && (
-          <button
-            type="button"
-            onClick={onOpenDrawer}
-            aria-label="Open navigation"
-            className="grid size-9 shrink-0 place-items-center rounded-md text-brand-main-400 outline-none transition-colors hover:bg-[var(--es-hover)] hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]"
-          >
-            <Iconify.Icon icon="lucide:menu" className="size-4.5" />
-          </button>
+          <ui.SheetTrigger asChild>
+            <button
+              type="button"
+              aria-label="Open navigation"
+              className="grid size-9 shrink-0 place-items-center rounded-md text-brand-main-400 outline-none transition-colors hover:bg-[var(--es-hover)] hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]"
+            >
+              <Menu aria-hidden className="size-4.5" />
+            </button>
+          </ui.SheetTrigger>
         )}
         <Link
           to="/"
@@ -340,8 +341,8 @@ function TopBar({
         </span>
       </div>
       {nav.sandboxId ? (
-        <div className="flex min-w-0 items-center gap-2 md:ml-2">
-          <Slash className="max-md:hidden" /><div ref={switcherRef} className="flex min-w-0" />
+        <div className="flex min-w-0 flex-1 items-center gap-2 md:ml-2">
+          <Slash className="max-md:hidden" /><div ref={switcherRef} className="flex min-w-0 max-w-full" />
         </div>
       ) : <WhereYouAre nav={nav} />}
       <div className="ml-auto flex shrink-0 items-center gap-1.5">
@@ -393,11 +394,14 @@ function FrameTabs({
   useActiveTabVisible(ref, watch)
   useTabControlsFit(ref, watch)
   return (
-    <div className={cn("es-frame-tabs relative z-10 flex shrink-0 items-center gap-4 px-4 es-rule-b", compact ? "max-sm:gap-1 max-sm:px-1.5" : "max-md:flex-wrap max-md:gap-y-0")}>
+    <div className="es-frame-tabs relative z-10 flex shrink-0 items-center gap-x-4 px-4 es-rule-b max-lg:flex-wrap max-lg:gap-x-2 max-sm:px-3">
       <nav
         ref={ref}
         aria-label="Pages"
-        className={cn("relative flex min-w-[var(--active-tab-width,0px)] flex-1 items-end gap-5 overflow-x-auto scrollbar-hide", compact ? "max-xl:gap-3 max-sm:gap-2.5" : "max-md:-mx-4 max-md:w-[calc(100%+2rem)] max-md:flex-none max-md:px-4 max-md:es-rule-b")}
+        className={cn(
+          'relative flex min-w-[min(100%,var(--active-tab-width,0px))] flex-1 items-end gap-5 overflow-x-auto overscroll-x-contain scrollbar-hide max-lg:basis-[42%] max-lg:gap-3',
+          compact && 'max-xl:gap-3',
+        )}
       >
         {tabs.map((tab) => {
           const cls = cn(
@@ -471,10 +475,7 @@ function ProductTabs({
         trailingRef && (
           <div
             ref={trailingRef}
-            className={cn(
-              'flex min-w-0 items-center gap-1.5 py-1.5 empty:hidden [&>div]:min-w-0',
-              !inline && 'max-md:w-full max-md:justify-end',
-            )}
+            className="ml-auto flex min-w-0 max-w-full items-center justify-end gap-1.5 py-1.5 empty:hidden [&>div]:min-w-0"
           />
         )
       }
@@ -510,8 +511,8 @@ function AgentTabs({
       watch={nav.pathname}
       trailing={
         <>
-          <div ref={trailingRef} className="flex shrink-0 items-center gap-1.5 empty:hidden" />
-          <TopbarActions hideTitle rowClassName="w-auto shrink-0" />
+          <div ref={trailingRef} className="ml-auto flex min-w-0 max-w-full items-center gap-1.5 py-1.5 empty:hidden" />
+          <TopbarActions hideTitle rowClassName="ml-auto w-auto min-w-0 max-w-full py-1.5" />
         </>
       }
     />
@@ -523,7 +524,8 @@ function AgentTabs({
 export function ConsoleShell({ children }: PropsWithChildren) {
   const nav = useConsoleNav()
   const [frame, setFrame] = useState<HTMLDivElement | null>(null)
-  const { isMobile } = useMediaQuery()
+  const { isDesktop } = useMediaQuery()
+  const isMobile = !isDesktop
   const saved = useSidebarStore((s) => s.collapsed)
   const setSavedCollapsed = useSidebarStore((s) => s.setCollapsed)
   const sidebarWidth = useSidebarStore((s) => s.width)
@@ -538,11 +540,7 @@ export function ConsoleShell({ children }: PropsWithChildren) {
     nav.studioEditor ? setStudioExpanded(!next) : setSavedCollapsed(next)
   const toggleCollapse = () => setCollapsed(!collapsed)
 
-  // Close the drawer after following a link; stop the page scrolling under it.
-  useEffect(() => setDrawerOpen(false), [nav.pathname])
-  useEffect(() => {
-    document.body.style.overflow = drawerOpen && isMobile ? 'hidden' : ''
-  }, [drawerOpen, isMobile])
+  useEffect(() => setDrawerOpen(false), [nav.pathname, isMobile])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -553,7 +551,8 @@ export function ConsoleShell({ children }: PropsWithChildren) {
         setAskOpen((o) => !o)
       } else if (e.key === '\\') {
         e.preventDefault()
-        toggleCollapse()
+        if (isMobile) setDrawerOpen((open) => !open)
+        else toggleCollapse()
       }
     }
     window.addEventListener('keydown', onKey)
@@ -574,12 +573,42 @@ export function ConsoleShell({ children }: PropsWithChildren) {
 
   return (
     <div ref={setFrame} className="relative flex h-dvh flex-col overflow-hidden bg-brand-main-950 light:bg-brand-main-900">
-      <TopBar
-        nav={nav}
-        switcherRef={setSwitcherTarget}
-        collapsed={collapsed}
-        onOpenDrawer={() => setDrawerOpen(true)}
-      />
+      <ui.Sheet open={drawerOpen && isMobile} onOpenChange={setDrawerOpen}>
+        <TopBar nav={nav} switcherRef={setSwitcherTarget} collapsed={collapsed} />
+        {isMobile && (
+          <ui.SheetContent
+            side="left"
+            aria-describedby={undefined}
+            className="w-[min(20rem,85vw)] gap-0 border-[var(--es-edge)] bg-brand-main-950 pt-2 shadow-[var(--es-shadow-floating)] data-[state=closed]:duration-150 data-[state=open]:duration-200 motion-reduce:animate-none light:bg-brand-main-900"
+            overlayClassName="bg-black/40 backdrop-blur-sm motion-reduce:animate-none"
+            onCloseAutoFocus={(event) => { if (askOpen) event.preventDefault() }}
+          >
+            <ui.SheetTitle className="sr-only">Navigation</ui.SheetTitle>
+            <div className="flex h-12 shrink-0 items-center gap-2 px-3">
+              <EverstackLogo size="sm" />
+              <button
+                type="button"
+                aria-label="Close navigation"
+                onClick={() => setDrawerOpen(false)}
+                className="ml-auto grid size-10 place-items-center rounded-md text-brand-main-400 hover:bg-[var(--es-hover)]"
+              >
+                <X aria-hidden className="size-5" />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1">
+              <ExpandedSidebar
+                nav={nav}
+                touch
+                onAsk={() => {
+                  setDrawerOpen(false)
+                  setAskOpen(true)
+                }}
+                onNavigate={() => setDrawerOpen(false)}
+              />
+            </div>
+          </ui.SheetContent>
+        )}
+      </ui.Sheet>
       <div className="flex min-h-0 flex-1">
         {!isMobile && (
           <aside
@@ -594,15 +623,15 @@ export function ConsoleShell({ children }: PropsWithChildren) {
             <SidebarResizer collapsed={collapsed} onCollapsedChange={setCollapsed} />
           </aside>
         )}
-        <div className="flex min-w-0 flex-1 flex-col md:pb-2 md:pr-2">
-          <div className="es-raised relative flex min-h-0 flex-1 flex-col overflow-hidden md:rounded-xl">
+        <div className="flex min-w-0 flex-1 flex-col lg:pb-2 lg:pr-2">
+          <div className="es-raised relative flex min-h-0 flex-1 flex-col overflow-hidden lg:rounded-xl">
             <PanelFrame.Provider value={nav.pathname.startsWith('/observability/') ? frame : null}>
               {nav.sandboxId && (
                 <FrameTabs compact watch={nav.pathname} tabs={sandboxPages.map(({ segment, label }) => {
                   const base = `/deployments/sandboxes/${encodeURIComponent(nav.sandboxId!)}`
                   const href = segment ? `${base}/${segment}` : base
                   return { href, label, on: nav.pathname.replace(/\/$/, '') === href }
-                })} trailing={<div ref={tabsTrailing.setTarget} className="shrink-0 empty:hidden" />} />
+                })} trailing={<div ref={tabsTrailing.setTarget} className="ml-auto max-w-full py-1.5 empty:hidden" />} />
               )}
               {showTabs && (
                 <ProductTabs nav={nav} trailingRef={tabsTrailing.setTarget} />
@@ -627,41 +656,6 @@ export function ConsoleShell({ children }: PropsWithChildren) {
           </div>
         </div>
       </div>
-
-      {isMobile && drawerOpen && (
-        <div className="fixed inset-0 z-50">
-          <button
-            type="button"
-            aria-label="Close navigation"
-            className="absolute inset-0 bg-black/40 backdrop-blur-sm"
-            onClick={() => setDrawerOpen(false)}
-          />
-          <div className="absolute inset-y-0 left-0 flex w-[min(20rem,85vw)] flex-col bg-brand-main-950 pt-2 shadow-[var(--es-shadow-floating)] light:bg-brand-main-900">
-            <div className="flex h-12 shrink-0 items-center gap-2 px-3">
-              <EverstackLogo size="sm" />
-              <button
-                type="button"
-                aria-label="Close navigation"
-                onClick={() => setDrawerOpen(false)}
-                className="ml-auto grid size-10 place-items-center rounded-md text-brand-main-400 hover:bg-[var(--es-hover)]"
-              >
-                <Iconify.Icon icon="lucide:x" className="size-5" />
-              </button>
-            </div>
-            <div className="min-h-0 flex-1">
-              <ExpandedSidebar
-                nav={nav}
-                touch
-                onAsk={() => {
-                  setDrawerOpen(false)
-                  setAskOpen(true)
-                }}
-                onNavigate={() => setDrawerOpen(false)}
-              />
-            </div>
-          </div>
-        </div>
-      )}
 
       <AskPalette
         open={askOpen}

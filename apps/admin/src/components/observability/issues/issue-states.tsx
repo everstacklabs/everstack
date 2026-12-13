@@ -1,7 +1,7 @@
+import type { LucideIcon } from 'lucide-react'
 import { ListError } from '@/components/layout/shell/list-error'
 import type { ReactNode } from 'react'
-import { Iconify } from '@everstack/ui/icons'
-import { cn } from '@everstack/utils/functions/cn'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 
 
 /** A centred state for the list or the pane: empty, filtered to nothing, failed, unknown. */
@@ -9,22 +9,18 @@ export function IssuesPageState({
   icon,
   title,
   body,
-  tone = 'neutral',
   children,
 }: {
-  icon: string
+  icon: LucideIcon
   title: string
   body?: ReactNode
   tone?: 'neutral' | 'danger'
   children?: ReactNode
 }) {
   return (
-    <div className="flex h-full min-h-[320px] flex-col items-center justify-center px-6 py-12 text-center">
-      <Iconify.Icon icon={icon} className={cn('mb-3.5 size-5', tone === 'danger' ? 'text-danger' : 'text-brand-main-450')} />
-      <h3 className="mb-1.5 text-sm font-medium text-brand-main-50">{title}</h3>
-      {body && <p className="mb-4 max-w-md text-[13px] leading-relaxed text-brand-main-400">{body}</p>}
-      {children && <div className="flex flex-wrap items-center justify-center gap-2">{children}</div>}
-    </div>
+    <ListEmpty icon={icon} title={title} action={children}>
+      {body}
+    </ListEmpty>
   )
 }
 

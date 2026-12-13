@@ -1,3 +1,5 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { Terminal, Webhook } from 'lucide-react'
 import { useState } from 'react'
 import { useSandboxWebhooks, useDeleteWebhook } from '@/hooks/deployments/use-sandbox'
 import { useSandboxContext, SandboxSessionPicker } from './sandbox-context'
@@ -62,18 +64,9 @@ export function WebhooksTab() {
             {/* Content */}
             <div className="flex-1 overflow-y-auto">
                 {!sessionId ? (
-                    <div className="flex flex-col items-center justify-center h-full pb-16">
-                        <div className="relative mb-6">
-                            <div className="absolute inset-0 bg-brand-main-50/5 rounded-full blur-xl" />
-                            <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
-                                <Iconify.Icon icon="heroicons:bolt" className="size-8 text-brand-main-300" />
-                            </div>
-                        </div>
-                        <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No session selected</h3>
-                        <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
-                            Select a running session to manage webhooks.
-                        </p>
-                    </div>
+                    <ListEmpty icon={Terminal} title="No session selected">
+                        Select a running session to manage webhooks.
+                    </ListEmpty>
                 ) : isLoading ? (
                     <div className="flex-1 flex items-center justify-center h-full">
                         <Loader loaderText="Loading webhooks..." />
@@ -83,18 +76,9 @@ export function WebhooksTab() {
                         Error loading webhooks: {error.message}
                     </div>
                 ) : webhooks.length === 0 ? (
-                    <div className="flex flex-col items-center justify-center h-full pb-16">
-                        <div className="relative mb-6">
-                            <div className="absolute inset-0 bg-brand-main-50/5 rounded-full blur-xl" />
-                            <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
-                                <Iconify.Icon icon="heroicons:bolt" className="size-8 text-brand-main-300" />
-                            </div>
-                        </div>
-                        <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No webhooks</h3>
-                        <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
-                            Create a webhook to trigger sandbox commands via HTTP.
-                        </p>
-                    </div>
+                    <ListEmpty icon={Webhook} title="No webhooks">
+                        Create a webhook to run a sandbox command over HTTP.
+                    </ListEmpty>
                 ) : (
                     <div className="p-4">
                         <table className="w-full text-sm">

@@ -1,3 +1,4 @@
+import type { LucideIcon } from 'lucide-react'
 import type { Node, Edge } from '@xyflow/react'
 
 // All 14 node types
@@ -297,7 +298,7 @@ export interface NodeTypeMeta {
   label: string
   category: NodeCategory
   color: string
-  icon: string
+  Icon: LucideIcon
   handles: HandleDef[]
   defaultConfig: NodeConfig
   maxInstances?: number

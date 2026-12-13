@@ -1,3 +1,4 @@
+import { Search as SearchIcon, MessagesSquare } from 'lucide-react'
 import { RelativeTime } from '@everstack/admin-core'
 import { ListError } from '@/components/layout/shell/list-error'
 import { useMemo } from 'react'
@@ -178,14 +179,14 @@ function SessionsPage() {
                 <ListError title="Couldn't load sessions" error={error} onRetry={refetch} />
             ) : sessions.length === 0 && search.q ? (
                 <ListEmpty
-                    icon="lucide:search"
+                    icon={SearchIcon}
                     title="No sessions match"
                     action={<Button variant="outline" onClick={() => update({ q: undefined })}>Clear search</Button>}
                 >
                     No session ID in this window contains your search.
                 </ListEmpty>
             ) : sessions.length === 0 ? (
-                <ListEmpty icon="lucide:messages-square" title="No sessions in this window">
+                <ListEmpty icon={MessagesSquare} title="No sessions in this window">
                     Sessions appear when traces carry a session_id. Send traces with session IDs to see them here, or
                     widen the window.
                 </ListEmpty>

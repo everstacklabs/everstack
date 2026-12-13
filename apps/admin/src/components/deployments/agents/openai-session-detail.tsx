@@ -1,3 +1,4 @@
+import { TriangleAlert, Activity } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ui } from '@everstack/ui'
@@ -314,7 +315,9 @@ export function OpenAISessionDetail({
               )
             })}
             {!events.isPending && events.data?.length === 0 && (
-              <p className="text-sm text-brand-main-400">No saved events yet.</p>
+              <ListEmpty compact icon={Activity} title="No events">
+                Saved events appear here as the session runs.
+              </ListEmpty>
             )}
           </div>
           {control.error && (
@@ -497,7 +500,7 @@ function Failure({
     return (
       <div role="alert">
         <ListEmpty
-          icon="lucide:triangle-alert"
+          icon={TriangleAlert}
           title="Could not load this session"
           action={
             <Button variant="outline" onClick={() => onRetry()}>

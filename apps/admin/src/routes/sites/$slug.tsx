@@ -1,6 +1,7 @@
+import { TriangleAlert } from 'lucide-react'
 import { SiteVersions } from '@/components/sites/site-versions'
 import { PublishSiteDialog } from '@/components/sites/publish-site-dialog'
-import { SlidingTabsList, SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS } from '@/components/layout/shell/sliding-tabs'
+import { SlidingTabsList, SlidingTabsTrigger } from '@everstack/ui/rows'
 import { createFileRoute } from '@tanstack/react-router'
 import { replayBlock } from '@/lib/replay-privacy'
 import { useState, type ReactNode } from 'react'
@@ -33,7 +34,7 @@ const {
   Switch,
   Tabs,
   TabsContent,
-  TabsTrigger,
+
 } = ui
 
 const siteDetailSearchSchema = z.object({
@@ -442,7 +443,7 @@ function SiteDetailPage() {
   if (error || !site) {
     return (
       <ListEmpty
-        icon="lucide:triangle-alert"
+        icon={TriangleAlert}
         title={error ? 'Could not load this site' : 'Site not found'}
         action={
           <Button variant="outline" onClick={() => navigate({ to: '/sites' })}>
@@ -503,4 +504,100 @@ function SiteDetailPage() {
     }
   }
 
+  return (
+    <div className="flex h-full w-full flex-col">
+      <Tabs
+        value={tab}
+        onValueChange={(value) =>
+          navigate({
+            search: { tab: value as 'overview' | 'versions' | 'settings' },
+            replace: true,
+          })
+        }
+        className="flex flex-1 flex-col overflow-hidden"
+      >
+        <PageToolbar>
+          <SlidingTabsList>
+            <SlidingTabsTrigger value="overview">
+              Overview
+            </SlidingTabsTrigger>
+            <SlidingTabsTrigger value="versions">
+              Deployments
+            </SlidingTabsTrigger>
+            <SlidingTabsTrigger value="settings">
+              Settings
+            </SlidingTabsTrigger>
+          </SlidingTabsList>
+          <span className="ml-auto" />
+          <PublishSiteDialog site={site} variant="outline" size="sm" />
+          <QuietIconButton
+            label="Copy URL"
+            icon={<Iconify.Icon icon="lucide:copy" aria-hidden className="size-3.5" />}
+            onClick={copyURL}
+          />
+          <PrimaryAction
+            label="Open site"
+            className="h-7"
+            icon={<Iconify.Icon icon="lucide:external-link" aria-hidden />}
+            onClick={() => window.open(site.url, '_blank', 'noopener,noreferrer')}
+          />
+        </PageToolbar>
+
+        <div className="min-h-0 flex-1 overflow-hidden">
+          <TabsContent
+            value="overview"
+            className="flex h-full flex-col overflow-hidden"
+          >
+            <SiteOverview
+              site={site}
+              publishCommand={publishCommand}
+              onCopyPublishCommand={copyPublishCommand}
+            />
+          </TabsContent>
+          <TabsContent value="versions" className="h-full overflow-auto">
+            <SiteVersions key={site.id} site={site} />
+          </TabsContent>
+          <TabsContent
+            value="settings"
+            className="flex h-full flex-col overflow-hidden"
+          >
+            <SiteSettings
+              site={site}
+              updatePending={updateSiteMutation.isPending}
+              onUpdate={handleUpdate}
+              onDelete={() => setDeleteConfirmOpen(true)}
+            />
+          </TabsContent>
+        </div>
+      </Tabs>
+
+      <Dialog open={deleteConfirmOpen} onOpenChange={setDeleteConfirmOpen}>
+        <DialogContent className="w-[500px]">
+          <DialogTitle>Delete site</DialogTitle>
+          <DialogDescription className="text-brand-main-100">
+            Delete <strong className="text-brand-main-100">{site.slug}</strong>?
+            The domain goes offline immediately and every uploaded version is
+            removed. This action cannot be undone.
+          </DialogDescription>
+          <div className="mt-4 flex justify-end gap-3">
+            <Button
+              variant="outline"
+              onClick={() => setDeleteConfirmOpen(false)}
+              disabled={deleteSiteMutation.isPending}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              className="bg-destructive/60 text-brand-main-100 hover:bg-destructive/90"
+              onClick={handleDelete}
+              disabled={deleteSiteMutation.isPending}
+            >
+              {deleteSiteMutation.isPending ? 'Deleting...' : 'Delete'}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+    </div>
+  )
 }

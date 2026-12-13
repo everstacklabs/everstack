@@ -1,3 +1,4 @@
+import { Segmented } from "@everstack/ui/rows";
 import { RelativeTime } from "../common/relative-time";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -40,7 +41,6 @@ import { useApiConfig } from "../../lib/api-context";
 import type { BillingClient } from "../../server/billing";
 import {
   ApiKeyPermissionsEditor,
-  onRadioGroupKeyDown,
   permissionDraft,
   permissionSummary,
 } from "./api-key-permissions";
@@ -117,11 +117,13 @@ export function ApiKeysPage({
   renderLoadError,
   renderTable,
   renderSummary,
+  emptyState,
 }: {
   client?: ApiKeysClient;
   billing?: BillingClient;
   organizationId?: string;
   canManage?: boolean;
+  emptyState?: ReactNode;
   renderSummary?: (state: { count: string; active: number; calls: string; spend?: string }) => ReactNode;
   renderTable?: (state: {
     headers: string[];
@@ -449,7 +451,7 @@ export function ApiKeysPage({
             />
           ))}
 
-        {keys.data && allKeys.length === 0 && (
+        {keys.data && allKeys.length === 0 && (emptyState ?? (
           <div className="rounded-lg border border-brand-main-600 bg-brand-main-800/50 px-4 py-10 text-center">
             <div className="mb-3 inline-flex items-center justify-center rounded-md border border-brand-main-600 bg-brand-main-900 p-2">
               <KeyRound className="size-6 text-brand-main-300" />
@@ -471,7 +473,7 @@ export function ApiKeysPage({
               </Button>
             )}
           </div>
-        )}
+        ))}
 
         {keys.data && allKeys.length > 0 && (
           <div className={renderSummary ? undefined : "space-y-3"}>
@@ -533,9 +535,9 @@ export function ApiKeysPage({
           if (!open) close();
         }}
       >
-        <DialogContent className="max-h-[90vh] gap-0 overflow-hidden p-0 sm:max-w-2xl">
-          <div className="flex max-h-[90vh] flex-col bg-gradient-to-b from-brand-main-900 to-brand-main-950">
-            <DialogHeader className="border-b border-brand-main-700/60 px-6 py-5">
+        <DialogContent data-api-key-form="" className="max-h-[90dvh] grid-cols-1 gap-0 overflow-hidden p-0 sm:max-w-2xl">
+          <div className="flex max-h-[90dvh] min-w-0 flex-col bg-gradient-to-b from-brand-main-900 to-brand-main-950">
+            <DialogHeader className="border-b border-brand-main-700/60 px-4 py-4 pr-10 sm:px-6 sm:py-5">
               <DialogTitle className="flex items-center gap-2 text-brand-main-50">
                 {secret && (
                   <span className="flex size-8 items-center justify-center rounded-md border border-success-border bg-success-surface">
@@ -558,7 +560,7 @@ export function ApiKeysPage({
               </DialogDescription>
             </DialogHeader>
             {secret ? (
-              <div className="space-y-5 px-6 py-5">
+              <div className="space-y-5 px-4 py-4 sm:px-6 sm:py-5">
                 <div className="rounded-lg border border-brand-main-700/70 bg-brand-main-950/70 p-4">
                   <div className={cn(eyebrow, "mb-2")}>Your API key</div>
                   <div className="flex items-center gap-2">
@@ -613,7 +615,7 @@ export function ApiKeysPage({
               </div>
             ) : (
               <>
-                <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 py-5">
+                <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
                   <Field label="Name" htmlFor="api-key-name">
                     <Input
                       id="api-key-name"
@@ -625,34 +627,17 @@ export function ApiKeysPage({
                       className={fieldInput}
                     />
                   </Field>
-                  <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <Field label="Owned by">
-                      <div
-                        role="radiogroup"
-                        aria-label="Key type"
-                        onKeyDown={onRadioGroupKeyDown}
-                        className="grid grid-cols-2 rounded-md border border-brand-main-600 bg-brand-main-950/70 p-0.5"
-                      >
-                        {[ApiKeyType.USER, ApiKeyType.ORG].map((type) => (
-                          <button
-                            key={type}
-                            type="button"
-                            role="radio"
-                            aria-checked={keyType === type}
-                            tabIndex={keyType === type ? 0 : -1}
-                            disabled={busy}
-                            onClick={() => setKeyType(type)}
-                            className={cn(
-                              "rounded-sm px-2 py-1.5 text-xs transition-colors",
-                              keyType === type
-                                ? "bg-brand-main-600 text-brand-main-50"
-                                : "text-brand-main-200 hover:text-brand-main-50",
-                            )}
-                          >
-                            {keyTypeLabel(type)}
-                          </button>
-                        ))}
-                      </div>
+                      <Segmented
+                        label="Key type"
+                        value={keyType}
+                        options={[ApiKeyType.USER, ApiKeyType.ORG].map((value) => ({
+                          value, label: keyTypeLabel(value),
+                        }))}
+                        disabled={busy}
+                        onChange={setKeyType}
+                      />
                     </Field>
                     <Field label="User ID (optional)" htmlFor="api-key-user">
                       <Input
@@ -682,7 +667,7 @@ export function ApiKeysPage({
                   />
                   <ErrorText error={error} />
                 </div>
-                <DialogFooter className="border-t border-brand-main-700/60 px-6 py-4">
+                <DialogFooter className="border-t border-brand-main-700/60 px-4 py-4 sm:px-6">
                   <Button variant="ghost" disabled={busy} onClick={close}>
                     Cancel
                   </Button>
@@ -1122,6 +1107,275 @@ function KeySpend({
     cache.invalidateQueries({ queryKey: ["api-key-limits", organizationId] });
   const periodName = (p: SpendLimitPeriod) =>
     p === SpendLimitPeriod.DAILY ? "Daily" : "Monthly";
+  return (
+    <section className="space-y-3">
+      <h2 className={eyebrow}>Inference usage and spend</h2>
+      {loaded ? (
+        <>
+          <div className="grid grid-cols-2 gap-2">
+            <MiniStat label="Today">
+              <span className="font-mono text-base">
+                {money(today?.spentMicros)}
+              </span>
+            </MiniStat>
+            <MiniStat label="This month">
+              <span className="font-mono text-base">
+                {money(month?.spentMicros)}
+              </span>
+            </MiniStat>
+          </div>
+          <div className="flex flex-wrap gap-x-2 text-xs text-brand-main-50">
+            <span>
+              {(month?.attempts ?? 0n).toLocaleString()} provider attempts
+            </span>
+            <span aria-hidden className="text-brand-main-300">
+              ·
+            </span>
+            <span>
+              {(month?.inputTokens ?? 0n).toLocaleString()} input tokens
+            </span>
+            <span aria-hidden className="text-brand-main-300">
+              ·
+            </span>
+            <span>
+              {(month?.outputTokens ?? 0n).toLocaleString()} output tokens
+            </span>
+          </div>
+          {source === "local" && (
+            <p className={muted}>
+              Pending estimates: {money(pendingToday)} today,{" "}
+              {money(pendingMonth)} this month. Pending requests count toward
+              the budget until final usage is recorded.
+            </p>
+          )}
+          <p className={muted}>
+            {source === "cloud" && (
+              <>Everstack credit: {money(month?.platformMicros)}. </>
+            )}
+            Your provider keys: {money(month?.byokEstimatedMicros)} at estimated
+            catalog prices. Unpriced attempts:{" "}
+            {(month?.unpricedAttempts ?? 0n).toLocaleString()}, not counted
+            toward spend. Models without a known price are blocked while a key
+            limit is enabled. Already running requests and metering delays can
+            increase the final total beyond the limit.
+          </p>
+        </>
+      ) : (
+        <p
+          role="status"
+          className="rounded-lg border border-dashed border-brand-main-600 px-3 py-4 text-center text-xs text-brand-main-200"
+        >
+          Spending information is unavailable.
+        </p>
+      )}
+      {limits.length > 0 && (
+        <div className="space-y-2">
+          {limits.map((limit) => {
+            const window =
+              limit.period === SpendLimitPeriod.DAILY ? today : month;
+            const used =
+              Number(
+                (window?.spentMicros ?? 0n) +
+                  (limit.period === SpendLimitPeriod.DAILY
+                    ? pendingToday
+                    : pendingMonth),
+              ) / 1_000_000;
+            const blocking =
+              limit.enabled && limit.actionOnExceed === SpendLimitAction.BLOCK;
+            const exhausted = loaded && blocking && used >= limit.limitAmount;
+            const ratio =
+              limit.limitAmount > 0 ? Math.min(1, used / limit.limitAmount) : 1;
+            return (
+              <div
+                key={limit.id}
+                className="rounded-md border border-brand-main-600 bg-brand-main-800/40 p-3"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2 text-sm text-brand-main-50">
+                      {periodName(limit.period)} limit
+                      <span className="font-mono">
+                        ${limit.limitAmount.toFixed(2)}
+                      </span>
+                      <Badge
+                        variant={
+                          !limit.enabled
+                            ? "secondary"
+                            : blocking
+                              ? "outline"
+                              : "warning"
+                        }
+                        className="text-[10px]"
+                      >
+                        {limit.enabled
+                          ? blocking
+                            ? "Blocks new inference"
+                            : "Alerts only"
+                          : "Disabled"}
+                      </Badge>
+                    </div>
+                    <div className="mt-0.5 text-xs text-brand-main-200">
+                      Resets at midnight UTC
+                      {window?.resetsAt
+                        ? `, ${date(window.resetsAt)} locally`
+                        : ""}
+                      .
+                    </div>
+                  </div>
+                  {canManage && (
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      className="h-7 px-2.5"
+                      disabled={busy || !loaded}
+                      onClick={async () => {
+                        setBusy(true);
+                        setError(null);
+                        try {
+                          await billing.deleteSpendLimit({
+                            organizationId,
+                            id: limit.id,
+                          });
+                          await refresh();
+                        } catch (e) {
+                          setError(errorMessage(e));
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                    >
+                      Remove
+                    </Button>
+                  )}
+                </div>
+                {loaded && blocking && (
+                  <div className="mt-2.5 space-y-1.5">
+                    <div
+                      role="progressbar"
+                      aria-label={`${periodName(limit.period)} budget used`}
+                      aria-valuemin={0}
+                      aria-valuemax={limit.limitAmount}
+                      aria-valuenow={Math.min(limit.limitAmount, used)}
+                      className="h-1.5 overflow-hidden rounded-full bg-brand-main-600"
+                    >
+                      <div
+                        className={cn(
+                          "h-full rounded-full transition-[width]",
+                          exhausted
+                            ? "bg-danger-solid"
+                            : ratio >= 0.8
+                              ? "bg-warning-solid"
+                              : "bg-brand-main-300",
+                        )}
+                        style={{ width: `${ratio * 100}%` }}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      {exhausted ? (
+                        <p className="font-medium text-danger">
+                          Exhausted. New inference requests are blocked.
+                        </p>
+                      ) : (
+                        <span className="text-brand-main-200">
+                          {Math.round(ratio * 100)}% used
+                        </span>
+                      )}
+                      <span className="shrink-0 font-mono text-brand-main-200">
+                        {money(BigInt(Math.round(used * 1_000_000)))} / $
+                        {limit.limitAmount.toFixed(2)}
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {canManage && available && (
+        <form
+          className="flex flex-wrap items-end gap-2 rounded-md border border-brand-main-600 bg-brand-main-950/40 p-3"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            setBusy(true);
+            setError(null);
+            try {
+              await billing.setSpendLimit({
+                organizationId,
+                apiKeyId: apiKey.id,
+                apiKeyName: apiKey.name,
+                limitType: SpendLimitType.ESTIMATED_COST,
+                basis: SpendBasis.ALL_INFERENCE,
+                actionOnExceed: SpendLimitAction.BLOCK,
+                period,
+                limitAmount: Number(amount),
+                enabled: true,
+              });
+              setAmount("");
+              await refresh();
+            } catch (err) {
+              setError(errorMessage(err));
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          <div className="space-y-1.5">
+            <div className="text-xs text-brand-main-200">Window</div>
+            <Segmented
+              label="Spend limit window"
+              value={period}
+              options={[SpendLimitPeriod.DAILY, SpendLimitPeriod.MONTHLY].map((value) => ({
+                value, label: periodName(value),
+              }))}
+              onChange={(value) => {
+                setPeriod(value);
+                setAmount("");
+              }}
+            />
+          </div>
+          <div className="min-w-32 flex-1 space-y-1.5">
+            <label
+              htmlFor="api-key-spend-limit"
+              className="text-xs text-brand-main-200"
+            >
+              USD limit
+            </label>
+            <Input
+              id="api-key-spend-limit"
+              aria-label="USD spend limit"
+              type="number"
+              min="1"
+              max="100000"
+              step="0.01"
+              required
+              value={amount}
+              placeholder={current ? String(current.limitAmount) : "100.00"}
+              onChange={(e) => setAmount(e.target.value)}
+              className={cn(fieldInput, "h-8 font-mono")}
+            />
+          </div>
+          <Button disabled={busy || !loaded || !amount} type="submit">
+            {current ? "Update limit" : "Set limit"}
+          </Button>
+        </form>
+      )}
+      {!available && canManage && (
+        <p className={muted}>
+          Per-key spend limits are not available for this workspace yet.
+        </p>
+      )}
+      <p className="text-xs text-brand-main-300">
+        Limits cover priced chat, Responses, and embeddings. Audio, image,
+        moderation, reranking, and voice enrollment are unavailable on a key
+        with an enabled limit until those operations support spend metering.
+        {source === "cloud"
+          ? " Compute and storage use organization billing controls. Creating or raising a limit requires the Build plan or above."
+          : " Compute and storage are outside this inference budget. If a gateway stops before recording final usage, its pending estimate remains until the UTC window resets."}
+      </p>
+      <ErrorText error={error} />
+    </section>
+  );
 }
 
 /**

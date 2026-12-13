@@ -27,6 +27,9 @@ import {
   Play,
   Trash2,
   UploadCloud,
+  Database,
+  Inbox,
+  Search as SearchIcon,
 } from 'lucide-react'
 import { highlightCode } from '@/lib/shiki'
 import { z } from 'zod'
@@ -34,9 +37,9 @@ import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 import { DetailHeading, ToolbarSearch } from '@/components/layout/shell/toolbar-controls'
 import { AddItemButton, ImportFromTracesButton } from '@/components/evaluations/dataset-item-actions'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
-import { SlidingTabsList, SEGMENTED_LIST_CLASS } from '@/components/layout/shell/sliding-tabs'
+import { SlidingTabsList, SlidingTabsTrigger } from '@everstack/ui/rows'
 
-const { Tabs, TabsTrigger } = ui
+const { Tabs } = ui
 
 /** The raised card the console's pages use. */
 const CARD = 'es-raised rounded-[10px]'
@@ -551,7 +554,7 @@ function DatasetDetailPageContent() {
     return (
       <div className="flex h-full w-full flex-col overflow-hidden">
         {toolbar}
-        <ListEmpty icon="heroicons:circle-stack" title="Dataset not found">
+        <ListEmpty icon={Database} title="Dataset not found">
           This dataset does not exist or has been deleted.
         </ListEmpty>
       </div>
@@ -566,12 +569,12 @@ function DatasetDetailPageContent() {
       ) : allItems.length === 0 && canEdit ? (
         <EmptyDatasetDropzone datasetId={datasetId} />
       ) : allItems.length === 0 ? (
-        <ListEmpty icon="heroicons:inbox" title="No items yet">
+        <ListEmpty icon={Inbox} title="No items yet">
           Items are added by hand, from a file, or from traces.
         </ListEmpty>
       ) : itemList.length === 0 ? (
         <ListEmpty
-          icon="lucide:search"
+          icon={SearchIcon}
           title="No items match"
           action={
             <Button
@@ -597,7 +600,6 @@ function DatasetDetailPageContent() {
           rowKey={(item: any) => item.id}
           rowActions={rowActions}
           enableCellTooltips={true}
-          emptyMessage="No items yet. Add items manually or import from traces."
         />
       )}
     </div>

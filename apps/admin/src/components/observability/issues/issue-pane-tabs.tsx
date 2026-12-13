@@ -3,10 +3,11 @@
  * and Activity behind one quiet switch. Everything here is reference
  * material; the diagnosis and the span chain above it are the reading.
  */
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { type ReactNode } from 'react'
 import dayjs from 'dayjs'
 import relativeTime from 'dayjs/plugin/relativeTime'
-import { ChevronRight } from 'lucide-react'
+import { ChevronRight, History, Tags as TagsIcon, List } from 'lucide-react'
 import type { GetIssueResponse, Issue, TagDistribution } from '@everstack/proto/everstack/issues/v1/issues_pb'
 import { categoryLabel } from '@/components/observability/issue-status-badge'
 import { formatCount, formatLatency, formatPercent } from '@/components/observability/metrics/format'
@@ -89,7 +90,9 @@ function Details({ issue, data }: { issue: Issue; data: GetIssueResponse }) {
 
 function Occurrences({ data, total, onOpenTrace }: { data: GetIssueResponse; total: number; onOpenTrace: (traceId: string) => void }) {
   const occurrences = data.occurrences ?? []
-  if (occurrences.length === 0) return <p className="text-[13px] text-brand-main-450">No occurrences in this window.</p>
+  if (occurrences.length === 0) return <ListEmpty compact icon={History} title="No occurrences">
+    Try a wider time range to see earlier events.
+  </ListEmpty>
   return (
     <div>
       <ul>
@@ -125,7 +128,9 @@ function share(count: bigint | number, total: bigint | number): number {
 }
 
 function Tags({ tags }: { tags: readonly TagDistribution[] }) {
-  if (!tags.length) return <p className="text-[13px] text-brand-main-450">No tags on these events.</p>
+  if (!tags.length) return <ListEmpty compact icon={TagsIcon} title="No tags">
+    These events have no recorded tags.
+  </ListEmpty>
   return (
     <div className="grid grid-cols-[124px_minmax(0,1fr)] items-center gap-x-3.5 gap-y-1.5">
       {tags.map((t) =>
@@ -182,7 +187,9 @@ function attributeValue(key: string, value: string): string {
 function Attributes({ attrs, hasEvent }: { attrs: Record<string, string>; hasEvent: boolean }) {
   const groups = groupContexts(attrs)
   if (!groups.length) {
-    return <p className="text-[13px] text-brand-main-450">{hasEvent ? 'The latest event carries no attributes.' : 'No event in this window.'}</p>
+    return <ListEmpty compact icon={List} title={hasEvent ? "No attributes" : "No events"}>
+      {hasEvent ? "The latest event has no recorded attributes." : "Try a wider time range."}
+    </ListEmpty>
   }
   return (
     <div className="space-y-5">

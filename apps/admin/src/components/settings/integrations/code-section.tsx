@@ -1,3 +1,5 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { FolderGit2 } from 'lucide-react'
 import { RelativeTime } from '@everstack/admin-core'
 // What Everstack can do with your code: clone into sandboxes and agents,
 // and file issues from Observability, per GitHub account. GitHub is not plan
@@ -107,11 +109,11 @@ export function CodeSection({ returning, onRetryReturn }: { returning?: GitHubRe
   if (accounts.length === 0) {
     return (
       <>
-        <Section id="code" label="Code" headline="Sandboxes and agents can’t pick from your repositories yet." actions={<ConnectButton />}>
+        <Section id="code" label="Code" actions={<ConnectButton />}>
           {banner}
-          <p className="max-w-2xl px-4 pb-5 text-[13px] text-brand-main-300">
-            Install the Everstack GitHub App on an account and choose which repositories it can see. They appear when you create a sandbox or an agent, and errors can be filed as GitHub issues.
-          </p>
+          <ListEmpty icon={FolderGit2} title="No GitHub accounts">
+            Connect GitHub to clone repositories into sandboxes and agents, and file issues from Observability.
+          </ListEmpty>
         </Section>
         {PLANNED}
       </>

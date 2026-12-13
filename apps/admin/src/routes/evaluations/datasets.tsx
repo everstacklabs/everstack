@@ -1,3 +1,4 @@
+import { Database, Search as SearchIcon } from 'lucide-react'
 import { RelativeTime } from '@everstack/admin-core'
 import { FeatureGatedError } from '@/components/ee/feature-gated-error'
 import { useMemo, useState } from 'react'
@@ -278,14 +279,14 @@ function DatasetsPageContent() {
         <FeatureGatedError featureKey={FeatureKey.EVALUATIONS} featureName="Datasets" error={error} onRetry={refetch} />
       ) : allDatasets.length === 0 ? (
         <ListEmpty
-          icon="lucide:database"
+          icon={Database}
           title="No datasets yet"
         >
           Collect evaluation inputs, expected outputs and trace examples to run evals against.
         </ListEmpty>
       ) : filteredDatasets.length === 0 ? (
         <ListEmpty
-          icon="lucide:search"
+          icon={SearchIcon}
           title="No datasets match"
           action={
             <Button variant="outline" onClick={() => update({ search: undefined, tag: undefined })}>

@@ -1,3 +1,4 @@
+import { Camera } from 'lucide-react'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { ListError } from '@/components/layout/shell/list-error'
 import { useState } from 'react'
@@ -104,7 +105,7 @@ export function SnapshotsTab() {
                 ) : error ? (
                     <ListError title="Couldn't load snapshots" error={error} onRetry={refetch} />
                 ) : snapshots.length === 0 ? (
-                    <ListEmpty icon="heroicons:camera" title="No snapshots">
+                    <ListEmpty icon={Camera} title="No snapshots">
                         Create a named snapshot to pre-bake an environment and launch sandboxes from it.
                     </ListEmpty>
                 ) : (

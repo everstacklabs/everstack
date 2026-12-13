@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { Icon } from '@iconify/react'
+import { Trash2, X } from 'lucide-react'
 import { Input } from '@everstack/ui/components'
 import { useStudioStore } from '@/stores/studio-store'
 import type { StudioNodeData, NodeConfig } from '../types'
@@ -42,7 +42,7 @@ export function NodeConfigPanel() {
                     animate={{ x: 0, opacity: 1 }}
                     exit={{ x: 320, opacity: 0 }}
                     transition={{ type: 'spring', damping: 25, stiffness: 300 }}
-                    className="es-raised absolute right-0 top-0 bottom-0 w-[320px] overflow-y-auto z-10"
+                    className="es-raised absolute right-0 top-0 bottom-0 w-[min(320px,100%)] overflow-y-auto z-20"
                 >
                     {/* Header */}
                     <div className="flex items-center justify-between px-4 py-2 es-rule-b">
@@ -51,19 +51,19 @@ export function NodeConfigPanel() {
                                 className="flex h-6 w-6 items-center justify-center rounded"
                                 style={{ backgroundColor: `${meta.color}20`, color: meta.color }}
                             >
-                                <Icon icon={meta.icon} className="h-3.5 w-3.5" />
+                                <meta.Icon aria-hidden className="h-3.5 w-3.5" />
                             </div>
                             <span className="text-[13px] font-medium text-brand-main-50">{meta.label}</span>
                         </div>
                         <div className="flex items-center gap-1">
                             <QuietIconButton
                                 label="Delete node"
-                                icon={<Icon icon="lucide:trash-2" className="size-4" />}
+                                icon={<Trash2 className="size-4" />}
                                 onClick={() => selectedNodeId && removeNode(selectedNodeId)}
                             />
                             <QuietIconButton
                                 label="Close"
-                                icon={<Icon icon="lucide:x" className="size-4" />}
+                                icon={<X className="size-4" />}
                                 onClick={() => selectNode(null)}
                             />
                         </div>

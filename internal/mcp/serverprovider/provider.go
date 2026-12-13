@@ -3,14 +3,8 @@
 // Everstack's capabilities to external MCP clients (Claude Desktop, Cursor,
 // Google ADK, ...).
 //
-// Catalog (each entry appears only when its backend dependency is wired):
-//   - builtins:  everstack_whoami, everstack_echo (zero-dep, prove the loop)
-//   - memory:    memory_query, memory_store     (vector memory backend)
-//   - web:       web_search, web_fetch          (SearXNG / Jina / local)
-//   - agents:    list_agents, get_agent, run_agent
-//
-// run_agent is the headline: it lets any MCP client invoke a *deployed*
-// Everstack agent and get its output — i.e. use an Everstack agent as a tool.
+// buildHandlers assembles both the client and dashboard catalogs using the
+// backends available on this instance.
 package serverprovider
 
 import (
@@ -184,6 +178,39 @@ func (p *Provider) resolveSettings(ctx context.Context, tenantID string) (map[st
 	return settings, nil
 }
 
+func toolInfo(h tools.SyntheticToolHandler) mcp.ToolInfo {
+	def := h.Definition().Function
+	schema := def.Parameters
+	if schema == nil {
+		schema = map[string]interface{}{"type": "object", "properties": map[string]interface{}{}}
+	}
+	return mcp.ToolInfo{Name: def.Name, Description: def.Description, InputSchema: schema}
+}
+
+// ConfigurableTools includes disabled tools so the dashboard can re-enable
+// them. It never acts as an API key or grants access to a tool.
+func (p *Provider) ConfigurableTools(ctx context.Context, tenantID string) ([]mcp.ConfigurableTool, error) {
+	if tenantID == "" {
+		return nil, errNoTenant
+	}
+	handlers := p.buildHandlers(tenantID)
+	out := make([]mcp.ConfigurableTool, 0, len(handlers))
+	for _, h := range handlers {
+		adkTool := h.Name() == toolRunADKAgent
+		if adkTool && !p.adkAllowed(ctx, tenantID) {
+			continue
+		}
+		tool, ok := h.(*onboardingTool)
+		write := ok && tool.permission == writePermission
+		out = append(out, mcp.ConfigurableTool{
+			ToolInfo:           toolInfo(h),
+			RequiresWriteTools: write,
+			RequiresFullKey:    write || adkTool,
+		})
+	}
+	return out, nil
+}
+
 // ListTools implements server.ToolProvider.
 func (p *Provider) ListTools(ctx context.Context, tenantID string) ([]mcp.ToolInfo, error) {
 	if tenantID == "" {
@@ -203,16 +230,7 @@ func (p *Provider) ListTools(ctx context.Context, tenantID string) ([]mcp.ToolIn
 		if h.Name() == toolRunADKAgent && !p.adkAllowed(ctx, tenantID) {
 			continue // ADK not enabled for this tenant
 		}
-		def := h.Definition()
-		schema := def.Function.Parameters
-		if schema == nil {
-			schema = map[string]interface{}{"type": "object", "properties": map[string]interface{}{}}
-		}
-		out = append(out, mcp.ToolInfo{
-			Name:        def.Function.Name,
-			Description: def.Function.Description,
-			InputSchema: schema,
-		})
+		out = append(out, toolInfo(h))
 	}
 	return out, nil
 }

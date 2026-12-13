@@ -1,5 +1,5 @@
 import { FloatingPanelContent } from '@/components/layout/shell/floating-panel'
-import { SlidingTabsList, SEGMENTED_LIST_CLASS } from '@/components/layout/shell/sliding-tabs'
+import { SlidingTabsList, SlidingTabsTrigger } from '@everstack/ui/rows'
 import { useEffect, useMemo, useState } from 'react'
 import { ui } from '@everstack/ui'
 import { Button, toast } from '@everstack/ui/components'
@@ -28,7 +28,7 @@ const {
   SelectTrigger,
   SelectValue,
   Tabs,
-  TabsTrigger,
+
   Sheet,
   SheetBody,
   SheetFooter,
@@ -289,19 +289,13 @@ export function AddToDatasetDialog({
           {/* Mode: plain row vs nested scorer input */}
           <div className="space-y-2">
             <Tabs value={mode} onValueChange={(v) => setMode(v as Mode)}>
-              <SlidingTabsList className={`${SEGMENTED_LIST_CLASS} grid w-full grid-cols-2`}>
-                <TabsTrigger
-                  value="row"
-                  className="py-1 transition-colors"
-                >
+              <SlidingTabsList>
+                <SlidingTabsTrigger value="row">
                   Dataset row
-                </TabsTrigger>
-                <TabsTrigger
-                  value="scorer"
-                  className="py-1 transition-colors"
-                >
+                </SlidingTabsTrigger>
+                <SlidingTabsTrigger value="scorer">
                   As scorer input
-                </TabsTrigger>
+                </SlidingTabsTrigger>
               </SlidingTabsList>
             </Tabs>
             {mode === 'scorer' && (

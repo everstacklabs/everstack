@@ -1,3 +1,5 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { Bell } from 'lucide-react'
 import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { RelativeTime } from '@everstack/admin-core'
 import { RowMenu, RowMenuItem } from '@/components/layout/shell/row-menu'
@@ -224,29 +226,25 @@ function AlertsEmpty({ routing, onAdd }: { routing: Routing; onAdd: (kind: numbe
     <Section
       id="alerts"
       label="Alerts"
-      headline={
-        <>
-          {silent > 0 && silent === routing.enabledRuleCount ? 'Alerts reach nobody yet.' : 'No alert destinations yet.'}{' '}
-          {silent > 0 && (
-            <span className="font-normal text-brand-main-200">
-              {silent === 1 ? '1 rule is on and fires silently.' : `${silent} rules are on and fire silently.`}
-            </span>
-          )}
-        </>
-      }
       actions={<>{ALERT_RULES_LINK}<PageTabsTrailing><PrimaryAction compact label="Add destination" onClick={() => onAdd(0)} /></PageTabsTrailing></>}
     >
-      <div className="px-4 pb-5">
-        <p className="mb-3 text-[13px] text-brand-main-300">Pick where your team already is. You can add more places later.</p>
-        <div className="flex flex-wrap gap-2">
-          {KINDS.map((kind) => (
-            <Button key={kind.id} className="h-7" variant="outline" onClick={() => onAdd(kind.type)}>
-              <Iconify.Icon icon={kind.icon} aria-hidden className="size-4" />
-              {kind.label}
-            </Button>
-          ))}
-        </div>
-      </div>
+      <ListEmpty
+        icon={Bell}
+        title="No alert destinations"
+        action={KINDS.map((kind) => (
+          <Button key={kind.id} className="h-7" variant="outline" onClick={() => onAdd(kind.type)}>
+            <Iconify.Icon icon={kind.icon} aria-hidden className="size-4" />
+            {kind.label}
+          </Button>
+        ))}
+      >
+        {silent > 0 && (
+          <span className="block text-warning">
+            {silent === 1 ? 'One enabled rule has no destination.' : `${silent} enabled rules have no destination.`}
+          </span>
+        )}
+        Choose where to notify your team when an alert fires.
+      </ListEmpty>
     </Section>
   )
 }

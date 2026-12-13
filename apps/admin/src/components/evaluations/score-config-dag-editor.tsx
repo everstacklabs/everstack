@@ -1,3 +1,5 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { Segmented } from '@everstack/ui/rows'
 import {
   Fragment,
   createContext,
@@ -872,11 +874,9 @@ export function DagScorerEditor({
               onDelete={() => deleteNode(selected.id)}
             />
           ) : (
-            <div className="flex h-full min-h-[200px] items-center justify-center rounded-lg border border-dashed border-brand-main-700 p-4 text-center text-xs leading-relaxed text-brand-main-400 light:border-brand-main-300">
-              Select a node to edit its prompt and routes.
-              <br />
-              Drag from a node&apos;s bottom handle to draw an edge.
-            </div>
+            <ListEmpty compact icon={GitBranch} title="No node selected">
+              Select a node to edit its prompt and routes. Drag from its bottom handle to draw an edge.
+            </ListEmpty>
           )}
         </div>
       </div>
@@ -1057,27 +1057,15 @@ function DagNodeInspector({
 
       {node.type === 'verdict' && (
         <>
-          <div className="flex gap-1 rounded-lg border border-brand-main-700 bg-brand-main-900 p-0.5 light:border-brand-main-200 light:bg-white">
-            {(
-              [
-                { value: 'fixed', label: 'Fixed score' },
-                { value: 'sub', label: 'Sub-scorer' },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                onClick={() => onPatch({ verdictMode: opt.value })}
-                className={`flex-1 rounded px-2 py-1 text-[11px] font-medium ${pressableClass} ${
-                  node.verdictMode === opt.value
-                    ? 'bg-brand-main-700 text-brand-main-50 light:bg-brand-main-100 light:text-brand-main-950'
-                    : 'text-brand-main-400 hover:text-brand-main-50'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
+          <Segmented
+            label="Verdict"
+            value={node.verdictMode ?? 'fixed'}
+            options={[
+              { value: 'fixed', label: 'Fixed score' },
+              { value: 'sub', label: 'Sub-scorer' },
+            ]}
+            onChange={(verdictMode) => onPatch({ verdictMode })}
+          />
           {node.verdictMode === 'fixed' ? (
             <EvaluationField label="Score (0–1)" htmlFor="dag-verdict-score">
               <div className="flex items-center gap-3">

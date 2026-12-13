@@ -6,11 +6,12 @@ import { ListError } from '@/components/layout/shell/list-error'
  */
 import { useMemo, type ReactNode } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
-import { Bot } from 'lucide-react'
+import { Bot, Search as SearchIcon } from 'lucide-react'
 import { Button } from '@everstack/ui/components'
 import { SkelRows } from '@everstack/ui/rows'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
+import { isSandboxRunning, phaseIsStopped } from './lifecycle'
 import { useAgents } from '@/hooks/deployments/use-agents'
 import {
   useSandboxInstances,
@@ -27,7 +28,6 @@ import {
   costWords,
   errorSentence,
   imageWords,
-  listBucket,
   listCounts,
   listRows,
   phaseIsBusy,
@@ -148,22 +148,23 @@ export function SandboxesList({
     },
     {
       id: 'name',
+      mobilePrimary: true,
       header: 'Name',
       sizing: 'fluid',
       minWidth: 200,
       render: (inst) => {
         const phase = sandboxPhase(inst)
-        const quiet = listBucket(phase) === 'stopped' || phase === 'deleted'
+        const quiet = phaseIsStopped(phase) || phase === 'archived' || phase === 'deleted'
         return (
-          // One line in every state, so every row is the same height. An
-          // error's sentence sits after the name and truncates with it.
-          <div className="flex min-w-0 items-center gap-2.5">
+          // Desktop rows stay one line. A stacked record can give the
+          // name, short code and agent chip separate lines.
+          <div className="flex min-w-0 items-center gap-2.5 group-data-[slot=table-record]/record:flex-wrap group-data-[slot=table-record]/record:gap-y-1">
             <Link
               to="/deployments/sandboxes/$sandboxId"
               params={{ sandboxId: inst.id }}
               onClick={(event) => event.stopPropagation()}
               className={cn(
-                'truncate rounded-sm font-mono text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]',
+                'truncate rounded-sm font-mono text-sm font-medium group-data-[slot=table-record]/record:whitespace-normal group-data-[slot=table-record]/record:wrap-anywhere outline-none focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]',
                 quiet ? 'text-brand-main-300' : 'text-brand-main-50',
               )}
               {...replayMask}
@@ -175,7 +176,7 @@ export function SandboxesList({
             )}
             {inst.agentId && <AgentChip agentId={inst.agentId} />}
             {phase === 'error' && (
-              <span title={errorSentence(inst.errorReason)} className="min-w-0 truncate text-sm text-danger">
+              <span {...replayMask} className="min-w-0 truncate text-sm text-danger group-data-[slot=table-record]/record:whitespace-normal group-data-[slot=table-record]/record:wrap-anywhere">
                 {errorSentence(inst.errorReason)}
               </span>
             )}
@@ -232,7 +233,7 @@ export function SandboxesList({
             align: 'right' as const,
             render: (inst: SandboxInstance) => (
               <span className="tabular-nums text-brand-main-200">
-                {sandboxPhase(inst) === 'started' ? costWords(inst.currentComputeCostUsd) : ''}
+                {isSandboxRunning(inst) ? costWords(inst.currentComputeCostUsd) : ''}
               </span>
             ),
           },
@@ -251,10 +252,10 @@ export function SandboxesList({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="min-h-0 flex-1 overflow-hidden">
+      <div className="min-h-0 flex-1 overflow-auto">
         {rows.length === 0 ? (
           <ListEmpty
-            icon="lucide:search"
+            icon={SearchIcon}
             title="No sandbox matches"
             action={
               <Button

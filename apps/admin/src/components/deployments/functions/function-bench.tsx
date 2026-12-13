@@ -5,6 +5,8 @@
  * failed run beside the last one that worked. Right: Try it. Edit turns the
  * left side into the form; nothing opens in a sheet.
  */
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { History } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
@@ -16,6 +18,7 @@ import { cn } from '@/lib/utils'
 import { QUIET_BUTTON } from '@/components/layout/shell/toolbar-controls'
 import { AgentChips } from './agent-chips'
 import { BENCH_LINK, BenchRow, Payload } from './function-bits'
+import { SyntaxText } from './function-code'
 import { draftFrom, draftProblem, draftToUpdate, type FunctionDraft } from './function-draft'
 import { DraftForm } from './function-editor'
 import {
@@ -45,22 +48,35 @@ function seconds(ms: number): string {
 
 /** "It does", in a sentence: the endpoint or runtime, the secret headers masked, the limits. */
 function ItDoes({ fn }: { fn: Function }) {
+  const [showCode, setShowCode] = useState(false)
   const kind = kindOf(fn.mode)
   if (kind === 'code') {
-    const runtime = runtimeOption(fn.isolated?.runtime)?.label ?? fn.isolated?.runtime
+    const runtime = runtimeOption(fn.isolated?.runtime)
     const pkgs = fn.isolated?.packages ?? []
     const network = NETWORK_MODES.find((n) => n.value === (fn.isolated?.networkMode || 'deny'))?.label ?? 'No internet'
     const hosts = fn.isolated?.allowedHosts ?? []
     return (
       <div className="space-y-1">
         <p>
-          Runs {runtime} code{pkgs.length > 0 && <span {...replayMask}> with {pkgs.join(', ')}</span>}.
+          Runs {runtime?.label ?? fn.isolated?.runtime} code{pkgs.length > 0 && <span {...replayMask}> with {pkgs.join(', ')}</span>}.
         </p>
         <p className="text-brand-main-300">
           {network}
           {fn.isolated?.networkMode === 'whitelist' && hosts.length > 0 && <span {...replayMask}>: {hosts.join(', ')}</span>}. Stops after{' '}
           {seconds(fn.timeoutMs || 30_000)}, with {fn.memoryMb || 512} MB of memory.
         </p>
+        {fn.isolated?.code && (
+          <div className="space-y-2">
+            <button type="button" aria-expanded={showCode} onClick={() => setShowCode(!showCode)} className={BENCH_LINK}>
+              {showCode ? 'Hide code' : 'View code'}
+            </button>
+            {showCode && (
+              <Payload className="whitespace-pre text-[14px] leading-[22px]">
+                <SyntaxText language={runtime?.language} text={fn.isolated.code} />
+              </Payload>
+            )}
+          </div>
+        )}
       </div>
     )
   }
@@ -115,13 +131,13 @@ function Inputs({ fn }: { fn: Function }) {
   const fields = tryFields(fn.parameters)
   if (fields.length === 0) return <p className="text-brand-main-400">Nothing. It takes no inputs.</p>
   return (
-    <div className="grid grid-cols-[minmax(0,auto)_auto_auto_minmax(0,1fr)] gap-x-6 gap-y-1 max-md:grid-cols-[minmax(0,1fr)_auto_auto]" {...replayMask}>
+    <div className="grid grid-cols-[minmax(0,auto)_auto_auto_minmax(0,1fr)] gap-x-6 gap-y-1 @max-[30rem]/field:grid-cols-[minmax(0,1fr)_auto_auto]" {...replayMask}>
       {fields.map((f) => (
         <div key={f.name} className="contents">
           <span className="truncate font-mono text-brand-main-50">{f.name}</span>
           <span className="text-brand-main-300">{f.type === 'json' ? 'JSON' : f.type}</span>
           <span className="text-brand-main-400">{f.required ? 'required' : 'optional'}</span>
-          <span className="truncate text-brand-main-300 max-md:col-span-3 max-md:-mt-1 max-md:mb-1">{f.description}</span>
+          <span className="truncate text-brand-main-300 @max-[30rem]/field:col-span-3 @max-[30rem]/field:-mt-1 @max-[30rem]/field:mb-1">{f.description}</span>
         </div>
       ))}
     </div>
@@ -197,8 +213,8 @@ export function FunctionBench({
   const meaning = state.failing && state.lastFailed ? errorMeaning(state.lastFailed) : null
 
   return (
-    <div className="grid border-b border-[var(--es-edge)] lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
-      <div className="min-w-0 px-4 py-2 lg:border-r lg:border-[var(--es-edge)]">
+    <div className="grid border-b border-[var(--es-edge)] @min-[64rem]/functions:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
+      <div className="@container/function-form min-w-0 px-4 py-2 @min-[64rem]/functions:border-r @min-[64rem]/functions:border-[var(--es-edge)]">
         {editing ? (
           <FunctionEdit fn={fn} holders={holders} onDone={onEditDone} />
         ) : (
@@ -259,10 +275,12 @@ export function FunctionBench({
               {state.loading ? (
                 <p className="text-brand-main-400">Reading runs...</p>
               ) : state.runs.length === 0 ? (
-                <p className="text-brand-main-400">It has not run yet. Try it to see what comes back.</p>
+                <ListEmpty compact icon={History} title="No runs">
+                  Try this function to see its result and duration.
+                </ListEmpty>
               ) : (
                 <div className="space-y-1">
-                  <div className="grid grid-cols-[4.5rem_minmax(0,1fr)_4.5rem_minmax(0,6rem)] gap-x-4 gap-y-1">
+                  <div className="grid grid-cols-[4.5rem_minmax(0,1fr)_auto_minmax(0,6rem)] gap-x-4 @max-[24rem]/field:grid-cols-[minmax(0,1fr)_auto] @max-[24rem]/field:gap-x-2 gap-y-1">
                     {state.runs.slice(0, 5).map((r) => (
                       <div key={r.id} className="contents">
                         <span className="font-mono text-xs text-brand-main-300">{runTime(r.startedAtMs)}</span>
@@ -285,7 +303,7 @@ export function FunctionBench({
           </>
         )}
       </div>
-      <div className="min-w-0 border-t border-[var(--es-edge)] px-4 py-4 lg:border-t-0">
+      <div className="min-w-0 border-t border-[var(--es-edge)] px-4 py-4 @min-[64rem]/functions:border-t-0">
         <TryIt key={fn.id} fn={fn} state={state} initial={initial} onOutcome={onOutcome} />
       </div>
     </div>

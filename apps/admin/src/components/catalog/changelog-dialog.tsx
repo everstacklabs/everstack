@@ -1,3 +1,5 @@
+import { History } from 'lucide-react'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { ui } from '@everstack/ui'
 import { Iconify } from '@everstack/ui/icons'
 import { useChangelog } from '@/hooks/vault/use-catalog'
@@ -10,14 +12,14 @@ interface ChangelogModalProps {
 }
 
 export function ChangelogModal({ open, onOpenChange }: ChangelogModalProps) {
-    const { data: changelog, isLoading } = useChangelog()
+    const { data: changelog, isLoading, isError, refetch } = useChangelog()
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto">
+            <DialogContent className="max-h-[80dvh] min-w-0 max-w-2xl overflow-y-auto wrap-anywhere">
                 <DialogHeader>
                     <DialogTitle className="flex items-center gap-2">
-                        <Iconify.Icon icon="material-symbols:history" className="size-5" />
+                        <History aria-hidden className="size-5" />
                         Model catalog updates
                     </DialogTitle>
                 </DialogHeader>
@@ -116,10 +118,15 @@ export function ChangelogModal({ open, onOpenChange }: ChangelogModalProps) {
                         ))}
                     </div>
                 ) : (
-                    !isLoading && (
-                        <div className="text-center py-8 text-white/70 light:text-black/70">
-                            No changelog entries available
+                    isError ? (
+                        <div role="alert" className="py-6 text-center text-sm">
+                            Couldn’t load catalog updates.{' '}
+                            <button type="button" className="underline" onClick={() => void refetch()}>Try again</button>
                         </div>
+                    ) : !isLoading && (
+                        <ListEmpty compact icon={History} title="No catalog updates">
+                            New model releases and changes will appear here.
+                        </ListEmpty>
                     )
                 )}
             </DialogContent>

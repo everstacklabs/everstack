@@ -8,6 +8,10 @@
 import { useState, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import { Iconify } from '@everstack/ui/icons'
+import {
+  Bell, Bot, Box, Bug, ChevronDown, CircleDashed, Clock, Gauge, KeyRound, Lock, Plug, Plus,
+  Send, Sparkles, TriangleAlert, type LucideIcon,
+} from 'lucide-react'
 import { Button } from '@everstack/ui/components'
 import { cn } from '@/lib/utils'
 import { replayMask } from '@/lib/replay-privacy'
@@ -71,6 +75,7 @@ export function RowLink({
   search,
   href,
   onSelect,
+  expanded,
   on,
   className,
   children,
@@ -80,6 +85,7 @@ export function RowLink({
   search?: Record<string, unknown>
   href?: string
   onSelect?: () => void
+  expanded?: boolean
   on?: boolean
   className?: string
   children: ReactNode
@@ -113,7 +119,7 @@ export function RowLink({
     )
   }
   return (
-    <button type="button" className={cls} onClick={onSelect}>
+    <button type="button" aria-expanded={expanded} className={cls} onClick={onSelect}>
       {children}
     </button>
   )
@@ -125,6 +131,19 @@ const TONE_CLASS: Record<Tone, string> = {
   bad: 'es-tone-bad',
   warn: 'es-tone-warn',
   info: 'es-tone-info',
+}
+
+// Keep navigation usable before any external provider artwork loads.
+const SIGNAL_ICONS: Record<string, LucideIcon> = {
+  'lucide:bot': Bot, 'lucide:box': Box, 'lucide:bug': Bug, 'lucide:clock': Clock,
+  'lucide:gauge': Gauge, 'lucide:key-round': KeyRound, 'lucide:lock': Lock,
+  'lucide:plug': Plug, 'lucide:send': Send, 'lucide:sparkles': Sparkles,
+  'lucide:triangle-alert': TriangleAlert, 'solar:bell-linear': Bell,
+}
+
+function SignalIcon({ icon, className }: { icon: string; className: string }) {
+  const Icon = SIGNAL_ICONS[icon] ?? CircleDashed
+  return <Icon aria-hidden className={className} />
 }
 
 function ToneTile({
@@ -147,7 +166,7 @@ function ToneTile({
         size === 'sm' ? '-mx-0.5 size-5' : 'size-6',
       )}
     >
-      <Iconify.Icon
+      <SignalIcon
         icon={icon}
         className={size === 'sm' ? 'size-3' : 'size-3.5'}
       />
@@ -285,8 +304,7 @@ function AssistantRow({
       <span className="min-w-0 flex-1 truncate">{item.title}</span>
       {item.critical && <RowDot state={item.tone === 'bad' ? 'bad' : 'warn'} />}
       {touch && (
-        <Iconify.Icon
-          icon="lucide:chevron-down"
+        <ChevronDown aria-hidden
           className={cn(
             'size-4 shrink-0 text-brand-main-400 transition-transform',
             open && 'rotate-180',
@@ -384,7 +402,7 @@ function StackPanel({ item }: { item: StackItem }) {
       <>
         <PanelHeader
           lead={
-            <Iconify.Icon
+            <SignalIcon
               icon={AGENT_ICON}
               className="size-4 text-brand-main-400"
             />
@@ -417,7 +435,7 @@ function StackPanel({ item }: { item: StackItem }) {
     <>
       <PanelHeader
         lead={
-          <Iconify.Icon
+          <SignalIcon
             icon={PROVIDER_ICON}
             className="size-4 text-brand-main-400"
           />
@@ -470,7 +488,7 @@ function StackSection({
               onClick={onNavigate}
             >
               <span className="sr-only">Create an agent</span>
-              <Iconify.Icon icon="lucide:plus" className="size-3.5" />
+              <Plus aria-hidden className="size-3.5" />
             </Link>
           )
         }
@@ -482,7 +500,7 @@ function StackSection({
           const on = item.kind === 'agent' && nav.agentId === item.id
           const row = (
             <RowLink to={stackHome(item)} on={on} onNavigate={onNavigate}>
-              <Iconify.Icon
+              <SignalIcon
                 icon={item.kind === 'agent' ? AGENT_ICON : PROVIDER_ICON}
                 className={cn(
                   'size-4 shrink-0',
@@ -521,7 +539,7 @@ function StackSection({
             onNavigate={onNavigate}
             className="text-brand-main-400 shadow-[inset_0_0_0_1px_var(--es-edge)] hover:shadow-none"
           >
-            <Iconify.Icon
+            <SignalIcon
               icon={step.icon || 'lucide:circle-dashed'}
               className="size-4 shrink-0 text-brand-main-400"
             />
@@ -586,8 +604,8 @@ function ProductRow({
   const on = nav.current?.id === product.id && !dim
   const [open, setOpen] = useState(on)
   const icon = (
-    <Iconify.Icon
-      icon={product.icon}
+    <product.Icon
+      aria-hidden
       className={cn(
         'size-4 shrink-0',
         on ? 'text-brand-main-50' : 'text-brand-main-400',
@@ -597,11 +615,10 @@ function ProductRow({
   if (touch && product.pages.length > 1) {
     return (
       <div>
-        <RowLink on={on} onSelect={() => setOpen((o) => !o)}>
+        <RowLink on={on} expanded={open} onSelect={() => setOpen((o) => !o)}>
           {icon}
           <span className="min-w-0 flex-1 truncate">{product.label}</span>
-          <Iconify.Icon
-            icon="lucide:chevron-down"
+          <ChevronDown aria-hidden
             className={cn(
               'size-4 shrink-0 text-brand-main-400 transition-transform',
               open && 'rotate-180',
@@ -654,8 +671,7 @@ function AskBox({ onAsk }: { onAsk: () => void }) {
       aria-keyshortcuts="Meta+K"
       className="es-control mb-1.5 flex h-8 w-full shrink-0 items-center gap-2.5 rounded-md px-2 text-sm text-brand-main-400 outline-none transition-colors hover:text-brand-main-200 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] max-md:h-10 max-md:text-base"
     >
-      <Iconify.Icon
-        icon="lucide:sparkles"
+      <Sparkles aria-hidden
         className="size-4 shrink-0 text-brand-main-300"
       />
       <span className="min-w-0 flex-1 truncate text-left">Ask or go to…</span>
@@ -807,7 +823,7 @@ function RailAssistant() {
     >
       <button type="button" className={RAIL_BTN}>
         <span className="sr-only">Assistant</span>
-        <Iconify.Icon icon="lucide:bell" className="size-4.5" />
+        <Bell aria-hidden className="size-4.5" />
         <span
           aria-hidden
           className={cn(
@@ -853,7 +869,7 @@ function RailProduct({
         )}
       >
         <span className="sr-only">{product.label}</span>
-        <Iconify.Icon icon={product.icon} className="size-4.5" />
+        <product.Icon aria-hidden className="size-4.5" />
       </Link>
     </HoverPanel>
   )
@@ -891,7 +907,7 @@ export function RailSidebar({
           className={cn(RAIL_BTN, 'es-control')}
         >
           <span className="sr-only">Ask or go to</span>
-          <Iconify.Icon icon="lucide:sparkles" className="size-4.5" />
+          <Sparkles aria-hidden className="size-4.5" />
         </button>
       </HoverPanel>
       <RailAssistant />

@@ -1,4 +1,4 @@
-import { DiffEditor } from '@monaco-editor/react'
+import { DiffEditor } from '@/lib/monaco'
 import yaml from 'js-yaml'
 import type { PlaygroundVariant } from '@/stores/playground-store'
 

@@ -1,3 +1,5 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { FolderOpen } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type DragEvent, type FormEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useBlocker } from '@tanstack/react-router'
@@ -453,9 +455,9 @@ export function FilesTab({ initialPath = '/workspace', onClose }: { initialPath?
                             </ul>
                         )}
                         {!isLoading && !error && entries.length === 0 && !naming && (
-                            <p className={cn('px-2 py-1.5 text-[13px]', CONSOLE_SECONDARY)}>
-                                {all.length === 0 ? 'This folder is empty. Drop files here to upload them.' : 'Nothing here but hidden files.'}
-                            </p>
+                            <ListEmpty compact icon={FolderOpen} title={all.length === 0 ? 'Empty folder' : 'No visible files'}>
+                                {all.length === 0 ? 'Drop files here or use Upload to add files.' : 'Show hidden files to see the contents of this folder.'}
+                            </ListEmpty>
                         )}
                         {!isLoading && !error && !showHidden && hiddenCount > 0 && (
                             <p className={cn('flex items-center gap-1.5 px-2 py-1.5 text-xs', CONSOLE_META)}>

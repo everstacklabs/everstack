@@ -1,7 +1,7 @@
 import { forwardRef, useImperativeHandle, useState } from 'react'
 import { useSession } from '@/hooks/auth'
 import { replayMask } from '@/lib/replay-privacy'
-import { Link2, Check } from 'lucide-react'
+import { Link2, Check, Network } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import { SkelRows } from '@everstack/ui/rows'
 import {
@@ -222,7 +222,7 @@ const Connections = forwardRef<RemoteAgentsHandle, { scope: string; inlineAdd: b
             </div>
             {remotes.isSuccess && !list.length && (
               <ListEmpty
-                icon="lucide:network"
+                icon={Network}
                 title="No remote agents yet"
                 action={inlineAdd ? <Button onClick={() => edit(null)}>Add remote agent</Button> : undefined}
               >

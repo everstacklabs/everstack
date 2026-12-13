@@ -132,7 +132,7 @@ export function IssuesViewControls({
             <ChevronDown className="size-3.5 text-brand-main-400" aria-hidden />
           </button>
         </PopoverTrigger>
-        <PopoverContent align="end" sideOffset={6} className="w-auto max-w-[calc(100vw-2rem)] p-0">
+        <PopoverContent align="end" sideOffset={6} collisionPadding={16} className="w-auto max-w-[calc(100vw-2rem)] p-0">
           <DateTimePicker
             dateRange={custom}
             onDateRangeChange={(r: { start: Date; end: Date }) => {

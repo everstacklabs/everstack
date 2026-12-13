@@ -282,6 +282,7 @@ export function MapCanvas({
   const D = (id: string) => lit.has(id)
   const connected = D(AGENT_CONNECTED)
   const showAgentNode = connected || D('r1') || D('r2')
+  const app = tall && !showAgentNode ? { ...layout.app, x: 0, w: layout.width } : layout.app
   const modelCalls = D('r1') || D('r2') || D('a2')
   const sandOpen = D('s1')
   const sandH = sandOpen ? layout.sandOpenH : layout.sand.h
@@ -291,7 +292,7 @@ export function MapCanvas({
     if (!coach) return null
     const t = coach.target
     if (t === 'n-cc') return layout.cc
-    if (t === 'n-app') return layout.app
+    if (t === 'n-app') return app
     if (t === 'n-gw') return layout.gw
     if (t === 'n-sand') return { ...layout.sand, h: sandH }
     if (t === 'n-agent') return layout.agent
@@ -373,7 +374,7 @@ export function MapCanvas({
         type="button"
         data-ob="n-app"
         onClick={() => onOpen('route')}
-        style={{ ...box(layout.app), ...delay(at(INTRO.app)) }}
+        style={{ ...box(app), ...delay(at(INTRO.app)) }}
         className={cn(enter, NODE, NODE_SOLID, tall ? 'px-3 py-2' : 'p-3.5')}
       >
         <span className="flex items-center gap-2 font-semibold">
@@ -386,7 +387,9 @@ export function MapCanvas({
           )}
         </span>
         <span className={cn('block truncate text-xs text-brand-main-400', tall ? 'mt-0.5' : 'mt-1.5')}>
-          {D('r2') ? 'Calling through your gateway' : 'Calls a model today, or will'}
+          {tall && showAgentNode
+            ? D('r2') ? 'Using the gateway' : 'Calls a model'
+            : D('r2') ? 'Calling through your gateway' : 'Calls a model today, or will'}
         </span>
         {!tall && (
           <span className="mt-2 block truncate rounded-md bg-brand-main-800 px-2 py-1 font-mono text-xs text-brand-main-100">
@@ -485,7 +488,7 @@ export function MapCanvas({
               : 'ready\n$ '}
           </span>
         ) : (
-          <span className="mt-1 block truncate text-xs text-brand-main-400">A Linux machine in seconds</span>
+          <span className="mt-1 block truncate text-xs text-brand-main-400">{tall ? 'A Linux machine' : 'A Linux machine in seconds'}</span>
         )}
       </button>
 

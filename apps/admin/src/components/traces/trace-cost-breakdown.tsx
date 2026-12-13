@@ -1,3 +1,4 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { useMemo } from 'react'
 import { ui } from '@everstack/ui'
 import type { Span } from '@everstack/proto/everstack/traces/v1/traces_pb'
@@ -73,8 +74,10 @@ export function TraceCostBreakdown({ spans, onSelectSpan }: Props) {
                         Cost attribution
                     </CardTitle>
                 </CardHeader>
-                <CardContent className="!pt-0 flex items-center justify-center h-24 text-brand-main-50 text-xs light:text-black">
-                    No cost recorded on this trace.
+                <CardContent className="!pt-0">
+                    <ListEmpty compact icon={DollarSign} title="No cost data">
+                        This trace has no recorded cost.
+                    </ListEmpty>
                 </CardContent>
             </Card>
         )

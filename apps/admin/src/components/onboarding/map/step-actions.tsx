@@ -1,6 +1,7 @@
 // The real work behind each step. Every action here goes through a hook or
 // server call the console already has; none of them marks a step done. A
 // step completes when the server's milestone arrives, and only then.
+import { isSandboxRunning, sandboxPhase } from '@/components/deployments/sandbox/lifecycle'
 import { useState, type ReactNode } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { useQueryClient } from '@tanstack/react-query'
@@ -484,7 +485,7 @@ function StartSandbox({ again = false }: { again?: boolean }) {
   const gib = draft.memoryMb / 1024
   return (
     <Do>
-      <DoItem text={again ? 'Your sandbox has stopped. Start another.' : 'Press Start. Small is enough to try.'}>
+      <DoItem text={again ? 'Start a sandbox to run your command.' : 'Press Start. Small is enough to try.'}>
         {started && !error ? (
           <Waiting>Starting your sandbox. This takes a few seconds.</Waiting>
         ) : (
@@ -518,11 +519,11 @@ function useMapSandbox(): { id: string; running: boolean; starting: boolean } | 
   const { data } = useSandboxInstances()
   const all = data?.instances ?? []
   const found =
-    all.find((i) => i.id === sandboxId) ?? all.find((i) => i.status === 'running') ?? all[0]
+    all.find((i) => i.id === sandboxId) ?? all.find(isSandboxRunning) ?? all[0]
   if (found) return {
     id: found.id,
-    running: found.status === 'running',
-    starting: ['creating', 'pending', 'starting', 'provisioning'].includes(found.status),
+    running: isSandboxRunning(found),
+    starting: sandboxPhase(found) === 'starting',
   }
   return sandboxId ? { id: sandboxId, running: false, starting: true } : null
 }

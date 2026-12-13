@@ -4,8 +4,9 @@
  * only repeats the error of a span below it says so instead of printing the
  * same message twice.
  */
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import dayjs from 'dayjs'
-import { ChevronRight } from 'lucide-react'
+import { ChevronRight, GitFork } from 'lucide-react'
 import { cn } from '@everstack/utils/functions/cn'
 import type { EventDetail, SpanCrumb } from '@everstack/proto/everstack/issues/v1/issues_pb'
 import { formatLatency } from '@/components/observability/metrics/format'
@@ -99,7 +100,9 @@ export function WhereItFailed({
       {crumbs.length > 0 ? (
         <Chain crumbs={crumbs} />
       ) : (
-        <p className="mt-3 text-[13px] text-brand-main-450">No spans recorded for this event.</p>
+        <ListEmpty compact icon={GitFork} title="No spans">
+          {event ? "This event has no recorded spans." : "Try a wider time range to find an event."}
+        </ListEmpty>
       )}
     </section>
   )

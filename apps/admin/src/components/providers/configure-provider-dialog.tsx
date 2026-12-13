@@ -1,3 +1,5 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { KeyRound, Boxes } from 'lucide-react'
 import { useState, useEffect, useCallback } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ui, useCopyToClipboard } from '@everstack/ui'
@@ -385,9 +387,9 @@ export function ConfigureProviderDialog({ open, onOpenChange, providerName }: Co
                                             />
                                         ))
                                     ) : (
-                                        <div className="text-center text-white/50 light:text-black/50 py-4 border border-brand-main-500 rounded-md bg-brand-main-900/50">
-                                            No API keys configured yet. Click "Add Key" to get started.
-                                        </div>
+                                        <ListEmpty compact icon={KeyRound} title="No API keys">
+                                            Add a key to authenticate requests to this provider.
+                                        </ListEmpty>
                                     )}
                                 </div>
                             </div>
@@ -568,9 +570,9 @@ export function ConfigureProviderDialog({ open, onOpenChange, providerName }: Co
 
                                     {/* No Models Available */}
                                     {(!catalog?.models || catalog.models.length === 0) && customModels.length === 0 && (
-                                        <div className="text-center text-white/50 light:text-black/50 py-4">
-                                            {isMetaProvider ? 'No models configured. Click "Discover Models" to add some.' : 'No models available for this provider'}
-                                        </div>
+                                        <ListEmpty compact icon={Boxes} title="No models">
+                                            {isMetaProvider ? 'Discover models to choose which ones are available.' : 'This provider has no models in the catalog.'}
+                                        </ListEmpty>
                                     )}
                                 </div>
 

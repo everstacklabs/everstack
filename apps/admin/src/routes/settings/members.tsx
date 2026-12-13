@@ -1,3 +1,4 @@
+import { Users } from 'lucide-react'
 import { RelativeTime } from '@everstack/admin-core'
 import { ListError } from '@/components/layout/shell/list-error'
 import { useMemo, useState } from 'react'
@@ -117,7 +118,7 @@ function MembersSettingsPage() {
             {explicitMembers.length === 0 && (
               <section aria-label="Instance members">
                 <SectionHeading title="Instance members" count={0} />
-                <ListEmpty icon="lucide:users" title="No instance members yet">
+                <ListEmpty icon={Users} title="No instance members yet">
                   Add organization members to give them access to this instance.
                 </ListEmpty>
               </section>

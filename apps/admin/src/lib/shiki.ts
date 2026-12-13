@@ -7,7 +7,7 @@
  * (`agent-markdown.tsx`) and the trace-sheet markdown code blocks.
  */
 
-import type { BundledLanguage } from 'shiki'
+import type { BundledLanguage, ThemedToken } from 'shiki'
 
 type Highlighter = Awaited<
   ReturnType<(typeof import('shiki'))['createHighlighter']>
@@ -88,6 +88,30 @@ export async function highlightCode(
   }
 }
 
+export type CodeTokenizer = (code: string) => ThemedToken[][] | null
+
+/** Load the grammar once, then tokenize the current editor value synchronously.
+ * An older async highlight must never replace what the user just typed. */
+export async function loadCodeTokenizer(
+  language: string,
+  mode: 'dark' | 'light',
+): Promise<CodeTokenizer | null> {
+  try {
+    const highlighter = await getHighlighter()
+    const [lang, theme] = await Promise.all([ensureLanguage(highlighter, language), themeFor(highlighter, mode)])
+    if (lang === 'plaintext' || (mode === 'light' && theme !== SHIKI_LIGHT_THEME)) return null
+    return (code) => {
+      try {
+        return highlighter.codeToTokens(code, { lang: lang as BundledLanguage, theme }).tokens
+      } catch {
+        return null
+      }
+    }
+  } catch {
+    return null
+  }
+}
+
 /**
  * The colour of each character of `code`, for callers that draw their own
  * spans (a line whose values are buttons, say) but want the same colours as
@@ -101,17 +125,12 @@ export async function highlightColors(
   language: string,
   mode: 'dark' | 'light' = 'dark',
 ): Promise<(string | undefined)[] | null> {
-  try {
-    const highlighter = await getHighlighter()
-    const lang = await ensureLanguage(highlighter, language)
-    const theme = await themeFor(highlighter, mode)
-    const { tokens } = highlighter.codeToTokens(code, { lang: lang as BundledLanguage, theme })
-    const colors = new Array<string | undefined>(code.length).fill(undefined)
-    for (const line of tokens) {
-      for (const token of line) colors.fill(token.color, token.offset, token.offset + token.content.length)
-    }
-    return colors
-  } catch {
-    return null
+  const tokenize = await loadCodeTokenizer(language, mode)
+  const tokens = tokenize?.(code)
+  if (!tokens) return null
+  const colors = new Array<string | undefined>(code.length).fill(undefined)
+  for (const line of tokens) {
+    for (const token of line) colors.fill(token.color, token.offset, token.offset + token.content.length)
   }
+  return colors
 }

@@ -1,8 +1,9 @@
+import { Copy, FolderTree } from 'lucide-react'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { ListError } from '@/components/layout/shell/list-error'
 import { useMemo, useState } from 'react'
 import { useQueries } from '@tanstack/react-query'
-import Editor, { type Monaco } from '@monaco-editor/react'
+import Editor, { type Monaco } from '@/lib/monaco'
 import { ui } from '@everstack/ui'
 import { Button, Loader } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
@@ -96,12 +97,12 @@ function SyncBadge({
 }) {
   if (sync.kind === 'unmanaged') {
     return (
-      <div className="flex items-center gap-2">
-        <span className="inline-flex items-center gap-1.5 rounded bg-brand-main-800/70 px-2 py-1 text-[11px] text-white/55 light:text-black/55">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="inline-flex shrink-0 items-center gap-1.5 rounded bg-brand-main-800/70 px-2 py-1 text-xs text-brand-main-200">
           <span className="size-1.5 rounded-full bg-white/35" />
           Not managed by evs
         </span>
-        <span className="text-[11px] text-white/35 light:text-black/35">
+        <span className="hidden text-xs text-brand-main-300 lg:inline">
           Created in the dashboard, never deployed from a project
         </span>
       </div>
@@ -118,7 +119,7 @@ function SyncBadge({
         <span className="text-[11px] text-white/45 light:text-black/45">
           Edited in the dashboard since the last deploy. Reconcile with
         </span>
-        <code className="rounded bg-brand-main-900/70 px-1.5 py-0.5 font-mono text-[11px] text-brand-main-100">
+        <code className="min-w-0 rounded bg-brand-main-900/70 wrap-anywhere px-1.5 py-0.5 font-mono text-[11px] text-brand-main-100">
           evs agents pull {agentName}
         </code>
       </div>
@@ -199,6 +200,7 @@ function FileTree({
 }
 
 export function AgentWorkspace() {
+  const chartMode = ui.useChartMode()
   const { data: agents = [], isLoading, error, refetch } = useAgents()
   const orgId = useOrganizationId()
   const [agentId, setAgentId] = useState<string>('')
@@ -324,7 +326,7 @@ export function AgentWorkspace() {
 
   if (!rootAgent || !workspace) {
     return (
-      <ListEmpty icon="lucide:folder-tree" title="No agents yet">
+      <ListEmpty icon={FolderTree} title="No agents yet">
         Scaffold one with <code className="font-mono">evs init</code>, then{' '}
         <code className="font-mono">evs deploy</code> to see its project here.
       </ListEmpty>
@@ -333,7 +335,7 @@ export function AgentWorkspace() {
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
-      <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-brand-main-800/40 bg-brand-main-900/20 px-3 py-2">
+      <div className="flex max-h-[40%] shrink-0 flex-wrap items-center gap-x-3 gap-y-2 overflow-y-auto border-b border-brand-main-800/40 bg-brand-main-900/20 px-3 py-2">
         <Select
           value={rootAgent.id}
           onValueChange={(value) => {
@@ -341,7 +343,7 @@ export function AgentWorkspace() {
             setSelectedPath(null)
           }}
         >
-          <SelectTrigger className="h-8 w-[220px] bg-brand-main-900/60 text-xs">
+          <SelectTrigger aria-label="Agent" className="h-8 w-full max-w-full bg-brand-main-900/60 text-xs sm:w-[220px]">
             <SelectValue placeholder="Agent" />
           </SelectTrigger>
           <SelectContent>
@@ -362,18 +364,18 @@ export function AgentWorkspace() {
           </span>
         )}
 
-        <div className="ml-auto flex items-center gap-2">
-          <span className="text-[11px] text-white/35 light:text-black/35">
+        <div className="flex items-center gap-2 lg:ml-auto">
+          <span className="text-xs text-brand-main-300">
             Read-only. Change this project with the evs CLI.
           </span>
         </div>
       </div>
 
-      <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,35%)_minmax(0,1fr)] overflow-hidden lg:grid-cols-[260px_minmax(0,1fr)] lg:grid-rows-1">
-        <aside className="min-h-0 min-w-0 overflow-y-auto border-b border-brand-main-800/40 p-2 lg:border-b-0 lg:border-r">
+      <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-1 overflow-hidden lg:grid-cols-[260px_minmax(0,1fr)]">
+        <aside className="hidden min-h-0 min-w-0 overflow-y-auto border-r border-brand-main-800/40 p-2 lg:block">
           <div className="mb-1.5 flex items-center gap-1.5 px-2 text-[11px] uppercase tracking-wide text-white/35 light:text-black/35">
             <Iconify.Icon icon="lucide:folder-open" className="size-3.5" />
-            {rootAgent.name}/
+            <span className="truncate">{rootAgent.name}/</span>
           </div>
           <FileTree
             nodes={tree}
@@ -385,8 +387,16 @@ export function AgentWorkspace() {
         <section className="flex min-h-0 min-w-0 flex-col overflow-hidden">
           {activeFile ? (
             <>
-              <div className="flex h-9 shrink-0 items-center justify-between gap-3 border-b border-brand-main-800/40 px-3">
-                <span className="truncate font-mono text-[11px] text-white/60 light:text-black/60">
+              <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-brand-main-800/40 px-3 lg:h-9">
+                <select
+                  aria-label="Project file"
+                  className="h-8 min-w-0 flex-1 truncate rounded-md border border-[var(--es-edge)] bg-[var(--es-raised-bg)] px-2 font-mono text-xs text-brand-main-100 lg:hidden"
+                  value={activeFile.path}
+                  onChange={(event) => setSelectedPath(event.currentTarget.value)}
+                >
+                  {workspace.files.map(file => <option key={file.path} value={file.path}>{file.path}</option>)}
+                </select>
+                <span className="hidden truncate font-mono text-[11px] text-white/60 lg:block light:text-black/60">
                   {activeFile.path}
                 </span>
                 <Button
@@ -397,7 +407,7 @@ export function AgentWorkspace() {
                     void navigator.clipboard?.writeText(activeFile.content)
                   }}
                 >
-                  <Iconify.Icon icon="lucide:copy" className="mr-1.5 size-3" />
+                  <Copy aria-hidden className="size-3" />
                   Copy
                 </Button>
               </div>
@@ -413,7 +423,7 @@ export function AgentWorkspace() {
                       materialOceanTheme,
                     )
                   }
-                  theme="material-ocean"
+                  theme={chartMode === 'light' ? 'vs' : 'material-ocean'}
                   options={{
                     readOnly: true,
                     domReadOnly: true,
@@ -421,7 +431,9 @@ export function AgentWorkspace() {
                     minimap: { enabled: false },
                     scrollBeyondLastLine: false,
                     fontSize: 13,
+                    lineHeight: 21,
                     lineNumbers: 'on',
+                    lineNumbersMinChars: 3,
                     folding: true,
                     wordWrap: 'on',
                   }}

@@ -25,6 +25,7 @@ import {
   ArrowDown,
   RotateCcw,
   Square,
+  FlaskConical,
 } from 'lucide-react'
 import { usePermissions } from '@/hooks/auth'
 import { CompareRunsButton } from '@/components/evaluations/eval-run-select-sheet'
@@ -360,7 +361,7 @@ function EvalRunDetailPageContent() {
         <PageToolbar>
           <DetailHeading backTo="/evaluations/runs" backLabel="Runs" title={runId} mono />
         </PageToolbar>
-        <ListEmpty icon="heroicons:beaker" title="Eval run not found">
+        <ListEmpty icon={FlaskConical} title="Eval run not found">
           This run does not exist or has been deleted.
         </ListEmpty>
       </div>
@@ -570,7 +571,7 @@ function EvalRunDetailPageContent() {
         <SkelRows count={6} label="Loading run items" lead="none" lines={1} meta trail="text" flush className="es-rule-b" />
       ) : itemsList.length === 0 ? (
         <ListEmpty
-          icon="heroicons:beaker"
+          icon={FlaskConical}
           title={isRunning || isPending ? 'Evaluation in progress' : 'No items evaluated'}
         >
           {isRunning || isPending ? 'Items appear here as they are graded.' : undefined}
@@ -588,7 +589,6 @@ function EvalRunDetailPageContent() {
               ? 'bg-[var(--es-press)]'
               : 'transition-colors hover:bg-[var(--es-hover)]'
           }
-          emptyMessage="No items evaluated."
         />
       )}
 

@@ -1,3 +1,4 @@
+import { Hourglass } from 'lucide-react'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 
 type ComingSoonRouteProps = {
@@ -13,7 +14,7 @@ export function ComingSoonRoute({ title, description }: ComingSoonRouteProps) {
     return (
         <div className="h-full w-full">
             <ListEmpty
-                icon="lucide:hourglass"
+                icon={Hourglass}
                 title={title}
                 action={<span className="text-xs text-brand-main-400">Coming soon</span>}
             >

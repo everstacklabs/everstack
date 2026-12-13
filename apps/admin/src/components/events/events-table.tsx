@@ -1,3 +1,4 @@
+import { List, Search } from 'lucide-react'
 import { ListError } from '@/components/layout/shell/list-error'
 import { type Event } from '@everstack/proto/everstack/events/v1/events_service_pb'
 import { Maximize2, ui } from '@everstack/ui';
@@ -61,12 +62,6 @@ export const EventsTable = ({
         setIsExpanded(false);
     };
 
-    const handleMouseLeave = () => {
-        if (currentRowId && !isExpanded) {
-            setCurrentRowId(null);
-        }
-    };
-
     const columns: ColumnConfig[] = [
         {
             id: 'type',
@@ -84,26 +79,20 @@ export const EventsTable = ({
             minWidth: 250,
             resizable: true,
             render: (row: typeof userEvents[0]) => (
-                <div
-                    className='flex justify-between items-center w-full min-w-0'
-                    onMouseEnter={() => setCurrentRowId(row.original.id)}
-                    onMouseLeave={handleMouseLeave}
-                >
+                <div className='flex w-full min-w-0 items-center justify-between'>
                     <pre className='whitespace-nowrap py-0.5 flex-1 overflow-hidden overflow-ellipsis font-mono text-xs text-brand-main-200 min-w-0'>
                         {JSON.stringify(row.transformed.displayData)}
                     </pre>
-                    {currentRowId === row.original.id && (
-                        <QuietIconButton
-                            label='Expand payload'
-                            icon={<Maximize2 className='size-3.5' />}
-                            className='ml-2 size-6'
-                            onClick={(e) => {
-                                e.stopPropagation();
-                                setCurrentRowId(row.original.id);
-                                setIsExpanded(true);
-                            }}
-                        />
-                    )}
+                    <QuietIconButton
+                        label='Expand payload'
+                        icon={<Maximize2 className='size-3.5' />}
+                        className='ml-2 size-7 shrink-0 opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100'
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            setCurrentRowId(row.original.id);
+                            setIsExpanded(true);
+                        }}
+                    />
                 </div>
             )
         },
@@ -140,7 +129,7 @@ export const EventsTable = ({
 
     if (userEvents.length === 0) {
         return (
-            <ListEmpty icon='solar:list-outline' title='No events in this time range'>
+            <ListEmpty icon={List} title='No events in this time range'>
                 Try another time range.
             </ListEmpty>
         );
@@ -149,7 +138,7 @@ export const EventsTable = ({
     if (shownEvents.length === 0) {
         return (
             <ListEmpty
-                icon='lucide:search'
+                icon={Search}
                 title='No events match'
                 action={
                     onClearSearch && (
@@ -175,19 +164,9 @@ export const EventsTable = ({
                 data={shownEvents}
                 minTableWidth='750px'
                 emptyMessage='No events match this view.'
-                renderRow={(row, columns) =>
-                    columns.map((column, colIdx) => (
-                        <div
-                            key={colIdx}
-                            className={`px-4 py-1 flex items-center text-sm text-brand-main-100 min-w-0 ${column.className || ''}`}
-                        >
-                            {column.render ? column.render(row) : null}
-                        </div>
-                    ))
-                }
             />
             <Dialog open={isExpanded} onOpenChange={handleDialogClose}>
-                <DialogContent className='w-[700px] max-h-[80vh] overflow-y-auto scrollbar-macos'>
+                <DialogContent className='w-[min(700px,calc(100vw-2rem))] max-h-[80dvh] overflow-y-auto scrollbar-macos'>
                     <DialogTitle>
                         <div className='text-lg font-semibold flex justify-between items-center gap-1'>
                             {currentEvent ? getEventTypeLabel(currentEvent.original.type) : 'Event details'}

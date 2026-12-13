@@ -1,7 +1,8 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { useState } from 'react'
 import { ui } from '@everstack/ui'
 import { SkelRows } from '@everstack/ui/rows'
-import { RefreshCw } from 'lucide-react'
+import { RefreshCw, SearchX } from 'lucide-react'
 import { useSearchModels, useAddCustomModel, useCustomModels } from '@/hooks/use-model-discovery'
 import { useDebounce } from '@/hooks/use-debounce'
 import { replayMask } from '@/lib/replay-privacy'
@@ -129,7 +130,9 @@ function DiscoverModels({
                         <div className="min-h-0 overflow-y-auto">
                             {results.isLoading && <SkelRows label="Looking up models" count={3} lines={2} />}
                             {results.isSuccess && !results.data.models.length && (
-                                <p className={muted}>No matching models. Try another name or enter a model ID.</p>
+                                <ListEmpty compact icon={SearchX} title="No matching models">
+                                    Try another name or enter a model ID.
+                                </ListEmpty>
                             )}
                             {results.data?.models.map((model) => {
                                 const saved = existing.has(model.name)
