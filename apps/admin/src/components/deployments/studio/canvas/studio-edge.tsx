@@ -87,7 +87,7 @@ export function StudioEdgeComponent({
                         <div className="flex items-center justify-center gap-1">
                             <button
                                 onClick={handleAdd}
-                                className="flex h-4 w-4 items-center justify-center rounded bg-brand-main-700 border border-brand-main-500 text-brand-main-200 hover:bg-brand-secondary-600 hover:text-white hover:border-brand-secondary-500 transition-colors"
+                                className="flex h-4 w-4 items-center justify-center rounded bg-brand-main-700 border border-brand-main-500 text-brand-main-200 hover:bg-[var(--es-hover)] hover:text-brand-main-50 hover:border-[var(--es-edge-strong)] transition-colors"
                                 title="Add node"
                             >
                                 <Plus size={8} />

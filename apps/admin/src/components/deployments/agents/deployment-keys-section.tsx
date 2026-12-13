@@ -62,9 +62,9 @@ export function DeploymentKeysSection({ deploymentId }: DeploymentKeysSectionPro
             {keys.length === 0 ? (
                 <div className="flex flex-col items-center justify-center py-8">
                     <div className="relative mb-4">
-                        <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
+                        <div className="absolute inset-0 bg-brand-main-50/5 rounded-full blur-xl" />
                         <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-3">
-                            <Iconify.Icon icon="heroicons:key" className="size-6 text-brand-secondary-400" />
+                            <Iconify.Icon icon="heroicons:key" className="size-6 text-brand-main-300" />
                         </div>
                     </div>
                     <h3 className="text-sm font-medium text-white light:text-brand-main-50 mb-1">No API keys created yet</h3>

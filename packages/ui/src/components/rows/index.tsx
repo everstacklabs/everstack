@@ -24,6 +24,8 @@ export const SECTION_CARD_CLASS = 'es-raised rounded-lg'
 export const MUTED_TEXT_CLASS = 'text-white/40 light:text-brand-main-400'
 
 /** The quiet icon button rows use for their menu, as on the Team page. */
+export const ROW_MENU_TRIGGER =
+  'grid size-8 place-items-center rounded-md text-brand-main-400 outline-none transition-colors hover:bg-black/[0.04] hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-[color:var(--es-row-menu-focus,color-mix(in_oklab,var(--color-brand-secondary-500)_50%,transparent))] data-[state=open]:bg-black/[0.04] dark:hover:bg-white/5'
 
 export const ROW_DIVIDER = 'divide-y divide-brand-main-600/60'
 
@@ -80,7 +82,7 @@ export function InfoTip({
           type="button"
           aria-label={label}
           className={cn(
-            'inline-flex shrink-0 items-center justify-center rounded-full align-middle text-white/40 transition-colors hover:text-white/80 focus-visible:text-white/80 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand-secondary-400 light:text-brand-main-400 light:hover:text-brand-main-100 light:focus-visible:text-brand-main-100',
+            'inline-flex shrink-0 items-center justify-center rounded-full align-middle text-white/40 transition-colors hover:text-white/80 focus-visible:text-white/80 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--es-info-tip-focus,var(--color-brand-secondary-400))] light:text-brand-main-400 light:hover:text-brand-main-100 light:focus-visible:text-brand-main-100',
             className,
           )}
         >

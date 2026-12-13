@@ -1394,7 +1394,7 @@ export const TracesTable = ({
                 rowClassName={(trace) => cn(
                     'transition-colors',
                     trace.traceId === selectedTraceId
-                        ? 'bg-brand-secondary-500/20'
+                        ? 'bg-[var(--es-press)]'
                         : 'hover:bg-brand-main-700/30',
                 )}
                 rowRefs={rowRefs}

@@ -447,7 +447,7 @@ export function TraceGrid({
                                         rowGrid,
                                         'absolute inset-x-0 top-0 cursor-pointer border-b border-[var(--es-edge)] transition-colors',
                                         selected
-                                            ? 'bg-brand-secondary-500/12 shadow-[inset_2px_0_0_var(--color-brand-secondary-500)]'
+                                            ? 'bg-[var(--es-press)] shadow-[inset_2px_0_0_var(--color-brand-main-50)]'
                                             : 'hover:bg-[var(--es-hover)]',
                                         !selected && failed && 'shadow-[inset_2px_0_0_var(--color-danger-solid)]',
                                     )}

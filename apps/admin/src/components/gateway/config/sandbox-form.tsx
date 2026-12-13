@@ -447,12 +447,12 @@ export function SandboxForm({
               </Field>
             </div>
 
-            <div className="rounded-md border border-brand-secondary-500/40 bg-gradient-to-br from-brand-main-900/70 via-brand-main-800/40 to-brand-secondary-900/10 p-3">
+            <div className="rounded-md border border-[var(--es-edge-strong)] bg-gradient-to-br from-brand-main-900/70 via-brand-main-800/40 to-brand-main-800/10 p-3">
               <div className="flex items-center justify-between gap-3">
-                <p className="text-xs font-semibold text-brand-secondary-200">
+                <p className="text-xs font-semibold text-brand-main-50">
                   Estimated cost at configured max sandbox size
                 </p>
-                <p className="text-[11px] text-brand-secondary-100/80">
+                <p className="text-[11px] text-brand-main-300">
                   Per active sandbox runtime
                 </p>
               </div>
@@ -551,11 +551,11 @@ export function SandboxForm({
                               )}
                             </p>
                           </div>
-                          <div className="rounded border border-violet-500/30 bg-violet-500/10 px-2 py-1.5">
-                            <p className="text-[10px] text-violet-200 light:text-violet-600">
+                          <div className="rounded border border-[var(--es-edge)] bg-[var(--es-hover)] px-2 py-1.5">
+                            <p className="text-[10px] text-brand-main-300">
                               30 days
                             </p>
-                            <p className="text-xs font-semibold text-violet-100 light:text-violet-900">
+                            <p className="text-xs font-semibold text-brand-main-50">
                               {formatCurrency(
                                 estimatedPricing.monthly,
                                 sandboxPricing.currency,

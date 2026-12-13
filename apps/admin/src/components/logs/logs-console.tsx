@@ -93,8 +93,8 @@ const LogLine = memo(({ log, isSelected, isPeeked, customColumnDefs, onClick, ro
 			ref={rowRef}
 			className={cn(
 				'text-sm px-4 h-full cursor-pointer hover:bg-[var(--es-hover)] transition-colors border-b border-[var(--es-edge)] flex items-center w-full',
-				isSelected && 'bg-brand-secondary-500/20',
-				isPeeked && 'bg-brand-main-800/50 shadow-[inset_2px_0_0_var(--color-brand-secondary-500)]'
+				isSelected && 'bg-[var(--es-press)]',
+				isPeeked && 'bg-brand-main-800/50 shadow-[inset_2px_0_0_var(--color-brand-main-50)]'
 			)}
 			onClick={onClick}
 			onMouseEnter={onHover}

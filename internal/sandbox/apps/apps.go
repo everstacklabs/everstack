@@ -42,6 +42,8 @@ type Service struct {
 	GitHub       interface {
 		OpenGitHubRepository(context.Context, string, string, int64) (*github.RepositoryAccess, error)
 	}
+	// History records running app output to the sandbox log history. Nil leaves app logs off.
+	History History
 }
 
 type Request struct {

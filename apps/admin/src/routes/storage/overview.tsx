@@ -222,7 +222,7 @@ function StoragePage() {
                                     {quota > 0n && (
                                         <div className="h-2 overflow-hidden rounded-full bg-[var(--es-press)]">
                                             <div
-                                                className="h-full rounded-full bg-brand-secondary-400"
+                                                className="h-full rounded-full bg-brand-main-50"
                                                 style={{
                                                     width: Math.min(100, (Number(used) / Number(quota)) * 100) + '%',
                                                 }}
@@ -392,7 +392,7 @@ function StoragePage() {
                                         setDetail('')
                                     }}
                                 >
-                                    <RuleIcon icon="lucide:folder" className="text-brand-secondary-400" />
+                                    <RuleIcon icon="lucide:folder" className="text-brand-main-300" />
                                     <span className="min-w-0 flex-1 truncate">
                                         {entry.name || '/'}
                                         <span className={sub}>

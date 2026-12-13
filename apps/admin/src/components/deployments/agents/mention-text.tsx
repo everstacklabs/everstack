@@ -110,7 +110,7 @@ export function MentionText({ children, className, variant = 'default' }: Mentio
                             <Tooltip key={i} content={seg.value}>
                                 <span
                                     data-mention=""
-                                    className="relative text-sm inline-flex items-center gap-1 align-baseline z-0 px-0.5 text-brand-secondary-200 leading-[inherit]"
+                                    className="relative text-sm inline-flex items-center gap-1 align-baseline z-0 px-0.5 text-brand-main-50 leading-[inherit]"
                                 >
                                     {isDir ? (
                                         <Folder className="w-3 h-3 shrink-0 opacity-75" />
@@ -120,7 +120,7 @@ export function MentionText({ children, className, variant = 'default' }: Mentio
                                     {displayName}
                                     <span
                                         aria-hidden
-                                        className="pointer-events-none absolute inset-y-px inset-x-0 rounded bg-brand-secondary-500/22 [box-shadow:inset_0_0_0_1px_rgba(167,139,250,0.38),inset_0_1px_0_rgba(255,255,255,0.08)] -z-10"
+                                        className="pointer-events-none absolute inset-y-px inset-x-0 rounded bg-[var(--es-press)] shadow-[inset_0_0_0_0.5px_var(--es-edge-strong)] -z-10"
                                     />
                                 </span>
                             </Tooltip>
@@ -134,7 +134,7 @@ export function MentionText({ children, className, variant = 'default' }: Mentio
                         <Tooltip key={i} content={seg.value}>
                             <span
                                 data-mention=""
-                                className="inline-flex items-center gap-1 px-1.5 py-0.5 mx-0.5 rounded-md bg-brand-secondary-500/15 border border-brand-secondary-500/20 text-brand-secondary-300 text-xs font-mono leading-tight align-baseline"
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 mx-0.5 rounded-md bg-[var(--es-press)] border border-[var(--es-edge)] text-brand-main-100 text-xs font-mono leading-tight align-baseline"
                             >
                                 {isDir ? (
                                     <Folder className="w-3 h-3 shrink-0 opacity-60" />

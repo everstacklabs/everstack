@@ -1049,7 +1049,7 @@ function PassThreshold({ value, onChange }: { value: string; onChange: (v: strin
           step="0.05"
           value={value || '0'}
           onChange={(e) => onChange(e.target.value)}
-          className="flex-1 accent-brand-secondary-500"
+          className="flex-1 accent-brand-main-50"
         />
         <span className="w-10 text-right font-mono text-xs tabular-nums text-brand-main-200">
           {value ? Number(value).toFixed(2) : '-'}

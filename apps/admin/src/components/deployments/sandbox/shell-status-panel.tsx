@@ -73,7 +73,7 @@ export function ShellStatusPanel({
             {!isConnected && !isReconnecting && !isRecovering && !isGone && (
                 <button
                     onClick={onReconnect}
-                    className="text-xs text-brand-secondary-400 hover:text-brand-secondary-300"
+                    className="text-xs text-brand-main-50 underline underline-offset-2 decoration-[var(--es-edge-strong)] hover:decoration-current"
                 >
                     Reconnect
                 </button>

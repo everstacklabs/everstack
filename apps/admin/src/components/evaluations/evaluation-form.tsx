@@ -19,10 +19,10 @@ export const evaluationSheetSplitFooterClass =
   'flex-row items-center justify-between gap-2 px-6'
 
 export const evaluationInputClass =
-  'h-9 border-brand-main-600 bg-brand-main-900/60 text-sm text-brand-main-50 placeholder:text-brand-main-400 focus-visible:border-brand-secondary-500 focus-visible:ring-brand-secondary-500/40 focus-visible:ring-[1px] light:bg-white'
+  'h-9 border-brand-main-600 bg-brand-main-900/60 text-sm text-brand-main-50 placeholder:text-brand-main-400 focus-visible:border-brand-main-300 focus-visible:ring-[var(--es-focus)] focus-visible:ring-[1px] light:bg-white'
 
 export const evaluationTextareaClass =
-  'min-h-24 border-brand-main-600 bg-brand-main-900/60 text-sm text-brand-main-50 placeholder:text-brand-main-400 focus-visible:border-brand-secondary-500 focus-visible:ring-brand-secondary-500/40 focus-visible:ring-[1px] light:bg-white'
+  'min-h-24 border-brand-main-600 bg-brand-main-900/60 text-sm text-brand-main-50 placeholder:text-brand-main-400 focus-visible:border-brand-main-300 focus-visible:ring-[var(--es-focus)] focus-visible:ring-[1px] light:bg-white'
 
 export const evaluationSelectTriggerClass =
   'h-9 w-full border-brand-main-600 bg-brand-main-900/60 text-sm text-brand-main-100 light:bg-white'

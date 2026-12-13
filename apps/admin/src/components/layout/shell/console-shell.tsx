@@ -56,7 +56,7 @@ const {
 
 /** A trigger in the top bar: quiet until hovered or open. Same as cloud's. */
 export const BAR_TRIGGER =
-  'flex h-8 min-w-0 items-center gap-2 rounded-md px-1.5 text-sm font-medium text-brand-main-50 outline-none transition-colors hover:bg-[var(--es-hover)] focus-visible:ring-2 focus-visible:ring-brand-secondary-500/50 data-[state=open]:bg-[var(--es-hover)]'
+  'flex h-8 min-w-0 items-center gap-2 rounded-md px-1.5 text-sm font-medium text-brand-main-50 outline-none transition-colors hover:bg-[var(--es-hover)] focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] data-[state=open]:bg-[var(--es-hover)]'
 export const MENU_ITEM =
   'cursor-pointer gap-2.5 rounded-md px-2 py-1.5 text-sm text-brand-main-50 focus:bg-[var(--es-hover)]'
 
@@ -143,7 +143,7 @@ function OrgMenu({ nav }: { nav: ConsoleNav }) {
                     'block h-full rounded-full',
                     pct >= 80
                       ? 'bg-[var(--es-warn)]'
-                      : 'bg-brand-secondary-500',
+                      : 'bg-brand-main-200',
                   )}
                   style={{ width: `${pct}%` }}
                 />
@@ -250,7 +250,7 @@ function AgentSwitcher({ nav, agentId }: { nav: ConsoleNav; agentId: string }) {
                 {a.id === agentId && (
                   <Iconify.Icon
                     icon="lucide:check"
-                    className="size-4 text-brand-secondary-600"
+                    className="size-4 text-brand-main-50"
                   />
                 )}
               </Link>
@@ -322,7 +322,7 @@ function TopBar({
             type="button"
             onClick={onOpenDrawer}
             aria-label="Open navigation"
-            className="grid size-9 shrink-0 place-items-center rounded-md text-brand-main-400 outline-none transition-colors hover:bg-[var(--es-hover)] hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-brand-secondary-500/50"
+            className="grid size-9 shrink-0 place-items-center rounded-md text-brand-main-400 outline-none transition-colors hover:bg-[var(--es-hover)] hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]"
           >
             <Iconify.Icon icon="lucide:menu" className="size-4.5" />
           </button>

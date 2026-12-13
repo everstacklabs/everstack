@@ -67,7 +67,7 @@ export function UserMenu() {
         <button
           type="button"
           aria-label="Account menu"
-          className="grid size-8 place-items-center rounded-full outline-none transition-shadow focus-visible:ring-2 focus-visible:ring-brand-secondary-500/50 data-[state=open]:ring-2 data-[state=open]:ring-brand-secondary-300"
+          className="grid size-8 place-items-center rounded-full outline-none transition-shadow focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] data-[state=open]:ring-2 data-[state=open]:ring-brand-main-300"
         >
           {avatar('size-7')}
         </button>

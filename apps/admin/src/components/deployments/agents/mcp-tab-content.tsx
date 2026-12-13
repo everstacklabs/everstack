@@ -75,14 +75,15 @@ export function McpTabContent({
         <div className="mt-1 text-xs text-white/50 light:text-black/50">
           Register an MCP server in the gateway to make its tools available to agents.
         </div>
-        <a
-          href="/gateway/mcp"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="mt-4 inline-flex items-center justify-center rounded bg-brand-secondary-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-brand-secondary-600 transition-colors"
-        >
-          Open MCP Gateway
-        </a>
+        <Button asChild size="sm" className="mt-4 h-7">
+          <a
+            href="/gateway/mcp"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Open MCP Gateway
+          </a>
+        </Button>
       </div>
     )
   }
@@ -180,11 +181,11 @@ function McpServerCard({
           indeterminate={someSelected}
           onCheckedChange={handleAttachToggle}
           disabled={tools.length === 0}
-          className="border-brand-main-600 data-[state=checked]:bg-brand-secondary-500 data-[state=checked]:border-brand-secondary-500"
+          className="border-brand-main-600"
         />
         <Iconify.Icon
           icon="heroicons:server-stack"
-          className="h-4 w-4 text-brand-secondary-400 shrink-0"
+          className="h-4 w-4 text-brand-main-300 shrink-0"
         />
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2">
@@ -251,7 +252,7 @@ function McpServerCard({
                   <Checkbox
                     checked={selectedTools.includes(tool.name)}
                     onCheckedChange={() => toggleTool(tool.name)}
-                    className="mt-0.5 border-brand-main-600 data-[state=checked]:bg-brand-secondary-500 data-[state=checked]:border-brand-secondary-500"
+                    className="mt-0.5 border-brand-main-600"
                   />
                   <div className="min-w-0">
                     <div className="text-xs font-medium text-white/85 truncate light:text-black/85">

@@ -66,7 +66,7 @@ export function ShellSessionsPanel({ sandboxId }: ShellSessionsPanelProps) {
                     <h3 className="text-sm font-medium text-white/80 light:text-black/80">Active shell sessions</h3>
                     <button
                         onClick={() => refetch()}
-                        className="text-xs text-brand-secondary-400 hover:text-brand-secondary-300"
+                        className="text-xs text-brand-main-50 underline underline-offset-2 decoration-[var(--es-edge-strong)] hover:decoration-current"
                     >
                         Retry
                     </button>
@@ -137,7 +137,7 @@ function ShellSessionRowItem({
         <li
             className={`flex items-center justify-between gap-3 rounded px-3 py-2 text-xs ${
                 isCurrent
-                    ?'bg-brand-secondary-500/10 border border-brand-secondary-500/30'
+                    ?'bg-[var(--es-press)] border border-[var(--es-edge-strong)]'
                     : 'bg-brand-main-800/50 border border-transparent'
             }`}
         >
@@ -147,7 +147,7 @@ function ShellSessionRowItem({
                         {row.id.slice(0, 8)}…{row.id.slice(-4)}
                     </span>
                     {isCurrent && (
-                        <span className="text-[10px] uppercase tracking-wide text-brand-secondary-300">
+                        <span className="text-[10px] uppercase tracking-wide text-brand-main-200">
                             this tab
                         </span>
                     )}

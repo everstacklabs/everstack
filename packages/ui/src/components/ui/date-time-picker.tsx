@@ -151,6 +151,8 @@ function Month({
                             key={i}
                             type="button"
                             disabled={future}
+                            data-slot="date-time-day"
+                            data-range-middle={inside || undefined}
                             aria-pressed={edge}
                             aria-label={day.toDateString()}
                             onClick={() => onPick(day)}
@@ -158,18 +160,18 @@ function Month({
                             className={cn(
                                 "relative grid h-[34px] place-items-center text-[13px] tabular-nums outline-none",
                                 future ? "cursor-default text-brand-main-450/50" : "text-brand-main-200",
-                                inside && "bg-brand-secondary-600/30 text-brand-main-50",
+                                inside && "bg-[color:var(--es-date-range-fill,color-mix(in_oklab,var(--color-brand-secondary-600)_30%,transparent))] text-brand-main-50",
                                 inside && col === 0 && "rounded-l-lg",
                                 inside && col === 6 && "rounded-r-lg",
-                                isStart && hi && !isEnd && "bg-[linear-gradient(90deg,transparent_50%,color-mix(in_srgb,var(--color-brand-secondary-600)_30%,transparent)_50%)]",
-                                isEnd && lo && !isStart && "bg-[linear-gradient(90deg,color-mix(in_srgb,var(--color-brand-secondary-600)_30%,transparent)_50%,transparent_50%)]",
+                                isStart && hi && !isEnd && "bg-[linear-gradient(90deg,transparent_50%,var(--es-date-range-fill,color-mix(in_srgb,var(--color-brand-secondary-600)_30%,transparent))_50%)]",
+                                isEnd && lo && !isStart && "bg-[linear-gradient(90deg,var(--es-date-range-fill,color-mix(in_srgb,var(--color-brand-secondary-600)_30%,transparent))_50%,transparent_50%)]",
                             )}
                         >
                             <span
                                 className={cn(
                                     "relative z-[1] m-px grid size-[calc(100%-2px)] place-items-center rounded-lg transition-colors",
                                     edge
-                                        ? "bg-brand-secondary-600 font-medium text-white"
+                                        ? "bg-[color:var(--es-date-endpoint-bg,var(--color-brand-secondary-600))] font-medium text-[color:var(--es-date-endpoint-fg,var(--color-white))]"
                                         : !future && "hover:bg-[var(--es-hover)] hover:text-brand-main-50",
                                 )}
                             >
@@ -180,7 +182,7 @@ function Month({
                                     aria-hidden
                                     className={cn(
                                         "absolute bottom-[5px] left-1/2 z-[1] size-[3px] -translate-x-1/2 rounded-full",
-                                        edge ? "bg-white" : "bg-current",
+                                        edge ? "bg-[color:var(--es-date-endpoint-fg,var(--color-white))]" : "bg-current",
                                     )}
                                 />
                             )}
@@ -208,7 +210,7 @@ function TimeField({
     return (
         <label
             className={cn(
-                "inline-flex h-[30px] items-center gap-2 rounded-md bg-[var(--es-control-bg)] px-2.5 text-[13px] tabular-nums shadow-[0_0_0_0.5px_var(--es-edge-strong)] focus-within:shadow-[0_0_0_1px_var(--color-brand-secondary-500),0_0_0_4px_color-mix(in_srgb,var(--color-brand-secondary-500)_14%,transparent)]",
+                "inline-flex h-[30px] items-center gap-2 rounded-md bg-[var(--es-control-bg)] px-2.5 text-[13px] tabular-nums shadow-[0_0_0_0.5px_var(--es-edge-strong)] focus-within:shadow-[var(--es-date-time-focus,0_0_0_1px_var(--color-brand-secondary-500),0_0_0_4px_color-mix(in_srgb,var(--color-brand-secondary-500)_14%,transparent))]",
                 invalid && "shadow-[0_0_0_1px_var(--color-danger-solid)]",
             )}
         >

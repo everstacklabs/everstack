@@ -383,10 +383,10 @@ export function DagPathBreadcrumb({ path }: { path: DagPath }) {
       {path.segments.map((s, i) => (
         <Fragment key={`${s.nodeId}-${i}`}>
           {i > 0 && <MoveRight className="h-3 w-3 shrink-0 text-brand-main-450" />}
-          <span className="rounded border border-brand-secondary-500/40 bg-brand-secondary-500/10 px-1.5 py-0.5 font-mono text-[10.5px] text-brand-secondary-300 light:text-brand-secondary-700">
+          <span className="rounded border border-[var(--es-edge-strong)] bg-[var(--es-press)] px-1.5 py-0.5 font-mono text-[10.5px] text-brand-main-50">
             {s.nodeId}
             {s.answer != null && (
-              <span className="text-brand-secondary-300/60 light:text-brand-secondary-700/60">
+              <span className="text-brand-main-400">
                 {' '}
                 · {s.answer}
               </span>
@@ -497,9 +497,9 @@ function DagCanvasNode({ data }: NodeProps) {
         'w-[200px] rounded-lg border bg-brand-main-950 px-2.5 py-2 text-left light:bg-white',
         'transition-[box-shadow,border-color,background-color] duration-200 ease-out-strong motion-reduce:transition-none',
         onPath
-          ? 'border-brand-secondary-500 bg-brand-secondary-500/10 shadow-lg shadow-brand-secondary-500/20'
+          ? 'border-brand-main-300 bg-[var(--es-press)] shadow-lg'
           : meta.border,
-        isSelected ? 'ring-2 ring-brand-secondary-500/70' : '',
+        isSelected ? 'ring-2 ring-[var(--es-focus)]' : '',
       ].join(' ')}
       style={
         onPath && !ctx.reducedMotion
@@ -518,7 +518,7 @@ function DagCanvasNode({ data }: NodeProps) {
           {meta.label}
         </span>
         {isRoot && (
-          <span className="ml-auto rounded bg-brand-secondary-500/15 px-1 py-px text-[9px] font-bold uppercase tracking-wider text-brand-secondary-300 light:text-brand-secondary-700">
+          <span className="ml-auto rounded bg-[var(--es-press)] px-1 py-px text-[9px] font-bold uppercase tracking-wider text-brand-main-100">
             root
           </span>
         )}
@@ -652,11 +652,11 @@ export function DagScorerEditor({
               label: e.label || '?',
               animated: onPath && !reducedMotion,
               style: onPath
-                ? { stroke: 'var(--color-brand-secondary-500)', strokeWidth: 2 }
+                ? { stroke: 'var(--color-brand-main-50)', strokeWidth: 2 }
                 : { stroke: 'var(--color-border)', strokeWidth: 1.5 },
               labelStyle: {
                 fill: onPath
-                  ? 'var(--color-brand-secondary-500)'
+                  ? 'var(--color-brand-main-50)'
                   : 'var(--color-foreground)',
                 fontSize: 10,
                 fontFamily: 'var(--font-mono, monospace)',
@@ -665,7 +665,7 @@ export function DagScorerEditor({
               markerEnd: {
                 type: MarkerType.ArrowClosed,
                 color: onPath
-                  ? 'var(--color-brand-secondary-500)'
+                  ? 'var(--color-brand-main-50)'
                   : 'var(--color-border)',
               },
             } satisfies Edge
@@ -798,7 +798,7 @@ export function DagScorerEditor({
               key={opt.value}
               type="button"
               onClick={() => addNode(opt.value)}
-              className={`flex items-center gap-1.5 rounded-lg border border-brand-main-700 bg-brand-main-900 px-2.5 py-1.5 text-xs font-medium text-brand-main-200 hover:border-brand-secondary-500/60 hover:text-brand-main-50 light:border-brand-main-200 light:bg-white ${pressableClass}`}
+              className={`flex items-center gap-1.5 rounded-lg border border-brand-main-700 bg-brand-main-900 px-2.5 py-1.5 text-xs font-medium text-brand-main-200 hover:border-[var(--es-edge-strong)] hover:text-brand-main-50 light:border-brand-main-200 light:bg-white ${pressableClass}`}
             >
               <Plus className="h-3 w-3 text-brand-main-400" />
               <Icon className={`h-3 w-3 ${NODE_META[opt.value].chip}`} />
@@ -1089,7 +1089,7 @@ function DagNodeInspector({
                   step="0.05"
                   value={node.score || '0'}
                   onChange={(e) => onPatch({ score: e.target.value })}
-                  className="flex-1 accent-brand-secondary-500"
+                  className="flex-1 accent-brand-main-50"
                 />
                 <Input
                   type="number"

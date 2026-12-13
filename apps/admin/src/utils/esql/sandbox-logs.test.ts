@@ -13,6 +13,14 @@ const err = (q: string) => {
 }
 
 describe('parseSandboxLogQuery', () => {
+    it('accepts new history sources in an OR filter', () => {
+        expect(ok('@source:app OR @source:process OR @source:automation')).toEqual([
+            [{ field: 'source', op: '=', value: 'app' }],
+            [{ field: 'source', op: '=', value: 'process' }],
+            [{ field: 'source', op: '=', value: 'automation' }],
+        ])
+    })
+
     it('reads an empty query as no filter', () => {
         expect(ok('')).toEqual([])
         expect(ok('   ')).toEqual([])

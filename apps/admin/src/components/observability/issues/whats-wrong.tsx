@@ -135,7 +135,7 @@ function DiagnosisBody({ diagnosis }: { diagnosis: Diagnosis }) {
 function AskAssistant({ onAsk, asking }: { onAsk: () => void; asking: boolean }) {
   return (
     <button type="button" onClick={onAsk} disabled={asking} className={QUIET_LINK}>
-      {asking ? <Loader2 className="animate-spin" /> : <Sparkles className="!text-brand-secondary-500" />}
+      {asking ? <Loader2 className="animate-spin" /> : <Sparkles className="!text-brand-main-300" />}
       Ask Assistant
     </button>
   )

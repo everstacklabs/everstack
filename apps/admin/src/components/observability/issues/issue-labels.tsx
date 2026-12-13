@@ -167,7 +167,7 @@ export function IssueLabelsEditor({ fingerprint, labels }: { fingerprint: string
                 disabled={add.isPending}
                 className={cn(
                   'flex w-full items-center justify-between gap-2 rounded px-2 py-1 text-left font-mono text-[11px] text-white/75 light:text-black/75',
-                  i === active && 'bg-brand-secondary-600/20 text-brand-secondary-300',
+                  i === active && 'bg-[var(--es-press)] text-brand-main-50',
                 )}
               >
                 <span className="truncate">{l}</span>

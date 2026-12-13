@@ -143,7 +143,7 @@ export function TraceLogs({ traceId, sessionId, selectedSpanId }: TraceLogsProps
                                 >
                                     {r.severityText || 'LOG'}
                                 </Badge>
-                                <span className="shrink-0 text-brand-secondary-200">{label}</span>
+                                <span className="shrink-0 text-brand-main-200">{label}</span>
                                 {r.body && (
                                     <span className={cn('truncate text-brand-main-50 light:text-black', isOpen && 'whitespace-pre-wrap break-words')}>
                                         {r.body}

@@ -53,6 +53,13 @@ func (g *guest) CheckoutAuthenticatedGitHubRelease(_ context.Context, _, _, _, _
 	g.authenticatedCheckouts++
 	return sha, nil
 }
+func (g *guest) ObserveExec(_ context.Context, _, id string, req sandbox.ExecRequest) (*sandbox.ExecResult, error) {
+	if !g.units[id+"/"+req.Command[len(req.Command)-1]] {
+		return &sandbox.ExecResult{ExitCode: 1}, nil
+	}
+	return &sandbox.ExecResult{}, nil
+}
+
 func (g *guest) ExecBySandboxID(_ context.Context, id string, req sandbox.ExecRequest) (*sandbox.ExecResult, error) {
 	args := strings.Join(req.Command, " ")
 	g.commands = append(g.commands, id+" "+args)

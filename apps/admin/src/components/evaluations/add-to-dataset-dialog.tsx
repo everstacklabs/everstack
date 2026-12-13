@@ -120,12 +120,12 @@ function JsonField({
           ) : (
             <ChevronRight className="h-3.5 w-3.5 shrink-0 text-white/40 light:text-black/40" />
           )}
-          <Braces className="h-3.5 w-3.5 shrink-0 text-brand-secondary-300" />
+          <Braces className="h-3.5 w-3.5 shrink-0 text-brand-main-300" />
           <span className="truncate text-xs font-medium text-white/90 light:text-brand-main-50">
             {label}
           </span>
           {required && (
-            <span className="shrink-0 text-[10px] text-brand-secondary-300">
+            <span className="shrink-0 text-[10px] text-brand-main-300">
               required
             </span>
           )}
@@ -275,7 +275,7 @@ export function AddToDatasetDialog({
       >
         <SheetHeader>
           <SheetTitle className="flex items-center gap-2 py-2.5">
-            <Database className="h-4 w-4 text-brand-secondary-300" />
+            <Database className="h-4 w-4 text-brand-main-300" />
             Add to dataset
           </SheetTitle>
         </SheetHeader>
@@ -321,7 +321,7 @@ export function AddToDatasetDialog({
             </div>
             {creatingNew ? (
               <div className="space-y-2 rounded-md border border-brand-main-700/40 bg-brand-main-800/20 p-3">
-                <div className="flex items-center gap-2 text-[11px] text-brand-secondary-300">
+                <div className="flex items-center gap-2 text-[11px] text-brand-main-200">
                   <Plus className="h-3.5 w-3.5" />
                   New dataset
                 </div>

@@ -3012,7 +3012,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				}
 				appService = &sandboxapps.Service{
 					CanaryTenant: appCanary,
-					DB:           agentsDB, Dialer: sandboxMgr.PortDialer(), Runtime: sandboxMgr, GitHub: sandboxMgr,
+					DB:           agentsDB, Dialer: sandboxMgr.PortDialer(), Runtime: sandboxMgr, GitHub: sandboxMgr, History: sandboxMgr,
 					Domain: previewurl.Config{BaseDomain: gatewayCfg.BaseDomain, TLSEnabled: true, ListenPort: publicPort},
 				}
 				gatewayCfg.AppLookup = appService.Resolve

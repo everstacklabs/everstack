@@ -337,7 +337,7 @@ function EndpointRow({
     return (
         <div className="flex items-center gap-2 rounded bg-brand-main-800/40 px-3 py-1.5 border border-brand-main-700/20">
             <span className="text-[10px] text-brand-main-300 w-20 shrink-0">{label}</span>
-            <code className="text-xs text-brand-secondary-400 font-mono truncate flex-1">{url}</code>
+            <code className="text-xs text-brand-main-100 font-mono truncate flex-1">{url}</code>
             <CopyIconButton copied={copied} onCopy={onCopy} label={`Copy ${label} URL`} />
         </div>
     )

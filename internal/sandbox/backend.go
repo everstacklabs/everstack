@@ -328,6 +328,13 @@ type ExecRequest struct {
 	// search, LSP) so the Logs tab reflects only real user/agent activity
 	// rather than gateway bookkeeping. Defaults false: normal execs log.
 	SilentLog bool `json:"-"`
+	// HistorySource and HistoryLabel attribute the exec in sandbox log
+	// history (loghistory.SourceAutomation, "cron nightly"). Set only by
+	// gateway subsystems, never from a request.
+	HistorySource string `json:"-"`
+	HistoryLabel  string `json:"-"`
+	// automationTenant binds a scheduled exec to its owner if the session is remapped.
+	automationTenant string
 }
 
 // ExecResult contains the output of a sandbox command execution.
@@ -337,6 +344,9 @@ type ExecResult struct {
 	Stderr     string `json:"stderr"`
 	DurationMs int64  `json:"duration_ms"`
 	TimedOut   bool   `json:"timed_out"`
+	// Truncation flags tell log history which streams were cut by MaxOutputBytes.
+	StdoutTruncated bool `json:"-"`
+	StderrTruncated bool `json:"-"`
 }
 
 // LogsOptions controls log retrieval behavior.

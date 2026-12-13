@@ -26,7 +26,7 @@ const QUICK_TOPICS = [
 // Icons match the sidebar's Products. One row on desktop: navigation is
 // plain chips, so no arrow is needed to tell them from the prompt.
 const PILL =
-  'es-control inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-brand-main-300 transition-colors hover:text-brand-main-50 focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-brand-secondary-500/50'
+  'es-control inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-brand-main-300 transition-colors hover:text-brand-main-50 focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-[var(--es-focus)]'
 
 export function QuickTopics({
   onPrompt,

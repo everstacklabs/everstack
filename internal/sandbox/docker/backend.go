@@ -559,11 +559,13 @@ func (b *DockerBackend) Exec(ctx context.Context, id string, req sandbox.ExecReq
 		durationMs := time.Since(start).Milliseconds()
 		logExec(-1, durationMs, true)
 		return &sandbox.ExecResult{
-			ExitCode:   -1,
-			Stdout:     truncateOutput(stdout.String()),
-			Stderr:     truncateOutput(stderr.String()),
-			DurationMs: durationMs,
-			TimedOut:   true,
+			ExitCode:        -1,
+			Stdout:          truncateOutput(stdout.String()),
+			Stderr:          truncateOutput(stderr.String()),
+			DurationMs:      durationMs,
+			TimedOut:        true,
+			StdoutTruncated: stdout.Truncated(),
+			StderrTruncated: stderr.Truncated(),
 		}, nil
 	}
 
@@ -577,11 +579,12 @@ func (b *DockerBackend) Exec(ctx context.Context, id string, req sandbox.ExecReq
 	durationMs := time.Since(start).Milliseconds()
 	logExec(inspectResp.ExitCode, durationMs, false)
 	return &sandbox.ExecResult{
-		ExitCode:   inspectResp.ExitCode,
-		Stdout:     truncateOutput(stdout.String()),
-		Stderr:     truncateOutput(stderr.String()),
-		DurationMs: durationMs,
-		TimedOut:   false,
+		ExitCode:        inspectResp.ExitCode,
+		Stdout:          truncateOutput(stdout.String()),
+		Stderr:          truncateOutput(stderr.String()),
+		DurationMs:      durationMs,
+		StdoutTruncated: stdout.Truncated(),
+		StderrTruncated: stderr.Truncated(),
 	}, nil
 }
 

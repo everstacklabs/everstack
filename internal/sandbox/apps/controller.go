@@ -89,7 +89,7 @@ func (s *Service) ready(ctx context.Context, j job, id string) bool {
 func (s *Service) launch(ctx context.Context, j *job, id string) string {
 	cfg := j.Config
 	unit := "evs-release-" + j.Key + ".service"
-	if _, err := s.guest(ctx, id, 5*time.Second, "systemctl", "is-active", "--quiet", unit); err == nil {
+	if s.unitActive(ctx, j.Tenant, id, j.Key) {
 		if s.ready(ctx, *j, id) {
 			return ""
 		}
@@ -135,7 +135,7 @@ s.bind(("0.0.0.0",int(sys.argv[1])))`, port); err != nil {
 	if err := s.recordPhase(ctx, *j, "readiness"); err != nil {
 		return "Could not record readiness."
 	}
-	if _, err := s.guest(ctx, id, 15*time.Second, "systemd-run", "--unit="+unit, "--collect", "--uid=sandbox", "--property=Type=exec", "--property=Restart=always", "--property=RestartSec=3s", "--property=TimeoutStopSec=8s", "--working-directory="+dir, "--setenv=PORT="+port, "--", "/bin/sh", "-ec", strings.ReplaceAll(cfg.Start, "$", "$$")); err != nil {
+	if _, err := s.guest(ctx, id, 15*time.Second, "systemd-run", "--unit="+unit, "--collect", "--uid=sandbox", "--property=Type=exec", "--property=Restart=always", "--property=RestartSec=3s", "--property=TimeoutStopSec=8s", "--property=StandardOutput=journal", "--property=StandardError=journal", "--working-directory="+dir, "--setenv=PORT="+port, "--", "/bin/sh", "-ec", strings.ReplaceAll(cfg.Start, "$", "$$")); err != nil {
 		return "Could not start the guest service."
 	}
 	for attempt := 0; attempt < 20; attempt++ {
@@ -148,6 +148,7 @@ s.bind(("0.0.0.0",int(sys.argv[1])))`, port); err != nil {
 		case <-time.After(time.Second):
 		}
 	}
+	s.recordUnitTail(ctx, j.Tenant, id, j.Key)
 	_, _ = s.guest(ctx, id, 10*time.Second, "systemctl", "stop", unit)
 	return "Readiness failed. Check the port and health path."
 }

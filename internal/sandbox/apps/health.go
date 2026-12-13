@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox/previewurl"
 )
 
@@ -54,7 +55,7 @@ func (s *Service) nextProbe(ctx context.Context) (func(), error) {
 	d.URL = previewurl.SubdomainURL(s.Domain, label)
 	return func() {
 		healthy := s.Runtime.RequireSandboxBilling(tenant) == nil &&
-			s.probe(ctx, id, d) == nil && s.unitActive(ctx, id, key)
+			s.probe(ctx, id, d) == nil && s.unitActive(ctx, tenant, id, key)
 		_, err := s.DB.ExecContext(ctx, `UPDATE sandbox_app_targets SET
     ready_until=CASE WHEN $1 THEN now()+interval '60 seconds' END,
     detail=CASE WHEN $1 THEN 'Healthy' ELSE 'Health check failed' END
@@ -65,13 +66,14 @@ func (s *Service) nextProbe(ctx context.Context) (func(), error) {
 	}, nil
 }
 
-func (s *Service) unitActive(ctx context.Context, id, key string) bool {
-	// TODO(feat/sandbox-app-logs): use ObserveExec with the release tenant so
-	// background probes do not extend the sandbox activity lease.
-	_, err := s.guest(ctx, id, 5*time.Second, "systemctl", "is-active", "--quiet", "evs-release-"+key+".service")
-	return err == nil
+func (s *Service) unitActive(ctx context.Context, tenant, id, key string) bool {
+	result, err := s.Runtime.ObserveExec(ctx, tenant, id, sandbox.ExecRequest{
+		Command: []string{"systemctl", "is-active", "--quiet", "evs-release-" + key + ".service"},
+		WorkDir: "/workspace", Timeout: 5 * time.Second, MaxOutputBytes: 8192,
+	})
+	return err == nil && result != nil && result.ExitCode == 0 && !result.TimedOut
 }
 
 func (s *Service) releaseHealthy(ctx context.Context, j job, id string) bool {
-	return s.ready(ctx, j, id) && s.unitActive(ctx, id, j.Key)
+	return s.ready(ctx, j, id) && s.unitActive(ctx, j.Tenant, id, j.Key)
 }

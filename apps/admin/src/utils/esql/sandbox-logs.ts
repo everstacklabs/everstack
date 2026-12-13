@@ -22,6 +22,8 @@ export type SandboxLogFilter = SandboxLogClause[][]
 
 type FieldKind = 'keyword' | 'string' | 'number'
 
+export type SandboxLogSource = 'exec' | 'lifecycle' | 'shell' | 'app' | 'process' | 'automation'
+
 export type SandboxLogField = {
     /** Written after `@`. */
     name: string
@@ -41,7 +43,7 @@ export function sandboxLogValueTone(field: string, value: string): 'danger' | 'w
         case 'stream':
             return value === 'stderr' ? 'danger' : value === 'system' ? 'info' : undefined
         case 'source':
-            return value === 'exec' ? 'warning' : value === 'lifecycle' ? 'info' : undefined
+            return value === 'exec' ? 'warning' : undefined
         case 'level':
             return value === 'error' ? 'danger' : value === 'info' ? 'info' : undefined
         case 'exit_code':
@@ -65,12 +67,15 @@ export const SANDBOX_LOG_FIELDS: SandboxLogField[] = [
     },
     {
         name: 'source',
-        description: 'Where the row came from: a command, a sandbox event or the shell',
+        description: 'Where the log came from',
         kind: 'keyword',
         values: [
             { value: 'exec', description: 'A command run through the Exec API or an agent' },
             { value: 'lifecycle', description: 'A sandbox event, like created or stopped' },
             { value: 'shell', description: 'The interactive shell' },
+            { value: 'app', description: 'Output from a deployed app' },
+            { value: 'process', description: 'A process session command' },
+            { value: 'automation', description: 'Scheduled and webhook runs, including skips' },
         ],
     },
     { name: 'command', description: 'The command line that produced the output', kind: 'string' },
@@ -288,7 +293,7 @@ export function hasQueryTerm(query: string, term: string): boolean {
 /** What one live or history row offers a filter clause. */
 export type MatchableBlock = {
     streams: readonly string[]
-    source: 'exec' | 'lifecycle' | 'shell'
+    source: SandboxLogSource
     command: string | null
     exitCode: number | null
     session: string | null
