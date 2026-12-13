@@ -15,6 +15,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/services/catalog"
 	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
+	"github.com/everstacklabs/everstack/internal/telemetry/modelusage"
 )
 
 // Sink is what the middleware settles and counts through. Cloud uses Meter;
@@ -158,7 +159,10 @@ type attempt struct {
 	internal bool
 	// apiKeyID is the verified gateway API key the request authenticated
 	// with, read once at dispatch; empty when it used none.
-	apiKeyID      string
+	apiKeyID string
+	// Both provenance paths use the same immutable catalog quote. Only
+	// customer-owned keys have an estimated spend column.
+	pricing       *billingmeter.AttemptPricing
 	estCostMicros int64
 	unpriced      bool
 	// estimated marks a unit settled on the character estimate because
@@ -275,6 +279,31 @@ func endOf(ctx context.Context, err error) attemptEnd {
 	return attemptEnd{succeeded: err == nil, clientGone: err != nil && errors.Is(ctx.Err(), context.Canceled)}
 }
 
+// settle values the served attempt once, before wallet markup. A provider
+// may omit its model or return a dated snapshot. Only the shared catalog
+// resolver may inherit a rate. A different product is never silently billed
+// or reported at the requested model's price.
+func (m *Middleware) settle(ctx context.Context, a *attempt, end attemptEnd, resolvedModel string, usage metrics.TokenUsage) {
+	if a == nil {
+		return
+	}
+	in, out := usage.Input, usage.Output
+	if !m.debit && a.estimated {
+		// BYOK character estimates count toward spend, not token quotas.
+		m.count(ctx, a, 0, 0)
+	} else {
+		m.count(ctx, a, max(0, in), max(0, out))
+	}
+	model := strings.TrimSpace(resolvedModel)
+	if model == "" {
+		model = a.model
+	}
+	provider := m.inner.Name()
+	var cost metrics.CostDetails
+	var micros int64
+	m.emit(ctx, a, end, model, int64(in), int64(out), micros)
+}
+
 // failed records an attempt that ended in error having generated nothing
 // billable. Cloud records tagged attempts (an attempt kind or a race leg).
 // Durable local accounting also records untagged completed failures so their
@@ -288,6 +317,80 @@ func (m *Middleware) failed(ctx context.Context, a *attempt, end attemptEnd) {
 	if !isLeg && billingmeter.AttemptKindFrom(ctx) == billingmeter.KindUnset && (all == nil || !all.RecordFailedAttempts()) {
 		return
 	}
+	m.emit(ctx, a, end, a.model, 0, 0, 0)
+}
+
+// emit builds the attempt's settle unit and hands it to the sink with its
+// role: a race leg through its race (which waits for the winner), any other
+// attempt by its kind and how it ended. A role that is never charged
+// (platform_retry) and a BYOK attempt carry no amount.
+func (m *Middleware) emit(ctx context.Context, a *attempt, end attemptEnd, model string, in, out, micros int64) {
+	if a.org == "" {
+		// One more try: the org lookup may have failed transiently before
+		// the call.
+		if org, ok, err := m.cfg.Meter.ResolveOrg(ctx); err == nil && ok {
+			a.org = org
+		}
+	}
+	if !m.debit {
+		micros = 0
+	}
+	correlationID := correlation.GetCorrelationID(ctx)
+	u := billingmeter.SettleUnit{
+		ID:       a.id,
+		OrgID:    a.org,
+		Modality: a.modality,
+		Micros:   micros,
+		At:       m.now(),
+		Metadata: map[string]any{
+			billingmeter.MetaCorrelationID: correlationID,
+			billingmeter.MetaProvider:      m.inner.Name(),
+			billingmeter.MetaModel:         model,
+			billingmeter.MetaKeyID:         m.cfg.KeyID,
+			billingmeter.MetaProvenance:    m.cfg.Provenance,
+			billingmeter.MetaInternal:      a.internal,
+		},
+		Attempt: &billingmeter.AttemptRecord{
+			RequestID:    correlationID,
+			Provider:     m.inner.Name(),
+			Model:        model,
+			Provenance:   m.cfg.Provenance,
+			InputTokens:  in,
+			OutputTokens: out,
+			Estimated:    a.estimated,
+			Internal:     a.internal,
+			APIKeyID:     a.apiKeyID,
+			Unpriced:     a.unpriced, Pricing: a.pricing,
+		},
+	}
+	if a.apiKeyID != "" {
+		u.Metadata[billingmeter.MetaAPIKeyID] = a.apiKeyID
+	}
+	if m.cfg.Provenance == billingmeter.ProvenanceBYOK {
+		// Every BYOK attempt carries its estimate; one that generated
+		// nothing (a failure, a cancelled race leg) carries 0.
+		est := a.estCostMicros
+		u.Attempt.EstCostMicros = &est
+		observeBYOKEstimate(a.modality, a.spendEstimate, a.estCostMicros)
+	}
+	if a.estimated {
+		u.Metadata[billingmeter.MetaUsageEstimated] = true
+	}
+	if a.abortedInThinking {
+		u.Metadata[billingmeter.MetaAbortedInThinking] = true
+	}
+	settle := func(u billingmeter.SettleUnit) { m.cfg.Meter.Settle(ctx, u) }
+	if race, idx, ok := billingmeter.RaceLegFrom(ctx); ok {
+		// served and race_loser are both charged; the race only decides
+		// the label.
+		race.Finish(idx, u, settle)
+		return
+	}
+	u.Attempt.Role = billingmeter.ResolveRole(billingmeter.AttemptKindFrom(ctx), billingmeter.IsLastAttempt(ctx), end.succeeded, end.clientGone)
+	if !billingmeter.RoleCharged(u.Attempt.Role) {
+		u.Micros = 0
+	}
+	settle(u)
 }
 
 // PreDispatchError identifies a chat attempt refused before reaching the
@@ -372,14 +475,27 @@ func (m *Middleware) ChatStream(ctx context.Context, req gw.ChatCompletionReques
 		if aborted && m.debit {
 			abortedStreamSettled.WithLabelValues(m.inner.Name(), a.modality, "reported").Inc()
 		}
+		m.settle(settleCtx, a, end, model, modelusage.FromChat(usage))
 	case err == nil || outChars > 0:
 		// Served (or aborted after producing content) without reported
 		// usage: tokens were spent, so settle the character estimate rather
 		// than count them free, and say so. On a platform key this is the
 		// charge; on BYOK it is the attempt's spend estimate.
 		in, out := estimatePromptTokens(req), estimateTokens(outChars)
+		tokens := metrics.TokenUsage{Input: in, Output: out}
+		if prompt, ok := pending.PromptDetails(); ok {
+			// The provider already reported the prompt exactly (Anthropic's
+			// message_start): only the output is estimated.
+			in = prompt.InputTokens
+			tokens.Input = in
+			tokens.CacheRead, tokens.CacheWrite, tokens.CacheWrite1h = prompt.CacheReadTokens, prompt.CacheWriteTokens, prompt.CacheWrite1hTokens
+			if model == "" {
+				model = prompt.Model
+			}
+		}
 		a.estimated = true
 		if !m.debit {
+			m.settle(settleCtx, a, end, model, tokens)
 			break
 		}
 		usageEstimated.WithLabelValues(m.inner.Name(), a.modality).Inc()
@@ -397,6 +513,7 @@ func (m *Middleware) ChatStream(ctx context.Context, req gw.ChatCompletionReques
 			fields = append(fields, "aborted_in_thinking", true)
 		}
 		logger.WithFields(fields...).Warn("billing: platform stream settled on a character estimate")
+		m.settle(settleCtx, a, end, model, tokens)
 	default:
 		m.failed(settleCtx, a, end)
 	}
@@ -477,6 +594,7 @@ func (m *responsesMiddleware) CreateResponseStream(ctx context.Context, req gw.C
 	case usage != nil:
 		m.settleResponse(settleCtx, a, end, model, usage)
 	case err == nil:
+		m.settle(settleCtx, a, end, model, metrics.TokenUsage{})
 	default:
 		m.failed(settleCtx, a, end)
 	}
@@ -484,6 +602,7 @@ func (m *responsesMiddleware) CreateResponseStream(ctx context.Context, req gw.C
 }
 
 func (m *responsesMiddleware) settleResponse(ctx context.Context, a *attempt, end attemptEnd, model string, usage *gw.ResponseUsage) {
+	m.settle(ctx, a, end, model, modelusage.FromResponse(usage))
 }
 
 // Character-based token estimate for streams that report no usage: about

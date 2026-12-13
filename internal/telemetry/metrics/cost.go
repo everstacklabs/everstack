@@ -326,13 +326,16 @@ var (
 // stripDateSuffix removes a trailing "-YYYY-MM-DD" or "-YYYYMMDD" snapshot
 // marker. Returns the input unchanged when there is none.
 func stripDateSuffix(model string) string {
-	if loc := dashedDateSuffix.FindStringIndex(model); loc != nil {
-		if _, err := time.Parse("2006-01-02", model[loc[0]+1:]); err == nil {
+	// Some providers append "-preview" to a full calendar snapshot.
+	// Never strip it from an arbitrary product variant.
+	snapshot := strings.TrimSuffix(model, "-preview")
+	if loc := dashedDateSuffix.FindStringIndex(snapshot); loc != nil {
+		if _, err := time.Parse("2006-01-02", snapshot[loc[0]+1:]); err == nil {
 			return model[:loc[0]]
 		}
 	}
-	if loc := compactDateSuffix.FindStringIndex(model); loc != nil {
-		if _, err := time.Parse("20060102", model[loc[0]+1:]); err == nil {
+	if loc := compactDateSuffix.FindStringIndex(snapshot); loc != nil {
+		if _, err := time.Parse("20060102", snapshot[loc[0]+1:]); err == nil {
 			return model[:loc[0]]
 		}
 	}

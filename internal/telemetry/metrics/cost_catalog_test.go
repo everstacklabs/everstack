@@ -188,6 +188,9 @@ func TestEmbeddedCatalogBedrockOpenAIProfilePricing(t *testing.T) {
 func TestStripDateSuffix(t *testing.T) {
 	t.Parallel()
 	cases := map[string]string{
+		"m-2026-09-30-preview":   "m",
+		"m-2026-09-31-preview":   "m-2026-09-31-preview",
+		"m-preview":              "m-preview",
 		"gpt-4o-mini-2024-07-18": "gpt-4o-mini",
 		"gpt-5-2025-08-07":       "gpt-5",
 		"claude-opus-4-20250514": "claude-opus-4",
