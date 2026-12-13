@@ -1821,10 +1821,6 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 	resolveStart := time.Now()
 	ctx, resolveSpan := telemetry.StartModelResolutionSpan(ctx, model)
 
-	// resolvedProvider carries the provider resolved here so the cost calc and
-	// root span below reuse it instead of re-resolving via getProviderForModel.
-	var resolvedProvider string
-
 	// Validate model exists BEFORE calling provider
 	if base.routerFor(ctx) != nil {
 		provider, actualModel, err := base.routerFor(ctx).ResolveWithContext(ctx, model)
@@ -1846,8 +1842,6 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 		if providerName == "" {
 			providerName = provider.Name()
 		}
-		resolvedProvider = providerName
-
 		// Set model resolution attributes
 		attrs.SetModelResolution(
 			resolveSpan,
@@ -1868,6 +1862,8 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 
 	// Primary provider call
 	norm := gw.EmbeddingsRequest{Model: model, Input: inputText}
+	resp, err := dispatchEmbedding(billingmeter.WithLastAttempt(billingmeter.WithAttemptKind(ctx, billingmeter.KindPrimary),
+		!hasFallbackTarget(base.fallbackPlan(ctx), model)), base.routerFor(ctx), norm)
 	if err == nil {
 		// Start response processing span
 		_, respSpan := telemetry.StartResponseProcessingSpan(ctx)
@@ -1875,25 +1871,9 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 		// Record success metrics
 		latencyMs := time.Since(startTime).Milliseconds()
 
-		// Get token count from response or estimate
-		inputTokens := 0
-		if resp.Usage != nil {
-			inputTokens = resp.Usage.PromptTokens
-		} else {
-			inputTokens = len(inputText) / 4
-			if inputTokens < 1 {
-				inputTokens = 1
-			}
-		}
-
-		// Calculate cost using the provider resolved above; only re-resolve as a
-		// fallback (e.g. when the router was unavailable at resolution time).
-		providerName := resolvedProvider
-		if providerName == "" {
-			providerName = base.getProviderForModel(ctx, model)
-		}
-		costDetails := metrics.CalculateCost(providerName, model, inputTokens, 0, 0)
-		attrs.SetCostDetails(span, costDetails.EstimatedUSD, costDetails.ActualUSD, costDetails.SavingsUSD, costDetails.CarbonSavedGrams, costDetails.PricingModel)
+		usage := resp.report(base, span)
+		inputTokens := resp.call.Input
+		providerName := resp.call.Provider
 
 		// Calculate embedding magnitude for meaningful metrics
 		var magnitude float64
@@ -1934,16 +1914,16 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 
 		// Set root span business metrics
 		attrs.SetRootSpanBusinessMetrics(span,
-			costDetails.EstimatedUSD, 0, costDetails.EstimatedUSD, // cost input/output/total
-			0,                            // cost savings
-			0,                            // carbon grams
-			costDetails.CarbonSavedGrams, // carbon saved
-			int64(inputTokens),           // tokens input
-			0,                            // tokens output (embeddings don't have output tokens)
-			int64(inputTokens),           // tokens total
-			latencyMs,                    // total latency
-			latencyMs,                    // TTFT (same as latency for embeddings)
-			latencyMs,                    // provider latency
+			0, 0, 0, // cost reported above
+			0,                  // cost savings
+			0,                  // carbon grams
+			0,                  // carbon saved
+			int64(inputTokens), // tokens input
+			0,                  // tokens output (embeddings don't have output tokens)
+			int64(inputTokens), // tokens total
+			latencyMs,          // total latency
+			latencyMs,          // TTFT (same as latency for embeddings)
+			latencyMs,          // provider latency
 		)
 
 		// Set performance metrics
@@ -1957,8 +1937,6 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 
 		span.SetStatus(codes.Ok, "success")
 
-		base.recordUsageMetrics(int64(inputTokens), 0, costDetails.EstimatedUSD, 0, false)
-
 		// Log success with meaningful embedding summary
 		logger.WithFields(
 			"correlation_id", correlationID,
@@ -1968,7 +1946,7 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 			"dimensions", len(resp.Embedding),
 			"magnitude", magnitudeRounded,
 			"input_tokens", inputTokens,
-			"cost_usd", costDetails.EstimatedUSD,
+			"cost_usd", usage.Cost,
 			"latency_ms", latencyMs,
 			"input_preview", inputPreview,
 		).Info("embeddings: success")
@@ -1990,11 +1968,7 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 			},
 			Model: resp.Model,
 			Id:    correlationID,
-			Usage: &gatewaypb.EmbeddingsUsage{
-				PromptTokens: int32(inputTokens),
-				TotalTokens:  int32(inputTokens),
-				Cost:         &costDetails.EstimatedUSD,
-			},
+			Usage: usage,
 		})
 	}
 
@@ -2008,9 +1982,9 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 			tx, cancel := context.WithCancel(ctx)
 			race := billingmeter.NewRace()
 			defer race.Close()
-			rr, raceErr := raceLegs(tx, race, len(step.Aliases), func(legCtx context.Context, leg int) (gw.EmbeddingsResponse, error) {
+			rr, raceErr := raceLegs(tx, race, len(step.Aliases), func(legCtx context.Context, leg int) (embeddingAttempt, error) {
 				al := step.Aliases[leg]
-				rr, e := handleEmbeddingsOn(legCtx, base.routerFor(ctx), gw.EmbeddingsRequest{Model: al, Input: inputText})
+				rr, e := dispatchEmbedding(legCtx, base.routerFor(ctx), gw.EmbeddingsRequest{Model: al, Input: inputText})
 				if e != nil {
 					return rr, fmt.Errorf("%s: %w", al, e)
 				}
@@ -2032,19 +2006,7 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 				)
 				span.SetStatus(codes.Ok, "fallback succeeded")
 
-				// Calculate tokens for fallback
-				fallbackTokens := len(inputText) / 4
-				if fallbackTokens < 1 {
-					fallbackTokens = 1
-				}
-				if rr.Usage != nil {
-					fallbackTokens = rr.Usage.PromptTokens
-				}
-
-				// Calculate cost for fallback and record usage metrics
-				fallbackProvider := base.getProviderForModel(ctx, rr.Model)
-				fallbackCost := metrics.CalculateCost(fallbackProvider, rr.Model, fallbackTokens, 0, 0)
-				base.recordUsageMetrics(int64(fallbackTokens), 0, fallbackCost.EstimatedUSD, 0, false)
+				usage := rr.report(base, span)
 
 				emb := make([]float32, len(rr.Embedding))
 				for i, v := range rr.Embedding {
@@ -2061,10 +2023,7 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 					},
 					Model: rr.Model,
 					Id:    correlationID,
-					Usage: &gatewaypb.EmbeddingsUsage{
-						PromptTokens: int32(fallbackTokens),
-						TotalTokens:  int32(fallbackTokens),
-					},
+					Usage: usage,
 				})
 			}
 			continue

@@ -125,8 +125,8 @@ func HandleEmbeddings(ctx context.Context, router *Router, req EmbeddingsRequest
 			estimatedTokens = 1
 		}
 		resp.Usage = &Usage{
-			PromptTokens: estimatedTokens,
-			TotalTokens:  estimatedTokens,
+			Estimated: true, PromptTokens: estimatedTokens,
+			TotalTokens: estimatedTokens,
 		}
 	}
 

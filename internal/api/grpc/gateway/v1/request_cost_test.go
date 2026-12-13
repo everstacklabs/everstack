@@ -45,3 +45,37 @@ func TestChatUsesSettledPriceOnce(t *testing.T) {
 		})
 	}
 }
+
+func TestEmbeddingUsageFollowsServedPrice(t *testing.T) {
+	for _, strategy := range []string{"direct", "priority", "parallel", "unpriced"} {
+		t.Run(strategy, func(t *testing.T) {
+			primary := &routeModel{name: "pp", model: "m-primary"}
+			if strategy == "priority" || strategy == "parallel" {
+				primary.fail = errors.New("upstream 503")
+			}
+			fb := validator.FallbackConfig{Factors: []validator.FallbackFactorConfig{{Name: "backup", Priority: 1, Strategy: strategy, Models: models("m-a")}}}
+			s := routeServerBilled(t, newAttemptSink(), fb, primary, &routeModel{name: "pa", model: "m-a"})
+			if strategy == "unpriced" {
+				s = routeServer(t, fb, primary)
+			}
+			m := captureLicenseUsage(s)
+			ctx := contextkeys.WithTenantID(context.Background(), "tenant-1")
+			var u *pb.EmbeddingsUsage
+			err := processEmbeddings(ctx, s, &pb.EmbeddingsRequest{Model: "m-primary", Input: "12345678"}, func(resp *pb.EmbeddingsResponse) error { u = resp.Usage; return nil })
+			if err != nil {
+				t.Fatal(err)
+			}
+			records := m.records()
+			if u == nil || len(records) != 1 || records[0].InputTokens != 2 || u.PromptTokens != 2 {
+				t.Fatalf("record=%+v usage=%+v", records, u)
+			}
+			if strategy == "unpriced" {
+				if u.Cost != nil {
+					t.Fatal("unknown cost was advertised as a measured zero")
+				}
+			} else if math.Abs(u.GetCost()-.00002) > 1e-12 || records[0].EstimatedCost != u.GetCost() {
+				t.Errorf("record=%+v usage=%+v", records, u)
+			}
+		})
+	}
+}

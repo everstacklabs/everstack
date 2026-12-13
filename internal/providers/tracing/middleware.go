@@ -558,8 +558,8 @@ func (m *TracingMiddleware) Embed(ctx context.Context, req gw.EmbeddingsRequest)
 	// Set usage in response if not already set
 	if resp.Usage == nil {
 		resp.Usage = &gw.Usage{
-			PromptTokens: estimatedTokens,
-			TotalTokens:  estimatedTokens,
+			Estimated: true, PromptTokens: estimatedTokens,
+			TotalTokens: estimatedTokens,
 		}
 	}
 
