@@ -16,16 +16,18 @@ import (
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 
+	"github.com/everstacklabs/everstack/internal/github"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox/previewurl"
 )
 
 var (
-	LabelPattern   = regexp.MustCompile(`^app-[a-f0-9]{32}$`)
-	ErrUnavailable = errors.New("a running sandbox with network access is required")
-	ErrChanged     = errors.New("sandbox or deployment changed during readiness check")
-	ErrUnhealthy   = errors.New("application did not return a successful HTTP readiness response")
-	ErrInvalid     = errors.New("public must be true, port must be 1024-65535 except 8080, and health_path must be a local path")
+	LabelPattern     = regexp.MustCompile(`^app-[a-f0-9]{32}$`)
+	ErrUnavailable   = errors.New("a running sandbox with network access is required")
+	ErrManagedDocker = errors.New("managed deployments require a Firecracker sandbox with systemd")
+	ErrChanged       = errors.New("sandbox or deployment changed during readiness check")
+	ErrUnhealthy     = errors.New("application did not return a successful HTTP readiness response")
+	ErrInvalid       = errors.New("public must be true, port must be 1024-65535 except 8080, and health_path must be a local path")
 )
 
 type Service struct {
@@ -37,9 +39,13 @@ type Service struct {
 	Domain       previewurl.Config
 	Runtime      Runtime
 	DNS          DNSResolver
+	GitHub       interface {
+		OpenGitHubRepository(context.Context, string, string, int64) (*github.RepositoryAccess, error)
+	}
 }
 
 type Request struct {
+	CreatedBy   string  `json:"-"`
 	Source      *Source `json:"source,omitempty"`
 	Rollback    string  `json:"rollback,omitempty"`
 	Domain      *string `json:"domain,omitempty"`
@@ -50,20 +56,23 @@ type Request struct {
 }
 
 type Deployment struct {
-	Domain      string    `json:"domain,omitempty"`
-	Verified    bool      `json:"domain_verified"`
-	History     []Release `json:"history,omitempty"`
-	Targets     []Target  `json:"targets,omitempty"`
-	Active      string    `json:"active_release,omitempty"`
-	Pending     string    `json:"pending_release,omitempty"`
-	Label       string    `json:"-"`
-	URL         string    `json:"url,omitempty"`
-	Port        int       `json:"port,omitempty"`
-	HealthPath  string    `db:"health_path" json:"health_path,omitempty"`
-	KeepRunning bool      `db:"keep_running" json:"keep_running"`
-	Published   bool      `json:"published"`
-	Healthy     *bool     `json:"healthy,omitempty"`
-	Revision    int64     `json:"revision"`
+	State       ReleaseState `json:"status,omitempty"`
+	NextCursor  string       `json:"next_cursor,omitempty"`
+	PortRelease string       `db:"port_release" json:"-"`
+	Domain      string       `json:"domain,omitempty"`
+	Verified    bool         `json:"domain_verified"`
+	History     []Release    `json:"history,omitempty"`
+	Targets     []Target     `json:"targets,omitempty"`
+	Active      string       `json:"active_release,omitempty"`
+	Pending     string       `json:"pending_release,omitempty"`
+	Label       string       `json:"-"`
+	URL         string       `json:"url,omitempty"`
+	Port        int          `json:"port,omitempty"`
+	HealthPath  string       `db:"health_path" json:"health_path,omitempty"`
+	KeepRunning bool         `db:"keep_running" json:"keep_running"`
+	Published   bool         `json:"published"`
+	Healthy     *bool        `json:"healthy,omitempty"`
+	Revision    int64        `json:"revision"`
 }
 
 const owner = `COALESCE(NULLIF(s.instance_id,''),s.tenant_id)`
@@ -99,15 +108,24 @@ func (s *Service) Resolve(ctx context.Context, label string) (*sandbox.PortMappi
 }
 
 func (s *Service) Status(ctx context.Context, tenant, id string) (Deployment, error) {
+	return s.StatusPage(ctx, tenant, id, HistoryPage{})
+}
+
+func (s *Service) StatusPage(ctx context.Context, tenant, id string, page HistoryPage) (Deployment, error) {
 	var d Deployment
 	err := s.DB.GetContext(ctx, &d, `SELECT a.label,a.port,a.health_path,a.revision,a.keep_running,
  COALESCE(a.custom_domain,'') AS domain,COALESCE(a.verified_until>now(),false) AS verified,
- COALESCE(a.active_release,'') AS active,COALESCE(a.pending_release,'') AS pending,
- (a.published AND ((a.active_release IS NOT NULL AND s.desired_state='running')
+ COALESCE(a.active_release,a.port_release,'') AS active,COALESCE(a.pending_release,'') AS pending,
+ COALESCE(a.port_release,'') AS port_release,
+ (a.published AND ((a.active_release IS NOT NULL AND s.desired_state='running'
+  AND COALESCE(s.config->>'network_mode','') IN ('','allow','whitelist'))
   OR (a.run_id=s.workspace_run_id AND `+live+`))) AS published
  FROM sandbox_apps a JOIN sandbox_instances s ON `+sameApp+`
  WHERE a.sandbox_id=$1 AND a.tenant_id=$2`, id, tenant)
 	if errors.Is(err, sql.ErrNoRows) {
+		if page.Cursor != "" {
+			return Deployment{}, ErrHistoryPage
+		}
 		return Deployment{}, nil
 	}
 	if err != nil {
@@ -115,17 +133,19 @@ func (s *Service) Status(ctx context.Context, tenant, id string) (Deployment, er
 	}
 	d.URL = previewurl.SubdomainURL(s.Domain, d.Label)
 	d.KeepRunning = d.KeepRunning && d.Published
-	err = s.details(ctx, &d)
+	err = s.details(ctx, &d, page)
 	return d, err
 }
 
 func (s *Service) Unpublish(ctx context.Context, tenant, id string) error {
 	_, err := s.DB.ExecContext(ctx, `WITH cleared AS (
- UPDATE sandbox_apps a SET published=false,keep_running=false,active_release=NULL,pending_release=NULL,lease=NULL,lease_until=NULL,
+ UPDATE sandbox_apps a SET published=false,keep_running=false,active_release=NULL,pending_release=NULL,port_release=NULL,lease=NULL,lease_until=NULL,
  custom_domain=NULL, verified_until=NULL,
  revision=revision+1,updated_at=now() FROM sandbox_instances s
  WHERE `+sameApp+` AND a.sandbox_id=$1 AND a.tenant_id=$2 RETURNING a.label), retired AS (
- UPDATE sandbox_app_releases SET state='retired' WHERE app_label IN (SELECT label FROM cleared)
+ UPDATE sandbox_app_releases SET state='retired',
+ finished_at=CASE WHEN state IN ('queued','building') THEN now() ELSE finished_at END
+ WHERE app_label IN (SELECT label FROM cleared)
  AND state IN ('live','queued','building') RETURNING id)
  DELETE FROM sandbox_app_targets WHERE release_id IN (SELECT id FROM retired)`, id, tenant)
 	return err
@@ -147,16 +167,26 @@ func (s *Service) Deploy(ctx context.Context, tenant, id string, req Request) (D
 		strings.HasPrefix(req.HealthPath, "//") || u.RawQuery != "" || strings.ContainsAny(req.HealthPath, "#?\\") {
 		return Deployment{}, ErrInvalid
 	}
-	var run, incarnation string
+	var run, incarnation, backend string
 	d := Deployment{Port: req.Port, HealthPath: req.HealthPath, Published: true, KeepRunning: req.KeepRunning}
-	err = s.DB.QueryRowContext(ctx, `SELECT s.workspace_run_id,s.workspace_incarnation,COALESCE(a.label,''),COALESCE(a.revision,0)
+	err = s.DB.QueryRowContext(ctx, `SELECT s.workspace_run_id,s.workspace_incarnation,s.backend,COALESCE(a.label,''),COALESCE(a.revision,0)
  FROM sandbox_instances s LEFT JOIN sandbox_apps a ON `+sameApp+`
- WHERE s.id=$1 AND `+owner+`=$2 AND `+live, id, tenant).Scan(&run, &incarnation, &d.Label, &d.Revision)
+ WHERE s.id=$1 AND `+owner+`=$2 AND `+live, id, tenant).Scan(&run, &incarnation, &backend, &d.Label, &d.Revision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Deployment{}, ErrUnavailable
 	}
 	if err != nil {
 		return Deployment{}, err
+	}
+	if req.Source != nil {
+		if backend == "docker" {
+			return Deployment{}, ErrManagedDocker
+		}
+		source, err := s.validateSource(ctx, tenant, d, *req.Source)
+		if err != nil {
+			return Deployment{}, err
+		}
+		req.Source = &source
 	}
 	if d.Label == "" {
 		// The old origin and its dependent releases must never follow an ID reuse.
@@ -184,44 +214,17 @@ func (s *Service) Deploy(ctx context.Context, tenant, id string, req Request) (D
 	}
 	d.URL = previewurl.SubdomainURL(s.Domain, d.Label)
 	if req.Source != nil {
-		return s.queue(ctx, tenant, id, incarnation, d, *req.Source)
+		return s.queue(ctx, tenant, id, incarnation, d, *req.Source, req.CreatedBy)
 	}
-	if err := s.probe(ctx, id, d); err != nil {
-		return Deployment{}, err
-	}
-
-	// Check the original run and revision again after the network round trip.
-	// Locking the instance orders this promotion against stops and idle decisions.
-	err = s.DB.QueryRowContext(ctx, `
-        WITH running AS (
-            SELECT s.id FROM sandbox_instances s
-            WHERE s.id=$1 AND `+owner+`=$2 AND s.workspace_incarnation=$3 AND s.workspace_run_id=$4 AND `+live+`
-            FOR UPDATE OF s
-        )
-        UPDATE sandbox_apps a SET run_id=$4,port=$6,health_path=$7,keep_running=$8,
-            published=true,active_release=NULL,pending_release=NULL,lease=NULL,lease_until=NULL,revision=revision+1,updated_at=now()
-        FROM running WHERE a.sandbox_id=running.id AND a.tenant_id=$2 AND a.incarnation=$3
-            AND a.label=$5 AND a.revision=$9 AND a.active_release IS NULL AND a.pending_release IS NULL
-            AND NOT EXISTS(SELECT 1 FROM sandbox_app_targets t WHERE t.sandbox_id=running.id)
-        RETURNING revision`, id, tenant, incarnation, run, d.Label, d.Port, d.HealthPath, d.KeepRunning, d.Revision).Scan(&d.Revision)
-	if errors.Is(err, sql.ErrNoRows) {
-		return Deployment{}, ErrChanged
-	}
-	return d, err
+	return s.publishRunningPort(ctx, tenant, id, incarnation, run, d, req.CreatedBy)
 }
 
-// CheckHealth checks the current process without changing the routing decision.
+// CheckHealth checks a running-port publish without changing its route.
 func (s *Service) CheckHealth(ctx context.Context, id string, d *Deployment) {
-	if d.Published {
-		if d.Active != "" {
-			_, err := s.Resolve(ctx, d.Label)
-			healthy := err == nil
-			d.Healthy = &healthy
-			return
-		}
-		healthy := s.probe(ctx, id, *d) == nil
-		d.Healthy = &healthy
+	if !d.Published || (d.Active != "" && d.Active != d.PortRelease) {
+		return
 	}
+	d.setActiveHealth(s.probe(ctx, id, *d) == nil)
 }
 
 func (s *Service) probe(ctx context.Context, id string, d Deployment) error {

@@ -23,6 +23,7 @@ type guest struct {
 	commands          []string
 	failBuild, paused bool
 	broken            map[string]bool
+	units             map[string]bool
 }
 
 const sha = "12abcd3412abcd3412abcd3412abcd3412abcd34"
@@ -46,10 +47,22 @@ func (g *guest) ConcurrencyScope(context.Context, string) sandbox.TenantScope {
 func (g *guest) ExecBySandboxID(_ context.Context, id string, req sandbox.ExecRequest) (*sandbox.ExecResult, error) {
 	args := strings.Join(req.Command, " ")
 	g.commands = append(g.commands, id+" "+args)
-	if strings.Contains(args, "git rev-parse") {
+	if strings.Contains(args, "github_git fetch") {
 		return &sandbox.ExecResult{Stdout: sha + "\n"}, nil
 	}
-	if strings.Contains(args, "is-active") || (strings.Contains(args, "npm ci") && g.failBuild) {
+	if req.Command[0] == "systemd-run" {
+		g.units[id+"/"+strings.TrimPrefix(req.Command[1], "--unit=")] = true
+	}
+	if req.Command[0] == "systemctl" {
+		key := id + "/" + req.Command[len(req.Command)-1]
+		if req.Command[1] == "stop" {
+			delete(g.units, key)
+		}
+		if req.Command[1] == "is-active" && !g.units[key] {
+			return &sandbox.ExecResult{ExitCode: 1}, nil
+		}
+	}
+	if strings.Contains(args, "npm ci") && g.failBuild {
 		return &sandbox.ExecResult{ExitCode: 1}, nil
 	}
 	return &sandbox.ExecResult{}, nil
@@ -66,7 +79,7 @@ func (r records) LookupCNAME(context.Context, string) (string, error) {
 
 func setup(t *testing.T) (*Service, *guest) {
 	db := pgscratch.New(t, "releases")
-	for _, name := range []string{"orchestrator/sandbox/testdata/sandbox_instances.sql", "database/migrations/sql/postgres/sandbox_apps_20261212000200/up.sql", "database/migrations/sql/postgres/sandbox_app_releases_20261212000300/up.sql"} {
+	for _, name := range []string{"orchestrator/sandbox/testdata/sandbox_instances.sql", "database/migrations/sql/postgres/sandbox_apps_20261212000200/up.sql", "database/migrations/sql/postgres/sandbox_app_releases_20261212000300/up.sql", "database/migrations/sql/postgres/sandbox_release_details_20261213002000/up.sql"} {
 		b, err := os.ReadFile("../../" + name)
 		if err != nil {
 			t.Fatal(err)
@@ -78,7 +91,7 @@ func setup(t *testing.T) (*Service, *guest) {
 		`CREATE TABLE sandbox_network_activity(tenant_id text,sandbox_id text,direction text,target text,minute timestamptz,count bigint)`)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "ok") }))
 	t.Cleanup(server.Close)
-	g := &guest{address: server.Listener.Addr().String(), broken: map[string]bool{}}
+	g := &guest{address: server.Listener.Addr().String(), broken: map[string]bool{}, units: map[string]bool{}}
 	return &Service{DB: db, Runtime: g, Dialer: g, Domain: previewurl.Config{BaseDomain: "preview.test", TLSEnabled: true}}, g
 }
 func cycle(t *testing.T, s *Service) Deployment {
@@ -164,6 +177,7 @@ func TestPGReleaseLifecycle(t *testing.T) {
 	}
 	g.failBuild = false
 	g.commands = nil
+	clear(g.units)
 	pgscratch.MustExec(t, s.DB, `UPDATE sandbox_instances SET workspace_run_id='replacement' WHERE id='main'`)
 	if _, err = s.Resolve(ctx, live.Label); err == nil {
 		t.Fatal("served before recovery")

@@ -53,6 +53,8 @@ func (s *Service) nextProbe(ctx context.Context) (func(), error) {
 	}
 	d.URL = previewurl.SubdomainURL(s.Domain, label)
 	return func() {
+		healthy := s.Runtime.RequireSandboxBilling(tenant) == nil &&
+			s.probe(ctx, id, d) == nil && s.unitActive(ctx, id, key)
 		_, err := s.DB.ExecContext(ctx, `UPDATE sandbox_app_targets SET
     ready_until=CASE WHEN $1 THEN now()+interval '60 seconds' END,
     detail=CASE WHEN $1 THEN 'Healthy' ELSE 'Health check failed' END
@@ -61,4 +63,13 @@ func (s *Service) nextProbe(ctx context.Context) (func(), error) {
 			logError("record probe", err)
 		}
 	}, nil
+}
+
+func (s *Service) unitActive(ctx context.Context, id, key string) bool {
+	_, err := s.guest(ctx, id, 5*time.Second, "systemctl", "is-active", "--quiet", "evs-release-"+key+".service")
+	return err == nil
+}
+
+func (s *Service) releaseHealthy(ctx context.Context, j job, id string) bool {
+	return s.ready(ctx, j, id) && s.unitActive(ctx, id, j.Key)
 }

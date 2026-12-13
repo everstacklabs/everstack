@@ -5,7 +5,9 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 
+	"github.com/everstacklabs/everstack/internal/github"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox/apps"
 )
@@ -32,7 +34,11 @@ func (s *Server) HandleSandboxApp(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if r.Method == http.MethodGet && r.URL.Query().Get("capabilities") == "1" {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]bool{"enabled": service != nil})
+		_ = json.NewEncoder(w).Encode(map[string]bool{
+			"enabled":             service != nil,
+			"managed_releases":    service != nil && inst.Backend != "docker",
+			"private_repo_deploy": service != nil && inst.Backend != "docker" && sandbox.PrivateRepoDeployAllowed(r.Context()),
+		})
 		return
 	}
 	if service == nil {
@@ -43,7 +49,16 @@ func (s *Server) HandleSandboxApp(w http.ResponseWriter, r *http.Request) {
 	var err error
 	switch r.Method {
 	case http.MethodGet:
-		d, err = service.Status(r.Context(), tenant, inst.ID)
+		page := apps.HistoryPage{Cursor: r.URL.Query().Get("cursor")}
+		if raw := r.URL.Query().Get("limit"); raw != "" {
+			n, parseErr := strconv.Atoi(raw)
+			if parseErr != nil || n < 1 || n > 100 {
+				writeJSONError(w, http.StatusBadRequest, apps.ErrHistoryPage.Error())
+				return
+			}
+			page.Limit = n
+		}
+		d, err = service.StatusPage(r.Context(), tenant, inst.ID, page)
 		if err == nil && d.Published && s.sandboxMgr.TenantActive(r.Context(), tenant) {
 			service.CheckHealth(r.Context(), inst.ID, &d)
 		}
@@ -69,15 +84,18 @@ func (s *Server) HandleSandboxApp(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, 403, err.Error())
 			return
 		}
+		req.CreatedBy = s.resolveUserID(r.Context())
 		d, err = service.Deploy(r.Context(), tenant, inst.ID, req)
 	default:
 		writeJSONError(w, 405, "method not allowed")
 		return
 	}
 	switch {
-	case errors.Is(err, apps.ErrInvalid), errors.Is(err, apps.ErrSpec), errors.Is(err, apps.ErrDomain), errors.Is(err, apps.ErrDNS):
+	case errors.Is(err, apps.ErrInvalid), errors.Is(err, apps.ErrSpec), errors.Is(err, apps.ErrDomain), errors.Is(err, apps.ErrDNS), errors.Is(err, apps.ErrHistoryPage):
 		writeJSONError(w, 400, err.Error())
-	case errors.Is(err, apps.ErrBusy), errors.Is(err, apps.ErrUnavailable), errors.Is(err, apps.ErrChanged):
+	case errors.Is(err, sandbox.ErrPrivateRepoPlan), errors.Is(err, github.ErrRepositoryAccess):
+		writeJSONError(w, http.StatusForbidden, err.Error())
+	case errors.Is(err, apps.ErrManagedDocker), errors.Is(err, apps.ErrBusy), errors.Is(err, apps.ErrUnavailable), errors.Is(err, apps.ErrChanged):
 		writeJSONError(w, 409, err.Error())
 	case errors.Is(err, apps.ErrUnhealthy):
 		writeJSONError(w, 422, err.Error())

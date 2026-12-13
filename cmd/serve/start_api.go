@@ -2236,6 +2236,28 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	stopTurnHandler = withRawDeviceTokenAuth(http.HandlerFunc(agentsServer.HandleStopSessionTurnHTTP), cliDeviceTokens, sessionRawAuthDB, retentionPolicyDB)
 	agentCapabilitiesHandler = http.HandlerFunc(agentsServer.HandleAgentCapabilitiesHTTP)
 
+	var ghApp *ghpkg.App
+	if agentsDB != nil {
+		// Legacy static app credentials (optional). Manifest mode does not need these env vars.
+		ghAppID := os.Getenv("EVS_GITHUB_APP_ID")
+		ghPrivateKey := os.Getenv("EVS_GITHUB_APP_PRIVATE_KEY")
+		ghWebhookSecret := os.Getenv("EVS_GITHUB_WEBHOOK_SECRET")
+		if ghAppID != "" && ghPrivateKey != "" && ghWebhookSecret != "" {
+			appID := int64(0)
+			if _, err := fmt.Sscanf(ghAppID, "%d", &appID); err == nil && appID > 0 {
+				appClient, err := ghpkg.NewApp(appID, ghPrivateKey, ghWebhookSecret)
+				if err != nil {
+					logger.WithError(err).Error("github: failed to initialize legacy GitHub App client")
+				} else {
+					ghApp = appClient
+					logger.WithFields("app_id", appID).Info("github: legacy static app credentials loaded")
+				}
+			} else {
+				logger.Warnf("github: invalid EVS_GITHUB_APP_ID: %s", ghAppID)
+			}
+		}
+	}
+
 	// Initialize sandbox backend if Docker or Kubernetes is available
 	var sandboxCronScheduler *sandbox.CronScheduler
 	var sandboxCfg *validator.SandboxFeaturesConfig
@@ -2568,6 +2590,12 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			logger.Warn("sandbox: workspace persistence is NOT configured (EVS_SANDBOX_R2_ENDPOINT/BUCKET/ACCESS_KEY/SECRET_KEY); " +
 				"a sleeping sandbox's /workspace is kept only on this gateway's local disk and is lost if that disk is not persistent. " +
 				"See docs/deployment/sandbox-r2-snapshots.md")
+		}
+
+		// Git import jobs can be claimed as soon as the reconciler starts.
+		sandboxMgr.SetGitHubApp(ghApp)
+		if cookieSessionAuthDB != nil {
+			sandboxMgr.SetGitHubTenantKeyResolver(ghpkg.NewInstanceOrgResolver(cookieSessionAuthDB))
 		}
 
 		// Sandbox lifecycle reconciler — phase 1 + phase 2.
@@ -2984,7 +3012,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				}
 				appService = &sandboxapps.Service{
 					CanaryTenant: appCanary,
-					DB:           agentsDB, Dialer: sandboxMgr.PortDialer(), Runtime: sandboxMgr,
+					DB:           agentsDB, Dialer: sandboxMgr.PortDialer(), Runtime: sandboxMgr, GitHub: sandboxMgr,
 					Domain: previewurl.Config{BaseDomain: gatewayCfg.BaseDomain, TLSEnabled: true, ListenPort: publicPort},
 				}
 				gatewayCfg.AppLookup = appService.Resolve
@@ -3141,34 +3169,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		} else {
 			ghStore := ghpkg.NewStore(agentsDB)
 			ghStore.SetSharedGateway(isManagedGateway(sharedMode))
-			var ghApp *ghpkg.App
-
-			if sandboxMgr != nil && cookieSessionAuthDB != nil {
-				sandboxMgr.SetGitHubTenantKeyResolver(ghpkg.NewInstanceOrgResolver(cookieSessionAuthDB))
-			}
-
-			// Legacy static app credentials (optional). Manifest mode does not need these env vars.
-			ghAppID := os.Getenv("EVS_GITHUB_APP_ID")
-			ghPrivateKey := os.Getenv("EVS_GITHUB_APP_PRIVATE_KEY")
-			ghWebhookSecret := os.Getenv("EVS_GITHUB_WEBHOOK_SECRET")
-			if ghAppID != "" && ghPrivateKey != "" && ghWebhookSecret != "" {
-				appID := int64(0)
-				if _, err := fmt.Sscanf(ghAppID, "%d", &appID); err == nil && appID > 0 {
-					appClient, err := ghpkg.NewApp(appID, ghPrivateKey, ghWebhookSecret)
-					if err != nil {
-						logger.WithError(err).Error("github: failed to initialize legacy GitHub App client")
-					} else {
-						ghApp = appClient
-						if sandboxMgr != nil {
-							sandboxMgr.SetGitHubApp(ghApp)
-						}
-						logger.WithFields("app_id", appID).Info("github: legacy static app credentials loaded")
-					}
-				} else {
-					logger.Warnf("github: invalid EVS_GITHUB_APP_ID: %s", ghAppID)
-				}
-			}
-
 			agentsServer.SetGitHubApp(ghApp, ghStore)
 			issuesGitHubStore, issuesGitHubApp = ghStore, ghApp
 			ghpkg.LogAPIBaseOverride()

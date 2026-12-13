@@ -36,8 +36,7 @@ func (s *Service) process(parent context.Context, j job) {
 		s.reconcile(ctx, j)
 		return
 	}
-	_, err := s.DB.ExecContext(ctx, `UPDATE sandbox_app_releases SET state='building' WHERE id=$1 AND state='queued'`, j.Key)
-	if err != nil {
+	if err := s.recordPhase(ctx, j, "start"); err != nil {
 		detail = "Cannot claim this release."
 		return
 	}
@@ -102,27 +101,14 @@ func (s *Service) launch(ctx context.Context, j *job, id string) string {
 	dir := "/workspace"
 	if cfg.Repo != "" {
 		dir += "/.evs-releases/" + j.Key
-		ref := cfg.Ref
-		if j.Commit != "" {
-			ref = j.Commit
-		}
-		sha, err := s.guest(ctx, id, 90*time.Second, "runuser", "-u", "sandbox", "--", "env", "GIT_TERMINAL_PROMPT=0", "sh", "-ec",
-			`mkdir -p "$1" && cd "$1"
-git init -q
-git -c credential.helper= fetch -q --depth=1 "$2" "$3"
-git checkout -q --detach FETCH_HEAD
-git rev-parse HEAD`, "checkout", dir, cfg.Repo, ref)
-		if err != nil || !commitPattern.MatchString(sha) || (j.Commit != "" && sha != j.Commit) {
-			return "Git checkout failed. Check the public repository and ref."
-		}
-		j.Commit = sha
-		if j.Pending {
-			if _, err = s.DB.ExecContext(ctx, `UPDATE sandbox_app_releases SET commit_sha=$2 WHERE id=$1 AND state='building'`, j.Key, sha); err != nil {
-				return "Could not save the source revision."
-			}
+		if detail := s.checkout(ctx, j, id, dir); detail != "" {
+			return detail
 		}
 	}
 	if cfg.Build != "" {
+		if err := s.recordPhase(ctx, *j, "build"); err != nil {
+			return "Could not record build."
+		}
 		if _, err := s.guest(ctx, id, 3*time.Minute, "runuser", "-u", "sandbox", "--", "sh", "-ec", `cd "$1" && exec /bin/sh -ec "$2"`, "build", dir, cfg.Build); err != nil {
 			return "Build failed. Check the build command and dependencies."
 		}
@@ -147,11 +133,14 @@ s=socket.socket()
 s.bind(("0.0.0.0",int(sys.argv[1])))`, port); err != nil {
 		return "Port unavailable. Choose an unused port."
 	}
+	if err := s.recordPhase(ctx, *j, "readiness"); err != nil {
+		return "Could not record readiness."
+	}
 	if _, err := s.guest(ctx, id, 15*time.Second, "systemd-run", "--unit="+unit, "--collect", "--uid=sandbox", "--property=Type=exec", "--property=Restart=always", "--property=RestartSec=3s", "--property=TimeoutStopSec=8s", "--working-directory="+dir, "--setenv=PORT="+port, "--", "/bin/sh", "-ec", strings.ReplaceAll(cfg.Start, "$", "$$")); err != nil {
 		return "Could not start the guest service."
 	}
 	for attempt := 0; attempt < 20; attempt++ {
-		if s.ready(ctx, *j, id) {
+		if s.releaseHealthy(ctx, *j, id) {
 			return ""
 		}
 		select {
@@ -232,7 +221,7 @@ func (s *Service) reconcile(ctx context.Context, j job) {
 			s.target(ctx, j, m, "", true, "Waiting for sandbox")
 			continue
 		}
-		if priorRun != "" && priorRun == run && s.ready(ctx, j, m.ID) {
+		if priorRun != "" && priorRun == run && s.releaseHealthy(ctx, j, m.ID) {
 			s.target(ctx, j, m, run, true, "Healthy")
 			healthy++
 			continue
