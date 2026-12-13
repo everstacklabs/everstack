@@ -13,11 +13,39 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
+	"github.com/lib/pq"
 )
 
 const selfHostedTenantID = "a1b2c3d4-e5f6-4a5b-8c9d-0e1f2a3b4c5d"
 
 var ErrAnnotationItemPermissionDenied = errors.New("annotation item access denied")
+
+// ErrNotFound reports that the command's target (a queue or a score config)
+// does not exist for the caller's tenant. Another tenant's row is reported
+// the same way as a missing one so the response does not reveal that the id
+// exists.
+var ErrNotFound = errors.New("not found")
+
+// requireQueueOwned returns ErrNotFound unless the queue exists for tenantID.
+// With no database (in-memory mode, unit tests) the check is skipped; the
+// tenant-scoped projections remain the guard there.
+func (h *AnnotationsCommandHandler) requireQueueOwned(ctx context.Context, queueID, tenantID string) error {
+	if h.db == nil {
+		return nil
+	}
+	if queueID == "" || tenantID == "" {
+		return fmt.Errorf("annotation queue %w", ErrNotFound)
+	}
+	var exists bool
+	if err := h.db.GetContext(ctx, &exists,
+		`SELECT EXISTS (SELECT 1 FROM annotation_queues WHERE id = $1 AND tenant_id = $2)`, queueID, tenantID); err != nil {
+		return fmt.Errorf("check annotation queue ownership: %w", err)
+	}
+	if !exists {
+		return fmt.Errorf("annotation queue %w", ErrNotFound)
+	}
+	return nil
+}
 
 // AnnotationsCommandHandler handles annotation queue create/update/delete commands.
 type AnnotationsCommandHandler struct {
@@ -81,7 +109,7 @@ func (h *AnnotationsCommandHandler) handleCreateQueue(ctx context.Context, cmd *
 	).Debug("processing annotation queue create command")
 
 	payload := map[string]interface{}{
-		"id":                   uuid.New().String(),
+		"id":                   cmd.ID,
 		"tenant_id":            tenantID,
 		"name":                 cmd.Name,
 		"description":          cmd.Description,
@@ -114,6 +142,9 @@ func (h *AnnotationsCommandHandler) handleUpdateQueue(ctx context.Context, cmd *
 	correlationID := correlation.GetCorrelationID(ctx)
 	now := time.Now()
 	tenantID := resolveTenantID(cmd.TenantID)
+	if err := h.requireQueueOwned(ctx, cmd.QueueID, tenantID); err != nil {
+		return nil, err
+	}
 
 	logger.WithFields(
 		"command_id", cmd.ID,
@@ -169,6 +200,9 @@ func (h *AnnotationsCommandHandler) handleDeleteQueue(ctx context.Context, cmd *
 	correlationID := correlation.GetCorrelationID(ctx)
 	now := time.Now()
 	tenantID := resolveTenantID(cmd.TenantID)
+	if err := h.requireQueueOwned(ctx, cmd.QueueID, tenantID); err != nil {
+		return nil, err
+	}
 
 	logger.WithFields(
 		"command_id", cmd.ID,
@@ -202,6 +236,9 @@ func (h *AnnotationsCommandHandler) handleAddItem(ctx context.Context, cmd *AddI
 	correlationID := correlation.GetCorrelationID(ctx)
 	now := time.Now()
 	tenantID := resolveTenantID(cmd.TenantID)
+	if err := h.requireQueueOwned(ctx, cmd.QueueID, tenantID); err != nil {
+		return nil, err
+	}
 
 	logger.WithFields(
 		"command_id", cmd.ID,
@@ -212,7 +249,7 @@ func (h *AnnotationsCommandHandler) handleAddItem(ctx context.Context, cmd *AddI
 	).Debug("processing add item to annotation queue command")
 
 	payload := map[string]interface{}{
-		"id":             uuid.New().String(),
+		"id":             cmd.ID,
 		"queue_id":       cmd.QueueID,
 		"tenant_id":      tenantID,
 		"trace_id":       cmd.TraceID,
@@ -241,6 +278,9 @@ func (h *AnnotationsCommandHandler) handleAddItemsBatch(ctx context.Context, cmd
 	correlationID := correlation.GetCorrelationID(ctx)
 	now := time.Now()
 	tenantID := resolveTenantID(cmd.TenantID)
+	if err := h.requireQueueOwned(ctx, cmd.QueueID, tenantID); err != nil {
+		return nil, err
+	}
 
 	logger.WithFields(
 		"command_id", cmd.ID,
@@ -293,8 +333,28 @@ func (h *AnnotationsCommandHandler) handleSubmitAnnotation(ctx context.Context, 
 		"correlation_id", correlationID,
 	).Debug("processing submit annotation command")
 
+	// Build score entries first so the rows written here and the event
+	// payload the projection replays carry the same ids.
+	scoreEntries := make([]map[string]interface{}, 0, len(cmd.Scores))
+	for _, score := range cmd.Scores {
+		scoreEntries = append(scoreEntries, map[string]interface{}{
+			"id":              uuid.New().String(),
+			"queue_item_id":   cmd.ItemID,
+			"score_config_id": score.ScoreConfigID,
+			"score_id":        score.ScoreID,
+			"tenant_id":       tenantID,
+			"created_at":      now.Format(time.RFC3339),
+		})
+	}
+
 	if h.db != nil {
-		result, err := h.db.ExecContext(ctx, `
+		tx, err := h.db.BeginTxx(ctx, nil)
+		if err != nil {
+			return nil, fmt.Errorf("failed to begin annotation submit: %w", err)
+		}
+		defer func() { _ = tx.Rollback() }()
+
+		result, err := tx.ExecContext(ctx, `
 			UPDATE annotation_queue_items
 			SET
 				status = 'completed',
@@ -327,19 +387,13 @@ func (h *AnnotationsCommandHandler) handleSubmitAnnotation(ctx context.Context, 
 		if rowsAffected == 0 {
 			return nil, ErrAnnotationItemPermissionDenied
 		}
-	}
 
-	// Build score entries for the event
-	scoreEntries := make([]map[string]interface{}, 0, len(cmd.Scores))
-	for _, score := range cmd.Scores {
-		scoreEntries = append(scoreEntries, map[string]interface{}{
-			"id":              uuid.New().String(),
-			"queue_item_id":   cmd.ItemID,
-			"score_config_id": score.ScoreConfigID,
-			"score_id":        score.ScoreID,
-			"tenant_id":       tenantID,
-			"created_at":      now.Format(time.RFC3339),
-		})
+		if err := writeAnnotationItemScores(ctx, tx, cmd.ItemID, tenantID, scoreEntries); err != nil {
+			return nil, err
+		}
+		if err := tx.Commit(); err != nil {
+			return nil, fmt.Errorf("failed to commit annotation submit: %w", err)
+		}
 	}
 
 	payload := map[string]interface{}{
@@ -433,4 +487,53 @@ func (h *AnnotationsCommandHandler) handleSkipItem(ctx context.Context, cmd *Ski
 		Payload:   data,
 		CreatedAt: now.Unix(),
 	}}, nil
+}
+
+// writeAnnotationItemScores replaces the scores recorded for one queue item
+// with entries, inside tx. Every score config must belong to tenantID; a
+// foreign or unknown config id fails the whole submit with ErrNotFound.
+// Resubmitting an item replaces its scores rather than appending to them.
+//
+// annotation_item_scores has no value column: score_id carries whatever the
+// client sent as the score reference (the admin UI sends the value itself).
+func writeAnnotationItemScores(ctx context.Context, tx *sqlx.Tx, itemID, tenantID string, entries []map[string]interface{}) error {
+	configIDs := make([]string, 0, len(entries))
+	seen := map[string]bool{}
+	for _, e := range entries {
+		id, _ := e["score_config_id"].(string)
+		if id == "" {
+			return fmt.Errorf("score config %w", ErrNotFound)
+		}
+		if !seen[id] {
+			seen[id] = true
+			configIDs = append(configIDs, id)
+		}
+	}
+	if len(configIDs) > 0 {
+		var owned int
+		if err := tx.GetContext(ctx, &owned,
+			`SELECT COUNT(*) FROM score_configs WHERE tenant_id = $1 AND id = ANY($2::text[])`,
+			tenantID, pq.StringArray(configIDs)); err != nil {
+			return fmt.Errorf("check score config ownership: %w", err)
+		}
+		if owned != len(configIDs) {
+			return fmt.Errorf("score config %w", ErrNotFound)
+		}
+	}
+
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM annotation_item_scores WHERE queue_item_id = $1 AND tenant_id = $2`,
+		itemID, tenantID); err != nil {
+		return fmt.Errorf("failed to clear annotation item scores: %w", err)
+	}
+	for _, e := range entries {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO annotation_item_scores (id, queue_item_id, score_config_id, score_id, tenant_id, created_at)
+			VALUES ($1, $2, $3, $4, $5, $6::timestamptz)
+			ON CONFLICT (id) DO NOTHING
+		`, e["id"], itemID, e["score_config_id"], e["score_id"], tenantID, e["created_at"]); err != nil {
+			return fmt.Errorf("failed to write annotation item score: %w", err)
+		}
+	}
+	return nil
 }

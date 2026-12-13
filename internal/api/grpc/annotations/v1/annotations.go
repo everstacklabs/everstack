@@ -46,7 +46,25 @@ func annotationCommandError(err error) error {
 	if errors.Is(err, annotationscmd.ErrAnnotationItemPermissionDenied) {
 		return connect.NewError(connect.CodePermissionDenied, errors.New("annotation item access denied"))
 	}
+	// NotFound, never PermissionDenied: a queue or score config of another
+	// tenant is reported exactly like a missing one.
+	if errors.Is(err, annotationscmd.ErrNotFound) {
+		return connect.NewError(connect.CodeNotFound, errors.New("not found"))
+	}
 	return connect.NewError(connect.CodeInternal, err)
+}
+
+// annotationActor is the identity recorded as completed_by / skipped_by. It
+// comes from the authenticated request, never from the request body: the
+// signed-in user, or the API key id for key-authenticated callers.
+func annotationActor(ctx context.Context) string {
+	if userID := contextkeys.GetAuthenticatedUserID(ctx); userID != "" {
+		return userID
+	}
+	if keyID := contextkeys.GetAPIKeyID(ctx); keyID != "" {
+		return "api_key:" + keyID
+	}
+	return ""
 }
 
 // ---------------------------------------------------------------------------
@@ -88,7 +106,7 @@ func (s *Server) CreateQueue(ctx context.Context, req *connect.Request[annotatio
 	)
 
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, annotationCommandError(err)
 	}
 	limitSlot.Confirm(ctx)
 
@@ -211,7 +229,7 @@ func (s *Server) UpdateQueue(ctx context.Context, req *connect.Request[annotatio
 	}
 
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, annotationCommandError(err)
 	}
 
 	return connect.NewResponse(&annotationspb.UpdateQueueResponse{
@@ -234,7 +252,7 @@ func (s *Server) DeleteQueue(ctx context.Context, req *connect.Request[annotatio
 	cmd := annotationscmd.NewDeleteQueueCommand(req.Msg.GetId(), tenantID, userID, "")
 
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, annotationCommandError(err)
 	}
 
 	return connect.NewResponse(&annotationspb.DeleteQueueResponse{
@@ -267,7 +285,7 @@ func (s *Server) AddItemToQueue(ctx context.Context, req *connect.Request[annota
 	)
 
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, annotationCommandError(err)
 	}
 
 	return connect.NewResponse(&annotationspb.AddItemToQueueResponse{
@@ -301,7 +319,7 @@ func (s *Server) AddItemsToQueueBatch(ctx context.Context, req *connect.Request[
 	cmd := annotationscmd.NewAddItemsToQueueBatchCommand(tenantID, req.Msg.GetQueueId(), items, userID, "")
 
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, annotationCommandError(err)
 	}
 
 	return connect.NewResponse(&annotationspb.AddItemsToQueueBatchResponse{
@@ -365,9 +383,11 @@ func (s *Server) SubmitAnnotation(ctx context.Context, req *connect.Request[anno
 		})
 	}
 
-	completedBy := req.Msg.GetCompletedBy()
+	// completed_by in the request is ignored: the actor is whoever
+	// authenticated this call.
+	completedBy := annotationActor(ctx)
 	if completedBy == "" {
-		completedBy = userID
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authenticated identity required to submit an annotation"))
 	}
 
 	cmd := annotationscmd.NewSubmitAnnotationCommand(tenantID, req.Msg.GetItemId(), completedBy, scores, userID, "")
@@ -398,9 +418,11 @@ func (s *Server) SkipItem(ctx context.Context, req *connect.Request[annotationsp
 		return nil, err
 	}
 
-	skippedBy := req.Msg.GetSkippedBy()
+	// skipped_by in the request is ignored: the actor is whoever
+	// authenticated this call.
+	skippedBy := annotationActor(ctx)
 	if skippedBy == "" {
-		skippedBy = userID
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authenticated identity required to skip an annotation item"))
 	}
 
 	cmd := annotationscmd.NewSkipItemCommand(tenantID, req.Msg.GetItemId(), skippedBy, userID, "")
@@ -594,7 +616,7 @@ func (s *Server) PopulateFromTraces(ctx context.Context, req *connect.Request[an
 	// Dispatch batch add command
 	cmd := annotationscmd.NewAddItemsToQueueBatchCommand(tenantID, req.Msg.GetQueueId(), items, userID, "")
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, annotationCommandError(err)
 	}
 
 	return connect.NewResponse(&annotationspb.PopulateFromTracesResponse{

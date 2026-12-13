@@ -59,6 +59,16 @@ func requireTenantID(ctx context.Context, reqTenantID string) (string, error) {
 	return tenantID, nil
 }
 
+// datasetCommandError maps a command failure to a Connect error. A target that
+// does not exist for the caller's tenant is NotFound, never PermissionDenied,
+// so the response does not reveal that another tenant's id exists.
+func datasetCommandError(err error) error {
+	if errors.Is(err, datasetscmd.ErrNotFound) {
+		return connect.NewError(connect.CodeNotFound, errors.New("not found"))
+	}
+	return connect.NewError(connect.CodeInternal, err)
+}
+
 func ensureTenantSchema(ctx context.Context, tenantID string) context.Context {
 	if tenantID == "" {
 		return ctx
@@ -109,7 +119,7 @@ func (s *DatasetServer) CreateDataset(ctx context.Context, req *connect.Request[
 	)
 
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, datasetCommandError(err)
 	}
 
 	// Record the resource -> instance parent link (+ a manager grant for the
@@ -207,7 +217,7 @@ func (s *DatasetServer) UpdateDataset(ctx context.Context, req *connect.Request[
 	}
 
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, datasetCommandError(err)
 	}
 
 	return connect.NewResponse(&datasetspb.UpdateDatasetResponse{
@@ -230,7 +240,7 @@ func (s *DatasetServer) DeleteDataset(ctx context.Context, req *connect.Request[
 
 	cmd := datasetscmd.NewDeleteDatasetCommand(req.Msg.GetId(), tenantID, userID, "")
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, datasetCommandError(err)
 	}
 
 	// Remove the resource's authz parent link. No-op unless authz is enabled.
@@ -508,7 +518,7 @@ func (s *DatasetServer) CreateDatasetItem(ctx context.Context, req *connect.Requ
 	)
 
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, datasetCommandError(err)
 	}
 	limitSlot.Confirm(ctx)
 
@@ -576,7 +586,7 @@ func (s *DatasetServer) CreateDatasetItemBatch(ctx context.Context, req *connect
 
 	cmd := datasetscmd.NewCreateDatasetItemBatchCommand(tenantID, req.Msg.GetDatasetId(), userID, "", items)
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, datasetCommandError(err)
 	}
 	limitSlot.Confirm(ctx)
 
@@ -660,7 +670,7 @@ func (s *DatasetServer) UpdateDatasetItem(ctx context.Context, req *connect.Requ
 	}
 
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, datasetCommandError(err)
 	}
 
 	return connect.NewResponse(&datasetspb.UpdateDatasetItemResponse{
@@ -682,7 +692,7 @@ func (s *DatasetServer) DeleteDatasetItem(ctx context.Context, req *connect.Requ
 
 	cmd := datasetscmd.NewDeleteDatasetItemCommand(req.Msg.GetId(), tenantID, userID, "")
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, datasetCommandError(err)
 	}
 
 	return connect.NewResponse(&datasetspb.DeleteDatasetItemResponse{
@@ -748,7 +758,7 @@ func (s *DatasetServer) CreateScoreConfig(ctx context.Context, req *connect.Requ
 	)
 
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, datasetCommandError(err)
 	}
 
 	return connect.NewResponse(&datasetspb.CreateScoreConfigResponse{
@@ -904,7 +914,7 @@ func (s *DatasetServer) UpdateScoreConfig(ctx context.Context, req *connect.Requ
 	cmd.DagDefinition = req.Msg.GetDagDefinition()
 
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, datasetCommandError(err)
 	}
 
 	return connect.NewResponse(&datasetspb.UpdateScoreConfigResponse{
@@ -926,7 +936,7 @@ func (s *DatasetServer) DeleteScoreConfig(ctx context.Context, req *connect.Requ
 
 	cmd := datasetscmd.NewDeleteScoreConfigCommand(req.Msg.GetId(), tenantID, userID, "")
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, datasetCommandError(err)
 	}
 
 	return connect.NewResponse(&datasetspb.DeleteScoreConfigResponse{
@@ -1052,7 +1062,7 @@ func (s *EvalServer) CreateEvalRun(ctx context.Context, req *connect.Request[dat
 	)
 
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, datasetCommandError(err)
 	}
 	limitSlot.Confirm(ctx)
 
@@ -1147,7 +1157,7 @@ func (s *EvalServer) CancelEvalRun(ctx context.Context, req *connect.Request[dat
 
 	cmd := datasetscmd.NewCancelEvalRunCommand(req.Msg.GetId(), tenantID, userID, "")
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, datasetCommandError(err)
 	}
 
 	return connect.NewResponse(&datasetspb.CancelEvalRunResponse{
@@ -1368,7 +1378,7 @@ func (s *EvalServer) DeleteEvalRun(ctx context.Context, req *connect.Request[dat
 
 	cmd := datasetscmd.NewDeleteEvalRunCommand(req.Msg.GetId(), tenantID, userID, "")
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, datasetCommandError(err)
 	}
 
 	return connect.NewResponse(&datasetspb.DeleteEvalRunResponse{
@@ -1631,6 +1641,7 @@ func datasetToProto(rm *datasetsquery.DatasetReadModel) *datasetspb.Dataset {
 		Id:        rm.ID,
 		TenantId:  rm.TenantID,
 		Name:      rm.Name,
+		ItemCount: rm.ItemCount,
 		CreatedAt: utils.ParseTimestamp(rm.CreatedAt),
 		UpdatedAt: utils.ParseTimestamp(rm.UpdatedAt),
 	}

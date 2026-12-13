@@ -356,8 +356,13 @@ func (pm *ProjectionManager) registerEventHandlers() error {
 		return err
 	}
 
+	// Eval create projections are critical (applied before Dispatch returns):
+	// the command handlers check that a target or parent row belongs to the
+	// caller's tenant, and SDKs, the CLI and the GitHub action use a returned
+	// id immediately, so the row must exist by the time the create responds.
+
 	// Dataset projections
-	if err := pm.bus.Subscribe("dataset-created-projection", "dataset.created", "datasets", pm.handleDatasetCreated); err != nil {
+	if err := pm.bus.SubscribeCritical("dataset-created-projection", "dataset.created", "datasets", pm.handleDatasetCreated); err != nil {
 		return err
 	}
 	if err := pm.bus.Subscribe("dataset-updated-projection", "dataset.updated", "datasets", pm.handleDatasetUpdated); err != nil {
@@ -368,7 +373,7 @@ func (pm *ProjectionManager) registerEventHandlers() error {
 	}
 
 	// Dataset item projections
-	if err := pm.bus.Subscribe("dataset-item-created-projection", "dataset_item.created", "datasets", pm.handleDatasetItemCreated); err != nil {
+	if err := pm.bus.SubscribeCritical("dataset-item-created-projection", "dataset_item.created", "datasets", pm.handleDatasetItemCreated); err != nil {
 		return err
 	}
 	if err := pm.bus.Subscribe("dataset-item-updated-projection", "dataset_item.updated", "datasets", pm.handleDatasetItemUpdated); err != nil {
@@ -379,7 +384,7 @@ func (pm *ProjectionManager) registerEventHandlers() error {
 	}
 
 	// Score config projections
-	if err := pm.bus.Subscribe("score-config-created-projection", "score_config.created", "datasets", pm.handleScoreConfigCreated); err != nil {
+	if err := pm.bus.SubscribeCritical("score-config-created-projection", "score_config.created", "datasets", pm.handleScoreConfigCreated); err != nil {
 		return err
 	}
 	if err := pm.bus.Subscribe("score-config-updated-projection", "score_config.updated", "datasets", pm.handleScoreConfigUpdated); err != nil {
@@ -390,7 +395,7 @@ func (pm *ProjectionManager) registerEventHandlers() error {
 	}
 
 	// Eval run projections
-	if err := pm.bus.Subscribe("eval-run-created-projection", "eval_run.created", "eval_runs", pm.handleEvalRunCreated); err != nil {
+	if err := pm.bus.SubscribeCritical("eval-run-created-projection", "eval_run.created", "eval_runs", pm.handleEvalRunCreated); err != nil {
 		return err
 	}
 	if err := pm.bus.Subscribe("eval-run-cancelled-projection", "eval_run.cancelled", "eval_runs", pm.handleEvalRunCancelled); err != nil {
@@ -418,7 +423,7 @@ func (pm *ProjectionManager) registerEventHandlers() error {
 	}
 
 	// Annotation queue projections
-	if err := pm.bus.Subscribe("annotation-queue-created-projection", "annotation_queue.created", "annotation_queues", pm.handleAnnotationQueueCreated); err != nil {
+	if err := pm.bus.SubscribeCritical("annotation-queue-created-projection", "annotation_queue.created", "annotation_queues", pm.handleAnnotationQueueCreated); err != nil {
 		return err
 	}
 	if err := pm.bus.Subscribe("annotation-queue-updated-projection", "annotation_queue.updated", "annotation_queues", pm.handleAnnotationQueueUpdated); err != nil {
@@ -429,7 +434,7 @@ func (pm *ProjectionManager) registerEventHandlers() error {
 	}
 
 	// Annotation queue item projections
-	if err := pm.bus.Subscribe("annotation-item-added-projection", "annotation_queue_item.added", "annotation_queue_items", pm.handleAnnotationItemAdded); err != nil {
+	if err := pm.bus.SubscribeCritical("annotation-item-added-projection", "annotation_queue_item.added", "annotation_queue_items", pm.handleAnnotationItemAdded); err != nil {
 		return err
 	}
 	if err := pm.bus.Subscribe("annotation-item-completed-projection", "annotation_queue_item.completed", "annotation_queue_items", pm.handleAnnotationItemCompleted); err != nil {
@@ -2190,6 +2195,7 @@ func (pm *ProjectionManager) handleDatasetCreated(ctx context.Context, event Eve
 		ON CONFLICT (id) DO UPDATE SET
 			name=EXCLUDED.name, description=EXCLUDED.description,
 			metadata=EXCLUDED.metadata, updated_at=EXCLUDED.updated_at
+		WHERE datasets.tenant_id = EXCLUDED.tenant_id
 	`,
 		payload["id"], payload["tenant_id"], payload["name"], payloadString(payload["description"]),
 		payloadJSON(payload["metadata"]),
@@ -2207,9 +2213,9 @@ func (pm *ProjectionManager) handleDatasetUpdated(ctx context.Context, event Eve
 		return nil
 	}
 
-	setClauses := []string{"updated_at = $2::timestamptz"}
-	args := []interface{}{payload["id"], payload["updated_at"]}
-	argIndex := 3
+	setClauses := []string{"updated_at = $3::timestamptz"}
+	args := []interface{}{payload["id"], payload["tenant_id"], payload["updated_at"]}
+	argIndex := 4
 
 	if name, ok := payload["name"]; ok {
 		setClauses = append(setClauses, fmt.Sprintf("name = $%d", argIndex))
@@ -2227,7 +2233,7 @@ func (pm *ProjectionManager) handleDatasetUpdated(ctx context.Context, event Eve
 		argIndex++
 	}
 
-	query := fmt.Sprintf("UPDATE datasets SET %s WHERE id = $1", joinSetClauses(setClauses))
+	query := fmt.Sprintf("UPDATE datasets SET %s WHERE id = $1 AND tenant_id = $2", joinSetClauses(setClauses))
 	_, err := pm.db.ExecContext(ctx, query, args...)
 	return err
 }
@@ -2242,8 +2248,8 @@ func (pm *ProjectionManager) handleDatasetDeleted(ctx context.Context, event Eve
 	}
 
 	_, err := pm.db.ExecContext(ctx,
-		"UPDATE datasets SET archived_at = $2::timestamptz WHERE id = $1",
-		payload["id"], payload["deleted_at"],
+		"UPDATE datasets SET archived_at = $3::timestamptz WHERE id = $1 AND tenant_id = $2",
+		payload["id"], payload["tenant_id"], payload["deleted_at"],
 	)
 	return err
 }
@@ -2261,11 +2267,16 @@ func (pm *ProjectionManager) handleDatasetItemCreated(ctx context.Context, event
 		return nil
 	}
 
+	// The parent dataset must belong to the same tenant: an item event
+	// naming another tenant's dataset id inserts nothing.
 	_, err := pm.db.ExecContext(ctx, `
 		INSERT INTO dataset_items (
 			id, dataset_id, tenant_id, input, expected_output, metadata,
 			source_trace_id, source_observation_id, status, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz, $11::timestamptz)
+		)
+		SELECT $1::text, $2::text, $3::text, $4::jsonb, $5::jsonb, $6::jsonb, $7::text, $8::text, $9::text,
+			$10::timestamptz, $11::timestamptz
+		WHERE EXISTS (SELECT 1 FROM datasets WHERE id = $2::text AND tenant_id = $3::text)
 		ON CONFLICT (id) DO NOTHING
 	`,
 		payload["id"], payload["dataset_id"], payload["tenant_id"],
@@ -2288,9 +2299,9 @@ func (pm *ProjectionManager) handleDatasetItemUpdated(ctx context.Context, event
 		return nil
 	}
 
-	setClauses := []string{"updated_at = $2::timestamptz"}
-	args := []interface{}{payload["id"], payload["updated_at"]}
-	argIndex := 3
+	setClauses := []string{"updated_at = $3::timestamptz"}
+	args := []interface{}{payload["id"], payload["tenant_id"], payload["updated_at"]}
+	argIndex := 4
 
 	if input, ok := payload["input"]; ok {
 		setClauses = append(setClauses, fmt.Sprintf("input = $%d", argIndex))
@@ -2313,7 +2324,7 @@ func (pm *ProjectionManager) handleDatasetItemUpdated(ctx context.Context, event
 		argIndex++
 	}
 
-	query := fmt.Sprintf("UPDATE dataset_items SET %s WHERE id = $1", joinSetClauses(setClauses))
+	query := fmt.Sprintf("UPDATE dataset_items SET %s WHERE id = $1 AND tenant_id = $2", joinSetClauses(setClauses))
 	_, err := pm.db.ExecContext(ctx, query, args...)
 	return err
 }
@@ -2359,6 +2370,7 @@ func (pm *ProjectionManager) handleScoreConfigCreated(ctx context.Context, event
 			scorer_code=EXCLUDED.scorer_code, scorer_language=EXCLUDED.scorer_language,
 			use_sandbox=EXCLUDED.use_sandbox, dag_definition=EXCLUDED.dag_definition,
 			updated_at=EXCLUDED.updated_at
+		WHERE score_configs.tenant_id = EXCLUDED.tenant_id
 	`,
 		payload["id"], payload["tenant_id"], payload["name"], payload["data_type"],
 		payloadString(payload["description"]),
@@ -2385,9 +2397,9 @@ func (pm *ProjectionManager) handleScoreConfigUpdated(ctx context.Context, event
 		return nil
 	}
 
-	setClauses := []string{"updated_at = $2::timestamptz"}
-	args := []interface{}{payload["id"], payload["updated_at"]}
-	argIndex := 3
+	setClauses := []string{"updated_at = $3::timestamptz"}
+	args := []interface{}{payload["id"], payload["tenant_id"], payload["updated_at"]}
+	argIndex := 4
 
 	for _, field := range []string{"name", "description", "eval_prompt", "eval_model", "scorer_code", "scorer_language"} {
 		if v, ok := payload[field]; ok {
@@ -2427,7 +2439,7 @@ func (pm *ProjectionManager) handleScoreConfigUpdated(ctx context.Context, event
 		argIndex++
 	}
 
-	query := fmt.Sprintf("UPDATE score_configs SET %s WHERE id = $1", joinSetClauses(setClauses))
+	query := fmt.Sprintf("UPDATE score_configs SET %s WHERE id = $1 AND tenant_id = $2", joinSetClauses(setClauses))
 	_, err := pm.db.ExecContext(ctx, query, args...)
 	return err
 }
@@ -2458,13 +2470,18 @@ func (pm *ProjectionManager) handleEvalRunCreated(ctx context.Context, event Eve
 		return nil
 	}
 
+	// The dataset must belong to the same tenant: a run event naming
+	// another tenant's dataset id inserts nothing.
 	_, err := pm.db.ExecContext(ctx, `
 		INSERT INTO eval_runs (
 			id, tenant_id, dataset_id, name, description, status,
 			eval_target_type, eval_target_id, eval_config, scorer_config_ids,
 			dataset_version_id, total_items, completed_items, failed_items, score_summary,
 			created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NULLIF($11, ''), $12, $13, $14, $15, $16::timestamptz, $17::timestamptz)
+		)
+		SELECT $1::text, $2::text, $3::text, $4::text, $5::text, $6::text, $7::text, $8::text, $9::jsonb, $10::text[],
+			NULLIF($11::text, ''), $12::int, $13::int, $14::int, $15::jsonb, $16::timestamptz, $17::timestamptz
+		WHERE EXISTS (SELECT 1 FROM datasets WHERE id = $3::text AND tenant_id = $2::text)
 		ON CONFLICT (id) DO NOTHING
 	`,
 		payload["id"], payload["tenant_id"], payload["dataset_id"],
@@ -2498,8 +2515,8 @@ func (pm *ProjectionManager) handleEvalRunCancelled(ctx context.Context, event E
 			lease_expires_at = NULL,
 			lease_epoch = lease_epoch + 1,
 			updated_at = $3::timestamptz
-		WHERE id = $1`,
-		payload["id"], payload["status"], payload["updated_at"],
+		WHERE id = $1 AND tenant_id = $4`,
+		payload["id"], payload["status"], payload["updated_at"], payload["tenant_id"],
 	)
 	return err
 }
@@ -2541,6 +2558,7 @@ func (pm *ProjectionManager) handleAnnotationQueueCreated(ctx context.Context, e
 		ON CONFLICT (id) DO UPDATE SET
 			name=EXCLUDED.name, description=EXCLUDED.description, status=EXCLUDED.status,
 			updated_at=EXCLUDED.updated_at
+		WHERE annotation_queues.tenant_id = EXCLUDED.tenant_id
 	`,
 		payload["id"], payload["tenant_id"], payload["name"],
 		payloadString(payload["description"]),
@@ -2565,9 +2583,9 @@ func (pm *ProjectionManager) handleAnnotationQueueUpdated(ctx context.Context, e
 		return nil
 	}
 
-	setClauses := []string{"updated_at = $2::timestamptz"}
-	args := []interface{}{payload["id"], payload["updated_at"]}
-	argIndex := 3
+	setClauses := []string{"updated_at = $3::timestamptz"}
+	args := []interface{}{payload["id"], payload["tenant_id"], payload["updated_at"]}
+	argIndex := 4
 
 	for _, field := range []string{"name", "description", "status", "assignment_mode"} {
 		if v, ok := payload[field]; ok {
@@ -2587,7 +2605,7 @@ func (pm *ProjectionManager) handleAnnotationQueueUpdated(ctx context.Context, e
 		argIndex++
 	}
 
-	query := fmt.Sprintf("UPDATE annotation_queues SET %s WHERE id = $1", joinSetClauses(setClauses))
+	query := fmt.Sprintf("UPDATE annotation_queues SET %s WHERE id = $1 AND tenant_id = $2", joinSetClauses(setClauses))
 	_, err := pm.db.ExecContext(ctx, query, args...)
 	return err
 }
@@ -2614,11 +2632,16 @@ func (pm *ProjectionManager) handleAnnotationItemAdded(ctx context.Context, even
 		return nil
 	}
 
-	_, err := pm.db.ExecContext(ctx, `
+	// The queue must belong to the same tenant: an item event naming
+	// another tenant's queue id inserts nothing.
+	result, err := pm.db.ExecContext(ctx, `
 		INSERT INTO annotation_queue_items (
 			id, queue_id, tenant_id, trace_id, observation_id,
 			status, priority, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz, $9::timestamptz)
+		)
+		SELECT $1::text, $2::text, $3::text, $4::text, $5::text, $6::text, $7::int,
+			$8::timestamptz, $9::timestamptz
+		WHERE EXISTS (SELECT 1 FROM annotation_queues WHERE id = $2::text AND tenant_id = $3::text)
 		ON CONFLICT (id) DO NOTHING
 	`,
 		payload["id"], payload["queue_id"], payload["tenant_id"],
@@ -2631,11 +2654,15 @@ func (pm *ProjectionManager) handleAnnotationItemAdded(ctx context.Context, even
 	if err != nil {
 		return err
 	}
+	if inserted, _ := result.RowsAffected(); inserted == 0 {
+		return nil
+	}
 
-	// Increment pending count on the queue
+	// Increment pending count on the queue. Reads derive the counters from
+	// annotation_queue_items; this column is kept for older readers.
 	_, err = pm.db.ExecContext(ctx,
-		"UPDATE annotation_queues SET items_pending = items_pending + 1 WHERE id = $1",
-		payload["queue_id"],
+		"UPDATE annotation_queues SET items_pending = items_pending + 1 WHERE id = $1 AND tenant_id = $2",
+		payload["queue_id"], payload["tenant_id"],
 	)
 	return err
 }
@@ -2686,7 +2713,50 @@ func (pm *ProjectionManager) handleAnnotationItemCompleted(ctx context.Context, 
 	if rowsAffected == 0 {
 		return fmt.Errorf("annotation_queue_item.completed projection update affected no rows")
 	}
-	return nil
+	return pm.replaceAnnotationItemScores(ctx, payload)
+}
+
+// replaceAnnotationItemScores makes annotation_item_scores hold exactly the
+// scores in a completed event. The submit command already wrote the same rows
+// (same ids) in its own transaction; this keeps replays and in-memory command
+// handling consistent. Rows are only written for an item and score config of
+// the event's tenant.
+func (pm *ProjectionManager) replaceAnnotationItemScores(ctx context.Context, payload map[string]interface{}) error {
+	itemID := payloadString(payload["item_id"])
+	tenantID := payloadString(payload["tenant_id"])
+	if itemID == "" || tenantID == "" {
+		return nil
+	}
+	scores, _ := payload["scores"].([]interface{})
+
+	tx, err := pm.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM annotation_item_scores WHERE queue_item_id = $1 AND tenant_id = $2`,
+		itemID, tenantID); err != nil {
+		return err
+	}
+	for _, raw := range scores {
+		entry, ok := raw.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO annotation_item_scores (id, queue_item_id, score_config_id, score_id, tenant_id, created_at)
+			SELECT $1::text, $2::text, $3::text, $4::text, $5::text, COALESCE($6::timestamptz, NOW())
+			WHERE EXISTS (SELECT 1 FROM annotation_queue_items WHERE id = $2::text AND tenant_id = $5::text)
+				AND EXISTS (SELECT 1 FROM score_configs WHERE id = $3::text AND tenant_id = $5::text)
+			ON CONFLICT (id) DO NOTHING
+		`, payloadString(entry["id"]), itemID, payloadString(entry["score_config_id"]),
+			payloadString(entry["score_id"]), tenantID, entry["created_at"]); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (pm *ProjectionManager) handleAnnotationItemSkipped(ctx context.Context, event Event) error {
@@ -3466,6 +3536,7 @@ func (pm *ProjectionManager) handlePromptCreated(ctx context.Context, event Even
 		ON CONFLICT (id) DO UPDATE SET
 			name=EXCLUDED.name, description=EXCLUDED.description,
 			tags=EXCLUDED.tags, updated_at=EXCLUDED.updated_at
+		WHERE prompts.tenant_id = EXCLUDED.tenant_id
 	`,
 		payload["id"], payload["tenant_id"], payload["name"], payloadString(payload["description"]),
 		payloadJSON(payload["tags"]),

@@ -23,7 +23,7 @@ func TestGetNextItemHandlerFiltersAndClaimsAssignableItems(t *testing.T) {
 		"assigned_to", "assigned_at", "status", "priority",
 		"completed_by", "completed_at", "created_at", "updated_at",
 	}
-	mock.ExpectQuery(`(?s)SELECT \* FROM annotation_queue_items.*AND \(assigned_to = \$3 OR assigned_to = ''\).*ORDER BY priority DESC, created_at ASC`).
+	mock.ExpectQuery(`(?s)SELECT id, queue_id, .* FROM annotation_queue_items.*AND \(assigned_to = \$3 OR assigned_to = ''\).*ORDER BY priority DESC, created_at ASC`).
 		WithArgs("queue-1", "tenant-1", "user-1").
 		WillReturnRows(sqlmock.NewRows(columns).AddRow(
 			"item-1", "queue-1", "tenant-1", "trace-1", "",

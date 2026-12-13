@@ -42,6 +42,10 @@ type PromptVersionReadModel struct {
 	CreatedAt     string `db:"created_at" json:"created_at"`
 }
 
+// promptVersionColumns feeds PromptVersionReadModel from `prompt_versions`.
+const promptVersionColumns = `id, prompt_id, tenant_id, version, messages, config, labels,
+	commit_message, created_by, created_at`
+
 // promptSelect joins version count / latest version / label map onto prompts.
 const promptSelect = `
 	SELECT p.id, p.tenant_id, p.name, p.description, p.tags,
@@ -259,7 +263,7 @@ func (h *ListPromptVersionsQueryHandler) Handle(ctx context.Context, q query.Que
 		return []PromptVersionReadModel{}, nil
 	}
 
-	queryStr := `SELECT * FROM prompt_versions WHERE prompt_id = $1 AND tenant_id = $2 ORDER BY version DESC`
+	queryStr := `SELECT ` + promptVersionColumns + ` FROM prompt_versions WHERE prompt_id = $1 AND tenant_id = $2 ORDER BY version DESC`
 	args := []interface{}{qry.PromptID, qry.TenantID}
 	argIndex := 3
 
@@ -307,7 +311,7 @@ func (h *GetPromptVersionQueryHandler) Handle(ctx context.Context, q query.Query
 		return nil, nil
 	}
 
-	queryStr := `SELECT * FROM prompt_versions WHERE prompt_id = $1 AND tenant_id = $2`
+	queryStr := `SELECT ` + promptVersionColumns + ` FROM prompt_versions WHERE prompt_id = $1 AND tenant_id = $2`
 	args := []interface{}{qry.PromptID, qry.TenantID}
 
 	switch {

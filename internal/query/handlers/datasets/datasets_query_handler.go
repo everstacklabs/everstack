@@ -24,6 +24,9 @@ type DatasetReadModel struct {
 	CreatedAt   string         `db:"created_at" json:"created_at"`
 	UpdatedAt   string         `db:"updated_at" json:"updated_at"`
 	ArchivedAt  sql.NullString `db:"archived_at" json:"archived_at"`
+	// ItemCount is the number of active items, computed at read time so it
+	// can never drift from dataset_items.
+	ItemCount int32 `db:"item_count" json:"item_count"`
 }
 
 // DatasetItemReadModel maps to dataset_items table.
@@ -115,6 +118,40 @@ type EvalRunItemReadModel struct {
 	Input          []byte  `db:"input" json:"input"`
 	ExpectedOutput []byte  `db:"expected_output" json:"expected_output"`
 }
+
+// --- Column lists ---
+//
+// Every read model selects an explicit column list. `SELECT *` broke the
+// eval run pages once migrations added columns the structs do not carry
+// (sqlx: "missing destination name"). read_model_columns_test.go keeps each
+// list in step with its struct tags and with the migrated schema.
+
+// datasetColumns feeds DatasetReadModel from `datasets`.
+const datasetColumns = `id, tenant_id, name, description, metadata, created_at, updated_at, archived_at,
+	(SELECT COUNT(*) FROM dataset_items di
+		WHERE di.dataset_id = datasets.id AND di.tenant_id = datasets.tenant_id AND di.status = 'active')::int AS item_count`
+
+// datasetItemColumns feeds DatasetItemReadModel from `dataset_items`.
+const datasetItemColumns = `id, dataset_id, tenant_id, input, expected_output, metadata,
+	source_trace_id, source_observation_id, status, created_at, updated_at`
+
+// scoreConfigColumns feeds ScoreConfigReadModel from `score_configs`.
+const scoreConfigColumns = `id, tenant_id, name, data_type, description, min_value, max_value, categories,
+	eval_prompt, eval_model, is_archived, scorer_code, scorer_language, use_sandbox, slug,
+	scorer_type, output_type, messages, model_params, choice_scores, use_cot, pass_threshold,
+	dag_definition, created_at, updated_at`
+
+// evalRunColumns feeds EvalRunReadModel from `eval_runs`.
+const evalRunColumns = `id, tenant_id, dataset_id, dataset_version_id, name, description, status,
+	eval_target_type, eval_target_id, eval_config, scorer_config_ids, total_items,
+	completed_items, failed_items, score_summary, started_at, completed_at, created_at,
+	updated_at, is_baseline, baseline_run_id, regression_result`
+
+// evalRunItemColumns feeds EvalRunItemReadModel from `eval_run_items eri`
+// joined with `dataset_items di`.
+const evalRunItemColumns = `eri.id, eri.eval_run_id, eri.dataset_item_id, eri.tenant_id, eri.status,
+	eri.output, eri.trace_id, eri.latency_ms, eri.cost, eri.token_usage, eri.error, eri.scores,
+	eri.created_at, eri.updated_at, di.input, di.expected_output`
 
 // --- Queries ---
 
@@ -341,7 +378,7 @@ func (h *GetDatasetByIDQueryHandler) Handle(ctx context.Context, q query.Query) 
 	}
 
 	var out DatasetReadModel
-	err := h.db.GetContext(ctx, &out, `SELECT * FROM datasets WHERE id = $1 AND tenant_id = $2`, qry.ID, qry.TenantID)
+	err := h.db.GetContext(ctx, &out, `SELECT `+datasetColumns+` FROM datasets WHERE id = $1 AND tenant_id = $2`, qry.ID, qry.TenantID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -384,7 +421,7 @@ func (h *ListDatasetsQueryHandler) Handle(ctx context.Context, q query.Query) (i
 		return []DatasetReadModel{}, nil
 	}
 
-	queryStr := `SELECT * FROM datasets WHERE tenant_id = $1 AND archived_at IS NULL`
+	queryStr := `SELECT ` + datasetColumns + ` FROM datasets WHERE tenant_id = $1 AND archived_at IS NULL`
 	args := []interface{}{qry.TenantID}
 	argIndex := 2
 
@@ -444,7 +481,7 @@ func (h *ListDatasetItemsQueryHandler) Handle(ctx context.Context, q query.Query
 		return []DatasetItemReadModel{}, nil
 	}
 
-	queryStr := `SELECT * FROM dataset_items WHERE dataset_id = $1 AND tenant_id = $2`
+	queryStr := `SELECT ` + datasetItemColumns + ` FROM dataset_items WHERE dataset_id = $1 AND tenant_id = $2`
 	args := []interface{}{qry.DatasetID, qry.TenantID}
 	argIndex := 3
 
@@ -511,7 +548,7 @@ func (h *GetScoreConfigQueryHandler) Handle(ctx context.Context, q query.Query) 
 	}
 
 	var out ScoreConfigReadModel
-	err := h.db.GetContext(ctx, &out, `SELECT * FROM score_configs WHERE id = $1 AND tenant_id = $2`, qry.ID, qry.TenantID)
+	err := h.db.GetContext(ctx, &out, `SELECT `+scoreConfigColumns+` FROM score_configs WHERE id = $1 AND tenant_id = $2`, qry.ID, qry.TenantID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -554,7 +591,7 @@ func (h *ListScoreConfigsQueryHandler) Handle(ctx context.Context, q query.Query
 		return []ScoreConfigReadModel{}, nil
 	}
 
-	queryStr := `SELECT * FROM score_configs WHERE tenant_id = $1 AND is_archived = false`
+	queryStr := `SELECT ` + scoreConfigColumns + ` FROM score_configs WHERE tenant_id = $1 AND is_archived = false`
 	args := []interface{}{qry.TenantID}
 	argIndex := 2
 
@@ -615,7 +652,7 @@ func (h *GetEvalRunQueryHandler) Handle(ctx context.Context, q query.Query) (int
 	}
 
 	var out EvalRunReadModel
-	err := h.db.GetContext(ctx, &out, `SELECT * FROM eval_runs WHERE id = $1 AND tenant_id = $2`, qry.ID, qry.TenantID)
+	err := h.db.GetContext(ctx, &out, `SELECT `+evalRunColumns+` FROM eval_runs WHERE id = $1 AND tenant_id = $2`, qry.ID, qry.TenantID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -658,7 +695,7 @@ func (h *ListEvalRunsQueryHandler) Handle(ctx context.Context, q query.Query) (i
 		return []EvalRunReadModel{}, nil
 	}
 
-	queryStr := `SELECT * FROM eval_runs WHERE tenant_id = $1`
+	queryStr := `SELECT ` + evalRunColumns + ` FROM eval_runs WHERE tenant_id = $1`
 	args := []interface{}{qry.TenantID}
 	argIndex := 2
 
@@ -729,7 +766,7 @@ func (h *ListEvalRunItemsQueryHandler) Handle(ctx context.Context, q query.Query
 		return []EvalRunItemReadModel{}, nil
 	}
 
-	queryStr := `SELECT eri.*, di.input, di.expected_output
+	queryStr := `SELECT ` + evalRunItemColumns + `
 		FROM eval_run_items eri
 		JOIN dataset_items di ON di.id = eri.dataset_item_id
 		WHERE eri.eval_run_id = $1 AND eri.tenant_id = $2`

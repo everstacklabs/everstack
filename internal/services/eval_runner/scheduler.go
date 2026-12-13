@@ -273,6 +273,11 @@ type EvalScheduleRecord struct {
 	UpdatedAt       string         `db:"updated_at" json:"updated_at"`
 }
 
+// evalScheduleColumns feeds EvalScheduleRecord from `eval_schedules`.
+const evalScheduleColumns = `id, tenant_id, name, description, dataset_id, eval_target_type, eval_target_id,
+	eval_config, scorer_config_ids, cron_expression, timezone, enabled, last_run_at, next_run_at,
+	created_at, updated_at`
+
 func CreateSchedule(ctx context.Context, db *sqlx.DB, rec *EvalScheduleRecord) error {
 	if rec.ID == "" {
 		rec.ID = uuid.New().String()
@@ -316,7 +321,7 @@ func CreateSchedule(ctx context.Context, db *sqlx.DB, rec *EvalScheduleRecord) e
 func GetSchedule(ctx context.Context, db *sqlx.DB, id, tenantID string) (*EvalScheduleRecord, error) {
 	var rec EvalScheduleRecord
 	err := db.GetContext(ctx, &rec, `
-		SELECT * FROM eval_schedules WHERE id = $1 AND tenant_id = $2
+		SELECT `+evalScheduleColumns+` FROM eval_schedules WHERE id = $1 AND tenant_id = $2
 	`, id, tenantID)
 	if err != nil {
 		return nil, err
@@ -325,7 +330,7 @@ func GetSchedule(ctx context.Context, db *sqlx.DB, id, tenantID string) (*EvalSc
 }
 
 func ListSchedules(ctx context.Context, db *sqlx.DB, tenantID, datasetID string, limit, offset int) ([]EvalScheduleRecord, int, error) {
-	q := `SELECT * FROM eval_schedules WHERE tenant_id = $1`
+	q := `SELECT ` + evalScheduleColumns + ` FROM eval_schedules WHERE tenant_id = $1`
 	countQ := `SELECT COUNT(*) FROM eval_schedules WHERE tenant_id = $1`
 	args := []interface{}{tenantID}
 

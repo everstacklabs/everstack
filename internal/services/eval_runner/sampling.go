@@ -40,6 +40,11 @@ type SamplingEvalRuleRecord struct {
 	UpdatedAt            time.Time      `db:"updated_at" json:"updated_at"`
 }
 
+// samplingEvalRuleColumns feeds SamplingEvalRuleRecord from `sampling_eval_rules`.
+const samplingEvalRuleColumns = `id, tenant_id, name, description, filter_predicate, sample_rate,
+	scorer_config_ids, lookback_seconds, interval_seconds, enabled, last_run_at,
+	last_run_trace_count, last_run_error, last_processed_trace_at, created_at, updated_at`
+
 // CreateSamplingEvalRule inserts a new rule.
 func CreateSamplingEvalRule(ctx context.Context, db *sqlx.DB, rec *SamplingEvalRuleRecord) error {
 	if rec.ID == "" {
@@ -75,7 +80,7 @@ func CreateSamplingEvalRule(ctx context.Context, db *sqlx.DB, rec *SamplingEvalR
 func GetSamplingEvalRule(ctx context.Context, db *sqlx.DB, id, tenantID string) (*SamplingEvalRuleRecord, error) {
 	var rec SamplingEvalRuleRecord
 	err := db.GetContext(ctx, &rec, `
-		SELECT * FROM sampling_eval_rules WHERE id = $1 AND tenant_id = $2
+		SELECT `+samplingEvalRuleColumns+` FROM sampling_eval_rules WHERE id = $1 AND tenant_id = $2
 	`, id, tenantID)
 	if err != nil {
 		return nil, err
@@ -95,7 +100,7 @@ func ListSamplingEvalRules(ctx context.Context, db *sqlx.DB, tenantID string, en
 	}
 	var rules []SamplingEvalRuleRecord
 	err := db.SelectContext(ctx, &rules, fmt.Sprintf(`
-		SELECT * FROM sampling_eval_rules
+		SELECT `+samplingEvalRuleColumns+` FROM sampling_eval_rules
 		WHERE %s
 		ORDER BY created_at DESC
 		LIMIT $%d OFFSET $%d

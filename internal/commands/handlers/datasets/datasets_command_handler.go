@@ -3,6 +3,7 @@ package datasets
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/google/uuid"
+	"github.com/jmoiron/sqlx"
 )
 
 // errMissingTenant is returned by every dataset / score-config /
@@ -37,10 +39,64 @@ func resolveTenantID(tenantID string) (string, error) {
 	return tenantID, nil
 }
 
-// DatasetsCommandHandler handles dataset, dataset item, and score config commands.
-type DatasetsCommandHandler struct{}
+// ErrNotFound reports that the command's target row does not exist for the
+// caller's tenant. Another tenant's row is reported the same way as a missing
+// one so the response does not reveal that the id exists.
+var ErrNotFound = errors.New("not found")
 
-func NewDatasetsCommandHandler() *DatasetsCommandHandler { return &DatasetsCommandHandler{} }
+// ownedTable lists the tables requireOwned may check. The table name is
+// interpolated into SQL, so it must only ever come from this list.
+var ownedTable = map[string]string{
+	"dataset":      "datasets",
+	"dataset item": "dataset_items",
+	"score config": "score_configs",
+	"eval run":     "eval_runs",
+}
+
+// requireOwned returns ErrNotFound unless a row with id exists in the table
+// for noun and belongs to tenantID. Projections apply events asynchronously
+// and also filter by tenant_id; this check is what turns a foreign or unknown
+// id into a NotFound response instead of a silent no-op.
+//
+// With no database (in-memory mode, unit tests) the check is skipped; the
+// tenant-scoped projections remain the guard there.
+func requireOwned(ctx context.Context, db *sqlx.DB, noun, id, tenantID string) error {
+	if db == nil {
+		return nil
+	}
+	table, ok := ownedTable[noun]
+	if !ok {
+		return fmt.Errorf("ownership check: unknown resource %q", noun)
+	}
+	if id == "" || tenantID == "" {
+		return fmt.Errorf("%s %w", noun, ErrNotFound)
+	}
+	var exists bool
+	if err := db.GetContext(ctx, &exists,
+		`SELECT EXISTS (SELECT 1 FROM `+table+` WHERE id = $1 AND tenant_id = $2)`, id, tenantID); err != nil {
+		return fmt.Errorf("check %s ownership: %w", noun, err)
+	}
+	if !exists {
+		return fmt.Errorf("%s %w", noun, ErrNotFound)
+	}
+	return nil
+}
+
+// DatasetsCommandHandler handles dataset, dataset item, and score config commands.
+type DatasetsCommandHandler struct {
+	db *sqlx.DB
+}
+
+// NewDatasetsCommandHandler builds the handler. The optional db is used to
+// verify that update, delete and child-create commands target rows of the
+// caller's tenant.
+func NewDatasetsCommandHandler(db ...*sqlx.DB) *DatasetsCommandHandler {
+	h := &DatasetsCommandHandler{}
+	if len(db) > 0 {
+		h.db = db[0]
+	}
+	return h
+}
 
 func (h *DatasetsCommandHandler) CommandType() string {
 	return "CreateDataset|UpdateDataset|DeleteDataset|CreateDatasetItem|CreateDatasetItemBatch|UpdateDatasetItem|DeleteDatasetItem|CreateScoreConfig|UpdateScoreConfig|DeleteScoreConfig"
@@ -93,7 +149,7 @@ func (h *DatasetsCommandHandler) handleCreateDataset(ctx context.Context, cmd *C
 	).Debug("processing dataset create command")
 
 	payload := map[string]interface{}{
-		"id":             uuid.New().String(),
+		"id":             cmd.ID,
 		"tenant_id":      tenantID,
 		"name":           cmd.Name,
 		"description":    cmd.Description,
@@ -121,6 +177,9 @@ func (h *DatasetsCommandHandler) handleUpdateDataset(ctx context.Context, cmd *U
 	now := time.Now()
 	tenantID, err := resolveTenantID(cmd.TenantID)
 	if err != nil {
+		return nil, err
+	}
+	if err := requireOwned(ctx, h.db, "dataset", cmd.DatasetID, tenantID); err != nil {
 		return nil, err
 	}
 
@@ -168,6 +227,9 @@ func (h *DatasetsCommandHandler) handleDeleteDataset(ctx context.Context, cmd *D
 	if err != nil {
 		return nil, err
 	}
+	if err := requireOwned(ctx, h.db, "dataset", cmd.DatasetID, tenantID); err != nil {
+		return nil, err
+	}
 
 	logger.WithFields(
 		"command_id", cmd.ID,
@@ -204,6 +266,9 @@ func (h *DatasetsCommandHandler) handleCreateDatasetItem(ctx context.Context, cm
 	if err != nil {
 		return nil, err
 	}
+	if err := requireOwned(ctx, h.db, "dataset", cmd.DatasetID, tenantID); err != nil {
+		return nil, err
+	}
 
 	logger.WithFields(
 		"command_id", cmd.ID,
@@ -213,7 +278,7 @@ func (h *DatasetsCommandHandler) handleCreateDatasetItem(ctx context.Context, cm
 	).Debug("processing dataset item create command")
 
 	payload := map[string]interface{}{
-		"id":                    uuid.New().String(),
+		"id":                    cmd.ID,
 		"dataset_id":            cmd.DatasetID,
 		"tenant_id":             tenantID,
 		"input":                 cmd.Input,
@@ -247,6 +312,9 @@ func (h *DatasetsCommandHandler) handleCreateDatasetItemBatch(ctx context.Contex
 	if err != nil {
 		return nil, err
 	}
+	if err := requireOwned(ctx, h.db, "dataset", cmd.DatasetID, tenantID); err != nil {
+		return nil, err
+	}
 
 	logger.WithFields(
 		"command_id", cmd.ID,
@@ -258,8 +326,12 @@ func (h *DatasetsCommandHandler) handleCreateDatasetItemBatch(ctx context.Contex
 
 	var events []database.Event
 	for _, item := range cmd.Items {
+		itemID := item.ID
+		if itemID == "" {
+			itemID = uuid.New().String()
+		}
 		payload := map[string]interface{}{
-			"id":                    uuid.New().String(),
+			"id":                    itemID,
 			"dataset_id":            cmd.DatasetID,
 			"tenant_id":             tenantID,
 			"input":                 item.Input,
@@ -294,6 +366,9 @@ func (h *DatasetsCommandHandler) handleUpdateDatasetItem(ctx context.Context, cm
 	now := time.Now()
 	tenantID, err := resolveTenantID(cmd.TenantID)
 	if err != nil {
+		return nil, err
+	}
+	if err := requireOwned(ctx, h.db, "dataset item", cmd.ItemID, tenantID); err != nil {
 		return nil, err
 	}
 
@@ -343,6 +418,9 @@ func (h *DatasetsCommandHandler) handleDeleteDatasetItem(ctx context.Context, cm
 	if err != nil {
 		return nil, err
 	}
+	if err := requireOwned(ctx, h.db, "dataset item", cmd.ItemID, tenantID); err != nil {
+		return nil, err
+	}
 
 	logger.WithFields(
 		"command_id", cmd.ID,
@@ -388,7 +466,7 @@ func (h *DatasetsCommandHandler) handleCreateScoreConfig(ctx context.Context, cm
 	).Debug("processing score config create command")
 
 	payload := map[string]interface{}{
-		"id":              uuid.New().String(),
+		"id":              cmd.ID,
 		"tenant_id":       tenantID,
 		"name":            cmd.Name,
 		"data_type":       strings.ToUpper(cmd.DataType),
@@ -442,6 +520,9 @@ func (h *DatasetsCommandHandler) handleUpdateScoreConfig(ctx context.Context, cm
 	now := time.Now()
 	tenantID, err := resolveTenantID(cmd.TenantID)
 	if err != nil {
+		return nil, err
+	}
+	if err := requireOwned(ctx, h.db, "score config", cmd.ScoreConfigID, tenantID); err != nil {
 		return nil, err
 	}
 
@@ -542,6 +623,9 @@ func (h *DatasetsCommandHandler) handleDeleteScoreConfig(ctx context.Context, cm
 	if err != nil {
 		return nil, err
 	}
+	if err := requireOwned(ctx, h.db, "score config", cmd.ScoreConfigID, tenantID); err != nil {
+		return nil, err
+	}
 
 	logger.WithFields(
 		"command_id", cmd.ID,
@@ -568,9 +652,19 @@ func (h *DatasetsCommandHandler) handleDeleteScoreConfig(ctx context.Context, cm
 }
 
 // EvalCommandHandler handles eval run commands.
-type EvalCommandHandler struct{}
+type EvalCommandHandler struct {
+	db *sqlx.DB
+}
 
-func NewEvalCommandHandler() *EvalCommandHandler { return &EvalCommandHandler{} }
+// NewEvalCommandHandler builds the handler. The optional db is used to verify
+// that commands target rows of the caller's tenant.
+func NewEvalCommandHandler(db ...*sqlx.DB) *EvalCommandHandler {
+	h := &EvalCommandHandler{}
+	if len(db) > 0 {
+		h.db = db[0]
+	}
+	return h
+}
 
 func (h *EvalCommandHandler) CommandType() string {
 	return "CreateEvalRun|CancelEvalRun|DeleteEvalRun"
@@ -597,6 +691,9 @@ func (h *EvalCommandHandler) handleCreateEvalRun(ctx context.Context, cmd *Creat
 	now := time.Now()
 	tenantID, err := resolveTenantID(cmd.TenantID)
 	if err != nil {
+		return nil, err
+	}
+	if err := requireOwned(ctx, h.db, "dataset", cmd.DatasetID, tenantID); err != nil {
 		return nil, err
 	}
 
@@ -649,6 +746,9 @@ func (h *EvalCommandHandler) handleCancelEvalRun(ctx context.Context, cmd *Cance
 	if err != nil {
 		return nil, err
 	}
+	if err := requireOwned(ctx, h.db, "eval run", cmd.EvalRunID, tenantID); err != nil {
+		return nil, err
+	}
 
 	logger.WithFields(
 		"command_id", cmd.ID,
@@ -683,6 +783,9 @@ func (h *EvalCommandHandler) handleDeleteEvalRun(ctx context.Context, cmd *Delet
 	now := time.Now()
 	tenantID, err := resolveTenantID(cmd.TenantID)
 	if err != nil {
+		return nil, err
+	}
+	if err := requireOwned(ctx, h.db, "eval run", cmd.EvalRunID, tenantID); err != nil {
 		return nil, err
 	}
 
