@@ -18,6 +18,7 @@ import {
   ownerHint,
   phaseLabel,
   sandboxPhase,
+  sandboxRunCost,
   sandboxSpec,
   sandboxTitle,
   scheduleWords,
@@ -262,11 +263,39 @@ describe('numbers', () => {
     expect(bytesWords(48.2 * 1024 * 1024)).toBe('48.2 MB')
   })
 
-  it('never shows a zero cost', () => {
+  it('distinguishes free, sub-cent, and unknown compute', () => {
     expect(costWords(0.06)).toBe('$0.06')
-    expect(costWords(0.000333)).toBe('')
-    expect(costWords(0)).toBe('')
+    expect(costWords(0.015604935)).toBe('$0.0156')
+    expect(costWords(0.073757835)).toBe('$0.0738')
+    expect(costWords(0.00777666)).toBe('$0.0078')
+    expect(costWords(0.000333)).toBe('$0.0003')
+    expect(costWords(0.000002)).toBe('<$0.0001')
+    expect(costWords(1.512)).toBe('$1.51')
+    expect(costWords(0)).toBe('$0.00')
     expect(costWords(undefined)).toBe('')
+    expect(costWords(-1)).toBe('')
+    expect(costWords(NaN)).toBe('')
+    expect(costWords(Infinity)).toBe('')
+  })
+
+  it.each(['sleeping', 'stopped', 'archived', 'deleted', 'failed'])('shows only the settled cost while %s', runtimeState => {
+    const closed = row({ runtimeState, currentComputeCostUsd: 9, lastComputeCostUsd: 0.00777666 })
+    expect(sandboxRunCost(closed)).toEqual({ label: 'Last run', value: '$0.0078' })
+    expect(sandboxRunCost({ ...closed, lastComputeCostUsd: 0 })).toEqual({ label: 'Last run', value: '$0.00' })
+    expect(sandboxRunCost({ ...closed, lastComputeCostUsd: undefined })).toBeUndefined()
+  })
+
+  it.each(['running', 'idle'])('never reuses the previous run while %s', runtimeState => {
+    const active = row({ runtimeState, lastComputeCostUsd: 9 })
+    expect(sandboxRunCost(active)).toBeUndefined()
+    expect(sandboxRunCost({ ...active, currentComputeCostUsd: 0.0156 })).toEqual({ label: 'This run', value: '$0.0156' })
+    expect(sandboxRunCost({ ...active, billingStartedAt: '2026-12-01T00:00:00Z' })).toEqual({ label: 'This run', value: '$0.00' })
+  })
+
+  it('reports exactly one window during a stop and a pending ledger close', () => {
+    const stopping = row({ runtimeState: 'stopping', billingStartedAt: '2026-12-01T00:00:00Z', currentComputeCostUsd: 0.025, lastComputeCostUsd: 4 })
+    expect(sandboxRunCost(stopping)).toEqual({ label: 'This run', value: '$0.025' })
+    expect(sandboxRunCost({ ...stopping, billingEndedAt: '2026-12-01T00:05:00Z' })).toEqual({ label: 'Last run', value: '$0.025' })
   })
 
   it('bills managed list-priced plans only', () => {

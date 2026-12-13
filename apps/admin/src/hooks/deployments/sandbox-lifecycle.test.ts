@@ -14,6 +14,32 @@ const idle = {
 } satisfies SandboxInstance
 
 describe('sandbox lifecycle stream', () => {
+  it('drops stale billing snapshots at the stop and wake boundaries in both caches', () => {
+    const client = new QueryClient()
+    const seed = (item: SandboxInstance) => {
+      client.setQueryData(detail, item)
+      client.setQueryData(list, { instances: [item], total: 1 })
+    }
+    const changed = (runtime_state: string) => {
+      applyLifecycleEventToCache(client, 'a', { id: 'box', runtime_state, lifecycle_state: runtime_state, status: runtime_state })
+      const item = client.getQueryData<SandboxInstance>(detail)!
+      expect(client.getQueryData<{ instances: SandboxInstance[] }>(list)!.instances[0]).toEqual(item)
+      return item
+    }
+    seed({ ...idle, billingStartedAt: '2026-12-01T00:00:00Z', currentComputeCostUsd: 0.04, currentComputeSeconds: 100 })
+    expect(changed('stopping').currentComputeCostUsd).toBe(0.04)
+    const asleep = changed('sleeping')
+    expect(asleep.billingStartedAt).toBeUndefined()
+    expect(asleep.currentComputeCostUsd).toBeUndefined()
+    expect(asleep.currentComputeSeconds).toBeUndefined()
+    expect(asleep.lastComputeCostUsd).toBeUndefined()
+    seed({ ...asleep, lastComputeCostUsd: 0.05 })
+    expect(changed('archived').lastComputeCostUsd).toBe(0.05)
+    expect(changed('restoring').lastComputeCostUsd).toBe(0.05)
+    expect(changed('running').lastComputeCostUsd).toBeUndefined()
+    client.clear()
+  })
+
   it('keeps inventory and detail in sync, including a wake and a legacy event', () => {
     const client = new QueryClient()
     client.setQueryData(detail, idle)

@@ -15,6 +15,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	sandboxcp "github.com/everstacklabs/everstack/internal/sandbox/controlplane"
 	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
+	"github.com/jmoiron/sqlx"
 )
 
 func TestSandboxRuntimeStateOnEveryReadPath(t *testing.T) {
@@ -53,13 +54,25 @@ func TestSandboxRuntimeStateOnEveryReadPath(t *testing.T) {
 	}
 }
 
-func TestPGSandboxRuntimeListPreservesObservedStateAndIdlePolicy(t *testing.T) {
-	db := pgscratch.New(t, "sandbox_runtime_list")
-	ddl, err := os.ReadFile("../../../../orchestrator/sandbox/testdata/sandbox_instances.sql")
-	if err != nil {
-		t.Fatal(err)
+func newSandboxRuntimeDB(t *testing.T, name string) *sqlx.DB {
+	t.Helper()
+	db := pgscratch.New(t, name)
+	for _, path := range []string{
+		"../../../../orchestrator/sandbox/testdata/sandbox_instances.sql",
+		"../../../../database/migrations/sql/postgres/sandbox_usage_records_20260225150000/up.sql",
+	} {
+		ddl, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pgscratch.MustExec(t, db, string(ddl))
 	}
-	pgscratch.MustExec(t, db, string(ddl),
+	return db
+}
+
+func TestPGSandboxRuntimeListPreservesObservedStateAndIdlePolicy(t *testing.T) {
+	db := newSandboxRuntimeDB(t, "sandbox_runtime_list")
+	pgscratch.MustExec(t, db,
 		`CREATE TABLE agent_definitions(id text, tenant_id text, sandbox_id text, lifecycle_status text, deleted_at timestamptz)`,
 		`INSERT INTO sandbox_instances(id, tenant_id, session_id, backend, image, status, lifecycle_state, desired_state, agent_id, persistent, auto_stop_minutes, stopped_at, last_used_at)
 		VALUES
@@ -144,12 +157,8 @@ func (runtimeTestExecutor) ExecuteRevive(context.Context, string, string, string
 // Follow the same persistent sandbox through both requests and both
 // reconciliation steps. Only VM I/O is stubbed.
 func TestPGSandboxRuntimeSleepWakeCycle(t *testing.T) {
-	db := pgscratch.New(t, "sandbox_runtime_cycle")
-	ddl, err := os.ReadFile("../../../../orchestrator/sandbox/testdata/sandbox_instances.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	pgscratch.MustExec(t, db, string(ddl),
+	db := newSandboxRuntimeDB(t, "sandbox_runtime_cycle")
+	pgscratch.MustExec(t, db,
 		`CREATE TABLE agent_definitions(id text, tenant_id text, sandbox_id text, lifecycle_status text, deleted_at timestamptz, updated_at timestamptz)`,
 		`INSERT INTO agent_definitions VALUES ('agent','a','box','idle',null,now())`,
 		`INSERT INTO sandbox_instances(id, tenant_id, session_id, backend, image, status, lifecycle_state, desired_state, agent_id, persistent, auto_stop_minutes, last_used_at)

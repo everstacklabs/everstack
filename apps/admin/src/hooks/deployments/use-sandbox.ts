@@ -76,7 +76,7 @@ import {
   deleteVolume,
   type Volume,
 } from '@/server/sandbox'
-import { isSandboxIntermediate, isSandboxRunning } from '@/components/deployments/sandbox/lifecycle'
+import { isSandboxIntermediate, isSandboxRunning, sandboxPhase } from '@/components/deployments/sandbox/lifecycle'
 import { useSession } from '@/hooks/auth/use-auth'
 import { useState, useCallback, useRef, useEffect, useSyncExternalStore } from 'react'
 import { getApiBaseUrl } from '@/lib/api-url'
@@ -284,6 +284,16 @@ export function applyLifecycleEventToCache(
       stoppedAt: undefined,
       archivedAt: undefined,
       errorReason: undefined,
+    }
+    // The event carries no prices. A live estimate must not turn into a
+    // settled charge, or an old charge into the cost of a new allocation.
+    if (isSandboxRunning(next)) {
+      next.lastComputeCostUsd = undefined
+    } else if (!isSandboxIntermediate(next) || sandboxPhase(next) === 'starting') {
+      next.billingStartedAt = undefined
+      next.billingEndedAt = undefined
+      next.currentComputeCostUsd = undefined
+      next.currentComputeSeconds = undefined
     }
     if (!isSandboxIntermediate(next)) refresh = true
     return next

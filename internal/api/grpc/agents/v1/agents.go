@@ -4639,9 +4639,7 @@ func (s *Server) ListSandboxInstances(ctx context.Context, req *connect.Request[
 				continue
 			}
 			pb := sandboxInstanceToProto(inst)
-			periodEnd := time.Now()
-			if !inst.BillingEndedAt.IsZero() {
-			}
+			s.populateInstanceBillingSnapshot(ctx, pb, inst)
 			protoInstances = append(protoInstances, pb)
 		}
 	} else {
@@ -4746,7 +4744,7 @@ func (s *Server) ListSandboxInstances(ctx context.Context, req *connect.Request[
 		}
 	}
 
-	s.applyAgentSandboxState(ctx, tenantID, protoInstances)
+	s.enrichSandboxInstances(ctx, tenantID, protoInstances)
 	return connect.NewResponse(&agentspb.ListSandboxInstancesResponse{
 		Instances: protoInstances,
 		Total:     int32(len(protoInstances)),
@@ -4776,7 +4774,7 @@ func (s *Server) listSandboxInstancesViaRepo(
 		pb := s.sandboxLifecycleDetail(ctx, row, now)
 		protoInstances = append(protoInstances, pb)
 	}
-	s.applyAgentSandboxState(ctx, tenantID, protoInstances)
+	s.enrichSandboxInstances(ctx, tenantID, protoInstances)
 	return connect.NewResponse(&agentspb.ListSandboxInstancesResponse{Instances: protoInstances, Total: int32(total)}), nil
 }
 
@@ -4926,10 +4924,12 @@ func (s *Server) GetSandboxInstance(ctx context.Context, req *connect.Request[ag
 		}
 	}
 	pb := sandboxInstanceToProto(inst)
+	fromRepo := false
 	// Only enrich an instance already resolved in the caller's scope, using its canonical ID.
 	if s.lifecycleRepo != nil {
 		row, err := s.lifecycleRepo.GetByID(dbCtx, inst.ID)
 		if err == nil && row.ID == inst.ID && row.TenantID == scope.SandboxTenantID() {
+			fromRepo = true
 			detail := s.sandboxLifecycleDetail(ctx, &row, time.Now())
 			pb.AutoStopConfigured = detail.AutoStopConfigured
 			pb.AutoStopInterval, pb.AutoArchiveInterval, pb.AutoDeleteInterval = detail.AutoStopInterval, detail.AutoArchiveInterval, detail.AutoDeleteInterval
@@ -4944,7 +4944,10 @@ func (s *Server) GetSandboxInstance(ctx context.Context, req *connect.Request[ag
 			pb.CurrentComputeCostUsd, pb.CurrentComputeSeconds = detail.CurrentComputeCostUsd, detail.CurrentComputeSeconds
 		}
 	}
-	s.applyAgentSandboxState(dbCtx, scope.SandboxTenantID(), []*agentspb.SandboxInstance{pb})
+	if !fromRepo {
+		s.populateInstanceBillingSnapshot(ctx, pb, inst)
+	}
+	s.enrichSandboxInstances(dbCtx, scope.SandboxTenantID(), []*agentspb.SandboxInstance{pb})
 	return connect.NewResponse(&agentspb.GetSandboxInstanceResponse{Instance: pb}), nil
 }
 
@@ -5935,6 +5938,13 @@ func publicBackendLabel(name string) string {
 		return "isolated"
 	default:
 		return name
+	}
+}
+
+func (s *Server) populateInstanceBillingSnapshot(ctx context.Context, pb *agentspb.SandboxInstance, inst *sandbox.Instance) {
+	periodEnd := inst.BillingEndedAt
+	if periodEnd.IsZero() {
+		periodEnd = time.Now()
 	}
 }
 
