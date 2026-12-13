@@ -1340,22 +1340,24 @@ func responseUsageFromChat(usage *gw.Usage) *gw.ResponseUsage {
 	}
 	if details := usage.PromptDetails; details != nil {
 		responseUsage.InputTokensDetails = &gw.ResponseUsageDetails{
-			CachedTokens:     usage.CacheReadCount(),
-			CacheWriteTokens: usage.CacheWriteCount(),
-			TextTokens:       details.TextTokens,
-			AudioTokens:      details.AudioTokens,
-			ImageTokens:      details.ImageTokens,
-			ReasoningTokens:  details.ReasoningTokens,
+			CachedTokens:       usage.CacheReadCount(),
+			CacheWriteTokens:   usage.CacheWriteCount(),
+			CacheWrite1hTokens: usage.CacheWrite1hCount(),
+			TextTokens:         details.TextTokens,
+			AudioTokens:        details.AudioTokens,
+			ImageTokens:        details.ImageTokens,
+			ReasoningTokens:    details.ReasoningTokens,
 		}
 	}
 	if details := usage.CompletionDetails; details != nil {
 		responseUsage.OutputTokensDetails = &gw.ResponseUsageDetails{
-			CachedTokens:     details.CachedTokens,
-			CacheWriteTokens: details.CacheWriteTokens,
-			TextTokens:       details.TextTokens,
-			AudioTokens:      details.AudioTokens,
-			ImageTokens:      details.ImageTokens,
-			ReasoningTokens:  details.ReasoningTokens,
+			CachedTokens:       details.CachedTokens,
+			CacheWriteTokens:   details.CacheWriteTokens,
+			CacheWrite1hTokens: details.CacheWrite1hTokens,
+			TextTokens:         details.TextTokens,
+			AudioTokens:        details.AudioTokens,
+			ImageTokens:        details.ImageTokens,
+			ReasoningTokens:    details.ReasoningTokens,
 		}
 	}
 	return responseUsage
@@ -2020,22 +2022,24 @@ func convertResponseToProto(resp *gw.CreateResponseResponse) *gatewaypb.CreateRe
 		}
 		if resp.Usage.InputTokensDetails != nil {
 			protoResp.Usage.InputTokensDetails = &gatewaypb.ResponseUsageDetails{
-				CachedTokens:     int32(resp.Usage.InputTokensDetails.CachedTokens),
-				CacheWriteTokens: int32(resp.Usage.InputTokensDetails.CacheWriteTokens),
-				TextTokens:       int32(resp.Usage.InputTokensDetails.TextTokens),
-				AudioTokens:      int32(resp.Usage.InputTokensDetails.AudioTokens),
-				ImageTokens:      int32(resp.Usage.InputTokensDetails.ImageTokens),
-				ReasoningTokens:  int32(resp.Usage.InputTokensDetails.ReasoningTokens),
+				CachedTokens:        int32(resp.Usage.InputTokensDetails.CachedTokens),
+				CacheWriteTokens:    int32(resp.Usage.InputTokensDetails.CacheWriteTokens),
+				CacheWrite_1HTokens: int32(resp.Usage.InputTokensDetails.CacheWrite1hTokens),
+				TextTokens:          int32(resp.Usage.InputTokensDetails.TextTokens),
+				AudioTokens:         int32(resp.Usage.InputTokensDetails.AudioTokens),
+				ImageTokens:         int32(resp.Usage.InputTokensDetails.ImageTokens),
+				ReasoningTokens:     int32(resp.Usage.InputTokensDetails.ReasoningTokens),
 			}
 		}
 		if resp.Usage.OutputTokensDetails != nil {
 			protoResp.Usage.OutputTokensDetails = &gatewaypb.ResponseUsageDetails{
-				CachedTokens:     int32(resp.Usage.OutputTokensDetails.CachedTokens),
-				CacheWriteTokens: int32(resp.Usage.OutputTokensDetails.CacheWriteTokens),
-				TextTokens:       int32(resp.Usage.OutputTokensDetails.TextTokens),
-				AudioTokens:      int32(resp.Usage.OutputTokensDetails.AudioTokens),
-				ImageTokens:      int32(resp.Usage.OutputTokensDetails.ImageTokens),
-				ReasoningTokens:  int32(resp.Usage.OutputTokensDetails.ReasoningTokens),
+				CachedTokens:        int32(resp.Usage.OutputTokensDetails.CachedTokens),
+				CacheWriteTokens:    int32(resp.Usage.OutputTokensDetails.CacheWriteTokens),
+				CacheWrite_1HTokens: int32(resp.Usage.OutputTokensDetails.CacheWrite1hTokens),
+				TextTokens:          int32(resp.Usage.OutputTokensDetails.TextTokens),
+				AudioTokens:         int32(resp.Usage.OutputTokensDetails.AudioTokens),
+				ImageTokens:         int32(resp.Usage.OutputTokensDetails.ImageTokens),
+				ReasoningTokens:     int32(resp.Usage.OutputTokensDetails.ReasoningTokens),
 			}
 		}
 	}

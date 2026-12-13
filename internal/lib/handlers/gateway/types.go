@@ -795,12 +795,13 @@ type ResponseUsage struct {
 
 // ResponseUsageDetails represents detailed token breakdown.
 type ResponseUsageDetails struct {
-	CachedTokens     int `json:"cached_tokens,omitempty"`
-	CacheWriteTokens int `json:"cache_write_tokens,omitempty"`
-	TextTokens       int `json:"text_tokens,omitempty"`
-	AudioTokens      int `json:"audio_tokens,omitempty"`
-	ImageTokens      int `json:"image_tokens,omitempty"`
-	ReasoningTokens  int `json:"reasoning_tokens,omitempty"`
+	CacheWrite1hTokens int `json:"cache_write_1h_tokens,omitempty"` // Included in CacheWriteTokens
+	CachedTokens       int `json:"cached_tokens,omitempty"`
+	CacheWriteTokens   int `json:"cache_write_tokens,omitempty"`
+	TextTokens         int `json:"text_tokens,omitempty"`
+	AudioTokens        int `json:"audio_tokens,omitempty"`
+	ImageTokens        int `json:"image_tokens,omitempty"`
+	ReasoningTokens    int `json:"reasoning_tokens,omitempty"`
 }
 
 // CacheReadCount reports the Responses API cached-input bucket.
@@ -817,6 +818,14 @@ func (u *ResponseUsage) CacheWriteCount() int {
 		return 0
 	}
 	return u.InputTokensDetails.CacheWriteTokens
+}
+
+// CacheWrite1hCount reports the one-hour subset of the Responses write bucket.
+func (u *ResponseUsage) CacheWrite1hCount() int {
+	if u == nil || u.InputTokensDetails == nil {
+		return 0
+	}
+	return u.InputTokensDetails.CacheWrite1hTokens
 }
 
 // IncompleteDetails represents why a response is incomplete.
