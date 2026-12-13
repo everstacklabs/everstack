@@ -324,8 +324,10 @@ async function connectRPC<TReq, TResp>(
   method: string,
   body: TReq,
   headers?: Record<string, string>,
+  signal?: AbortSignal,
 ): Promise<TResp> {
   const res = await fetch(`${rpcBase}/${method}`, {
+    signal,
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...headers },
     body: JSON.stringify(body),
@@ -370,6 +372,78 @@ function withOverviewDefaults(
 }
 
 // ─── API Functions ──────────────────────────────────────────────────
+
+export type UsageSort = `${'cost' | 'name' | 'seconds'}_${'asc' | 'desc'}`
+
+export interface SandboxUsageRequest {
+  month: string
+  sort: UsageSort
+  offset: number
+  limit: number
+  asOf?: string
+  revision?: string
+}
+
+interface ComputeTotals {
+  runs: string
+  computeSeconds: string
+  settledUsd: number
+  estimatedUsd: number
+  totalUsd: number
+}
+
+export interface SandboxUsageRow extends ComputeTotals {
+  sandboxId: string
+  name: string
+  shortCode: string
+  deleted: boolean
+  hasEstimate: boolean
+}
+
+export interface SandboxUsage extends ComputeTotals {
+  rows: SandboxUsageRow[]
+  total: number
+  deletedUsd: number
+  deletedCount: number
+  estimatedCount: number
+  startTime: string
+  endTime: string
+  asOf: string
+  revision: string
+}
+
+function computeTotals(row: Partial<ComputeTotals>): ComputeTotals {
+  return {
+    runs: row.runs ?? '0',
+    computeSeconds: row.computeSeconds ?? '0',
+    settledUsd: row.settledUsd ?? 0,
+    estimatedUsd: row.estimatedUsd ?? 0,
+    totalUsd: row.totalUsd ?? 0,
+  }
+}
+
+export async function listSandboxUsage(request: SandboxUsageRequest, signal?: AbortSignal): Promise<SandboxUsage> {
+  const report = await connectRPC<SandboxUsageRequest, Partial<SandboxUsage>>('ListSandboxUsage', request, undefined, signal)
+  if (!report.revision || !report.asOf || !report.startTime || !report.endTime) {
+    throw new Error('Incomplete usage report')
+  }
+  return {
+    ...computeTotals(report),
+    rows: (report.rows ?? []).map((row) => ({
+      ...computeTotals(row),
+      sandboxId: row.sandboxId,
+      name: row.name ?? '',
+      shortCode: row.shortCode ?? '',
+      deleted: row.deleted ?? false,
+      hasEstimate: row.hasEstimate ?? false,
+    })),
+    total: report.total ?? 0,
+    deletedUsd: report.deletedUsd ?? 0,
+    deletedCount: report.deletedCount ?? 0,
+    estimatedCount: report.estimatedCount ?? 0,
+    startTime: report.startTime, endTime: report.endTime, asOf: report.asOf, revision: report.revision,
+  }
+}
 
 export async function getSandboxOverview(
   tenantId: string,
