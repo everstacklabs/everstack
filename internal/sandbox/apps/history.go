@@ -28,38 +28,40 @@ type HistoryPage struct {
 }
 
 type Release struct {
-	ID             string         `json:"id"`
-	State          ReleaseState   `json:"state"`
-	Detail         string         `json:"detail"`
-	Kind           string         `json:"kind"`
-	Commit         string         `json:"commit,omitempty"`
-	CommitSHA      string         `db:"commit_sha" json:"commit_sha,omitempty"`
-	CommitAuthor   string         `db:"commit_author" json:"commit_author,omitempty"`
-	CommitMessage  string         `db:"commit_message" json:"commit_message,omitempty"`
-	Repo           string         `json:"repo,omitempty"`
-	Ref            string         `json:"ref,omitempty"`
-	InstallationID int64          `db:"installation_id" json:"installation_id,omitempty"`
-	Build          string         `json:"build"`
-	Start          string         `json:"start"`
-	Port           int            `json:"port"`
-	HealthPath     string         `db:"health_path" json:"health_path"`
-	Pool           pq.StringArray `json:"pool"`
-	Machines       pq.StringArray `json:"machines"`
-	Minimum        int            `json:"minimum"`
-	RPM            int            `json:"rpm"`
-	CreatedBy      string         `db:"created_by" json:"created_by,omitempty"`
-	Created        time.Time      `db:"created_at" json:"created_at"`
-	QueuedAt       time.Time      `db:"queued_at" json:"queued_at"`
-	StartedAt      *time.Time     `db:"started_at" json:"started_at,omitempty"`
-	CheckoutAt     *time.Time     `db:"checkout_at" json:"checkout_at,omitempty"`
-	BuildAt        *time.Time     `db:"build_at" json:"build_at,omitempty"`
-	ReadinessAt    *time.Time     `db:"readiness_at" json:"readiness_at,omitempty"`
-	LiveAt         *time.Time     `db:"live_at" json:"live_at,omitempty"`
-	FinishedAt     *time.Time     `db:"finished_at" json:"finished_at,omitempty"`
-	DurationMs     *int64         `db:"duration_ms" json:"duration_ms,omitempty"`
+	VariableChanges pq.StringArray `db:"variable_changes" json:"variable_changes,omitempty"`
+	ID              string         `json:"id"`
+	State           ReleaseState   `json:"state"`
+	Detail          string         `json:"detail"`
+	Kind            string         `json:"kind"`
+	Commit          string         `json:"commit,omitempty"`
+	CommitSHA       string         `db:"commit_sha" json:"commit_sha,omitempty"`
+	CommitAuthor    string         `db:"commit_author" json:"commit_author,omitempty"`
+	CommitMessage   string         `db:"commit_message" json:"commit_message,omitempty"`
+	Repo            string         `json:"repo,omitempty"`
+	Ref             string         `json:"ref,omitempty"`
+	InstallationID  int64          `db:"installation_id" json:"installation_id,omitempty"`
+	Build           string         `json:"build"`
+	Start           string         `json:"start"`
+	Port            int            `json:"port"`
+	HealthPath      string         `db:"health_path" json:"health_path"`
+	Pool            pq.StringArray `json:"pool"`
+	Machines        pq.StringArray `json:"machines"`
+	Minimum         int            `json:"minimum"`
+	RPM             int            `json:"rpm"`
+	CreatedBy       string         `db:"created_by" json:"created_by,omitempty"`
+	Created         time.Time      `db:"created_at" json:"created_at"`
+	QueuedAt        time.Time      `db:"queued_at" json:"queued_at"`
+	StartedAt       *time.Time     `db:"started_at" json:"started_at,omitempty"`
+	CheckoutAt      *time.Time     `db:"checkout_at" json:"checkout_at,omitempty"`
+	BuildAt         *time.Time     `db:"build_at" json:"build_at,omitempty"`
+	ReadinessAt     *time.Time     `db:"readiness_at" json:"readiness_at,omitempty"`
+	LiveAt          *time.Time     `db:"live_at" json:"live_at,omitempty"`
+	FinishedAt      *time.Time     `db:"finished_at" json:"finished_at,omitempty"`
+	DurationMs      *int64         `db:"duration_ms" json:"duration_ms,omitempty"`
 }
 
 const releaseFields = `id,state,detail,commit_sha,commit_sha AS commit,created_at,created_at AS queued_at,
+ ARRAY(SELECT jsonb_array_elements_text(spec->'variable_changes')) AS variable_changes,
  created_by,started_at,checkout_at,build_at,readiness_at,live_at,finished_at,commit_author,commit_message,
  (EXTRACT(EPOCH FROM (finished_at-started_at))*1000)::bigint AS duration_ms,
  CASE WHEN COALESCE(spec->>'start','')='' THEN 'running_port'

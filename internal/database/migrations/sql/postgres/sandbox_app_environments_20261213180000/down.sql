@@ -1,0 +1,4 @@
+DROP TABLE sandbox_app_runtime_units;
+DROP TABLE sandbox_app_private_machines;
+DROP TABLE sandbox_app_environments;
+ALTER TABLE sandbox_apps DROP CONSTRAINT sandbox_apps_tenant_id_label_key;

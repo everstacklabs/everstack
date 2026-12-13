@@ -85,7 +85,7 @@ function AvailableData({ item, choose }: { item?: boolean; choose: (path: string
     const filtered = paths.filter((ref) => (ref.path + ' ' + ref.group).toLowerCase().includes(search.toLowerCase()))
     return <>
         <div className="p-2 es-rule-b">
-            <Input autoFocus aria-label="Search data" placeholder="Find a field or step" value={search} onChange={(e) => setSearch(e.target.value)} className="h-8 text-[13px]" />
+            <Input type="search" autoFocus aria-label="Search data" placeholder="Find a field or step" value={search} onChange={(e) => setSearch(e.target.value)} className="h-8 text-[13px]" />
         </div>
         <div className="max-h-64 overflow-y-auto p-1">
             {filtered.map(({ path, group, type, preview }) => <button type="button" key={path} onClick={() => choose(path)}

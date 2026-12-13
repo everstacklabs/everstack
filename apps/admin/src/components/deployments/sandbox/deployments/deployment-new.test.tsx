@@ -2,11 +2,15 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, expect, it, vi } from 'vitest'
-import type { AppStatus, Release } from '@/server/sandbox-app'
+import type { AppStatus, AppVariables, Release } from '@/server/sandbox-app'
 import { DeploymentNew } from './deployment-new'
 
 vi.mock('@iconify/react', () => ({ Icon: () => null }))
 vi.mock('@/lib/api-url', () => ({ getApiBaseUrl: () => '' }))
+vi.mock('@tanstack/react-router', async (actual) => ({
+  ...await actual<typeof import('@tanstack/react-router')>(),
+  Link: ({ children }: { children: string }) => <a>{children}</a>,
+}))
 vi.mock('@/hooks/auth/use-permissions', () => ({ usePermissions: () => ({ can: () => true }) }))
 vi.mock('../sandbox-context', () => ({
   useActiveInstance: () => ({ instance: { id: 'primary', name: 'shop', lifecycleState: 'running', status: 'running', sessionId: 'session' }, loading: false }),
@@ -57,6 +61,7 @@ function open(
   app: Partial<AppStatus> = {},
   capabilities: object = { enabled: true, managed_releases: true, private_repo_deploy: true },
   props: Partial<Parameters<typeof DeploymentNew>[0]> = {},
+  variables: AppVariables = { version: '', variables: [] },
 ) {
   const posts: Record<string, unknown>[] = []
   const state: Partial<AppStatus> = { published: false, revision: 1, keep_running: false, ...app }
@@ -64,6 +69,10 @@ function open(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
       if (url.endsWith('?capabilities=1')) return Response.json(capabilities)
+      if (url.endsWith('/app-services')) return Response.json({
+        limit: 2, storage_gib: 2, can_link: true,
+      })
+      if (url.endsWith('/app/variables')) return Response.json(variables)
       // One release by id, as the gateway serves it.
       const single = /\/app\/releases\/([^/?]+)$/.exec(url)
       if (single) {
@@ -79,17 +88,18 @@ function open(
   )
   const onDone = vi.fn()
   const onCancel = vi.fn()
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={client}>
       <DeploymentNew sandboxId="primary" onDone={onDone} onCancel={onCancel} {...props} />
     </QueryClientProvider>,
   )
-  return { posts, onDone, onCancel }
+  return { posts, onDone, onCancel, client }
 }
 
 const deployButton = (name = 'Deploy') => screen.getByRole('button', { name }) as HTMLButtonElement
 const confirm = () => fireEvent.click(screen.getByLabelText('Anyone with the URL can reach this app'))
-const setPort = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
+const changeField = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
 
 it('publishes a port that is already listening, once the public address is confirmed', async () => {
   const { posts, onDone } = open()
@@ -108,13 +118,15 @@ it('publishes a port that is already listening, once the public address is confi
 it('deploys a repository through its installation, with the chosen replicas', async () => {
   const { posts } = open()
   fireEvent.click(await screen.findByRole('radio', { name: /GitHub repository/ }))
+  expect(screen.queryByRole('heading', { name: 'Variables' })).toBeNull()
+  expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).endsWith('/app/variables'))).toBe(false)
   expect(deployButton().disabled).toBe(true)
   expect(screen.getByText('Choose a repository.')).toBeTruthy()
 
   fireEvent.click(screen.getByRole('button', { name: 'Pick acme/site' }))
   expect((screen.getByLabelText('Branch') as HTMLInputElement).value).toBe('main')
   fireEvent.change(screen.getByLabelText('Build command (optional)'), { target: { value: 'npm ci' } })
-  setPort('Unused port', '3000')
+  changeField('Unused port', '3000')
   fireEvent.click(screen.getByLabelText('Use second as a replica'))
   confirm()
   expect(screen.getByText('Deploys to this sandbox and 1 replica.')).toBeTruthy()
@@ -135,7 +147,7 @@ it('clones a public repository without an installation when the plan has no priv
   fireEvent.click(await screen.findByRole('radio', { name: /GitHub repository/ }))
   expect(screen.getByLabelText('Private repositories').textContent).toBe('locked')
   fireEvent.click(screen.getByRole('button', { name: 'Pick acme/site' }))
-  setPort('Unused port', '3000')
+  changeField('Unused port', '3000')
   confirm()
   fireEvent.click(deployButton())
   await waitFor(() => expect(posts).toHaveLength(1))
@@ -150,7 +162,7 @@ it('drops the installation when a URL is typed over a picked repository', async 
   fireEvent.click(await screen.findByRole('radio', { name: /GitHub repository/ }))
   fireEvent.click(screen.getByRole('button', { name: 'Pick acme/site' }))
   fireEvent.click(screen.getByRole('button', { name: 'Type a URL' }))
-  setPort('Unused port', '3000')
+  changeField('Unused port', '3000')
   confirm()
   fireEvent.click(deployButton())
   await waitFor(() => expect(posts).toHaveLength(1))
@@ -164,7 +176,7 @@ it('starts a workspace command with a health check path', async () => {
   fireEvent.click(await screen.findByRole('radio', { name: /Workspace/ }))
   fireEvent.change(screen.getByLabelText(/^Start command/), { target: { value: 'node server.js' } })
   fireEvent.change(screen.getByLabelText('Health check path'), { target: { value: '/healthz' } })
-  setPort('Unused port', '4000')
+  changeField('Unused port', '4000')
   confirm()
   fireEvent.click(deployButton())
   await waitFor(() => expect(posts).toHaveLength(1))
@@ -184,11 +196,11 @@ it('redeploys with the source, commands and replicas of the current release, on 
   expect(screen.getByLabelText('Picked repository').textContent).toBe('https://github.com/acme/site')
   expect((screen.getByLabelText('Use second as a replica') as HTMLElement).getAttribute('aria-checked')).toBe('true')
 
-  setPort('Unused port', '3000')
+  changeField('Unused port', '3000')
   confirm()
   expect(deployButton().disabled).toBe(true)
   expect(screen.getByText('Port 3000 is serving the current deployment. Choose an unused one.')).toBeTruthy()
-  setPort('Unused port', '3001')
+  changeField('Unused port', '3001')
   fireEvent.click(deployButton())
   await waitFor(() => expect(posts).toHaveLength(1))
   expect(posts[0]).toEqual({
@@ -218,7 +230,7 @@ it('rolls back to an earlier release by its id, asking only for a port', async (
 it('will not deploy while another deployment is in progress', async () => {
   open({ published: true, port: 3000, active_release: 'r1', pending_release: 'r2', history: [release({ id: 'r2', state: 'building' }), release({ id: 'r1', state: 'live' })] })
   await screen.findByRole('heading', { name: 'New deployment' })
-  setPort('Unused port', '3001')
+  changeField('Unused port', '3001')
   confirm()
   expect(deployButton().disabled).toBe(true)
   expect(screen.getByText(/A deployment is in progress/)).toBeTruthy()
@@ -246,7 +258,7 @@ it('redeploys without the earlier installation once the plan has no private repo
   )
   await screen.findByRole('heading', { name: 'Redeploy' })
   expect(screen.getByText(/deploys only if the repository is public/)).toBeTruthy()
-  setPort('Unused port', '3001')
+  changeField('Unused port', '3001')
   confirm()
   fireEvent.click(deployButton())
   await waitFor(() => expect(posts).toHaveLength(1))
@@ -254,4 +266,103 @@ it('redeploys without the earlier installation once the plan has no private repo
   expect('installation_id' in source).toBe(false)
   // The release asked for three running, but no replica is chosen now.
   expect(source).toMatchObject({ pool: [], minimum: 1 })
+})
+
+const supported = { enabled: true, managed_releases: true, variables: true }
+const configured: AppVariables = { version: 'v7', variables: [{ name: 'API_KEY', secret: true }] }
+
+it('stages a masked secret and a plain value with the first GitHub deployment', async () => {
+  const { posts, client } = open({}, supported)
+  await screen.findByText('No variables yet.')
+  fireEvent.click(screen.getByRole('button', { name: 'Pick acme/site' }))
+  changeField('Unused port', '3000')
+  confirm()
+  fireEvent.click(deployButton('Add variable'))
+  expect(deployButton().disabled).toBe(true)
+  expect((screen.getByLabelText('Value') as HTMLInputElement).type).toBe('password')
+  changeField('Variable name', 'API_KEY')
+  changeField('Value', 'new-secret')
+  fireEvent.click(deployButton('Stage variable'))
+  expect(document.body.innerHTML).not.toContain('new-secret')
+  fireEvent.click(deployButton('Add variable'))
+  changeField('Variable name', 'API_KEY')
+  fireEvent.click(screen.getByLabelText('Secret'))
+  changeField('Value', 'production')
+  fireEvent.click(deployButton('Stage variable'))
+  expect(screen.getByRole('alert').textContent).toMatch(/already listed/)
+  changeField('Variable name', 'MODE')
+  fireEvent.click(deployButton('Stage variable'))
+  expect(posts).toHaveLength(0)
+  fireEvent.click(deployButton())
+  await waitFor(() => expect(posts).toHaveLength(1))
+  expect(posts[0]).toMatchObject({
+    source: { repo: 'https://github.com/acme/site' },
+    variables: { version: '', set: [
+      { name: 'API_KEY', value: 'new-secret', secret: true },
+      { name: 'MODE', value: 'production', secret: false },
+    ] },
+  })
+  expect(client.getMutationCache().getAll()).toHaveLength(0)
+  expect(JSON.stringify(client.getQueriesData({}))).not.toContain('new-secret')
+})
+
+it('sends only the reviewed version for unchanged workspace variables', async () => {
+  const { posts } = open({}, supported, {}, configured)
+  await screen.findByText('Secret set')
+  fireEvent.click(screen.getByRole('radio', { name: /Workspace/ }))
+  changeField('Unused port', '4000')
+  confirm()
+  fireEvent.click(deployButton())
+  await waitFor(() => expect(posts).toHaveLength(1))
+  expect(posts[0].variables).toEqual({ version: 'v7' })
+})
+
+it('leaves all variables off a running port even after staging an edit', async () => {
+  const { posts } = open({}, supported, {}, configured)
+  await screen.findByText('Secret set')
+  fireEvent.click(deployButton('Remove API_KEY'))
+  fireEvent.click(screen.getByRole('radio', { name: /Running port/ }))
+  expect(screen.queryByRole('heading', { name: 'Variables' })).toBeNull()
+  changeField('HTTP port', '4000')
+  confirm()
+  fireEvent.click(deployButton())
+  await waitFor(() => expect(posts).toHaveLength(1))
+  expect(posts[0]).not.toHaveProperty('variables')
+})
+
+it('reviews the latest variables at rollback and sends only their version', async () => {
+  const old = release({ id: 'old', commit_sha: '1'.repeat(40), port: 3000 })
+  const { posts } = open({ history: [old] }, supported, { rollbackId: 'old' }, configured)
+  await screen.findByText('Secret set')
+  expect(screen.getByText(/latest saved variables/)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Add variable' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Replace API_KEY' })).toBeNull()
+  confirm()
+  fireEvent.click(deployButton('Roll back'))
+  await waitFor(() => expect(posts).toEqual([{ public: true, rollback: 'old', port: 3000, variables: { version: 'v7' } }]))
+})
+
+it('links Postgres to a first Git deployment without copying a credential into the request or cache', async () => {
+  const { posts, client } = open({}, { ...supported, app_services: true })
+  fireEvent.click(await screen.findByRole('button', { name: 'Link database' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Link orders' }))
+  fireEvent.click(deployButton('Pick acme/site'))
+  changeField('Unused port', '4567')
+  confirm()
+  fireEvent.click(deployButton())
+  await waitFor(() => expect(posts).toHaveLength(1))
+  expect(posts[0].variables).toEqual({ version: '', set: [{ name: 'DATABASE_URL', service_id: 'db-1', secret: true }] })
+  expect(JSON.stringify([posts, client.getQueriesData({}), document.body.innerHTML])).not.toContain('must-never-copy')
+})
+
+it('requires a ready saved database even when rolling back an older commit', async () => {
+  const old = release({ id: 'old', commit_sha: '1'.repeat(40), port: 3000 })
+  const { posts } = open({ history: [old] }, { ...supported, app_services: true }, { rollbackId: 'old' },
+    { version: 'v3', variables: [{ name: 'DATABASE_URL', secret: true, service_id: 'missing' }] })
+  await screen.findByText('DATABASE_URL')
+  confirm()
+  await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/must be ready/))
+  expect(screen.queryByRole('button', { name: 'Link database' })).toBeNull()
+  expect(deployButton('Roll back').disabled).toBe(true)
+  expect(posts).toEqual([])
 })

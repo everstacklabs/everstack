@@ -208,14 +208,14 @@ function HostsPopover({ hosts, agentId }: { hosts: string[]; agentId: string | u
             </PopoverTrigger>
             <PopoverContent side="bottom" align="start" sideOffset={8} className="w-[340px] max-w-[calc(100vw-32px)] gap-0 p-1.5">
                 {hosts.length > 8 && (
-                    <div className="relative mb-1">
+                    <div data-search-field className="relative mb-1 rounded-md focus-within:shadow-[0_0_0_1px_var(--es-focus)]">
                         <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-brand-main-450" />
                         <input
                             value={query}
                             onChange={(e) => setQuery(e.target.value)}
                             placeholder="Find a host"
                             aria-label="Find a host"
-                            className="h-8 w-full rounded-md bg-[var(--es-control-bg)] pl-8 pr-2 text-[13px] text-brand-main-50 placeholder:text-brand-main-450 focus:outline-none"
+                            className="h-8 w-full rounded-md bg-transparent pl-8 pr-2 text-[13px] text-brand-main-50 placeholder:text-brand-main-450 focus:outline-none"
                         />
                     </div>
                 )}

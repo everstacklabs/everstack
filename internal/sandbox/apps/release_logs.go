@@ -163,7 +163,7 @@ func (s *Service) captureReleaseOutput(ctx context.Context, j job, id, phase str
 	if !j.Pending || !releaseLogsAllowed(ctx, j.Tenant) {
 		return
 	}
-	c := releaseLogCapture{redactEnv: s.Runtime.ReleaseOutputRedactor(ctx, j.Tenant, id)}
+	c := releaseLogCapture{redactEnv: s.releaseRedactor(ctx, j, id)}
 	var lines []ReleaseLogLine
 	now := time.Now().UTC()
 	for _, output := range outputs {

@@ -106,7 +106,7 @@ describe('API key top bar controls', () => {
   it('filters the list from the top bar search', async () => {
     setup()
     await screen.findByText('Production')
-    fireEvent.change(screen.getByRole('textbox', { name: 'Search API keys' }), {
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search API keys' }), {
       target: { value: 'nothing-matches' },
     })
     expect(await screen.findByText('No matching API keys.')).toBeTruthy()

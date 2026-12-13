@@ -31,6 +31,7 @@ function DeploymentsRoute() {
         show={show}
         onClear={() => void navigate({ search: (prev) => ({ ...prev, q: undefined, show: undefined }), replace: true })}
         onOpen={(release) => void navigate({ to: '/deployments/sandboxes/$sandboxId/deployments/$releaseId', params: { sandboxId, releaseId: release.id } })}
+        onVariables={canEdit ? () => void navigate({ to: '/deployments/sandboxes/$sandboxId/deployments/variables', params: { sandboxId } }) : undefined}
         onRedeploy={canEdit ? (release) => void navigate({ to: '/deployments/sandboxes/$sandboxId/deployments/new', params: { sandboxId }, search: { from: release.id } }) : undefined}
         onRollBack={canEdit ? (release) => void navigate({ to: '/deployments/sandboxes/$sandboxId/deployments/new', params: { sandboxId }, search: { rollback: release.id } }) : undefined}
         newAction={

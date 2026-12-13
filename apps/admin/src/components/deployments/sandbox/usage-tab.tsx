@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { ChartNoAxesColumn, Download, RefreshCw } from 'lucide-react'
+import { CalendarDays, ChartNoAxesColumn, Download, RefreshCw } from 'lucide-react'
 import { ui } from '@everstack/ui'
-import { SkelRows, SlidingTabsList, SlidingTabsTrigger } from '@everstack/ui/rows'
+import { SkelLine, SlidingTabsList, SlidingTabsTrigger } from '@everstack/ui/rows'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { ListError } from '@/components/layout/shell/list-error'
 import { QUIET_BUTTON } from '@/components/layout/shell/toolbar-controls'
@@ -12,10 +12,11 @@ import { downloadText } from '@/lib/download-text'
 import { replayMask } from '@/lib/replay-privacy'
 import { listSandboxUsage, type SandboxUsageRow, type UsageSort } from '@/server/sandbox'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
+import { LoadingTable } from '@/ui/loading-table'
 import { costWords } from './sandbox-model'
 import { computeTime, usageCsv } from './usage'
 
-const { Tabs, Tooltip, TooltipProvider } = ui
+const { MonthCalendar, Popover, PopoverContent, PopoverTrigger, Tabs, Tooltip, TooltipProvider } = ui
 const PAGE_SIZE = 50
 const button = `${QUIET_BUTTON} disabled:pointer-events-none disabled:opacity-50`
 const price = (usd: number) => (
@@ -48,6 +49,39 @@ const columns: ColumnConfig<SandboxUsageRow>[] = [
 ]
 
 type Page = { offset: number, revision?: string, asOf?: string }
+
+function UsageMonth({ value, current, onChange }: { value: string, current: string, onChange: (month: string) => void }) {
+  const [open, setOpen] = useState(false)
+  const label = new Date(value + '-01T00:00:00Z').toLocaleDateString(undefined, {
+    month: 'long', year: 'numeric', timeZone: 'UTC',
+  })
+  const choose = (month: string) => {
+    if (month !== value) onChange(month)
+    setOpen(false)
+  }
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button type="button" className={button}>
+          <CalendarDays aria-hidden />
+          <span className="sr-only">Usage month in UTC</span>
+          {label}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="start" collisionPadding={12} className="w-auto max-w-[calc(100vw-2rem)] p-2" aria-label="Choose usage month"
+        onOpenAutoFocus={(event) => {
+          const selected = (event.target as HTMLElement).querySelector<HTMLButtonElement>('[aria-pressed="true"]')
+          if (selected) { event.preventDefault(); selected.focus() }
+        }}>
+        <MonthCalendar value={value} min="1970-01" max={current} onSelect={choose} />
+        <div className="es-rule-t mt-2 flex items-center justify-between px-1 pt-2 text-xs text-brand-main-400">
+          UTC
+          <button type="button" className={button} onClick={() => choose(current)}>This month</button>
+        </div>
+      </PopoverContent>
+    </Popover>
+  )
+}
 
 export function SandboxUsageTab() {
   const { data: session } = useSession()
@@ -104,6 +138,7 @@ function UsageReport({ scope }: { scope: Array<string | undefined> }) {
     }
   }
   const [column, direction] = sort.split('_')
+  const sortDirection = direction === 'asc' ? 'asc' : 'desc'
   const move = (offset: number) => data && setPage({ offset, asOf: data.asOf, revision: data.revision })
 
   return (
@@ -116,9 +151,7 @@ function UsageReport({ scope }: { scope: Array<string | undefined> }) {
           </SlidingTabsList>
         </Tabs>
         {!all && (
-          <input type="month" aria-label="Usage month in UTC" min="1970-01" max={current} value={month}
-            className="h-8 min-w-0 max-w-full rounded-md border border-[var(--es-edge-strong)] bg-transparent px-2 text-sm text-brand-main-100"
-            onChange={(event) => { setMonth(event.target.value); setPage({ offset: 0 }) }} />
+          <UsageMonth value={month} current={current} onChange={(next) => { setMonth(next); setPage({ offset: 0 }) }} />
         )}
         <div className="ml-auto flex flex-wrap items-center gap-1">
           <button type="button" onClick={refresh} disabled={!valid || isFetching || exporting} aria-label="Refresh usage" title="Refresh usage" className={button}>
@@ -132,7 +165,25 @@ function UsageReport({ scope }: { scope: Array<string | undefined> }) {
       {failed && <p role="alert" className="px-4 pt-3 text-sm text-danger">Couldn’t finish the export. Refresh usage and try again.</p>}
       {!valid ? <p className="p-4 text-sm text-brand-main-200">Choose a month up to {current} (YYYY-MM).</p>
         : error ? <ListError title="Couldn’t load usage. Refresh to get the latest figures." error={error} onRetry={refresh} retrying={isFetching} />
-        : !data ? <SkelRows count={5} label="Loading usage" lines={1} meta flush />
+        : !data ? (
+          <>
+            <div aria-hidden className="es-rule-b space-y-2 px-4 py-3">
+              <div className="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-4">
+                {['Total compute cost', 'Recorded', 'Estimated', 'Compute time'].map((label) => (
+                  <div key={label} className="text-xs text-brand-main-300">
+                    {label}
+                    <SkelLine className="mt-2 mb-1 w-16 max-w-full" />
+                  </div>
+                ))}
+              </div>
+              <div className="flex h-5 items-center"><SkelLine className="w-72 max-w-full opacity-60" /></div>
+            </div>
+            <LoadingTable
+              label="Loading usage" tableId="deployments.sandbox-usage" columns={columns}
+              sort={{ column, direction: sortDirection }}
+            />
+          </>
+        )
         : !data.total ? (
           <ListEmpty icon={ChartNoAxesColumn} title="No compute usage">
             No sandbox used compute {all ? 'on this instance' : 'during this month (UTC)'}.
@@ -161,7 +212,7 @@ function UsageReport({ scope }: { scope: Array<string | undefined> }) {
             <div className="min-w-0 md:min-h-52 md:flex-1 md:overflow-auto" key={`${sort}-${page.offset}`}>
               <ResponsiveTable
                 tableId="deployments.sandbox-usage" columns={columns} data={data.rows} rowKey={(row) => row.sandboxId}
-                sortColumn={column} sortDirection={direction === 'asc' ? 'asc' : 'desc'}
+                sortColumn={column} sortDirection={sortDirection}
                 onSortChange={(id, dir) => {
                   if (id !== 'cost' && id !== 'name' && id !== 'seconds') return
                   setSort(dir ? `${id}_${dir}` : id === 'cost' ? 'cost_asc' : 'cost_desc')

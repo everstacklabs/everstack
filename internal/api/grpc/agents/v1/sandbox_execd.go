@@ -37,7 +37,8 @@ func (s *Server) resolveSandbox(ctx context.Context, sandboxID string) (*sandbox
 		return nil, "", fmt.Errorf("sandbox not found: %s", sandboxID)
 	}
 	inst, ok := s.sandboxMgr.GetBySandboxIDOrNameInScope(sandboxID, scope)
-	if !ok || inst == nil || !s.sandboxSessionMatchesTenant(inst) {
+	if !ok || inst == nil || !s.sandboxSessionMatchesTenant(inst) ||
+		!s.sandboxMgr.CanAccessMachine(ctx, scope.SandboxTenantID(), inst.ID) {
 		return nil, "", fmt.Errorf("sandbox not found: %s", sandboxID)
 	}
 	return inst, inst.Config.SessionID, nil

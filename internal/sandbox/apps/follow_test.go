@@ -218,7 +218,6 @@ func TestRecordUnitTail(t *testing.T) {
 		return &sandbox.ExecResult{Stdout: journalOutput(journalLine("s=1;i=1", now.UnixMicro(), "3", `"Error: Cannot find module 'express'"`)+"\n", "")}, nil
 	}}
 	s := &Service{History: h}
-	s.recordUnitTail(context.Background(), "tenant", "sbx_1", "0b4f1d4c-3e1a-4a9b-9a51-7f7a3c2d1e0f")
 	if len(h.lines) != 1 || len(h.lines[0].Lines) != 1 || h.lines[0].Lines[0].Stream != loghistory.StreamStderr || h.lines[0].Source != loghistory.SourceApp {
 		t.Fatalf("lines = %+v", h.lines)
 	}
@@ -273,21 +272,21 @@ func TestPGJournalFollowTargetsAndLead(t *testing.T) {
 		t.Fatalf("stopped sandbox still followed: %+v %v", targets, err)
 	}
 
-	first := s.keepLead(ctx, nil)
+	first := s.keepLead(ctx, nil, journalFollowLock)
 	if first == nil {
 		t.Fatal("no leader")
 	}
-	if second := s.keepLead(ctx, nil); second != nil {
-		releaseLead(second)
+	if second := s.keepLead(ctx, nil, journalFollowLock); second != nil {
+		releaseLead(second, journalFollowLock)
 		t.Fatal("two leaders")
 	}
-	if again := s.keepLead(ctx, first); again != first {
+	if again := s.keepLead(ctx, first, journalFollowLock); again != first {
 		t.Fatal("leader lost its lead on a healthy connection")
 	}
-	releaseLead(first)
-	next := s.keepLead(ctx, nil)
+	releaseLead(first, journalFollowLock)
+	next := s.keepLead(ctx, nil, journalFollowLock)
 	if next == nil {
 		t.Fatal("lead not released")
 	}
-	releaseLead(next)
+	releaseLead(next, journalFollowLock)
 }

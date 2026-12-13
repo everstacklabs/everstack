@@ -124,6 +124,8 @@ const transport = createServerTransport(undefined, {
 })
 export const sitesClient = createClientFor(SitesService)(transport)
 
+const SITE_READ_TIMEOUT_MS = 15_000
+
 export type ListSitesParams = {
   pageSize?: number
   pageToken?: string
@@ -141,9 +143,10 @@ export interface HostingCapabilities {
   baseDomain: string
 }
 
-export async function getHostingCapabilities(): Promise<HostingCapabilities> {
+export async function getHostingCapabilities(signal?: AbortSignal): Promise<HostingCapabilities> {
   const response = await sitesClient.getHostingCapabilities(
     create(HostingCapabilitiesRequestSchema, {}),
+    { signal, timeoutMs: 6_000 },
   )
   return {
     hostingEnabled: response.hostingEnabled,
@@ -154,12 +157,15 @@ export async function getHostingCapabilities(): Promise<HostingCapabilities> {
 
 export async function listSites(
   params?: ListSitesParams,
+  signal?: AbortSignal,
+  timeoutMs = SITE_READ_TIMEOUT_MS,
 ): Promise<{ sites: Site[]; nextPageToken: string }> {
   const response = await sitesClient.listSites(
     create(ListSitesRequestSchema, {
       pageSize: params?.pageSize ?? 0,
       pageToken: params?.pageToken ?? '',
     }),
+    { signal, timeoutMs },
   )
   return {
     sites: response.sites.map(normalizeSite),
@@ -167,26 +173,32 @@ export async function listSites(
   }
 }
 
-export async function listAllSites(): Promise<Site[]> {
+export async function listAllSites(signal?: AbortSignal): Promise<Site[]> {
   const sites: Site[] = []
+  const seen = new Set<string>()
+  const deadline = Date.now() + SITE_READ_TIMEOUT_MS
   let pageToken = ''
 
   do {
+    const remaining = deadline - Date.now()
+    if (remaining <= 0) throw new Error('Loading sites timed out.')
+    if (seen.has(pageToken)) throw new Error('The site list returned a repeated page.')
+    seen.add(pageToken)
     const response = await listSites({
       pageSize: 200,
       pageToken: pageToken || undefined,
-    })
+    }, signal, remaining)
     sites.push(...response.sites)
-    if (response.nextPageToken === pageToken) break
     pageToken = response.nextPageToken
   } while (pageToken)
 
   return sites
 }
 
-export async function getSite(slug: string): Promise<Site> {
+export async function getSite(slug: string, signal?: AbortSignal): Promise<Site> {
   const response = await sitesClient.getSite(
     create(GetSiteRequestSchema, { slug }),
+    { signal, timeoutMs: SITE_READ_TIMEOUT_MS },
   )
   return normalizeSite(response.site ?? {})
 }
@@ -215,9 +227,10 @@ export async function deleteSite(slug: string): Promise<void> {
   await sitesClient.deleteSite(create(DeleteSiteRequestSchema, { slug }))
 }
 
-export async function listSiteVersions(slug: string, beforeVersion: number) {
+export async function listSiteVersions(slug: string, beforeVersion: number, signal?: AbortSignal) {
   const page = await sitesClient.listSiteVersions(
     create(ListSiteVersionsRequestSchema, { slug, beforeVersion }),
+    { signal, timeoutMs: SITE_READ_TIMEOUT_MS },
   )
   return {
     current: page.currentVersion,

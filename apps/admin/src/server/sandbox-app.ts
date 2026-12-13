@@ -45,6 +45,8 @@ export type Release = {
   live_at?: string
   finished_at?: string
   duration_ms?: number
+  /** Names added, replaced or removed when this deployment was queued. */
+  variable_changes?: string[]
 }
 
 /** One line a release's checkout, build or start printed. */
@@ -98,17 +100,31 @@ export type AppSource = {
   rpm?: number
 }
 
-export type AppAction =
-  | {
-      public: true
-      port: number
-      health_path: string
-      keep_running: boolean
-      source?: AppSource
-    }
-  | { domain: string }
-  | { rollback: string; port: number; public: true }
-  | 'unpublish'
+/** The read model never contains a saved secret's value. */
+export type AppVariable =
+  | { name: string; secret: true; value?: never; service_id?: string }
+  | { name: string; secret: false; value: string; service_id?: never }
+
+export type AppVariables = { version: string; variables: AppVariable[] }
+
+export type AppVariableInput =
+  | { name: string; secret: boolean; value: string; service_id?: never }
+  | { name: 'DATABASE_URL' | 'REDIS_URL'; secret: true; service_id: string; value?: never }
+export type AppVariablePatch = {
+  version: string
+  set?: AppVariableInput[]
+  remove?: string[]
+}
+
+type PublishEndpoint = { public: true; port: number; health_path: string; keep_running: boolean }
+
+export type ReleaseAction =
+  | (PublishEndpoint & { source: AppSource; variables?: AppVariablePatch })
+  | (PublishEndpoint & { source?: never; variables?: never })
+  | { redeploy: string; port: number; public: true; variables: AppVariablePatch }
+  | { rollback: string; port: number; public: true; variables?: { version: string; set?: never; remove?: never } }
+
+export type AppAction = ReleaseAction | { domain: string } | 'unpublish'
 
 export type AppCapabilities = {
   /** Application hosting is on for this gateway. */
@@ -117,6 +133,9 @@ export type AppCapabilities = {
   managedReleases: boolean
   /** The plan includes deploying from private GitHub repositories. */
   privateRepoDeploy: boolean
+  /** This gateway supports editing runtime variables on managed deployments. */
+  variables: boolean
+  appServices: boolean
 }
 
 function appUrl(id: string) {
@@ -129,7 +148,7 @@ export async function sandboxAppCapabilities(
   id: string,
   signal: AbortSignal,
 ): Promise<AppCapabilities> {
-  const off = { enabled: false, managedReleases: false, privateRepoDeploy: false }
+  const off = { enabled: false, managedReleases: false, privateRepoDeploy: false, variables: false, appServices: false }
   const res = await fetch(appUrl(id) + '?capabilities=1', {
     method: 'GET',
     credentials: 'include',
@@ -144,7 +163,39 @@ export async function sandboxAppCapabilities(
     // A gateway from before managed releases were reported serves them wherever hosting is on.
     managedReleases: data.managed_releases ?? true,
     privateRepoDeploy: data.private_repo_deploy === true,
+    variables: data.variables === true && data.managed_releases !== false,
+    appServices: data.app_services === true && data.variables === true && data.managed_releases !== false,
   }
+}
+
+/** Read directly into form state. Never retain unexpected fields, including secret values. */
+export async function sandboxAppVariables(id: string, signal: AbortSignal): Promise<AppVariables> {
+  const response = await fetch(appUrl(id) + '/variables', {
+    credentials: 'include',
+    cache: 'no-store',
+    signal,
+  })
+  const data = response.ok ? await response.json().catch(() => null) : null
+  const unavailable = new SandboxAppError(
+    response.status === 403 || response.status === 401
+      ? 'You need permission to edit this application’s variables.'
+      : 'Couldn’t load the latest variables.',
+    response.status,
+  )
+  if (typeof data?.version !== 'string' || !Array.isArray(data.variables)) throw unavailable
+  const variables: AppVariable[] = []
+  for (const item of data.variables) {
+    if (typeof item?.name !== 'string' || typeof item.secret !== 'boolean') throw unavailable
+    if (item.service_id !== undefined) {
+      if (!item.secret || !['DATABASE_URL', 'REDIS_URL'].includes(item.name) || typeof item.service_id !== 'string' || !item.service_id) throw unavailable
+      variables.push({ name: item.name, secret: true, service_id: item.service_id })
+    } else if (item.secret) variables.push({ name: item.name, secret: true })
+    else {
+      if (typeof item.value !== 'string') throw unavailable
+      variables.push({ name: item.name, secret: false, value: item.value })
+    }
+  }
+  return { version: data.version, variables }
 }
 
 export async function sandboxApp(
@@ -169,16 +220,33 @@ export async function sandboxApp(
         }
       : {}),
   })
-  const data = await result.json().catch(() => null)
+  // A proxy or gateway might reflect part of a submitted value in its error.
+  // Never parse or surface the body of a failed variable write.
+  const sensitive = typeof action === 'object' && 'variables' in action && !!action.variables
+  const data = sensitive && !result.ok ? null : await result.json().catch(() => null)
+  if (sensitive && (!result.ok || typeof data?.published !== 'boolean')) {
+    const message =
+      result.status === 409 || result.status === 412
+        ? 'The deployment or its variables changed. Reload and review the latest settings before deploying.'
+        : result.status === 403 || result.status === 401
+          ? 'You don’t have permission to deploy with these settings.'
+          : result.status === 429
+            ? 'Database link capacity reached. Check running deployments and standby replicas.'
+          : result.status === 400 || result.status === 413
+            ? 'Check the deployment settings and variable limits. All names and values together can use up to 64 KiB, including saved secrets.'
+            : 'Couldn’t confirm the deployment. Check the deployment list before trying again.'
+    throw new SandboxAppError(message, result.status)
+  }
   if (!result.ok || typeof data?.published !== 'boolean')
-    throw new Error(
+    throw new SandboxAppError(
       data?.error ||
         'Unable to load application hosting (HTTP ' + result.status + ').',
+      result.status,
     )
   return data
 }
 
-/** A failed read, with the HTTP status that came back. */
+/** A failed request, with the HTTP status that came back. */
 export class SandboxAppError extends Error {
   constructor(message: string, readonly status: number) {
     super(message)

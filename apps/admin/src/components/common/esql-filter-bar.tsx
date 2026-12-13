@@ -499,10 +499,11 @@ function UrlEsqlFilterBar({
     return (
         <div ref={rootRef} className={cn('relative', row && 'shrink-0 border-b border-[var(--es-edge)]', className)}>
             <div
+                data-search-field
                 className={cn(
                     row
                         ? 'flex h-11 min-w-0 items-center gap-1.5 overflow-hidden px-4 text-sm max-md:h-auto max-md:min-h-11 max-md:flex-wrap max-md:py-1'
-                        : 'flex min-h-8 min-w-0 flex-wrap items-center gap-1 rounded-md border bg-[var(--es-control-bg)] px-1 py-0.5 text-sm transition-colors focus-within:ring-2 focus-within:ring-[var(--es-focus)]',
+                        : 'flex min-h-8 min-w-0 flex-wrap items-center gap-1 rounded-md border px-1 py-0.5 text-sm transition-colors focus-within:ring-2 focus-within:ring-[var(--es-focus)]',
                     !row && (error ? 'border-danger-border' : 'border-[var(--es-edge-strong)]'),
                 )}
                 onClick={() => inputRef.current?.focus()}

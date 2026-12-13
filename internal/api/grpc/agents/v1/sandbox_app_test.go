@@ -16,7 +16,9 @@ import (
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox/apps"
 	"github.com/everstacklabs/everstack/internal/sandbox/previewurl"
+	"github.com/everstacklabs/everstack/internal/services/encryption"
 	"github.com/gorilla/mux"
+	"github.com/jmoiron/sqlx"
 )
 
 type appDialer func(context.Context, string, int) (net.Conn, error)
@@ -25,7 +27,8 @@ func (d appDialer) DialPort(ctx context.Context, id string, port int) (net.Conn,
 	return d(ctx, id, port)
 }
 
-func TestPGSandboxApp(t *testing.T) {
+func sandboxAppDatabase(t *testing.T) *sqlx.DB {
+	t.Helper()
 	db := pgscratch.New(t, "app")
 	for _, file := range []string{
 		"orchestrator/sandbox/testdata/sandbox_instances.sql",
@@ -34,6 +37,8 @@ func TestPGSandboxApp(t *testing.T) {
 		"database/migrations/sql/postgres/sandbox_release_details_20261213002000/up.sql",
 		"database/migrations/sql/postgres/sandbox_app_release_logs_20261213002100/up.sql",
 		"database/migrations/sql/postgres/sandbox_app_release_log_ordinals_20261213002300/up.sql",
+		"database/migrations/sql/postgres/sandbox_app_environments_20261213180000/up.sql",
+		"database/migrations/sql/postgres/sandbox_app_services_20261213182000/up.sql",
 	} {
 		b, err := os.ReadFile("../../../../" + file)
 		if err != nil {
@@ -41,6 +46,11 @@ func TestPGSandboxApp(t *testing.T) {
 		}
 		pgscratch.MustExec(t, db, string(b))
 	}
+	return db
+}
+
+func TestPGSandboxApp(t *testing.T) {
+	db := sandboxAppDatabase(t)
 	pgscratch.MustExec(t, db, `INSERT INTO sandbox_instances (id,tenant_id,session_id,backend,image,status) VALUES ('sbx','tenant','s','fcagent','img','running')`)
 	mgr := &sandbox.SandboxManager{}
 	mgr.SeedLiveInstancesForTest(map[string]*sandbox.Instance{"sbx": {ID: "sbx", LifecycleState: sandbox.LifecycleRunning, Config: sandbox.InstanceConfig{TenantID: "tenant", SessionID: "s"}}})
@@ -203,4 +213,68 @@ func TestPGSandboxApp(t *testing.T) {
 		t.Fatal("new incarnation inherited origin")
 	}
 	check(0)
+}
+
+type testReleaseTransport struct{ sandbox.ReleaseTransport }
+
+func (testReleaseTransport) ReleaseTransportEnabled() bool { return true }
+
+func TestPGAppVariableAPI(t *testing.T) {
+	db := sandboxAppDatabase(t)
+	pgscratch.MustExec(t, db, `INSERT INTO sandbox_instances(id,tenant_id,session_id,backend,image,status) VALUES('sb','one','session','firecracker-agent','test','running')`)
+	mgr := &sandbox.SandboxManager{}
+	mgr.SeedLiveInstancesForTest(map[string]*sandbox.Instance{"sb": {ID: "sb", Backend: "firecracker-agent", LifecycleState: sandbox.LifecycleRunning, Config: sandbox.InstanceConfig{TenantID: "one", SessionID: "session"}}})
+	cipher, err := encryption.NewCredentialCipher("test", map[string]string{"test": strings.Repeat("x", 32)}, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := &apps.Service{DB: db, Cipher: cipher, Transport: testReleaseTransport{}, Domain: previewurl.Config{BaseDomain: "preview.test", TLSEnabled: true}}
+	s := &Server{sandboxMgr: mgr, sandboxApps: svc}
+	h := s.RequireSandboxOwnership(http.HandlerFunc(s.HandleSandboxApp))
+	call := func(tenant, method, path, body string, want int) string {
+		t.Helper()
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		ctx := contextkeys.WithTenantID(r.Context(), tenant)
+		ctx = contextkeys.WithTenantAuthenticated(contextkeys.WithAPIKeyHash(ctx, "hash"))
+		r = mux.SetURLVars(r.WithContext(ctx), map[string]string{"sandbox_id": "sb"})
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != want || strings.Contains(w.Body.String(), "masked-canary") {
+			t.Fatalf("%s %s returned %d, want %d without secret", method, path, w.Code, want)
+		}
+		if want == 200 && w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatal("response may be cached")
+		}
+		return w.Body.String()
+	}
+	if !strings.Contains(call("one", "GET", "/app?capabilities=1", "", 200), `"variables":true`) {
+		t.Fatal("missing capability")
+	}
+	call("other", "GET", "/app/variables", "", 404)
+	if !strings.Contains(call("one", "GET", "/app/variables", "", 200), `"variables":[]`) {
+		t.Fatal("no initial variables")
+	}
+	const settings = `{"port":3030,"public":true,"keep_running":true,"source":{"start":"npm start"},"variables":{"version":"","set":[{"name":"DB","secret":true,"value":"masked-canary"},{"name":"PLAIN","secret":false,"value":"visible"}]}}`
+	for _, invalid := range []string{
+		strings.Replace(settings, `"DB"`, `"PORT"`, 1),
+		strings.Replace(settings, `"DB"`, `"PLAIN"`, 1),
+		strings.Replace(settings, `"secret":true,`, ``, 1),
+		strings.Replace(settings, `"value":"masked-canary"`, `"value":null`, 1),
+		strings.Replace(settings, `"source":{"start":"npm start"},`, ``, 1),
+		settings + " {}",
+	} {
+		call("one", "POST", "/app", invalid, 400)
+	}
+	if body := call("one", "POST", "/app", settings, 200); !strings.Contains(body, `"variable_changes":["DB","PLAIN"]`) || strings.Contains(body, "visible") {
+		t.Fatal("deployment must contain names only")
+	}
+	result := call("one", "GET", "/app/variables", "", 200)
+	if !strings.Contains(result, `{"name":"DB","secret":true}`) || !strings.Contains(result, `"value":"visible"`) {
+		t.Fatal("incorrect projection")
+	}
+	call("one", "GET", "/app", "", 200)
+	call("one", "DELETE", "/app", "", 200)
+	call("one", "POST", "/app", settings, 409)
+	svc.CanaryTenant = "two"
+	call("one", "GET", "/app/variables", "", 503)
 }

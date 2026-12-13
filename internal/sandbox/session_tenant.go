@@ -33,11 +33,16 @@ func (m *SandboxManager) SessionUsableByTenant(ctx context.Context, sessionID, t
 	m.mu.RLock()
 	inst, ok := m.instances[sessionID]
 	var instTenant string
+	var instID string
 	if ok && inst != nil {
 		instTenant = inst.Config.TenantID
+		instID = inst.ID
 	}
 	m.mu.RUnlock()
 	if ok && inst != nil {
+		if !m.AutomationAllowed(ctx, instID) {
+			return ErrSessionOwnedElsewhere
+		}
 		if instTenant == "" {
 			mustOwn = true
 		} else if instTenant != tenantID {
@@ -68,6 +73,15 @@ func (m *SandboxManager) SessionUsableByTenant(ctx context.Context, sessionID, t
 	}
 	if row.Foreign || (mustOwn && !row.Owned) {
 		return ErrSessionOwnedElsewhere
+	}
+	if m.releaseAccess != nil {
+		var protected bool
+		err := m.db.GetContext(dbCtx, &protected, `SELECT EXISTS(SELECT 1 FROM sandbox_instances s
+ JOIN sandbox_app_private_machines p ON p.sandbox_id=s.id AND p.incarnation=s.workspace_incarnation
+ WHERE s.session_id=$1 AND s.destroyed_at IS NULL)`, sessionID)
+		if err != nil || protected {
+			return ErrSessionOwnedElsewhere
+		}
 	}
 	return nil
 }

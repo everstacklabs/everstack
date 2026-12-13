@@ -1,16 +1,16 @@
 /**
  * The Deployments tab's rarer actions, behind its "..." menu: the
- * application's custom domain, and Unpublish, which asks first.
+ * application's variables, custom domain, and Unpublish, which asks first.
  */
 import { useState } from 'react'
-import { CloudOff, Globe } from 'lucide-react'
+import { CloudOff, Globe, Variable } from 'lucide-react'
 import { toast } from '@everstack/ui/components'
 import { OverflowMenu, type OverflowAction } from '@/components/layout/shell/toolbar-controls'
 import { usePermissions } from '@/hooks/auth/use-permissions'
 import { ConsoleConfirm } from '../console-panel'
 import { useDeploymentAction, useDeployments } from './use-deployments'
 
-export function DeploymentsMenu({ sandboxId, onDomain }: { sandboxId: string; onDomain: () => void }) {
+export function DeploymentsMenu({ sandboxId, onDomain, onVariables }: { sandboxId: string; onDomain: () => void; onVariables?: () => void }) {
   const { app } = useDeployments(sandboxId)
   const { can } = usePermissions()
   const [asking, setAsking] = useState(false)
@@ -18,6 +18,9 @@ export function DeploymentsMenu({ sandboxId, onDomain }: { sandboxId: string; on
   if (!app) return null
 
   const actions: OverflowAction[] = []
+  if (can('resource:edit') && onVariables) {
+    actions.push({ key: 'variables', label: 'Variables', icon: <Variable aria-hidden />, onSelect: onVariables })
+  }
   if (can('resource:edit') && app.published) {
     actions.push({ key: 'domain', label: 'Custom domain', icon: <Globe aria-hidden />, onSelect: onDomain })
   }

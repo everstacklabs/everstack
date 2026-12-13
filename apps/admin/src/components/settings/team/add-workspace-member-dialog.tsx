@@ -102,6 +102,8 @@ export function AddWorkspaceMemberDialog({ open, onOpenChange, workspaceId, onIn
                 {members.length >= FILTER_FROM && (
                   <Input
                     id="add-member-filter"
+                    type="search"
+                    aria-label="Filter by name or email"
                     value={filter}
                     onChange={(e) => setFilter(e.target.value)}
                     placeholder="Filter by name or email"

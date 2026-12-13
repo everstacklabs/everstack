@@ -59,13 +59,15 @@ interface CodeInputProps {
   disabled?: boolean
   placeholder?: string
   file?: string
+  /** A workspace can supply its own file toolbar above the numbered editor. */
+  embedded?: boolean
   example?: string
   rows: number
 }
 
 /** The native textarea owns editing, selection, undo, resizing and scrolling.
  * Its mirror and the line numbers never take focus or receive pointer events. */
-export function CodeInput({ value, onChange, language, label, id, disabled, placeholder, file, example, rows }: CodeInputProps) {
+export function CodeInput({ value, onChange, language, label, id, disabled, placeholder, file, example, rows, embedded }: CodeInputProps) {
   const input = useRef<HTMLTextAreaElement>(null)
   const mirror = useRef<HTMLDivElement>(null)
   const gutter = useRef<HTMLDivElement>(null)
@@ -95,10 +97,11 @@ export function CodeInput({ value, onChange, language, label, id, disabled, plac
       {...replayMask}
       className={cn(
         '@container/editor min-w-0 overflow-hidden rounded-md border border-[var(--es-edge)] bg-brand-main-950 text-brand-main-100 focus-within:shadow-[var(--es-focus-edge)]',
+        embedded && 'rounded-none border-0 focus-within:shadow-none focus-within:ring-1 focus-within:ring-inset focus-within:ring-[var(--es-focus)]',
         disabled && 'opacity-60',
       )}
     >
-      {file && (
+      {file && !embedded && (
         <div className="flex h-8 items-center justify-between gap-2 border-b border-[var(--es-edge)] bg-[var(--es-hover)] px-3 text-xs">
           <span className="min-w-0 truncate font-mono text-brand-main-200">{file}</span>
           {preview ? (

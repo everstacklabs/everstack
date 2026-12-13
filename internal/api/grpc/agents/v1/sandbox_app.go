@@ -14,6 +14,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/github"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox/apps"
+	"github.com/everstacklabs/everstack/internal/sandbox/appservices"
 	"github.com/everstacklabs/everstack/internal/sandbox/gitplan"
 )
 
@@ -42,6 +43,8 @@ func (s *Server) HandleSandboxApp(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]bool{
 			"enabled":             service != nil,
+			"variables":           service.CanManageVariables(r.Context(), tenant) && sandbox.SupportsGuestGitCheckout(inst.Backend),
+			"app_services":        service.CanManageVariables(r.Context(), tenant) && sandbox.SupportsGuestGitCheckout(inst.Backend) && service.Databases.Can(r.Context(), tenant, appservices.Use),
 			"managed_releases":    service != nil && inst.Backend != "docker",
 			"private_repo_deploy": service != nil && inst.Backend != "docker" && gitplan.Allowed(r.Context()),
 		})
@@ -53,6 +56,35 @@ func (s *Server) HandleSandboxApp(w http.ResponseWriter, r *http.Request) {
 	}
 	if release != "" {
 		s.handleSandboxRelease(w, r, service, tenant, inst.ID, release)
+		return
+	}
+	if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/variables/detach") {
+		var patch apps.VariablePatch
+		if !decodeServiceRequest(w, r, &patch) {
+			return
+		}
+		if err := service.DetachServices(r.Context(), tenant, inst.ID, patch); err != nil {
+			writeAppServiceError(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/variables") {
+		if !sandbox.SupportsGuestGitCheckout(inst.Backend) {
+			writeJSONError(w, http.StatusConflict, apps.ErrManagedBackend.Error())
+			return
+		}
+		result, err := service.Variables(r.Context(), tenant, inst.ID)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			writeJSONError(w, http.StatusNotFound, "sandbox not found")
+		case err != nil:
+			writeJSONError(w, http.StatusServiceUnavailable, apps.ErrVariablesUnavailable.Error())
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(result)
+		}
 		return
 	}
 	var d apps.Deployment
@@ -76,13 +108,14 @@ func (s *Server) HandleSandboxApp(w http.ResponseWriter, r *http.Request) {
 		err = service.Unpublish(r.Context(), tenant, inst.ID)
 	case http.MethodPost:
 		var req apps.Request
-		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+		// Up to 64 KiB of variables plus JSON escape sequences and settings.
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 448<<10))
 		dec.DisallowUnknownFields()
 		if dec.Decode(&req) != nil || dec.Decode(new(any)) != io.EOF {
 			writeJSONError(w, 400, "invalid app deployment")
 			return
 		}
-		if req.Domain != nil && (req.Source != nil || req.Public || req.Rollback != "") {
+		if req.Domain != nil && (req.Source != nil || req.Public || req.Rollback != "" || req.Redeploy != "" || req.Variables != nil) {
 			writeJSONError(w, 400, "send domain changes separately")
 			return
 		}
@@ -101,6 +134,16 @@ func (s *Server) HandleSandboxApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case errors.Is(err, apps.ErrLinkCapacity):
+		writeJSONError(w, http.StatusTooManyRequests, apps.ErrLinkCapacity.Error())
+	case errors.Is(err, appservices.ErrForbidden), errors.Is(err, appservices.ErrReference):
+		writeAppServiceError(w, err)
+	case errors.Is(err, apps.ErrVariables):
+		writeJSONError(w, http.StatusBadRequest, apps.ErrVariables.Error())
+	case errors.Is(err, apps.ErrVariablesUnavailable):
+		writeJSONError(w, http.StatusServiceUnavailable, apps.ErrVariablesUnavailable.Error())
+	case errors.Is(err, apps.ErrVariablesChanged):
+		writeJSONError(w, http.StatusConflict, apps.ErrVariablesChanged.Error())
 	case errors.Is(err, apps.ErrInvalid), errors.Is(err, apps.ErrSpec), errors.Is(err, apps.ErrDomain), errors.Is(err, apps.ErrDNS), errors.Is(err, apps.ErrHistoryPage):
 		writeJSONError(w, 400, err.Error())
 	case errors.Is(err, sandbox.ErrPrivateRepoPlan), errors.Is(err, github.ErrRepositoryAccess):

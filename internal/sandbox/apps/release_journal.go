@@ -27,7 +27,7 @@ func (s *Service) followReleaseOutput(ctx context.Context, j job, id, phase, fil
 	}
 	journal := releaseJournal{
 		filter: filter, phase: phase,
-		capture: releaseLogCapture{redactEnv: s.Runtime.ReleaseOutputRedactor(ctx, j.Tenant, id)},
+		capture: releaseLogCapture{redactEnv: s.releaseRedactor(ctx, j, id)},
 	}
 	// Read in parallel with the command so polling clients see output before
 	// the command exits. The final read follows the last in-flight sample.

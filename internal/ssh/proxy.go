@@ -676,7 +676,11 @@ func (p *Proxy) authorizePublicKeySandbox(
 	// API-key principals have a separate grant model. Their historical
 	// hash-derived aliases and stable IDs are not human user identities.
 	// SSH has one answer for every refusal, outage included: "auth failed".
-	if err := p.config.KeyStore.EntryDecision(ctx, p.config.AuthorizationDB, sshKey.UserID, tenantID, "ssh_user_key").CheckPermission("ssh_user_key", "sandboxes.write"); err != nil {
+	entryInstanceID := inst.InstanceID
+	if entryInstanceID == "" {
+		entryInstanceID = tenantID
+	}
+	if !p.authorizedShell(ctx, sshKey.UserID, entryInstanceID, sandboxID, "ssh_user_key") {
 		return nil, fmt.Errorf("auth failed")
 	}
 	go p.config.KeyStore.TouchKeyLastUsed(context.Background(), sshKey.ID)
@@ -822,7 +826,7 @@ func (p *Proxy) tokenPermissions(ctx context.Context, connMeta ssh.ConnMetadata,
 	if entryInstanceID == "" {
 		entryInstanceID = inst.Config.TenantID
 	}
-	if err := p.config.KeyStore.EntryDecision(ctx, p.config.AuthorizationDB, token.CreatedBy, entryInstanceID, "ssh_temporary_token").CheckPermission("ssh_temporary_token", "sandboxes.write"); err != nil {
+	if !p.authorizedShell(ctx, token.CreatedBy, entryInstanceID, inst.ID, "ssh_temporary_token") {
 		return nil, fmt.Errorf("auth failed")
 	}
 	remoteIP, _, _ := net.SplitHostPort(connMeta.RemoteAddr().String())
@@ -923,6 +927,18 @@ func (p *Proxy) lookupSandboxByNameInScope(ctx context.Context, name string, sco
 		return nil, dbErr
 	}
 	return dbInst, nil
+}
+
+// Existing credentials must not grant new access to a protected machine.
+// Require an affirmative write decision even in shadow mode. The ordinary
+// entry policy still applies to every other machine.
+func (p *Proxy) authorizedShell(ctx context.Context, user, instance, id, path string) bool {
+	d := p.config.KeyStore.EntryDecision(ctx, p.config.AuthorizationDB, user, instance, path)
+	if d.CheckPermission(path, "sandboxes.write") != nil {
+		return false
+	}
+	return (d.VerifiedFor(instance) && d.Perms.Has("sandboxes.write")) ||
+		p.config.SandboxManager.CanAccessMachine(ctx, instance, id)
 }
 
 func (p *Proxy) logSSHAudit(event string, fields ...interface{}) *logger.Entry {

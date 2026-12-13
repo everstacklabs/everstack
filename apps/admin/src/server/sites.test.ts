@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const rpc = vi.hoisted(() => ({
+  getHostingCapabilities: vi.fn(),
   listSites: vi.fn(),
   getSite: vi.fn(),
   updateSite: vi.fn(),
@@ -24,6 +25,7 @@ vi.mock('@everstack/proto/everstack/hosting/v1/hosting_service_pb', () => ({
 vi.mock('@everstack/proto/everstack/hosting/v1/hosting_pb', () => ({
   DeleteSiteRequestSchema: {},
   GetSiteRequestSchema: {},
+  HostingCapabilitiesRequestSchema: {},
   ListSitesRequestSchema: {},
   UpdateSiteRequestSchema: {},
   SiteAccess: {
@@ -37,7 +39,7 @@ vi.mock('@everstack/proto/everstack/hosting/v1/hosting_pb', () => ({
   },
 }))
 
-import { listAllSites, listSites } from './sites'
+import { getHostingCapabilities, listAllSites, listSites } from './sites'
 
 describe('sites authenticated client', () => {
   beforeEach(() => {
@@ -87,7 +89,7 @@ describe('sites authenticated client', () => {
       ],
       nextPageToken: 'next-page',
     })
-    expect(rpc.listSites).toHaveBeenCalledWith({ pageSize: 25, pageToken: '' })
+    expect(rpc.listSites).toHaveBeenCalledWith({ pageSize: 25, pageToken: '' }, { timeoutMs: 15_000 })
     expect(fetch).not.toHaveBeenCalled()
   })
 
@@ -126,17 +128,47 @@ describe('sites authenticated client', () => {
         nextPageToken: '',
       })
 
-    await expect(listAllSites()).resolves.toMatchObject([
+    const { signal } = new AbortController()
+    await expect(listAllSites(signal)).resolves.toMatchObject([
       { slug: 'docs' },
       { slug: 'status' },
     ])
     expect(rpc.listSites).toHaveBeenNthCalledWith(1, {
       pageSize: 200,
       pageToken: '',
-    })
+    }, { signal, timeoutMs: expect.any(Number) })
     expect(rpc.listSites).toHaveBeenNthCalledWith(2, {
       pageSize: 200,
       pageToken: '200',
-    })
+    }, { signal, timeoutMs: expect.any(Number) })
+  })
+
+  it('bounds the availability probe and forwards cancellation', async () => {
+    const { signal } = new AbortController()
+    rpc.getHostingCapabilities.mockResolvedValue({ hostingEnabled: false })
+    await expect(getHostingCapabilities(signal)).resolves.toMatchObject({ hostingEnabled: false })
+    expect(rpc.getHostingCapabilities).toHaveBeenCalledWith({}, { signal, timeoutMs: 6_000 })
+  })
+
+  it('rejects cyclic pagination instead of hanging or displaying an incomplete list', async () => {
+    for (const nextPageToken of ['a', 'b', 'a']) {
+      rpc.listSites.mockResolvedValueOnce({ sites: [], nextPageToken })
+    }
+    await expect(listAllSites()).rejects.toThrow('repeated page')
+    expect(rpc.listSites).toHaveBeenCalledTimes(3)
+  })
+
+  it('shares one deadline across pages', async () => {
+    vi.useFakeTimers()
+    try {
+      rpc.listSites.mockImplementationOnce(async () => {
+        vi.advanceTimersByTime(15_001)
+        return { sites: [], nextPageToken: 'more' }
+      })
+      await expect(listAllSites()).rejects.toThrow('timed out')
+      expect(rpc.listSites).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

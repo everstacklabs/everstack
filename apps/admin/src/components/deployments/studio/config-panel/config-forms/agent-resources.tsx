@@ -67,7 +67,7 @@ export function ModelForm({ config, onChange }: FormProps<'agentModel'>) {
     return <div className="space-y-4">
         <label className="block space-y-1.5">
             <span className={caption}>{fallback ? 'Fallback model' : 'Chat model'}</span>
-            <Input list={options} placeholder={isLoading ? 'Loading gateway models…' : 'Search or enter a model ID'} value={config.model}
+            <Input type="search" list={options} placeholder={isLoading ? 'Loading gateway models…' : 'Search or enter a model ID'} value={config.model}
                 autoComplete="off" onChange={(e) => onChange({ ...config, model: e.target.value })} />
         </label>
         <datalist id={options}>{data.map((group) => group.models.map((model) => <option key={group.provider + ':' + model} value={model}>{group.provider}</option>))}</datalist>

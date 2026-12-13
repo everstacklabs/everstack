@@ -107,6 +107,7 @@ function DeploymentsFooter({
   hasOlder,
   loadingOlder,
   onLoadOlder,
+  onVariables,
 }: {
   app: AppStatus
   shown: number
@@ -114,6 +115,7 @@ function DeploymentsFooter({
   hasOlder: boolean
   loadingOlder: boolean
   onLoadOlder: () => void
+  onVariables?: () => void
 }) {
   const state = appStatusName(app)
   const targets = app.targets ?? []
@@ -161,6 +163,12 @@ function DeploymentsFooter({
           </span>
         </>
       )}
+      {onVariables && (
+        <>
+          <Sep />
+          <button type="button" className={PHRASE} onClick={onVariables}>Variables</button>
+        </>
+      )}
       <StatusRight>
         <span>
           {shown === total ? (
@@ -194,6 +202,7 @@ export function DeploymentsList({
   onOpen,
   onRedeploy,
   onRollBack,
+  onVariables,
   newAction,
 }: {
   sandboxId: string
@@ -209,6 +218,8 @@ export function DeploymentsList({
   onRedeploy?: (release: Release) => void
   /** Starts a rollback to this release. */
   onRollBack?: (release: Release) => void
+  /** Opens the application's runtime variables. */
+  onVariables?: () => void
   /** The empty list's one action: New deployment. */
   newAction?: ReactNode
 }) {
@@ -380,6 +391,7 @@ export function DeploymentsList({
         hasOlder={!!hasOlder}
         loadingOlder={isLoadingOlder}
         onLoadOlder={loadOlder}
+        onVariables={capabilities.data?.variables ? onVariables : undefined}
       />
     </div>
   )

@@ -152,7 +152,7 @@ export const TraceSheet = memo(function TraceSheet({ trace }: TraceSheetProps) {
                         </div>
                         {view === 'waterfall' && (
                             <>
-                                <label className='flex h-7 min-w-20 flex-1 items-center gap-1.5 rounded-[7px] px-2 text-[12.5px] text-brand-main-450 transition-colors focus-within:bg-[var(--es-control-bg)] hover:bg-[var(--es-hover)]'>
+                                <label data-search-field className='flex h-7 min-w-20 flex-1 items-center gap-1.5 rounded-[7px] px-2 text-[12.5px] text-brand-main-450 transition-colors'>
                                     <Search className='size-3.5 shrink-0' aria-hidden />
                                     <input
                                         value={searchQuery}

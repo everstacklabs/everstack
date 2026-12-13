@@ -119,6 +119,11 @@ service FirecrackerAgent {
   // it, and deletes no per-tag image at all until a complete report
   // arrives. Each reporter's latest report replaces its previous one.
   rpc ReportRootfsReferences(ReportRootfsReferencesRequest) returns (Empty);
+
+  // Host-only operations for managed releases. Require verified mTLS and
+  // compare the complete VM identity before opening a guest vsock.
+  rpc InstallReleaseEnvironment(InstallReleaseEnvironmentRequest) returns (Empty);
+  rpc ReleaseLink(stream PortForwardClientMessage) returns (stream PortForwardServerMessage);
 }
 
 message Empty {}
@@ -642,6 +647,7 @@ message PortForwardClientMessage {
     PortForwardInit init = 1;
     PortForwardData data = 2;
     Empty close = 3;
+    ReleaseLinkInit release = 4;
   }
 }
 
@@ -651,4 +657,23 @@ message PortForwardServerMessage {
     PortForwardData data = 2;
     PortForwardClose close = 3;
   }
+}
+
+message ReleaseTarget {
+  string sandbox_id = 1;
+  string tenant_id = 2;
+  string owner_run_id = 3;
+  string release_id = 4;
+}
+
+message InstallReleaseEnvironmentRequest {
+  ReleaseTarget target = 1;
+  // Confidential. Empty removes the environment on release retirement.
+  bytes environment = 2;
+}
+
+message ReleaseLinkInit {
+  ReleaseTarget target = 1;
+  // Ephemeral guest-side authentication material, never a destination.
+  bytes guest_config = 2;
 }

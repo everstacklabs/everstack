@@ -56,6 +56,13 @@ type Decision struct {
 // shadow they are only recorded.
 func (d Decision) Enforcing() bool { return d.Mode == Enforce }
 
+// VerifiedFor requires a real decision for this instance. Sensitive resources
+// must also check the required permission, including in shadow mode.
+func (d Decision) VerifiedFor(instance string) bool {
+	return instance != "" && d.InstanceID == instance && d.Known && d.Allowed && !d.Unavailable &&
+		(d.Mode == Enforce || d.Mode == Shadow)
+}
+
 func (o outcome) decision(userID string) Decision {
 	d := Decision{UserID: userID, OrgID: o.scope.organizationID, InstanceID: o.scope.instanceID,
 		Mode: o.mode, Known: o.known, Allowed: o.admit, Unavailable: o.unavailable}

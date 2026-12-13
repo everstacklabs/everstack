@@ -368,8 +368,9 @@ export function TaggedSearchInput({
     return (
         <div className={cn('relative', className)}>
             <div
+                data-search-field
                 className={cn(
-                    'flex min-h-8 min-w-0 flex-wrap items-center gap-1 rounded border bg-brand-main-900/70 px-1.5 py-1 text-sm transition-colors focus-within:border-brand-main-400 light:bg-white/90',
+                    'flex min-h-8 min-w-0 flex-wrap items-center gap-1 rounded border px-1.5 py-1 text-sm transition-colors focus-within:border-brand-main-400',
                     error ? 'border-danger-border' : 'border-brand-main-600',
                 )}
                 onClick={() => inputRef.current?.focus()}
