@@ -1,11 +1,12 @@
 import { LIST_BUCKETS } from '@/components/deployments/sandbox/sandbox-model'
 import { createFileRoute, Link, redirect } from '@tanstack/react-router'
-import { ArrowLeft, BookOpen, ChartNoAxesColumn } from 'lucide-react'
+import { ArrowLeft, BookOpen, ChartNoAxesColumn, FolderCode } from 'lucide-react'
 import { useMediaQuery } from '@everstack/ui'
 import { z } from 'zod'
 import { SnapshotsTab, VolumesTab } from '@/components/deployments/sandbox'
 import { EmptyStart } from '@/components/deployments/sandbox/empty-start'
 import { SandboxesList } from '@/components/deployments/sandbox/sandboxes-list'
+import { ProjectsPage } from '@/components/deployments/sandbox/projects/projects-page'
 import { SandboxUsageTab } from '@/components/deployments/sandbox/usage-tab'
 import { useSandboxBilled } from '@/components/deployments/sandbox/use-sandbox-billed'
 import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
@@ -29,7 +30,10 @@ const SANDBOX_DOCS_URL = 'https://docs.everstack.ai/getting-started/sandboxes/ov
 const sandboxSearchSchema = z.object({
     q: z.string().optional().catch(undefined),
     show: z.enum(LIST_BUCKETS).optional().catch(undefined),
-    view: z.enum(['snapshots', 'volumes', 'usage']).optional().catch(undefined),
+    view: z.enum(['snapshots', 'volumes', 'usage', 'projects']).optional().catch(undefined),
+    project: z.string().max(80).optional().catch(undefined),
+    task: z.string().max(80).optional().catch(undefined),
+    version: z.number().int().positive().optional().catch(undefined),
     tab: z.string().optional().catch(undefined),
 })
 
@@ -44,7 +48,7 @@ export const Route = createFileRoute('/deployments/sandboxes/')({
 })
 
 function SandboxPage() {
-    const { q = '', show, view } = Route.useSearch()
+    const { q = '', show, view, project, task, version } = Route.useSearch()
     const navigate = Route.useNavigate()
     const { can } = usePermissions()
 
@@ -61,7 +65,10 @@ function SandboxPage() {
                     </Link>
                 </PageTabsTrailing>
                 <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-                    {view === 'usage' ? <SandboxUsageTab /> : view === 'snapshots' ? <SnapshotsTab /> : <VolumesTab />}
+                    {view === 'projects' ? (
+                        <ProjectsPage project={project} task={task} version={version}
+                            open={(project, task, version) => void navigate({ search: { view: 'projects', project, task, version } })} />
+                    ) : view === 'usage' ? <SandboxUsageTab /> : view === 'snapshots' ? <SnapshotsTab /> : <VolumesTab />}
                 </div>
             </div>
         )
@@ -80,6 +87,12 @@ function SandboxPage() {
                         label="Search sandboxes"
                     />
                     {!isMobile && <ToolbarDivider />}
+                    {!isMobile && (
+                        <Link to="/deployments/sandboxes" search={{ view: 'projects' }} aria-label="Coding projects" className={QUIET_BUTTON}>
+                            <FolderCode aria-hidden className="size-3.5" />
+                            <span className="max-xl:sr-only">Projects</span>
+                        </Link>
+                    )}
                     {billed && !isMobile && (
                         <Link to="/deployments/sandboxes" search={{ view: 'usage' }} aria-label="Sandbox usage" className={QUIET_BUTTON}>
                             <ChartNoAxesColumn aria-hidden className="size-3.5" />
@@ -94,6 +107,12 @@ function SandboxPage() {
                     <OverflowMenu
                         label="More"
                         actions={[
+                            ...(isMobile ? [{
+                                key: 'projects',
+                                label: 'Coding projects',
+                                icon: <FolderCode aria-hidden />,
+                                onSelect: () => void navigate({ search: { view: 'projects' } }),
+                            }] : []),
                             ...(billed && isMobile ? [{
                                 key: 'usage',
                                 label: 'Sandbox usage',

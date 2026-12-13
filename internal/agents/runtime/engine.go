@@ -42,6 +42,9 @@ type TurnHistory struct {
 // fresh = PromptTokens − CacheReadTokens − CacheWriteTokens for the
 // cost breakdown.
 type TurnResult struct {
+	// The exact route used for a single turn, for callers computing a receipt.
+	ResolvedProvider string          `json:"-"`
+	ResolvedModel    string          `json:"-"`
 	AssistantOutput  string          `json:"assistant_output"`
 	ToolCalls        json.RawMessage `json:"tool_calls"`
 	PromptTokens     int32           `json:"prompt_tokens"`
@@ -217,6 +220,8 @@ func (e *Engine) ExecuteTurn(ctx context.Context, input *TurnInput) (*TurnResult
 	}
 
 	result := &TurnResult{
+		ResolvedProvider: resolvedModel.ProviderName,
+		ResolvedModel:    req.Model,
 		PromptTokens:     int32(resp.Usage.PromptTokens),
 		CompletionTokens: int32(resp.Usage.CompletionTokens),
 		TotalTokens:      int32(resp.Usage.TotalTokens),

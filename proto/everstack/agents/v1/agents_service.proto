@@ -278,6 +278,31 @@ service AgentsService {
     option (google.api.http) = {get: "/v1/sandbox/usage"};
   }
 
+  rpc ListSandboxProjects(ListSandboxProjectsRequest) returns (ListSandboxProjectsResponse) {
+    option (google.api.http) = {get: "/v1/sandbox/projects"};
+  }
+  rpc SaveSandboxProject(SaveSandboxProjectRequest) returns (SandboxProject) {
+    option (google.api.http) = {post: "/v1/sandbox/projects" body: "*"};
+  }
+  rpc GetSandboxProject(GetSandboxProjectRequest) returns (SandboxProject) {
+    option (google.api.http) = {get: "/v1/sandbox/projects/{project_id}"};
+  }
+  rpc DeleteSandboxProject(DeleteSandboxProjectRequest) returns (DeleteSandboxProjectResponse) {
+    option (google.api.http) = {delete: "/v1/sandbox/projects/{project_id}"};
+  }
+  rpc ListSandboxCodingTasks(ListSandboxCodingTasksRequest) returns (ListSandboxCodingTasksResponse) {
+    option (google.api.http) = {get: "/v1/sandbox/projects/{project_id}/tasks"};
+  }
+  rpc StartSandboxCodingTask(StartSandboxCodingTaskRequest) returns (SandboxCodingTask) {
+    option (google.api.http) = {post: "/v1/sandbox/projects/{project_id}/tasks" body: "*"};
+  }
+  rpc GetSandboxCodingTask(GetSandboxCodingTaskRequest) returns (SandboxCodingTask) {
+    option (google.api.http) = {get: "/v1/sandbox/projects/{project_id}/tasks/{task_id}"};
+  }
+  rpc ControlSandboxCodingTask(ControlSandboxCodingTaskRequest) returns (SandboxCodingTask) {
+    option (google.api.http) = {post: "/v1/sandbox/projects/{project_id}/tasks/{task_id}/control" body: "*"};
+  }
+
   rpc ListSandboxInstances(ListSandboxInstancesRequest) returns (ListSandboxInstancesResponse) {
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
       responses: {

@@ -2959,3 +2959,114 @@ message ListSandboxUsageResponse {
   int32 estimated_count = 13;
   int32 deleted_count = 14;
 }
+
+// Version numbers are contiguous within one instance-owned project. List
+// results omit file contents. Get returns the head or the requested revision.
+message SandboxProjectFile {
+  string path = 1;
+  string content = 2;
+}
+message SandboxProject {
+  string project_id = 1;
+  string name = 2;
+  int32 head = 3;
+  int32 version = 4;
+  string digest = 5;
+  string runner = 6; // python or node
+  string test_path = 7;
+  repeated SandboxProjectFile files = 8;
+  google.protobuf.Timestamp saved_at = 9;
+}
+message ListSandboxProjectsRequest {}
+message ListSandboxProjectsResponse {
+  repeated SandboxProject projects = 1;
+}
+message GetSandboxProjectRequest {
+  string project_id = 1;
+  int32 version = 2;
+}
+message SaveSandboxProjectRequest {
+  // Omit the ID on creation. Subsequent saves require the current head.
+  string project_id = 1;
+  int32 base_version = 2;
+  string name = 3;
+  string runner = 4;
+  string test_path = 5;
+  repeated SandboxProjectFile files = 6;
+  string request_id = 7;
+}
+message DeleteSandboxProjectRequest {
+  string project_id = 1;
+  int32 head = 2;
+}
+message DeleteSandboxProjectResponse {}
+
+message SandboxCodingEvent {
+  int32 sequence = 1;
+  google.protobuf.Timestamp at = 2;
+  string kind = 3;
+  string message = 4;
+}
+message SandboxCodingAttempt {
+  int32 number = 1;
+  string outcome = 2;
+  string sandbox_id = 3;
+  int32 first_command_ms = 4;
+  int32 workload_ready_ms = 5;
+  string output = 6;
+  int32 input_tokens = 7;
+  int32 output_tokens = 8;
+  optional double model_estimate_usd = 9;
+  optional double settled_compute_usd = 10;
+  string compute_status = 11;
+  int32 compute_seconds = 12;
+  string provider = 13;
+}
+message SandboxCodingTask {
+  string project_id = 1;
+  string task_id = 2;
+  int32 base_version = 3;
+  string status = 4;
+  string model = 5;
+  string prompt = 6;
+  int32 max_attempts = 7;
+  google.protobuf.Timestamp created_at = 8;
+  google.protobuf.Timestamp finished_at = 9;
+  repeated SandboxCodingEvent events = 10;
+  repeated SandboxCodingAttempt attempts = 11;
+  string diff = 12;
+  string proposed_digest = 13;
+  int32 accepted_version = 14;
+  int32 cursor = 15;
+  bool can_steer = 16;
+}
+message ListSandboxCodingTasksRequest {
+  string project_id = 1;
+  int32 offset = 2;
+}
+message ListSandboxCodingTasksResponse {
+  // Most recent first. Summaries omit events, attempts, instructions and diffs.
+  repeated SandboxCodingTask tasks = 1;
+  bool has_more = 2;
+}
+message StartSandboxCodingTaskRequest {
+  string project_id = 1;
+  int32 base_version = 2;
+  string prompt = 3;
+  string model = 4;
+  int32 max_attempts = 5; // 1 to 3, defaults to 1
+  string request_id = 6;
+}
+message GetSandboxCodingTaskRequest {
+  string project_id = 1;
+  string task_id = 2;
+  int32 after_sequence = 3; // Replay only newer events. Receipt is always returned.
+}
+message ControlSandboxCodingTaskRequest {
+  string project_id = 1;
+  string task_id = 2;
+  string action = 3; // steer, cancel or accept
+  string message = 4; // steer only
+  string proposed_digest = 5; // required to accept the reviewed diff
+  string request_id = 6;
+}
