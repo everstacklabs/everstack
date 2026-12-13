@@ -719,6 +719,8 @@ function EnvironmentCards({
 
   const handleConfirm = async () => {
     setConfirmOpen(false)
+    const repoChanged = gitRepoUrl.trim() !== (sandbox?.gitRepoUrl ?? '')
+    const branchChanged = gitBranch.trim() !== (sandbox?.gitBranch ?? '')
     const params: Parameters<typeof updateMutation.mutateAsync>[0] =
       mode === 'existing' && linkedSessionId
         ? { id: agent.id, sandboxConfig: { linkedSessionId } }
@@ -735,10 +737,11 @@ function EnvironmentCards({
                 networkMode === 'whitelist' && parsedAllowedHosts.length > 0
                   ? parsedAllowedHosts
                   : [],
-              gitRepoUrl: gitRepoUrl.trim() || undefined,
-              gitBranch: gitBranch.trim() || undefined,
-              // 0 clears a saved installation (a typed public address). With no repository
-              // it is left out: the gateway keeps the saved repository, so it keeps its installation too.
+              // Sent only when changed: left out keeps the saved value, and an
+              // empty repository removes it with its branch and installation.
+              gitRepoUrl: repoChanged ? gitRepoUrl.trim() : undefined,
+              gitBranch: repoChanged || branchChanged ? gitBranch.trim() : undefined,
+              // 0 clears a saved installation (a typed public address).
               gitInstallationId: gitRepoUrl.trim() ? gitInstallationId : undefined,
               sshEnabled,
             },

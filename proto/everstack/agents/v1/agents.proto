@@ -109,8 +109,11 @@ message AgentSandboxConfig {
   repeated string allowed_hosts = 7;
   map<string, string> env_vars = 8;
   bool ssh_enabled = 9;
-  string git_repo_url = 10;
-  string git_branch = 11;
+  // Omit to keep the current value on update; an empty string removes the
+  // repository, together with its branch and GitHub installation.
+  optional string git_repo_url = 10;
+  // Omit to keep the current value on update; an empty string uses the default branch.
+  optional string git_branch = 11;
   // When set, links the agent to an existing sandbox instead of creating a new one.
   optional string linked_session_id = 12;
   // Tenant-owned GitHub installation. Omit to keep the current value on update; zero clears it.
