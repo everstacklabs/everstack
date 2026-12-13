@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
 import { z } from 'zod'
 import { Keyboard } from 'lucide-react'
@@ -8,18 +8,17 @@ import { SkelRows } from '@everstack/ui/rows'
 import { FeatureKey } from '@/config/features'
 import { FeatureGateBanner } from '@/components/ee/feature-gate-banner'
 import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
-import { usePermissions, useSession } from '@/hooks/auth'
+import { usePermissions } from '@/hooks/auth'
 import {
   useAnnotationQueue,
   useNextReviewItem,
   useQueueItems,
   useSkipReviewItem,
-  useSubmitAnnotation,
 } from '@/hooks/evaluations/use-annotations'
+import { useReviewEditor } from '@/hooks/evaluations/use-review-editor'
 import { useScoreConfigs } from '@/hooks/evaluations/use-score-configs'
 import {
   QueueStatus,
-  QueueItemStatus,
   type AnnotationQueue,
   type AnnotationQueueItem,
 } from '@/server/annotations'
@@ -33,12 +32,9 @@ import {
 import { ReviewSource } from '@/components/evaluations/review-source'
 import { GradeField } from '@/components/evaluations/review-grades'
 import {
-  gradeEntry,
   gradeLabel,
   previousGrades,
   shortcuts,
-  type GradeBook,
-  type GradeDraft,
 } from '@/components/evaluations/review'
 import { fieldHint } from '@/components/evaluations/definition-fields'
 import { replayMask } from '@/lib/replay-privacy'
@@ -172,57 +168,36 @@ function GradeExample({
   editable: boolean
   single: boolean
 }) {
-  const { data: session } = useSession()
   const navigate = useNavigate()
   const queueId = queue.id
-  const submit = useSubmitAnnotation()
   const skip = useSkipReviewItem()
-  const [draft, setDraft] = useState<GradeBook>(() => previousGrades(item))
-  const entries = configs.flatMap((c) => gradeEntry(c, draft[c.id]) ?? [])
-  const correction = item.status === QueueItemStatus.COMPLETED
-  const canGrade =
-    editable &&
-    (!item.assignedTo || item.assignedTo === session?.user?.user?.id)
+  const editor = useReviewEditor(item, configs, editable)
+  const { submit, draft, entries, correction, canGrade, update } = editor
   const busy = submit.isPending || skip.isPending
-  const complete =
-    canGrade && !busy && entries.length === configs.length && configs.length > 0
+  const complete = editor.complete && !skip.isPending
   const done = queue.itemsCompleted + queue.itemsSkipped
   const total = done + queue.itemsPending + queue.itemsInProgress
   const previous = item.scores.filter(
     (g) => !configs.some((c) => c.id === g.scoreConfigId) || !g.value,
   )
-  const update = (id: string, change: GradeDraft) =>
-    setDraft((d) => ({ ...d, [id]: { ...d[id], ...change } }))
   const back = () =>
     void navigate({
       to: '/evaluations/annotation-queues/$queueId',
       params: { queueId },
     })
   function save() {
-    if (!complete) return
-    submit.mutate(
-      {
-        itemId: item.id,
-        scores: entries,
-        expectedRevision: item.reviewRevision,
-      },
-      {
-        onSuccess: () => {
-          toast.success(correction ? 'Review updated' : 'Review saved')
-          if (single) back()
-        },
-        onError: (err) => toast.error(err.message),
-      },
-    )
+    if (complete) void editor.save(single ? back : undefined)
   }
-  function skipItem() {
+  async function skipItem() {
     if (!canGrade || busy || correction) return
-    skip.mutate(item.id, {
-      onSuccess: () => {
-        if (single) back()
-      },
-      onError: (err) => toast.error(err.message),
-    })
+    try {
+      await skip.mutateAsync(item.id)
+      if (single) back()
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : 'Could not skip this review',
+      )
+    }
   }
 
   useEffect(() => {

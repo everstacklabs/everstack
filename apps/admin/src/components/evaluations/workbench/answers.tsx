@@ -7,6 +7,7 @@ import { useRequestTrace } from '@/components/playground/use-run-trace'
 import { usePermissions } from '@/hooks/auth'
 import { useReviewQuality } from '@/hooks/evaluations/use-evals'
 import type { EvalRun, PlaygroundPage } from '@/server/evals'
+import { InlineReview } from './inline-review'
 import { ReviewAction } from '../eval-item-sheet'
 import { readable } from '../results'
 import { meanText, responseText, type Pair } from '../comparison'
@@ -135,6 +136,7 @@ function RowEvidence({
 }) {
   const { can } = usePermissions()
   const expected = readable(row.expectedOutput)
+  const [grading, setGrading] = useState(false)
   const ready = !!draft && row.candidateStatus === 'completed'
   const review = useReviewQuality(
     { runId: draft?.id, itemIds: [row.candidateItemId], days: 30 },
@@ -170,7 +172,17 @@ function RowEvidence({
         </p>
       ))}
       <div className="-ml-2 flex flex-wrap items-center gap-1">
+        {ready && can('resource:edit') && !grading && (
+          <button
+            type="button"
+            className={QUIET_BUTTON}
+            onClick={() => setGrading(true)}
+          >
+            Grade here
+          </button>
+        )}
         {ready &&
+          !grading &&
           (queue ? (
             <Link
               to="/evaluations/annotation-queues/$queueId/annotate"
@@ -214,6 +226,15 @@ function RowEvidence({
           </Link>
         )}
       </div>
+      {grading && ready && can('resource:edit') && (
+        <InlineReview
+          key={row.candidateItemId}
+          answerId={row.candidateItemId}
+          scorerIds={draft.scorerConfigIds}
+          linked={queue}
+          close={() => setGrading(false)}
+        />
+      )}
     </div>
   )
 }
@@ -288,7 +309,14 @@ function Answer({
           <GradeValues row={row} started={!!draft} />
         )}
       </button>
-      {open && <RowEvidence row={row} draft={draft} source={source} />}
+      {open && (
+        <RowEvidence
+          key={draft?.id ?? source.id}
+          row={row}
+          draft={draft}
+          source={source}
+        />
+      )}
     </li>
   )
 }

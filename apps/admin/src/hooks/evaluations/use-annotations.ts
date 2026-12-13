@@ -189,7 +189,7 @@ export function useDeleteQueue(): UseMutationResult<unknown, Error, string> {
 }
 
 export function useAddItemToQueue(): UseMutationResult<
-  unknown,
+  Awaited<ReturnType<typeof addItemToQueue>>,
   Error,
   Omit<AddItemToQueueParams, 'tenantId'>
 > {

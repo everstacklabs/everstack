@@ -561,7 +561,7 @@ function Bench({
                 {active && (
                   <progress
                     aria-label="Draft progress"
-                    className="h-1.5 w-16 overflow-hidden rounded-sm accent-brand-main-200"
+                    className="h-1.5 w-16 appearance-none overflow-hidden rounded-sm bg-[var(--es-press)] [&::-moz-progress-bar]:bg-brand-main-200 [&::-webkit-progress-bar]:bg-[var(--es-press)] [&::-webkit-progress-value]:bg-brand-main-200"
                     max={Math.max(1, size)}
                     value={done}
                   />

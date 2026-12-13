@@ -554,8 +554,8 @@ export function Editor({
       </Section>
       <Section title="By hand">
         <p className={muted}>
-          Open a completed answer to check its reference, see its scores or send
-          it to review.
+          Open a completed answer to grade it here or send it to a reviewer.
+          Grades also appear in Review.
         </p>
       </Section>
     </div>
