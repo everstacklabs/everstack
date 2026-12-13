@@ -69,6 +69,8 @@ export function AddWorkspaceMemberDialog({ open, onOpenChange, workspaceId, onIn
   }
 
   const busy = addMutation.isPending
+  // Nobody left to add: the dialog only points to Invite.
+  const nobody = available.isSuccess && members.length === 0
 
   return (
     <Dialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
@@ -154,17 +156,21 @@ export function AddWorkspaceMemberDialog({ open, onOpenChange, workspaceId, onIn
             )}
           </DialogField>
 
-          <DialogField label="Role on this instance">
-            <RolePicker options={INSTANCE_ROLES} value={role} onChange={setRole} disabled={busy} />
-          </DialogField>
+          {!nobody && (
+            <DialogField label="Role on this instance">
+              <RolePicker options={INSTANCE_ROLES} value={role} onChange={setRole} disabled={busy} />
+            </DialogField>
+          )}
 
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
-              Cancel
+              {nobody ? 'Close' : 'Cancel'}
             </Button>
-            <Button type="submit" disabled={busy || !chosen}>
-              {busy ? 'Adding...' : chosen ? 'Add to instance' : 'Choose a person'}
-            </Button>
+            {!nobody && (
+              <Button type="submit" disabled={busy || !chosen}>
+                {busy ? 'Adding...' : chosen ? 'Add to instance' : 'Choose a person'}
+              </Button>
+            )}
           </DialogFooter>
         </form>
       </DialogContent>

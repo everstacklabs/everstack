@@ -80,8 +80,7 @@ export function AccountSettingsPage() {
         <div className="flex min-h-12 items-center gap-3 px-4 py-2 es-rule-b">
           <RuleIcon icon="lucide:log-out" />
           <div className="min-w-0 flex-1">
-            <span className="block text-sm text-brand-main-50">Sign out</span>
-            <span className="block text-xs text-brand-main-400">Ends your session in this browser.</span>
+            <span className="block text-sm text-brand-main-50">Signed in on this browser</span>
           </div>
           <Button variant="outline" className="h-7 shrink-0" onClick={() => signOutMutation.mutate()} disabled={signOutMutation.isPending}>
             <Iconify.Icon icon="lucide:log-out" className="size-3.5" />
