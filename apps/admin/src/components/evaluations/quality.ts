@@ -40,7 +40,8 @@ export function datasetIssue(m: DatasetMeasure) {
   if (
     m.failed ||
     m.total === 0 ||
-    (m.minimum !== undefined && (m.scored < m.total || m.mean === undefined))
+    m.scored !== m.total ||
+    (m.minimum !== undefined && m.mean === undefined)
   )
     return 'incomplete'
   if (m.verdict === 'regression') return 'regression'

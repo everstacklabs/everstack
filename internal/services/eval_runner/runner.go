@@ -805,8 +805,8 @@ func (r *Runner) runModelEval(ctx context.Context, run evalRunRow, item pendingI
 	// Ensure non-streaming so we get a single JSON response
 	reqPayload["stream"] = false
 
-	if cfg != nil {
-		mergeEvalConfig(reqPayload, cfg)
+	for key, value := range modelOptions(cfg) {
+		reqPayload[key] = value
 	}
 
 	// Every run on this dataset shares one session in Observability.
@@ -920,21 +920,6 @@ func parseEvalConfig(raw []byte) map[string]interface{} {
 		return nil
 	}
 	return out
-}
-
-func mergeEvalConfig(dst map[string]interface{}, cfg map[string]interface{}) {
-	for k, v := range cfg {
-		// Skip keys that are not gateway chat-completion params: the model is
-		// applied separately, and prompt_messages/templating/messages are
-		// prompt-template inputs consumed by renderPromptTemplate above.
-		switch k {
-		case "model", "prompt_messages", "templating", "messages", "dataset_version_id", "prompt_version_id", "prompt_version", "prompt_name", "prompt_id", "retrieval", "playground":
-			continue
-		}
-		if _, exists := dst[k]; !exists {
-			dst[k] = v
-		}
-	}
 }
 
 // extractPromptMessages returns the eval config's prompt template messages, or

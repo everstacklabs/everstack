@@ -42,6 +42,11 @@ WITH latest AS (
         r.id,scorer.id AS scorer_id
     FROM eval_runs r CROSS JOIN LATERAL unnest(r.scorer_config_ids) scorer(id)
     WHERE r.tenant_id=$1 AND r.run_trigger<>'playground' AND ($2='' OR r.schedule_id=$2)
+      -- Keep retired definitions in run history, out of the current inbox.
+      AND (r.schedule_id IS NULL OR EXISTS (
+          SELECT 1 FROM eval_schedules e WHERE e.tenant_id=r.tenant_id
+              AND e.id=r.schedule_id AND e.dataset_id=r.dataset_id
+              AND scorer.id=ANY(e.scorer_config_ids)))
     ORDER BY r.schedule_id,r.dataset_id,CASE WHEN r.schedule_id IS NULL THEN r.eval_target_id END,
         scorer.id,r.created_at DESC,r.id DESC
 )
@@ -57,13 +62,13 @@ SELECT l.scorer_id,COALESCE(r.schedule_id,'') AS evaluation_id,r.id AS run_id,r.
        COALESCE((pair.v->>'worse')::integer,0) AS worse,
        COALESCE(pair.v->>'verdict',CASE WHEN pair.v->>'regressed'='true' THEN 'regression' ELSE '' END) AS verdict
 FROM latest l JOIN eval_runs r ON r.tenant_id=$1 AND r.id=l.id
-    JOIN datasets d ON d.tenant_id=$1 AND d.id=r.dataset_id
+    JOIN datasets d ON d.tenant_id=$1 AND d.id=r.dataset_id AND d.archived_at IS NULL
     JOIN score_configs c ON c.tenant_id=$1 AND c.id=l.scorer_id AND NOT c.is_archived
     LEFT JOIN eval_runs b ON b.tenant_id=$1 AND b.id=r.baseline_run_id AND b.id<>r.id AND NOT r.is_baseline
-    LEFT JOIN LATERAL (SELECT v->>'name' AS name FROM jsonb_array_elements(r.scorer_snapshot) v WHERE v->>'id'=l.scorer_id LIMIT 1) frozen ON TRUE
+    LEFT JOIN LATERAL (SELECT v->>'name' AS name FROM jsonb_array_elements(CASE WHEN jsonb_typeof(r.scorer_snapshot)='array' THEN r.scorer_snapshot END) v WHERE v->>'id'=l.scorer_id LIMIT 1) frozen ON TRUE
     LEFT JOIN LATERAL (SELECT summary_item AS v FROM jsonb_array_elements(CASE WHEN jsonb_typeof(r.score_summary->'scores')='array' THEN r.score_summary->'scores' END) summary_item
         WHERE summary_item->>'name'=COALESCE(frozen.name,c.name) LIMIT 1) summary ON TRUE
-    LEFT JOIN LATERAL (SELECT gate_item AS v FROM jsonb_array_elements(r.pass_gates) gate_item WHERE gate_item->>'scorer_config_id'=l.scorer_id LIMIT 1) gate ON TRUE
+    LEFT JOIN LATERAL (SELECT gate_item AS v FROM jsonb_array_elements(CASE WHEN jsonb_typeof(r.pass_gates)='array' THEN r.pass_gates END) gate_item WHERE gate_item->>'scorer_config_id'=l.scorer_id LIMIT 1) gate ON TRUE
     LEFT JOIN LATERAL (SELECT pair_item AS v FROM jsonb_array_elements(CASE WHEN jsonb_typeof(r.regression_result->'scores')='array' THEN r.regression_result->'scores' END) pair_item
         WHERE b.id IS NOT NULL AND (pair_item->>'scorer_id'=l.scorer_id OR (pair_item->>'scorer_id' IS NULL AND pair_item->>'score_name'=COALESCE(frozen.name,c.name))) LIMIT 1) pair ON TRUE
 ORDER BY r.created_at DESC,r.id DESC,l.scorer_id`, tenant, evaluation)

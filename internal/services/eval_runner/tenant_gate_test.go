@@ -10,6 +10,8 @@ import (
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/jmoiron/sqlx"
 	"github.com/lib/pq"
+
+	"github.com/everstacklabs/everstack/internal/database/migrations/migratedpg"
 )
 
 func pausedGate(paused ...string) func(context.Context, string) bool {
@@ -212,5 +214,39 @@ func TestPausedTenantRunDeferredPG(t *testing.T) {
 	}
 	if len(claims) != 1 || claims[0].ID != run.ID {
 		t.Fatalf("resumed run not claimable: %v", claims)
+	}
+}
+
+// The first poll runs synchronously in the worker goroutine, before any
+// post-start configuration by the gateway can be relied on.
+func TestPGSchedulerChecksPolicyOnStartup(t *testing.T) {
+	db := migratedpg.New(t, "eval_scheduler_start")
+	db.MustExec(`INSERT INTO datasets (id,tenant_id,name) VALUES ('d','paused','Cities');
+	INSERT INTO eval_schedules (id,tenant_id,name,dataset_id,eval_target_type,eval_target_id,cron_expression,next_run_at)
+		VALUES ('due','paused','Daily','d','model','sample','0 0 * * *',now()-interval '1 hour')`)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	launched := make(chan struct{}, 1)
+	StartScheduler(ctx, db, func(context.Context, string, string, string, int32) error {
+		launched <- struct{}{}
+		return nil
+	}, pausedGate("paused"))
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-launched:
+			t.Fatal("startup dispatched work for a paused tenant")
+		case <-ctx.Done():
+			t.Fatal("did not advance paused schedule on startup")
+		case <-tick.C:
+			var skipped bool
+			if err := db.GetContext(ctx, &skipped, `SELECT next_run_at>now() AND last_run_at IS NULL FROM eval_schedules WHERE id='due'`); err != nil {
+				t.Fatal(err)
+			}
+			if skipped {
+				return
+			}
+		}
 	}
 }

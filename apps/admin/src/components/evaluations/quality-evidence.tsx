@@ -339,7 +339,9 @@ function ReviewResult({ m }: { m: ReviewMeasure }) {
           <span className={number}>
             {m.agreed} of {m.comparable}
           </span>
-          <span className={muted}>agree with the scorer</span>
+          <span className={muted}>
+            {m.agreed === 1 ? 'agrees' : 'agree'} with the scorer
+          </span>
         </div>
       ) : (
         <div className={stat}>

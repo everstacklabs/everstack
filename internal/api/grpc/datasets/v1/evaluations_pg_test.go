@@ -395,8 +395,16 @@ func TestPGSavedEvaluationLifecycle(t *testing.T) {
 	if _, err := s.RetryEvalRun(ctx, connect.NewRequest(&pb.RetryEvalRunRequest{Id: replay.Id, RetryAll: true})); connect.CodeOf(err) != connect.CodeFailedPrecondition {
 		t.Fatalf("source can be changed: %v", err)
 	}
+	db.MustExec(`UPDATE eval_schedules SET scorer_config_ids='{}' WHERE id=$1`, e.Id)
+	if q, err := eval.DatasetQuality(ctx, db, tenant, ""); err != nil || len(q) != 0 {
+		t.Fatalf("removed scorer still in current quality: %v %v", q, err)
+	}
+	db.MustExec(`UPDATE eval_schedules SET scorer_config_ids=ARRAY[$2::text] WHERE id=$1`, e.Id, scorer.ID)
 	if _, err := s.DeleteEvaluation(ctx, connect.NewRequest(&pb.DeleteEvaluationRequest{Id: e.Id})); err != nil {
 		t.Fatal(err)
+	}
+	if q, err := eval.DatasetQuality(ctx, db, tenant, ""); err != nil || len(q) != 0 {
+		t.Fatalf("deleted definition still in current quality: %v %v", q, err)
 	}
 	if _, err := s.GetEvaluation(ctx, get); connect.CodeOf(err) != connect.CodeNotFound {
 		t.Fatalf("deleted evaluation: %v", err)

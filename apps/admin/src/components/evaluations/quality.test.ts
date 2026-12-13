@@ -103,6 +103,10 @@ describe('Quality overview', () => {
     const result = { ...measure('m'), minimum: 0.5, mean: 0 }
     expect(datasetIssue(result)).toBe('minimum')
     expect(datasetIssue({ ...result, scored: 9 })).toBe('incomplete')
+    expect(datasetIssue({ ...measure('m'), scored: 9 })).toBe('incomplete')
+    expect(
+      datasetIssue({ ...measure('labels'), mean: undefined }),
+    ).toBeUndefined()
     expect(datasetIssue({ ...result, minimum: 0 })).toBeUndefined()
     expect(datasetIssue({ ...result, minimum: 0, verdict: 'regression' })).toBe(
       'regression',

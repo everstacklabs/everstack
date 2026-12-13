@@ -91,8 +91,11 @@ func ValidateDefinition(ctx context.Context, db *sqlx.DB, rec *EvalScheduleRecor
 	if rec.EvalTargetID == "" || len(rec.EvalTargetID) > 255 {
 		return invalidEvaluation("choose a model")
 	}
-	if _, hasPrompt := config["prompt_messages"]; hasPrompt && len(extractPromptMessages(config)) == 0 {
-		return invalidEvaluation("the prompt needs at least one message")
+	if len(rec.EvalConfig) > 0 && config == nil {
+		return invalidEvaluation("evaluation settings must be an object")
+	}
+	if err := validateModelConfig(config); err != nil {
+		return err
 	}
 	var exists, hasItems bool
 	version := datasetVersionIDFromEvalConfig(rec.EvalConfig)
