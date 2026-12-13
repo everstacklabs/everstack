@@ -86,6 +86,7 @@ func TestRecorderLines(t *testing.T) {
 		Lines: []OutputLine{
 			{At: at, Stream: StreamStdout, Text: "listening on :3000\n"},
 			{At: at.Add(time.Millisecond), Stream: StreamStderr, Text: "token=supersecretvalue123"},
+			{At: at.Add(2 * time.Millisecond), Stream: "bogus", Text: "-----BEGIN " + "PRIVATE KEY-----"},
 			{At: at.Add(3 * time.Millisecond), Stream: StreamStdout, Text: "over the line cap"},
 		},
 	})
