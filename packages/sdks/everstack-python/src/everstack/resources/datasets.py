@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any, Dict
+from urllib.parse import quote
 
 from .._transport import Transport, AsyncTransport
 
@@ -15,9 +16,7 @@ class _Items:
         return self._t.request("POST", f"/v1/datasets/{dataset_id}/items", json_body=kwargs)
 
     def create_batch(self, dataset_id: str, **kwargs: Any) -> Dict[str, Any]:
-        return self._t.request(
-            "POST", f"/v1/datasets/{dataset_id}/items/batch", json_body=kwargs
-        )
+        return self._t.request("POST", f"/v1/datasets/{dataset_id}/items/batch", json_body=kwargs)
 
     def get(self, item_id: str) -> Dict[str, Any]:
         return self._t.request("GET", f"/v1/datasets/items/{item_id}")
@@ -78,6 +77,36 @@ class Datasets:
     def delete(self, dataset_id: str) -> Dict[str, Any]:
         return self._t.request("DELETE", f"/v1/datasets/{dataset_id}")
 
+    def create_version(self, dataset_id: str, **kwargs: Any) -> Dict[str, Any]:
+        """Snapshot the current dataset."""
+        return self._t.request(
+            "POST", f"/v1/datasets/{quote(dataset_id, safe='')}/versions", json_body=kwargs
+        )
+
+    def list_versions(self, dataset_id: str, **kwargs: Any) -> Dict[str, Any]:
+        """List saved versions for a dataset."""
+        return self._t.request(
+            "GET", f"/v1/datasets/{quote(dataset_id, safe='')}/versions", params=kwargs
+        )
+
+    def get_version(self, version_id: str) -> Dict[str, Any]:
+        """Fetch a saved dataset version."""
+        return self._t.request("GET", f"/v1/datasets/versions/{quote(version_id, safe='')}")
+
+    def generate_items(self, dataset_id: str, **kwargs: Any) -> Dict[str, Any]:
+        """Generate and add examples with a configured model."""
+        return self._t.request(
+            "POST", f"/v1/datasets/{quote(dataset_id, safe='')}/items/generate", json_body=kwargs
+        )
+
+    def generate_safety_cases(self, dataset_id: str, **kwargs: Any) -> Dict[str, Any]:
+        """Add built-in safety cases to a dataset."""
+        return self._t.request(
+            "POST",
+            f"/v1/datasets/{quote(dataset_id, safe='')}/items/generate-redteam",
+            json_body=kwargs,
+        )
+
     def list_builtin_metrics(self) -> Dict[str, Any]:
         return self._t.request("GET", "/v1/builtin-metrics")
 
@@ -103,10 +132,38 @@ class AsyncDatasets:
     async def delete(self, dataset_id: str) -> Dict[str, Any]:
         return await self._t.request("DELETE", f"/v1/datasets/{dataset_id}")
 
-    async def create_item(self, dataset_id: str, **kwargs: Any) -> Dict[str, Any]:
+    async def create_version(self, dataset_id: str, **kwargs: Any) -> Dict[str, Any]:
+        """Snapshot the current dataset."""
         return await self._t.request(
-            "POST", f"/v1/datasets/{dataset_id}/items", json_body=kwargs
+            "POST", f"/v1/datasets/{quote(dataset_id, safe='')}/versions", json_body=kwargs
         )
+
+    async def list_versions(self, dataset_id: str, **kwargs: Any) -> Dict[str, Any]:
+        """List saved versions for a dataset."""
+        return await self._t.request(
+            "GET", f"/v1/datasets/{quote(dataset_id, safe='')}/versions", params=kwargs
+        )
+
+    async def get_version(self, version_id: str) -> Dict[str, Any]:
+        """Fetch a saved dataset version."""
+        return await self._t.request("GET", f"/v1/datasets/versions/{quote(version_id, safe='')}")
+
+    async def generate_items(self, dataset_id: str, **kwargs: Any) -> Dict[str, Any]:
+        """Generate and add examples with a configured model."""
+        return await self._t.request(
+            "POST", f"/v1/datasets/{quote(dataset_id, safe='')}/items/generate", json_body=kwargs
+        )
+
+    async def generate_safety_cases(self, dataset_id: str, **kwargs: Any) -> Dict[str, Any]:
+        """Add built-in safety cases to a dataset."""
+        return await self._t.request(
+            "POST",
+            f"/v1/datasets/{quote(dataset_id, safe='')}/items/generate-redteam",
+            json_body=kwargs,
+        )
+
+    async def create_item(self, dataset_id: str, **kwargs: Any) -> Dict[str, Any]:
+        return await self._t.request("POST", f"/v1/datasets/{dataset_id}/items", json_body=kwargs)
 
     async def create_item_batch(self, dataset_id: str, **kwargs: Any) -> Dict[str, Any]:
         return await self._t.request(

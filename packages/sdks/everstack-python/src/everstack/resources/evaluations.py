@@ -18,6 +18,8 @@ def _sampling_rule_body(
     lookback_seconds: int | None = None,
     interval_seconds: int | None = None,
     enabled: bool | None = None,
+    evaluation_id: str | None = None,
+    expected_revision: int | None = None,
 ) -> dict[str, Any]:
     body = {
         "name": name,
@@ -28,6 +30,8 @@ def _sampling_rule_body(
         "lookback_seconds": lookback_seconds,
         "interval_seconds": interval_seconds,
         "enabled": enabled,
+        "evaluation_id": evaluation_id,
+        "expected_revision": expected_revision,
     }
     return {key: value for key, value in body.items() if value is not None}
 
@@ -64,9 +68,7 @@ class _Runs:
         return self._t.request("POST", "/v1/eval-runs/compare", json_body=kwargs)
 
     def set_baseline(self, eval_run_id: str, **kwargs: Any) -> Dict[str, Any]:
-        return self._t.request(
-            "POST", f"/v1/eval-runs/{eval_run_id}/baseline", json_body=kwargs
-        )
+        return self._t.request("POST", f"/v1/eval-runs/{eval_run_id}/baseline", json_body=kwargs)
 
 
 class _Schedules:
@@ -83,9 +85,7 @@ class _Schedules:
         return self._t.request("GET", "/v1/eval-schedules", params=kwargs)
 
     def update(self, schedule_id: str, **kwargs: Any) -> Dict[str, Any]:
-        return self._t.request(
-            "PATCH", f"/v1/eval-schedules/{schedule_id}", json_body=kwargs
-        )
+        return self._t.request("PATCH", f"/v1/eval-schedules/{schedule_id}", json_body=kwargs)
 
     def delete(self, schedule_id: str) -> Dict[str, Any]:
         return self._t.request("DELETE", f"/v1/eval-schedules/{schedule_id}")
@@ -106,6 +106,7 @@ class _SamplingRules:
         lookback_seconds: int | None = None,
         interval_seconds: int | None = None,
         enabled: bool | None = None,
+        evaluation_id: str | None = None,
     ) -> dict[str, Any]:
         body = _sampling_rule_body(
             name=name,
@@ -116,6 +117,7 @@ class _SamplingRules:
             lookback_seconds=lookback_seconds,
             interval_seconds=interval_seconds,
             enabled=enabled,
+            evaluation_id=evaluation_id,
         )
         response = cast(
             dict[str, Any],
@@ -126,9 +128,7 @@ class _SamplingRules:
     def get(self, rule_id: str) -> dict[str, Any]:
         response = cast(
             dict[str, Any],
-            self._t.request(
-                "GET", f"/v1/sampling-eval-rules/{quote(rule_id, safe='')}"
-            ),
+            self._t.request("GET", f"/v1/sampling-eval-rules/{quote(rule_id, safe='')}"),
         )
         return cast(dict[str, Any], response["rule"])
 
@@ -144,6 +144,8 @@ class _SamplingRules:
         lookback_seconds: int | None = None,
         interval_seconds: int | None = None,
         enabled: bool | None = None,
+        evaluation_id: str | None = None,
+        expected_revision: int | None = None,
     ) -> dict[str, Any]:
         body = _sampling_rule_body(
             name=name,
@@ -154,6 +156,8 @@ class _SamplingRules:
             lookback_seconds=lookback_seconds,
             interval_seconds=interval_seconds,
             enabled=enabled,
+            evaluation_id=evaluation_id,
+            expected_revision=expected_revision,
         )
         response = cast(
             dict[str, Any],
@@ -168,20 +172,20 @@ class _SamplingRules:
     def delete(self, rule_id: str) -> dict[str, Any]:
         return cast(
             dict[str, Any],
-            self._t.request(
-                "DELETE", f"/v1/sampling-eval-rules/{quote(rule_id, safe='')}"
-            ),
+            self._t.request("DELETE", f"/v1/sampling-eval-rules/{quote(rule_id, safe='')}"),
         )
 
     def list(
         self,
         *,
         enabled_only: bool | None = None,
+        evaluation_id: str | None = None,
         limit: int | None = None,
         offset: int | None = None,
     ) -> dict[str, Any]:
         body = {
             "enabled_only": enabled_only,
+            "evaluation_id": evaluation_id,
             "limit": limit,
             "offset": offset,
         }
@@ -215,6 +219,71 @@ class Evaluations:
         self.schedules = _Schedules(transport)
         self.sampling_rules = _SamplingRules(transport)
 
+    def save(self, evaluation: dict[str, Any]) -> Dict[str, Any]:
+        """Save a versioned evaluation with its dataset, target, scorers and gates."""
+        return self._t.request("POST", "/v1/evaluations", json_body={"evaluation": evaluation})
+
+    def get(self, evaluation_id: str) -> Dict[str, Any]:
+        """Fetch an evaluation and its recent runs."""
+        return self._t.request("GET", f"/v1/evaluations/{quote(evaluation_id, safe='')}")
+
+    def list(self, **kwargs: Any) -> Dict[str, Any]:
+        """List saved evaluations."""
+        return self._t.request("GET", "/v1/evaluations", params=kwargs)
+
+    def delete(self, evaluation_id: str) -> Dict[str, Any]:
+        """Remove a saved definition while keeping run history."""
+        return self._t.request("DELETE", f"/v1/evaluations/{quote(evaluation_id, safe='')}")
+
+    def start_check(self, evaluation_id: str, *, name: str = "") -> Dict[str, Any]:
+        """Launch a saved CI check with its pinned baseline and pass criteria."""
+        return self._t.request(
+            "POST",
+            f"/v1/evaluations/{quote(evaluation_id, safe='')}/checks",
+            json_body={"name": name},
+        )
+
+    def get_check(self, evaluation_id: str, run_id: str) -> Dict[str, Any]:
+        """Read an aggregate CI result without prompts, individual answers or traces."""
+        return self._t.request(
+            "GET",
+            f"/v1/evaluations/{quote(evaluation_id, safe='')}/checks/{quote(run_id, safe='')}",
+        )
+
+    def comparison_rows(self, comparison_id: str, **kwargs: Any) -> Dict[str, Any]:
+        """Page through matched answers for a persisted comparison."""
+        return self._t.request(
+            "GET", f"/v1/comparisons/{quote(comparison_id, safe='')}/rows", params=kwargs
+        )
+
+    def playground_page(self, **kwargs: Any) -> Dict[str, Any]:
+        """Preview an example selection or inspect a draft run."""
+        return self._t.request("POST", "/v1/evaluations/playground/rows", json_body=kwargs)
+
+    def dataset_quality(self, **kwargs: Any) -> Dict[str, Any]:
+        """Read dataset evidence for the quality view."""
+        return self._t.request("POST", "/v1/evaluations/quality/datasets", json_body=kwargs)
+
+    def traffic_quality(self, **kwargs: Any) -> Dict[str, Any]:
+        """Read traffic evidence for the quality view."""
+        return self._t.request("POST", "/v1/evaluations/quality/traffic", json_body=kwargs)
+
+    def review_quality(self, **kwargs: Any) -> Dict[str, Any]:
+        """Read review evidence for the quality view."""
+        return self._t.request("POST", "/v1/evaluations/quality/reviews", json_body=kwargs)
+
+    def run_scores(self, **kwargs: Any) -> Dict[str, Any]:
+        """List run scores for a measure."""
+        return self._t.request("POST", "/v1/evaluation-scores/runs", json_body=kwargs)
+
+    def traffic_scores(self, **kwargs: Any) -> Dict[str, Any]:
+        """List traffic scores for a measure."""
+        return self._t.request("POST", "/v1/evaluation-scores/traffic", json_body=kwargs)
+
+    def review_scores(self, **kwargs: Any) -> Dict[str, Any]:
+        """List review scores for a measure."""
+        return self._t.request("POST", "/v1/evaluation-scores/reviews", json_body=kwargs)
+
     def score(
         self,
         *,
@@ -223,6 +292,7 @@ class Evaluations:
         expected_output: Any = None,
         metadata: Any = None,
         scorer_config_ids: Any = None,
+        draft: dict[str, Any] | None = None,
     ) -> Dict[str, Any]:
         """Synchronously score an output against one or more score configs
         (POST /v1/score-output). Powers the pytest-native ``everstack.evals``
@@ -233,6 +303,7 @@ class Evaluations:
             "expectedOutput": expected_output,
             "metadata": metadata,
             "scorerConfigIds": scorer_config_ids or [],
+            "draft": draft,
         }
         body = {k: v for k, v in body.items() if v is not None}
         return self._t.request("POST", "/v1/score-output", json_body=body)
@@ -267,6 +338,7 @@ class _AsyncSamplingRules:
         lookback_seconds: int | None = None,
         interval_seconds: int | None = None,
         enabled: bool | None = None,
+        evaluation_id: str | None = None,
     ) -> dict[str, Any]:
         body = _sampling_rule_body(
             name=name,
@@ -277,6 +349,7 @@ class _AsyncSamplingRules:
             lookback_seconds=lookback_seconds,
             interval_seconds=interval_seconds,
             enabled=enabled,
+            evaluation_id=evaluation_id,
         )
         response = cast(
             dict[str, Any],
@@ -287,9 +360,7 @@ class _AsyncSamplingRules:
     async def get(self, rule_id: str) -> dict[str, Any]:
         response = cast(
             dict[str, Any],
-            await self._t.request(
-                "GET", f"/v1/sampling-eval-rules/{quote(rule_id, safe='')}"
-            ),
+            await self._t.request("GET", f"/v1/sampling-eval-rules/{quote(rule_id, safe='')}"),
         )
         return cast(dict[str, Any], response["rule"])
 
@@ -305,6 +376,8 @@ class _AsyncSamplingRules:
         lookback_seconds: int | None = None,
         interval_seconds: int | None = None,
         enabled: bool | None = None,
+        evaluation_id: str | None = None,
+        expected_revision: int | None = None,
     ) -> dict[str, Any]:
         body = _sampling_rule_body(
             name=name,
@@ -315,6 +388,8 @@ class _AsyncSamplingRules:
             lookback_seconds=lookback_seconds,
             interval_seconds=interval_seconds,
             enabled=enabled,
+            evaluation_id=evaluation_id,
+            expected_revision=expected_revision,
         )
         response = cast(
             dict[str, Any],
@@ -329,29 +404,27 @@ class _AsyncSamplingRules:
     async def delete(self, rule_id: str) -> dict[str, Any]:
         return cast(
             dict[str, Any],
-            await self._t.request(
-                "DELETE", f"/v1/sampling-eval-rules/{quote(rule_id, safe='')}"
-            ),
+            await self._t.request("DELETE", f"/v1/sampling-eval-rules/{quote(rule_id, safe='')}"),
         )
 
     async def list(
         self,
         *,
         enabled_only: bool | None = None,
+        evaluation_id: str | None = None,
         limit: int | None = None,
         offset: int | None = None,
     ) -> dict[str, Any]:
         body = {
             "enabled_only": enabled_only,
+            "evaluation_id": evaluation_id,
             "limit": limit,
             "offset": offset,
         }
         body = {key: value for key, value in body.items() if value is not None}
         return cast(
             dict[str, Any],
-            await self._t.request(
-                "POST", "/v1/sampling-eval-rules/list", json_body=body
-            ),
+            await self._t.request("POST", "/v1/sampling-eval-rules/list", json_body=body),
         )
 
     async def run_now(self, rule_id: str) -> dict[str, Any]:
@@ -373,6 +446,77 @@ class AsyncEvaluations:
     def __init__(self, transport: AsyncTransport) -> None:
         self._t = transport
         self.sampling_rules = _AsyncSamplingRules(transport)
+
+    async def save(self, evaluation: dict[str, Any]) -> Dict[str, Any]:
+        """Save a versioned evaluation with its dataset, target, scorers and gates."""
+        return await self._t.request(
+            "POST", "/v1/evaluations", json_body={"evaluation": evaluation}
+        )
+
+    async def get(self, evaluation_id: str) -> Dict[str, Any]:
+        """Fetch an evaluation and its recent runs."""
+        return await self._t.request("GET", f"/v1/evaluations/{quote(evaluation_id, safe='')}")
+
+    async def list(self, **kwargs: Any) -> Dict[str, Any]:
+        """List saved evaluations."""
+        return await self._t.request("GET", "/v1/evaluations", params=kwargs)
+
+    async def delete(self, evaluation_id: str) -> Dict[str, Any]:
+        """Remove a saved definition while keeping run history."""
+        return await self._t.request("DELETE", f"/v1/evaluations/{quote(evaluation_id, safe='')}")
+
+    async def start_check(self, evaluation_id: str, *, name: str = "") -> Dict[str, Any]:
+        """Launch a saved CI check with its pinned baseline and pass criteria."""
+        return await self._t.request(
+            "POST",
+            f"/v1/evaluations/{quote(evaluation_id, safe='')}/checks",
+            json_body={"name": name},
+        )
+
+    async def get_check(self, evaluation_id: str, run_id: str) -> Dict[str, Any]:
+        """Read an aggregate CI result without prompts, individual answers or traces."""
+        return await self._t.request(
+            "GET",
+            f"/v1/evaluations/{quote(evaluation_id, safe='')}/checks/{quote(run_id, safe='')}",
+        )
+
+    async def comparison_rows(self, comparison_id: str, **kwargs: Any) -> Dict[str, Any]:
+        """Page through matched answers for a persisted comparison."""
+        return await self._t.request(
+            "GET", f"/v1/comparisons/{quote(comparison_id, safe='')}/rows", params=kwargs
+        )
+
+    async def playground_page(self, **kwargs: Any) -> Dict[str, Any]:
+        """Preview an example selection or inspect a draft run."""
+        return await self._t.request("POST", "/v1/evaluations/playground/rows", json_body=kwargs)
+
+    async def dataset_quality(self, **kwargs: Any) -> Dict[str, Any]:
+        """Read dataset evidence for the quality view."""
+        return await self._t.request("POST", "/v1/evaluations/quality/datasets", json_body=kwargs)
+
+    async def traffic_quality(self, **kwargs: Any) -> Dict[str, Any]:
+        """Read traffic evidence for the quality view."""
+        return await self._t.request("POST", "/v1/evaluations/quality/traffic", json_body=kwargs)
+
+    async def review_quality(self, **kwargs: Any) -> Dict[str, Any]:
+        """Read review evidence for the quality view."""
+        return await self._t.request("POST", "/v1/evaluations/quality/reviews", json_body=kwargs)
+
+    async def run_scores(self, **kwargs: Any) -> Dict[str, Any]:
+        """List run scores for a measure."""
+        return await self._t.request("POST", "/v1/evaluation-scores/runs", json_body=kwargs)
+
+    async def traffic_scores(self, **kwargs: Any) -> Dict[str, Any]:
+        """List traffic scores for a measure."""
+        return await self._t.request("POST", "/v1/evaluation-scores/traffic", json_body=kwargs)
+
+    async def review_scores(self, **kwargs: Any) -> Dict[str, Any]:
+        """List review scores for a measure."""
+        return await self._t.request("POST", "/v1/evaluation-scores/reviews", json_body=kwargs)
+
+    async def score(self, **kwargs: Any) -> Dict[str, Any]:
+        """Score an answer against saved scorers or test a draft scorer."""
+        return await self._t.request("POST", "/v1/score-output", json_body=kwargs)
 
     async def create_run(self, **kwargs: Any) -> Dict[str, Any]:
         return await self._t.request("POST", "/v1/eval-runs", json_body=kwargs)

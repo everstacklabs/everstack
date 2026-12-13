@@ -195,6 +195,41 @@ export class Datasets {
     return this._call("deleteDatasetItem", request, options);
   }
 
+  createVersion(
+    request: DatasetMethodInput<"createDatasetVersion">,
+    options?: DatasetMethodOptions<"createDatasetVersion">,
+  ): Promise<DatasetMethodOutput<"createDatasetVersion">> {
+    return this._call("createDatasetVersion", request, options);
+  }
+
+  listVersions(
+    request: DatasetMethodInput<"listDatasetVersions">,
+    options?: DatasetMethodOptions<"listDatasetVersions">,
+  ): Promise<DatasetMethodOutput<"listDatasetVersions">> {
+    return this._call("listDatasetVersions", request, options);
+  }
+
+  getVersion(
+    request: DatasetMethodInput<"getDatasetVersion">,
+    options?: DatasetMethodOptions<"getDatasetVersion">,
+  ): Promise<DatasetMethodOutput<"getDatasetVersion">> {
+    return this._call("getDatasetVersion", request, options);
+  }
+
+  generateItems(
+    request: DatasetMethodInput<"generateDatasetItems">,
+    options?: DatasetMethodOptions<"generateDatasetItems">,
+  ): Promise<DatasetMethodOutput<"generateDatasetItems">> {
+    return this._call("generateDatasetItems", request, options);
+  }
+
+  generateSafetyCases(
+    request: DatasetMethodInput<"generateRedTeamDataset">,
+    options?: DatasetMethodOptions<"generateRedTeamDataset">,
+  ): Promise<DatasetMethodOutput<"generateRedTeamDataset">> {
+    return this._call("generateRedTeamDataset", request, options);
+  }
+
   // Score configs and builtin metrics
   createScoreConfig(
     request: DatasetMethodInput<"createScoreConfig">,
@@ -358,6 +393,112 @@ export class Evaluations {
     } catch (error) {
       throw fromConnectError(error);
     }
+  }
+
+  // Saved evaluations, CI, quality and comparison evidence
+  save(
+    request: EvalMethodInput<"saveEvaluation">,
+    options?: EvalMethodOptions<"saveEvaluation">,
+  ): Promise<EvalMethodOutput<"saveEvaluation">> {
+    return this._call("saveEvaluation", request, options);
+  }
+
+  get(
+    request: EvalMethodInput<"getEvaluation">,
+    options?: EvalMethodOptions<"getEvaluation">,
+  ): Promise<EvalMethodOutput<"getEvaluation">> {
+    return this._call("getEvaluation", request, options);
+  }
+
+  list(
+    request: EvalMethodInput<"listEvaluations">,
+    options?: EvalMethodOptions<"listEvaluations">,
+  ): Promise<EvalMethodOutput<"listEvaluations">> {
+    return this._call("listEvaluations", request, options);
+  }
+
+  delete(
+    request: EvalMethodInput<"deleteEvaluation">,
+    options?: EvalMethodOptions<"deleteEvaluation">,
+  ): Promise<EvalMethodOutput<"deleteEvaluation">> {
+    return this._call("deleteEvaluation", request, options);
+  }
+
+  startCheck(
+    request: EvalMethodInput<"startEvaluationCheck">,
+    options?: EvalMethodOptions<"startEvaluationCheck">,
+  ): Promise<EvalMethodOutput<"startEvaluationCheck">> {
+    return this._call("startEvaluationCheck", request, options);
+  }
+
+  getCheck(
+    request: EvalMethodInput<"getEvaluationCheck">,
+    options?: EvalMethodOptions<"getEvaluationCheck">,
+  ): Promise<EvalMethodOutput<"getEvaluationCheck">> {
+    return this._call("getEvaluationCheck", request, options);
+  }
+
+  comparisonRows(
+    request: EvalMethodInput<"listComparisonRows">,
+    options?: EvalMethodOptions<"listComparisonRows">,
+  ): Promise<EvalMethodOutput<"listComparisonRows">> {
+    return this._call("listComparisonRows", request, options);
+  }
+
+  playgroundPage(
+    request: EvalMethodInput<"getPlaygroundPage">,
+    options?: EvalMethodOptions<"getPlaygroundPage">,
+  ): Promise<EvalMethodOutput<"getPlaygroundPage">> {
+    return this._call("getPlaygroundPage", request, options);
+  }
+
+  datasetQuality(
+    request: EvalMethodInput<"getDatasetQuality">,
+    options?: EvalMethodOptions<"getDatasetQuality">,
+  ): Promise<EvalMethodOutput<"getDatasetQuality">> {
+    return this._call("getDatasetQuality", request, options);
+  }
+
+  trafficQuality(
+    request: EvalMethodInput<"getTrafficQuality">,
+    options?: EvalMethodOptions<"getTrafficQuality">,
+  ): Promise<EvalMethodOutput<"getTrafficQuality">> {
+    return this._call("getTrafficQuality", request, options);
+  }
+
+  reviewQuality(
+    request: EvalMethodInput<"getReviewQuality">,
+    options?: EvalMethodOptions<"getReviewQuality">,
+  ): Promise<EvalMethodOutput<"getReviewQuality">> {
+    return this._call("getReviewQuality", request, options);
+  }
+
+  runScores(
+    request: EvalMethodInput<"listRunScores">,
+    options?: EvalMethodOptions<"listRunScores">,
+  ): Promise<EvalMethodOutput<"listRunScores">> {
+    return this._call("listRunScores", request, options);
+  }
+
+  trafficScores(
+    request: EvalMethodInput<"listTrafficScores">,
+    options?: EvalMethodOptions<"listTrafficScores">,
+  ): Promise<EvalMethodOutput<"listTrafficScores">> {
+    return this._call("listTrafficScores", request, options);
+  }
+
+  reviewScores(
+    request: EvalMethodInput<"listReviewScores">,
+    options?: EvalMethodOptions<"listReviewScores">,
+  ): Promise<EvalMethodOutput<"listReviewScores">> {
+    return this._call("listReviewScores", request, options);
+  }
+
+  score(
+    request: EvalMethodInput<"scoreOutput">,
+    options?: EvalMethodOptions<"scoreOutput">,
+  ): Promise<EvalMethodOutput<"scoreOutput">> {
+    return this._call("scoreOutput", request, options);
   }
 
   // Eval runs
