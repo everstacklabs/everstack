@@ -96,6 +96,7 @@ export interface SandboxInstance {
   currentComputeCostUsd?: number
   /** Last settled run, populated when there is no active billing window. */
   lastComputeCostUsd?: number
+  resizeRevision?: string
   continuity?: {
     scope?: string
     saveState?: string
@@ -668,6 +669,12 @@ export interface SandboxMachineSizeOption {
   cpu: number
   memoryMb: number
   diskMb: number
+}
+
+export function resizeSandbox(sandboxId: string, expectedRevision: string, size: SandboxMachineSizeOption) {
+  return connectRPC<unknown, { sandboxId: string; effectiveAt: string }>('ResizeSandbox', {
+    sandboxId, expectedRevision, cpuMillicores: Math.round(size.cpu * 1000), memoryMb: size.memoryMb,
+  })
 }
 
 export interface SandboxMachineCatalog {

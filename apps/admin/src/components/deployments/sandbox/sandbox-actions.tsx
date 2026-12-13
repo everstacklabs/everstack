@@ -2,6 +2,8 @@ import { useNavigate } from '@tanstack/react-router'
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, toast } from '@everstack/ui/components'
 import { Ellipsis, Play, Square } from 'lucide-react'
 import { useArchiveSandbox, useRecoverSandbox, useReviveSandbox, useStopSandbox } from '@/hooks/deployments/use-sandbox'
+import { usePermissions } from '@/hooks/auth/use-permissions'
+import { desktopEnabled } from './desktop-panel'
 import { useSandboxContext } from './sandbox-context'
 import { isSandboxError, isSandboxIntermediate, isSandboxRunning, isSandboxStopped } from './lifecycle'
 import { sandboxPhase } from './sandbox-model'
@@ -11,6 +13,7 @@ import { SandboxQuestions, useSandboxQuestion } from './sandbox-row-menu'
 
 export function SandboxActions({ sandboxId }: { sandboxId: string }) {
   const navigate = useNavigate()
+  const canEdit = usePermissions().can('resource:edit')
   const { instances } = useSandboxContext()
   const inst = instances.find((item) => item.id === sandboxId)
   const start = useReviveSandbox()
@@ -48,6 +51,7 @@ export function SandboxActions({ sandboxId }: { sandboxId: string }) {
           <Button variant="ghost" size="icon" disabled={busy} className="size-8" aria-label="More sandbox actions"><Ellipsis aria-hidden className="size-4" /></Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
+          {running && canEdit && desktopEnabled(inst) && <DropdownMenuItem onSelect={() => void navigate({ to: '/deployments/sandboxes/$sandboxId', params: { sandboxId }, search: { panel: 'desktop' } })}>Open desktop</DropdownMenuItem>}
           {running && <DropdownMenuItem onSelect={() => void navigate({ to: '/deployments/sandboxes/$sandboxId', params: { sandboxId }, search: { panel: 'preview' } })}>Preview a port</DropdownMenuItem>}
           {stopped && !archived && <DropdownMenuItem onSelect={() => archive.mutate(sandboxId, callbacks('Archive requested'))}>Archive</DropdownMenuItem>}
           {isSandboxError(inst) && !workspaceNeedsReview(inst) && <DropdownMenuItem onSelect={() => recover.mutate(sandboxId, callbacks('Recovery started'))}>Recover</DropdownMenuItem>}

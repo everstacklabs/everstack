@@ -2,9 +2,10 @@ import { useCallback, useEffect, useState } from 'react'
 import { createFileRoute, Link, Outlet, useLocation, useNavigate, useSearch } from '@tanstack/react-router'
 import { ArrowLeft } from 'lucide-react'
 import { z } from 'zod'
-import { Folder, Maximize2, Minimize2, SquareTerminal } from 'lucide-react'
+import { Folder, Maximize2, Minimize2, Monitor, SquareTerminal } from 'lucide-react'
 import { ConsolePanel, ConsoleStatusSlot, type ConsolePanelKind } from '@/components/deployments/sandbox/console-panel'
 import { SSHAccessDialog } from '@/components/deployments/sandbox/ssh-access'
+import { DesktopPanel, desktopEnabled } from '@/components/deployments/sandbox/desktop-panel'
 import { ServerPreview } from '@/components/deployments/sandbox/server-preview'
 import { useSandboxContext } from '@/components/deployments/sandbox/sandbox-context'
 import { isSandboxRunning } from '@/components/deployments/sandbox/lifecycle'
@@ -26,7 +27,7 @@ export const Route = createFileRoute('/deployments/sandboxes/$sandboxId')({
     tab: z.string().optional(),
     files: z.string().optional(),
     // 'shell' is what older links carry for "no panel".
-    panel: z.enum(['files', 'shell', 'preview']).optional(),
+    panel: z.enum(['files', 'shell', 'preview', 'desktop']).optional(),
     port: z.coerce.number().int().min(1).max(65535).optional().catch(undefined),
   }),
   component: SandboxDetailPage,
@@ -41,7 +42,7 @@ function SandboxDetailPage() {
 function useConsolePanel() {
   const { files, panel, port } = Route.useSearch()
   const navigate = Route.useNavigate()
-  const open: ConsolePanelKind | undefined = panel === 'files' || panel === 'preview' ? panel : panel === undefined && files ? 'files' : undefined
+  const open: ConsolePanelKind | undefined = panel === 'files' || panel === 'preview' || panel === 'desktop' ? panel : panel === undefined && files ? 'files' : undefined
   const show = useCallback((next: ConsolePanelKind | undefined) => {
     void navigate({ search: (prev) => ({ ...prev, panel: next, files: undefined, port: undefined }), replace: true })
   }, [navigate])
@@ -77,7 +78,7 @@ function SandboxWorkspace({ sandboxId }: { sandboxId: string }) {
       </PageTabsTrailing>
       {(onConsole || visitedConsole) && (
         <div className={onConsole ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'hidden'}>
-          <ConsoleWorkspace fullScreen={fullScreen} onExitFullScreen={() => setFullScreen(false)} />
+          <ConsoleWorkspace visible={onConsole} fullScreen={fullScreen} onExitFullScreen={() => setFullScreen(false)} />
         </div>
       )}
       <Outlet />
@@ -136,12 +137,14 @@ function DeploymentsBack({ sandboxId }: { sandboxId: string }) {
 /** The console's own actions, in the tab row with the page's others: files, SSH, full screen. Icons until used. */
 function ConsoleTools({ sandboxId, onFullScreen }: { sandboxId: string; onFullScreen: () => void }) {
   const { open, show } = useConsolePanel()
+  const canEdit = usePermissions().can('resource:edit')
   const [ssh, setSsh] = useState(false)
   const { instances } = useSandboxContext()
   const instance = instances.find((item) => item.id === sandboxId)
   if (!instance || !isSandboxRunning(instance)) return null
   return <>
     <QuietIconButton label="Files" pressed={open === 'files'} icon={<Folder aria-hidden className="size-4" />} onClick={() => show(open === 'files' ? undefined : 'files')} />
+    {canEdit && desktopEnabled(instance) && <QuietIconButton label="Desktop" pressed={open === 'desktop'} icon={<Monitor aria-hidden className="size-4" />} onClick={() => show(open === 'desktop' ? undefined : 'desktop')} />}
     <QuietIconButton label="SSH access" icon={<SquareTerminal aria-hidden className="size-4" />} onClick={() => setSsh(true)} />
     <QuietIconButton label="Full screen" icon={<Maximize2 aria-hidden className="size-4" />} onClick={onFullScreen} />
     <ToolbarDivider />
@@ -149,8 +152,9 @@ function ConsoleTools({ sandboxId, onFullScreen }: { sandboxId: string; onFullSc
   </>
 }
 
-function ConsoleWorkspace({ fullScreen, onExitFullScreen }: { fullScreen: boolean; onExitFullScreen: () => void }) {
+function ConsoleWorkspace({ visible, fullScreen, onExitFullScreen }: { visible: boolean; fullScreen: boolean; onExitFullScreen: () => void }) {
   const { open, files, port, show } = useConsolePanel()
+  const canEdit = usePermissions().can('resource:edit')
   const { instances, activeSandboxId, isLoading } = useSandboxContext()
   const instance = instances.find(item => item.id === activeSandboxId)
   const running = !!instance && isSandboxRunning(instance)
@@ -184,11 +188,13 @@ function ConsoleWorkspace({ fullScreen, onExitFullScreen }: { fullScreen: boolea
               />
             )}
           </div>
-          {running && open && (
+          {running && open && (open !== 'desktop' || (visible && canEdit && desktopEnabled(instance))) && (
             <ConsolePanel key={open} kind={open}>
               {open === 'files'
                 ? <FilesTab key={files} initialPath={files} onClose={close} />
-                : <ServerPreview key={port} instance={instance} initialPort={port} onClose={close} />}
+                : open === 'desktop'
+                  ? <DesktopPanel sandboxId={instance.id} onClose={close} />
+                  : <ServerPreview key={port} instance={instance} initialPort={port} onClose={close} />}
             </ConsolePanel>
           )}
         </div>

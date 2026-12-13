@@ -364,6 +364,11 @@ RUN systemctl mask serial-getty@ttyS0.service
 COPY services/sandbox-rootfs/prepare-templates.sh /tmp/prepare-templates.sh
 RUN sh /tmp/prepare-templates.sh && rm /tmp/prepare-templates.sh
 
+# No desktop runs until an authenticated client starts an opted-in session.
+COPY services/sandbox-rootfs/prepare-desktop.sh /tmp/prepare-desktop.sh
+RUN sh /tmp/prepare-desktop.sh && rm /tmp/prepare-desktop.sh
+COPY --chmod=0755 services/sandbox-rootfs/desktop.py /usr/local/bin/everstack-desktop
+
 # Disable services we don't need inside a microVM. snapd, multipathd,
 # and the random-seed/entropy waits all add boot latency or memory in a
 # VM with no hardware to manage; masking them keeps boot fast and lean.

@@ -788,7 +788,7 @@ service AgentsService {
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
       responses: {
         key: "200"
-        value: {description: "Dynamically resize a sandbox's CPU/memory allocation"}
+        value: {description: "Select CPU and memory for the next wake of a saved sandbox"}
       }
     };
     option (google.api.http) = {
@@ -870,7 +870,7 @@ service AgentsService {
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
       responses: {
         key: "200"
-        value: {description: "Computer Use op (screenshot, mouse/keyboard, recording)"}
+        value: {description: "Open, view or control a sandbox desktop"}
       }
     };
     option (google.api.http) = {

@@ -10,7 +10,7 @@ const { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescripti
 // server preview open beside it on demand, as a raised card inside the
 // frame (the same finish as the trace and log panels), and close again.
 
-export type ConsolePanelKind = 'files' | 'preview'
+export type ConsolePanelKind = 'files' | 'preview' | 'desktop'
 
 /** Text tiers on the console surface: secondary copy, then meta. */
 export const CONSOLE_SECONDARY = 'text-brand-main-200 light:text-brand-main-400'
@@ -24,7 +24,7 @@ export const CONSOLE_META = 'text-brand-main-400 light:text-brand-main-450'
 export const ConsoleStatusSlot = createContext<HTMLElement | null | undefined>(undefined)
 
 const WIDTH_KEY = (kind: ConsolePanelKind) => `es.console.panel.width.${kind}`
-const DEFAULT_WIDTH: Record<ConsolePanelKind, number> = { files: 352, preview: 560 }
+const DEFAULT_WIDTH: Record<ConsolePanelKind, number> = { files: 352, preview: 560, desktop: 720 }
 const MIN_WIDTH = 288
 /** The terminal never gets narrower than this while a panel is open. */
 const TERMINAL_MIN = 384
@@ -87,7 +87,7 @@ export function ConsolePanel({ kind, children }: { kind: ConsolePanelKind; child
   return (
     <aside
       ref={shell}
-      aria-label={kind === 'files' ? 'Files' : 'Server preview'}
+      aria-label={kind === 'files' ? 'Files' : kind === 'desktop' ? 'Desktop' : 'Server preview'}
       data-dragging={dragging || undefined}
       style={{ width }}
       className="relative my-2 mr-2 flex min-h-0 max-w-[calc(100%-24rem)] shrink-0 flex-col max-lg:absolute max-lg:inset-2 max-lg:z-10 max-lg:m-0 max-lg:w-auto! max-lg:max-w-none"

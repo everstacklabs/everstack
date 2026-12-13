@@ -78,6 +78,15 @@ func TestPGCodingPermissions(t *testing.T) {
 	if _, err = s.StartSandboxCodingTask(owner, connect.NewRequest(&pb.StartSandboxCodingTaskRequest{})); connect.CodeOf(err) != connect.CodePermissionDenied {
 		t.Fatal("missing inference scope", err)
 	}
+	// A test-only run still needs sandbox read and write, and gets as far as
+	// the missing runner without an inference grant or a model provider.
+	offline := connect.NewRequest(&pb.StartSandboxCodingTaskRequest{TestOnly: true})
+	if _, err = s.StartSandboxCodingTask(read, offline); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatal("read-only test run", err)
+	}
+	if _, err = s.StartSandboxCodingTask(owner, offline); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatal("offline run required inference", err)
+	}
 	if _, err = s.ControlSandboxCodingTask(owner, connect.NewRequest(&pb.ControlSandboxCodingTaskRequest{Action: "steer"})); connect.CodeOf(err) != connect.CodePermissionDenied {
 		t.Fatal("missing inference scope on steer", err)
 	}
@@ -237,6 +246,36 @@ console.log('checked 42')
 		if err != nil || accepted.Msg.AcceptedVersion != 2 {
 			t.Fatal("accept", err)
 		}
+		// Hand the accepted version to a standalone test run. Reconnect
+		// after submission and ensure the model and project stay untouched.
+		calls := provider.calls.Load()
+		run := &pb.StartSandboxCodingTaskRequest{ProjectId: in.ProjectId, BaseVersion: 2, RequestId: uuid.NewString(), TestOnly: true}
+		disconnected, cancel := context.WithCancel(ctx)
+		tests, err := c.StartSandboxCodingTask(disconnected, connect.NewRequest(run))
+		cancel()
+		if err != nil || !tests.Msg.TestOnly || tests.Msg.CanSteer {
+			t.Fatal("starting tests", err)
+		}
+		again, err := c.StartSandboxCodingTask(ctx, connect.NewRequest(run))
+		if err != nil || again.Msg.TaskId != tests.Msg.TaskId {
+			t.Fatal("replayed test run", err)
+		}
+		for until := time.Now().Add(80 * time.Second); time.Now().Before(until); {
+			tests, err = c.GetSandboxCodingTask(ctx, connect.NewRequest(&pb.GetSandboxCodingTaskRequest{ProjectId: run.ProjectId, TaskId: again.Msg.TaskId}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tests.Msg.Status != "running" {
+				break
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		result := tests.Msg
+		if !result.TestOnly || result.Status != "passed" || len(result.Attempts) != 1 || result.Model != "" || result.Diff != "" ||
+			result.AcceptedVersion != 0 || result.ProposedDigest != "" || calls != provider.calls.Load() {
+			t.Fatal("unexpected offline test outcome", result.Status)
+		}
+		a := result.Attempts[0]
 		if remaining, err := b.List(ctx); err != nil || len(remaining) > 0 {
 			t.Fatalf("sandbox leak: %d, %v", len(remaining), err)
 		}

@@ -315,7 +315,7 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 		}
 	}
 
-	// Computer Use: inject env var so sandbox-agent starts Xvfb + XFCE4.
+	// Opt this sandbox into desktop operations. Managed guests launch on demand.
 	if msg.GetComputerUse() {
 		if cfg.EnvVars == nil {
 			cfg.EnvVars = make(map[string]string)

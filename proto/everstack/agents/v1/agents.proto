@@ -732,6 +732,9 @@ message SandboxInstance {
   // window is open. A recorded zero is distinct from missing usage history.
   optional double last_compute_cost_usd = 102;
   SandboxContinuity continuity = 103;
+  // Opaque revision for changing a saved managed machine size. Absent when
+  // the workspace or lifecycle does not permit a size change.
+  string resize_revision = 104;
 }
 
 // SandboxExecution represents a single command execution within a sandbox.
@@ -851,7 +854,7 @@ message CreateSandboxRequest {
   // External storage mounts (POR-88, POR-89).
   // Each mount is FUSE-mounted at boot by the sandbox-agent.
   repeated StorageMount mounts = 32;
-  // Computer Use: enable Xvfb + XFCE4 desktop at boot (POR-91).
+  // Allow desktop operations. Managed guests launch a display on demand.
   // When true, SANDBOX_COMPUTER_USE=1 is injected and the /computer/*
   // endpoints (screenshot, mouse/keyboard, screen recording) become available.
   bool computer_use = 33;
@@ -1672,15 +1675,17 @@ message GetSandboxPreviewUrlResponse {
   string expires_at = 2;
 }
 
-// ResizeSandboxRequest dynamically updates a sandbox's resource allocation (POR-83).
+// ResizeSandboxRequest selects a plan size for the next wake of a saved workspace.
 message ResizeSandboxRequest {
   string sandbox_id = 1;
-  // New CPU allocation in millicores (e.g. 1000 = 1 vCPU). 0 = unchanged. Max 4000.
+  // CPU in millicores (1000 = 1 vCPU). Zero keeps the stored value.
   int64 cpu_millicores = 2;
   // New memory in MB. 0 = unchanged. Max 8192.
   int64 memory_mb = 3;
-  // New disk in MB. Any change requires the sandbox to be stopped first.
+  // Disk changes are unsupported. Leave this field unset.
   int64 disk_mb = 4;
+  // Echo resize_revision from the instance to reject a stale selection.
+  string expected_revision = 5;
 }
 
 message ResizeSandboxResponse {
@@ -1688,7 +1693,7 @@ message ResizeSandboxResponse {
   double cpu_limit = 2;
   int64 memory_mb = 3;
   bool is_running = 4;
-  // "immediately" or "on next start".
+  // "on next start". Resizing never starts the sandbox.
   string effective_at = 5;
   // RFC 3339 timestamp.
   string updated_at = 6;
@@ -1853,11 +1858,12 @@ message SandboxMetricsBatchResponse {
   map<string, MetricSnapshot> metrics = 1;
 }
 
-// Computer Use (#300): screenshot, mouse/keyboard control, screen recording.
+// Computer Use: view or control the current desktop without a public port.
 // A single op-multiplexed RPC mirroring the original handler; fields are
 // per-op and optional. screenshot returns image bytes (base64 over REST).
 message ComputerUseRequest {
   string sandbox_id = 1;
+  // desktop/status | desktop/start | control/acquire | control/renew | control/release |
   // screenshot | displays | mouse/click | mouse/move | mouse/scroll |
   // mouse/drag | keyboard/type | keyboard/key | recording/start | recording/stop
   string op = 2;
@@ -1876,6 +1882,9 @@ message ComputerUseRequest {
   int32 fps = 15;           // recording/start, default 15
   string label = 16;        // recording/start
   string recording_id = 17; // recording/stop
+  // Opaque from control/acquire. Only the holder may send input until release
+  // or expiration. Never put this in a preview URL or a persistent log.
+  string control_token = 18;
 }
 
 message DisplayInfo {
@@ -1893,6 +1902,8 @@ message ComputerUseResponse {
   repeated DisplayInfo displays = 4;
   string recording_id = 5;          // recording/start
   string file = 6;                  // recording/start
+  string control_token = 7; // control/acquire only
+  google.protobuf.Timestamp control_expires_at = 8; // control/acquire or control/renew
 }
 
 message ComputerUseInfoRequest {
@@ -3039,6 +3050,7 @@ message SandboxCodingTask {
   int32 accepted_version = 14;
   int32 cursor = 15;
   bool can_steer = 16;
+  bool test_only = 17;
 }
 message ListSandboxCodingTasksRequest {
   string project_id = 1;
@@ -3056,6 +3068,8 @@ message StartSandboxCodingTaskRequest {
   string model = 4;
   int32 max_attempts = 5; // 1 to 3, defaults to 1
   string request_id = 6;
+  // Run the pinned test entry once offline. Omit model and prompt.
+  bool test_only = 7;
 }
 message GetSandboxCodingTaskRequest {
   string project_id = 1;

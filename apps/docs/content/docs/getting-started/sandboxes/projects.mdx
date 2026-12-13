@@ -1,0 +1,37 @@
+---
+title: Sandbox projects
+description: Save versions, run Python or Node.js tests and review a coding task after reconnecting.
+icon: FolderGit2
+---
+
+Open **Sandboxes → Projects** and create a Python or Node.js project. Include a source file and a test entry, then save a version. Each run uses the exact saved files and test entry for that version.
+
+## Choose how to run
+
+**Tests only** runs the saved test once in a fresh offline sandbox. It needs no model or prompt. Compute usage still applies. Your files stay unchanged.
+
+**Coding agent** sends your instructions and project content to the chosen model through the gateway. Review what you are sharing before you start. The model can propose source changes and see feedback from the tests. Set an attempt limit from one to three. The saved test entry stays fixed. The test sandbox receives the project files with networking disabled, without provider keys, Git credentials or an SSH login.
+
+Do not include credentials in source, test data or instructions. Projects support 2 to 24 plain text files, up to 24 KiB per file and 48 KiB total. Use a `.py` entry for Python or a `.js`, `.mjs` or `.cjs` entry for Node.js. Dependencies must already be available in the guest.
+
+## Resume or accept work
+
+You can leave the page while a task runs. Reopen the project and rejoin the task to see its timeline. A running coding task can accept further instructions while `canSteer` is true. Cancel a task if you need to stop it. If infrastructure interrupts a task, inspect its last event and receipt before submitting another one.
+
+On a passing coding task, review the diff. Accepting a proposal creates a new version only if the project still has the same head and the proposal digest matches. Earlier versions remain available. A passing test-only run has no proposal to accept.
+
+## Control a task through the Agents API
+
+Use credentials scoped to the same instance. Both task types require sandbox read and write access. Model-backed edits and steering also require inference write access.
+
+1. Call `SaveSandboxProject` with a unique `requestId`, name, runner, test path and files. Record the returned `projectId` and version.
+2. Call `StartSandboxCodingTask` with that `projectId`, `baseVersion` and a new `requestId`. Set `testOnly` to `true` for an offline test. For a coding agent, provide `model`, `prompt` and `maxAttempts` instead.
+3. Record the returned `taskId` and `cursor`. Poll `GetSandboxCodingTask` with the same IDs and `afterSequence` set to the last processed cursor. Omit the cursor to reload the whole timeline. Use `ListSandboxCodingTasks` if you lost the task ID.
+4. Call `ControlSandboxCodingTask` with a unique `requestId` and `action` of `cancel`, `steer` with a `message`, or `accept` with the reviewed `proposedDigest`.
+
+If you lose a response, retry the identical write with its original request ID. Reusing that ID for different instructions conflicts.
+
+## Read the receipt
+
+
+**First command** measures elapsed time from the allocation request through a successful working-directory check. **Workload ready** measures time from the same request through file transfer and a successful runtime probe. The actual test runs after that probe. Neither measurement includes the coding model's response time.

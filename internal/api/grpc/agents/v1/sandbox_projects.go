@@ -78,7 +78,7 @@ func projectMessage(p coding.Project) *pb.SandboxProject {
 
 func taskMessage(t coding.Task, after int) *pb.SandboxCodingTask {
 	out := &pb.SandboxCodingTask{ProjectId: t.ProjectID, TaskId: t.ID, BaseVersion: int32(t.BaseVersion), Status: t.Status,
-		Model: t.Model, Prompt: t.Prompt, MaxAttempts: int32(t.MaxAttempts), CreatedAt: timestamppb.New(t.CreatedAt), Diff: t.Diff,
+		Model: t.Model, TestOnly: t.TestOnly(), Prompt: t.Prompt, MaxAttempts: int32(t.MaxAttempts), CreatedAt: timestamppb.New(t.CreatedAt), Diff: t.Diff,
 		ProposedDigest: t.ProposedDigest, AcceptedVersion: int32(t.AcceptedVersion), Cursor: int32(len(t.Events)), CanSteer: t.CanSteer()}
 	if t.FinishedAt != nil {
 		out.FinishedAt = timestamppb.New(*t.FinishedAt)
@@ -202,15 +202,18 @@ func (s *Server) ControlSandboxCodingTask(ctx context.Context, req *connect.Requ
 }
 
 func (s *Server) StartSandboxCodingTask(ctx context.Context, req *connect.Request[pb.StartSandboxCodingTaskRequest]) (*connect.Response[pb.SandboxCodingTask], error) {
-	store, scope, err := s.codingStore(ctx, "write", true)
+	store, scope, err := s.codingStore(ctx, "write", !req.Msg.TestOnly)
 	if err != nil {
 		return nil, err
 	}
-	if s.sandboxMgr == nil || s.engine == nil {
+	if s.sandboxMgr == nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("enable a sandbox runner first"))
+	}
+	if !req.Msg.TestOnly && s.engine == nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("enable a sandbox runner and a model provider first"))
 	}
 	m := req.Msg
-	t, fresh, err := store.Start(ctx, coding.Start{ProjectID: m.ProjectId, RequestID: m.RequestId, Prompt: m.Prompt, Model: m.Model, MaxAttempts: int(m.MaxAttempts), BaseVersion: int(m.BaseVersion)})
+	t, fresh, err := store.Start(ctx, coding.Start{ProjectID: m.ProjectId, TestOnly: m.TestOnly, RequestID: m.RequestId, Prompt: m.Prompt, Model: m.Model, MaxAttempts: int(m.MaxAttempts), BaseVersion: int(m.BaseVersion)})
 	if err != nil {
 		return nil, codingError(err)
 	}
