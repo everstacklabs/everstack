@@ -54,6 +54,19 @@ func annotationCommandError(err error) error {
 	return connect.NewError(connect.CodeInternal, err)
 }
 
+// annotationActor is the identity recorded as completed_by / skipped_by. It
+// comes from the authenticated request, never from the request body: the
+// signed-in user, or the API key id for key-authenticated callers.
+func annotationActor(ctx context.Context) string {
+	if userID := contextkeys.GetAuthenticatedUserID(ctx); userID != "" {
+		return userID
+	}
+	if keyID := contextkeys.GetAPIKeyID(ctx); keyID != "" {
+		return "api_key:" + keyID
+	}
+	return ""
+}
+
 // ---------------------------------------------------------------------------
 // Queue CRUD
 // ---------------------------------------------------------------------------
@@ -370,9 +383,11 @@ func (s *Server) SubmitAnnotation(ctx context.Context, req *connect.Request[anno
 		})
 	}
 
-	completedBy := req.Msg.GetCompletedBy()
+	// completed_by in the request is ignored: the actor is whoever
+	// authenticated this call.
+	completedBy := annotationActor(ctx)
 	if completedBy == "" {
-		completedBy = userID
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authenticated identity required to submit an annotation"))
 	}
 
 	cmd := annotationscmd.NewSubmitAnnotationCommand(tenantID, req.Msg.GetItemId(), completedBy, scores, userID, "")
@@ -403,9 +418,11 @@ func (s *Server) SkipItem(ctx context.Context, req *connect.Request[annotationsp
 		return nil, err
 	}
 
-	skippedBy := req.Msg.GetSkippedBy()
+	// skipped_by in the request is ignored: the actor is whoever
+	// authenticated this call.
+	skippedBy := annotationActor(ctx)
 	if skippedBy == "" {
-		skippedBy = userID
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authenticated identity required to skip an annotation item"))
 	}
 
 	cmd := annotationscmd.NewSkipItemCommand(tenantID, req.Msg.GetItemId(), skippedBy, userID, "")

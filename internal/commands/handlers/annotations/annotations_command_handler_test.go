@@ -49,9 +49,18 @@ func TestHandleSubmitAnnotationEnforcesAssignmentGuard(t *testing.T) {
 			handler, mock, cleanup := newCommandHandlerTestDB(t)
 			defer cleanup()
 
+			mock.ExpectBegin()
 			mock.ExpectExec(`(?s)UPDATE annotation_queue_items.*tenant_id = \$6.*\(assigned_to = \$5 OR assigned_to = ''\).*ANY\(annotation_queues\.annotators\)`).
 				WithArgs("item-1", "user-1", sqlmock.AnyArg(), sqlmock.AnyArg(), "user-1", "tenant-1").
 				WillReturnResult(sqlmock.NewResult(0, tt.rows))
+			if tt.wantErr {
+				mock.ExpectRollback()
+			} else {
+				mock.ExpectExec(`DELETE FROM annotation_item_scores WHERE queue_item_id = \$1 AND tenant_id = \$2`).
+					WithArgs("item-1", "tenant-1").
+					WillReturnResult(sqlmock.NewResult(0, 0))
+				mock.ExpectCommit()
+			}
 
 			cmd := NewSubmitAnnotationCommand("tenant-1", "item-1", "user-1", nil, "user-1", "")
 			events, err := handler.handleSubmitAnnotation(context.Background(), cmd)
@@ -120,6 +129,58 @@ func TestHandleSkipItemEnforcesAssignmentGuard(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Submitted scores are written to annotation_item_scores, tenant-scoped, in
+// the same transaction that completes the item, and a score config of
+// another tenant fails the submit as NotFound without writing anything.
+func TestHandleSubmitAnnotationPersistsScores(t *testing.T) {
+	t.Run("owned score config is written", func(t *testing.T) {
+		handler, mock, cleanup := newCommandHandlerTestDB(t)
+		defer cleanup()
+
+		mock.ExpectBegin()
+		mock.ExpectExec(`(?s)UPDATE annotation_queue_items`).WillReturnResult(sqlmock.NewResult(0, 1))
+		mock.ExpectQuery(`SELECT COUNT\(\*\) FROM score_configs WHERE tenant_id = \$1 AND id = ANY`).
+			WithArgs("tenant-1", sqlmock.AnyArg()).
+			WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
+		mock.ExpectExec(`DELETE FROM annotation_item_scores`).WithArgs("item-1", "tenant-1").
+			WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectExec(`(?s)INSERT INTO annotation_item_scores`).
+			WithArgs(sqlmock.AnyArg(), "item-1", "sc-1", "0.8", "tenant-1", sqlmock.AnyArg()).
+			WillReturnResult(sqlmock.NewResult(0, 1))
+		mock.ExpectCommit()
+
+		cmd := NewSubmitAnnotationCommand("tenant-1", "item-1", "user-1",
+			[]ScoreEntry{{ScoreConfigID: "sc-1", ScoreID: "0.8"}}, "user-1", "")
+		if _, err := handler.handleSubmitAnnotation(context.Background(), cmd); err != nil {
+			t.Fatalf("submit: %v", err)
+		}
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Fatalf("unmet sql expectations: %v", err)
+		}
+	})
+
+	t.Run("foreign score config is NotFound", func(t *testing.T) {
+		handler, mock, cleanup := newCommandHandlerTestDB(t)
+		defer cleanup()
+
+		mock.ExpectBegin()
+		mock.ExpectExec(`(?s)UPDATE annotation_queue_items`).WillReturnResult(sqlmock.NewResult(0, 1))
+		mock.ExpectQuery(`SELECT COUNT\(\*\) FROM score_configs`).
+			WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+		mock.ExpectRollback()
+
+		cmd := NewSubmitAnnotationCommand("tenant-1", "item-1", "user-1",
+			[]ScoreEntry{{ScoreConfigID: "other-tenant-sc", ScoreID: "1"}}, "user-1", "")
+		_, err := handler.handleSubmitAnnotation(context.Background(), cmd)
+		if !errors.Is(err, ErrNotFound) {
+			t.Fatalf("error = %v, want ErrNotFound", err)
+		}
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Fatalf("unmet sql expectations: %v", err)
+		}
+	})
 }
 
 // Queue update, delete and item adds verify the queue belongs to the

@@ -2708,7 +2708,50 @@ func (pm *ProjectionManager) handleAnnotationItemCompleted(ctx context.Context, 
 	if rowsAffected == 0 {
 		return fmt.Errorf("annotation_queue_item.completed projection update affected no rows")
 	}
-	return nil
+	return pm.replaceAnnotationItemScores(ctx, payload)
+}
+
+// replaceAnnotationItemScores makes annotation_item_scores hold exactly the
+// scores in a completed event. The submit command already wrote the same rows
+// (same ids) in its own transaction; this keeps replays and in-memory command
+// handling consistent. Rows are only written for an item and score config of
+// the event's tenant.
+func (pm *ProjectionManager) replaceAnnotationItemScores(ctx context.Context, payload map[string]interface{}) error {
+	itemID := payloadString(payload["item_id"])
+	tenantID := payloadString(payload["tenant_id"])
+	if itemID == "" || tenantID == "" {
+		return nil
+	}
+	scores, _ := payload["scores"].([]interface{})
+
+	tx, err := pm.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM annotation_item_scores WHERE queue_item_id = $1 AND tenant_id = $2`,
+		itemID, tenantID); err != nil {
+		return err
+	}
+	for _, raw := range scores {
+		entry, ok := raw.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO annotation_item_scores (id, queue_item_id, score_config_id, score_id, tenant_id, created_at)
+			SELECT $1::text, $2::text, $3::text, $4::text, $5::text, COALESCE($6::timestamptz, NOW())
+			WHERE EXISTS (SELECT 1 FROM annotation_queue_items WHERE id = $2::text AND tenant_id = $5::text)
+				AND EXISTS (SELECT 1 FROM score_configs WHERE id = $3::text AND tenant_id = $5::text)
+			ON CONFLICT (id) DO NOTHING
+		`, payloadString(entry["id"]), itemID, payloadString(entry["score_config_id"]),
+			payloadString(entry["score_id"]), tenantID, entry["created_at"]); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (pm *ProjectionManager) handleAnnotationItemSkipped(ctx context.Context, event Event) error {
