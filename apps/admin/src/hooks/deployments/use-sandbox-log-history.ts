@@ -3,10 +3,8 @@
  * (docs/design/sandbox-log-history.md, "Query API").
  *
  * The gateway admits one history query per tenant at a time, so this hook
- * never runs two of its own at once: a new range or filter aborts the page in
- * flight, "Load older" waits for nothing else to be loading, and nothing
- * refetches on focus. A 429 is retried once after Retry-After before the
- * caller sees "busy".
+ * serializes its requests. While following the newest page, it polls for new
+ * output. A 429 is retried once after Retry-After.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -34,6 +32,7 @@ type PageParams = {
 }
 
 const PAGE_LIMIT = 500
+const FOLLOW_INTERVAL = 5000
 
 class HistoryRequestError extends Error {
     constructor(readonly detail: HistoryError) {
@@ -114,6 +113,7 @@ export function useSandboxLogHistoryInfo(sandboxId: string | undefined) {
 const rowKey = (r: HistoryRow) => `${r.block_id}:${r.seq}`
 
 export type HistoryView = {
+    sandboxId?: string
     status: 'idle' | 'loading' | 'ready' | 'error'
     /** Oldest first. */
     rows: HistoryRow[]
@@ -135,7 +135,13 @@ const IDLE: HistoryView = {
  */
 export function useSandboxLogHistory(
     sandboxId: string | undefined,
-    { from, to, filter, active }: { from: Date; to: Date; filter: SandboxLogFilter; active: boolean },
+    { from, to, filter, active, following = false }: {
+        from: Date
+        to: Date
+        filter: SandboxLogFilter
+        active: boolean
+        following?: boolean
+    },
 ) {
     const queryClient = useQueryClient()
     const [view, setView] = useState<HistoryView>(IDLE)
@@ -143,6 +149,8 @@ export function useSandboxLogHistory(
     const cursorRef = useRef('')
     const controllerRef = useRef<AbortController | null>(null)
     const busyRef = useRef(false)
+    const pagedRef = useRef(false)
+    const pageToRef = useRef(to)
 
     const fromMs = from.getTime()
     const toMs = to.getTime()
@@ -159,6 +167,8 @@ export function useSandboxLogHistory(
     useEffect(() => {
         controllerRef.current?.abort()
         cursorRef.current = ''
+        pagedRef.current = false
+        pageToRef.current = new Date(toMs)
         if (!active || !sandboxId) {
             busyRef.current = false
             setView(IDLE)
@@ -167,14 +177,15 @@ export function useSandboxLogHistory(
         const controller = new AbortController()
         controllerRef.current = controller
         busyRef.current = true
-        setView((v) => ({ ...IDLE, enabled: v.enabled, retentionDays: v.retentionDays, status: 'loading' }))
-        fetchSandboxLogHistory(sandboxId, { from: new Date(fromMs), to: new Date(toMs), filter: JSON.parse(filterKey) }, controller.signal)
+        setView((v) => ({ ...IDLE, enabled: v.enabled, retentionDays: v.retentionDays, status: 'loading', sandboxId }))
+        fetchSandboxLogHistory(sandboxId, { from: new Date(fromMs), to: pageToRef.current, filter: JSON.parse(filterKey) }, controller.signal)
             .then((page) => {
                 if (controller.signal.aborted) return
                 remember(page)
                 cursorRef.current = page.next_cursor
                 setView({
                     status: 'ready',
+                    sandboxId,
                     rows: (page.rows ?? []).slice().reverse(),
                     hasMore: page.has_more,
                     loadingOlder: false,
@@ -195,15 +206,54 @@ export function useSandboxLogHistory(
         return () => controller.abort()
     }, [sandboxId, active, fromMs, toMs, filterKey, nonce, remember])
 
+    // Poll the newest page as a unit so late inserts at existing timestamps
+    // can appear and memory stays bounded. Paging older keeps the range fixed.
+    useEffect(() => {
+        if (!sandboxId || !active || !following || view.status !== 'ready' || !view.enabled) return
+        const timer = window.setInterval(() => {
+            if (busyRef.current || pagedRef.current || document.visibilityState === 'hidden') return
+            const controller = new AbortController()
+            const latest = new Date()
+            controllerRef.current = controller
+            busyRef.current = true
+            fetchSandboxLogHistory(
+                sandboxId,
+                { from: new Date(fromMs), to: latest, filter: JSON.parse(filterKey) },
+                controller.signal,
+            )
+                .then((page) => {
+                    if (controller.signal.aborted) return
+                    remember(page)
+                    cursorRef.current = page.next_cursor
+                    pageToRef.current = latest
+                    setView((v) => ({
+                        ...v,
+                        rows: (page.rows ?? []).slice().reverse(),
+                        hasMore: page.has_more,
+                        enabled: page.enabled,
+                        retentionDays: page.retention_days,
+                    }))
+                })
+                .catch(() => {
+                    // Keep the current page if a background refresh fails.
+                })
+                .finally(() => {
+                    if (controllerRef.current === controller) busyRef.current = false
+                })
+        }, FOLLOW_INTERVAL)
+        return () => window.clearInterval(timer)
+    }, [active, filterKey, following, fromMs, remember, sandboxId, view.enabled, view.status])
+
     const loadOlder = useCallback(() => {
         if (!sandboxId || busyRef.current || !cursorRef.current) return
         const controller = new AbortController()
         controllerRef.current = controller
         busyRef.current = true
+        pagedRef.current = true
         setView((v) => ({ ...v, loadingOlder: true, olderError: null }))
         fetchSandboxLogHistory(
             sandboxId,
-            { from: new Date(fromMs), to: new Date(toMs), filter: JSON.parse(filterKey), cursor: cursorRef.current },
+            { from: new Date(fromMs), to: pageToRef.current, filter: JSON.parse(filterKey), cursor: cursorRef.current },
             controller.signal,
         )
             .then((page) => {
@@ -224,12 +274,12 @@ export function useSandboxLogHistory(
             .finally(() => {
                 if (controllerRef.current === controller) busyRef.current = false
             })
-    }, [sandboxId, fromMs, toMs, filterKey, remember])
+    }, [sandboxId, fromMs, filterKey, remember])
 
     // A "Load older" still in flight dies with the view.
     useEffect(() => () => controllerRef.current?.abort(), [])
 
     const retry = useCallback(() => setNonce((n) => n + 1), [])
 
-    return { ...view, loadOlder, retry }
+    return { ...(view.sandboxId === sandboxId ? view : IDLE), loadOlder, retry }
 }

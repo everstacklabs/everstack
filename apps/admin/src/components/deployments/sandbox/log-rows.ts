@@ -1,4 +1,4 @@
-import type { MatchableBlock } from '@/utils/esql/sandbox-logs'
+import type { MatchableBlock, SandboxLogSource } from '@/utils/esql/sandbox-logs'
 
 /**
  * Turns the sandbox log stream into the rows the Logs tab shows.
@@ -52,11 +52,11 @@ export interface ExitInfo {
 }
 
 export type RowKind = 'event' | 'command' | 'output'
-export type RowSource = 'system' | 'shell' | 'api'
+export type RowSource = Exclude<SandboxLogSource, 'exec' | 'lifecycle'> | 'system' | 'api'
 
 export interface LogRow {
     /** Seq of the row's first entry: stable while the stream grows. */
-    id: number
+    id: string | number
     kind: RowKind
     source: RowSource
     rawTime: string
@@ -277,12 +277,12 @@ export function buildLogRows(entries: readonly LogEntry[]): LogRow[] {
 export interface HistoryRow {
     sandbox_id: string
     session_id: string
-    /** RFC 3339 with up to nanosecond precision. Every row of a block shares it. */
+    /** RFC 3339 with up to nanosecond precision. */
     ts: string
     block_id: string
     seq: number
     stream: LogStream
-    source: 'exec' | 'lifecycle' | 'shell' | (string & {})
+    source: SandboxLogSource | (string & {})
     level: 'info' | 'error' | (string & {})
     line: string
     command?: string
@@ -294,15 +294,14 @@ export interface HistoryRow {
  * same rows the live tail shows: one per exec block with its output folded
  * in, one per lifecycle event. Rows are grouped by block_id, not by
  * position, so a block split across two pages joins up once both are loaded.
- * `idFor` must return the same id for the same block across calls.
  */
-export function historyToLogRows(rows: readonly HistoryRow[], idFor: (blockId: string) => number): LogRow[] {
+export function historyToLogRows(rows: readonly HistoryRow[]): LogRow[] {
     const out: LogRow[] = []
     const byBlock = new Map<string, LogRow>()
     for (const r of rows) {
         const time = new Date(r.ts)
         const entry: LogEntry = {
-            seq: idFor(r.block_id),
+            seq: r.seq,
             rawTime: r.ts,
             time: Number.isNaN(time.getTime()) ? null : time,
             stream: r.stream,
@@ -310,12 +309,14 @@ export function historyToLogRows(rows: readonly HistoryRow[], idFor: (blockId: s
         }
         const existing = byBlock.get(r.block_id)
 
-        if (r.source === 'exec') {
+        if (r.source === 'exec' || r.source === 'process' || (r.source === 'automation' && r.command)) {
             let row = existing
             if (!row) {
                 // The `$ command` head may sit on a page not loaded yet; the
                 // command column carries it on every row.
-                row = newRow(entry, 'command', 'api', r.command ?? (r.line.startsWith('$ ') ? r.line.slice(2) : r.line))
+                const source = r.source === 'exec' ? 'api' : r.source === 'process' ? 'process' : 'automation'
+                row = newRow(entry, 'command', source, r.command ?? (r.line.startsWith('$ ') ? r.line.slice(2) : r.line))
+                row.id = r.block_id
                 row.session = r.session_id || null
                 byBlock.set(r.block_id, row)
                 out.push(row)
@@ -334,13 +335,14 @@ export function historyToLogRows(rows: readonly HistoryRow[], idFor: (blockId: s
             continue
         }
 
-        if (r.source === 'lifecycle') {
+        if (r.source === 'lifecycle' || r.source === 'automation') {
             if (existing) {
                 existing.output.push({ stream: r.stream, text: r.line })
                 continue
             }
             const { title, meta } = describeEvent(r.line)
-            const row = newRow(entry, 'event', 'system', title)
+            const row = newRow(entry, 'event', r.source === 'automation' ? 'automation' : 'system', title)
+            row.id = r.block_id
             row.meta = meta
             row.session = r.session_id || null
             row.failed = r.level === 'error'
@@ -349,9 +351,9 @@ export function historyToLogRows(rows: readonly HistoryRow[], idFor: (blockId: s
             continue
         }
 
-        // Shell rows (Phase 2): one row per line, like the live fallback.
-        const row = newRow(entry, 'output', 'shell', r.line)
-        row.id = idFor(`${r.block_id}:${r.seq}`)
+        // App journal and shell output are displayed one line at a time.
+        const row = newRow(entry, 'output', r.source === 'app' ? 'app' : 'shell', r.line)
+        row.id = `${r.block_id}:${r.seq}`
         row.session = r.session_id || null
         row.failed = r.stream === 'stderr' || r.level === 'error'
         out.push(row)
@@ -363,7 +365,7 @@ export function historyToLogRows(rows: readonly HistoryRow[], idFor: (blockId: s
 export function matchableRow(row: LogRow, fallbackSession: string | null): MatchableBlock {
     const streams = new Set<string>()
     if (row.kind === 'event') streams.add('system')
-    if (row.kind === 'command' && row.source === 'api') streams.add('system')
+    if (row.kind === 'command' && row.source !== 'shell') streams.add('system')
     if (row.source === 'shell' && row.kind !== 'output') streams.add('shell')
     if (row.kind === 'output') streams.add(row.failed ? 'stderr' : 'stdout')
     for (const o of row.output) streams.add(o.stream)
@@ -371,7 +373,7 @@ export function matchableRow(row: LogRow, fallbackSession: string | null): Match
     const stderr = row.output.some((o) => o.stream === 'stderr')
     return {
         streams: [...streams],
-        source: row.source === 'api' ? 'exec' : row.source === 'system' ? 'lifecycle' : 'shell',
+        source: row.source === 'api' ? 'exec' : row.source === 'system' ? 'lifecycle' : row.source,
         command: row.kind === 'command' ? row.title : null,
         exitCode: row.exit?.code ?? null,
         session: row.session ?? fallbackSession,
