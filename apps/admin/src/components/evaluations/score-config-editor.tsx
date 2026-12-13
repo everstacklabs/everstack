@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate } from '@tanstack/react-router'
+import { usePermissions } from '@/hooks/auth'
+import { Link, useNavigate } from '@tanstack/react-router'
 import { Button, toast } from '@everstack/ui/components'
 import { SkelBlock, SkelRows } from '@everstack/ui/rows'
 import { ui } from '@everstack/ui'
@@ -11,7 +12,16 @@ import {
   SlidersHorizontal,
   Trash2,
 } from 'lucide-react'
-import type { BuiltinMetric, ScoreConfig } from '@/server/datasets'
+import {
+  BuiltinSettings,
+  readBuiltinParams,
+  encodeBuiltinParams,
+} from './builtin-settings'
+import type {
+  BuiltinMetric,
+  ScoreConfig,
+  CreateScoreConfigParams,
+} from '@/server/datasets'
 import {
   useBuiltinMetrics,
   useCreateScoreConfig,
@@ -23,8 +33,15 @@ import { ModelPicker } from '@/components/providers/model-picker'
 import { CodeEditor } from '@/components/deployments/functions/code-editor'
 import { MustacheTextarea } from './mustache-textarea'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { ScorerHistory } from './score-history'
+import { PageViews } from '@/components/layout/shell/page-views'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
-import { DetailHeading, PrimaryAction, QUIET_BUTTON, QuietIconButton } from '@/components/layout/shell/toolbar-controls'
+import {
+  DetailHeading,
+  PrimaryAction,
+  QUIET_BUTTON,
+  QuietIconButton,
+} from '@/components/layout/shell/toolbar-controls'
 import {
   EvaluationField,
   evaluationErrorClass,
@@ -61,7 +78,14 @@ const {
 
 // Implementation type: how the score is computed. Maps to scorer_type on the
 // wire and to a legacy data_type (which the backend command still validates).
-type ScorerType = 'llm_judge' | 'dag' | 'typescript' | 'javascript' | 'python' | 'manual'
+type ScorerType =
+  | 'builtin'
+  | 'llm_judge'
+  | 'dag'
+  | 'typescript'
+  | 'javascript'
+  | 'python'
+  | 'manual'
 type OutputType = 'numeric' | 'boolean' | 'categorical' | 'choice'
 type MessageDraft = { role: string; content: string }
 type ChoiceDraft = { choice: string; score: string }
@@ -84,13 +108,16 @@ type Draft = {
   minValue: string
   maxValue: string
   scorerCode: string
-  useSandbox: boolean
+  categories: string
+  check: string
+  params: ReturnType<typeof readBuiltinParams>
   dag: DagDraft
 }
 
 const TYPE_OPTIONS: { value: ScorerType; label: string }[] = [
+  { value: 'builtin', label: 'Built-in' },
   { value: 'llm_judge', label: 'LLM judge' },
-  { value: 'dag', label: 'Decision DAG' },
+  { value: 'dag', label: 'Decision graph' },
   { value: 'typescript', label: 'TypeScript' },
   { value: 'javascript', label: 'JavaScript' },
   { value: 'python', label: 'Python' },
@@ -126,7 +153,9 @@ const emptyDraft: Draft = {
   minValue: '',
   maxValue: '',
   scorerCode: '',
-  useSandbox: false,
+  categories: '',
+  check: 'builtin_exact_match',
+  params: {},
   dag: starterDagDraft(),
 }
 
@@ -146,6 +175,7 @@ function isCodeType(t: ScorerType): boolean {
 function dataTypeFor(d: Draft): string {
   // DAG scorers dispatch on dag_definition presence; LLM_JUDGE is the closest
   // legacy data_type (nodes run through the judge gateway path).
+  if (d.scorerType === 'builtin') return d.check.toUpperCase()
   if (d.scorerType === 'llm_judge' || d.scorerType === 'dag') return 'LLM_JUDGE'
   if (isCodeType(d.scorerType)) return 'CODE_SCORER'
   return d.outputType.toUpperCase() // manual: NUMERIC | BOOLEAN | CATEGORICAL
@@ -156,17 +186,24 @@ function draftFromMetric(metric: BuiltinMetric): Draft {
   const outputType = (metric.outputType as OutputType) || 'numeric'
   const messages: MessageDraft[] =
     metric.messages && metric.messages.length > 0
-      ? metric.messages.map((m) => ({ role: m.role || 'user', content: m.content }))
+      ? metric.messages.map((m) => ({
+          role: m.role || 'user',
+          content: m.content,
+        }))
       : [{ role: 'user', content: metric.evalPrompt || '' }]
   return {
     ...emptyDraft,
+    check:
+      scorerType === 'builtin'
+        ? metric.dataType.toLowerCase()
+        : emptyDraft.check,
     name: metric.name,
     slug: slugify(metric.name),
     slugTouched: false,
     description: metric.description,
     scorerType,
     outputType,
-    messages,
+    messages: scorerType === 'builtin' ? emptyDraft.messages : messages,
     useCot: !!metric.useCot,
     choiceScores:
       metric.choiceScores && metric.choiceScores.length > 0
@@ -180,8 +217,24 @@ function draftFromMetric(metric: BuiltinMetric): Draft {
 
 function draftFromConfig(cfg: ScoreConfig): Draft {
   const dagDraft = decodeDagDefinition(cfg.dagDefinition)
-  const scorerType = dagDraft ? 'dag' : (cfg.scorerType as ScorerType) || 'llm_judge'
-  const outputType = (cfg.outputType as OutputType) || 'numeric'
+  const scorerType =
+    (cfg.scorerType as ScorerType) ||
+    (cfg.dataType.toLowerCase().startsWith('builtin_')
+      ? 'builtin'
+      : dagDraft
+        ? 'dag'
+        : cfg.scorerCode
+          ? (cfg.scorerLanguage as ScorerType) || 'typescript'
+          : cfg.evalPrompt ||
+              cfg.messages.length ||
+              cfg.dataType === 'LLM_JUDGE'
+            ? 'llm_judge'
+            : 'manual')
+  const outputType =
+    (cfg.outputType as OutputType) ||
+    (scorerType === 'manual'
+      ? (cfg.dataType.toLowerCase() as OutputType)
+      : 'numeric')
   return {
     ...emptyDraft,
     dag: dagDraft ?? starterDagDraft(),
@@ -193,22 +246,44 @@ function draftFromConfig(cfg: ScoreConfig): Draft {
     outputType,
     messages:
       cfg.messages && cfg.messages.length > 0
-        ? cfg.messages.map((m) => ({ role: m.role || 'user', content: m.content }))
-        : [{ role: 'user', content: cfg.evalPrompt || '' }],
+        ? cfg.messages.map((m) => ({
+            role: m.role || 'user',
+            content: m.content,
+          }))
+        : [
+            {
+              role: 'user',
+              content: scorerType === 'llm_judge' ? cfg.evalPrompt || '' : '',
+            },
+          ],
     evalModel: cfg.evalModel || '',
-    temperature: cfg.modelParams?.temperature != null ? String(cfg.modelParams.temperature) : '',
+    temperature:
+      cfg.modelParams?.temperature != null
+        ? String(cfg.modelParams.temperature)
+        : '',
     topP: cfg.modelParams?.topP != null ? String(cfg.modelParams.topP) : '',
-    maxTokens: cfg.modelParams?.maxTokens != null ? String(cfg.modelParams.maxTokens) : '',
+    maxTokens:
+      cfg.modelParams?.maxTokens != null
+        ? String(cfg.modelParams.maxTokens)
+        : '',
     choiceScores:
       cfg.choiceScores && cfg.choiceScores.length > 0
-        ? cfg.choiceScores.map((c) => ({ choice: c.choice, score: String(c.score) }))
+        ? cfg.choiceScores.map((c) => ({
+            choice: c.choice,
+            score: String(c.score),
+          }))
         : emptyDraft.choiceScores,
     useCot: !!cfg.useCot,
     passThreshold: cfg.passThreshold != null ? String(cfg.passThreshold) : '',
     minValue: cfg.minValue != null ? String(cfg.minValue) : '',
     maxValue: cfg.maxValue != null ? String(cfg.maxValue) : '',
     scorerCode: cfg.scorerCode || '',
-    useSandbox: !!cfg.useSandbox,
+    categories: Object.values(cfg.categories ?? {})
+      .filter((v) => typeof v === 'string')
+      .join('\n'),
+    check:
+      scorerType === 'builtin' ? cfg.dataType.toLowerCase() : emptyDraft.check,
+    params: scorerType === 'builtin' ? readBuiltinParams(cfg.evalPrompt) : {},
   }
 }
 
@@ -228,7 +303,9 @@ function Section({
     <section className="es-raised rounded-[10px]">
       <div className="flex items-center justify-between gap-3 border-b border-[var(--es-edge)] px-4 py-3">
         <div className="min-w-0">
-          <h3 className="text-[13px] font-medium text-brand-main-50">{title}</h3>
+          <h3 className="text-[13px] font-medium text-brand-main-50">
+            {title}
+          </h3>
           {sub && <p className="mt-0.5 text-xs text-brand-main-400">{sub}</p>}
         </div>
         {action}
@@ -238,16 +315,29 @@ function Section({
   )
 }
 
-export function ScoreConfigEditorPage({ configId }: { configId?: string }) {
+export function ScoreConfigEditorPage({
+  configId,
+  history,
+}: {
+  configId?: string
+  history?: 'run' | 'traffic' | 'review'
+}) {
   const navigate = useNavigate()
   const isEdit = !!configId
+  const { can } = usePermissions()
+  const canSave = can(isEdit ? 'resource:edit' : 'resource:create')
   const createMutation = useCreateScoreConfig()
   const updateMutation = useUpdateScoreConfig()
   const mutation = isEdit ? updateMutation : createMutation
-  const { data: builtinMetrics, isLoading: metricsLoading } = useBuiltinMetrics()
-  const { data: configs } = useScoreConfigs()
+  const { data: builtinMetrics, isLoading: metricsLoading } =
+    useBuiltinMetrics()
+  const { data: configs, error: loadError, refetch } = useScoreConfigs()
+  const checks = (builtinMetrics ?? []).filter(
+    (m) => m.scorerType === 'builtin',
+  )
   const existing = useMemo(
-    () => (configId ? (configs ?? []).find((c) => c.id === configId) : undefined),
+    () =>
+      configId ? (configs ?? []).find((c) => c.id === configId) : undefined,
     [configs, configId],
   )
 
@@ -266,8 +356,11 @@ export function ScoreConfigEditorPage({ configId }: { configId?: string }) {
   const [dagPath, setDagPath] = useState<DagPath | null>(null)
   useEffect(() => {
     setDagPath(null)
-  }, [draft.dag])
-  const dagNodeIds = useMemo(() => new Set(draft.dag.nodes.map((n) => n.id)), [draft.dag])
+  }, [draft])
+  const dagNodeIds = useMemo(
+    () => new Set(draft.dag.nodes.map((n) => n.id)),
+    [draft.dag],
+  )
   // True when the SAVED config is a DAG scorer: switching away must clear the
   // persisted dag_definition or the runner would keep dispatching to it.
   const hadDagDefinition = useMemo(
@@ -289,14 +382,35 @@ export function ScoreConfigEditorPage({ configId }: { configId?: string }) {
       slug: cur.slugTouched ? cur.slug : slugify(name),
     }))
 
-  const buildParams = () => {
+  const buildParams = (): Omit<CreateScoreConfigParams, 'tenantId'> => {
+    if (dagErrors.length) throw new Error(dagErrors[0])
+    const categories = draft.categories
+      .split('\n')
+      .map((c) => c.trim())
+      .filter(Boolean)
+    if (
+      draft.scorerType === 'manual' &&
+      draft.outputType === 'categorical' &&
+      (categories.length < 2 || new Set(categories).size !== categories.length)
+    ) {
+      throw new Error('Enter at least two distinct review labels.')
+    }
+    if (
+      draft.scorerType === 'llm_judge' &&
+      draft.outputType === 'choice' &&
+      draft.choiceScores.some((c) => c.choice.trim() && !c.score.trim())
+    ) {
+      throw new Error('Enter a numeric score for each choice.')
+    }
     const messages = draft.messages
       .filter((m) => m.content.trim() !== '')
       .map((m) => ({ role: m.role, content: m.content }))
     const modelParams =
       draft.temperature || draft.topP || draft.maxTokens
         ? {
-            temperature: draft.temperature ? Number(draft.temperature) : undefined,
+            temperature: draft.temperature
+              ? Number(draft.temperature)
+              : undefined,
             topP: draft.topP ? Number(draft.topP) : undefined,
             maxTokens: draft.maxTokens ? Number(draft.maxTokens) : undefined,
           }
@@ -305,21 +419,42 @@ export function ScoreConfigEditorPage({ configId }: { configId?: string }) {
       draft.scorerType === 'llm_judge' && draft.outputType === 'choice'
         ? draft.choiceScores
             .filter((c) => c.choice.trim() !== '')
-            .map((c) => ({ choice: c.choice.trim(), score: Number(c.score) || 0 }))
+            .map((c) => ({
+              choice: c.choice.trim(),
+              score: Number(c.score) || 0,
+            }))
         : undefined
     return {
-      name: draft.name,
+      name: draft.name.trim(),
+      categories:
+        draft.scorerType === 'manual' && draft.outputType === 'categorical'
+          ? categories
+          : undefined,
+      evalPrompt:
+        draft.scorerType === 'builtin'
+          ? encodeBuiltinParams(draft.check, draft.params)
+          : undefined,
       dataType: dataTypeFor(draft),
       slug: draft.slug || undefined,
       scorerType: draft.scorerType,
-      outputType: draft.outputType,
+      outputType:
+        isCodeType(draft.scorerType) || draft.scorerType === 'dag'
+          ? 'numeric'
+          : draft.scorerType === 'builtin'
+            ? checks.find((m) => m.dataType.toLowerCase() === draft.check)
+                ?.outputType || draft.outputType
+            : draft.outputType,
       description: draft.description || undefined,
       minValue:
-        draft.scorerType === 'manual' && draft.outputType === 'numeric' && draft.minValue
+        draft.scorerType === 'manual' &&
+        draft.outputType === 'numeric' &&
+        draft.minValue
           ? Number(draft.minValue)
           : undefined,
       maxValue:
-        draft.scorerType === 'manual' && draft.outputType === 'numeric' && draft.maxValue
+        draft.scorerType === 'manual' &&
+        draft.outputType === 'numeric' &&
+        draft.maxValue
           ? Number(draft.maxValue)
           : undefined,
       messages: draft.scorerType === 'llm_judge' ? messages : undefined,
@@ -342,43 +477,40 @@ export function ScoreConfigEditorPage({ configId }: { configId?: string }) {
         draft.scorerType === 'llm_judge' && draft.outputType === 'choice'
           ? draft.useCot
           : undefined,
-      passThreshold: draft.passThreshold ? Number(draft.passThreshold) : undefined,
-      scorerCode: isCodeType(draft.scorerType) ? draft.scorerCode || undefined : undefined,
-      scorerLanguage: isCodeType(draft.scorerType) ? draft.scorerType : undefined,
-      useSandbox:
-        draft.scorerType === 'llm_judge' || isCodeType(draft.scorerType)
-          ? draft.useSandbox || undefined
+      passThreshold:
+        draft.scorerType !== 'manual' &&
+        draft.outputType !== 'categorical' &&
+        draft.passThreshold
+          ? Number(draft.passThreshold)
           : undefined,
+      scorerCode: isCodeType(draft.scorerType)
+        ? draft.scorerCode || undefined
+        : undefined,
+      scorerLanguage: isCodeType(draft.scorerType)
+        ? draft.scorerType
+        : undefined,
+      useSandbox: isCodeType(draft.scorerType),
     }
   }
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault()
-    if (draft.scorerType === 'llm_judge' && draft.outputType === 'choice') {
-      const validChoices = draft.choiceScores.filter((c) => c.choice.trim() !== '')
-      if (validChoices.length === 0) {
-        toast.error('Add at least one choice for a choice scorer')
-        return
-      }
-    }
-    if (draft.scorerType === 'dag') {
-      const dagErrors = validateDagDraft(draft.dag)
-      if (dagErrors.length > 0) {
-        toast.error(dagErrors[0])
-        return
-      }
-    }
+    if (!canSave || mutation.isPending || !draft.name.trim()) return
     try {
       const params = buildParams()
       if (isEdit && configId) {
-        await updateMutation.mutateAsync({ id: configId, ...params })
-        toast.success('Score config updated')
+        await updateMutation.mutateAsync({
+          id: configId,
+          ...params,
+          replaceDefinition: true,
+        })
+        toast.success('Scorer updated')
         void navigate({ to: '/evaluations/score-configs' })
       } else {
         const res = (await createMutation.mutateAsync(params)) as {
           scoreConfig?: { id?: string }
         }
-        toast.success('Score config created')
+        toast.success('Scorer created')
         const newId = res?.scoreConfig?.id
         // Land on the edit page so live testing is immediately available.
         if (newId) {
@@ -390,29 +522,26 @@ export function ScoreConfigEditorPage({ configId }: { configId?: string }) {
           void navigate({ to: '/evaluations/score-configs' })
         }
       }
-    } catch {
-      toast.error(isEdit ? 'Failed to update score config' : 'Failed to create score config')
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : 'Could not save the scorer',
+      )
     }
   }
 
+  const isBuiltin = draft.scorerType === 'builtin'
   const isJudge = draft.scorerType === 'llm_judge'
   const isDag = draft.scorerType === 'dag'
   const isChoice = isJudge && draft.outputType === 'choice'
   const isCode = isCodeType(draft.scorerType)
   const isManual = draft.scorerType === 'manual'
 
-  // DAG test inspector plumbing: edits are saved before scoring (ScoreOutput
-  // runs saved configs), then the result reason is parsed into the traversed
-  // node path and highlighted on the canvas.
-  const saveBeforeDagTest = async () => {
-    const errs = validateDagDraft(draft.dag)
-    if (errs.length > 0) throw new Error(errs[0])
-    if (configId) await updateMutation.mutateAsync({ id: configId, ...buildParams() })
-  }
   const handleTestResult = (scores: ScoreMap) => {
     if (!isDag) return
-    const reason = scores[`${draft.name}_reason`]
-    setDagPath(typeof reason === 'string' ? parseDagPath(reason, dagNodeIds) : null)
+    const reason = scores[`${draft.name.trim() || 'Draft'}_reason`]
+    setDagPath(
+      typeof reason === 'string' ? parseDagPath(reason, dagNodeIds) : null,
+    )
   }
   const renderDagReason = (reason: string) => {
     const path = parseDagPath(reason, dagNodeIds)
@@ -437,8 +566,11 @@ export function ScoreConfigEditorPage({ configId }: { configId?: string }) {
       return { ...cur, messages }
     })
 
-  // The page's one row: back to Score configs, the scorer, Cancel and save.
+  // The page's one row: back to Scorers, the scorer, Cancel and save.
   // The save sits outside the form in the DOM, so it submits through the ref.
+  const [screen, setScreen] = useState<'edit' | 'activity'>(
+    history ? 'activity' : 'edit',
+  )
   const formRef = useRef<HTMLFormElement>(null)
   const saveLabel = mutation.isPending
     ? isEdit
@@ -452,25 +584,42 @@ export function ScoreConfigEditorPage({ configId }: { configId?: string }) {
       <div className="min-w-0 flex-1 basis-0">
         <DetailHeading
           backTo="/evaluations/score-configs"
-          backLabel="Score configs"
-          title={draft.name || existing?.name || (isEdit ? 'Score config' : 'New scorer')}
-          meta={draft.slug && draft.slug !== draft.name ? draft.slug : undefined}
+          backLabel="Scorers"
+          title={
+            draft.name || existing?.name || (isEdit ? 'Scorer' : 'New scorer')
+          }
+          meta={
+            draft.slug && draft.slug !== draft.name ? draft.slug : undefined
+          }
         />
       </div>
-      <button
-        type="button"
-        className={QUIET_BUTTON}
-        onClick={() => void navigate({ to: '/evaluations/score-configs' })}
-        disabled={mutation.isPending}
-      >
-        Cancel
-      </button>
-      {(!isEdit || hydrated) && (
+      {existing && (
+        <PageViews<'edit' | 'activity'>
+          label="Scorer view"
+          value={screen}
+          onChange={setScreen}
+          tabs={[
+            { key: 'edit', label: 'Definition' },
+            { key: 'activity', label: 'History' },
+          ]}
+        />
+      )}
+      {screen === 'edit' && (
+        <button
+          type="button"
+          className={QUIET_BUTTON}
+          onClick={() => void navigate({ to: '/evaluations/score-configs' })}
+          disabled={mutation.isPending}
+        >
+          Cancel
+        </button>
+      )}
+      {screen === 'edit' && canSave && (!isEdit || hydrated) && (
         <PrimaryAction
           label={saveLabel}
           icon={<Check aria-hidden />}
           className="h-7"
-          disabled={mutation.isPending}
+          disabled={mutation.isPending || !draft.name.trim()}
           onClick={() => formRef.current?.requestSubmit()}
         />
       )}
@@ -484,19 +633,40 @@ export function ScoreConfigEditorPage({ configId }: { configId?: string }) {
     return (
       <div className="flex h-full w-full flex-col overflow-y-auto scrollbar-macos">
         {toolbar}
-        {configs && !existing ? (
-          <ListEmpty icon="mynaui:hash-hexagon" title="Score config not found">
-            This score config does not exist or has been deleted.
+        {loadError ? (
+          <ListEmpty icon="mynaui:hash-hexagon" title="Could not load scorer">
+            <button
+              type="button"
+              className={QUIET_BUTTON}
+              onClick={() => void refetch()}
+            >
+              Try again
+            </button>
+          </ListEmpty>
+        ) : configs && !existing ? (
+          <ListEmpty icon="mynaui:hash-hexagon" title="Scorer not found">
+            This scorer does not exist or has been deleted.
           </ListEmpty>
         ) : (
           // Shaped like the form's first sections; only the fields are placeholders.
-          <div role="status" aria-label="Loading score config" className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-5 py-5">
+          <div
+            role="status"
+            aria-label="Loading scorer"
+            className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-5 py-5"
+          >
             {[3, 4].map((rows, i) => (
               <div key={i} className="es-raised rounded-[10px]">
                 <div className="border-b border-[var(--es-edge)] px-4 py-3">
                   <SkelBlock className="h-3 w-24" />
                 </div>
-                <SkelRows count={rows} label="Loading fields" lead="none" lines={2} bare className="p-4" />
+                <SkelRows
+                  count={rows}
+                  label="Loading fields"
+                  lead="none"
+                  lines={2}
+                  bare
+                  className="p-4"
+                />
               </div>
             ))}
           </div>
@@ -505,24 +675,72 @@ export function ScoreConfigEditorPage({ configId }: { configId?: string }) {
     )
   }
 
+  if (screen === 'activity' && existing)
+    return (
+      <div className="flex h-full min-w-0 flex-col">
+        {toolbar}
+        <ScorerHistory scorer={existing} initialSource={history} />
+      </div>
+    )
   return (
-    <form ref={formRef} onSubmit={handleSubmit} className="flex h-full w-full flex-col">
+    <form
+      ref={formRef}
+      onSubmit={handleSubmit}
+      className="flex h-full w-full flex-col"
+    >
       {toolbar}
       {/* Save lives in the shell row, outside this form. This hidden submit
           keeps Enter in a field saving the scorer, as it did before. */}
-      <button type="submit" tabIndex={-1} aria-hidden className="sr-only" disabled={mutation.isPending} />
+      <button
+        type="submit"
+        tabIndex={-1}
+        aria-hidden
+        className="sr-only"
+        disabled={mutation.isPending}
+      />
 
-      <div className="flex min-h-0 flex-1">
+      <div className="flex min-h-0 flex-1 max-lg:flex-col max-lg:overflow-y-auto">
         {/* LEFT: definition */}
-        <div className="flex-1 overflow-y-auto scrollbar-macos">
+        <div className="min-w-0 lg:flex-1 lg:overflow-y-auto scrollbar-macos max-lg:shrink-0">
           <div
             className={`mx-auto flex ${isDag ? 'max-w-6xl' : 'max-w-3xl'} flex-col gap-4 px-5 py-5`}
           >
             {mutation.error && (
-              <div className={evaluationErrorClass}>{(mutation.error as Error).message}</div>
+              <div className={evaluationErrorClass}>
+                {(mutation.error as Error).message}
+              </div>
             )}
 
-            <Section title="Scorer type" sub="Batteries included · edit anything">
+            {existing && existing.uses.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 text-xs text-brand-main-300">
+                Used by{' '}
+                {existing.uses.map((use) =>
+                  use.kind === 'live' ? (
+                    <Link
+                      key={use.id}
+                      className="underline underline-offset-2"
+                      to="/evaluations/online-evals"
+                      search={{ rule: use.id }}
+                    >
+                      {use.name}
+                    </Link>
+                  ) : (
+                    <Link
+                      key={use.id}
+                      className="underline underline-offset-2"
+                      to="/evaluations/$evaluationId"
+                      params={{ evaluationId: use.id }}
+                    >
+                      {use.name}
+                    </Link>
+                  ),
+                )}
+              </div>
+            )}
+            <Section
+              title="Scorer type"
+              sub="Choose how this scorer grades a response."
+            >
               {/* A segmented choice, not a set of actions: its options keep their own element. */}
               <div className="flex flex-wrap gap-1 rounded-lg bg-[var(--es-control-bg)] p-0.5 shadow-[inset_0_0_0_0.5px_var(--es-edge)]">
                 {TYPE_OPTIONS.map((opt) => (
@@ -530,7 +748,20 @@ export function ScoreConfigEditorPage({ configId }: { configId?: string }) {
                     key={opt.value}
                     type="button"
                     aria-pressed={draft.scorerType === opt.value}
-                    onClick={() => update('scorerType', opt.value)}
+                    onClick={() =>
+                      setDraft((cur) => ({
+                        ...cur,
+                        scorerType: opt.value,
+                        outputType:
+                          opt.value === 'builtin'
+                            ? ((checks.find(
+                                (m) => m.dataType.toLowerCase() === cur.check,
+                              )?.outputType || 'boolean') as OutputType)
+                            : opt.value === 'llm_judge'
+                              ? cur.outputType
+                              : 'numeric',
+                      }))
+                    }
                     className={`rounded px-2.5 py-1.5 text-xs font-medium outline-none transition-[color,background-color,transform] duration-150 ease-out-strong focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 ${
                       draft.scorerType === opt.value
                         ? 'bg-[var(--es-press)] text-brand-main-50'
@@ -541,39 +772,80 @@ export function ScoreConfigEditorPage({ configId }: { configId?: string }) {
                   </button>
                 ))}
               </div>
-              <div>
-                <span className="mb-1.5 block text-xs text-brand-main-400">
-                  Start from a template
-                </span>
-                <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-macos">
-                  {metricsLoading ? (
-                    <div role="status" aria-label="Loading templates" className="flex gap-2">
-                      {['w-28', 'w-36', 'w-32'].map((w) => (
-                        <SkelBlock key={w} className={`h-12 shrink-0 rounded-lg ${w}`} />
-                      ))}
-                    </div>
-                  ) : (
-                    (builtinMetrics ?? []).map((metric) => (
-                      <button
-                        key={metric.key}
-                        type="button"
-                        onClick={() => {
-                          setDraft(draftFromMetric(metric))
-                          setHydrated(true)
-                        }}
-                        className="shrink-0 rounded-lg bg-[var(--es-control-bg)] px-3 py-2 text-left outline-none shadow-[inset_0_0_0_0.5px_var(--es-edge)] transition-colors hover:bg-[var(--es-hover)] focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]"
+              {isJudge && (
+                <div>
+                  <span className="mb-1.5 block text-xs text-brand-main-400">
+                    Start from a template
+                  </span>
+                  <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-macos">
+                    {metricsLoading ? (
+                      <div
+                        role="status"
+                        aria-label="Loading templates"
+                        className="flex gap-2"
                       >
-                        <div className="text-xs font-medium text-brand-main-50">
-                          {metric.name}
-                        </div>
-                        <div className="text-[11px] text-brand-main-400">
-                          {metric.category}
-                        </div>
-                      </button>
-                    ))
-                  )}
+                        {['w-28', 'w-36', 'w-32'].map((w) => (
+                          <SkelBlock
+                            key={w}
+                            className={`h-12 shrink-0 rounded-lg ${w}`}
+                          />
+                        ))}
+                      </div>
+                    ) : (
+                      (builtinMetrics ?? [])
+                        .filter((m) => m.scorerType === 'llm_judge')
+                        .map((metric) => (
+                          <button
+                            key={metric.key}
+                            type="button"
+                            onClick={() => {
+                              setDraft((cur) => ({
+                                ...draftFromMetric(metric),
+                                ...(isEdit
+                                  ? {
+                                      name: cur.name,
+                                      slug: cur.slug,
+                                      slugTouched: true,
+                                    }
+                                  : {}),
+                                evalModel: cur.evalModel,
+                              }))
+                              setHydrated(true)
+                            }}
+                            className="shrink-0 rounded-lg bg-[var(--es-control-bg)] px-3 py-2 text-left outline-none shadow-[inset_0_0_0_0.5px_var(--es-edge)] transition-colors hover:bg-[var(--es-hover)] focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]"
+                          >
+                            <div className="text-xs font-medium text-brand-main-50">
+                              {metric.name}
+                            </div>
+                            <div className="text-[11px] text-brand-main-400">
+                              {metric.category}
+                            </div>
+                          </button>
+                        ))
+                    )}
+                  </div>
                 </div>
-              </div>
+              )}
+              {isBuiltin && (
+                <BuiltinSettings
+                  metrics={checks}
+                  value={draft.check}
+                  params={draft.params}
+                  onChange={(params) => update('params', params)}
+                  onSelect={(metric) =>
+                    setDraft((cur) => ({
+                      ...cur,
+                      check: metric.dataType.toLowerCase(),
+                      params: {},
+                      outputType: metric.outputType as OutputType,
+                      ...(!cur.name ||
+                      (!isEdit && checks.some((m) => m.name === cur.name))
+                        ? { name: metric.name, slug: slugify(metric.name) }
+                        : {}),
+                    }))
+                  }
+                />
+              )}
             </Section>
 
             <Section title="Definition">
@@ -632,9 +904,24 @@ export function ScoreConfigEditorPage({ configId }: { configId?: string }) {
                           <p className="text-xs font-medium text-brand-main-50">
                             Model parameters
                           </p>
-                          <ParamRow label="Temperature" value={draft.temperature} step="0.1" onChange={(v) => update('temperature', v)} />
-                          <ParamRow label="Top P" value={draft.topP} step="0.1" onChange={(v) => update('topP', v)} />
-                          <ParamRow label="Max tokens" value={draft.maxTokens} step="1" onChange={(v) => update('maxTokens', v)} />
+                          <ParamRow
+                            label="Temperature"
+                            value={draft.temperature}
+                            step="0.1"
+                            onChange={(v) => update('temperature', v)}
+                          />
+                          <ParamRow
+                            label="Top P"
+                            value={draft.topP}
+                            step="0.1"
+                            onChange={(v) => update('topP', v)}
+                          />
+                          <ParamRow
+                            label="Max tokens"
+                            value={draft.maxTokens}
+                            step="1"
+                            onChange={(v) => update('maxTokens', v)}
+                          />
                         </div>
                       </PopoverContent>
                     </Popover>
@@ -656,7 +943,7 @@ export function ScoreConfigEditorPage({ configId }: { configId?: string }) {
             {isDag && (
               <Section
                 title="Decision graph"
-                sub="Task and judgement nodes route by label; only a verdict leaf assigns the score, which is what makes the metric reproducible."
+                sub="Route each answer to a verdict that assigns a score."
               >
                 {dagErrors.length > 0 && (
                   <ul className="space-y-1 rounded border border-warning-border bg-warning-surface px-3 py-2 text-xs text-warning">
@@ -674,18 +961,26 @@ export function ScoreConfigEditorPage({ configId }: { configId?: string }) {
             )}
 
             {isCode && (
-              <Section title="Scorer code" sub="Receives { input, output, expected, metadata }; returns a score.">
+              <Section
+                title="Scorer code"
+                sub="Receives { input, output, expected, metadata }; returns a score."
+              >
                 <CodeEditor
                   value={draft.scorerCode}
                   onChange={(v) => update('scorerCode', v)}
-                  language={draft.scorerType as 'typescript' | 'javascript' | 'python'}
+                  language={
+                    draft.scorerType as 'typescript' | 'javascript' | 'python'
+                  }
                   height="320px"
                 />
               </Section>
             )}
 
             {isJudge && (
-              <Section title="Output" sub="Structured, so the judge can't return an invalid score">
+              <Section
+                title="Output"
+                sub="Structured, so the judge can't return an invalid score"
+              >
                 <div>
                   <span className="mb-1.5 block text-xs text-brand-main-400">
                     Score type
@@ -707,7 +1002,9 @@ export function ScoreConfigEditorPage({ configId }: { configId?: string }) {
                         <div className="text-xs font-medium text-brand-main-50">
                           {o.label}
                         </div>
-                        <div className="text-[11px] text-brand-main-400">{o.hint}</div>
+                        <div className="text-[11px] text-brand-main-400">
+                          {o.hint}
+                        </div>
                       </button>
                     ))}
                   </div>
@@ -716,7 +1013,9 @@ export function ScoreConfigEditorPage({ configId }: { configId?: string }) {
                 {isChoice && (
                   <ChoiceScoresTable
                     choices={draft.choiceScores}
-                    onChange={(choiceScores) => update('choiceScores', choiceScores)}
+                    onChange={(choiceScores) =>
+                      update('choiceScores', choiceScores)
+                    }
                   />
                 )}
 
@@ -729,20 +1028,22 @@ export function ScoreConfigEditorPage({ configId }: { configId?: string }) {
                   />
                 )}
 
-                <PassThreshold value={draft.passThreshold} onChange={(v) => update('passThreshold', v)} />
-                <ToggleRow
-                  checked={draft.useSandbox}
-                  onChange={(v) => update('useSandbox', v)}
-                  label="Run in sandbox"
-                  hint="Execute the judge in an isolated sandbox."
-                />
+                {draft.outputType !== 'categorical' && (
+                  <PassThreshold
+                    value={draft.passThreshold}
+                    onChange={(v) => update('passThreshold', v)}
+                  />
+                )}
               </Section>
             )}
 
             {isManual && (
               <Section title="Output">
                 <EvaluationField label="Output type">
-                  <Select value={draft.outputType} onValueChange={(v) => update('outputType', v as OutputType)}>
+                  <Select
+                    value={draft.outputType}
+                    onValueChange={(v) => update('outputType', v as OutputType)}
+                  >
                     <SelectTrigger className={evaluationSelectTriggerClass}>
                       <SelectValue />
                     </SelectTrigger>
@@ -753,34 +1054,74 @@ export function ScoreConfigEditorPage({ configId }: { configId?: string }) {
                     </SelectContent>
                   </Select>
                 </EvaluationField>
+                {draft.outputType === 'categorical' && (
+                  <EvaluationField
+                    label="Review labels, one per line"
+                    htmlFor="sc-labels"
+                  >
+                    <textarea
+                      id="sc-labels"
+                      className={`${evaluationInputClass} min-h-24 resize-y`}
+                      value={draft.categories}
+                      placeholder={'Accurate\nIncomplete\nIncorrect'}
+                      onChange={(event) =>
+                        update('categories', event.target.value)
+                      }
+                    />
+                  </EvaluationField>
+                )}
                 {draft.outputType === 'numeric' && (
                   <div className="grid grid-cols-2 gap-3">
                     <EvaluationField label="Min value" htmlFor="sc-min">
-                      <Input id="sc-min" type="number" placeholder="0" value={draft.minValue} onChange={(e) => update('minValue', e.target.value)} className={evaluationInputClass} />
+                      <Input
+                        id="sc-min"
+                        type="number"
+                        placeholder="0"
+                        value={draft.minValue}
+                        onChange={(e) => update('minValue', e.target.value)}
+                        className={evaluationInputClass}
+                      />
                     </EvaluationField>
                     <EvaluationField label="Max value" htmlFor="sc-max">
-                      <Input id="sc-max" type="number" placeholder="1" value={draft.maxValue} onChange={(e) => update('maxValue', e.target.value)} className={evaluationInputClass} />
+                      <Input
+                        id="sc-max"
+                        type="number"
+                        placeholder="1"
+                        value={draft.maxValue}
+                        onChange={(e) => update('maxValue', e.target.value)}
+                        className={evaluationInputClass}
+                      />
                     </EvaluationField>
                   </div>
                 )}
               </Section>
             )}
 
-            {isCode && (
-              <Section title="Output">
-                <PassThreshold value={draft.passThreshold} onChange={(v) => update('passThreshold', v)} />
-                <ToggleRow
-                  checked={draft.useSandbox}
-                  onChange={(v) => update('useSandbox', v)}
-                  label="Run in sandbox"
-                  hint="Execute the scorer in an isolated sandbox."
+            {(isCode || isBuiltin) && (
+              <Section
+                title="Output"
+                sub={
+                  isCode
+                    ? 'Code runs in an isolated sandbox.'
+                    : 'Set an optional threshold for individual scores.'
+                }
+              >
+                <PassThreshold
+                  value={draft.passThreshold}
+                  onChange={(v) => update('passThreshold', v)}
                 />
               </Section>
             )}
 
             {isDag && (
-              <Section title="Output" sub="The verdict leaf's score is the metric value (0 to 1)">
-                <PassThreshold value={draft.passThreshold} onChange={(v) => update('passThreshold', v)} />
+              <Section
+                title="Output"
+                sub="The verdict leaf's score is the metric value (0 to 1)"
+              >
+                <PassThreshold
+                  value={draft.passThreshold}
+                  onChange={(v) => update('passThreshold', v)}
+                />
               </Section>
             )}
           </div>
@@ -788,15 +1129,17 @@ export function ScoreConfigEditorPage({ configId }: { configId?: string }) {
 
         {/* RIGHT: live test */}
         <ScorerTestPanel
-          configId={configId}
-          scorerName={draft.name}
-          passThreshold={draft.passThreshold ? Number(draft.passThreshold) : undefined}
+          draft={draft}
+          buildParams={buildParams}
+          canTest={canSave}
+          scorerName={draft.name.trim() || 'Draft'}
+          passThreshold={
+            draft.passThreshold ? Number(draft.passThreshold) : undefined
+          }
           choices={draft.choiceScores}
           isChoice={isChoice}
-          beforeRun={isDag && isEdit ? saveBeforeDagTest : undefined}
           onResult={isDag ? handleTestResult : undefined}
           renderReason={isDag ? renderDagReason : undefined}
-          runLabel={isDag && isEdit ? 'Save & run test' : undefined}
         />
       </div>
     </form>
@@ -805,27 +1148,26 @@ export function ScoreConfigEditorPage({ configId }: { configId?: string }) {
 
 // ── Live test panel ─────────────────────────────────────────────────────────
 function ScorerTestPanel({
-  configId,
+  draft,
+  buildParams,
+  canTest,
   scorerName,
   passThreshold,
   choices,
   isChoice,
-  beforeRun,
   onResult,
   renderReason,
-  runLabel,
 }: {
-  configId?: string
+  draft: Draft
+  canTest: boolean
+  buildParams: () => Omit<CreateScoreConfigParams, 'tenantId'>
   scorerName: string
   passThreshold?: number
   choices: ChoiceDraft[]
   isChoice: boolean
-  /** Runs before scoring (e.g. save the in-progress config); throwing aborts. */
-  beforeRun?: () => Promise<void>
   onResult?: (scores: ScoreMap) => void
   /** Custom rendering for the result reason (e.g. the DAG path breadcrumb). */
   renderReason?: (reason: string) => React.ReactNode
-  runLabel?: string
 }) {
   const [input, setInput] = useState('')
   const [output, setOutput] = useState('')
@@ -833,6 +1175,14 @@ function ScorerTestPanel({
   const [running, setRunning] = useState(false)
   const [result, setResult] = useState<ScoreMap | null>(null)
   const [error, setError] = useState<string | null>(null)
+
+  const activeTest = useRef<AbortController | null>(null)
+  useEffect(() => {
+    setError(null)
+    setResult(null)
+    setRunning(false)
+    return () => activeTest.current?.abort()
+  }, [draft, input, output, expected])
 
   const parse = (s: string): unknown => {
     const t = s.trim()
@@ -845,23 +1195,31 @@ function ScorerTestPanel({
   }
 
   const run = async () => {
-    if (!configId) return
+    activeTest.current?.abort()
+    const request = new AbortController()
+    activeTest.current = request
+    setResult(null)
     setRunning(true)
     setError(null)
     try {
-      if (beforeRun) await beforeRun()
       const scores = await scoreOutput({
         input: parse(input),
         output: parse(output) ?? '',
         expectedOutput: parse(expected),
-        scorerConfigIds: [configId],
+        scorerConfigIds: [],
+        draft: { ...buildParams(), name: scorerName },
+        signal: request.signal,
       })
+      if (request.signal.aborted) return
+      if (!(scorerName in scores) && !(`${scorerName}_error` in scores))
+        throw new Error('The scorer returned no result.')
       setResult(scores)
       onResult?.(scores)
     } catch (e) {
-      setError((e as Error).message || 'Test run failed')
+      if (!request.signal.aborted)
+        setError((e as Error).message || 'Test run failed')
     } finally {
-      setRunning(false)
+      if (!request.signal.aborted) setRunning(false)
     }
   }
 
@@ -870,30 +1228,68 @@ function ScorerTestPanel({
   const hasScore = result != null && rawScore != null && !Number.isNaN(scoreNum)
   const reason = result?.[`${scorerName}_reason`] as string | undefined
   const runErr = result?.[`${scorerName}_error`] as string | undefined
-  const passes = passThreshold != null && hasScore ? scoreNum >= passThreshold : undefined
+  const passes =
+    passThreshold != null && hasScore ? scoreNum >= passThreshold : undefined
 
   return (
-    <aside className="flex w-[400px] shrink-0 flex-col border-l border-[var(--es-edge)] max-lg:hidden">
+    <aside className="flex w-full lg:w-[min(38%,400px)] shrink-0 flex-col lg:border-l max-lg:border-t border-[var(--es-edge)]">
       <div className="flex shrink-0 items-center justify-between border-b border-[var(--es-edge)] px-4 py-3">
         <h3 className="flex items-center gap-2 text-[13px] font-medium text-brand-main-50">
           <FlaskConical className="h-3.5 w-3.5 text-brand-main-400" />
-          Live test
+          {draft.scorerType === 'manual' ? 'Review preview' : 'Test draft'}
         </h3>
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 scrollbar-macos">
-        {!configId ? (
+        {draft.scorerType === 'manual' ? (
           <div className="rounded-lg border border-dashed border-[var(--es-edge-strong)] p-4 text-center text-xs leading-relaxed text-brand-main-400">
-            Save this scorer to run live tests against real inputs and traces.
+            Reviewers grade each example{' '}
+            {draft.outputType === 'boolean'
+              ? 'with Pass or Fail'
+              : draft.outputType === 'numeric'
+                ? `on a numeric scale (${draft.minValue || 'no minimum'} to ${draft.maxValue || 'no maximum'})`
+                : 'using one label'}
+            .
+            {draft.outputType === 'categorical' && (
+              <p className="mt-2 whitespace-pre-line text-brand-main-100">
+                {draft.categories}
+              </p>
+            )}
           </div>
         ) : (
           <>
-            <TestInput label="Input" value={input} onChange={setInput} placeholder="What is the capital of Australia?" />
-            <TestInput label="Output" value={output} onChange={setOutput} placeholder="The capital is Canberra." />
-            <TestInput label="Expected" value={expected} onChange={setExpected} placeholder="Canberra" />
-            <Button type="button" onClick={run} disabled={running} className="w-full">
+            <p className="text-xs leading-relaxed text-brand-main-400">
+              Try your current settings without saving.{' '}
+              {draft.scorerType === 'builtin'
+                ? 'This check runs without a model.'
+                : 'Running a test can incur usage charges.'}
+            </p>
+            <TestInput
+              label="Input"
+              value={input}
+              onChange={setInput}
+              placeholder="What is the capital of Australia?"
+            />
+            <TestInput
+              label="Output"
+              value={output}
+              onChange={setOutput}
+              placeholder="The capital is Canberra."
+            />
+            <TestInput
+              label="Expected"
+              value={expected}
+              onChange={setExpected}
+              placeholder="Canberra"
+            />
+            <Button
+              type="button"
+              onClick={run}
+              disabled={!canTest || running || !output.trim()}
+              className="w-full"
+            >
               <Play className="h-3.5 w-3.5" />
-              {running ? 'Scoring...' : (runLabel ?? 'Run scorer')}
+              {running ? 'Scoring...' : 'Test scorer'}
             </Button>
 
             {error && (
@@ -914,10 +1310,18 @@ function ScorerTestPanel({
                   <div className="flex items-center gap-3">
                     <span
                       className={`font-mono text-lg font-bold tabular-nums ${
-                        passes === false ? 'text-danger' : 'text-success'
+                        passes === false || rawScore === false
+                          ? 'text-danger'
+                          : 'text-success'
                       }`}
                     >
-                      {hasScore ? scoreNum.toFixed(2) : '-'}
+                      {typeof rawScore === 'boolean'
+                        ? rawScore
+                          ? 'Pass'
+                          : 'Fail'
+                        : hasScore
+                          ? scoreNum.toFixed(2)
+                          : String(rawScore)}
                     </span>
                     <span className="text-[11px] text-brand-main-400">
                       {scorerName || 'score'}
@@ -944,7 +1348,9 @@ function ScorerTestPanel({
                       {renderReason ? (
                         renderReason(reason)
                       ) : (
-                        <p className="text-xs leading-relaxed text-brand-main-200">{reason}</p>
+                        <p className="text-xs leading-relaxed text-brand-main-200">
+                          {reason}
+                        </p>
                       )}
                     </div>
                   )}
@@ -953,7 +1359,8 @@ function ScorerTestPanel({
                       {choices
                         .filter((c) => c.choice.trim() !== '')
                         .map((c) => {
-                          const picked = hasScore && Number(c.score) === scoreNum
+                          const picked =
+                            hasScore && Number(c.score) === scoreNum
                           return (
                             <span
                               key={c.choice}
@@ -975,13 +1382,16 @@ function ScorerTestPanel({
           </>
         )}
 
-        <p className="mt-auto pt-2 text-[11px] leading-relaxed text-brand-main-450">
-          Template variables:{' '}
-          <code className="text-brand-main-400">
-            {'{{input}} {{output}} {{expected_output}} {{context}} {{metadata}}'}
-          </code>
-          . Dataset &amp; Logs test sources are coming next.
-        </p>
+        {draft.scorerType === 'llm_judge' && (
+          <p className="mt-auto pt-2 text-[11px] leading-relaxed text-brand-main-450">
+            Template variables:{' '}
+            <code className="text-brand-main-400">
+              {
+                '{{input}} {{output}} {{expected_output}} {{context}} {{metadata}}'
+              }
+            </code>
+          </p>
+        )}
       </div>
     </aside>
   )
@@ -999,19 +1409,17 @@ function TestInput({
   placeholder?: string
 }) {
   return (
-    <div>
-      <span className="mb-1 block text-xs text-brand-main-400">
-        {label}
-      </span>
+    <label className="block space-y-1.5">
+      <span className="block text-xs text-brand-main-300">{label}</span>
       <textarea
         value={value}
         placeholder={placeholder}
         onChange={(e) => onChange(e.target.value)}
-        rows={2}
+        rows={3}
         spellCheck={false}
-        className={`${evaluationInputClass} min-h-[48px] resize-y font-mono text-xs`}
+        className="block min-h-20 w-full resize-y rounded-md border border-[var(--es-edge-strong)] bg-[var(--es-control-bg)] px-3 py-2 text-[13px] leading-5 text-brand-main-100 placeholder:text-brand-main-400 focus-visible:outline-[var(--es-focus)]"
       />
-    </div>
+    </label>
   )
 }
 
@@ -1037,7 +1445,13 @@ function ToggleRow({
   )
 }
 
-function PassThreshold({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+function PassThreshold({
+  value,
+  onChange,
+}: {
+  value: string
+  onChange: (v: string) => void
+}) {
   return (
     <EvaluationField label="Pass threshold" htmlFor="sc-thresh">
       <div className="flex items-center gap-3">
@@ -1080,7 +1494,9 @@ function MessagesEditor({
         >
           <div className="mb-1.5 flex items-center justify-between gap-2">
             <Select value={m.role} onValueChange={(v) => setAt(i, { role: v })}>
-              <SelectTrigger className={`${evaluationSelectTriggerClass} h-7 w-32`}>
+              <SelectTrigger
+                className={`${evaluationSelectTriggerClass} h-7 w-32`}
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent className={evaluationSelectContentClass}>
@@ -1100,7 +1516,9 @@ function MessagesEditor({
           <MustacheTextarea
             value={m.content}
             onChange={(content) => setAt(i, { content })}
-            placeholder={'Compare {{output}} to {{expected_output}} for {{input}}...'}
+            placeholder={
+              'Compare {{output}} to {{expected_output}} for {{input}}...'
+            }
             rows={6}
             showVarChips={i === messages.length - 1}
           />

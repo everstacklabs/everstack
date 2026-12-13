@@ -71,7 +71,7 @@ export function CompareRunsButton({
   return (
     <>
       {appearance === 'quiet' ? (
-        <button type="button" onClick={openSheet} aria-label={label} className={QUIET_BUTTON}>
+        <button type="button" onClick={openSheet} aria-label="Choose runs to compare" className={QUIET_BUTTON}>
           <GitCompare aria-hidden />
           {/* A phone keeps the mark; the name stays as the accessible label. */}
           <span className="max-md:hidden">{label}</span>
@@ -116,7 +116,7 @@ export function CompareRunsButton({
                       />
                       <span className="min-w-0 flex-1">
                         <span className="block text-xs font-medium text-brand-secondary-100 truncate">
-                          {run.name}
+                          {run.name}{run.runNumber>0&&<span className="font-normal text-brand-main-300"> · Run {run.runNumber}</span>}
                         </span>
                         <span className="block text-[10px] text-white/40 mt-0.5 light:text-black/40">
                           {(run as { status?: string }).status ?? 'unknown'}

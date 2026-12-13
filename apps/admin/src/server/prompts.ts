@@ -56,6 +56,8 @@ export type PromptConfigInput = {
     temperature?: number
     topP?: number
     maxTokens?: number
+    outputFormat?: 'json_object' | 'text'
+    templating?: 'jinja' | 'mustache' | 'none'
 }
 
 function configToStruct(config?: PromptConfigInput) {
@@ -196,7 +198,9 @@ export function versionConfig(version?: PromptVersion | null): PromptConfigInput
     return {
         model: typeof fields.model === 'string' ? fields.model : undefined,
         temperature: num(fields.temperature),
-        topP: num(fields.topP),
-        maxTokens: num(fields.maxTokens),
+        topP: num(fields.topP ?? fields.top_p),
+        maxTokens: num(fields.maxTokens ?? fields.max_tokens),
+        outputFormat: fields.outputFormat === 'json_object' ? 'json_object' : 'text',
+        templating: fields.templating === 'none' || fields.templating === 'jinja' ? fields.templating : 'mustache',
     }
 }

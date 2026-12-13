@@ -1,12 +1,9 @@
-import { useState, useCallback, useRef } from 'react'
+import { useState } from 'react'
 import { useLocation } from '@tanstack/react-router'
 import { Button } from '@everstack/ui/components'
 import { ui } from '@everstack/ui'
-import { PrimaryAction, QUIET_BUTTON } from '@/components/layout/shell/toolbar-controls'
-import {
-  useCreateDatasetItem,
-  useCreateDatasetItemBatch,
-} from '@/hooks/evaluations/use-datasets'
+import { QUIET_BUTTON } from '@/components/layout/shell/toolbar-controls'
+import { useCreateDatasetItemBatch } from '@/hooks/evaluations/use-datasets'
 import { FeatureKey } from '@/config/features'
 import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
 import { usePermissions } from '@/hooks/auth'
@@ -16,7 +13,7 @@ import { streamTraces, getTrace, getTraceByID } from '@/server/traces'
 import { create } from '@everstack/client'
 import { ListTracesRequestSchema } from '@everstack/proto/everstack/traces/v1/traces_service_pb'
 import type { Trace } from '@everstack/proto/everstack/traces/v1/traces_pb'
-import { DatasetJsonEditorDropdown } from '@/components/evaluations/dataset-json-editor-dropdown'
+import { replayBlock } from '@/lib/replay-privacy'
 import {
   formatDuration,
   formatCost,
@@ -29,7 +26,6 @@ import { ProviderDisplay } from '@/components/providers/provider-icon'
 import {
   evaluationErrorClass,
   evaluationInputClass,
-  evaluationPanelClass,
   evaluationSheetBodyClass,
   evaluationSheetContentClass,
   evaluationSheetFooterClass,
@@ -62,280 +58,7 @@ function useCanEditDataset(datasetId: string): boolean {
   )
 }
 
-// ─── Add Item Button ────────────────────────────────────────────────
-
-/**
- * Add items by hand or from a JSON or CSV file. Renders the dataset page's
- * primary action and its sheet; nothing when the viewer cannot edit.
- */
-export function AddItemButton() {
-  const gate = useFeatureGate(FeatureKey.EVALUATIONS)
-  const { pathname } = useLocation()
-  const datasetId = pathname.split('/').filter(Boolean).pop() ?? ''
-  const canEdit = useCanEditDataset(datasetId)
-  const createItemMutation = useCreateDatasetItem()
-  const batchMutation = useCreateDatasetItemBatch()
-  const [open, setOpen] = useState(false)
-  const [inputJson, setInputJson] = useState('{}')
-  const [expectedOutputJson, setExpectedOutputJson] = useState('{}')
-  const [inputOpen, setInputOpen] = useState(false)
-  const [expectedOutputOpen, setExpectedOutputOpen] = useState(false)
-  const [isDragging, setIsDragging] = useState(false)
-  const [fileItems, setFileItems] = useState<
-    Array<{ input: any; expectedOutput?: any }>
-  >([])
-  const [fileError, setFileError] = useState<string | null>(null)
-  const fileInputRef = useRef<HTMLInputElement>(null)
-
-  if (gate.isBlocked || !canEdit) return null
-
-  const handleSubmitManual = async () => {
-    setFileError(null)
-    try {
-      const input = JSON.parse(inputJson)
-      const expectedOutput = expectedOutputJson.trim()
-        ? JSON.parse(expectedOutputJson)
-        : undefined
-      await createItemMutation.mutateAsync({ datasetId, input, expectedOutput })
-      resetDraft()
-      setOpen(false)
-    } catch (err) {
-      if (err instanceof SyntaxError) {
-        setFileError('Invalid JSON in input or expected output')
-      }
-    }
-  }
-
-  const handleSubmitBatch = async () => {
-    if (fileItems.length === 0) return
-    await batchMutation.mutateAsync({ datasetId, items: fileItems })
-    resetDraft()
-    setOpen(false)
-  }
-
-  const parseFile = useCallback((file: File) => {
-    setFileError(null)
-    const reader = new FileReader()
-    reader.onload = (e) => {
-      try {
-        const text = e.target?.result as string
-        const parsed = JSON.parse(text)
-        const items = Array.isArray(parsed) ? parsed : [parsed]
-        const validated = items.map((item: any) => {
-          if (!item.input || typeof item.input !== 'object') {
-            throw new Error('Each item must have an "input" object field')
-          }
-          return {
-            input: item.input,
-            expectedOutput: item.expectedOutput ?? item.expected_output,
-            metadata: item.metadata,
-          }
-        })
-        setFileItems(validated)
-      } catch (err) {
-        setFileError(
-          err instanceof Error ? err.message : 'Failed to parse JSON file',
-        )
-        setFileItems([])
-      }
-    }
-    reader.readAsText(file)
-  }, [])
-
-  const handleDrop = useCallback(
-    (e: React.DragEvent) => {
-      e.preventDefault()
-      setIsDragging(false)
-      const file = e.dataTransfer.files[0]
-      if (
-        file &&
-        (file.type === 'application/json' ||
-          file.name.endsWith('.json') ||
-          file.name.endsWith('.jsonl'))
-      ) {
-        parseFile(file)
-      } else {
-        setFileError('Please drop a .json or .jsonl file')
-      }
-    },
-    [parseFile],
-  )
-
-  const resetDraft = () => {
-    setInputJson('{}')
-    setExpectedOutputJson('{}')
-    setInputOpen(false)
-    setExpectedOutputOpen(false)
-    setFileItems([])
-    setFileError(null)
-  }
-
-  const error = createItemMutation.error || batchMutation.error
-
-  return (
-    <>
-      <PrimaryAction label="Add item" className="h-7" onClick={() => setOpen(true)} />
-      <Sheet open={open} onOpenChange={setOpen}>
-        <SheetContent
-          side="right"
-          className={`${evaluationSheetContentClass} sm:max-w-[480px]`}
-        >
-          <SheetHeader>
-            <SheetTitle>Add Dataset Items</SheetTitle>
-          </SheetHeader>
-
-          <SheetBody className={evaluationSheetBodyClass}>
-            {(error || fileError) && (
-              <div className={evaluationErrorClass}>
-                {fileError ?? (error as Error)?.message}
-              </div>
-            )}
-
-            {/* Drag & drop zone */}
-            <div
-              onDragOver={(e) => {
-                e.preventDefault()
-                setIsDragging(true)
-              }}
-              onDragLeave={(e) => {
-                e.preventDefault()
-                setIsDragging(false)
-              }}
-              onDrop={handleDrop}
-              onClick={() => fileInputRef.current?.click()}
-              className={`rounded border border-dashed p-5 text-center cursor-pointer transition-colors ${
-                isDragging
-                  ? 'border-brand-secondary-500 bg-brand-secondary-500/10'
-                  : fileItems.length > 0
-                    ? 'border-success-border bg-success-surface/60'
-                    : 'border-brand-main-600 bg-brand-main-950/60 hover:border-brand-main-500'
-              }`}
-            >
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".json,.jsonl"
-                className="hidden"
-                onChange={(e) => {
-                  const f = e.target.files?.[0]
-                  if (f) parseFile(f)
-                }}
-              />
-              {fileItems.length > 0 ? (
-                <div className="space-y-1">
-                  <Icon
-                    icon="lucide:check-circle"
-                    className="h-8 w-8 mx-auto text-success"
-                  />
-                  <p className="text-sm text-success font-medium">
-                    {fileItems.length} items parsed
-                  </p>
-                  <p className="text-xs text-white/30 light:text-black/30">
-                    Click or drop another file to replace
-                  </p>
-                </div>
-              ) : (
-                <div className="space-y-1">
-                  <Icon
-                    icon="lucide:upload"
-                    className="h-8 w-8 mx-auto text-white/30 light:text-black/30"
-                  />
-                  <p className="text-sm text-white/60 light:text-black/60">
-                    Drop a JSON file here or click to browse
-                  </p>
-                  <p className="text-xs text-white/30 light:text-black/30">
-                    Array of objects with "input" and optional "expectedOutput"
-                  </p>
-                </div>
-              )}
-            </div>
-
-            {fileItems.length > 0 ? (
-              <div
-                className={`${evaluationPanelClass} px-3 py-2 text-xs text-white/50 light:text-black/50`}
-              >
-                Ready to import {fileItems.length} item
-                {fileItems.length === 1 ? '' : 's'}.
-              </div>
-            ) : (
-              <>
-                <div className="flex items-center gap-3">
-                  <div className="h-px flex-1 bg-brand-main-600" />
-                  <span className="text-xs text-white/30 light:text-black/30 uppercase tracking-wide">
-                    or add manually
-                  </span>
-                  <div className="h-px flex-1 bg-brand-main-600" />
-                </div>
-
-                <div className="space-y-4">
-                  <DatasetJsonEditorDropdown
-                    label="Input JSON"
-                    value={inputJson}
-                    onChange={setInputJson}
-                    open={inputOpen}
-                    onOpenChange={setInputOpen}
-                    height="180px"
-                  />
-                  <DatasetJsonEditorDropdown
-                    label="Expected output JSON"
-                    value={expectedOutputJson}
-                    onChange={setExpectedOutputJson}
-                    open={expectedOutputOpen}
-                    onOpenChange={setExpectedOutputOpen}
-                    height="180px"
-                  />
-                </div>
-              </>
-            )}
-          </SheetBody>
-          <SheetFooter className={evaluationSheetSplitFooterClass}>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={resetDraft}
-              disabled={createItemMutation.isPending || batchMutation.isPending}
-            >
-              Reset
-            </Button>
-            <div className="flex items-center gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setOpen(false)}
-                disabled={
-                  createItemMutation.isPending || batchMutation.isPending
-                }
-              >
-                Cancel
-              </Button>
-              {fileItems.length > 0 ? (
-                <Button
-                  variant="default"
-                  onClick={handleSubmitBatch}
-                  disabled={batchMutation.isPending}
-                >
-                  {batchMutation.isPending
-                    ? 'Importing...'
-                    : `Import ${fileItems.length} Item${fileItems.length === 1 ? '' : 's'}`}
-                </Button>
-              ) : (
-                <Button
-                  variant="default"
-                  onClick={() => void handleSubmitManual()}
-                  disabled={createItemMutation.isPending}
-                >
-                  {createItemMutation.isPending ? 'Adding...' : 'Add Item'}
-                </Button>
-              )}
-            </div>
-          </SheetFooter>
-        </SheetContent>
-      </Sheet>
-    </>
-  )
-}
-
-// ─── Import from Traces ─────────────────────────────────────────────
+// ─── Import from traces ─────────────────────────────────────────────
 
 function getInputPreview(traceInput: string): string {
   if (!traceInput) return 'No input'
@@ -368,6 +91,9 @@ export function ImportFromTracesButton() {
   const canEdit = useCanEditDataset(datasetId)
   const batchMutation = useCreateDatasetItemBatch()
   const [open, setOpen] = useState(false)
+  const [preparing, setPreparing] = useState(false)
+  const [problem, setProblem] = useState<string>()
+  const busy = preparing || batchMutation.isPending
   const [traces, setTraces] = useState<Trace[]>([])
   const [selectedTraceIds, setSelectedTraceIds] = useState<Set<string>>(
     new Set(),
@@ -379,7 +105,17 @@ export function ImportFromTracesButton() {
   if (gate.isBlocked || !canEdit) return null
 
   const handleSearch = async () => {
+    if (
+      !Number.isInteger(Number(limit)) ||
+      Number(limit) < 1 ||
+      Number(limit) > 200
+    ) {
+      setProblem('Request between 1 and 200 traces.')
+      return
+    }
     setLoading(true)
+    setProblem(undefined)
+    setSearchLoaded(false)
     setTraces([])
     setSelectedTraceIds(new Set())
     setPreviewTrace(null)
@@ -403,7 +139,7 @@ export function ImportFromTracesButton() {
       setTraces(collected)
       setSearchLoaded(true)
     } catch (err) {
-      console.error('Failed to fetch traces:', err)
+      setProblem(err instanceof Error ? err.message : 'Could not load traces.')
     } finally {
       setLoading(false)
     }
@@ -430,8 +166,11 @@ export function ImportFromTracesButton() {
     const selected = traces.filter((t) => selectedTraceIds.has(t.traceId))
     if (selected.length === 0) return
 
-    const items = await Promise.all(
-      selected.map(async (t) => {
+    if (busy) return
+    setPreparing(true)
+    setProblem(undefined)
+    try {
+      const prepare = async (t: Trace) => {
         let traceInput = t.traceInput
         let traceOutput = t.traceOutput
         let model = t.llmModel || t.requestedModel || ''
@@ -487,7 +226,9 @@ export function ImportFromTracesButton() {
             inputObj = { content: String(parsed) }
           }
         } else {
-          inputObj = { traceId: t.traceId }
+          throw new Error(
+            'A selected trace has no captured input. Deselect it and try again. No examples were added.',
+          )
         }
 
         // Parse and normalize output
@@ -515,15 +256,29 @@ export function ImportFromTracesButton() {
             totalCost: String(t.totalCost ?? 0),
           },
         }
-      }),
-    )
-
-    await batchMutation.mutateAsync({ datasetId, items })
-    resetAndClose()
+      }
+      const items: Awaited<ReturnType<typeof prepare>>[] = []
+      // Fetch missing trace bodies in bounded groups. Submit one atomic import.
+      for (let i = 0; i < selected.length; i += 5)
+        items.push(
+          ...(await Promise.all(selected.slice(i, i + 5).map(prepare))),
+        )
+      await batchMutation.mutateAsync({ datasetId, items })
+      resetAndClose()
+    } catch (e) {
+      setProblem(
+        e instanceof Error
+          ? e.message
+          : 'Could not import the selected traces.',
+      )
+    } finally {
+      setPreparing(false)
+    }
   }
 
   const resetAndClose = () => {
     setOpen(false)
+    setProblem(undefined)
     setTraces([])
     setSelectedTraceIds(new Set())
     setSearchLoaded(false)
@@ -538,23 +293,27 @@ export function ImportFromTracesButton() {
 
   return (
     <>
-      <button type="button" className={QUIET_BUTTON} aria-label="Import from traces" onClick={() => setOpen(true)}>
+      <button
+        type="button"
+        className={QUIET_BUTTON}
+        aria-label="Import from traces"
+        onClick={() => setOpen(true)}
+      >
         <Icon icon="lucide:arrow-down-to-line" aria-hidden />
         <span className="max-md:hidden">Import from traces</span>
       </button>
-      <Sheet open={open} onOpenChange={(v) => !v && resetAndClose()}>
+      <Sheet open={open} onOpenChange={(v) => !v && !busy && resetAndClose()}>
         <SheetContent
+          {...replayBlock}
           side="right"
           className={`${evaluationSheetContentClass} sm:max-w-2xl`}
         >
           <SheetHeader>
-            <SheetTitle>Import from Traces</SheetTitle>
+            <SheetTitle>Import from traces</SheetTitle>
           </SheetHeader>
 
-          {batchMutation.error && (
-            <div className={`mx-6 mt-5 ${evaluationErrorClass}`}>
-              {(batchMutation.error as Error).message}
-            </div>
+          {problem && (
+            <div className={`mx-6 mt-5 ${evaluationErrorClass}`}>{problem}</div>
           )}
 
           {/* Search controls */}
@@ -572,7 +331,11 @@ export function ImportFromTracesButton() {
                 className={`${evaluationInputClass} w-20`}
               />
             </div>
-            <Button variant="default" onClick={handleSearch} disabled={loading}>
+            <Button
+              variant="default"
+              onClick={handleSearch}
+              disabled={loading || busy}
+            >
               {loading ? (
                 <>
                   <Icon
@@ -582,7 +345,7 @@ export function ImportFromTracesButton() {
                   Fetching...
                 </>
               ) : (
-                'Fetch Traces'
+                'Fetch traces'
               )}
             </Button>
           </div>
@@ -630,6 +393,7 @@ export function ImportFromTracesButton() {
                     <div className="pt-0.5">
                       <Checkbox
                         checked={selectedTraceIds.has(trace.traceId)}
+                        onClick={(e) => e.stopPropagation()}
                         onCheckedChange={() => toggleTrace(trace.traceId)}
                       />
                     </div>
@@ -723,9 +487,9 @@ export function ImportFromTracesButton() {
             <Button
               variant="default"
               onClick={handleImport}
-              disabled={selectedTraceIds.size === 0 || batchMutation.isPending}
+              disabled={selectedTraceIds.size === 0 || busy}
             >
-              {batchMutation.isPending
+              {busy
                 ? 'Importing...'
                 : `Import ${selectedTraceIds.size} Trace${selectedTraceIds.size !== 1 ? 's' : ''}`}
             </Button>
@@ -737,6 +501,7 @@ export function ImportFromTracesButton() {
       {previewTrace && (
         <Sheet open={!!previewTrace} onOpenChange={() => setPreviewTrace(null)}>
           <SheetContent
+            {...replayBlock}
             side="right"
             className={`${evaluationSheetContentClass} sm:max-w-[640px]`}
           >

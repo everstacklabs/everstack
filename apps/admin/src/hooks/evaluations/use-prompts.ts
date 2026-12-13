@@ -20,18 +20,13 @@ import {
     type PromptVersion,
     type UpdatePromptParams,
 } from '@/server/prompts'
-import { useSession } from '@/hooks/auth'
+import { useOrganizationId } from './use-evaluation-org'
 
 const PROMPTS_KEY = ['prompts']
 const PROMPT_VERSIONS_KEY = ['prompt-versions']
 
 // Tenant scoping happens server-side from the session; the org id is only
 // used here to partition the query cache across org switches.
-function useOrganizationId(): string {
-    const { data: session } = useSession()
-    return session?.user?.organizations?.[0]?.id ?? ''
-}
-
 export function usePrompts(): UseQueryResult<Prompt[], Error> {
     const orgId = useOrganizationId()
     return useQuery({
@@ -74,7 +69,7 @@ export function usePromptVersions(promptId: string): UseQueryResult<PromptVersio
     })
 }
 
-export function useCreatePrompt(): UseMutationResult<unknown, Error, CreatePromptParams> {
+export function useCreatePrompt(): UseMutationResult<Awaited<ReturnType<typeof createPrompt>>, Error, CreatePromptParams> {
     const queryClient = useQueryClient()
     return useMutation({
         mutationFn: (params) => createPrompt(params),
@@ -104,7 +99,7 @@ export function useDeletePrompt(): UseMutationResult<unknown, Error, string> {
     })
 }
 
-export function useCreatePromptVersion(): UseMutationResult<unknown, Error, CreatePromptVersionParams> {
+export function useCreatePromptVersion(): UseMutationResult<Awaited<ReturnType<typeof createPromptVersion>>, Error, CreatePromptVersionParams> {
     const queryClient = useQueryClient()
     return useMutation({
         mutationFn: (params) => createPromptVersion(params),

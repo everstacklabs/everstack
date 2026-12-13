@@ -42,7 +42,7 @@ export async function createPlayground(params: {
     const req = create(CreatePlaygroundRequestSchema, {
         tenantId: params.tenantId,
         name: params.name,
-        config: params.config as never,
+        config: params.config && JSON.parse(JSON.stringify(params.config)),
     })
     const resp = await playgroundClient.createPlayground(req)
     return resp.playground
@@ -73,7 +73,7 @@ export async function updatePlayground(params: {
         tenantId: params.tenantId,
         id: params.id,
         name: params.name,
-        config: params.config as never,
+        config: params.config && JSON.parse(JSON.stringify(params.config)),
     })
     const resp = await playgroundClient.updatePlayground(req)
     return resp.playground

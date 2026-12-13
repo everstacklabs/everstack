@@ -16,7 +16,6 @@ type Allowed = { file: string; attribute: string; expression: string; reason: st
 const PRODUCT_LABEL = 'label from code constants'
 const NUMBERS = 'numbers and product text only'
 const PROVIDER = 'provider id from the model catalog'
-const READINESS = 'product readiness message from taskReadinessError'
 
 const ALLOWED: Allowed[] = [
   { file: 'components/onboarding/map/map-shell.tsx', attribute: 'aria-label', expression: '`${nLit} of ${total} steps lit`', reason: 'numeric progress counts and product text only' },
@@ -36,8 +35,6 @@ const ALLOWED: Allowed[] = [
   { file: 'components/traces/trace-overview.tsx', attribute: 'title', expression: '`Audio: ${audioTokens} tokens`', reason: NUMBERS },
   { file: 'components/traces/trace-overview.tsx', attribute: 'title', expression: '`Text: ${totalOutput - reasoningTokens - audioTokens} tokens`', reason: NUMBERS },
   { file: 'components/playground/run-grid.tsx', attribute: 'title', expression: '`${categoryLabels[config.category]} · ${formatTraceDuration(row.durationNs)}`', reason: NUMBERS },
-  { file: 'components/playground/task-test-panel.tsx', attribute: 'title', expression: 'readinessError ?? undefined', reason: READINESS },
-  { file: 'routes/evaluations/playground.tsx', attribute: 'title', expression: "activeVariant ? (taskReadinessError(activeVariant, 'quick') ?? undefined) : undefined", reason: READINESS },
   { file: 'components/layout/shell/sidebar.tsx', attribute: 'href', expression: 'href', reason: 'outside links from code constants (pricing, docs)' },
   { file: 'components/layout/shell/console-shell.tsx', attribute: 'href', expression: 'tab.externalHref', reason: 'the Cloud billing URL, built from the cloud console base and org slug' },
   { file: 'components/layout/shell/sidebar.tsx', attribute: 'href', expression: 'action.href', reason: 'assistant actions link to code constants (pricing)' },
@@ -66,9 +63,7 @@ const ALLOWED: Allowed[] = [
   { file: 'components/common/esql-autocomplete.tsx', attribute: 'href', expression: 'docsHref', reason: 'docs URL constant; the one caller passes SEARCH_DOCS_URL' },
   { file: 'components/deployments/sandbox/empty-start.tsx', attribute: 'aria-label', expression: 'name', reason: 'value name; callers pass literals (Image, Size, CPU, Memory, Network)' },
   { file: 'components/deployments/sandbox/status-line.tsx', attribute: 'aria-label', expression: 'label', reason: 'status line name; callers pass literals (Console status, Sandbox status, Sandboxes summary)' },
-  { file: 'routes/evaluations/runs_.$runId.tsx', attribute: 'title', expression: '`Open trace ${tid}`', reason: 'generated trace id' },
-  { file: 'routes/evaluations/runs_.compare.tsx', attribute: 'title', expression: '`95% CI [${s.ciLow.toFixed(3)}, ${s.ciHigh.toFixed(3)}]`', reason: NUMBERS },
-  { file: 'routes/evaluations/runs_.compare.tsx', attribute: 'title', expression: '`${d.name}: ${fmtMean(d.baseline)} → ${fmtMean(d.candidate)}`', reason: 'scorer name and numbers' },
+  { file: 'components/evaluations/live-rule-editor.tsx', attribute: 'label', expression: 'saveLabel', reason: PRODUCT_LABEL },
   { file: 'routes/observability/saved-queries.tsx', attribute: 'aria-label', expression: 'label', reason: 'icon button label; callers pass literals' },
   { file: 'routes/observability/saved-queries.tsx', attribute: 'title', expression: 'label', reason: 'icon button label; callers pass literals' },
   { file: 'components/observability/issues/issue-timeline.tsx', attribute: 'title', expression: 'at.abs', reason: 'timestamp' },
@@ -79,11 +74,9 @@ const ALLOWED: Allowed[] = [
   // Shell controls' `label` props (rendered as aria-label) fed by product text.
   { file: 'components/evaluations/score-config-editor.tsx', attribute: 'label', expression: 'saveLabel', reason: PRODUCT_LABEL },
   { file: 'components/layout/topbar/action-components/button-action.tsx', attribute: 'label', expression: 'action.label', reason: PRODUCT_LABEL },
-  { file: 'components/evaluations/create-eval-run-page.tsx', attribute: 'href', expression: 'EVAL_RUNS_DOCS_URL', reason: 'docs URL constant' },
   { file: 'routes/deployments/sandboxes/index.tsx', attribute: 'href', expression: 'SANDBOX_DOCS_URL', reason: 'docs URL constant' },
   { file: 'components/ee/feature-gate-banner.tsx', attribute: 'href', expression: 'upgradeUrl', reason: 'plan upgrade URL from the feature gate response' },
   { file: 'components/layout/sidebar/help-menu.tsx', attribute: 'href', expression: 'link.href', reason: 'help link constants' },
-  { file: 'routes/evaluations/runs_.$runId.tsx', attribute: 'href', expression: '`/observability/traces?trace=${encodeURIComponent(tid)}`', reason: 'same-origin path; the query is a generated trace id (and the block selector hides it anyway)' },
   { file: 'routes/evaluations/datasets_.$datasetId.tsx', attribute: 'href', expression: 'selectedExample.docsUrl', reason: 'docs URL constants' },
   { file: 'routes/evaluations/runs.tsx', attribute: 'href', expression: 'EVAL_RUNS_DOCS_URL', reason: 'docs URL constant' },
 ]

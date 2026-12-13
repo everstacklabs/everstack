@@ -22,6 +22,7 @@ import { Iconify } from '@everstack/ui/icons'
 import { cn } from '@/lib/utils'
 import { EverstackLogo } from '@/components/brand/everstack-logo'
 import { useSession } from '@/hooks/auth'
+import {useAnnotationQueues} from '@/hooks/evaluations/use-annotations'
 import { useLicenseStatus } from '@/hooks/license/use-license-status'
 import { useTrialStatus } from '@/hooks/license/use-trial-status'
 import { useSidebarStore } from '@/stores/sidebar-store'
@@ -455,10 +456,12 @@ function ProductTabs({
   trailingRef?: (node: HTMLElement | null) => void
 }) {
   const inline = nav.page?.inlineActions && nav.pathname.replace(/\/$/, '') === nav.page.href
+  const {data:queues}=useAnnotationQueues(nav.current?.id==='evaluations')
+  const pending=queues?.reduce((n,q)=>n+(q.status===1?q.itemsPending+q.itemsInProgress:0),0)
   const tabs = nav.current!.pages.map((page) => ({
     href: page.href,
     label: page.label,
-    badge: page.badge,
+    badge: page.href==='/evaluations/annotation-queues'&&pending ? String(pending) : page.badge,
     on: nav.tab?.href === page.href,
     externalHref: page.externalHref,
   }))
