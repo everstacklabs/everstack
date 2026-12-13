@@ -6,6 +6,7 @@ import {
 } from '@/stores/execution-store'
 import { useStudioStore } from '@/stores/studio-store'
 import { getWorkflowExecution } from '@/server/workflow-executions'
+import { InferenceEstimate } from '../../inference-estimate'
 import { ExecutionTimeline } from './execution-timeline'
 import { NodeExecutionDetails } from './node-execution-details'
 import { BrowserRunPanel } from './browser-run-panel'
@@ -228,6 +229,10 @@ export function ExecutionDetail() {
             Total: {execution.totalTokens}
           </span>
         </div>
+      )}
+
+      {(execution.totalTokens > 0 || execution.inference) && (
+        <InferenceEstimate receipt={execution.inference} />
       )}
 
       {/* Error message */}

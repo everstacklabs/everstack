@@ -16,6 +16,7 @@ import {
   ChevronDown,
 } from 'lucide-react'
 import type { AgentSessionTurn } from '@/server/agents'
+import { InferenceEstimate } from '../inference-estimate'
 import { safeBigIntToNumber } from '@/utils/trace-formatters'
 import { ToolCallCard, SANDBOX_TOOLS } from './tool-call-card'
 import { AgentMarkdown } from './agent-markdown'
@@ -807,7 +808,7 @@ export function TurnCard({
                           </div>
                           <div className="border-t border-[var(--es-edge)] pt-2 text-[11px] leading-relaxed text-brand-main-300">
                             {hasCacheBreakdown
-                              ?'Cache reads are billed at ~10% the fresh rate; cache writes at ~125% (Anthropic). The context-window indicator counts all three as occupancy.'
+                              ? 'Prompt tokens include fresh input, cache reads and cache writes. Rates depend on the model and cache lifetime.'
                               : 'Prompt tokens include the full conversation history sent to the model on this turn, so they grow with each turn. The context window indicator shows the most recent prompt size.'}
                           </div>
                         </div>
@@ -905,10 +906,10 @@ export function TurnCard({
       {/* Subtle turn metadata */}
       <div className="flex select-none items-center gap-2 text-[11px] tabular-nums text-brand-main-450">
         <span>Turn {turn.turnNumber}</span>
-        {model && (
+        {model && !turn.inference && (
           <>
             <span aria-hidden className="text-brand-main-450">·</span>
-            <span>{model}</span>
+            <span>Configured model {model}</span>
           </>
         )}
         {latencyMs > 0 && (
@@ -918,6 +919,9 @@ export function TurnCard({
           </>
         )}
       </div>
+      {(turn.totalTokens > 0 || turn.inference) && (
+        <InferenceEstimate receipt={turn.inference} />
+      )}
     </div>
   )
 }
