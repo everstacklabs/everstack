@@ -538,40 +538,30 @@ func (h *AgentsCommandHandler) handleCompleteTurn(_ context.Context, cmd *Comple
 	if err := cmd.Validate(); err != nil {
 		return nil, err
 	}
-	now := time.Now()
-
+	now := cmd.Timestamp.UTC().Truncate(time.Microsecond)
+	if now.IsZero() {
+		now = time.Now().UTC().Truncate(time.Microsecond)
+	}
 	turnStatus := "completed"
 	if cmd.Error != "" {
 		turnStatus = "failed"
 	}
-
-	turnPayload := map[string]interface{}{
-		"id":                       uuid.New().String(),
-		"session_id":               cmd.SessionID,
-		"turn_number":              cmd.TurnNumber,
-		"expected_turn_count":      cmd.ExpectedTurnCount,
-		"status":                   turnStatus,
-		"user_input":               cmd.UserInput,
-		"assistant_output":         cmd.AssistantOutput,
-		"tool_calls":               json.RawMessage(cmd.ToolCalls),
-		"prompt_tokens":            cmd.PromptTokens,
-		"completion_tokens":        cmd.CompletionTokens,
-		"total_tokens":             cmd.TotalTokens,
-		"cache_read_input_tokens":  cmd.CacheReadInputTokens,
-		"cache_write_input_tokens": cmd.CacheWriteInputTokens,
-		"latency_ms":               cmd.LatencyMs,
-		"error":                    cmd.Error,
-		"created_at":               now.Format(time.RFC3339),
-		"completed_at":             now.Format(time.RFC3339),
+	calls := cmd.ToolCalls
+	if calls == "" {
+		calls = "[]"
 	}
-	// Only carry the timeline when present — an empty RawMessage would fail to
-	// marshal. A missing key persists as NULL and the UI falls back to the
-	// flat fields.
-	if cmd.Timeline != "" {
-		turnPayload["timeline"] = json.RawMessage(cmd.Timeline)
+	turnData, err := json.Marshal(database.AgentTurnCompleted{
+		ID: cmd.ID, SessionID: cmd.SessionID, TurnNumber: cmd.TurnNumber, ExpectedTurnCount: cmd.ExpectedTurnCount,
+		Status: turnStatus, UserInput: cmd.UserInput, AssistantOutput: cmd.AssistantOutput,
+		ToolCalls: json.RawMessage(calls), Timeline: json.RawMessage(cmd.Timeline),
+		PromptTokens: int(cmd.PromptTokens), CompletionTokens: int(cmd.CompletionTokens), TotalTokens: int(cmd.TotalTokens),
+		CacheReadInputTokens: int(cmd.CacheReadInputTokens), CacheWriteInputTokens: int(cmd.CacheWriteInputTokens),
+		ModelCalls: cmd.ModelCalls, LatencyMs: cmd.LatencyMs, Error: cmd.Error,
+		CreatedAt: now, CompletedAt: now,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("encode completed turn: %w", err)
 	}
-
-	turnData, _ := json.Marshal(turnPayload)
 	events := []database.Event{{
 		ID:        uuid.New().String(),
 		Type:      "agent.turn.completed",

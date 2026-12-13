@@ -3,6 +3,7 @@ package usage
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
@@ -41,5 +42,14 @@ func InsertBillingUsageRecord(ctx context.Context, db *sqlx.DB, rec BillingUsage
 func InsertBillingUsageRecordTx(ctx context.Context, tx *sqlx.Tx, rec BillingUsageRecord) error {
 	if tx == nil {
 		return nil
+	}
+}
+
+// ProjectAgentTurnTx replaces the non-debit agent usage projection after
+// the caller has locked its session and accepted a newer canonical turn.
+// Other meters and source identities remain immutable on conflict.
+func ProjectAgentTurnTx(ctx context.Context, tx *sqlx.Tx, rec BillingUsageRecord) error {
+	if tx == nil || rec.ResourceType != "agent_session" || rec.SourceType != "agent.turn.completed" || rec.MetricType != "agent.tokens" || rec.TenantID == "" || rec.ResourceID == "" || rec.SourceRef == "" || rec.IdempotencyKey != "agent-turn:"+rec.SourceRef {
+		return fmt.Errorf("invalid agent usage projection")
 	}
 }

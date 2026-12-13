@@ -211,3 +211,39 @@ func Sum(calls []Call) Total {
 	}
 	return t
 }
+
+// Identity describes what was actually delivered. Do not label a turn
+// containing several different products with just its last successful one.
+func Identity(calls []Call) (provider, model string) {
+	for i, c := range calls {
+		if i == 0 {
+			provider, model = c.Provider, c.Model
+			continue
+		}
+		if provider != c.Provider {
+			provider = "mixed"
+		}
+		if model != c.Model {
+			model = "mixed"
+		}
+	}
+	return provider, model
+}
+
+// PricingStatus distinguishes free usage from a missing estimate. Older
+// turns can have token counts but no provider evidence at all.
+func (t Total) PricingStatus() string {
+	if t.Unpriced > 0 {
+		if t.USD > 0 {
+			return "partial"
+		}
+		return "unpriced"
+	}
+	if t.Input+t.Output == 0 {
+		return "no_usage"
+	}
+	if t.USD == 0 {
+		return "cached"
+	}
+	return "priced"
+}
