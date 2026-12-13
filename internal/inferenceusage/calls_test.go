@@ -42,3 +42,19 @@ func TestDistinctSelfHostedDispatchesStayDistinct(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestReceiptPreservesExplicitFreeAndUnknown(t *testing.T) {
+	hit := FromUsage("p", "m", metrics.TokenUsage{Input: 20}, true)
+	missing := FromUsage("missing", "m", metrics.TokenUsage{Input: 30}, false)
+	free := Receipt([]Call{hit})
+	if free.EstimatedUsd == nil || *free.EstimatedUsd != 0 || free.Calls[0].EstimatedUsd == nil {
+		t.Fatal(free)
+	}
+	partial := Receipt([]Call{hit, missing})
+	if partial.EstimatedUsd != nil || partial.UnpricedCalls != 1 || partial.Calls[1].EstimatedUsd != nil {
+		t.Fatal(partial)
+	}
+	if StoredReceipt(nil) != nil || StoredReceipt([]byte("invalid")) != nil {
+		t.Fatal("missing evidence became a price")
+	}
+}

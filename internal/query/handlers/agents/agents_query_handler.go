@@ -174,6 +174,7 @@ type AgentSessionReadModel struct {
 // CacheWriteInputTokens are non-overlapping subsets so the UI can split
 // fresh / cache_read / cache_write for billing display.
 type AgentSessionTurnReadModel struct {
+	ModelCalls            []byte         `db:"model_calls" json:"-"`
 	ID                    string         `db:"id" json:"id"`
 	SessionID             string         `db:"session_id" json:"session_id"`
 	TurnNumber            int32          `db:"turn_number" json:"turn_number"`

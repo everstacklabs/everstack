@@ -21,6 +21,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/enterprise"
 	"github.com/everstacklabs/everstack/internal/functions/toolloop"
 	ghpkg "github.com/everstacklabs/everstack/internal/github"
+	"github.com/everstacklabs/everstack/internal/inferenceusage"
 	"github.com/everstacklabs/everstack/internal/interop"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -1258,23 +1259,20 @@ func (s *Server) recordUsageMetrics(inputTokens, outputTokens int64, estimatedCo
 	return nil
 }
 
-// getProviderForModel returns the provider name for a given model using the
-// request's tenant-scoped router.
-func (s *Server) getProviderForModel(ctx context.Context, model string) string {
-	if s.engine == nil {
-		return "unknown"
+// reportRunUsage is invoked by the runner once, independently of
+// response delivery. Do not price the turn again against its configured model.
+func (s *Server) reportRunUsage(calls []inferenceusage.Call) {
+	if err := s.recordModelCalls(calls); err != nil {
+		logger.Warnf("agents: spend limit exceeded after turn completion: %v", err)
 	}
-	_, router, err := s.engine.ProvidersForContext(ctx)
-	if err != nil {
-		return "unknown"
-	}
+}
 
-	_, route, err := router.ResolveWithContext(ctx, model)
-	if err != nil {
-		return "unknown"
+func (s *Server) recordModelCalls(calls []inferenceusage.Call) error {
+	t := inferenceusage.Sum(calls)
+	if t.Input+t.Output == 0 {
+		return nil
 	}
-
-	return route.ProviderName
+	return s.recordUsageMetrics(int64(t.Input), int64(t.Output), t.USD, 0, t.PricingStatus() == "cached")
 }
 
 // agentEventSender abstracts the Send method for both Connect and classic gRPC streams.

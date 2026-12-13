@@ -8,11 +8,11 @@ import (
 	"connectrpc.com/connect"
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
 	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
+	"github.com/everstacklabs/everstack/internal/inferenceusage"
 	"github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox/coding"
-	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
 	pb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -240,16 +240,18 @@ func (s *Server) planCodingEdit(ctx context.Context, id, model, system, input st
 	result, err := s.engine.ExecuteTurn(ctx, &agentrt.TurnInput{
 		SessionID: id, Model: model, SystemPrompt: system, UserInput: input, Config: map[string]any{"max_tokens": float64(4096)},
 	})
-	if err != nil || result == nil || result.Error != "" {
+	if err != nil || result == nil {
 		return coding.Reply{}, errors.New("coding model unavailable")
 	}
 	reply := coding.Reply{Text: result.AssistantOutput, Provider: result.ResolvedProvider,
 		InputTokens: int(result.PromptTokens), OutputTokens: int(result.CompletionTokens)}
-	cost := metrics.CalculateCostWithCacheTokens(result.ResolvedProvider, result.ResolvedModel, reply.InputTokens, reply.OutputTokens, int(result.CacheReadTokens), int(result.CacheWriteTokens))
-	if cost.Priceable && reply.InputTokens+reply.OutputTokens > 0 {
-		reply.EstimateUSD = &cost.EstimatedUSD
+	if receipt := inferenceusage.Receipt(result.ModelCalls); receipt != nil {
+		reply.EstimateUSD = receipt.EstimatedUsd
 	}
-	err = s.recordUsageMetrics(int64(reply.InputTokens), int64(reply.OutputTokens), cost.EstimatedUSD, 0, false)
+	err = s.recordModelCalls(result.ModelCalls)
+	if result.Error != "" {
+		return reply, errors.New("coding model unavailable")
+	}
 	return reply, err
 }
 

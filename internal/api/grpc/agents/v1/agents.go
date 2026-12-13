@@ -23,6 +23,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/enterprise"
+	"github.com/everstacklabs/everstack/internal/inferenceusage"
 	"github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
@@ -37,7 +38,6 @@ import (
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 	"github.com/everstacklabs/everstack/internal/telemetry/autoscorer"
-	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
 	"github.com/everstacklabs/everstack/internal/trooper"
 	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -2039,10 +2039,8 @@ func (s *Server) RunTurn(ctx context.Context, req *connect.Request[agentspb.RunT
 		toolCallCount = len(toolCallsArr)
 	}
 
-	// ExpectedTurnCount is the current session turn_count before this turn.
-	// Used for optimistic concurrency: the projection will only update metrics
-	// if the session's turn_count still matches, preventing double-increments
-	// from concurrent RunTurn calls.
+	// Legacy event consumers still read this field. The projection
+	// reconciles from stored turns independently of arrival order.
 	expectedTurnCount := swt.Session.TurnCount
 
 	completeTurnCmd := agentscmd.NewCompleteTurnCommand(
@@ -2059,26 +2057,18 @@ func (s *Server) RunTurn(ctx context.Context, req *connect.Request[agentspb.RunT
 		result.Error,
 		sessionStatus,
 	)
+	completeTurnCmd.ModelCalls = result.ModelCalls
 	completeTurnCmd.CacheReadInputTokens = result.CacheReadTokens
 	completeTurnCmd.CacheWriteInputTokens = result.CacheWriteTokens
 
-	if err := sys.CommandBus.Dispatch(ctx, completeTurnCmd); err != nil {
+	// A completed provider call remains usage even if persistence fails
+	// or the client cancels while we are saving its result.
+	s.reportRunUsage(result.ModelCalls)
+	saveCtx, saveCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer saveCancel()
+	if err := sys.CommandBus.Dispatch(saveCtx, completeTurnCmd); err != nil {
 		telemetry.RecordError(span, err)
 		return nil, connect.NewError(connect.CodeInternal, err)
-	}
-
-	if result.TotalTokens > 0 {
-		provider := s.getProviderForModel(ctx, agent.Model)
-		costDetails := metrics.CalculateCostWithCacheTokens(
-			provider,
-			agent.Model,
-			int(result.PromptTokens),
-			int(result.CompletionTokens),
-			int(result.CacheReadTokens),
-			int(result.CacheWriteTokens),
-		)
-		if err := s.recordUsageMetrics(int64(result.PromptTokens), int64(result.CompletionTokens), costDetails.EstimatedUSD, 0, false); err != nil {
-		}
 	}
 
 	// Build turn proto
@@ -2099,7 +2089,9 @@ func (s *Server) RunTurn(ctx context.Context, req *connect.Request[agentspb.RunT
 
 	return connect.NewResponse(&agentspb.RunTurnResponse{
 		Turn: &agentspb.AgentSessionTurn{
-			Id:               completeTurnCmd.ID,
+			Id:                   completeTurnCmd.ID,
+			Inference:            inferenceusage.Receipt(result.ModelCalls),
+			CacheReadInputTokens: result.CacheReadTokens, CacheWriteInputTokens: result.CacheWriteTokens,
 			SessionId:        swt.Session.ID,
 			TurnNumber:       nextTurnNumber,
 			Status:           turnStatus,
@@ -3319,6 +3311,7 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 	}
 
 	config := agentrt.SessionRunnerConfig{
+		OnRunUsage: s.reportRunUsage,
 		LoopConfig: loopConfig,
 		InitialState: &agentrt.LoopState{
 			TurnNumber:         swt.LastTurnNumber(), // so loop's TurnNumber++ gives the correct next turn
@@ -3586,19 +3579,6 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 			}
 			// Stop streaming when session ends
 			if event.Type == agentrt.EventSessionEnd || event.Type == agentrt.EventSessionError {
-				if event.Usage != nil && event.Usage.TotalTokens > 0 {
-					provider := s.getProviderForModel(ctx, agent.Model)
-					costDetails := metrics.CalculateCostWithCacheTokens(
-						provider,
-						agent.Model,
-						event.Usage.PromptTokens,
-						event.Usage.CompletionTokens,
-						event.Usage.CacheReadTokens,
-						event.Usage.CacheWriteTokens,
-					)
-					if err := s.recordUsageMetrics(int64(event.Usage.PromptTokens), int64(event.Usage.CompletionTokens), costDetails.EstimatedUSD, 0, false); err != nil {
-					}
-				}
 				logger.WithFields("session_id", swt.Session.ID, "events_sent", eventCount, "reason", string(event.Type)).
 					Info("agents: streaming loop ended")
 				telemetry.AddSpanEvent(span, attrs.EventRequestComplete,
@@ -3629,21 +3609,6 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 						logger.WithFields("session_id", swt.Session.ID, "event_type", string(event.Type), "error", err.Error()).
 							Warn("agents: failed to send drained event")
 						telemetry.RecordError(span, err)
-					}
-					// Record usage on session end/error during drain
-					if (event.Type == agentrt.EventSessionEnd || event.Type == agentrt.EventSessionError) &&
-						event.Usage != nil && event.Usage.TotalTokens > 0 {
-						provider := s.getProviderForModel(ctx, agent.Model)
-						costDetails := metrics.CalculateCostWithCacheTokens(
-							provider,
-							agent.Model,
-							event.Usage.PromptTokens,
-							event.Usage.CompletionTokens,
-							event.Usage.CacheReadTokens,
-							event.Usage.CacheWriteTokens,
-						)
-						if err := s.recordUsageMetrics(int64(event.Usage.PromptTokens), int64(event.Usage.CompletionTokens), costDetails.EstimatedUSD, 0, false); err != nil {
-						}
 					}
 				default:
 					logger.WithFields("session_id", swt.Session.ID, "events_sent", eventCount, "drained", drainCount, "reason", "runner_done").
@@ -3921,6 +3886,18 @@ func runtimeEventToProto(e *agentrt.Event) *agentspb.AgentEvent {
 		proto.TotalTokens = int32(e.Usage.TotalTokens)
 		proto.CacheReadTokens = int32(e.Usage.CacheReadTokens)
 		proto.CacheWriteTokens = int32(e.Usage.CacheWriteTokens)
+	}
+
+	if e.Type == agentrt.EventTurnEnd && e.Usage != nil {
+		text, _ := e.Data["assistant_text"].(string)
+		tools, _ := e.Data["tool_calls_json"].(string)
+		proto.Turn = &agentspb.AgentSessionTurn{
+			SessionId: e.SessionID, TurnNumber: e.TurnNumber, Status: agentspb.TurnStatus_TURN_STATUS_COMPLETED,
+			AssistantOutput: text, ToolCalls: tools,
+			PromptTokens: proto.PromptTokens, CompletionTokens: proto.CompletionTokens, TotalTokens: proto.TotalTokens,
+			CacheReadInputTokens: proto.CacheReadTokens, CacheWriteInputTokens: proto.CacheWriteTokens,
+			Inference: inferenceusage.Receipt(e.ModelCalls),
+		}
 	}
 
 	// Populate spawn-specific fields in the proto Data
@@ -4432,6 +4409,7 @@ func sessionReadModelToProto(rm *agentsquery.AgentSessionReadModel) *agentspb.Ag
 
 func turnReadModelToProto(rm *agentsquery.AgentSessionTurnReadModel) *agentspb.AgentSessionTurn {
 	turn := &agentspb.AgentSessionTurn{
+		Inference:             inferenceusage.StoredReceipt(rm.ModelCalls),
 		Id:                    rm.ID,
 		SessionId:             rm.SessionID,
 		TurnNumber:            rm.TurnNumber,

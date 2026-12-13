@@ -1100,6 +1100,10 @@ func (s *Server) prepareAndLaunchTrooperSession(
 		return nil, fmt.Errorf("prepare session: %w", err)
 	}
 
+	if s.db != nil {
+		s.reconcileTurnNumber(ctx, sessionID, result.initialState)
+	}
+
 	// Wire interceptor handlers that need emitter reference
 	if result.loopInput.Interceptor != nil {
 		if interceptor, ok := result.loopInput.Interceptor.(*agenttools.ToolInterceptor); ok {

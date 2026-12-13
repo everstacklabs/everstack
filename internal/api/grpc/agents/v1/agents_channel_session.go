@@ -671,9 +671,7 @@ func (s *Server) prepareAndLaunchChannelSession(
 	}
 
 	// PrepareSession may have waited for an interrupted runner to finish.
-	// The async CQRS projection (INSERT into agent_session_turns) runs in a
-	// goroutine and may have completed since we loaded swt.Turns. Re-query
-	// the actual max turn_number to prevent collisions.
+	// Refresh the last ordinal and the budget consumed during that wait.
 	if s.db != nil {
 		s.reconcileTurnNumber(ctx, sessionID, result.initialState)
 	}
@@ -749,22 +747,22 @@ func (s *Server) prepareAndLaunchChannelSession(
 	return emitter, nil
 }
 
-// reconcileTurnNumber re-queries the actual max turn_number from the
-// agent_session_turns table and updates the initial loop state if the
-// projected data shows a higher turn number than what was computed from
-// the (potentially stale) swt.Turns snapshot. This prevents turn_number
-// collisions when a new turn starts right after an interrupted turn's
-// checkpoint has been projected asynchronously.
+// Refresh both the prior token budget and turn ordinal from one snapshot
+// after an interrupted runner has finished its last checkpoint.
 func (s *Server) reconcileTurnNumber(ctx context.Context, sessionID string, state *agentrt.LoopState) {
 	if state == nil {
 		return
 	}
 	var dbMax int32
+	var tokens int
 	row := s.db.QueryRowContext(ctx,
-		`SELECT COALESCE(MAX(turn_number), 0) FROM agent_session_turns WHERE session_id = $1`,
+		`SELECT COALESCE(MAX(turn_number), 0), COALESCE(SUM(total_tokens), 0) FROM agent_session_turns WHERE session_id = $1`,
 		sessionID)
-	if err := row.Scan(&dbMax); err != nil {
+	if err := row.Scan(&dbMax, &tokens); err != nil {
 		return // best-effort
+	}
+	if dbMax >= state.TurnNumber {
+		state.PriorSessionTokens = tokens
 	}
 	if dbMax > state.TurnNumber {
 		logger.WithFields(
