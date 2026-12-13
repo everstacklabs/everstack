@@ -2,9 +2,11 @@ package traces
 
 import (
 	"fmt"
-	"github.com/everstacklabs/everstack/internal/telemetry/otelstatus"
 	"regexp"
 	"strings"
+
+	"github.com/everstacklabs/everstack/internal/telemetry/modelusage"
+	"github.com/everstacklabs/everstack/internal/telemetry/otelstatus"
 )
 
 // Multi-namespace attribute aliases.
@@ -23,69 +25,21 @@ import (
 // supported SDK or coding agent lands in the same columns. New attributes get
 // added in one place here, not scattered through the handlers.
 var (
-	modelAttrs = []string{
-		"llm.model",
-		"gen_ai.response.model",
-		"gen_ai.request.model",
-		"llm.model_name",
-		"llm.request.model",
-		"model", // coding agents (Claude Code / Gemini CLI / Codex) bare key
-	}
-	providerAttrs = []string{
-		"llm.provider",
-		"gen_ai.provider.name", // OTel GenAI canonical (supersedes gen_ai.system)
-		"gen_ai.system",
-		"provider",
-		"model.provider", // gateway model-resolution span carries the resolved provider here
-	}
+	modelAttrs    = modelusage.ModelKeys
+	providerAttrs = modelusage.ProviderKeys
 	// providerKeyAttrs are the span-attribute keys that carry the upstream
 	// provider API key id (read-side coalesce).
-	providerKeyAttrs = []string{"provider.api_key_id"}
-	inputTokensAttrs = []string{
-		"llm.tokens.input",
-		"gen_ai.usage.input_tokens",
-		"gen_ai.usage.prompt_tokens",
-		"llm.token_count.prompt",
-		"input_tokens",       // Claude Code
-		"input_token_count",  // Gemini CLI / Codex
-		"agent.tokens.input", // Everstack agent runtime
-	}
-	outputTokensAttrs = []string{
-		"llm.tokens.output",
-		"gen_ai.usage.output_tokens",
-		"gen_ai.usage.completion_tokens",
-		"llm.token_count.completion",
-		"output_tokens",       // Claude Code
-		"output_token_count",  // Gemini CLI / Codex
-		"agent.tokens.output", // Everstack agent runtime
-	}
-	totalTokensAttrs = []string{
-		"llm.tokens.total",
-		"gen_ai.usage.total_tokens",
-		"llm.token_count.total",
-		"total_tokens",
-		"total_token_count",
-	}
+	providerKeyAttrs  = []string{"provider.api_key_id"}
+	inputTokensAttrs  = modelusage.InputKeys
+	outputTokensAttrs = modelusage.OutputKeys
+	totalTokensAttrs  = modelusage.TotalKeys
 	// Cache token usage. Coding agents (Claude Code) report large
 	// prompt-cache hits separately from input_tokens; without these the trace
 	// would undercount the tokens actually processed.
-	cacheReadTokensAttrs = []string{
-		"llm.tokens.cache_read",
-		"llm.tokens.cached",
-		"gen_ai.usage.cache_read_input_tokens",
-		"cache_read_tokens",
-	}
-	cacheWriteTokensAttrs = []string{
-		"llm.tokens.cache_creation",
-		"gen_ai.usage.cache_creation_input_tokens",
-		"cache_creation_tokens",
-	}
-	reasoningTokensAttrs = []string{
-		"llm.tokens.reasoning",
-		"gen_ai.usage.reasoning_tokens",
-		"reasoning_tokens",
-	}
-	inputAttrs = []string{
+	cacheReadTokensAttrs  = modelusage.ReadKeys
+	cacheWriteTokensAttrs = modelusage.WriteKeys
+	reasoningTokensAttrs  = modelusage.ReasoningKeys
+	inputAttrs            = []string{
 		"trace.input",
 		"llm.request.messages",  // Everstack-native full message array
 		"gen_ai.input.messages", // OTel GenAI semconv (structured messages)
@@ -99,12 +53,7 @@ var (
 		"gen_ai.completion",      // OTel GenAI (legacy/string completion)
 		"output.value",           // OpenInference
 	}
-	costAttrs = []string{
-		"llm.cost.total",
-		"cost.estimated_usd",
-		"cost_usd",          // Claude Code (the only coding agent that emits cost)
-		"gen_ai.usage.cost", // forward-compat if the GenAI semconv adds a cost key
-	}
+	costAttrs = modelusage.CostKeys
 	// Tool/function call name across coding-agent + GenAI conventions. Used by
 	// the span-detail path to label tool spans uniformly.
 	toolNameAttrs = []string{
@@ -462,40 +411,9 @@ func ToolNameFromAttrs(attrs map[string]string) string {
 	return AttrFromMap(attrs, toolNameAttrs...)
 }
 
-// InferProviderFromModel maps a model name to its provider when no provider
-// attribute is available. Conservative prefix matching; returns "" when unknown
-// so callers keep whatever provider attribute they already had.
+// InferProviderFromModel is shared with OTLP ingestion.
 func InferProviderFromModel(model string) string {
-	m := strings.ToLower(strings.TrimSpace(model))
-	switch {
-	case m == "":
-		return ""
-	case strings.HasPrefix(m, "glm"):
-		return "zhipu"
-	case strings.HasPrefix(m, "kimi"), strings.HasPrefix(m, "moonshot"):
-		return "moonshot"
-	case strings.HasPrefix(m, "claude"):
-		return "anthropic"
-	case strings.HasPrefix(m, "gpt"), strings.HasPrefix(m, "o1"), strings.HasPrefix(m, "o3"), strings.HasPrefix(m, "o4"):
-		return "openai"
-	case strings.HasPrefix(m, "gemini"):
-		return "google"
-	case strings.HasPrefix(m, "deepseek"):
-		return "deepseek"
-	case strings.HasPrefix(m, "mistral"), strings.HasPrefix(m, "mixtral"), strings.HasPrefix(m, "magistral"), strings.HasPrefix(m, "codestral"):
-		return "mistral"
-	case strings.HasPrefix(m, "llama"), strings.HasPrefix(m, "muse-"):
-		return "meta"
-	case strings.HasPrefix(m, "hy3"), strings.HasPrefix(m, "hy4"):
-		return "tencent"
-	case strings.HasPrefix(m, "grok"):
-		return "xai"
-	case strings.HasPrefix(m, "qwen"):
-		return "alibaba"
-	case strings.HasPrefix(m, "command"):
-		return "cohere"
-	}
-	return ""
+	return modelusage.InferProviderFromModel(model)
 }
 
 // SessionFromAttrs returns the session/conversation id across all supported
