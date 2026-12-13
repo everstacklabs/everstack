@@ -1,0 +1,97 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { afterEach, expect, it, vi } from 'vitest'
+import type { AppStatus } from '@/server/sandbox-app'
+import { DeploymentDomain } from './deployment-domain'
+import { DeploymentsMenu } from './deployments-menu'
+
+vi.mock('@iconify/react', () => ({ Icon: () => null }))
+vi.mock('@/lib/api-url', () => ({ getApiBaseUrl: () => '' }))
+const can = vi.fn((_permission: string) => true)
+vi.mock('@/hooks/auth/use-permissions', () => ({ usePermissions: () => ({ can }) }))
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+  can.mockImplementation(() => true)
+})
+
+function serve(app: Partial<AppStatus>) {
+  const sent: { method: string; body?: unknown }[] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST' || init?.method === 'DELETE') sent.push({ method: init.method, body: init.body ? JSON.parse(String(init.body)) : undefined })
+      return Response.json({ published: false, revision: 1, keep_running: false, ...app })
+    }),
+  )
+  return sent
+}
+
+const wrap = (node: React.ReactNode) => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{node}</QueryClientProvider>)
+
+it('shows the two DNS records for the hostname and verifies it', async () => {
+  const sent = serve({ published: true, url: 'https://app-1.apps.example.test', port: 3000 })
+  const onDone = vi.fn()
+  wrap(<DeploymentDomain sandboxId="sb1" onDone={onDone} />)
+  const verify = (await screen.findByRole('button', { name: 'Verify DNS' })) as HTMLButtonElement
+  expect(verify.disabled).toBe(true)
+  fireEvent.change(screen.getByLabelText('Hostname'), { target: { value: ' Shop.Example.com ' } })
+  expect(screen.getByText('shop.example.com')).toBeTruthy()
+  expect(screen.getByText('app-1.apps.example.test')).toBeTruthy()
+  expect(screen.getByText('_everstack.shop.example.com')).toBeTruthy()
+  expect(screen.getByText('everstack=app-1')).toBeTruthy()
+  fireEvent.click(verify)
+  await waitFor(() => expect(onDone).toHaveBeenCalled())
+  expect(sent).toEqual([{ method: 'POST', body: { domain: 'shop.example.com' } }])
+})
+
+it('disconnects a connected domain only after a confirmation', async () => {
+  const sent = serve({ published: true, url: 'https://app-1.apps.example.test', port: 3000, domain: 'shop.example.com', domain_verified: false })
+  const onDone = vi.fn()
+  wrap(<DeploymentDomain sandboxId="sb1" onDone={onDone} />)
+  expect((await screen.findByText('DNS verification expired')).closest('[data-status]')?.getAttribute('data-status')).toBe('error')
+  fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }))
+  expect(sent).toEqual([])
+  await screen.findByText('Disconnect shop.example.com?')
+  const confirm = screen.getAllByRole('button', { name: 'Disconnect' }).at(-1) as HTMLElement
+  fireEvent.click(confirm)
+  await waitFor(() => expect(onDone).toHaveBeenCalled())
+  expect(sent).toEqual([{ method: 'POST', body: { domain: '' } }])
+})
+
+it('asks for a deployment before a domain', async () => {
+  serve({ published: false })
+  wrap(<DeploymentDomain sandboxId="sb1" onDone={() => {}} />)
+  await screen.findByText('Deploy first, then add a domain')
+  expect(screen.queryByRole('button', { name: 'Verify DNS' })).toBeNull()
+})
+
+it('unpublishes from the menu only after a confirmation', async () => {
+  const sent = serve({ published: true, url: 'https://app-1.apps.example.test', port: 3000, active_release: 'r1' })
+  // Radix opens a menu on a pointer event jsdom does not have.
+  vi.stubGlobal('PointerEvent', MouseEvent)
+  const onDomain = vi.fn()
+  wrap(<DeploymentsMenu sandboxId="sb1" onDomain={onDomain} />)
+  const menu = await screen.findByRole('button', { name: 'More deployment actions' })
+  fireEvent.pointerDown(menu, { button: 0, ctrlKey: false })
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Custom domain' }))
+  expect(onDomain).toHaveBeenCalled()
+  fireEvent.pointerDown(screen.getByRole('button', { name: 'More deployment actions' }), { button: 0, ctrlKey: false })
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Unpublish' }))
+  await screen.findByText('Unpublish this application?')
+  expect(sent).toEqual([])
+  fireEvent.click(screen.getByRole('button', { name: 'Unpublish' }))
+  await waitFor(() => expect(sent).toEqual([{ method: 'DELETE', body: undefined }]))
+})
+
+it('offers no menu to a role that can neither edit nor delete', async () => {
+  can.mockImplementation(() => false)
+  const fetched = serve({ published: true, url: 'https://app-1.apps.example.test', port: 3000, active_release: 'r1' })
+  wrap(<DeploymentsMenu sandboxId="sb1" onDomain={() => {}} />)
+  await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalled())
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(screen.queryByRole('button', { name: 'More deployment actions' })).toBeNull()
+  expect(fetched).toEqual([])
+})

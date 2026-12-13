@@ -126,13 +126,6 @@ export async function sandboxAppCapabilities(
   }
 }
 
-export async function sandboxAppsEnabled(
-  id: string,
-  signal: AbortSignal,
-): Promise<boolean> {
-  return (await sandboxAppCapabilities(id, signal)).enabled
-}
-
 export async function sandboxApp(
   id: string,
   action?: AppAction,

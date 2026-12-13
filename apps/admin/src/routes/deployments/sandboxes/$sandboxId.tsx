@@ -1,4 +1,3 @@
-import { DeployAppDialog } from '@/components/deployments/sandbox/app-dialog'
 import { useCallback, useEffect, useState } from 'react'
 import { createFileRoute, Link, Outlet, useLocation, useNavigate, useSearch } from '@tanstack/react-router'
 import { ArrowLeft } from 'lucide-react'
@@ -11,6 +10,7 @@ import { useSandboxContext } from '@/components/deployments/sandbox/sandbox-cont
 import { isSandboxRunning } from '@/components/deployments/sandbox/lifecycle'
 import { FilesTab, SandboxProvider, ShellTab } from '@/components/deployments/sandbox'
 import { ConsoleState } from '@/components/deployments/sandbox/console-state'
+import { DeploymentsMenu } from '@/components/deployments/sandbox/deployments/deployments-menu'
 import { DeploymentsTools } from '@/components/deployments/sandbox/deployments/deployments-tools'
 import { useDeployCapabilities } from '@/components/deployments/sandbox/deployments/use-deployments'
 import { usePermissions } from '@/hooks/auth/use-permissions'
@@ -72,7 +72,6 @@ function SandboxWorkspace({ sandboxId }: { sandboxId: string }) {
           {onConsole && <ConsoleTools sandboxId={sandboxId} onFullScreen={() => setFullScreen(true)} />}
           {deployments === 'list' && <DeploymentsListTools sandboxId={sandboxId} />}
           {deployments === 'page' && <DeploymentsBack sandboxId={sandboxId} />}
-          <DeployAppDialog sandboxId={sandboxId} />
           <SandboxActions sandboxId={sandboxId} />
         </div>
       </PageTabsTrailing>
@@ -115,6 +114,9 @@ function DeploymentsListTools({ sandboxId }: { sandboxId: string }) {
         variant={instance && !isSandboxRunning(instance) ? 'outline' : 'default'}
         onClick={() => void navigate({ to: '/deployments/sandboxes/$sandboxId/deployments/new', params: { sandboxId } })}
       />
+    )}
+    {capabilities.data?.enabled && (
+      <DeploymentsMenu sandboxId={sandboxId} onDomain={() => void navigate({ to: '/deployments/sandboxes/$sandboxId/deployments/domain', params: { sandboxId } })} />
     )}
     <ToolbarDivider />
   </>

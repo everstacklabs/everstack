@@ -133,6 +133,8 @@ function DeploymentsFooter({
           <span>
             port <Strong>{app.port}</Strong>
           </span>
+          <Sep />
+          <span>{app.keep_running ? 'always running' : 'sleeps when idle'}</span>
         </>
       )}
       {targets.length > 0 && (
