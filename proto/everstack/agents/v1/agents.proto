@@ -1708,7 +1708,7 @@ message SandboxVolume {
   string id = 1;
   string tenant_id = 2;
   string name = 3;
-  // Optional capacity quota in bytes (0 = unlimited).
+  // Configured volume size in bytes (0 = unspecified).
   int64 size_bytes = 4;
   // Last measured bytes stored under the volume's object-storage prefix.
   int64 used_bytes = 5;
@@ -1734,8 +1734,8 @@ message CreateSandboxVolumeRequest {
   string name = 1;
   // Optional; defaults to the caller's tenant resolved from context.
   string tenant_id = 2;
-  // Optional capacity quota in GiB (0 = unlimited). Volumes are usage-billed
-  // regardless of quota; this only caps how large the volume may grow.
+  // Optional volume size in GiB (0 = unspecified). The gateway samples
+  // stored bytes independently. These estimates do not debit Cloud credits.
   int64 size_gb = 3;
 }
 

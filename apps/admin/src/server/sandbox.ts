@@ -1692,7 +1692,7 @@ export interface Volume {
   id: string
   tenantId: string
   name: string
-  // Optional capacity quota in bytes (0/omitted = unlimited).
+  // Configured size in bytes (zero or absent when unspecified).
   sizeBytes?: number
   // Last measured bytes stored (omitted until first measurement).
   usedBytes?: number
