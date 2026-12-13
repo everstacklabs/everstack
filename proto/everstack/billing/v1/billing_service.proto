@@ -203,4 +203,7 @@ service BillingService {
   // (docs/design/free-trial-onboarding.md 4.2). Read-only; never grants.
   // Read by any organization member.
   rpc GetModelTrial(GetModelTrialRequest) returns (GetModelTrialResponse);
+
+  // Redeem a single-use promotional grant into the organization's wallet.
+  rpc RedeemCreditCode(RedeemCreditCodeRequest) returns (RedeemCreditCodeResponse);
 }

@@ -1565,3 +1565,15 @@ message GetModelTrialResponse {
   string model = 9;
   int32 max_output_tokens = 10;
 }
+
+message RedeemCreditCodeRequest {
+  string organization_id = 1;
+  // Single-use bearer code. Never include this in URLs, logs or traces.
+  string code = 2;
+}
+
+message RedeemCreditCodeResponse {
+  int64 amount_micros = 1;
+  // A retry by the same organization returns the original grant.
+  bool already_applied = 2;
+}
