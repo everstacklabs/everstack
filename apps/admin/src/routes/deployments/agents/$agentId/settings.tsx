@@ -45,6 +45,7 @@ import {
   friendlyTime,
 } from '@/components/deployments/sandbox/settings-rows'
 import { ConsoleConfirm } from '@/components/deployments/sandbox/console-panel'
+import { BranchPicker, RepositoryPicker } from '@/components/github/repository-field'
 import { usePermissions } from '@/hooks/auth/use-permissions'
 import { replayMask } from '@/lib/replay-privacy'
 import { SkelRows } from '@everstack/ui/rows'
@@ -862,12 +863,33 @@ function EnvironmentCards({
             : 'No repository'}
           sub={sandbox?.gitRepoUrl ? `Mounted at /repo${sandbox.gitBranch ? `, branch ${sandbox.gitBranch}` : ''}` : 'A repository set here is mounted at /repo.'}
         >
-          <SettingsRow label="Repository URL" labelFor="agent-sandbox-repo">
-            <RowInput id="agent-sandbox-repo" value={gitRepoUrl} onChange={setGitRepoUrl} placeholder="https://github.com/owner/repo.git" canEdit={canEdit} mono wide />
+          <SettingsRow label="Repository">
+            <div className="w-64 max-w-full">
+              <RepositoryPicker
+                value={gitRepoUrl}
+                disabled={!canEdit}
+                onChange={(repo) => {
+                  setGitRepoUrl(repo.url)
+                  setGitBranch(repo.defaultBranch)
+                }}
+                onUrlChange={setGitRepoUrl}
+                onClear={() => {
+                  setGitRepoUrl('')
+                  setGitBranch('')
+                }}
+                urlPlaceholder="https://github.com/owner/repo"
+                urlHint="A public repository, cloned without your GitHub account."
+                missingAccount="Connect it in Settings, Integrations, to pick from your repositories."
+              />
+            </div>
           </SettingsRow>
-          <SettingsRow label="Branch" labelFor="agent-sandbox-branch">
-            <RowInput id="agent-sandbox-branch" value={gitBranch} onChange={setGitBranch} placeholder="main" canEdit={canEdit} mono />
-          </SettingsRow>
+          {gitRepoUrl.trim() && (
+            <SettingsRow label="Branch">
+              <div className="w-64 max-w-full">
+                <BranchPicker installationId={0} repo={gitRepoUrl} value={gitBranch} onChange={setGitBranch} disabled={!canEdit} />
+              </div>
+            </SettingsRow>
+          )}
           <SettingsRow label="SSH access" detail="Lets operators SSH into the sandbox to diagnose it.">
             <Switch checked={sshEnabled} onCheckedChange={setSshEnabled} disabled={!canEdit} aria-label="SSH access" title={canEdit ? undefined : 'Your role can view these settings but not change them.'} />
           </SettingsRow>

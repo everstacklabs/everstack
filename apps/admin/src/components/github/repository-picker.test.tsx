@@ -1,0 +1,96 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, expect, it, vi } from 'vitest'
+import { RepositoryPickerView, type RepositoryPickerViewProps } from './repository-picker'
+import { parseGitHubRepo } from './repo'
+import { cloneInstallationId, planAllowsPrivateRepos, privateRepoPlanName } from '@/lib/private-repo-plan'
+
+vi.mock('@iconify/react', () => ({ Icon: () => null }))
+
+afterEach(cleanup)
+
+const repos = [
+  { id: '1', fullName: 'acme/site', private: false, defaultBranch: 'main' },
+  { id: '2', fullName: 'acme/billing', private: true, defaultBranch: 'main' },
+  { id: '3', fullName: 'acme/docs', private: false, defaultBranch: 'trunk' },
+]
+
+function open(props: Partial<RepositoryPickerViewProps> = {}) {
+  const onSelect = vi.fn()
+  render(
+    <RepositoryPickerView
+      value=""
+      accounts={[{ id: '7', login: 'acme' }]}
+      accountId="7"
+      onAccountChange={() => {}}
+      repos={repos}
+      status="ready"
+      onSelect={onSelect}
+      {...props}
+    />,
+  )
+  fireEvent.click(screen.getByRole('combobox', { name: 'Repository' }))
+  return onSelect
+}
+
+it('lists the shared repositories and filters them as you type', () => {
+  open()
+  expect(screen.getAllByRole('option')).toHaveLength(3)
+  fireEvent.change(screen.getByLabelText('Search repositories'), { target: { value: 'doc' } })
+  expect(screen.getAllByRole('option').map((row) => row.textContent)).toEqual([expect.stringContaining('acme/docs')])
+})
+
+it('picks with the keyboard, skipping what cannot be chosen', () => {
+  const onSelect = open({ privateLocked: { hint: 'Build plan' } })
+  const search = screen.getByLabelText('Search repositories')
+  // site, then docs: billing is private and locked.
+  fireEvent.keyDown(search, { key: 'ArrowDown' })
+  fireEvent.keyDown(search, { key: 'Enter' })
+  expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ fullName: 'acme/docs' }), expect.objectContaining({ id: '7' }))
+})
+
+it('shows private repositories on a plan without them, disabled, with the upgrade hint', () => {
+  const onSelect = open({ privateLocked: { hint: 'Build plan', href: '/settings/billing' } })
+  const row = (name: string) => screen.getAllByRole('option').find((item) => item.textContent?.includes(name)) as HTMLButtonElement
+  const locked = row('acme/billing')
+  expect(locked.disabled).toBe(true)
+  expect(locked.textContent).toContain('Build plan')
+  fireEvent.click(locked)
+  expect(onSelect).not.toHaveBeenCalled()
+  expect(screen.getByText(/Private repositories need the Build plan or higher/)).toBeTruthy()
+  expect(screen.getByRole('link', { name: 'See plans' }).getAttribute('href')).toBe('/settings/billing')
+  // Public repositories stay open on every plan.
+  expect(row('acme/site').disabled).toBe(false)
+})
+
+it('offers Connect GitHub in the dropdown when no account is connected', () => {
+  open({ accounts: [], repos: [] })
+  expect(screen.getByText('GitHub is not connected')).toBeTruthy()
+  expect(screen.getByRole('link', { name: /Connect GitHub/ }).getAttribute('href')).toBe('/settings/integrations?integration=github')
+  expect(screen.queryByLabelText('Search repositories')).toBeNull()
+  // No typed address unless the form allows public repositories.
+  expect(screen.queryByText('Use a public URL instead')).toBeNull()
+})
+
+it('offers a typed address only where the form takes one', () => {
+  const onUrlModeChange = vi.fn()
+  open({ onUrl: () => {}, onUrlModeChange })
+  fireEvent.click(screen.getByText('Use a public URL instead'))
+  expect(onUrlModeChange).toHaveBeenCalledWith(true)
+})
+
+it('sends an installation only when the plan includes private repositories', () => {
+  expect(cloneInstallationId(42, true)).toBe(42)
+  // The gateway asks for the plan whenever a clone carries an installation.
+  expect(cloneInstallationId(42, false)).toBe(0)
+  expect(planAllowsPrivateRepos('free')).toBe(false)
+  expect(['basic', 'pro', 'enterprise'].map(planAllowsPrivateRepos)).toEqual([true, true, true])
+  expect(privateRepoPlanName()).toBe('Build')
+})
+
+it('reads owner/repo and github.com addresses, and nothing else', () => {
+  expect(parseGitHubRepo('acme/site')?.fullName).toBe('acme/site')
+  expect(parseGitHubRepo('https://github.com/acme/site.git')?.fullName).toBe('acme/site')
+  expect(parseGitHubRepo('https://gitlab.com/acme/site')).toBeNull()
+  expect(parseGitHubRepo('')).toBeNull()
+})

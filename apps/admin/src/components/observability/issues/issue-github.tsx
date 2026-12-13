@@ -3,11 +3,12 @@ import { Link } from '@tanstack/react-router'
 import { ui } from '@everstack/ui'
 import { Iconify } from '@everstack/ui/icons'
 import { toast } from '@everstack/ui/components'
-import { Lock, Globe, X, ExternalLink, RefreshCw } from 'lucide-react'
+import { X, ExternalLink, RefreshCw } from 'lucide-react'
 import { cn } from '@everstack/utils/functions/cn'
-import type { GitHubIssueInstallation, GitHubIssueRepository, GitHubLink } from '@everstack/proto/everstack/issues/v1/issues_pb'
+import type { GitHubIssueInstallation, GitHubLink } from '@everstack/proto/everstack/issues/v1/issues_pb'
 import { evaluationInputClass, evaluationTextareaClass } from '@/components/evaluations/evaluation-form'
 import { ConfirmDialog } from '@/components/observability/metrics/dashboard-dialogs'
+import { RepositoryPickerView } from '@/components/github/repository-picker'
 import { replayBlock } from '@/lib/replay-privacy'
 import {
   useCreateGitHubIssue,
@@ -46,11 +47,6 @@ const {
   DialogTitle,
   Input,
   Label,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
   Textarea,
 } = ui
 
@@ -309,67 +305,6 @@ export function IssueGitHubPanel({ fingerprint, links }: { fingerprint: string; 
   )
 }
 
-function RepoList({
-  repos,
-  selected,
-  onSelect,
-}: {
-  repos: readonly GitHubIssueRepository[]
-  selected: string
-  onSelect: (fullName: string) => void
-}) {
-  const [filter, setFilter] = useState('')
-  const shown = useMemo(() => {
-    const f = filter.trim().toLowerCase()
-    return f ? repos.filter((r) => r.fullName.toLowerCase().includes(f)) : repos
-  }, [repos, filter])
-  return (
-    <div className="overflow-hidden rounded-md border border-brand-main-600">
-      {repos.length > 6 && (
-        <Input
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-          placeholder="Filter repositories"
-          aria-label="Filter repositories"
-          className="h-8 rounded-none border-0 border-b border-brand-main-700 bg-brand-main-900/60 text-xs text-white focus-visible:ring-0 light:bg-white light:text-brand-main-50"
-        />
-      )}
-      <ul role="listbox" aria-label="Repository" className="max-h-44 overflow-auto">
-        {shown.map((r) => {
-          const active = r.fullName === selected
-          return (
-            <li key={r.id.toString()}>
-              <button
-                type="button"
-                role="option"
-                aria-selected={active}
-                onClick={() => onSelect(r.fullName)}
-                className={cn(
-                  'flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs',
-                  active
-                    ? 'bg-brand-secondary-600/20 text-brand-secondary-200 light:text-brand-secondary-700'
-                    : 'text-white/75 hover:bg-brand-main-800/60 light:text-black/75',
-                )}
-              >
-                {r.private ? (
-                  <Lock className="size-3 shrink-0 text-white/40 light:text-black/40" />
-                ) : (
-                  <Globe className="size-3 shrink-0 text-warning" />
-                )}
-                <span className="truncate font-mono">{r.fullName}</span>
-                <span className={cn('ml-auto shrink-0 text-[10px]', r.private ? 'text-white/35 light:text-black/35' : 'text-warning')}>
-                  {r.private ? 'Private' : 'Public'}
-                </span>
-              </button>
-            </li>
-          )
-        })}
-        {shown.length === 0 && <li className="px-3 py-2 text-xs text-white/40 light:text-black/40">No repositories match.</li>}
-      </ul>
-    </div>
-  )
-}
-
 /**
  * Create a GitHub issue: pick one of the installation's repositories (the
  * last one used is remembered), edit the server's prefilled title and body,
@@ -453,48 +388,27 @@ export function CreateGitHubIssueDialog({
             </DialogDescription>
           </DialogHeader>
 
-          {installations.length > 1 && (
-            <div className="space-y-1.5">
-              <Label className="text-brand-main-200">Account</Label>
-              <Select
-                value={installationId?.toString()}
-                onValueChange={(v) => {
-                  setInstallationId(BigInt(v))
-                  setRepository('')
-                  setConfirmPublic(false)
-                }}
-              >
-                <SelectTrigger className="h-9 border-brand-main-600 bg-brand-main-900/60 text-sm text-white light:bg-white light:text-brand-main-50">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent className="border-brand-main-600 bg-brand-main-900">
-                  {installations.map((i) => (
-                    <SelectItem key={i.installationId.toString()} value={i.installationId.toString()}>
-                      {i.accountLogin}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          )}
-
           <div className="space-y-1.5">
             <Label className="text-brand-main-200">Repository</Label>
-            {repos.isPending && <div className="h-24 animate-pulse rounded-md bg-brand-main-800/40" />}
-            {repos.isError && <p className="text-xs text-danger">Could not list the repositories. Close and try again.</p>}
-            {repos.data && repos.data.repositories.length === 0 && (
-              <p className={MUTED}>This installation has no repositories selected. Add one to the installation on GitHub.</p>
-            )}
-            {repos.data && repos.data.repositories.length > 0 && (
-              <RepoList
-                repos={repos.data.repositories}
-                selected={repository}
-                onSelect={(r) => {
-                  setRepository(r)
-                  setConfirmPublic(false)
-                }}
-              />
-            )}
+            {/* The issues service lists its own installations and repositories;
+                issues are not deploys, so no plan decides which can be chosen. */}
+            <RepositoryPickerView
+              value={repository}
+              accounts={installations.map((i) => ({ id: i.installationId.toString(), login: i.accountLogin }))}
+              accountId={installationId?.toString() ?? ''}
+              onAccountChange={(id) => {
+                setInstallationId(BigInt(id))
+                setRepository('')
+                setConfirmPublic(false)
+              }}
+              repos={repos.data?.repositories.map((r) => ({ id: r.id.toString(), fullName: r.fullName, private: r.private }))}
+              status={repos.isError ? 'error' : repos.isPending ? 'loading' : 'ready'}
+              onRetry={() => void repos.refetch()}
+              onSelect={(picked) => {
+                setRepository(picked.fullName)
+                setConfirmPublic(false)
+              }}
+            />
           </div>
 
           {isPublic && (
