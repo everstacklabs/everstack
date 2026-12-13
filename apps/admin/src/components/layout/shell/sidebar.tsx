@@ -40,7 +40,7 @@ export const ROW =
   'group flex h-8 w-full min-w-0 items-center gap-2.5 rounded-md px-2 text-left text-sm outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] max-md:h-10 max-md:text-base'
 export const ROW_IDLE =
   'text-brand-main-300 hover:bg-[var(--es-hover)] hover:text-brand-main-50 active:bg-[var(--es-press)]'
-export const ROW_ON = 'bg-[var(--es-press)] font-medium text-brand-main-50'
+export const ROW_ON = 'bg-[var(--es-press)] font-medium text-brand-main-50 shadow-[var(--es-selected-shadow)]'
 export const LABEL =
   'flex h-[26px] items-center gap-2 px-2 pt-1.5 text-xs text-brand-main-400'
 export const RAIL_BTN =
@@ -774,7 +774,7 @@ function RailStack({ nav }: { nav: ConsoleNav }) {
               aria-current={on ? 'page' : undefined}
               className={cn(
                 RAIL_BTN,
-                on && 'bg-[var(--es-press)] text-brand-main-50',
+                on && ROW_ON,
               )}
               {...replayMask}
             >
@@ -865,7 +865,7 @@ function RailProduct({
         aria-current={on ? 'page' : undefined}
         className={cn(
           RAIL_BTN,
-          on && 'bg-[var(--es-press)] text-brand-main-50',
+          on && ROW_ON,
         )}
       >
         <span className="sr-only">{product.label}</span>

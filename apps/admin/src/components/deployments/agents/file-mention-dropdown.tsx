@@ -347,7 +347,7 @@ export const FileMentionDropdown = forwardRef<FileMentionDropdownHandle, FileMen
                             onClick={() => selectItem(i)}
                             onMouseEnter={() => setSelectedIndex(i)}
                             className={`flex items-center gap-2 w-full px-3 py-1.5 text-left text-sm transition-colors ${
-                                i === selectedIndex ? 'bg-brand-main-700/50' : 'hover:bg-brand-main-800/50'
+                                i === selectedIndex ? 'bg-[var(--es-press)] font-medium text-brand-main-50 shadow-[var(--es-selected-shadow)]' : 'text-brand-main-200 hover:bg-[var(--es-hover)] hover:text-brand-main-50'
                             }`}
                         >
                             {file.isDir ? (

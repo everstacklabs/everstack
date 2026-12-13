@@ -54,7 +54,7 @@ export function NetworkChart({ hours, data, selected, error, onRange, onSelect }
                         }}
                         onMouseEnter={() => setHover(p.start)} onFocus={() => setHover(p.start)} onBlur={() => setHover(undefined)}
                         onClick={() => onSelect(selected === p.start ? undefined : p.start)}
-                        className="flex h-full min-w-0 flex-1 items-end hover:bg-[var(--es-control-bg)] aria-pressed:outline aria-pressed:outline-1 aria-pressed:outline-brand-main-300">
+                        className="flex h-full min-w-0 flex-1 items-end hover:bg-[var(--es-hover)] aria-pressed:bg-[var(--es-press)] aria-pressed:outline aria-pressed:outline-1 aria-pressed:outline-brand-main-300">
                         {p.seconds > 0 && [p.rx, p.tx].map((bytes, i) => <span key={i}
                             className={`min-w-0 flex-1 ${i ? 'bg-violet-400' : 'bg-sky-400'}`}
                             style={{ height: `max(1px, ${100 * (bytes ?? 0) / p.seconds / (peak || 1)}%)` }} />)}

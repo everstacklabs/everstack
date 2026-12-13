@@ -23,12 +23,12 @@ export function SelectionCard({
         'relative border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--es-focus)]',
         className,
         'pr-8',
-        selected ? 'border-brand-main-200 bg-[var(--es-press)]' : idleClassName,
+        selected ? 'border-[var(--es-selected-border)] bg-[var(--es-press)]' : idleClassName,
       )}
     >
       {children}
       {selected && (
-        <Check aria-hidden className="absolute right-2 top-2 size-4 text-brand-main-200" />
+        <Check aria-hidden className="absolute right-2 top-2 size-4 text-brand-main-50" />
       )}
     </button>
   )

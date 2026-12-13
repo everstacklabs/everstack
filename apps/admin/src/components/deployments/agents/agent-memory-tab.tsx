@@ -162,10 +162,12 @@ export function AgentMemoryTab({ agentId, memoryEnabled }: AgentMemoryTabProps) 
                         </Select>
 
                         <button
+                            type="button"
+                            aria-pressed={showInactive}
                             onClick={() => setShowInactive(!showInactive)}
                             className={`flex items-center gap-1 px-2 py-1 rounded text-xs border transition-colors ${showInactive
-                                ? 'bg-warning-surface-strong text-warning border-warning-border'
-                                : 'text-zinc-500 border-brand-main-700/50 hover:text-zinc-300'
+                                ? 'bg-[var(--es-press)] font-medium text-brand-main-50 shadow-[var(--es-selected-shadow)] border-transparent'
+                                : 'text-brand-main-200 hover:bg-[var(--es-hover)] hover:text-brand-main-50 border-brand-main-700/50'
                                 }`}
                         >
                             {showInactive ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}

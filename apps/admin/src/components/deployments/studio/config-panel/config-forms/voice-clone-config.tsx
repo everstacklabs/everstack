@@ -2,7 +2,7 @@ import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { AudioLines } from 'lucide-react'
 import { SlidingTabsList, SlidingTabsTrigger } from '@everstack/ui/rows'
 import { useState } from 'react'
-import { Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Slider, Textarea, Tabs, TabsContent } from '@everstack/ui/components'
+import { Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Slider, Switch, Textarea, Tabs, TabsContent } from '@everstack/ui/components'
 import type { VoiceCloneConfig } from '../../types'
 import { useVoiceProfiles } from '@/hooks/deployments/use-voice'
 
@@ -200,13 +200,11 @@ export function VoiceCloneConfigForm({ config, onChange }: Props) {
                             Normalize volume and apply noise gate to reduce background noise.
                         </p>
                     </div>
-                    <button
-                        type="button"
-                        onClick={() => onChange({ ...config, enhancement: !config.enhancement })}
-                        className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full transition-colors ${config.enhancement ? 'bg-brand-main-50' : 'bg-brand-main-700'}`}
-                    >
-                        <span className={`pointer-events-none inline-block h-4 w-4 transform rounded-full shadow-sm ring-0 transition-transform mt-0.5 ${config.enhancement ? 'translate-x-4 ml-0.5 bg-brand-main-950' : 'translate-x-0.5 bg-white'}`} />
-                    </button>
+                    <Switch
+                        aria-label="Audio Enhancement"
+                        checked={Boolean(config.enhancement)}
+                        onCheckedChange={(enhancement) => onChange({ ...config, enhancement })}
+                    />
                 </div>
 
                 <div className="space-y-1.5">

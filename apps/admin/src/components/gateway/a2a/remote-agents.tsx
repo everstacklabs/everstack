@@ -171,7 +171,7 @@ const Connections = forwardRef<RemoteAgentsHandle, { scope: string; inlineAdd: b
                     key={remote.id}
                     className={
                       'flex flex-wrap items-center gap-2 border-t border-[var(--es-edge)] px-4 py-3 ' +
-                      (isSelected ? 'bg-[var(--es-hover)]' : '')
+                      (isSelected ? 'bg-[var(--es-press)] font-medium text-brand-main-50 shadow-[var(--es-selected-shadow)]' : '')
                     }
                   >
                     <button

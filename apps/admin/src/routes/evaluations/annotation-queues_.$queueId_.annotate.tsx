@@ -359,7 +359,7 @@ function AnnotateTrooperPageContent() {
               ) : (
                 relevantConfigs.map((config: any) => (
                   <div key={config.id} className="space-y-2">
-                    <Label className="text-brand-main-100">{config.name}</Label>
+                    <Label id={`score-label-${config.id}`} className="text-brand-main-100">{config.name}</Label>
                     {config.description && (
                       <p className="text-xs text-brand-main-400">
                         {config.description}

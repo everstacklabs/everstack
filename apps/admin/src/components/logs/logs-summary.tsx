@@ -96,8 +96,10 @@ export function LogsSummary({
             onClick={onErrorsToggle}
             className={cn(
               PHRASE,
-              'text-danger decoration-[color-mix(in_srgb,var(--color-danger-solid)_45%,transparent)] hover:text-danger',
-              errorsOnly && 'bg-danger-surface px-1',
+              'decoration-[color-mix(in_srgb,var(--color-danger-solid)_45%,transparent)]',
+              errorsOnly
+                ? 'bg-[var(--es-press)] font-medium text-brand-main-50 shadow-[var(--es-selected-shadow)] px-1'
+                : 'text-danger hover:text-danger',
             )}
           >
             {n(failed)} failed

@@ -95,11 +95,8 @@ export function InterfaceDensityCards({
             className={cn(
               'group flex h-[8.25rem] min-w-0 flex-col overflow-hidden rounded-md border p-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--es-focus)]',
               selected
-                ? 'border-brand-main-300 bg-[var(--es-press)]'
-                : 'border-brand-main-600 bg-brand-main-800/50 hover:border-brand-main-500 hover:bg-brand-main-800/75',
-              selected
-                ? 'light:border-brand-main-400'
-                : 'light:border-brand-main-700 light:bg-white light:hover:border-brand-main-500 light:hover:bg-brand-main-900',
+                ? 'border-[var(--es-selected-border)] bg-[var(--es-press)]'
+                : 'border-brand-main-600 bg-brand-main-800/50 hover:border-brand-main-500 hover:bg-brand-main-800/75 light:border-brand-main-700 light:bg-white light:hover:border-brand-main-500 light:hover:bg-brand-main-900',
             )}
           >
             <div className="flex min-h-10 items-start gap-2">
@@ -124,7 +121,7 @@ export function InterfaceDensityCards({
                     className={cn(
                       'inline-flex h-4 shrink-0 items-center rounded px-1.5 text-[10px] leading-none',
                       selected
-                        ? 'bg-[var(--es-press)] text-brand-main-50'
+                        ? 'bg-[var(--es-press)] font-medium text-brand-main-50 shadow-[var(--es-selected-shadow)]'
                         : 'bg-transparent text-transparent',
                     )}
                   >
