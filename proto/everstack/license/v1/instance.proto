@@ -195,6 +195,10 @@ message UsageReport {
   // durable per-instance watermark contract used for sandbox compute.
   int64 cumulative_browser_runtime_seconds = 36;
   int64 cumulative_browser_runtime_cost_micros = 37;
+
+  // The start of this counter generation. Stable across retries, different
+  // after a gateway restart or a monthly counter reset. Absent on old clients.
+  google.protobuf.Timestamp counter_started_at = 38;
 }
 
 // ReportUsageRequest sends usage metrics from gateway to license service

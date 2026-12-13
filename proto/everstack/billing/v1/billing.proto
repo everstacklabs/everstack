@@ -274,10 +274,13 @@ message ReportUsageResponse {
   int64 request_count = 3;
 }
 
+// Only an identified interval can be used for metering. Old clients sent
+// both cumulative totals and per-report deltas in the legacy fields.
 message ReportOverageUsageRequest {
   string organization_id = 1;
   int64 total_tokens = 2;
   int64 total_requests = 3;
+  RequestUsageInterval request_interval = 4;
 }
 
 message ReportOverageUsageResponse {
@@ -1594,4 +1597,15 @@ message ComputeAllowanceUsage {
   // Projected excess above each separate pool at the current usage rate.
   // Omitted if there is not enough data for a projection.
   optional int64 projected_overage_micros = 4;
+}
+
+// A source interval before any plan allowance. The range of request
+// ordinals is [cumulative_requests - request_count, cumulative_requests).
+message RequestUsageInterval {
+  string instance_id = 1;
+  google.protobuf.Timestamp counter_started_at = 2;
+  google.protobuf.Timestamp period_start = 3;
+  google.protobuf.Timestamp period_end = 4;
+  int64 cumulative_requests = 5;
+  int64 request_count = 6;
 }
