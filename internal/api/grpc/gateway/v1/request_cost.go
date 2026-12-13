@@ -50,37 +50,9 @@ func (r *chatRequestUsage) report(ctx context.Context, s *Server, span trace.Spa
 	if len(calls) == 0 {
 		return
 	}
-	last := calls[len(calls)-1]
-	t := inferenceusage.Sum(calls)
-	span.SetAttributes(attribute.String("model.served", last.Model), attribute.String("provider", last.Provider))
+	t, savings, cacheHit := inferenceusage.AnnotateSpan(span, calls)
 	in, out := int64(t.Input), int64(t.Output)
-	attrs.SetLLMTokens(span, in, out, in+out)
 	attrs.SetRootSpanBusinessMetrics(span, 0, 0, 0, 0, 0, 0, in, out, in+out, 0, 0, 0)
-	if t.CacheRead+t.CacheWrite > 0 {
-		attrs.SetLLMTokenBreakdown(span, &attrs.TokenBreakdown{CachedTokens: int64(t.CacheRead + t.CacheWrite), CacheReadTokens: int64(t.CacheRead), CacheWriteTokens: int64(t.CacheWrite), CacheWrite1hTokens: int64(t.CacheWrite1h)}, nil, nil)
-	}
-	var savings float64
-	cacheHit := true
-	for _, c := range calls {
-		if c.Source != inferenceusage.SourceCache {
-			cacheHit = false
-			continue
-		}
-		savings += metrics.CalculateUsageCost(c.Provider, c.Model, c.Tokens()).EstimatedUSD
-	}
-	if cacheHit {
-		attrs.SetCostDetails(span, 0, 0, savings, 0, "cached")
-		span.SetAttributes(attribute.String("cost.source", inferenceusage.SourceCache))
-	} else if len(calls) == 1 {
-		attrs.SetCatalogCost(span, last.Cost())
-		if last.Estimated {
-			span.SetAttributes(attribute.Bool("cost.usage_estimated", true))
-		}
-	} else if t.Unpriced > 0 {
-		span.SetAttributes(attribute.Bool("cost.unpriced", true), attribute.Int("cost.unpriced_calls", t.Unpriced), attribute.Float64("cost.known_subtotal_usd", t.USD))
-	} else {
-		span.SetAttributes(attribute.String("cost.source", "catalog.aggregate"), attribute.Float64(attrs.CostEstimatedUSD, t.USD), attribute.Float64(attrs.CostInputUSD, t.InputUSD), attribute.Float64(attrs.CostOutputUSD, t.OutputUSD))
-	}
 	if t.Unpriced == 0 {
 		reportEvaluationCost(ctx, metrics.CostDetails{Priceable: true, EstimatedUSD: t.USD})
 	}
