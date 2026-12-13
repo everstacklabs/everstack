@@ -81,7 +81,7 @@ func (h *AnnotationsCommandHandler) handleCreateQueue(ctx context.Context, cmd *
 	).Debug("processing annotation queue create command")
 
 	payload := map[string]interface{}{
-		"id":                   uuid.New().String(),
+		"id":                   cmd.ID,
 		"tenant_id":            tenantID,
 		"name":                 cmd.Name,
 		"description":          cmd.Description,
@@ -212,7 +212,7 @@ func (h *AnnotationsCommandHandler) handleAddItem(ctx context.Context, cmd *AddI
 	).Debug("processing add item to annotation queue command")
 
 	payload := map[string]interface{}{
-		"id":             uuid.New().String(),
+		"id":             cmd.ID,
 		"queue_id":       cmd.QueueID,
 		"tenant_id":      tenantID,
 		"trace_id":       cmd.TraceID,

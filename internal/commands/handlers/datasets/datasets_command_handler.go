@@ -93,7 +93,7 @@ func (h *DatasetsCommandHandler) handleCreateDataset(ctx context.Context, cmd *C
 	).Debug("processing dataset create command")
 
 	payload := map[string]interface{}{
-		"id":             uuid.New().String(),
+		"id":             cmd.ID,
 		"tenant_id":      tenantID,
 		"name":           cmd.Name,
 		"description":    cmd.Description,
@@ -213,7 +213,7 @@ func (h *DatasetsCommandHandler) handleCreateDatasetItem(ctx context.Context, cm
 	).Debug("processing dataset item create command")
 
 	payload := map[string]interface{}{
-		"id":                    uuid.New().String(),
+		"id":                    cmd.ID,
 		"dataset_id":            cmd.DatasetID,
 		"tenant_id":             tenantID,
 		"input":                 cmd.Input,
@@ -258,8 +258,12 @@ func (h *DatasetsCommandHandler) handleCreateDatasetItemBatch(ctx context.Contex
 
 	var events []database.Event
 	for _, item := range cmd.Items {
+		itemID := item.ID
+		if itemID == "" {
+			itemID = uuid.New().String()
+		}
 		payload := map[string]interface{}{
-			"id":                    uuid.New().String(),
+			"id":                    itemID,
 			"dataset_id":            cmd.DatasetID,
 			"tenant_id":             tenantID,
 			"input":                 item.Input,
@@ -388,7 +392,7 @@ func (h *DatasetsCommandHandler) handleCreateScoreConfig(ctx context.Context, cm
 	).Debug("processing score config create command")
 
 	payload := map[string]interface{}{
-		"id":              uuid.New().String(),
+		"id":              cmd.ID,
 		"tenant_id":       tenantID,
 		"name":            cmd.Name,
 		"data_type":       strings.ToUpper(cmd.DataType),
