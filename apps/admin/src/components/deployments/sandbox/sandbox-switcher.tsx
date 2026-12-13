@@ -3,23 +3,20 @@ import { createPortal } from 'react-dom'
 import { Link, useLocation } from '@tanstack/react-router'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger, DropdownMenuItem, DropdownMenuSeparator } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
+import { sandboxPages } from '@/components/layout/shell/products'
 import { replayMask } from '@/lib/replay-privacy'
 import { useSandboxContext } from './sandbox-context'
 import { isSandboxRunning } from './lifecycle'
 import { listBucket, sandboxPhase } from './sandbox-model'
 
 export const SandboxSwitcherTarget = createContext<HTMLElement | null>(null)
-export const sandboxPages = [
-  { segment: '', label: 'Console' }, { segment: 'automations', label: 'Automations' },
-  { segment: 'activity', label: 'Activity' }, { segment: 'logs', label: 'Logs' },
-  { segment: 'network', label: 'Network' }, { segment: 'settings', label: 'Settings' },
-] as const
-
 export function SandboxSwitcher({ sandboxId }: { sandboxId: string }) {
   const target = useContext(SandboxSwitcherTarget)
   const { instances } = useSandboxContext()
   const pathname = useLocation({ select: (location) => location.pathname })
-  const page = sandboxPages.find(({ segment }) => segment && pathname.endsWith('/' + segment))
+  // Switching sandbox keeps the tab (Logs, Deployments), not a page below it (one deployment).
+  const rest = pathname.slice(`/deployments/sandboxes/${encodeURIComponent(sandboxId)}`.length).replace(/\/$/, '')
+  const page = sandboxPages.find(({ segment }) => segment && (rest === `/${segment}` || rest.startsWith(`/${segment}/`)))
   const current = instances.find((item) => item.id === sandboxId)
   // Same rows as the list page: deleted sandboxes stay out, except the one open.
   const choices = instances.filter((item) => item.id === sandboxId || listBucket(sandboxPhase(item)) !== 'deleted')

@@ -1,6 +1,6 @@
 import { DeployAppDialog } from '@/components/deployments/sandbox/app-dialog'
 import { useCallback, useEffect, useState } from 'react'
-import { createFileRoute, Outlet, useLocation } from '@tanstack/react-router'
+import { createFileRoute, Outlet, useLocation, useNavigate, useSearch } from '@tanstack/react-router'
 import { z } from 'zod'
 import { Iconify } from '@everstack/ui/icons'
 import { ConsolePanel, ConsoleStatusSlot, type ConsolePanelKind } from '@/components/deployments/sandbox/console-panel'
@@ -10,6 +10,7 @@ import { useSandboxContext } from '@/components/deployments/sandbox/sandbox-cont
 import { isSandboxRunning } from '@/components/deployments/sandbox/lifecycle'
 import { FilesTab, SandboxProvider, ShellTab } from '@/components/deployments/sandbox'
 import { ConsoleState } from '@/components/deployments/sandbox/console-state'
+import { DeploymentsTools } from '@/components/deployments/sandbox/deployments/deployments-tools'
 import { useSandboxInstance } from '@/hooks/deployments/use-sandbox'
 import { SandboxSwitcher } from '@/components/deployments/sandbox/sandbox-switcher'
 import { SandboxActions } from '@/components/deployments/sandbox/sandbox-actions'
@@ -53,12 +54,16 @@ function SandboxWorkspace({ sandboxId }: { sandboxId: string }) {
   useEffect(() => { if (onConsole) setVisitedConsole(true) }, [onConsole])
   const [fullScreen, setFullScreen] = useState(false)
   useEffect(() => { if (!onConsole) setFullScreen(false) }, [onConsole])
+  const onDeployments = useLocation({
+    select: (location) => location.pathname.replace(/\/$/, '') === `/deployments/sandboxes/${encodeURIComponent(sandboxId)}/deployments`,
+  })
   return (
     <SandboxProvider pinned initialSandboxId={sandboxId}>
       <SandboxSwitcher sandboxId={sandboxId} />
       <PageTabsTrailing>
         <div className="flex items-center gap-1">
           {onConsole && <ConsoleTools sandboxId={sandboxId} onFullScreen={() => setFullScreen(true)} />}
+          {onDeployments && <DeploymentsListTools sandboxId={sandboxId} />}
           <DeployAppDialog sandboxId={sandboxId} />
           <SandboxActions sandboxId={sandboxId} />
         </div>
@@ -71,6 +76,25 @@ function SandboxWorkspace({ sandboxId }: { sandboxId: string }) {
       <Outlet />
     </SandboxProvider>
   )
+}
+
+/**
+ * The Deployments list's controls. They sit in this route's tab row, before
+ * the sandbox's own actions; the list's search lives in its URL.
+ */
+function DeploymentsListTools({ sandboxId }: { sandboxId: string }) {
+  const { q = '', show } = useSearch({ from: '/deployments/sandboxes/$sandboxId/deployments/', shouldThrow: false }) ?? {}
+  const navigate = useNavigate()
+  const to = '/deployments/sandboxes/$sandboxId/deployments' as const
+  return <>
+    <DeploymentsTools
+      query={q}
+      show={show}
+      onQuery={(value) => void navigate({ to, params: { sandboxId }, search: (prev) => ({ ...prev, q: value || undefined }), replace: true })}
+      onShow={(value) => void navigate({ to, params: { sandboxId }, search: (prev) => ({ ...prev, show: value }), replace: true })}
+    />
+    <ToolbarDivider />
+  </>
 }
 
 /** The console's own actions, in the tab row with the page's others: files, SSH, full screen. Icons until used. */
