@@ -6,7 +6,12 @@ import "fmt"
 // ClickHouse analyzer inlines WITH aliases and would otherwise duplicate the
 // entire attribute lookup on every reference to calls or parents.
 func usageRecordsSQL() string {
-	return fmt.Sprintf("groupArrayIf(tuple(SpanId,ParentSpanId,%s,%s,%s,%s,%s), SpanName != 'gateway.response.process') AS raw_usage", nullablePriceSQL("SpanAttributes", costAttrs), inputTokensSQL(), outputTokensSQL(), cacheReadTokensSQL(), reasoningTokensSQL())
+	// A response formatter contributes no measurements. Keep both IDs so
+	// that it cannot disconnect a priced wrapper from its provider.
+	return fmt.Sprintf(`groupArray(if(SpanName = 'gateway.response.process',
+		tuple(SpanId,ParentSpanId,NULL,0,0,0,0),
+		tuple(SpanId,ParentSpanId,%s,%s,%s,%s,%s))) AS raw_usage`,
+		nullablePriceSQL("SpanAttributes", costAttrs), inputTokensSQL(), outputTokensSQL(), cacheReadTokensSQL(), reasoningTokensSQL())
 }
 
 // usageRollupSQL supplies the stored-price counterpart of modelusage.Attribute
@@ -24,7 +29,13 @@ func usageRollupSQL(inner string) string {
 	project := func(drop, expr string) {
 		inner = "SELECT * EXCEPT(" + drop + "), " + expr + " FROM (" + inner + ")"
 	}
-	project("raw_usage", `arraySort(r -> (r.1,isNull(r.3),-(r.4+r.5)),raw_usage) AS records`)
+	project("raw_usage", `arraySort(r -> (r.1,isNull(r.3),-(r.4+r.5)),raw_usage) AS sorted_usage`)
+	// A price-only copy sorts before an unpriced one with token counts.
+	// Look ahead once in ID order for a complete usage partition. Never
+	// mix measurements across IDs or treat anonymous rows as replays.
+	project("sorted_usage", `arrayMap((p,t) ->
+		if(p.1!='' AND p.1=t.1 AND p.4+p.5=0, tuple(p.1,p.2,p.3,t.4,t.5,t.6,t.7), p),
+		sorted_usage, arrayReverseFill(r -> r.4+r.5>0,sorted_usage)) AS records`)
 	project("records", `arrayFilter((r,n)->r.1='' OR n=1,records,arrayEnumerateUniq(records.1)) AS calls`)
 	inner = `SELECT *, arrayMap(r->if(r.2='',toUInt64(0),indexOfAssumeSorted(calls.1,r.2)),calls) AS parents FROM (` + inner + `)`
 	project("parents", `arrayFold((s,step) -> (
