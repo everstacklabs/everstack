@@ -21,8 +21,8 @@ func TestLatestSuccessfulGenExpr(t *testing.T) {
 		{"provider", provExpr},
 		{"model", modelExpr},
 	} {
-		if got := strings.Count(tc.expr, "argMaxIf("); got != 2 {
-			t.Errorf("%s: want 2 argMaxIf tiers, got %d in %q", tc.name, got, tc.expr)
+		if got := strings.Count(tc.expr, "argMaxOrNullIf("); got != 2 {
+			t.Errorf("%s: want 2 argMaxOrNullIf tiers, got %d in %q", tc.name, got, tc.expr)
 		}
 		if !strings.Contains(tc.expr, "anyIf(") {
 			t.Errorf("%s: missing anyIf fallback tier", tc.name)

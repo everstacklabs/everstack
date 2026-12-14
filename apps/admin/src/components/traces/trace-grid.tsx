@@ -18,6 +18,7 @@ import type { CustomColumnDef } from '@everstack/proto/everstack/traces/v1/trace
 import { cn } from '@everstack/utils/functions/cn'
 import { isSpanError } from '@/utils/span-status'
 import { safeBigIntToNumber } from '@/utils/trace-formatters'
+import { traceModelName } from '@/utils/extract-provider-name'
 import { inferProviderFromModel } from '@/utils/infer-provider-from-model'
 import { PRESETS } from '@/utils/esql'
 import { TONE_CLASS, traceKindStyle } from '@/utils/trace-kind-style'
@@ -86,7 +87,7 @@ export const llmCalls = (t: Trace) => metaNumber(t, ['llm_calls', 'llm.calls', '
 export const toolCalls = (t: Trace) =>
     metaNumber(t, ['tool_calls', 'tool_call_count', 'agent.total_tool_calls', 'agent.turn.tool_calls'])
 
-export const modelOf = (t: Trace) => t.servedModel || t.llmModel || t.requestedModel || ''
+export const modelOf = traceModelName
 
 export function fmtDuration(ms: number): string {
     if (ms <= 0) return '-'

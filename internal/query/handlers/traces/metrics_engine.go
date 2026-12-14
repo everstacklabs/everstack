@@ -209,11 +209,6 @@ const traceKindSQL = `multiIf(
 			max(` + isGenerationSpanSQL + `) = 1, 'llm',
 			'other')`
 
-// servedModelSQL is the gateway's own record of the model, used when no
-// generation span names one (embeddings, cache hits, requests that failed
-// before reaching a provider).
-const servedModelSQL = "coalesce(nullIf(SpanAttributes['model.served'], ''), nullIf(SpanAttributes['model.resolved'], ''), nullIf(SpanAttributes['model.requested'], ''), '')"
-
 // HeartbeatExclusionSQL keeps collector liveness spans out of trace populations.
 const HeartbeatExclusionSQL = "SpanName != 'telemetry.heartbeat'"
 
@@ -247,7 +242,8 @@ func requestSamplesWithConditionSQL(w metricsWindow, condition string, condition
 		where += " AND (" + condition + ")"
 		args = append(args, conditionArgs...)
 	}
-	modelFrag, providerFrag := modelSQL(), providerSQL()
+	// The request name is a last resort on pre-routing errors and cache hits.
+	modelFrag, providerFrag := modelSQL("model.requested"), providerSQL()
 	isErr := otelstatus.IsError(otelstatus.Column)
 	keyFrag := coalesceString("SpanAttributes", providerKeyAttrs)
 	usage := ""
@@ -272,24 +268,23 @@ func requestSamplesWithConditionSQL(w metricsWindow, condition string, condition
 				maxIf(Duration, ParentSpanId = ''),
 				max(toUnixTimestamp64Nano(Timestamp) + Duration) - min(toUnixTimestamp64Nano(Timestamp))
 			)) AS duration_ns,
-			coalesce(nullIf(%[4]s, ''), nullIf(anyIf(%[5]s, %[5]s != ''), ''), '') AS model,
-			%[6]s AS provider,
-			argMaxIf(%[7]s, Timestamp, %[7]s != '') AS provider_key,
-			%[8]s AS user_id,
-			%[9]s AS session_id,
-			%[10]s
+			%[4]s AS model,
+			%[5]s AS provider,
+			%[6]s AS provider_key,
+			%[7]s AS user_id,
+			%[8]s AS session_id,
+			%[9]s
 			toFloat64(countIf(SpanName LIKE 'agent.turn.%%')) AS agent_turns,
 			toFloat64(sumIf(Duration, SpanName LIKE 'agent.turn.%%')) AS agent_turn_ns
 		FROM otel_traces
-		WHERE %[11]s
+		WHERE %[10]s
 		GROUP BY TraceId`,
 		traceKindSQL,
 		environmentSQL,
 		"max("+isErr+")",
 		latestSuccessfulGenExpr(modelFrag, providerFrag, modelFrag),
-		servedModelSQL,
 		latestSuccessfulGenExpr(providerFrag, providerFrag, modelFrag),
-		keyFrag,
+		latestSuccessfulGenExpr(keyFrag, providerFrag, modelFrag),
 		rootPreferred(userSQL()),
 		rootPreferred(sessionSQL()),
 		usage,

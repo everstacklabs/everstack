@@ -221,14 +221,16 @@ const isGenerationSpanSQL = `(SpanName LIKE 'provider.%' OR upper(SpanAttributes
 // always resolve to the same span; callers pass frag=providerFrag for provider
 // and frag=modelFrag for model, and the same providerFrag/modelFrag pair for the
 // shared "has attribution" guard. Ordering by (Timestamp, SpanId) is total, so
-// the two argMaxIf calls pick an identical row.
+// model, provider and key come from the same row. OrNull is important:
+// only an absent row permits fallback. An empty field on a selected row
+// must stay empty or it could pick up a failed attempt's identity.
 func latestSuccessfulGenExpr(frag, providerFrag, modelFrag string) string {
 	hasAttr := fmt.Sprintf("(%s != '' OR %s != '')", providerFrag, modelFrag)
 	okCond := fmt.Sprintf("%s AND %s AND %s", isGenerationSpanSQL, otelstatus.IsNotError(otelstatus.Column), hasAttr)
 	anyGenCond := fmt.Sprintf("%s AND %s", isGenerationSpanSQL, hasAttr)
 	const order = "(Timestamp, SpanId)"
 	return fmt.Sprintf(
-		"coalesce(nullIf(argMaxIf(%[1]s, %[4]s, %[2]s), ''), nullIf(argMaxIf(%[1]s, %[4]s, %[3]s), ''), nullIf(anyIf(%[1]s, %[1]s != ''), ''), '')",
+		"coalesce(argMaxOrNullIf(%[1]s, %[4]s, %[2]s), argMaxOrNullIf(%[1]s, %[4]s, %[3]s), anyIf(%[1]s, %[1]s != ''))",
 		frag, okCond, anyGenCond, order,
 	)
 }
