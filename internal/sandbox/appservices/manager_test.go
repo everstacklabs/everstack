@@ -186,3 +186,135 @@ func TestPGServiceCapacityAndCredentials(t *testing.T) {
 	_, err = m.Create(ctx, "one", "db", Redis)
 	require.ErrorIs(t, err, ErrForbidden)
 }
+
+func TestPGSharedPoolIsolatesLifecycle(t *testing.T) {
+	m, driver := fixture(t)
+	ctx := t.Context()
+	require.True(t, m.Configured())
+	m.Tenant = ""
+	require.False(t, m.Configured())
+	m.AllInstances = true
+	require.False(t, m.Configured())
+	m.PoolLimit = 3
+	require.True(t, m.Configured())
+	m.Tenant = "one"
+	require.False(t, m.Configured())
+	m.Tenant = ""
+	require.False(t, m.Enabled(""))
+	require.Equal(t, "unavailable", m.PoolStatus(ctx, "one"))
+	_, err := m.Create(ctx, "one", "orders", Postgres)
+	require.ErrorIs(t, err, ErrUnavailable)
+	m.HasStorage = func(context.Context, map[string]string) (bool, error) { return true, nil }
+	blocked := ""
+	m.CheckAccess = func(_ context.Context, tenant string) (bool, error) { return tenant != blocked, nil }
+	first, err := m.Create(ctx, "one", "orders", Postgres)
+	require.NoError(t, err)
+	second, err := m.Create(ctx, "two", "orders", Redis)
+	require.NoError(t, err)
+	require.NotEqual(t, first.ID, second.ID)
+	only := func(tenant string, id string) Info {
+		t.Helper()
+		rows, err := m.List(ctx, tenant)
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		require.Equal(t, id, rows[0].ID)
+		return rows[0]
+	}
+	only("one", first.ID)
+	only("two", second.ID)
+	require.ErrorIs(t, m.Retire(ctx, "two", first.ID, "orders"), ErrNotFound)
+	require.ErrorIs(t, m.Restore(ctx, "one", second.ID), ErrExpired)
+	cycle := func(tenant, id, op string) {
+		t.Helper()
+		_, err := m.DB.ExecContext(ctx, "UPDATE sandbox_app_services SET next_check=CASE WHEN id=$1 THEN now() ELSE now()+interval '1 hour' END", id)
+		require.NoError(t, err)
+		driver.request = ""
+		did, err := m.reconcile(ctx)
+		require.NoError(t, err)
+		require.True(t, did)
+		require.Equal(t, op, driver.request)
+		require.Equal(t, tenant, driver.last.Tenant)
+		require.Equal(t, id, driver.last.ID)
+	}
+	cycle("one", first.ID, "prepare")
+	cycle("two", second.ID, "prepare")
+	cycle("one", first.ID, "ensure")
+	cycle("two", second.ID, "ensure")
+	blocked = "two"
+	cycle("two", second.ID, "suspend")
+	cycle("one", first.ID, "ensure")
+	require.Equal(t, "suspended", only("two", second.ID).Status)
+	require.Equal(t, "ready", only("one", first.ID).Status)
+	_, err = m.Create(ctx, "two", "db", Postgres)
+	require.ErrorIs(t, err, ErrUnavailable)
+	require.NoError(t, m.Retire(ctx, "two", second.ID, "orders"))
+	cycle("two", second.ID, "suspend")
+	require.Equal(t, "retained", only("two", second.ID).Status)
+	require.ErrorIs(t, m.Restore(ctx, "one", second.ID), ErrExpired)
+	_, err = m.DB.ExecContext(ctx, "UPDATE sandbox_app_services SET purge_after=now()-interval '1 minute' WHERE id=$1", second.ID)
+	require.NoError(t, err)
+	cycle("two", second.ID, "delete")
+	require.Equal(t, "ready", only("one", first.ID).Status)
+	rows, err := m.List(ctx, "two")
+	require.NoError(t, err)
+	require.Empty(t, rows)
+}
+
+func TestPGSharedPoolAtomicLastSlot(t *testing.T) {
+	m, _ := fixture(t)
+	m.AllInstances, m.Tenant, m.PoolLimit = true, "", 3
+	m.HasStorage = func(context.Context, map[string]string) (bool, error) { return true, nil }
+	ctx := t.Context()
+	type result struct {
+		tenant string
+		info   Info
+		err    error
+	}
+	output := make(chan result, 12)
+	for i := range cap(output) {
+		go func(tenant string) {
+			row, err := m.Create(ctx, tenant, "cache", Redis)
+			output <- result{tenant, row, err}
+		}(string(rune('a' + i)))
+	}
+	var created []result
+	for range cap(output) {
+		got := <-output
+		if got.err != nil {
+			require.ErrorIs(t, got.err, ErrPoolFull)
+			continue
+		}
+		created = append(created, got)
+	}
+	require.Len(t, created, m.PoolLimit)
+	first := created[0]
+	retry, err := m.Create(ctx, first.tenant, "cache", Redis)
+	require.NoError(t, err)
+	require.Equal(t, first.info.ID, retry.ID)
+	require.NoError(t, m.Retire(ctx, first.tenant, first.info.ID, "cache"))
+	require.Equal(t, "full", m.PoolStatus(ctx, "another"))
+	_, err = m.Create(ctx, "another", "cache", Redis)
+	require.ErrorIs(t, err, ErrPoolFull)
+	require.NoError(t, m.Restore(ctx, first.tenant, first.info.ID))
+	m.PoolLimit++
+	m.HasStorage = func(_ context.Context, reserved map[string]string) (bool, error) {
+		require.Len(t, reserved, len(created))
+		for _, r := range created {
+			require.Contains(t, reserved, r.info.ID)
+		}
+		return false, nil
+	}
+	require.Equal(t, "full", m.PoolStatus(ctx, "another"))
+	_, err = m.Create(ctx, "another", "cache", Redis)
+	require.ErrorIs(t, err, ErrPoolFull)
+	m.HasStorage = func(context.Context, map[string]string) (bool, error) {
+		return false, errors.New("kubernetes unavailable")
+	}
+	require.Equal(t, "unavailable", m.PoolStatus(ctx, "another"))
+	_, err = m.Create(ctx, "another", "cache", Redis)
+	require.ErrorIs(t, err, ErrUnavailable)
+	m.HasStorage = func(context.Context, map[string]string) (bool, error) { return true, nil }
+	require.Empty(t, m.PoolStatus(ctx, "another"))
+	_, err = m.Create(ctx, "another", "cache", Redis)
+	require.NoError(t, err)
+}

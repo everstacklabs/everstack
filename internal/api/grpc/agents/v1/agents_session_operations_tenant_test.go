@@ -259,6 +259,9 @@ func TestSandboxSessionOperationsRequireOwnedSession(t *testing.T) {
 // A reconciler-created sandbox may already be serving while this gateway
 // hasn't populated its session cache. The authorized row is sufficient.
 func TestPGPortOperationsWithoutCachedSession(t *testing.T) {
+	// This guest belongs to the reconciler. The legacy startup sweep would
+	// race the fixture while it attaches the database.
+	t.Setenv("EVS_SANDBOX_RECONCILER_ENABLED", "true")
 	db := pgscratch.New(t, "cold_ports")
 	for _, path := range []string{"orchestrator/sandbox/testdata/sandbox_instances.sql", "database/migrations/sql/postgres/sandbox_ports_20260212000000/up.sql"} {
 		ddl, err := os.ReadFile("../../../../" + path)
