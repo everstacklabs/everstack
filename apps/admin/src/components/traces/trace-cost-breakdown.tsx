@@ -1,4 +1,5 @@
 import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { replayBlock } from '@/lib/replay-privacy'
 import { useMemo } from 'react'
 import { ui } from '@everstack/ui'
 import type { Span } from '@everstack/proto/everstack/traces/v1/traces_pb'
@@ -86,6 +87,7 @@ export function TraceCostBreakdown({ spans, onSelectSpan }: Props) {
                     return (
                         <button
                             key={row.spanId || i}
+                            {...replayBlock}
                             type="button"
                             title={[row.source, row.provider, row.model, row.rateVersion].filter(Boolean).join(' · ')}
                             disabled={!interactive}

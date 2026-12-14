@@ -1,4 +1,5 @@
 import { formatTraceCost } from '@/utils/trace-cost'
+import { replayBlock } from '@/lib/replay-privacy'
 import { TABLE_HEADER_BAND, TABLE_HEADER_CELL } from '@/ui/table-styles'
 /**
  * The traces list: one CSS grid template, built once from the column list
@@ -295,7 +296,7 @@ function buildColumns(rows: Trace[], custom: CustomColumnDef[], multiDay: boolea
                 const missing = t.unpricedSpanCount
                 if (!known && !missing) return DASH
                 return (
-                    <span className='text-brand-main-100' title={missing ? `${missing} unpriced model call${missing === 1 ? '' : 's'}` : undefined}>
+                    <span {...replayBlock} className='text-brand-main-100' title={missing ? `${missing} unpriced model call${missing === 1 ? '' : 's'}` : undefined}>
                         {known ? `${formatTraceCost(t.totalCost)}${missing ? '*' : ''}` : 'Unpriced'}
                     </span>
                 )
