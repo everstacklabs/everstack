@@ -32,12 +32,11 @@ function contributions(spans: Span[], measured: (span: Span) => boolean): Span[]
 }
 
 export function traceTokenSpans(spans: Span[]): Span[] {
-    return contributions(
-        spans,
-        (s) =>
-            getAttr(s, 'usage.included') !== 'false' &&
-            (getSpanTokens(s).total > 0 || getAttr(s, 'cost.unpriced') === 'true'),
-    )
+    return contributions(spans, (span) => {
+        if (getAttr(span, 'usage.included') === 'false') return false
+        const tokens = getSpanTokens(span)
+        return tokens.total > 0 || tokens.invalid === true || getAttr(span, 'cost.unpriced') === 'true'
+    })
 }
 
 export function traceCostJson(spans: Span[]) {

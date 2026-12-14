@@ -60,6 +60,26 @@ describe('getSpanTokens', () => {
     })
     expect(getSpanTokens(s).total).toBe(30)
   })
+
+  it('preserves cache-only input, whole-number doubles and a measured zero over a stale alias', () => {
+    expect(getSpanTokens(span('provider.test', {
+      cache_read_tokens: '8', cache_creation_tokens: '9',
+    }))).toMatchObject({ input: 17, cacheRead: 8, cacheWrite: 9 })
+    expect(getSpanTokens(span('provider.test', {
+      'llm.tokens.input': '42.0', 'llm.tokens.output': '0', 'gen_ai.usage.output_tokens': '100',
+    }))).toMatchObject({ input: 42, output: 0, total: 42 })
+  })
+
+  it.each([
+    { 'llm.tokens.input': '-1', 'llm.tokens.output': '5' },
+    { 'llm.tokens.input': '3.5', 'llm.tokens.output': '5' },
+    { 'llm.tokens.input': 'NaN', 'llm.tokens.output': '5' },
+    { 'llm.tokens.input': '3', 'llm.tokens.cache_read': '4' },
+    { 'llm.tokens.input': '10', 'llm.tokens.cache_write': '3', 'llm.tokens.cache_write_1h': '4' },
+    { 'llm.tokens.input': '20', 'llm.tokens.cached': '2', 'llm.tokens.cache_write': '3' },
+  ] as Record<string, string>[])('does not report partial counts for invalid usage %o', (attrs) => {
+    expect(getSpanTokens(span('provider.test', attrs))).toMatchObject({ total: 0, invalid: true })
+  })
 })
 
 describe('getSpanCostUSD', () => {

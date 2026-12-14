@@ -4,7 +4,65 @@ import (
 	"math"
 	"testing"
 	"time"
+
+	"github.com/everstacklabs/everstack/internal/telemetry/modelusage"
 )
+
+func TestStoredTokenPartitionsMatchTraceDetailClickHouse(t *testing.T) {
+	conn := liveIdentityTestConn(t)
+	ctx := t.Context()
+	now := time.Now().UTC().Truncate(time.Second)
+	cases := map[string]map[string]string{
+		"decimals":         {"llm.tokens.input": "42.0", "llm.tokens.output": "11.0", "llm.tokens.cache_read": "5.0", "llm.tokens.reasoning": "2.0"},
+		"cache-only":       {"cache_read_tokens": "8", "cache_creation_tokens": "9"},
+		"explicit-zero":    {"llm.tokens.input": "10", "llm.tokens.output": "0", "gen_ai.usage.output_tokens": "100"},
+		"cache-total":      {"llm.tokens.input": "12", "llm.tokens.cached": "8", "llm.tokens.cache_creation": "0", "cache_creation_tokens": "8"},
+		"aggregate-write":  {"llm.tokens.input": "12", "llm.tokens.cached": "8", "llm.tokens.cache_creation": "3"},
+		"blank-alias":      {"llm.tokens.input": " ", "gen_ai.usage.input_tokens": "9", "gen_ai.usage.output_tokens": " 1 "},
+		"non-finite":       {"llm.tokens.input": "NaN", "llm.tokens.output": "3"},
+		"invalid-negative": {"llm.tokens.input": "-3", "llm.tokens.output": "1"},
+		"invalid-fraction": {"llm.tokens.input": "3.5", "llm.tokens.output": "1"},
+		"invalid-cache":    {"llm.tokens.input": "3", "llm.tokens.cache_read": "4"},
+		"invalid-hour":     {"llm.tokens.input": "10", "llm.tokens.cache_write": "2", "llm.tokens.cache_write_1h": "3"},
+		"invalid-large":    {"llm.tokens.input": "2147483648"},
+	}
+	batch, err := conn.PrepareBatch(ctx, `INSERT INTO otel_traces
+		(Timestamp, TraceId, SpanId, SpanName, SpanAttributes)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, a := range cases {
+		a["tenant.id"] = "a"
+		if err := batch.Append(now, id, "single", "provider.test", a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := batch.Send(); err != nil {
+		t.Fatal(err)
+	}
+	samples, args := requestSamplesSQL(metricsWindow{TenantID: "a", Start: now.Add(-time.Second), End: now.Add(time.Second)})
+	rows, err := conn.Query(ctx, "SELECT TraceId,input_tokens,output_tokens,cached_tokens,reasoning_tokens FROM ("+samples+")", args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var got [4]float64
+		if err := rows.Scan(&id, &got[0], &got[1], &got[2], &got[3]); err != nil {
+			t.Fatal(err)
+		}
+		u := modelusage.Attribute([]modelusage.Span{{ID: "single", Name: "provider.test", Attrs: cases[id]}})
+		want := [4]float64{float64(u.Input), float64(u.Output), float64(u.Cached), float64(u.Reasoning)}
+		if got != want {
+			t.Errorf("%s: dashboard %v, detail %v", id, got, want)
+		}
+		delete(cases, id)
+	}
+	if rows.Err() != nil || len(cases) != 0 {
+		t.Fatalf("incomplete rows: %v (%d missing)", rows.Err(), len(cases))
+	}
+}
 
 func TestDashboardUsageReplayClickHouse(t *testing.T) {
 	conn := liveIdentityTestConn(t)

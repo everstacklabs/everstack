@@ -59,6 +59,12 @@ it('keeps a known subtotal and identifies a missing price', () => {
     expect(text(spans)).toContain('1 unpriced')
     expect(text(spans)).toContain('Subtotal')
 })
+it('keeps a malformed generation unpriced without summing part of its counts', () => {
+    const malformed = span('bad', 'provider.unknown')
+    malformed.spanAttributes['llm.tokens.cache_read'] = '12'
+    expect(aggregateTraceMetrics([malformed])).toMatchObject({ totalTokens: 0, unpricedSpans: 1 })
+    expect(traceCostJson([malformed]).unpricedSpanIds).toEqual(['bad'])
+})
 it('preserves explicit zero and positive sub-cent prices', () => {
     const free = span('a', 'provider.free', '0', 'cost_usd')
     free.spanAttributes['cost.estimated_usd'] = '0.2'

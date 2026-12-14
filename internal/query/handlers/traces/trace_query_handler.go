@@ -242,12 +242,9 @@ func (h *ListTracesHandler) listPage(ctx context.Context, listQuery *ListTracesQ
 		// Determine visibility before paging. The second, page-scoped query
 		// calculates exact totals. A present zero price is still a measurement.
 		price := nullablePriceSQL("SpanAttributes", withExtra(costAttrs, listQuery.extraKeys("cost")))
-		hasTokens := []string{}
-		for field, keys := range map[string][]string{"input_tokens": inputTokensAttrs, "output_tokens": outputTokensAttrs, "total_tokens": totalTokensAttrs} {
-			hasTokens = append(hasTokens, coalesceInt64("SpanAttributes", withExtra(keys, listQuery.extraKeys(field)))+" > 0")
-		}
+		tokens := tokenUsageSQL(listQuery.extraKeys("input_tokens"), listQuery.extraKeys("output_tokens"), listQuery.extraKeys("total_tokens"))
 		addFilter(`(requested_model != '' OR served_model != '' OR llm_model != ''
-			OR countIf(isNotNull(` + price + `) OR ` + strings.Join(hasTokens, " OR ") + `) > 0 OR notEmpty(trace_kinds))`)
+			OR countIf(isNotNull(` + price + `) OR tupleElement(` + tokens + `,6)) > 0 OR notEmpty(trace_kinds))`)
 	}
 	if listQuery.Model != "" {
 		addFilter("(requested_model = ? OR served_model = ? OR llm_model = ?)", listQuery.Model, listQuery.Model, listQuery.Model)

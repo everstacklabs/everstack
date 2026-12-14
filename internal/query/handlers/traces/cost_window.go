@@ -34,7 +34,7 @@ func GenerationCostsSQL(tenant string, start, end time.Time, model, provider, en
 		FROM (
 			SELECT TraceId,SpanId,anyIf(ParentSpanId,ParentSpanId!='') AS parent,
 				argMaxIf(%s,Timestamp,is_call) AS price,
-				maxIf(%s>0 OR %s>0 OR SpanAttributes['cost.unpriced']='true',is_call) AS used,
+				maxIf(tupleElement(%s,6) OR SpanAttributes['cost.unpriced']='true',is_call) AS used,
 				max(is_call AND (%s)) AS matched
 			FROM (
 				SELECT TraceId,SpanId,ParentSpanId,Timestamp,SpanAttributes,ResourceAttributes,
@@ -44,7 +44,7 @@ func GenerationCostsSQL(tenant string, start, end time.Time, model, provider, en
 			)
 			GROUP BY TraceId,SpanId
 		) GROUP BY TraceId HAVING max(matched)>0`,
-		nullablePriceSQL("SpanAttributes", costAttrs), inputTokensSQL(), outputTokensSQL(), strings.Join(filters, " AND "), isGenerationSpanSQL, scope)
+		nullablePriceSQL("SpanAttributes", costAttrs), tokenUsageSQL(nil, nil, nil), strings.Join(filters, " AND "), isGenerationSpanSQL, scope)
 	return `SELECT TraceId, hit.1 AS SpanId, hit.3 AS cost, hit.4 AS had_usage
 		FROM (` + withUsageAncestors(graph, "r.4") + `)
 		ARRAY JOIN arrayFilter((r,i)->r.5 AND NOT has(ancestors.2,i) AND NOT has(ancestors.3,i),

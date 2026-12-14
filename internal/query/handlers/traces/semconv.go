@@ -157,17 +157,6 @@ func nullablePriceSQL(mapName string, attrs []string) string {
 	return fmt.Sprintf("arrayFirstOrNull(v -> isFinite(v) AND v >= 0 AND (v > 0 OR %s['cost.unpriced'] != 'true'), [%s])", mapName, strings.Join(parts, ","))
 }
 
-// coalesceInt64 returns a SQL fragment that evaluates to the first non-zero
-// integer attribute among the given keys, falling back to 0.
-func coalesceInt64(mapName string, attrs []string) string {
-	parts := make([]string, 0, len(attrs)+1)
-	for _, a := range attrs {
-		parts = append(parts, fmt.Sprintf("nullIf(toInt64OrZero(%s['%s']), 0)", mapName, a))
-	}
-	parts = append(parts, "0")
-	return "coalesce(" + strings.Join(parts, ", ") + ")"
-}
-
 // safeAttrKey bounds a span-attribute key to characters that can appear in an
 // OTel attribute name. Tenant-supplied semantic-mapping keys are inlined into
 // the coalesce SQL, so anything that could escape a string literal is rejected.
@@ -237,37 +226,6 @@ func latestSuccessfulGenExpr(frag, providerFrag, modelFrag string) string {
 		"coalesce(nullIf(argMaxIf(%[1]s, %[4]s, %[2]s), ''), nullIf(argMaxIf(%[1]s, %[4]s, %[3]s), ''), nullIf(anyIf(%[1]s, %[1]s != ''), ''), '')",
 		frag, okCond, anyGenCond, order,
 	)
-}
-
-// inputTokensSQL / outputTokensSQL / totalTokensSQL for usage.
-func inputTokensSQL(extra ...string) string {
-	// input_tokens is the last standard key. Only that convention
-	// needs the cache partitions added back to the fresh input.
-	normal := coalesceString("SpanAttributes", inputTokensAttrs[:len(inputTokensAttrs)-1])
-	return fmt.Sprintf("if(%s != '',toInt64OrZero(%s),if(SpanAttributes['input_tokens']!='',toInt64OrZero(SpanAttributes['input_tokens'])+%s+%s,%s))",
-		normal, normal, cacheReadTokensSQL(), cacheWriteTokensSQL(), coalesceInt64("SpanAttributes", withExtra([]string{"input_tokens"}, extra)))
-}
-func outputTokensSQL(extra ...string) string {
-	return coalesceInt64("SpanAttributes", withExtra(outputTokensAttrs, extra))
-}
-func cacheReadTokensSQL(extra ...string) string {
-	reads := coalesceString("SpanAttributes", withExtra(cacheReadTokensAttrs, extra))
-	return fmt.Sprintf("if(%s != '',toInt64OrZero(%s),greatest(toInt64(0),toInt64OrZero(SpanAttributes['llm.tokens.cached'])-%s))", reads, reads, cacheWriteTokensSQL())
-}
-func cacheWriteTokensSQL(extra ...string) string {
-	return coalesceInt64("SpanAttributes", withExtra(cacheWriteTokensAttrs, extra))
-}
-func reasoningTokensSQL(extra ...string) string {
-	return coalesceInt64("SpanAttributes", withExtra(reasoningTokensAttrs, extra))
-}
-
-// totalTokensSQL prefers an explicit total key; when none is present (coding
-// agents report input/output/cache separately and never a total) it falls back
-// to the sum of the components so the trace still reports the tokens processed.
-func totalTokensSQL(extra ...string) string {
-	base := coalesceInt64("SpanAttributes", withExtra(totalTokensAttrs, extra))
-	sum := fmt.Sprintf("(%s + %s)", inputTokensSQL(), outputTokensSQL())
-	return fmt.Sprintf("if(%s > 0, %s, %s)", base, base, sum)
 }
 
 // traceInputSQL / traceOutputSQL for the request/response payload aliases.

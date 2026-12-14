@@ -77,12 +77,15 @@ const CACHE_WRITE_KEYS = [
     'cache_creation_tokens',
     'cache_creation_input_tokens',
 ] as const
+const HOUR_WRITE_KEYS = ['llm.tokens.cache_write_1h', 'cache_creation.ephemeral_1h_input_tokens'] as const
 const COST_KEYS = ['llm.cost.total', 'cost_usd', 'gen_ai.usage.cost', 'cost.estimated_usd'] as const
 // Time to first token. Native/OTel keys are nanoseconds; coding agents emit ms.
 const TTFT_NS_KEYS = ['llm.stream.time_to_first_token', 'llm.time_to_first_token_ns', 'llm.ttft_ns'] as const
 const TTFT_MS_KEYS = ['ttft_ms'] as const
 
 export interface SpanTokens {
+    /** A provider supplied mutually inconsistent or malformed counts. */
+    invalid?: boolean
     input: number
     output: number
     cacheRead: number
@@ -94,18 +97,27 @@ export interface SpanTokens {
 export function getSpanTokens(span: Span): SpanTokens {
     const first = (keys: readonly string[]) => keys.find((key) => String(getAttr(span, key) ?? '').trim() !== '')
     const count = (key?: string) => {
-        const n = key ? num(getAttr(span, key)) : 0
-        return Number.isInteger(n) && n >= 0 && n <= 2147483647 ? n : 0
+        const n = key ? Number(getAttr(span, key)) : 0
+        return Number.isInteger(n) && n >= 0 && n <= 2147483647 ? n : NaN
     }
     const inputKey = first(INPUT_TOKEN_KEYS)
     const readKey = first(CACHE_READ_KEYS)
     const writeKey = first(CACHE_WRITE_KEYS)
     const output = count(first(OUTPUT_TOKEN_KEYS))
     const cacheWrite = count(writeKey)
-    const cacheRead = readKey ? count(readKey) : Math.max(0, count('llm.tokens.cached') - cacheWrite)
+    const cachedKey = first(['llm.tokens.cached'])
+    const cacheRead = readKey ? count(readKey) : cachedKey ? count(cachedKey) - cacheWrite : 0
+    const hourWrite = count(first(HOUR_WRITE_KEYS))
     const bare =
         inputKey === 'input_tokens' || (!inputKey && (readKey?.startsWith('cache_') || writeKey?.startsWith('cache_')))
-    const input = count(inputKey) + (bare ? cacheRead + cacheWrite : 0)
+    const base = count(inputKey)
+    const input = base + (bare ? cacheRead + cacheWrite : 0)
+    if (
+        ![base, output, cacheRead, cacheWrite, hourWrite].every(Number.isFinite) ||
+        cacheRead < 0 || cacheRead + cacheWrite > input || hourWrite > cacheWrite
+    ) {
+        return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0, invalid: true }
+    }
     const total = count(first(TOTAL_TOKEN_KEYS)) || input + output
     return { input, output, cacheRead, cacheWrite, total }
 }

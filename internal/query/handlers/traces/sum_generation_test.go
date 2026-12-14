@@ -25,12 +25,10 @@ func TestSumGenerationProducesPlaceholderFreeSQL(t *testing.T) {
 	for name, frag := range map[string]string{
 		"cost":       nullablePriceSQL("SpanAttributes", costAttrs),
 		"aggregates": usageRollupSQL(usageRecordsSQL()),
-		"input":      inputTokensSQL(),
+		"tokens":     tokenUsageSQL(nil, nil, nil),
 		"output":     outputTokensSQL(),
 		"total":      totalTokensSQL(),
-		"cacheRead":  cacheReadTokensSQL(),
-		"reasoning":  reasoningTokensSQL(),
-		"mapped":     inputTokensSQL("my_tenant.prompt_tokens"),
+		"mapped":     tokenUsageSQL([]string{"my_tenant.prompt_tokens"}, nil, nil),
 	} {
 		if got := frag; strings.Contains(got, "?") {
 			t.Fatalf("%s rollup contains a bound placeholder and is unsafe to inline: %q", name, got)
@@ -42,7 +40,7 @@ func TestSumGenerationProducesPlaceholderFreeSQL(t *testing.T) {
 // from a single hard-coded attribute. Keep the aliases registered so a provider
 // using the gen_ai semconv name is not silently counted as zero.
 func TestReasoningTokensCoversKnownAliases(t *testing.T) {
-	got := reasoningTokensSQL()
+	got := tokenUsageSQL(nil, nil, nil)
 
 	for _, attr := range []string{"llm.tokens.reasoning", "gen_ai.usage.reasoning_tokens"} {
 		if !strings.Contains(got, attr) {

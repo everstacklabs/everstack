@@ -9,9 +9,9 @@ func usageRecordsSQL() string {
 	// A response formatter contributes no measurements. Keep both IDs so
 	// that it cannot disconnect a priced wrapper from its provider.
 	return fmt.Sprintf(`groupArray(if(SpanName = 'gateway.response.process',
-		tuple(SpanId,ParentSpanId,NULL,0,0,0,0),
-		tuple(SpanId,ParentSpanId,%s,%s,%s,%s,%s))) AS raw_usage`,
-		nullablePriceSQL("SpanAttributes", costAttrs), inputTokensSQL(), outputTokensSQL(), cacheReadTokensSQL(), reasoningTokensSQL())
+		tuple(SpanId,ParentSpanId,NULL,tuple(0,0,0,0,0,0)),
+		tuple(SpanId,ParentSpanId,%s,%s))) AS raw_usage`,
+		nullablePriceSQL("SpanAttributes", costAttrs), tokenUsageSQL(nil, nil, nil))
 }
 
 // usageRollupSQL supplies the stored-price counterpart of modelusage.Attribute
@@ -29,23 +29,23 @@ func usageRollupSQL(inner string) string {
 	project := func(drop, expr string) {
 		inner = "SELECT * EXCEPT(" + drop + "), " + expr + " FROM (" + inner + ")"
 	}
-	project("raw_usage", `arraySort(r -> (r.1,isNull(r.3),-(r.4+r.5)),raw_usage) AS sorted_usage`)
+	project("raw_usage", `arraySort(r -> (r.1,isNull(r.3),-r.4.5),raw_usage) AS sorted_usage`)
 	// A price-only copy sorts before an unpriced one with token counts.
 	// Look ahead once in ID order for a complete usage partition. Never
 	// mix measurements across IDs or treat anonymous rows as replays.
 	project("sorted_usage", `arrayMap((p,t) ->
-		if(p.1!='' AND p.1=t.1 AND p.4+p.5=0, tuple(p.1,p.2,p.3,t.4,t.5,t.6,t.7), p),
-		sorted_usage, arrayReverseFill(r -> r.4+r.5>0,sorted_usage)) AS records`)
+		if(p.1!='' AND p.1=t.1 AND NOT p.4.6, tuple(p.1,p.2,p.3,t.4), p),
+		sorted_usage, arrayReverseFill(r -> r.4.6,sorted_usage)) AS records`)
 	project("records", `arrayFilter((r,n)->r.1='' OR n=1,records,arrayEnumerateUniq(records.1)) AS calls`)
-	inner = withUsageAncestors(inner, "(r.4+r.5)>0")
+	inner = withUsageAncestors(inner, "r.4.6")
 	project("calls,ancestors", `
 		toFloat64(arraySum((r,i)->if(has(ancestors.2,i),0,ifNull(r.3,0)),calls,arrayEnumerate(calls))) AS cost,
 		arrayFilter((r,i)->NOT has(ancestors.3,i),calls,arrayEnumerate(calls)) AS token_calls`)
 	project("token_calls", `
-		toFloat64(arraySum(token_calls.4)) AS input_tokens,
-		toFloat64(arraySum(token_calls.5)) AS output_tokens,
-		toFloat64(arraySum(token_calls.6)) AS cached_tokens,
-		toFloat64(arraySum(token_calls.7)) AS reasoning_tokens`)
+		toFloat64(arraySum(token_calls.4.1)) AS input_tokens,
+		toFloat64(arraySum(token_calls.4.2)) AS output_tokens,
+		toFloat64(arraySum(token_calls.4.3)) AS cached_tokens,
+		toFloat64(arraySum(token_calls.4.4)) AS reasoning_tokens`)
 	return inner
 }
 
