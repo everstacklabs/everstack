@@ -117,3 +117,33 @@ it('respects a read-only catalog and hides restore after the retention deadline'
   expect(screen.queryByRole('button')).toBeNull()
   expect(screen.getByText(/All database slots/)).toBeTruthy()
 })
+
+it('keeps restore available when new regional storage is full or temporarily unavailable', async () => {
+  const { catalog, client } = open({
+    pool_status: 'full',
+    services: [{ ...service, status: 'retained', purge_after: new Date(Date.now() + 86400_000).toISOString() }],
+  })
+  await screen.findByText(/region has no free database slots/)
+  expect(screen.queryByRole('button', { name: 'New database' })).toBeNull()
+  expect(button('Restore orders')).toBeTruthy()
+  catalog.pool_status = 'unavailable'
+  await client.invalidateQueries()
+  await screen.findByText(/couldn’t check database capacity/)
+  fireEvent.click(button('Restore orders'))
+  await screen.findByText('Ready')
+  expect(screen.queryByRole('button', { name: 'New database' })).toBeNull()
+  delete catalog.pool_status
+  await client.invalidateQueries()
+  await screen.findByRole('button', { name: 'New database' })
+})
+
+it('reports regional exhaustion when another instance takes the last disk during creation', async () => {
+  const { catalog } = open()
+  fireEvent.click(await screen.findByRole('button', { name: 'New database' }))
+  fireEvent.change(screen.getByLabelText('Database name'), { target: { value: 'orders' } })
+  vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 507 }))
+  fireEvent.click(button('Create database'))
+  await screen.findByText(/region has no free database slots/)
+  expect(catalog.services).toHaveLength(0)
+  expect(screen.queryByText(/awaiting deletion/)).toBeNull()
+})

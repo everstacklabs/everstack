@@ -1,16 +1,25 @@
 package metrics
 
 import (
+	"crypto/sha256"
+	"fmt"
+	"math"
 	"regexp"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"github.com/everstacklabs/everstack/internal/services/catalog"
+	"github.com/shopspring/decimal"
 )
 
 // CostDetails contains comprehensive cost information
 type CostDetails struct {
 	EstimatedUSD     float64
-	ActualUSD        float64
+	ActualUSD        float64 // Reserved for provider-reported amounts.
+	ResolvedProvider string
+	ResolvedModel    string
+	RateVersion      string // Fingerprint of the catalog entry and its rates.
 	SavingsUSD       float64
 	PricingModel     string
 	CarbonSavedGrams float64
@@ -62,9 +71,22 @@ func NewCostCalculatorFromCache(catalogCache *catalog.Cache) *CostCalculator {
 	}
 }
 
+// Snapshot fixes the rate table for one dispatch. An absent catalog stays
+// absent if the service is configured while the provider is responding.
+func (cc *CostCalculator) Snapshot() *CostCalculator {
+	return NewCostCalculatorFromCache(cc.models().Snapshot())
+}
+
+func GlobalCostSnapshot() *CostCalculator {
+	return globalCalculator.Load().Snapshot()
+}
+
 // models resolves the model lookup, from whichever source this calculator was
 // built with. Returns nil when neither is available.
 func (cc *CostCalculator) models() *catalog.Cache {
+	if cc == nil {
+		return nil
+	}
 	if cc.catalogCache != nil {
 		return cc.catalogCache
 	}
@@ -84,15 +106,9 @@ func (cc *CostCalculator) CalculateCost(provider, model string, inputTokens, out
 	if cachedTokens > 0 && usesAnthropicCachePricing(provider, model) {
 		inclusiveInputTokens += cachedTokens
 	}
-	result := cc.calculateCostWithCacheTokens(
-		provider,
-		model,
-		inclusiveInputTokens,
-		outputTokens,
-		cachedTokens,
-		0,
-		inputTokens,
-	)
+	result, _ := cc.calculateUsageCost(provider, model, TokenUsage{
+		Input: inclusiveInputTokens, Output: outputTokens, CacheRead: cachedTokens,
+	}, inputTokens)
 	// Preserve the legacy result field as well as its input convention.
 	result.InputTokens = inputTokens
 	return result
@@ -103,109 +119,127 @@ func (cc *CostCalculator) CalculateCost(provider, model string, inputTokens, out
 // writes are non-overlapping subsets of it. If the model is not found, cost is
 // returned as zero rather than using hardcoded estimates.
 func (cc *CostCalculator) CalculateCostWithCacheTokens(provider, model string, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens int) CostDetails {
-	return cc.calculateCostWithCacheTokens(
-		provider,
-		model,
-		inputTokens,
-		outputTokens,
-		cacheReadTokens,
-		cacheWriteTokens,
-		inputTokens,
-	)
+	return cc.CalculateUsageCost(provider, model, TokenUsage{
+		Input: inputTokens, Output: outputTokens, CacheRead: cacheReadTokens, CacheWrite: cacheWriteTokens,
+	})
 }
 
-func (cc *CostCalculator) calculateCostWithCacheTokens(provider, model string, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, thresholdInputTokens int) CostDetails {
-	if cacheReadTokens < 0 {
-		cacheReadTokens = 0
-	}
-	if cacheWriteTokens < 0 {
-		cacheWriteTokens = 0
-	}
-	cachedTokens := cacheReadTokens + cacheWriteTokens
+// TokenUsage stores one call. Input includes all reads and writes. CacheWrite1h
+// is the explicitly reported one-hour subset of CacheWrite, never an extra bucket.
+type TokenUsage struct {
+	Input, Output, CacheRead, CacheWrite, CacheWrite1h int
+}
 
-	// Get model from catalog (see resolveCatalogModel for the lookup order).
+// Valid rejects malformed measurements before applying any rates.
+func (u TokenUsage) Valid() bool {
+	return u.Input >= 0 && u.Output >= 0 && u.CacheRead >= 0 && u.CacheWrite >= 0 &&
+		u.CacheWrite1h >= 0 && u.CacheWrite1h <= u.CacheWrite &&
+		u.CacheRead <= u.Input && u.CacheWrite <= u.Input-u.CacheRead
+}
+
+func (cc *CostCalculator) CalculateUsageCost(provider, model string, usage TokenUsage) CostDetails {
+	cost, _ := cc.QuoteUsage(provider, model, usage)
+	return cost
+}
+
+func CalculateUsageCost(provider, model string, usage TokenUsage) CostDetails {
+	return globalCalculator.Load().CalculateUsageCost(provider, model, usage)
+}
+
+// QuoteUsage supplies both the trace breakdown and the unrounded amount
+// for settlement. Keep the catalog decimals through markup. Converting a
+// half-microdollar tie to binary floating point can round it down.
+func (cc *CostCalculator) QuoteUsage(provider, model string, usage TokenUsage) (CostDetails, decimal.Decimal) {
+	return cc.calculateUsageCost(provider, model, usage, usage.Input)
+}
+
+func (cc *CostCalculator) calculateUsageCost(provider, model string, usage TokenUsage, thresholdInputTokens int) (CostDetails, decimal.Decimal) {
+	unknown := CostDetails{PricingModel: "unknown", InputTokens: usage.Input, OutputTokens: usage.Output}
+	if !usage.Valid() {
+		return unknown, decimal.Zero
+	}
+	unknown.CachedTokens = usage.CacheRead + usage.CacheWrite
 	models := cc.models()
 	if models == nil {
-		return CostDetails{
-			PricingModel: "unknown",
-			InputTokens:  inputTokens,
-			OutputTokens: outputTokens,
-			CachedTokens: cachedTokens,
-		}
+		return unknown, decimal.Zero
 	}
-	modelDef, resolvedProvider, found := resolveCatalogModel(models, provider, model)
-	if !found {
-		// Model not in catalog — return zero cost. Do not use hardcoded pricing.
-		return CostDetails{
-			PricingModel: "unknown",
-			InputTokens:  inputTokens,
-			OutputTokens: outputTokens,
-			CachedTokens: cachedTokens,
-		}
+	d, resolvedProvider, found := resolveCatalogModel(models, provider, model)
+	if !found || !hasPrice(d) || (usage.CacheWrite1h > 0 && d.CacheWrite1hCostPer1k <= 0) {
+		return unknown, decimal.Zero
 	}
 
-	// Prices in the catalog are per 1k tokens; convert to per-token rates.
-	baseInputPricePerToken := modelDef.InputCostPer1k / 1000.0
-	baseOutputPricePerToken := modelDef.OutputCostPer1k / 1000.0
+	// An omitted multiplier means the base rate. Long context applies to
+	// the whole request, including the appropriate cache buckets.
 	inputMultiplier, cacheMultiplier, outputMultiplier := 1.0, 1.0, 1.0
-	if modelDef.LongContextThresholdTokens > 0 && thresholdInputTokens > modelDef.LongContextThresholdTokens {
-		if modelDef.LongContextInputMultiplier > 0 {
-			inputMultiplier = modelDef.LongContextInputMultiplier
+	if d.LongContextThresholdTokens > 0 && thresholdInputTokens > d.LongContextThresholdTokens {
+		if d.LongContextInputMultiplier > 0 {
+			inputMultiplier = d.LongContextInputMultiplier
 		}
-		if modelDef.LongContextCacheMultiplier > 0 {
-			cacheMultiplier = modelDef.LongContextCacheMultiplier
+		if d.LongContextCacheMultiplier > 0 {
+			cacheMultiplier = d.LongContextCacheMultiplier
 		}
-		if modelDef.LongContextOutputMultiplier > 0 {
-			outputMultiplier = modelDef.LongContextOutputMultiplier
+		if d.LongContextOutputMultiplier > 0 {
+			outputMultiplier = d.LongContextOutputMultiplier
 		}
 	}
-	inputPricePerToken := baseInputPricePerToken * inputMultiplier
-	outputPricePerToken := baseOutputPricePerToken * outputMultiplier
-
-	// Prefer exact catalog rates. The historical provider-shaped cache-read
-	// multipliers remain only for older catalogs without those fields. Cache
-	// writes default to the common 1.25x input rate for the same compatibility
-	// reason; current OpenAI and Anthropic models publish an exact write rate.
-	fallbackMultiplier := 0.5
-	if usesAnthropicCachePricing(resolvedProvider, model) {
-		fallbackMultiplier = 0.1
+	// Rates are USD per thousand tokens. A decimal shift is exact even
+	// for the smallest rates. Older catalogs omit explicit cache rates.
+	part := func(tokens int, perThousand, multiplier float64) decimal.Decimal {
+		if tokens == 0 || perThousand == 0 {
+			return decimal.Zero
+		}
+		usd := decimal.NewFromFloat(perThousand).Mul(decimal.NewFromInt(int64(tokens))).Shift(-3)
+		if multiplier != 1 {
+			usd = usd.Mul(decimal.NewFromFloat(multiplier))
+		}
+		return usd
 	}
-	cacheReadPricePerToken := baseInputPricePerToken * fallbackMultiplier
-	if modelDef.CacheReadCostPer1k > 0 {
-		cacheReadPricePerToken = modelDef.CacheReadCostPer1k / 1000.0
+	cachePart := func(tokens int, rate, legacyFactor float64) decimal.Decimal {
+		if tokens == 0 || rate > 0 {
+			return part(tokens, rate, cacheMultiplier)
+		}
+		return part(tokens, d.InputCostPer1k, cacheMultiplier).Mul(decimal.NewFromFloat(legacyFactor))
 	}
-	cacheReadPricePerToken *= cacheMultiplier
-
-	cacheWritePricePerToken := baseInputPricePerToken * 1.25
-	if modelDef.CacheWriteCostPer1k > 0 {
-		cacheWritePricePerToken = modelDef.CacheWriteCostPer1k / 1000.0
+	readFactor := 0.5
+	if usesAnthropicCachePricing(resolvedProvider, d.Name) {
+		readFactor = 0.1
 	}
-	cacheWritePricePerToken *= cacheMultiplier
-
-	freshInputTokens := inputTokens - cachedTokens
-	if freshInputTokens < 0 {
-		freshInputTokens = 0
+	input := part(usage.Input-unknown.CachedTokens, d.InputCostPer1k, inputMultiplier)
+	output := part(usage.Output, d.OutputCostPer1k, outputMultiplier)
+	cache := cachePart(usage.CacheRead, d.CacheReadCostPer1k, readFactor).
+		Add(cachePart(usage.CacheWrite-usage.CacheWrite1h, d.CacheWriteCostPer1k, 1.25)).
+		Add(part(usage.CacheWrite1h, d.CacheWrite1hCostPer1k, cacheMultiplier))
+	total := input.Add(cache).Add(output)
+	estimate := total.InexactFloat64()
+	if math.IsInf(estimate, 0) || math.IsNaN(estimate) {
+		return unknown, decimal.Zero
 	}
-	inputCost := float64(freshInputTokens) * inputPricePerToken
-	cacheReadCost := float64(cacheReadTokens) * cacheReadPricePerToken
-	cacheWriteCost := float64(cacheWriteTokens) * cacheWritePricePerToken
-	cachedCost := cacheReadCost + cacheWriteCost
-	outputCost := float64(outputTokens) * outputPricePerToken
-	totalCost := inputCost + cachedCost + outputCost
-
 	return CostDetails{
-		Priceable:        modelDef.InputCostPer1k > 0 || modelDef.OutputCostPer1k > 0,
-		EstimatedUSD:     totalCost,
-		SavingsUSD:       0,
+		Priceable:        true,
+		ResolvedProvider: strings.ToLower(resolvedProvider),
+		ResolvedModel:    d.Name,
+		RateVersion:      rateVersion(resolvedProvider, d),
+		EstimatedUSD:     estimate,
 		PricingModel:     "pay_per_token",
-		CarbonSavedGrams: 0, // Not saved yet, only calculated for cache hits
-		InputTokens:      inputTokens,
-		OutputTokens:     outputTokens,
-		CachedTokens:     cachedTokens,
-		InputCost:        inputCost,
-		CachedCost:       cachedCost,
-		OutputCost:       outputCost,
-	}
+		InputTokens:      usage.Input,
+		OutputTokens:     usage.Output,
+		CachedTokens:     unknown.CachedTokens,
+		InputCost:        input.InexactFloat64(),
+		CachedCost:       cache.InexactFloat64(),
+		OutputCost:       output.InexactFloat64(),
+	}, total
+}
+
+// RateVersion is independent of loading time and of edits to unrelated
+// models. Bump the prefix if the fallback or tier calculation changes.
+func rateVersion(provider string, d *catalog.ModelDefinition) string {
+	identity := fmt.Sprintf("%q/%q:%g,%g,%g,%g,%g,%d,%g,%g,%g",
+		strings.ToLower(provider), strings.ToLower(d.Name), d.InputCostPer1k, d.OutputCostPer1k,
+		d.CacheReadCostPer1k, d.CacheWriteCostPer1k, d.CacheWrite1hCostPer1k,
+		d.LongContextThresholdTokens, d.LongContextInputMultiplier,
+		d.LongContextCacheMultiplier, d.LongContextOutputMultiplier)
+	sum := sha256.Sum256([]byte(identity))
+	return fmt.Sprintf("catalog-v3:%x", sum[:16])
 }
 
 // IsPriced reports whether provider/model resolves in the catalog with a
@@ -220,10 +254,7 @@ func (cc *CostCalculator) IsPriced(provider, model string) bool {
 		return false
 	}
 	def, _, found := resolveCatalogModel(models, provider, model)
-	if !found || def == nil {
-		return false
-	}
-	return def.InputCostPer1k > 0 || def.OutputCostPer1k > 0
+	return found && hasPrice(def)
 }
 
 func resolveCatalogModel(models *catalog.Cache, provider, model string) (*catalog.ModelDefinition, string, bool) {
@@ -238,24 +269,26 @@ func resolveCatalogModel(models *catalog.Cache, provider, model string) (*catalo
 		}
 	}
 
-	// Exact id, then the id without a "[1m]"-style variant marker, then the
-	// longest catalog id it extends with "-" (dated snapshots). The marker is
-	// stripped before any prefix match: "claude-fable-5-2[1m]" would otherwise
-	// prefix-match the shorter, differently priced "claude-fable-5".
+	// Routing also accepts arbitrary prefixes for capability lookup. Prices
+	// may only be inherited by a context marker or a real calendar snapshot.
+	id := contextVariantSuffix.ReplaceAllString(model, "")
+	base := stripDateSuffix(id)
 	lookup := func(providerName string) (*catalog.ModelDefinition, bool) {
-		definition, found := models.ResolveModel(providerName, model)
-		// A dated snapshot ("gpt-4o-mini-2024-07-18") is often listed without a
-		// price while its base model carries it. Fall back to the base within
-		// the same provider so traces do not show $0 for a priced model.
-		if found && !hasPrice(definition) {
-			id := catalog.StripModelVariant(strings.TrimSpace(model))
-			if base := stripDateSuffix(id); base != id {
-				if baseDef, ok := models.GetModel(providerName, base); ok && hasPrice(baseDef) {
-					return baseDef, true
-				}
+		def, found := models.GetModel(providerName, model)
+		if !found && id != model {
+			def, found = models.GetModel(providerName, id)
+		}
+		// Only a missing snapshot or one with absent base rates inherits
+		// pricing. An invalid explicit tariff must fail closed.
+		if found && !validRates(def) {
+			return def, true
+		}
+		if base != id && (!found || (def.InputCostPer1k == 0 && def.OutputCostPer1k == 0)) {
+			if parent, ok := models.GetModel(providerName, base); ok && hasPrice(parent) {
+				return parent, true
 			}
 		}
-		return definition, found
+		return def, found
 	}
 
 	if provider != "" {
@@ -268,7 +301,7 @@ func resolveCatalogModel(models *catalog.Cache, provider, model string) (*catalo
 	// names remain unpriced rather than being attributed to the wrong vendor.
 	var matchedDefinition *catalog.ModelDefinition
 	matchedProvider := ""
-	for providerName := range models.GetModelWhitelist() {
+	for _, providerName := range models.ModelProviders() {
 		definition, found := lookup(providerName)
 		if !found {
 			continue
@@ -283,22 +316,45 @@ func resolveCatalogModel(models *catalog.Cache, provider, model string) (*catalo
 }
 
 func hasPrice(def *catalog.ModelDefinition) bool {
-	return def != nil && (def.InputCostPer1k > 0 || def.OutputCostPer1k > 0)
+	return validRates(def) && (def.InputCostPer1k > 0 || def.OutputCostPer1k > 0)
+}
+
+func validRates(def *catalog.ModelDefinition) bool {
+	if def == nil || def.LongContextThresholdTokens < 0 {
+		return false
+	}
+	for _, value := range [...]float64{
+		def.InputCostPer1k, def.OutputCostPer1k, def.CacheReadCostPer1k, def.CacheWriteCostPer1k, def.CacheWrite1hCostPer1k,
+		def.LongContextInputMultiplier, def.LongContextCacheMultiplier, def.LongContextOutputMultiplier,
+	} {
+		if value < 0 || math.IsNaN(value) || math.IsInf(value, 0) {
+			return false
+		}
+	}
+	return true
 }
 
 var (
-	dashedDateSuffix  = regexp.MustCompile(`-\d{4}-\d{2}-\d{2}$`)
-	compactDateSuffix = regexp.MustCompile(`-\d{8}$`)
+	contextVariantSuffix = regexp.MustCompile(`(?i)-?\[[1-9][0-9]*[km]\]$`)
+	dashedDateSuffix     = regexp.MustCompile(`-\d{4}-\d{2}-\d{2}$`)
+	compactDateSuffix    = regexp.MustCompile(`-\d{8}$`)
 )
 
 // stripDateSuffix removes a trailing "-YYYY-MM-DD" or "-YYYYMMDD" snapshot
 // marker. Returns the input unchanged when there is none.
 func stripDateSuffix(model string) string {
-	if loc := dashedDateSuffix.FindStringIndex(model); loc != nil {
-		return model[:loc[0]]
+	// Some providers append "-preview" to a full calendar snapshot.
+	// Never strip it from an arbitrary product variant.
+	snapshot := strings.TrimSuffix(model, "-preview")
+	if loc := dashedDateSuffix.FindStringIndex(snapshot); loc != nil {
+		if _, err := time.Parse("2006-01-02", snapshot[loc[0]+1:]); err == nil {
+			return model[:loc[0]]
+		}
 	}
-	if loc := compactDateSuffix.FindStringIndex(model); loc != nil {
-		return model[:loc[0]]
+	if loc := compactDateSuffix.FindStringIndex(snapshot); loc != nil {
+		if _, err := time.Parse("20060102", snapshot[loc[0]+1:]); err == nil {
+			return model[:loc[0]]
+		}
 	}
 	return model
 }
@@ -312,7 +368,10 @@ func usesAnthropicCachePricing(provider, model string) bool {
 		return true
 	}
 	model = strings.ToLower(model)
-	return strings.HasPrefix(model, "claude") || strings.HasPrefix(model, "@anthropic/claude")
+	if strings.HasPrefix(model, "@") {
+		_, model, _ = strings.Cut(model, "/")
+	}
+	return strings.HasPrefix(model, "claude")
 }
 
 // CalculateCacheSavings calculates cost savings from cache hit
@@ -339,9 +398,18 @@ func (cc *CostCalculator) CalculateCacheSavings(provider, model string, inputTok
 func (cc *CostCalculator) CalculatePartialCacheSavings(provider, model string, inputTokens, outputTokens, cachedTokens int) CostDetails {
 	// Calculate cost with cached tokens
 	costWithCache := cc.CalculateCost(provider, model, inputTokens, outputTokens, cachedTokens)
-
-	// Calculate what cost would have been without cache
+	if !costWithCache.Priceable {
+		return costWithCache
+	}
+	// The original Anthropic input count excludes cache reads. Without
+	// the cache those tokens would have been fresh input to the same call.
+	if usesAnthropicCachePricing(provider, model) {
+		inputTokens += cachedTokens
+	}
 	costWithoutCache := cc.CalculateCost(provider, model, inputTokens, outputTokens, 0)
+	if !costWithoutCache.Priceable {
+		return costWithCache
+	}
 
 	// Savings is the difference
 	costWithCache.SavingsUSD = costWithoutCache.EstimatedUSD - costWithCache.EstimatedUSD
@@ -418,19 +486,19 @@ func CalculateCacheEfficiency(cachedLatencyMs, normalLatencyMs float64) float64 
 }
 
 // Global calculator instance (will be initialized with catalog service)
-var globalCalculator *CostCalculator
+var globalCalculator atomic.Pointer[CostCalculator]
 
 // SetGlobalCalculator sets the global cost calculator instance
 func SetGlobalCalculator(calculator *CostCalculator) {
-	globalCalculator = calculator
+	globalCalculator.Store(calculator)
 }
 
 // CalculateCost is a convenience function that uses the global calculator.
 // Returns zero cost if the global calculator is not set — the catalog is the
 // single source of truth and we never fall back to hardcoded pricing.
 func CalculateCost(provider, model string, inputTokens, outputTokens, cachedTokens int) CostDetails {
-	if globalCalculator != nil {
-		return globalCalculator.CalculateCost(provider, model, inputTokens, outputTokens, cachedTokens)
+	if calculator := globalCalculator.Load(); calculator != nil {
+		return calculator.CalculateCost(provider, model, inputTokens, outputTokens, cachedTokens)
 	}
 	// No catalog available — return zero cost rather than wrong cost
 	return CostDetails{
@@ -445,29 +513,14 @@ func CalculateCost(provider, model string, inputTokens, outputTokens, cachedToke
 // It keeps cache reads and writes separate so each catalog rate is applied to
 // the correct subset of the inclusive prompt token count.
 func CalculateCostWithCacheTokens(provider, model string, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens int) CostDetails {
-	if globalCalculator != nil {
-		return globalCalculator.CalculateCostWithCacheTokens(
-			provider,
-			model,
-			inputTokens,
-			outputTokens,
-			cacheReadTokens,
-			cacheWriteTokens,
-		)
-	}
-	return CostDetails{
-		PricingModel: "unknown",
-		InputTokens:  inputTokens,
-		OutputTokens: outputTokens,
-		CachedTokens: cacheReadTokens + cacheWriteTokens,
-	}
+	return globalCalculator.Load().CalculateCostWithCacheTokens(provider, model, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens)
 }
 
 // CalculateCacheSavings is a convenience function that uses the global calculator.
 // Returns zero savings if the global calculator is not set.
 func CalculateCacheSavings(provider, model string, inputTokens, outputTokens int) CostDetails {
-	if globalCalculator != nil {
-		return globalCalculator.CalculateCacheSavings(provider, model, inputTokens, outputTokens)
+	if calculator := globalCalculator.Load(); calculator != nil {
+		return calculator.CalculateCacheSavings(provider, model, inputTokens, outputTokens)
 	}
 	return CostDetails{
 		PricingModel: "unknown",

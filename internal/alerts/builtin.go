@@ -63,8 +63,8 @@ var builtinGatewayAlerts = []BuiltinRule{
 	},
 	{
 		Key:             "high_cost",
-		Name:            "High Hourly Cost",
-		Description:     "API costs exceeding hourly threshold",
+		Name:            "High API Cost",
+		Description:     "Model costs exceed the threshold within the selected time window",
 		Category:        "cost",
 		Severity:        "warning",
 		Metric:          "hourly_cost",
@@ -74,8 +74,8 @@ var builtinGatewayAlerts = []BuiltinRule{
 	},
 	{
 		Key:             "cost_limit_reached",
-		Name:            "Cost Limit Reached",
-		Description:     "Accumulated cost has reached the budget limit",
+		Name:            "Critical API Cost",
+		Description:     "Model costs exceed the critical threshold within the selected time window",
 		Category:        "cost",
 		Severity:        "critical",
 		Metric:          "hourly_cost",

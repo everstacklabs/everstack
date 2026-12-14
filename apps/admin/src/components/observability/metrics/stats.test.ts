@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cacheShare, readStat, statDef } from './stats'
+import { cacheShare, readStat, statDef, statSummary } from './stats'
 import { floorToMinute, resolveWindow, windowMs } from './time-window'
 
 type D = NonNullable<Parameters<typeof readStat>[1]>
@@ -57,6 +57,26 @@ describe('readStat', () => {
     expect(readStat('requests_per_min', d, 60)).toBeCloseTo(0.35)
     expect(readStat('cost_per_request', d, 60)).toBeCloseTo(0.02)
     expect(readStat('cost_per_1k_tokens', d, 60)).toBeCloseTo(0.21)
+  })
+
+  it('distinguishes free requests from missing prices and avoids partial averages and comparisons', () => {
+    const base = dashboard({ totalRequests: 2n, totalTokens: 2000n, totalCost: 1, pricedSpanCount: 1n })
+    const mixed = { ...base, totalCost: 0.5, unpricedSpanCount: 1n }
+    const free = { ...base, totalCost: 0 }
+    const unknown = { ...free, pricedSpanCount: 0n, unpricedSpanCount: 1n }
+    expect(readStat('total_cost', free, 60)).toBe(0)
+    expect(readStat('total_cost', unknown, 60)).toBeNull()
+    expect(readStat('total_cost', dashboard(), 60)).toBeNull()
+    for (const id of ['cost_per_request', 'cost_per_1k_tokens'] as const) {
+      expect(readStat(id, mixed, 60)).toBeNull()
+      expect(readStat(id, free, 60)).toBe(0)
+      expect(readStat(id, unknown, 60)).toBeNull()
+    }
+    expect(statSummary('total_cost', mixed, base, 60, false)).toMatchObject({ value: 0.5, partial: true, badge: null })
+    expect(statSummary('total_cost', base, mixed, 60, false).badge).toBeNull()
+    expect(statSummary('total_cost', base, free, 60, false).badge).toBeNull()
+    expect(statSummary('total_cost', free, base, 60, false).badge).toMatchObject({ kind: 'change' })
+    expect(statSummary('request_count', mixed, base, 60, false).badge).toMatchObject({ kind: 'change' })
   })
 })
 

@@ -31,12 +31,11 @@ type WorkflowNodeSummary = agenttools.WorkflowNodeSummary
 type WorkflowRunResult = agenttools.WorkflowRunResult
 
 type workflowRunContext struct {
-	executionID         string
-	correlationID       string
-	triggerMetadata     map[string]string
-	preparedWorkflow    *workflowsquery.WorkflowReadModel
-	alreadyInserted     bool
-	synchronousFinalize bool
+	executionID      string
+	correlationID    string
+	triggerMetadata  map[string]string
+	preparedWorkflow *workflowsquery.WorkflowReadModel
+	alreadyInserted  bool
 }
 
 type workflowRunContextKey struct{}
@@ -51,11 +50,6 @@ func workflowRunIdentity(ctx context.Context) (string, string) {
 func workflowRunAlreadyInserted(ctx context.Context) bool {
 	spec, _ := ctx.Value(workflowRunContextKey{}).(*workflowRunContext)
 	return spec != nil && spec.alreadyInserted
-}
-
-func workflowRunSynchronousFinalization(ctx context.Context) bool {
-	spec, _ := ctx.Value(workflowRunContextKey{}).(*workflowRunContext)
-	return spec != nil && spec.synchronousFinalize
 }
 
 func workflowRunTriggerMetadata(ctx context.Context) map[string]string {
@@ -185,7 +179,7 @@ func (s *Server) StartWorkflowRun(ctx context.Context, params RunWorkflowParams)
 	runSpec := &workflowRunContext{
 		executionID: executionID, correlationID: correlationID,
 		triggerMetadata: params.TriggerMetadata, preparedWorkflow: workflow,
-		alreadyInserted: true, synchronousFinalize: true,
+		alreadyInserted: true,
 	}
 	baseCtx := context.WithoutCancel(ctx)
 	baseCtx = agentrt.ContextWithTenantIdentity(baseCtx, params.TenantID)

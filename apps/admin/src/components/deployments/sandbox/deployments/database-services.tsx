@@ -8,7 +8,7 @@ import { ListError } from '@/components/layout/shell/list-error'
 import { cn } from '@/lib/utils'
 import type { AppDatabase, DatabaseCatalog } from '@/server/app-services'
 import { friendlyTime, SETTINGS_LINK, SettingsCard, SettingsNote, SettingsRow } from '../settings-rows'
-import { DatabaseCreator, DatabaseStatus, databaseVariable, Engine } from './database-controls'
+import { DatabaseCreator, DatabaseStatus, databaseCapacityNote, databaseVariable, Engine } from './database-controls'
 import { Field, FIELD, Frame, META } from './page-parts'
 import { useDatabaseChange, useDatabases } from './use-databases'
 
@@ -92,7 +92,7 @@ export function DatabaseServices() {
   }
   const catalog = query.data
   if (!catalog) return <SkelRows count={3} label="Loading databases" lines={1} meta flush className="es-rule-b" />
-  const full = catalog.services.length >= catalog.limit
+  const capacityNote = databaseCapacityNote(catalog)
   return (
     <Frame
       title="Databases"
@@ -102,18 +102,18 @@ export function DatabaseServices() {
         <SettingsCard
           id="private-databases"
           title={`Databases · ${catalog.services.length} of ${catalog.limit}`}
-          action={!creating && !full && catalog.can_provision && (
+          action={!creating && !capacityNote && catalog.can_provision && (
             <Button type="button" variant="outline" className={BUTTON} onClick={() => setCreating(true)}>
               <Plus aria-hidden className="size-3.5" />New database
             </Button>
           )}
         >
-          {creating && catalog.can_provision && !full && <DatabaseCreator catalog={catalog} onClose={() => setCreating(false)} />}
-          {!creating && !catalog.services.length && (
+          {creating && catalog.can_provision && !capacityNote && <DatabaseCreator catalog={catalog} onClose={() => setCreating(false)} />}
+          {!creating && !capacityNote && !catalog.services.length && (
             <SettingsNote>{catalog.can_provision ? 'Create your first database to get started.' : 'An instance admin can create a database here.'}</SettingsNote>
           )}
           {catalog.services.map((database) => <DatabaseItem key={database.id} database={database} catalog={catalog} />)}
-          {full && <SettingsNote>All database slots are in use. Databases awaiting deletion count toward this limit.</SettingsNote>}
+          {capacityNote && <SettingsNote>{capacityNote}</SettingsNote>}
         </SettingsCard>
         <p className={cn('text-xs leading-5', META)}>
           Apps receive a private connection URL at runtime. Unpublishing an app or deleting its sandbox keeps the database and its data.

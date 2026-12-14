@@ -29,6 +29,7 @@ type SandboxInstanceReadModel struct {
 	InstanceID        sql.NullString `db:"instance_id" json:"instance_id"`
 	CreatedAt         string         `db:"created_at" json:"created_at"`
 	BillingStartedAt  sql.NullTime   `db:"billing_started_at" json:"billing_started_at"`
+	BillingTerms      []byte         `db:"billing_terms" json:"-"`
 	BillingEndedAt    sql.NullTime   `db:"billing_ended_at" json:"billing_ended_at"`
 	ExpiresAt         sql.NullString `db:"expires_at" json:"expires_at"`
 	LastUsedAt        sql.NullString `db:"last_used_at" json:"last_used_at"`
@@ -166,6 +167,7 @@ func (h *ListSandboxInstancesQueryHandler) Handle(ctx context.Context, q query.Q
 		created_at,
 		billing_started_at,
 		billing_ended_at,
+		billing_terms,
 		expires_at,
 		last_used_at,
 		idle_retention_secs,

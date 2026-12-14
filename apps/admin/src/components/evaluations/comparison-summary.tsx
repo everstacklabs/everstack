@@ -123,12 +123,15 @@ export function ComparisonSummary({
     'faster',
     'slower',
   )
-  const cost = relativeChange(
-    overall.baselineCostUsd,
-    overall.candidateCostUsd,
-    'cheaper',
-    'more expensive',
-  )
+  const cost =
+    overall.baselineCostUsd === 0 && overall.candidateCostUsd > 0
+      ? 'up from $0.00'
+      : relativeChange(
+          overall.baselineCostUsd,
+          overall.candidateCostUsd,
+          'cheaper',
+          'more expensive',
+        )
   const same: string[] = []
   if (!info.model) same.push(`model (${a.evalTargetId})`)
   if (!info.dataset)
@@ -156,7 +159,7 @@ export function ComparisonSummary({
               ` The median response was ${latency}.`}
             {overall.costPairs > 0 &&
               cost !== 'No change' &&
-              ` Estimated model calls were ${cost} across the priced pairs.`}
+              ` Estimated answer costs were ${cost} across the priced pairs.`}
             {failed &&
               ` ${a.failedItems} failed in ${runName(a)} and ${b.failedItems} in ${runName(b)}.`}
           </div>
@@ -362,7 +365,7 @@ export function ComparisonSummary({
             {overall.costPairs > 0 && (
               <tr className={line}>
                 <th scope="row" className="font-medium text-brand-main-50">
-                  Est. response cost
+                  Est. answer cost
                 </th>
                 <td>{costText(overall.baselineCostUsd)}</td>
                 <td>{costText(overall.candidateCostUsd)}</td>

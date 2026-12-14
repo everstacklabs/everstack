@@ -22,7 +22,6 @@ import {
     RESERVED_CLIENT_KEY,
     RESERVED_TRACE_NAME_KEY,
     durationMs,
-    fmtCost,
     fmtDuration,
     fmtTokens,
     llmCalls,
@@ -33,6 +32,7 @@ import {
 import { DETAIL_GUTTER } from './trace-detail-layout'
 import { CopyButton, Kbd, MetaDot, StatusChip } from './trace-detail-parts'
 import { ProviderLogo } from './trace-detail-sections'
+import { formatTraceCost } from '@/utils/trace-cost'
 import { traceFacts, useCachedTraceSpans, type TraceFacts } from './trace-facts'
 
 const { Button } = ui
@@ -130,7 +130,12 @@ export function traceStats(trace: Trace, facts: TraceFacts = traceFacts(trace, u
         })
     }
 
-    if (facts.cost > 0) stats.push({ label: 'Cost', value: fmtCost(facts.cost) })
+    if (facts.pricedSpans || facts.unpricedSpans) {
+        stats.push({
+            label: facts.unpricedSpans && facts.pricedSpans ? 'Cost subtotal' : 'Cost',
+            value: facts.pricedSpans ? formatTraceCost(facts.cost) : 'Unavailable',
+        })
+    }
 
     const total = facts.totalTokens
     if (total > 0) {

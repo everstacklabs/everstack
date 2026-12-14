@@ -1,0 +1,66 @@
+syntax = "proto3";
+
+package everstack.usage.v1;
+
+option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/usage/v1;usage";
+
+// An immutable provider estimate before any wallet markup, allowances or
+// refunds. A missing estimate means the full cost is unknown. A gateway
+// cache hit has an explicit zero estimate.
+message InferenceReceipt {
+  optional double estimated_usd = 1;
+  double known_subtotal_usd = 2;
+  int32 unpriced_calls = 3;
+  int32 cache_read_tokens = 4;
+  int32 cache_write_tokens = 5;
+  int32 cache_write_1h_tokens = 6; // A subset of cache_write_tokens.
+  repeated ModelCallUsage calls = 7;
+  // Totals remain available when transport limits omit the call details.
+  int32 call_count = 8;
+  int64 input_tokens = 9;
+  int64 output_tokens = 10;
+}
+
+// One dispatch or gateway cache hit. No prompt, response, key or user data.
+message ModelCallUsage {
+  string attempt_id = 1;
+  string provider = 2;
+  string model = 3;
+  string priced_model = 4;
+  string rate_version = 5;
+  string source = 6;
+  string reason = 7;
+  bool internal = 8;
+  bool usage_estimated = 9;
+  int32 input_tokens = 10;
+  int32 output_tokens = 11;
+  int32 cache_read_tokens = 12;
+  int32 cache_write_tokens = 13;
+  int32 cache_write_1h_tokens = 14;
+  optional double estimated_usd = 15;
+}
+
+// A gateway process begins a new request counter at activation. Intervals
+// have stable, zero-based request ordinals independent of calendar resets.
+// An empty batch signals a capable reporter with no new model activity.
+message InstanceUsageBatch {
+  int64 counter_started_unix_micros = 1;
+  int64 first_request = 2;
+  repeated InstanceUsageSample samples = 3;
+}
+
+// Requests observed in one UTC second. Times describe the first and last
+// actual requests in the sample. No prompt, model name or user data.
+message InstanceUsageSample {
+  int64 first_unix_micros = 1;
+  int64 last_unix_micros = 2;
+  int64 requests = 3;
+  int64 input_tokens = 4;
+  int64 output_tokens = 5;
+  double estimated_cost_usd = 6;
+  double cache_savings_usd = 7;
+  int64 cache_hits = 8;
+  int64 cache_misses = 9;
+  int64 unpriced_model_calls = 10;
+  int64 unpriced_cached_calls = 11;
+}

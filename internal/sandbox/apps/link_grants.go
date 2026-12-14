@@ -13,21 +13,30 @@ import (
 
 var ErrLinkCapacity = errors.New("database link capacity reached, including standby replicas and pending deployments")
 
-// Serialize reservations across gateway replicas. Count the complete pool
-// because a standby may become wanted while another release is deploying.
+// Serialize reservations across gateway replicas and instances. Count the
+// complete pool because a standby may become wanted during a deployment.
 // Failed, unpublished and superseded releases release their slots by losing
 // their pending/active pointers, without requiring a separate cleanup pass.
 func reserveLinks(ctx context.Context, tx *sqlx.Tx, tenant string, count int) error {
+	if tenant == "" || count <= 0 || count > maxInstanceLinks {
+		return ErrLinkCapacity
+	}
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('app-links-pool',0))`); err != nil {
+		return err
+	}
+	// Coordinate with replicas still running the single-instance version.
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('app-links/'||$1,0))`, tenant); err != nil {
 		return err
 	}
-	var used int
-	if err := tx.GetContext(ctx, &used, `SELECT COALESCE(sum(jsonb_array_length(r.spec->'Machines')),0)
+	// Read after acquiring the lock so the preceding reservation is visible.
+	var total, instance int
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(sum(jsonb_array_length(r.spec->'Machines')),0),
+ COALESCE(sum(jsonb_array_length(r.spec->'Machines')) FILTER (WHERE a.tenant_id=$1),0)
  FROM sandbox_apps a JOIN sandbox_app_releases r ON r.app_label=a.label AND r.id IN (a.active_release,a.pending_release)
- WHERE a.tenant_id=$1 AND r.spec->>'linked'='true'`, tenant); err != nil {
+ WHERE r.spec->>'linked'='true'`, tenant).Scan(&total, &instance); err != nil {
 		return err
 	}
-	if count <= 0 || count+used > maxLinks {
+	if instance > maxInstanceLinks-count || total > maxLinks-count {
 		return ErrLinkCapacity
 	}
 	return nil
@@ -72,7 +81,7 @@ func (g linkGrant) reference(kind string) appservices.Reference {
 // connect during the unexpired deployment lease. A recovering target also
 // needs a matching lease until its exact run is recorded on promotion.
 // Active grants do not depend on a worker keeping the original lease.
-const authorizedLinks = `SELECT g.tenant_id,g.app_label,g.version,g.release_id,g.sandbox_id,g.incarnation,
+const eligibleLinks = `SELECT g.tenant_id,g.app_label,g.version,g.release_id,g.sandbox_id,g.incarnation,
  g.workspace_run_id,g.backend_tenant,g.owner_run_id,
  COALESCE(pg.service_id,'') AS postgres,COALESCE(rd.service_id,'') AS redis
  FROM sandbox_app_link_targets g
@@ -80,7 +89,7 @@ const authorizedLinks = `SELECT g.tenant_id,g.app_label,g.version,g.release_id,g
   AND u.sandbox_id=g.sandbox_id AND u.owner_run_id=g.owner_run_id AND u.workspace_run_id=g.workspace_run_id
   AND u.incarnation=g.incarnation AND u.backend_tenant=g.backend_tenant AND NOT u.cleanup
  JOIN sandbox_apps a ON a.label=g.app_label AND a.tenant_id=g.tenant_id
- JOIN sandbox_app_releases r ON r.id=g.release_id AND r.app_label=a.label AND r.spec->>'variable_version'=g.version
+ JOIN sandbox_app_releases r ON r.id=g.release_id AND r.app_label=a.label AND r.spec->>'variable_version'=g.version AND r.spec->>'linked'='true'
  JOIN sandbox_instances origin ON origin.id=a.sandbox_id AND origin.workspace_incarnation=a.incarnation
   AND COALESCE(NULLIF(origin.instance_id,''),origin.tenant_id)=a.tenant_id
  JOIN sandbox_instances s ON s.id=g.sandbox_id AND s.workspace_incarnation=g.incarnation
@@ -88,7 +97,7 @@ const authorizedLinks = `SELECT g.tenant_id,g.app_label,g.version,g.release_id,g
  LEFT JOIN sandbox_app_targets t ON t.sandbox_id=g.sandbox_id AND t.release_id=g.release_id AND t.incarnation=g.incarnation
  LEFT JOIN sandbox_app_environment_services pg ON pg.tenant_id=g.tenant_id AND pg.app_label=g.app_label AND pg.version=g.version AND pg.kind='postgres'
  LEFT JOIN sandbox_app_environment_services rd ON rd.tenant_id=g.tenant_id AND rd.app_label=g.app_label AND rd.version=g.version AND rd.kind='redis'
- WHERE g.tenant_id=$1 AND g.tenant_id=` + owner + ` AND ` + live + ` AND s.destroyed_at IS NULL
+ WHERE g.tenant_id<>'' AND g.tenant_id=` + owner + ` AND ` + live + ` AND s.destroyed_at IS NULL
  AND origin.desired_state='running' AND origin.destroyed_at IS NULL
  AND COALESCE(origin.config->>'network_mode','') IN ('','allow','whitelist')
  AND (pg.service_id IS NOT NULL OR rd.service_id IS NOT NULL)
@@ -99,6 +108,9 @@ const authorizedLinks = `SELECT g.tenant_id,g.app_label,g.version,g.release_id,g
    OR (a.active_release=g.release_id AND a.published AND r.state='live' AND t.wanted AND ` + eligibleTarget + `
        AND ((t.position=0 AND a.sandbox_id=s.id AND a.incarnation=g.incarnation) OR t.position>0)
        AND (t.run_id=g.workspace_run_id OR (t.run_id='' AND a.lease=g.lease AND a.lease_until>clock_timestamp()))))`
+
+// Foreground checks always name exactly one instance, including in shared pools.
+const authorizedLinks = eligibleLinks + ` AND g.tenant_id=$1`
 
 func (s *Service) validGrant(ctx context.Context, g linkGrant) bool {
 	var current linkGrant

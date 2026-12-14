@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package everstack.workflows.v1;
 
+import "everstack/usage/v1/inference.proto";
 import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 
@@ -284,6 +285,8 @@ message WorkflowExecution {
   int32 duration_ms = 18;
   string events_json = 19;           // Raw JSON array of events for replay
   string ledger_json = 20;           // Serialized execution ledger (JSON array of node outputs)
+  // Captured at execution. Absent on older rows without provider evidence.
+  everstack.usage.v1.InferenceReceipt inference = 21;
 }
 
 message ListWorkflowExecutionsRequest {

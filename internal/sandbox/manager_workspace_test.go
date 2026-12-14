@@ -273,7 +273,11 @@ func newWorkspaceTestManager(t *testing.T, backend Backend) *SandboxManager {
 // treats as best-effort.
 func withSQL(t *testing.T, m *SandboxManager, snapshotRef, archiveRef string) sqlmock.Sqlmock {
 	t.Helper()
-	return withSQLN(t, m, snapshotRef, archiveRef, 4)
+	mock := withSQLN(t, m, snapshotRef, archiveRef, 4)
+	mock.ExpectQuery("SELECT id, tenant_id, session_id, instance_id").WithArgs("sbx-1", LifecycleStopping).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "tenant_id", "session_id", "config", "lifecycle_state"}).
+			AddRow("sbx-1", "tenant-a", "sess-1", []byte("{}"), LifecycleStopping))
+	return mock
 }
 
 // withSQLN is withSQL with exactly n owner lookups expected, so
@@ -538,9 +542,9 @@ func newReviveManager(t *testing.T, backend Backend) *SandboxManager {
 	m := newWorkspaceTestManager(t, backend)
 	mock := withSQL(t, m, "", "")
 	cfg, _ := json.Marshal(InstanceConfig{TenantID: "tenant-a", SessionID: "sess-1"})
-	mock.ExpectQuery(`SELECT config, image FROM sandbox_instances`).
+	mock.ExpectQuery(`SELECT config, image, tenant_id, session_id FROM sandbox_instances`).
 		WithArgs("sbx-1").
-		WillReturnRows(sqlmock.NewRows([]string{"config", "image"}).AddRow(cfg, "img"))
+		WillReturnRows(sqlmock.NewRows([]string{"config", "image", "tenant_id", "session_id"}).AddRow(cfg, "img", "tenant-a", "sess-1"))
 	m.SetTenantTierResolver(func(string) string { return "enterprise" })
 	return m
 }

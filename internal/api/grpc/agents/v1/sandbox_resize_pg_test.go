@@ -21,6 +21,9 @@ import (
 
 func resizeFixture(t *testing.T) (*Server, context.Context) {
 	t.Helper()
+	// Use the managed lifecycle so the legacy reaper cannot sweep the
+	// partially initialized manager while we attach its database.
+	t.Setenv("EVS_SANDBOX_RECONCILER_ENABLED", "true")
 	db := newSandboxRuntimeDB(t, "saved_resize")
 	for _, migration := range []string{"sandbox_apps_20261212000200", "sandbox_app_releases_20261212000300"} {
 		ddl, err := os.ReadFile("../../../../database/migrations/sql/postgres/" + migration + "/up.sql")

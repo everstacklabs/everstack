@@ -567,7 +567,7 @@ func TestResponsesFallbackStreamsDeltasBeforeUpstreamCompletes(t *testing.T) {
 	u := onlyUnitOf(t, h.sink)
 	h.inflight.Wait()
 	recs := h.mon.records()
-	if len(recs) != 1 || recs[0].InputTokens != 7 || recs[0].OutputTokens != 3 {
+	if len(recs) != 1 || recs[0].InputTokens != 7 || recs[0].OutputTokens != 3 || recs[0].EstimatedCost != u.Attempt.Pricing.CatalogUSD {
 		t.Fatalf("usage records = %+v, want exactly one of 7/3", recs)
 	}
 }
@@ -720,7 +720,7 @@ func assertAbortedTurnRecordedOnce(t *testing.T, h *streamHarness) {
 		t.Fatalf("aborted attempt: %+v attempt %+v", u, u.Attempt)
 	}
 	recs := h.mon.records()
-	if len(recs) != 1 || recs[0].InputTokens != u.Attempt.InputTokens || recs[0].OutputTokens != u.Attempt.OutputTokens {
+	if len(recs) != 1 || recs[0].InputTokens != u.Attempt.InputTokens || recs[0].OutputTokens != u.Attempt.OutputTokens || recs[0].EstimatedCost != u.Attempt.Pricing.CatalogUSD {
 		t.Fatalf("usage records = %+v, want exactly one of %d/%d (the debited estimate)", recs, u.Attempt.InputTokens, u.Attempt.OutputTokens)
 	}
 }

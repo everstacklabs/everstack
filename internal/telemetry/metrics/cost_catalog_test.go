@@ -188,6 +188,9 @@ func TestEmbeddedCatalogBedrockOpenAIProfilePricing(t *testing.T) {
 func TestStripDateSuffix(t *testing.T) {
 	t.Parallel()
 	cases := map[string]string{
+		"m-2026-09-30-preview":   "m",
+		"m-2026-09-31-preview":   "m-2026-09-31-preview",
+		"m-preview":              "m-preview",
 		"gpt-4o-mini-2024-07-18": "gpt-4o-mini",
 		"gpt-5-2025-08-07":       "gpt-5",
 		"claude-opus-4-20250514": "claude-opus-4",
@@ -270,5 +273,82 @@ func TestEmbeddedCatalogHaiku55HostedLongContextTier(t *testing.T) {
 		if want := 5 * (150_000*tc.in + 1_000*tc.out); !closeEnough(long.EstimatedUSD, want) {
 			t.Errorf("%s/%s 150K cost = %.12f, want %.12f", tc.provider, tc.model, long.EstimatedUSD, want)
 		}
+	}
+}
+
+func TestPricingRejectsUnlistedSiblingsAndInvalidSnapshotSuffixes(t *testing.T) {
+	calc := newEmbeddedCatalogCalculator(t)
+	for _, suffix := range []string{"-example-unlisted-version", "-2024-02-30", "-20251401", "[free]", "[1m]extra", "[1m][2m]", "--[1m]"} {
+		model := "gpt-5.4-mini" + suffix
+		if calc.IsPriced("openai", model) || calc.CalculateCostWithCacheTokens("openai", model, 100, 0, 0, 0).Priceable {
+			t.Errorf("unlisted ID inherited a price: %q", model)
+		}
+	}
+	for _, suffix := range []string{"-2024-02-29", "-20260228", "-[200k]", "-2024-02-29[1m]"} {
+		if !calc.IsPriced("openai", "gpt-5.4-mini"+suffix) {
+			t.Errorf("valid snapshot or context suffix %q lost its rate", suffix)
+		}
+	}
+	if !calc.IsPriced("", "gpt-5.2-codex") {
+		t.Error("exact openai model shadowed by shorter azure-openai sibling")
+	}
+	if calc.IsPriced("", "gpt-4o") {
+		t.Error("ambiguous model assigned a provider")
+	}
+}
+
+func TestEstimateCarriesMatchedRateWithoutInventingInvoice(t *testing.T) {
+	calc := newEmbeddedCatalogCalculator(t)
+	first := calc.CalculateCostWithCacheTokens("OPENAI", "gpt-5.4-mini-2026-07-17", 500, 50, 20, 0)
+	next := calc.CalculateCostWithCacheTokens("openai", "gpt-5.4-mini", 2000, 0, 0, 0)
+	if !first.Priceable || first.ResolvedProvider != "openai" || first.ResolvedModel != "gpt-5.4-mini" || first.RateVersion == "" || first.RateVersion != next.RateVersion || first.ActualUSD != 0 {
+		t.Fatalf("catalog provenance or actual cost: %+v %+v", first, next)
+	}
+	rate := catalog.ModelDefinition{Name: "gpt", InputCostPer1k: 0.001}
+	before := rateVersion("openai", &rate)
+	rate.CacheWrite1hCostPer1k = 0.005
+	if before == rateVersion("openai", &rate) {
+		t.Fatal("rate revision not represented")
+	}
+}
+
+func TestImpossibleCachePartitionIsNotChargeable(t *testing.T) {
+	calc := newEmbeddedCatalogCalculator(t)
+	for _, tc := range [][4]int{{-100, 10, 0, 0}, {100, -10, 0, 0}, {100, 10, 60, 41}, {100, 10, -1, 0}, {100, 10, 0, -1}} {
+		if got := calc.CalculateCostWithCacheTokens("openai", "gpt-6-astra", tc[0], tc[1], tc[2], tc[3]); got.Priceable || got.EstimatedUSD != 0 {
+			t.Errorf("invalid usage %v priced at %g", tc, got.EstimatedUSD)
+		}
+	}
+}
+
+func TestCacheLifetimeOnlyPricesTheReportedSubset(t *testing.T) {
+	cache := catalog.NewCache()
+	const fixture = `providers:
+  custom:
+    name: custom
+    models:
+      - name: llm
+        input_cost_per_1k: 0.01
+        cache_read_cost_per_1k: 0.001
+        cache_write_cost_per_1k: 0.0125
+        cache_write_1h_cost_per_1k: 0.02
+        long_context_threshold_tokens: 999
+        long_context_cache_multiplier: 2
+`
+	if err := cache.Load([]byte(fixture), []byte("providers:\n  custom:\n    name: custom\n")); err != nil {
+		t.Fatal(err)
+	}
+	calc := NewCostCalculatorFromCache(cache)
+	u := TokenUsage{Input: 1000, CacheRead: 100, CacheWrite: 500, CacheWrite1h: 300}
+	g := calc.CalculateUsageCost("custom", "llm", u)
+	if !g.Priceable || g.CachedTokens != 600 || !closeEnough(g.EstimatedUSD, .004+2*(.0001+.0025+.006)) {
+		t.Fatalf("mixed cache rates: %+v", g)
+	}
+	if newEmbeddedCatalogCalculator(t).CalculateUsageCost("openai", "gpt-6-astra", u).Priceable {
+		t.Fatal("silently substituted a standard write for a missing one-hour rate")
+	}
+	u.CacheWrite1h = 501
+	if calc.CalculateUsageCost("custom", "llm", u).Priceable {
+		t.Fatal("impossible duration split")
 	}
 }

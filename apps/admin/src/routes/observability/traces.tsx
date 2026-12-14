@@ -8,6 +8,7 @@ import { TraceSetupMenu } from '@/components/traces/trace-setup'
 import { LogsViewControls, rangePhrase } from '@/components/logs/logs-view-controls'
 import { LogTimeline } from '@/components/logs/log-timeline'
 import { LogsSummary } from '@/components/logs/logs-summary'
+import { formatTraceCost, summarizeTracePrices } from '@/utils/trace-price'
 import { EsqlFilterBar, useEsqlQuery } from '@/components/common/esql-filter-bar'
 import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { useNow, useTimelinePreference } from '@/hooks/use-timeline-preference'
@@ -31,12 +32,6 @@ const QUICK_FILTERS: PresetId[] = ['failed', 'slow', 'expensive', 'tool_error']
 
 function traceMs(trace: Trace): number {
   return timestampMs(trace.startTime)
-}
-
-function money(v: number): string {
-  if (v <= 0) return '$0'
-  if (v < 0.01) return `$${v.toFixed(4)}`
-  return `$${v.toFixed(2)}`
 }
 
 // URL search params schema
@@ -237,11 +232,9 @@ function Traces() {
 
   const summary = useMemo(() => {
     let failed = 0
-    let spent = 0
     const durations: number[] = []
     for (const trace of sortedTraces) {
       if (isSpanError(trace.status)) failed++
-      spent += trace.totalCost || 0
       const ms = Number(trace.totalDuration) / 1_000_000
       if (ms > 0) durations.push(ms)
     }
@@ -249,7 +242,11 @@ function Traces() {
     const p50 = durations.length
       ? durations[Math.floor((durations.length - 1) / 2)]
       : null
-    return { failed, spent, p50 }
+    const price = summarizeTracePrices(sortedTraces)
+    const estimatedCost = price.amount == null
+      ? price.status === 'unpriced' ? 'cost unavailable' : undefined
+      : `${formatTraceCost(price.amount)} ${price.status === 'partial' ? 'known subtotal' : 'estimated cost'}`
+    return { failed, estimatedCost, p50 }
   }, [sortedTraces])
 
   const points = useMemo(
@@ -378,7 +375,7 @@ function Traces() {
               total={sortedTraces.length}
               failed={summary.failed}
               p50={summary.p50}
-              spent={summary.spent > 0 ? money(summary.spent) : undefined}
+              estimatedCost={summary.estimatedCost}
               partial={partial}
               rangeText={rangePhrase(timeRange, search.from, search.to)}
               isLive={isLiveMode}

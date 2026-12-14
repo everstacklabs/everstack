@@ -55,6 +55,7 @@ func ExecuteChatWithCacheOutcome(
 		if cached, found := engine.GetCachedResponseWithContext(ctx, adapter); found {
 			var cachedResp gw.ChatCompletionResponse
 			if err := fastpath.Unmarshal(cached.Response, &cachedResp); err == nil {
+				cachedResp.Usage.Provider = cached.Provider
 				engine.RecordFastPathRequest()
 				outcome.Hit = true
 				outcome.HitType = "exact"
@@ -69,6 +70,7 @@ func ExecuteChatWithCacheOutcome(
 				if cached, found := engine.GetSemanticCachedResponseWithContext(ctx, adapter, queryText); found {
 					var cachedResp gw.ChatCompletionResponse
 					if err := fastpath.Unmarshal(cached.Response, &cachedResp); err == nil {
+						cachedResp.Usage.Provider = cached.Provider
 						engine.RecordFastPathRequest()
 						outcome.Hit = true
 						outcome.HitType = "semantic"
@@ -91,6 +93,7 @@ func ExecuteChatWithCacheOutcome(
 			cachedResp := &cache.CachedResponse{
 				Response:     respBytes,
 				Model:        resp.Model,
+				Provider:     resp.Usage.Provider,
 				OutputTokens: resp.Usage.CompletionTokens,
 			}
 			engine.CacheResponseWithContext(ctx, adapter, cachedResp)

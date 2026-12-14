@@ -1,10 +1,8 @@
-import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { replayMask } from '@/lib/replay-privacy'
-import type { ReactNode } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { useLicenseStatus, useRefreshLicense, useLicenseInfo } from '@/hooks/license/use-license-status'
 import { Icon } from '@iconify/react'
-import { RefreshCw, ShieldCheck, Gauge } from 'lucide-react'
+import { RefreshCw, ShieldCheck } from 'lucide-react'
 import dayjs from 'dayjs'
 import relativeTime from 'dayjs/plugin/relativeTime'
 import { cn } from '@everstack/utils/functions/cn'
@@ -12,7 +10,7 @@ import { InlineError, SkelBlock, SkelLine } from '@everstack/ui/rows'
 import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { PrimaryAction, QuietIconButton } from '@/components/layout/shell/toolbar-controls'
 import { CARD, SettingsCard, SettingsRow, friendlyTime } from '@/components/deployments/sandbox/settings-rows'
-import { MeterTrack, MetricBar } from './metric-bar'
+import { GatewayUsageCards } from './usage-cards'
 import { NoticeBand } from './notice-band'
 
 dayjs.extend(relativeTime)
@@ -20,8 +18,6 @@ dayjs.extend(relativeTime)
 // License status and usage: a summary of the plan in force, then a card per
 // area (plan limits, tokens, cost, cache). The page row carries when the
 // numbers were last fetched, a refresh, and the way to the subscription.
-
-
 
 const capitalize = (value: string) => value.charAt(0).toUpperCase() + value.slice(1)
 
@@ -112,13 +108,52 @@ export function UsagePage() {
     if (!data) return null
 
     const { license, usage, gateway } = data
-    const lookups = usage.cache_hits + usage.cache_misses
-    const hitRate = lookups > 0 ? (usage.cache_hits / lookups) * 100 : 0
-    const since = usage.last_reset && dayjs(usage.last_reset).isValid() ? `Since ${dayjs(usage.last_reset).format('MMM D')}` : 'Since the last reset'
+    const ends = license.is_paid
+        ? license.expires_at && `license expires ${dayjs(license.expires_at).format('MMM D, YYYY')}`
+        : license.trial_expires && `free plan ends ${dayjs(license.trial_expires).format('MMM D, YYYY')}`
 
+    return (
+        <div className="min-h-0 flex-1 overflow-auto">
+            {toolbar}
 
-}
+            {isLocked && (
+                <NoticeBand tone="danger" icon="lucide:lock" title="Gateway locked">
+                    {gateway.lock_reason}
+                </NoticeBand>
+            )}
 
-function Figure({ children }: { children: ReactNode }) {
-    return <span className="font-mono text-[13px] tabular-nums text-brand-main-50">{children}</span>
+            {isSpendBlocked && !isLocked && (
+                <NoticeBand tone="warning" icon="lucide:triangle-alert" title="Usage limit reached">
+                    {gateway.spend_blocked_reason || 'AI gateway requests are paused. Upgrade your plan or wait for limits to reset.'}
+                </NoticeBand>
+            )}
+
+            {(isExpiringSoon || isTrialExpiringSoon) && !isLocked && !isSpendBlocked && (
+                <NoticeBand tone="warning" icon="lucide:triangle-alert" title={license.is_paid ? 'License expiring soon' : 'Free plan ending soon'}>
+                    {license.is_paid && license.expires_at
+                        ? `Your license expires ${dayjs(license.expires_at).fromNow()}. Please renew to avoid service interruption.`
+                        : license.trial_expires
+                            ? `Your free plan ends ${dayjs(license.trial_expires).fromNow()}. Upgrade to continue using all features.`
+                            : 'Please upgrade to avoid service interruption.'}
+                </NoticeBand>
+            )}
+
+            <div className="space-y-7 p-4 pb-10">
+                <section id="summary" aria-label="Summary" className={`${CARD} flex flex-wrap items-center gap-x-4 gap-y-2 p-4`}>
+                    <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-[var(--es-control-bg)] text-brand-main-300">
+                        <ShieldCheck className="size-4" aria-hidden="true" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                        <p className="truncate text-[15px] font-medium text-brand-main-50">{capitalize(license.tier || 'Free')} plan</p>
+                        <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-brand-main-400">
+                            {!license.active && <span className="size-1.5 rounded-full bg-danger-solid" aria-hidden="true" />}
+                            {[license.status ? capitalize(license.status) : license.active ? 'Active' : 'Inactive', ends].filter(Boolean).join(' · ')}
+                        </p>
+                    </div>
+                </section>
+
+                <GatewayUsageCards usage={usage} limits={license.usage_limits} />
+            </div>
+        </div>
+    )
 }

@@ -4,7 +4,7 @@ import { Button } from '@everstack/ui/components'
 import { cn } from '@/lib/utils'
 import type { AppDatabase } from '@/server/app-services'
 import { SETTINGS_LINK, SettingsRow } from '../settings-rows'
-import { DatabaseCreator, DatabaseStatus, databaseVariable, Engine } from './database-controls'
+import { DatabaseCreator, DatabaseStatus, databaseCapacityNote, databaseVariable, Engine } from './database-controls'
 import { META } from './page-parts'
 import type { AppVariablesForm } from './use-app-variables'
 
@@ -16,7 +16,8 @@ export function DatabasePicker({ form }: { form: AppVariablesForm }) {
   const stage = ({ id, kind }: AppDatabase) => {
     form.stage([{ name: databaseVariable(kind), secret: true, service_id: id }])
   }
-  const canCreate = catalog?.can_provision && catalog.services.length < catalog.limit
+  const capacityNote = catalog?.can_provision && databaseCapacityNote(catalog)
+  const canCreate = catalog?.can_provision && !capacityNote
 
   return (
     <div role="group" aria-label="Link database" className="space-y-2 border-t border-[var(--es-edge)] py-3">
@@ -53,7 +54,7 @@ export function DatabasePicker({ form }: { form: AppVariablesForm }) {
             )
           })}
           {!catalog.services.some((db) => !db.purge_after) && <p className={cn('text-xs', META)}>No databases available to link.</p>}
-          {!canCreate && catalog.can_provision && <p className={cn('text-xs', META)}>All database slots are in use, including those awaiting deletion.</p>}
+          {capacityNote && <p className={cn('text-xs', META)}>{capacityNote}</p>}
         </>
       )}
       {(!creating || !canCreate || databases.error) && (

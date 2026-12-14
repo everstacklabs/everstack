@@ -1,5 +1,21 @@
 package v1
 
+// Persistent sandbox volumes (POR-77) — ConnectRPC.
+//
+// Volumes are named persistent storage units backed by S3-compatible object
+// storage (R2) via FUSE mount. Multiple sandboxes can mount the same volume;
+// subpath isolation (tenants/{tenant}/volumes/{id}/) prevents cross-volume
+// contamination. The volume meter records sampled GiB-hour estimates.
+// Root disk allowances and wallet settlement are separate.
+//
+// API (REST via grpc-gateway, ConnectRPC via agentsconnect):
+//   GET    /v1/volumes          -- list volumes
+//   POST   /v1/volumes          -- create volume
+//   DELETE /v1/volumes/{id}     -- delete volume (+ purge object-store prefix)
+//
+// Attachment is specified at sandbox creation in the mounts field
+// (type="everstack-volume", bucket=volume_id) — wired in a later slice.
+
 import (
 	"context"
 	"crypto/rand"
@@ -94,13 +110,6 @@ func (r *volumeRepo) listAll() ([]Volume, error) {
 	return vs, nil
 }
 
-// updateUsage records a fresh measurement of bytes stored for a volume.
-func (r *volumeRepo) updateUsage(id string, usedBytes int64) error {
-	const q = `UPDATE sandbox_volumes SET used_bytes = $2, usage_measured_at = NOW(), updated_at = NOW() WHERE id = $1`
-	_, err := r.db.Exec(q, id, usedBytes)
-	return err
-}
-
 func (r *volumeRepo) delete(tenantID, id string) error {
 	const q = `DELETE FROM sandbox_volumes WHERE id = $1 AND tenant_id = $2`
 	res, err := r.db.Exec(q, id, tenantID)
@@ -115,7 +124,8 @@ func (r *volumeRepo) delete(tenantID, id string) error {
 }
 
 type volumeControlPlaneRepo struct {
-	repo *volumeRepo
+	repo  *volumeRepo
+	meter *VolumeUsageMeter
 }
 
 func (r volumeControlPlaneRepo) CreateVolume(_ context.Context, tenantID, name string, sizeBytes int64) (*sandboxcp.Volume, error) {
@@ -136,6 +146,20 @@ func (r volumeControlPlaneRepo) ListVolumes(_ context.Context, tenantID string) 
 		out[i] = *volumeToControlPlane(&vols[i])
 	}
 	return out, nil
+}
+
+func (r volumeControlPlaneRepo) RecordVolumeBeforeDelete(ctx context.Context, tenantID, id string, objects []storage.BucketObject) error {
+	volume, err := r.repo.get(tenantID, id)
+	if err != nil {
+		return err
+	}
+	if volume == nil {
+		return sandboxcp.ErrVolumeNotFound
+	}
+	if r.meter == nil {
+		return nil
+	}
+	return r.meter.recordSample(ctx, r.repo, volume, objects, time.Now().UTC())
 }
 
 func (r volumeControlPlaneRepo) DeleteVolume(_ context.Context, tenantID, id string) error {
@@ -249,7 +273,7 @@ func (s *Server) CreateSandboxVolume(
 		SizeGB: req.Msg.GetSizeGb(),
 	})
 	if err != nil {
-		if err == sandboxcp.ErrVolumeNameRequired {
+		if err == sandboxcp.ErrVolumeNameRequired || err == sandboxcp.ErrVolumeSizeInvalid {
 			return nil, connect.NewError(connect.CodeInvalidArgument, err)
 		}
 		return nil, connect.NewError(connect.CodeInternal, err)
@@ -259,6 +283,8 @@ func (s *Server) CreateSandboxVolume(
 	}), nil
 }
 
+// DeleteSandboxVolume implements AgentsServiceHandler.DeleteSandboxVolume.
+// Close the estimate and purge the volume prefix before dropping its row.
 func (s *Server) DeleteSandboxVolume(
 	ctx context.Context,
 	req *connect.Request[agentspb.DeleteSandboxVolumeRequest],
@@ -280,6 +306,9 @@ func (s *Server) SetVolumeStore(store storage.ObjectStore, bucket string) {
 	s.volumeStore = store
 	s.volumeBucket = bucket
 }
+
+// SetVolumeUsageMeter lets deletion finish the same interval as the sweep.
+func (s *Server) SetVolumeUsageMeter(m *VolumeUsageMeter) { s.volumeUsageMeter = m }
 
 // VolumeStore exposes the configured volume object store + bucket for the
 // metering sweep. Returns (nil, "") when volume backing is not configured.

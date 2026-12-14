@@ -98,7 +98,7 @@ func (s *Server) RunChildren(ctx context.Context, call executors.ChildCall) ([]e
 				return err
 			}
 			spec := &workflowRunContext{
-				executionID: id, correlationID: "wfx_" + uuid.NewString(), preparedWorkflow: snapshot, synchronousFinalize: true,
+				executionID: id, correlationID: "wfx_" + uuid.NewString(), preparedWorkflow: snapshot,
 				triggerMetadata: map[string]string{"parent_execution_id": call.ParentExecutionID, "parent_workflow_id": call.ParentID, "node_id": call.NodeID, "index": strconv.Itoa(i)},
 			}
 			childCtx := context.WithValue(groupCtx, workflowRunContextKey{}, spec)

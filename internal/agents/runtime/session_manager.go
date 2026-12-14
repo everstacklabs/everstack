@@ -312,9 +312,9 @@ func (m *SessionManager) PrepareSession(
 	loop := NewLoop(m.engine, m.toolLoop, emitter, config.LoopConfig)
 
 	// Wire checkpoint if CQRS system is available and no custom checkpoint provided
-	if config.CheckpointFunc == nil && m.sys != nil {
+	if config.CheckpointFunc == nil && m.sys != nil && !config.SkipSessionStorage {
 		cb := NewCheckpointBuilder(m.sys)
-		config.CheckpointFunc = cb.BuildFunc(sessionID, input.UserInput)
+		config.CheckpointFunc = cb.BuildFunc(sessionID, input.UserInput, tenantID)
 	}
 
 	// Create runner but do NOT start it yet
@@ -354,10 +354,10 @@ func (m *SessionManager) PrepareSession(
 	m.runners[sessionID] = runner
 
 	// Tag the session row with this instance and register in the router.
-	if m.db != nil {
+	if m.db != nil && !config.SkipSessionStorage {
 		if _, err := m.db.ExecContext(bgCtxForTenant(runner.tenantSchema),
-			`UPDATE agent_sessions SET instance_id = $1, heartbeat_at = NOW() WHERE id = $2`,
-			m.instanceID, sessionID); err != nil {
+			`UPDATE agent_sessions SET instance_id = $1, heartbeat_at = NOW() WHERE id = $2 AND tenant_id = $3`,
+			m.instanceID, sessionID, tenantID); err != nil {
 			logger.WithFields("session_id", sessionID, "error", err.Error()).
 				Warn("session_manager: failed to set instance_id on session")
 		}
@@ -458,11 +458,11 @@ func (m *SessionManager) LaunchSession(ctx context.Context, sessionID string, in
 		if runner.LastError() == nil && successfulOnboardingTurn(state) {
 			onboarding.Mark(runCtx, runner.tenantID, onboarding.A2, nil)
 		}
-		if m.db != nil {
+		if m.db != nil && !runner.config.SkipSessionStorage {
 			dbCtx, dbCancel := context.WithTimeout(bgCtxForTenant(runner.tenantSchema), 5*time.Second)
 			if _, err := m.db.ExecContext(dbCtx,
-				`UPDATE agent_sessions SET status = $1, updated_at = NOW() WHERE id = $2`,
-				newStatus, sessionID); err != nil {
+				`UPDATE agent_sessions SET status = $1, updated_at = NOW() WHERE id = $2 AND tenant_id = $3`,
+				newStatus, sessionID, runner.tenantID); err != nil {
 				logger.WithFields("session_id", sessionID, "status", newStatus, "error", err.Error()).
 					Warn("session_manager: failed to update session status after turn")
 			} else {

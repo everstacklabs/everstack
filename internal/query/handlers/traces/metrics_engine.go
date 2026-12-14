@@ -74,12 +74,12 @@ var requestMetrics = map[string]metricDef{
 	"p99_latency_ms":     {Expr: quantileMs("0.99", "duration_ns")},
 	"total_cost":         sumMetric("toFloat64(sum(cost))"),
 	"cost_per_request":   {Expr: ratio("sum(cost)", "count()")},
-	"total_tokens":       sumMetric("toFloat64(sum(input_tokens) + sum(output_tokens))"),
+	"total_tokens":       sumMetric("toFloat64(sum(reported_tokens))"),
 	"input_tokens":       sumMetric("toFloat64(sum(input_tokens))"),
 	"output_tokens":      sumMetric("toFloat64(sum(output_tokens))"),
 	"cached_tokens":      sumMetric("toFloat64(sum(cached_tokens))"),
 	"reasoning_tokens":   sumMetric("toFloat64(sum(reasoning_tokens))"),
-	"tokens_per_request": {Expr: ratio("(sum(input_tokens) + sum(output_tokens))", "count()")},
+	"tokens_per_request": {Expr: ratio("sum(reported_tokens)", "count()")},
 	// Distinct counts are real zeros in an empty bucket but do not add up
 	// across groups (one user can appear under two models).
 	"active_users":      {Expr: "toFloat64(uniqExactIf(user_id, user_id != ''))", ZeroFilled: true},
@@ -209,11 +209,6 @@ const traceKindSQL = `multiIf(
 			max(` + isGenerationSpanSQL + `) = 1, 'llm',
 			'other')`
 
-// servedModelSQL is the gateway's own record of the model, used when no
-// generation span names one (embeddings, cache hits, requests that failed
-// before reaching a provider).
-const servedModelSQL = "coalesce(nullIf(SpanAttributes['model.served'], ''), nullIf(SpanAttributes['model.resolved'], ''), nullIf(SpanAttributes['model.requested'], ''), '')"
-
 // HeartbeatExclusionSQL keeps collector liveness spans out of trace populations.
 const HeartbeatExclusionSQL = "SpanName != 'telemetry.heartbeat'"
 
@@ -235,21 +230,26 @@ func (w metricsWindow) where() (string, []interface{}) {
 
 // requestSamplesSQL returns the per-trace subquery and its args.
 func requestSamplesSQL(w metricsWindow) (string, []interface{}) {
-	return requestSamplesWithConditionSQL(w, "", nil)
+	return requestSamplesWithConditionSQL(w, "", nil, true)
 }
 
 // requestSamplesWithConditionSQL accepts an additional trusted SQL condition on
 // spans, before aggregation. Identity lookups use it to select candidate traces
 // without discarding their child spans. Values must be supplied as arguments.
-func requestSamplesWithConditionSQL(w metricsWindow, condition string, conditionArgs []interface{}) (string, []interface{}) {
+func requestSamplesWithConditionSQL(w metricsWindow, condition string, conditionArgs []interface{}, includeUsage bool) (string, []interface{}) {
 	where, args := w.where()
 	if condition != "" {
 		where += " AND (" + condition + ")"
 		args = append(args, conditionArgs...)
 	}
-	modelFrag, providerFrag := modelSQL(), providerSQL()
+	// The request name is a last resort on pre-routing errors and cache hits.
+	modelFrag, providerFrag := modelSQL("model.requested"), providerSQL()
 	isErr := otelstatus.IsError(otelstatus.Column)
 	keyFrag := coalesceString("SpanAttributes", providerKeyAttrs)
+	usage := ""
+	if includeUsage {
+		usage = usageRecordsSQL() + ","
+	}
 	sql := fmt.Sprintf(`
 		SELECT
 			TraceId,
@@ -268,37 +268,31 @@ func requestSamplesWithConditionSQL(w metricsWindow, condition string, condition
 				maxIf(Duration, ParentSpanId = ''),
 				max(toUnixTimestamp64Nano(Timestamp) + Duration) - min(toUnixTimestamp64Nano(Timestamp))
 			)) AS duration_ns,
-			coalesce(nullIf(%[4]s, ''), nullIf(anyIf(%[5]s, %[5]s != ''), ''), '') AS model,
-			%[6]s AS provider,
-			argMaxIf(%[7]s, Timestamp, %[7]s != '') AS provider_key,
-			%[8]s AS user_id,
-			%[9]s AS session_id,
-			toFloat64(%[10]s) AS cost,
-			toFloat64(%[11]s) AS input_tokens,
-			toFloat64(%[12]s) AS output_tokens,
-			toFloat64(%[13]s) AS cached_tokens,
-			toFloat64(%[14]s) AS reasoning_tokens,
+			%[4]s AS model,
+			%[5]s AS provider,
+			%[6]s AS provider_key,
+			%[7]s AS user_id,
+			%[8]s AS session_id,
+			%[9]s
 			toFloat64(countIf(SpanName LIKE 'agent.turn.%%')) AS agent_turns,
 			toFloat64(sumIf(Duration, SpanName LIKE 'agent.turn.%%')) AS agent_turn_ns
 		FROM otel_traces
-		WHERE %[15]s
+		WHERE %[10]s
 		GROUP BY TraceId`,
 		traceKindSQL,
 		environmentSQL,
 		"max("+isErr+")",
 		latestSuccessfulGenExpr(modelFrag, providerFrag, modelFrag),
-		servedModelSQL,
 		latestSuccessfulGenExpr(providerFrag, providerFrag, modelFrag),
-		keyFrag,
+		latestSuccessfulGenExpr(keyFrag, providerFrag, modelFrag),
 		rootPreferred(userSQL()),
 		rootPreferred(sessionSQL()),
-		sumGenerationSQL(costSQL()),
-		sumGenerationSQL(inputTokensSQL()),
-		sumGenerationSQL(outputTokensSQL()),
-		sumGenerationSQL(cacheReadTokensSQL()),
-		sumGenerationSQL(reasoningTokensSQL()),
+		usage,
 		where,
 	)
+	if includeUsage {
+		sql = usageRollupSQL(sql)
+	}
 	return sql, args
 }
 
@@ -336,11 +330,18 @@ func llmCallSamplesSQL(w metricsWindow) (string, []interface{}) {
 	return sql, args
 }
 
-func samplesSQL(level metricLevel, w metricsWindow) (string, []interface{}) {
+func samplesSQL(level metricLevel, w metricsWindow, expressions ...string) (string, []interface{}) {
 	if level == levelLLMCall {
 		return llmCallSamplesSQL(w)
 	}
-	return requestSamplesSQL(w)
+	// These are the internal metric registry expressions, never user SQL.
+	// Count, latency and error queries need no usage attributes or graph.
+	for _, expr := range expressions {
+		if strings.Contains(expr, "cost") || strings.Contains(expr, "_tokens") || strings.Contains(expr, "priced_spans") {
+			return requestSamplesSQL(w)
+		}
+	}
+	return requestSamplesWithConditionSQL(w, "", nil, len(expressions) == 0)
 }
 
 // metricsFilters are the page-level dimension filters. They apply to the
@@ -375,7 +376,7 @@ func (f metricsFilters) conditions(level metricLevel, w metricsWindow) ([]string
 		if level == levelRequest {
 			add("kind", f.Kinds)
 		} else {
-			inner, innerArgs := requestSamplesSQL(w)
+			inner, innerArgs := requestSamplesWithConditionSQL(w, "", nil, false)
 			conds = append(conds, fmt.Sprintf("TraceId IN (SELECT TraceId FROM (%s) WHERE kind IN (%s))", inner, buildPlaceholders(len(f.Kinds))))
 			args = append(args, innerArgs...)
 			for _, k := range f.Kinds {
@@ -474,7 +475,7 @@ func queryTotals(ctx context.Context, conn clickhouse.Conn, level metricLevel, w
 		selects = append(selects, fmt.Sprintf("%s AS `%s`", columns[name], name))
 	}
 
-	inner, args := samplesSQL(level, w)
+	inner, args := samplesSQL(level, w, selects...)
 	conds, filterArgs := f.conditions(level, w)
 	args = append(args, filterArgs...)
 	sql := fmt.Sprintf("SELECT %s FROM (%s) %s%s", strings.Join(selects, ", "), inner, whereClause(conds), metricsQuerySettings)
@@ -554,12 +555,12 @@ func querySeries(ctx context.Context, conn clickhouse.Conn, w metricsWindow, q m
 		}
 	}
 
-	inner, args := samplesSQL(def.Level, w)
+	inner, args := samplesSQL(def.Level, w, def.Expr)
 	var sql string
 	if labelExpr == "" {
 		args = append(args, filterArgs...)
-		sql = fmt.Sprintf(`SELECT %s AS bucket, %s AS value FROM (%s) %s GROUP BY bucket ORDER BY bucket ASC%s`,
-			q.Step.bucketSQL("ts"), def.Expr, inner, whereClause(conds), metricsQuerySettings)
+		sql = fmt.Sprintf(`SELECT %s AS bucket, %s AS value%s FROM (%s) %s GROUP BY bucket ORDER BY bucket ASC%s`,
+			q.Step.bucketSQL("ts"), def.Expr, metricCoverageSQL(name), inner, whereClause(conds), metricsQuerySettings)
 	} else {
 		// Placeholder order follows the SQL text: the label expression (only
 		// when it carries the IN list) precedes the subquery, the WHERE
@@ -575,8 +576,8 @@ func querySeries(ctx context.Context, conn clickhouse.Conn, w metricsWindow, q m
 			ordered = append(ordered, labelArgs...)
 		}
 		args = ordered
-		sql = fmt.Sprintf(`SELECT %s AS bucket, %s AS value, %s AS label FROM (%s) %s GROUP BY bucket, label ORDER BY bucket ASC%s`,
-			q.Step.bucketSQL("ts"), def.Expr, labelExpr, inner, whereClause(conds), metricsQuerySettings)
+		sql = fmt.Sprintf(`SELECT %s AS bucket, %s AS value, %s AS label%s FROM (%s) %s GROUP BY bucket, label ORDER BY bucket ASC%s`,
+			q.Step.bucketSQL("ts"), def.Expr, labelExpr, metricCoverageSQL(name), inner, whereClause(conds), metricsQuerySettings)
 	}
 
 	rows, err := conn.Query(ctx, sql, args...)
@@ -585,24 +586,27 @@ func querySeries(ctx context.Context, conn clickhouse.Conn, w metricsWindow, q m
 	}
 	defer rows.Close()
 
-	byLabel := map[string]map[int64]float64{}
+	byLabel := map[string]map[int64]TimeSeriesBucketResult{}
 	for rows.Next() {
-		var bucket time.Time
-		var value float64
-		label := name
-		if labelExpr == "" {
-			if err := rows.Scan(&bucket, &value); err != nil {
-				return nil, fmt.Errorf("failed to scan time series row: %w", err)
-			}
-		} else {
-			if err := rows.Scan(&bucket, &value, &label); err != nil {
-				return nil, fmt.Errorf("failed to scan time series row: %w", err)
-			}
+		b := TimeSeriesBucketResult{Label: name}
+		dest := []any{&b.Timestamp, &b.Value}
+		if labelExpr != "" {
+			dest = append(dest, &b.Label)
 		}
-		if byLabel[label] == nil {
-			byLabel[label] = map[int64]float64{}
+		if isCostMetric(name) {
+			b.CostCoverage = &MetricCostCoverage{}
+			dest = b.CostCoverage.scanTargets(dest)
 		}
-		byLabel[label][bucket.Unix()] = value
+		if err := rows.Scan(dest...); err != nil {
+			return nil, fmt.Errorf("failed to scan time series row: %w", err)
+		}
+		if name == "cost_per_request" && !b.CostCoverage.available(name) {
+			continue
+		}
+		if byLabel[b.Label] == nil {
+			byLabel[b.Label] = map[int64]TimeSeriesBucketResult{}
+		}
+		byLabel[b.Label][b.Timestamp.Unix()] = b
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("error iterating time series: %w", err)
@@ -642,7 +646,13 @@ func querySeries(ctx context.Context, conn clickhouse.Conn, w metricsWindow, q m
 			if !ok && !def.ZeroFilled {
 				continue
 			}
-			series.Buckets = append(series.Buckets, TimeSeriesBucketResult{Timestamp: start, Value: value, Label: label})
+			if !ok {
+				value = TimeSeriesBucketResult{Timestamp: start, Label: label}
+				if isCostMetric(name) {
+					value.CostCoverage = &MetricCostCoverage{}
+				}
+			}
+			series.Buckets = append(series.Buckets, value)
 		}
 		results = append(results, series)
 	}
@@ -662,7 +672,7 @@ func queryTopGroups(ctx context.Context, conn clickhouse.Conn, w metricsWindow, 
 	if sample := metricSampleFilter[name]; sample != "" {
 		conds = append(conds, sample)
 	}
-	inner, args := samplesSQL(def.Level, w)
+	inner, args := samplesSQL(def.Level, w, def.Expr)
 	args = append(args, filterArgs...)
 	args = append(args, limit)
 	sql := fmt.Sprintf(`SELECT %s AS key FROM (%s) %s GROUP BY key ORDER BY %s DESC, key ASC LIMIT ?%s`,
@@ -714,9 +724,8 @@ func queryBreakdown(ctx context.Context, conn clickhouse.Conn, w metricsWindow, 
 	if sample := metricSampleFilter[name]; sample != "" {
 		conds = append(conds, sample)
 	}
-	baseConds := append([]string{}, conds...)
 
-	inner, innerArgs := samplesSQL(def.Level, w)
+	inner, innerArgs := samplesSQL(def.Level, w, def.Expr)
 	args := append(append([]interface{}{}, innerArgs...), filterArgs...)
 	limit := q.Limit
 	if len(q.RestrictKeys) > 0 {
@@ -739,8 +748,10 @@ func queryBreakdown(ctx context.Context, conn clickhouse.Conn, w metricsWindow, 
 	if q.Ascending {
 		direction = "ASC"
 	}
-	sql := fmt.Sprintf(`SELECT %s AS key, %s AS value, toUInt64(count()) AS samples, %s AS dominant_provider FROM (%s) %s GROUP BY key ORDER BY value %s, key ASC LIMIT ?%s`,
-		col, def.Expr, providerExpr, inner, whereClause(conds), direction, metricsQuerySettings)
+	// Count the groups that survived HAVING, before LIMIT. A second scan
+	// could see a different set of prices and repeat the full usage graph.
+	sql := fmt.Sprintf(`SELECT %s AS key, %s AS value, toUInt64(count()) AS samples, %s AS dominant_provider, count() OVER () AS group_count%s FROM (%s) %s GROUP BY key%s ORDER BY value %s, key ASC LIMIT ?%s`,
+		col, def.Expr, providerExpr, metricCoverageSQL(name), inner, whereClause(conds), costHavingSQL(name), direction, metricsQuerySettings)
 
 	rows, err := conn.Query(ctx, sql, args...)
 	if err != nil {
@@ -749,7 +760,12 @@ func queryBreakdown(ctx context.Context, conn clickhouse.Conn, w metricsWindow, 
 	defer rows.Close()
 	for rows.Next() {
 		var row MetricsBreakdownRowResult
-		if err := rows.Scan(&row.Key, &row.Value, &row.RequestCount, &row.Provider); err != nil {
+		dest := []any{&row.Key, &row.Value, &row.RequestCount, &row.Provider, &result.TotalGroups}
+		if isCostMetric(name) {
+			row.CostCoverage = &MetricCostCoverage{}
+			dest = row.CostCoverage.scanTargets(dest)
+		}
+		if err := rows.Scan(dest...); err != nil {
 			return result, fmt.Errorf("failed to scan metrics breakdown row: %w", err)
 		}
 		result.Rows = append(result.Rows, row)
@@ -758,23 +774,7 @@ func queryBreakdown(ctx context.Context, conn clickhouse.Conn, w metricsWindow, 
 		return result, fmt.Errorf("error iterating metrics breakdown: %w", err)
 	}
 
-	if len(q.RestrictKeys) > 0 {
-		return result, nil
-	}
-
-	totalArgs := append(append([]interface{}{}, innerArgs...), filterArgs...)
-	totalSQL := fmt.Sprintf(`SELECT toUInt64(uniqExact(%s)) FROM (%s) %s%s`, col, inner, whereClause(baseConds), metricsQuerySettings)
-	totalRows, err := conn.Query(ctx, totalSQL, totalArgs...)
-	if err != nil {
-		return result, fmt.Errorf("failed to count metrics breakdown groups: %w", err)
-	}
-	defer totalRows.Close()
-	if totalRows.Next() {
-		if err := totalRows.Scan(&result.TotalGroups); err != nil {
-			return result, fmt.Errorf("failed to scan metrics breakdown group count: %w", err)
-		}
-	}
-	return result, totalRows.Err()
+	return result, nil
 }
 
 // previousWindow is the equally long window that ends where w starts.

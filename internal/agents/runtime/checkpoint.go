@@ -21,7 +21,7 @@ func NewCheckpointBuilder(sys *cqrs.System) *CheckpointBuilder {
 
 // BuildFunc returns a checkpoint function for a specific session.
 // The returned function dispatches a CompleteTurnCommand to persist turn data.
-func (b *CheckpointBuilder) BuildFunc(sessionID, userInput string) func(ctx context.Context, state *LoopState) error {
+func (b *CheckpointBuilder) BuildFunc(sessionID, userInput, tenantID string) func(ctx context.Context, state *LoopState) error {
 	return func(ctx context.Context, state *LoopState) error {
 		if b.sys == nil || b.sys.CommandBus == nil {
 			logger.WithFields("session_id", sessionID).Warn("checkpoint: CQRS system not available, skipping")
@@ -82,7 +82,7 @@ func (b *CheckpointBuilder) BuildFunc(sessionID, userInput string) func(ctx cont
 			}
 		} else if len(state.Messages) > 0 {
 			// Fallback: no results tracked (e.g. no tool calls this turn)
-			for i := len(state.Messages) - 1; i >= 0; i-- {
+			for i := len(state.Messages) - 1; i >= max(0, state.TurnStartIndex); i-- {
 				if len(state.Messages[i].ToolCalls) > 0 {
 					if data, err := json.Marshal(state.Messages[i].ToolCalls); err == nil {
 						toolCallsJSON = string(data)
@@ -120,16 +120,15 @@ func (b *CheckpointBuilder) BuildFunc(sessionID, userInput string) func(ctx cont
 			errMsg = "turn failed"
 		}
 
-		// ExpectedTurnCount is the session turn_count before this turn completes.
-		// TurnNumber is 1-based and incremented at the start of a turn, so the
-		// expected prior count is TurnNumber - 1.
-		expectedTurnCount := state.TurnNumber - 1
-
+		turnInput := userInput
+		if state.Continuation {
+			turnInput = ""
+		}
 		cmd := agentscmd.NewCompleteTurnCommand(
 			sessionID,
 			state.TurnNumber,
-			expectedTurnCount,
-			userInput,
+			state.TurnNumber-1,
+			turnInput,
 			state.LastAssistantText,
 			toolCallsJSON,
 			int32(state.TurnUsage.PromptTokens),
@@ -139,6 +138,8 @@ func (b *CheckpointBuilder) BuildFunc(sessionID, userInput string) func(ctx cont
 			errMsg,
 			sessionStatus,
 		)
+		cmd.TenantID = tenantID
+		cmd.ModelCalls = state.TurnCalls
 		cmd.CacheReadInputTokens = int32(state.TurnUsage.CacheReadTokens)
 		cmd.CacheWriteInputTokens = int32(state.TurnUsage.CacheWriteTokens)
 		cmd.Timeline = timelineJSON

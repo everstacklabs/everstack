@@ -155,6 +155,7 @@ describe('draft feedback', () => {
     expect(metricValue(cost, 0.00000001)).toBe('<0.0001¢')
     expect(metricValue(cost, 1.2)).toBe('$1.20')
     expect(metricDetail(cost)).toBe('21.9% more')
-    expect(metricDetail({ ...cost, original: 0 })).toBe('No earlier price')
+    expect(metricValue(cost, 0)).toBe('$0.00')
+    expect(metricDetail({ ...cost, original: 0 })).toBe('Up from $0.00')
   })
 })

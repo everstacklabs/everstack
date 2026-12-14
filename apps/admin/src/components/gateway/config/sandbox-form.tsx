@@ -13,6 +13,7 @@ import {
   CollapsibleTrigger,
 } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
+import { estimateDiskHourlyUsd, resolveSandboxPricing, sandboxDiskBands } from '@/lib/sandbox-pricing'
 import { DeploymentTimeNote } from './deployment-time-note'
 import { type FeaturesConfig } from './types'
 
@@ -25,7 +26,7 @@ interface SandboxFormProps {
 type BillingUnit = 'gib_hour' | 'gib_second'
 
 function formatCurrency(amount: number, currency: string): string {
-  const decimals = Math.abs(amount) >= 1 ? 2 : 4
+  const decimals = Math.abs(amount) >= 1 ? 2 : 6
   if (currency === 'USD') {
     return new Intl.NumberFormat('en-US', {
       style: 'currency',
@@ -46,10 +47,11 @@ function formatNumber(value: number, decimals = 2): string {
 }
 
 function formatRate(amount: number, currency: string, decimals = 4): string {
-  if (currency === 'USD') {
-    return `$${amount.toFixed(decimals)}`
-  }
-  return `${currency} ${amount.toFixed(decimals)}`
+  const figure = amount.toLocaleString('en-US', {
+    maximumFractionDigits: decimals,
+    minimumFractionDigits: 2,
+  })
+  return currency === 'USD' ? `$${figure}` : `${currency} ${figure}`
 }
 
 function withCurrentOption(options: number[], current: number): number[] {
@@ -257,9 +259,7 @@ export function SandboxForm({
         memoryGiBSecondsPerHour: memoryGb * 3600,
         cpuHourlyRaw,
         memoryHourlyRaw,
-        diskHourlyRaw,
         platformHourlyRaw,
-        subtotalHourlyRaw,
       },
     }
   }, [maxCpu, maxDiskMb, maxMemoryMb, sandboxPricing])
@@ -267,13 +267,11 @@ export function SandboxForm({
   const isGiBSecondUnit = billingUnit === 'gib_second'
   const usageUnitLabel = isGiBSecondUnit ? 'GiB-sec/hr' : 'GiB-hr/hr'
   const rateUnitLabel = isGiBSecondUnit ? '/GiB-sec' : '/GiB-hr'
-  const rateDecimals = isGiBSecondUnit ? 8 : 4
+  const rateDecimals = isGiBSecondUnit ? 14 : 9
   const memoryUsageDisplay = isGiBSecondUnit
     ? estimatedPricing.breakdown.memoryGiBSecondsPerHour
     : estimatedPricing.breakdown.memoryGb
-  const diskUsageDisplay = isGiBSecondUnit
-    ? estimatedPricing.breakdown.diskGb * 3600
-    : estimatedPricing.breakdown.diskGb
+  const diskBands = sandboxDiskBands(estimatedPricing.breakdown.diskGb, sandboxPricing)
   const memoryRateDisplay = isGiBSecondUnit
     ? sandboxPricing.memoryGbPerHourUsd / 3600
     : sandboxPricing.memoryGbPerHourUsd
@@ -457,7 +455,8 @@ export function SandboxForm({
                 </p>
               </div>
               <p className="mt-1 text-[11px] text-brand-main-200">
-                Based on max CPU, memory, disk, and platform runtime rate.
+                List prices for continuous allocation before any discounts or
+                included compute hours.
               </p>
               <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <div className="flex items-center justify-between gap-3 rounded border border-brand-main-600/35 bg-brand-main-900/20 px-2.5 py-2">
@@ -473,7 +472,7 @@ export function SandboxForm({
                 </div>
                 <div className="flex items-center justify-between gap-3 rounded border border-brand-main-600/35 bg-brand-main-900/20 px-2.5 py-2">
                   <p className="text-[11px] text-brand-main-200">
-                    Est. monthly total (30 days)
+                    30 days at list price
                   </p>
                   <p className="text-sm font-semibold text-info">
                     {formatCurrency(
@@ -483,20 +482,25 @@ export function SandboxForm({
                   </p>
                 </div>
               </div>
-              <div className="mt-3 rounded border border-brand-main-600/40 bg-brand-main-900/30 p-2.5">
-                <button
-                  type="button"
-                  onClick={() => toggle('estimateBreakdown')}
-                  className="flex w-full items-center justify-between text-left"
-                >
+              {sandboxPricing.enabled && (
+                <div className="mt-3 rounded border border-brand-main-600/40 bg-brand-main-900/30 p-2.5">
                   <div className="flex w-full items-center justify-between gap-3">
-                    <p className="text-[11px] font-semibold text-brand-main-100">
+                    <button
+                      type="button"
+                      aria-expanded={!!openSections.estimateBreakdown}
+                      onClick={() => toggle('estimateBreakdown')}
+                      className="flex grow items-center gap-2 text-left text-[11px] font-semibold text-brand-main-100"
+                    >
                       Additional pricing options
-                    </p>
+                      <Iconify.Icon
+                        icon="mdi:chevron-down"
+                        className={`h-4 w-4 text-brand-main-300 transition-transform ${
+                          openSections.estimateBreakdown ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
                     <div className="flex items-center gap-2">
-                      <span className="text-[10px] text-brand-main-300">
-                        Units
-                      </span>
+                      <span className="text-[10px] text-brand-main-300">Units</span>
                       <Select
                         value={billingUnit}
                         onValueChange={(value) =>
@@ -505,7 +509,7 @@ export function SandboxForm({
                       >
                         <SelectTrigger
                           className="h-7 w-[120px] bg-brand-main-800/70 border-brand-main-600 text-brand-main-100"
-                          onClick={(e) => e.stopPropagation()}
+                          aria-label="Pricing units"
                         >
                           <SelectValue />
                         </SelectTrigger>
@@ -514,164 +518,148 @@ export function SandboxForm({
                           <SelectItem value="gib_second">GiB-sec</SelectItem>
                         </SelectContent>
                       </Select>
-                      <Iconify.Icon
-                        icon="mdi:chevron-down"
-                        className={`h-4 w-4 text-brand-main-300 transition-transform ${
-                          openSections.estimateBreakdown ? 'rotate-180' : ''
-                        }`}
-                      />
                     </div>
                   </div>
-                </button>
-                <Collapsible open={openSections.estimateBreakdown}>
-                  <CollapsibleContent>
-                    <div className="mt-2 space-y-3">
-                      <div className="rounded border border-brand-main-600/35 bg-brand-main-800/20 p-2">
-                        <p className="text-[10px] text-brand-main-300">
-                          Window totals
-                        </p>
-                        <div className="mt-1 grid grid-cols-3 gap-2">
-                          <div className="rounded border border-success-border bg-success-surface px-2 py-1.5">
-                            <p className="text-[10px] text-success">
-                              Hourly
+                  <Collapsible open={openSections.estimateBreakdown}>
+                    <CollapsibleContent>
+                      <div className="mt-2 space-y-3">
+                        <div className="rounded border border-brand-main-600/35 bg-brand-main-800/20 p-2">
+                          <p className="text-[10px] text-brand-main-300">
+                            Window totals
+                          </p>
+                          <div className="mt-1 grid grid-cols-3 gap-2">
+                            <div className="rounded border border-success-border bg-success-surface px-2 py-1.5">
+                              <p className="text-[10px] text-success">
+                                Hourly
+                              </p>
+                              <p className="text-xs font-semibold text-success">
+                                {formatCurrency(
+                                  estimatedPricing.hourly,
+                                  sandboxPricing.currency,
+                                )}
+                              </p>
+                            </div>
+                            <div className="rounded border border-info-border bg-info-surface px-2 py-1.5">
+                              <p className="text-[10px] text-info">24 hours</p>
+                              <p className="text-xs font-semibold text-info">
+                                {formatCurrency(
+                                  estimatedPricing.daily,
+                                  sandboxPricing.currency,
+                                )}
+                              </p>
+                            </div>
+                            <div className="rounded border border-[var(--es-edge)] bg-[var(--es-hover)] px-2 py-1.5">
+                              <p className="text-[10px] text-brand-main-300">
+                                30 days
+                              </p>
+                              <p className="text-xs font-semibold text-brand-main-50">
+                                {formatCurrency(
+                                  estimatedPricing.monthly,
+                                  sandboxPricing.currency,
+                                )}
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <div className="grid grid-cols-4 gap-2 text-[10px] text-brand-main-300">
+                            <p>Component</p>
+                            <p>Usage unit</p>
+                            <p>Rate</p>
+                            <p>Cost / hour</p>
+                          </div>
+                          <div className="grid grid-cols-4 gap-2 text-[11px] text-brand-main-100">
+                            <p>CPU</p>
+                            <p>
+                              {formatNumber(estimatedPricing.breakdown.cpu)}{' '}
+                              vCPU-hr/hr
                             </p>
-                            <p className="text-xs font-semibold text-success">
+                            <p>
+                              {formatCurrency(
+                                sandboxPricing.cpuPerHourUsd,
+                                sandboxPricing.currency,
+                              )}
+                              /vCPU-hr
+                            </p>
+                            <p>
+                              {formatCurrency(
+                                estimatedPricing.breakdown.cpuHourlyRaw,
+                                sandboxPricing.currency,
+                              )}
+                            </p>
+                          </div>
+                          <div className="grid grid-cols-4 gap-2 text-[11px] text-brand-main-100">
+                            <p>Memory</p>
+                            <p>
+                              {formatNumber(memoryUsageDisplay)} {usageUnitLabel}
+                            </p>
+                            <p>
+                              {formatRate(
+                                memoryRateDisplay,
+                                sandboxPricing.currency,
+                                rateDecimals,
+                              )}
+                              {rateUnitLabel}
+                            </p>
+                            <p>
+                              {formatCurrency(
+                                estimatedPricing.breakdown.memoryHourlyRaw,
+                                sandboxPricing.currency,
+                              )}
+                            </p>
+                          </div>
+                          <div className="grid grid-cols-4 gap-2 text-[11px] text-brand-main-100">
+                            <p>Root disk</p>
+                            <p>{formatNumber(estimatedPricing.breakdown.diskGb)} GiB</p>
+                            <p>First {Math.max(0, sandboxPricing.includedDiskGib)} GiB included</p>
+                            <p>{diskBands.length === 0 ? formatCurrency(0, sandboxPricing.currency) : ''}</p>
+                          </div>
+                          {diskBands.map(({ gib, rate }, index) => (
+                            <div key={index} className="grid grid-cols-4 gap-2 text-[11px] text-brand-main-100">
+                              <p>{index ? 'Higher rate' : 'Base rate'}</p>
+                              <p>{formatNumber(gib * (isGiBSecondUnit ? 3600 : 1))} {usageUnitLabel}</p>
+                              <p>
+                                {formatRate(rate / (isGiBSecondUnit ? 3600 : 1), sandboxPricing.currency, rateDecimals)}
+                                {rateUnitLabel}
+                              </p>
+                              <p>{formatCurrency(gib * rate, sandboxPricing.currency)}</p>
+                            </div>
+                          ))}
+                          <div className="grid grid-cols-4 gap-2 text-[11px] text-brand-main-100">
+                            <p>Platform</p>
+                            <p>1 sandbox-hr/hr</p>
+                            <p>
+                              {formatCurrency(
+                                sandboxPricing.platformFeePerHourUsd,
+                                sandboxPricing.currency,
+                              )}
+                              /sandbox-hr
+                            </p>
+                            <p>
+                              {formatCurrency(
+                                estimatedPricing.breakdown.platformHourlyRaw,
+                                sandboxPricing.currency,
+                              )}
+                            </p>
+                          </div>
+                          <div className="grid grid-cols-4 gap-2 border-t border-brand-main-600/40 pt-1.5 text-[11px] font-semibold text-white light:text-brand-main-50">
+                            <p>Total</p>
+                            <p>1 hour</p>
+                            <p>-</p>
+                            <p>
                               {formatCurrency(
                                 estimatedPricing.hourly,
                                 sandboxPricing.currency,
                               )}
                             </p>
                           </div>
-                          <div className="rounded border border-info-border bg-info-surface px-2 py-1.5">
-                            <p className="text-[10px] text-info">24 hours</p>
-                            <p className="text-xs font-semibold text-info">
-                              {formatCurrency(
-                                estimatedPricing.daily,
-                                sandboxPricing.currency,
-                              )}
-                            </p>
-                          </div>
-                          <div className="rounded border border-[var(--es-edge)] bg-[var(--es-hover)] px-2 py-1.5">
-                            <p className="text-[10px] text-brand-main-300">
-                              30 days
-                            </p>
-                            <p className="text-xs font-semibold text-brand-main-50">
-                              {formatCurrency(
-                                estimatedPricing.monthly,
-                                sandboxPricing.currency,
-                              )}
-                            </p>
-                          </div>
                         </div>
                       </div>
-
-                      <div className="space-y-1.5">
-                        <div className="grid grid-cols-4 gap-2 text-[10px] text-brand-main-300">
-                          <p>Component</p>
-                          <p>Usage unit</p>
-                          <p>Rate</p>
-                          <p>Cost / hour</p>
-                        </div>
-                        <div className="grid grid-cols-4 gap-2 text-[11px] text-brand-main-100">
-                          <p>CPU</p>
-                          <p>
-                            {formatNumber(estimatedPricing.breakdown.cpu)}{' '}
-                            vCPU-hr/hr
-                          </p>
-                          <p>
-                            {formatCurrency(
-                              sandboxPricing.cpuPerHourUsd,
-                              sandboxPricing.currency,
-                            )}
-                            /vCPU-hr
-                          </p>
-                          <p>
-                            {formatCurrency(
-                              estimatedPricing.breakdown.cpuHourlyRaw,
-                              sandboxPricing.currency,
-                            )}
-                          </p>
-                        </div>
-                        <div className="grid grid-cols-4 gap-2 text-[11px] text-brand-main-100">
-                          <p>Memory</p>
-                          <p>
-                            {formatNumber(memoryUsageDisplay)} {usageUnitLabel}
-                          </p>
-                          <p>
-                            {formatRate(
-                              memoryRateDisplay,
-                              sandboxPricing.currency,
-                              rateDecimals,
-                            )}
-                            {rateUnitLabel}
-                          </p>
-                          <p>
-                            {formatCurrency(
-                              estimatedPricing.breakdown.memoryHourlyRaw,
-                              sandboxPricing.currency,
-                            )}
-                          </p>
-                        </div>
-                        <div className="grid grid-cols-4 gap-2 text-[11px] text-brand-main-100">
-                          <p>Disk</p>
-                          <p>
-                            {formatNumber(diskUsageDisplay)} {usageUnitLabel}
-                          </p>
-                          <p>
-                            {formatRate(
-                              diskRateDisplay,
-                              sandboxPricing.currency,
-                              rateDecimals,
-                            )}
-                            {rateUnitLabel}
-                          </p>
-                          <p>
-                            {formatCurrency(
-                              estimatedPricing.breakdown.diskHourlyRaw,
-                              sandboxPricing.currency,
-                            )}
-                          </p>
-                        </div>
-                        <div className="grid grid-cols-4 gap-2 text-[11px] text-brand-main-100">
-                          <p>Platform</p>
-                          <p>1 sandbox-hr/hr</p>
-                          <p>
-                            {formatCurrency(
-                              sandboxPricing.platformFeePerHourUsd,
-                              sandboxPricing.currency,
-                            )}
-                            /sandbox-hr
-                          </p>
-                          <p>
-                            {formatCurrency(
-                              estimatedPricing.breakdown.platformHourlyRaw,
-                              sandboxPricing.currency,
-                            )}
-                          </p>
-                        </div>
-                        <div className="grid grid-cols-4 gap-2 border-t border-brand-main-600/40 pt-1.5 text-[11px] font-semibold text-white light:text-brand-main-50">
-                          <p>Total</p>
-                          <p>
-                            {formatNumber(
-                              isGiBSecondUnit
-                                ? estimatedPricing.breakdown
-                                    .memoryGiBSecondsPerHour
-                                : estimatedPricing.breakdown.memoryGb,
-                            )}{' '}
-                            {usageUnitLabel}
-                          </p>
-                          <p>-</p>
-                          <p>
-                            {formatCurrency(
-                              sandboxPricing.currency,
-                            )}
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-                  </CollapsibleContent>
-                </Collapsible>
-              </div>
+                    </CollapsibleContent>
+                  </Collapsible>
+                </div>
+              )}
               {!sandboxPricing.enabled && (
                 <p className="mt-2 text-[11px] text-warning">
                   Internal pricing is currently disabled, so estimates resolve

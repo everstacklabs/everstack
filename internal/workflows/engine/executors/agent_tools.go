@@ -355,6 +355,7 @@ func (a *agentTask) Execute(ctx context.Context, n *engine.GraphNode, parent *en
 		return fail("provide an input for the agent task")
 	}
 	child := engine.NewExecutionContext()
+	defer func() { parent.Usage().Add(child.Usage().Calls()...) }()
 	child.WorkflowID = parent.WorkflowID
 	child.ExecutionID = uuid.NewString()
 	child.CorrelationID = parent.CorrelationID

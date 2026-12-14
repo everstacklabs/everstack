@@ -7,10 +7,38 @@ import (
 
 	"github.com/everstacklabs/everstack/internal/api/internalauth"
 	"github.com/everstacklabs/everstack/internal/evaluations"
+	"github.com/everstacklabs/everstack/internal/inferenceusage"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
 	gatewaypb "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1"
+	"github.com/stretchr/testify/require"
 )
+
+func TestEvaluationReceiptOnlyForSignedTenantAndKeepsIncompletePrice(t *testing.T) {
+	ctx := contextkeys.WithTenantID(t.Context(), "org")
+	h := http.Header{}
+	output := http.Header{}
+	calls := []inferenceusage.Call{{ID: "paid", Source: inferenceusage.SourceSettlement, Model: "actual", Input: 100, USD: .04}, {ID: "unknown", Source: inferenceusage.SourceUnknown, Input: 20}}
+	reportEvaluationUsage(withEvaluationCost(ctx, h, output.Set), calls)
+	require.Empty(t, output)
+	h.Set(internalauth.GatewayIdentityHeader, internalauth.SignGatewayIdentity(internalauth.GatewayIdentity{TenantID: "org", EvaluationProcedure: gatewaypb.GatewayService_ChatCompletion_FullMethodName}))
+	internalauth.SetGatewayTransportHeader(h)
+	reportEvaluationUsage(withEvaluationCost(contextkeys.WithTenantID(ctx, "other"), h, output.Set), calls)
+	require.Empty(t, output)
+	auth := withEvaluationCost(ctx, h, output.Set)
+	reportEvaluationUsage(auth, calls)
+	require.Empty(t, output.Get(evaluations.EstimatedCostHeader))
+	result := evaluations.DecodeInference(output.Get(evaluations.InferenceHeader))
+	require.NotNil(t, result)
+	require.Nil(t, result.EstimatedUsd)
+	require.Equal(t, .04, result.KnownSubtotalUsd)
+	require.EqualValues(t, 120, result.InputTokens)
+	require.Len(t, result.Calls, 2)
+	reportEvaluationUsage(auth, []inferenceusage.Call{{ID: "free", Source: inferenceusage.SourceCache, Input: 10}})
+	cached := evaluations.DecodeInference(output.Get(evaluations.InferenceHeader))
+	require.NotNil(t, cached.EstimatedUsd)
+	require.Zero(t, *cached.EstimatedUsd)
+}
 
 func TestEvaluationCostOnlyForOwnSignedChat(t *testing.T) {
 	ctx := contextkeys.WithTenantID(t.Context(), "org")

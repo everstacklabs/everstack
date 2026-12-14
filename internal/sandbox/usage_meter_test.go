@@ -2,7 +2,7 @@ package sandbox
 
 import (
 	"context"
-	"github.com/everstacklabs/everstack/internal/lib/pgscratch"
+	"maps"
 	"math"
 	"os"
 	"testing"
@@ -10,7 +10,30 @@ import (
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/jmoiron/sqlx"
+
+	"github.com/everstacklabs/everstack/internal/lib/pgscratch"
+	"github.com/everstacklabs/everstack/pkg/plans"
 )
+
+func TestPublishedSandboxPricesMatchGateway(t *testing.T) {
+	config, err := plans.Embedded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	card := config.SandboxComputePricing
+	p := DefaultGlobalSandboxConfig().Pricing
+	if card == nil || card.Currency != p.Currency || card.CPUPerVCPUHour != p.CPUPerHourUSD ||
+		card.MemoryPerGiBHour != p.MemoryGBPerHourUSD || card.DiskPerGiBHour != p.DiskGBPerHourUSD ||
+		card.PlatformPerSandboxHour != p.PlatformFeePerHourUSD || card.IncludedDiskGiB != p.IncludedDiskGiB ||
+		card.DiskTier2ThresholdGiB != p.DiskTier2ThresholdGiB || card.DiskTier2Multiplier != p.DiskTier2Multiplier ||
+		!maps.Equal(card.TierMultipliers, p.TierMultipliers) {
+		t.Fatalf("published prices %+v differ from gateway defaults %+v", card, p)
+	}
+	if math.Abs(card.DiskPerGiBSecond*3600-card.DiskPerGiBHour) > 1e-12 ||
+		math.Abs(card.MemoryPerGiBSecond*3600-card.MemoryPerGiBHour) > 1e-12 {
+		t.Fatal("published hourly and per-second rates disagree")
+	}
+}
 
 func TestComputeSandboxCost(t *testing.T) {
 	cfg := InstanceConfig{
@@ -180,8 +203,8 @@ func TestPinBillingWindowEndKeepsFirstObservedEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pinBillingWindowEnd: %v", err)
 	}
-	if !got.Equal(firstEnd) {
-		t.Fatalf("pinned end = %s, want first observed end %s", got, firstEnd)
+	if !got.End.Equal(firstEnd) {
+		t.Fatalf("pinned end = %s, want first observed end %s", got.End, firstEnd)
 	}
 	if cached := m.instancesBySandbox["sbx-a"].BillingEndedAt; !cached.Equal(firstEnd) {
 		t.Fatalf("cached end = %s, want %s", cached, firstEnd)
@@ -219,7 +242,7 @@ func TestPinBillingWindowEndDoesNotReenterRoutingLock(t *testing.T) {
 	resultCh := make(chan result, 1)
 	go func() {
 		got, pinErr := m.pinBillingWindowEnd(context.Background(), "sbx-a", start, end)
-		resultCh <- result{end: got, err: pinErr}
+		resultCh <- result{end: got.End, err: pinErr}
 	}()
 
 	select {
@@ -250,7 +273,6 @@ func TestTieredDiskCostUSD(t *testing.T) {
 		included = 20.0
 		tier2at  = 50.0
 		tier2mul = 1.25
-		hours    = 1.0
 		gib      = int64(1024) // MB per GiB
 	)
 
@@ -267,7 +289,7 @@ func TestTieredDiskCostUSD(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := tieredDiskCostUSD(tc.diskMB, hours, rate, included, tier2at, tier2mul)
+			got := diskHourlyUSD(tc.diskMB, SandboxPricingConfig{DiskGBPerHourUSD: rate, IncludedDiskGiB: included, DiskTier2ThresholdGiB: tier2at, DiskTier2Multiplier: tier2mul}).InexactFloat64()
 			if math.Abs(got-tc.want) > 1e-12 {
 				t.Fatalf("got %.12f, want %.12f", got, tc.want)
 			}
@@ -276,14 +298,14 @@ func TestTieredDiskCostUSD(t *testing.T) {
 
 	// Defensive: zero allowance + unusable tier-2 config bills every GiB at
 	// the base rate (legacy behavior, never gives storage away).
-	if got, want := tieredDiskCostUSD(4*gib, hours, rate, 0, 0, 0), 4*rate; math.Abs(got-want) > 1e-12 {
+	if got, want := diskHourlyUSD(4*gib, SandboxPricingConfig{DiskGBPerHourUSD: rate}).InexactFloat64(), 4*rate; math.Abs(got-want) > 1e-12 {
 		t.Fatalf("legacy fallback: got %.12f, want %.12f", got, want)
 	}
 	// Zero rate or zero disk → no charge.
-	if got := tieredDiskCostUSD(70*gib, hours, 0, included, tier2at, tier2mul); got != 0 {
+	if got := diskHourlyUSD(70*gib, SandboxPricingConfig{}).InexactFloat64(); got != 0 {
 		t.Fatalf("zero rate: got %v, want 0", got)
 	}
-	if got := tieredDiskCostUSD(0, hours, rate, included, tier2at, tier2mul); got != 0 {
+	if got := diskHourlyUSD(0, SandboxPricingConfig{DiskGBPerHourUSD: rate}).InexactFloat64(); got != 0 {
 		t.Fatalf("zero disk: got %v, want 0", got)
 	}
 }
@@ -370,13 +392,21 @@ func TestComputeSandboxCost_LedgerLiveParity(t *testing.T) {
 
 func TestPGComputeCloseReplaysFirstEndAfterWriteFailure(t *testing.T) {
 	db := pgscratch.New(t, "fleet_billing")
+	pgscratch.MustExec(t, db, `CREATE TABLE sandbox_instances(id text PRIMARY KEY,billing_started_at timestamptz,billing_ended_at timestamptz,tenant_id text,session_id text,backend text,config jsonb); CREATE TABLE runtime_config(tenant_id text,section text,config jsonb);`)
+	for _, migration := range []string{"sandbox_compute_terms_20261214032500", "sandbox_usage_records_20260225150000", "sandbox_usage_network_bytes_20260529001832", "billing_usage_records_20260226223000"} {
+		q, err := os.ReadFile("../database/migrations/sql/postgres/" + migration + "/up.sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		pgscratch.MustExec(t, db, string(q))
+	}
 	start := time.Now().UTC().Truncate(time.Second)
-	if _, err := db.Exec("INSERT INTO sandbox_instances VALUES('sbx',$1,NULL)", start); err != nil {
+	if _, err := db.Exec(`INSERT INTO sandbox_instances VALUES('sbx',$1,NULL,'tenant','session','firecracker-agent','{"cpu_limit":1,"memory_mb":1024}')`, start); err != nil {
 		t.Fatal(err)
 	}
 	m := &SandboxManager{db: db}
 	closeAt := func(seconds int) bool {
-		return m.recordUsageSnapshot(context.Background(), "sbx", "session", "tenant", "firecracker-agent", InstanceConfig{CPULimit: 1, MemoryMB: 1024}, start, start.Add(time.Duration(seconds)*time.Second), EventSandboxError, "vm_not_found", 0, 0)
+		return m.recordUsageSnapshot(context.Background(), "sbx", start, start.Add(time.Duration(seconds)*time.Second), EventSandboxError, "vm_not_found", 0, 0)
 	}
 	pgscratch.MustExec(t, db, "ALTER TABLE billing_usage_records ADD CHECK (false)")
 	if closeAt(17) {
@@ -402,4 +432,26 @@ func TestPGComputeCloseReplaysFirstEndAfterWriteFailure(t *testing.T) {
 	AND (SELECT billing_started_at IS NULL FROM sandbox_instances WHERE id='sbx')`); err != nil || !matched {
 		t.Fatalf("ledger/outbox/window mismatch: %v", err)
 	}
+}
+
+func TestOpeningPricesRespectScaleAliasAndExplicitOverrides(t *testing.T) {
+	m := &SandboxManager{globalConfig: DefaultGlobalSandboxConfig()}
+	m.globalConfig.Pricing.Enabled = true
+	m.SetTenantTierResolver(func(string) string { return "scale" })
+	check := func(want float64) {
+		t.Helper()
+		terms, err := m.currentComputeTerms(context.Background(), "tenant")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := terms.multiplier(); got != want {
+			t.Errorf("compute multiplier=%v, want %v", got, want)
+		}
+		if got := m.EffectiveDiskRateUSD(context.Background(), "tenant"); got != terms.Pricing.DiskGBPerHourUSD*want {
+			t.Errorf("storage rate=%v, want %v", got, terms.Pricing.DiskGBPerHourUSD*want)
+		}
+	}
+	check(0.93)
+	m.globalConfig.Pricing.TierMultipliers["scale"] = 0.85
+	check(0.85)
 }

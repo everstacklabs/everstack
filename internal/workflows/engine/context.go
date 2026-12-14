@@ -5,6 +5,7 @@ import (
 	"time"
 
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
+	"github.com/everstacklabs/everstack/internal/inferenceusage"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 )
 
@@ -34,6 +35,9 @@ type ExecutionContext struct {
 	ResolvedModel    string                 // Model to use (set by router/provider node)
 	ResolvedProvider string                 // Provider name (set by router node)
 	SamplingParams   gw.SamplingParams      // Temperature, top_p, etc.
+
+	// Connected tools use a shallow copy of this context and share one recorder.
+	usage *inferenceusage.Recorder
 
 	// Response (set by provider node)
 	Response *gw.ChatCompletionResponse
@@ -86,6 +90,7 @@ type ExecutionContext struct {
 // NewExecutionContext creates a new execution context with defaults.
 func NewExecutionContext() *ExecutionContext {
 	return &ExecutionContext{
+		usage:              new(inferenceusage.Recorder),
 		Variables:          make(map[string]interface{}),
 		Metadata:           make(map[string]string),
 		NodeTimings:        make(map[string]int64),

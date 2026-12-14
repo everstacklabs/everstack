@@ -99,6 +99,65 @@ data = response.json()
 <Tabs items={["200", "default"]}>
 <Tab value="200">
 
+```json
+{
+  "instance": {
+    "id": "string",
+    "sessionId": "string",
+    "tenantId": "string",
+    "backend": "string",
+    "containerId": "string",
+    "image": "string",
+    "status": "SANDBOX_STATUS_UNSPECIFIED",
+    "createdAt": "2024-01-01T00:00:00Z",
+    "expiresAt": "2024-01-01T00:00:00Z",
+    "destroyReason": "string",
+    "name": "string",
+    "lastUsedAt": "2024-01-01T00:00:00Z",
+    "idleRetentionSecs": 0,
+    "keepWarm": true,
+    "gitRepoUrl": "string",
+    "gitBranch": "string",
+    "gitCommitSha": "string",
+    "lifecycleState": "string",
+    "revivableUntil": "2024-01-01T00:00:00Z",
+    "stoppedAt": "2024-01-01T00:00:00Z",
+    "sshEnabled": true,
+    "persistent": true,
+    "agentId": "string",
+    "shortCode": "string",
+    "agentHealthy": true,
+    "autoArchiveAfterDays": 0,
+    "autoDeleteAfterDays": 0,
+    "archivedAt": "2024-01-01T00:00:00Z",
+    "snapshotId": "string",
+    "state": "string",
+    "desiredState": "string",
+    "errorReason": "string",
+    "autoStopInterval": 0,
+    "autoArchiveInterval": 0,
+    "autoDeleteInterval": 0,
+    "billingStartedAt": "2024-01-01T00:00:00Z",
+    "currentComputeSeconds": "string",
+    "currentComputeCostUsd": 0,
+    "billingEndedAt": "2024-01-01T00:00:00Z",
+    "autoStopConfigured": true,
+    "runtimeState": "string",
+    "lastComputeCostUsd": 0,
+    "continuity": {
+      "scope": "string",
+      "saveState": "string",
+      "lastVerifiedAt": "2024-01-01T00:00:00Z",
+      "savedBytes": "string",
+      "limitBytes": "string",
+      "stopReason": "string",
+      "durableStorage": true
+    },
+    "resizeRevision": "string",
+    "currentComputeUnavailable": true
+  }
+}
+```
 
 </Tab>
 <Tab value="default">

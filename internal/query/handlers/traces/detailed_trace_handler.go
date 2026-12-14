@@ -9,6 +9,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
+	"github.com/everstacklabs/everstack/internal/telemetry/modelusage"
 )
 
 // DetailedTraceHandler provides detailed trace export functionality
@@ -114,10 +115,12 @@ type BusinessMetrics struct {
 
 // DetailedTraceSummary contains summary information for the trace
 type DetailedTraceSummary struct {
-	TotalSpans      int     `json:"total_spans"`
-	TotalDurationMs float64 `json:"total_duration_ms"`
-	TotalCostUSD    float64 `json:"total_cost_usd,omitempty"`
-	CacheHitRate    float64 `json:"cache_hit_rate,omitempty"`
+	TotalSpans        int     `json:"total_spans"`
+	TotalDurationMs   float64 `json:"total_duration_ms"`
+	TotalCostUSD      float64 `json:"total_cost_usd"`
+	PricedSpanCount   uint32  `json:"priced_span_count"`
+	UnpricedSpanCount uint32  `json:"unpriced_span_count"`
+	CacheHitRate      float64 `json:"cache_hit_rate,omitempty"`
 }
 
 // Handle executes the detailed trace query
@@ -338,7 +341,7 @@ func (h *DetailedTraceHandler) calculateSummary(spans []DetailedSpan) DetailedTr
 	}
 
 	var maxDuration int64
-	var totalCost float64
+	calls := make([]modelusage.Span, 0, len(spans))
 	cacheHits := 0
 
 	for _, span := range spans {
@@ -346,17 +349,7 @@ func (h *DetailedTraceHandler) calculateSummary(spans []DetailedSpan) DetailedTr
 			maxDuration = span.Duration
 		}
 
-		// Use new detailed cost attributes
-		if cost, ok := span.SpanAttributes["cost.estimated_usd"]; ok {
-			var costVal float64
-			fmt.Sscanf(cost, "%f", &costVal)
-			totalCost += costVal
-		} else if cost, ok := span.SpanAttributes["llm.cost.total"]; ok {
-			// Fallback to legacy attribute for backward compatibility
-			var costVal float64
-			fmt.Sscanf(cost, "%f", &costVal)
-			totalCost += costVal
-		}
+		calls = append(calls, modelusage.Span{ID: span.SpanID, Parent: span.ParentSpanID, Name: span.SpanName, Attrs: span.SpanAttributes})
 
 		if cacheHit, ok := span.SpanAttributes["cache.hit"]; ok && cacheHit == "true" {
 			cacheHits++
@@ -364,7 +357,9 @@ func (h *DetailedTraceHandler) calculateSummary(spans []DetailedSpan) DetailedTr
 	}
 
 	summary.TotalDurationMs = float64(maxDuration) / 1_000_000
-	summary.TotalCostUSD = totalCost
+	u := modelusage.Attribute(calls)
+	summary.TotalCostUSD = u.USD
+	summary.PricedSpanCount, summary.UnpricedSpanCount = u.Priced, u.Unpriced
 
 	if len(spans) > 0 {
 		summary.CacheHitRate = float64(cacheHits) / float64(len(spans))

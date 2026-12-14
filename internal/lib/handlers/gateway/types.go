@@ -108,21 +108,25 @@ type SamplingParams struct {
 // inclusive PromptTokens. Surfaces that care about *billable cost*
 // read the buckets and apply per-bucket pricing.
 type TokenDetails struct {
-	CachedTokens     int `json:"cached_tokens,omitempty"`      // CacheReadTokens + CacheWriteTokens (legacy aggregate; kept for back-compat)
-	CacheReadTokens  int `json:"cache_read_tokens,omitempty"`  // Cache hits — re-using a prior request's cached prefix
-	CacheWriteTokens int `json:"cache_write_tokens,omitempty"` // Cache writes — tokens written into the provider cache this call
-	ReasoningTokens  int `json:"reasoning_tokens,omitempty"`   // o1/o3 reasoning models
-	AudioTokens      int `json:"audio_tokens,omitempty"`       // Multimodal audio input/output
-	TextTokens       int `json:"text_tokens,omitempty"`        // Text tokens (when separated from audio); not used for cache split
-	ImageTokens      int `json:"image_tokens,omitempty"`       // Vision model image tokens
+	CachedTokens       int `json:"cached_tokens,omitempty"`         // CacheReadTokens + CacheWriteTokens (legacy aggregate; kept for back-compat)
+	CacheReadTokens    int `json:"cache_read_tokens,omitempty"`     // Cache hits — re-using a prior request's cached prefix
+	CacheWriteTokens   int `json:"cache_write_tokens,omitempty"`    // Cache writes — tokens written into the provider cache this call
+	CacheWrite1hTokens int `json:"cache_write_1h_tokens,omitempty"` // Subset of CacheWriteTokens with a one-hour lifetime
+	ReasoningTokens    int `json:"reasoning_tokens,omitempty"`      // o1/o3 reasoning models
+	AudioTokens        int `json:"audio_tokens,omitempty"`          // Multimodal audio input/output
+	TextTokens         int `json:"text_tokens,omitempty"`           // Text tokens (when separated from audio); not used for cache split
+	ImageTokens        int `json:"image_tokens,omitempty"`          // Vision model image tokens
 }
 
 // Usage describes token usage for a request.
 type Usage struct {
-	PromptTokens     int    `json:"prompt_tokens"`
-	CompletionTokens int    `json:"completion_tokens"`
-	TotalTokens      int    `json:"total_tokens"`
-	KeySource        string `json:"-"`
+	InvalidTokenCounts bool   `json:"-"` // Invalid embedding counters are never replaced with a chargeable estimate.
+	Estimated          bool   `json:"-"` // Local character-based estimate when the provider omitted usage.
+	Provider           string `json:"-"` // Actual route, kept off the public and cached wire shapes.
+	PromptTokens       int    `json:"prompt_tokens"`
+	CompletionTokens   int    `json:"completion_tokens"`
+	TotalTokens        int    `json:"total_tokens"`
+	KeySource          string `json:"-"`
 	// Detailed breakdown (optional, provider-specific)
 	PromptDetails     *TokenDetails `json:"prompt_tokens_details,omitempty"`
 	CompletionDetails *TokenDetails `json:"completion_tokens_details,omitempty"`
@@ -141,7 +145,7 @@ func (u *Usage) CacheReadCount() int {
 	// Prefer explicit buckets whenever either one is present. Falling back to
 	// the aggregate for a write-only request would incorrectly price every
 	// cache write as a cache read.
-	if u.PromptDetails.CacheReadTokens > 0 || u.PromptDetails.CacheWriteTokens > 0 {
+	if u.PromptDetails.CacheReadTokens != 0 || u.PromptDetails.CacheWriteTokens != 0 {
 		return u.PromptDetails.CacheReadTokens
 	}
 	return u.PromptDetails.CachedTokens
@@ -156,6 +160,14 @@ func (u *Usage) CacheWriteCount() int {
 		return 0
 	}
 	return u.PromptDetails.CacheWriteTokens
+}
+
+// CacheWrite1hCount reports the one-hour subset of CacheWriteCount.
+func (u *Usage) CacheWrite1hCount() int {
+	if u == nil || u.PromptDetails == nil {
+		return 0
+	}
+	return u.PromptDetails.CacheWrite1hTokens
 }
 
 // Choice represents a single non-streaming choice from the model.
@@ -786,12 +798,13 @@ type ResponseUsage struct {
 
 // ResponseUsageDetails represents detailed token breakdown.
 type ResponseUsageDetails struct {
-	CachedTokens     int `json:"cached_tokens,omitempty"`
-	CacheWriteTokens int `json:"cache_write_tokens,omitempty"`
-	TextTokens       int `json:"text_tokens,omitempty"`
-	AudioTokens      int `json:"audio_tokens,omitempty"`
-	ImageTokens      int `json:"image_tokens,omitempty"`
-	ReasoningTokens  int `json:"reasoning_tokens,omitempty"`
+	CacheWrite1hTokens int `json:"cache_write_1h_tokens,omitempty"` // Included in CacheWriteTokens
+	CachedTokens       int `json:"cached_tokens,omitempty"`
+	CacheWriteTokens   int `json:"cache_write_tokens,omitempty"`
+	TextTokens         int `json:"text_tokens,omitempty"`
+	AudioTokens        int `json:"audio_tokens,omitempty"`
+	ImageTokens        int `json:"image_tokens,omitempty"`
+	ReasoningTokens    int `json:"reasoning_tokens,omitempty"`
 }
 
 // CacheReadCount reports the Responses API cached-input bucket.
@@ -810,6 +823,14 @@ func (u *ResponseUsage) CacheWriteCount() int {
 	return u.InputTokensDetails.CacheWriteTokens
 }
 
+// CacheWrite1hCount reports the one-hour subset of the Responses write bucket.
+func (u *ResponseUsage) CacheWrite1hCount() int {
+	if u == nil || u.InputTokensDetails == nil {
+		return 0
+	}
+	return u.InputTokensDetails.CacheWrite1hTokens
+}
+
 // IncompleteDetails represents why a response is incomplete.
 type IncompleteDetails struct {
 	Reason string `json:"reason"`
@@ -823,6 +844,7 @@ type ResponseError struct {
 
 // CreateResponseResponse represents the Responses API response.
 type CreateResponseResponse struct {
+	Provider           string               `json:"-"` // Kept in private cache metadata, never in client response bytes.
 	ID                 string               `json:"id"`
 	Object             string               `json:"object"`
 	CreatedAt          int64                `json:"created_at"`

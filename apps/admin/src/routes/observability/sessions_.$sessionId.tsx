@@ -1,4 +1,5 @@
 import { TriangleAlert, SearchX } from 'lucide-react'
+import { formatTracePrice, sessionTokenCount } from '@/utils/trace-price'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { useTraceSession } from '@/hooks/observability/use-sessions'
 import { SkelLine } from '@everstack/ui/rows'
@@ -60,7 +61,7 @@ function SessionDetailPage() {
         )
     }
 
-    const totalTokens = Number(session?.totalInputTokens ?? 0) + Number(session?.totalOutputTokens ?? 0)
+    const totalTokens = sessionTokenCount(session)
     const errorCount = session?.errorCount ?? 0
 
     return (
@@ -76,7 +77,7 @@ function SessionDetailPage() {
                             { label: 'Traces', value: (session?.traceCount ?? 0).toLocaleString() },
                             { label: 'Duration', value: formatDuration(Number(session?.totalDurationNs ?? 0)) },
                             { label: 'Total tokens', value: totalTokens.toLocaleString() },
-                            { label: 'Total cost', value: `$${session?.totalCost?.toFixed(4) ?? '0.0000'}` },
+                            { label: 'Estimated cost', value: formatTracePrice(session) },
                             { label: 'Errors', value: errorCount.toLocaleString(), tone: errorCount > 0 ? 'danger' : undefined },
                         ]}
                     />

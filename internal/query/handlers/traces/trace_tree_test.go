@@ -8,6 +8,35 @@ import (
 	"github.com/everstacklabs/everstack/internal/query"
 )
 
+func TestTraceTreeKeepsThePricedReplayAndItsChildren(t *testing.T) {
+	for _, pricedFirst := range []bool{false, true} {
+		spans := []query.SpanReadModel{
+			{SpanID: "call", SpanName: "provider.x", SpanAttributes: map[string]string{"llm.tokens.input": "10", "private": "omit"}},
+			{SpanID: "call", SpanName: "provider.x", SpanAttributes: map[string]string{"cost_usd": "0.03", "gen_ai.usage.output_tokens": "0"}},
+			{SpanID: "leaf", ParentSpanID: "call", SpanName: "network"},
+		}
+		if pricedFirst {
+			spans[0], spans[1] = spans[1], spans[0]
+		}
+		u := AttributeSpans(spans)
+		if again := AttributeSpans(spans); again != u {
+			t.Errorf("re-reading the same span changed totals: %+v vs %+v", u, again)
+		}
+		if u.Tokens != 10 || u.USD != 0.03 || u.Priced != 1 || u.Unpriced != 0 {
+			t.Errorf("complementary replay lost price or tokens: %+v", u)
+		}
+		root := buildTraceTree(spans)
+		if root.Span.SpanID != "call" || len(root.Children) != 1 || root.Children[0].Span.SpanID != "leaf" {
+			t.Errorf("duplicate in tree: root=%q children=%d", root.Span.SpanID, len(root.Children))
+			continue
+		}
+		a := root.Span.SpanAttributes
+		if a["cost.included"] != "true" || a["llm.tokens.input"] != "10" || a["gen_ai.usage.output_tokens"] != "" || a["private"] != "" {
+			t.Errorf("unexpected attributed fields: %v", a)
+		}
+	}
+}
+
 func TestTraceTreeRetainsDisconnectedSubtrees(t *testing.T) {
 	for _, noRoot := range []bool{false, true} {
 		t.Run(map[bool]string{false: "with root", true: "no root"}[noRoot], func(t *testing.T) {

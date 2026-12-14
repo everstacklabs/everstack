@@ -19,12 +19,12 @@ import (
 
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
 	"github.com/everstacklabs/everstack/internal/evaluations"
+	"github.com/everstacklabs/everstack/internal/inferenceusage"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/memory"
 	"github.com/everstacklabs/everstack/internal/retention"
 	"github.com/everstacklabs/everstack/internal/sandbox"
-	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
 	"github.com/everstacklabs/everstack/internal/telemetry/scores"
 )
 
@@ -644,23 +644,23 @@ func (r *Runner) processItem(ctx context.Context, run evalRunRow, item pendingIt
 		return errEvalRunLeaseLost
 	}
 
-	var output any
-	var latencyMs int64
 	var errMsg string
-	tokenUsage := map[string]any{}
 	scores := map[string]any{}
 	status := "completed"
 	if run.EvalTargetType != "model" {
 		return invalidEvaluation("unsupported target")
 	}
-	var correlationID string
-	var cost float64
-	output, tokenUsage, latencyMs, correlationID, cost, err = r.runModelEval(ctx, run, item)
+	result, err := r.runModelEval(ctx, run, item)
+	answer := result.inference()
+	output := evaluations.CompletionMessage(result.data)
+	var grading gradingUsage
 	if err != nil {
 		status, errMsg = "failed", err.Error()
 	} else if output == nil {
 		status, errMsg = "failed", "The model did not return a message."
 	} else if len(run.Scorers) > 0 {
+		ctx, finish := grading.scope(ctx)
+		defer finish()
 		in := ScoreInput{Input: parseJSONBytesNoErr(item.Input), Output: output, ExpectedOutput: parseJSONBytesNoErr(item.ExpectedOutput), Metadata: parseJSONBytesNoErr(item.Metadata)}
 		if r.retriever != nil {
 			if cfg := parseRetrievalConfig(run.EvalConfig); cfg.Enabled {
@@ -682,15 +682,19 @@ func (r *Runner) processItem(ctx context.Context, run evalRunRow, item pendingIt
 	}
 
 	outputJSON, _ := json.Marshal(output)
-	tokenJSON, _ := json.Marshal(tokenUsage)
+	grading.add(inferenceusage.Receipt(grading.local.Calls()))
+	tokenJSON, err := itemUsage(result.data, answer, grading.total)
+	if err != nil {
+		return fmt.Errorf("encode evaluation usage: %w", err)
+	}
 	scoresJSON, _ := json.Marshal(scores)
 
 	return r.writeItemResult(ctx, run, item.ID, leaseEpoch, evalItemResult{
 		status:        status,
 		outputJSON:    outputJSON,
-		correlationID: correlationID,
-		latencyMs:     latencyMs,
-		cost:          cost,
+		correlationID: result.correlationID,
+		latencyMs:     result.latencyMS,
+		cost:          answer.GetEstimatedUsd(),
 		tokenJSON:     tokenJSON,
 		errMsg:        errMsg,
 		scoresJSON:    scoresJSON,
@@ -751,10 +755,10 @@ func (r *Runner) writeItemResult(ctx context.Context, run evalRunRow, itemID str
 	return nil
 }
 
-func (r *Runner) runModelEval(ctx context.Context, run evalRunRow, item pendingItemRow) (interface{}, map[string]interface{}, int64, string, float64, error) {
+func (r *Runner) runModelEval(ctx context.Context, run evalRunRow, item pendingItemRow) (gatewayResult, error) {
 	input, err := parseJSONBytes(item.Input)
 	if err != nil {
-		return nil, nil, 0, "", 0, fmt.Errorf("failed to parse input: %w", err)
+		return gatewayResult{}, fmt.Errorf("failed to parse input: %w", err)
 	}
 
 	model := run.EvalTargetID
@@ -775,7 +779,7 @@ func (r *Runner) runModelEval(ctx context.Context, run evalRunRow, item pendingI
 		}
 	}
 	if model == "" {
-		return nil, nil, 0, "", 0, fmt.Errorf("model target not specified")
+		return gatewayResult{}, fmt.Errorf("model target not specified")
 	}
 
 	cfg := parseEvalConfig(run.EvalConfig)
@@ -800,7 +804,7 @@ func (r *Runner) runModelEval(ctx context.Context, run evalRunRow, item pendingI
 		reqPayload = buildChatRequest(input, model)
 	}
 	if reqPayload == nil {
-		return nil, nil, 0, "", 0, fmt.Errorf("unable to build chat request from dataset input")
+		return gatewayResult{}, fmt.Errorf("unable to build chat request from dataset input")
 	}
 
 	// Ensure non-streaming so we get a single JSON response
@@ -811,16 +815,7 @@ func (r *Runner) runModelEval(ctx context.Context, run evalRunRow, item pendingI
 	}
 
 	// Every run on this dataset shares one session in Observability.
-	result, err := callGateway(ctx, run.TenantID, run.DatasetID, reqPayload, 90*time.Second)
-	if err != nil {
-		return nil, nil, result.latencyMS, result.correlationID, 0, err
-	}
-	cost := result.estimatedUSD
-	if cost == 0 {
-		// Remote gateways and older servers may only report token counts.
-		cost = responseCost(result.data, metrics.CalculateCostWithCacheTokens)
-	}
-	return evaluations.CompletionMessage(result.data), extractTokenUsage(result.data), result.latencyMS, result.correlationID, cost, nil
+	return callGateway(ctx, run.TenantID, run.DatasetID, reqPayload, 90*time.Second)
 }
 
 func buildChatRequest(input interface{}, model string) map[string]interface{} {

@@ -29,7 +29,7 @@ func TestRedisVectorStoreStoreSetsKeyExpiry(t *testing.T) {
 	key := "cache:semantic:tenant-a:" + partition + ":q"
 	t.Cleanup(func() { rc.Del(ctx, key) })
 
-	if err := vs.Store(ctx, key, []float32{0.1, 0.2}, &CachedResponse{Response: []byte("r")}, partition); err != nil {
+	if err := vs.Store(ctx, key, []float32{0.1, 0.2}, &CachedResponse{Response: []byte("r"), Provider: "served"}, partition); err != nil {
 		t.Fatal(err)
 	}
 	ttl, err := rc.TTL(ctx, key).Result()
@@ -39,7 +39,18 @@ func TestRedisVectorStoreStoreSetsKeyExpiry(t *testing.T) {
 	if ttl <= 0 || ttl > 90*time.Second {
 		t.Fatalf("vector entry has no bounded expiry: TTL=%v", ttl)
 	}
+	if got, _ := rc.HGet(ctx, key, "served_provider").Result(); got != "served" {
+		t.Fatalf("missing served provider: %q", got)
+	}
 	if got, _ := rc.HGet(ctx, key, "tenant_id").Result(); got != partition {
 		t.Fatalf("stored partition tag %q, want %q", got, partition)
+	}
+}
+
+func TestSemanticAttributionRetainedAcrossRedisSearch(t *testing.T) {
+	vs := new(RedisVectorStore)
+	results, err := vs.parseSearchResults([]any{int64(2), "known", []any{"score", "0.05", "response", "{}", "served_provider", "actual"}, "legacy", []any{"score", "0.05", "response", "{}"}}, .8)
+	if err != nil || len(results) != 2 || results[0].Response.Provider != "actual" || results[1].Response.Provider != "" {
+		t.Fatalf("results: %+v, err: %v", results, err)
 	}
 }

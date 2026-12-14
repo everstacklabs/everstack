@@ -1,4 +1,4 @@
-import type { Span } from "@everstack/proto/everstack/traces/v1/traces_pb"
+import type { Span, Trace } from "@everstack/proto/everstack/traces/v1/traces_pb"
 import { getAttr } from "./traces-common"
 
 /**
@@ -9,9 +9,9 @@ import { getAttr } from "./traces-common"
 export const PROVIDER_ATTR_KEYS = [
     'llm.provider',
     'gen_ai.provider.name', // OTel GenAI canonical (supersedes gen_ai.system)
-    'gen_ai.system',
-    'provider',
     'model.provider', // gateway model-resolution span
+    'provider',
+    'gen_ai.system', // May describe a compatibility protocol rather than the provider.
     'llm.system', // read by cost enrichment (internal/api/http/otlp/cost_enrichment.go)
 ] as const
 
@@ -45,19 +45,27 @@ export function normalizeProviderId(provider: string): string {
 
 /** Model attribute keys in read-side coalesce order (`modelAttrs` in semconv.go). */
 export const MODEL_ATTR_KEYS = [
-    'llm.model',
     'gen_ai.response.model',
-    'gen_ai.request.model',
-    'llm.model_name',
     'llm.response.model',
+    'model.served',
+    'model.resolved',
+    'llm.model',
+    'llm.model_name',
+    'gen_ai.request.model',
     'llm.request.model',
     'model', // coding agents' bare key
 ] as const
 
+// The generation identity is taken from the attempt that answered. The
+// gateway fields also cover requests with no recorded generation.
+export function traceModelName(row: Pick<Trace, 'llmModel' | 'servedModel' | 'requestedModel'>) {
+    return row.llmModel || row.servedModel || row.requestedModel || ''
+}
+
 // Get provider name from span
 export function getProviderName(span: Span): string | undefined {
     for (const key of PROVIDER_ATTR_KEYS) {
-        const value = getAttr(span, key)
+        const value = String(getAttr(span, key) ?? '').trim()
         if (value) return normalizeProviderId(value)
     }
 
@@ -72,7 +80,7 @@ export function getProviderName(span: Span): string | undefined {
 /** The model a span ran on, from the first model key it carries. */
 export function getSpanModelName(span: Span): string | undefined {
     for (const key of MODEL_ATTR_KEYS) {
-        const value = getAttr(span, key)
+        const value = String(getAttr(span, key) ?? '').trim()
         if (value) return value
     }
     return undefined

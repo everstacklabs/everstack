@@ -25,6 +25,12 @@ func TestResolveOwnedSandboxFallsBackWhenMemoryTenantIsUnknown(t *testing.T) {
 		"sess-a": {ID: "sbx-a", Config: sandbox.InstanceConfig{SessionID: "sess-a"}},
 	})
 
+	query := regexp.QuoteMeta(`
+		SELECT id, instance_id, container_id, backend, status, lifecycle_state, created_at, billing_started_at, billing_ended_at, billing_terms, name, agent_id, persistent, config, image, agent_target
+		FROM sandbox_instances
+		WHERE session_id = $1
+		ORDER BY created_at DESC
+		LIMIT 1`)
 	mock.ExpectQuery(query).WithArgs("sess-a").WillReturnRows(sqlmock.NewRows([]string{
 		"id", "instance_id", "container_id", "backend", "status", "lifecycle_state", "created_at",
 		"billing_started_at", "billing_ended_at", "name", "agent_id", "persistent", "config", "image", "agent_target",

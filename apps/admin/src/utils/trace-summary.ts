@@ -1,8 +1,9 @@
-import { canonicalSpanStatus } from '@/utils/span-status'
+import { canonicalSpanStatus, isSpanError } from '@/utils/span-status'
 import type { Span } from '@everstack/proto/everstack/traces/v1/traces_pb'
 import { getAttr } from './traces-common'
-import { getProviderName, getSpanModelName } from './extract-provider-name'
-import { getSpanCostUSD, getSpanTokens, isGenerationSpan } from './span-metrics'
+import { getProviderName, getSpanModelName, PROVIDER_ATTR_KEYS } from './extract-provider-name'
+import { traceCostJson, traceTokenSpans } from './trace-cost'
+import { getSpanTokens, isGenerationSpan } from './span-metrics'
 
 // A trace's token/cost-bearing spans are its LLM generations, whatever SDK
 // produced them (gateway provider.* spans, OTel GenAI, or coding agents like
@@ -20,6 +21,8 @@ export interface TraceSummaryMetrics {
   outputTokens: number
   totalTokens: number
   totalCost: number
+  pricedSpans: number
+  unpricedSpans: number
   latency: number
 }
 
@@ -34,38 +37,33 @@ export interface TraceSummary {
   correlationId?: string
 }
 
-/**
- * Find the primary provider span (deepest provider.* span) for user-facing display
- * This is typically the actual LLM API call (e.g., provider.openai.chat)
- */
+// Match the trace query's (Timestamp, SpanId) ordering. Export batches and
+// span trees can arrive out of order, including a failed attempt after success.
+function latest(spans: Span[]) {
+  return spans.reduce<Span | undefined>((best, span) => {
+    if (!best) return span
+    const seconds = span.timestamp?.seconds ?? 0n
+    const prior = best.timestamp?.seconds ?? 0n
+    if (seconds !== prior) return seconds > prior ? span : best
+    const nanos = span.timestamp?.nanos ?? 0
+    const before = best.timestamp?.nanos ?? 0
+    if (nanos !== before) return nanos > before ? span : best
+    return span.spanId > best.spanId ? span : best
+  }, undefined)
+}
+
 export function findPrimaryProviderSpan(spans: Span[]): Span | undefined {
-  // Filter to provider spans only
-  const providerSpans = spans.filter(isProviderSpan)
-
-  if (providerSpans.length === 0) {
-    // Fallback: when no provider span exists (provider hang, sampler
-    // dropped it, tracing config missing), the agent turn span carries
-    // the same llm.response.* / llm.tokens.* / llm.cost.* attributes —
-    // see internal/agents/runtime/loop.go where they're mirrored.
-    const turnSpans = spans.filter(isAgentTurnSpan)
-    if (turnSpans.length > 0) {
-      return turnSpans[turnSpans.length - 1]
-    }
-
-    // Otherwise fall back to root span
-    return spans.find(
-      (s) => !s.parentSpanId || !spans.find((p) => p.spanId === s.parentSpanId),
-    )
-  }
-
-  // Find the deepest provider span (one with no provider children)
-  const deepestProviderSpan = providerSpans.find((span) => {
-    const children = spans.filter((s) => s.parentSpanId === span.spanId)
-    const hasProviderChildren = children.some(isProviderSpan)
-    return !hasProviderChildren
-  })
-
-  return deepestProviderSpan || providerSpans[0]
+  const generations = spans.filter(isProviderSpan)
+  const identified = generations.filter(
+    (s) => getSpanModelName(s) || PROVIDER_ATTR_KEYS.some((k) => String(getAttr(s, k) ?? '').trim()),
+  )
+  const candidates = identified.length ? identified : generations
+  return (
+    latest(candidates.filter((s) => !isSpanError(s.statusCode))) ??
+    latest(candidates) ??
+    latest(spans.filter(isAgentTurnSpan)) ??
+    spans.find((s) => !s.parentSpanId || !spans.some((p) => p.spanId === s.parentSpanId))
+  )
 }
 
 /**
@@ -75,19 +73,10 @@ export function aggregateTraceMetrics(spans: Span[]): TraceSummaryMetrics {
   let inputTokens = 0
   let outputTokens = 0
   let totalTokens = 0
-  let totalCost = 0
+  const { totalCost, rows, unpricedSpanIds } = traceCostJson(spans)
   let maxEndTime = BigInt(0)
   let minStartTime = BigInt(Number.MAX_SAFE_INTEGER)
-  // Prefer provider spans for token/cost aggregation. When none are
-  // present (provider hang, sampler drop, tracing config missing), fall
-  // back to agent turn spans which now mirror the same llm.tokens.* /
-  // llm.cost.* attributes (see loop.go). Never combine the two — agent
-  // turn spans are parents of provider spans and the values would
-  // double-count.
-  let tokenSpans = spans.filter(isProviderSpan)
-  if (tokenSpans.length === 0) {
-    tokenSpans = spans.filter(isAgentTurnSpan)
-  }
+  const tokenSpans = traceTokenSpans(spans)
 
   for (const span of tokenSpans) {
     // Coalesce token/cost across vocabularies (gateway, OTel GenAI, coding
@@ -97,7 +86,6 @@ export function aggregateTraceMetrics(spans: Span[]): TraceSummaryMetrics {
     inputTokens += t.input
     outputTokens += t.output
     totalTokens += t.total
-    totalCost += getSpanCostUSD(span)
   }
 
   for (const span of spans) {
@@ -132,6 +120,8 @@ export function aggregateTraceMetrics(spans: Span[]): TraceSummaryMetrics {
     outputTokens,
     totalTokens: totalTokens > 0 ? totalTokens : inputTokens + outputTokens,
     totalCost,
+    pricedSpans: rows.length,
+    unpricedSpans: unpricedSpanIds.length,
     latency,
   }
 }
@@ -149,15 +139,7 @@ export function extractTraceSummary(spans: Span[]): TraceSummary | null {
 
   // Extract provider and model info from primary span
   const provider = getProviderName(primarySpan) || 'unknown'
-  const model =
-    getAttr(primarySpan, 'llm.response.model') ||
-    getAttr(primarySpan, 'llm.request.model') ||
-    getAttr(primarySpan, 'model.resolved') ||
-    getAttr(primarySpan, 'gen_ai.request.model') ||
-    getAttr(primarySpan, 'gen_ai.response.model') ||
-    getAttr(primarySpan, 'model') || // coding-agent (Claude Code) bare key
-    getSpanModelName(primarySpan) ||
-    'unknown'
+  const model = getSpanModelName(primarySpan) || 'unknown'
 
   // Extract status
   const status = canonicalSpanStatus(primarySpan.statusCode)
@@ -221,13 +203,7 @@ export function extractTraceSummary(spans: Span[]): TraceSummary | null {
     status,
     latency: metrics.latency,
     cost: metrics.totalCost,
-    tokens: {
-      inputTokens: metrics.inputTokens,
-      outputTokens: metrics.outputTokens,
-      totalTokens: metrics.totalTokens,
-      totalCost: metrics.totalCost,
-      latency: metrics.latency,
-    },
+    tokens: metrics,
     output,
     correlationId,
   }

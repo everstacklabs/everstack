@@ -16,15 +16,21 @@ import (
 	"github.com/lib/pq"
 )
 
-// Initial capacity is explicitly assigned to one instance. There is no
-// implicit free quota or fallback to the gateway's own databases.
+// Exactly one scope must be configured. A missing canary never opts the
+// deployment into serving all managed instances.
 type Manager struct {
 	DB                *sqlx.DB
 	Cipher            *encryption.CredentialCipher
 	Driver            Driver
 	Tenant            string
+	AllInstances      bool
+	PoolLimit         int
 	Limit, StorageGiB int
-	Authorize         func(context.Context, string, Action) bool
+	// HasStorage checks physical capacity after accounting for outstanding
+	// reservations, including any that have not yet received a claim. Static
+	// pools cannot reuse released disks until they have been reprovisioned.
+	HasStorage func(context.Context, map[string]string) (bool, error)
+	Authorize  func(context.Context, string, Action) bool
 	// CheckAccess returns false,nil for an authoritative suspension. An
 	// error stops traffic but must never destroy or suspend a workload.
 	CheckAccess func(context.Context, string) (bool, error)
@@ -45,6 +51,7 @@ var (
 	ErrInvalid     = errors.New("choose postgres or redis and a lowercase name of 2–48 letters, digits or hyphens starting with a letter and ending with a letter or digit")
 	ErrConflict    = errors.New("a service with this name already exists")
 	ErrCapacity    = errors.New("database capacity reached, including services in the restore window")
+	ErrPoolFull    = errors.New("no database storage is currently available in this region")
 	ErrNotFound    = errors.New("database service not found")
 	ErrLinked      = errors.New("detach this service from all saved and live deployments first")
 	ErrConfirm     = errors.New("type the service name to confirm deletion")
@@ -64,9 +71,19 @@ type Info struct {
 	PurgeAfter *time.Time     `db:"purge_after" json:"purge_after,omitempty"`
 }
 
+func (m *Manager) Configured() bool {
+	if m == nil || m.Limit < 1 || m.Limit > 16 || m.DB == nil || m.Cipher == nil ||
+		m.Driver == nil || m.CheckAccess == nil || m.Authorize == nil {
+		return false
+	}
+	if m.AllInstances {
+		return m.Tenant == "" && m.PoolLimit >= m.Limit && m.PoolLimit <= 16
+	}
+	return m.Tenant != "" && m.PoolLimit == 0
+}
+
 func (m *Manager) Enabled(tenant string) bool {
-	return m != nil && tenant != "" && tenant == m.Tenant && m.Limit > 0 && m.Limit <= 16 &&
-		m.DB != nil && m.Cipher != nil && m.Driver != nil && m.CheckAccess != nil && m.Authorize != nil
+	return m.Configured() && tenant != "" && (m.AllInstances || tenant == m.Tenant)
 }
 
 func (m *Manager) Can(ctx context.Context, tenant string, action Action) bool {
@@ -94,6 +111,49 @@ func (m *Manager) List(ctx context.Context, tenant string) ([]Info, error) {
 	out := []Info{}
 	err := m.DB.SelectContext(ctx, &out, projection+` ORDER BY d.created_at,d.id`, tenant)
 	return out, err
+}
+
+// PoolStatus is advisory. A storage lookup failure must not disable linking,
+// restore or retirement. Create always checks again under the pool lock.
+func (m *Manager) PoolStatus(ctx context.Context, tenant string) string {
+	if !m.Can(ctx, tenant, Provision) || !m.AllInstances {
+		return ""
+	}
+	full, err := m.poolFull(ctx, m.DB)
+	if err != nil {
+		return "unavailable"
+	}
+	if full {
+		return "full"
+	}
+	return ""
+}
+
+// A regional limit caps the whole pool, independent of per-instance quotas.
+// The catalog exposes only a full indicator, never a list of other tenants.
+func (m *Manager) poolFull(ctx context.Context, db sqlx.QueryerContext) (bool, error) {
+	if !m.AllInstances {
+		return false, nil
+	}
+	var claims []struct {
+		ID  string
+		UID string `db:"volume_uid"`
+	}
+	if err := sqlx.SelectContext(ctx, db, &claims, `SELECT id, volume_uid FROM sandbox_app_services`); err != nil {
+		return false, err
+	}
+	if len(claims) >= m.PoolLimit {
+		return true, nil
+	}
+	if m.HasStorage == nil {
+		return false, ErrUnavailable
+	}
+	reserved := make(map[string]string, len(claims))
+	for _, c := range claims {
+		reserved[c.ID] = c.UID
+	}
+	ok, err := m.HasStorage(ctx, reserved)
+	return !ok, err
 }
 
 type credential struct{ Binding, Password string }
@@ -143,7 +203,13 @@ func (m *Manager) Create(ctx context.Context, tenant, name, kind string) (Info, 
 		return Info{}, err
 	}
 	defer tx.Rollback()
-	// Serialize capacity checks (including retries) across gateway replicas.
+	// Serialize across instances and replicas. Keep the instance lock as
+	// well during a rolling upgrade from a single-instance controller.
+	if m.AllInstances {
+		if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('app-services-pool',0))`); err != nil {
+			return Info{}, err
+		}
+	}
 	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('app-services/'||$1,0))`, tenant); err != nil {
 		return Info{}, err
 	}
@@ -164,6 +230,13 @@ func (m *Manager) Create(ctx context.Context, tenant, name, kind string) (Info, 
 	}
 	if count >= m.Limit {
 		return Info{}, ErrCapacity
+	}
+	full, err := m.poolFull(ctx, tx)
+	if err != nil {
+		return Info{}, ErrUnavailable
+	}
+	if full {
+		return Info{}, ErrPoolFull
 	}
 	id := uuid.NewString()
 	sealed, err := m.seal(tenant, id, kind)

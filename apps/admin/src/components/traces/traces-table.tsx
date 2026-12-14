@@ -32,13 +32,13 @@ import type { TimeRangePreset } from '@/stores/logs-store'
 import { ESQL_MANAGED_KEYS } from '@/utils/esql'
 import { TraceDetailSummary, TraceDetailTopBar } from './trace-detail-header'
 import { useKeyboardKeys } from '@/hooks/use-keyboard-key'
+import { formatTraceCost, formatTracePrice, summarizeTracePrices } from '@/utils/trace-price'
 import { useQuery } from '@tanstack/react-query'
 import { getTrace, listCustomColumns } from '@/server/traces'
 import { CUSTOM_COLUMNS_QUERY_KEY } from './trace-setup'
 import { TraceSheetSkeleton } from './trace-sheet-skeleton'
 import {
     formatDuration,
-    formatCost,
     formatTokensCompact,
     truncateText,
     safeJsonParse,
@@ -48,6 +48,7 @@ import { cn } from '@everstack/utils/functions/cn'
 import { ProviderDisplay } from '../providers/provider-icon'
 import { TONE_CLASS, traceKindStyle } from '@/utils/trace-kind-style'
 import { capitalize } from '@everstack/utils/functions/capitalize'
+import { traceModelName } from '@/utils/extract-provider-name'
 import { inferProviderFromModel } from '@/utils/infer-provider-from-model'
 
 const { Badge, TooltipProvider } = ui
@@ -940,20 +941,20 @@ export const TracesTable = ({
             sizing: 'content',
             summary: (rows) => {
                 const providers = new Set(rows.map((trace) => {
-                    const model = trace.servedModel || trace.llmModel || trace.requestedModel
+                    const model = traceModelName(trace)
                     return trace.provider || inferProviderFromModel(model)
                 }).filter(Boolean))
                 return <MetricSummary value={providers.size.toLocaleString()} label="providers" />
             },
             tooltip: (trace) => {
-                const model = trace.servedModel || trace.llmModel || trace.requestedModel
+                const model = traceModelName(trace)
                 const provider = trace.provider || inferProviderFromModel(model)
                 return provider ? capitalize(provider) : false
             },
             render: (trace: Trace) => {
                 // No explicit provider? Infer one from the model id so external
                 // telemetry (e.g. Claude Code) still shows a real logo.
-                const model = trace.servedModel || trace.llmModel || trace.requestedModel
+                const model = traceModelName(trace)
                 const provider = trace.provider || inferProviderFromModel(model)
                 return (
                     <div className='inline-flex items-center gap-2'>
@@ -981,16 +982,16 @@ export const TracesTable = ({
             maxWidth: 350,
             sizing: 'fluid',
             kind: 'code',
-            copyValue: (trace) => trace.servedModel || trace.llmModel || trace.requestedModel || false,
-            tooltip: (trace) => trace.servedModel || trace.llmModel || trace.requestedModel || false,
+            copyValue: (trace) => traceModelName(trace) || false,
+            tooltip: (trace) => traceModelName(trace) || false,
             summary: (rows) => {
-                const models = new Set(rows.map((trace) => trace.servedModel || trace.llmModel || trace.requestedModel).filter(Boolean))
+                const models = new Set(rows.map((trace) => traceModelName(trace)).filter(Boolean))
                 return <MetricSummary value={models.size.toLocaleString()} label="models" />
             },
             render: (trace: Trace) => (
                 <div className='flex items-center gap-2 py-1'>
                     <span className='break-words text-sm truncate'>
-                        {trace.servedModel || trace.llmModel || trace.requestedModel || '-'}
+                        {traceModelName(trace) || '-'}
                     </span>
                 </div>
             ),
@@ -1188,16 +1189,20 @@ export const TracesTable = ({
         },
         {
             id: 'cost',
-            header: 'Cost',
+            header: 'Est. cost',
             accessor: 'totalCost',
-            width: 110,
-            minWidth: 90,
+            width: 161,
+            minWidth: 130,
             kind: 'money',
             align: 'right',
-            summary: (rows) => <MetricSummary value={formatCost(rows.reduce((sum, trace) => sum + trace.totalCost, 0))} label="sum" />,
+            summary: (rows) => {
+                const price = summarizeTracePrices(rows)
+                if (price.amount == null) return <MetricSummary value={price.status === 'unpriced' ? 'Unpriced' : 'Unavailable'} />
+                return <MetricSummary value={formatTraceCost(price.amount)} label={price.status === 'partial' ? 'subtotal' : 'sum'} />
+            },
             render: (trace: Trace) => (
                 <span className='text-sm text-brand-main-50'>
-                    {formatCost(trace.totalCost)}
+                    {formatTracePrice(trace)}
                 </span>
             ),
         },

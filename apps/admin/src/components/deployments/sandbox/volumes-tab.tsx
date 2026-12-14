@@ -15,9 +15,11 @@ function formatDate(ts?: string | null): string {
 }
 
 function formatBytes(bytes: number): string {
-    if (!bytes) return '0 B'
-    const units = ['B', 'KB', 'MB', 'GB', 'TB']
-    let v = bytes
+    // Connect serializes 64-bit byte counts as decimal strings.
+    let v = Number(bytes)
+    if (!Number.isFinite(v) || v < 0) return 'Unavailable'
+    if (!v) return '0 B'
+    const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB', 'EiB']
     let i = 0
     while (v >= 1024 && i < units.length - 1) {
         v /= 1024
@@ -36,16 +38,18 @@ export function VolumesTab() {
     const createMutation = useCreateVolume()
     const deleteMutation = useDeleteVolume()
 
+    const sizeGb = Number(newSizeGb)
+    const validSize = Number.isSafeInteger(sizeGb) && sizeGb >= 0 && sizeGb < 2 ** 33
     const handleCreate = () => {
         if (!newName.trim()) {
             toast.error('Name is required')
             return
         }
-        const sizeGb = Number(newSizeGb)
+        if (!validSize) return
         createMutation.mutate(
             {
                 name: newName.trim(),
-                sizeGb: Number.isFinite(sizeGb) && sizeGb > 0 ? sizeGb : undefined,
+                sizeGb: sizeGb || undefined,
             },
             {
                 onSuccess: () => {
@@ -97,8 +101,8 @@ export function VolumesTab() {
                                 <tr className="border-b border-brand-main-600 text-white/40 light:text-black/40 text-xs uppercase">
                                     <th className="text-left py-2 px-3 font-medium">Name</th>
                                     <th className="text-left py-2 px-3 font-medium">ID</th>
-                                    <th className="text-left py-2 px-3 font-medium">Used</th>
-                                    <th className="text-left py-2 px-3 font-medium">Quota</th>
+                                    <th className="text-left py-2 px-3 font-medium">Last measured use</th>
+                                    <th className="text-left py-2 px-3 font-medium">Configured size</th>
                                     <th className="text-left py-2 px-3 font-medium">Created</th>
                                     <th className="text-right py-2 px-3 font-medium">Actions</th>
                                 </tr>
@@ -108,8 +112,15 @@ export function VolumesTab() {
                                     <tr key={vol.id} className="border-b border-brand-main-700/50 hover:bg-brand-main-800/50">
                                         <td className="py-2.5 px-3 text-white/80 light:text-black/80 font-medium">{vol.name}</td>
                                         <td className="py-2.5 px-3 font-mono text-xs text-white/40 light:text-black/40 max-w-[180px] truncate" title={vol.id}>{vol.id}</td>
-                                        <td className="py-2.5 px-3 text-white/50 light:text-black/50 text-xs">{formatBytes(vol.usedBytes ?? 0)}</td>
-                                        <td className="py-2.5 px-3 text-white/50 light:text-black/50 text-xs">{vol.sizeBytes ? formatBytes(vol.sizeBytes) : 'Unlimited'}</td>
+                                        <td className="py-2.5 px-3 text-white/50 light:text-black/50 text-xs">
+                                            {vol.usageMeasuredAt ? (
+                                                <>
+                                                    <span>{formatBytes(vol.usedBytes ?? 0)}</span>
+                                                    <time dateTime={vol.usageMeasuredAt} className="block text-[11px] text-muted-foreground">{formatDate(vol.usageMeasuredAt)}</time>
+                                                </>
+                                            ) : 'Not measured'}
+                                        </td>
+                                        <td className="py-2.5 px-3 text-white/50 light:text-black/50 text-xs">{Number(vol.sizeBytes) > 0 ? formatBytes(vol.sizeBytes ?? 0) : 'Unspecified'}</td>
                                         <td className="py-2.5 px-3 text-white/50 light:text-black/50 text-xs">{formatDate(vol.createdAt)}</td>
                                         <td className="py-2.5 px-3 text-right">
                                             <button
@@ -142,14 +153,15 @@ export function VolumesTab() {
                             <p className="text-[10px] text-white/30 light:text-black/30">Mount it into a sandbox at create time via the volume mounts field.</p>
                         </div>
                         <div className="space-y-1.5">
-                            <Label htmlFor="volumeSize" className="text-xs text-white/60 light:text-black/60">Capacity quota (GiB, optional)</Label>
-                            <Input id="volumeSize" type="number" min={0} value={newSizeGb} onChange={(e) => setNewSizeGb(e.target.value)} placeholder="Unlimited" className="w-full" />
-                            <p className="text-[10px] text-white/30 light:text-black/30">Storage is billed by measured usage; the quota only caps growth.</p>
+                            <Label htmlFor="volumeSize" className="text-xs text-white/60 light:text-black/60">Volume size (GiB, optional)</Label>
+                            <Input id="volumeSize" type="number" min={0} step={1} aria-invalid={!validSize} value={newSizeGb} onChange={(e) => setNewSizeGb(e.target.value)} placeholder="Unspecified" className="w-full" />
+                            <p className="text-xs text-muted-foreground">Usage is sampled hourly when storage is connected. Storage estimates do not debit Cloud credits.</p>
+                            {!validSize && <p role="alert" className="text-xs text-danger">Enter a whole number of GiB from 0 to 8,589,934,591.</p>}
                         </div>
                     </div>
                     <DialogFooter>
-                        <Button variant="outline" onClick={() => { setDialogOpen(false); setNewName('') }}>Cancel</Button>
-                        <Button onClick={handleCreate} disabled={createMutation.isPending || !newName}>
+                        <Button variant="outline" onClick={() => { setDialogOpen(false); setNewName(''); setNewSizeGb('') }}>Cancel</Button>
+                        <Button onClick={handleCreate} disabled={createMutation.isPending || !newName.trim() || !validSize}>
                             {createMutation.isPending ? 'Creating...' : 'Create'}
                         </Button>
                     </DialogFooter>

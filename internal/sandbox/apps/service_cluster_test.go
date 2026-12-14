@@ -71,7 +71,9 @@ func TestClusterReleaseLink(t *testing.T) {
 	cfg.QPS, cfg.Burst = 35, 50
 	client, err := kubernetes.NewForConfig(cfg)
 	require.NoError(t, err)
-	driver, err := kube.New(client, kube.Config{Namespace: "evs-qual-databases", GatewayNamespace: string(ns), StorageClass: "local-path", StorageGiB: 1, PostgresImage: "pgvector/pgvector:pg16", RedisImage: "redis:7-alpine"})
+	driver, err := kube.New(client, kube.Config{Namespace: "evs-qual-databases", GatewayNamespace: string(ns), StorageClass: "evs-qual-static", StorageGiB: 1, PostgresImage: "pgvector/pgvector:pg16", RedisImage: "redis:7-alpine"})
+	require.NoError(t, err)
+	storage, err := driver.StaticPool("evs-qual-db", 3)
 	require.NoError(t, err)
 	s, g := variableService(t)
 	g.files = map[string]string{}
@@ -80,9 +82,9 @@ func TestClusterReleaseLink(t *testing.T) {
 	s.Transport = vm
 	var live atomic.Bool
 	live.Store(true)
-	m := &appservices.Manager{DB: s.DB, Cipher: s.Cipher, Driver: driver, Tenant: "t", Limit: 2, StorageGiB: 1,
+	m := &appservices.Manager{DB: s.DB, Cipher: s.Cipher, Driver: driver, AllInstances: true, Limit: 2, PoolLimit: 3, StorageGiB: 1, HasStorage: storage,
 		Authorize:   func(context.Context, string, appservices.Action) bool { return true },
-		CheckAccess: func(context.Context, string) (bool, error) { return live.Load(), nil }}
+		CheckAccess: func(_ context.Context, tenant string) (bool, error) { return tenant == "peer" || live.Load(), nil }}
 	s.Databases = m
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
 	defer cancel()
@@ -164,8 +166,26 @@ func TestClusterReleaseLink(t *testing.T) {
 		t.Log("Both authorized connections survived the NetworkPolicy check")
 	}
 	require.ErrorIs(t, m.Retire(ctx, "t", pg.ID, "database"), appservices.ErrLinked)
+	peer, err := m.Create(ctx, "peer", "database", appservices.Redis)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		rows, err := m.List(ctx, "peer")
+		return err == nil && len(rows) == 1 && rows[0].ID == peer.ID && rows[0].Status == "ready"
+	}, 90*time.Second, time.Second)
+	_, err = m.Create(ctx, "peer", "other", appservices.Postgres)
+	require.ErrorIs(t, err, appservices.ErrPoolFull)
+	require.ErrorIs(t, m.Retire(ctx, "peer", pg.ID, pg.Name), appservices.ErrNotFound)
+	require.ErrorIs(t, m.Retire(ctx, "t", peer.ID, peer.Name), appservices.ErrNotFound)
+	require.NoError(t, db.Ping(ctx))
+	require.NoError(t, cache.Ping(ctx).Err())
 	live.Store(false)
 	wait("suspended")
+	peerRows, err := m.List(ctx, "peer")
+	require.NoError(t, err)
+	require.Len(t, peerRows, 1)
+	require.Equal(t, "ready", peerRows[0].Status)
+	require.NoError(t, m.Retire(ctx, "peer", peer.ID, peer.Name))
+	t.Log("Independent owners, same name, shared capacity and scoped suspension verified")
 	require.Error(t, db.Ping(ctx))
 	require.Error(t, cache.Ping(ctx).Err())
 	db.Close(ctx)
@@ -221,5 +241,11 @@ func TestClusterReleaseLink(t *testing.T) {
 	retire()
 	pgscratch.MustExec(t, s.DB, `UPDATE sandbox_app_services SET purge_after=now()-interval '1 second'`)
 	wait("")
+	require.Eventually(t, func() bool {
+		rows, err := m.List(ctx, "peer")
+		return err == nil && len(rows) == 0 && m.PoolStatus(ctx, "peer") == "full"
+	}, time.Minute, time.Second)
+	_, err = m.Create(ctx, "peer", "new-db", appservices.Postgres)
+	require.ErrorIs(t, err, appservices.ErrPoolFull, "released media cannot be recycled by the gateway")
 	t.Log("Expired services were purged")
 }

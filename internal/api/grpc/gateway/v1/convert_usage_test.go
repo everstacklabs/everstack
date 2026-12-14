@@ -9,6 +9,7 @@ import (
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	gatewaypb "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1"
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 )
 
 // A client on the OpenAI-compatible surface reconstructs its response from
@@ -167,5 +168,27 @@ func TestUsageDetailsWireJSON(t *testing.T) {
 	}
 	if strings.Contains(string(plain), "tokens_details") {
 		t.Fatalf("wire usage = %s, want no details keys", plain)
+	}
+}
+
+func TestUsageWirePreservesCacheWriteLifetimes(t *testing.T) {
+	u := &gw.Usage{PromptTokens: 300, TotalTokens: 300, PromptDetails: &gw.TokenDetails{CachedTokens: 300, CacheWriteTokens: 300, CacheWrite1hTokens: 120}}
+	opts := protojson.MarshalOptions{UseProtoNames: true}
+	for key, message := range map[string]proto.Message{
+		"prompt_tokens_details": toProtoUsage(u),
+		"input_tokens_details":  convertResponseToProto(&gw.CreateResponseResponse{Usage: responseUsageFromChat(u)}).Usage,
+	} {
+		b, err := opts.Marshal(message)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got map[string]any
+		if err := json.Unmarshal(b, &got); err != nil {
+			t.Fatal(err)
+		}
+		buckets, _ := got[key].(map[string]any)
+		if buckets["cache_write_tokens"] != float64(300) || buckets["cache_write_1h_tokens"] != float64(120) || buckets["cached_tokens"] != nil {
+			t.Errorf("%s: got %s, want 300 writes including 120 long and no reads", key, b)
+		}
 	}
 }

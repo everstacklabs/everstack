@@ -3,6 +3,7 @@ syntax = "proto3";
 package everstack.billing.v1;
 
 import "google/protobuf/timestamp.proto";
+import "everstack/usage/v1/inference.proto";
 
 option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/billing/v1;billing";
 
@@ -209,17 +210,25 @@ message GetUsageResponse {
   // Sandbox network data transfer this period (bytes).
   int64 network_rx_bytes = 10;
   int64 network_tx_bytes = 11;
+  // Gross sandbox usage before allowances and credit settlement. It accrues per
   // second while the VM is allocated, including idle time; sleeping and
   // stopped sandboxes do not accrue compute.
   int64 sandbox_compute_seconds = 12;
   int64 sandbox_compute_cost_micros = 13;
+  // Gross hosted-browser usage before allowances. Idle pool capacity is
   // excluded; the one-minute minimum and per-second increments are finalized
   // by the browser serving plane before this cumulative meter is reported.
   int64 browser_runtime_seconds = 14;
   int64 browser_runtime_cost_micros = 15;
+  // Lifetime signup grant and the settled usage allocated to it. Wallet
+  // purchases, outstanding holds and unused expired credit are excluded.
   int64 sandbox_starter_credit_micros = 16;
   int64 sandbox_starter_credit_used_micros = 17;
+  // Legacy name. Spendable balance of the entire wallet, including purchases
+  // and subtracting outstanding holds. This number can be negative.
   int64 sandbox_starter_credit_remaining_micros = 18;
+  // Admission uses the plan's available pools, a positive wallet balance,
+  // an Enterprise contract or an explicit internal exemption.
   bool sandbox_compute_allowed = 19;
   bool sandbox_billing_active = 20;
   // Names of the top-level usage fields above that nothing reports for this
@@ -228,6 +237,22 @@ message GetUsageResponse {
   // metered instead of 0. Empty from servers older than this field, which
   // means render every field as before.
   repeated string unmetered_fields = 21;
+  // Net credit consumption posted during [period_start, period_end).
+  // Organization scope only. Absence means unavailable or inapplicable.
+  PeriodCreditUsage period_credit_usage = 22;
+  // The current monthly allowances may have a different window from the
+  // subscription (for example, on an annual plan).
+  ComputeAllowanceUsage compute_allowance_usage = 23;
+  // Present when installed gateways have reported model estimates.
+  ModelUsageCoverage model_usage_coverage = 24;
+}
+
+message ModelUsageCoverage {
+  int64 measured_requests = 1;
+  int64 unpriced_model_calls = 2;
+  int64 unpriced_cached_calls = 3;
+  // Legacy values, missing reports or other sources prevent a full total.
+  bool partial = 4;
 }
 
 // GetUsageHistoryRequest - Get time-series usage data for charts
@@ -266,10 +291,13 @@ message ReportUsageResponse {
   int64 request_count = 3;
 }
 
+// Only an identified interval can be used for metering. Old clients sent
+// both cumulative totals and per-report deltas in the legacy fields.
 message ReportOverageUsageRequest {
   string organization_id = 1;
   int64 total_tokens = 2;
   int64 total_requests = 3;
+  RequestUsageInterval request_interval = 4;
 }
 
 message ReportOverageUsageResponse {
@@ -321,10 +349,15 @@ message ReportInstanceSnapshotRequest {
   // positive deltas against the source watermark.
   int64 cumulative_browser_runtime_seconds = 25;
   int64 cumulative_browser_runtime_cost_micros = 26;
+  everstack.usage.v1.InstanceUsageBatch measured_usage = 27;
+  google.protobuf.Timestamp observed_at = 28;
+  repeated string unavailable_metrics = 29;
 }
 
 message ReportInstanceSnapshotResponse {
   bool success = 1;
+  // Echoed only by a receiver that persisted the timed usage.
+  bool measured_usage_accepted = 2;
 }
 
 // SyncPlansRequest - Sync plans from config to Stripe
@@ -855,6 +888,8 @@ message SpendTotals {
   bool estimated = 8;
   int64 input_tokens = 9;
   int64 output_tokens = 10;
+  // Reservations against a blocking budget. Excluded from spent_micros.
+  int64 pending_micros = 11;
 }
 
 // ApiKeySpend is one gateway API key's spend this month.
@@ -878,8 +913,8 @@ message GetSpendStatusResponse {
   // Every API key with recorded attempts this month, highest month spend
   // first. Sums to the organization totals.
   repeated ApiKeySpend api_keys = 4;
-  // Attempts recorded up to this time are included. Unset until the rollup
-  // job has completed its first pass.
+  // Last rollup watermark. Totals also include attempts recorded after it.
+  // Unset until the rollup job has completed its first pass.
   google.protobuf.Timestamp as_of = 5;
   // True only after the operator has enabled v2 limit writes.
   bool api_key_limits_available = 6;
@@ -1564,6 +1599,37 @@ message GetModelTrialResponse {
   // request.
   string model = 9;
   int32 max_output_tokens = 10;
+}
+
+// Amounts are signed microdollars. Refunds can exceed debits in this period.
+// Grants, purchases, expiries, holds, adjustments and invoices are excluded.
+message PeriodCreditUsage {
+  int64 spent_micros = 1;
+  int64 sandbox_micros = 2;
+  int64 browser_micros = 3;
+  int64 inference_micros = 4;
+}
+
+// CPU, memory and hosted browser usage in the current allowance window.
+// Excludes disk, other services, subscription charges and taxes.
+message ComputeAllowanceUsage {
+  google.protobuf.Timestamp period_start = 1;
+  google.protobuf.Timestamp period_end = 2;
+  int64 covered_micros = 3;
+  // Projected excess above each separate pool at the current usage rate.
+  // Omitted if there is not enough data for a projection.
+  optional int64 projected_overage_micros = 4;
+}
+
+// A source interval before any plan allowance. The range of request
+// ordinals is [cumulative_requests - request_count, cumulative_requests).
+message RequestUsageInterval {
+  string instance_id = 1;
+  google.protobuf.Timestamp counter_started_at = 2;
+  google.protobuf.Timestamp period_start = 3;
+  google.protobuf.Timestamp period_end = 4;
+  int64 cumulative_requests = 5;
+  int64 request_count = 6;
 }
 
 message RedeemCreditCodeRequest {

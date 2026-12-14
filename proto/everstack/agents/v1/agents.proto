@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package everstack.agents.v1;
 
+import "everstack/usage/v1/inference.proto";
 import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 import "validate/validate.proto";
@@ -241,6 +242,8 @@ message AgentSessionTurn {
   // calls, and HITL exchanges in true execution order. Empty for turns
   // recorded before this field existed (UI falls back to the flat fields).
   string timeline = 17;
+  // Captured at execution. Absent on older rows without provider evidence.
+  everstack.usage.v1.InferenceReceipt inference = 18;
 }
 
 // ToolCallResult is the result of executing a tool call.
@@ -735,6 +738,8 @@ message SandboxInstance {
   // Opaque revision for changing a saved managed machine size. Absent when
   // the workspace or lifecycle does not permit a size change.
   string resize_revision = 104;
+  // A current window exists but its price or resources could not be read.
+  bool current_compute_unavailable = 105;
 }
 
 // SandboxExecution represents a single command execution within a sandbox.
@@ -792,16 +797,16 @@ message SandboxOverview {
   // Execution metrics from the database.
   int32 total_executions = 17;
   double avg_execution_duration_ms = 18;
-  // monotonically increasing across the tenant's whole history; they
-  // never rewind when a sandbox is terminated. The "Cost so far" tile
-  // in the admin overview should read these instead of recomputing
-  // from the (filtered, paginated) in-memory instance list.
+  // Gross compute at the recorded rates, before wallet allowances.
+  // Includes both closed runs and the open allocation values below.
   double lifetime_cost_usd = 19;
   int64 lifetime_compute_seconds = 20;
   // Currently-open allocated-compute windows only. These are server-side
   // snapshots and never derive from sandbox created_at in the client.
   int64 active_compute_seconds = 21;
   double active_cost_usd = 22;
+  // If true, the four compute fields above could not be measured.
+  bool compute_unavailable = 23;
 }
 
 message CreateSandboxRequest {
@@ -1705,7 +1710,7 @@ message SandboxVolume {
   string id = 1;
   string tenant_id = 2;
   string name = 3;
-  // Optional capacity quota in bytes (0 = unlimited).
+  // Configured volume size in bytes (0 = unspecified).
   int64 size_bytes = 4;
   // Last measured bytes stored under the volume's object-storage prefix.
   int64 used_bytes = 5;
@@ -1731,8 +1736,8 @@ message CreateSandboxVolumeRequest {
   string name = 1;
   // Optional; defaults to the caller's tenant resolved from context.
   string tenant_id = 2;
-  // Optional capacity quota in GiB (0 = unlimited). Volumes are usage-billed
-  // regardless of quota; this only caps how large the volume may grow.
+  // Optional volume size in GiB (0 = unspecified). The gateway samples
+  // stored bytes independently. These estimates do not debit Cloud credits.
   int64 size_gb = 3;
 }
 
