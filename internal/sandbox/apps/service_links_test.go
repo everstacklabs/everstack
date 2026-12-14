@@ -25,10 +25,11 @@ type serviceDriver struct {
 	appservices.Driver
 	dials       atomic.Int32
 	unavailable atomic.Bool
+	owners      map[string]string
 }
 
 func (d *serviceDriver) Dial(_ context.Context, r appservices.Resource) (net.Conn, error) {
-	if r.Tenant != "t" || len(r.Password) != 64 || r.VolumeUID != "uid-"+r.ID || d.unavailable.Load() {
+	if r.Tenant == "" || d.owners[r.ID] != r.Tenant || len(r.Password) != 64 || r.VolumeUID != "uid-"+r.ID || d.unavailable.Load() {
 		return nil, errors.New("unexpected resource")
 	}
 	d.dials.Add(1)
@@ -53,8 +54,46 @@ func withServices(t *testing.T) (*Service, *guest, *serviceDriver, appservices.I
 	require.NoError(t, err)
 	rd, err := s.Databases.Create(t.Context(), "t", "sessions", appservices.Redis)
 	require.NoError(t, err)
+	d.owners = map[string]string{pg.ID: "t", rd.ID: "t"}
 	pgscratch.MustExec(t, s.DB, `UPDATE sandbox_app_services SET status='ready',volume_uid='uid-'||id`)
 	return s, g, d, pg, rd
+}
+
+func withSharedServices(t *testing.T) (*Service, *linkVM, string, string) {
+	t.Helper()
+	s, g, driver, pg, _ := withServices(t)
+	s.Databases.Tenant = ""
+	s.Databases.AllInstances = true
+	s.Databases.PoolLimit = 8
+	s.Databases.HasStorage = func(context.Context, map[string]string) (bool, error) { return true, nil }
+	other, err := s.Databases.Create(t.Context(), "x", "primary", appservices.Postgres)
+	require.NoError(t, err)
+	driver.owners[other.ID] = "x"
+	// The two instances use the same backend tenant. Only the VM transport
+	// should see that tenant when the second instance opens a database.
+	pgscratch.MustExec(t, s.DB,
+		`UPDATE sandbox_instances SET instance_id='x', tenant_id='t' WHERE id='other'`,
+		`UPDATE sandbox_app_services SET status='ready',volume_uid='uid-'||id WHERE tenant_id='x'`)
+	vm := &linkVM{guest: g, links: map[string]ssh.Conn{}}
+	s.Transport = vm
+	return s, vm, pg.ID, other.ID
+}
+
+func deployLinkedApp(t *testing.T, s *Service, tenant, sandboxID, db string, busy ...string) string {
+	t.Helper()
+	ctx := t.Context()
+	req := deployment()
+	req.Variables = &VariablePatch{Set: []VariableInput{serviceVariable(appservices.Postgres, db)}}
+	candidate, err := s.Deploy(ctx, tenant, sandboxID, req)
+	require.NoError(t, err)
+	j, err := s.claim(ctx, busy...)
+	require.NoError(t, err)
+	require.Equal(t, tenant, j.Tenant)
+	s.process(ctx, j)
+	live, err := s.Status(ctx, tenant, sandboxID)
+	require.NoError(t, err)
+	require.Equal(t, candidate.Pending, live.Active)
+	return live.Active
 }
 
 func TestPGLinkedVariablesAndUnpublishedDetach(t *testing.T) {
@@ -213,13 +252,18 @@ func openDatabase(t *testing.T, session ssh.Conn, kind string) ssh.Channel {
 	require.NoError(t, err)
 	go ssh.DiscardRequests(requests)
 	t.Cleanup(func() { _ = stream.Close() })
-	_, err = io.WriteString(stream, "ping")
+	pingDatabase(t, stream)
+	return stream
+}
+
+func pingDatabase(t *testing.T, stream ssh.Channel) {
+	t.Helper()
+	_, err := io.WriteString(stream, "ping")
 	require.NoError(t, err)
 	data := make([]byte, 4)
 	_, err = io.ReadFull(stream, data)
 	require.NoError(t, err)
 	require.Equal(t, "ping", string(data))
-	return stream
 }
 
 func expectRevoked(t *testing.T, ch ssh.Channel) {
@@ -298,6 +342,7 @@ func TestPGServiceLinkRefusesStaleIdentities(t *testing.T) {
 		`UPDATE sandbox_instances SET config=config||'{"network_mode":"deny"}'`,
 		`UPDATE sandbox_app_targets SET run_id=''`,
 		`UPDATE sandbox_app_targets SET wanted=false`,
+		`UPDATE sandbox_app_releases SET spec=spec-'linked'`,
 		`UPDATE sandbox_apps SET published=false`,
 		`UPDATE sandbox_app_services SET status='suspended'`,
 	} {
@@ -318,15 +363,72 @@ func TestPGServiceLinkRefusesStaleIdentities(t *testing.T) {
 	expectRevoked(t, stream)
 }
 
+func TestPGServiceLinksIsolateManagedInstances(t *testing.T) {
+	s, vm, primary, other := withSharedServices(t)
+	ctx := t.Context()
+	var mode atomic.Int32
+	s.Databases.CheckAccess = func(_ context.Context, tenant string) (bool, error) {
+		if tenant == "x" {
+			switch mode.Load() {
+			case 1:
+				return false, nil
+			case 2:
+				return true, errors.New("access unavailable")
+			}
+		}
+		return tenant == "t" || tenant == "x", nil
+	}
+	startSupervisor(t, s)
+	req := deployment()
+	req.Variables = &VariablePatch{Set: []VariableInput{serviceVariable(appservices.Postgres, primary)}}
+	_, err := s.Deploy(ctx, "x", "other", req)
+	require.ErrorIs(t, err, appservices.ErrReference)
+	live := deployLinkedApp(t, s, "t", "main", primary)
+	main := vm.link("main", live)
+	healthy := openDatabase(t, main, appservices.Postgres)
+	second := deployLinkedApp(t, s, "x", "other", other, "t")
+
+	var grants []linkGrant
+	require.NoError(t, s.DB.SelectContext(ctx, &grants, authorizedLinks, ""))
+	require.Empty(t, grants)
+	require.NoError(t, s.DB.SelectContext(ctx, &grants, supervisedLinks, "", false, maxLinks))
+	require.Empty(t, grants, "an empty canary is not a wildcard")
+	require.NoError(t, s.DB.SelectContext(ctx, &grants, supervisedLinks, "x", false, maxLinks))
+	require.Len(t, grants, 1)
+	require.Equal(t, "x", grants[0].Tenant)
+	require.Equal(t, "t", grants[0].BackendTenant)
+	require.True(t, s.validGrant(ctx, grants[0]))
+	forged := grants[0]
+	forged.Tenant = "t"
+	require.False(t, s.validGrant(ctx, forged))
+	forged = grants[0]
+	forged.Postgres = primary
+	require.False(t, s.validGrant(ctx, forged))
+
+	for _, failure := range []int32{1, 2} {
+		session := vm.link("other", second)
+		stream := openDatabase(t, session, appservices.Postgres)
+		mode.Store(failure)
+		expectRevoked(t, stream)
+		require.False(t, s.validGrant(ctx, grants[0]))
+		pingDatabase(t, healthy)
+		mode.Store(0)
+		require.Eventually(t, func() bool { return vm.link("other", second) != session }, 5*time.Second, 50*time.Millisecond)
+	}
+	openDatabase(t, vm.link("other", second), appservices.Postgres)
+	require.Same(t, main, vm.link("main", live))
+	pingDatabase(t, healthy)
+}
+
 func TestPGServiceLinkExpiresDuringStalledAuthorization(t *testing.T) {
-	s, g, _, pg, _ := withServices(t)
-	vm := &linkVM{guest: g, links: map[string]ssh.Conn{}}
-	s.Transport = vm
+	s, vm, primary, other := withSharedServices(t)
 	var stall atomic.Bool
+	var stalled atomic.Int32
 	var once sync.Once
 	blocked, resume := make(chan struct{}), make(chan struct{})
-	s.Databases.CheckAccess = func(context.Context, string) (bool, error) {
-		if stall.Load() {
+	s.Databases.CheckAccess = func(_ context.Context, tenant string) (bool, error) {
+		if tenant == "t" && stall.Load() {
+			stalled.Add(1)
 			once.Do(func() { close(blocked) })
 			// Simulate a backend which does not honor its deadline. The link
 			// must close independently of both the refresh and the heartbeat.
@@ -336,18 +438,20 @@ func TestPGServiceLinkExpiresDuringStalledAuthorization(t *testing.T) {
 	}
 	startSupervisor(t, s)
 	defer close(resume)
-	req := deployment()
-	req.Variables = &VariablePatch{Set: []VariableInput{serviceVariable(appservices.Postgres, pg.ID)}}
-	d, err := s.Deploy(t.Context(), "t", "main", req)
-	require.NoError(t, err)
-	require.Equal(t, d.Pending, cycle(t, s).Active)
-	stream := openDatabase(t, vm.link("main", d.Pending), appservices.Postgres)
+	first := deployLinkedApp(t, s, "t", "main", primary)
+	stream := openDatabase(t, vm.link("main", first), appservices.Postgres)
+	second := deployLinkedApp(t, s, "x", "other", other, "t")
+	peer := vm.link("other", second)
+	healthy := openDatabase(t, peer, appservices.Postgres)
 	stall.Store(true)
 	select {
 	case <-blocked:
 	case <-time.After(4 * time.Second):
 		t.Fatal("authorization refresh never ran")
 	}
+	window := time.After(linkExpiry + linkRefresh)
+	closed := make(chan error, 1)
+	go func() { closed <- peer.Wait() }()
 	done := make(chan error, 1)
 	go func() { _, err := stream.Read(make([]byte, 1)); done <- err }()
 	select {
@@ -356,25 +460,48 @@ func TestPGServiceLinkExpiresDuringStalledAuthorization(t *testing.T) {
 	case <-time.After(linkExpiry + 2*time.Second):
 		t.Fatal("established database connection outlived the grant")
 	}
+	// A globally stalled refresh would also lose this peer at eight seconds.
+	select {
+	case err := <-closed:
+		t.Fatalf("healthy peer disconnected during the stall: %v", err)
+	case <-window:
+	}
+	require.LessOrEqual(t, stalled.Load(), int32(2), "one supervisor check and one session heartbeat")
+	pingDatabase(t, healthy)
+	openDatabase(t, vm.link("other", second), appservices.Postgres)
+}
+
+func TestLinkSupervisorDiscardsApprovalAfterLeadershipLoss(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	check := &linkCheck{ctx: ctx, cancel: cancel, done: make(chan time.Time, 1)}
+	sup := linkSupervisor{checks: map[string]*linkCheck{"t": check}}
+	check.done <- time.Now().Add(linkExpiry)
+	sup.stop()
+	// A canceled leader cannot renew links with a queued success, even
+	// if it immediately regains leadership and the grant is unchanged.
+	sup.s = &Service{}
+	defer sup.stop()
+	expiry := sup.checkAccess(t.Context(), map[string]bool{"t": true})
+	require.Contains(t, expiry, "t")
+	require.True(t, expiry["t"].IsZero())
+	require.NotSame(t, check, sup.checks["t"])
 }
 
 func TestStreamBudgetAndExpiry(t *testing.T) {
-	var b streamBudget
-	b.attempts = rate.NewLimiter(rate.Inf, 1000)
-	b.services = map[string]int{}
+	b := streamBudget{singleInstance: true, attempts: rate.NewLimiter(rate.Inf, 1000)}
 	for range 48 {
-		require.True(t, b.take("a"))
+		require.True(t, b.take("t", "a"))
 	}
-	require.False(t, b.take("a"))
+	require.False(t, b.take("t", "a"))
 	for range 48 {
-		require.True(t, b.take("b"))
+		require.True(t, b.take("t", "b"))
 	}
 	for range 32 {
-		require.True(t, b.take("c"))
+		require.True(t, b.take("t", "c"))
 	}
-	require.False(t, b.take("d"))
-	b.release("b")
-	require.True(t, b.take("d"))
+	require.False(t, b.take("t", "d"))
+	b.release("t", "b")
+	require.True(t, b.take("t", "d"))
 	ctx, cancel := context.WithCancel(t.Context())
 	sess := &linkSession{ctx: ctx, cancel: cancel, expiry: time.AfterFunc(15*time.Millisecond, cancel)}
 	defer sess.stop()
@@ -383,6 +510,35 @@ func TestStreamBudgetAndExpiry(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("no independent expiry")
 	}
+}
+
+func TestStreamBudgetSharesCapacityAcrossInstances(t *testing.T) {
+	b := streamBudget{attempts: rate.NewLimiter(0, 3)}
+	require.False(t, b.take("", "database"))
+	require.True(t, b.take("t", "database"))
+	b.release("t", "database")
+	// Freeze the instance's remaining burst at one attempt. Disconnects
+	// and switching service IDs must not reset it or spend a peer's turn.
+	b.instances["t"].attempts = rate.NewLimiter(0, 1)
+	require.True(t, b.take("t", "database"))
+	b.release("t", "database")
+	require.False(t, b.take("t", "cache"))
+	require.True(t, b.take("x", "database"))
+	require.False(t, b.take("x", "cache"), "global rate limit")
+	b.release("x", "database")
+
+	b.attempts = rate.NewLimiter(rate.Inf, 1000)
+	for _, tenant := range []string{"t", "x"} {
+		b.instances[tenant].attempts = rate.NewLimiter(rate.Inf, 1000)
+		for range 32 {
+			require.True(t, b.take(tenant, "database"))
+			require.True(t, b.take(tenant, "cache"))
+		}
+		require.False(t, b.take(tenant, "extra"))
+	}
+	require.False(t, b.take("third", "database"), "global stream limit")
+	b.release("t", "database")
+	require.True(t, b.take("third", "database"))
 }
 
 func TestPGPromotionRechecksPrivateLinkAfterHTTPReadiness(t *testing.T) {
@@ -450,11 +606,53 @@ func TestPGLinkReservationIncludesQueuedAndStandbyReplicas(t *testing.T) {
 		defer tx.Rollback()
 		require.ErrorIs(t, reserveLinks(ctx, tx, tenant, slots), want)
 	}
-	check("other", maxLinks, nil)
-	check("t", maxLinks-1, ErrLinkCapacity)
-	check("t", maxLinks-2, nil)
+	check("", 1, ErrLinkCapacity)
+	check("t", 0, ErrLinkCapacity)
+	check("other", maxInstanceLinks, nil)
+	check("other", maxInstanceLinks+1, ErrLinkCapacity)
+	check("t", maxInstanceLinks-1, ErrLinkCapacity)
+	check("t", maxInstanceLinks-2, nil)
 	pgscratch.MustExec(t, s.DB, `UPDATE sandbox_apps SET active_release=pending_release,pending_release=NULL,published=true`)
-	check("t", maxLinks-1, ErrLinkCapacity)
+	check("t", maxInstanceLinks-1, ErrLinkCapacity)
 	require.NoError(t, s.Unpublish(ctx, "t", "main"))
-	check("t", maxLinks, nil)
+	check("t", maxInstanceLinks, nil)
+}
+
+func TestPGLinkReservationsSerializeAcrossInstances(t *testing.T) {
+	s, _, primary, other := withSharedServices(t)
+	// Four blue-green deployments reserve 63 targets between them.
+	pgscratch.MustExec(t, s.DB, `
+ INSERT INTO sandbox_instances(id,session_id,tenant_id,backend,image)
+ SELECT 'pool-'||i,'pool-'||i,'pool-'||i,'firecracker-agent','img' FROM generate_series(1,4) AS i;
+ INSERT INTO sandbox_apps(sandbox_id,tenant_id,incarnation,run_id,label,port,health_path,keep_running,published,
+                          revision,active_release,pending_release)
+ SELECT id,tenant_id,workspace_incarnation,workspace_run_id,id,3000,'/',true,true,1,id||'-live',id||'-queued'
+ FROM sandbox_instances WHERE id LIKE 'pool-%';
+ INSERT INTO sandbox_app_releases(id,app_label,state,spec)
+ SELECT r.id,a.label,r.state,jsonb_build_object('linked',true,'Machines',
+        array_fill('guest'::text,ARRAY[CASE WHEN r.id='pool-4-queued' THEN 7 ELSE 8 END]))
+ FROM sandbox_apps a CROSS JOIN LATERAL (VALUES (a.active_release,'live'),(a.pending_release,'queued')) r(id,state)`)
+	ctx := t.Context()
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	deploy := func(tenant, id, service string) {
+		req := deployment()
+		req.Variables = &VariablePatch{Set: []VariableInput{serviceVariable(appservices.Postgres, service)}}
+		<-start
+		_, err := s.Deploy(ctx, tenant, id, req)
+		results <- err
+	}
+	go deploy("t", "main", primary)
+	go deploy("x", "other", other)
+	close(start)
+	first, second := <-results, <-results
+	if first != nil {
+		first, second = second, first
+	}
+	require.NoError(t, first)
+	require.ErrorIs(t, second, ErrLinkCapacity)
+	var queued int
+	require.NoError(t, s.DB.GetContext(ctx, &queued, `SELECT count(*) FROM sandbox_apps
+ WHERE sandbox_id IN ('main','other') AND pending_release IS NOT NULL`))
+	require.Equal(t, 1, queued)
 }

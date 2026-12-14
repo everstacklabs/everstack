@@ -16,6 +16,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/sandbox/apps"
 	"github.com/everstacklabs/everstack/internal/sandbox/appservices"
 	"github.com/everstacklabs/everstack/internal/sandbox/appservices/kube"
+	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -52,15 +53,14 @@ func appServicePermission(ctx context.Context, tenant string, action appservices
 
 type serviceAdmission struct {
 	db      *sqlx.DB
-	tenant  string
 	billing func(context.Context, string) (bool, error)
 	mu      sync.Mutex
-	allowed bool
-	until   time.Time
+	checks  map[string]*billingCheck
 }
 
 type billingCheck struct {
 	done    chan struct{}
+	until   time.Time
 	allowed bool
 	err     error
 }
@@ -69,12 +69,13 @@ type billingCheck struct {
 // routing cache deliberately fails open on unknown instances, which is not
 // appropriate for private links. Coalesce billing heartbeats per instance.
 func (a *serviceAdmission) check(ctx context.Context, tenant string) (bool, error) {
-	if tenant == "" || tenant != a.tenant || tenantlive.Deleted(tenant) {
+	id, err := uuid.Parse(tenant)
+	if err != nil || id == uuid.Nil || id.String() != tenant || tenantlive.Deleted(tenant) {
 		return false, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
 	defer cancel()
-	active, err := a.instanceActive(ctx)
+	active, err := a.instanceActive(ctx, tenant)
 	if err != nil || !active {
 		return false, err
 	}
@@ -83,15 +84,26 @@ func (a *serviceAdmission) check(ctx context.Context, tenant string) (bool, erro
 		a.mu.Unlock()
 		return false, ctx.Err()
 	}
-	if time.Now().Before(a.until) {
-		allowed := a.allowed
-		a.mu.Unlock()
-		return allowed, nil
+	now := time.Now()
+	// An empty deadline marks a refresh in flight. Keep only those and
+	// recent decisions, including when instances are permanently removed.
+	for key, c := range a.checks {
+		if !c.until.IsZero() && !now.Before(c.until) {
+			delete(a.checks, key)
+		}
 	}
-	check := a.pending
+	check := a.checks[tenant]
+	if check != nil && !check.until.IsZero() {
+		a.mu.Unlock()
+		return check.allowed, nil
+	}
 	if check == nil {
+		if a.checks == nil {
+			a.checks = make(map[string]*billingCheck)
+		}
 		check = &billingCheck{done: make(chan struct{})}
-		a.pending = check
+		a.checks[tenant] = check
+		go a.refreshBilling(tenant, check)
 	}
 	a.mu.Unlock()
 	select {
@@ -105,22 +117,61 @@ func (a *serviceAdmission) check(ctx context.Context, tenant string) (bool, erro
 			return false, check.err
 		}
 		// A pause or suspension can land while reporting usage.
-		return a.instanceActive(ctx)
+		return a.instanceActive(ctx, tenant)
 	}
 }
 
-func (a *serviceAdmission) instanceActive(ctx context.Context) (bool, error) {
+func (a *serviceAdmission) instanceActive(ctx context.Context, tenant string) (bool, error) {
 	var active bool
 	err := a.db.GetContext(ctx, &active, `SELECT tc.status='active' AND mi.status IN ('running','degraded')
  AND NOT EXISTS (SELECT 1 FROM everstack.organization_suspensions s
     WHERE s.organization_id=mi.organization_id AND s.lifted_at IS NULL)
  FROM everstack.tenant_config tc JOIN everstack.managed_instances mi
  ON mi.id=tc.instance_id AND mi.organization_id=tc.organization_id AND mi.workspace_id=tc.workspace_id
- WHERE tc.instance_id=$1 AND mi.deleted_at IS NULL`, a.tenant)
+ WHERE tc.instance_id=$1 AND mi.deleted_at IS NULL`, tenant)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	return active && err == nil, err
+}
+
+// The heartbeat belongs to this instance. Each caller may abandon the wait
+// without canceling a peer's check. Even a stuck reporter can occupy only one
+// in-flight slot and can never extend the last known decision.
+func (a *serviceAdmission) refreshBilling(tenant string, check *billingCheck) {
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	allowed, err := a.billing(ctx, tenant)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err == nil {
+		check.until = start.Add(15 * time.Second)
+	} else {
+		delete(a.checks, tenant)
+	}
+	check.allowed, check.err = allowed, err
+	close(check.done)
+}
+
+func databaseScope(canary, tenant string, all bool, limit int, pool string) (int, error) {
+	if limit < 1 || limit > 16 {
+		return 0, errors.New("app services require an explicit per-instance limit between 1 and 16")
+	}
+	if all {
+		slots, err := strconv.Atoi(pool)
+		if tenant != "" || canary != "" || err != nil || slots < limit || slots > 16 {
+			return 0, errors.New("shared app services require global app hosting, no canary and a pool covering the instance limit up to 16")
+		}
+		return slots, nil
+	}
+	if tenant == "" || pool != "" || (canary != "" && canary != tenant) {
+		return 0, errors.New("app services require a single hosting-enabled instance or explicit shared access")
+	}
+	return 0, nil
 }
 
 func configureAppServices(s *apps.Service, platform *sqlx.DB, billing func(context.Context, string) (bool, error)) error {
@@ -132,12 +183,14 @@ func configureAppServices(s *apps.Service, platform *sqlx.DB, billing func(conte
 	}
 	env := func(key string) string { return strings.TrimSpace(os.Getenv("EVS_SANDBOX_APP_SERVICES_" + key)) }
 	tenant := env("TENANT")
-	if tenant == "" || (s.CanaryTenant != "" && s.CanaryTenant != tenant) {
-		return errors.New("app services require a single hosting-enabled instance")
-	}
+	all, _ := envBoolValue("EVS_SANDBOX_APP_SERVICES_ALL_INSTANCES")
 	limit, err := strconv.Atoi(env("LIMIT"))
-	if err != nil || limit < 1 || limit > 16 {
-		return errors.New("app services require an explicit limit between 1 and 16")
+	if err != nil {
+		return errors.New("app services require an explicit per-instance limit")
+	}
+	slots, err := databaseScope(s.CanaryTenant, tenant, all, limit, env("POOL_LIMIT"))
+	if err != nil {
+		return err
 	}
 	size, err := strconv.Atoi(env("STORAGE_GIB"))
 	if err != nil {
@@ -158,6 +211,15 @@ func configureAppServices(s *apps.Service, platform *sqlx.DB, billing func(conte
 	if err != nil {
 		return err
 	}
-	s.Databases = &appservices.Manager{Tenant: tenant, DB: s.DB, Cipher: s.Cipher, Driver: driver, Limit: limit, StorageGiB: size, Authorize: appServicePermission, CheckAccess: admission.check}
+	manager := &appservices.Manager{Tenant: tenant, AllInstances: all, PoolLimit: slots,
+		DB: s.DB, Cipher: s.Cipher, Driver: driver, Limit: limit, StorageGiB: size,
+		Authorize: appServicePermission, CheckAccess: admission.check}
+	if all {
+		manager.HasStorage, err = driver.StaticPool(env("VOLUME_PREFIX"), slots)
+		if err != nil {
+			return err
+		}
+	}
+	s.Databases = manager
 	return nil
 }

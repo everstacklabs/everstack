@@ -125,3 +125,59 @@ func TestPGAppServicesAPIAndGuestReaders(t *testing.T) {
 	call("one", "GET", "/vm/sb/files", "", 204)
 	require.NoError(t, manager.SessionUsableByTenant(t.Context(), "session", "one"))
 }
+
+func TestPGAllManagedAppServiceCatalogs(t *testing.T) {
+	db := sandboxAppDatabase(t)
+	cipher, err := encryption.NewCredentialCipher("test", map[string]string{"test": strings.Repeat("k", 32)}, "", false)
+	require.NoError(t, err)
+	canCreate := true
+	m := &appservices.Manager{
+		DB: db, Cipher: cipher, Driver: unusedDriver{}, AllInstances: true, PoolLimit: 2, Limit: 2, StorageGiB: 1,
+		HasStorage: func(context.Context, map[string]string) (bool, error) { return true, nil },
+		Authorize: func(_ context.Context, tenant string, action appservices.Action) bool {
+			return tenant != "stranger" && (action == appservices.View || canCreate)
+		},
+		CheckAccess: func(_ context.Context, tenant string) (bool, error) { return tenant != "suspended", nil },
+	}
+	s := &Server{sandboxApps: &apps.Service{DB: db, Cipher: cipher, Transport: testReleaseTransport{}, Databases: m}}
+	router := mux.NewRouter()
+	for _, route := range []string{"/services", "/services/{service_id}", "/services/{service_id}/restore"} {
+		router.HandleFunc(route, s.HandleAppServices)
+	}
+	call := func(tenant, method, suffix, body string, want int) string {
+		t.Helper()
+		r := httptest.NewRequest(method, "/services"+suffix, strings.NewReader(body))
+		ctx := contextkeys.WithTenantID(r.Context(), tenant)
+		ctx = contextkeys.WithTenantAuthenticated(contextkeys.WithCloudUserID(ctx, "user"))
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r.WithContext(ctx))
+		require.Equal(t, want, w.Code, w.Body.String())
+		require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+		return w.Body.String()
+	}
+	const create = `{"name":"same","kind":"postgres"}`
+	require.JSONEq(t, `{"enabled":false}`, call("stranger", "GET", "?capabilities=1", "", 200))
+	call("stranger", "GET", "", "", 403)
+	call("suspended", "POST", "", create, 503)
+	var first, second appservices.Info
+	for tenant, target := range map[string]*appservices.Info{"first": &first, "second": &second} {
+		require.JSONEq(t, `{"enabled":true}`, call(tenant, "GET", "?capabilities=1", "", 200))
+		require.NoError(t, json.Unmarshal([]byte(call(tenant, "POST", "", create, 200)), target))
+	}
+	require.NotEmpty(t, first.ID)
+	require.NotEmpty(t, second.ID)
+	require.NotEqual(t, first.ID, second.ID)
+	firstCatalog := call("first", "GET", "", "", 200)
+	require.Contains(t, firstCatalog, first.ID)
+	require.NotContains(t, firstCatalog, second.ID)
+	require.Contains(t, firstCatalog, `"pool_status":"full"`)
+	require.NotContains(t, call("second", "GET", "", "", 200), first.ID)
+	call("second", "DELETE", "/"+first.ID, `{"confirm_name":"same"}`, 404)
+	call("third", "POST", "", create, 507)
+	call("first", "DELETE", "/"+first.ID, `{"confirm_name":"same"}`, 204)
+	call("second", "POST", "/"+first.ID+"/restore", "", 409)
+	call("first", "POST", "/"+first.ID+"/restore", "", 204)
+	canCreate = false
+	require.NotContains(t, call("first", "GET", "", "", 200), "pool_status")
+	call("third", "POST", "", create, 403)
+}

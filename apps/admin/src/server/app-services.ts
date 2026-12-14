@@ -17,6 +17,7 @@ export type DatabaseCatalog = {
   can_provision: boolean
   can_delete: boolean
   can_link: boolean
+  pool_status?: 'full' | 'unavailable'
 }
 export type DatabaseChange =
   | { action: 'create'; name: string; kind: DatabaseKind }
@@ -58,6 +59,7 @@ export async function listDatabases(signal: AbortSignal): Promise<DatabaseCatalo
     can_provision: data.can_provision === true,
     can_delete: data.can_delete === true,
     can_link: data.can_link === true,
+    ...(data.pool_status === 'full' || data.pool_status === 'unavailable' ? { pool_status: data.pool_status } : {}),
   }
 }
 
@@ -70,6 +72,7 @@ export async function changeDatabase(change: DatabaseChange): Promise<AppDatabas
     ...(body && { body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } }),
   })
   if (response.status === 403) throw new Error('You don’t have permission to manage databases.')
+  if (response.status === 507 && change.action === 'create') throw new Error('This region has no free database slots. Try again later.')
   if (response.status === 409) {
     if (change.action === 'retire') throw new Error('Detach this database from every saved and live deployment first.')
     if (change.action === 'restore') throw new Error('This database can no longer be restored.')
