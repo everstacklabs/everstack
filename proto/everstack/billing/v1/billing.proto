@@ -1631,3 +1631,15 @@ message RequestUsageInterval {
   int64 cumulative_requests = 5;
   int64 request_count = 6;
 }
+
+message RedeemCreditCodeRequest {
+  string organization_id = 1;
+  // Single-use bearer code. Never include this in URLs, logs or traces.
+  string code = 2;
+}
+
+message RedeemCreditCodeResponse {
+  int64 amount_micros = 1;
+  // A retry by the same organization returns the original grant.
+  bool already_applied = 2;
+}
