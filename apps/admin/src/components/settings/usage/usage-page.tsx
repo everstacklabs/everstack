@@ -108,6 +108,9 @@ export function UsagePage() {
     if (!data) return null
 
     const { license, usage, gateway } = data
+    const ends = license.is_paid
+        ? license.expires_at && `license expires ${dayjs(license.expires_at).format('MMM D, YYYY')}`
+        : license.trial_expires && `free plan ends ${dayjs(license.trial_expires).format('MMM D, YYYY')}`
 
     return (
         <div className="min-h-0 flex-1 overflow-auto">
