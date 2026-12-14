@@ -29,7 +29,7 @@ func TestPGHealthSweepCoversFleetAcrossLeaderRestarts(t *testing.T) {
 		seen[id]++
 		mu.Unlock()
 		if id == "sbx_99" {
-			return nil, errors.New("VM not found")
+			return nil, &sandbox.SandboxAbsentError{Err: errors.New("VM not found")}
 		}
 		return &sandbox.Instance{ID: id}, nil
 	}}

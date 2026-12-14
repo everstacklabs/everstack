@@ -518,10 +518,9 @@ func Step(ctx context.Context, ex Executor, row Row) (Row, error) {
 
 	case StateTerminating:
 		if err := ex.ExecuteTerminate(ctx, row.ID); err != nil {
-			// fcagent returns NotFound when the VM was already gone —
-			// treat that as success so re-runs of Terminate don't loop.
-			// All other errors retry via the convergence-state path.
-			if !isNotFoundErr(err) {
+			// The executor must durably settle an open allocation. A route
+			// error saying "not found" is never a receipt for that settlement.
+			if row.BillingStartedAt.Valid || !isNotFoundErr(err) {
 				return row, fmt.Errorf("terminating: ExecuteTerminate: %w", err)
 			}
 		}

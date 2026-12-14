@@ -203,8 +203,8 @@ func TestPinBillingWindowEndKeepsFirstObservedEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pinBillingWindowEnd: %v", err)
 	}
-	if !got.Equal(firstEnd) {
-		t.Fatalf("pinned end = %s, want first observed end %s", got, firstEnd)
+	if !got.End.Equal(firstEnd) {
+		t.Fatalf("pinned end = %s, want first observed end %s", got.End, firstEnd)
 	}
 	if cached := m.instancesBySandbox["sbx-a"].BillingEndedAt; !cached.Equal(firstEnd) {
 		t.Fatalf("cached end = %s, want %s", cached, firstEnd)
@@ -242,7 +242,7 @@ func TestPinBillingWindowEndDoesNotReenterRoutingLock(t *testing.T) {
 	resultCh := make(chan result, 1)
 	go func() {
 		got, pinErr := m.pinBillingWindowEnd(context.Background(), "sbx-a", start, end)
-		resultCh <- result{end: got, err: pinErr}
+		resultCh <- result{end: got.End, err: pinErr}
 	}()
 
 	select {
@@ -394,12 +394,12 @@ func TestComputeSandboxCost_LedgerLiveParity(t *testing.T) {
 func TestPGComputeCloseReplaysFirstEndAfterWriteFailure(t *testing.T) {
 	db := pgscratch.New(t, "fleet_billing")
 	start := time.Now().UTC().Truncate(time.Second)
-	if _, err := db.Exec("INSERT INTO sandbox_instances VALUES('sbx',$1,NULL)", start); err != nil {
+	if _, err := db.Exec(`INSERT INTO sandbox_instances VALUES('sbx',$1,NULL,'tenant','session','firecracker-agent','{"cpu_limit":1,"memory_mb":1024}')`, start); err != nil {
 		t.Fatal(err)
 	}
 	m := &SandboxManager{db: db}
 	closeAt := func(seconds int) bool {
-		return m.recordUsageSnapshot(context.Background(), "sbx", "session", "tenant", "firecracker-agent", InstanceConfig{CPULimit: 1, MemoryMB: 1024}, start, start.Add(time.Duration(seconds)*time.Second), EventSandboxError, "vm_not_found", 0, 0)
+		return m.recordUsageSnapshot(context.Background(), "sbx", start, start.Add(time.Duration(seconds)*time.Second), EventSandboxError, "vm_not_found", 0, 0)
 	}
 	pgscratch.MustExec(t, db, "ALTER TABLE billing_usage_records ADD CHECK (false)")
 	if closeAt(17) {

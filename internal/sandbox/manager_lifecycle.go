@@ -564,9 +564,7 @@ func (m *SandboxManager) TerminateSandbox(ctx context.Context, sandboxID string)
 		prevState        string
 		sessionID        string
 		tenantID         string
-		backend          string
 		billingStartedAt sql.NullTime
-		configRaw        []byte
 		agentID          sql.NullString
 	)
 	tx, err := m.db.BeginTxx(ctx, nil)
@@ -634,12 +632,8 @@ func (m *SandboxManager) TerminateSandbox(ctx context.Context, sandboxID string)
 	}
 	terminatedAt := time.Now()
 	if billingStartedAt.Valid {
-		cfg, parseErr := parseInstanceConfig(configRaw)
-		if parseErr != nil {
-			return fmt.Errorf("parse sandbox config for usage metering on terminate: %w", parseErr)
-		}
 		if !m.recordUsageSnapshot(
-			ctx, sandboxID, sessionID, tenantID, backend, cfg,
+			ctx, sandboxID,
 			billingStartedAt.Time, terminatedAt,
 			EventSandboxTerminated, "terminated", 0, 0,
 		) {

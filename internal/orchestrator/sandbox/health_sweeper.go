@@ -3,9 +3,11 @@ package lifecycle
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/jmoiron/sqlx"
 	"golang.org/x/sync/errgroup"
 )
@@ -150,7 +152,10 @@ func (h *HealthSweeper) tick(ctx context.Context) {
 				}
 			} else {
 				_, err := h.executor.BackendStatus(probeCtx, row.ID)
-				missing = isNotFoundErr(err)
+				// Local backends explicitly distinguish a missing allocation from
+				// transport, DNS and routing failures (which can also say "not found").
+				var absent *sandbox.SandboxAbsentError
+				missing = errors.As(err, &absent)
 			}
 			results[i] = observation{missing, time.Now().UTC()}
 			return nil
@@ -180,8 +185,14 @@ func (h *HealthSweeper) tick(ctx context.Context) {
 		if !missing || !row.MissingSince.Valid || now.Sub(row.MissingSince.Time) < h.ConfirmAfter {
 			continue
 		}
-		if closer, ok := h.executor.(missingComputeCloser); ok {
-			if err := closer.CloseMissingCompute(ctx, row.ID, "vm_not_found", row.Started.Time, now); err != nil {
+		if row.Started.Valid {
+			closer, ok := h.executor.(missingComputeCloser)
+			if !ok || row.MissingSince.Time.Before(row.Started.Time) {
+				continue
+			}
+			// Confirmation guards the lifecycle transition. The first consecutive
+			// absence bounds the charge, even if a full fleet scan takes minutes.
+			if err := closer.CloseMissingCompute(ctx, row.ID, "vm_not_found", row.Started.Time, row.MissingSince.Time); err != nil {
 				logger.WithFields("sandbox_id", row.ID, "error", err.Error()).Warn("sandbox health check could not close compute window")
 				continue
 			}
