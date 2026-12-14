@@ -23,7 +23,7 @@ func AttributeSpans(spans []query.SpanReadModel) modelusage.Total {
 }
 
 func applyUsage(trace *query.TraceReadModel, u modelusage.Total) {
-	trace.TotalCost = u.USD
+	trace.TotalCost, trace.TotalSavings = u.USD, u.Savings
 	trace.PricedSpanCount, trace.UnpricedSpanCount = u.Priced, u.Unpriced
 	trace.InputTokens, trace.OutputTokens, trace.TotalTokens = u.Input, u.Output, u.Tokens
 	trace.CachedTokens, trace.ReasoningTokens = u.Cached, u.Reasoning

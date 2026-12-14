@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import type { Span, SpanTreeNode } from '@everstack/proto/everstack/traces/v1/traces_pb'
 import { TraceCostBreakdown } from './trace-cost-breakdown'
 import { aggregateTraceMetrics } from '@/utils/trace-summary'
-import { traceCostJson, rollUpCosts } from '@/utils/trace-cost'
+import { traceCostJson, rollUpCosts, traceCacheSavings } from '@/utils/trace-cost'
 
 vi.mock('@everstack/ui', () => ({
     ui: { Card: 'section', CardTitle: 'h1', CardHeader: 'header', CardContent: 'main' },
@@ -96,4 +96,21 @@ it('rolls up only attributable costs through the tree', () => {
     const totals = rollUpCosts(tree)
     expect(totals.get('root')).toBe(0.05)
     expect(totals.get('a')).toBe(0.05)
+})
+
+it('keeps the avoided estimate independent from actual spend and marks partial coverage', () => {
+    const turn = span('root', 'agent.turn.0', '0.06', 'cost.savings_usd')
+    const hit = span('a', 'gateway.chat.completion', '0.03', 'cost.savings_usd')
+    const other = span('b', 'gateway.chat.completion', ' 0.03 ', 'cost.savings_usd')
+    const missing = span('c', 'gateway.chat.completion', '1', 'cost.unpriced_cached_calls')
+    const receipt = span('a', 'gateway.chat.completion', '0', 'cost.estimated_usd')
+    const bad = span('bad', 'gateway.chat.completion', '-1', 'cost.savings_usd')
+    const trace = [turn, receipt, hit, hit, other, missing, bad]
+    expect(traceCacheSavings(trace)).toEqual({ status: 'partial', amount: 0.06 })
+    expect(traceCostJson(trace).totalCost).toBe(0)
+    expect(traceCacheSavings([turn, receipt, hit, other])).toEqual({ status: 'priced', amount: 0.06 })
+    expect(traceCacheSavings([bad])).toEqual({ status: 'unavailable' })
+    expect(traceCacheSavings([missing])).toEqual({ status: 'unpriced' })
+    expect(traceCacheSavings([span('free', 'gateway.chat.completion', '0', 'cost.savings_usd')])).toEqual({ status: 'priced', amount: 0 })
+    expect(traceCacheSavings([span('old', 'cache.get', '0.1', 'cache.savings')])).toEqual({ status: 'priced', amount: 0.1 })
 })

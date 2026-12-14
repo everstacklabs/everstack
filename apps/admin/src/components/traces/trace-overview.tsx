@@ -15,7 +15,7 @@ import {
   getSpanOutputPayload,
   type SpanIOPayload,
 } from '@/utils/traces-common'
-import { formatTraceCost, traceCostJson } from '@/utils/trace-cost'
+import { formatTraceCost, traceCacheSavings, traceCostJson } from '@/utils/trace-cost'
 import { getSpanPrice, getSpanTokens, getSpanTtftMs } from '@/utils/span-metrics'
 import { TONE_CLASS, kindStyle, traceKindStyle } from '@/utils/trace-kind-style'
 import { fmtCost, fmtDuration, fmtTokens } from './trace-grid'
@@ -1096,23 +1096,19 @@ function CacheSummaryCard({ spans }: { spans: Span[] }) {
     (s) =>
       s.spanName.startsWith('cache.') || getAttr(s, 'cache.hit') !== undefined,
   )
-  if (cacheSpans.length === 0) return null
+  const savings = traceCacheSavings(spans)
+  if (cacheSpans.length === 0 && savings.status === 'unavailable') return null
 
   const cacheHitSpan = cacheSpans.find(
     (s) => getAttr(s, 'cache.hit') === 'true',
   )
-  const isHit = !!cacheHitSpan
+  const hasHit = !!cacheHitSpan || spans.some((s) => getAttr(s, 'cost.source') === 'gateway.cache' ||
+    getAttr(s, 'cost.pricing_model') === 'cached' || Number(getAttr(s, 'cost.unpriced_cached_calls')) > 0)
+  const hasMiss = cacheSpans.some((s) => getAttr(s, 'cache.hit') === 'false')
   const cacheSpan = cacheHitSpan || cacheSpans[0]
 
-  const cacheType =
-    getAttr(cacheSpan, 'cache.type') ||
-    getAttr(cacheSpan, 'cache.backend') ||
-    'unknown'
-  const latency = cacheSpan.duration
-  const similarityScore = Number(
-    getAttr(cacheSpan, 'cache.similarity_score') || 0,
-  )
-  const savings = Number(getAttr(cacheSpan, 'cache.savings') || 0)
+  const cacheType = cacheSpan && (getAttr(cacheSpan, 'cache.type') || getAttr(cacheSpan, 'cache.backend'))
+  const similarityScore = cacheSpan && Number(getAttr(cacheSpan, 'cache.similarity_score') || 0)
 
   return (
     <div className="bg-brand-main-600/10 rounded p-4 border border-brand-main-500">
@@ -1132,20 +1128,24 @@ function CacheSummaryCard({ spans }: { spans: Span[] }) {
               statusBadge('neutral'),
             )}
           >
-            {isHit ? 'HIT' : 'MISS'}
+            {hasHit ? (hasMiss ? 'MIXED' : 'HIT') : hasMiss ? 'MISS' : 'UNKNOWN'}
           </Badge>
         </div>
-        <div className="flex items-center gap-2">
-          <span className="text-zinc-400">Type:</span>
-          <span className="text-brand-main-50">{cacheType}</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="text-zinc-400">Latency:</span>
-          <span className="text-brand-main-50">
-            {formatDuration(latency)}
-          </span>
-        </div>
-        {similarityScore > 0 && (
+        {cacheType && (
+          <div className="flex items-center gap-2">
+            <span className="text-zinc-400">Type</span>
+            <span className="text-brand-main-50">{cacheType}</span>
+          </div>
+        )}
+        {cacheSpan && (
+          <div className="flex items-center gap-2">
+            <span className="text-zinc-400">Latency</span>
+            <span className="text-brand-main-50">
+              {formatDuration(cacheSpan.duration)}
+            </span>
+          </div>
+        )}
+        {similarityScore != null && similarityScore > 0 && (
           <div className="flex items-center gap-2">
             <span className="text-zinc-400">Similarity:</span>
             <span className="text-brand-main-50">
@@ -1153,11 +1153,12 @@ function CacheSummaryCard({ spans }: { spans: Span[] }) {
             </span>
           </div>
         )}
-        {savings > 0 && (
+        {savings.status !== 'unavailable' && (
           <div className="flex items-center gap-2">
-            <span className="text-zinc-400">Savings:</span>
-            <span className={cn('', statusTint.success.text)}>
-              {formatCost(savings)}
+            <span className="text-zinc-400">Estimated savings</span>
+            <span className={savings.amount != null ? statusTint.success.text : 'text-zinc-400'}>
+              {savings.amount == null ? 'Unpriced' : formatTraceCost(savings.amount)}
+              {savings.status === 'partial' && ' (partial)'}
             </span>
           </div>
         )}

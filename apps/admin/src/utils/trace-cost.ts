@@ -2,6 +2,7 @@ import type { Span, SpanTreeNode } from '@everstack/proto/everstack/traces/v1/tr
 import { getAttr } from './traces-common'
 import { getSpanModelName } from './extract-provider-name'
 import { getSpanPrice, getSpanTokens, isGenerationSpan } from './span-metrics'
+import { tracePrice } from './trace-price'
 
 // Spans carry the same measurement at several levels (turn, gateway and
 // provider). Keep the deepest measurement on each branch independently.
@@ -35,6 +36,23 @@ function ancestors(candidates: Span[], byId: Map<string, Span>) {
         }
     }
     return parents
+}
+
+// The cache lookup and the request with the avoided amount can be
+// different spans. Keep this estimate out of reported model spend.
+export function traceCacheSavings(spans: Span[]) {
+    const amount = (s: Span) => {
+        const raw = String(getAttr(s, 'cost.savings_usd') ?? '').trim() || String(getAttr(s, 'cache.savings') ?? '').trim()
+        const value = Number(raw)
+        return raw && Number.isFinite(value) && value >= 0 ? value : undefined
+    }
+    const hits = contributions(spans, (s) => amount(s) !== undefined)
+    const missing = spans.some((s) => s.spanName !== 'gateway.response.process' && Number(getAttr(s, 'cost.unpriced_cached_calls')) > 0)
+    return tracePrice({
+        totalCost: hits.reduce((sum, s) => sum + amount(s)!, 0),
+        pricedSpanCount: hits.length,
+        unpricedSpanCount: missing ? 1 : 0,
+    })
 }
 
 export function traceTokenSpans(spans: Span[]): Span[] {

@@ -16,7 +16,7 @@ type Span struct {
 }
 
 type Total struct {
-	USD                                      float64
+	USD, Savings                             float64
 	Priced, Unpriced                         uint32
 	Input, Output, Tokens, Cached, Reasoning int64
 }
@@ -25,6 +25,8 @@ type reading struct {
 	Span
 	usage                                   Measurement
 	cost                                    float64
+	savings                                 float64
+	hasSavings, hasSavingsChild             bool
 	priced                                  bool
 	source                                  string
 	missing, hasMissingChild                bool
@@ -65,6 +67,11 @@ func (r *reading) read(s Span) {
 	}
 	r.usage = Tokens(a)
 	r.readPrice()
+	if raw := First(a, "cost.savings_usd", "cache.savings"); raw != "" {
+		if v, err := strconv.ParseFloat(raw, 64); err == nil && v >= 0 && !math.IsInf(v, 0) {
+			r.savings, r.hasSavings = v, true
+		}
+	}
 }
 
 // A turn can be the only surviving measurement after sampling. Retain its
@@ -108,6 +115,17 @@ func (r *reading) covered(byID map[string]*reading) bool {
 // measurement. Keep the complete token partition together. Never merge
 // prompts, credentials, estimated amounts or unrelated span metadata.
 func (r *reading) absorbReplay(other *reading) {
+	// Cache savings can be reported on a different copy from the actual
+	// price, including when the price was explicitly zero.
+	if !r.hasSavings && other.hasSavings {
+		r.hasSavings, r.savings = true, other.savings
+		if r.Attrs != nil {
+			r.Attrs["cost.savings_usd"] = First(other.Attrs, "cost.savings_usd", "cache.savings")
+		}
+	}
+	if r.Attrs != nil && r.Attrs["cost.unpriced_cached_calls"] == "" && other.Attrs["cost.unpriced_cached_calls"] != "" {
+		r.Attrs["cost.unpriced_cached_calls"] = other.Attrs["cost.unpriced_cached_calls"]
+	}
 	if r.priced && !r.usage.HasUsage && other.usage.HasUsage {
 		for _, k := range tokenKeys {
 			if v, ok := other.Attrs[k]; ok {
@@ -155,6 +173,11 @@ func attribute(spans []Span, calculate Calculator) Total {
 			continue
 		}
 		r.markPriceParents(byID)
+		if r.hasSavings {
+			for p := byID[r.Parent]; p != nil && p != r && !p.hasSavingsChild; p = byID[p.Parent] {
+				p.hasSavingsChild = true
+			}
+		}
 		if !r.usage.HasUsage {
 			continue
 		}
@@ -194,6 +217,9 @@ func attribute(spans []Span, calculate Calculator) Total {
 		r := &rows[i]
 		if r.duplicate {
 			continue
+		}
+		if r.hasSavings && !r.hasSavingsChild {
+			total.Savings += r.savings
 		}
 		if r.priced {
 			contributes := !r.hasPriceChild

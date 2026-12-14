@@ -164,7 +164,6 @@ func (h *BatchAnalyticsHandler) Handle(ctx context.Context, q query.Query) (inte
 			toInt64(max(Duration)) as max_latency_ns,
 			toInt64(min(Duration)) as min_latency_ns,
 			
-			sum(toFloat64OrZero(SpanAttributes['cost.savings_usd'])) as total_savings,
 			sum(toFloat64OrZero(SpanAttributes['carbon.saved_grams'])) as total_carbon_saved,
 			
 			-- Observation type breakdown
@@ -211,7 +210,6 @@ func (h *BatchAnalyticsHandler) Handle(ctx context.Context, q query.Query) (inte
 			&result.AvgLatencyNs,
 			&result.MaxLatencyNs,
 			&result.MinLatencyNs,
-			&result.TotalSavings,
 			&result.TotalCarbonSaved,
 			&obsTypeCounts,
 			&obsTypeDurations,
@@ -272,6 +270,7 @@ func (h *BatchAnalyticsHandler) Handle(ctx context.Context, q query.Query) (inte
 	}
 	for i, u := range usage {
 		results[i].TotalInputTokens, results[i].TotalOutputTokens, results[i].TotalCost = u.InputTokens, u.OutputTokens, u.TotalCost
+		results[i].TotalSavings = u.TotalSavings
 	}
 	return results, nil
 }

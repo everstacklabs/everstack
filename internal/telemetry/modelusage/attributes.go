@@ -31,7 +31,7 @@ var (
 // SelectKeys is the allow-list for batch valuation. Never load prompts,
 // responses, headers, or arbitrary metadata into a cost query.
 func SelectKeys() []string {
-	result := []string{"llm.cost_details", "observation.type", "span.type", "gen_ai.operation.name", "cost.pricing_model", "cost.unpriced", "cost.known_subtotal_usd", "cost.source", "cost.rate_version", "cost.provider", "cost.model"}
+	result := []string{"llm.cost_details", "observation.type", "span.type", "gen_ai.operation.name", "cost.pricing_model", "cost.unpriced", "cost.known_subtotal_usd", "cost.savings_usd", "cache.savings", "cost.unpriced_cached_calls", "cost.source", "cost.rate_version", "cost.provider", "cost.model"}
 	return slices.Concat(result, ModelKeys, ProviderKeys, tokenKeys, CostKeys)
 }
 
