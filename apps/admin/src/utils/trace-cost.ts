@@ -109,9 +109,4 @@ export function rollUpCosts(root: SpanTreeNode | null | undefined): Map<string, 
     return totals
 }
 
-/** Use the same threshold in every trace view. Never round a positive amount to zero. */
-export function formatTraceCost(cost: number): string {
-    if (!Number.isFinite(cost) || cost < 0) return 'Unavailable'
-    if (cost > 0 && cost < 0.00001) return '<$0.00001'
-    return `$${cost.toFixed(5)}`
-}
+export { formatTraceCost } from './trace-price'

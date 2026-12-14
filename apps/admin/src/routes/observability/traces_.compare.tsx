@@ -6,7 +6,8 @@ import { ui } from '@everstack/ui'
 import { ArrowLeftRight, ArrowRight, ArrowLeft, GitCompare, SearchX, FileDiff } from 'lucide-react'
 import { SkelLine } from '@everstack/ui/rows'
 import { getTrace, getTraceByID, getTraceScores } from '@/server/traces'
-import { formatCost, formatDuration, formatTokens, safeBigIntToNumber } from '@/utils/trace-formatters'
+import { formatDuration, formatTokens, safeBigIntToNumber } from '@/utils/trace-formatters'
+import { costChange, formatTraceCost, formatTracePrice } from '@/utils/trace-price'
 import { getAttr } from '@/utils/traces-common'
 import { diffWords, diffStats, type DiffOp } from '@/lib/diff'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
@@ -164,7 +165,7 @@ function TracePane({ label, traceId }: { label: string; traceId: string }) {
             <Row k="Provider" v={provider || '-'} />
             <Row k="Spans" v={String(trace.spanCount)} />
             <Row k="Duration" v={formatDuration(Number(trace.totalDuration))} />
-            <Row k="Cost" v={formatCost(trace.totalCost)} />
+            <Row k="Est. cost" v={formatTracePrice(trace)} />
             {trace.tokenBreakdown && <Row k="Tokens" v={formatTokens(Number(trace.tokenBreakdown.totalTokens))} />}
             {scores.length > 0 && (
                 <SettingsRow label="Scores">
@@ -202,7 +203,7 @@ function DeltasBar({ traceAId, traceBId }: { traceAId: string; traceBId: string 
     if (!a.trace || !b.trace) return null
 
     const dDur = Number(b.trace.totalDuration) - Number(a.trace.totalDuration)
-    const dCost = b.trace.totalCost - a.trace.totalCost
+    const dCost = costChange(a.trace, b.trace)
     const dTokens =
         Number(b.trace.tokenBreakdown?.totalTokens ?? 0) - Number(a.trace.tokenBreakdown?.totalTokens ?? 0)
 
@@ -213,7 +214,9 @@ function DeltasBar({ traceAId, traceBId }: { traceAId: string; traceBId: string 
                 className="grid-cols-3"
                 figures={[
                     delta('Duration', formatDuration(Math.abs(dDur)), dDur),
-                    delta('Cost', formatCost(Math.abs(dCost)), dCost),
+                    dCost == null
+                        ? { label: 'Est. cost', value: 'Unavailable' }
+                        : delta('Est. cost', formatTraceCost(Math.abs(dCost)), dCost),
                     delta('Tokens', formatTokens(Math.abs(dTokens)), dTokens),
                 ]}
             />
