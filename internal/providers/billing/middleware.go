@@ -315,6 +315,20 @@ func (m *Middleware) settle(ctx context.Context, a *attempt, end attemptEnd, res
 	provider := m.inner.Name()
 	var cost metrics.CostDetails
 	var micros int64
+	if !m.debit && a.unpriced {
+		// Optional BYOK operations can report tokens without a usable tariff.
+		byokUnpriced.WithLabelValues(provider, a.modality).Inc()
+	} else if in != 0 || out != 0 || !usage.Valid() {
+		a.pricing = &billingmeter.AttemptPricing{
+			RequestedModel: a.model, PricedModel: cost.ResolvedModel, RateVersion: cost.RateVersion,
+			CatalogUSD: cost.EstimatedUSD, CacheReadTokens: usage.CacheRead, CacheWriteTokens: usage.CacheWrite, CacheWrite1hTokens: usage.CacheWrite1h,
+		}
+		switch {
+		case a.unpriced:
+			byokUnpriced.WithLabelValues(provider, a.modality).Inc()
+		default:
+		}
+	}
 	billingmeter.ObserveSettle(ctx, billingmeter.SettledUsage{
 		AttemptID: a.id, Provider: provider, Model: model, Modality: a.modality, Provenance: m.cfg.Provenance,
 		Internal: a.internal, Kind: billingmeter.AttemptKindFrom(ctx), Estimated: a.estimated,
