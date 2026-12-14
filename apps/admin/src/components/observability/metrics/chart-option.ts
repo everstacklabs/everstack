@@ -57,7 +57,7 @@ const PARTIAL_BAND_ALPHA = 0.1
 
 export const IN_PROGRESS = 'in progress'
 
-type Datum = { value: [number, number | null]; tooltipValue: number | null; originalTs?: number }
+type Datum = { value: [number, number | null]; tooltipValue: number | null; partialPrice?: boolean; originalTs?: number }
 
 type CustomApi = { coord: (point: [number, number]) => number[] }
 
@@ -66,7 +66,7 @@ function bandSeries(
   id: string,
   xs: readonly number[],
   base: readonly number[],
-  top: readonly number[],
+  top: readonly (number | null)[],
   color: string,
   partialFrom: number,
   hideTail: boolean,
@@ -83,6 +83,19 @@ function bandSeries(
       style: { fill: withAlpha(color, alpha) },
     }
   }
+  // A filled area must have the same gaps as its line. Never connect
+  // separated prices with a polygon across an unpriced bucket.
+  const bands = (from: number, to: number, alpha: number, api: CustomApi) => {
+    const result = []
+    let start = from
+    for (let j = from; j <= to + 1; j++) {
+      if (j <= to && top[j] != null) continue
+      const shape = polygon(start, j - 1, alpha, api)
+      if (shape) result.push(shape)
+      start = j + 1
+    }
+    return result
+  }
   const last = xs.length - 1
   const solidTo = partialFrom < 0 ? last : partialFrom - 1
   return {
@@ -98,11 +111,11 @@ function bandSeries(
     renderItem: (_params: unknown, api: CustomApi) => ({
       type: 'group',
       children: [
-        polygon(0, solidTo, BAND_ALPHA, api),
-        partialFrom < 0 || hideTail
-          ? null
-          : polygon(Math.max(0, partialFrom - 1), last, PARTIAL_BAND_ALPHA, api),
-      ].filter(Boolean),
+        ...bands(0, solidTo, BAND_ALPHA, api),
+        ...(partialFrom < 0 || hideTail
+          ? []
+          : bands(Math.max(0, partialFrom - 1), last, PARTIAL_BAND_ALPHA, api)),
+      ],
     }),
   }
 }
@@ -150,12 +163,13 @@ export function buildTimeChartOption({
   current.forEach((line, i) => {
     const xs = line.points.map((p) => p.timestamp)
     const own = line.points.map((p) => p.value)
-    const drawn: (number | null)[] = stack ? stack.top[i]! : own
+    const drawn = stack ? stack.top[i]!.map((v, j) => (own[j] == null ? null : v)) : own
     // The partial tail is drawn by its own dashed series; the main line stops
     // at the last complete bucket but still answers the tooltip there.
     const main: Datum[] = xs.map((x, j) => ({
       value: [x, partialFrom >= 0 && j >= partialFrom ? null : drawn[j]!],
       tooltipValue: own[j] ?? null,
+      partialPrice: line.points[j]?.priceStatus === 'partial',
     }))
     const isolated = isolatedIndices(main.map((d) => d.value[1]))
     series.push({
@@ -195,7 +209,7 @@ export function buildTimeChartOption({
           `${TOOLTIP_HIDDEN_PREFIX}band:${line.name}`,
           xs,
           stack.base[i]!,
-          stack.top[i]!,
+          drawn,
           line.color,
           partialFrom,
           hideTail,
@@ -214,6 +228,7 @@ export function buildTimeChartOption({
       data: line.points.map((p, i) => ({
         value: [p.timestamp, p.value],
         tooltipValue: p.value,
+        partialPrice: p.priceStatus === 'partial',
         ...(line.originalTimestamps ? { originalTs: line.originalTimestamps[i] } : {}),
       })),
       lineStyle: { width: 1.5, color: line.color, type: 'dashed' },
@@ -231,8 +246,9 @@ export function buildTimeChartOption({
       },
       nullText: 'No data',
       valueFormatter: (val, _name, param) => {
-        const original = (param.data as { originalTs?: number } | undefined)?.originalTs
-        const text = formatByUnit(unit, val)
+        const datum = param.data as Datum | undefined
+        const original = datum?.originalTs
+        const text = formatByUnit(unit, val) + (datum?.partialPrice ? ' (partial)' : '')
         return original === undefined
           ? text
           : `${text} (${formatBucketHeader(original, axis.stepMs)})`
@@ -241,7 +257,7 @@ export function buildTimeChartOption({
         stack && current.length > 1
           ? (rows) => {
               const total = tooltipTotal(rows)
-              return total === null ? null : { label: 'Total', value: formatByUnit(unit, total) }
+              return total === null ? null : { label: unit === 'usd' ? 'Known subtotal' : 'Total', value: formatByUnit(unit, total) }
             }
           : undefined,
     }),

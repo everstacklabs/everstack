@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/inferenceusage"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/cache"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/fastpath"
@@ -96,6 +97,7 @@ func (e *CacheExecutor) lookupExact(ctx context.Context, fpEngine *fastpath.Engi
 	ec.CacheHit = true
 	ec.CacheMiss = false
 	ec.Response = resp
+	ec.Usage().Add(new(inferenceusage.Recorder).FinishChat(ec.ResolvedProvider, resp.Model, &resp.Usage, true)...)
 	ec.SetNodeData("cache_type", "exact")
 	ec.SetNodeData("cache_result", "hit")
 	logger.WithFields("model", cached.Model).Debug("cache executor: exact cache hit")
@@ -132,6 +134,7 @@ func (e *CacheExecutor) lookupSemantic(ctx context.Context, fpEngine *fastpath.E
 	ec.CacheHit = true
 	ec.CacheMiss = false
 	ec.Response = resp
+	ec.Usage().Add(new(inferenceusage.Recorder).FinishChat(ec.ResolvedProvider, resp.Model, &resp.Usage, true)...)
 	ec.SetNodeData("cache_type", "semantic")
 	ec.SetNodeData("cache_result", "hit")
 	logger.WithFields("model", cached.Model).Debug("cache executor: semantic cache hit")

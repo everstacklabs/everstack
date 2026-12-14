@@ -2426,6 +2426,20 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		// by pricing. Self-hosted runtimes keep custom resource sizing because
 		// the customer owns the underlying infrastructure.
 		sandboxMgr.SetManagedMachineProfilesRequired(managedGateway)
+		if managedGateway && agentsDB != nil {
+			// Install before recovery can open a charge. Historical billing must
+			// keep resolving a removed installation without granting it access.
+			ownerDB := cookieSessionAuthDB
+			if ownerDB == nil {
+				ownerDB = agentsDB
+			}
+			sandboxMgr.SetComputeTierResolver(func(ctx context.Context, id string) (string, error) {
+				lookup, cancel := context.WithTimeout(ctx, 2*time.Second)
+				defer cancel()
+				owner, err := billingidentity.ResolveOrganization(lookup, ownerDB, id)
+				return owner.Tier, err
+			})
+		}
 		if managedGateway {
 			sandboxMgr.SetReleaseAccess(canManageAppVariables)
 		}
@@ -2579,6 +2593,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					// measurement return 0 (under-billing, logged not errored).
 					agentsServer.SetVolumeStore(objectStore, bucket)
 					if vm := agents.NewVolumeUsageMeter(agentsDB, objectStore, bucket, sandboxMgr.EffectiveDiskRateUSD); vm != nil {
+						agentsServer.SetVolumeUsageMeter(vm)
 						go vm.Run(ctx)
 						logger.WithFields("bucket", bucket).Info("sandbox: volume usage meter started")
 					}

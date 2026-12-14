@@ -87,6 +87,11 @@ message Trace {
   // recognized execution kind (e.g. tenant health checks, external interaction
   // wrappers). Hidden from the list by default; a toggle can show them.
   bool is_operational = 24;
+
+  // A zero price is a measurement. If any calls are unpriced, total_cost
+  // contains only the known subtotal. Counts exclude repeated wrappers.
+  uint32 priced_span_count = 25;
+  uint32 unpriced_span_count = 26;
 }
 
 // SpanTreeNode represents a span with its children in a hierarchical tree

@@ -4,6 +4,7 @@ import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { listRichTraces } from '@/server/traces'
+import { formatTracePrice } from '@/utils/trace-price'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import { SkelRows } from '@everstack/ui/rows'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
@@ -83,11 +84,11 @@ export function LinkedTracesTable({ sessionId, userId, limit = 100 }: LinkedTrac
         },
         {
             id: 'cost',
-            header: 'Cost',
-            width: 90,
-            minWidth: 70,
+            header: 'Est. cost',
+            width: 146,
+            minWidth: 126,
             render: (t: any) => (
-                <span className="text-xs text-brand-main-100">${(t.totalCost || 0).toFixed(4)}</span>
+                <span className="text-xs text-brand-main-100">{formatTracePrice(t)}</span>
             ),
         },
         {

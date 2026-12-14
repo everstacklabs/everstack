@@ -295,6 +295,7 @@ export function applyLifecycleEventToCache(
       next.billingEndedAt = undefined
       next.currentComputeCostUsd = undefined
       next.currentComputeSeconds = undefined
+      next.currentComputeUnavailable = undefined
     }
     if (!isSandboxIntermediate(next)) refresh = true
     return next

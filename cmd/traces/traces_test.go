@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/traces/v1/tracesconnect"
 	"github.com/spf13/cobra"
 	"google.golang.org/protobuf/types/known/timestamppb"
+	"gopkg.in/yaml.v3"
 )
 
 type tracesHandler struct {
@@ -24,6 +26,7 @@ type tracesHandler struct {
 	mu         sync.Mutex
 	request    *tracesv1.ListTracesRequest
 	empty      bool
+	listTraces []*tracesv1.Trace
 	tailTraces []*tracesv1.Trace
 }
 
@@ -32,6 +35,14 @@ func (h *tracesHandler) ListTraces(ctx context.Context, req *connect.Request[tra
 	h.request = req.Msg
 	h.mu.Unlock()
 	if h.empty {
+		return nil
+	}
+	if h.listTraces != nil && req.Msg.GetTo() != nil {
+		for _, trace := range h.listTraces {
+			if err := stream.Send(trace); err != nil {
+				return err
+			}
+		}
 		return nil
 	}
 	if h.tailTraces != nil && req.Msg.GetTo() == nil {
@@ -104,6 +115,71 @@ func TestListForwardsFiltersAndPrintsJSON(t *testing.T) {
 	}
 }
 
+func TestListCostCoverage(t *testing.T) {
+	server := newTracesServer(t, &tracesHandler{listTraces: []*tracesv1.Trace{
+		{TraceId: "unknown", UnpricedSpanCount: 1},
+		{TraceId: "measured-zero", PricedSpanCount: 1},
+		{TraceId: "mixed", TotalCost: 0.00000025, PricedSpanCount: 2, UnpricedSpanCount: 1},
+		{TraceId: "legacy", TotalCost: 0.0123},
+		{TraceId: "no-evidence"},
+	}})
+	table, _, err := executeTraces(t, server.URL, t.Context(), "list")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Unpriced", "$0.00000025 (partial)", "$0.012300", "Unavailable"} {
+		if !strings.Contains(table, want) {
+			t.Errorf("missing %q in table\n%s", want, table)
+		}
+	}
+	if strings.Count(table, "$0.000000\n") != 1 {
+		t.Errorf("only a measured zero can display as zero\n%s", table)
+	}
+	out, _, err := executeTraces(t, server.URL, t.Context(), "list", "-o", "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct{ Traces []map[string]any }
+	if err := json.Unmarshal([]byte(out), &decoded); err != nil || len(decoded.Traces) != 5 {
+		t.Fatalf("decode output: %v\n%s", err, out)
+	}
+	rows := decoded.Traces
+	if rows[0]["cost"] != nil || rows[0]["cost_status"] != "unpriced" ||
+		rows[1]["cost"] != 0.0 || rows[1]["cost_status"] != "priced" ||
+		rows[2]["cost"] != 0.00000025 || rows[2]["cost_status"] != "partial" ||
+		rows[2]["priced_span_count"] != 2.0 || rows[2]["unpriced_span_count"] != 1.0 ||
+		rows[3]["cost"] != 0.0123 || rows[4]["cost"] != nil || rows[4]["cost_status"] != "unavailable" {
+		t.Fatalf("cost coverage lost: %s", out)
+	}
+	output, _, err := executeTraces(t, server.URL, t.Context(), "list", "-o", "yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listed struct {
+		Traces []traceView
+	}
+	if err := yaml.Unmarshal([]byte(output), &listed); err != nil || len(listed.Traces) != 5 {
+		t.Fatalf("decode YAML output: %v\n%s", err, output)
+	}
+	if listed.Traces[0].Cost != nil || listed.Traces[1].Cost == nil || *listed.Traces[1].Cost != 0 ||
+		listed.Traces[2].CostStatus != "partial" || listed.Traces[2].UnpricedSpanCount != 1 {
+		t.Fatalf("YAML lost price coverage: %s", output)
+	}
+}
+
+func TestTraceCostDisplayLimits(t *testing.T) {
+	for _, amount := range []float64{math.NaN(), math.Inf(1), -0.01} {
+		item := makeTraceView(&tracesv1.Trace{TotalCost: amount, PricedSpanCount: 1})
+		if item.Cost != nil || item.costLabel() != "Unavailable" {
+			t.Fatalf("invalid price %v displayed as %q", amount, item.costLabel())
+		}
+	}
+	item := makeTraceView(&tracesv1.Trace{TotalCost: 1e-12, PricedSpanCount: 1})
+	if item.costLabel() != "<$0.0000000001" || item.Cost == nil || *item.Cost != 1e-12 {
+		t.Fatalf("lost fractional cost %+v", item)
+	}
+}
+
 func TestListEmptyState(t *testing.T) {
 	out, _, err := executeTraces(t, newTracesServer(t, &tracesHandler{empty: true}).URL, context.Background(), "list")
 	if err != nil {
@@ -120,7 +196,7 @@ func TestGetPrintsTreeAndStructuredShape(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(table, "agent.run") || !strings.Contains(table, "  llm.call") || !strings.Contains(table, "model failed") {
+	if !strings.Contains(table, "agent.run") || !strings.Contains(table, "  llm.call") || !strings.Contains(table, "model failed") || !strings.Contains(table, "Est. cost $0.012300") {
 		t.Fatalf("tree output = %s", table)
 	}
 	structured, _, err := executeTraces(t, server.URL, context.Background(), "-o", "json", "get", "trace-111111111111")
@@ -166,7 +242,7 @@ func TestTailDeduplicatesAndStopsOnCancel(t *testing.T) {
 		if got.err != nil {
 			t.Fatal(got.err)
 		}
-		if strings.Count(got.out, "trace-111111") != 1 || strings.Count(got.out, "trace-222222") != 1 {
+		if strings.Count(got.out, "trace-111111") != 1 || strings.Count(got.out, "trace-222222") != 1 || strings.Count(got.out, "Est. cost $0.012300") != 2 {
 			t.Fatalf("tail output = %s", got.out)
 		}
 	case <-time.After(2 * time.Second):

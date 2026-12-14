@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 	"github.com/lib/pq"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -28,6 +29,7 @@ import (
 	datasetsquery "github.com/everstacklabs/everstack/internal/query/handlers/datasets"
 	eval_runner "github.com/everstacklabs/everstack/internal/services/eval_runner"
 	datasetspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/datasets/v1"
+	usagepb "github.com/everstacklabs/everstack/pkg/grpc/everstack/usage/v1"
 )
 
 // getSys retrieves the CQRS system from either request or server context.
@@ -2000,6 +2002,20 @@ func evalRunToProto(rm *datasetsquery.EvalRunReadModel) *datasetspb.EvalRun {
 	return run
 }
 
+func takeInference(usage map[string]any, key string) *usagepb.InferenceReceipt {
+	raw, ok := usage[key]
+	if !ok {
+		return nil
+	}
+	delete(usage, key)
+	b, err := json.Marshal(raw)
+	r := new(usagepb.InferenceReceipt)
+	if err != nil || (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(b, r) != nil {
+		return nil
+	}
+	return r
+}
+
 func evalRunItemToProto(rm *datasetsquery.EvalRunItemReadModel) *datasetspb.EvalRunItem {
 	item := &datasetspb.EvalRunItem{
 		Id:            rm.ID,
@@ -2028,6 +2044,8 @@ func evalRunItemToProto(rm *datasetsquery.EvalRunItemReadModel) *datasetspb.Eval
 	if len(rm.TokenUsage) > 0 {
 		var m map[string]interface{}
 		if err := json.Unmarshal(rm.TokenUsage, &m); err == nil {
+			item.AnswerInference = takeInference(m, "answer_inference")
+			item.GradingInference = takeInference(m, "grading_inference")
 			if s, err := structpb.NewStruct(m); err == nil {
 				item.TokenUsage = s
 			}

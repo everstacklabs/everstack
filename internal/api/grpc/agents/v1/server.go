@@ -21,6 +21,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/enterprise"
 	"github.com/everstacklabs/everstack/internal/functions/toolloop"
 	ghpkg "github.com/everstacklabs/everstack/internal/github"
+	"github.com/everstacklabs/everstack/internal/inferenceusage"
 	"github.com/everstacklabs/everstack/internal/interop"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -110,8 +111,9 @@ type Server struct {
 
 	// volumeStore/volumeBucket back persistent sandbox volumes with object
 	// storage (reuses the sandbox R2 store). nil/empty = metadata-only volumes.
-	volumeStore  storage.ObjectStore
-	volumeBucket string
+	volumeStore      storage.ObjectStore
+	volumeBucket     string
+	volumeUsageMeter *VolumeUsageMeter
 
 	// volumeProvisioner mints per-tenant R2 buckets + bucket-scoped credentials
 	// for everstack-volume mounts (may be nil when R2/CF is unconfigured).
@@ -1232,12 +1234,12 @@ func (g *GrpcServer) ListTriggers(ctx context.Context, req *agentspb.ListTrigger
 // recordUsageMetrics records request metrics to the license monitor if available.
 // Mirrors the gateway server's recordUsageMetrics for consistent token tracking.
 // Returns a SpendLimitExceededError if the spend limit is exceeded with BLOCK action.
-func (s *Server) recordUsageMetrics(inputTokens, outputTokens int64, estimatedCost, cacheSavings float64, cacheHit bool) error {
+func (s *Server) recordUsageMetrics(metrics enterprise.RequestMetrics) error {
 	if s.ctx == nil {
 		return nil
 	}
 
-	totalTokens := inputTokens + outputTokens
+	totalTokens := metrics.InputTokens + metrics.OutputTokens
 
 	// Record tokens to trial manager if in trial mode
 	le := enterprise.LicenseEnforcerFromContext(s.ctx)
@@ -1258,23 +1260,20 @@ func (s *Server) recordUsageMetrics(inputTokens, outputTokens int64, estimatedCo
 	return nil
 }
 
-// getProviderForModel returns the provider name for a given model using the
-// request's tenant-scoped router.
-func (s *Server) getProviderForModel(ctx context.Context, model string) string {
-	if s.engine == nil {
-		return "unknown"
+// reportRunUsage is invoked by the runner once, independently of
+// response delivery. Do not price the turn again against its configured model.
+func (s *Server) reportRunUsage(calls []inferenceusage.Call) {
+	if err := s.recordModelCalls(calls); err != nil {
+		logger.Warnf("agents: spend limit exceeded after turn completion: %v", err)
 	}
-	_, router, err := s.engine.ProvidersForContext(ctx)
-	if err != nil {
-		return "unknown"
-	}
+}
 
-	_, route, err := router.ResolveWithContext(ctx, model)
-	if err != nil {
-		return "unknown"
+func (s *Server) recordModelCalls(calls []inferenceusage.Call) error {
+	t := inferenceusage.Sum(calls)
+	if t.Input+t.Output == 0 {
+		return nil
 	}
-
-	return route.ProviderName
+	return s.recordUsageMetrics(enterprise.ModelRequestMetrics(t, inferenceusage.EstimateCacheSavings(calls)))
 }
 
 // agentEventSender abstracts the Send method for both Connect and classic gRPC streams.

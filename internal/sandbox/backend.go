@@ -35,6 +35,10 @@ var ErrSandboxRouteMissing = errors.New("sandbox route is missing")
 // ErrCreateOutcomeUnknown keeps a reconciled create on its assigned runner across retries.
 var ErrCreateOutcomeUnknown = errors.New("sandbox create awaiting runner confirmation")
 
+// ErrComputeSettlementPending keeps a completed teardown retryable while
+// the durable ledger or billing outbox is unavailable.
+var ErrComputeSettlementPending = errors.New("close sandbox compute billing window")
+
 // ErrAllowlistedNetworkUnavailable is safe to return to a function owner when
 // whitelist enforcement cannot be provided by the configured sandbox backend.
 var ErrAllowlistedNetworkUnavailable = errors.New("Allowlisted network access is not available on this gateway: no egress controller is configured.")
@@ -257,6 +261,8 @@ type Instance struct {
 	// be reused for metering because a sandbox can sleep and later revive with
 	// the same ID. Zero means no compute window is open.
 	BillingStartedAt time.Time `json:"billing_started_at,omitempty"`
+	// Opening terms are assigned locally, never copied from wire input.
+	openingQuote *allocationQuote
 	// BillingEndedAt pins the observed time compute disappeared while the
 	// immutable ledger close is pending. It prevents retry latency from being
 	// charged to the customer. It is cleared with BillingStartedAt after the

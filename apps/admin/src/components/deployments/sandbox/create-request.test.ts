@@ -540,6 +540,9 @@ describe('the estimate', () => {
     expect(hourlyEstimate(size, pricing, 'pro')).toBeCloseTo(raw * 0.93, 10)
     expect(hourlyEstimate(size, pricing, 'enterprise')).toBeCloseTo(raw * 0.88, 10)
     expect(hourlyEstimate(size, pricing, 'unheard-of')).toBeCloseTo(raw, 10)
+    for (const pro of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(hourlyEstimate(size, { ...pricing, tierMultipliers: { pro } }, 'pro')).toBeCloseTo(raw, 10)
+    }
   })
 
   it('is nothing where pricing is off', () => {
@@ -547,7 +550,9 @@ describe('the estimate', () => {
   })
 
   it('reads as money, and never as a zero', () => {
-    expect(priceWords(0.0666, 'USD')).toBe('$0.07')
+    expect(priceWords(0.0666, 'USD')).toBe('$0.0666')
+    expect(priceWords(0.0666 * 0.93, 'USD')).toBe('$0.061938')
+    expect(priceWords(0.0000001, 'USD')).toBe('<$0.000001')
     expect(priceWords(1.5, 'USD')).toBe('$1.50')
     expect(priceWords(0.0042, 'USD')).toBe('$0.0042')
     expect(priceWords(0.5, 'EUR')).toBe('EUR 0.50')

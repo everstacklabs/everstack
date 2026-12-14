@@ -19,6 +19,7 @@ import {
 } from '@/components/layout/shell/toolbar-controls'
 import { PageViews } from '@/components/layout/shell/page-views'
 import { JsonViewer } from '@/ui/json-viewer'
+import { InferenceEstimate } from '@/components/deployments/inference-estimate'
 import { InputDetails } from './input-details'
 import { inputPreview, readable, replayExample, scoresFor } from './results'
 import type { EvalRun, EvalRunItem } from '@/server/evals'
@@ -142,11 +143,10 @@ export function EvalItemSheet({
   )
   const traceId = item.traceId || trace?.traceId
   const scores = scoresFor(item)
-  const total =
-    item.tokenUsage?.total_tokens ??
-    item.tokenUsage?.totalTokens ??
-    trace?.tokens
-  const cost = item.cost > 0 ? item.cost : trace?.cost
+  const recorded = (item.answerInference?.inputTokens ?? 0n) + (item.answerInference?.outputTokens ?? 0n)
+  const total = recorded > 0n
+    ? Number(recorded)
+    : item.tokenUsage?.total_tokens ?? item.tokenUsage?.totalTokens
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (
@@ -258,16 +258,11 @@ export function EvalItemSheet({
               <span>{item.latencyMs.toLocaleString()} ms</span>
             )}
             {typeof total === 'number' && total > 0 && (
-              <span>{total.toLocaleString()} tokens</span>
+              <span>{total.toLocaleString()} answer tokens</span>
             )}
-            {cost !== undefined && (
-              <span>
-                {cost.toLocaleString(undefined, {
-                  style: 'currency',
-                  currency: 'USD',
-                  maximumFractionDigits: 6,
-                })}
-              </span>
+            <InferenceEstimate label="Answer" receipt={item.answerInference} legacyAmount={item.cost} />
+            {item.gradingInference && (
+              <InferenceEstimate label="Grading" receipt={item.gradingInference} />
             )}
             {traceId && (
               <Link

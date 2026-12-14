@@ -180,7 +180,7 @@ func (*scopedAgentProvider) SupportsModel(m string) bool { return m == "chat" }
 func (p *scopedAgentProvider) Chat(_ context.Context, req gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
 	p.requests = append(p.requests, req)
 	reply := "Handled."
-	return gw.ChatCompletionResponse{Model: req.Model, Choices: []gw.Choice{{FinishReason: "stop", Message: gw.Message{Role: gw.RoleAssistant, Content: []gw.ContentPart{{Type: "text", Text: &reply}}}}}}, nil
+	return gw.ChatCompletionResponse{Model: req.Model, Usage: gw.Usage{PromptTokens: 11, CompletionTokens: 4, TotalTokens: 15}, Choices: []gw.Choice{{FinishReason: "stop", Message: gw.Message{Role: gw.RoleAssistant, Content: []gw.ContentPart{{Type: "text", Text: &reply}}}}}}, nil
 }
 func agentRuntime(p *scopedAgentProvider) *engine.ExecutionContext {
 	ec := makeEC("private parent message")
@@ -217,6 +217,9 @@ func TestAgentAsToolInheritsOnlyExplicitFields(t *testing.T) {
 		if err != nil || out != `{"content":"Handled."}` || len(p.requests) != 1 {
 			t.Fatalf("saved agent: %v, %s, requests %d", err, out, len(p.requests))
 		}
+		if calls := ec.Usage().Calls(); len(calls) != 1 || calls[0].Input != 11 || calls[0].Output != 4 {
+			t.Fatalf("child agent usage=%+v", calls)
+		}
 		raw, _ := json.Marshal(p.requests[0])
 		if strings.Contains(string(raw), "private") || !strings.Contains(string(raw), "Specific task") || !strings.Contains(string(raw), "workspace") || !strings.Contains(string(raw), "Specialist instructions") || ec.Response != nil || len(ec.Messages) != 1 {
 			t.Fatalf("unexpected specialist data %s", raw)
@@ -244,6 +247,9 @@ func TestAgentVectorMemoryStaysLocal(t *testing.T) {
 		}
 		if result.Error != nil || len(p.requests) != 1 {
 			t.Fatalf("unexpected result %v", result.Error)
+		}
+		if calls := ec.Usage().Calls(); len(calls) != 1 || calls[0].Input != 11 || calls[0].Output != 4 {
+			t.Fatalf("child agent usage=%+v", calls)
 		}
 		raw, _ := json.Marshal(p.requests[0])
 		messages, _ := json.Marshal(ec.Messages)

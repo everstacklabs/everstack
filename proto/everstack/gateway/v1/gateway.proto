@@ -196,6 +196,10 @@ message UsageInfo {
   // Cache performance metrics
   int64 cache_hits = 15;           // Number of cache hits
   int64 cache_misses = 16;         // Number of cache misses
+  // A nonzero count makes the corresponding dollar value a known subtotal.
+  // Absence means the gateway did not report pricing coverage.
+  optional int64 unpriced_model_calls = 17;
+  optional int64 unpriced_cached_calls = 18;
 }
 
 message GatewayStatus {

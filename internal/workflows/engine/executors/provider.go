@@ -1,10 +1,13 @@
 package executors
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/everstacklabs/everstack/internal/functions/toolloop"
+	"github.com/everstacklabs/everstack/internal/inferenceusage"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -159,25 +162,46 @@ func (e *ProviderExecutor) Execute(ctx context.Context, node *engine.GraphNode, 
 	ec.SetNodeData("provider", provider.Name())
 	ec.SetNodeData("streaming", fmt.Sprintf("%v", ec.StreamingEnabled))
 
-	// Streaming mode
+	before := ec.Usage().Len()
+	var result engine.NodeResult
 	if ec.StreamingEnabled && ec.OnEvent != nil {
-		logger.WithFields("tools", len(tools)).Debug("provider executor: taking streaming path")
-		result := e.executeStreaming(ctx, node, ec, provider, req, model)
-		e.populateTokenNodeData(ec)
-		if result.Error == nil {
-			result.Output = buildProviderOutput(ec, model, provider.Name())
-		}
-		return result
+		result = e.executeStreaming(ctx, node, ec, provider, req, model)
+	} else {
+		result = e.executeNonStreaming(ctx, node, ec, provider, req, model)
 	}
-
-	// Non-streaming mode with tool loop
-	logger.Debug("provider executor: taking non-streaming path")
-	result := e.executeNonStreaming(ctx, node, ec, provider, req, model)
-	e.populateTokenNodeData(ec)
+	// Never inherit a previous node's response on a failed dispatch.
+	calls := ec.Usage().Since(before)
 	if result.Error == nil {
-		result.Output = buildProviderOutput(ec, model, provider.Name())
+		e.populateTokenNodeData(ec)
+		result.Output = buildProviderOutput(ec, ec.NodeData["model"], ec.NodeData["provider"])
+		if len(calls) > 0 {
+			total := inferenceusage.Sum(calls)
+			result.Output["usage"] = map[string]any{"prompt_tokens": total.Input, "completion_tokens": total.Output, "total_tokens": total.Input + total.Output}
+		}
 	}
+	engine.WriteUsage(ec.NodeData, calls)
 	return result
+}
+
+func recordWorkflowChat(ec *engine.ExecutionContext, observed *inferenceusage.Recorder, model string, usage *gw.Usage) {
+	provider := ec.NodeData["provider"]
+	calls := observed.FinishChat(provider, model, usage, false)
+	ec.Usage().Add(calls...)
+	for _, call := range calls {
+		if !call.Internal {
+			model = cmp.Or(call.Model, model)
+			provider = cmp.Or(call.Provider, provider)
+		}
+	}
+	ec.SetNodeData("model", model)
+	ec.SetNodeData("provider", provider)
+}
+
+func workflowChat(ctx context.Context, ec *engine.ExecutionContext, provider gw.Provider, req gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
+	ctx, observed := inferenceusage.Capture(ctx)
+	resp, err := provider.Chat(ctx, req)
+	recordWorkflowChat(ec, observed, cmp.Or(resp.Model, req.Model), &resp.Usage)
+	return resp, err
 }
 
 // buildProviderOutput returns a typed output map for the execution ledger.
@@ -268,13 +292,23 @@ func (e *ProviderExecutor) executeStreaming(ctx context.Context, node *engine.Gr
 	}
 
 	// No tools — stream directly from the LLM token-by-token
-	var fullContent string
+	var fullContent strings.Builder
+	var usage gw.Usage
+	ctx, observed := inferenceusage.Capture(ctx)
 	err := provider.ChatStream(ctx, req, func(chunk gw.ChatResponseChunk) error {
+		// Usage is a cumulative snapshot, commonly in a final choices-free
+		// chunk. Capture it before a disconnected client can abort delivery.
+		if chunk.Model != "" {
+			model = chunk.Model
+		}
+		if chunk.Usage != nil {
+			usage = *chunk.Usage
+		}
 		if len(chunk.Choices) > 0 {
 			delta := chunk.Choices[0].Delta
 			if len(delta.Content) > 0 && delta.Content[0].Text != nil {
 				tokenContent := *delta.Content[0].Text
-				fullContent += tokenContent
+				fullContent.WriteString(tokenContent)
 				return ec.OnEvent(engine.ExecutionEvent{
 					Type:         "chunk",
 					NodeID:       node.ID,
@@ -287,11 +321,13 @@ func (e *ProviderExecutor) executeStreaming(ctx context.Context, node *engine.Gr
 		return nil
 	})
 
+	recordWorkflowChat(ec, observed, model, &usage)
 	if err != nil {
 		return engine.NodeResult{Error: fmt.Errorf("chat stream failed: %w", err)}
 	}
 
-	e.setResponse(ec, model, fullContent)
+	e.setResponse(ec, model, fullContent.String())
+	ec.Response.Usage = usage
 	// Append assistant message to ec.Messages so downstream provider nodes
 	// see this output in their conversation context.
 	if ec.Response != nil && len(ec.Response.Choices) > 0 {
@@ -312,7 +348,7 @@ func (e *ProviderExecutor) executeNonStreaming(ctx context.Context, node *engine
 	}
 
 	// No tools — direct call
-	resp, err := provider.Chat(ctx, req)
+	resp, err := workflowChat(ctx, ec, provider, req)
 	if err != nil {
 		return engine.NodeResult{Error: fmt.Errorf("chat request failed: %w", err)}
 	}
@@ -346,7 +382,7 @@ func (e *ProviderExecutor) runToolLoop(ctx context.Context, node *engine.GraphNo
 			ToolChoice: req.ToolChoice,
 		}
 
-		resp, err := provider.Chat(ctx, chatReq)
+		resp, err := workflowChat(ctx, ec, provider, chatReq)
 		if err != nil {
 			return engine.NodeResult{Error: fmt.Errorf("tool loop chat request failed: %w", err)}
 		}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -186,6 +187,17 @@ func TestPGDockerCodingTaskConnect(t *testing.T) {
 	defer httpServer.Close()
 	c := agentsconnect.NewAgentsServiceClient(httpServer.Client(), httpServer.URL, connect.WithProtoJSON())
 	ctx := t.Context()
+	seen := map[string]bool{}
+	checkCompute := func(a *pb.SandboxCodingAttempt) {
+		t.Helper()
+		// The offline runner allocates one vCPU, 1 GiB of memory and included disk.
+		want := float64(a.ComputeSeconds) * (global.Pricing.CPUPerHourUSD + global.Pricing.MemoryGBPerHourUSD) / 3600
+		if a.SandboxId == "" || seen[a.SandboxId] || a.ComputeSeconds <= 0 || a.ComputeStatus != "settled" ||
+			a.SettledComputeUsd == nil || !(math.Abs(*a.SettledComputeUsd-want) < 1e-12) {
+			t.Fatalf("want distinct sandbox with gross compute $%.10f, got %v", want, a)
+		}
+		seen[a.SandboxId] = true
+	}
 	for _, runner := range []string{"python", "node"} {
 		src := tinyProject()
 		if runner == "node" {
@@ -237,6 +249,11 @@ console.log('checked 42')
 			t.Fatalf("unexpected %s result %v", runner, last)
 		}
 		for _, a := range last.Attempts {
+			checkCompute(a)
+			if a.Provider != "fixture" || a.InputTokens != 110 || a.ModelEstimateUsd != nil || a.FirstCommandMs == 0 || a.WorkloadReadyMs < a.FirstCommandMs {
+				t.Fatalf("invalid receipt %v", a)
+			}
+			t.Logf("%s %d %s first=%d ready=%d runtime=%ds gross USD=%.10f", runner, a.Number, a.Outcome, a.FirstCommandMs, a.WorkloadReadyMs, a.ComputeSeconds, *a.SettledComputeUsd)
 		}
 		if last.Attempts[len(last.Attempts)-1].Output != "checked 42" {
 			t.Fatal("workload did not run")
@@ -276,11 +293,21 @@ console.log('checked 42')
 			t.Fatal("unexpected offline test outcome", result.Status)
 		}
 		a := result.Attempts[0]
+		checkCompute(a)
+		if a.Output != "checked 42" || a.Provider != "" || a.InputTokens != 0 ||
+			a.FirstCommandMs == 0 || a.WorkloadReadyMs < a.FirstCommandMs {
+			t.Fatalf("invalid offline receipt %v", a)
+		}
+		t.Logf("%s tests-only first=%d ready=%d runtime=%ds gross USD=%.10f", runner, a.FirstCommandMs, a.WorkloadReadyMs, a.ComputeSeconds, *a.SettledComputeUsd)
 		if remaining, err := b.List(ctx); err != nil || len(remaining) > 0 {
 			t.Fatalf("sandbox leak: %d, %v", len(remaining), err)
 		}
 	}
 	if provider.calls.Load() != 3 {
 		t.Fatal("duplicate/missing calls", provider.calls.Load())
+	}
+	var records int
+	if err := db.GetContext(ctx, &records, "SELECT count(*) FROM sandbox_usage_records WHERE tenant_id = $1", owner); err != nil || records != 5 || records != len(seen) {
+		t.Fatalf("want one compute record per failed, passed or offline attempt, got %d for %d sandboxes: %v", records, len(seen), err)
 	}
 }

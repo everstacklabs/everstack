@@ -14,6 +14,20 @@ describe('table cells', () => {
     expect(formatCell({ total_cost: 0 }, 'total_cost')).toBe('$0')
   })
 
+  it('marks subtotals and skips deltas if either period lacks a price', () => {
+    const mixed = { pricedSpanCount: 2n, unpricedSpanCount: 1n }
+    const complete = { pricedSpanCount: 1n, unpricedSpanCount: 0n }
+    const v = { total_cost: 0.2, request_count: 3 }
+    const before = { total_cost: 0.4, request_count: 2 }
+    expect(formatCell(v, 'total_cost', mixed)).toBe('$0.20 (partial)')
+    expect(formatCell(v, 'request_count', mixed)).toBe('3')
+    for (const pair of [[mixed, complete], [complete, mixed]] as const) {
+      const row = { costCoverage: pair[0], previousCostCoverage: pair[1] }
+      expect(cellDelta(v, before, 'total_cost', row)).toBeNull()
+      expect(cellDelta(v, before, 'request_count', row)).not.toBeNull()
+    }
+  })
+
   it('formats per unit', () => {
     const v = {
       request_count: 23749,

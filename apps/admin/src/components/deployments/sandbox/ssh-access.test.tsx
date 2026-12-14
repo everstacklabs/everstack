@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// @vitest-environment-options {"url": "https://acme.everstack.ai/sandboxes/sbx_1"}
 
 // Scan-to-connect in the SSH panel: the QR code for key-based SSH and for a
 // freshly created temporary token. The QR renderer is replaced with its

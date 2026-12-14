@@ -59,7 +59,7 @@ export function StartTask({ project, open, latest, disabled }: {
         <>
           <h2 className={heading}>Run tests on v{project.version}</h2>
           <code className="min-w-0 wrap-anywhere rounded-md border border-[var(--es-edge)] bg-[var(--es-hover)] p-3 font-mono text-[13px]">{project.runner === 'python' ? 'python3 -B' : 'node'} {project.testPath}</code>
-          <p className={note}>Run the saved test file once in a fresh offline sandbox. Only compute is billed. Your files stay unchanged.</p>
+          <p className={note}>Run the saved test file once in a fresh offline sandbox. This uses compute without a model call. Your files stay unchanged.</p>
           <ActionError error={start.error} />
           <Button size="sm" className="justify-self-start" onClick={() => start.mutate({ testOnly: true })} disabled={start.isPending}>
             <Play className="size-3.5" aria-hidden />{start.isPending ? 'Starting…' : 'Run tests'}
@@ -123,7 +123,52 @@ export function TaskHistory({ scope, projectId, open }: { scope: string; project
 
 function Receipt({ task }: { task: CodingTask }) {
   const costs = totals(task.attempts, task.testOnly)
-  const pending = task.attempts.some((a) => a.computeStatus === 'running' || a.computeStatus === 'pending')
+  const pending = (isActive(task) && !task.attempts.length) ||
+    task.attempts.some((a) => a.computeStatus === 'running' || a.computeStatus === 'pending')
+  return (
+    <section className="grid min-w-0 gap-3 border-t border-[var(--es-edge)] pt-4">
+      <div className={`${group} justify-between`}>
+        <h3 className={heading}>Cost receipt</h3>
+        <button className={QUIET_BUTTON} onClick={() => downloadText(`task-${task.taskId}.json`, receipt(task), 'application/json')}>
+          <Download aria-hidden />Receipt
+        </button>
+      </div>
+      <dl className="grid min-w-0 gap-2 text-brand-main-200 tabular-nums">
+        {[
+          ['Compute before allowances', pending ? 'Pending' : amount(costs.settledComputeUsd)],
+          ...(task.testOnly ? [['Model', 'Not used']] : [
+            ['Model estimate', amount(costs.modelEstimateUsd)],
+            ['Estimated usage value', amount(costs.estimatedTotalUsd)],
+          ]),
+        ].map(([label, value]) => <div key={label} className={`${group} justify-between`}><dt>{label}</dt><dd>{value}</dd></div>)}
+      </dl>
+      {task.attempts.map((a) => (
+        <details key={a.number} className="min-w-0">
+          <summary className="cursor-pointer wrap-anywhere">
+            Attempt {a.number} · {a.outcome.replaceAll('_', ' ')}
+          </summary>
+          <div className={`${note} mt-2 grid min-w-0 gap-1`}>
+            {!task.testOnly && <>
+              <span>{a.provider ?? task.model} · {a.inputTokens ?? '–'} input / {a.outputTokens ?? '–'} output tokens</span>
+              <span>Model estimate {amount(a.modelEstimateUsd)}</span>
+            </>}
+            {a.sandboxId && <span>
+              Compute {a.computeStatus === 'settled' ? amount(a.settledComputeUsd) : a.computeStatus.replaceAll('_', ' ')}
+              {a.computeStatus === 'settled' && a.computeSeconds != null && ` for ${a.computeSeconds}s`}
+            </span>}
+            {!!a.firstCommandMs && <span>First command {a.firstCommandMs} ms</span>}
+            {!!a.workloadReadyMs && <span>Workload ready {a.workloadReadyMs} ms</span>}
+            {a.sandboxId && <span className="font-mono text-xs">{a.sandboxId}</span>}
+          </div>
+        </details>
+      ))}
+      <p className="text-xs leading-5 text-brand-main-400">
+        Includes failed attempts. Compute shows the value of runtime before allowances.{' '}
+        {!task.testOnly && 'Model estimates use available catalog rates. '}
+        Check Billing for actual charges.
+      </p>
+    </section>
+  )
 }
 
 function Patch({ diff }: { diff: string }) {

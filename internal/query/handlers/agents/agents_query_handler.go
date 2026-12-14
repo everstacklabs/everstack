@@ -174,6 +174,7 @@ type AgentSessionReadModel struct {
 // CacheWriteInputTokens are non-overlapping subsets so the UI can split
 // fresh / cache_read / cache_write for billing display.
 type AgentSessionTurnReadModel struct {
+	ModelCalls            []byte         `db:"model_calls" json:"-"`
 	ID                    string         `db:"id" json:"id"`
 	SessionID             string         `db:"session_id" json:"session_id"`
 	TurnNumber            int32          `db:"turn_number" json:"turn_number"`
@@ -532,7 +533,7 @@ func (h *SessionByIDQueryHandler) Handle(ctx context.Context, q query.Query) (in
 		SELECT `+sessionTurnColumns+` FROM agent_session_turns
 		WHERE session_id = $1 ORDER BY created_at ASC, turn_number ASC
 	`, qry.ID); err != nil {
-		logger.WithFields("error", err.Error()).Warn("failed to fetch session turns")
+		return nil, fmt.Errorf("fetch session turns: %w", err)
 	}
 
 	return &SessionWithTurns{Session: session, Turns: turns}, nil
@@ -542,6 +543,16 @@ func (h *SessionByIDQueryHandler) Handle(ctx context.Context, q query.Query) (in
 type SessionWithTurns struct {
 	Session AgentSessionReadModel       `json:"session"`
 	Turns   []AgentSessionTurnReadModel `json:"turns"`
+}
+
+// LastTurnNumber returns the highest ordinal even when some turns arrived
+// late or were never checkpointed. TurnCount describes actual rows only.
+func (s *SessionWithTurns) LastTurnNumber() int32 {
+	var last int32
+	for _, t := range s.Turns {
+		last = max(last, t.TurnNumber)
+	}
+	return last
 }
 
 // ListSessionsQueryHandler handles ListAgentSessions queries.

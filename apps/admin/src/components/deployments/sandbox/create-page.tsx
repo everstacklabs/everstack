@@ -844,7 +844,7 @@ export function SandboxCreateForm({
                       <b className="font-medium text-brand-main-50">
                         {price} an hour
                       </b>{' '}
-                      while it runs.{' '}
+                      while it runs, before any included hours.{' '}
                     </>
                   )}
                   {idleStop}

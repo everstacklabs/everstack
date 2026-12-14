@@ -94,6 +94,7 @@ const (
 	// LLM token breakdown attributes (detailed per-type breakdown)
 	LLMTokensCached            = "llm.tokens.cached"             // Aggregate cache_read + cache_write (legacy; kept for back-compat)
 	LLMTokensCacheRead         = "llm.tokens.cache_read"         // Cache hits — re-using a prior request's cached prefix
+	LLMTokensCacheWrite1h      = "llm.tokens.cache_write_1h"     // Subset of cache_write
 	LLMTokensCacheWrite        = "llm.tokens.cache_write"        // Cache writes — tokens written into cache (Anthropic only)
 	LLMTokensReasoning         = "llm.tokens.reasoning"          // Reasoning tokens (o1/o3 models, Gemini Thinking)
 	LLMTokensAudio             = "llm.tokens.audio"              // Audio tokens (multimodal)
@@ -598,12 +599,12 @@ const (
 	// bounded by the per-turn tool name set, not per-call.
 	AgentTurnToolResultSummary = "agent.turn.tool_result_summary"
 
-	AgentSessionReadyMs      = "agent.session_ready_ms"
-	AgentMode                = "agent.mode"
-	AgentTaskPermissionMode  = "agent.task_permission_mode"
-	AgentMaxSteps            = "agent.max_steps"
-	AgentWorkingDirectory    = "agent.working_directory"
-	AgentDelegationDecision  = "agent.delegation.decision"
+	AgentSessionReadyMs     = "agent.session_ready_ms"
+	AgentMode               = "agent.mode"
+	AgentTaskPermissionMode = "agent.task_permission_mode"
+	AgentMaxSteps           = "agent.max_steps"
+	AgentWorkingDirectory   = "agent.working_directory"
+	AgentDelegationDecision = "agent.delegation.decision"
 
 	// Sandbox git clone attributes
 	SandboxGitCloneDurationMs = "sandbox.git.clone_duration_ms"

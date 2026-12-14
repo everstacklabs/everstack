@@ -17,7 +17,6 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/onboarding"
 	storagecredentials "github.com/everstacklabs/everstack/internal/storage/credentials"
-	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
 	"github.com/everstacklabs/everstack/internal/usage"
 )
 
@@ -268,7 +267,7 @@ func (pm *ProjectionManager) registerEventHandlers() error {
 	}
 
 	// Agent session projections
-	if err := pm.bus.Subscribe(
+	if err := pm.bus.SubscribeCritical(
 		"agent-session-created-projection",
 		"agent.session.created",
 		"agent-sessions",
@@ -292,7 +291,7 @@ func (pm *ProjectionManager) registerEventHandlers() error {
 	); err != nil {
 		return err
 	}
-	if err := pm.bus.Subscribe(
+	if err := pm.bus.SubscribeCritical(
 		"agent-turn-completed-projection",
 		"agent.turn.completed",
 		"agent-sessions",
@@ -1800,7 +1799,7 @@ func (pm *ProjectionManager) handleAgentSessionCreated(ctx context.Context, even
 		revisionID = rid
 	}
 
-	_, err := pm.db.ExecContext(ctx, `
+	result, err := pm.db.ExecContext(ctx, `
 		INSERT INTO agent_sessions (
 			id, tenant_id, agent_id, trooper_id, revision_id,
 			status, turn_count, total_tokens, metadata, created_at, updated_at
@@ -1808,14 +1807,26 @@ func (pm *ProjectionManager) handleAgentSessionCreated(ctx context.Context, even
 			$1, $2, $3, $4, $5,
 			$6, $7, $8, $9, $10::timestamptz, $11::timestamptz
 		)
-		ON CONFLICT (id) DO UPDATE SET
-			status=EXCLUDED.status, updated_at=EXCLUDED.updated_at
+		ON CONFLICT (id) DO UPDATE SET id=EXCLUDED.id
+		WHERE agent_sessions.tenant_id=EXCLUDED.tenant_id
+		  AND agent_sessions.agent_id IS NOT DISTINCT FROM EXCLUDED.agent_id
+		  AND agent_sessions.trooper_id IS NOT DISTINCT FROM EXCLUDED.trooper_id
 	`,
 		payload["id"], payload["tenant_id"], agentID, trooperID, revisionID, payload["status"],
 		payload["turn_count"], payload["total_tokens"], metadataJSON,
 		payload["created_at"], payload["updated_at"],
 	)
-	return err
+	if err != nil {
+		return err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return fmt.Errorf("agent session identity conflict")
+	}
+	return nil
 }
 
 // handleAgentSessionCompleted updates session status to completed/failed.
@@ -1889,133 +1900,6 @@ func (pm *ProjectionManager) handleAgentApprovalRequested(ctx context.Context, e
 		payload["requested_at"], payload["expires_at"],
 	)
 	return err
-}
-
-// handleAgentTurnCompleted inserts a turn row and updates session metrics.
-func (pm *ProjectionManager) handleAgentTurnCompleted(ctx context.Context, event Event) error {
-	var payload map[string]interface{}
-	if err := json.Unmarshal(event.Payload, &payload); err != nil {
-		return fmt.Errorf("failed to unmarshal agent.turn.completed: %w", err)
-	}
-	if pm.db == nil {
-		return nil
-	}
-
-	var toolCallsJSON []byte
-	if tc, ok := payload["tool_calls"]; ok {
-		toolCallsJSON, _ = json.Marshal(tc)
-	} else {
-		toolCallsJSON = []byte("[]")
-	}
-
-	// timeline is optional — a nil []byte persists as NULL, and the UI falls
-	// back to the flat fields for turns recorded before this column existed.
-	var timelineJSON []byte
-	if tl, ok := payload["timeline"]; ok && tl != nil {
-		timelineJSON, _ = json.Marshal(tl)
-	}
-
-	// Insert turn
-	_, err := pm.db.ExecContext(ctx, `
-		INSERT INTO agent_session_turns (
-			id, session_id, turn_number, status, user_input, assistant_output, tool_calls,
-			prompt_tokens, completion_tokens, total_tokens,
-			cache_read_input_tokens, cache_write_input_tokens,
-			latency_ms, error, created_at, completed_at, timeline
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::timestamptz, $16::timestamptz, $17)
-		ON CONFLICT (session_id, turn_number) DO UPDATE SET
-			status=EXCLUDED.status, user_input=EXCLUDED.user_input, assistant_output=EXCLUDED.assistant_output,
-			tool_calls=EXCLUDED.tool_calls,
-			prompt_tokens=EXCLUDED.prompt_tokens, completion_tokens=EXCLUDED.completion_tokens,
-			total_tokens=EXCLUDED.total_tokens,
-			cache_read_input_tokens=EXCLUDED.cache_read_input_tokens,
-			cache_write_input_tokens=EXCLUDED.cache_write_input_tokens,
-			latency_ms=EXCLUDED.latency_ms, error=EXCLUDED.error,
-			completed_at=EXCLUDED.completed_at,
-			timeline=COALESCE(EXCLUDED.timeline, agent_session_turns.timeline)
-	`,
-		payload["id"], payload["session_id"], payload["turn_number"], payload["status"],
-		payload["user_input"], payload["assistant_output"], toolCallsJSON,
-		payload["prompt_tokens"], payload["completion_tokens"], payload["total_tokens"],
-		payloadInt(payload["cache_read_input_tokens"]), payloadInt(payload["cache_write_input_tokens"]),
-		payload["latency_ms"], payload["error"],
-		payload["created_at"], payload["completed_at"], timelineJSON,
-	)
-	if err != nil {
-		return err
-	}
-
-	// Update session metrics with optimistic concurrency guard.
-	// Only increment turn_count if it matches the expected value to prevent
-	// double-increments on event replay and reject concurrent duplicate turns.
-	totalTokens := float64(0)
-	if tt, ok := payload["total_tokens"].(float64); ok {
-		totalTokens = tt
-	}
-	expectedTurnCount := float64(0)
-	if etc, ok := payload["expected_turn_count"].(float64); ok {
-		expectedTurnCount = etc
-	}
-	result, err := pm.db.ExecContext(ctx, `
-		UPDATE agent_sessions
-		SET turn_count = turn_count + 1,
-		    total_tokens = total_tokens + $2,
-		    updated_at = NOW()
-		WHERE id = $1 AND turn_count = $3
-	`, payload["session_id"], int32(totalTokens), int32(expectedTurnCount))
-	if err != nil {
-		return err
-	}
-	rowsAffected, _ := result.RowsAffected()
-	if rowsAffected == 0 {
-		logger.WithFields(
-			"session_id", payload["session_id"],
-			"expected_turn_count", int32(expectedTurnCount),
-		).Warn("agent turn completed: session metric update skipped (concurrent turn or replay)")
-	}
-
-	tenantID, model := pm.lookupSessionTenantAndModel(ctx, payload["session_id"])
-	promptTokens := payloadInt(payload["prompt_tokens"])
-	completionTokens := payloadInt(payload["completion_tokens"])
-	totalTokensInt := payloadInt(payload["total_tokens"])
-	cacheReadTokens := payloadInt(payload["cache_read_input_tokens"])
-	cacheWriteTokens := payloadInt(payload["cache_write_input_tokens"])
-	cost := metrics.CalculateCostWithCacheTokens(
-		"",
-		model,
-		promptTokens,
-		completionTokens,
-		cacheReadTokens,
-		cacheWriteTokens,
-	)
-	createdAt := payloadTime(payload["created_at"])
-	completedAt := payloadTime(payload["completed_at"])
-
-	turnRef := fmt.Sprintf("%v:%v", payload["session_id"], payload["turn_number"])
-
-	return nil
-}
-
-func (pm *ProjectionManager) lookupSessionTenantAndModel(ctx context.Context, sessionID interface{}) (string, string) {
-	if pm.db == nil || sessionID == nil {
-		return "", ""
-	}
-
-	var row struct {
-		TenantID string `db:"tenant_id"`
-		Model    string `db:"model"`
-	}
-	if err := pm.db.GetContext(ctx, &row, `
-		SELECT s.tenant_id::text AS tenant_id, COALESCE(a.model, w.model, '') AS model
-		FROM agent_sessions s
-		LEFT JOIN agent_definitions a ON a.id = s.agent_id
-		LEFT JOIN troopers w ON w.id = s.trooper_id
-		WHERE s.id = $1
-		LIMIT 1
-	`, sessionID); err != nil {
-		return "", ""
-	}
-	return row.TenantID, row.Model
 }
 
 func (pm *ProjectionManager) handleBillingUsageRecorded(ctx context.Context, event Event) error {

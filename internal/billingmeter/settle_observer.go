@@ -7,11 +7,18 @@ import "context"
 // ended without reporting any. It is what the wallet was (or, on BYOK, would
 // have been) debited for.
 type SettledUsage struct {
-	Model            string
-	InputTokens      int
-	OutputTokens     int
-	CacheReadTokens  int
-	CacheWriteTokens int
+	AttemptID, Provider, Provenance, Modality string
+	Kind                                      AttemptKind
+	Internal                                  bool
+	PricedModel, RateVersion                  string
+	CatalogUSD, InputUSD, OutputUSD           float64
+	Priceable                                 bool
+	CacheWrite1hTokens                        int
+	Model                                     string
+	InputTokens                               int
+	OutputTokens                              int
+	CacheReadTokens                           int
+	CacheWriteTokens                          int
 	// Estimated marks the character estimate.
 	Estimated bool
 }
@@ -25,6 +32,9 @@ type settleObserverKey struct{}
 // synchronously, before the provider call returns, and only for attempts the
 // seam meters (platform and BYOK providers on a shared gateway).
 func WithSettleObserver(ctx context.Context, fn func(SettledUsage)) context.Context {
+	if parent, ok := ctx.Value(settleObserverKey{}).(func(SettledUsage)); ok && parent != nil && fn != nil {
+		return context.WithValue(ctx, settleObserverKey{}, func(u SettledUsage) { parent(u); fn(u) })
+	}
 	return context.WithValue(ctx, settleObserverKey{}, fn)
 }
 

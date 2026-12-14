@@ -1,9 +1,11 @@
+import type { TracePrice } from '@/utils/trace-price'
 import type { Unit } from './catalog'
 
 /** A chart point. A null value is a bucket with no samples: draw a gap. */
 export type MetricPoint = {
   timestamp: number
   value: number | null
+  priceStatus?: TracePrice['status']
 }
 
 const NO_DATA = 'No data'

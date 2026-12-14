@@ -13,8 +13,10 @@ import (
 	"github.com/everstacklabs/everstack/internal/functions/executor"
 	"github.com/everstacklabs/everstack/internal/functions/isolation"
 	"github.com/everstacklabs/everstack/internal/functions/isolation/envmanager"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	functionsquery "github.com/everstacklabs/everstack/internal/query/handlers/functions"
+	"github.com/everstacklabs/everstack/internal/retention"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 )
@@ -281,6 +283,14 @@ func (i *Invoker) Invoke(ctx context.Context, req Request) (*Result, error) {
 		return nil, fmt.Errorf("%w: %v", ErrFunctionLookup, err)
 	}
 
+	// Lookup already checked the owner. Use its canonical identity in
+	// text-based usage records as well as the UUID history and admission.
+	req.TenantID = fn.TenantID
+	// A refusal by the registry must not become persisted history (even
+	// malformed arguments never reaching the registry can contain content).
+	if retention.Enabled(contextkeys.WithTenantID(ctx, req.TenantID)) {
+		return nil, retention.ErrContentPersistence
+	}
 	requestID := strings.TrimSpace(req.RequestID)
 	if requestID == "" {
 		requestID = uuid.NewString()
@@ -340,9 +350,12 @@ func (i *Invoker) Invoke(ctx context.Context, req Request) (*Result, error) {
 		Timeout:       timeout,
 	}, config, &executor.ToolCall{ID: toolCallID, Name: fn.Name, Arguments: args})
 
+	if errors.Is(executionErr, retention.ErrContentPersistence) {
+		return nil, retention.ErrContentPersistence
+	}
 	if envmanager.IsCapacityError(executionErr) {
 		capacityErr := &EnvironmentCapacityError{cause: executionErr}
-		i.recordFunctionExecutionAndUsage(ctx, req, fn, executionID, requestID, args, toolResult, "capacity_exhausted", capacityErr.Error(), startedAt)
+		i.recordFunctionExecutionAndUsage(ctx, req, fn, executionID, requestID, args, nil, "capacity_exhausted", capacityErr.Error(), startedAt)
 		return nil, capacityErr
 	}
 	if toolResult == nil {
@@ -365,6 +378,10 @@ func (i *Invoker) Invoke(ctx context.Context, req Request) (*Result, error) {
 	errorMessage := ""
 	if !toolResult.Success || executionErr != nil {
 		if config.Mode == executor.ModeIsolated {
+			var unavailable *envmanager.RuntimeUnavailableError
+			if errors.As(executionErr, &unavailable) {
+				toolResult.NotStarted = true
+			}
 			errorType, errorMessage = isolatedPublicError(toolResult, executionErr)
 			if executionErr != nil {
 				logger.WithFields(

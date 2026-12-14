@@ -1,3 +1,5 @@
+import { formatTraceCost } from '@/utils/trace-cost'
+import { replayBlock } from '@/lib/replay-privacy'
 import { TABLE_HEADER_BAND, TABLE_HEADER_CELL } from '@/ui/table-styles'
 /**
  * The traces list: one CSS grid template, built once from the column list
@@ -16,6 +18,7 @@ import type { CustomColumnDef } from '@everstack/proto/everstack/traces/v1/trace
 import { cn } from '@everstack/utils/functions/cn'
 import { isSpanError } from '@/utils/span-status'
 import { safeBigIntToNumber } from '@/utils/trace-formatters'
+import { traceModelName } from '@/utils/extract-provider-name'
 import { inferProviderFromModel } from '@/utils/infer-provider-from-model'
 import { PRESETS } from '@/utils/esql'
 import { TONE_CLASS, traceKindStyle } from '@/utils/trace-kind-style'
@@ -84,7 +87,7 @@ export const llmCalls = (t: Trace) => metaNumber(t, ['llm_calls', 'llm.calls', '
 export const toolCalls = (t: Trace) =>
     metaNumber(t, ['tool_calls', 'tool_call_count', 'agent.total_tool_calls', 'agent.turn.tool_calls'])
 
-export const modelOf = (t: Trace) => t.servedModel || t.llmModel || t.requestedModel || ''
+export const modelOf = traceModelName
 
 export function fmtDuration(ms: number): string {
     if (ms <= 0) return '-'
@@ -101,17 +104,6 @@ export function fmtTokens(n: number): string {
     if (n < 1000) return String(n)
     if (n < 1_000_000) return `${(n / 1000).toFixed(1)}k`
     return `${(n / 1_000_000).toFixed(1)}M`
-}
-
-export function fmtCost(v: number): string {
-    if (!v || v <= 0) return '-'
-    if (v < 0.0001) return '<$0.0001'
-    return `$${v.toFixed(4)}`
-}
-
-function fmtTotal(v: number): string {
-    if (v <= 0) return '$0'
-    return v < 0.01 ? `$${v.toFixed(4)}` : `$${v.toFixed(2)}`
 }
 
 function fmtCustom(raw: string | undefined, valueType: string): string {
@@ -240,6 +232,8 @@ function buildColumns(rows: Trace[], custom: CustomColumnDef[], multiDay: boolea
     const durations = rows.map(durationMs).filter((v) => v > 0).sort((a, b) => a - b)
     const p50 = durations.length ? durations[Math.floor((durations.length - 1) / 2)] : 0
     const spent = rows.reduce((sum, t) => sum + (t.totalCost || 0), 0)
+    const partial = rows.some((t) => t.unpricedSpanCount > 0)
+    const hasPrice = rows.some((t) => t.pricedSpanCount > 0 || t.totalCost > 0)
 
     const columns: Column[] = [
         {
@@ -289,11 +283,20 @@ function buildColumns(rows: Trace[], custom: CustomColumnDef[], multiDay: boolea
         },
         {
             id: 'cost',
-            label: 'Cost',
-            width: 76,
+            label: partial ? 'Cost subtotal' : 'Cost',
+            width: partial ? 116 : 86,
             align: 'right',
-            total: spent > 0 ? fmtTotal(spent) : undefined,
-            cell: (t) => (t.totalCost > 0 ? <span className='text-brand-main-100'>{fmtCost(t.totalCost)}</span> : DASH),
+            total: hasPrice ? formatTraceCost(spent) : undefined,
+            cell: (t) => {
+                const known = t.pricedSpanCount > 0 || t.totalCost > 0
+                const missing = t.unpricedSpanCount
+                if (!known && !missing) return DASH
+                return (
+                    <span {...replayBlock} className='text-brand-main-100' title={missing ? `${missing} unpriced model call${missing === 1 ? '' : 's'}` : undefined}>
+                        {known ? `${formatTraceCost(t.totalCost)}${missing ? '*' : ''}` : 'Unpriced'}
+                    </span>
+                )
+            },
         },
         { id: 'model', label: 'Model', width: 172, cell: (t) => <ModelCell trace={t} /> },
         {

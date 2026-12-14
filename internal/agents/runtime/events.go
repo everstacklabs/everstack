@@ -1,6 +1,10 @@
 package runtime
 
-import "time"
+import (
+	"time"
+
+	"github.com/everstacklabs/everstack/internal/inferenceusage"
+)
 
 // EventType identifies the kind of runtime lifecycle event.
 type EventType string
@@ -108,6 +112,7 @@ const (
 // Event represents a single runtime lifecycle event.
 // Hot-path typed fields avoid map lookups during streaming.
 type Event struct {
+	ModelCalls []inferenceusage.Call  `json:"-"`
 	Type       EventType              `json:"type"`
 	SessionID  string                 `json:"session_id"`
 	TurnNumber int32                  `json:"turn_number,omitempty"`
@@ -151,9 +156,10 @@ type Event struct {
 // consumers can compute the fresh portion (PromptTokens − CacheReadTokens
 // − CacheWriteTokens) and apply per-bucket billing rates.
 type UsageDelta struct {
-	PromptTokens     int `json:"prompt_tokens"`
-	CompletionTokens int `json:"completion_tokens"`
-	TotalTokens      int `json:"total_tokens"`
-	CacheReadTokens  int `json:"cache_read_tokens,omitempty"`
-	CacheWriteTokens int `json:"cache_write_tokens,omitempty"`
+	CacheWrite1hTokens int `json:"cache_write_1h_tokens,omitempty"`
+	PromptTokens       int `json:"prompt_tokens"`
+	CompletionTokens   int `json:"completion_tokens"`
+	TotalTokens        int `json:"total_tokens"`
+	CacheReadTokens    int `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens   int `json:"cache_write_tokens,omitempty"`
 }

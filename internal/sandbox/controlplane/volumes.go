@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	pathpkg "path"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ import (
 
 var (
 	ErrVolumesNotConfigured = errors.New("database not configured")
+	ErrVolumeSizeInvalid    = errors.New("volume size must be a nonnegative whole number of GiB that fits in bytes")
 	ErrVolumeNameRequired   = errors.New("name is required")
 	ErrVolumeIDRequired     = errors.New("volume_id is required")
 	ErrVolumeNotFound       = errors.New("volume not found")
@@ -82,6 +84,10 @@ func (s *VolumeService) CreateVolume(ctx context.Context, req CreateVolumeReques
 	if name == "" {
 		return nil, ErrVolumeNameRequired
 	}
+	if req.SizeGB < 0 || req.SizeGB > math.MaxInt64/(1<<30) {
+		return nil, ErrVolumeSizeInvalid
+	}
+	sizeBytes := req.SizeGB * (1 << 30)
 	return s.repo.CreateVolume(ctx, tenantID, name, sizeBytes)
 }
 
@@ -96,7 +102,50 @@ func (s *VolumeService) DeleteVolume(ctx context.Context, scope sandbox.TenantIn
 	if strings.TrimSpace(id) == "" {
 		return ErrVolumeIDRequired
 	}
+	if err := s.purgeVolumeObjects(ctx, tenantID, id); err != nil {
+		return err
+	}
 	return s.repo.DeleteVolume(ctx, tenantID, id)
+}
+
+// A metered repository closes its final usage interval using the same
+// listing that is about to be purged. The checkpoint must commit before
+// those objects can disappear. A failed purge can then be retried.
+type volumeDeleteRecorder interface {
+	RecordVolumeBeforeDelete(context.Context, string, string, []storage.BucketObject) error
+}
+
+func (s *VolumeService) purgeVolumeObjects(ctx context.Context, tenantID, volumeID string) error {
+	if s.store == nil {
+		return nil
+	}
+	bucket := volstore.BucketName(tenantID)
+	prefix := VolumeObjectPrefix(volumeID)
+	objs, err := s.store.List(ctx, bucket, prefix)
+	if err != nil {
+		// The backing bucket is provisioned on first mount. An unused
+		// volume legitimately has no bucket.
+		if storage.IsCode(err, storage.ErrorNotFound) {
+			return nil
+		}
+		return fmt.Errorf("could not list volume objects: %w", err)
+	}
+	for _, obj := range objs {
+		if !strings.HasPrefix(obj.Key, prefix) {
+			return errors.New("unexpected object outside volume prefix")
+		}
+	}
+	if recorder, ok := s.repo.(volumeDeleteRecorder); ok {
+		if err := recorder.RecordVolumeBeforeDelete(ctx, tenantID, volumeID, objs); err != nil {
+			return err
+		}
+	}
+	for _, o := range objs {
+		if err := s.store.Delete(ctx, bucket, o.Key); err != nil && !storage.IsCode(err, storage.ErrorNotFound) {
+			return fmt.Errorf("could not remove volume objects: %w", err)
+		}
+	}
+	return nil
 }
 
 func VolumeObjectPrefix(volumeID string) string {

@@ -58,6 +58,13 @@ func TestPGSandboxRunCosts(t *testing.T) {
 				t.Fatal(err)
 			}
 			detail := res.Msg.Instance
+			if (detail.LastComputeCostUsd == nil) != (row.LastComputeCostUsd == nil) ||
+				detail.GetLastComputeCostUsd() != row.GetLastComputeCostUsd() ||
+				(detail.BillingStartedAt == nil) != (row.BillingStartedAt == nil) ||
+				(detail.BillingEndedAt == nil) != (row.BillingEndedAt == nil) ||
+				detail.CurrentComputeUnavailable != row.CurrentComputeUnavailable || (row.BillingEndedAt != nil && detail.CurrentComputeCostUsd != row.CurrentComputeCostUsd) {
+				t.Fatalf("list/detail billing mismatch for %s", row.Id)
+			}
 		}
 		if len(result) != 4 {
 			t.Fatalf("got %d instances", len(result))
@@ -91,6 +98,14 @@ func TestPGSandboxRunCosts(t *testing.T) {
 	pgscratch.MustExec(t, db, `UPDATE sandbox_instances SET lifecycle_state='stopping', billing_ended_at=billing_started_at+interval '30 seconds' WHERE id='box'`)
 	if box := read()["box"]; box.LastComputeCostUsd != nil || box.CurrentComputeCostUsd != 30.0/3600 || box.CurrentComputeSeconds != 30 {
 		t.Fatalf("expected frozen window, got %v", box)
+	}
+	pgscratch.MustExec(t, db, `UPDATE sandbox_instances SET billing_terms='{"version":1,"tier":"pro","pricing":{"enabled":true,"currency":"USD","cpu_per_hour_usd":0.4}}' WHERE id='box'`)
+	if box := read()["box"]; box.CurrentComputeCostUsd != (float64(box.CurrentComputeSeconds)/3600)*0.4 {
+		t.Errorf("opening price ignored: %v", box)
+	}
+	pgscratch.MustExec(t, db, `UPDATE sandbox_instances SET billing_terms='{}' WHERE id='box'`)
+	if box := read()["box"]; !box.CurrentComputeUnavailable || box.CurrentComputeCostUsd != 0 {
+		t.Errorf("missing price was replaced by a current price: %v", box)
 	}
 	pgscratch.MustExec(t, db, `INSERT INTO sandbox_usage_records(sandbox_id, session_id, tenant_id, backend, lifecycle_event,
 		period_start, period_end, duration_seconds, cost_total_usd)
@@ -133,5 +148,33 @@ func TestSandboxManagerRunCostMatchesDetail(t *testing.T) {
 		if item.CurrentComputeCostUsd != 1 || item.CurrentComputeSeconds != 3600 || item.LastComputeCostUsd != nil {
 			t.Errorf("incorrect window: %v", item)
 		}
+	}
+}
+
+func TestPGSandboxOverviewSeparatesGrossActiveAndMissingCompute(t *testing.T) {
+	db := newSandboxRuntimeDB(t, "overview_cost")
+	pgscratch.MustExec(t, db,
+		`INSERT INTO sandbox_usage_records(sandbox_id,session_id,tenant_id,backend,lifecycle_event,period_start,period_end,duration_seconds,cost_total_usd)
+ VALUES ('a-1','1','a','docker','stop','2026-01-01 00:00Z','2026-01-01 01:00Z',3600,1.25),
+        ('b-1','2','b','docker','stop','2026-01-01 00:00Z','2026-01-01 01:00Z',3600,10)`,
+		`INSERT INTO sandbox_instances(id,tenant_id,session_id,backend,image,status,lifecycle_state,desired_state,config,billing_started_at,billing_ended_at)
+ VALUES('a-2','a','3','docker','img','running','stopping','stopped','{"cpu_limit":1}','2026-01-01 02:00Z','2026-01-01 02:30Z')`)
+	mgr := sandbox.NewManager(namedCatalogBackend{name: "docker"}, sandbox.GlobalSandboxConfig{Pricing: sandbox.SandboxPricingConfig{Enabled: true, CPUPerHourUSD: 1}})
+	t.Cleanup(func() { _ = mgr.DestroyAll(context.Background()) })
+	s := &Server{db: db, sandboxMgr: mgr}
+	read := func() *agentspb.SandboxOverview {
+		t.Helper()
+		res, err := s.GetSandboxOverview(contextkeys.WithTenantID(t.Context(), "a"), connect.NewRequest(&agentspb.GetSandboxOverviewRequest{}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Msg.Overview
+	}
+	if o := read(); o.ComputeUnavailable || o.LifetimeCostUsd != 1.75 || o.ActiveCostUsd != 0.5 || o.LifetimeComputeSeconds != 5400 || o.ActiveComputeSeconds != 1800 {
+		t.Errorf("inconsistent total and active usage: %v", o)
+	}
+	pgscratch.MustExec(t, db, "DROP TABLE sandbox_usage_records")
+	if o := read(); !o.Healthy || !o.ComputeUnavailable || o.LifetimeCostUsd != 0 || o.ActiveCostUsd != 0 {
+		t.Errorf("missing ledger should leave health intact without publishing partial totals: %v", o)
 	}
 }

@@ -53,9 +53,10 @@ function setup(
   billing?: ReturnType<typeof billingFixture>,
   key = existing,
   renderSummary?: React.ComponentProps<typeof ApiKeysPage>['renderSummary'],
+  organizationSpendLimitsEnforced?: boolean,
 ) {
   const client = {
-    listApiKeys: vi.fn().mockResolvedValue({ apiKeys: [key] }),
+    listApiKeys: vi.fn().mockResolvedValue({ apiKeys: [key], organizationSpendLimitsEnforced }),
     createApiKey: vi.fn().mockResolvedValue({
       apiKey: create(ApiKeySchema, {
         ...existing,
@@ -305,7 +306,7 @@ describe('Self-hosted key spend controls', () => {
     const client = setup(true, undefined, key)
     fireEvent.click(await screen.findByRole('button', { name: 'Details' }))
     expect(
-      await screen.findByText('Exhausted. New inference requests are blocked.'),
+      await screen.findByText(/Pending requests have reserved the remaining budget/),
     ).toBeTruthy()
     expect(screen.getByText(/Pending estimates:/)).toBeTruthy()
     expect(screen.getByText(/100 input tokens/)).toBeTruthy()
@@ -409,6 +410,25 @@ function billingFixture(available = true) {
   }
 }
 describe('API key spend controls', () => {
+  it('shows pending reservations without presenting them as settled spend', async () => {
+    const billing = billingFixture()
+    billing.getSpendStatus.mockResolvedValue(create(GetSpendStatusResponseSchema, {
+      apiKeyLimitsAvailable: true,
+      apiKeys: [{ apiKeyId: 'key-a', month: { spentMicros: 4_500_000n, pendingMicros: 500_000n } }],
+    }))
+    setup(true, billing, existing, undefined, false)
+    fireEvent.click(await screen.findByRole('button', { name: 'Details' }))
+    expect(await screen.findByText(/Organization limits are monitored/)).toBeTruthy()
+    expect(screen.getAllByText('$4.50').length).toBeGreaterThan(0)
+    expect(screen.getByText(/Pending estimates.*\$0.50 this month/)).toBeTruthy()
+    expect(screen.getByText(/Pending requests have reserved the remaining budget/)).toBeTruthy()
+    expect(screen.queryByText(/Exhausted/)).toBeNull()
+  })
+  it('shows enforcement only when the gateway confirms it',async () => {
+    setup(true,billingFixture(),existing,undefined,true)
+    fireEvent.click(await screen.findByRole('button',{name:'Details'}))
+    expect(await screen.findByText(/Organization limits can block/)).toBeTruthy()
+  })
   it('keeps exhausted usage visible and always saves a blocking key budget', async () => {
     const billing = billingFixture()
     setup(true, billing)

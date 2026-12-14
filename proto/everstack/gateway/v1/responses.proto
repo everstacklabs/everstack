@@ -358,6 +358,9 @@ message ResponseUsageDetails {
 
   // Tokens written to the provider prompt cache
   int32 cache_write_tokens = 6;
+
+  // One-hour subset of cache_write_tokens.
+  int32 cache_write_1h_tokens = 7;
 }
 
 // Incomplete status details

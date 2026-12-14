@@ -15,9 +15,10 @@ import {
   getSpanOutputPayload,
   type SpanIOPayload,
 } from '@/utils/traces-common'
-import { getSpanCostUSD, getSpanTokens, getSpanTtftMs } from '@/utils/span-metrics'
+import { formatTraceCost, traceCacheSavings, traceCostJson } from '@/utils/trace-cost'
+import { getSpanCostDetails, getSpanTokens, getSpanTtftMs } from '@/utils/span-metrics'
 import { TONE_CLASS, kindStyle, traceKindStyle } from '@/utils/trace-kind-style'
-import { fmtCost, fmtDuration, fmtTokens } from './trace-grid'
+import { fmtDuration, fmtTokens } from './trace-grid'
 import { QUIET_ICON_BUTTON } from './saved-views'
 import { DETAIL_GUTTER, PANE_PAD } from './trace-detail-layout'
 import { MarkdownText, Segmented, UnderlineTabs } from './trace-detail-parts'
@@ -67,11 +68,8 @@ import {
   ExternalLink,
   Info,
   Layers,
-  MessageSquare,
   Server,
   Shield,
-  Sparkles,
-  Target,
   Zap,
   AlertCircle,
   AlertTriangle,
@@ -99,9 +97,7 @@ import {
   formatDuration,
   formatCost,
   formatTokens,
-  parseTokenCount,
   safeJsonParse,
-  calculatePercentage,
   safeBigIntToNumber,
 } from '@/utils/trace-formatters'
 import { AttributeDisplay, AttributeSectionList } from './attribute-display'
@@ -113,9 +109,9 @@ import { traceInput, traceReference } from '@/components/evaluations/trace-examp
 import { ScoresPanel } from './scores-panel'
 import { AnnotationsPanel } from './annotations-panel'
 import { TraceCostBreakdown } from './trace-cost-breakdown'
+import { TraceTokenBreakdown } from './trace-token-breakdown'
+import { traceTokenBreakdown } from '@/utils/trace-tokens'
 import {
-  tokenTint,
-  vizTrack,
   statusTint,
   statusBadge,
   finishMeaning,
@@ -239,376 +235,6 @@ function getDisplayIOPayloads(span: Span) {
 
 
 // --- Components ---
-
-// Shared legend row for the token breakdown bars: swatch · label · value · pct.
-function TokenLegend({
-  tint,
-  label,
-  value,
-  pct,
-}: {
-  tint: { dot: string; text: string }
-  label: string
-  value: string
-  pct?: string
-}) {
-  return (
-    <div className="flex items-center gap-2">
-      <span className={cn('w-2.5 h-2.5 rounded-sm shrink-0', tint.dot)} />
-      <span className="text-zinc-400">{label}:</span>
-      <span className={cn('', tint.text)}>{value}</span>
-      {pct && <span className="text-zinc-500">({pct})</span>}
-    </div>
-  )
-}
-
-// Token breakdown visualization component
-function TokenBreakdownSection({
-  spans,
-  inputTokens,
-  outputTokens,
-}: {
-  spans: Span[]
-  inputTokens: number
-  outputTokens: number
-}) {
-  // Use the aggregated token counts passed from parent (from summary)
-  const totalInput = inputTokens
-  const totalOutput = outputTokens
-  const totalTokens = totalInput + totalOutput
-
-  // Find the provider span for detailed breakdown data
-  const providerSpan = spans.find(
-    (span) =>
-      span.spanName.startsWith('provider.') ||
-      getAttr(span, 'observation.type') === 'GENERATION',
-  )
-
-  // Get token breakdown attributes from provider span
-  const cachedTokens = providerSpan
-    ? parseTokenCount(getAttr(providerSpan, 'llm.tokens.cached'))
-    : 0
-  const reasoningTokens = providerSpan
-    ? parseTokenCount(getAttr(providerSpan, 'llm.tokens.reasoning'))
-    : 0
-  const audioTokens = providerSpan
-    ? parseTokenCount(getAttr(providerSpan, 'llm.tokens.audio'))
-    : 0
-  const textTokens = providerSpan
-    ? parseTokenCount(getAttr(providerSpan, 'llm.tokens.text'))
-    : 0
-
-  // Get detailed breakdown JSON
-  const promptDetailsRaw = providerSpan
-    ? getAttr(providerSpan, 'llm.tokens.prompt_details')
-    : null
-  const completionDetailsRaw = providerSpan
-    ? getAttr(providerSpan, 'llm.tokens.completion_details')
-    : null
-  const perMessageTokensRaw = providerSpan
-    ? getAttr(providerSpan, 'llm.tokens.per_message')
-    : null
-
-  // Parse JSON data
-  const promptDetails = safeJsonParse<any>(promptDetailsRaw, null)
-  const completionDetails = safeJsonParse<any>(completionDetailsRaw, null)
-  const perMessageTokens = safeJsonParse<number[]>(perMessageTokensRaw, [])
-
-  const hasDetailedBreakdown =
-    cachedTokens > 0 ||
-    reasoningTokens > 0 ||
-    audioTokens > 0 ||
-    textTokens > 0 ||
-    promptDetails ||
-    completionDetails ||
-    perMessageTokens.length > 0
-
-  // Get model info to show appropriate message
-  const model = providerSpan
-    ? getAttr(providerSpan, 'llm.response.model') ||
-      getAttr(providerSpan, 'llm.request.model') ||
-      ''
-    : ''
-
-  return (
-    <div className="space-y-4">
-      {/* Always show input/output distribution */}
-      {totalTokens > 0 && (
-        <div className="bg-brand-main-600/10 rounded p-4 border border-brand-main-500">
-          <div className="flex items-center gap-2 mb-3">
-            <Zap className="h-4 w-4 text-brand-main-400" />
-            <span className="font-medium text-sm text-brand-main-50">
-              Token Distribution
-            </span>
-          </div>
-
-          {/* Proportional bar — labels live in the legend so nothing overflows */}
-          <div
-            className={cn(
-              'h-2.5 rounded-full overflow-hidden flex gap-px mb-3',
-              vizTrack,
-            )}
-          >
-            {cachedTokens > 0 && (
-              <div
-                className={cn('h-full', tokenTint.cached.bar)}
-                style={{ width: `${(cachedTokens / totalTokens) * 100}%` }}
-                title={`Cached: ${cachedTokens} tokens (charged at provider's cache rate)`}
-              />
-            )}
-            <div
-              className={cn('h-full', tokenTint.input.bar)}
-              style={{
-                width: `${((totalInput - cachedTokens) / totalTokens) * 100}%`,
-              }}
-              title={`${cachedTokens > 0 ? 'Fresh input' : 'Input'}: ${totalInput - cachedTokens} tokens`}
-            />
-            <div
-              className={cn('h-full', tokenTint.output.bar)}
-              style={{ width: `${(totalOutput / totalTokens) * 100}%` }}
-              title={`Output: ${totalOutput} tokens`}
-            />
-          </div>
-
-          <div
-            className={`grid ${cachedTokens > 0 ? 'grid-cols-4' : 'grid-cols-3'} gap-3 text-xs`}
-          >
-            {cachedTokens > 0 && (
-              <TokenLegend
-                tint={tokenTint.cached}
-                label="Cached"
-                value={formatTokens(cachedTokens)}
-                pct={calculatePercentage(cachedTokens, totalTokens, 0)}
-              />
-            )}
-            <TokenLegend
-              tint={tokenTint.input}
-              label={cachedTokens > 0 ? 'Fresh' : 'Input'}
-              value={formatTokens(totalInput - cachedTokens)}
-              pct={calculatePercentage(
-                totalInput - cachedTokens,
-                totalTokens,
-                0,
-              )}
-            />
-            <TokenLegend
-              tint={tokenTint.output}
-              label="Output"
-              value={formatTokens(totalOutput)}
-              pct={calculatePercentage(totalOutput, totalTokens, 0)}
-            />
-            <div className="flex items-center gap-2">
-              <span className="text-zinc-400">Ratio:</span>
-              <span className="text-brand-main-50">
-                1:{(totalOutput / Math.max(totalInput, 1)).toFixed(2)}
-              </span>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Detailed breakdown section */}
-      {hasDetailedBreakdown ? (
-        <>
-          {/* Prompt Token Breakdown */}
-          {(cachedTokens > 0 || promptDetails) && (
-            <div className="bg-brand-main-600/10 rounded p-4 border border-brand-main-500">
-              <div className="flex items-center gap-2 mb-3">
-                <Target className={cn('h-4 w-4', tokenTint.input.text)} />
-                <span className="font-medium text-sm text-brand-main-50">
-                  Input Token Breakdown
-                </span>
-              </div>
-
-              <div
-                className={cn(
-                  'h-2 rounded-full overflow-hidden flex gap-px mb-3',
-                  vizTrack,
-                )}
-              >
-                {cachedTokens > 0 && totalInput > 0 && (
-                  <div
-                    className={cn('h-full', tokenTint.cached.bar)}
-                    style={{ width: `${(cachedTokens / totalInput) * 100}%` }}
-                    title={`Cached: ${cachedTokens} tokens`}
-                  />
-                )}
-                <div
-                  className={cn('h-full flex-1', tokenTint.input.bar)}
-                  title={`Computed: ${totalInput - cachedTokens} tokens`}
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3 text-xs">
-                {cachedTokens > 0 && (
-                  <TokenLegend
-                    tint={tokenTint.cached}
-                    label="Cached"
-                    value={formatTokens(cachedTokens)}
-                    pct={calculatePercentage(cachedTokens, totalInput)}
-                  />
-                )}
-                <TokenLegend
-                  tint={tokenTint.input}
-                  label="Computed"
-                  value={formatTokens(totalInput - cachedTokens)}
-                />
-              </div>
-            </div>
-          )}
-
-          {/* Completion Token Breakdown */}
-          {(reasoningTokens > 0 || completionDetails) && (
-            <div className="bg-brand-main-600/10 rounded p-4 border border-brand-main-500">
-              <div className="flex items-center gap-2 mb-3">
-                <Sparkles className={cn('h-4 w-4', tokenTint.reasoning.text)} />
-                <span className="font-medium text-sm text-brand-main-50">
-                  Output Token Breakdown
-                </span>
-              </div>
-
-              <div
-                className={cn(
-                  'h-2 rounded-full overflow-hidden flex gap-px mb-3',
-                  vizTrack,
-                )}
-              >
-                {reasoningTokens > 0 && totalOutput > 0 && (
-                  <div
-                    className={cn('h-full', tokenTint.reasoning.bar)}
-                    style={{
-                      width: `${(reasoningTokens / totalOutput) * 100}%`,
-                    }}
-                    title={`Reasoning: ${reasoningTokens} tokens`}
-                  />
-                )}
-                {audioTokens > 0 && totalOutput > 0 && (
-                  <div
-                    className={cn('h-full', tokenTint.audio.bar)}
-                    style={{ width: `${(audioTokens / totalOutput) * 100}%` }}
-                    title={`Audio: ${audioTokens} tokens`}
-                  />
-                )}
-                <div
-                  className={cn('h-full flex-1', tokenTint.output.bar)}
-                  title={`Text: ${totalOutput - reasoningTokens - audioTokens} tokens`}
-                />
-              </div>
-
-              <div className="grid grid-cols-3 gap-3 text-xs">
-                {reasoningTokens > 0 && (
-                  <TokenLegend
-                    tint={tokenTint.reasoning}
-                    label="Reasoning"
-                    value={formatTokens(reasoningTokens)}
-                  />
-                )}
-                {audioTokens > 0 && (
-                  <TokenLegend
-                    tint={tokenTint.audio}
-                    label="Audio"
-                    value={formatTokens(audioTokens)}
-                  />
-                )}
-                <TokenLegend
-                  tint={tokenTint.output}
-                  label="Text"
-                  value={formatTokens(
-                    totalOutput - reasoningTokens - audioTokens,
-                  )}
-                />
-              </div>
-            </div>
-          )}
-
-          {/* Per-Message Token Breakdown */}
-          {perMessageTokens.length > 0 && (
-            <div className="bg-brand-main-600/10 rounded p-4 border border-brand-main-500">
-              <div className="flex items-center gap-2 mb-3">
-                <MessageSquare
-                  className={cn('h-4 w-4', tokenTint.input.text)}
-                />
-                <span className="font-medium text-sm text-brand-main-50">
-                  Per-Message Token Estimates
-                </span>
-                <Badge
-                  variant="outline"
-                  className="text-[10px] text-zinc-400 border-brand-main-500"
-                >
-                  Estimated
-                </Badge>
-              </div>
-
-              <div className="space-y-2">
-                {perMessageTokens.map((tokens, idx) => (
-                  <div key={idx} className="flex items-center gap-3">
-                    <span className="text-xs text-zinc-400 w-20">
-                      Message {idx + 1}
-                    </span>
-                    <div
-                      className={cn(
-                        'flex-1 h-2.5 rounded-full overflow-hidden',
-                        vizTrack,
-                      )}
-                    >
-                      <div
-                        className={cn(
-                          'h-full rounded-full',
-                          tokenTint.input.bar,
-                        )}
-                        style={{
-                          width: `${Math.min((tokens / Math.max(...perMessageTokens)) * 100, 100)}%`,
-                        }}
-                      />
-                    </div>
-                    <span className="text-xs text-brand-main-50 w-16 text-right">
-                      {formatTokens(tokens)}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </>
-      ) : (
-        <div className="bg-brand-main-600/10 rounded p-4 border border-brand-main-500">
-          <div className="flex items-center gap-2 text-zinc-400">
-            <Info className="h-4 w-4" />
-            <span className="text-sm">
-              No detailed token breakdown available for this model.
-            </span>
-          </div>
-          <p className="text-xs text-zinc-500 mt-2">
-            {model && model.includes('gpt-4-0613') ? (
-              <>
-                The <code className="text-zinc-400">gpt-4-0613</code> model does
-                not return detailed token breakdown. Try using newer models like{' '}
-                <code className="text-zinc-400">gpt-4-turbo</code>,{' '}
-                <code className="text-zinc-400">gpt-4o</code>, or{' '}
-                <code className="text-zinc-400">o1</code> for cached/reasoning
-                token details.
-              </>
-            ) : model &&
-              (model.includes('gpt-3.5') || model.includes('gpt-4-0314')) ? (
-              <>
-                Older OpenAI models do not return detailed token breakdown. Use{' '}
-                <code className="text-zinc-400">gpt-4-turbo</code>,{' '}
-                <code className="text-zinc-400">gpt-4o</code>, or newer for
-                detailed breakdowns.
-              </>
-            ) : (
-              <>
-                Detailed breakdown (cached tokens, reasoning tokens, etc.) is
-                available for newer models with prompt caching or reasoning
-                capabilities.
-              </>
-            )}
-          </p>
-        </div>
-      )}
-    </div>
-  )
-}
 
 // Helper to extract text from a content part (handles {type, text} format)
 function extractTextFromContentPart(part: any): string {
@@ -916,63 +542,8 @@ function traceMetadataJson(summary: TraceSummary, spans: Span[]) {
 }
 
 function traceTokensJson(summary: TraceSummary, spans: Span[]) {
-  const providerSpan = spans.find(
-    (span) =>
-      span.spanName.startsWith('provider.') ||
-      getAttr(span, 'observation.type') === 'GENERATION',
-  )
-
-  const promptDetailsRaw = providerSpan
-    ? getAttr(providerSpan, 'llm.tokens.prompt_details')
-    : null
-  const completionDetailsRaw = providerSpan
-    ? getAttr(providerSpan, 'llm.tokens.completion_details')
-    : null
-  const perMessageTokensRaw = providerSpan
-    ? getAttr(providerSpan, 'llm.tokens.per_message')
-    : null
-
-  return {
-    summary: summary.tokens,
-    providerSpan: spanJson(providerSpan),
-    breakdown: {
-      cachedTokens: providerSpan
-        ? parseTokenCount(getAttr(providerSpan, 'llm.tokens.cached'))
-        : 0,
-      reasoningTokens: providerSpan
-        ? parseTokenCount(getAttr(providerSpan, 'llm.tokens.reasoning'))
-        : 0,
-      audioTokens: providerSpan
-        ? parseTokenCount(getAttr(providerSpan, 'llm.tokens.audio'))
-        : 0,
-      textTokens: providerSpan
-        ? parseTokenCount(getAttr(providerSpan, 'llm.tokens.text'))
-        : 0,
-      promptDetails: parseOptionalPayload(promptDetailsRaw),
-      completionDetails: parseOptionalPayload(completionDetailsRaw),
-      perMessageTokens: safeJsonParse<number[]>(perMessageTokensRaw, []),
-    },
-  }
-}
-
-function traceCostJson(spans: Span[]) {
-  const rows = spans
-    .map((span) => {
-      const cost = getSpanCostUSD(span)
-      return {
-        spanId: span.spanId,
-        name: span.spanName,
-        observationType: getAttr(span, 'observation.type') || null,
-        cost,
-      }
-    })
-    .filter((row) => row.cost > 0)
-    .sort((a, b) => b.cost - a.cost)
-
-  return {
-    totalCost: rows.reduce((sum, row) => sum + row.cost, 0),
-    rows,
-  }
+  const { breakdown, singleSpan, spanIds } = traceTokenBreakdown(spans)
+  return { summary: summary.tokens, providerSpan: spanJson(singleSpan), spanIds, breakdown }
 }
 
 function spanIOJson({
@@ -1055,7 +626,7 @@ function getSpanStreamingMetrics(span: Span): Record<string, number> {
 
 function getSpanSummaryMetrics(span: Span): Record<string, unknown> {
   const tokens = getSpanTokens(span)
-  const costUsd = getSpanCostUSD(span)
+  const price = getSpanCostDetails(span)
   const summary: Record<string, unknown> = {
     'span.duration': span.duration,
   }
@@ -1066,8 +637,13 @@ function getSpanSummaryMetrics(span: Span): Record<string, unknown> {
   if (tokens.cacheWrite > 0) {
     summary['tokens.cache_creation'] = tokens.cacheWrite
   }
+  if (tokens.cacheWrite1h > 0) summary['tokens.cache_write_1h'] = tokens.cacheWrite1h
+  if (tokens.reasoning > 0) summary['tokens.reasoning'] = tokens.reasoning
   if (tokens.total > 0) summary['tokens.total'] = tokens.total
-  if (costUsd > 0) summary['cost.total_usd'] = costUsd
+  if (price.cost != null) summary[price.partial ? 'cost.known_subtotal_usd' : 'cost.total_usd'] = price.cost
+  if (price.partial) summary['cost.unpriced'] = true
+  if (price.input != null) summary['cost.input_usd'] = price.input
+  if (price.output != null) summary['cost.output_usd'] = price.output
 
   return summary
 }
@@ -1077,8 +653,8 @@ const SUMMARY_METRIC_PATTERNS = [
   /^gen_ai\.usage\./,
   /^llm\.token_count\./,
   /^(input|output|cache_read|cache_creation)_tokens$/,
-  /^llm\.cost\.total$/,
-  /^cost\.estimated_usd$/,
+  /^llm\.cost\.(total|input|output)$/,
+  /^cost\.((estimated|known_subtotal|input|output|actual)_usd|unpriced)$/,
   /^cost_usd$/,
 ] as const
 
@@ -1472,18 +1048,25 @@ function IOViewer({
 
 // --- Per-Span Cost Badge ---
 
+function spanCostLabels(span: Span) {
+  const { cost, partial, input, output } = getSpanCostDetails(span)
+  const amount = cost != null ? formatTraceCost(cost) : undefined
+  const split = [
+    input != null && `${formatTraceCost(input)} in`,
+    output != null && `${formatTraceCost(output)} out`,
+  ].filter(Boolean).join(' · ')
+  const subtotal = partial && amount != null
+  const value = amount ?? (partial ? 'Unpriced' : split ? 'Total unavailable' : undefined)
+  return { subtotal, value, split }
+}
+
 function SpanCostBadges({ span }: { span: Span }) {
-  const costInput = Number(getAttr(span, 'llm.cost.input') || 0)
-  const costOutput = Number(getAttr(span, 'llm.cost.output') || 0)
-  const costTotal = Number(getAttr(span, 'llm.cost.total') || 0)
-
-  if (costTotal === 0 && costInput === 0 && costOutput === 0) return null
-
+  const { subtotal, value, split } = spanCostLabels(span)
+  if (!value) return null
   return (
     <div className="flex items-center gap-1.5">
-      {costTotal > 0 && <Chip className="tabular-nums">{formatCost(costTotal)}</Chip>}
-      {costInput > 0 && <Chip className="tabular-nums">in {formatCost(costInput)}</Chip>}
-      {costOutput > 0 && <Chip className="tabular-nums">out {formatCost(costOutput)}</Chip>}
+      <Chip className="tabular-nums">{subtotal && 'Subtotal '}{value}</Chip>
+      {split && <Chip className="tabular-nums">{split}</Chip>}
     </div>
   )
 }
@@ -1523,23 +1106,19 @@ function CacheSummaryCard({ spans }: { spans: Span[] }) {
     (s) =>
       s.spanName.startsWith('cache.') || getAttr(s, 'cache.hit') !== undefined,
   )
-  if (cacheSpans.length === 0) return null
+  const savings = traceCacheSavings(spans)
+  if (cacheSpans.length === 0 && savings.status === 'unavailable') return null
 
   const cacheHitSpan = cacheSpans.find(
     (s) => getAttr(s, 'cache.hit') === 'true',
   )
-  const isHit = !!cacheHitSpan
+  const hasHit = !!cacheHitSpan || spans.some((s) => getAttr(s, 'cost.source') === 'gateway.cache' ||
+    getAttr(s, 'cost.pricing_model') === 'cached' || Number(getAttr(s, 'cost.unpriced_cached_calls')) > 0)
+  const hasMiss = cacheSpans.some((s) => getAttr(s, 'cache.hit') === 'false')
   const cacheSpan = cacheHitSpan || cacheSpans[0]
 
-  const cacheType =
-    getAttr(cacheSpan, 'cache.type') ||
-    getAttr(cacheSpan, 'cache.backend') ||
-    'unknown'
-  const latency = cacheSpan.duration
-  const similarityScore = Number(
-    getAttr(cacheSpan, 'cache.similarity_score') || 0,
-  )
-  const savings = Number(getAttr(cacheSpan, 'cache.savings') || 0)
+  const cacheType = cacheSpan && (getAttr(cacheSpan, 'cache.type') || getAttr(cacheSpan, 'cache.backend'))
+  const similarityScore = cacheSpan && Number(getAttr(cacheSpan, 'cache.similarity_score') || 0)
 
   return (
     <div className="bg-brand-main-600/10 rounded p-4 border border-brand-main-500">
@@ -1559,20 +1138,24 @@ function CacheSummaryCard({ spans }: { spans: Span[] }) {
               statusBadge('neutral'),
             )}
           >
-            {isHit ? 'HIT' : 'MISS'}
+            {hasHit ? (hasMiss ? 'MIXED' : 'HIT') : hasMiss ? 'MISS' : 'UNKNOWN'}
           </Badge>
         </div>
-        <div className="flex items-center gap-2">
-          <span className="text-zinc-400">Type:</span>
-          <span className="text-brand-main-50">{cacheType}</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="text-zinc-400">Latency:</span>
-          <span className="text-brand-main-50">
-            {formatDuration(latency)}
-          </span>
-        </div>
-        {similarityScore > 0 && (
+        {cacheType && (
+          <div className="flex items-center gap-2">
+            <span className="text-zinc-400">Type</span>
+            <span className="text-brand-main-50">{cacheType}</span>
+          </div>
+        )}
+        {cacheSpan && (
+          <div className="flex items-center gap-2">
+            <span className="text-zinc-400">Latency</span>
+            <span className="text-brand-main-50">
+              {formatDuration(cacheSpan.duration)}
+            </span>
+          </div>
+        )}
+        {similarityScore != null && similarityScore > 0 && (
           <div className="flex items-center gap-2">
             <span className="text-zinc-400">Similarity:</span>
             <span className="text-brand-main-50">
@@ -1580,11 +1163,12 @@ function CacheSummaryCard({ spans }: { spans: Span[] }) {
             </span>
           </div>
         )}
-        {savings > 0 && (
+        {savings.status !== 'unavailable' && (
           <div className="flex items-center gap-2">
-            <span className="text-zinc-400">Savings:</span>
-            <span className={cn('', statusTint.success.text)}>
-              {formatCost(savings)}
+            <span className="text-zinc-400">Estimated savings</span>
+            <span className={savings.amount != null ? statusTint.success.text : 'text-zinc-400'}>
+              {savings.amount == null ? 'Unpriced' : formatTraceCost(savings.amount)}
+              {savings.status === 'partial' && ' (partial)'}
             </span>
           </div>
         )}
@@ -1731,7 +1315,10 @@ function TraceExecutionSummary({
             cells={[
               { label: 'Duration', value: facts.durationMs > 0 ? fmtDuration(facts.durationMs) : '0ms' },
               { label: 'Total tokens', value: fmtTokens(facts.totalTokens) },
-              { label: 'Cost', value: fmtCost(facts.cost) },
+              {
+                label: facts.unpricedSpans && facts.pricedSpans ? 'Cost subtotal' : 'Cost',
+                value: facts.pricedSpans ? formatTraceCost(facts.cost) : facts.unpricedSpans ? 'Unpriced' : 'Unavailable',
+              },
               {
                 label: 'Spans',
                 value: (
@@ -2235,20 +1822,17 @@ function TraceExecutionSummary({
                     </div>
                     <div data-slot="detail-pane-card" className="rounded-[9px] px-3 py-2 shadow-[0_0_0_0.5px_var(--es-edge-strong)]">
                       <span className="text-xs text-zinc-400">
-                        Estimated Cost
+                        {summary.tokens.unpricedSpans && summary.tokens.pricedSpans ? 'Cost subtotal' : 'Cost'}
                       </span>
                       <p className="text-lg text-brand-main-50 mt-1">
-                        {formatCost(summary.cost)}
+                        {summary.tokens.pricedSpans ? formatTraceCost(summary.cost) : 'Unavailable'}
+                        {summary.tokens.unpricedSpans > 0 && ` · ${summary.tokens.unpricedSpans} unpriced`}
                       </p>
                     </div>
                   </div>
 
                   {/* Token Breakdown Visualization */}
-                  <TokenBreakdownSection
-                    spans={spans}
-                    inputTokens={summary.tokens.inputTokens}
-                    outputTokens={summary.tokens.outputTokens}
-                  />
+                  <TraceTokenBreakdown spans={spans} />
                 </div>
               )}
             </TabsContent>
@@ -2405,6 +1989,9 @@ function formatMetricNumber(key: string, value: unknown): string | null {
   if (num == null) return null
 
   const lowerKey = key.toLowerCase()
+  if (lowerKey.endsWith('_calls') || lowerKey.endsWith('_count')) return METRIC_NUMBER_FORMATTER.format(num)
+  if (lowerKey === 'cache.savings') return formatTraceCost(num)
+  if (lowerKey.includes('token') && !lowerKey.includes('usd') && !lowerKey.includes('per_second')) return formatTokens(num)
   if (
     lowerKey.includes('cost') ||
     lowerKey.includes('price') ||
@@ -2419,10 +2006,6 @@ function formatMetricNumber(key: string, value: unknown): string | null {
     lowerKey.includes('throughput')
   ) {
     return `${METRIC_NUMBER_FORMATTER.format(num)} tok/s`
-  }
-
-  if (lowerKey.includes('token')) {
-    return formatTokens(num)
   }
 
   if (
@@ -2788,21 +2371,6 @@ function traceWindowFromSpans(spans: Span[] | undefined): { start: number; total
   return start === Infinity ? { start: 0, total: 0 } : { start, total: Math.max(0, end - start) }
 }
 
-const REASONING_TOKEN_KEYS = [
-  'llm.tokens.reasoning',
-  'gen_ai.usage.reasoning_tokens',
-  'llm.token_count.reasoning',
-  'reasoning_tokens',
-] as const
-
-function spanReasoningTokens(span: Span): number {
-  for (const key of REASONING_TOKEN_KEYS) {
-    const n = Number(getAttr(span, key) || 0)
-    if (n > 0) return n
-  }
-  return 0
-}
-
 /** The finish reason from attributes, else from the first output choice. */
 function spanFinishReason(span: Span, output: string): string | undefined {
   const direct = getAttr(span, 'llm.response.finish_reason') || getAttr(span, 'gen_ai.response.finish_reason')
@@ -2924,10 +2492,7 @@ function SpanDetailView({
 
   // ---- metrics card ----
   const tokens = getSpanTokens(span)
-  const reasoning = spanReasoningTokens(span)
-  const cost = getSpanCostUSD(span)
-  const costIn = Number(getAttr(span, 'llm.cost.input') || 0)
-  const costOut = Number(getAttr(span, 'llm.cost.output') || 0)
+  const price = spanCostLabels(span)
   const ttft = getSpanTtftMs(span)
   const win = traceWindowFromSpans(allSpans)
   const ms = Number(span.duration) / 1_000_000
@@ -2981,25 +2546,28 @@ function SpanDetailView({
       ),
     })
   else if (tokens.total > 0) cells.push({ label: 'Tokens', value: fmtTokens(tokens.total) })
-  if (tokens.cacheRead > 0 || reasoning > 0)
+  if (tokens.cacheRead > 0) cells.push({ label: 'Cache reads', value: fmtTokens(tokens.cacheRead) })
+  if (tokens.cacheWrite > 0) {
     cells.push({
-      label: tokens.cacheRead > 0 && reasoning > 0 ? 'Cached · Reasoning' : tokens.cacheRead > 0 ? 'Cached tokens' : 'Reasoning tokens',
-      // The label names both numbers, so the value carries no units and fits a narrow cell.
-      value: [tokens.cacheRead > 0 && fmtTokens(tokens.cacheRead), reasoning > 0 && fmtTokens(reasoning)]
-        .filter(Boolean)
-        .join(' · '),
-    })
-  if (cost > 0 || costIn > 0 || costOut > 0)
-    cells.push({
-      label: 'Cost',
+      label: 'Cache writes',
       value: (
         <>
-          {fmtCost(cost || costIn + costOut)}
-          {(costIn > 0 || costOut > 0) && (
-            <Unit>
-              {fmtCost(costIn)} in · {fmtCost(costOut)} out
-            </Unit>
-          )}
+          {fmtTokens(tokens.cacheWrite)}
+          {tokens.cacheWrite1h > 0 && <Unit>including {fmtTokens(tokens.cacheWrite1h)} at 1h</Unit>}
+        </>
+      ),
+    })
+  }
+  if (tokens.reasoning > 0) cells.push({ label: 'Reasoning tokens', value: fmtTokens(tokens.reasoning) })
+  const unsplit = tokens.total - tokens.input - tokens.output
+  if (unsplit > 0 && unsplit < tokens.total) cells.push({ label: 'Unsplit tokens', value: fmtTokens(unsplit) })
+  if (price.value)
+    cells.push({
+      label: price.subtotal ? 'Cost subtotal' : 'Cost',
+      value: (
+        <>
+          {price.value}
+          {price.split && <Unit>{price.split}</Unit>}
         </>
       ),
     })

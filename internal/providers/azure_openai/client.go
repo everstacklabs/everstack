@@ -469,30 +469,7 @@ func (p *Provider) Embed(ctx context.Context, req gw.EmbeddingsRequest) (gw.Embe
 		return gw.EmbeddingsResponse{}, errors.New("azure-openai embeddings error: " + string(b))
 	}
 
-	var parsed struct {
-		Data []struct {
-			Embedding []float64 `json:"embedding"`
-		} `json:"data"`
-		Usage *struct {
-			PromptTokens int `json:"prompt_tokens"`
-			TotalTokens  int `json:"total_tokens"`
-		} `json:"usage,omitempty"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
-		return gw.EmbeddingsResponse{}, err
-	}
-	if len(parsed.Data) == 0 {
-		return gw.EmbeddingsResponse{}, errors.New("no embedding returned")
-	}
-
-	result := gw.EmbeddingsResponse{Embedding: parsed.Data[0].Embedding, Model: req.Model}
-	if parsed.Usage != nil {
-		result.Usage = &gw.Usage{
-			PromptTokens: parsed.Usage.PromptTokens,
-			TotalTokens:  parsed.Usage.TotalTokens,
-		}
-	}
-	return result, nil
+	return providerutil.DecodeEmbedding(resp.Body, p.Name(), req.Model)
 }
 
 func toAzureChatRequest(req gw.ChatCompletionRequest) azureChatRequest {

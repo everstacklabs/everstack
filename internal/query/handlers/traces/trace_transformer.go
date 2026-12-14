@@ -3,6 +3,8 @@ package traces
 import (
 	"encoding/json"
 	"time"
+
+	"github.com/everstacklabs/everstack/internal/telemetry/modelusage"
 )
 
 // ClickHouseTrace represents a trace record from ClickHouse
@@ -125,7 +127,11 @@ func buildEverstackTrace(traceID string, spans []ClickHouseTrace, traceScores []
 
 	// Calculate total latency and cost
 	var totalDuration int64
-	var totalCost float64
+	calls := make([]modelusage.Span, len(spans))
+	for i, s := range spans {
+		calls[i] = modelusage.Span{ID: s.SpanID, Parent: s.ParentSpanID, Name: s.SpanName, Attrs: s.SpanAttributes}
+	}
+	u := modelusage.Attribute(calls)
 
 	for i := range spans {
 		obs := buildEverstackObservation(&spans[i])
@@ -135,13 +141,11 @@ func buildEverstackTrace(traceID string, spans []ClickHouseTrace, traceScores []
 			totalDuration = spans[i].Duration
 		}
 
-		if obs.CalculatedTotalCost != nil {
-			totalCost += *obs.CalculatedTotalCost
-		}
 	}
 
 	trace.Latency = float64(totalDuration) / 1e9 // Convert nanoseconds to seconds
-	trace.TotalCost = totalCost
+	trace.TotalCost = u.USD
+	trace.PricedSpanCount, trace.UnpricedSpanCount = u.Priced, u.Unpriced
 
 	return trace
 }
@@ -231,8 +235,14 @@ func buildEverstackObservation(span *ClickHouseTrace) EverstackObservation {
 
 	// Parse cost details
 	if costStr := getStringAttr(span.SpanAttributes, "llm.cost_details"); costStr != "" {
-		var costs map[string]float64
-		if err := json.Unmarshal([]byte(costStr), &costs); err == nil {
+		var parts map[string]*float64
+		if err := json.Unmarshal([]byte(costStr), &parts); err == nil {
+			costs := make(map[string]float64, len(parts))
+			for k, v := range parts {
+				if v != nil && *v >= 0 {
+					costs[k] = *v
+				}
+			}
 			obs.CostDetails = costs
 
 			// Also populate calculated cost fields
@@ -242,10 +252,11 @@ func buildEverstackObservation(span *ClickHouseTrace) EverstackObservation {
 			if outputCost, ok := costs["output"]; ok {
 				obs.CalculatedOutputCost = &outputCost
 			}
-			if totalCost, ok := costs["total"]; ok {
-				obs.CalculatedTotalCost = &totalCost
-			}
 		}
+	}
+
+	if amount, _, ok := modelusage.Price(span.SpanAttributes); ok {
+		obs.CalculatedTotalCost = &amount
 	}
 
 	// Create deprecated Usage object for backward compatibility

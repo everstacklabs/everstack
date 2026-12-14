@@ -559,25 +559,7 @@ func (p *Provider) Embed(ctx context.Context, req gw.EmbeddingsRequest) (gw.Embe
 		return gw.EmbeddingsResponse{}, openai_compatible.UpstreamError("qwen", resp)
 	}
 
-	var qwenResp struct {
-		Data []struct {
-			Embedding []float64 `json:"embedding"`
-		} `json:"data"`
-	}
-
-	if err := json.NewDecoder(resp.Body).Decode(&qwenResp); err != nil {
-		return gw.EmbeddingsResponse{}, err
-	}
-
-	var first []float64
-	if len(qwenResp.Data) > 0 {
-		first = qwenResp.Data[0].Embedding
-	}
-	vec, err := openai_compatible.NonEmptyEmbedding("qwen", first)
-	if err != nil {
-		return gw.EmbeddingsResponse{}, err
-	}
-	return gw.EmbeddingsResponse{Embedding: vec}, nil
+	return providerutil.DecodeEmbedding(resp.Body, p.Name(), req.Model)
 }
 
 // --- Model support ---

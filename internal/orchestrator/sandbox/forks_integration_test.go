@@ -47,6 +47,18 @@ func forkTestDB(t *testing.T) *sqlx.DB {
 	if _, err = db.Exec(string(base)); err != nil {
 		t.Fatal(err)
 	}
+	// The lifecycle columns used by admission, on top of the real base schema.
+	_, err = db.Exec(`ALTER TABLE sandbox_instances
+ ADD COLUMN lifecycle_state TEXT DEFAULT 'running', ADD COLUMN desired_state TEXT DEFAULT 'running',
+ ADD COLUMN name TEXT DEFAULT '', ADD COLUMN updated_at TIMESTAMPTZ DEFAULT NOW(),
+ ADD COLUMN reconcile_after TIMESTAMPTZ DEFAULT NOW(), ADD COLUMN reconcile_attempts INT DEFAULT 0,
+ ADD COLUMN persistent BOOLEAN DEFAULT FALSE, ADD COLUMN short_code TEXT UNIQUE,
+ ADD COLUMN labels JSONB DEFAULT '{}', ADD COLUMN auto_archive_after_days INT,
+ ADD COLUMN auto_delete_after_days INT, ADD COLUMN auto_stop_minutes INT,
+ ADD COLUMN auto_archive_minutes INT, ADD COLUMN auto_delete_minutes INT,
+ ADD COLUMN billing_terms jsonb, ADD COLUMN billing_started_at TIMESTAMPTZ, ADD COLUMN billing_ended_at TIMESTAMPTZ,
+ ADD COLUMN workspace_incarnation TEXT DEFAULT gen_random_uuid()::text,
+ ADD COLUMN workspace_run_id TEXT DEFAULT gen_random_uuid()::text`)
 	if err != nil {
 		t.Fatal(err)
 	}

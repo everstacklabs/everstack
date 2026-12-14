@@ -16,6 +16,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/enterprise"
 	functioninvoker "github.com/everstacklabs/everstack/internal/functions/invoker"
+	"github.com/everstacklabs/everstack/internal/inferenceusage"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -652,7 +653,7 @@ func (s *Server) runGraph(ctx context.Context, req *connect.Request[workflowspb.
 		inputJSON, _ := json.Marshal(req.Msg.GetMessages())
 		metadataJSON, _ := json.Marshal(privacy.Metadata(ec.Metadata))
 		triggerMetadataJSON, _ := json.Marshal(privacy.Metadata(workflowRunTriggerMetadata(ctx)))
-		dbCtx, dbCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		dbCtx, dbCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		_, dbErr := s.db.ExecContext(dbCtx, `INSERT INTO workflow_executions
 			(id, workflow_id, tenant_id, correlation_id, trigger_type, trigger_metadata, status, input_messages, request_metadata, started_at)
 			VALUES ($1, $2, $3, $4, $5, $6, 'running', $7, $8, NOW())`,
@@ -661,11 +662,13 @@ func (s *Server) runGraph(ctx context.Context, req *connect.Request[workflowspb.
 		if dbErr != nil {
 			logger.WithFields("execution_id", executionID, "error", dbErr.Error()).
 				Error("failed to insert workflow execution record")
+			return connect.NewError(connect.CodeInternal, errors.New("failed to start workflow execution history"))
 		}
 	}
 
 	// 4. Set up event emitter that sends proto events on the stream and collects events
 	var collectedEvents []engine.ExecutionEvent
+	var completedEvent *workflowspb.ExecuteWorkflowEvent
 	startTime := time.Now()
 	firstEvent := true
 
@@ -703,6 +706,12 @@ func (s *Server) runGraph(ctx context.Context, req *connect.Request[workflowspb.
 		}
 
 		if stream == nil {
+			return nil
+		}
+		// A completed run must be readable when the stream reports success.
+		// All token chunks continue to flow as the model produces them.
+		if evt.Type == "done" && test == nil && s.db != nil {
+			completedEvent = protoEvt
 			return nil
 		}
 		return stream.Send(protoEvt)
@@ -779,7 +788,15 @@ func (s *Server) runGraph(ctx context.Context, req *connect.Request[workflowspb.
 	logger.WithFields("workflow_id", workflowID, "tenant_id", tenantID, "execution_id", executionID).
 		Info("executing workflow")
 
-	execErr := eng.Execute(withChildScope(ctx), graph, ec)
+	execErr := func() (err error) {
+		defer func() {
+			// Still save evidence that arrived before a provider or tool panicked.
+			if recover() != nil {
+				err = errors.New("workflow execution panicked")
+			}
+		}()
+		return eng.Execute(withChildScope(ctx), graph, ec)
+	}()
 	if test == nil && !ec.RecoveredError && shouldFlushPendingWorkflowState(ctx, execErr) {
 		for key, value := range ec.PendingStateWrites {
 			if err := stateStore.Put(ctx, tenantID, workflowID, key, value); err != nil {
@@ -790,10 +807,8 @@ func (s *Server) runGraph(ctx context.Context, req *connect.Request[workflowspb.
 	}
 	durationMs := int64(time.Since(startTime).Milliseconds())
 
-	// 7. Update execution record with results — run in a goroutine with a
-	// background context so it does NOT block the handler from returning.
-	// Blocking here keeps the stream open, which leaves the frontend's
-	// isExecuting stuck at true.
+	// 7. Finalize status, history and all model calls in a single tenant-scoped
+	// write. Retain the request's routing context if the caller disconnected.
 	if test == nil && s.db != nil {
 		finalStatus := "completed"
 		var errorMsg string
@@ -809,11 +824,15 @@ func (s *Server) runGraph(ctx context.Context, req *connect.Request[workflowspb.
 			resolvedModel, resolvedProvider = ec.ServedModel, ec.ServedProvider
 		}
 
-		var promptTokens, completionTokens, totalTokens int32
-		if ec.Response != nil {
-			promptTokens = int32(ec.Response.Usage.PromptTokens)
-			completionTokens = int32(ec.Response.Usage.CompletionTokens)
-			totalTokens = int32(ec.Response.Usage.TotalTokens)
+		calls := ec.Usage().Calls()
+		totals := inferenceusage.Sum(calls)
+		var callsJSON []byte
+		if len(calls) > 0 {
+			callsJSON, err = json.Marshal(calls)
+			if err != nil {
+				return connect.NewError(connect.CodeInternal, errors.New("failed to encode workflow usage"))
+			}
+			callsJSON = privacy.JSON(callsJSON)
 		}
 
 		nodeTimingsJSON, _ := json.Marshal(ec.NodeTimings)
@@ -848,29 +867,30 @@ func (s *Server) runGraph(ctx context.Context, req *connect.Request[workflowspb.
 		eventsJSON, _ := json.Marshal(eventRecords)
 		eventsJSON = privacy.JSON(eventsJSON)
 
-		updateExecution := func() {
-			dbCtx, dbCancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer dbCancel()
-			_, dbErr := s.db.ExecContext(dbCtx, `UPDATE workflow_executions
-				SET status=$1, output_content=$2, node_timings=$3, events=$4,
-					resolved_model=$5, resolved_provider=$6,
-					prompt_tokens=$7, completion_tokens=$8, total_tokens=$9,
-					error_message=$10, completed_at=NOW(),
-					duration_ms=$11, ledger=$13
-				WHERE id=$12 AND tenant_id=$14`,
-				finalStatus, outputContent, nodeTimingsJSON, eventsJSON,
-				resolvedModel, resolvedProvider,
-				promptTokens, completionTokens, totalTokens,
-				errorMsg, int32(durationMs), executionID, ledgerJSON, tenantID)
-			if dbErr != nil {
-				logger.WithFields("execution_id", executionID, "error", dbErr.Error()).
-					Error("failed to update workflow execution record")
+		dbCtx, dbCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		result, dbErr := s.db.ExecContext(dbCtx, `UPDATE workflow_executions
+			SET status=$1, output_content=$2, node_timings=$3, events=$4,
+				resolved_model=$5, resolved_provider=$6,
+				prompt_tokens=$7, completion_tokens=$8, total_tokens=$9,
+				error_message=$10, completed_at=NOW(),
+				duration_ms=$11, ledger=$13, model_calls=$15
+			WHERE id=$12 AND tenant_id=$14`,
+			finalStatus, outputContent, nodeTimingsJSON, eventsJSON,
+			resolvedModel, resolvedProvider,
+			totals.Input, totals.Output, totals.Input+totals.Output,
+			errorMsg, int32(durationMs), executionID, ledgerJSON, tenantID, callsJSON)
+		dbCancel()
+		if dbErr == nil {
+			var updated int64
+			updated, dbErr = result.RowsAffected()
+			if dbErr == nil && updated != 1 {
+				dbErr = fmt.Errorf("expected one workflow execution, updated %d", updated)
 			}
 		}
-		if workflowRunSynchronousFinalization(ctx) {
-			updateExecution()
-		} else {
-			go updateExecution()
+		if dbErr != nil {
+			logger.WithFields("execution_id", executionID, "error", dbErr.Error()).
+				Error("failed to update workflow execution record")
+			return connect.NewError(connect.CodeInternal, errors.New("failed to save workflow execution history"))
 		}
 	}
 
@@ -880,6 +900,9 @@ func (s *Server) runGraph(ctx context.Context, req *connect.Request[workflowspb.
 		return connect.NewError(connect.CodeInternal, execErr)
 	}
 
+	if completedEvent != nil {
+		return stream.Send(completedEvent)
+	}
 	return nil
 }
 
@@ -940,7 +963,7 @@ func (s *Server) ListWorkflowExecutions(ctx context.Context, req *connect.Reques
 		input_messages, COALESCE(output_content, '') as output_content, request_metadata,
 		COALESCE(resolved_model, '') as resolved_model, COALESCE(resolved_provider, '') as resolved_provider,
 		COALESCE(prompt_tokens, 0) as prompt_tokens, COALESCE(completion_tokens, 0) as completion_tokens,
-		COALESCE(total_tokens, 0) as total_tokens, COALESCE(error_message, '') as error_message,
+		COALESCE(total_tokens, 0) as total_tokens, model_calls, COALESCE(error_message, '') as error_message,
 		started_at, completed_at, COALESCE(duration_ms, 0) as duration_ms
 		%s ORDER BY started_at DESC LIMIT $%d OFFSET $%d`, baseQuery, argIdx, argIdx+1)
 	args = append(args, pageSize, offset)
@@ -960,6 +983,7 @@ func (s *Server) ListWorkflowExecutions(ctx context.Context, req *connect.Reques
 		PromptTokens     int32        `db:"prompt_tokens"`
 		CompletionTokens int32        `db:"completion_tokens"`
 		TotalTokens      int32        `db:"total_tokens"`
+		ModelCalls       []byte       `db:"model_calls"`
 		ErrorMessage     string       `db:"error_message"`
 		StartedAt        time.Time    `db:"started_at"`
 		CompletedAt      sql.NullTime `db:"completed_at"`
@@ -986,6 +1010,7 @@ func (s *Server) ListWorkflowExecutions(ctx context.Context, req *connect.Reques
 			PromptTokens:     row.PromptTokens,
 			CompletionTokens: row.CompletionTokens,
 			TotalTokens:      row.TotalTokens,
+			Inference:        inferenceusage.StoredReceipt(row.ModelCalls),
 			ErrorMessage:     row.ErrorMessage,
 			StartedAt:        row.StartedAt.UnixMilli(),
 			DurationMs:       row.DurationMs,
@@ -1053,6 +1078,7 @@ func (s *Server) GetWorkflowExecution(ctx context.Context, req *connect.Request[
 		PromptTokens     int32          `db:"prompt_tokens"`
 		CompletionTokens int32          `db:"completion_tokens"`
 		TotalTokens      int32          `db:"total_tokens"`
+		ModelCalls       []byte         `db:"model_calls"`
 		ErrorMessage     sql.NullString `db:"error_message"`
 		StartedAt        time.Time      `db:"started_at"`
 		CompletedAt      sql.NullTime   `db:"completed_at"`
@@ -1066,7 +1092,7 @@ func (s *Server) GetWorkflowExecution(ctx context.Context, req *connect.Request[
 	err := s.db.GetContext(ctx, &row, `SELECT id, workflow_id, tenant_id, correlation_id, trigger_type, status,
 		input_messages, output_content, request_metadata, events, COALESCE(ledger, '[]'::jsonb) as ledger,
 		resolved_model, resolved_provider,
-		prompt_tokens, completion_tokens, total_tokens,
+		prompt_tokens, completion_tokens, total_tokens, model_calls,
 		error_message, started_at, completed_at, duration_ms
 		FROM workflow_executions WHERE id = $1 AND tenant_id = $2`,
 		executionID, tenantID)
@@ -1087,6 +1113,7 @@ func (s *Server) GetWorkflowExecution(ctx context.Context, req *connect.Request[
 		PromptTokens:     row.PromptTokens,
 		CompletionTokens: row.CompletionTokens,
 		TotalTokens:      row.TotalTokens,
+		Inference:        inferenceusage.StoredReceipt(row.ModelCalls),
 		StartedAt:        row.StartedAt.UnixMilli(),
 	}
 

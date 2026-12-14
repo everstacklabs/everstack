@@ -140,7 +140,7 @@ describe('SandboxCreatePage', () => {
       expect(screen.getByText(label)).toBeTruthy()
     }
     expect(screen.getByText('small')).toBeTruthy()
-    expect(screen.getByText(/About/).textContent).toContain('$0.07 an hour')
+    expect(screen.getByText(/About/).textContent).toContain('$0.0666 an hour')
   })
 
   it('does not take a plan from the "cloud" a managed gateway answers for everyone', () => {
@@ -178,7 +178,7 @@ describe('SandboxCreatePage', () => {
     fireEvent.click(screen.getByRole('radio', { name: /medium/ }))
     // medium's disk is the plan's 10 GB, not the 20 GB of the page's own catalog.
     expect(code().textContent).toContain('--cpu 2 --memory-mb 2048 --disk-mb 10240')
-    expect(screen.getByText(/About/).textContent).toContain('$0.13 an hour')
+    expect(screen.getByText(/About/).textContent).toContain('$0.1332 an hour')
     fireEvent.click(screen.getByRole('button', { name: /^Start/ }))
     expect(sent()).toMatchObject({ cpuLimit: 2, memoryMb: 2048, diskMb: 10240 })
     expect(sent()).not.toHaveProperty('machineClass')

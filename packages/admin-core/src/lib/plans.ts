@@ -187,6 +187,7 @@ const LIMIT_LABELS: Record<string, { label: string; tooltip: string }> = {
   },
   HOSTING_STORAGE_BYTES: {
     label: "Hosting storage",
+    tooltip: "Publishing limit across all retained site versions and pending uploads",
   },
   HOSTED_SITES: {
     label: "Hosted sites",
@@ -311,10 +312,13 @@ export function formatUsageLimit(limit: PlanUsageLimit): string {
   if (limit.value === -1) {
     return `Unlimited ${label.toLowerCase()}`;
   }
+  // Sizes read as "500 MiB", never as a raw count. The unit is the type's
   // suffix, so a new *_BYTES or *_MB limit formats without a change here.
   if (limit.type.endsWith("_BYTES")) {
+    return `${formatBytes(limit.value, 2, "iec")} ${label.toLowerCase()}`;
   }
   if (limit.type.endsWith("_MB")) {
+    return `${formatBytes(limit.value * 1024 * 1024, 2, "iec")} ${label.toLowerCase()}`;
   }
   if (limit.type === "BROWSER_SESSION_MAX_SECONDS") {
     const hours = limit.value / 3600;
