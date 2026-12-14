@@ -165,8 +165,7 @@ function escMdx(s: string): string {
 }
 
 function escCell(s: string): string {
-  if (!s) return "";
-  return s.replace(/\|/g, "\\|").replace(/\n/g, " ");
+  return escMdx(s).replace(/\n/g, " ");
 }
 
 function schemaToType(schema: any): string {
