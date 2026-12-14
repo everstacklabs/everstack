@@ -125,7 +125,19 @@ export function getSpanTokens(span: Span): SpanTokens {
 /** Explicit amounts, including zero, precede catalog estimates. */
 export function getSpanPrice(span: Span): { cost: number; source: string } | undefined {
     for (const key of COST_KEYS) {
-        const raw = getAttr(span, key)
+        let raw = getAttr(span, key)
+        let source: string = key
+        if (key === 'llm.cost.total' && !String(raw ?? '').trim()) {
+            const details = getAttr(span, 'llm.cost_details')
+            if (!details) continue
+            try {
+                raw = JSON.parse(details)?.total
+                if (typeof raw !== 'number') continue
+                source = 'llm.cost_details'
+            } catch {
+                continue
+            }
+        }
         if (raw == null || String(raw).trim() === '') continue
         const cost = Number(raw)
         if (!Number.isFinite(cost) || cost < 0) continue
@@ -135,7 +147,7 @@ export function getSpanPrice(span: Span): { cost: number; source: string } | und
                 (key === 'cost.estimated_usd' && getAttr(span, 'cost.pricing_model') === 'unknown'))
         )
             continue
-        return { cost, source: getAttr(span, 'cost.source') || key }
+        return { cost, source: getAttr(span, 'cost.source') || source }
     }
     return undefined
 }

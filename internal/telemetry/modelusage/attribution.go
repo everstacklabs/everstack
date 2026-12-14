@@ -1,7 +1,6 @@
 package modelusage
 
 import (
-	"encoding/json"
 	"strconv"
 	"strings"
 
@@ -60,15 +59,6 @@ func (r *reading) read(s Span) {
 	if s.Name == "gateway.response.process" {
 		a["cost.included"], a["usage.included"] = "false", "false"
 		return
-	}
-	// Some older traces only captured the serialized breakdown.
-	if raw := a["llm.cost_details"]; raw != "" && a["llm.cost.total"] == "" {
-		var parts map[string]float64
-		if json.Unmarshal([]byte(raw), &parts) == nil {
-			if total, ok := parts["total"]; ok && total >= 0 {
-				a["llm.cost.total"] = strconv.FormatFloat(total, 'f', -1, 64)
-			}
-		}
 	}
 	r.usage = Tokens(a)
 	r.cost, _, r.priced = Price(a)

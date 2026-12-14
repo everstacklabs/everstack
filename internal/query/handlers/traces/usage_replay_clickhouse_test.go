@@ -8,6 +8,42 @@ import (
 	"github.com/everstacklabs/everstack/internal/telemetry/modelusage"
 )
 
+func TestStoredPriceEvidenceClickHouse(t *testing.T) {
+	conn := liveIdentityTestConn(t)
+	ctx := t.Context()
+	for name, tc := range map[string]struct {
+		a     map[string]string
+		usd   float64
+		known bool
+	}{
+		"json":     {map[string]string{"llm.cost_details": `{"total":0.017,"currency":"USD"}`}, .017, true},
+		"zero":     {map[string]string{"llm.cost_details": `{"total":0}`, "cost_usd": "1"}, 0, true},
+		"missing":  {map[string]string{"llm.cost_details": `{"input":1}`}, 0, false},
+		"unpriced": {map[string]string{"llm.cost_details": `{"total":0}`, "cost.unpriced": "true"}, 0, false},
+		"null":     {map[string]string{"llm.cost_details": `{"total":null}`}, 0, false},
+		"string":   {map[string]string{"llm.cost_details": `{"total":"1"}`}, 0, false},
+		"invalid":  {map[string]string{"llm.cost_details": `{"total":-1}`, "cost_usd": "0.004"}, .004, true},
+		"explicit": {map[string]string{"llm.cost.total": "0", "llm.cost_details": `{"total":1}`}, 0, true},
+		"spaced":   {map[string]string{"cost_usd": " 0.0200 ", "cost.estimated_usd": "1"}, .02, true},
+	} {
+		var got *float64
+		if err := conn.QueryRow(ctx, "SELECT "+nullablePriceSQL("attrs", costAttrs)+" FROM (SELECT ? AS attrs)", tc.a).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if (got != nil) != tc.known || got != nil && *got != tc.usd {
+			var amount float64
+			if got != nil {
+				amount = *got
+			}
+			t.Errorf("%s: SQL got %g, known=%v, want %g, known=%v", name, amount, got != nil, tc.usd, tc.known)
+		}
+		g := modelusage.Attribute([]modelusage.Span{{ID: "one", Name: "provider.test", Attrs: tc.a}})
+		if (g.Priced > 0) != tc.known || g.USD != tc.usd {
+			t.Errorf("%s: trace got %g, priced=%d, want %g, known=%v", name, g.USD, g.Priced, tc.usd, tc.known)
+		}
+	}
+}
+
 func TestStoredTokenPartitionsMatchTraceDetailClickHouse(t *testing.T) {
 	conn := liveIdentityTestConn(t)
 	ctx := t.Context()

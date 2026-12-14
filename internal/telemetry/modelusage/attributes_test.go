@@ -152,6 +152,18 @@ func TestProviderPrecedenceAndDurationBuckets(t *testing.T) {
 	}
 }
 
+func TestLegacyCostJSONUsesOnlyPresentNumericAmounts(t *testing.T) {
+	for _, raw := range []string{`{"total":null}`, `{"input":5}`, `{"total":"5"}`, `{"total":-5}`, `{"total":5`} {
+		if v, _, ok := Price(map[string]string{"llm.cost_details": raw}); ok {
+			t.Errorf("%s produced price %g", raw, v)
+		}
+	}
+	attrs := map[string]string{"llm.cost_details": `{"total":0,"currency":"USD"}`, "cost.estimated_usd": "1"}
+	if v, key, ok := Price(attrs); !ok || key != "llm.cost_details" || v != 0 {
+		t.Fatalf("legacy zero replaced by estimate: %v, %q, %v", v, key, ok)
+	}
+}
+
 func TestSuppliedPricePriority(t *testing.T) {
 	for _, raw := range []string{"0", "0.012"} {
 		a := map[string]string{"llm.cost.total": "-2", "gen_ai.usage.cost": raw, "cost.estimated_usd": "0.035", "cost_usd": "NaN"}

@@ -148,7 +148,12 @@ func rootPreferred(expr string) string {
 func nullablePriceSQL(mapName string, attrs []string) string {
 	parts := make([]string, 0, len(attrs))
 	for _, a := range attrs {
-		v := fmt.Sprintf("toFloat64OrNull(%s['%s'])", mapName, a)
+		raw := fmt.Sprintf("trimBoth(%s['%s'])", mapName, a)
+		if a == "llm.cost.total" {
+			// JSONExtractFloat returns zero for an absent or malformed field.
+			raw = fmt.Sprintf("coalesce(nullIf(%s,''),JSONExtractRaw(%s['llm.cost_details'],'total'))", raw, mapName)
+		}
+		v := "toFloat64OrNull(" + raw + ")"
 		if a == "cost.estimated_usd" {
 			v = fmt.Sprintf("if(%s['cost.pricing_model']='unknown', nullIf(%s,0), %s)", mapName, v, v)
 		}

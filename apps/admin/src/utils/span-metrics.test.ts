@@ -1,11 +1,22 @@
 import { describe, it, expect } from 'vitest'
 import type { Span } from '@everstack/proto/everstack/traces/v1/traces_pb'
-import { getSpanTokens, getSpanCostUSD, getSpanTtftMs, isGenerationSpan } from './span-metrics'
+import { getSpanTokens, getSpanPrice, getSpanCostUSD, getSpanTtftMs, isGenerationSpan } from './span-metrics'
 
 // Minimal Span stub: the helpers only touch spanName + spanAttributes.
 function span(spanName: string, attrs: Record<string, unknown>): Span {
   return { spanName, spanAttributes: attrs } as unknown as Span
 }
+
+it('keeps a measured zero and a missing legacy cost distinct', () => {
+  const read = (details: string, attrs: Record<string, unknown> = {}) =>
+    getSpanPrice(span('provider.legacy', { 'llm.cost_details': details, ...attrs }))?.cost
+  expect(read('{"total":0.017,"currency":"USD"}')).toBe(0.017)
+  expect(read('{"total":0}', { cost_usd: '1' })).toBe(0)
+  expect(read('{"total":1}', { 'llm.cost.total': '0' })).toBe(0)
+  for (const bad of ['{', '{}', '{"total":null}', '{"total":"1"}', '{"total":-1}']) {
+    expect(read(bad)).toBeUndefined()
+  }
+})
 
 describe('getSpanTokens', () => {
   it('reads a Claude Code llm_request span (bare keys + cache, no total)', () => {

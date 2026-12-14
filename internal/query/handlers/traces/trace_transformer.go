@@ -235,8 +235,14 @@ func buildEverstackObservation(span *ClickHouseTrace) EverstackObservation {
 
 	// Parse cost details
 	if costStr := getStringAttr(span.SpanAttributes, "llm.cost_details"); costStr != "" {
-		var costs map[string]float64
-		if err := json.Unmarshal([]byte(costStr), &costs); err == nil {
+		var parts map[string]*float64
+		if err := json.Unmarshal([]byte(costStr), &parts); err == nil {
+			costs := make(map[string]float64, len(parts))
+			for k, v := range parts {
+				if v != nil && *v >= 0 {
+					costs[k] = *v
+				}
+			}
 			obs.CostDetails = costs
 
 			// Also populate calculated cost fields
@@ -245,9 +251,6 @@ func buildEverstackObservation(span *ClickHouseTrace) EverstackObservation {
 			}
 			if outputCost, ok := costs["output"]; ok {
 				obs.CalculatedOutputCost = &outputCost
-			}
-			if totalCost, ok := costs["total"]; ok {
-				obs.CalculatedTotalCost = &totalCost
 			}
 		}
 	}

@@ -3,6 +3,7 @@
 package modelusage
 
 import (
+	"encoding/json"
 	"math"
 	"slices"
 	"strconv"
@@ -104,7 +105,17 @@ func Tokens(attrs map[string]string) Measurement {
 // estimate cannot take precedence over a supplied amount, even when zero.
 func Price(attrs map[string]string) (float64, string, bool) {
 	for _, k := range CostKeys {
-		if raw := strings.TrimSpace(attrs[k]); raw != "" {
+		raw := strings.TrimSpace(attrs[k])
+		// Older writers only stored the serialized breakdown. Extract the
+		// numeric literal so null, a string or a missing key cannot become a
+		// measured zero. Other keys can include non-numeric metadata.
+		if k == "llm.cost.total" && raw == "" && attrs["llm.cost_details"] != "" {
+			var details map[string]json.RawMessage
+			if json.Unmarshal([]byte(attrs["llm.cost_details"]), &details) == nil {
+				raw, k = string(details["total"]), "llm.cost_details"
+			}
+		}
+		if raw != "" {
 			v, err := strconv.ParseFloat(raw, 64)
 			if err != nil || v < 0 || math.IsNaN(v) || math.IsInf(v, 0) {
 				continue
