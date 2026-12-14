@@ -297,6 +297,7 @@ func (c *Connector) onInteractionCreate(s *discordgo.Session, i *discordgo.Inter
 	}
 
 	interaction := channels.Interaction{
+		EventID:            i.ID,
 		Platform:           channels.PlatformDiscord,
 		ChannelConfigID:    c.config.ID,
 		PlatformChannelRef: i.ChannelID,
@@ -443,6 +444,7 @@ func (c *Connector) onMessageCreate(s *discordgo.Session, m *discordgo.MessageCr
 	}
 
 	msg := channels.InboundMessage{
+		EventID:            m.ID,
 		Platform:           channels.PlatformDiscord,
 		ChannelConfigID:    c.config.ID,
 		AgentID:            c.config.AgentID,

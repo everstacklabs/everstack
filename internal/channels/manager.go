@@ -88,6 +88,7 @@ type ChannelManager struct {
 	factories map[Platform]ConnectorFactory
 
 	// Active connectors by channel config ID
+	changes    sync.Mutex
 	mu         sync.RWMutex
 	connectors map[string]*activeConnector
 
@@ -206,6 +207,8 @@ func (m *ChannelManager) tenantActive(ctx context.Context, tenantID string) bool
 // returns how many it stopped. The gateway's pause sweep calls it for paused
 // tenants; configs are untouched, so StartTenantConnectors brings them back.
 func (m *ChannelManager) StopTenantConnectors(ctx context.Context, tenantID string) int {
+	m.changes.Lock()
+	defer m.changes.Unlock()
 	if tenantID == "" {
 		return 0
 	}
@@ -228,10 +231,11 @@ func (m *ChannelManager) StopTenantConnectors(ctx context.Context, tenantID stri
 
 // StartTenantConnectors starts every enabled, not-yet-running connector owned
 // by tenantID (respecting instance affinity) and returns how many it started.
-// Nothing else re-reads channel configs after Start, so this is how a
-// resumed tenant's connectors come back; it is idempotent and a no-op while
+// This path is idempotent and a no-op while
 // the tenant is still paused.
 func (m *ChannelManager) StartTenantConnectors(ctx context.Context, tenantID string) int {
+	m.changes.Lock()
+	defer m.changes.Unlock()
 	if tenantID == "" || !m.tenantActive(ctx, tenantID) {
 		return 0
 	}
@@ -278,6 +282,8 @@ func (m *ChannelManager) RegisterFactory(platform Platform, factory ConnectorFac
 
 // Start loads all enabled channel configs and starts their connectors.
 func (m *ChannelManager) Start(ctx context.Context) error {
+	m.changes.Lock()
+	defer m.changes.Unlock()
 	configs, err := m.store.ListEnabledChannelConfigs(ctx)
 	if err != nil {
 		return fmt.Errorf("load channel configs: %w", err)
@@ -308,6 +314,8 @@ func (m *ChannelManager) Start(ctx context.Context) error {
 // Stop gracefully stops all active connectors.
 func (m *ChannelManager) Stop(ctx context.Context) error {
 	m.cancel()
+	m.changes.Lock()
+	defer m.changes.Unlock()
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -326,6 +334,8 @@ func (m *ChannelManager) Stop(ctx context.Context) error {
 
 // ReloadConfig reloads a specific channel config — stops old connector, starts new one if enabled.
 func (m *ChannelManager) ReloadConfig(ctx context.Context, channelConfigID, tenantID string) error {
+	m.changes.Lock()
+	defer m.changes.Unlock()
 	// Never stop a connector on another tenant's behalf: a delete or update
 	// naming a foreign ID touches no rows, but used to still stop the owner's
 	// running connector here.
@@ -393,6 +403,9 @@ func (m *ChannelManager) GetAllStatuses() map[string]ConnectorStatus {
 }
 
 func (m *ChannelManager) startConnector(cfg *ChannelConfigRecord) error {
+	if err := m.ctx.Err(); err != nil {
+		return err
+	}
 	// A paused tenant gets no connector. Not an error: the config is valid
 	// and saves normally (ReloadConfig), and StartTenantConnectors starts it
 	// on resume.
@@ -423,6 +436,7 @@ func (m *ChannelManager) startConnector(cfg *ChannelConfigRecord) error {
 	}
 
 	connCfg := ConnectorConfig{
+		Revision:        cfg.UpdatedAt.UnixNano(),
 		ID:              cfg.ID,
 		TenantID:        cfg.TenantID,
 		AgentID:         cfg.AgentID.String, // empty string when NULL (dispatcher mode)

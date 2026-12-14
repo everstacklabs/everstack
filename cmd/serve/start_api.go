@@ -81,9 +81,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/bots/activity"
 	"github.com/everstacklabs/everstack/internal/catalogdistribution"
 	channelpkg "github.com/everstacklabs/everstack/internal/channels"
-	discordpkg "github.com/everstacklabs/everstack/internal/channels/discord"
-	slackpkg "github.com/everstacklabs/everstack/internal/channels/slack"
-	telegrampkg "github.com/everstacklabs/everstack/internal/channels/telegram"
+	channelworker "github.com/everstacklabs/everstack/internal/channels/worker"
 	"github.com/everstacklabs/everstack/internal/classificationrules"
 	"github.com/everstacklabs/everstack/internal/commands"
 	catalogCmdHandler "github.com/everstacklabs/everstack/internal/commands/handlers/catalog"
@@ -3481,14 +3479,24 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 
 		// Register platform connector factories
-		channelMgr.RegisterFactory(channelpkg.PlatformDiscord, discordpkg.Factory)
-		channelMgr.RegisterFactory(channelpkg.PlatformSlack, slackpkg.Factory)
-		channelMgr.RegisterFactory(channelpkg.PlatformTelegram, telegrampkg.Factory)
+		workers := &channelworker.Supervisor{
+			Socket: os.Getenv("EVS_CHANNEL_SOCKET"),
+			Group:  os.Getenv("EVS_CHANNEL_WORKER_GROUP"),
+			Redis:  agentsRedis,
+		}
+		if workers.Group != "" && agentsRedis == nil {
+		}
+		for _, platform := range []channelpkg.Platform{channelpkg.PlatformDiscord, channelpkg.PlatformSlack, channelpkg.PlatformTelegram} {
+			channelMgr.RegisterFactory(platform, workers.Factory)
+		}
 
 		// Start connectors in background
 		go func() {
 			if err := channelMgr.Start(ctx); err != nil {
 				logger.WithError(err).Error("channels: failed to start channel manager")
+			}
+			if workers.Group != "" {
+				channelMgr.ReconcileConfigs(5 * time.Second)
 			}
 		}()
 
