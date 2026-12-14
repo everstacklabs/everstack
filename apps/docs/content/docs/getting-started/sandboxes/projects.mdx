@@ -33,5 +33,8 @@ If you lose a response, retry the identical write with its original request ID. 
 
 ## Read the receipt
 
+The receipt includes failed attempts. **Compute before allowances** shows the recorded price of sandbox runtime. A Cloud allowance can cover some or all of that amount. **Model estimate** uses the recorded calls and available rates. Offline tests use no model.
+
+**Estimated usage value** adds these amounts when both are available. Pending runtime or a missing model price leaves the total unavailable. In the JSON download, `settledComputeUsd` is the gross runtime value and `estimatedTotalUsd` is the combined estimate. Check Billing for actual wallet debits and your provider for charges on your own keys.
 
 **First command** measures elapsed time from the allocation request through a successful working-directory check. **Workload ready** measures time from the same request through file transfer and a successful runtime probe. The actual test runs after that probe. Neither measurement includes the coding model's response time.
