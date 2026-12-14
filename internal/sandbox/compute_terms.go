@@ -13,6 +13,7 @@ import (
 	"github.com/jmoiron/sqlx"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/pkg/plans"
 )
 
 // An allocation's rates belong to its durable billing window. They are
@@ -63,6 +64,15 @@ func (m *SandboxManager) SetComputeTierResolver(fn func(context.Context, string)
 	m.computeTierResolver.Store(&fn)
 }
 
+// Honor an explicit deployment override before translating a public label
+// to its catalog key. Existing opening quotes always keep their saved key.
+func rateTier(pricing SandboxPricingConfig, tier string) string {
+	if _, ok := pricing.TierMultipliers[tier]; ok {
+		return tier
+	}
+	return plans.CanonicalTier(tier)
+}
+
 func (m *SandboxManager) currentComputeTerms(ctx context.Context, tenant string) (computeTerms, error) {
 	if m == nil || tenant == "" {
 		return computeTerms{}, errors.New("missing sandbox pricing source or tenant")
@@ -83,7 +93,7 @@ func (m *SandboxManager) currentComputeTerms(ctx context.Context, tenant string)
 	} else {
 		tier = m.resolveTenantTier(tenant)
 	}
-	terms := computeTerms{Version: 1, Tier: tier, Pricing: pricing}
+	terms := computeTerms{Version: 1, Tier: rateTier(pricing, tier), Pricing: pricing}
 	return terms, terms.validate()
 }
 

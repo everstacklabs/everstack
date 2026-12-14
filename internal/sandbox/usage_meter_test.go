@@ -433,3 +433,25 @@ func TestPGComputeCloseReplaysFirstEndAfterWriteFailure(t *testing.T) {
 		t.Fatalf("ledger/outbox/window mismatch: %v", err)
 	}
 }
+
+func TestOpeningPricesRespectScaleAliasAndExplicitOverrides(t *testing.T) {
+	m := &SandboxManager{globalConfig: DefaultGlobalSandboxConfig()}
+	m.globalConfig.Pricing.Enabled = true
+	m.SetTenantTierResolver(func(string) string { return "scale" })
+	check := func(want float64) {
+		t.Helper()
+		terms, err := m.currentComputeTerms(context.Background(), "tenant")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := terms.multiplier(); got != want {
+			t.Errorf("compute multiplier=%v, want %v", got, want)
+		}
+		if got := m.EffectiveDiskRateUSD(context.Background(), "tenant"); got != terms.Pricing.DiskGBPerHourUSD*want {
+			t.Errorf("storage rate=%v, want %v", got, terms.Pricing.DiskGBPerHourUSD*want)
+		}
+	}
+	check(0.93)
+	m.globalConfig.Pricing.TierMultipliers["scale"] = 0.85
+	check(0.85)
+}

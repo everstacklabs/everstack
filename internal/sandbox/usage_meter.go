@@ -46,6 +46,7 @@ func (m *SandboxManager) EffectiveDiskRateUSD(ctx context.Context, tenantID stri
 	}
 	rate := pricing.DiskGBPerHourUSD
 	if tenantID != "" {
+		tier := rateTier(pricing, m.resolveTenantTier(tenantID))
 		if mul, ok := pricing.TierMultipliers[tier]; ok && mul > 0 {
 			rate *= mul
 		}
