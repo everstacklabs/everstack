@@ -45,7 +45,8 @@ func usageRollupSQL(inner string) string {
 		toFloat64(arraySum(token_calls.4.1)) AS input_tokens,
 		toFloat64(arraySum(token_calls.4.2)) AS output_tokens,
 		toFloat64(arraySum(token_calls.4.3)) AS cached_tokens,
-		toFloat64(arraySum(token_calls.4.4)) AS reasoning_tokens`)
+		toFloat64(arraySum(token_calls.4.4)) AS reasoning_tokens,
+		toFloat64(arraySum(token_calls.4.5)) AS reported_tokens`)
 	return inner
 }
 

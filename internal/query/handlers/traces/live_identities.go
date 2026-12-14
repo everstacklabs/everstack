@@ -106,14 +106,14 @@ func groupedUsersSQL(w metricsWindow, q *ListUsersQuery, id string, activeWindow
 		having = append(having, "user_id LIKE ?")
 		args = append(args, "%"+q.Search+"%")
 	}
-	// Metrics defines total tokens as input + output, excluding cached tokens.
+	// Preserve reported totals when the provider omitted the split.
 	sql := fmt.Sprintf(`SELECT
 		user_id,
 		min(ts) AS first_seen,
 		max(last_ts) AS last_seen,
 		toUInt32(uniqExactIf(session_id, session_id != '')) AS session_count,
 		toUInt32(count()) AS trace_count,
-		toUInt64(sum(input_tokens + output_tokens)) AS total_tokens,
+		toUInt64(sum(reported_tokens)) AS total_tokens,
 		sum(cost) AS total_cost,
 		countIf(is_error) / count() AS error_rate,
 		toUInt64(avg(duration_ns)) AS avg_latency_ns

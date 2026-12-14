@@ -74,12 +74,12 @@ var requestMetrics = map[string]metricDef{
 	"p99_latency_ms":     {Expr: quantileMs("0.99", "duration_ns")},
 	"total_cost":         sumMetric("toFloat64(sum(cost))"),
 	"cost_per_request":   {Expr: ratio("sum(cost)", "count()")},
-	"total_tokens":       sumMetric("toFloat64(sum(input_tokens) + sum(output_tokens))"),
+	"total_tokens":       sumMetric("toFloat64(sum(reported_tokens))"),
 	"input_tokens":       sumMetric("toFloat64(sum(input_tokens))"),
 	"output_tokens":      sumMetric("toFloat64(sum(output_tokens))"),
 	"cached_tokens":      sumMetric("toFloat64(sum(cached_tokens))"),
 	"reasoning_tokens":   sumMetric("toFloat64(sum(reasoning_tokens))"),
-	"tokens_per_request": {Expr: ratio("(sum(input_tokens) + sum(output_tokens))", "count()")},
+	"tokens_per_request": {Expr: ratio("sum(reported_tokens)", "count()")},
 	// Distinct counts are real zeros in an empty bucket but do not add up
 	// across groups (one user can appear under two models).
 	"active_users":      {Expr: "toFloat64(uniqExactIf(user_id, user_id != ''))", ZeroFilled: true},

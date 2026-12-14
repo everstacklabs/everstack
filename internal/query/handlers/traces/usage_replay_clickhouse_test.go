@@ -64,6 +64,51 @@ func TestStoredTokenPartitionsMatchTraceDetailClickHouse(t *testing.T) {
 	}
 }
 
+func TestUnsplitTotalsStayInUsageWithoutInventingAPrice(t *testing.T) {
+	conn := liveIdentityTestConn(t)
+	ctx := tenantCtx("a")
+	now := time.Now().UTC().Truncate(time.Second)
+	start, end := now.Add(-time.Second), now.Add(time.Second)
+	batch, err := conn.PrepareBatch(ctx, `INSERT INTO otel_traces
+		(Timestamp, TraceId, SpanId, SpanName, SpanAttributes)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, a := range map[string]map[string]string{
+		"known":   {"llm.tokens.input": "5", "llm.tokens.output": "7", "cost_usd": "0.01"},
+		"unsplit": {"gen_ai.usage.total_tokens": "45"},
+	} {
+		a["tenant.id"], a["user.id"] = "a", "user"
+		if err := batch.Append(now, id, "call", "provider.test", a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := batch.Send(); err != nil {
+		t.Fatal(err)
+	}
+	result, err := NewMetricsDashboardHandler(conn).Handle(ctx, &MetricsDashboardQuery{StartTime: start, EndTime: end})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := result.(MetricsDashboardResult)
+	if d.TotalTokens != 57 || d.TotalInputTokens != 5 || d.TotalOutputTokens != 7 || d.TotalCost != .01 {
+		t.Errorf("dashboard %d total, %d in, %d out, $%g, want 57 total, 5 in, 7 out and $0.01", d.TotalTokens, d.TotalInputTokens, d.TotalOutputTokens, d.TotalCost)
+	}
+	result, err = NewListUsersHandler(conn).Handle(ctx, NewListUsersQuery(start, end, "user", "total_tokens", 50, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	users := result.(UserListResult).Users
+	if len(users) != 1 || users[0].TotalTokens != 57 || users[0].TotalCost != .01 {
+		t.Errorf("user aggregate: %+v", users)
+	}
+	samples, args := requestSamplesSQL(metricsWindow{TenantID: "a", Start: start, End: end})
+	var avg float64
+	if err := conn.QueryRow(ctx, "SELECT "+requestMetrics["tokens_per_request"].Expr+" FROM ("+samples+")", args...).Scan(&avg); err != nil || avg != 28.5 {
+		t.Errorf("tokens per request %g, %v, want 28.5", avg, err)
+	}
+}
+
 func TestDashboardUsageReplayClickHouse(t *testing.T) {
 	conn := liveIdentityTestConn(t)
 	ctx := t.Context()
