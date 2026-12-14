@@ -554,21 +554,8 @@ func (m *TracingMiddleware) Embed(ctx context.Context, req gw.EmbeddingsRequest)
 		return gw.EmbeddingsResponse{}, err
 	}
 
-	// Estimate tokens for embeddings (approximate: ~4 chars per token)
-	estimatedTokens := len(req.Input) / 4
-	if estimatedTokens < 1 {
-		estimatedTokens = 1
-	}
-
-	// Set usage in response if not already set
-	if resp.Usage == nil {
-		resp.Usage = &gw.Usage{
-			Estimated: true, PromptTokens: estimatedTokens,
-			TotalTokens: estimatedTokens,
-		}
-	}
-
-	m.recordCost(span, observed, cmp.Or(resp.Model, req.Model), metrics.TokenUsage{Input: resp.Usage.PromptTokens})
+	resp.Usage = gw.NormalizeEmbeddingUsage(req.Input, resp.Usage)
+	m.recordCost(span, observed, cmp.Or(resp.Model, req.Model), modelusage.FromChat(resp.Usage))
 	if resp.Usage.Estimated {
 		span.SetAttributes(attribute.Bool("cost.usage_estimated", true))
 	}

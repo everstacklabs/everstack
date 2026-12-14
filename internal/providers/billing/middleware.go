@@ -554,8 +554,9 @@ func (m *Middleware) Embed(ctx context.Context, req gw.EmbeddingsRequest) (gw.Em
 	if err != nil {
 		return resp, err
 	}
-	if resp.Usage != nil {
-	}
+	resp.Usage = gw.NormalizeEmbeddingUsage(req.Input, resp.Usage)
+	a.estimated = resp.Usage.Estimated
+	a.unpriced = resp.Usage.InvalidTokenCounts
 }
 
 // CreateResponse meters one unary Responses API attempt.

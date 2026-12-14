@@ -460,25 +460,7 @@ func (p *Provider) Embed(ctx context.Context, req gw.EmbeddingsRequest) (gw.Embe
 		return gw.EmbeddingsResponse{}, openai_compatible.UpstreamError("deepseek", resp)
 	}
 
-	var deepseekResp struct {
-		Data []struct {
-			Embedding []float64 `json:"embedding"`
-		} `json:"data"`
-	}
-
-	if err := json.NewDecoder(resp.Body).Decode(&deepseekResp); err != nil {
-		return gw.EmbeddingsResponse{}, err
-	}
-
-	var first []float64
-	if len(deepseekResp.Data) > 0 {
-		first = deepseekResp.Data[0].Embedding
-	}
-	vec, err := openai_compatible.NonEmptyEmbedding("deepseek", first)
-	if err != nil {
-		return gw.EmbeddingsResponse{}, err
-	}
-	return gw.EmbeddingsResponse{Embedding: vec}, nil
+	return providerutil.DecodeEmbedding(resp.Body, p.Name(), req.Model)
 }
 
 func (p *Provider) SupportsModel(model string) bool {

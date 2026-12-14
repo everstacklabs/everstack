@@ -8,7 +8,7 @@ import (
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	fpmetrics "github.com/everstacklabs/everstack/internal/lib/handlers/gateway/metrics"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
-	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
+	"github.com/everstacklabs/everstack/internal/telemetry/modelusage"
 	gatewaypb "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -77,7 +77,7 @@ func dispatchEmbedding(ctx context.Context, router *gw.Router, req gw.Embeddings
 			return embeddingAttempt{resp, c}, nil
 		}
 	}
-	c := inferenceusage.FromUsage(resp.Usage.Provider, resp.Model, metrics.TokenUsage{Input: resp.Usage.PromptTokens}, false)
+	c := inferenceusage.FromUsage(resp.Usage.Provider, resp.Model, modelusage.FromChat(resp.Usage), false)
 	c.Estimated = resp.Usage.Estimated
 	return embeddingAttempt{resp, c}, nil
 }

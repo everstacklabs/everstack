@@ -120,12 +120,13 @@ type TokenDetails struct {
 
 // Usage describes token usage for a request.
 type Usage struct {
-	Estimated        bool   `json:"-"` // Local character-based estimate when the provider omitted usage.
-	Provider         string `json:"-"` // Actual route, kept off the public and cached wire shapes.
-	PromptTokens     int    `json:"prompt_tokens"`
-	CompletionTokens int    `json:"completion_tokens"`
-	TotalTokens      int    `json:"total_tokens"`
-	KeySource        string `json:"-"`
+	InvalidTokenCounts bool   `json:"-"` // Invalid embedding counters are never replaced with a chargeable estimate.
+	Estimated          bool   `json:"-"` // Local character-based estimate when the provider omitted usage.
+	Provider           string `json:"-"` // Actual route, kept off the public and cached wire shapes.
+	PromptTokens       int    `json:"prompt_tokens"`
+	CompletionTokens   int    `json:"completion_tokens"`
+	TotalTokens        int    `json:"total_tokens"`
+	KeySource          string `json:"-"`
 	// Detailed breakdown (optional, provider-specific)
 	PromptDetails     *TokenDetails `json:"prompt_tokens_details,omitempty"`
 	CompletionDetails *TokenDetails `json:"completion_tokens_details,omitempty"`

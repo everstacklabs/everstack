@@ -118,21 +118,8 @@ func HandleEmbeddings(ctx context.Context, router *Router, req EmbeddingsRequest
 		resp.Model = req.Model
 	}
 
-	// Estimate tokens for embeddings if not set by provider (approximate: ~4 chars per token)
-	if resp.Usage == nil {
-		estimatedTokens := len(req.Input) / 4
-		if estimatedTokens < 1 {
-			estimatedTokens = 1
-		}
-		resp.Usage = &Usage{
-			Estimated: true, PromptTokens: estimatedTokens,
-			TotalTokens: estimatedTokens,
-		}
-	}
-
-	usage := *resp.Usage
-	usage.Provider = provider.Name()
-	resp.Usage = &usage
+	resp.Usage = NormalizeEmbeddingUsage(req.Input, resp.Usage)
+	resp.Usage.Provider = provider.Name()
 	return resp, nil
 }
 
@@ -158,6 +145,32 @@ func HandleEmbeddingsWithCache(ctx context.Context, router *Router, req Embeddin
 	cache.Put(key, resp)
 
 	return resp, false, nil
+}
+
+// EmbeddingUsage distinguishes a reported zero from missing usage.
+func EmbeddingUsage(input *int) *Usage {
+	if input == nil {
+		return nil
+	}
+	return &Usage{PromptTokens: *input, TotalTokens: *input}
+}
+
+// NormalizeEmbeddingUsage returns a fresh snapshot for metering, tracing
+// and the gateway response. Only an absent report gets a character estimate.
+// An explicit zero is valid. Contradictory counts cannot support a charge.
+func NormalizeEmbeddingUsage(input string, reported *Usage) *Usage {
+	if reported == nil {
+		n := EstimateEmbeddingTokens(input)
+		return &Usage{PromptTokens: n, TotalTokens: n, Estimated: true}
+	}
+	u := *reported
+	if u.InvalidTokenCounts || u.PromptTokens < 0 || u.TotalTokens < 0 || u.CompletionTokens != 0 ||
+		(u.PromptTokens > 0 && u.TotalTokens > 0 && u.PromptTokens != u.TotalTokens) {
+		return &Usage{Provider: u.Provider, InvalidTokenCounts: true}
+	}
+	u.PromptTokens = max(u.PromptTokens, u.TotalTokens)
+	u.TotalTokens = u.PromptTokens
+	return &u
 }
 
 // EstimateEmbeddingTokens provides a rough token count estimate for text.

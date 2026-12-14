@@ -374,6 +374,9 @@ func (p *Provider) Embed(ctx context.Context, req gw.EmbeddingsRequest) (gw.Embe
 	}
 
 	var geminiResp struct {
+		Usage struct {
+			Prompt *int `json:"promptTokenCount"`
+		} `json:"usageMetadata"`
 		Embedding struct {
 			Values []float64 `json:"values"`
 		} `json:"embedding"`
@@ -386,7 +389,7 @@ func (p *Provider) Embed(ctx context.Context, req gw.EmbeddingsRequest) (gw.Embe
 	if len(geminiResp.Embedding.Values) == 0 {
 		return gw.EmbeddingsResponse{}, fmt.Errorf("%s embedding response contained no values", p.Name())
 	}
-	return gw.EmbeddingsResponse{Embedding: geminiResp.Embedding.Values}, nil
+	return gw.EmbeddingsResponse{Embedding: geminiResp.Embedding.Values, Model: req.Model, Usage: gw.EmbeddingUsage(geminiResp.Usage.Prompt)}, nil
 }
 
 // applySamplingWindow adds the nucleus and top-k controls Gemini accepts under
