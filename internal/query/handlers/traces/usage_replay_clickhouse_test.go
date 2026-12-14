@@ -100,6 +100,64 @@ func TestStoredTokenPartitionsMatchTraceDetailClickHouse(t *testing.T) {
 	}
 }
 
+func TestStoredCostCoverageClickHouse(t *testing.T) {
+	conn := liveIdentityTestConn(t)
+	ctx := t.Context()
+	now := time.Now().UTC().Truncate(time.Second)
+	batch, err := conn.PrepareBatch(ctx, `INSERT INTO otel_traces
+		(Timestamp, TraceId, SpanId, ParentSpanId, SpanName, SpanAttributes)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn := modelusage.Span{ID: "root", Name: "agent.turn.1", Attrs: map[string]string{"cost.unpriced": "true", "cost.known_subtotal_usd": ".03", "llm.tokens.input": "12"}}
+	known := modelusage.Span{ID: "k", Parent: "root", Name: "provider.a", Attrs: map[string]string{"cost_usd": ".03"}}
+	missing := modelusage.Span{ID: "m", Parent: "root", Name: "provider.b", Attrs: map[string]string{"cost.unpriced": "true"}}
+	root := modelusage.Span{ID: "root", Name: "gateway.chat", Attrs: map[string]string{"cost_usd": ".25"}}
+	token := modelusage.Span{ID: "root", Name: "gen_ai.chat", Attrs: map[string]string{"llm.tokens.input": "12"}}
+	free := modelusage.Span{ID: "zero", Parent: "root", Name: "provider.b", Attrs: map[string]string{"cost_usd": "0"}}
+	cases := map[string][]modelusage.Span{
+		"known": {known}, "unpriced": {missing}, "partial": {turn}, "partial-known": {turn, known},
+		"partial-missing": {turn, missing}, "partial-both": {turn, known, missing},
+		"split": {token, known}, "missing-covered": {root, missing}, "replay": {root, known, missing, known, missing},
+		"zero": {free}, "zero-and-missing": {root, free, missing}, "inferred": {token},
+		"ordinary": {{ID: "non-model", Name: "tool.run", Attrs: map[string]string{"input_tokens": "1"}}},
+		"model":    {{ID: "legacy", Name: "execute", Attrs: map[string]string{"model": "unknown-model", "input_tokens": "1"}}},
+	}
+	for id, calls := range cases {
+		for _, s := range calls {
+			s.Attrs["tenant.id"] = "a"
+			if err := batch.Append(now, id, s.ID, s.Parent, s.Name, s.Attrs); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := batch.Send(); err != nil {
+		t.Fatal(err)
+	}
+	sql, args := requestSamplesSQL(metricsWindow{TenantID: "a", Start: now.Add(-time.Second), End: now.Add(time.Second)})
+	rows, err := conn.Query(ctx, "SELECT TraceId,cost,toUInt64(priced_spans),toUInt64(unpriced_spans),reported_tokens FROM ("+sql+")", args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var usd, tokens float64
+		var priced, unpriced uint64
+		if err := rows.Scan(&id, &usd, &priced, &unpriced, &tokens); err != nil {
+			t.Fatal(err)
+		}
+		want := modelusage.Attribute(cases[id])
+		if usd != want.USD || priced != uint64(want.Priced) || unpriced != uint64(want.Unpriced) || tokens != float64(want.Tokens) {
+			t.Errorf("%q: dashboard %g USD, %d priced, %d unpriced, %g tokens, trace %+v", id, usd, priced, unpriced, tokens, want)
+		}
+		delete(cases, id)
+	}
+	if rows.Err() != nil || len(cases) != 0 {
+		t.Fatalf("rows error %v, %d missing", rows.Err(), len(cases))
+	}
+}
+
 func TestUnsplitTotalsStayInUsageWithoutInventingAPrice(t *testing.T) {
 	conn := liveIdentityTestConn(t)
 	ctx := tenantCtx("a")
@@ -114,7 +172,7 @@ func TestUnsplitTotalsStayInUsageWithoutInventingAPrice(t *testing.T) {
 		"known":   {"llm.tokens.input": "5", "llm.tokens.output": "7", "cost_usd": "0.01"},
 		"unsplit": {"gen_ai.usage.total_tokens": "45"},
 	} {
-		a["tenant.id"], a["user.id"] = "a", "user"
+		a["tenant.id"], a["user.id"], a["session.id"] = "a", "user", "session"
 		if err := batch.Append(now, id, "call", "provider.test", a); err != nil {
 			t.Fatal(err)
 		}
@@ -127,6 +185,9 @@ func TestUnsplitTotalsStayInUsageWithoutInventingAPrice(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := result.(MetricsDashboardResult)
+	if d.PricedSpanCount != 1 || d.UnpricedSpanCount != 1 {
+		t.Errorf("dashboard got %d priced, %d unpriced", d.PricedSpanCount, d.UnpricedSpanCount)
+	}
 	if d.TotalTokens != 57 || d.TotalInputTokens != 5 || d.TotalOutputTokens != 7 || d.TotalCost != .01 {
 		t.Errorf("dashboard %d total, %d in, %d out, $%g, want 57 total, 5 in, 7 out and $0.01", d.TotalTokens, d.TotalInputTokens, d.TotalOutputTokens, d.TotalCost)
 	}
@@ -135,8 +196,16 @@ func TestUnsplitTotalsStayInUsageWithoutInventingAPrice(t *testing.T) {
 		t.Fatal(err)
 	}
 	users := result.(UserListResult).Users
-	if len(users) != 1 || users[0].TotalTokens != 57 || users[0].TotalCost != .01 {
+	if len(users) != 1 || users[0].TotalTokens != 57 || users[0].TotalCost != .01 || users[0].PricedSpanCount != 1 || users[0].UnpricedSpanCount != 1 {
 		t.Errorf("user aggregate: %+v", users)
+	}
+	result, err = NewListSessionsHandler(conn).Handle(ctx, NewListSessionsQuery(start, end, "user", "", "total_cost", 50, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessions := result.(SessionListResult).Sessions
+	if len(sessions) != 1 || sessions[0].TotalTokens != 57 || sessions[0].TotalCost != .01 || sessions[0].PricedSpanCount != 1 || sessions[0].UnpricedSpanCount != 1 {
+		t.Errorf("session aggregate: %+v", sessions)
 	}
 	samples, args := requestSamplesSQL(metricsWindow{TenantID: "a", Start: start, End: end})
 	var avg float64

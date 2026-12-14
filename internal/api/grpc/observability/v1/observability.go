@@ -238,6 +238,8 @@ func metricsDashboardToProto(dashboard traceshandler.MetricsDashboardResult) *tr
 		TotalRequests:     int64(dashboard.TotalRequests),
 		AvgLatencyMs:      dashboard.AvgLatencyMs,
 		TotalCost:         dashboard.TotalCost,
+		PricedSpanCount:   int64(dashboard.PricedSpanCount),
+		UnpricedSpanCount: int64(dashboard.UnpricedSpanCount),
 		ErrorRate:         dashboard.ErrorRate,
 		TotalTokens:       int64(dashboard.TotalTokens),
 		TotalInputTokens:  int64(dashboard.TotalInputTokens),
@@ -268,16 +270,25 @@ func metricsDashboardToProto(dashboard traceshandler.MetricsDashboardResult) *tr
 }
 
 func metricsDeltasToProto(current, previous traceshandler.MetricsDashboardResult) *tracespb.MetricsDeltas {
+	// A measured current zero can represent a 100% decrease. An absent
+	// price or a partially priced window cannot establish a change.
+	comparable := current.PricedSpanCount > 0 && current.UnpricedSpanCount == 0 &&
+		previous.PricedSpanCount > 0 && previous.UnpricedSpanCount == 0 && previous.TotalCost > 0
+	var cost float64
+	if comparable {
+		cost = pct(current.TotalCost, previous.TotalCost)
+	}
 	return &tracespb.MetricsDeltas{
-		Requests:   pct(float64(current.TotalRequests), float64(previous.TotalRequests)),
-		Errors:     pct(float64(current.TotalErrors), float64(previous.TotalErrors)),
-		ErrorRate:  pct(current.ErrorRate, previous.ErrorRate),
-		Cost:       pct(current.TotalCost, previous.TotalCost),
-		Tokens:     pct(float64(current.TotalTokens), float64(previous.TotalTokens)),
-		AvgLatency: pct(current.AvgLatencyMs, previous.AvgLatencyMs),
-		P95Latency: pct(current.P95LatencyMs, previous.P95LatencyMs),
-		TtftP50:    pct(current.TtftP50Ms, previous.TtftP50Ms),
-		TtftP95:    pct(current.TtftP95Ms, previous.TtftP95Ms),
+		Requests:        pct(float64(current.TotalRequests), float64(previous.TotalRequests)),
+		Errors:          pct(float64(current.TotalErrors), float64(previous.TotalErrors)),
+		ErrorRate:       pct(current.ErrorRate, previous.ErrorRate),
+		Cost:            cost,
+		CostUnavailable: !comparable,
+		Tokens:          pct(float64(current.TotalTokens), float64(previous.TotalTokens)),
+		AvgLatency:      pct(current.AvgLatencyMs, previous.AvgLatencyMs),
+		P95Latency:      pct(current.P95LatencyMs, previous.P95LatencyMs),
+		TtftP50:         pct(current.TtftP50Ms, previous.TtftP50Ms),
+		TtftP95:         pct(current.TtftP95Ms, previous.TtftP95Ms),
 
 		P50Latency:         pct(current.P50LatencyMs, previous.P50LatencyMs),
 		P99Latency:         pct(current.P99LatencyMs, previous.P99LatencyMs),
@@ -753,6 +764,9 @@ func sessionToProto(s *traceshandler.SessionReadModel) *tracespb.TraceSession {
 		TotalInputTokens:  int64(s.TotalInputTokens),
 		TotalOutputTokens: int64(s.TotalOutputTokens),
 		TotalCost:         s.TotalCost,
+		TotalTokens:       int64(s.TotalTokens),
+		PricedSpanCount:   int64(s.PricedSpanCount),
+		UnpricedSpanCount: int64(s.UnpricedSpanCount),
 		ErrorCount:        int32(s.ErrorCount),
 		Models:            s.Models,
 		Tags:              s.Tags,
@@ -763,15 +777,17 @@ func sessionToProto(s *traceshandler.SessionReadModel) *tracespb.TraceSession {
 
 func userToProto(u *traceshandler.UserReadModel) *tracespb.TraceUser {
 	return &tracespb.TraceUser{
-		UserId:       u.UserID,
-		FirstSeen:    timestamppb.New(u.FirstSeen),
-		LastSeen:     timestamppb.New(u.LastSeen),
-		SessionCount: int32(u.SessionCount),
-		TraceCount:   int32(u.TraceCount),
-		TotalTokens:  int64(u.TotalTokens),
-		TotalCost:    u.TotalCost,
-		ErrorRate:    u.ErrorRate,
-		AvgLatencyNs: int64(u.AvgLatencyNs),
+		UserId:            u.UserID,
+		FirstSeen:         timestamppb.New(u.FirstSeen),
+		LastSeen:          timestamppb.New(u.LastSeen),
+		SessionCount:      int32(u.SessionCount),
+		TraceCount:        int32(u.TraceCount),
+		TotalTokens:       int64(u.TotalTokens),
+		TotalCost:         u.TotalCost,
+		PricedSpanCount:   int64(u.PricedSpanCount),
+		UnpricedSpanCount: int64(u.UnpricedSpanCount),
+		ErrorRate:         u.ErrorRate,
+		AvgLatencyNs:      int64(u.AvgLatencyNs),
 	}
 }
 

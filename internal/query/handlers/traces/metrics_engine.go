@@ -342,7 +342,7 @@ func samplesSQL(level metricLevel, w metricsWindow, expressions ...string) (stri
 	// These are the internal metric registry expressions, never user SQL.
 	// Count, latency and error queries need no usage attributes or graph.
 	for _, expr := range expressions {
-		if strings.Contains(expr, "cost") || strings.Contains(expr, "_tokens") {
+		if strings.Contains(expr, "cost") || strings.Contains(expr, "_tokens") || strings.Contains(expr, "priced_spans") {
 			return requestSamplesSQL(w)
 		}
 	}

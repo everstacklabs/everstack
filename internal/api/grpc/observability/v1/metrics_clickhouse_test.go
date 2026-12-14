@@ -18,6 +18,34 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
+func TestCostCoverageOnTheWire(t *testing.T) {
+	known := traceshandler.MetricsDashboardResult{TotalCost: 2, PricedSpanCount: 1}
+	free := traceshandler.MetricsDashboardResult{PricedSpanCount: 1}
+	partial := traceshandler.MetricsDashboardResult{TotalCost: 1, PricedSpanCount: 1, UnpricedSpanCount: 1}
+	for name, tc := range map[string]struct {
+		current, previous traceshandler.MetricsDashboardResult
+		want              float64
+		unavailable       bool
+	}{
+		"missing":          {traceshandler.MetricsDashboardResult{}, known, 0, true},
+		"partial current":  {partial, known, 0, true},
+		"partial previous": {known, partial, 0, true},
+		"zero baseline":    {known, free, 0, true},
+		"free":             {free, known, -1, false},
+		"unchanged":        {known, known, 0, false},
+	} {
+		d := metricsDeltasToProto(tc.current, tc.previous)
+		if d.CostUnavailable != tc.unavailable || d.Cost != tc.want {
+			t.Errorf("%s: %+v", name, d)
+		}
+	}
+	s := sessionToProto(&traceshandler.SessionReadModel{TotalTokens: 57, PricedSpanCount: 1, UnpricedSpanCount: 2})
+	u := userToProto(&traceshandler.UserReadModel{TotalTokens: 57, PricedSpanCount: 1, UnpricedSpanCount: 2})
+	if s.TotalTokens != 57 || u.TotalTokens != 57 || s.PricedSpanCount != 1 || u.PricedSpanCount != 1 || s.UnpricedSpanCount != 2 || u.UnpricedSpanCount != 2 {
+		t.Errorf("missing session or user coverage: %v, %v", s, u)
+	}
+}
+
 // TestMetricsRPCs_ClickHouse drives the three metrics RPCs the way the admin
 // app does: request message in, through the query bus (which validates), the
 // handlers and the proto mapping, response message out.
@@ -118,6 +146,9 @@ func TestMetricsRPCs_ClickHouse(t *testing.T) {
 		}
 		if d.GetTotalCost() != 0.02 {
 			t.Fatalf("cost=%v, want 0.02", d.GetTotalCost())
+		}
+		if d.GetPricedSpanCount() != 1 || d.GetUnpricedSpanCount() != 0 || prev.GetPricedSpanCount() != 0 || prev.GetUnpricedSpanCount() != 1 || !deltas.GetCostUnavailable() {
+			t.Errorf("cost coverage current %d/%d previous %d/%d unavailable %v", d.GetPricedSpanCount(), d.GetUnpricedSpanCount(), prev.GetPricedSpanCount(), prev.GetUnpricedSpanCount(), deltas.GetCostUnavailable())
 		}
 		if d.GetTotalLlmCalls() != 2 || d.GetTotalLlmErrors() != 1 || d.GetLlmErrorRate() != 0.5 {
 			t.Fatalf("llm calls=%d errors=%d rate=%v", d.GetTotalLlmCalls(), d.GetTotalLlmErrors(), d.GetLlmErrorRate())

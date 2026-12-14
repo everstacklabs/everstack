@@ -76,7 +76,10 @@ func groupedSessionsSQL(w metricsWindow, q *ListSessionsQuery, id string, active
 		toUInt64(sum(duration_ns)) AS total_duration_ns,
 		toUInt64(sum(input_tokens)) AS total_input_tokens,
 		toUInt64(sum(output_tokens)) AS total_output_tokens,
+		toUInt64(sum(reported_tokens)) AS total_tokens,
 		sum(cost) AS total_cost,
+		toUInt64(sum(priced_spans)) AS priced_span_count,
+		toUInt64(sum(unpriced_spans)) AS unpriced_span_count,
 		toUInt32(countIf(is_error)) AS error_count,
 		arrayFilter(x -> x != '', groupUniqArray(model)) AS models,
 		CAST([], 'Array(String)') AS tags,
@@ -115,6 +118,8 @@ func groupedUsersSQL(w metricsWindow, q *ListUsersQuery, id string, activeWindow
 		toUInt32(count()) AS trace_count,
 		toUInt64(sum(reported_tokens)) AS total_tokens,
 		sum(cost) AS total_cost,
+		toUInt64(sum(priced_spans)) AS priced_span_count,
+		toUInt64(sum(unpriced_spans)) AS unpriced_span_count,
 		countIf(is_error) / count() AS error_rate,
 		toUInt64(avg(duration_ns)) AS avg_latency_ns
 	FROM (%s) AS samples

@@ -65,6 +65,11 @@ message MetricsDashboard {
   // Distinct end users and sessions seen on requests in the window.
   int64 active_users = 27;
   int64 active_sessions = 28;
+  // Stored price evidence for total_cost, after deduplicating model spans.
+  // A zero is measured only when priced_span_count is positive. A positive
+  // unpriced_span_count means total_cost is at most a known subtotal.
+  int64 priced_span_count = 29;
+  int64 unpriced_span_count = 30;
 }
 
 // MetricsDeltas contains previous-period percentage deltas. Values are
@@ -87,6 +92,9 @@ message MetricsDeltas {
   double output_tokens_per_sec = 15;
   double active_users = 16;
   double agent_turns = 17;
+  // A price is missing in either window or the previous amount is zero.
+  // In this case cost has no percentage interpretation.
+  bool cost_unavailable = 18;
 }
 
 // MetricsFilter defines time range and dimension filters for metrics queries
@@ -145,6 +153,11 @@ message TraceSession {
   // ["sandbox"]. Derived from each trace's root span so the Sessions view can
   // show what a session actually is instead of an opaque id.
   repeated string kinds = 14;
+  // Coverage of total_cost follows MetricsDashboard.
+  int64 priced_span_count = 15;
+  int64 unpriced_span_count = 16;
+  // Includes calls that reported only a total without an input/output split.
+  int64 total_tokens = 17;
 }
 
 // ============================================================================
@@ -162,6 +175,9 @@ message TraceUser {
   double total_cost = 7;
   double error_rate = 8; // 0.0-1.0
   int64 avg_latency_ns = 9;
+  // Coverage of total_cost follows MetricsDashboard.
+  int64 priced_span_count = 10;
+  int64 unpriced_span_count = 11;
 }
 
 // ============================================================================

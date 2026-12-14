@@ -8,10 +8,16 @@ import "fmt"
 func usageRecordsSQL() string {
 	// A response formatter contributes no measurements. Keep both IDs so
 	// that it cannot disconnect a priced wrapper from its provider.
+	// Fields 5 and 6 distinguish model usage without a price from other
+	// counters, and explicit missing prices from an absence of any evidence.
 	return fmt.Sprintf(`groupArray(if(SpanName = 'gateway.response.process',
-		tuple(SpanId,ParentSpanId,NULL,tuple(0,0,0,0,0,0)),
-		tuple(SpanId,ParentSpanId,%s,%s))) AS raw_usage`,
-		nullablePriceSQL("SpanAttributes", costAttrs), tokenUsageSQL(nil, nil, nil))
+		tuple(SpanId,ParentSpanId,NULL,tuple(0,0,0,0,0,0),0,0),
+		tuple(SpanId,ParentSpanId,coalesce(%s,
+			arrayFirstOrNull(v -> isFinite(v) AND v>0 AND SpanAttributes['cost.unpriced']='true',
+				[toFloat64OrNull(trimBoth(SpanAttributes['cost.known_subtotal_usd']))])),
+			%s, %s OR startsWith(lower(SpanName),'agent.turn.') OR %s!='',
+			SpanAttributes['cost.unpriced']='true'))) AS raw_usage`,
+		nullablePriceSQL("SpanAttributes", costAttrs), tokenUsageSQL(nil, nil, nil), isGenerationSpanSQL, modelSQL())
 }
 
 // usageRollupSQL supplies the stored-price counterpart of modelusage.Attribute
@@ -34,13 +40,32 @@ func usageRollupSQL(inner string) string {
 	// Look ahead once in ID order for a complete usage partition. Never
 	// mix measurements across IDs or treat anonymous rows as replays.
 	project("sorted_usage", `arrayMap((p,t) ->
-		if(p.1!='' AND p.1=t.1 AND NOT p.4.6, tuple(p.1,p.2,p.3,t.4), p),
+		if(p.1!='' AND p.1=t.1 AND NOT p.4.6, tuple(p.1,p.2,p.3,t.4,p.5,p.6), p),
 		sorted_usage, arrayReverseFill(r -> r.4.6,sorted_usage)) AS records`)
 	project("records", `arrayFilter((r,n)->r.1='' OR n=1,records,arrayEnumerateUniq(records.1)) AS calls`)
 	inner = withUsageAncestors(inner, "r.4.6")
-	project("calls,ancestors", `
-		toFloat64(arraySum((r,i)->if(has(ancestors.2,i),0,ifNull(r.3,0)),calls,arrayEnumerate(calls))) AS cost,
+	project("ancestors", `
+		arrayMap((r,i)->isNotNull(r.3) AND NOT has(ancestors.2,i),calls,arrayEnumerate(calls)) AS priced,
+		arrayMap((r,i)->r.6 OR (r.5 AND r.4.6 AND isNull(r.3)
+			AND NOT has(ancestors.2,i) AND NOT has(ancestors.3,i)),calls,arrayEnumerate(calls)) AS missing,
 		arrayFilter((r,i)->NOT has(ancestors.3,i),calls,arrayEnumerate(calls)) AS token_calls`)
+	// Only selected complete prices cover missing children. Walk their
+	// parent links in powers of two. At the same time, suppress a wrapper's
+	// missing marker if a more specific missing child is present.
+	project("parents", `arrayFold((s,step) -> (
+			arrayMap(i -> s.1[i],s.1),
+			arrayDistinct(arrayConcat(s.2,arrayMap(i -> s.1[i],s.2))),
+			arrayMap((v,i) -> v OR s.3[i],s.3,s.1)
+		),
+		range(toUInt64(ceil(log2(length(calls)+1)))),
+		(parents,
+		 arrayDistinct(arrayFilter((p,m)->m,parents,missing)),
+		 arrayMap(p -> priced[p] AND NOT calls.6[p],parents))
+	) AS coverage`)
+	project("calls,priced,missing,coverage", `
+		toFloat64(arraySum((r,p)->if(p,ifNull(r.3,0),0),calls,priced)) AS cost,
+		arrayCount(p->p,priced) AS priced_spans,
+		arrayCount((m,i)->m AND NOT has(coverage.2,i) AND NOT coverage.3[i],missing,arrayEnumerate(calls)) AS unpriced_spans`)
 	project("token_calls", `
 		toFloat64(arraySum(token_calls.4.1)) AS input_tokens,
 		toFloat64(arraySum(token_calls.4.2)) AS output_tokens,
@@ -55,7 +80,7 @@ func usageRollupSQL(inner string) string {
 // differ between alerts and token rollups. hasUsage is a fixed SQL
 // expression on a tuple r, never a filter supplied by a user.
 func withUsageAncestors(inner, hasUsage string) string {
-	return fmt.Sprintf(`SELECT * EXCEPT(parents), arrayFold((s,step) -> (
+	return fmt.Sprintf(`SELECT *, arrayFold((s,step) -> (
 				arrayMap(i -> s.1[i],s.1),
 				arrayDistinct(arrayConcat(s.2,arrayMap(i -> s.1[i],s.2))),
 				arrayDistinct(arrayConcat(s.3,arrayMap(i -> s.1[i],s.3)))
