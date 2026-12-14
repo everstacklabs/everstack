@@ -142,6 +142,7 @@ export function IssueLabelsEditor({ fingerprint, labels }: { fingerprint: string
         <PopoverContent align="start" className="w-64 border-brand-main-600 bg-brand-main-900 p-2">
           <Input
             ref={inputRef}
+            type="search"
             autoFocus
             value={text}
             maxLength={60}
@@ -153,7 +154,7 @@ export function IssueLabelsEditor({ fingerprint, labels }: { fingerprint: string
               setActive(0)
             }}
             onKeyDown={onKeyDown}
-            className="h-8 border-brand-main-600 bg-brand-main-800/50 font-mono text-xs text-white light:text-brand-main-50"
+            className="h-8 font-mono text-xs text-white light:text-brand-main-50"
           />
           <div className="mt-1.5 max-h-56 overflow-auto" role="listbox" aria-label="Label suggestions">
             {options.map((l, i) => (

@@ -195,7 +195,7 @@ func main() {
 	if err := firecracker.RegisterVMStoreMetrics(prometheus.DefaultRegisterer, cfg.WorkDir, cfg.MinFreeDiskMB); err != nil {
 		log.Printf("firecracker-agent: vmstore metrics not registered: %v", err)
 	}
-	metricsSrv := startMetricsServer(metricsAddr, agentServer, auth)
+	metricsSrv := startMetricsServer(metricsAddr, agentServer, auth, ready)
 
 	// Host firewall: drop guest-originated traffic to our own ports.
 	// Binding to the node IP does not stop a guest from addressing the
@@ -232,8 +232,7 @@ func main() {
 	}
 
 	log.Println("firecracker-agent: shutting down gracefully...")
-	healthSrv.SetServingStatus("", healthpb.HealthCheckResponse_NOT_SERVING)
-	healthSrv.SetServingStatus(readinessName, healthpb.HealthCheckResponse_NOT_SERVING)
+	gate.drain()
 	healthSrv.SetServingStatus(livenessName, healthpb.HealthCheckResponse_NOT_SERVING)
 
 	drained := make(chan struct{})
@@ -489,12 +488,15 @@ func envBool(key string, fallback bool) bool {
 // is the user-visible interface; without metrics we lose observability
 // but sandboxes keep working. Better to surface "metrics down" via
 // scrape failure alerts than to take the whole pod out of rotation.
-func startMetricsServer(addr string, agentServer *AgentServer, auth *authenticator) *http.Server {
+func startMetricsServer(addr string, agentServer *AgentServer, auth *authenticator, ready *readiness) *http.Server {
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", promhttp.Handler())
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
+	// Kubelet's native gRPC probe has no client certificate. Mirror the
+	// same preflight gate without disclosing the internal failure reason.
+	mux.HandleFunc("/readyz", ready.serveReady)
 	// /logs/{sandboxID} — SSE-streamed sandbox logs. Same content
 	// the gRPC Logs RPC serves, exposed over HTTP for browser-
 	// direct consumption (EventSource) without a gRPC stack. See

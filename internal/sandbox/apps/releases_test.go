@@ -21,6 +21,9 @@ import (
 )
 
 type guest struct {
+	files                  map[string]string
+	failWrite              bool
+	startOutput            string
 	address                string
 	commands               []string
 	failBuild, paused      bool
@@ -59,6 +62,27 @@ func (g *guest) ReleaseOutputRedactor(context.Context, string, string) func(stri
 	return func(output string) string { return output }
 }
 
+func (g *guest) ReleaseTransportEnabled() bool { return true }
+func (g *guest) DialReleaseLink(context.Context, sandbox.ReleaseTarget, []byte) (net.Conn, error) {
+	return nil, sandbox.ErrReleaseTarget
+}
+func (g *guest) InstallReleaseEnvironment(_ context.Context, target sandbox.ReleaseTarget, content []byte) error {
+	if g.failWrite || target.TenantID != "t" || target.OwnerRunID != "backend-"+target.SandboxID {
+		return errors.New("guest write failed")
+	}
+	if g.files == nil {
+		g.files = map[string]string{}
+	}
+	path := target.SandboxID + ":/run/evs-releases/" + target.ReleaseID + ".env"
+	if len(content) == 0 {
+		delete(g.files, path)
+		delete(g.units, target.SandboxID+"/evs-release-"+target.ReleaseID+".service")
+	} else {
+		g.files[path] = string(content)
+	}
+	return nil
+}
+
 func (g *guest) ObserveExec(_ context.Context, _, id string, req sandbox.ExecRequest) (*sandbox.ExecResult, error) {
 	if !g.units[id+"/"+req.Command[len(req.Command)-1]] {
 		return &sandbox.ExecResult{ExitCode: 1}, nil
@@ -74,6 +98,7 @@ func (g *guest) ExecBySandboxID(_ context.Context, id string, req sandbox.ExecRe
 	}
 	if req.Command[0] == "systemd-run" {
 		g.units[id+"/"+strings.TrimPrefix(req.Command[1], "--unit=")] = true
+		return &sandbox.ExecResult{Stdout: g.startOutput}, nil
 	}
 	if req.Command[0] == "systemctl" {
 		key := id + "/" + req.Command[len(req.Command)-1]
@@ -108,6 +133,8 @@ func setup(t *testing.T) (*Service, *guest) {
 		"database/migrations/sql/postgres/sandbox_release_details_20261213002000/up.sql",
 		"database/migrations/sql/postgres/sandbox_app_release_logs_20261213002100/up.sql",
 		"database/migrations/sql/postgres/sandbox_app_release_log_ordinals_20261213002300/up.sql",
+		"database/migrations/sql/postgres/sandbox_app_environments_20261213180000/up.sql",
+		"database/migrations/sql/postgres/sandbox_app_services_20261213182000/up.sql",
 	} {
 		b, err := os.ReadFile("../../" + name)
 		if err != nil {
@@ -117,11 +144,12 @@ func setup(t *testing.T) (*Service, *guest) {
 	}
 	pgscratch.MustExec(t, db, `INSERT INTO sandbox_instances(id,session_id,tenant_id,backend,image)
  VALUES ('main','main','t','firecracker-agent','img'), ('replica','replica','t','firecracker-agent','img'),('other','other','x','firecracker-agent','img')`,
+		`UPDATE sandbox_instances SET config=jsonb_build_object('owner_run_id','backend-'||id)`,
 		`CREATE TABLE sandbox_network_activity(tenant_id text,sandbox_id text,direction text,target text,minute timestamptz,count bigint)`)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "ok") }))
 	t.Cleanup(server.Close)
 	g := &guest{address: server.Listener.Addr().String(), broken: map[string]bool{}, units: map[string]bool{}}
-	return &Service{DB: db, Runtime: g, Dialer: g, Domain: previewurl.Config{BaseDomain: "preview.test", TLSEnabled: true}}, g
+	return &Service{DB: db, Runtime: g, Dialer: g, Transport: g, Domain: previewurl.Config{BaseDomain: "preview.test", TLSEnabled: true}}, g
 }
 func cycle(t *testing.T, s *Service) Deployment {
 	t.Helper()

@@ -205,7 +205,7 @@ export function IssuesSearchInput({
     return () => window.removeEventListener('keydown', onKey)
   }, [])
   return (
-    <div data-tab-search className="group relative flex h-7 w-44 min-w-0 items-center gap-2 rounded-md bg-[var(--es-hover)] pr-0.5 pl-2 max-xl:w-36 max-lg:w-7 max-lg:focus-within:w-28 max-lg:has-[button]:w-28 text-brand-main-450 transition-colors focus-within:bg-[var(--es-hover)] hover:bg-[var(--es-hover)]">
+    <div data-tab-search className="group relative flex h-7 w-44 min-w-0 items-center gap-2 rounded-md pr-0.5 pl-2 max-xl:w-36 max-lg:w-7 max-lg:focus-within:w-28 max-lg:has-[button]:w-28 text-brand-main-450 transition-colors">
       <Search className="size-3.5 shrink-0 pointer-events-none max-lg:absolute max-lg:left-2" aria-hidden />
       <input
         ref={input}

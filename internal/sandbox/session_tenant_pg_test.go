@@ -105,3 +105,42 @@ func TestPGTriggersOnlyCountTheSandboxTenantsJobs(t *testing.T) {
 		t.Fatal("the sandbox's own webhook must keep it alive")
 	}
 }
+
+// A trigger can predate the first credential-bearing deployment. It must
+// stop both before auto-recreation and at the last step before guest exec.
+func TestPGPrivateMachineRejectsExistingAutomation(t *testing.T) {
+	db := pgscratch.New(t, "private_automation")
+	pgscratch.MustExec(t, db, triggersPGDDL,
+		`ALTER TABLE sandbox_instances ADD COLUMN workspace_incarnation text DEFAULT 'original', ADD COLUMN destroyed_at timestamptz`)
+	m := &SandboxManager{db: db}
+	m.SetReleaseAccess(func(context.Context, string) bool { return false })
+	ctx := t.Context()
+	const id, tenant, session = "sbx_a", "tenant-a", "sess-a"
+	instance := &Instance{ID: id, Status: StatusRunning, Config: InstanceConfig{TenantID: tenant, SessionID: session}}
+	m.SeedSessionsForTest(map[string]*Instance{session: instance})
+	if m.CanAccessMachine(ctx, tenant, id) || m.AutomationAllowed(ctx, id) {
+		t.Fatal("an unavailable marker table granted machine access")
+	}
+	pgscratch.MustExec(t, db, `CREATE TABLE sandbox_app_private_machines (sandbox_id text,incarnation text,tenant_id text)`)
+	if err := m.SessionUsableByTenant(ctx, session, tenant); err != nil {
+		t.Fatal(err)
+	}
+	pgscratch.MustExec(t, db, `INSERT INTO sandbox_app_private_machines VALUES('sbx_a','original','tenant-a')`)
+	if _, err := m.GetOrRecreate(ctx, session, tenant, []byte("{}")); !errors.Is(err, ErrSessionOwnedElsewhere) || instance.KeepWarm {
+		t.Fatal("an old trigger reactivated the protected guest")
+	}
+	for _, kind := range []string{"cron", "webhook"} {
+		req := automationRequest(ExecRequest{Command: []string{"true"}}, tenant, kind, "test")
+		if _, err := m.Exec(ctx, session, req); !errors.Is(err, ErrSessionOwnedElsewhere) {
+			t.Fatalf("%s: unverified automation was not refused: %v", kind, err)
+		}
+	}
+	m.SeedSessionsForTest(map[string]*Instance{})
+	if !errors.Is(m.SessionUsableByTenant(ctx, session, tenant), ErrSessionOwnedElsewhere) {
+		t.Fatal("a cold gateway ignored the persistent marker")
+	}
+	pgscratch.MustExec(t, db, `UPDATE sandbox_instances SET workspace_incarnation='new' WHERE id='sbx_a'`)
+	if !m.AutomationAllowed(ctx, id) || m.SessionUsableByTenant(ctx, session, tenant) != nil {
+		t.Fatal("a new machine inherited another incarnation's restriction")
+	}
+}

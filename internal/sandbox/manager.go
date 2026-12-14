@@ -75,6 +75,7 @@ type SandboxManager struct {
 	lastTouchWrite     sync.Map           // "id:<sandbox>" or "session_id:<session>" -> time of last write-through
 	accessOnly         bool               // see SetAccessOnly
 	db                 *sqlx.DB           // optional; when set, instances are persisted to the DB
+	releaseAccess      func(context.Context, string) bool
 	retentionResolver  RetentionResolver
 	maxPortsPerSandbox int // max exposed ports per sandbox; 0 = unlimited
 	lazyGitClone       bool
@@ -2277,6 +2278,7 @@ func (m *SandboxManager) Exec(ctx context.Context, sessionID string, req ExecReq
 	}
 	if req.HistorySource == loghistory.SourceAutomation &&
 		(!instanceBelongsToTenant(inst, req.automationTenant) ||
+			!m.AutomationAllowed(ctx, inst.ID) ||
 			(inst.Config.TenantID == "" && m.SessionUsableByTenant(ctx, sessionID, req.automationTenant) != nil)) {
 		return nil, ErrSessionOwnedElsewhere
 	}

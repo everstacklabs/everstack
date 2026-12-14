@@ -6,7 +6,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { ChevronRight, RefreshCw, Upload, Database, FolderOpen, Files as FilesIcon } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import { Button, toast } from '@everstack/ui/components'
-import { RuleIcon, SkelRows } from '@everstack/ui/rows'
+import { RuleIcon, SkelBlock, SkelLine } from '@everstack/ui/rows'
 import { usePermissions } from '@/hooks/auth'
 import {
     useStorageConfigs,
@@ -59,6 +59,24 @@ function fileCount(count: number, partial = false) {
 
 type Tab = 'buckets' | 'files' | 'usage'
 type Removal = { kind: 'bucket'; item: StorageConfig } | { kind: 'file'; item: StorageObject }
+
+function StorageRowsLoading({ label }: { label: string }) {
+    return (
+        <div role="status" aria-label={label}>
+            {['w-32', 'w-24', 'w-40'].map((width) => (
+                <div key={width} className={row}>
+                    <SkelBlock className="size-8 shrink-0 rounded-lg" />
+                    <div className="min-w-0 flex-1 space-y-2">
+                        <SkelLine className={width + ' max-w-full'} />
+                        <SkelLine className="h-2 w-44 max-w-full opacity-60" />
+                    </div>
+                    <SkelLine className="hidden w-12 sm:block" />
+                    <SkelBlock className="size-5 shrink-0" />
+                </div>
+            ))}
+        </div>
+    )
+}
 
 function StoragePage() {
     const { can } = usePermissions()
@@ -190,7 +208,16 @@ function StoragePage() {
                 {tab !== 'files' && !(tab === 'buckets' && noConfig && usage.data?.objectCount === 0) && (
                     <div className="space-y-3 border-b border-[var(--es-edge)] px-4 py-5">
                         {usage.isLoading ? (
-                            <SkelRows count={1} label="Loading usage" lines={2} />
+                            <div role="status" aria-label="Loading usage" className="space-y-3">
+                                <div className="flex h-10 items-center justify-between gap-3">
+                                    <div className="min-w-0 space-y-2">
+                                        <SkelLine className="h-3 w-36 max-w-full" />
+                                        <SkelLine className="w-48 max-w-full opacity-60" />
+                                    </div>
+                                    <SkelBlock className="h-8 w-24 shrink-0" />
+                                </div>
+                                <SkelLine className="h-2 w-full opacity-60" />
+                            </div>
                         ) : usage.isError ? (
                             <Retry label="Couldn't load storage usage" error={usage.error} retry={usage.refetch} />
                         ) : (
@@ -237,7 +264,7 @@ function StoragePage() {
                 {tab !== 'usage' && configs.isError && <Retry label="Couldn't load buckets" error={configs.error} retry={configs.refetch} />}
                 {tab === 'buckets' && (
                     <>
-                        {configs.isLoading && <SkelRows count={3} label="Loading buckets" lines={2} lead="tile" />}
+                        {configs.isLoading && <StorageRowsLoading label="Loading buckets" />}
                         {noConfig && (
                             <ListEmpty
                                 title="Connect your first bucket"
@@ -503,7 +530,7 @@ function StoragePage() {
                 )}
                 {tab !== 'buckets' && (
                     <>
-                        {pages.isLoading && <SkelRows count={4} label="Loading files" lines={2} />}
+                        {pages.isLoading && <StorageRowsLoading label="Loading files" />}
                         {pages.isError && !pages.isFetchNextPageError && (
                             <Retry label="Couldn't load files" error={pages.error} retry={pages.refetch} />
                         )}

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { PublishSiteDialog } from './publish-site-dialog'
 import type { Site } from '@/server/sites'
 
@@ -16,8 +16,12 @@ vi.mock('@/server/site-upload', async (original) => ({
   ...(await original<object>()),
   uploadSite: submit,
 }))
+beforeEach(() => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+})
 afterEach(() => {
   cleanup()
+  vi.unstubAllGlobals()
   submit.mockReset()
 })
 
@@ -91,15 +95,61 @@ it('opens the build folder picker from the Sites toolbar and forwards dismissal'
   const close = vi.fn()
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <PublishSiteDialog open onOpenChange={close} />
+      <PublishSiteDialog open onOpenChange={close} baseDomain="pages.example" />
     </QueryClientProvider>,
   )
   expect(
     screen.getByLabelText('Build folder').hasAttribute('webkitdirectory'),
   ).toBe(true)
+  expect(screen.getByText('.pages.example')).toBeTruthy()
+  expect(document.activeElement).toBe(screen.getByText('Publish a static site'))
   expect(screen.getAllByRole('button', { name: 'Publish site' })).toHaveLength(
     1,
   )
   fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
   expect(close).toHaveBeenCalledWith(false)
+})
+
+it('previews the complete hostname without including the routing suffix in the API slug', () => {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <PublishSiteDialog open baseDomain="pages.example" hostLabelSuffix="-site" />
+    </QueryClientProvider>,
+  )
+  expect(screen.getByText('-site.pages.example')).toBeTruthy()
+  expect((screen.getByLabelText('Site name') as HTMLInputElement).maxLength).toBe(58)
+})
+
+it('previews the folder, validates the address and passes the routing and indexing settings', async () => {
+  submit.mockResolvedValue({ url: 'https://guide.example', slug: 'guide', version: 1 })
+  choose()
+  expect(screen.getByText('dist')).toBeTruthy()
+  expect(screen.getByText('Review public files')).toBeTruthy()
+  fireEvent.change(screen.getByLabelText('Site name'), { target: { value: 'bad-' } })
+  expect((screen.getByRole('button', { name: 'Publish site' }) as HTMLButtonElement).disabled).toBe(true)
+  fireEvent.change(screen.getByLabelText('Site name'), { target: { value: 'Guide' } })
+  fireEvent.click(screen.getByRole('switch', { name: 'Single-page app' }))
+  fireEvent.click(screen.getByRole('switch', { name: 'Discourage indexing' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Publish site' }))
+  await screen.findByRole('link')
+  expect(submit.mock.calls[0][1]).toEqual({ slug: 'guide', spa: true, noindex: true, createOnly: true })
+})
+
+it('clears the previous folder if a replacement contains private files', () => {
+  choose()
+  fireEvent.change(screen.getByLabelText('Build folder'), { target: { files: [new File(['hidden'], '.env')] } })
+  expect(screen.getByRole('alert').textContent).toContain('private')
+  expect(screen.queryByText('dist')).toBeNull()
+  expect((screen.getByRole('button', { name: 'Publish site' }) as HTMLButtonElement).disabled).toBe(true)
+})
+
+it('aborts a pending upload without losing the selected folder and permits retry', async () => {
+  submit.mockImplementationOnce((_, __, ___, signal: AbortSignal) =>
+    new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('aborted')))))
+  choose()
+  fireEvent.click(screen.getByRole('button', { name: 'Publish site' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Upload canceled.'))
+  expect(screen.getByText('dist')).toBeTruthy()
+  expect((screen.getByRole('button', { name: 'Publish site' }) as HTMLButtonElement).disabled).toBe(false)
 })

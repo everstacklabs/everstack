@@ -1,12 +1,11 @@
-import { Globe, PanelTop, Search as SearchIcon } from 'lucide-react'
+import { CloudUpload, EyeOff, Globe, PanelTop, Search as SearchIcon } from 'lucide-react'
 import { ListError } from '@/components/layout/shell/list-error'
 import { replayMask } from '@/lib/replay-privacy'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import { z } from 'zod'
 import { Button } from '@everstack/ui/components'
-import { Iconify } from '@everstack/ui/icons'
-import { RuleIcon, SkelRows } from '@everstack/ui/rows'
+import { RuleIcon, SkelBlock, SkelLine } from '@everstack/ui/rows'
 import { formatRelativeTime } from '@everstack/utils/functions/index'
 import { useHostingCapabilities, useSites } from '@/hooks/sites/use-sites'
 import type { Site } from '@/server/sites'
@@ -21,6 +20,7 @@ import { PageViews, type PageView } from '@/components/layout/shell/page-views'
 import { PrimaryAction, ToolbarSearch } from '@/components/layout/shell/toolbar-controls'
 import { restorePageMemory, useRememberPage } from '@/lib/page-memory'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
+import { LoadingTable } from '@/ui/loading-table'
 import { formatBytes } from '@/utils/trace-formatters'
 
 /** The states a site can be narrowed to, in the order their views are listed. */
@@ -53,9 +53,9 @@ function SitesPage() {
   useRememberPage('sites', { status: search.status }, MEMORY_KEYS)
   const update = (patch: Partial<z.infer<typeof sitesSearchSchema>>) =>
     navigateSites({ search: (prev) => ({ ...prev, ...patch }), replace: true })
-  const { data: sites = [], isLoading, error, refetch } = useSites()
-  const { data: capabilities, isLoading: capabilitiesLoading } =
-    useHostingCapabilities()
+  const availability = useHostingCapabilities()
+  const capabilities = availability.data
+  const { data: sites = [], isLoading, error, refetch } = useSites(capabilities?.hostingEnabled === true)
   const [publishOpen, setPublishOpen] = useState(false)
 
   // Hosting is a per-deployment capability: self-hosted installs and any
@@ -82,7 +82,7 @@ function SitesPage() {
     })),
   ]
   const canPublish = usePermissions().can('resource:edit')
-  const publish = hostingOff || !canPublish ? undefined : () => setPublishOpen(true)
+  const publish = capabilities?.hostingEnabled && canPublish ? () => setPublishOpen(true) : undefined
 
   const columns = useMemo<ColumnConfig<Site>[]>(
     () => [
@@ -93,7 +93,7 @@ function SitesPage() {
         minWidth: 190,
         render: (site) => (
           <div className="flex min-w-0 items-center gap-2.5">
-            <RuleIcon icon="lucide:globe-2" className="size-7" />
+            <RuleIcon icon={<Globe aria-hidden className="size-3.5" />} className="size-7" />
             <div className="min-w-0">
               <div className="truncate text-xs font-medium text-brand-main-50">
                 {site.slug}
@@ -152,12 +152,9 @@ function SitesPage() {
         minWidth: 95,
         render: (site) => (
           <span className="inline-flex items-center gap-1.5 text-xs text-brand-main-100">
-            <Iconify.Icon
-              icon={
-                site.access === 'noindex' ? 'lucide:eye-off' : 'lucide:search'
-              }
-              className="size-3 text-brand-main-300"
-            />
+            {site.access === 'noindex'
+              ? <EyeOff aria-hidden className="size-3 text-brand-main-300" />
+              : <SearchIcon aria-hidden className="size-3 text-brand-main-300" />}
             {site.access === 'noindex' ? 'No index' : 'Indexable'}
           </span>
         ),
@@ -203,53 +200,61 @@ function SitesPage() {
     [],
   )
 
-  const loading = isLoading || capabilitiesLoading
+  const loading = isLoading || availability.isLoading
 
   return (
     <div className="flex h-full min-h-0 w-full flex-col overflow-hidden">
-        {!hostingOff && (
-          <>
-            {sites.length > 0 && (
-              <PageToolbar>
-                <PageViews<string>
-                  label="Site states"
-                  value={statusView}
-                  onChange={(value) => update({ status: value === 'all' ? undefined : (value as StatusView) })}
-                  tabs={statusTabs}
-                />
-              </PageToolbar>
+      {(loading || (capabilities?.hostingEnabled && sites.length > 0)) && (
+        <PageToolbar>
+          {loading ? (
+            <div aria-hidden className="flex h-7 items-center gap-4">
+              <SkelBlock className="h-6 w-11" />
+              <SkelLine className="w-12" />
+              <SkelLine className="w-16" />
+            </div>
+          ) : (
+            <PageViews<string>
+              label="Site states"
+              value={statusView}
+              onChange={(value) => update({ status: value === 'all' ? undefined : (value as StatusView) })}
+              tabs={statusTabs}
+            />
+          )}
+        </PageToolbar>
+      )}
+      {capabilities?.hostingEnabled && (
+        <PageTabsTrailing>
+          <div className="flex items-center gap-1.5 empty:hidden max-sm:gap-0.5" {...replayMask}>
+            {(sites.length > 0 || !!search.search) && (
+              <ToolbarSearch
+                compact
+                label="Search sites"
+                placeholder="Search sites or domains"
+                value={search.search ?? ''}
+                onChange={(q) => update({ search: q || undefined })}
+              />
             )}
-            <PageTabsTrailing>
-              <div className="flex items-center gap-1.5 empty:hidden max-sm:gap-0.5" {...replayMask}>
-                {(sites.length > 0 || !!search.search) && (
-                  <ToolbarSearch
-                    compact
-                    label="Search sites"
-                    placeholder="Search sites or domains"
-                    value={search.search ?? ''}
-                    onChange={(q) => update({ search: q || undefined })}
-                  />
-                )}
-                {publish && (
-                  <PrimaryAction compact
-                    label="Publish site"
-                    className="h-7"
-                    icon={<Iconify.Icon icon="lucide:upload-cloud" aria-hidden />}
-                    onClick={publish}
-                  />
-                )}
-              </div>
-            </PageTabsTrailing>
-          </>
-        )}
+            {publish && (
+              <PrimaryAction
+                compact
+                label="Publish site"
+                className="h-7"
+                icon={<CloudUpload aria-hidden />}
+                onClick={publish}
+              />
+            )}
+          </div>
+        </PageTabsTrailing>
+      )}
 
-      {loading ? (
-        <SkelRows count={6} label="Loading sites" lead="tile" lines={2} meta flush className="es-rule-b" />
-      ) : hostingOff ? (
+      {hostingOff ? (
         <ListEmpty icon={Globe} title="Site hosting is not enabled on this deployment">
-          Publishing static sites needs object storage and edge configuration that this environment does not have.
-          Nothing is wrong with your account.
+          An administrator needs to configure storage and edge routing before you can publish a site.
         </ListEmpty>
+      ) : availability.error && !capabilities ? (
+        <ListError title="Couldn't check site hosting" error={availability.error} onRetry={availability.refetch} />
+      ) : loading ? (
+        <LoadingTable label="Loading sites" tableId="customer-sites" columns={columns} identityColumn="site" />
       ) : error ? (
         <ListError title="Couldn't load sites" error={error} onRetry={refetch} />
       ) : sites.length === 0 ? (
@@ -257,7 +262,7 @@ function SitesPage() {
           icon={PanelTop}
           title="No sites yet"
         >
-          Publish a static build to get a production evs.run domain and manage its deployment here.
+          Publish a build folder to get a public address on {capabilities?.baseDomain || 'evs.run'}.
         </ListEmpty>
       ) : filteredSites.length === 0 ? (
         <ListEmpty
@@ -285,7 +290,7 @@ function SitesPage() {
         />
       )}
 
-      <PublishSiteDialog open={publishOpen} onOpenChange={setPublishOpen} />
+      {publish && <PublishSiteDialog open={publishOpen} onOpenChange={setPublishOpen} baseDomain={capabilities?.baseDomain} hostLabelSuffix={capabilities?.hostLabelSuffix} />}
     </div>
   )
 }

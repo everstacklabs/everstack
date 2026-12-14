@@ -265,10 +265,11 @@ export function DialectFilterBar({ dialect, className, variant = 'row' }: { dial
     return (
         <div className={cn('relative shrink-0', !field && 'border-b border-[var(--es-edge)]', className)}>
             <div
+                data-search-field
                 className={cn(
                     'flex min-w-0 items-center gap-1.5 text-sm',
                     field
-                        ? 'h-9 rounded-md bg-[var(--es-control-bg)] pr-1 pl-2.5 shadow-[inset_0_0_0_0.5px_var(--es-edge-strong)] transition-shadow focus-within:shadow-[inset_0_0_0_1px_var(--es-focus)]'
+                        ? 'h-9 rounded-md pr-1 pl-2.5 transition-shadow focus-within:shadow-[inset_0_0_0_1px_var(--es-focus)]'
                         : 'min-h-11 flex-wrap px-4 py-1',
                 )}
                 onClick={() => inputRef.current?.focus()}

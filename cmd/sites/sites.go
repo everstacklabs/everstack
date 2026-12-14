@@ -321,7 +321,7 @@ func newCapabilitiesCmd() *cobra.Command {
 		if err != nil {
 			return cmdutil.MapError(err)
 		}
-		out := map[string]any{"hosting_enabled": resp.Msg.GetHostingEnabled(), "anonymous_publishing_enabled": resp.Msg.GetAnonymousPublishingEnabled(), "base_domain": resp.Msg.GetBaseDomain()}
+		out := map[string]any{"hosting_enabled": resp.Msg.GetHostingEnabled(), "anonymous_publishing_enabled": resp.Msg.GetAnonymousPublishingEnabled(), "base_domain": resp.Msg.GetBaseDomain(), "host_label_suffix": resp.Msg.GetHostLabelSuffix()}
 		if handled, err := cmdutil.PrintStructured(cmd, out); handled || err != nil {
 			return err
 		}
@@ -329,7 +329,7 @@ func newCapabilitiesCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		printer.Table([]string{"ENABLED", "ANONYMOUS", "BASE DOMAIN"}, [][]string{{fmt.Sprint(resp.Msg.GetHostingEnabled()), fmt.Sprint(resp.Msg.GetAnonymousPublishingEnabled()), resp.Msg.GetBaseDomain()}})
+		printer.Table([]string{"ENABLED", "ANONYMOUS", "SITE ADDRESS"}, [][]string{{fmt.Sprint(resp.Msg.GetHostingEnabled()), fmt.Sprint(resp.Msg.GetAnonymousPublishingEnabled()), "<name>" + resp.Msg.GetHostLabelSuffix() + "." + resp.Msg.GetBaseDomain()}})
 		return nil
 	}}
 }

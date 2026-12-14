@@ -599,7 +599,12 @@ func servePortForward(stream fcpb.FirecrackerAgent_PortForwardServer, open func(
 			return err
 		}
 	}
+	return relayForwardStream(stream, conn, init.SandboxId, init.Port)
+}
+
+func relayForwardStream(stream fcpb.FirecrackerAgent_PortForwardServer, conn net.Conn, id string, port uint32) error {
 	defer conn.Close()
+	ctx := stream.Context()
 	if err := stream.Send(&fcpb.PortForwardServerMessage{
 		Msg: &fcpb.PortForwardServerMessage_Ready{Ready: &fcpb.Empty{}},
 	}); err != nil {
@@ -608,7 +613,7 @@ func servePortForward(stream fcpb.FirecrackerAgent_PortForwardServer, open func(
 
 	var toGuest, fromGuest atomic.Int64
 	defer func() {
-		logger.WithFields("sandbox_id", init.SandboxId, "port", init.Port,
+		logger.WithFields("sandbox_id", id, "port", port,
 			"bytes_to_guest", toGuest.Load(), "bytes_from_guest", fromGuest.Load()).
 			Debug("firecracker: port forward closed")
 	}()

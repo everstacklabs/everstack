@@ -156,8 +156,9 @@ type result struct {
 // outcome is one request's view of a result under its effective mode.
 type outcome struct {
 	result
-	mode  Mode
-	scope scope
+	mode    Mode
+	scope   scope
+	pending *pendingLoad
 	// admit is what Allowed* returns. known says result is a real policy
 	// answer. unavailable says a refusal is an outage, not a verdict.
 	admit, known, unavailable bool
@@ -178,8 +179,9 @@ const maxWarnings = 4096
 
 // One broadcast channel per load, with no retained per-request waiters.
 type pendingLoad struct {
-	done  chan struct{}
-	value result
+	userID string
+	done   chan struct{}
+	value  result
 }
 
 type warningKey struct {
@@ -399,7 +401,7 @@ func (c *checker) evaluate(ctx context.Context, db *sqlx.DB, userID string, targ
 			return o
 		}
 		if len(c.flights) < maxDetachedLoads {
-			flight = &pendingLoad{done: make(chan struct{})}
+			flight = &pendingLoad{userID: userID, done: make(chan struct{})}
 			c.flights[key] = flight
 			c.mu.Unlock()
 			go func() {
@@ -431,7 +433,9 @@ func (c *checker) evaluate(ctx context.Context, db *sqlx.DB, userID string, targ
 		}
 	}
 	if mode == Shadow {
-		return outcome{mode: mode, scope: sc, admit: true}
+		// Normal shadow admission is still immediate. Operations requiring a
+		// verified grant can join this exact load, including its identity mapping.
+		return outcome{mode: mode, scope: sc, admit: true, pending: flight}
 	}
 	for {
 		select {

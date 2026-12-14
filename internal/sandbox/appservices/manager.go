@@ -1,0 +1,236 @@
+package appservices
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"regexp"
+	"time"
+
+	"github.com/everstacklabs/everstack/internal/services/encryption"
+	"github.com/google/uuid"
+	"github.com/jmoiron/sqlx"
+	"github.com/lib/pq"
+)
+
+// Initial capacity is explicitly assigned to one instance. There is no
+// implicit free quota or fallback to the gateway's own databases.
+type Manager struct {
+	DB                *sqlx.DB
+	Cipher            *encryption.CredentialCipher
+	Driver            Driver
+	Tenant            string
+	Limit, StorageGiB int
+	Authorize         func(context.Context, string, Action) bool
+	// CheckAccess returns false,nil for an authoritative suspension. An
+	// error stops traffic but must never destroy or suspend a workload.
+	CheckAccess func(context.Context, string) (bool, error)
+}
+
+type Action string
+
+const (
+	View      Action = "view"
+	Use       Action = "use"
+	Provision Action = "provision"
+	Remove    Action = "remove"
+)
+
+var (
+	ErrUnavailable = errors.New("database services are unavailable")
+	ErrForbidden   = errors.New("database access is not permitted")
+	ErrInvalid     = errors.New("choose postgres or redis and a lowercase name of 2–48 letters, digits or hyphens starting with a letter and ending with a letter or digit")
+	ErrConflict    = errors.New("a service with this name already exists")
+	ErrCapacity    = errors.New("database capacity reached, including services in the restore window")
+	ErrNotFound    = errors.New("database service not found")
+	ErrLinked      = errors.New("detach this service from all saved and live deployments first")
+	ErrConfirm     = errors.New("type the service name to confirm deletion")
+	ErrExpired     = errors.New("the service cannot be restored")
+	ErrReference   = errors.New("select a ready database of the matching kind in this instance")
+	validName      = regexp.MustCompile(`^[a-z][a-z0-9-]{0,46}[a-z0-9]$`)
+)
+
+// Info deliberately has no address, role, credential or provider fields.
+type Info struct {
+	ID         string         `json:"id"`
+	Name       string         `json:"name"`
+	Kind       string         `json:"kind"`
+	Status     string         `json:"status"`
+	LinkedApps pq.StringArray `db:"linked_apps" json:"linked_apps"`
+	CreatedAt  time.Time      `db:"created_at" json:"created_at"`
+	PurgeAfter *time.Time     `db:"purge_after" json:"purge_after,omitempty"`
+}
+
+func (m *Manager) Enabled(tenant string) bool {
+	return m != nil && tenant != "" && tenant == m.Tenant && m.Limit > 0 && m.Limit <= 16 &&
+		m.DB != nil && m.Cipher != nil && m.Driver != nil && m.CheckAccess != nil && m.Authorize != nil
+}
+
+func (m *Manager) Can(ctx context.Context, tenant string, action Action) bool {
+	return m.Enabled(tenant) && m.Authorize(ctx, tenant, action)
+}
+
+func (m *Manager) Active(ctx context.Context, tenant string) bool {
+	if !m.Enabled(tenant) {
+		return false
+	}
+	ok, err := m.CheckAccess(ctx, tenant)
+	return ok && err == nil && ctx.Err() == nil
+}
+
+const projection = `SELECT d.id,d.name,d.kind,d.status,d.created_at,d.purge_after,
+ ARRAY(SELECT DISTINCT a.sandbox_id FROM sandbox_app_environment_services l
+ JOIN sandbox_apps a ON a.tenant_id=l.tenant_id AND a.label=l.app_label
+ WHERE l.tenant_id=d.tenant_id AND l.service_id=d.id ORDER BY a.sandbox_id) AS linked_apps
+ FROM sandbox_app_services d WHERE d.tenant_id=$1`
+
+func (m *Manager) List(ctx context.Context, tenant string) ([]Info, error) {
+	if !m.Can(ctx, tenant, View) {
+		return nil, ErrForbidden
+	}
+	out := []Info{}
+	err := m.DB.SelectContext(ctx, &out, projection+` ORDER BY d.created_at,d.id`, tenant)
+	return out, err
+}
+
+type credential struct{ Binding, Password string }
+
+func reference(tenant, id, kind string) string {
+	return encryption.Reference("sandbox-app-service", tenant, id, kind)
+}
+
+func (m *Manager) seal(tenant, id, kind string) (string, error) {
+	var key [32]byte
+	if _, err := rand.Read(key[:]); err != nil {
+		return "", ErrUnavailable
+	}
+	ref := reference(tenant, id, kind)
+	raw, err := json.Marshal(credential{Binding: ref, Password: hex.EncodeToString(key[:])})
+	if err != nil {
+		return "", ErrUnavailable
+	}
+	return m.Cipher.EncryptNewFor(tenant, ref, string(raw))
+}
+
+func (m *Manager) open(tenant, id, kind, sealed string) (Resource, error) {
+	ref := reference(tenant, id, kind)
+	raw, err := m.Cipher.DecryptFor(tenant, ref, sealed)
+	var c credential
+	if err != nil || json.Unmarshal([]byte(raw), &c) != nil || c.Binding != ref || len(c.Password) != 64 {
+		return Resource{}, ErrUnavailable
+	}
+	if _, err = hex.DecodeString(c.Password); err != nil {
+		return Resource{}, ErrUnavailable
+	}
+	return Resource{ID: id, Tenant: tenant, Kind: kind, Password: c.Password}, nil
+}
+
+func (m *Manager) Create(ctx context.Context, tenant, name, kind string) (Info, error) {
+	if !m.Can(ctx, tenant, Provision) {
+		return Info{}, ErrForbidden
+	}
+	if !validName.MatchString(name) || (kind != Postgres && kind != Redis) {
+		return Info{}, ErrInvalid
+	}
+	if !m.Active(ctx, tenant) {
+		return Info{}, ErrUnavailable
+	}
+	tx, err := m.DB.BeginTxx(ctx, nil)
+	if err != nil {
+		return Info{}, err
+	}
+	defer tx.Rollback()
+	// Serialize capacity checks (including retries) across gateway replicas.
+	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('app-services/'||$1,0))`, tenant); err != nil {
+		return Info{}, err
+	}
+	var info Info
+	err = tx.GetContext(ctx, &info, projection+` AND d.name=$2`, tenant, name)
+	if err == nil {
+		if info.Kind != kind || info.PurgeAfter != nil {
+			return Info{}, ErrConflict
+		}
+		return info, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return Info{}, err
+	}
+	var count int
+	if err = tx.GetContext(ctx, &count, `SELECT count(*) FROM sandbox_app_services WHERE tenant_id=$1`, tenant); err != nil {
+		return Info{}, err
+	}
+	if count >= m.Limit {
+		return Info{}, ErrCapacity
+	}
+	id := uuid.NewString()
+	sealed, err := m.seal(tenant, id, kind)
+	if err != nil {
+		return Info{}, ErrUnavailable
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO sandbox_app_services(id,tenant_id,name,kind,credential)
+ VALUES ($1,$2,$3,$4,$5)`, id, tenant, name, kind, sealed); err != nil {
+		return Info{}, err
+	}
+	if err = tx.GetContext(ctx, &info, projection+` AND d.id=$2`, tenant, id); err != nil {
+		return Info{}, err
+	}
+	return info, tx.Commit()
+}
+
+func (m *Manager) Retire(ctx context.Context, tenant, id, confirm string) error {
+	if !m.Can(ctx, tenant, Remove) {
+		return ErrForbidden
+	}
+	tx, err := m.DB.BeginTxx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var name string
+	err = tx.GetContext(ctx, &name, `SELECT name FROM sandbox_app_services WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, tenant, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if name != confirm {
+		return ErrConfirm
+	}
+	// The link path holds a shared row lock through commit. Check in a
+	// separate statement after locking to observe any just-committed link.
+	var used bool
+	if err = tx.GetContext(ctx, &used, `SELECT EXISTS(SELECT 1 FROM sandbox_app_environment_services WHERE tenant_id=$1 AND service_id=$2)`, tenant, id); err != nil {
+		return err
+	}
+	if used {
+		return ErrLinked
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE sandbox_app_services SET status='retiring',purge_after=now()+interval '7 days',
+ updated_at=now(),next_check=now() WHERE tenant_id=$1 AND id=$2 AND purge_after IS NULL`, tenant, id)
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (m *Manager) Restore(ctx context.Context, tenant, id string) error {
+	if !m.Can(ctx, tenant, Provision) {
+		return ErrForbidden
+	}
+	if !m.Active(ctx, tenant) {
+		return ErrUnavailable
+	}
+	res, err := m.DB.ExecContext(ctx, `UPDATE sandbox_app_services SET status='provisioning',purge_after=NULL,
+ updated_at=now(),next_check=now() WHERE tenant_id=$1 AND id=$2 AND purge_after>clock_timestamp() AND status<>'purging'`, tenant, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrExpired
+	}
+	return nil
+}

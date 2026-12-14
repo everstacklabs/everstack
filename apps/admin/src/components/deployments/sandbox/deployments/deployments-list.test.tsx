@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { AppStatus, Release } from '@/server/sandbox-app'
@@ -49,6 +49,16 @@ function show(app: Partial<AppStatus>, capabilities: object = { enabled: true, m
   )
   return calls
 }
+
+it.each([true, undefined])('offers Variables in the application summary only on a capable gateway (%s)', async (variables) => {
+  const onVariables = vi.fn()
+  show({ active_release: 'r', published: true, history: [release({ state: 'live' })] }, { enabled: true, variables }, { onVariables })
+  await screen.findByLabelText('Application status')
+  const action = screen.queryByRole('button', { name: 'Variables' })
+  if (!variables) return expect(action).toBeNull()
+  fireEvent.click(action!)
+  expect(onVariables).toHaveBeenCalledOnce()
+})
 
 it('lists deployments newest first with status, commit, branch, who, when and duration, and marks the current one', async () => {
   const calls = show({

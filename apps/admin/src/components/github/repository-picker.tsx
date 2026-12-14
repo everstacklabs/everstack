@@ -308,7 +308,7 @@ export function RepositoryPickerView({
       </PopoverTrigger>
       <PopoverContent align="start" sideOffset={6} className={PICKER_POPOVER}>
         {!failed && !unconnected && (
-          <div className="flex items-center gap-2 px-3 es-rule-b">
+          <div data-search-field className="flex items-center gap-2 px-3 es-rule-b">
             <Iconify.Icon aria-hidden icon="lucide:search" className="size-3.5 shrink-0 text-brand-main-400" />
             <input
               {...replayMask}

@@ -8,6 +8,29 @@ import type { StatusName } from './status'
 
 type AppRefs = Pick<AppStatus, 'active_release' | 'pending_release'>
 
+export function blockedReason(app: AppStatus, running: boolean): string {
+  if (!running) return 'Start the sandbox to deploy.'
+  if (app.pending_release) return 'A deployment is in progress. Wait for it to finish, or unpublish to cancel it.'
+  return ''
+}
+
+export function portProblem(port: string, managed: boolean, app: AppStatus): string {
+  if (!port) return 'Choose a port.'
+  const n = Number(port)
+  if (!Number.isInteger(n) || n < 1024 || n > 65535) return 'Ports run from 1024 to 65535.'
+  if (n === 8080) return 'Port 8080 is reserved. Choose another.'
+  if (managed && app.published && n === app.port) return `Port ${n} is serving the current deployment. Choose an unused one.`
+  return ''
+}
+
+/** Prefer a familiar app port, skipping the release that is still serving and all detected listeners. */
+export function suggestPort(current: number, listeners: readonly { port: number }[]): string {
+  const taken = new Set([current, 8080, ...listeners.map((item) => item.port)])
+  for (let n = 3000; n <= 65535; n++) if (!taken.has(n)) return String(n)
+  for (let n = 1024; n < 3000; n++) if (!taken.has(n)) return String(n)
+  return ''
+}
+
 /** The release serving the application's traffic right now. */
 export const isCurrent = (release: Release, app: AppRefs): boolean =>
   !!app.active_release && release.id === app.active_release

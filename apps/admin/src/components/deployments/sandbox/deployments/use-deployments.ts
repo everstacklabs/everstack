@@ -14,9 +14,11 @@ import {
   sandboxReleaseLogs,
   SandboxAppError,
   type AppAction,
+  type ReleaseAction,
   type ReleaseLogLine,
 } from '@/server/sandbox-app'
 import { mergeHistory, releaseIsBusy } from './release-model'
+import { databaseKey } from './use-databases'
 
 const PAGE_SIZE = 25
 
@@ -183,13 +185,61 @@ export function useReleaseLogs(sandboxId: string, releaseId: string, { enabled, 
   }
 }
 
-/** Deploy, roll back, change the custom domain or unpublish. */
+/** Only non-release actions can go through the mutation cache. */
 export function useDeploymentAction(sandboxId: string) {
   const cache = useQueryClient()
   return useMutation({
-    mutationFn: (action: AppAction) => sandboxApp(sandboxId, action),
-    onSuccess: () => cache.invalidateQueries({ queryKey: appKey(sandboxId) }),
+    mutationFn: (action: Exclude<AppAction, ReleaseAction>) => sandboxApp(sandboxId, action),
+    onSuccess: () => {
+      void cache.invalidateQueries({ queryKey: databaseKey(), exact: true })
+      return cache.invalidateQueries({ queryKey: appKey(sandboxId) })
+    },
   })
+}
+
+/** A release can carry credentials. Keep its payload out of React Query, including on failure. */
+export function useReleaseSubmit(sandboxId: string, onDone: (releaseId: string | undefined) => void) {
+  const cache = useQueryClient()
+  const [isPending, setPending] = useState(false)
+  const [error, setError] = useState<Error | null>(null)
+  const inFlight = useRef(false)
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
+
+  const submit = async (action: ReleaseAction) => {
+    if (inFlight.current) return
+    inFlight.current = true
+    setPending(true)
+    setError(null)
+    try {
+      const data = await sandboxApp(sandboxId, action)
+      void cache.invalidateQueries({ queryKey: databaseKey(), exact: true })
+      void cache.invalidateQueries({ queryKey: appKey(sandboxId) })
+      if (mounted.current) onDone(data.pending_release || data.active_release)
+    } catch (cause) {
+      if (!mounted.current) return
+      if (cause instanceof SandboxAppError && (cause.status === 409 || cause.status === 412)) {
+        void cache.invalidateQueries({ queryKey: appKey(sandboxId) })
+      }
+      // Even a rejected fetch can include the request body in its error.
+      setError(cause instanceof SandboxAppError || (!action.variables && cause instanceof Error)
+        ? cause
+        : new Error('Couldn’t confirm the deployment. Check the deployment list before trying again.'))
+    } finally {
+      inFlight.current = false
+      if (mounted.current) setPending(false)
+    }
+  }
+  return {
+    isPending,
+    error,
+    conflict: error instanceof SandboxAppError && (error.status === 409 || error.status === 412),
+    reset: () => setError(null),
+    submit,
+  }
 }
 
 export type Actor = { name: string; you: boolean; known: boolean }

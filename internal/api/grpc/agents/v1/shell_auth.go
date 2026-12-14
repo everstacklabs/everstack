@@ -44,6 +44,9 @@ const (
 // gateway process), so one forged header plus a sandbox id opened an
 // interactive shell inside another tenant's sandbox.
 func (s *Server) authenticateShellRequest(r *http.Request, sandboxID, tenantID string) error {
+	if !s.sandboxMgr.CanAccessMachine(r.Context(), tenantID, sandboxID) {
+		return fmt.Errorf("sandbox not found")
+	}
 	// Path 1: authenticated caller who owns this sandbox. A tenant id in the
 	// context is not proof of a caller on its own (the standalone local-tenant
 	// middleware sets one on every request), so require a verified principal

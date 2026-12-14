@@ -86,10 +86,21 @@ it('unpublishes from the menu only after a confirmation', async () => {
   await waitFor(() => expect(sent).toEqual([{ method: 'DELETE', body: undefined }]))
 })
 
+it('offers Variables beside Custom domain for editors', async () => {
+  serve({ published: true, port: 3000, active_release: 'r1' })
+  vi.stubGlobal('PointerEvent', MouseEvent)
+  const onVariables = vi.fn()
+  wrap(<DeploymentsMenu sandboxId="sb1" onDomain={() => {}} onVariables={onVariables} />)
+  fireEvent.pointerDown(await screen.findByRole('button', { name: 'More deployment actions' }), { button: 0, ctrlKey: false })
+  await screen.findByRole('menuitem', { name: 'Custom domain' })
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Variables' }))
+  expect(onVariables).toHaveBeenCalledOnce()
+})
+
 it('offers no menu to a role that can neither edit nor delete', async () => {
   can.mockImplementation(() => false)
   const fetched = serve({ published: true, url: 'https://app-1.apps.example.test', port: 3000, active_release: 'r1' })
-  wrap(<DeploymentsMenu sandboxId="sb1" onDomain={() => {}} />)
+  wrap(<DeploymentsMenu sandboxId="sb1" onDomain={() => {}} onVariables={() => {}} />)
   await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalled())
   await new Promise((resolve) => setTimeout(resolve, 20))
   expect(screen.queryByRole('button', { name: 'More deployment actions' })).toBeNull()

@@ -182,3 +182,64 @@ func credentialBeforeTouchMatcher(table string) sqlmock.QueryMatcher {
 		return nil
 	})
 }
+
+func TestProtectedShellWaitsForColdShadowDecision(t *testing.T) {
+	t.Setenv("EVS_ACCESS_ENTRY_MODE", "shadow")
+	const user = "22222222-2222-2222-2222-222222222222"
+	const org = "11111111-1111-1111-1111-111111111111"
+	raw, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	db := sqlx.NewDb(raw, "sqlmock")
+	entryaccesstest.StartGateway(db, mock)
+	mgr := &sandbox.SandboxManager{}
+	mgr.SetReleaseAccess(func(context.Context, string) bool { return false })
+	p := NewProxy(ProxyConfig{KeyStore: NewKeyStore(db), AuthorizationDB: db, SandboxManager: mgr})
+	orgLookup := func() {
+		mock.ExpectQuery("SELECT tc.organization_id::text").WithArgs("instance", "").
+			WillReturnRows(sqlmock.NewRows([]string{"org"}).AddRow(org))
+	}
+	orgLookup()
+	mock.ExpectQuery("access_enforcement").WithArgs(org).WillReturnRows(sqlmock.NewRows([]string{"mode"}).AddRow("shadow"))
+	mock.ExpectBegin()
+	orgLookup()
+	mock.ExpectQuery("FROM everstack.organization_members").WithArgs(org, user).WillReturnRows(sqlmock.NewRows([]string{"role"}).AddRow("owner"))
+	mock.ExpectCommit()
+	if !p.authorizedShell(t.Context(), user, "instance", "sb", "ssh_user_key") {
+		t.Fatal("authorized SSH owner could not open a protected VM on first use")
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSSHMachineCredentialsDoNotInheritPrivateReleaseAccess(t *testing.T) {
+	raw, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	db := sqlx.NewDb(raw, "sqlmock")
+	manager := &sandbox.SandboxManager{}
+	manager.SetDBForTest(db)
+	manager.SetReleaseAccess(func(context.Context, string) bool { return false })
+	p := NewProxy(ProxyConfig{KeyStore: NewKeyStore(db), SandboxManager: manager})
+	for _, method := range []string{"ssh_user_key", "ssh_temporary_token"} {
+		for _, private := range []bool{false, true} {
+			mock.ExpectQuery("SELECT EXISTS.*sandbox_app_private_machines").WithArgs("sb").
+				WillReturnRows(sqlmock.NewRows([]string{"private"}).AddRow(private))
+			if p.authorizedShell(t.Context(), "apikey:key", "instance", "sb", method) == private {
+				t.Fatalf("%s ignored private machine state %v", method, private)
+			}
+		}
+		mock.ExpectQuery("SELECT EXISTS.*sandbox_app_private_machines").WithArgs("sb").WillReturnError(errors.New("unavailable"))
+		if p.authorizedShell(t.Context(), "apikey:key", "instance", "sb", method) {
+			t.Fatalf("%s ignored marker lookup error", method)
+		}
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}

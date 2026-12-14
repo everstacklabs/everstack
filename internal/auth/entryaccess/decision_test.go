@@ -19,7 +19,7 @@ func sortedPerms(perms []string) []string {
 	return out
 }
 
-// joinLoads waits for every detached load. Only tests wait; requests never do.
+// joinLoads waits for every detached load. Requests can only join their own.
 func joinLoads(c *checker) {
 	for {
 		c.mu.Lock()
@@ -33,6 +33,80 @@ func joinLoads(c *checker) {
 			return
 		}
 		<-pending.done
+	}
+}
+
+func TestAwaitVerifiedJoinsOnlyTheOriginalShadowLoad(t *testing.T) {
+	c, _, _ := testChecker(snapshot{}, nil)
+	started, release := make(chan struct{}), make(chan struct{})
+	c.load = func(context.Context, *sqlx.DB, Target, string) (snapshot, error) {
+		close(started)
+		<-release
+		return snapshot{organizationID: "org", member: true, role: "owner"}, nil
+	}
+	target := Target{OrganizationID: "org", InstanceID: "inst"}
+	request := func() Decision {
+		return c.evaluate(t.Context(), nil, "user", target, "path", Shadow, false, nil, false).decision("user")
+	}
+	first := request()
+	<-started
+	second := request()
+	if first.Known || !first.Allowed || first.pending == nil || first.pending != second.pending {
+		close(release)
+		t.Fatal("ordinary shadow requests must return immediately and share the load")
+	}
+	short, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
+	defer cancel()
+	if _, ok := first.AwaitVerified(short, "inst"); ok || short.Err() == nil {
+		close(release)
+		t.Fatal("a pending grant must respect the caller deadline")
+	}
+	close(release)
+	got, ok := second.AwaitVerified(t.Context(), "inst")
+	if !ok || !got.VerifiedFor("inst") || !got.Perms.Has("sandboxes.write") || got.PlatformUserID != "user" {
+		t.Fatal("another caller's timeout must not cancel the shared lookup")
+	}
+	delete(got.Perms, "sandboxes.write")
+	warm, ok := request().AwaitVerified(t.Context(), "inst")
+	if !ok || !warm.Perms.Has("sandboxes.write") {
+		t.Fatal("resolving a pending lookup must not share the cache's permission map")
+	}
+	for _, change := range []func(*Decision){
+		func(d *Decision) { d.UserID = "other" },
+		func(d *Decision) { d.InstanceID = "other" },
+		func(d *Decision) { d.OrgID = "other" },
+		func(d *Decision) { d.Mode = Off },
+		func(d *Decision) { d.Unavailable = true },
+		func(d *Decision) { d.Allowed = false },
+	} {
+		changed := first
+		change(&changed)
+		if _, ok := changed.AwaitVerified(t.Context(), changed.InstanceID); ok {
+			t.Fatal("a pending lookup cannot transfer to a different principal, scope or mode")
+		}
+	}
+}
+
+func TestAwaitVerifiedRejectsFailedOrExpiredShadowLookup(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		s    snapshot
+		err  error
+	}{
+		{"not a member", snapshot{}, nil},
+		{"read failure", snapshot{member: true, role: "owner"}, errors.New("unavailable")},
+		{"expired", snapshot{member: true, role: "owner"}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _, _ := testChecker(tc.s, tc.err)
+			if tc.name == "expired" {
+				c.now = func() time.Time { return time.Now().Add(-time.Minute) }
+			}
+			d := c.evaluate(t.Context(), nil, "user", Target{InstanceID: "inst"}, "path", Shadow, false, nil, false).decision("user")
+			if _, ok := d.AwaitVerified(t.Context(), "inst"); ok {
+				t.Fatal("unverified lookup granted access")
+			}
+		})
 	}
 }
 

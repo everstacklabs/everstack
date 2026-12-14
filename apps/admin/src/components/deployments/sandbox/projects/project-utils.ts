@@ -1,6 +1,9 @@
 import type { Attempt, CodingTask, ProjectDraft, Runner, SourceFile, TaskSummary } from '@/server/sandbox-projects'
 
 const encoder = new TextEncoder()
+export const maxFiles = 24
+export const maxBytes = 48 * 1024
+export const sourceBytes = (files: SourceFile[]) => files.reduce((n, file) => n + encoder.encode(file.content).length, 0)
 const filePattern = /^[A-Za-z0-9_][A-Za-z0-9_.-]*(\/[A-Za-z0-9_][A-Za-z0-9_.-]*)*\.(?:py|js|cjs|mjs|txt|json|csv|md)$/
 
 export const isActive = (t?: TaskSummary) => t?.status === 'running' || t?.status === 'cancelling'
@@ -23,7 +26,7 @@ export function starter(runner: Runner): ProjectDraft {
 
 export function draftIssue(draft: ProjectDraft) {
   if (!draft.name.trim() || encoder.encode(draft.name.trim()).length > 80) return 'Give the project a name of up to 80 bytes.'
-  if (draft.files.length < 2 || draft.files.length > 24) return 'Include a source file and a test entry, up to 24 files.'
+  if (draft.files.length < 2 || draft.files.length > maxFiles) return 'Include a source file and a test entry, up to 24 files.'
   let bytes = 0
   const paths = new Set<string>()
   for (const file of draft.files) {
@@ -34,7 +37,7 @@ export function draftIssue(draft: ProjectDraft) {
     if (size > 24576 || file.content.split('\n').length > 1501) return 'Keep each file under 24 KiB and 1,500 lines.'
     bytes += size
   }
-  if (bytes > 49152) return 'Keep the project within 48 KiB.'
+  if (bytes > maxBytes) return 'Keep the project within 48 KiB.'
   if (!draft.files.find((f) => f.path === draft.testPath)?.content.trim()
     || language(draft.testPath) !== (draft.runner === 'node' ? 'javascript' : 'python')) {
     return 'Choose a nonempty test entry that matches the runtime.'
@@ -42,7 +45,7 @@ export function draftIssue(draft: ProjectDraft) {
 }
 
 export async function readFiles(input: File[]): Promise<SourceFile[]> {
-  if (input.length > 24 || input.reduce((n, f) => n + f.size, 0) > 49152 || input.some((f) => !filePattern.test(f.name) || f.size > 24576)) {
+  if (input.length > maxFiles || input.reduce((n, f) => n + f.size, 0) > maxBytes || input.some((f) => !filePattern.test(f.name) || f.size > 24576)) {
     throw new Error('Choose up to 24 supported text files, 24 KiB each and 48 KiB in total.')
   }
   return Promise.all(input.map(async (file) => {

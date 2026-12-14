@@ -6,9 +6,24 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	"google.golang.org/grpc/credentials"
 )
+
+// The sandbox backend and isolated functions share a runner fleet. Both
+// must use the same TLS settings when a chart switches the fleet to mTLS.
+func resolveTLS(cfg TLSConfig) TLSConfig {
+	for suffix, field := range map[string]*string{
+		"CLIENT_CERT": &cfg.ClientCert, "CLIENT_KEY": &cfg.ClientKey,
+		"SERVER_CA": &cfg.ServerCA, "SERVER_NAME": &cfg.ServerName,
+	} {
+		if value := strings.TrimSpace(os.Getenv("EVS_SANDBOX_FIRECRACKER_AGENT_TLS_" + suffix)); value != "" {
+			*field = value
+		}
+	}
+	return cfg
+}
 
 // loadClientTLS builds client-side mTLS credentials for dialing agents.
 func loadClientTLS(cfg TLSConfig) (credentials.TransportCredentials, error) {

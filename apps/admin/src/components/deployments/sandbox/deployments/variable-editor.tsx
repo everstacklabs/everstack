@@ -1,0 +1,255 @@
+import { ClipboardPaste, Database, LockKeyhole, Plus } from 'lucide-react'
+import { useState } from 'react'
+import { ui } from '@everstack/ui'
+import { Button } from '@everstack/ui/components'
+import { replayBlock } from '@/lib/replay-privacy'
+import { cn } from '@/lib/utils'
+import { SETTINGS_LINK, SettingsCard, SettingsNote } from '../settings-rows'
+import { Check, Field, FIELD, META } from './page-parts'
+import { DatabaseStatus } from './database-controls'
+import { DatabasePicker } from './database-picker'
+import type { AppVariablesForm } from './use-app-variables'
+import { parseEnv, variableProblem, type VariableRow } from './variable-model'
+
+const { Input, Textarea } = ui
+const BUTTON = 'h-7 gap-1.5 px-2 text-xs'
+const PRIVATE_INPUT = {
+  ...replayBlock,
+  autoCapitalize: 'none',
+  autoComplete: 'off',
+  autoCorrect: 'off',
+  spellCheck: false,
+  'data-1p-ignore': 'true',
+  'data-lpignore': 'true',
+} as const
+
+export function ReloadVariables({ form, onReload }: { form: AppVariablesForm; onReload: () => void }) {
+  return (
+    <Button type="button" variant="outline" onClick={() => { form.reload(); onReload() }}>
+      {form.count || form.editor ? 'Discard changes and reload' : 'Reload variables'}
+    </Button>
+  )
+}
+
+function VariableFields({ form, row }: { form: AppVariablesForm; row?: VariableRow }) {
+  const previous = row?.variable
+  const [name, setName] = useState(previous?.name ?? '')
+  const [value, setValue] = useState(previous?.value ?? '')
+  const [secret, setSecret] = useState(previous?.secret ?? true)
+  const [attempted, setAttempted] = useState(false)
+  const input = { name, value, secret }
+  const original = form.saved?.variables.find((item) => item.name === name)
+  const replacing = !!previous && original?.secret
+  const multiline = secret && /[\r\n]/.test(value)
+  const problem =
+    (name !== previous?.name && form.rows.some((item) => item.variable.name === name) && 'This name is already listed. Edit that row instead.') ||
+    variableProblem(input, original) ||
+    (secret && !value && 'Enter a value for the secret.') || ''
+  const stage = () => {
+    setAttempted(true)
+    if (!problem) form.stage([input])
+  }
+
+  return (
+    <div
+      className="space-y-3 border-t border-[var(--es-edge)] py-3"
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') form.setEditor(null)
+        if (event.key === 'Enter' && event.target instanceof HTMLInputElement && !event.nativeEvent.isComposing) {
+          event.preventDefault()
+          stage()
+        }
+      }}
+    >
+      <div className="grid min-w-0 gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+        <Field label="Variable name">
+          <Input {...PRIVATE_INPUT} autoFocus={!previous} readOnly={!!previous && row?.state !== 'added'} value={name} onChange={(event) => setName(event.target.value)} placeholder="API_KEY" className={cn(FIELD, 'font-mono')} />
+        </Field>
+        <Field label={replacing ? 'New value' : 'Value'}>
+          {secret ? (
+            <Input
+              {...PRIVATE_INPUT}
+              autoComplete="new-password"
+              autoFocus={!!previous}
+              type="password"
+              value={multiline ? '' : value}
+              placeholder={multiline ? 'Multiline secret entered' : replacing ? 'Enter a replacement' : 'Secret value'}
+              onChange={(event) => setValue(event.target.value)}
+              onPaste={(event) => {
+                // A password input would silently strip line breaks from a pasted key.
+                const pasted = event.clipboardData.getData('text/plain')
+                if (/[\n\r]/.test(pasted)) {
+                  event.preventDefault()
+                  setValue(pasted)
+                }
+              }}
+              className={cn(FIELD, 'font-mono')}
+            />
+          ) : (
+            <Textarea
+              {...PRIVATE_INPUT}
+              autoFocus={!!previous}
+              rows={1}
+              value={value}
+              placeholder="Plain value"
+              onChange={(event) => setValue(event.target.value)}
+              className="max-h-48 min-h-8 resize-y font-mono text-[13px]"
+            />
+          )}
+        </Field>
+      </div>
+      {multiline && <p className={cn('text-xs', META)}>Line breaks are preserved. Type or paste to replace the whole value.</p>}
+      <Check label="Secret" checked={secret} onChange={setSecret}>
+        Secret <span className={META}>{secret ? 'Saved secrets can only be replaced or removed.' : 'Plain values are visible in this editor.'}</span>
+      </Check>
+      {attempted && problem && <p role="alert" className="text-xs text-danger">{problem}</p>}
+      <div className="flex flex-wrap items-center gap-3">
+        <Button type="button" variant="outline" className={BUTTON} onClick={stage}>Stage variable</Button>
+        <button type="button" className={SETTINGS_LINK} onClick={() => form.setEditor(null)}>Cancel edit</button>
+      </div>
+    </div>
+  )
+}
+
+function PasteEnv({ form }: { form: AppVariablesForm }) {
+  const [error, setError] = useState('')
+  return (
+    <div className="space-y-2 border-t border-[var(--es-edge)] py-3">
+      <Field label="Paste .env contents">
+        <Input
+          {...PRIVATE_INPUT}
+          autoFocus
+          type="password"
+          value=""
+          onChange={() => setError('Paste a block here, or use Add variable to type one.')}
+          placeholder="Paste NAME=value lines here"
+          onKeyDown={(event) => { if (event.key === 'Escape') form.setEditor(null) }}
+          onPaste={(event) => {
+            // Read the clipboard event directly. Never render the block, even briefly.
+            event.preventDefault()
+            const result = parseEnv(event.clipboardData.getData('text/plain'), form.saved)
+            if (!result.entries) return setError(result.error)
+            if (result.entries.some(({ name }) => form.rows.some((row) =>
+              row.state !== 'removed' && row.variable.name === name && row.variable.service_id))) {
+              return setError('This block would replace a database link. Detach the link first or remove that line and paste again.')
+            }
+            form.stage(result.entries)
+          }}
+          className={cn(FIELD, 'font-mono')}
+        />
+      </Field>
+      <p className={cn('text-xs', META)}>Pasting stages each line as a secret and replaces matching names. Review the changes before deploying.</p>
+      {error && <p role="alert" className="text-xs text-danger">{error}</p>}
+      <button type="button" className={SETTINGS_LINK} onClick={() => form.setEditor(null)}>Cancel paste</button>
+    </div>
+  )
+}
+
+function VariableItem({ row, form, readOnly }: { row: VariableRow; form: AppVariablesForm; readOnly: boolean }) {
+  const { variable, state } = row
+  const { name, secret } = variable
+  const database = form.databases.data?.services.find(({ id }) => id === variable.service_id)
+  const removed = state === 'removed'
+  return (
+    <li className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 border-t border-[var(--es-edge)] py-3">
+      <div className="flex min-w-0 flex-1 basis-60 flex-wrap items-baseline gap-x-4 gap-y-1">
+        <span className={cn('min-w-0 flex-1 basis-32 break-all font-mono text-xs', removed ? 'text-brand-main-400 line-through' : 'text-brand-main-100')}>{name}</span>
+        {!removed && (
+          variable.service_id ? (
+            <span className={cn('inline-flex min-w-0 flex-1 basis-28 flex-wrap items-center gap-1.5 break-all text-xs', META)}>
+              <Database aria-hidden className="size-3.5 shrink-0" />{database?.name ?? 'Linked database'}
+              {database && database.status !== 'ready' && <DatabaseStatus status={database.status} />}
+            </span>
+          ) : secret ? (
+            <span className={cn('inline-flex flex-1 basis-28 items-center gap-1.5 text-xs', META)}>
+              <LockKeyhole aria-hidden className="size-3" />{state === 'saved' ? 'Secret set' : 'Secret'}
+            </span>
+          ) : (
+            <span className="min-w-0 flex-1 basis-28 truncate font-mono text-xs text-brand-main-300">{variable.value || <em className={META}>Empty string</em>}</span>
+          )
+        )}
+      </div>
+      {state !== 'saved' && <span className={cn('text-xs', removed ? 'text-danger' : 'text-brand-main-200')}>{state === 'added' ? 'Added' : removed ? 'Removed' : 'Updated'}</span>}
+      {!readOnly && (
+        <div className="ml-auto flex items-center gap-3">
+          {!removed && !variable.service_id && (
+            <button type="button" className={SETTINGS_LINK} disabled={!!form.editor} onClick={() => form.setEditor(row)}>
+              {secret && state === 'saved' ? 'Replace' : 'Edit'}<span className="sr-only"> {name}</span>
+            </button>
+          )}
+          {state !== 'saved' && (
+            <button type="button" className={SETTINGS_LINK} disabled={!!form.editor} onClick={() => form.undo(name)}>
+              Undo<span className="sr-only"> changes to {name}</span>
+            </button>
+          )}
+          {!removed && state !== 'added' && (
+            <button type="button" className={SETTINGS_LINK} disabled={!!form.editor} onClick={() => form.remove(name)}>
+              {variable.service_id ? 'Detach' : 'Remove'}<span className="sr-only"> {name}</span>
+            </button>
+          )}
+        </div>
+      )}
+    </li>
+  )
+}
+
+export function VariableEditor({ form, readOnly = false, title = 'Variables' }: { form: AppVariablesForm; readOnly?: boolean; title?: string }) {
+  const { editor, saved, error, rows, count } = form
+  return (
+    <div {...replayBlock}>
+      <SettingsCard
+        id="deployment-variables"
+        title={title}
+        action={!readOnly && saved && !editor && (
+          <>
+            {form.servicesEnabled && (
+              <Button type="button" variant="transparent" className={BUTTON} onClick={() => form.setEditor('database')}>
+                <Database aria-hidden className="size-3.5" />Link database
+              </Button>
+            )}
+            <Button type="button" variant="transparent" className={BUTTON} onClick={() => form.setEditor('paste')}>
+              <ClipboardPaste aria-hidden className="size-3.5" />Paste .env
+            </Button>
+            <Button type="button" variant="outline" className={BUTTON} onClick={() => form.setEditor('add')}>
+              <Plus aria-hidden className="size-3.5" />Add variable
+            </Button>
+          </>
+        )}
+      >
+        {error ? (
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-2 py-3 text-[13px] text-danger">
+            {error}
+            <button type="button" className={SETTINGS_LINK} onClick={form.reload}>Try again</button>
+          </div>
+        ) : !saved ? (
+          <p role="status" className={cn('py-3 text-[13px]', META)}>Loading variables…</p>
+        ) : (
+          <>
+            <div className="space-y-1 py-3 text-xs leading-5">
+              <p className="text-brand-main-200">
+                {readOnly
+                  ? 'Rollback uses the latest saved variables on every replica, even for an older release.'
+                  : 'Every replica gets these values at runtime. Builds, previews and running ports don’t receive them.'}
+              </p>
+              <p className={META}>People and processes with sandbox access can read the app’s environment, including secrets.</p>
+              <p className={META}>On managed instances, saving variables restricts machine access. Scheduled jobs and webhooks can’t run on these machines.</p>
+            </div>
+            {editor === 'database' ? <DatabasePicker form={form} /> :
+              editor === 'paste' ? <PasteEnv form={form} /> : editor && <VariableFields form={form} row={editor === 'add' ? undefined : editor} />}
+            {rows.length ? (
+              <ul aria-label="Application variables">
+                {rows.map((row) => <VariableItem key={row.variable.name} row={row} form={form} readOnly={readOnly} />)}
+              </ul>
+            ) : !editor && <SettingsNote>No variables yet.</SettingsNote>}
+            {count > 0 && (
+              <p role="status" className={cn('border-t border-[var(--es-edge)] py-2.5 text-xs', META)}>
+                {count} {count === 1 ? 'change' : 'changes'} staged. Variables are saved when the deployment is queued, even if it fails.
+              </p>
+            )}
+            {!editor && form.problem && <p role="alert" className="pb-3 text-xs text-danger">{form.problem}</p>}
+          </>
+        )}
+      </SettingsCard>
+    </div>
+  )
+}

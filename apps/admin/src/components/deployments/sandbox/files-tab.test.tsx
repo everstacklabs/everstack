@@ -12,6 +12,8 @@ const entries: SandboxFsEntry[] = [
   { name: '.cache', is_dir: true },
 ]
 
+// Keep asynchronous icon downloads from outliving the jsdom document.
+vi.mock('@iconify/react', () => ({ Icon: () => null }))
 vi.mock('@/server/sandbox', () => ({
   listSandboxFs: vi.fn(async () => ({ path: '/', files: entries })),
   readSandboxText: vi.fn(),

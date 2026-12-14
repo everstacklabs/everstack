@@ -3269,7 +3269,7 @@ function SpanDetailView({
                 className="sticky z-10 bg-[var(--es-sheet-bg)] py-2"
                 style={{ top: TAB_BAR_H, marginLeft: -DETAIL_GUTTER, marginRight: -DETAIL_GUTTER, ...PANE_PAD }}
               >
-                <label className="flex h-8 items-center gap-1.5 rounded-lg bg-[var(--es-control-bg)] px-2.5 text-[12.5px] shadow-[0_0_0_0.5px_var(--es-edge-strong)] focus-within:shadow-[0_0_0_1px_var(--es-focus)]">
+                <label data-search-field className="flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[12.5px] focus-within:shadow-[0_0_0_1px_var(--es-focus)]">
                   <Search className="size-3.5 shrink-0 text-brand-main-450" aria-hidden />
                   <input
                     value={attrSearch}

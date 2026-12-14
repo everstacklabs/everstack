@@ -29,6 +29,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/sandbox/servicelink"
 	"github.com/everstacklabs/everstack/internal/sandbox/toolbox"
 )
 
@@ -182,6 +183,22 @@ func handleConnection(conn net.Conn) {
 		return
 	}
 
+	// Never add these methods to the shared HTTP dispatcher.
+	if req.Method == toolbox.MethodInstallReleaseEnvironment {
+		encoder.Encode(installReleaseEnvironment(toolbox.ReleaseDirectory, req.Params, stopReleaseUnit))
+		return
+	}
+	if req.Method == toolbox.MethodReleaseLink {
+		var link toolbox.ReleaseLinkRequest
+		if json.Unmarshal(req.Params, &link) != nil || !toolbox.ValidReleaseID(link.ReleaseID) || len(link.GuestConfig) > toolbox.MaxLinkConfig {
+			encoder.Encode(rpcResponse{Error: "invalid link"})
+			return
+		}
+		if encoder.Encode(rpcResponse{Result: "ok"}) == nil {
+			_ = servicelink.ServeGuest(conn, link.ReleaseID, link.GuestConfig)
+		}
+		return
+	}
 	resp := handleRequest(req)
 	encoder.Encode(resp)
 }
@@ -359,18 +376,26 @@ func handleReadFile(params json.RawMessage) rpcResponse {
 		return rpcResponse{Error: "invalid read_file params: " + err.Error()}
 	}
 
-	info, err := os.Stat(cmd.Path)
+	file, err := os.Open(cmd.Path)
 	if err != nil {
 		return rpcResponse{Error: "file not found: " + err.Error()}
+	}
+	defer file.Close()
+	if privateGuestFile(file) {
+		return rpcResponse{Error: "file unavailable"}
+	}
+	info, err := file.Stat()
+	if err != nil {
+		return rpcResponse{Error: "file unavailable"}
 	}
 
 	if info.Size() > maxOutput {
 		return rpcResponse{Error: fmt.Sprintf("file too large: %d bytes (max %d)", info.Size(), maxOutput)}
 	}
 
-	content, err := os.ReadFile(cmd.Path)
-	if err != nil {
-		return rpcResponse{Error: "failed to read file: " + err.Error()}
+	content, err := io.ReadAll(io.LimitReader(file, maxOutput+1))
+	if err != nil || len(content) > maxOutput {
+		return rpcResponse{Error: "failed to read file"}
 	}
 
 	return rpcResponse{Result: readFileResponse{

@@ -25,7 +25,12 @@ func (b *FCAgentBackend) DialPort(ctx context.Context, sandboxID string, port in
 	if port < 1 || port > 65535 || port == 8080 {
 		return nil, fmt.Errorf("port %d cannot be forwarded", port)
 	}
+	return b.dialForwardStream(ctx, sandboxID, fmt.Sprintf("%s:%d", sandboxID, port), func(attemptCtx context.Context, cli fcpb.FirecrackerAgentClient) (fcpb.FirecrackerAgent_PortForwardClient, error) {
+		return openPortForward(attemptCtx, cli, sandboxID, port)
+	})
+}
 
+func (b *FCAgentBackend) dialForwardStream(ctx context.Context, sandboxID, remote string, open func(context.Context, fcpb.FirecrackerAgentClient) (fcpb.FirecrackerAgent_PortForwardClient, error)) (net.Conn, error) {
 	setupCtx, stopSetup := context.WithTimeout(ctx, portForwardSetupTimeout)
 	defer stopSetup()
 	connCtx, cancelConn := context.WithCancelCause(ctx)
@@ -37,7 +42,7 @@ func (b *FCAgentBackend) DialPort(ctx context.Context, sandboxID string, port in
 	go func() {
 		conn, err := withRoute(b, setupCtx, sandboxID, func(cli fcpb.FirecrackerAgentClient) (net.Conn, error) {
 			attemptCtx, cancelAttempt := context.WithCancel(connCtx)
-			stream, err := openPortForward(attemptCtx, cli, sandboxID, port)
+			stream, err := open(attemptCtx, cli)
 			if err != nil {
 				cancelAttempt()
 				return nil, err
@@ -49,7 +54,7 @@ func (b *FCAgentBackend) DialPort(ctx context.Context, sandboxID string, port in
 					cancelAttempt()
 				},
 				stream: stream,
-				remote: portForwardAddr(fmt.Sprintf("%s:%d", sandboxID, port)),
+				remote: portForwardAddr(remote),
 			}, nil
 		})
 		result <- dialResult{conn, err}

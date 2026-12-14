@@ -660,6 +660,27 @@ html[data-theme="dark"] [data-slot="input-group"] > [data-slot="input-prefix"] {
   box-shadow: none;
 }
 
+/* Search fields share a single focus surface, including the icon and clear
+   button. A query left in the field should stay readable after focus moves. */
+:is(
+  [data-tab-search],
+  [data-search-field],
+  [data-slot="command-input-wrapper"],
+  [data-slot="input-group"]:has(> input[type="search"]),
+  input[data-slot="input"][type="search"]:not([data-slot="input-group"] > input)
+) {
+  background-color: transparent;
+  &:focus-within {
+    background-color: var(--es-hover);
+  }
+}
+:is(
+  [data-slot="input-group"]:has(> input[type="search"]),
+  input[data-slot="input"][type="search"]:not([aria-invalid="true"])
+):not(:focus-within) {
+  box-shadow: none;
+}
+
 [data-slot="tabs-list"] {
   border-color: transparent;
   border-radius: calc(var(--radius-md) + 2px); /* its 6px tabs sit 2px inside */

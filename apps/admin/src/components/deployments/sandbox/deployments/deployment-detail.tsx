@@ -394,6 +394,11 @@ export function DeploymentDetail({
             <Fact label="Port">
               <Mono>{release.port}</Mono>
             </Fact>
+            {!!release.variable_changes?.length && (
+              <Fact label="Changed variables">
+                <Mono>{release.variable_changes.join(', ')}</Mono>
+              </Fact>
+            )}
             {release.health_path && (
               <Fact label="Health check path">
                 <Mono>{release.health_path}</Mono>

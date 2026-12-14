@@ -21,14 +21,16 @@ import { getCloudBillingUrl, isCloudManaged } from '@/lib/cloud-mode'
 import { cloneInstallationId, privateRepoPlanName } from '@/lib/private-repo-plan'
 import { replayMask } from '@/lib/replay-privacy'
 import { cn } from '@/lib/utils'
-import type { AppAction, AppStatus, Release } from '@/server/sandbox-app'
+import type { AppStatus, Release } from '@/server/sandbox-app'
 import { isSandboxRunning } from '../lifecycle'
 import { useDetectedPorts } from '../ports-tab'
 import { useActiveInstance, useSandboxContext } from '../sandbox-context'
-import { commitTitle, isCurrent, refWords, releaseKind, repoName, shortSha } from './release-model'
+import { blockedReason, commitTitle, isCurrent, portProblem, refWords, releaseKind, repoName, shortSha } from './release-model'
 import { Check, Field, FIELD, FormFooter, Frame, META, Section } from './page-parts'
 import { Status } from './status'
-import { useDeployCapabilities, useDeployment, useDeploymentAction, useDeployments } from './use-deployments'
+import { useAppVariables } from './use-app-variables'
+import { useDeployCapabilities, useDeployment, useDeployments, useReleaseSubmit } from './use-deployments'
+import { ReloadVariables, VariableEditor } from './variable-editor'
 
 const { Input } = ui
 
@@ -39,16 +41,6 @@ const SOURCES: { id: SourceKind; title: string; line: string; icon: string }[] =
   { id: 'workspace', title: 'Workspace', line: 'Run a command from /workspace in this sandbox.', icon: 'lucide:terminal' },
   { id: 'port', title: 'Running port', line: 'Publish a server that is already listening.', icon: 'lucide:waypoints' },
 ]
-
-/** Why the deployment cannot be sent yet, in a sentence; empty when it can. */
-function portProblem(port: string, managed: boolean, app: AppStatus): string {
-  if (!port) return 'Choose a port.'
-  const n = Number(port)
-  if (!Number.isInteger(n) || n < 1024 || n > 65535) return 'Ports run from 1024 to 65535.'
-  if (n === 8080) return 'Port 8080 is reserved. Choose another.'
-  if (managed && app.published && n === app.port) return `Port ${n} is serving the current deployment. Choose an unused one.`
-  return ''
-}
 
 export function DeploymentNew({
   sandboxId,
@@ -72,8 +64,11 @@ export function DeploymentNew({
   // A deployment named in the address is read on its own: it may be far back in history.
   const named = useDeployment(sandboxId, wanted ?? '')
   const { instance, loading: instanceLoading } = useActiveInstance()
-  const canEdit = usePermissions().can('resource:edit')
+  const permissions = usePermissions()
 
+  if (capabilities.error && !capabilities.data) {
+    return <ListError title="Couldn't load deployment settings" error={capabilities.error} onRetry={capabilities.refetch} retrying={capabilities.isFetching} />
+  }
   if (capabilities.data && !capabilities.data.enabled) {
     return (
       <ListEmpty icon={Rocket} title="Deployments are not available here">
@@ -87,10 +82,10 @@ export function DeploymentNew({
   if (wanted && named.error && !named.release) {
     return <ListError title="Couldn't load that deployment" error={named.error} onRetry={named.refetch} retrying={named.isFetching} />
   }
-  if (!deployments.app || !capabilities.data || instanceLoading || (wanted && named.searching)) {
+  if (!deployments.app || !capabilities.data || instanceLoading || permissions.isLoading || (wanted && named.searching)) {
     return <SkelRows count={4} label="Loading" lines={1} meta flush className="es-rule-b" />
   }
-  if (!canEdit) {
+  if (!permissions.can('resource:edit')) {
     return (
       <ListEmpty icon={Lock} title="Your role can't deploy">
         Deploying needs a role that can edit resources. Ask an admin of this workspace.
@@ -112,14 +107,16 @@ export function DeploymentNew({
     app,
     running: !!instance && isSandboxRunning(instance),
     session: instance?.sessionId,
+    variablesEnabled: capabilities.data.variables,
+    servicesEnabled: capabilities.data.appServices,
     onDone,
     onCancel,
   }
-  if (rollbackId && named.release) return <RollbackForm {...common} release={named.release} />
+  if (rollbackId && named.release) return <RollbackForm key={sandboxId} {...common} release={named.release} />
   return (
     <DeployForm
       {...common}
-      key={fromId ?? 'new'}
+      key={`${sandboxId}/${fromId ?? 'new'}`}
       // Redeploy starts from the named deployment; a new one from what is live.
       seed={named.release ?? current}
       redeploy={!!fromId}
@@ -135,15 +132,10 @@ type FormCommon = {
   app: AppStatus
   running: boolean
   session: string | undefined
+  variablesEnabled: boolean
+  servicesEnabled: boolean
   onDone: (releaseId: string | undefined) => void
   onCancel: () => void
-}
-
-/** What keeps Deploy from being pressed that the form itself cannot fix; empty when nothing does. */
-function blockedReason(app: AppStatus, running: boolean): string {
-  if (!running) return 'Start the sandbox to deploy.'
-  if (app.pending_release) return 'A deployment is in progress. Wait for it to finish, or unpublish to cancel it.'
-  return ''
 }
 
 function DeployForm({
@@ -156,6 +148,8 @@ function DeployForm({
   current,
   managedReleases,
   privateRepos,
+  variablesEnabled,
+  servicesEnabled,
   onDone,
   onCancel,
 }: FormCommon & {
@@ -195,10 +189,13 @@ function DeployForm({
   const [confirmed, setConfirmed] = useState(false)
   const { instances } = useSandboxContext()
   const ports = useDetectedPorts(source === 'port' ? session : undefined)
-  const deploy = useDeploymentAction(sandboxId)
+  const deploy = useReleaseSubmit(sandboxId, onDone)
 
   const managed = source !== 'port'
   const git = source === 'git'
+  const showVariables = managed && variablesEnabled
+  const variables = useAppVariables(sandboxId, showVariables, servicesEnabled)
+  const conflict = showVariables && deploy.conflict
   // Dedicated sandboxes that can serve as replicas: not an agent's, not persistent, up or asleep.
   const peers = useMemo(
     () => instances.filter((item) => item.id !== sandboxId && !item.agentId && !item.persistent && ['running', 'sleeping'].includes(item.lifecycleState || item.status)),
@@ -208,13 +205,16 @@ function DeployForm({
   const pick = (next: SourceKind) => {
     setSource(next)
     setConfirmed(false)
-    deploy.reset()
+    if (!conflict) deploy.reset()
+    if (next === 'port') variables.setEditor(null)
   }
 
   const blocked = blockedReason(app, running)
   const problem =
     (git && !repo.trim() && 'Choose a repository.') ||
     (managed && !start.trim() && 'Give a start command.') ||
+    variables.problem ||
+    (conflict && 'Review the latest variables.') ||
     portProblem(port, managed, app) ||
     (!health.startsWith('/') && 'The health check path starts with /.') ||
     (!confirmed && 'Confirm that the address is public.') ||
@@ -223,32 +223,32 @@ function DeployForm({
   const submit = (event: { preventDefault: () => void }) => {
     event.preventDefault()
     if (blocked || problem) return
-    const action: AppAction = {
-      public: true,
+    const endpoint = {
+      public: true as const,
       port: Number(port),
       health_path: health.trim(),
       keep_running: managed || keep,
-      ...(managed
-        ? {
-            source: {
-              build: build.trim(),
-              start: start.trim(),
-              ...(git
-                ? {
-                    repo: repo.trim(),
-                    ref: ref.trim() || 'HEAD',
-                    ...(installationId > 0 ? { installation_id: installationId } : {}),
-                    pool,
-                    // Never more than there are machines: this sandbox and its replicas.
-                    minimum: Math.min(Math.max(1, Math.floor(Number(minimum)) || 1), pool.length + 1),
-                    rpm: Number(rpm) || 600,
-                  }
-                : {}),
-            },
-          }
-        : {}),
     }
-    deploy.mutate(action, { onSuccess: (data) => onDone(data.pending_release || data.active_release) })
+    if (!managed) return void deploy.submit(endpoint)
+    void deploy.submit({
+      ...endpoint,
+      variables: variables.patch,
+      source: {
+        build: build.trim(),
+        start: start.trim(),
+        ...(git
+          ? {
+              repo: repo.trim(),
+              ref: ref.trim() || 'HEAD',
+              ...(installationId > 0 ? { installation_id: installationId } : {}),
+              pool,
+              // Never more than there are machines: this sandbox and its replicas.
+              minimum: Math.min(Math.max(1, Math.floor(Number(minimum)) || 1), pool.length + 1),
+              rpm: Number(rpm) || 600,
+            }
+          : {}),
+      },
+    })
   }
 
   const busy = deploy.isPending
@@ -378,6 +378,8 @@ function DeployForm({
             </Section>
           )}
 
+          {showVariables && <VariableEditor form={variables} />}
+
           <Section title="Endpoint">
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label={managed ? 'Unused port' : 'HTTP port'}>
@@ -456,19 +458,24 @@ function DeployForm({
           error={deploy.error}
           onCancel={onCancel}
           note={blocked || (problem || (git && pool.length > 0 ? `Deploys to this sandbox and ${pool.length} ${pool.length === 1 ? 'replica' : 'replicas'}.` : 'Ready to deploy.'))}
-        />
+        >
+          {conflict && <ReloadVariables form={variables} onReload={() => { setConfirmed(false); deploy.reset() }} />}
+        </FormFooter>
       </Frame>
     </form>
   )
 }
 
 /** Roll back: the release's commit, commands and replicas are fixed; only the port is chosen. */
-function RollbackForm({ sandboxId, app, running, release, onDone, onCancel }: FormCommon & { release: Release }) {
+function RollbackForm({ sandboxId, app, running, release, variablesEnabled, servicesEnabled, onDone, onCancel }: FormCommon & { release: Release }) {
   const [port, setPort] = useState(release.port && release.port !== app.port ? String(release.port) : '')
   const [confirmed, setConfirmed] = useState(false)
-  const deploy = useDeploymentAction(sandboxId)
+  const deploy = useReleaseSubmit(sandboxId, onDone)
+  const variables = useAppVariables(sandboxId, variablesEnabled, servicesEnabled)
+  const conflict = variablesEnabled && deploy.conflict
   const blocked = blockedReason(app, running)
-  const problem = portProblem(port, true, app) || (!confirmed && 'Confirm that the address is public.') || ''
+  const problem = variables.problem || (conflict && 'Review the latest variables.') ||
+    portProblem(port, true, app) || (!confirmed && 'Confirm that the address is public.') || ''
   const title = commitTitle(release)
   return (
     <form
@@ -477,7 +484,12 @@ function RollbackForm({ sandboxId, app, running, release, onDone, onCancel }: Fo
       onSubmit={(event) => {
         event.preventDefault()
         if (blocked || problem) return
-        deploy.mutate({ rollback: release.id, public: true, port: Number(port) }, { onSuccess: (data) => onDone(data.pending_release || data.active_release) })
+        void deploy.submit({
+          rollback: release.id,
+          public: true,
+          port: Number(port),
+          variables: variables.patch && { version: variables.patch.version },
+        })
       }}
     >
       <Frame title="Roll back" sub="Rebuild an earlier release from its pinned commit, with the commands and replicas it had. The current release keeps serving until this one is ready.">
@@ -498,6 +510,7 @@ function RollbackForm({ sandboxId, app, running, release, onDone, onCancel }: Fo
               )}
             </p>
           </Section>
+          {variablesEnabled && <VariableEditor form={variables} readOnly />}
           <Section title="Endpoint">
             <Field label="Unused port" className="max-w-56" hint="The rebuilt release starts beside the current one, so it needs a port of its own.">
               <Input type="number" inputMode="numeric" min={1024} max={65535} value={port} onChange={(event) => setPort(event.target.value)} placeholder={app.port === 3000 ? '3001' : '3000'} className={cn(FIELD, 'font-mono tabular-nums')} />
@@ -507,7 +520,9 @@ function RollbackForm({ sandboxId, app, running, release, onDone, onCancel }: Fo
             Anyone with the URL can reach this app. <span className={META}>Running compute is billed.</span>
           </Check>
         </fieldset>
-        <FormFooter label="Roll back" busyLabel="Rolling back" icon="lucide:undo-2" busy={deploy.isPending} disabled={!!blocked || !!problem} error={deploy.error} onCancel={onCancel} note={blocked || (problem || `Rebuilds ${shortSha(release)}.`)} />
+        <FormFooter label="Roll back" busyLabel="Rolling back" icon="lucide:undo-2" busy={deploy.isPending} disabled={!!blocked || !!problem} error={deploy.error} onCancel={onCancel} note={blocked || (problem || `Rebuilds ${shortSha(release)}.`)}>
+          {conflict && <ReloadVariables form={variables} onReload={() => { setConfirmed(false); deploy.reset() }} />}
+        </FormFooter>
       </Frame>
     </form>
   )

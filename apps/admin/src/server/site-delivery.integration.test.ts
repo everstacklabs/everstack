@@ -14,6 +14,8 @@ it.skipIf(!origin)(
       expect(getApiBaseUrl()).toBe(origin)
       const { uploadSite, inventory } = await import('./site-upload')
       const {
+        getHostingCapabilities,
+        listAllSites,
         listSiteVersions,
         restoreSiteVersion,
         getSite,
@@ -34,7 +36,19 @@ it.skipIf(!origin)(
           () => {},
           new AbortController().signal,
         )
+      await expect(getHostingCapabilities()).resolves.toMatchObject({
+        hostingEnabled: true,
+        baseDomain: 'example.test',
+      })
       expect((await deploy('first build', true)).version).toBe(1)
+      const sites = await listAllSites()
+      expect(sites.find((site) => site.slug === slug)).toMatchObject({
+        status: 'active',
+        currentVersion: 1,
+        fileCount: 2,
+      })
+      // The fixture also seeds a deleted site and another tenant's site.
+      expect(sites.map((site) => site.slug).sort()).toEqual([slug, 'x-one', 'x-two'])
       await expect(deploy('duplicate', true)).rejects.toThrow(/already in use/)
       expect((await deploy('second build', false)).version).toBe(2)
       expect(

@@ -69,5 +69,6 @@ func (s *Server) GetHostingCapabilities(
 		AnonymousPublishingEnabled: s.cfg.AllowAnonymous,
 		EdgeEnforcementConfigured:  s.edgeConfigured,
 		BaseDomain:                 baseDomain,
+		HostLabelSuffix:            s.cfg.HostLabelSuffix,
 	}), nil
 }

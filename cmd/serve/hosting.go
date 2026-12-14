@@ -19,6 +19,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -33,45 +34,68 @@ import (
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/enterprise"
 	hostinglib "github.com/everstacklabs/everstack/internal/hosting"
+	hostingedge "github.com/everstacklabs/everstack/internal/hosting/edge"
 	hostingmoderation "github.com/everstacklabs/everstack/internal/hosting/moderation"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/storage"
 	s3pkg "github.com/everstacklabs/everstack/internal/storage/s3"
 )
 
 // buildHostingServer constructs the evs.run hosting control plane and reports
-// whether hosting is actually enabled (EVS_HOSTING_R2_* configured). It is
+// whether the configured Worker or S3 backend is available. It is
 // built before the inbound MCP provider so publish_site/list_sites can be
 // exposed there. When disabled it still returns a server that registers but
 // answers Unavailable, so self-hosted deployments are unaffected.
 func buildHostingServer(ctx context.Context, initRes *database.InitResult, embeddedDefaults *EmbeddedDefaults) (*hostingsvc.Server, bool) {
 	hostingCfg := hostingsvc.Config{
-		Bucket:         os.Getenv("EVS_HOSTING_R2_BUCKET"),
-		BaseDomain:     os.Getenv("EVS_HOSTING_BASE_DOMAIN"),
-		ClaimBaseURL:   os.Getenv("EVS_HOSTING_CLAIM_BASE_URL"),
-		AllowAnonymous: os.Getenv("EVS_HOSTING_ALLOW_ANONYMOUS") == "true",
-		ProxyToken:     os.Getenv("EVS_HOSTING_PROXY_TOKEN"),
+		RequireMemberPermissions: enterprise.ManagedGateway(),
+		Bucket:                   os.Getenv("EVS_HOSTING_R2_BUCKET"),
+		BaseDomain:               os.Getenv("EVS_HOSTING_BASE_DOMAIN"),
+		HostLabelSuffix:          os.Getenv("EVS_HOSTING_HOST_LABEL_SUFFIX"),
+		ReservedHostLabelSuffix:  os.Getenv("EVS_HOSTING_RESERVED_HOST_LABEL_SUFFIX"),
+		ClaimBaseURL:             os.Getenv("EVS_HOSTING_CLAIM_BASE_URL"),
+		AllowAnonymous:           os.Getenv("EVS_HOSTING_ALLOW_ANONYMOUS") == "true",
+		ProxyToken:               os.Getenv("EVS_HOSTING_PROXY_TOKEN"),
 	}
 	var hostingDB *sqlx.DB
 	if initRes != nil && initRes.Primary != nil {
 		hostingDB = initRes.Primary.RW
 	}
 	endpoint := os.Getenv("EVS_HOSTING_R2_ENDPOINT")
-	if endpoint == "" || hostingCfg.Bucket == "" || hostingDB == nil {
+	origin := os.Getenv("EVS_HOSTING_WORKER_ORIGIN")
+	seed := os.Getenv("EVS_HOSTING_WORKER_SIGNING_SEED")
+	if (endpoint == "" && origin == "") || hostingCfg.Bucket == "" || hostingDB == nil {
 		return hostingsvc.CreateServerWithDeps(ctx, nil, nil, hostingCfg), false
 	}
-
-	hostingStore, err := s3pkg.New(ctx, s3pkg.Config{
-		Endpoint:          endpoint,
-		CreateOnlyUploads: true,
-		Region:            os.Getenv("EVS_HOSTING_R2_REGION"), // "auto" for R2
-		Bucket:            hostingCfg.Bucket,
-		AccessKeyID:       os.Getenv("EVS_HOSTING_R2_ACCESS_KEY"),
-		SecretAccessKey:   os.Getenv("EVS_HOSTING_R2_SECRET_KEY"),
-		// Path-style addressing for local MinIO (and any S3 endpoint
-		// without wildcard-subdomain buckets). R2 works either way.
-		ForcePathStyle: os.Getenv("EVS_HOSTING_R2_FORCE_PATH_STYLE") == "true",
-	})
+	// A partial Worker configuration must never fall through to another
+	// deployment's storage or credentials.
+	suffix := regexp.MustCompile(`^(-[a-z0-9]{1,20})?$`)
+	if !suffix.MatchString(hostingCfg.HostLabelSuffix) || !suffix.MatchString(hostingCfg.ReservedHostLabelSuffix) ||
+		(hostingCfg.HostLabelSuffix != "" && hostingCfg.ReservedHostLabelSuffix != "") ||
+		(origin != "" && endpoint != "") || (origin == "") != (seed == "") {
+		logger.Warn("hosting: inconsistent storage or hostname configuration")
+		return hostingsvc.CreateServerWithDeps(ctx, nil, nil, hostingCfg), false
+	}
+	var hostingStore storage.ObjectStore
+	var worker *hostingedge.Store
+	var err error
+	if origin != "" {
+		worker, err = hostingedge.New(origin, hostingCfg.Bucket, seed)
+		hostingStore = worker
+	} else {
+		hostingStore, err = s3pkg.New(ctx, s3pkg.Config{
+			Endpoint:          endpoint,
+			CreateOnlyUploads: true,
+			Region:            os.Getenv("EVS_HOSTING_R2_REGION"), // "auto" for R2
+			Bucket:            hostingCfg.Bucket,
+			AccessKeyID:       os.Getenv("EVS_HOSTING_R2_ACCESS_KEY"),
+			SecretAccessKey:   os.Getenv("EVS_HOSTING_R2_SECRET_KEY"),
+			// Path-style addressing for local MinIO (and any S3 endpoint
+			// without wildcard-subdomain buckets). R2 works either way.
+			ForcePathStyle: os.Getenv("EVS_HOSTING_R2_FORCE_PATH_STYLE") == "true",
+		})
+	}
 	if err != nil {
 		logger.WithError(err).Warn("hosting: failed to construct R2 client; hosting disabled")
 		return hostingsvc.CreateServerWithDeps(ctx, nil, nil, hostingCfg), false
@@ -83,7 +107,7 @@ func buildHostingServer(ctx context.Context, initRes *database.InitResult, embed
 		baseDomain = "evs.run"
 	}
 	if zoneID, apiToken := os.Getenv("EVS_HOSTING_CF_ZONE_ID"), os.Getenv("EVS_HOSTING_CF_API_TOKEN"); zoneID != "" && apiToken != "" {
-		hostingServer.SetPurger(&hostinglib.CloudflarePurger{ZoneID: zoneID, APIToken: apiToken, BaseDomain: baseDomain})
+		hostingServer.SetPurger(&hostinglib.CloudflarePurger{ZoneID: zoneID, APIToken: apiToken, BaseDomain: baseDomain, HostLabelSuffix: hostingCfg.HostLabelSuffix})
 	}
 
 	moderationStore := hostingmoderation.NewPostgresStore(hostingDB)
@@ -91,6 +115,19 @@ func buildHostingServer(ctx context.Context, initRes *database.InitResult, embed
 		Reason: "Cloudflare KV enforcement is not configured",
 	})
 	edgeConfigured := false
+	if worker != nil {
+		accelerator, edgeConfigured = worker, true
+	} else if accountID, namespaceID, apiToken := os.Getenv("EVS_HOSTING_CF_ACCOUNT_ID"), os.Getenv("EVS_HOSTING_CF_KV_NAMESPACE_ID"), os.Getenv("EVS_HOSTING_CF_KV_API_TOKEN"); accountID != "" && namespaceID != "" && apiToken != "" {
+		cloudflareEdge, err := hostingmoderation.NewCloudflareKVEnforcer(hostingmoderation.CloudflareKVConfig{
+			AccountID: accountID, NamespaceID: namespaceID, APIToken: apiToken,
+		})
+		if err != nil {
+			logger.WithError(err).Warn("hosting: invalid Cloudflare KV moderation configuration")
+		} else {
+			accelerator = cloudflareEdge
+			edgeConfigured = true
+		}
+	}
 	edgeEnforcer := hostingmoderation.CoordinatedEdgeEnforcer{
 		Authoritative: hostingServer.ModerationManifestEnforcer(),
 		Accelerator:   accelerator,

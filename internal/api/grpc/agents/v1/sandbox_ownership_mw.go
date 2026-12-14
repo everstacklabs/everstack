@@ -91,11 +91,10 @@ func (s *Server) RequireSandboxOwnership(next http.Handler) http.Handler {
 			r = mux.SetURLVars(r, vars)
 		}
 		// Handlers reach the guest by session id. Refuse if that session id
-		// maps, in this process, to a sandbox of a different tenant than the
-		// one just checked, so the check and the use cannot diverge.
+		// maps to a different machine, even if both belong to this tenant.
 		if !s.sandboxSessionMatchesTenant(inst) {
 			logger.WithFields("sandbox_id", inst.ID, "tenant_id", tenantID).
-				Warn("RequireSandboxOwnership: session id maps to another tenant's sandbox; refusing")
+				Warn("RequireSandboxOwnership: session no longer matches the checked sandbox")
 			writeJSONError(w, http.StatusNotFound, "sandbox not found")
 			return
 		}
@@ -109,7 +108,7 @@ func (s *Server) RequireSandboxOwnership(next http.Handler) http.Handler {
 }
 
 // sandboxSessionMatchesTenant reports whether the session id of a checked
-// sandbox still leads to a sandbox of the same tenant. Session ids can be
+// sandbox still leads to the checked machine in the same tenant. Session IDs can be
 // chosen by the caller at create time, and most guest operations are keyed by
 // session id, so an ownership check on the sandbox id is only meaningful if
 // its session id does not resolve to someone else's sandbox.
@@ -120,6 +119,9 @@ func (s *Server) sandboxSessionMatchesTenant(inst *sandbox.Instance) bool {
 	other, ok := s.sandboxMgr.GetInstance(inst.Config.SessionID)
 	if !ok || other == nil {
 		return true
+	}
+	if other.ID != inst.ID {
+		return false
 	}
 	// An instance rehydrated after a restart can be in memory before its
 	// tenant has been backfilled. An empty tenant is no evidence of another
@@ -194,13 +196,9 @@ func (s *Server) ownedSandboxHTTP(w http.ResponseWriter, r *http.Request, sandbo
 		writeJSONError(w, http.StatusNotFound, "sandbox not found")
 		return nil, false
 	}
-	scope := sandbox.TenantInstanceScope{TenantID: tenantID}
-	if inst, found := s.sandboxMgr.GetBySandboxIDOrNameInScope(sandboxID, scope); found && inst != nil {
-		return inst, true
-	}
 	dbCtx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
-	if inst, err := s.sandboxMgr.LookupInstanceByIDFromDBInScope(dbCtx, sandboxID, scope); err == nil && inst != nil {
+	if inst := s.resolveSandboxByScope(dbCtx, sandboxID, sandbox.TenantInstanceScope{TenantID: tenantID}); inst != nil && s.sandboxMgr.CanAccessMachine(dbCtx, tenantID, inst.ID) {
 		return inst, true
 	}
 	writeJSONError(w, http.StatusNotFound, "sandbox not found")
@@ -246,6 +244,14 @@ func (s *Server) RequireVerifiedTenant(next http.Handler) http.Handler {
 // back to {session_id}. Returns false if no matching sandbox is owned by the
 // tenant.
 func (s *Server) resolveOwnedSandbox(ctx context.Context, vars map[string]string, tenantID string) (*sandbox.Instance, bool) {
+	inst, ok := s.lookupOwnedSandbox(ctx, vars, tenantID)
+	if !ok || inst == nil || !s.sandboxMgr.CanAccessMachine(ctx, tenantID, inst.ID) {
+		return nil, false
+	}
+	return inst, true
+}
+
+func (s *Server) lookupOwnedSandbox(ctx context.Context, vars map[string]string, tenantID string) (*sandbox.Instance, bool) {
 	dbCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 
@@ -322,6 +328,9 @@ func (s *Server) jobSandboxID(ctx context.Context, sessionID, requested, tenantI
 	}
 	if err != nil {
 		return "", connect.NewError(connect.CodeInternal, errors.New("could not look up the session's sandbox"))
+	}
+	if !s.sandboxMgr.CanAccessMachine(ctx, tenantID, id) || !s.sandboxMgr.AutomationAllowed(ctx, id) {
+		return "", connect.NewError(connect.CodeNotFound, errSandboxIDUnavailable)
 	}
 	if requested != "" && requested != id {
 		return "", connect.NewError(connect.CodeInvalidArgument, errSandboxIDUnavailable)

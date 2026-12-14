@@ -476,9 +476,9 @@ export function ToolbarSearch({
     <div
       data-tab-search
       className={cn(
-        'group flex h-7 w-56 min-w-0 items-center gap-2 rounded-md pr-0.5 pl-2 text-brand-main-450 transition-colors focus-within:bg-[var(--es-hover)] hover:bg-[var(--es-hover)]',
+        'group flex h-7 w-56 min-w-0 items-center gap-2 rounded-md pr-0.5 pl-2 text-brand-main-450 transition-colors',
         compact &&
-          'relative w-44 bg-[var(--es-hover)] text-brand-main-300 focus-within:ring-2 focus-within:ring-[var(--es-focus)] max-xl:w-7 max-xl:focus-within:w-28 max-xl:has-[button]:w-28',
+          'relative w-44 text-brand-main-300 focus-within:ring-2 focus-within:ring-[var(--es-focus)] max-xl:w-7 max-xl:focus-within:w-28 max-xl:has-[button]:w-28',
         className,
       )}
     >

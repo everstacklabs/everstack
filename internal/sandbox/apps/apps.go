@@ -18,7 +18,9 @@ import (
 
 	"github.com/everstacklabs/everstack/internal/github"
 	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/everstacklabs/everstack/internal/sandbox/appservices"
 	"github.com/everstacklabs/everstack/internal/sandbox/previewurl"
+	"github.com/everstacklabs/everstack/internal/services/encryption"
 )
 
 var (
@@ -33,13 +35,17 @@ var (
 type Service struct {
 	// CanaryTenant limits both public routing and background work to one instance.
 	// Empty means the operator explicitly enabled hosting for all tenants.
-	CanaryTenant string
-	DB           *sqlx.DB
-	Dialer       sandbox.PortDialer
-	Domain       previewurl.Config
-	Runtime      Runtime
-	DNS          DNSResolver
-	GitHub       interface {
+	CanaryTenant   string
+	DB             *sqlx.DB
+	Cipher         *encryption.CredentialCipher
+	Transport      sandbox.ReleaseTransport
+	Databases      *appservices.Manager
+	AllowVariables func(context.Context, string) bool
+	Dialer         sandbox.PortDialer
+	Domain         previewurl.Config
+	Runtime        Runtime
+	DNS            DNSResolver
+	GitHub         interface {
 		OpenGitHubRepository(context.Context, string, string, int64) (*github.RepositoryAccess, error)
 	}
 	// History records running app output to the sandbox log history. Nil leaves app logs off.
@@ -47,14 +53,17 @@ type Service struct {
 }
 
 type Request struct {
-	CreatedBy   string  `json:"-"`
-	Source      *Source `json:"source,omitempty"`
-	Rollback    string  `json:"rollback,omitempty"`
-	Domain      *string `json:"domain,omitempty"`
-	Public      bool    `json:"public"`
-	Port        int     `json:"port"`
-	HealthPath  string  `json:"health_path"`
-	KeepRunning bool    `json:"keep_running"`
+	expectedActive string
+	Variables      *VariablePatch `json:"variables,omitempty"`
+	Redeploy       string         `json:"redeploy,omitempty"`
+	CreatedBy      string         `json:"-"`
+	Source         *Source        `json:"source,omitempty"`
+	Rollback       string         `json:"rollback,omitempty"`
+	Domain         *string        `json:"domain,omitempty"`
+	Public         bool           `json:"public"`
+	Port           int            `json:"port"`
+	HealthPath     string         `json:"health_path"`
+	KeepRunning    bool           `json:"keep_running"`
 }
 
 type Deployment struct {
@@ -148,7 +157,21 @@ func (s *Service) deploymentStatus(ctx context.Context, tenant, id string) (Depl
 }
 
 func (s *Service) Unpublish(ctx context.Context, tenant, id string) error {
-	_, err := s.DB.ExecContext(ctx, `WITH cleared AS (
+	tx, err := s.DB.BeginTxx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var label string
+	err = tx.GetContext(ctx, &label, `SELECT a.label FROM sandbox_apps a JOIN sandbox_instances s ON `+sameApp+`
+ WHERE a.sandbox_id=$1 AND a.tenant_id=$2 FOR UPDATE OF a`, id, tenant)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `WITH cleared AS (
  UPDATE sandbox_apps a SET published=false,keep_running=false,active_release=NULL,pending_release=NULL,port_release=NULL,lease=NULL,lease_until=NULL,
  custom_domain=NULL, verified_until=NULL,
  revision=revision+1,updated_at=now() FROM sandbox_instances s
@@ -158,10 +181,38 @@ func (s *Service) Unpublish(ctx context.Context, tenant, id string) error {
  WHERE app_label IN (SELECT label FROM cleared)
  AND state IN ('live','queued','building') RETURNING id)
  DELETE FROM sandbox_app_targets WHERE release_id IN (SELECT id FROM retired)`, id, tenant)
-	return err
+	if err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `DELETE FROM sandbox_app_link_targets WHERE tenant_id=$1 AND app_label=$2`, tenant, label); err != nil {
+		return err
+	}
+	if err = pruneEnvironments(ctx, tx, tenant, label); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	// Route and database grants are gone even when a guest is unreachable.
+	// Only release units with environment files need additional cleanup.
+	cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+	defer stop()
+	s.reapUnits(cleanup, label, "")
+	return nil
 }
 
 func (s *Service) Deploy(ctx context.Context, tenant, id string, req Request) (Deployment, error) {
+	if req.Redeploy != "" {
+		return s.redeploy(ctx, tenant, id, req)
+	}
+	if req.Variables != nil {
+		if req.Domain != nil || (req.Source == nil && req.Rollback == "") {
+			return Deployment{}, ErrVariables
+		}
+		if err := req.Variables.validate(); err != nil {
+			return Deployment{}, err
+		}
+	}
 	if req.Domain != nil {
 		return s.setDomain(ctx, tenant, id, *req.Domain)
 	}
@@ -224,7 +275,7 @@ func (s *Service) Deploy(ctx context.Context, tenant, id string, req Request) (D
 	}
 	d.URL = previewurl.SubdomainURL(s.Domain, d.Label)
 	if req.Source != nil {
-		return s.queue(ctx, tenant, id, incarnation, d, *req.Source, req.CreatedBy)
+		return s.queue(ctx, tenant, id, incarnation, d, req)
 	}
 	return s.publishRunningPort(ctx, tenant, id, incarnation, run, d, req.CreatedBy)
 }

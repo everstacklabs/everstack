@@ -148,10 +148,11 @@ function ModelControl({
         align="start"
         className="w-[min(360px,90vw)] p-1.5 text-xs"
       >
-        <label className="flex items-center gap-2 border-b border-brand-main-600 px-2 py-2">
+        <label data-search-field className="flex items-center gap-2 rounded-md px-2 py-2">
           <Search className="size-4 text-brand-main-200" />
           <input
             className="w-full bg-transparent outline-none"
+            aria-label="Search or enter a model ID"
             placeholder="Search or enter a model ID"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
