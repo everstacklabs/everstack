@@ -220,9 +220,15 @@ message GetUsageResponse {
   // by the browser serving plane before this cumulative meter is reported.
   int64 browser_runtime_seconds = 14;
   int64 browser_runtime_cost_micros = 15;
+  // Lifetime signup grant and the settled usage allocated to it. Wallet
+  // purchases, outstanding holds and unused expired credit are excluded.
   int64 sandbox_starter_credit_micros = 16;
   int64 sandbox_starter_credit_used_micros = 17;
+  // Legacy name. Spendable balance of the entire wallet, including purchases
+  // and subtracting outstanding holds. This number can be negative.
   int64 sandbox_starter_credit_remaining_micros = 18;
+  // Admission uses the plan's available pools, a positive wallet balance,
+  // an Enterprise contract or an explicit internal exemption.
   bool sandbox_compute_allowed = 19;
   bool sandbox_billing_active = 20;
   // Names of the top-level usage fields above that nothing reports for this
