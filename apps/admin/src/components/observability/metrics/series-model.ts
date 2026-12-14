@@ -2,12 +2,12 @@
  * Turns GetMetricsTimeSeries responses into chart-ready lines laid on the full
  * bucket list of the window the response was computed for.
  */
-import { bucketStarts, fillSeries, granularityMs } from './buckets'
+import { bucketStarts, fillSeries, granularityMs, type ProtoBucket } from './buckets'
 import type { MetricPoint } from './format'
 
 type ProtoSeries = {
   metricName: string
-  buckets: Array<{ timestamp?: { seconds?: bigint | number; nanos?: number }; value: number }>
+  buckets: ProtoBucket[]
 }
 
 export type SeriesResponseLike = {
@@ -80,7 +80,7 @@ export function seriesModel(
       lines.push({
         key: s.metricName,
         previous: true,
-        points: filled.map((p) => ({ timestamp: p.timestamp + len, value: p.value })),
+        points: filled.map((p) => ({ ...p, timestamp: p.timestamp + len })),
         originalTimestamps: filled.map((p) => p.timestamp),
       })
     }
@@ -91,6 +91,6 @@ export function seriesModel(
 /** True when there is nothing to draw: no values, or only zeros of a count. */
 export function isEmptyModel(lines: readonly ChartLine[], zeroFilled: boolean): boolean {
   return lines.every((l) =>
-    l.points.every((p) => p.value === null || (zeroFilled && p.value === 0)),
+    l.points.every((p) => p.value === null || (!p.priceStatus && zeroFilled && p.value === 0)),
   )
 }

@@ -146,7 +146,7 @@ export const METRICS: Record<MetricId, MetricDef> = {
     unit: 'usd',
     lowerIsBetter: true,
     additive: true,
-    definition: `Known model cost estimates in USD. Missing prices are excluded from the subtotal. ${REQ}`,
+    definition: `Known model cost estimates in USD. Missing prices are excluded from the subtotal. Model and provider groups include the cost of earlier attempts on requests they served. ${REQ}`,
   },
   cost_per_request: {
     label: 'Cost per request',

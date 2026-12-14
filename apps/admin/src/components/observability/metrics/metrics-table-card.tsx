@@ -4,12 +4,12 @@ import { cn } from '@everstack/utils/functions/cn'
 import { ProviderDisplay } from '../../providers/provider-icon'
 import { METRICS, type MetricId } from './catalog'
 import { DELTA_TONE_TEXT_CLASS } from './delta'
-import { cellDelta, formatCell, type TableSort } from './table-model'
+import { cellDelta, formatCell, type PriceComparison, type TableSort } from './table-model'
 import { WidgetEmpty, WidgetError, WidgetSkeleton, WidgetTitle, type WidgetState } from './time-chart'
 
 const { Card, CardContent, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Tooltip } = ui
 
-export type TableRowData = {
+export type TableRowData = PriceComparison & {
   key: string
   values: Record<string, number>
   previousValues: Record<string, number>
@@ -156,8 +156,8 @@ export function MetricsTableCard({
                         </div>
                       </TableCell>
                       {metrics.map((m) => {
-                        const text = formatCell(row.values, m)
-                        const delta = compare && text ? cellDelta(row.values, row.previousValues, m) : null
+                        const text = formatCell(row.values, m, row.costCoverage)
+                        const delta = compare && text ? cellDelta(row.values, row.previousValues, m, row) : null
                         return (
                           <TableCell key={m} className="px-2 py-1.5 text-right align-middle">
                             <div className="whitespace-nowrap font-mono tabular-nums text-white light:text-brand-main-50">

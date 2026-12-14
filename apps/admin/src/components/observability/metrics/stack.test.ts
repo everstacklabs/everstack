@@ -95,6 +95,22 @@ describe('buildTimeChartOption', () => {
     expect(html).toContain('>15<')
   })
 
+  it('marks a partial estimate and keeps missing model prices out of stacked bands', () => {
+    const costs = lines([[1, 0, 1], [0.2, 0.3, 0.4]])
+    costs[0]!.points[0]!.priceStatus = 'partial'
+    costs[0]!.points[1]!.value = null
+    costs[0]!.points[1]!.priceStatus = 'unpriced'
+    const option = buildTimeChartOption({ lines: costs, axis, unit: 'usd', stacked: true })
+    const series = option.series as Series[]
+    const main = series.find((s) => s.id === 'line:Series 0')!.data as Datum[]
+    expect(main.map((d) => d.value[1])).toEqual([1, null, 1])
+    const html = (option.tooltip as { formatter: (p: unknown) => string }).formatter([
+      { seriesName: 'Series 0', seriesId: 'line:Series 0', axisValue: START, data: main[0], value: main[0]!.value },
+    ])
+    expect(html).toContain('$1.00 (partial)')
+    expect(html).toContain('Known subtotal')
+  })
+
   it('leaves unstacked lines at their own values', () => {
     const option = buildTimeChartOption({ lines: lines([[10, 10, 10], [5, 5, 5]]), axis, unit: 'count' })
     const series = option.series as Series[]
