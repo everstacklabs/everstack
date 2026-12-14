@@ -1677,24 +1677,13 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 	if old, ok := m.instances[sessionID]; ok {
 		delete(m.instances, sessionID)
 		delete(m.instancesBySandbox, old.ID)
-		if wasBillable {
-			m.captureNetworkBytes(ctx, old)
-		}
 		cleanCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		destroyErr := m.destroyBackendAndConfirmGone(cleanCtx, old.ID)
+		destroyErr := m.destroyDirectCompute(cleanCtx, old, "reconfigured", "manual")
 		cancel()
 		if destroyErr != nil {
-			m.markDestroyed(old.ID, destroyErr)
 			m.mu.Unlock()
-			return nil, fmt.Errorf("failed to destroy old sandbox before recreate: %w", destroyErr)
+			return nil, fmt.Errorf("failed to release old sandbox before recreate: %w", destroyErr)
 		}
-		stoppedAt := time.Now().UTC()
-		if wasBillable {
-			if !m.recordUsageForInstance(ctx, old, EventDestroyed, "reconfigured", stoppedAt) {
-				m.mu.Unlock()
-			}
-		}
-		m.markDestroyed(old.ID, nil)
 	}
 
 	// Check global sandbox limit
@@ -2135,8 +2124,7 @@ func (m *SandboxManager) EnsureRepoReady(ctx context.Context, sessionID string) 
 	inst.LifecycleState = LifecycleRepoProvisioning
 	m.mu.Unlock()
 
-	m.captureNetworkBytes(ctx, &oldInst)
-	if destroyErr := m.destroyBackendAndConfirmGone(ctx, oldInst.ID); destroyErr != nil {
+	if destroyErr := m.destroyDirectCompute(ctx, &oldInst, "reprovisioned", ""); destroyErr != nil {
 		m.mu.Lock()
 		inst.LifecycleState = LifecycleFailed
 		m.mu.Unlock()
@@ -2504,57 +2492,7 @@ func (m *SandboxManager) SearchFiles(ctx context.Context, sessionID, rootPath, q
 // For persistent troopers, this stops (sleeps) the sandbox instead of destroying it.
 // Use TerminateSandbox to force-destroy a persistent trooper.
 func (m *SandboxManager) Destroy(ctx context.Context, sessionID string) error {
-	m.mu.Lock()
-	inst, ok := m.instances[sessionID]
-	if !ok {
-		m.mu.Unlock()
-		return nil // No sandbox to destroy
-	}
-
-	// For persistent troopers, stop (sleep) instead of destroying.
-	// The trooper stays in m.troopers for future sessions.
-	if inst.Persistent {
-		delete(m.instances, sessionID)
-		m.mu.Unlock()
-		return m.StopSandbox(ctx, inst.ID)
-	}
-
-	delete(m.instances, sessionID)
-	delete(m.instancesBySandbox, inst.ID)
-	m.mu.Unlock()
-
-	m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventDestroyStart, "Destroying sandbox", map[string]interface{}{"reason": "manual"}, nil, "")
-
-	logger.WithFields("session_id", sessionID, "sandbox_id", inst.ID).
-		Info("sandbox_manager: destroying sandbox")
-
-	if shouldMeter {
-		m.captureNetworkBytes(ctx, inst)
-	}
-
-	err := m.destroyBackendAndConfirmGone(ctx, inst.ID)
-	meteredAt := time.Now()
-
-	if shouldMeter && err == nil {
-		if !m.recordUsageForInstance(ctx, inst, EventDestroyed, "manual", meteredAt) {
-			m.markDestroyedWithReason(inst.ID, meterErr, "manual")
-			return meterErr
-		}
-		inst.BillingEndedAt = time.Time{}
-	}
-
-	m.markDestroyed(inst.ID, err)
-	m.registryDelete(ctx, inst.ID)
-	m.closeAllPortMappings(inst.ID)
-	m.disableCronsWebhooks(inst.ID)
-
-	errStr := ""
-	if err != nil {
-		errStr = err.Error()
-	}
-	m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventDestroyed, "Sandbox destroyed", map[string]interface{}{"reason": "manual"}, nil, errStr)
-
-	return err
+	return m.DestroyWithReason(ctx, sessionID, "manual")
 }
 
 // DestroyBySessionPrefix tears down every sandbox whose session/name starts
@@ -2616,23 +2554,12 @@ func (m *SandboxManager) DestroyBySessionPrefix(ctx context.Context, prefix stri
 
 		m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventDestroyStart, "Destroying sandbox", map[string]interface{}{"reason": "prefix_cleanup"}, nil, "")
 
-		if shouldMeter {
-			m.captureNetworkBytes(ctx, inst)
+		destroyErr := m.destroyDirectCompute(ctx, inst, "prefix_cleanup", "manual")
+		if destroyErr == nil {
+			m.registryDelete(ctx, inst.ID)
+			m.closeAllPortMappings(inst.ID)
+			m.disableCronsWebhooks(inst.ID)
 		}
-
-		destroyErr := m.destroyBackendAndConfirmGone(ctx, inst.ID)
-		meteredAt := time.Now()
-		if shouldMeter && destroyErr == nil {
-			if !m.recordUsageForInstance(ctx, inst, EventDestroyed, "prefix_cleanup", meteredAt) {
-				continue
-			}
-			inst.BillingEndedAt = time.Time{}
-		}
-
-		m.markDestroyed(inst.ID, destroyErr)
-		m.registryDelete(ctx, inst.ID)
-		m.closeAllPortMappings(inst.ID)
-		m.disableCronsWebhooks(inst.ID)
 
 		errStr := ""
 		if destroyErr != nil {
@@ -2739,29 +2666,7 @@ func (m *SandboxManager) DestroyAll(ctx context.Context) error {
 // for the graceful-shutdown paths that intentionally bypass the reconciler.
 // The billing window closes only once the backend confirms compute is gone.
 func (m *SandboxManager) destroyAndMeterForShutdown(ctx context.Context, inst *Instance, reason string) error {
-	if inst == nil {
-		return nil
-	}
-	if wasBillable {
-		m.captureNetworkBytes(ctx, inst)
-	}
-	destroyErr := m.backend.Destroy(ctx, inst.ID)
-	if destroyErr != nil {
-		if !m.backendConfirmsAbsent(ctx, inst.ID) {
-			m.markDestroyedWithReason(inst.ID, destroyErr, "system")
-			return destroyErr
-		}
-		logger.WithFields("sandbox_id", inst.ID, "error", destroyErr.Error()).
-			Debug("sandbox_manager: shutdown destroy errored but compute is already absent")
-	}
-	endedAt := time.Now().UTC()
-	if wasBillable {
-		if !m.recordUsageForInstance(ctx, inst, EventDestroyed, reason, endedAt) {
-		}
-		inst.BillingEndedAt = time.Time{}
-	}
-	m.markDestroyedWithReason(inst.ID, nil, "system")
-	return nil
+	return m.destroyDirectCompute(ctx, inst, reason, "system")
 }
 
 // A timeout, missing route or guest socket error cannot prove that a
@@ -2781,10 +2686,13 @@ func (m *SandboxManager) backendConfirmsAbsent(ctx context.Context, id string) b
 				return false
 			}
 		}
-		if owner == "" {
-			if inst := m.findInstanceBySandboxID(id); inst != nil {
+		if owner == "" && m.mu.TryRLock() {
+			// Reconfiguration may already own the routing lock. A missing
+			// owner is inconclusive, and must never block billing recovery.
+			if inst := m.instancesBySandbox[id]; inst != nil {
 				owner, node = inst.AgentTarget, inst.RunnerNode
 			}
+			m.mu.RUnlock()
 		}
 		return owner != "" && remote.RemoteSandboxMissing(ctx, id, owner, node)
 	}
@@ -3418,18 +3326,11 @@ func (m *SandboxManager) TriggerRecoverySweep() {
 // an open compute billing window. Used during startup reconciliation to clean
 // up stopped/orphaned sandboxes before re-provisioning.
 func (m *SandboxManager) BackendDestroy(ctx context.Context, sandboxID string) error {
-	inst, _ := m.findInstanceBySandboxIDWithDBFallback(ctx, sandboxID)
-	destroyErr := m.backend.Destroy(ctx, sandboxID)
-	if destroyErr != nil {
-		if !m.backendConfirmsAbsent(ctx, sandboxID) {
-			m.markDestroyedWithReason(sandboxID, destroyErr, "system")
-			return destroyErr
-		}
-		// Cleanup callers routinely probe both current and legacy IDs. A
-		// backend-confirmed absence is successful idempotent cleanup.
+	inst := m.findInstanceBySandboxID(sandboxID)
+	if inst == nil {
+		inst = &Instance{ID: sandboxID}
 	}
-	m.markDestroyedWithReason(sandboxID, nil, "system")
-	return nil
+	return m.destroyDirectCompute(ctx, inst, "reprovision_cleanup", "system")
 }
 
 // ListInstances returns a snapshot of all active sandbox instances.
@@ -3922,45 +3823,6 @@ func preferredSandboxName(inst *Instance) string {
 	return strings.TrimSpace(inst.Config.Name)
 }
 
-// markDestroyed updates the DB record for a destroyed sandbox.
-func (m *SandboxManager) markDestroyed(sandboxID string, destroyErr error) {
-	m.markDestroyedWithReason(sandboxID, destroyErr, "manual")
-}
-
-// markDestroyedWithReason updates the DB record for a destroyed sandbox with a specific reason.
-// Valid reasons: "manual", "expired", "error", "system".
-func (m *SandboxManager) markDestroyedWithReason(sandboxID string, destroyErr error, reason string) {
-	if m.db == nil {
-		return
-	}
-
-	reconcilerOwned := m.delegateLifecycleToReconciler()
-	status := "stopped"
-	var errStr *string
-	if destroyErr != nil {
-		status = "failed"
-		if reconcilerOwned {
-			// The direct destroy already expressed terminal intent. Leave a
-			// claimable transition behind so the reconciler retries cleanup
-			// instead of the health loop reviving the resource.
-			status = "terminating"
-		}
-		s := destroyErr.Error()
-		errStr = &s
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	// A confirmed destroy is terminal even when no reconciler is installed.
-	// Failed direct cleanup keeps its slot until the backend confirms release.
-	updateLifecycle := destroyErr == nil || reconcilerOwned
-	if _, err := m.db.ExecContext(ctx, q, status, errStr, reason, sandboxID, destroyErr == nil, updateLifecycle); err != nil {
-		logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).
-			Warn("sandbox_manager: failed to mark instance destroyed in DB")
-	}
-}
-
 // DestroyWithReason tears down the sandbox and records the destroy reason.
 // For persistent troopers, this stops (sleeps) instead of destroying.
 func (m *SandboxManager) DestroyWithReason(ctx context.Context, sessionID, reason string) error {
@@ -3987,26 +3849,15 @@ func (m *SandboxManager) DestroyWithReason(ctx context.Context, sessionID, reaso
 	logger.WithFields("session_id", sessionID, "sandbox_id", inst.ID, "reason", reason).
 		Info("sandbox_manager: destroying sandbox")
 
-	// Sample the network counters while the VM is still alive — they're
-	// gone once Destroy returns.
-	if shouldMeter {
-		m.captureNetworkBytes(ctx, inst)
+	if reason == "" {
+		reason = "manual"
 	}
-
-	err := m.destroyBackendAndConfirmGone(ctx, inst.ID)
-	meteredAt := time.Now()
-
-	if shouldMeter && err == nil {
-		if !m.recordUsageForInstance(ctx, inst, EventDestroyed, reason, meteredAt) {
-			m.markDestroyedWithReason(inst.ID, meterErr, reason)
-			return meterErr
-		}
-		inst.BillingEndedAt = time.Time{}
+	err := m.destroyDirectCompute(ctx, inst, reason, reason)
+	if err == nil {
+		m.registryDelete(ctx, inst.ID)
+		m.closeAllPortMappings(inst.ID)
+		m.disableCronsWebhooks(inst.ID)
 	}
-
-	m.markDestroyedWithReason(inst.ID, err, reason)
-	m.closeAllPortMappings(inst.ID)
-	m.disableCronsWebhooks(inst.ID)
 
 	errStr := ""
 	if err != nil {

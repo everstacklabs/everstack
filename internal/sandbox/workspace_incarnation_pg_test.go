@@ -11,6 +11,7 @@ import (
 
 // Same production schema the lifecycle package's PG tests use.
 const workspacePGDDL = `
+CREATE TABLE sandbox_usage_records (sandbox_id text, period_start timestamptz);
 CREATE TABLE sandbox_instances (
     id character varying(255) NOT NULL PRIMARY KEY,
     session_id character varying(255) NOT NULL,

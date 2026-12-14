@@ -144,3 +144,120 @@ func TestPGTeardownDoesNotTouchRevivedSandbox(t *testing.T) {
 		t.Fatalf("destroyed a revived sandbox: %v", err)
 	}
 }
+
+type inventoryBackend struct{ teardownBackend }
+
+func (b *inventoryBackend) List(context.Context) ([]*Instance, error) {
+	return []*Instance{{ID: "sbx-1", Config: InstanceConfig{SessionID: "sess-1", TenantID: "tenant-a"}}}, nil
+}
+
+func TestPGDirectCleanupRecoversAllocationOutsideRouteCache(t *testing.T) {
+	b := &inventoryBackend{}
+	m := newTeardownManager(t, b, LifecycleRunning)
+	for _, path := range []string{"session", "reason", "prefix", "shutdown", "reprovision"} {
+		pgscratch.MustExec(t, m.db, `UPDATE sandbox_instances SET lifecycle_state='running',status='running',destroyed_at=NULL,
+    desired_state='running',billing_started_at=clock_timestamp()-INTERVAL '1 hour',billing_ended_at=NULL,
+    workspace_run_id=gen_random_uuid()::text WHERE id='sbx-1'`, `DELETE FROM billing_usage_records`, `DELETE FROM sandbox_usage_records`)
+		runningInstance(m)
+		var err error
+		switch path {
+		case "session":
+			err = m.Destroy(t.Context(), "sess-1")
+		case "reason":
+			err = m.DestroyWithReason(t.Context(), "sess-1", "test")
+		case "prefix":
+			delete(m.instances, "sess-1")
+			delete(m.instancesBySandbox, "sbx-1")
+			err = m.DestroyBySessionPrefix(t.Context(), "sess-")
+		case "shutdown":
+			err = m.destroyAndMeterForShutdown(t.Context(), m.instances["sess-1"], "shutdown")
+		case "reprovision":
+			err = m.BackendDestroy(t.Context(), "sbx-1")
+		}
+		if err != nil {
+			t.Errorf("%s: %v", path, err)
+			continue
+		}
+		var ok bool
+		if err := m.db.Get(&ok, `SELECT (SELECT count(*)=1 AND max(tenant_id)='tenant-a' AND max(duration_seconds) BETWEEN 3600 AND 3610 FROM sandbox_usage_records)
+   AND (SELECT count(*)=1 FROM billing_usage_records) AND lifecycle_state='terminated' AND billing_started_at IS NULL FROM sandbox_instances WHERE id='sbx-1'`); err != nil || !ok {
+			t.Errorf("%s: lost durable allocation: %v", path, err)
+		}
+	}
+}
+
+func TestPGStaleDirectCleanupLeavesReplacementAlone(t *testing.T) {
+	b := &teardownBackend{}
+	m := newTeardownManager(t, b, LifecycleRunning)
+	runningInstance(m)
+	m.instances["sess-1"].BillingStartedAt = time.Now().Add(-24 * time.Hour)
+	if err := m.Destroy(t.Context(), "sess-1"); err == nil || b.destroys != 0 {
+		t.Fatalf("stale cleanup reached backend: %d destroys, %v", b.destroys, err)
+	}
+}
+
+func TestPGStartupWriteCannotReopenOrRepriceClosingWindow(t *testing.T) {
+	m := newTeardownManager(t, &teardownBackend{}, LifecycleStopping)
+	var start time.Time
+	if err := m.db.Get(&start, `UPDATE sandbox_instances SET billing_ended_at=NOW() WHERE id='sbx-1' RETURNING billing_started_at`); err != nil {
+		t.Fatal(err)
+	}
+	runningInstance(m)
+	inst := m.instancesBySandbox["sbx-1"]
+	inst.Backend = "docker"
+	inst.Config.Image = "img"
+	inst.Config.CPULimit = 8
+	inst.BillingStartedAt = start
+	m.persistInstance(inst)
+	inst.BillingStartedAt = start.Add(time.Minute)
+	m.persistInstance(inst)
+	var ok bool
+	if err := m.db.Get(&ok, `SELECT billing_started_at=$1 AND billing_ended_at IS NOT NULL AND (config->>'cpu_limit')::int=1
+   FROM sandbox_instances WHERE id='sbx-1'`, start); err != nil || !ok {
+		t.Fatalf("restored cache displaced a pinned window: %v", err)
+	}
+}
+
+func TestPGRestoreOfAlreadySettledStartIsIgnored(t *testing.T) {
+	m := newTeardownManager(t, &teardownBackend{}, LifecycleRunning)
+	runningInstance(m)
+	inst := m.instances["sess-1"]
+	inst.Config.Image = "img"
+	inst.Backend = "docker"
+	if err := m.db.Get(&inst.BillingStartedAt, "SELECT billing_started_at FROM sandbox_instances WHERE id='sbx-1'"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Destroy(t.Context(), "sess-1"); err != nil {
+		t.Fatal(err)
+	}
+	// A late cache write bearing the same start must not turn on live accrual,
+	// including between the ledger commit and a subsequent lifecycle update.
+	m.persistInstance(inst)
+	var ok bool
+	if err := m.db.Get(&ok, `SELECT billing_started_at IS NULL AND destroyed_at IS NOT NULL AND lifecycle_state='terminated'
+   AND NOT EXISTS(SELECT 1 FROM sandbox_workspace_purges) FROM sandbox_instances WHERE id='sbx-1'`); err != nil || !ok {
+		t.Fatalf("closed allocation became live again: %v", err)
+	}
+}
+
+func TestPGReaperClosesMissingComputeBeforeHoldingWorkspace(t *testing.T) {
+	b := &teardownBackend{ambiguous: true}
+	m := newTeardownManager(t, b, LifecycleStopping)
+	pgscratch.MustExec(t, m.db, `UPDATE sandbox_instances SET workspace_archive_ref='objstore:v1:k#sha256=a&size=1',
+    updated_at=NOW()-INTERVAL '30 minutes' WHERE id='sbx-1'`)
+	setTestWorkspaceStore(m, newFakeWorkspaceStore(&callLog{}))
+	r := &Reaper{manager: m}
+	r.sweep()
+	if got := stateOf(t, m, "sbx-1"); got != LifecycleStopping {
+		t.Errorf("unreachable backend parked a billable run: %s", got)
+	}
+	b.ambiguous = false
+	r.sweep()
+	var ok bool
+	if err := m.db.Get(&ok, `SELECT (SELECT count(*)=1 FROM sandbox_usage_records)
+  AND (SELECT count(*)=1 FROM billing_usage_records)
+  AND billing_started_at IS NULL AND lifecycle_state='error' AND workspace_archive_ref IS NOT NULL
+  FROM sandbox_instances WHERE id='sbx-1'`); err != nil || !ok {
+		t.Fatalf("missing VM with a preserved workspace left open: %v", err)
+	}
+}
