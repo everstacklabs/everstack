@@ -3,6 +3,7 @@ package discord
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync/atomic"
@@ -10,6 +11,7 @@ import (
 	"github.com/bwmarrin/discordgo"
 	"github.com/everstacklabs/everstack/internal/channels"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/gorilla/websocket"
 )
 
 // Connector implements channels.Connector for Discord.
@@ -18,7 +20,6 @@ type Connector struct {
 	config             channels.ConnectorConfig
 	handler            channels.MessageHandler
 	interactionHandler channels.InteractionHandler
-	botID              string
 	status             atomic.Value // channels.ConnectorStatus
 
 	// Allowed channel IDs (empty = all channels)
@@ -47,6 +48,9 @@ func NewConnector(cfg channels.ConnectorConfig, handler channels.MessageHandler)
 		discordgo.IntentsDirectMessages |
 		discordgo.IntentsMessageContent |
 		discordgo.IntentsGuildMessageTyping
+	// Only the channel manager should retry. A second retry loop can
+	// reconnect a discarded session after we reject a partial handshake.
+	session.ShouldReconnectOnError = false
 
 	c := &Connector{
 		session:         session,
@@ -86,22 +90,63 @@ func (c *Connector) Start(ctx context.Context) error {
 	c.session.AddHandler(c.onMessageCreate)
 	// Register interaction handler for HITL buttons
 	c.session.AddHandler(c.onInteractionCreate)
+	disconnected := make(chan struct{}, 1)
+	c.session.AddHandler(func(*discordgo.Session, *discordgo.Disconnect) {
+		select {
+		case disconnected <- struct{}{}:
+		default:
+		}
+	})
 
 	if err := c.session.Open(); err != nil {
 		c.status.Store(channels.StatusError)
+		var closeErr *websocket.CloseError
+		if errors.As(err, &closeErr) {
+			// Discord marks these as non-retryable until configuration changes.
+			// https://docs.discord.com/developers/topics/opcodes-and-status-codes
+			switch closeErr.Code {
+			case 4004, 4010, 4011, 4012, 4013, 4014:
+				return fmt.Errorf("%w: discord rejected identification (code %d)", channels.ErrConnectorConfig, closeErr.Code)
+			}
+		}
 		return fmt.Errorf("discord: open session: %w", err)
 	}
+	defer c.session.Close()
 
-	c.botID = c.session.State.User.ID
+	// Open can return nil before a usable READY event arrives.
+	botID := c.botID()
+	if botID == "" {
+		c.status.Store(channels.StatusError)
+		return errors.New("discord: session opened without a bot identity")
+	}
 	c.status.Store(channels.StatusConnected)
 
-	logger.WithFields("bot_id", c.botID, "channel", c.config.Name).
+	logger.WithFields("bot_id", botID, "channel", c.config.Name).
 		Info("discord: connected")
 
-	// Wait for context cancellation
-	<-ctx.Done()
-
+	select {
+	case <-ctx.Done():
+	case <-disconnected:
+		if ctx.Err() == nil {
+			c.status.Store(channels.StatusError)
+			return errors.New("discord: session disconnected")
+		}
+	}
+	c.status.Store(channels.StatusDisconnected)
 	return nil
+}
+
+func (c *Connector) botID() string {
+	state := c.session.State
+	if state == nil {
+		return ""
+	}
+	state.RLock()
+	defer state.RUnlock()
+	if state.User == nil {
+		return ""
+	}
+	return state.User.ID
 }
 
 // Stop gracefully disconnects from Discord.
@@ -217,11 +262,15 @@ func (c *Connector) SetInteractionHandler(h channels.InteractionHandler) {
 
 // onInteractionCreate handles Discord interaction events (button clicks).
 func (c *Connector) onInteractionCreate(s *discordgo.Session, i *discordgo.InteractionCreate) {
-	if i.Type != discordgo.InteractionMessageComponent {
+	defer c.recoverEvent("interaction")
+	if i == nil || i.Interaction == nil || i.Type != discordgo.InteractionMessageComponent || i.Message == nil {
 		return
 	}
 
-	data := i.MessageComponentData()
+	data, ok := i.Data.(discordgo.MessageComponentInteractionData)
+	if !ok {
+		return
+	}
 	if c.interactionHandler == nil {
 		_ = s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
 			Type: discordgo.InteractionResponseChannelMessageWithSource,
@@ -317,10 +366,23 @@ func (c *Connector) ListPlatformChannels(_ context.Context) ([]channels.Platform
 	return result, nil
 }
 
+// discordgo invokes handlers on separate goroutines, beyond the Start guard.
+func (c *Connector) recoverEvent(event string) {
+	if recover() != nil {
+		logger.WithFields("channel_config_id", c.config.ID, "event", event).
+			Error("discord: discarded event after handler panic")
+	}
+}
+
 // onMessageCreate handles Discord MessageCreate events.
 func (c *Connector) onMessageCreate(s *discordgo.Session, m *discordgo.MessageCreate) {
+	defer c.recoverEvent("message")
+	if m == nil || m.Message == nil || m.Author == nil {
+		return
+	}
+	botID := c.botID()
 	// Ignore bot's own messages
-	if m.Author.ID == c.botID {
+	if botID == "" || m.Author.ID == botID {
 		return
 	}
 
@@ -339,11 +401,11 @@ func (c *Connector) onMessageCreate(s *discordgo.Session, m *discordgo.MessageCr
 	isMentioned := false
 
 	for _, mention := range m.Mentions {
-		if mention.ID == c.botID {
+		if mention != nil && mention.ID == botID {
 			isMentioned = true
 			// Remove the mention from the text
-			text = strings.ReplaceAll(text, "<@"+c.botID+">", "")
-			text = strings.ReplaceAll(text, "<@!"+c.botID+">", "")
+			text = strings.ReplaceAll(text, "<@"+botID+">", "")
+			text = strings.ReplaceAll(text, "<@!"+botID+">", "")
 			text = strings.TrimSpace(text)
 			break
 		}
