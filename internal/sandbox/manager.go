@@ -377,6 +377,7 @@ func (m *SandboxManager) warmInstanceCache() bool {
 		CreatedAt      time.Time      `db:"created_at"`
 		BillingStarted sql.NullTime   `db:"billing_started_at"`
 		BillingEnded   sql.NullTime   `db:"billing_ended_at"`
+		BillingTerms   []byte         `db:"billing_terms"`
 		LastUsedAt     *time.Time     `db:"last_used_at"`
 		Name           string         `db:"name"`
 		AgentID        sql.NullString `db:"agent_id"`
@@ -390,6 +391,13 @@ func (m *SandboxManager) warmInstanceCache() bool {
 	var rows []row
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	const q = `
+			SELECT id, session_id, instance_id, container_id, backend, status, lifecycle_state,
+			       created_at, billing_started_at, billing_ended_at, billing_terms, last_used_at, name, agent_id, persistent, config, image, short_code, agent_target, keep_warm
+		FROM sandbox_instances
+		WHERE status IN ('running', 'idle', 'stopped', 'sleeping')
+		  AND COALESCE(lifecycle_state, '') NOT IN ('terminated', 'failed')
+		  AND destroyed_at IS NULL`
 	if err := m.db.SelectContext(ctx, &rows, q); err != nil {
 		logger.WithFields("error", err.Error()).Warn("sandbox_manager: warmInstanceCache query failed")
 		return false
@@ -408,6 +416,9 @@ func (m *SandboxManager) warmInstanceCache() bool {
 			// not carry the billing ceiling; the DB row does.
 			if existing.ID == r.ID {
 				existing.Config.AgentSession = cfg.AgentSession
+				if r.BillingStarted.Valid && existing.BillingStartedAt.Truncate(time.Microsecond).Equal(r.BillingStarted.Time) && len(r.BillingTerms) > 0 {
+					existing.openingQuote = storedQuote(existing.BillingStartedAt, r.BillingTerms)
+				}
 				if existing.Config.Metered == nil && cfg.Metered != nil {
 					existing.Config.Metered = cfg.Metered
 				}
@@ -431,6 +442,7 @@ func (m *SandboxManager) warmInstanceCache() bool {
 			CreatedAt:        r.CreatedAt,
 			BillingStartedAt: nullTimeValue(r.BillingStarted),
 			BillingEndedAt:   nullTimeValue(r.BillingEnded),
+			openingQuote:     storedQuote(nullTimeValue(r.BillingStarted), r.BillingTerms),
 			LastUsedAt:       lastUsedAt,
 			Config:           cfg,
 			Name:             r.Name,
@@ -588,6 +600,9 @@ func (m *SandboxManager) hydrateRestoredInstanceMetadataFromDB() {
 		Name             string     `db:"name"`
 		BillingStartedAt *time.Time `db:"billing_started_at"`
 		BillingEndedAt   *time.Time `db:"billing_ended_at"`
+		BillingTerms     []byte     `db:"billing_terms"`
+		Resources        []byte     `db:"resources"`
+		TenantID         string     `db:"tenant_id"`
 		LastUsedAt       *time.Time `db:"last_used_at"`
 		IdleRetentionSec int        `db:"idle_retention_secs"`
 		KeepWarm         bool       `db:"keep_warm"`
@@ -595,6 +610,14 @@ func (m *SandboxManager) hydrateRestoredInstanceMetadataFromDB() {
 		Persistent       bool       `db:"persistent"`
 		AgentSession     bool       `db:"agent_session"`
 	}
+
+	const q = `
+		SELECT COALESCE(name, '') AS name, billing_started_at, billing_ended_at, billing_terms, last_used_at, COALESCE(idle_retention_secs, 0) AS idle_retention_secs, COALESCE(keep_warm, false) AS keep_warm,
+		       agent_id, COALESCE(persistent, false) AS persistent, COALESCE((config->>'agent_session')::boolean, false) AS agent_session,
+		       tenant_id, jsonb_strip_nulls(jsonb_build_object('cpu_limit',config->'cpu_limit','memory_mb',config->'memory_mb',
+		           'disk_mb',config->'disk_mb','metered',config->'metered')) AS resources
+		FROM sandbox_instances
+		WHERE id = $1`
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -612,6 +635,9 @@ func (m *SandboxManager) hydrateRestoredInstanceMetadataFromDB() {
 			continue
 		}
 
+		if r.TenantID != "" && r.TenantID != inst.Config.TenantID {
+			continue
+		}
 		inst.Config.AgentSession = r.AgentSession
 		if strings.TrimSpace(inst.Name) == "" && strings.TrimSpace(inst.Config.Name) != "" {
 			inst.Name = strings.TrimSpace(inst.Config.Name)
@@ -627,6 +653,16 @@ func (m *SandboxManager) hydrateRestoredInstanceMetadataFromDB() {
 		// identity metadata and must never become a retroactive billing clock.
 		if r.BillingStartedAt != nil && !r.BillingStartedAt.IsZero() {
 			inst.BillingStartedAt = r.BillingStartedAt.UTC()
+			inst.openingQuote = storedQuote(inst.BillingStartedAt, r.BillingTerms)
+			// Discovery sees the VM's physical size. Restore the platform
+			// billing ceiling before SetDB persists this instance again.
+			if len(r.Resources) > 0 {
+				cfg := inst.Config
+				cfg.Metered = nil
+				if err := json.Unmarshal(r.Resources, &cfg); err == nil {
+					inst.Config = cfg
+				}
+			}
 		} else if inst.Status == StatusRunning && inst.BillingStartedAt.IsZero() {
 			observedAt := time.Now().UTC()
 			recoverCtx, recoverCancel := context.WithTimeout(context.Background(), time.Second)
@@ -3815,7 +3851,17 @@ func (m *SandboxManager) persistInstance(inst *Instance) {
 			status              = EXCLUDED.status,
 			instance_id         = COALESCE(EXCLUDED.instance_id, sandbox_instances.instance_id),
 			container_id        = EXCLUDED.container_id,
-			config              = EXCLUDED.config,
+			-- An allocation's billable size belongs to the original
+			-- provisioning decision, even if metadata hydration failed.
+			-- A resize while asleep applies to the next opening.
+			config              = CASE WHEN sandbox_instances.billing_started_at IS NULL
+			    THEN EXCLUDED.config
+			    ELSE (EXCLUDED.config - 'metered') || jsonb_strip_nulls(jsonb_build_object(
+			      'cpu_limit', sandbox_instances.config->'cpu_limit',
+			      'memory_mb', sandbox_instances.config->'memory_mb',
+			      'disk_mb', sandbox_instances.config->'disk_mb',
+			      'metered', sandbox_instances.config->'metered'))
+			    END,
 			labels              = COALESCE($26::jsonb, sandbox_instances.labels),
 			expires_at          = EXCLUDED.expires_at,
 			-- Only forward: a stale in-memory copy must not undo activity
@@ -4105,6 +4151,7 @@ func (m *SandboxManager) lookupTrooperByAgentIDFromDB(ctx context.Context, agent
 		CreatedAt      time.Time      `db:"created_at"`
 		BillingStarted sql.NullTime   `db:"billing_started_at"`
 		BillingEnded   sql.NullTime   `db:"billing_ended_at"`
+		BillingTerms   []byte         `db:"billing_terms"`
 		Name           string         `db:"name"`
 		AgentID        sql.NullString `db:"agent_id"`
 		Persistent     sql.NullBool   `db:"persistent"`
@@ -4112,6 +4159,13 @@ func (m *SandboxManager) lookupTrooperByAgentIDFromDB(ctx context.Context, agent
 		Image          string         `db:"image"`
 		AgentTarget    sql.NullString `db:"agent_target"`
 	}
+	const q = `
+		SELECT id, instance_id, container_id, backend, status, lifecycle_state, created_at, billing_started_at, billing_ended_at, billing_terms, name,
+		       agent_id, persistent, config, image, agent_target
+		FROM sandbox_instances
+		WHERE id = $1
+		  AND COALESCE(lifecycle_state, '') NOT IN ('terminated', 'failed')
+		LIMIT 1`
 	queryCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	if err := m.db.GetContext(queryCtx, &row, q, canonicalID); err != nil {
@@ -4137,6 +4191,7 @@ func (m *SandboxManager) lookupTrooperByAgentIDFromDB(ctx context.Context, agent
 		CreatedAt:        row.CreatedAt,
 		BillingStartedAt: nullTimeValue(row.BillingStarted),
 		BillingEndedAt:   nullTimeValue(row.BillingEnded),
+		openingQuote:     storedQuote(nullTimeValue(row.BillingStarted), row.BillingTerms),
 		Config:           cfg,
 		Name:             row.Name,
 		AgentID:          row.AgentID.String,
@@ -4170,8 +4225,28 @@ func (m *SandboxManager) LookupInstanceByIDFromDBScoped(ctx context.Context, san
 		return nil, fmt.Errorf("database not available")
 	}
 	if tenantID != "" {
+		const qScoped = `
+			SELECT id, instance_id, container_id, backend, status, lifecycle_state, created_at, billing_started_at, billing_ended_at, billing_terms, name, agent_id, persistent, config, image, short_code, agent_target
+			FROM sandbox_instances
+			WHERE (id = $1 OR name = $1 OR short_code = $1) AND tenant_id = $2
+			ORDER BY
+				CASE WHEN id = $1 THEN 0 WHEN short_code = $1 THEN 1 ELSE 2 END,
+				CASE WHEN COALESCE(lifecycle_state, '') NOT IN ('terminated', 'failed') AND destroyed_at IS NULL THEN 0 ELSE 1 END,
+				created_at DESC,
+				id DESC
+			LIMIT 1`
 		return m.lookupSandboxInstanceRow(ctx, qScoped, sandboxID, tenantID)
 	}
+	const q = `
+		SELECT id, instance_id, container_id, backend, status, lifecycle_state, created_at, billing_started_at, billing_ended_at, billing_terms, name, agent_id, persistent, config, image, short_code, agent_target
+		FROM sandbox_instances
+		WHERE id = $1 OR name = $1 OR short_code = $1
+		ORDER BY
+			CASE WHEN id = $1 THEN 0 WHEN short_code = $1 THEN 1 ELSE 2 END,
+			CASE WHEN COALESCE(lifecycle_state, '') NOT IN ('terminated', 'failed') AND destroyed_at IS NULL THEN 0 ELSE 1 END,
+			created_at DESC,
+			id DESC
+		LIMIT 1`
 	return m.lookupSandboxInstanceRow(ctx, q, sandboxID)
 }
 
@@ -4185,6 +4260,16 @@ func (m *SandboxManager) LookupInstanceByIDOrShortCodeFromDBInScope(ctx context.
 	if m.db == nil {
 		return nil, fmt.Errorf("database not available")
 	}
+	const q = `
+		SELECT id, instance_id, container_id, backend, status, lifecycle_state, created_at, billing_started_at, billing_ended_at, billing_terms, name, agent_id, persistent, config, image, short_code, agent_target
+		FROM sandbox_instances
+		WHERE (id = $1 OR short_code = $1) AND tenant_id = $2
+		ORDER BY
+			CASE WHEN id = $1 THEN 0 ELSE 1 END,
+			CASE WHEN COALESCE(lifecycle_state, '') NOT IN ('terminated', 'failed') AND destroyed_at IS NULL THEN 0 ELSE 1 END,
+			created_at DESC,
+			id DESC
+		LIMIT 1`
 	return m.lookupSandboxInstanceRow(ctx, q, identifier, owner)
 }
 
@@ -4198,6 +4283,17 @@ func (m *SandboxManager) LookupInstanceByNameFromDBInScope(ctx context.Context, 
 	if m.db == nil {
 		return nil, fmt.Errorf("database not available")
 	}
+	const q = `
+		SELECT id, instance_id, container_id, backend, status, lifecycle_state, created_at, billing_started_at, billing_ended_at, billing_terms, name, agent_id, persistent, config, image, short_code, agent_target
+		FROM sandbox_instances
+		WHERE name = $1 AND tenant_id = $2
+		  AND (
+		    lifecycle_state = 'running'
+		    OR (COALESCE(lifecycle_state, '') = '' AND status = 'running')
+		  )
+		  AND destroyed_at IS NULL
+		ORDER BY created_at DESC, id DESC
+		LIMIT 1`
 	return m.lookupSandboxInstanceRow(ctx, q, name, owner)
 }
 
@@ -4213,6 +4309,7 @@ type sandboxInstanceLookupRow struct {
 	CreatedAt      time.Time      `db:"created_at"`
 	BillingStarted sql.NullTime   `db:"billing_started_at"`
 	BillingEnded   sql.NullTime   `db:"billing_ended_at"`
+	BillingTerms   []byte         `db:"billing_terms"`
 	Name           string         `db:"name"`
 	AgentID        sql.NullString `db:"agent_id"`
 	Persistent     sql.NullBool   `db:"persistent"`
@@ -4250,6 +4347,7 @@ func (m *SandboxManager) lookupSandboxInstanceRow(ctx context.Context, query str
 		CreatedAt:        row.CreatedAt,
 		BillingStartedAt: nullTimeValue(row.BillingStarted),
 		BillingEndedAt:   nullTimeValue(row.BillingEnded),
+		openingQuote:     storedQuote(nullTimeValue(row.BillingStarted), row.BillingTerms),
 		Config:           cfg,
 		Name:             row.Name,
 		AgentID:          row.AgentID.String,
@@ -4289,6 +4387,7 @@ func (m *SandboxManager) lookupInstanceBySessionFromDB(ctx context.Context, sess
 		CreatedAt      time.Time      `db:"created_at"`
 		BillingStarted sql.NullTime   `db:"billing_started_at"`
 		BillingEnded   sql.NullTime   `db:"billing_ended_at"`
+		BillingTerms   []byte         `db:"billing_terms"`
 		Name           string         `db:"name"`
 		AgentID        sql.NullString `db:"agent_id"`
 		Persistent     sql.NullBool   `db:"persistent"`
@@ -4296,6 +4395,12 @@ func (m *SandboxManager) lookupInstanceBySessionFromDB(ctx context.Context, sess
 		Image          string         `db:"image"`
 		AgentTarget    sql.NullString `db:"agent_target"`
 	}
+	const q = `
+		SELECT id, instance_id, container_id, backend, status, lifecycle_state, created_at, billing_started_at, billing_ended_at, billing_terms, name, agent_id, persistent, config, image, agent_target
+		FROM sandbox_instances
+		WHERE session_id = $1
+		ORDER BY created_at DESC
+		LIMIT 1`
 	if err := m.db.GetContext(ctx, &row, q, sessionID); err != nil {
 		return nil, fmt.Errorf("session lookup failed: %w", err)
 	}
@@ -4316,6 +4421,7 @@ func (m *SandboxManager) lookupInstanceBySessionFromDB(ctx context.Context, sess
 		CreatedAt:        row.CreatedAt,
 		BillingStartedAt: nullTimeValue(row.BillingStarted),
 		BillingEndedAt:   nullTimeValue(row.BillingEnded),
+		openingQuote:     storedQuote(nullTimeValue(row.BillingStarted), row.BillingTerms),
 		Config:           cfg,
 		Name:             row.Name,
 		AgentID:          row.AgentID.String,

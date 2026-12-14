@@ -114,6 +114,11 @@ func (m *SandboxManager) teardownInstance(ctx context.Context, id, state string)
 	if m.db == nil {
 		return m.findInstanceBySandboxIDWithDBFallback(ctx, id)
 	}
+	return m.lookupSandboxInstanceRow(ctx, `
+		SELECT id, tenant_id, session_id, instance_id, container_id, backend, status,
+		       lifecycle_state, created_at, billing_started_at, billing_ended_at, billing_terms,
+		       name, agent_id, persistent, config, image, short_code, agent_target
+		FROM sandbox_instances WHERE id=$1 AND lifecycle_state=$2`, id, state)
 }
 
 // StopSandbox stops a running sandbox: snapshots the workspace, destroys the container,
@@ -1089,12 +1094,16 @@ func (m *SandboxManager) findInstanceBySandboxIDWithDBFallback(ctx context.Conte
 		CreatedAt      time.Time      `db:"created_at"`
 		BillingStarted sql.NullTime   `db:"billing_started_at"`
 		BillingEnded   sql.NullTime   `db:"billing_ended_at"`
+		BillingTerms   []byte         `db:"billing_terms"`
 		Name           string         `db:"name"`
 		AgentID        sql.NullString `db:"agent_id"`
 		Persistent     sql.NullBool   `db:"persistent"`
 		InstanceID     sql.NullString `db:"instance_id"`
 		DestroyedAt    sql.NullTime   `db:"destroyed_at"`
 	}
+	const q = `
+		SELECT container_id, backend, status, lifecycle_state, created_at, billing_started_at, billing_ended_at, billing_terms, name, agent_id, persistent, instance_id, destroyed_at
+		FROM sandbox_instances WHERE id = $1`
 	if err := m.db.GetContext(ctx, &row, q, sandboxID); err != nil {
 		return nil, fmt.Errorf("sandbox %s row lookup failed: %w", sandboxID, err)
 	}
@@ -1108,6 +1117,7 @@ func (m *SandboxManager) findInstanceBySandboxIDWithDBFallback(ctx context.Conte
 		CreatedAt:        row.CreatedAt,
 		BillingStartedAt: nullTimeValue(row.BillingStarted),
 		BillingEndedAt:   nullTimeValue(row.BillingEnded),
+		openingQuote:     storedQuote(nullTimeValue(row.BillingStarted), row.BillingTerms),
 		Config:           *cfg,
 		Name:             row.Name,
 		AgentID:          row.AgentID.String,

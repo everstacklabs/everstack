@@ -39,6 +39,9 @@ func TestShellBySandboxIDRecoversPersistedInstance(t *testing.T) {
 	const id = "sbx-created-by-another-gateway"
 	mock.ExpectQuery(regexp.QuoteMeta(`SELECT config, image, tenant_id, session_id FROM sandbox_instances WHERE id = $1`)).WithArgs(id).
 		WillReturnRows(sqlmock.NewRows([]string{"config", "image", "tenant_id", "session_id"}).AddRow([]byte(`{"session_id":"session-a","tenant_id":"tenant-a"}`), "alpine", "tenant-a", "session-a"))
+	mock.ExpectQuery(`SELECT container_id, backend, status, lifecycle_state, created_at, billing_started_at, billing_ended_at, billing_terms, name, agent_id, persistent, instance_id, destroyed_at`).WithArgs(id).
+		WillReturnRows(sqlmock.NewRows([]string{"container_id", "backend", "status", "lifecycle_state", "created_at", "billing_started_at", "billing_ended_at", "name", "agent_id", "persistent", "instance_id", "destroyed_at"}).
+			AddRow("vm-a", "test", "running", "running", time.Now(), nil, nil, "sandbox-a", nil, false, "instance-a", nil))
 	expectTouch := func() {
 		mock.ExpectExec(`UPDATE sandbox_instances\s+SET last_used_at = NOW\(\)`).WithArgs(id).WillReturnResult(sqlmock.NewResult(0, 1))
 	}

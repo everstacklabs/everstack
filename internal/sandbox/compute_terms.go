@@ -137,6 +137,13 @@ type allocationQuote struct {
 	raw   []byte
 }
 
+func storedQuote(start time.Time, raw []byte) *allocationQuote {
+	if start.IsZero() || len(raw) == 0 {
+		return nil
+	}
+	return &allocationQuote{start: start, raw: raw}
+}
+
 func (m *SandboxManager) captureOpeningTerms(ctx context.Context, inst *Instance, tenant string) {
 	inst.openingQuote = &allocationQuote{inst.BillingStartedAt, m.openingTerms(ctx, tenant)}
 }
