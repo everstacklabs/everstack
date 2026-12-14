@@ -200,11 +200,13 @@ func (s *Server) GetMetricsBreakdown(
 	rows := make([]*tracespb.BreakdownRow, 0, len(breakdown.Rows))
 	for _, row := range breakdown.Rows {
 		rows = append(rows, &tracespb.BreakdownRow{
-			Key:           row.Key,
-			Value:         row.Value,
-			RequestCount:  int64(row.RequestCount),
-			PreviousValue: row.PreviousValue,
-			Provider:      row.Provider,
+			Key:                  row.Key,
+			Value:                row.Value,
+			RequestCount:         int64(row.RequestCount),
+			PreviousValue:        row.PreviousValue,
+			CostCoverage:         metricCostCoverageToProto(row.CostCoverage),
+			PreviousCostCoverage: metricCostCoverageToProto(row.PreviousCostCoverage),
+			Provider:             row.Provider,
 		})
 	}
 
@@ -214,15 +216,23 @@ func (s *Server) GetMetricsBreakdown(
 	}), nil
 }
 
+func metricCostCoverageToProto(c *traceshandler.MetricCostCoverage) *tracespb.MetricCostCoverage {
+	if c == nil {
+		return nil
+	}
+	return &tracespb.MetricCostCoverage{PricedSpanCount: int64(c.PricedSpanCount), UnpricedSpanCount: int64(c.UnpricedSpanCount)}
+}
+
 func metricsTimeSeriesToProto(seriesData []traceshandler.MetricsTimeSeriesResult) []*tracespb.MetricsTimeSeries {
 	pbSeries := make([]*tracespb.MetricsTimeSeries, 0, len(seriesData))
 	for _, s := range seriesData {
 		pbBuckets := make([]*tracespb.TimeSeriesBucket, 0, len(s.Buckets))
 		for _, b := range s.Buckets {
 			pbBuckets = append(pbBuckets, &tracespb.TimeSeriesBucket{
-				Timestamp: timestamppb.New(b.Timestamp),
-				Value:     b.Value,
-				Label:     b.Label,
+				Timestamp:    timestamppb.New(b.Timestamp),
+				Value:        b.Value,
+				Label:        b.Label,
+				CostCoverage: metricCostCoverageToProto(b.CostCoverage),
 			})
 		}
 		pbSeries = append(pbSeries, &tracespb.MetricsTimeSeries{
@@ -674,22 +684,7 @@ func (s *Server) GetOutcomeTimeSeries(
 	if !ok {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("invalid data type"))
 	}
-
-	pbSeries := make([]*tracespb.MetricsTimeSeries, 0, len(seriesData))
-	for _, s := range seriesData {
-		pbBuckets := make([]*tracespb.TimeSeriesBucket, 0, len(s.Buckets))
-		for _, b := range s.Buckets {
-			pbBuckets = append(pbBuckets, &tracespb.TimeSeriesBucket{
-				Timestamp: timestamppb.New(b.Timestamp),
-				Value:     b.Value,
-				Label:     b.Label,
-			})
-		}
-		pbSeries = append(pbSeries, &tracespb.MetricsTimeSeries{
-			Buckets:    pbBuckets,
-			MetricName: s.MetricName,
-		})
-	}
+	pbSeries := metricsTimeSeriesToProto(seriesData)
 
 	return connect.NewResponse(&tracespb.GetOutcomeTimeSeriesResponse{
 		Series: pbSeries,
@@ -841,10 +836,12 @@ func (s *Server) GetMetricsTable(
 	rows := make([]*tracespb.MetricsTableRow, 0, len(table.Rows))
 	for _, row := range table.Rows {
 		rows = append(rows, &tracespb.MetricsTableRow{
-			Key:            row.Key,
-			Values:         row.Values,
-			PreviousValues: row.PreviousValues,
-			Provider:       row.Provider,
+			Key:                  row.Key,
+			Values:               row.Values,
+			PreviousValues:       row.PreviousValues,
+			CostCoverage:         metricCostCoverageToProto(row.CostCoverage),
+			PreviousCostCoverage: metricCostCoverageToProto(row.PreviousCostCoverage),
+			Provider:             row.Provider,
 		})
 	}
 	return connect.NewResponse(&tracespb.GetMetricsTableResponse{

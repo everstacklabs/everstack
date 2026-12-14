@@ -48,9 +48,10 @@ type MetricsDashboardCompareResult struct {
 
 // TimeSeriesBucketResult represents a single time-series data point
 type TimeSeriesBucketResult struct {
-	Timestamp time.Time `json:"timestamp"`
-	Value     float64   `json:"value"`
-	Label     string    `json:"label"`
+	CostCoverage *MetricCostCoverage `json:"cost_coverage,omitempty"`
+	Timestamp    time.Time           `json:"timestamp"`
+	Value        float64             `json:"value"`
+	Label        string              `json:"label"`
 }
 
 // MetricsTimeSeriesResult represents a named time series
@@ -73,10 +74,12 @@ type MetricsTimeSeriesCompareResult struct {
 
 // MetricsBreakdownRowResult represents one Top-N grouped metric row.
 type MetricsBreakdownRowResult struct {
-	Key           string  `json:"key"`
-	Value         float64 `json:"value"`
-	RequestCount  uint64  `json:"request_count"`
-	PreviousValue float64 `json:"previous_value"`
+	CostCoverage         *MetricCostCoverage `json:"cost_coverage,omitempty"`
+	PreviousCostCoverage *MetricCostCoverage `json:"previous_cost_coverage,omitempty"`
+	Key                  string              `json:"key"`
+	Value                float64             `json:"value"`
+	RequestCount         uint64              `json:"request_count"`
+	PreviousValue        float64             `json:"previous_value"`
 	// Provider is the dominant provider for the row, populated for
 	// group_by = "model" and "provider_api_key_id". Empty otherwise.
 	Provider string `json:"provider"`

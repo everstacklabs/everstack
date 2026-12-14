@@ -564,8 +564,8 @@ func querySeries(ctx context.Context, conn clickhouse.Conn, w metricsWindow, q m
 	var sql string
 	if labelExpr == "" {
 		args = append(args, filterArgs...)
-		sql = fmt.Sprintf(`SELECT %s AS bucket, %s AS value FROM (%s) %s GROUP BY bucket ORDER BY bucket ASC%s`,
-			q.Step.bucketSQL("ts"), def.Expr, inner, whereClause(conds), metricsQuerySettings)
+		sql = fmt.Sprintf(`SELECT %s AS bucket, %s AS value%s FROM (%s) %s GROUP BY bucket ORDER BY bucket ASC%s`,
+			q.Step.bucketSQL("ts"), def.Expr, metricCoverageSQL(name), inner, whereClause(conds), metricsQuerySettings)
 	} else {
 		// Placeholder order follows the SQL text: the label expression (only
 		// when it carries the IN list) precedes the subquery, the WHERE
@@ -581,8 +581,8 @@ func querySeries(ctx context.Context, conn clickhouse.Conn, w metricsWindow, q m
 			ordered = append(ordered, labelArgs...)
 		}
 		args = ordered
-		sql = fmt.Sprintf(`SELECT %s AS bucket, %s AS value, %s AS label FROM (%s) %s GROUP BY bucket, label ORDER BY bucket ASC%s`,
-			q.Step.bucketSQL("ts"), def.Expr, labelExpr, inner, whereClause(conds), metricsQuerySettings)
+		sql = fmt.Sprintf(`SELECT %s AS bucket, %s AS value, %s AS label%s FROM (%s) %s GROUP BY bucket, label ORDER BY bucket ASC%s`,
+			q.Step.bucketSQL("ts"), def.Expr, labelExpr, metricCoverageSQL(name), inner, whereClause(conds), metricsQuerySettings)
 	}
 
 	rows, err := conn.Query(ctx, sql, args...)
@@ -591,24 +591,27 @@ func querySeries(ctx context.Context, conn clickhouse.Conn, w metricsWindow, q m
 	}
 	defer rows.Close()
 
-	byLabel := map[string]map[int64]float64{}
+	byLabel := map[string]map[int64]TimeSeriesBucketResult{}
 	for rows.Next() {
-		var bucket time.Time
-		var value float64
-		label := name
-		if labelExpr == "" {
-			if err := rows.Scan(&bucket, &value); err != nil {
-				return nil, fmt.Errorf("failed to scan time series row: %w", err)
-			}
-		} else {
-			if err := rows.Scan(&bucket, &value, &label); err != nil {
-				return nil, fmt.Errorf("failed to scan time series row: %w", err)
-			}
+		b := TimeSeriesBucketResult{Label: name}
+		dest := []any{&b.Timestamp, &b.Value}
+		if labelExpr != "" {
+			dest = append(dest, &b.Label)
 		}
-		if byLabel[label] == nil {
-			byLabel[label] = map[int64]float64{}
+		if isCostMetric(name) {
+			b.CostCoverage = &MetricCostCoverage{}
+			dest = b.CostCoverage.scanTargets(dest)
 		}
-		byLabel[label][bucket.Unix()] = value
+		if err := rows.Scan(dest...); err != nil {
+			return nil, fmt.Errorf("failed to scan time series row: %w", err)
+		}
+		if name == "cost_per_request" && !b.CostCoverage.available(name) {
+			continue
+		}
+		if byLabel[b.Label] == nil {
+			byLabel[b.Label] = map[int64]TimeSeriesBucketResult{}
+		}
+		byLabel[b.Label][b.Timestamp.Unix()] = b
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("error iterating time series: %w", err)
@@ -648,7 +651,13 @@ func querySeries(ctx context.Context, conn clickhouse.Conn, w metricsWindow, q m
 			if !ok && !def.ZeroFilled {
 				continue
 			}
-			series.Buckets = append(series.Buckets, TimeSeriesBucketResult{Timestamp: start, Value: value, Label: label})
+			if !ok {
+				value = TimeSeriesBucketResult{Timestamp: start, Label: label}
+				if isCostMetric(name) {
+					value.CostCoverage = &MetricCostCoverage{}
+				}
+			}
+			series.Buckets = append(series.Buckets, value)
 		}
 		results = append(results, series)
 	}
@@ -720,7 +729,6 @@ func queryBreakdown(ctx context.Context, conn clickhouse.Conn, w metricsWindow, 
 	if sample := metricSampleFilter[name]; sample != "" {
 		conds = append(conds, sample)
 	}
-	baseConds := append([]string{}, conds...)
 
 	inner, innerArgs := samplesSQL(def.Level, w, def.Expr)
 	args := append(append([]interface{}{}, innerArgs...), filterArgs...)
@@ -745,8 +753,10 @@ func queryBreakdown(ctx context.Context, conn clickhouse.Conn, w metricsWindow, 
 	if q.Ascending {
 		direction = "ASC"
 	}
-	sql := fmt.Sprintf(`SELECT %s AS key, %s AS value, toUInt64(count()) AS samples, %s AS dominant_provider FROM (%s) %s GROUP BY key ORDER BY value %s, key ASC LIMIT ?%s`,
-		col, def.Expr, providerExpr, inner, whereClause(conds), direction, metricsQuerySettings)
+	// Count the groups that survived HAVING, before LIMIT. A second scan
+	// could see a different set of prices and repeat the full usage graph.
+	sql := fmt.Sprintf(`SELECT %s AS key, %s AS value, toUInt64(count()) AS samples, %s AS dominant_provider, count() OVER () AS group_count%s FROM (%s) %s GROUP BY key%s ORDER BY value %s, key ASC LIMIT ?%s`,
+		col, def.Expr, providerExpr, metricCoverageSQL(name), inner, whereClause(conds), costHavingSQL(name), direction, metricsQuerySettings)
 
 	rows, err := conn.Query(ctx, sql, args...)
 	if err != nil {
@@ -755,7 +765,12 @@ func queryBreakdown(ctx context.Context, conn clickhouse.Conn, w metricsWindow, 
 	defer rows.Close()
 	for rows.Next() {
 		var row MetricsBreakdownRowResult
-		if err := rows.Scan(&row.Key, &row.Value, &row.RequestCount, &row.Provider); err != nil {
+		dest := []any{&row.Key, &row.Value, &row.RequestCount, &row.Provider, &result.TotalGroups}
+		if isCostMetric(name) {
+			row.CostCoverage = &MetricCostCoverage{}
+			dest = row.CostCoverage.scanTargets(dest)
+		}
+		if err := rows.Scan(dest...); err != nil {
 			return result, fmt.Errorf("failed to scan metrics breakdown row: %w", err)
 		}
 		result.Rows = append(result.Rows, row)
@@ -764,23 +779,7 @@ func queryBreakdown(ctx context.Context, conn clickhouse.Conn, w metricsWindow, 
 		return result, fmt.Errorf("error iterating metrics breakdown: %w", err)
 	}
 
-	if len(q.RestrictKeys) > 0 {
-		return result, nil
-	}
-
-	totalArgs := append(append([]interface{}{}, innerArgs...), filterArgs...)
-	totalSQL := fmt.Sprintf(`SELECT toUInt64(uniqExact(%s)) FROM (%s) %s%s`, col, inner, whereClause(baseConds), metricsQuerySettings)
-	totalRows, err := conn.Query(ctx, totalSQL, totalArgs...)
-	if err != nil {
-		return result, fmt.Errorf("failed to count metrics breakdown groups: %w", err)
-	}
-	defer totalRows.Close()
-	if totalRows.Next() {
-		if err := totalRows.Scan(&result.TotalGroups); err != nil {
-			return result, fmt.Errorf("failed to scan metrics breakdown group count: %w", err)
-		}
-	}
-	return result, totalRows.Err()
+	return result, nil
 }
 
 // previousWindow is the equally long window that ends where w starts.

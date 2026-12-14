@@ -114,11 +114,23 @@ message MetricsFilter {
 // Time Series
 // ============================================================================
 
+// Coverage of stored model estimates in this bucket or group. A known
+// subtotal requires a priced span. Cost per request also requires that
+// every measured call is priced. A span with a partial estimate can
+// contribute to both counts.
+message MetricCostCoverage {
+  int64 priced_span_count = 1;
+  int64 unpriced_span_count = 2;
+}
+
 // TimeSeriesBucket represents a single data point in a time series
 message TimeSeriesBucket {
   google.protobuf.Timestamp timestamp = 1;
   double value = 2;
   string label = 3; // Optional label for multi-series (e.g., model name)
+  // USD metrics only. A zero-filled cost bucket without a priced span
+  // has no measured value.
+  MetricCostCoverage cost_coverage = 4;
 }
 
 // MetricsTimeSeries contains time-bucketed metric data
@@ -267,6 +279,8 @@ message BreakdownRow {
   // Dominant provider for the row, set for group_by = "model" and
   // "provider_api_key_id". Empty otherwise.
   string provider = 5;
+  MetricCostCoverage cost_coverage = 6;
+  MetricCostCoverage previous_cost_coverage = 7;
 }
 
 message GetMetricsBreakdownResponse {
@@ -304,6 +318,8 @@ message MetricsTableRow {
   map<string, double> previous_values = 3;
   // Dominant provider, for group_by "model" and "provider_api_key_id".
   string provider = 4;
+  MetricCostCoverage cost_coverage = 5;
+  MetricCostCoverage previous_cost_coverage = 6;
 }
 
 message GetMetricsTableResponse {
