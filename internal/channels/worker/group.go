@@ -36,6 +36,10 @@ func bind(group string, cfg ch.ConnectorConfig) binding {
 	return binding{key, version, version + uuid.NewString(), box}
 }
 
+func (b binding) leaseKeys() []string {
+	return []string{b.key, b.key + ":ready", b.key + ":fail:" + b.version}
+}
+
 var renew = redis.NewScript(`
  if redis.call('get',KEYS[1])~=ARGV[1] then return 0 end
  redis.call('pexpire',KEYS[1],ARGV[2])
@@ -70,7 +74,7 @@ func (c *connector) coordinate(ctx context.Context) error {
 		return ch.ErrConnectorDependency
 	}
 	b := c.binding
-	keys := []string{b.key, b.key + ":ready", b.key + ":fail:" + b.version}
+	keys := b.leaseKeys()
 	for ctx.Err() == nil {
 		check, done := context.WithTimeout(ctx, 2*time.Second)
 		state, err := claim.Run(check, r, keys, b.token, leaseTTL.Milliseconds(), maxFailures, b.version).Int()
@@ -104,7 +108,7 @@ func (c *connector) own(parent context.Context) (err error) {
 	r := c.s.Redis
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
-	keys := []string{b.key, b.key + ":ready", b.key + ":fail:" + b.version}
+	keys := b.leaseKeys()
 	started := time.Now()
 	defer func() {
 		outcome := ""
@@ -162,31 +166,7 @@ var accept = redis.NewScript(`
 func (c *connector) allow(ctx context.Context, event string) (bool, error) {
 	b := c.binding
 	if c.s.Group == "" {
-		if event == "" {
-			return true, nil
-		}
-		c.s.mu.Lock()
-		defer c.s.mu.Unlock()
-		if c.s.events == nil {
-			c.s.events = make(map[string]time.Time)
-		}
-		id := fmt.Sprintf("%x", sha256.Sum256([]byte(b.key+event)))
-		now := time.Now()
-		if c.s.events[id].After(now) {
-			return false, nil
-		}
-		if len(c.s.events) >= 16384 {
-			for k, v := range c.s.events {
-				if !v.After(now) {
-					delete(c.s.events, k)
-				}
-			}
-			if len(c.s.events) >= 16384 {
-				return false, errUnavailable
-			}
-		}
-		c.s.events[id] = now.Add(10 * time.Minute)
-		return true, nil
+		return c.s.admitLocal(b.key, event), nil
 	}
 	if c.s.Redis == nil {
 		return false, errUnavailable
@@ -291,8 +271,7 @@ func (c *connector) listen(ctx context.Context, messages <-chan *redis.Message, 
 				callCtx, done := context.WithDeadline(ctx, time.UnixMilli(req.Expires))
 				defer done()
 				res := failure(errUnavailable)
-				switch req.Call.Op {
-				case "send", "edit", "typing", "history", "list":
+				if req.Call.Op.forwardable() {
 					if ok, _ := c.allow(callCtx, "rpc:"+req.ID); ok {
 						res = c.local(callCtx, req.Call)
 					}

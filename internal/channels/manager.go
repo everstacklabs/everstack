@@ -794,6 +794,14 @@ func ternary[T any](cond bool, a, b T) T {
 // Supports both dispatch agent selection ("dispatch:id:agentID") and
 // HITL approve/deny ("approve:reviewID" / "deny:reviewID").
 func (m *ChannelManager) handleInteraction(ctx context.Context, interaction Interaction) error {
+	ac, err := m.connectorForTenant(interaction.TenantID, interaction.ChannelConfigID)
+	if err != nil {
+		return err
+	}
+	if !m.tenantActive(ctx, ac.config.TenantID) {
+		return nil
+	}
+	ctx = contextkeys.WithTenantID(ctx, ac.config.TenantID)
 	// ── Dispatch interaction: "dispatch:<dispatchID>:<agentID>" ──
 	if strings.HasPrefix(interaction.ActionID, "dispatch:") && m.dispatcher != nil {
 		parts := strings.SplitN(interaction.ActionID, ":", 3)
@@ -803,7 +811,7 @@ func (m *ChannelManager) handleInteraction(ctx context.Context, interaction Inte
 		dispatchID := parts[1]
 		agentID := parts[2]
 
-		selectedAgentID, pd, err := m.dispatcher.HandleDispatchInteraction(ctx, dispatchID, agentID)
+		selectedAgentID, pd, err := m.dispatcher.HandleDispatchInteraction(ctx, interaction, dispatchID, agentID)
 		if err != nil {
 			return fmt.Errorf("handle dispatch interaction: %w", err)
 		}

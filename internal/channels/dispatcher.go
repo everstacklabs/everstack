@@ -19,8 +19,8 @@ type DispatchMode string
 
 const (
 	DispatchModeDefault  DispatchMode = "default"   // Channel has a default agent
-	DispatchModeMention  DispatchMode = "mention"    // User explicitly named an agent
-	DispatchModeAutoHITL DispatchMode = "auto_hitl"  // LLM picked agents, awaiting confirmation
+	DispatchModeMention  DispatchMode = "mention"   // User explicitly named an agent
+	DispatchModeAutoHITL DispatchMode = "auto_hitl" // LLM picked agents, awaiting confirmation
 )
 
 // DispatchResult is the outcome of dispatcher resolution.
@@ -59,7 +59,7 @@ type Dispatcher interface {
 
 	// HandleDispatchInteraction handles a HITL button click for agent selection.
 	// Returns the selected agentID and the original PendingDispatch.
-	HandleDispatchInteraction(ctx context.Context, dispatchID, agentID string) (string, *PendingDispatch, error)
+	HandleDispatchInteraction(ctx context.Context, source Interaction, dispatchID, agentID string) (string, *PendingDispatch, error)
 
 	// CleanupExpired removes pending dispatches older than the TTL.
 	CleanupExpired()
@@ -67,12 +67,12 @@ type Dispatcher interface {
 
 // AgentDispatcher is the concrete implementation of Dispatcher.
 type AgentDispatcher struct {
-	db            *sqlx.DB
-	agentLister   AgentLister
-	pendingMu     sync.RWMutex
-	pending       map[string]*PendingDispatch
-	pendingTTL    time.Duration
-	routerModel   string // model to use for auto-route LLM calls
+	db          *sqlx.DB
+	agentLister AgentLister
+	pendingMu   sync.RWMutex
+	pending     map[string]*PendingDispatch
+	pendingTTL  time.Duration
+	routerModel string // model to use for auto-route LLM calls
 }
 
 // NewAgentDispatcher creates a new dispatcher.
@@ -178,16 +178,16 @@ func (d *AgentDispatcher) Dispatch(ctx context.Context, msg InboundMessage, agen
 }
 
 // HandleDispatchInteraction resolves a HITL button click.
-func (d *AgentDispatcher) HandleDispatchInteraction(_ context.Context, dispatchID, agentID string) (string, *PendingDispatch, error) {
+func (d *AgentDispatcher) HandleDispatchInteraction(_ context.Context, source Interaction, dispatchID, agentID string) (string, *PendingDispatch, error) {
 	d.pendingMu.Lock()
+	defer d.pendingMu.Unlock()
 	pd, ok := d.pending[dispatchID]
-	if ok {
-		delete(d.pending, dispatchID)
-	}
-	d.pendingMu.Unlock()
-
-	if !ok {
-		return "", nil, fmt.Errorf("dispatch %s not found or expired", dispatchID)
+	if !ok || !SameTenant(pd.Message.TenantID, source.TenantID) ||
+		pd.Message.ChannelConfigID != source.ChannelConfigID ||
+		pd.Message.Platform != source.Platform ||
+		pd.Message.PlatformChannelRef != source.PlatformChannelRef ||
+		time.Since(pd.CreatedAt) > d.pendingTTL {
+		return "", nil, fmt.Errorf("dispatch not found or expired")
 	}
 
 	// Verify the agentID is one of the suggestions
@@ -202,6 +202,7 @@ func (d *AgentDispatcher) HandleDispatchInteraction(_ context.Context, dispatchI
 		return "", nil, fmt.Errorf("agent %s is not a valid suggestion for dispatch %s", agentID, dispatchID)
 	}
 
+	delete(d.pending, dispatchID)
 	return agentID, pd, nil
 }
 

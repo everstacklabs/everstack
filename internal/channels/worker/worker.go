@@ -13,22 +13,26 @@ type Supervisor struct {
 	Redis          *redis.Client
 	Group          string
 	mu             sync.Mutex
-	events         map[string]time.Time
+	events         map[string]*eventWindow
+	nextSweep      time.Time
 	Socket         string
 	StartupTimeout time.Duration
 }
 
+// Register installs only the process-backed factories on the HTTP gateway.
+func (s *Supervisor) Register(manager *ch.ChannelManager) {
+	for platform := range platforms {
+		manager.RegisterFactory(platform, s.Factory)
+	}
+}
+
 func (s *Supervisor) Factory(cfg ch.ConnectorConfig, h ch.MessageHandler) (ch.Connector, error) {
 	c := &connector{binding: bind(s.Group, cfg), s: s, cfg: cfg, handler: h, status: ch.StatusDisconnected}
-	switch cfg.Platform {
-	case ch.PlatformSlack:
-		return &slackProxy{&listingProxy{c}}, nil
-	case ch.PlatformDiscord:
-		return &listingProxy{c}, nil
-	case ch.PlatformTelegram:
-		return c, nil
+	provider, ok := platforms[cfg.Platform]
+	if !ok {
+		return nil, ch.ErrConnectorConfig
 	}
-	return nil, ch.ErrConnectorConfig
+	return provider.proxy(c), nil
 }
 
 type connector struct {
@@ -101,13 +105,13 @@ func (c *connector) run(ctx context.Context) error {
 	}
 	startup, done := context.WithTimeout(ctx, timeout)
 	defer done()
-	if err := peer.call(startup, request{Op: "init", Config: &c.cfg}).err(); err != nil {
+	if err := peer.call(startup, request{Op: opInit, Config: &c.cfg}).err(); err != nil {
 		return err
 	}
 	checkCtx := startup
 	for {
 		check, stop := context.WithTimeout(checkCtx, 3*time.Second)
-		r := peer.call(check, request{Op: "status"})
+		r := peer.call(check, request{Op: opStatus})
 		stop()
 		if err := r.err(); err != nil {
 			return err
@@ -135,7 +139,7 @@ func (c *connector) run(ctx context.Context) error {
 func (c *connector) receive(ctx context.Context, q request) result {
 	// Trust the connection's binding, never a provider's tenant/agent fields.
 	switch {
-	case q.Op == "message" && q.In != nil && c.handler != nil:
+	case q.Op == opMessage && q.In != nil && c.handler != nil:
 		m := *q.In
 		m.TenantID, m.ChannelConfigID, m.AgentID, m.TrooperID = c.cfg.TenantID, c.cfg.ID, c.cfg.AgentID, ""
 		m.Platform, m.SessionMode = c.cfg.Platform, c.cfg.SessionMode
@@ -143,9 +147,9 @@ func (c *connector) receive(ctx context.Context, q request) result {
 			return failure(err)
 		}
 		return failure(c.handler(ctx, m))
-	case q.Op == "action" && q.Action != nil && c.action != nil:
+	case q.Op == opAction && q.Action != nil && c.action != nil:
 		a := *q.Action
-		a.Platform, a.ChannelConfigID = c.cfg.Platform, c.cfg.ID
+		a.TenantID, a.Platform, a.ChannelConfigID = c.cfg.TenantID, c.cfg.Platform, c.cfg.ID
 		if ok, err := c.allow(ctx, eventKey("action", a.PlatformChannelRef, a.EventID)); !ok {
 			return failure(err)
 		}
@@ -192,26 +196,26 @@ func (c *connector) local(ctx context.Context, q request) result {
 }
 
 func (c *connector) Send(ctx context.Context, room, thread string, m ch.OutboundMessage) (string, error) {
-	r := c.call(ctx, request{Op: "send", Room: room, Thread: thread, Out: &m})
+	r := c.call(ctx, request{Op: opSend, Room: room, Thread: thread, Out: &m})
 	return r.Ref, r.err()
 }
 func (c *connector) SendTyping(ctx context.Context, room string) error {
-	return c.call(ctx, request{Op: "typing", Room: room}).err()
+	return c.call(ctx, request{Op: opTyping, Room: room}).err()
 }
 func (c *connector) EditMessage(ctx context.Context, room, ref string, m ch.OutboundMessage) error {
-	return c.call(ctx, request{Op: "edit", Room: room, Ref: ref, Out: &m}).err()
+	return c.call(ctx, request{Op: opEdit, Room: room, Ref: ref, Out: &m}).err()
 }
 
 type listingProxy struct{ *connector }
 
 func (c *listingProxy) ListPlatformChannels(ctx context.Context) ([]ch.PlatformChannel, error) {
-	r := c.call(ctx, request{Op: "list"})
+	r := c.call(ctx, request{Op: opList})
 	return r.Channels, r.err()
 }
 
 type slackProxy struct{ *listingProxy }
 
 func (c *slackProxy) FetchHistory(room, thread string, limit int) ([]ch.ContextMessage, error) {
-	r := c.call(context.Background(), request{Op: "history", Room: room, Thread: thread, Limit: limit})
+	r := c.call(context.Background(), request{Op: opHistory, Room: room, Thread: thread, Limit: limit})
 	return r.History, r.err()
 }

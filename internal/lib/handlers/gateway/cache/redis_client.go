@@ -44,8 +44,10 @@ func connectionMode(cfg validator.RedisCacheConfig) (redisConnectionMode, error)
 	return redisConnectionDirect, nil
 }
 
-// NewRedisClient creates a new Redis client with the given configuration
-func NewRedisClient(cfg validator.RedisCacheConfig) (*RedisClient, error) {
+// NewRedisTransport constructs a lazy client using the same TLS and Sentinel
+// settings as the cache. Background leases retry transient errors independently
+// of gateway readiness, including when the response cache is in memory.
+func NewRedisTransport(cfg validator.RedisCacheConfig) (*redis.Client, error) {
 	mode, err := connectionMode(cfg)
 	if err != nil {
 		return nil, err
@@ -85,11 +87,23 @@ func NewRedisClient(cfg validator.RedisCacheConfig) (*RedisClient, error) {
 		})
 	}
 
+	return client, nil
+}
+
+// NewRedisClient creates a new Redis client with the given configuration
+func NewRedisClient(cfg validator.RedisCacheConfig) (*RedisClient, error) {
+	client, err := NewRedisTransport(cfg)
+	if err != nil {
+		return nil, err
+	}
+	mode, _ := connectionMode(cfg)
+
 	// Test connection
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
 	if err := client.Ping(ctx).Err(); err != nil {
+		_ = client.Close()
 		return nil, fmt.Errorf("redis %s connection failed: %w", mode, err)
 	}
 
@@ -102,7 +116,7 @@ func NewRedisClient(cfg validator.RedisCacheConfig) (*RedisClient, error) {
 	logger.WithFields(
 		"address", cfg.Address,
 		"db", cfg.DB,
-		"pool_size", poolSize,
+		"pool_size", client.Options().PoolSize,
 	).Info("Redis client connected successfully")
 
 	// Check for RedisSearch module if enabled

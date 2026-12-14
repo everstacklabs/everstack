@@ -224,6 +224,7 @@ func (c *Connector) handleCallback(ctx context.Context, tbCtx telebot.Context) e
 	}
 
 	interaction := channels.Interaction{
+		TenantID:           c.config.TenantID,
 		EventID:            cb.ID,
 		Platform:           channels.PlatformTelegram,
 		ChannelConfigID:    c.config.ID,

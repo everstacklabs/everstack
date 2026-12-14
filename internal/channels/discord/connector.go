@@ -297,6 +297,7 @@ func (c *Connector) onInteractionCreate(s *discordgo.Session, i *discordgo.Inter
 	}
 
 	interaction := channels.Interaction{
+		TenantID:           c.config.TenantID,
 		EventID:            i.ID,
 		Platform:           channels.PlatformDiscord,
 		ChannelConfigID:    c.config.ID,

@@ -3458,6 +3458,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 	// ─── Channel Connectors (Discord, Slack, Telegram) ──────────────
 	var channelMgr *channelpkg.ChannelManager
+	var channelRedis *redis.Client
 	// channelConfigStore stays nil without agentsDB; the alerts server then
 	// refuses channel targets rather than skipping the ownership check.
 	var channelConfigStore *channelpkg.PostgresStore
@@ -3485,10 +3486,20 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			Redis:  agentsRedis,
 		}
 		if workers.Group != "" && agentsRedis == nil {
+			// The bootstrap chart caches responses in memory. Its rolling
+			// upgrades still overlap and must coordinate provider ownership.
+			if config.Cache != nil {
+				channelRedis, err = cache.NewRedisTransport(config.Cache.Redis)
+				if err != nil {
+					logger.WithError(err).Error("channels: invalid coordination settings")
+				}
+				workers.Redis = channelRedis
+			}
+			if workers.Redis == nil {
+				logger.Error("channels: Redis unavailable, connectors suspended")
+			}
 		}
-		for _, platform := range []channelpkg.Platform{channelpkg.PlatformDiscord, channelpkg.PlatformSlack, channelpkg.PlatformTelegram} {
-			channelMgr.RegisterFactory(platform, workers.Factory)
-		}
+		workers.Register(channelMgr)
 
 		// Start connectors in background
 		go func() {
@@ -3720,6 +3731,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			}
 			if channelMgr != nil {
 				_ = channelMgr.Stop(shutdownCtx)
+			}
+			if channelRedis != nil {
+				_ = channelRedis.Close()
 			}
 			if sandboxCronScheduler != nil {
 				sandboxCronScheduler.Stop()

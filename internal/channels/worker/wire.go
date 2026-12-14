@@ -19,8 +19,30 @@ const callTimeout = 15 * time.Second
 
 var errUnavailable = errors.New("channel worker unavailable")
 
+type operation string
+
+const (
+	opInit    operation = "init"
+	opStatus  operation = "status"
+	opSend    operation = "send"
+	opTyping  operation = "typing"
+	opEdit    operation = "edit"
+	opList    operation = "list"
+	opHistory operation = "history"
+	opMessage operation = "message"
+	opAction  operation = "action"
+)
+
+func (op operation) forwardable() bool {
+	switch op {
+	case opSend, opTyping, opEdit, opList, opHistory:
+		return true
+	}
+	return false
+}
+
 type request struct {
-	Op                string
+	Op                operation
 	Config            *ch.ConnectorConfig `json:",omitempty"`
 	Room, Thread, Ref string
 	Limit             int

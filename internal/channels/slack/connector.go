@@ -311,6 +311,7 @@ func (c *Connector) processEvents(ctx context.Context) {
 						logger.WithFields("channel", c.config.Name, "action_id", action.ActionID, "user", callback.User.Name).
 							Debug("slack: processing interaction")
 						interaction := channels.Interaction{
+							TenantID:           c.config.TenantID,
 							EventID:            callback.TriggerID + ":" + action.ActionID,
 							Platform:           channels.PlatformSlack,
 							ChannelConfigID:    c.config.ID,
