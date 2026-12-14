@@ -2420,6 +2420,20 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		// by pricing. Self-hosted runtimes keep custom resource sizing because
 		// the customer owns the underlying infrastructure.
 		sandboxMgr.SetManagedMachineProfilesRequired(managedGateway)
+		if managedGateway && agentsDB != nil {
+			// Install before recovery can open a charge. Historical billing must
+			// keep resolving a removed installation without granting it access.
+			ownerDB := cookieSessionAuthDB
+			if ownerDB == nil {
+				ownerDB = agentsDB
+			}
+			sandboxMgr.SetComputeTierResolver(func(ctx context.Context, id string) (string, error) {
+				lookup, cancel := context.WithTimeout(ctx, 2*time.Second)
+				defer cancel()
+				owner, err := billingidentity.ResolveOrganization(lookup, ownerDB, id)
+				return owner.Tier, err
+			})
+		}
 		managedFirecracker := managedGateway && (sandboxMgr.BackendName() == "firecracker" || sandboxMgr.BackendName() == "firecracker-agent")
 		sandboxMgr.SetCloudAuditMetadata(managedFirecracker)
 		if agentsDB != nil {

@@ -66,7 +66,7 @@ func TestLookupOpenAIExecutorSandboxRehydratesOwnedSessionMapping(t *testing.T) 
 	defer raw.Close()
 	db := sqlx.NewDb(raw, "sqlmock")
 	m := &SandboxManager{db: db, instances: map[string]*Instance{}, instancesBySandbox: map[string]*Instance{}}
-	mock.ExpectQuery(regexp.QuoteMeta(`SELECT config, image FROM sandbox_instances WHERE id = $1`)).WithArgs("sbx_openai_a").WillReturnRows(sqlmock.NewRows([]string{"config", "image"}).AddRow([]byte(`{"session_id":"openai_a","tenant_id":"tenant-a"}`), "executor"))
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT config, image, tenant_id, session_id FROM sandbox_instances WHERE id = $1`)).WithArgs("sbx_openai_a").WillReturnRows(sqlmock.NewRows([]string{"config", "image", "tenant_id", "session_id"}).AddRow([]byte(`{"session_id":"openai_a","tenant_id":"tenant-a"}`), "executor", "tenant-a", "openai_a"))
 	inst, err := m.LookupOpenAIExecutorSandbox(context.Background(), "sbx_openai_a", "tenant-a", "instance-a")
 	if err != nil {
 		t.Fatal(err)
@@ -113,7 +113,7 @@ func TestPersistOpenAIExecutorUsesExplicitInstanceOwnership(t *testing.T) {
 	}
 	defer raw.Close()
 	m := &SandboxManager{db: sqlx.NewDb(raw, "sqlmock")}
-	args := make([]driver.Value, 26)
+	args := make([]driver.Value, 27)
 	for i := range args {
 		args[i] = sqlmock.AnyArg()
 	}
@@ -208,9 +208,9 @@ func TestGetOrCreateForInstanceRejectsForeignPersistedSandboxBeforeCreate(t *tes
 		instances:          map[string]*Instance{},
 		instancesBySandbox: map[string]*Instance{},
 	}
-	mock.ExpectQuery(regexp.QuoteMeta(`SELECT config, image FROM sandbox_instances WHERE id = $1`)).
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT config, image, tenant_id, session_id FROM sandbox_instances WHERE id = $1`)).
 		WithArgs("sbx_openai_a").
-		WillReturnRows(sqlmock.NewRows([]string{"config", "image"}).AddRow([]byte(`{"session_id":"openai_a","tenant_id":"instance-b"}`), "executor"))
+		WillReturnRows(sqlmock.NewRows([]string{"config", "image", "tenant_id", "session_id"}).AddRow([]byte(`{"session_id":"openai_a","tenant_id":"instance-b"}`), "executor", "instance-b", "openai_a"))
 	inst, err := m.GetOrCreateForInstance(context.Background(), "openai_a", "instance-a", "instance-a", SandboxConfig{Image: "executor"})
 	if err == nil || inst != nil {
 		t.Fatalf("result = %#v, %v; want persisted ownership rejection", inst, err)

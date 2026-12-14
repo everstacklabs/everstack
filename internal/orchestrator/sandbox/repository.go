@@ -70,6 +70,7 @@ type Row struct {
 	// compute window. It is independent from CreatedAt, which is immutable
 	// across sleep/revive cycles.
 	BillingStartedAt sql.NullTime `db:"billing_started_at"`
+	BillingTerms     []byte       `db:"billing_terms" json:"-"`
 	// BillingEndedAt pins the backend-confirmed end while ledger persistence is
 	// pending, so reconciler retries cannot extend the charge.
 	BillingEndedAt sql.NullTime   `db:"billing_ended_at"`
@@ -620,6 +621,10 @@ func (r *Repository) ApplyTransition(ctx context.Context, leaderID string, next 
 		        WHEN $2::text = 'archived' THEN NOW()
 		        WHEN $2::text = 'running'  THEN NULL
 		        ELSE si.archived_at END,
+		    billing_terms = CASE
+		        WHEN $2::text = 'running' AND si.lifecycle_state IN ('creating', 'reviving') THEN $22::jsonb
+		        WHEN $2::text IN ('sleeping', 'archived', 'terminated') THEN NULL
+		        ELSE si.billing_terms END,
 		    billing_started_at = CASE
 		        WHEN $2::text = 'running' AND si.lifecycle_state IN ('creating', 'reviving')
 		            THEN COALESCE($12, NOW())
@@ -655,7 +660,7 @@ func (r *Repository) ApplyTransition(ctx context.Context, leaderID string, next 
 		next.ReconcileAfter,
 		next.WorkspaceSnapshotRef, next.WorkspaceArchiveRef,
 		leaderID, next.BillingStartedAt, next.Notice, next.OverrideDesired, next.CreateRunner, next.ReviveRunner,
-		next.RevivedCPU, next.RevivedMemoryMB, next.WorkspaceRunID, next.Config, next.WorkspaceVerifiedAt,
+		next.RevivedCPU, next.RevivedMemoryMB, next.WorkspaceRunID, next.Config, next.WorkspaceVerifiedAt, next.BillingTerms,
 	).Scan(&committedState)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrLeaseLost
@@ -1197,6 +1202,31 @@ func nextBackoffAt(attempts int) time.Time {
 
 // (pq.Array is used directly in ClaimDue's stampQ now — the local
 // shim was reinventing what lib/pq already does correctly.)
+
+// selectColumns is the canonical projection for Row scans. Kept as a
+// const so every read query stays in lockstep with the struct.
+const selectColumns = `
+	SELECT id, tenant_id, session_id, status, lifecycle_state,
+	       COALESCE(desired_state, 'running') AS desired_state,
+	       COALESCE(reconcile_after, NOW())   AS reconcile_after,
+	       COALESCE(reconcile_attempts, 0)    AS reconcile_attempts,
+	       reconcile_locked_by, reconcile_locked_at, agent_target, create_runner, create_fingerprint, workspace_incarnation, revive_runner, workspace_run_id,
+	       container_id, error, COALESCE(backend, '') AS backend,
+	       COALESCE(name, '') AS name, COALESCE(image, '') AS image,
+	       agent_id, COALESCE(persistent, false) AS persistent, COALESCE(keep_warm, false) AS keep_warm,
+	       COALESCE(config, '{}'::jsonb) AS config,
+	       COALESCE(labels, '{}'::jsonb) AS labels,
+	       COALESCE(auto_archive_after_days, 7)  AS auto_archive_after_days,
+	       COALESCE(auto_delete_after_days,  -1) AS auto_delete_after_days,
+	       archived_at, stopped_at, last_used_at,
+		       created_at, billing_started_at, billing_ended_at, billing_terms,
+		       COALESCE(updated_at, created_at) AS updated_at,
+	       short_code,
+	       workspace_snapshot_ref, workspace_archive_ref, sleep_reason, workspace_verified_at,
+	       error_reason, error_at,
+	       COALESCE(recovery_attempts, 0) AS recovery_attempts,
+	       auto_stop_minutes, auto_archive_minutes, auto_delete_minutes
+	FROM sandbox_instances`
 
 // scopeIncluding returns scope, or the tenant alone when scope is empty or
 // shadow only (the pre-existing per-tenant gate), and

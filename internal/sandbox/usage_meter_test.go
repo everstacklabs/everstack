@@ -393,6 +393,14 @@ func TestComputeSandboxCost_LedgerLiveParity(t *testing.T) {
 
 func TestPGComputeCloseReplaysFirstEndAfterWriteFailure(t *testing.T) {
 	db := pgscratch.New(t, "fleet_billing")
+	pgscratch.MustExec(t, db, `CREATE TABLE sandbox_instances(id text PRIMARY KEY,billing_started_at timestamptz,billing_ended_at timestamptz,tenant_id text,session_id text,backend text,config jsonb); CREATE TABLE runtime_config(tenant_id text,section text,config jsonb);`)
+	for _, migration := range []string{"sandbox_compute_terms_20261214032500", "sandbox_usage_records_20260225150000", "sandbox_usage_network_bytes_20260529001832", "billing_usage_records_20260226223000"} {
+		q, err := os.ReadFile("../database/migrations/sql/postgres/" + migration + "/up.sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		pgscratch.MustExec(t, db, string(q))
+	}
 	start := time.Now().UTC().Truncate(time.Second)
 	if _, err := db.Exec(`INSERT INTO sandbox_instances VALUES('sbx',$1,NULL,'tenant','session','firecracker-agent','{"cpu_limit":1,"memory_mb":1024}')`, start); err != nil {
 		t.Fatal(err)

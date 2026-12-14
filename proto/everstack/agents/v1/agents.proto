@@ -738,6 +738,8 @@ message SandboxInstance {
   // Opaque revision for changing a saved managed machine size. Absent when
   // the workspace or lifecycle does not permit a size change.
   string resize_revision = 104;
+  // A current window exists but its price or resources could not be read.
+  bool current_compute_unavailable = 105;
 }
 
 // SandboxExecution represents a single command execution within a sandbox.

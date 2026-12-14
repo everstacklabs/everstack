@@ -37,8 +37,8 @@ func TestShellBySandboxIDRecoversPersistedInstance(t *testing.T) {
 	backend := &recoveredShellBackend{}
 	m := &SandboxManager{db: sqlx.NewDb(raw, "sqlmock"), backend: backend}
 	const id = "sbx-created-by-another-gateway"
-	mock.ExpectQuery(regexp.QuoteMeta(`SELECT config, image FROM sandbox_instances WHERE id = $1`)).WithArgs(id).
-		WillReturnRows(sqlmock.NewRows([]string{"config", "image"}).AddRow([]byte(`{"session_id":"session-a","tenant_id":"tenant-a"}`), "alpine"))
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT config, image, tenant_id, session_id FROM sandbox_instances WHERE id = $1`)).WithArgs(id).
+		WillReturnRows(sqlmock.NewRows([]string{"config", "image", "tenant_id", "session_id"}).AddRow([]byte(`{"session_id":"session-a","tenant_id":"tenant-a"}`), "alpine", "tenant-a", "session-a"))
 	expectTouch := func() {
 		mock.ExpectExec(`UPDATE sandbox_instances\s+SET last_used_at = NOW\(\)`).WithArgs(id).WillReturnResult(sqlmock.NewResult(0, 1))
 	}
@@ -84,7 +84,7 @@ func TestShellBySandboxIDDoesNotOpenMissingPersistedInstance(t *testing.T) {
 	defer raw.Close()
 	backend := &recoveredShellBackend{}
 	m := &SandboxManager{db: sqlx.NewDb(raw, "sqlmock"), backend: backend}
-	mock.ExpectQuery(regexp.QuoteMeta(`SELECT config, image FROM sandbox_instances WHERE id = $1`)).WithArgs("missing-id").WillReturnError(sql.ErrNoRows)
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT config, image, tenant_id, session_id FROM sandbox_instances WHERE id = $1`)).WithArgs("missing-id").WillReturnError(sql.ErrNoRows)
 	if _, err := m.ShellBySandboxID(context.Background(), "missing-id", nil, ""); err == nil {
 		t.Fatal("missing sandbox opened")
 	}

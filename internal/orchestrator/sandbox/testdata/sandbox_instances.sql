@@ -51,6 +51,7 @@ CREATE TABLE sandbox_instances (
     workspace_verified_at timestamp with time zone,
     recovery_attempts integer DEFAULT 0 NOT NULL,
     billing_started_at timestamp with time zone,
+    billing_terms jsonb,
     billing_ended_at timestamp with time zone,
     revive_runner text DEFAULT '' NOT NULL,
     create_runner text DEFAULT '' NOT NULL,

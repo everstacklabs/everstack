@@ -404,6 +404,7 @@ export function costWords(usd: number | undefined): string {
 export function sandboxRunCost(inst: SandboxInstance) {
   const active = phaseIsRunning(sandboxPhase(inst))
   const hasWindow = !!inst.billingStartedAt || active
+  if (hasWindow && inst.currentComputeUnavailable) return undefined
   // Protobuf JSON omits a zero in the current window. The optional ledger
   // field preserves zero explicitly, so absence there means unknown.
   const amount = hasWindow

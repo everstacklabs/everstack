@@ -21,7 +21,7 @@ full: true
 <APIPlayground
   method="get"
   path="/v1/sandbox/instances"
-  parameters={[{"name":"tenantId","in":"query","required":false,"schema":{"type":"string"}},{"name":"status","in":"query","required":false,"schema":{"type":"\"SANDBOX_STATUS_UNSPECIFIED\" \\| \"SANDBOX_STATUS_PENDING\" \\| \"SANDBOX_STATUS_RUNNING\" \\| \"SANDBOX_STATUS_STOPPED\" \\| \"SANDBOX_STATUS_FAILED\""}},{"name":"limit","in":"query","required":false,"schema":{"type":"integer"}},{"name":"offset","in":"query","required":false,"schema":{"type":"integer"}}]}
+  parameters={[{"name":"tenantId","in":"query","required":false,"schema":{"type":"string"}},{"name":"status","in":"query","required":false,"schema":{"type":"\"SANDBOX_STATUS_UNSPECIFIED\" \\| \"SANDBOX_STATUS_PENDING\" \\| \"SANDBOX_STATUS_RUNNING\" \\| \"SANDBOX_STATUS_STOPPED\" \\| \"SANDBOX_STATUS_FAILED\""}},{"name":"limit","in":"query","required":false,"schema":{"type":"integer"}},{"name":"offset","in":"query","required":false,"schema":{"type":"integer"}},{"name":"labelFilter","in":"query","required":false,"schema":{"type":"string"}}]}
 />
 
 </APITryIt>
@@ -95,13 +95,48 @@ data = response.json()
       "expiresAt": "2024-01-01T00:00:00Z",
       "destroyReason": "string",
       "name": "string",
+      "lastUsedAt": "2024-01-01T00:00:00Z",
+      "idleRetentionSecs": 0,
+      "keepWarm": true,
       "gitRepoUrl": "string",
       "gitBranch": "string",
       "gitCommitSha": "string",
       "lifecycleState": "string",
       "revivableUntil": "2024-01-01T00:00:00Z",
       "stoppedAt": "2024-01-01T00:00:00Z",
-      "sshEnabled": true
+      "sshEnabled": true,
+      "persistent": true,
+      "agentId": "string",
+      "shortCode": "string",
+      "agentHealthy": true,
+      "autoArchiveAfterDays": 0,
+      "autoDeleteAfterDays": 0,
+      "archivedAt": "2024-01-01T00:00:00Z",
+      "snapshotId": "string",
+      "state": "string",
+      "desiredState": "string",
+      "errorReason": "string",
+      "autoStopInterval": 0,
+      "autoArchiveInterval": 0,
+      "autoDeleteInterval": 0,
+      "billingStartedAt": "2024-01-01T00:00:00Z",
+      "currentComputeSeconds": "string",
+      "currentComputeCostUsd": 0,
+      "billingEndedAt": "2024-01-01T00:00:00Z",
+      "autoStopConfigured": true,
+      "runtimeState": "string",
+      "lastComputeCostUsd": 0,
+      "continuity": {
+        "scope": "string",
+        "saveState": "string",
+        "lastVerifiedAt": "2024-01-01T00:00:00Z",
+        "savedBytes": "string",
+        "limitBytes": "string",
+        "stopReason": "string",
+        "durableStorage": true
+      },
+      "resizeRevision": "string",
+      "currentComputeUnavailable": true
     }
   ],
   "total": 0
@@ -138,6 +173,7 @@ data = response.json()
 | `status` | query | `"SANDBOX_STATUS_UNSPECIFIED" \| "SANDBOX_STATUS_PENDING" \| "SANDBOX_STATUS_RUNNING" \| "SANDBOX_STATUS_STOPPED" \| "SANDBOX_STATUS_FAILED"` | No |  |
 | `limit` | query | `integer` | No |  |
 | `offset` | query | `integer` | No |  |
+| `labelFilter` | query | `string` | No | Filter by label containment. Only sandboxes that have ALL supplied key=value pairs are returned. Example: {"agent_id":"agt_123","env":"prod"}  This is a request variable of the map type. The query format is "map_name[key]=value", e.g. If the map name is Age, the key type is string, and the value type is integer, the query parameter is expressed as Age["bob"]=18 |
 
 
 

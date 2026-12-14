@@ -46,6 +46,9 @@ func (m *SandboxManager) EffectiveDiskRateUSD(ctx context.Context, tenantID stri
 	return rate
 }
 
+// LiveAccruedCost returns the open part of the tenant's compute snapshot.
+// Callers that need a billable lifetime meter must read TenantComputeSnapshot
+// directly so that missing data and a measured zero remain distinguishable.
 func (m *SandboxManager) LiveAccruedCost(ctx context.Context, tenantID string) (costUSD float64, computeSeconds int64) {
 	cost, seconds := m.liveAccruedCostAt(ctx, tenantID, time.Now())
 	return cost.TotalUSD, seconds
@@ -68,6 +71,61 @@ func (c *sandboxUsageCostBreakdown) add(o sandboxUsageCostBreakdown) {
 	c.TotalUSD += o.TotalUSD
 }
 
+// LiveAccruedCostAll is the installed gateway's compatibility view of
+// all open allocations. It cannot be used as a tenant-facing endpoint.
+func (m *SandboxManager) LiveAccruedCostAll(ctx context.Context) (float64, int64) {
+	if m == nil {
+		return 0, 0
+	}
+	if m.db != nil {
+		usage, err := m.InstanceComputeSnapshot(ctx, m.db, time.Now())
+		if err != nil {
+			logger.WithError(err).Warn("sandbox: live cost unavailable")
+			return 0, 0
+		}
+		return usage.ActiveUSD, usage.ActiveSeconds
+	}
+	cost, seconds := m.localComputeAt(ctx, "", time.Now())
+	return cost.TotalUSD, seconds
+}
+
+func (m *SandboxManager) liveAccruedCostAt(ctx context.Context, tenant string, at time.Time) (sandboxUsageCostBreakdown, int64) {
+	if tenant == "" || m == nil {
+		return sandboxUsageCostBreakdown{}, 0
+	}
+	if m.db != nil {
+		usage, err := m.TenantComputeSnapshot(ctx, m.db, []string{tenant}, at)
+		if err != nil {
+			logger.WithError(err).Warn("sandbox: tenant live cost unavailable")
+			return sandboxUsageCostBreakdown{}, 0
+		}
+		return usage.active, usage.ActiveSeconds
+	}
+	return m.localComputeAt(ctx, tenant, at)
+}
+
+// In-memory installations without a database can still show estimates.
+// Never use the routing cache as a fallback after a failed durable read.
+func (m *SandboxManager) localComputeAt(ctx context.Context, tenant string, at time.Time) (total sandboxUsageCostBreakdown, seconds int64) {
+	for _, inst := range m.ListInstances() {
+		if !hasAllocatedCompute(inst) || (tenant != "" && inst.Config.TenantID != tenant) {
+			continue
+		}
+		end := at
+		if !inst.BillingEndedAt.IsZero() && inst.BillingEndedAt.Before(end) {
+			end = inst.BillingEndedAt
+		}
+		terms, err := m.estimateTerms(ctx, inst.Config.TenantID, inst.OpeningRates())
+		if err != nil {
+			continue
+		}
+		cost, duration := computeSandboxCost(inst.Config, inst.BillingStartedAt, end, terms.Pricing, terms.multiplier())
+		total.add(cost)
+		seconds += duration
+	}
+	return total, seconds
+}
+
 // hasAllocatedCompute is the process-local fallback for deciding whether an
 // open billing window still represents allocated compute. Durable lifecycle
 // rows normally make billing_started_at authoritative; this guard prevents a
@@ -84,6 +142,24 @@ func hasAllocatedCompute(inst *Instance) bool {
 	default:
 		return false
 	}
+}
+
+// AccruedCostForWindow uses the same saved rates as settlement. During
+// upgrade a still-unquoted window is estimated at the first available rate.
+func (m *SandboxManager) AccruedCostForWindow(ctx context.Context, tenantID string, cfg InstanceConfig, start, end time.Time, raw []byte) (float64, int64, error) {
+	terms, err := m.estimateTerms(ctx, tenantID, raw)
+	if err != nil {
+		return 0, 0, err
+	}
+	cost, duration := computeSandboxCost(cfg, start, end, terms.Pricing, terms.multiplier())
+	return cost.TotalUSD, duration, nil
+}
+
+func (m *SandboxManager) estimateTerms(ctx context.Context, tenant string, raw []byte) (computeTerms, error) {
+	if len(raw) > 0 {
+		return decodeComputeTerms(raw)
+	}
+	return m.currentComputeTerms(ctx, tenant)
 }
 
 // captureNetworkBytes samples the backend's cumulative network counters for
@@ -183,10 +259,17 @@ func (m *SandboxManager) recordUsageSnapshot(
 	sessionID, tenantID, backend := window.SessionID, window.TenantID, window.Backend
 	periodStart, periodEnd = window.Start, window.End
 
-	pricing := m.resolvePricingFromRuntimeConfig(ctx, m.globalConfig.Pricing)
-
-	if mul, ok := pricing.TierMultipliers[tier]; ok && mul > 0 {
+	terms, err := m.termsForMeter(ctx, m.db, sandboxID, tenantID, periodStart, window.Terms)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			// Another closer can finish an unpriced upgrade window first.
+			var exists bool
+			return m.db.GetContext(ctx, &exists, `SELECT EXISTS(SELECT FROM sandbox_usage_records WHERE sandbox_id=$1 AND tenant_id=$2 AND period_start=$3)`, sandboxID, tenantID, periodStart) == nil && exists
+		}
+		logger.WithError(err).Warn("sandbox: cannot settle without verified terms")
+		return false
 	}
+	pricing, tier, tierMultiplier := terms.Pricing, terms.Tier, terms.multiplier()
 
 	if durationSeconds <= 0 {
 		// Negative or empty windows cannot accrue. Clear only this pinned
@@ -389,6 +472,7 @@ type pinnedComputeWindow struct {
 	TenantID  string    `db:"tenant_id"`
 	Backend   string    `db:"backend"`
 	Config    []byte    `db:"config"`
+	Terms     []byte    `db:"billing_terms"`
 	Settled   bool
 }
 
@@ -445,16 +529,40 @@ func parseInstanceConfig(raw []byte) (InstanceConfig, error) {
 }
 
 func (m *SandboxManager) resolvePricingFromRuntimeConfig(ctx context.Context, fallback SandboxPricingConfig) SandboxPricingConfig {
+	pricing, err := m.readSandboxPricing(ctx, fallback)
+	if err != nil {
+		return fallback
+	}
+	return pricing
+}
+
+// Operator overrides are deployment-wide and only available on self-hosted
+// installations. A failed lookup cannot initialize an immutable charge.
+func (m *SandboxManager) readSandboxPricing(ctx context.Context, fallback SandboxPricingConfig) (SandboxPricingConfig, error) {
+	if m.managedMachineProfiles.Load() {
+		fallback.Enabled = true
+		return fallback, nil
+	}
 	if m.db == nil {
-		return fallback
+		return fallback, nil
 	}
-
 	var raw json.RawMessage
-
-	if err := json.Unmarshal(raw, &root); err != nil {
-		return fallback
+	err := m.db.GetContext(ctx, &raw, `SELECT config FROM runtime_config WHERE section = 'features' AND tenant_id = '' LIMIT 1`)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fallback, nil
 	}
-
+	if err != nil {
+		return SandboxPricingConfig{}, fmt.Errorf("read sandbox pricing: %w", err)
+	}
+	var root struct {
+		Sandbox struct {
+			Pricing map[string]any `json:"pricing"`
+		} `json:"sandbox"`
+	}
+	if err := json.Unmarshal(raw, &root); err != nil {
+		return SandboxPricingConfig{}, fmt.Errorf("decode sandbox pricing: %w", err)
+	}
+	return mergeSandboxPricing(fallback, root.Sandbox.Pricing), nil
 }
 
 // mergeSandboxPricing overlays an operator-set pricing block (the parsed

@@ -15,6 +15,7 @@ import (
 // from one MVCC snapshot. Do not derive a billable residual from separately
 // rounded gross, CPU and memory counters.
 type ComputeSnapshot struct {
+	active                                sandboxUsageCostBreakdown
 	ActiveSeconds                         int64
 	ActiveUSD                             float64
 	Seconds                               int64
@@ -47,6 +48,8 @@ func (m *SandboxManager) computeSnapshot(ctx context.Context, db *sqlx.DB, tenan
 	// Querying both sides in a single statement prevents a missing window
 	// during close. A routing cache fallback can include already closed runs.
 	var rows []struct {
+		ID       string       `db:"sandbox_id"`
+		Terms    []byte       `db:"billing_terms"`
 		Tenant   string       `db:"tenant_id"`
 		Config   []byte       `db:"config"`
 		Start    sql.NullTime `db:"started"`
@@ -69,11 +72,16 @@ func (m *SandboxManager) computeSnapshot(ctx context.Context, db *sqlx.DB, tenan
 		if err != nil {
 			return ComputeSnapshot{}, fmt.Errorf("decode compute window: %w", err)
 		}
+		terms, err := m.termsForMeter(ctx, db, r.ID, r.Tenant, r.Start.Time, r.Terms)
+		if err != nil {
+			return ComputeSnapshot{}, fmt.Errorf("read compute terms: %w", err)
+		}
 		end := at
 		if r.End.Valid && r.End.Time.Before(end) {
 			end = r.End.Time
 		}
 		total.ActiveSeconds += seconds
+		total.ActiveUSD = total.active.TotalUSD
 		total.Seconds += seconds
 	}
 	return total, ctx.Err()

@@ -78,6 +78,7 @@ func (m *SandboxManager) ExecuteCreate(ctx context.Context, sandboxID string, cf
 	// CreatedAt remains the sandbox identity timestamp.
 	inst.BillingStartedAt = time.Now().UTC()
 	inst.BillingEndedAt = time.Time{}
+	m.captureOpeningTerms(ctx, inst, cfg.TenantID)
 	m.registerInstanceInMemory(inst, cfg.SessionID)
 	if cfg.AgentID == "" && !cfg.AgentSession {
 		onboarding.Mark(ctx, cfg.TenantID, onboarding.S1, nil)
@@ -340,6 +341,7 @@ func (m *SandboxManager) executeRevive(ctx context.Context, sandboxID, snapshotR
 		inst.Persistent = true
 	}
 	inst.BillingEndedAt = time.Time{}
+	m.captureOpeningTerms(ctx, inst, savedConfig.TenantID)
 	m.seedRouteFromInstance(inst)
 	inst.LifecycleState = LifecycleRunning
 	inst.Status = StatusRunning

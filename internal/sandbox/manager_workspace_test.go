@@ -542,9 +542,9 @@ func newReviveManager(t *testing.T, backend Backend) *SandboxManager {
 	m := newWorkspaceTestManager(t, backend)
 	mock := withSQL(t, m, "", "")
 	cfg, _ := json.Marshal(InstanceConfig{TenantID: "tenant-a", SessionID: "sess-1"})
-	mock.ExpectQuery(`SELECT config, image FROM sandbox_instances`).
+	mock.ExpectQuery(`SELECT config, image, tenant_id, session_id FROM sandbox_instances`).
 		WithArgs("sbx-1").
-		WillReturnRows(sqlmock.NewRows([]string{"config", "image"}).AddRow(cfg, "img"))
+		WillReturnRows(sqlmock.NewRows([]string{"config", "image", "tenant_id", "session_id"}).AddRow(cfg, "img", "tenant-a", "sess-1"))
 	m.SetTenantTierResolver(func(string) string { return "enterprise" })
 	return m
 }

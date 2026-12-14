@@ -507,6 +507,17 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 	billingStartedAt := time.Now().UTC()
 	inst.BillingStartedAt = billingStartedAt
 	inst.BillingEndedAt = time.Time{}
+	m.captureOpeningTerms(ctx, inst, savedConfig.TenantID)
+	res, err := m.db.ExecContext(ctx, `
+		UPDATE sandbox_instances
+		SET lifecycle_state = 'running', status = 'running', container_id = $2,
+		    agent_target = COALESCE($3, agent_target),
+		    stopped_at = NULL, workspace_snapshot_ref = NULL,
+		    billing_started_at = $4, billing_ended_at = NULL, billing_terms = $6::jsonb,
+		    config = $5, workspace_run_id = gen_random_uuid()::text,
+		    last_used_at = NOW(), updated_at = NOW()
+		WHERE id = $1 AND lifecycle_state = 'reviving' AND billing_started_at IS NULL`,
+		sandboxID, inst.ContainerID, nullableString(strings.TrimSpace(inst.AgentTarget)), billingStartedAt, configJSON, inst.OpeningRates())
 	if err != nil {
 		return nil, fmt.Errorf("failed to finalize revive: %w", err)
 	}

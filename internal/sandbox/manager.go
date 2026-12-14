@@ -129,7 +129,8 @@ type SandboxManager struct {
 	// resolver means "treat every tenant as free", which is the safe
 	// no-op default for self-hosted deployments where tiers aren't a
 	// concept.
-	tenantTierResolver atomic.Pointer[func(tenantID string) string]
+	tenantTierResolver  atomic.Pointer[func(tenantID string) string]
+	computeTierResolver atomic.Pointer[func(context.Context, string) (string, error)]
 
 	// tenantScopeResolver widens the CONCURRENT_SANDBOXES count from one
 	// tenant id to its whole organization on a managed gateway. Nil counts
@@ -1107,6 +1108,7 @@ func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessio
 	inst.LastUsedAt = time.Now()
 	inst.BillingStartedAt = inst.LastUsedAt.UTC()
 	inst.BillingEndedAt = time.Time{}
+	m.captureOpeningTerms(ctx, inst, tenantID)
 	inst.LifecycleState = LifecycleRunning
 	inst.Persistent = true
 	inst.AgentID = agentID
@@ -1953,6 +1955,7 @@ func (m *SandboxManager) finalizeCreate(ctx context.Context, placeholder *Instan
 	inst.InstanceID = placeholder.InstanceID
 	inst.BillingStartedAt = now.UTC()
 	inst.BillingEndedAt = time.Time{}
+	m.captureOpeningTerms(ctx, inst, tenantID)
 	inst.Name = config.Name
 	inst.IdleRetentionSecs = m.resolveRetention(tenantID, config.IdleRetentionSeconds)
 	inst.LifecycleState = "running"
@@ -2154,6 +2157,7 @@ func (m *SandboxManager) EnsureRepoReady(ctx context.Context, sessionID string) 
 	recreated.CreatedAt = oldInst.CreatedAt
 	recreated.BillingStartedAt = now.UTC()
 	recreated.BillingEndedAt = time.Time{}
+	m.captureOpeningTerms(ctx, recreated, recreated.Config.TenantID)
 	recreated.ExpiresAt = oldInst.ExpiresAt
 	recreated.LastUsedAt = now
 	recreated.Name = oldInst.Name
@@ -3777,9 +3781,147 @@ func (m *SandboxManager) persistInstance(inst *Instance) {
 		instanceID = strings.TrimSpace(inst.Config.TenantID)
 	}
 
+	// A running instance written over a terminated, failed or destroyed
+	// row is a new sandbox reusing the id (persistent agents always use
+	// wks_<agent_id>). It gets a new workspace incarnation and run, loses
+	// the old workspace refs, and the old incarnation's tarballs are queued
+	// for deletion, so nothing from the previous sandbox can be restored
+	// into it.
+	const q = `
+		WITH eligible AS (
+			-- Recovery from stale backend labels must not reopen an allocation
+			-- already committed to the immutable ledger or purge its workspace.
+			SELECT 1 WHERE $24::timestamptz IS NULL OR NOT EXISTS (
+				SELECT FROM sandbox_usage_records WHERE sandbox_id=$1 AND period_start=$24
+			)
+		), purge_previous AS (
+			INSERT INTO sandbox_workspace_purges (sandbox_id, incarnation, tenant_id)
+			SELECT id, workspace_incarnation, tenant_id FROM sandbox_instances
+			WHERE id = $1 AND $25::boolean
+			  AND billing_started_at IS NULL AND billing_ended_at IS NULL AND tenant_id=$3
+			  AND EXISTS (SELECT FROM eligible)
+			  AND (lifecycle_state IN ('terminated', 'failed') OR destroyed_at IS NOT NULL)
+			ON CONFLICT (sandbox_id, incarnation) DO NOTHING
+		)
+		INSERT INTO sandbox_instances
+			(id, session_id, tenant_id, instance_id, backend, container_id, image, status, config, created_at, expires_at, last_used_at, idle_retention_secs, name,
+			 git_repo_url, git_branch, git_commit_sha, git_installation_id, keep_warm,
+				 agent_id, persistent, lifecycle_state, agent_target, git_cloned_at, billing_started_at, labels, billing_terms)
+		SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
+		        $15, $16, $17::text, $18, $19,
+			        $20, $21, $22, $23, CASE WHEN $17::text IS NOT NULL THEN NOW() END, $24, COALESCE($26::jsonb, '{}'::jsonb), $27::jsonb
+		FROM eligible
+		ON CONFLICT (id) DO UPDATE SET
+			status              = EXCLUDED.status,
+			instance_id         = COALESCE(EXCLUDED.instance_id, sandbox_instances.instance_id),
+			container_id        = EXCLUDED.container_id,
+			config              = EXCLUDED.config,
+			labels              = COALESCE($26::jsonb, sandbox_instances.labels),
+			expires_at          = EXCLUDED.expires_at,
+			-- Only forward: a stale in-memory copy must not undo activity
+			-- and get an active sandbox stopped as idle.
+			last_used_at        = GREATEST(sandbox_instances.last_used_at, EXCLUDED.last_used_at),
+			idle_retention_secs = EXCLUDED.idle_retention_secs,
+			lifecycle_state     = CASE
+				-- Keep active transition ownership to avoid racing lifecycle ops.
+				WHEN sandbox_instances.lifecycle_state IN ('stopping', 'reviving', 'terminating')
+				THEN sandbox_instances.lifecycle_state
+				-- Recreated/running sandbox with same ID must reset terminal/stopped rows
+				-- back to running; otherwise reaper stop claims are permanently rejected.
+				WHEN EXCLUDED.status = 'running'
+				THEN EXCLUDED.lifecycle_state
+				WHEN sandbox_instances.lifecycle_state IN ('stopped', 'terminated', 'failed')
+				THEN sandbox_instances.lifecycle_state
+				ELSE EXCLUDED.lifecycle_state
+			END,
+			desired_state       = CASE
+				-- A direct recreate reuses the deterministic sandbox ID. Once
+				-- the replacement is running it must clear the terminal desired
+				-- state written by the preceding destroy, otherwise lifecycle
+				-- policy can never manage the replacement correctly.
+				WHEN EXCLUDED.status = 'running'
+				 AND sandbox_instances.lifecycle_state IN ('stopped', 'terminated', 'failed')
+				THEN 'running'
+				ELSE sandbox_instances.desired_state
+			END,
+			reconcile_after     = CASE
+				WHEN EXCLUDED.status = 'running'
+				 AND sandbox_instances.lifecycle_state IN ('stopped', 'terminated', 'failed')
+				THEN NOW() + INTERVAL '24 hours'
+				ELSE sandbox_instances.reconcile_after
+			END,
+			destroyed_at        = CASE
+				WHEN EXCLUDED.status = 'running' THEN NULL
+				ELSE sandbox_instances.destroyed_at
+			END,
+			destroy_reason      = CASE
+				WHEN EXCLUDED.status = 'running' THEN NULL
+				ELSE sandbox_instances.destroy_reason
+			END,
+			name                = CASE
+				WHEN EXCLUDED.name <> '' THEN EXCLUDED.name
+				ELSE sandbox_instances.name
+			END,
+			git_repo_url        = EXCLUDED.git_repo_url,
+			git_branch          = EXCLUDED.git_branch,
+			git_cloned_at       = CASE
+			    WHEN EXCLUDED.git_commit_sha IS DISTINCT FROM sandbox_instances.git_commit_sha THEN EXCLUDED.git_cloned_at
+			    ELSE sandbox_instances.git_cloned_at END,
+			git_commit_sha      = EXCLUDED.git_commit_sha,
+			git_installation_id = EXCLUDED.git_installation_id,
+			keep_warm           = EXCLUDED.keep_warm,
+				agent_id            = EXCLUDED.agent_id,
+				persistent          = EXCLUDED.persistent,
+				agent_target        = COALESCE(EXCLUDED.agent_target, sandbox_instances.agent_target),
+				billing_terms = COALESCE(sandbox_instances.billing_terms, EXCLUDED.billing_terms),
+				billing_started_at  = CASE
+					WHEN EXCLUDED.billing_started_at IS NOT NULL THEN EXCLUDED.billing_started_at
+					WHEN EXCLUDED.status IN ('stopped', 'sleeping', 'terminated', 'failed') THEN NULL
+					ELSE sandbox_instances.billing_started_at
+				END,
+				billing_ended_at = CASE
+					WHEN EXCLUDED.billing_started_at IS NOT NULL THEN NULL
+					WHEN EXCLUDED.status IN ('stopped', 'sleeping', 'terminated', 'failed') THEN NULL
+					ELSE sandbox_instances.billing_ended_at
+				END,
+				sleep_reason = CASE WHEN $25::boolean AND sandbox_instances.lifecycle_state NOT IN ('stopping', 'reviving', 'terminating')
+					THEN NULL ELSE sandbox_instances.sleep_reason END,
+				workspace_verified_at = CASE WHEN $25::boolean AND (sandbox_instances.lifecycle_state IN ('terminated', 'failed') OR sandbox_instances.destroyed_at IS NOT NULL)
+					THEN NULL ELSE sandbox_instances.workspace_verified_at END,
+				workspace_incarnation = CASE
+					WHEN $25::boolean AND (sandbox_instances.lifecycle_state IN ('terminated', 'failed') OR sandbox_instances.destroyed_at IS NOT NULL)
+					THEN gen_random_uuid()::text
+					ELSE sandbox_instances.workspace_incarnation
+				END,
+				workspace_run_id = CASE
+					WHEN $25::boolean AND sandbox_instances.lifecycle_state IS DISTINCT FROM 'running'
+					 AND sandbox_instances.lifecycle_state NOT IN ('stopping', 'reviving', 'terminating')
+					THEN gen_random_uuid()::text
+					ELSE sandbox_instances.workspace_run_id
+				END,
+				workspace_snapshot_ref = CASE
+					WHEN $25::boolean AND (sandbox_instances.lifecycle_state IN ('terminated', 'failed') OR sandbox_instances.destroyed_at IS NOT NULL)
+					THEN NULL
+					ELSE sandbox_instances.workspace_snapshot_ref
+				END,
+				workspace_archive_ref = CASE
+					WHEN $25::boolean AND (sandbox_instances.lifecycle_state IN ('terminated', 'failed') OR sandbox_instances.destroyed_at IS NOT NULL)
+					THEN NULL
+					ELSE sandbox_instances.workspace_archive_ref
+				END
+		WHERE sandbox_instances.tenant_id=EXCLUDED.tenant_id
+		  AND sandbox_instances.billing_ended_at IS NULL
+		  AND sandbox_instances.lifecycle_state NOT IN ('stopping','terminating')
+		  AND (sandbox_instances.billing_started_at IS NULL OR
+		       sandbox_instances.billing_started_at=EXCLUDED.billing_started_at)`
+
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
+	terms := inst.OpeningRates()
+	if billingStartedAt != nil && len(terms) == 0 {
+		terms = m.openingTerms(ctx, inst.Config.TenantID)
+	}
 	if _, err := m.db.ExecContext(ctx, q,
 		inst.ID,
 		inst.Config.SessionID,
@@ -3806,7 +3948,7 @@ func (m *SandboxManager) persistInstance(inst *Instance) {
 		nullableString(strings.TrimSpace(inst.AgentTarget)),
 		billingStartedAt,
 		inst.Status == StatusRunning,
-		labelsJSON,
+		labelsJSON, terms,
 	); err != nil {
 		logger.WithFields("sandbox_id", inst.ID, "error", err.Error()).
 			Warn("sandbox_manager: failed to persist instance to DB")
@@ -3910,10 +4052,12 @@ func (m *SandboxManager) GetInstanceConfig(ctx context.Context, sandboxID string
 	}
 
 	var row struct {
-		Config []byte `db:"config"`
-		Image  string `db:"image"`
+		Config    []byte `db:"config"`
+		Image     string `db:"image"`
+		TenantID  string `db:"tenant_id"`
+		SessionID string `db:"session_id"`
 	}
-	const q = `SELECT config, image FROM sandbox_instances WHERE id = $1`
+	const q = `SELECT config, image, tenant_id, session_id FROM sandbox_instances WHERE id = $1`
 	if err := m.db.GetContext(ctx, &row, q, sandboxID); err != nil {
 		return nil, "", fmt.Errorf("sandbox instance not found: %w", err)
 	}
@@ -3923,6 +4067,9 @@ func (m *SandboxManager) GetInstanceConfig(ctx context.Context, sandboxID string
 		return nil, "", fmt.Errorf("failed to parse instance config: %w", err)
 	}
 
+	// The persisted owner and session identify the allocation. A stale
+	// config must not select the old owner's access or price on revival.
+	cfg.TenantID, cfg.SessionID = row.TenantID, row.SessionID
 	// Ensure image is populated (may be stored separately)
 	if cfg.Image == "" {
 		cfg.Image = row.Image

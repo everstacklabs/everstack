@@ -65,6 +65,7 @@ CREATE TABLE sandbox_instances (
     workspace_verified_at timestamp with time zone,
     recovery_attempts integer DEFAULT 0 NOT NULL,
     billing_started_at timestamp with time zone,
+    billing_terms jsonb,
     billing_ended_at timestamp with time zone,
     workspace_incarnation text DEFAULT gen_random_uuid()::text NOT NULL,
     workspace_run_id text DEFAULT gen_random_uuid()::text NOT NULL

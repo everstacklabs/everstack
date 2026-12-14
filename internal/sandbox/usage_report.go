@@ -66,7 +66,10 @@ func (m *SandboxManager) ComputeUsage(ctx context.Context, db *sqlx.DB, tenantID
 	if m == nil || db == nil || tenantID == "" || !r.Valid() {
 		return nil, errors.New("invalid usage scope or period")
 	}
-	price := m.windowPricer(ctx, tenantID)
+	return m.computeUsage(ctx, db, tenantID, r, nil)
+}
+
+func (m *SandboxManager) computeUsage(ctx context.Context, db *sqlx.DB, tenantID string, r UsageRange, fallback *computeTerms) (*UsageReport, error) {
 	tx, err := db.BeginTxx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return nil, err
@@ -76,11 +79,12 @@ func (m *SandboxManager) ComputeUsage(ctx context.Context, db *sqlx.DB, tenantID
 	var windows []struct {
 		ID     string    `db:"id"`
 		Config []byte    `db:"resources"`
+		Terms  []byte    `db:"billing_terms"`
 		Start  time.Time `db:"started"`
 		End    time.Time `db:"ended"`
 	}
 	err = tx.SelectContext(ctx, &windows, `
-		SELECT s.id, jsonb_build_object('cpu_limit',s.config->'cpu_limit','memory_mb',s.config->'memory_mb',
+		SELECT s.id,s.billing_terms, jsonb_build_object('cpu_limit',s.config->'cpu_limit','memory_mb',s.config->'memory_mb',
 			'disk_mb',s.config->'disk_mb','metered',s.config->'metered') resources,
 			s.billing_started_at started, LEAST(s.billing_ended_at,$3::timestamptz) ended
 		FROM sandbox_instances s
@@ -97,10 +101,32 @@ func (m *SandboxManager) ComputeUsage(ctx context.Context, db *sqlx.DB, tenantID
 		if err != nil {
 			return nil, errors.New("unable to price sandbox resources")
 		}
-		cost, seconds := price(cfg, w.Start, w.End)
+		var terms computeTerms
+		if len(w.Terms) > 0 {
+			terms, err = decodeComputeTerms(w.Terms)
+		} else if fallback != nil {
+			terms = *fallback
+		} else {
+			// An upgrade window needs the operator settings and possibly
+			// a separate tenant lookup. Release this connection first, then
+			// reread both sides on a fresh snapshot, even with a pool of one.
+			if err := tx.Rollback(); err != nil {
+				return nil, err
+			}
+			terms, err = m.currentComputeTerms(ctx, tenantID)
+			if err != nil {
+				return nil, fmt.Errorf("read pending compute terms: %w", err)
+			}
+			return m.computeUsage(ctx, db, tenantID, r, &terms)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("read pending compute terms: %w", err)
+		}
+		costAtEnd, seconds := computeSandboxCost(cfg, w.Start, w.End, terms.Pricing, terms.multiplier())
+		cost := costAtEnd.TotalUSD
 		if w.Start.Before(r.Start) {
-			before, elapsed := price(cfg, w.Start, r.Start)
-			cost -= before
+			before, elapsed := computeSandboxCost(cfg, w.Start, r.Start, terms.Pricing, terms.multiplier())
+			cost -= before.TotalUSD
 			seconds -= elapsed
 		}
 		if seconds > 0 {

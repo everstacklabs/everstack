@@ -231,15 +231,9 @@ func Step(ctx context.Context, ex Executor, row Row) (Row, error) {
 		if err != nil {
 			return row, fmt.Errorf("creating: parse config: %w", err)
 		}
-		// Ensure tenant + session ID flow through to the backend even
-		// if the persisted config didn't carry them (defensive — the
-		// FE handler should've set them).
-		if cfg.TenantID == "" {
-			cfg.TenantID = row.TenantID
-		}
-		if cfg.SessionID == "" {
-			cfg.SessionID = row.SessionID
-		}
+		// The row that owns the allocation determines admission and pricing.
+		// Saved configuration can still name an older tenant or session.
+		cfg.TenantID, cfg.SessionID = row.TenantID, row.SessionID
 		if row.Backend == "firecracker-agent" && cfg.MachineClass == sandbox.LinuxCPUClass {
 			if row.CreateRunner == "" || row.Incarnation == "" {
 				return row, fmt.Errorf("%w: missing durable runner assignment", sandbox.ErrCreateOutcomeUnknown)
@@ -267,6 +261,7 @@ func Step(ctx context.Context, ex Executor, row Row) (Row, error) {
 			next.ContainerID = nullable(inst.ContainerID)
 			if !inst.BillingStartedAt.IsZero() {
 				next.BillingStartedAt = sql.NullTime{Time: inst.BillingStartedAt, Valid: true}
+				next.BillingTerms = inst.OpeningRates()
 			}
 			// fcagent's Create populates AgentTarget with the picked
 			// host:port; other backends leave it empty (no per-instance
@@ -507,6 +502,7 @@ func Step(ctx context.Context, ex Executor, row Row) (Row, error) {
 			next.ContainerID = nullable(inst.ContainerID)
 			if !inst.BillingStartedAt.IsZero() {
 				next.BillingStartedAt = sql.NullTime{Time: inst.BillingStartedAt, Valid: true}
+				next.BillingTerms = inst.OpeningRates()
 			}
 			if inst.RunnerNode != "" && inst.RunnerNode != "unknown" {
 				next.CreateRunner = inst.RunnerNode

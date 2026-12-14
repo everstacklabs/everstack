@@ -296,6 +296,7 @@ describe('numbers', () => {
     const stopping = row({ runtimeState: 'stopping', billingStartedAt: '2026-12-01T00:00:00Z', currentComputeCostUsd: 0.025, lastComputeCostUsd: 4 })
     expect(sandboxRunCost(stopping)).toEqual({ label: 'This run', value: '$0.025' })
     expect(sandboxRunCost({ ...stopping, billingEndedAt: '2026-12-01T00:05:00Z' })).toEqual({ label: 'Last run', value: '$0.025' })
+    expect(sandboxRunCost({ ...stopping, currentComputeUnavailable: true })).toBeUndefined()
   })
 
   it('bills managed list-priced plans only', () => {

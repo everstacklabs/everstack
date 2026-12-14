@@ -261,6 +261,8 @@ type Instance struct {
 	// be reused for metering because a sandbox can sleep and later revive with
 	// the same ID. Zero means no compute window is open.
 	BillingStartedAt time.Time `json:"billing_started_at,omitempty"`
+	// Opening terms are assigned locally, never copied from wire input.
+	openingQuote *allocationQuote
 	// BillingEndedAt pins the observed time compute disappeared while the
 	// immutable ledger close is pending. It prevents retry latency from being
 	// charged to the customer. It is cleared with BillingStartedAt after the

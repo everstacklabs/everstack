@@ -4789,12 +4789,14 @@ func (s *Server) ListSandboxInstances(ctx context.Context, req *connect.Request[
 					}
 					pb := sandboxInstanceReadModelToProto(rm)
 					if rm.BillingStartedAt.Valid {
+						pb.CurrentComputeUnavailable = true
 						var cfg sandbox.InstanceConfig
 						if err := json.Unmarshal(rm.Config, &cfg); err == nil {
 							periodEnd := time.Now()
 							if rm.BillingEndedAt.Valid {
 								periodEnd = rm.BillingEndedAt.Time
 							}
+							s.populateSandboxBillingSnapshot(ctx, pb, cfg, rm.TenantID, rm.BillingStartedAt.Time, periodEnd, rm.BillingTerms)
 						}
 					}
 					protoInstances = append(protoInstances, pb)
@@ -4846,12 +4848,14 @@ func (s *Server) sandboxLifecycleDetail(ctx context.Context, row *sandboxlc.Row,
 		}
 	}
 	if row.BillingStartedAt.Valid {
+		pb.CurrentComputeUnavailable = true
 		var cfg sandbox.InstanceConfig
 		if err := json.Unmarshal(row.Config, &cfg); err == nil {
 			periodEnd := now
 			if row.BillingEndedAt.Valid {
 				periodEnd = row.BillingEndedAt.Time
 			}
+			s.populateSandboxBillingSnapshot(ctx, pb, cfg, row.TenantID, row.BillingStartedAt.Time, periodEnd, row.BillingTerms)
 		}
 	}
 	return pb
@@ -5001,6 +5005,7 @@ func (s *Server) GetSandboxInstance(ctx context.Context, req *connect.Request[ag
 			pb.Persistent, pb.KeepWarm, pb.AgentId = detail.Persistent, detail.KeepWarm, detail.AgentId
 			pb.BillingStartedAt, pb.BillingEndedAt = detail.BillingStartedAt, detail.BillingEndedAt
 			pb.CurrentComputeCostUsd, pb.CurrentComputeSeconds = detail.CurrentComputeCostUsd, detail.CurrentComputeSeconds
+			pb.CurrentComputeUnavailable = detail.CurrentComputeUnavailable
 		}
 	}
 	if !fromRepo {
@@ -6005,6 +6010,7 @@ func (s *Server) populateInstanceBillingSnapshot(ctx context.Context, pb *agents
 	if periodEnd.IsZero() {
 		periodEnd = time.Now()
 	}
+	s.populateSandboxBillingSnapshot(ctx, pb, inst.Config, inst.Config.TenantID, inst.BillingStartedAt, periodEnd, inst.OpeningRates())
 }
 
 func (s *Server) populateSandboxBillingSnapshot(
@@ -6013,12 +6019,14 @@ func (s *Server) populateSandboxBillingSnapshot(
 	cfg sandbox.InstanceConfig,
 	tenantID string,
 	startedAt, now time.Time,
+	terms []byte,
 ) {
-	if pb == nil || s.sandboxMgr == nil || startedAt.IsZero() {
+	if pb == nil || startedAt.IsZero() {
 		return
 	}
 	pb.BillingStartedAt = timestamppb.New(startedAt)
-	cost, seconds := s.sandboxMgr.AccruedCostForWindow(ctx, tenantID, cfg, startedAt, now)
+	cost, seconds, err := s.sandboxMgr.AccruedCostForWindow(ctx, tenantID, cfg, startedAt, now, terms)
+	pb.CurrentComputeUnavailable = err != nil
 	pb.CurrentComputeSeconds = seconds
 	pb.CurrentComputeCostUsd = cost
 }
