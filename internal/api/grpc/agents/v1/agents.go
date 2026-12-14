@@ -4560,7 +4560,8 @@ func (s *Server) GetSandboxOverview(ctx context.Context, req *connect.Request[ag
 	if s.sandboxMgr == nil {
 		return connect.NewResponse(&agentspb.GetSandboxOverviewResponse{
 			Overview: &agentspb.SandboxOverview{
-				Healthy: false,
+				Healthy:            false,
+				ComputeUnavailable: true,
 			},
 		}), nil
 	}
@@ -4585,13 +4586,14 @@ func (s *Server) GetSandboxOverview(ctx context.Context, req *connect.Request[ag
 	healthCancel()
 
 	overview := &agentspb.SandboxOverview{
-		TotalInstances:   int32(len(instances)),
-		RunningInstances: int32(running),
-		MaxSandboxes:     int32(s.sandboxMgr.ConcurrentSandboxLimit(tenantID)),
-		Backend:          publicBackendLabel(s.sandboxMgr.BackendName()),
-		MaxCpu:           config.MaxCPU,
-		MaxMemoryMb:      config.MaxMemoryMB,
-		Healthy:          healthy,
+		ComputeUnavailable: true,
+		TotalInstances:     int32(len(instances)),
+		RunningInstances:   int32(running),
+		MaxSandboxes:       int32(s.sandboxMgr.ConcurrentSandboxLimit(tenantID)),
+		Backend:            publicBackendLabel(s.sandboxMgr.BackendName()),
+		MaxCpu:             config.MaxCPU,
+		MaxMemoryMb:        config.MaxMemoryMB,
+		Healthy:            healthy,
 	}
 
 	// Aggregate resource stats across all running instances.
@@ -4635,12 +4637,20 @@ func (s *Server) GetSandboxOverview(ctx context.Context, req *connect.Request[ag
 		}
 		statsCancel()
 
+		// Cost and active allocation must refer to the same ledger snapshot.
+		// Keep the capacity and health response available if billing is down.
 		billingCtx, billingCancel := context.WithTimeout(ctx, 2*time.Second)
+		compute, err := s.sandboxMgr.TenantComputeSnapshot(billingCtx, s.db, []string{tenantID}, time.Now())
 		billingCancel()
-
-		liveCost, liveSecs := s.sandboxMgr.LiveAccruedCost(ctx, tenantID)
-		overview.ActiveCostUsd = liveCost
-		overview.ActiveComputeSeconds = liveSecs
+		if err != nil {
+			logger.WithError(err).Warn("sandbox-billing: compute snapshot unavailable")
+		} else {
+			overview.LifetimeCostUsd = compute.TotalUSD
+			overview.LifetimeComputeSeconds = compute.Seconds
+			overview.ActiveCostUsd = compute.ActiveUSD
+			overview.ActiveComputeSeconds = compute.ActiveSeconds
+			overview.ComputeUnavailable = false
+		}
 	}
 
 	return connect.NewResponse(&agentspb.GetSandboxOverviewResponse{

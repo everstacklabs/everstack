@@ -15,6 +15,8 @@ import (
 // from one MVCC snapshot. Do not derive a billable residual from separately
 // rounded gross, CPU and memory counters.
 type ComputeSnapshot struct {
+	ActiveSeconds                         int64
+	ActiveUSD                             float64
 	Seconds                               int64
 	TotalUSD, CPUUSD, MemoryUSD, OtherUSD float64
 }
@@ -71,6 +73,7 @@ func (m *SandboxManager) computeSnapshot(ctx context.Context, db *sqlx.DB, tenan
 		if r.End.Valid && r.End.Time.Before(end) {
 			end = r.End.Time
 		}
+		total.ActiveSeconds += seconds
 		total.Seconds += seconds
 	}
 	return total, ctx.Err()

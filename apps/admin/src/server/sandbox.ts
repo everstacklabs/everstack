@@ -69,8 +69,9 @@ export interface SandboxOverview {
   // Execution metrics
   totalExecutions: number
   avgExecutionDurationMs: number
-  // increasing across the tenant's history — terminating a sandbox
-  // doesn't subtract from these.
+  // Gross runtime estimates before plan allowances. Ignore all four values
+  // when the gateway could not read a consistent snapshot.
+  computeUnavailable: boolean
   lifetimeCostUsd: number
   lifetimeComputeSeconds: number
   activeCostUsd: number
@@ -367,10 +368,11 @@ function withOverviewDefaults(
     aggregatePids: o?.aggregatePids ?? 0,
     totalExecutions: o?.totalExecutions ?? 0,
     avgExecutionDurationMs: o?.avgExecutionDurationMs ?? 0,
+    computeUnavailable: !o || (o.computeUnavailable ?? false),
     lifetimeCostUsd: o?.lifetimeCostUsd ?? 0,
-    lifetimeComputeSeconds: o?.lifetimeComputeSeconds ?? 0,
+    lifetimeComputeSeconds: Number(o?.lifetimeComputeSeconds ?? 0),
     activeCostUsd: o?.activeCostUsd ?? 0,
-    activeComputeSeconds: o?.activeComputeSeconds ?? 0,
+    activeComputeSeconds: Number(o?.activeComputeSeconds ?? 0),
   }
 }
 

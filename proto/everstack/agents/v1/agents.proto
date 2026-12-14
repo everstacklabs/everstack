@@ -795,16 +795,16 @@ message SandboxOverview {
   // Execution metrics from the database.
   int32 total_executions = 17;
   double avg_execution_duration_ms = 18;
-  // monotonically increasing across the tenant's whole history; they
-  // never rewind when a sandbox is terminated. The "Cost so far" tile
-  // in the admin overview should read these instead of recomputing
-  // from the (filtered, paginated) in-memory instance list.
+  // Gross compute at the recorded rates, before wallet allowances.
+  // Includes both closed runs and the open allocation values below.
   double lifetime_cost_usd = 19;
   int64 lifetime_compute_seconds = 20;
   // Currently-open allocated-compute windows only. These are server-side
   // snapshots and never derive from sandbox created_at in the client.
   int64 active_compute_seconds = 21;
   double active_cost_usd = 22;
+  // If true, the four compute fields above could not be measured.
+  bool compute_unavailable = 23;
 }
 
 message CreateSandboxRequest {
