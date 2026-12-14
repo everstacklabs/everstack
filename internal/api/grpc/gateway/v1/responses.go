@@ -551,6 +551,7 @@ func (s *Server) handleUnaryResponse(ctx context.Context, provider gw.ResponsesP
 	resp, cacheOutcome, err := cacheexec.ExecuteResponseWithCacheOutcome(attemptCtx, req,
 		func(callCtx context.Context, callReq gw.CreateResponseRequest) (gw.CreateResponseResponse, error) {
 			reply, callErr := provider.CreateResponse(responsesAttempt(callCtx), callReq)
+			reply.Provider = providerName
 			if callErr != nil {
 				partial.Model, partial.Usage = reply.Model, reply.Usage
 			}
@@ -574,7 +575,7 @@ func (s *Server) handleUnaryResponse(ctx context.Context, provider gw.ResponsesP
 		"semantic_stored", cacheOutcome.SemanticStored,
 	).Debug("gateway: responses unary cache outcome")
 
-	s.recordNativeResponse(ctx, observed, providerName, cmp.Or(resp.Model, req.Model), resp.Usage, cacheOutcome.Hit)
+	s.recordNativeResponse(ctx, observed, cmp.Or(resp.Provider, providerName), cmp.Or(resp.Model, req.Model), resp.Usage, cacheOutcome.Hit)
 
 	// Store the response, unless the caller asked not to.
 	if shouldStoreResponse(req) {

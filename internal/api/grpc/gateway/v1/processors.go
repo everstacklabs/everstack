@@ -741,6 +741,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 				// Unmarshal cached response
 				var cachedResp gw.ChatCompletionResponse
 				if err := fastpath.Unmarshal(cached.Response, &cachedResp); err == nil {
+					cachedResp.Usage.Provider = cached.Provider
 					if !isValidCachedChatResponse(cachedResp) {
 						logger.WithFields(
 							"correlation_id", correlation.GetCorrelationID(ctx),
@@ -844,6 +845,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 						// Unmarshal cached response
 						var cachedResp gw.ChatCompletionResponse
 						if err := fastpath.Unmarshal(cached.Response, &cachedResp); err == nil {
+							cachedResp.Usage.Provider = cached.Provider
 							if !isValidCachedChatResponse(cachedResp) {
 								logger.WithFields(
 									"correlation_id", correlation.GetCorrelationID(ctx),
@@ -1117,6 +1119,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 						cachedResp := &cache.CachedResponse{
 							Response:     respBytes,
 							Model:        resp.Model,
+							Provider:     resp.Usage.Provider,
 							OutputTokens: resp.Usage.CompletionTokens,
 						}
 

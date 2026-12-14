@@ -154,13 +154,14 @@ func (vs *RedisVectorStore) Store(ctx context.Context, key string, embedding []f
 	now := time.Now().Unix()
 
 	fields := map[string]interface{}{
-		"query":      "", // Will be set by caller if needed
-		"tenant_id":  partition,
-		"embedding":  embeddingBytes,
-		"response":   responseBytes,
-		"model":      metadata.Model,
-		"created_at": now,
-		"ttl":        now + int64(ttl.Seconds()), // absolute expiry, informational
+		"query":           "", // Will be set by caller if needed
+		"tenant_id":       partition,
+		"embedding":       embeddingBytes,
+		"response":        responseBytes,
+		"model":           metadata.Model,
+		"served_provider": metadata.Provider,
+		"created_at":      now,
+		"ttl":             now + int64(ttl.Seconds()), // absolute expiry, informational
 	}
 
 	// HSET and EXPIRE in one transaction so no entry is ever left without
@@ -210,7 +211,7 @@ func (vs *RedisVectorStore) Search(ctx context.Context, query []float32, topK in
 		filterQuery,
 		"PARAMS", "2", "query_vec", embeddingBytes,
 		"SORTBY", "score",
-		"RETURN", "5", "query", "response", "model", "score", "created_at",
+		"RETURN", "6", "query", "response", "model", "score", "created_at", "served_provider",
 		"LIMIT", "0", topK,
 	}
 
@@ -323,6 +324,8 @@ func (vs *RedisVectorStore) parseSearchResults(result interface{}, threshold flo
 			continue
 		}
 
+		response.Provider, _ = fieldMap["served_provider"].(string)
+		response.Model, _ = fieldMap["model"].(string)
 		results = append(results, SearchResult{
 			Key:      key,
 			Query:    queryText,

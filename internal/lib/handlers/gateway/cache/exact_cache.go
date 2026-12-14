@@ -21,6 +21,10 @@ type CachedResponse struct {
 	// CreatedAt is when this cache entry was created
 	CreatedAt time.Time
 
+	// Provider is the served route. Store it separately from response
+	// bytes which may go directly to a client.
+	Provider string
+
 	// Model is the model that generated this response
 	Model string
 

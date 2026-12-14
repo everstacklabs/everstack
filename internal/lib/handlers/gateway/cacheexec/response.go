@@ -44,6 +44,7 @@ func ExecuteResponseWithCacheOutcome(
 		if cached, found := engine.GetCachedResponseWithContext(ctx, adapter); found {
 			var cachedResp gw.CreateResponseResponse
 			if err := fastpath.Unmarshal(cached.Response, &cachedResp); err == nil {
+				cachedResp.Provider = cached.Provider
 				engine.RecordFastPathRequest()
 				outcome.Hit = true
 				outcome.HitType = "exact"
@@ -58,6 +59,7 @@ func ExecuteResponseWithCacheOutcome(
 				if cached, found := engine.GetSemanticCachedResponseWithContext(ctx, adapter, queryText); found {
 					var cachedResp gw.CreateResponseResponse
 					if err := fastpath.Unmarshal(cached.Response, &cachedResp); err == nil {
+						cachedResp.Provider = cached.Provider
 						engine.RecordFastPathRequest()
 						outcome.Hit = true
 						outcome.HitType = "semantic"
@@ -80,6 +82,7 @@ func ExecuteResponseWithCacheOutcome(
 			cachedResp := &cache.CachedResponse{
 				Response:     respBytes,
 				Model:        resp.Model,
+				Provider:     resp.Provider,
 				OutputTokens: responseOutputTokens(resp.Usage),
 			}
 			engine.CacheResponseWithContext(ctx, adapter, cachedResp)

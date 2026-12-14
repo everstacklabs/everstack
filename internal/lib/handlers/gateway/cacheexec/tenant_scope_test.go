@@ -1,6 +1,7 @@
 package cacheexec
 
 import (
+	"bytes"
 	"context"
 	"sync/atomic"
 	"testing"
@@ -240,5 +241,53 @@ func TestCacheFailsClosedWithoutTenant(t *testing.T) {
 	}
 	if out.Hit {
 		t.Fatalf("tenant A read an entry written without a tenant (%s)", out.HitType)
+	}
+}
+
+func TestChatCacheRetainsAttributionWithoutChangingClientPayload(t *testing.T) {
+	ctx := tenantCtx(newScopedTestEngine(t), "tenant-a")
+	req := chatReq("", "price this exact cache hit")
+	calls := 0
+	execute := func(context.Context, gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
+		calls++
+		resp := chatAnswer("known")
+		resp.Usage = gw.Usage{Provider: "served-route", PromptTokens: 1000, CompletionTokens: 1, TotalTokens: 1001}
+		return resp, nil
+	}
+	_, _, err := ExecuteChatWithCacheOutcome(ctx, req, execute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, out, err := ExecuteChatWithCacheOutcome(ctx, req, execute)
+	if err != nil || !out.Hit || calls != 1 || resp.Usage.Provider != "served-route" {
+		t.Fatalf("cached provider %q, calls %d, hit %v, err %v", resp.Usage.Provider, calls, out.Hit, err)
+	}
+	wire, err := fastpath.Marshal(resp)
+	if err != nil || bytes.Contains(wire, []byte("served-route")) {
+		t.Fatalf("private provider exposed: %v", err)
+	}
+}
+
+func TestNativeCacheRetainsAttributionWithoutChangingClientPayload(t *testing.T) {
+	ctx := tenantCtx(newScopedTestEngine(t), "tenant-a")
+	req := responsesReq("", "price this native response")
+	calls := 0
+	execute := func(context.Context, gw.CreateResponseRequest) (gw.CreateResponseResponse, error) {
+		calls++
+		resp := responsesAnswer("known")
+		resp.Provider = "served-route"
+		return resp, nil
+	}
+	_, _, err := ExecuteResponseWithCacheOutcome(ctx, req, execute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, out, err := ExecuteResponseWithCacheOutcome(ctx, req, execute)
+	if err != nil || !out.Hit || calls != 1 || resp.Provider != "served-route" {
+		t.Fatalf("cached provider %q, calls %d, hit %v, err %v", resp.Provider, calls, out.Hit, err)
+	}
+	wire, err := fastpath.Marshal(resp)
+	if err != nil || bytes.Contains(wire, []byte("served-route")) {
+		t.Fatalf("private provider exposed: %v", err)
 	}
 }

@@ -2415,6 +2415,9 @@ func (l *Loop) executeLLMCall(
 			} else {
 				attempted, callErr = provider.Chat(callCtx, callReq)
 			}
+			if named, ok := provider.(interface{ Name() string }); ok && attempted.Usage.Provider == "" {
+				attempted.Usage.Provider = named.Name()
+			}
 			return attempted, callErr
 		},
 	)

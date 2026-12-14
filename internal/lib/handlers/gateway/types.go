@@ -844,6 +844,7 @@ type ResponseError struct {
 
 // CreateResponseResponse represents the Responses API response.
 type CreateResponseResponse struct {
+	Provider           string               `json:"-"` // Kept in private cache metadata, never in client response bytes.
 	ID                 string               `json:"id"`
 	Object             string               `json:"object"`
 	CreatedAt          int64                `json:"created_at"`
