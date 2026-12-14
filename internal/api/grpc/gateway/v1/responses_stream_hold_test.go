@@ -74,7 +74,7 @@ func TestResponsesStreamNeverRunsACallAlreadyShown(t *testing.T) {
 		// Enabled mid-stream: had the gate been consulted, it would run.
 		m.ExpectQuery(ownLookupQuery).WithArgs("owned", ownTenantA).WillReturnRows(ownedRows())
 		m.ExpectQuery(ownLookupQuery).WithArgs("owned", ownTenantA).WillReturnRows(ownedRows())
-		m.ExpectExec("INSERT INTO function_executions").WillReturnResult(sqlmock.NewResult(1, 1))
+		expectFunctionRecording(m)
 	})
 	if backend.calls != 0 {
 		t.Fatalf("the gateway ran a call it had shown the client (%d runs)", backend.calls)
@@ -109,7 +109,7 @@ func TestResponsesStreamSplitNameOfAnOwnedFunctionIsHeldAndRun(t *testing.T) {
 		m.ExpectQuery(ownListQuery).WithArgs(ownTenantA).WillReturnRows(sqlmock.NewRows([]string{"name"}).AddRow("owned"))
 		m.ExpectQuery(ownLookupQuery).WithArgs("owned", ownTenantA).WillReturnRows(ownedRows())
 		m.ExpectQuery(ownLookupQuery).WithArgs("owned", ownTenantA).WillReturnRows(ownedRows())
-		m.ExpectExec("INSERT INTO function_executions").WillReturnResult(sqlmock.NewResult(1, 1))
+		expectFunctionRecording(m)
 	})
 	if backend.calls != 1 {
 		t.Fatalf("runs = %d, want the owned call run", backend.calls)

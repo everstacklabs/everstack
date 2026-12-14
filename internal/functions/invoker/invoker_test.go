@@ -374,6 +374,13 @@ func TestSameTenantCanonicalizesUUIDs(t *testing.T) {
 	}
 }
 
+func expectFunctionUsageCommit(mock sqlmock.Sqlmock) {
+	mock.ExpectExec("SAVEPOINT function_usage").WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec("INSERT INTO billing_usage_records").WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectExec("INSERT INTO billing_usage_records").WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectCommit()
+}
+
 func TestInvokerRecordsExecutionAndUsageOnceWithSource(t *testing.T) {
 	rawDB, mock, err := sqlmock.New()
 	if err != nil {
@@ -388,11 +395,13 @@ func TestInvokerRecordsExecutionAndUsageOnceWithSource(t *testing.T) {
 		return &executor.ToolResult{Success: true, Content: map[string]interface{}{"ok": true}}, nil
 	}})
 	invoker := New(db, registry, Config{Lookup: lookup})
+	mock.ExpectBegin()
 	mock.ExpectExec(`INSERT INTO function_executions`).WithArgs(
 		sqlmock.AnyArg(), fn.ID, "req-1", "tenant-a", "webhook", "api", nil,
 		sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), true,
 		nil, nil, `{}`, `{"ok":true}`,
 	).WillReturnResult(sqlmock.NewResult(1, 1))
+	expectFunctionUsageCommit(mock)
 
 	result, err := invoker.Invoke(context.Background(), Request{
 		TenantID: "tenant-a", FunctionID: fn.ID, Source: SourceAPI, RequestID: "req-1", Arguments: map[string]interface{}{},
@@ -468,6 +477,7 @@ func TestInvokerRefusedCallsDoNotRecordExecutionOrUsage(t *testing.T) {
 				if test.setup != nil {
 					test.setup(invoker)
 				}
+				mock.ExpectBegin()
 				mock.ExpectExec(forbiddenInsert).WillReturnResult(sqlmock.NewResult(1, 1))
 				_, invokeErr := invoker.Invoke(context.Background(), test.req)
 				if !errors.Is(invokeErr, test.want) {
@@ -506,11 +516,13 @@ func TestInvokerRecordsMalformedArgumentsAsValidationFailure(t *testing.T) {
 	fn := testFunction("fn", "tenant-a", "fn", true)
 	lookup := &fakeLookup{byID: map[string]*functionsquery.FunctionReadModel{lookupKey("tenant-a", fn.ID): fn}}
 	invoker := New(db, executor.NewRegistry(), Config{Lookup: lookup})
+	mock.ExpectBegin()
 	mock.ExpectExec(`INSERT INTO function_executions`).WithArgs(
 		sqlmock.AnyArg(), fn.ID, sqlmock.AnyArg(), "tenant-a", "webhook", "tool", "call-1",
 		sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), false,
 		"validation_error", sqlmock.AnyArg(), `null`, "",
 	).WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectCommit()
 
 	_, invokeErr := invoker.Invoke(context.Background(), Request{
 		TenantID: "tenant-a", FunctionID: fn.ID, Source: SourceTool, ToolCallID: "call-1", Arguments: `{not-json}`,
@@ -539,7 +551,9 @@ func TestInvokerRecordingSurvivesCallerCancellation(t *testing.T) {
 		return &executor.ToolResult{Success: true, Content: "side effect completed"}, nil
 	}})
 	invoker := New(db, registry, Config{Lookup: lookup})
+	mock.ExpectBegin()
 	mock.ExpectExec(`INSERT INTO function_executions`).WillReturnResult(sqlmock.NewResult(1, 1))
+	expectFunctionUsageCommit(mock)
 
 	result, invokeErr := invoker.Invoke(ctx, Request{TenantID: "tenant-a", FunctionID: fn.ID, Source: SourceAPI, Arguments: map[string]interface{}{}})
 	if invokeErr != nil || result == nil || !result.ToolResult.Success {
@@ -566,6 +580,7 @@ func TestInvokerBoundsAndRedactsExecutionErrors(t *testing.T) {
 		return &executor.ToolResult{Success: false, Error: "upstream: " + secret + strings.Repeat("界", 9000)}, errors.New("webhook returned status 500")
 	}})
 	invoker := New(db, registry, Config{Lookup: lookup})
+	mock.ExpectBegin()
 	mock.ExpectExec(`INSERT INTO function_executions`).WithArgs(
 		sqlmock.AnyArg(), fn.ID, sqlmock.AnyArg(), "tenant-a", "webhook", "api", nil,
 		sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), false,
@@ -573,6 +588,7 @@ func TestInvokerBoundsAndRedactsExecutionErrors(t *testing.T) {
 			return len([]rune(value)) <= 2000 && strings.HasSuffix(value, " [truncated]") && !strings.Contains(value, secret)
 		}), `{}`, sqlmock.AnyArg(),
 	).WillReturnResult(sqlmock.NewResult(1, 1))
+	expectFunctionUsageCommit(mock)
 
 	result, invokeErr := invoker.Invoke(context.Background(), Request{TenantID: "tenant-a", FunctionID: fn.ID, Source: SourceAPI, Arguments: map[string]interface{}{}})
 	if invokeErr != nil || result == nil || result.ToolResult == nil {
@@ -602,6 +618,7 @@ func TestInvokerDoesNotExposeBackendFailureDetails(t *testing.T) {
 	registry := executor.NewRegistry()
 	registry.RegisterExecutor(backendFailureExecutor{err: errors.New(private)})
 	invoker := New(db, registry, Config{Lookup: lookup})
+	mock.ExpectBegin()
 	mock.ExpectExec(`INSERT INTO function_executions`).WithArgs(
 		sqlmock.AnyArg(), fn.ID, sqlmock.AnyArg(), "tenant-a", "isolated", "api", nil,
 		sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), false,
@@ -611,6 +628,7 @@ func TestInvokerDoesNotExposeBackendFailureDetails(t *testing.T) {
 			return strings.Contains(value, "function execution failed") && !strings.Contains(value, "private.sock") && !strings.Contains(value, "abc123")
 		}),
 	).WillReturnResult(sqlmock.NewResult(1, 1))
+	expectFunctionUsageCommit(mock)
 
 	result, invokeErr := invoker.Invoke(context.Background(), Request{
 		TenantID: "tenant-a", FunctionID: fn.ID, Source: SourceAPI, Arguments: map[string]interface{}{},
@@ -649,6 +667,7 @@ func TestInvokerRedactsProxyHeaderValuesFromErrors(t *testing.T) {
 		return &executor.ToolResult{Success: false}, errors.New("proxy failure echoed " + secret)
 	}})
 	invoker := New(db, registry, Config{Lookup: lookup})
+	mock.ExpectBegin()
 	mock.ExpectExec(`INSERT INTO function_executions`).WithArgs(
 		sqlmock.AnyArg(), fn.ID, sqlmock.AnyArg(), "tenant-a", "proxy", "api", nil,
 		sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), false,
@@ -656,6 +675,7 @@ func TestInvokerRedactsProxyHeaderValuesFromErrors(t *testing.T) {
 			return !strings.Contains(value, secret) && strings.Contains(value, "[redacted]")
 		}), sqlmock.AnyArg(), sqlmock.AnyArg(),
 	).WillReturnResult(sqlmock.NewResult(1, 1))
+	expectFunctionUsageCommit(mock)
 
 	result, invokeErr := invoker.Invoke(context.Background(), Request{
 		TenantID: "tenant-a", FunctionID: fn.ID, Source: SourceAPI,
@@ -686,7 +706,9 @@ func TestInvokerReturnsEmptyExecutionIDWhenExecutionInsertFails(t *testing.T) {
 		return &executor.ToolResult{Success: true, Content: "done"}, nil
 	}})
 	invoker := New(db, registry, Config{Lookup: lookup})
+	mock.ExpectBegin()
 	mock.ExpectExec(`INSERT INTO function_executions`).WillReturnError(errors.New("function deleted"))
+	mock.ExpectRollback()
 
 	result, invokeErr := invoker.Invoke(context.Background(), Request{TenantID: "tenant-a", FunctionID: fn.ID, Source: SourceAPI, Arguments: map[string]interface{}{}})
 	if invokeErr != nil || result == nil {

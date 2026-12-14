@@ -110,7 +110,7 @@ func TestLiveProcessorToolOwnership(t *testing.T) {
 				}
 				if mode == "registered" {
 					mock.ExpectQuery(query).WithArgs("owned", tenant).WillReturnRows(rows())
-					mock.ExpectExec("INSERT INTO function_executions").WillReturnResult(sqlmock.NewResult(1, 1))
+					expectFunctionRecording(mock)
 				}
 			}
 			var response *pb.ChatCompletionResponse
@@ -174,4 +174,13 @@ func TestLiveProcessorUnaryModesPreserveUsageAndCalls(t *testing.T) {
 			t.Fatal("omitted stream did not use feature default")
 		}
 	}
+}
+
+func expectFunctionRecording(mock sqlmock.Sqlmock) {
+	mock.ExpectBegin()
+	mock.ExpectExec("INSERT INTO function_executions").WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectExec("SAVEPOINT function_usage").WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec("INSERT INTO billing_usage_records").WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectExec("INSERT INTO billing_usage_records").WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectCommit()
 }

@@ -240,7 +240,7 @@ func TestResponsesGatewayOwnedCallsStillExecute(t *testing.T) {
 		r := runOwnership(t, stream, ownTenantA, []string{"owned"}, func(m sqlmock.Sqlmock) {
 			m.ExpectQuery(ownLookupQuery).WithArgs("owned", ownTenantA).WillReturnRows(ownedRows()) // ownership
 			m.ExpectQuery(ownLookupQuery).WithArgs("owned", ownTenantA).WillReturnRows(ownedRows()) // execution
-			m.ExpectExec("INSERT INTO function_executions").WillReturnResult(sqlmock.NewResult(1, 1))
+			expectFunctionRecording(m)
 		})
 		if r.backend.calls != 1 || r.backend.tenant != ownTenantA {
 			t.Fatalf("function runs = %d under tenant %q, want 1 under the request tenant", r.backend.calls, r.backend.tenant)
@@ -338,7 +338,7 @@ func TestResponsesOwnedTurnThenClientTurn(t *testing.T) {
 		r := runOwnershipTurns(t, stream, ownTenantA, [][]string{{"owned"}, {"shell"}, nil}, func(m sqlmock.Sqlmock) {
 			m.ExpectQuery(ownLookupQuery).WithArgs("owned", ownTenantA).WillReturnRows(ownedRows()) // ownership
 			m.ExpectQuery(ownLookupQuery).WithArgs("owned", ownTenantA).WillReturnRows(ownedRows()) // execution
-			m.ExpectExec("INSERT INTO function_executions").WillReturnResult(sqlmock.NewResult(1, 1))
+			expectFunctionRecording(m)
 			if !stream { // streamed, the shown shell call is never looked up
 				m.ExpectQuery(ownLookupQuery).WithArgs("shell", ownTenantA).WillReturnError(sql.ErrNoRows)
 			}
@@ -380,7 +380,7 @@ func TestResponsesExecutedCallsStayInStoredHistory(t *testing.T) {
 		r := runOwnershipTurns(t, stream, ownTenantA, [][]string{{"owned"}, {"shell"}, nil}, func(m sqlmock.Sqlmock) {
 			m.ExpectQuery(ownLookupQuery).WithArgs("owned", ownTenantA).WillReturnRows(ownedRows())
 			m.ExpectQuery(ownLookupQuery).WithArgs("owned", ownTenantA).WillReturnRows(ownedRows())
-			m.ExpectExec("INSERT INTO function_executions").WillReturnResult(sqlmock.NewResult(1, 1))
+			expectFunctionRecording(m)
 			if !stream { // streamed, the shown shell call is never looked up
 				m.ExpectQuery(ownLookupQuery).WithArgs("shell", ownTenantA).WillReturnError(sql.ErrNoRows)
 			}

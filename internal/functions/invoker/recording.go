@@ -2,7 +2,9 @@ package invoker
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -38,7 +40,7 @@ func (i *Invoker) recordFunctionExecutionAndUsage(
 	success := errorMessage == ""
 	outputPreview := ""
 	if result != nil {
-		if result.DurationMs > 0 {
+		if result.DurationMs >= 0 && !result.NotStarted {
 			durationMs = result.DurationMs
 		}
 		success = success && result.Success
@@ -50,7 +52,10 @@ func (i *Invoker) recordFunctionExecutionAndUsage(
 		}
 		outputPreview = truncatePreview(executor.FormatToolResult(result), 4000)
 	}
-	storedErrorMessage := truncateRunes(errorMessage, 2000)
+	storedErrorMessage := truncateRunes(storedText(errorMessage), 2000)
+	errorType = storedID(errorType)
+	requestID = storedID(requestID)
+	toolCallID := storedID(req.ToolCallID)
 
 	const execInsert = `
 		INSERT INTO function_executions (
@@ -63,28 +68,45 @@ func (i *Invoker) recordFunctionExecutionAndUsage(
 			$12, $13, $14, $15
 		)
 	`
-	executionInserted := true
-	if _, err := i.db.ExecContext(recordingCtx, execInsert,
-		executionID, fn.ID, requestID, req.TenantID, fn.Mode, string(req.Source), nullableString(req.ToolCallID),
+	tx, err := i.db.BeginTxx(recordingCtx, nil)
+	if err != nil {
+		logger.WithFields("execution_id", executionID, "error", err.Error()).Warn("function invoker: begin recording")
+		return false
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(recordingCtx, execInsert,
+		executionID, fn.ID, requestID, req.TenantID, fn.Mode, string(req.Source), nullableString(toolCallID),
 		startedAt, completedAt, durationMs, success,
 		nullableString(errorType), nullableString(storedErrorMessage), truncateJSONPreview(args, 2000), outputPreview,
 	); err != nil {
-		executionInserted = false
 		logger.WithFields(
 			"function_id", fn.ID,
 			"execution_id", executionID,
 			"error", err.Error(),
 		).Warn("function invoker: failed to persist execution record")
+		return false
 	}
 
-	sourceRefSuffix := strings.TrimSpace(req.ToolCallID)
-	if sourceRefSuffix == "" {
-		sourceRefSuffix = executionID
+	commit := func() bool {
+		if err := tx.Commit(); err != nil {
+			logger.WithFields("execution_id", executionID, "error", err.Error()).Warn("function invoker: commit recording")
+			return false
+		}
+		return true
 	}
-	sourceRef := requestID + ":" + sourceRefSuffix
+	// Validation, capacity and local configuration refusals still belong
+	// in history. No invocation took place.
+	if result == nil || result.NotStarted {
+		return commit()
+	}
+
+	// Caller-provided IDs may repeat between tenants or genuine executions.
+	// A replay of a committed command must retain the same execution ID.
+	sourceRef := executionID
 	metadata := map[string]interface{}{
+		"execution_id":   executionID,
 		"request_id":     requestID,
-		"tool_call_id":   req.ToolCallID,
+		"tool_call_id":   toolCallID,
 		"function_name":  fn.Name,
 		"mode":           fn.Mode,
 		"source":         string(req.Source),
@@ -92,7 +114,7 @@ func (i *Invoker) recordFunctionExecutionAndUsage(
 		"duration_ms":    durationMs,
 		"error_type":     errorType,
 		"error_message":  storedErrorMessage,
-		"correlation_id": req.CorrelationID,
+		"correlation_id": storedID(req.CorrelationID),
 	}
 	periodStart := startedAt
 	periodEnd := completedAt
@@ -125,11 +147,33 @@ func (i *Invoker) recordFunctionExecutionAndUsage(
 		PeriodEnd:      &periodEnd,
 	}
 
+	// Keep the execution evidence if the optional metrics cannot be
+	// projected. Never commit or publish just one half of the pair.
+	if _, err := tx.ExecContext(recordingCtx, "SAVEPOINT function_usage"); err != nil {
+		logger.WithFields("execution_id", executionID, "error", err.Error()).Warn("function invoker: create usage savepoint")
+		return false
+	}
+	for _, record := range []usage.BillingUsageRecord{invocationUsage, durationUsage} {
+		if err := usage.InsertNewRecordTx(recordingCtx, tx, record); err != nil {
+			logger.WithFields(
+				"function_id", fn.ID,
+				"execution_id", executionID,
+				"metric_type", record.MetricType,
+				"error", err.Error(),
+			).Warn("function invoker: failed to persist usage pair")
+			if _, err := tx.ExecContext(recordingCtx, "ROLLBACK TO SAVEPOINT function_usage"); err != nil {
+				logger.WithFields("execution_id", executionID, "error", err.Error()).Warn("function invoker: rollback usage pair")
+				return false
+			}
+			return commit()
+		}
+	}
+	if !commit() {
+		return false
+	}
 	i.emitBillingUsageCommand(recordingCtx, req, invocationUsage)
 	i.emitBillingUsageCommand(recordingCtx, req, durationUsage)
-	for _, record := range []usage.BillingUsageRecord{invocationUsage, durationUsage} {
-	}
-	return executionInserted
+	return true
 }
 
 func (i *Invoker) emitBillingUsageCommand(ctx context.Context, req Request, record usage.BillingUsageRecord) {
@@ -157,10 +201,28 @@ func truncateJSONPreview(value interface{}, max int) string {
 }
 
 func truncatePreview(value string, max int) string {
+	value = storedText(value)
 	if max <= 0 || len(value) <= max {
 		return value
 	}
+	for max > 0 && !utf8.RuneStart(value[max]) {
+		max--
+	}
 	return value[:max]
+}
+
+// PostgreSQL text and JSONB reject NUL and invalid UTF-8. A response may
+// also contain binary data. Preview failures must not discard accounting.
+func storedText(value string) string {
+	return strings.ReplaceAll(strings.ToValidUTF8(value, "�"), "\x00", "�")
+}
+
+func storedID(value string) string {
+	value = storedText(value)
+	if utf8.RuneCountInString(value) > 255 {
+		return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(value)))
+	}
+	return value
 }
 
 func truncateRunes(value string, max int) string {
