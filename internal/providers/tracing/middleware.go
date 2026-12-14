@@ -183,6 +183,7 @@ func (m *TracingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 
 	// Record response metrics
 	if err != nil {
+		m.recordPartialUsage(ctx, span, observed, cmp.Or(resp.Model, req.Model), &resp.Usage)
 		// Add provider call complete event with error
 		telemetry.AddSpanEvent(span, attrs.EventProviderCallComplete,
 			attribute.Int64("latency_ms", latencyMs),
@@ -430,6 +431,9 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 	// Record token usage and costs from the stream's accumulated usage.
 	// Most providers (OpenAI, Anthropic, etc.) send usage data in the final chunk.
 	if streamUsage == nil {
+		if usage, model := settledUsage(observed, m.provider.Name()); usage != nil {
+			streamUsage, streamModel = usage, model
+		}
 	}
 	if streamUsage != nil && (streamUsage.PromptTokens > 0 || streamUsage.CompletionTokens > 0) {
 		attrs.SetLLMTokens(span,
@@ -543,6 +547,10 @@ func (m *TracingMiddleware) Embed(ctx context.Context, req gw.EmbeddingsRequest)
 	}
 
 	if err != nil {
+		if resp.Usage != nil {
+			resp.Usage = gw.NormalizeEmbeddingUsage(req.Input, resp.Usage)
+		}
+		m.recordPartialUsage(ctx, span, observed, cmp.Or(resp.Model, req.Model), resp.Usage)
 		// Add provider call complete event with error
 		telemetry.AddSpanEvent(span, attrs.EventProviderCallComplete,
 			attribute.Int64("latency_ms", latencyMs),

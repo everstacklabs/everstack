@@ -170,3 +170,54 @@ func TestInterruptedStreamMatchesSettlement(t *testing.T) {
 		}
 	}
 }
+
+type failedUnaryProvider struct{ fakeAnthropicProvider }
+
+func (failedUnaryProvider) Chat(ctx context.Context, _ gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
+	billingmeter.ObserveSettle(ctx, billingmeter.SettledUsage{AttemptID: "partial", Provider: "anthropic", Model: "snapshot", Modality: billingmeter.MetricChat,
+		InputTokens: 51, OutputTokens: 12, CacheReadTokens: 10, CacheWriteTokens: 12, CacheWrite1hTokens: 4,
+		Priceable: true, RateVersion: "original", PricedModel: "priced", CatalogUSD: .012, InputUSD: .01, OutputUSD: .002})
+	return gw.ChatCompletionResponse{}, context.Canceled
+}
+func (failedUnaryProvider) Embed(context.Context, gw.EmbeddingsRequest) (gw.EmbeddingsResponse, error) {
+	return gw.EmbeddingsResponse{Model: "claude-opus-4-7", Usage: &gw.Usage{PromptTokens: 31}}, context.Canceled
+}
+func TestInterruptedUnaryKeepsReportedCosts(t *testing.T) {
+	for _, chat := range []bool{true, false} {
+		cfg := telemetry.GetGlobalTracingConfig()
+		telemetry.SetGlobalTracingConfig(&telemetry.TracingConfig{TraceProviderCalls: true})
+		defer telemetry.SetGlobalTracingConfig(cfg)
+		exporter := tracetest.NewInMemoryExporter()
+		prev := telemetry.GetGlobalTracerProvider()
+		telemetry.SetGlobalTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter)))
+		defer telemetry.SetGlobalTracerProvider(prev)
+		p := NewMiddlewareWithKey(failedUnaryProvider{}, anthropicCatalogCache(t), "", "", "")
+		var err error
+		if chat {
+			_, err = p.Chat(t.Context(), gw.ChatCompletionRequest{Model: "alias"})
+		} else {
+			_, err = p.Embed(t.Context(), gw.EmbeddingsRequest{Model: "alias", Input: "unavailable"})
+		}
+		if err != context.Canceled {
+			t.Fatalf("expected cancellation, got %v", err)
+		}
+		a := map[string]any{}
+		for _, span := range exporter.GetSpans() {
+			for _, attr := range span.Attributes {
+				a[string(attr.Key)] = attr.Value.AsInterface()
+			}
+		}
+		want := map[string]any{"llm.tokens.input": int64(31), "llm.tokens.total": int64(31), "llm.response.model": "claude-opus-4-7"}
+		if chat {
+			want = map[string]any{"billing.attempt_id": "partial", "llm.tokens.cache_write_1h": int64(4), "llm.tokens.total": int64(63), "llm.tokens.input": int64(51), "llm.cost.total": .012, "cost.rate_version": "original", "llm.response.model": "snapshot"}
+		}
+		for k, v := range want {
+			if a[k] != v {
+				t.Errorf("chat=%v %s=%v, want %v", chat, k, a[k], v)
+			}
+		}
+		if v, _ := a["llm.cost.total"].(float64); v <= 0 {
+			t.Errorf("chat=%v: missing price", chat)
+		}
+	}
+}

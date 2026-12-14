@@ -279,6 +279,20 @@ func endOf(ctx context.Context, err error) attemptEnd {
 	return attemptEnd{succeeded: err == nil, clientGone: err != nil && errors.Is(ctx.Err(), context.Canceled)}
 }
 
+// A unary response can carry measured usage alongside a terminal error.
+// Classify on the request context, then finalize under the same bounded
+// detached context as a stream. Never estimate tokens for an empty failure.
+func (m *Middleware) finishUnary(ctx context.Context, a *attempt, err error, model string, usage metrics.TokenUsage) {
+	end := endOf(ctx, err)
+	settleCtx, cancel := detachedSettleCtx(ctx)
+	defer cancel()
+	if err != nil && (a.deadAtDispatch || a.estimated || (usage.Input <= 0 && usage.Output <= 0)) {
+		m.failed(settleCtx, a, end)
+		return
+	}
+	m.settle(settleCtx, a, end, model, usage)
+}
+
 // settle values the served attempt once, before wallet markup. A provider
 // may omit its model or return a dated snapshot. Only the shared catalog
 // resolver may inherit a rate. A different product is never silently billed
@@ -416,9 +430,9 @@ func (m *Middleware) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw
 	}
 	defer m.done(a)
 	resp, err := m.inner.Chat(ctx, req)
-	if err != nil {
-		return resp, err
-	}
+	a.estimated = resp.Usage.Estimated
+	m.finishUnary(ctx, a, err, resp.Model, modelusage.FromChat(&resp.Usage))
+	return resp, err
 }
 
 // ChatStream meters one streaming chat attempt. Usage arrives in the final
@@ -482,6 +496,7 @@ func (m *Middleware) ChatStream(ctx context.Context, req gw.ChatCompletionReques
 		if aborted && m.debit {
 			abortedStreamSettled.WithLabelValues(m.inner.Name(), a.modality, "reported").Inc()
 		}
+		a.estimated = usage.Estimated
 		m.settle(settleCtx, a, end, model, modelusage.FromChat(usage))
 	case err == nil || outChars > 0:
 		// Served (or aborted after producing content) without reported
@@ -551,12 +566,13 @@ func (m *Middleware) Embed(ctx context.Context, req gw.EmbeddingsRequest) (gw.Em
 	}
 	defer m.done(a)
 	resp, err := m.inner.Embed(ctx, req)
-	if err != nil {
-		return resp, err
+	if err == nil || resp.Usage != nil {
+		resp.Usage = gw.NormalizeEmbeddingUsage(req.Input, resp.Usage)
+		a.estimated = resp.Usage.Estimated
+		a.unpriced = resp.Usage.InvalidTokenCounts
 	}
-	resp.Usage = gw.NormalizeEmbeddingUsage(req.Input, resp.Usage)
-	a.estimated = resp.Usage.Estimated
-	a.unpriced = resp.Usage.InvalidTokenCounts
+	m.finishUnary(ctx, a, err, resp.Model, modelusage.FromChat(resp.Usage))
+	return resp, err
 }
 
 // CreateResponse meters one unary Responses API attempt.
@@ -567,9 +583,8 @@ func (m *responsesMiddleware) CreateResponse(ctx context.Context, req gw.CreateR
 	}
 	defer m.done(a)
 	resp, err := m.responses.CreateResponse(ctx, req)
-	if err != nil {
-		return resp, err
-	}
+	m.finishUnary(ctx, a, err, resp.Model, modelusage.FromResponse(resp.Usage))
+	return resp, err
 }
 
 // CreateResponseStream meters one streaming Responses API attempt.
