@@ -45,6 +45,12 @@ func Dispatch(args []string) bool {
 			return provider.factory(cfg, h)
 		})
 		return true
+	case "channel-check":
+		if err := checkSidecar(); err != nil {
+			_, _ = os.Stderr.WriteString(err.Error() + "\n")
+			os.Exit(1)
+		}
+		return true
 	case "channel-supervisor":
 		if serveSocket(os.Getenv("EVS_CHANNEL_SOCKET")) != nil {
 			os.Exit(1)

@@ -3500,7 +3500,13 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			Group:  os.Getenv("EVS_CHANNEL_WORKER_GROUP"),
 			Redis:  agentsRedis,
 		}
-		if workers.Group != "" && agentsRedis == nil {
+		if address := os.Getenv("EVS_CHANNEL_REDIS_ADDRESS"); address != "" {
+			channelRedis, err = channelworker.NewCoordinator(address, os.Getenv("EVS_CHANNEL_REDIS_CERT_DIR"))
+			if err != nil {
+				logger.WithError(err).Error("channels: invalid private coordinator settings")
+			}
+			workers.Redis = channelRedis
+		} else if workers.Group != "" && agentsRedis == nil {
 			// The bootstrap chart caches responses in memory. Its rolling
 			// upgrades still overlap and must coordinate provider ownership.
 			if config.Cache != nil {
