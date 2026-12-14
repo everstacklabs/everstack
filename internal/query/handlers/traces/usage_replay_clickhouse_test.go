@@ -60,6 +60,7 @@ func TestStoredTokenPartitionsMatchTraceDetailClickHouse(t *testing.T) {
 		"invalid-fraction": {"llm.tokens.input": "3.5", "llm.tokens.output": "1"},
 		"invalid-cache":    {"llm.tokens.input": "3", "llm.tokens.cache_read": "4"},
 		"invalid-hour":     {"llm.tokens.input": "10", "llm.tokens.cache_write": "2", "llm.tokens.cache_write_1h": "3"},
+		"reasoning-subset": {"llm.tokens.input": "1", "llm.tokens.output": "2", "reasoning_tokens": "20"},
 		"invalid-large":    {"llm.tokens.input": "2147483648"},
 	}
 	batch, err := conn.PrepareBatch(ctx, `INSERT INTO otel_traces

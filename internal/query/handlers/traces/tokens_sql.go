@@ -63,7 +63,7 @@ func tokenUsageSQL(inputExtra, outputExtra, totalExtra []string) string {
 		coalesce(a[1],a[2],a[12],0), ifNull(a[3],0),
 		coalesce(a[4],a[5],a[8]-coalesce(a[6],a[7],0),0),
 		coalesce(a[6],a[7],0), ifNull(a[9],0),
-		greatest(ifNull(a[10],0),0), greatest(ifNull(a[11],0),0),
+		greatest(ifNull(a[10],0),0), ifNull(a[11],0),
 		isNull(a[1]) AND (isNotNull(a[2]) OR (isNull(a[12]) AND (
 			(isNull(a[4]) AND isNotNull(a[5])) OR (isNull(a[6]) AND isNotNull(a[7])))))
 	),[` + counts + `])`
@@ -71,9 +71,9 @@ func tokenUsageSQL(inputExtra, outputExtra, totalExtra []string) string {
 	return `arrayMap(p -> if(
 		least(p.1,p.2,p.3,p.4,p.5)<0 OR p.5>p.4 OR (NOT p.8 AND p.3+p.4>p.1),
 		tuple(0,0,0,0,0,1),
-		tuple(p.1+if(p.8,p.3+p.4,0),p.2,p.3,p.6,
+		tuple(p.1+if(p.8,p.3+p.4,0),p.2,p.3,if(p.6<=p.2,p.6,0),
 			if(p.7>0,p.7,p.1+p.2+if(p.8,p.3+p.4,0)),
-			toUInt8(p.1+p.2+p.3+p.4+p.7>0))),` + parts + `)[1]`
+			toUInt8(p.1+p.2+p.3+p.4>0 OR p.7!=0))),` + parts + `)[1]`
 }
 
 func totalTokensSQL(extra ...string) string {

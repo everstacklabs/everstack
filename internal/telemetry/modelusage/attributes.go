@@ -71,6 +71,9 @@ type Measurement struct {
 	metrics.TokenUsage
 	Total, Reasoning int
 	Valid, HasUsage  bool
+	// A reported total cannot be reconciled with the input/output split.
+	// Retain both readings but do not apply token rates to a partial call.
+	Incomplete bool
 }
 
 // Tokens returns the inclusive input a rate calculator expects. Native
@@ -81,8 +84,11 @@ func Tokens(attrs map[string]string) Measurement {
 	read, rk, c := count(attrs, ReadKeys...)
 	write, wk, d := count(attrs, WriteKeys...)
 	hour, _, e := count(attrs, HourWriteKeys...)
-	total, _, _ := count(attrs, TotalKeys...)
+	total, _, validTotal := count(attrs, TotalKeys...)
 	reasoning, _, _ := count(attrs, ReasoningKeys...)
+	if reasoning > out {
+		reasoning = 0
+	}
 	if rk == "" {
 		all, ak, ok := count(attrs, "llm.tokens.cached")
 		if ak != "" {
@@ -98,7 +104,11 @@ func Tokens(attrs map[string]string) Measurement {
 	if total == 0 && valid {
 		total = in + out
 	}
-	return Measurement{TokenUsage: u, Total: total, Reasoning: reasoning, Valid: valid, HasUsage: total > 0 || in > 0 || out > 0 || read > 0 || write > 0 || !valid}
+	return Measurement{
+		TokenUsage: u, Total: total, Reasoning: reasoning, Valid: valid,
+		HasUsage:   total > 0 || in > 0 || out > 0 || read > 0 || write > 0 || !valid || !validTotal,
+		Incomplete: !validTotal || total != in+out,
+	}
 }
 
 // Price distinguishes a measured zero from a missing amount. A previous
@@ -149,7 +159,7 @@ func Enrich(attrs map[string]string, source string, calculate Calculator) {
 	if model == "" || !u.HasUsage {
 		return
 	}
-	if !u.Valid || (u.Input == 0 && u.Output == 0) {
+	if !u.Valid || u.Incomplete || (u.Input == 0 && u.Output == 0) {
 		attrs["cost.unpriced"] = "true"
 		return
 	}

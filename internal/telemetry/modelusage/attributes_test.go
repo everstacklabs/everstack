@@ -152,6 +152,26 @@ func TestProviderPrecedenceAndDurationBuckets(t *testing.T) {
 	}
 }
 
+func TestCatalogRequiresACompleteInputOutputSplit(t *testing.T) {
+	if u := Tokens(map[string]string{"llm.tokens.output": "2", "reasoning_tokens": "20"}); u.Output != 2 || u.Reasoning != 0 {
+		t.Errorf("reasoning is a subset of output: %+v", u)
+	}
+	calculator := func(_, _ string, _ metrics.TokenUsage) metrics.CostDetails {
+		return metrics.CostDetails{Priceable: true, EstimatedUSD: 0.02}
+	}
+	for _, reported := range []string{"15", "3", "3.5", "-1"} {
+		a := map[string]string{"llm.model": "m", "llm.tokens.input": "10", "llm.tokens.total": reported}
+		Enrich(a, "catalog.test", calculator)
+		if a["cost.unpriced"] != "true" || a["cost.estimated_usd"] != "" {
+			t.Errorf("incorrectly priced %s total with 10 input: %v", reported, a)
+		}
+		a["cost_usd"] = "0.03"
+		if amount, _, ok := Price(a); !ok || amount != .03 {
+			t.Errorf("explicit price missing: %v", a)
+		}
+	}
+}
+
 func TestLegacyCostJSONUsesOnlyPresentNumericAmounts(t *testing.T) {
 	for _, raw := range []string{`{"total":null}`, `{"input":5}`, `{"total":"5"}`, `{"total":-5}`, `{"total":5`} {
 		if v, _, ok := Price(map[string]string{"llm.cost_details": raw}); ok {
