@@ -545,13 +545,21 @@ func (s *Server) handleStreamingResponse(ctx context.Context, provider gw.Respon
 // handleUnaryResponse handles non-streaming Responses API.
 func (s *Server) handleUnaryResponse(ctx context.Context, provider gw.ResponsesProvider, providerName string, req gw.CreateResponseRequest, stream *connect.ServerStream[gatewaypb.CreateResponseResponse]) error {
 	attemptCtx, observed := inferenceusage.Capture(ctx)
+	// The cache deliberately discards failed responses. Keep just the
+	// usage and model in case an unmetered provider reports a partial result.
+	var partial gw.CreateResponseResponse
 	resp, cacheOutcome, err := cacheexec.ExecuteResponseWithCacheOutcome(attemptCtx, req,
 		func(callCtx context.Context, callReq gw.CreateResponseRequest) (gw.CreateResponseResponse, error) {
-			return provider.CreateResponse(responsesAttempt(callCtx), callReq)
+			reply, callErr := provider.CreateResponse(responsesAttempt(callCtx), callReq)
+			if callErr != nil {
+				partial.Model, partial.Usage = reply.Model, reply.Usage
+			}
+			return reply, callErr
 		},
 	)
 	annotateResponsesCacheTrace(ctx, cacheOutcome, req.Model)
 	if err != nil {
+		s.recordNativeResponse(ctx, observed, providerName, cmp.Or(partial.Model, req.Model), partial.Usage, false)
 		return responsesConnectError(err)
 	}
 	cacheType := "miss"
@@ -1349,6 +1357,7 @@ func responseUsageFromChat(usage *gw.Usage) *gw.ResponseUsage {
 
 // processChatCompletionInternal is a wrapper to call the internal chat completion.
 func (s *Server) processChatCompletionInternal(ctx context.Context, req gw.ChatCompletionRequest) (gw.ChatCompletionResponse, bool, error) {
+	var partial gw.ChatCompletionResponse
 	resp, cacheOutcome, err := cacheexec.ExecuteChatWithCacheOutcome(ctx, req,
 		func(callCtx context.Context, callReq gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
 			router := s.routerFor(callCtx)
@@ -1367,12 +1376,15 @@ func (s *Server) processChatCompletionInternal(ctx context.Context, req gw.ChatC
 
 			reply, err := provider.Chat(responsesAttempt(callCtx), callReq)
 			reply.Usage.Provider = provider.Name()
+			if err != nil {
+				partial.Model, partial.Usage = reply.Model, reply.Usage
+			}
 			return reply, err
 		},
 	)
 	annotateResponsesCacheTrace(ctx, cacheOutcome, req.Model)
 	if err != nil {
-		return gw.ChatCompletionResponse{}, false, err
+		return partial, false, err
 	}
 	cacheType := "miss"
 	if cacheOutcome.Hit {
