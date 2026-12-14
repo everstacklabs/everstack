@@ -15,6 +15,13 @@ const engines = {
 } as const
 export const databaseVariable = (kind: DatabaseKind) => engines[kind].variable
 
+export function databaseCapacityNote(catalog: DatabaseCatalog) {
+  if (catalog.services.length >= catalog.limit) return 'All database slots are in use. Databases awaiting deletion count toward this limit.'
+  if (catalog.pool_status === 'full') return 'This region has no free database slots. Try again later.'
+  if (catalog.pool_status === 'unavailable') return 'We couldn’t check database capacity in this region. Try again shortly.'
+  return ''
+}
+
 export function Engine({ kind }: { kind: DatabaseKind }) {
   const { name, icon: Icon } = engines[kind]
   return <span className="inline-flex items-center gap-1.5"><Icon aria-hidden className="size-3.5" />{name}</span>
@@ -55,13 +62,11 @@ export function DatabaseCreator({ catalog, onClose, onLink, existing }: {
   const replaces = existing?.includes(variable)
   const problem = !catalog.can_provision
     ? 'Only an admin can create databases.'
-    : catalog.services.length >= catalog.limit
-      ? 'All database slots are in use, including those awaiting deletion.'
-      : !/^[a-z][a-z0-9-]{0,46}[a-z0-9]$/.test(name)
+    : databaseCapacityNote(catalog) || (!/^[a-z][a-z0-9-]{0,46}[a-z0-9]$/.test(name)
         ? 'Use 2–48 lowercase letters, digits or hyphens. Start with a letter and end with a letter or digit.'
         : catalog.services.some((db) => db.name === name)
           ? 'This name is already in use.'
-          : ''
+          : '')
   const create = () => {
     if (problem || change.isPending) return
     change.mutate({ action: 'create', kind, name }, {

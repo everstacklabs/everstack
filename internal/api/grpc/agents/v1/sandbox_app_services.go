@@ -44,8 +44,17 @@ func (s *Server) HandleAppServices(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && id == "":
 		var rows []appservices.Info
 		rows, err = m.List(ctx, tenant)
-		body = map[string]any{"services": rows, "limit": m.Limit, "storage_gib": m.StorageGiB,
+		if err != nil {
+			break
+		}
+		catalog := map[string]any{"services": rows, "limit": m.Limit, "storage_gib": m.StorageGiB,
 			"can_provision": m.Can(ctx, tenant, appservices.Provision), "can_delete": m.Can(ctx, tenant, appservices.Remove), "can_link": m.Can(ctx, tenant, appservices.Use)}
+		if len(rows) < m.Limit {
+			if status := m.PoolStatus(ctx, tenant); status != "" {
+				catalog["pool_status"] = status
+			}
+		}
+		body = catalog
 	case r.Method == http.MethodPost && id == "":
 		var req struct {
 			Name string `json:"name"`
@@ -101,6 +110,7 @@ func writeAppServiceError(w http.ResponseWriter, err error) {
 		{400, []error{appservices.ErrInvalid, appservices.ErrConfirm, apps.ErrVariables}},
 		{403, []error{appservices.ErrForbidden}},
 		{404, []error{appservices.ErrNotFound}},
+		{http.StatusInsufficientStorage, []error{appservices.ErrPoolFull}},
 		{409, []error{appservices.ErrReference, appservices.ErrCapacity, appservices.ErrConflict, appservices.ErrLinked, appservices.ErrExpired, apps.ErrVariablesChanged, apps.ErrChanged}},
 	} {
 		for _, public := range group.errors {

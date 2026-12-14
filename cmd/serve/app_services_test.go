@@ -116,10 +116,25 @@ func TestAppServicePermission(t *testing.T) {
 	}
 }
 
+func admissionFixture(t *testing.T, billing func(context.Context, string) (bool, error)) (*serviceAdmission, string) {
+	t.Helper()
+	db := pgscratch.New(t, "app_service_admission")
+	pgscratch.MustExec(t, db,
+		`CREATE SCHEMA everstack`,
+		`CREATE TABLE everstack.tenant_config (instance_id uuid PRIMARY KEY,organization_id uuid,workspace_id uuid,status text)`,
+		`CREATE TABLE everstack.managed_instances (id uuid PRIMARY KEY,organization_id uuid,workspace_id uuid,status text,deleted_at timestamptz)`,
+		`CREATE TABLE everstack.organization_suspensions (organization_id uuid,lifted_at timestamptz)`,
+		`INSERT INTO everstack.tenant_config VALUES(gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),'active')`,
+		`INSERT INTO everstack.managed_instances SELECT instance_id,organization_id,workspace_id,'running',NULL FROM everstack.tenant_config`)
+	var tenant string
+	require.NoError(t, db.Get(&tenant, `SELECT instance_id FROM everstack.tenant_config`))
+	return &serviceAdmission{db: db, billing: billing}, tenant
+}
+
 func TestAppServiceAdmission(t *testing.T) {
 	var calls atomic.Int32
 	reportErr := errors.New("billing unavailable")
-	a := admissionFixture(t, func(ctx context.Context, tenant string) (bool, error) {
+	a, tenant := admissionFixture(t, func(ctx context.Context, tenant string) (bool, error) {
 		switch calls.Add(1) {
 		case 1:
 			return true, nil
@@ -140,8 +155,8 @@ func TestAppServiceAdmission(t *testing.T) {
 	check("", false, nil)
 	check("other", false, nil)
 	require.Zero(t, calls.Load())
-	check(a.tenant, true, nil)
-	check(a.tenant, true, nil)
+	check(tenant, true, nil)
+	check(tenant, true, nil)
 	for _, change := range []struct{ deny, restore string }{
 		{`UPDATE everstack.tenant_config SET status='paused'`, `UPDATE everstack.tenant_config SET status='active'`},
 		{`UPDATE everstack.managed_instances SET status='stopped'`, `UPDATE everstack.managed_instances SET status='degraded'`},
@@ -152,21 +167,21 @@ func TestAppServiceAdmission(t *testing.T) {
 		{`DELETE FROM everstack.managed_instances`, `INSERT INTO everstack.managed_instances SELECT instance_id,organization_id,workspace_id,'running',NULL FROM everstack.tenant_config`},
 	} {
 		pgscratch.MustExec(t, a.db, change.deny)
-		check(a.tenant, false, nil)
+		check(tenant, false, nil)
 		pgscratch.MustExec(t, a.db, change.restore)
-		check(a.tenant, true, nil)
+		check(tenant, true, nil)
 	}
 	require.Equal(t, int32(1), calls.Load())
-	a.until = time.Time{}
-	check(a.tenant, false, nil)
-	check(a.tenant, false, nil)
+	a.checks[tenant].until = time.Now().Add(-time.Second)
+	check(tenant, false, nil)
+	check(tenant, false, nil)
 	require.Equal(t, int32(2), calls.Load())
-	a.until = time.Time{}
-	check(a.tenant, false, reportErr)
-	check(a.tenant, true, nil)
+	a.checks[tenant].until = time.Now().Add(-time.Second)
+	check(tenant, false, reportErr)
+	check(tenant, true, nil)
 	require.Equal(t, int32(4), calls.Load())
 	pgscratch.MustExec(t, a.db, `DROP TABLE everstack.tenant_config`)
-	ok, err := a.check(t.Context(), a.tenant)
+	ok, err := a.check(t.Context(), tenant)
 	require.Error(t, err, "an unavailable platform is not an authoritative suspension")
 	require.False(t, ok)
 }
@@ -175,7 +190,7 @@ func TestAppServiceAdmissionCoalescesAndDoesNotBlockCancellation(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
 	var calls atomic.Int32
-	a := admissionFixture(t, func(ctx context.Context, tenant string) (bool, error) {
+	a, tenant := admissionFixture(t, func(ctx context.Context, tenant string) (bool, error) {
 		if calls.Add(1) == 1 {
 			close(started)
 		}
@@ -192,7 +207,7 @@ func TestAppServiceAdmissionCoalescesAndDoesNotBlockCancellation(t *testing.T) {
 	}
 	run := func(ctx context.Context) <-chan result {
 		out := make(chan result, 1)
-		go func() { ok, err := a.check(ctx, a.tenant); out <- result{ok, err} }()
+		go func() { ok, err := a.check(ctx, tenant); out <- result{ok, err} }()
 		return out
 	}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -223,8 +238,85 @@ func TestAppServiceAdmissionCoalescesAndDoesNotBlockCancellation(t *testing.T) {
 	require.NoError(t, res.err)
 	require.False(t, res.ok, "pause during refresh must win")
 	pgscratch.MustExec(t, a.db, `UPDATE everstack.tenant_config SET status='active'`)
-	ok, err := a.check(t.Context(), a.tenant)
+	ok, err := a.check(t.Context(), tenant)
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.Equal(t, int32(1), calls.Load())
+}
+
+func TestDatabaseScopeRequiresExplicitOptIn(t *testing.T) {
+	for _, tc := range []struct {
+		canary, tenant string
+		all            bool
+		limit          int
+		pool           string
+		ok             bool
+	}{
+		{"", "", false, 2, "", false},
+		{"", "one", false, 2, "", true},
+		{"one", "one", false, 2, "", true},
+		{"one", "two", false, 2, "", false},
+		{"", "one", false, 2, "8", false},
+		{"", "one", true, 2, "8", false},
+		{"one", "", true, 2, "8", false},
+		{"", "", true, 2, "", false},
+		{"", "", true, 2, "17", false},
+		{"", "", true, 2, "1", false},
+		{"", "", true, 0, "8", false},
+		{"", "", true, 2, "8", true},
+	} {
+		got, err := databaseScope(tc.canary, tc.tenant, tc.all, tc.limit, tc.pool)
+		require.Equal(t, tc.ok, err == nil, "%+v", tc)
+		if tc.ok && tc.all {
+			require.Equal(t, 8, got)
+		}
+	}
+}
+
+func TestAppServiceAdmissionIsolatesInstances(t *testing.T) {
+	const other = "ba345b34-2a94-49e4-95eb-3d45dab41ddc"
+	started, release := make(chan struct{}), make(chan struct{})
+	var primaryCalls, otherCalls atomic.Int32
+	a, tenant := admissionFixture(t, func(ctx context.Context, id string) (bool, error) {
+		if id == other {
+			otherCalls.Add(1)
+			return false, nil
+		}
+		if primaryCalls.Add(1) == 1 {
+			close(started)
+		}
+		select {
+		case <-release:
+			return true, nil
+		case <-ctx.Done():
+			return false, ctx.Err()
+		}
+	})
+	pgscratch.MustExec(t, a.db,
+		"INSERT INTO everstack.tenant_config SELECT '"+other+"',organization_id,workspace_id,'active' FROM everstack.tenant_config",
+		"INSERT INTO everstack.managed_instances SELECT instance_id,organization_id,workspace_id,'running',NULL FROM everstack.tenant_config WHERE instance_id='"+other+"'")
+	wait := make(chan bool, 1)
+	go func() {
+		ok, err := a.check(t.Context(), tenant)
+		wait <- ok && err == nil
+	}()
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("billing did not start")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	ok, err := a.check(ctx, other)
+	close(release)
+	require.NoError(t, err)
+	require.False(t, ok)
+	require.True(t, <-wait)
+	for _, id := range []string{other, tenant, other, "c962e550-d570-49b4-a24f-240c4e84ff58", "*", ""} {
+		ok, err = a.check(t.Context(), id)
+		require.NoError(t, err)
+		require.Equal(t, id == tenant, ok)
+	}
+	require.Equal(t, int32(1), primaryCalls.Load())
+	require.Equal(t, int32(1), otherCalls.Load())
 }
