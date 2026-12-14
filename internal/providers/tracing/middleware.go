@@ -193,6 +193,12 @@ func (m *TracingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 		telemetry.RecordError(span, err)
 		recordErrorOrigin(ctx, span, err, time.Since(start), false)
 		telemetry.SetObservationLevel(span, telemetry.ObservationLevelError)
+		// A caller without a billing observer still needs measured usage for
+		// the failed attempt. Never return partial content or a response ID.
+		if measuredUsage(&resp.Usage) {
+			resp.Usage.Provider = m.provider.Name()
+			return gw.ChatCompletionResponse{Model: cmp.Or(resp.Model, req.Model), Usage: resp.Usage}, err
+		}
 		return gw.ChatCompletionResponse{}, err
 	}
 	if m.selectedKeySource != "" {
@@ -559,6 +565,10 @@ func (m *TracingMiddleware) Embed(ctx context.Context, req gw.EmbeddingsRequest)
 
 		telemetry.RecordError(span, err)
 		recordErrorOrigin(ctx, span, err, time.Since(start), false)
+		if measuredUsage(resp.Usage) {
+			resp.Usage.Provider = m.provider.Name()
+			return gw.EmbeddingsResponse{Model: cmp.Or(resp.Model, req.Model), Usage: resp.Usage}, err
+		}
 		return gw.EmbeddingsResponse{}, err
 	}
 

@@ -46,9 +46,19 @@ func settledUsage(observed *inferenceusage.Recorder, provider string) (*gw.Usage
 	return nil, ""
 }
 
+func measuredUsage(u *gw.Usage) bool {
+	return u != nil && !u.Estimated && !u.InvalidTokenCounts && u.PromptTokens >= 0 && u.CompletionTokens >= 0 &&
+		(u.PromptTokens > 0 || u.CompletionTokens > 0)
+}
+
 // An error changes the span status, not the work a provider already
 // reported. Do not capture a failed response payload or guess at usage.
 func (m *TracingMiddleware) recordPartialUsage(ctx context.Context, span trace.Span, observed *inferenceusage.Recorder, model string, usage *gw.Usage) {
+	if actual, served := settledUsage(observed, m.provider.Name()); actual != nil {
+		usage, model = actual, served
+	} else if !measuredUsage(usage) {
+		return
+	}
 	if usage.PromptTokens <= 0 && usage.CompletionTokens <= 0 {
 		return
 	}
