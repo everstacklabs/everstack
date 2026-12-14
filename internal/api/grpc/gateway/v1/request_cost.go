@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/everstacklabs/everstack/internal/billingmeter"
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	"github.com/everstacklabs/everstack/internal/inferenceusage"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	fpmetrics "github.com/everstacklabs/everstack/internal/lib/handlers/gateway/metrics"
@@ -50,13 +51,31 @@ func (r *chatRequestUsage) report(ctx context.Context, s *Server, span trace.Spa
 	if len(calls) == 0 {
 		return
 	}
-	t, savings, cacheHit := inferenceusage.AnnotateSpan(span, calls)
+	t, savings := inferenceusage.AnnotateSpan(span, calls)
 	in, out := int64(t.Input), int64(t.Output)
 	attrs.SetRootSpanBusinessMetrics(span, 0, 0, 0, 0, 0, 0, in, out, in+out, 0, 0, 0)
 	reportEvaluationUsage(ctx, calls)
 	fpmetrics.RecordTokens(in, out)
-	fpmetrics.RecordCost(t.InputUSD, t.OutputUSD, savings)
-	s.recordUsageMetrics(in, out, t.USD, savings, cacheHit)
+	fpmetrics.RecordCost(t.InputUSD, t.OutputUSD, savings.USD)
+	s.recordUsageMetrics(enterprise.ModelRequestMetrics(t, savings))
+}
+
+// reportCachedChat uses the served provider stored alongside the response.
+// Older entries sometimes only identify the model.
+func (s *Server) reportCachedChat(ctx context.Context, span trace.Span, resp gw.ChatCompletionResponse, latencyMs int64) inferenceusage.CacheSavings {
+	provider := resp.Usage.Provider
+	if provider == "" {
+		provider = s.getProviderForModel(ctx, resp.Model)
+	}
+	calls := []inferenceusage.Call{inferenceusage.FromUsage(provider, resp.Model, modelusage.FromChat(&resp.Usage), true)}
+	t, savings := inferenceusage.AnnotateSpan(span, calls)
+	in, out := int64(t.Input), int64(t.Output)
+	attrs.SetRootSpanBusinessMetrics(span, 0, 0, 0, savings.USD, 0, 0, in, out, in+out, latencyMs, latencyMs, 0)
+	reportEvaluationUsage(ctx, calls)
+	fpmetrics.RecordTokens(in, out)
+	fpmetrics.RecordCost(0, 0, savings.USD)
+	s.recordUsageMetrics(enterprise.ModelRequestMetrics(t, savings))
+	return savings
 }
 
 type embeddingAttempt struct {
@@ -90,7 +109,6 @@ func (a embeddingAttempt) report(s *Server, span trace.Span) *gatewaypb.Embeddin
 	}
 	attrs.SetLLMTokens(span, int64(c.Input), 0, int64(c.Input))
 	attrs.SetCatalogCost(span, c.Cost())
-	s.recordUsageMetrics(int64(c.Input), 0, c.USD, 0, false)
 	u := &gatewaypb.EmbeddingsUsage{PromptTokens: int32(c.Input), TotalTokens: int32(c.Input)}
 	if c.Priceable() {
 		u.Cost = &c.USD

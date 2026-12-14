@@ -1234,12 +1234,12 @@ func (g *GrpcServer) ListTriggers(ctx context.Context, req *agentspb.ListTrigger
 // recordUsageMetrics records request metrics to the license monitor if available.
 // Mirrors the gateway server's recordUsageMetrics for consistent token tracking.
 // Returns a SpendLimitExceededError if the spend limit is exceeded with BLOCK action.
-func (s *Server) recordUsageMetrics(inputTokens, outputTokens int64, estimatedCost, cacheSavings float64, cacheHit bool) error {
+func (s *Server) recordUsageMetrics(metrics enterprise.RequestMetrics) error {
 	if s.ctx == nil {
 		return nil
 	}
 
-	totalTokens := inputTokens + outputTokens
+	totalTokens := metrics.InputTokens + metrics.OutputTokens
 
 	// Record tokens to trial manager if in trial mode
 	le := enterprise.LicenseEnforcerFromContext(s.ctx)
@@ -1273,7 +1273,7 @@ func (s *Server) recordModelCalls(calls []inferenceusage.Call) error {
 	if t.Input+t.Output == 0 {
 		return nil
 	}
-	return s.recordUsageMetrics(int64(t.Input), int64(t.Output), t.USD, 0, t.PricingStatus() == "cached")
+	return s.recordUsageMetrics(enterprise.ModelRequestMetrics(t, inferenceusage.EstimateCacheSavings(calls)))
 }
 
 // agentEventSender abstracts the Send method for both Connect and classic gRPC streams.

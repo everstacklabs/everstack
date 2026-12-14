@@ -27,8 +27,6 @@ import (
 	"github.com/everstacklabs/everstack/internal/onboarding"
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
-	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
-	"github.com/everstacklabs/everstack/internal/telemetry/modelusage"
 	gatewaypb "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -771,43 +769,8 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 					cacheSpan.SetStatus(codes.Ok, "cache hit")
 					cacheSpan.End()
 
-					// === RECORD FULL METRICS FOR CACHE HIT ===
-					// Calculate cost savings (the cost we avoided by using cache)
-					cachedProvider := base.getProviderForModel(ctx, cachedResp.Model)
-					costSaved := metrics.CalculateUsageCost(cachedProvider, cachedResp.Model, modelusage.FromChat(&cachedResp.Usage))
-
-					// Set cost details - actual cost is 0, savings is what we would have paid
-					attrs.SetCostDetails(span, 0, 0, costSaved.EstimatedUSD, costSaved.CarbonSavedGrams, "cached")
-
-					// Record Prometheus metrics for cache hit (cost savings, tokens still counted)
-					fpmetrics.RecordTokens(int64(cachedResp.Usage.PromptTokens), int64(cachedResp.Usage.CompletionTokens))
-					fpmetrics.RecordCost(0, 0, costSaved.EstimatedUSD)
-
-					base.recordUsageMetrics(
-						int64(cachedResp.Usage.PromptTokens),
-						int64(cachedResp.Usage.CompletionTokens),
-						0, // No actual cost for cache hit
-						costSaved.EstimatedUSD,
-						true, // Cache hit
-					)
-
-					// Set root span business metrics
 					latencyMs := time.Since(startTime).Milliseconds()
-					attrs.SetRootSpanBusinessMetrics(span,
-						0, 0, 0, // cost input/output/total (0 for cached)
-						costSaved.EstimatedUSD,                   // cost savings
-						0,                                        // carbon grams
-						costSaved.CarbonSavedGrams,               // carbon saved
-						int64(cachedResp.Usage.PromptTokens),     // tokens input
-						int64(cachedResp.Usage.CompletionTokens), // tokens output
-						int64(cachedResp.Usage.TotalTokens),      // tokens total
-						latencyMs,                                // total latency
-						latencyMs,                                // TTFT (same as latency for cache)
-						0,                                        // provider latency (0 for cache)
-					)
-
-					// Set token usage
-					attrs.SetLLMTokens(span, int64(cachedResp.Usage.PromptTokens), int64(cachedResp.Usage.CompletionTokens), int64(cachedResp.Usage.TotalTokens))
+					savings := base.reportCachedChat(ctx, span, cachedResp, latencyMs)
 
 					// Set response details
 					if len(cachedResp.Choices) > 0 {
@@ -829,14 +792,15 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 						"cache_type", "exact",
 						"model", cachedResp.Model,
 						"tokens_total", cachedResp.Usage.TotalTokens,
-						"cost_saved_usd", costSaved.EstimatedUSD,
+						"cost_saved_usd", savings.USD,
+						"unpriced_cached_calls", savings.Unpriced,
 						"latency_ms", latencyMs,
 					).Info("Cache HIT - request served from exact cache")
 
 					span.SetStatus(codes.Ok, "cache hit - exact")
 
 					perfTracker.EndStage(fpmetrics.StageCacheLookup)
-					reportEvaluationUsage(ctx, []inferenceusage.Call{inferenceusage.FromUsage(cachedProvider, cachedResp.Model, modelusage.FromChat(&cachedResp.Usage), true)})
+
 					return send(toProtoResponse(cachedResp))
 				}
 			}
@@ -909,43 +873,8 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 								cacheSpan.SetStatus(codes.Ok, "semantic cache hit")
 								cacheSpan.End()
 
-								// === RECORD FULL METRICS FOR CACHE HIT ===
-								// Calculate cost savings (the cost we avoided by using cache)
-								semanticCachedProvider := base.getProviderForModel(ctx, cachedResp.Model)
-								costSaved := metrics.CalculateUsageCost(semanticCachedProvider, cachedResp.Model, modelusage.FromChat(&cachedResp.Usage))
-
-								// Set cost details - actual cost is 0, savings is what we would have paid
-								attrs.SetCostDetails(span, 0, 0, costSaved.EstimatedUSD, costSaved.CarbonSavedGrams, "cached")
-
-								// Record Prometheus metrics for semantic cache hit
-								fpmetrics.RecordTokens(int64(cachedResp.Usage.PromptTokens), int64(cachedResp.Usage.CompletionTokens))
-								fpmetrics.RecordCost(0, 0, costSaved.EstimatedUSD)
-
-								base.recordUsageMetrics(
-									int64(cachedResp.Usage.PromptTokens),
-									int64(cachedResp.Usage.CompletionTokens),
-									0, // No actual cost for cache hit
-									costSaved.EstimatedUSD,
-									true, // Cache hit
-								)
-
-								// Set root span business metrics
 								latencyMs := time.Since(startTime).Milliseconds()
-								attrs.SetRootSpanBusinessMetrics(span,
-									0, 0, 0, // cost input/output/total (0 for cached)
-									costSaved.EstimatedUSD,                   // cost savings
-									0,                                        // carbon grams
-									costSaved.CarbonSavedGrams,               // carbon saved
-									int64(cachedResp.Usage.PromptTokens),     // tokens input
-									int64(cachedResp.Usage.CompletionTokens), // tokens output
-									int64(cachedResp.Usage.TotalTokens),      // tokens total
-									latencyMs,                                // total latency
-									latencyMs,                                // TTFT (same as latency for cache)
-									0,                                        // provider latency (0 for cache)
-								)
-
-								// Set token usage
-								attrs.SetLLMTokens(span, int64(cachedResp.Usage.PromptTokens), int64(cachedResp.Usage.CompletionTokens), int64(cachedResp.Usage.TotalTokens))
+								savings := base.reportCachedChat(ctx, span, cachedResp, latencyMs)
 
 								// Set response details
 								if len(cachedResp.Choices) > 0 {
@@ -967,7 +896,8 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 									"cache_type", "semantic",
 									"model", cachedResp.Model,
 									"tokens_total", cachedResp.Usage.TotalTokens,
-									"cost_saved_usd", costSaved.EstimatedUSD,
+									"cost_saved_usd", savings.USD,
+									"unpriced_cached_calls", savings.Unpriced,
 									"latency_ms", latencyMs,
 									"query_text", queryText,
 								).Info("Cache HIT - request served from semantic cache")
@@ -976,7 +906,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 
 								perfTracker.EndStage(fpmetrics.StageSemanticLookup)
 								perfTracker.EndStage(fpmetrics.StageCacheLookup)
-								reportEvaluationUsage(ctx, []inferenceusage.Call{inferenceusage.FromUsage(semanticCachedProvider, cachedResp.Model, modelusage.FromChat(&cachedResp.Usage), true)})
+
 								return send(toProtoResponse(cachedResp))
 							}
 						} else {

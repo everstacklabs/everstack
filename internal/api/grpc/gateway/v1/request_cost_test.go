@@ -9,7 +9,12 @@ import (
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/internal/enterprise"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
+	"github.com/everstacklabs/everstack/internal/services/catalog"
+	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
 	pb "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1"
+	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/trace"
 )
 
 func captureLicenseUsage(s *Server) *countingMonitor {
@@ -70,12 +75,37 @@ func TestEmbeddingUsageFollowsServedPrice(t *testing.T) {
 				t.Fatalf("record=%+v usage=%+v", records, u)
 			}
 			if strategy == "unpriced" {
-				if u.Cost != nil {
+				if u.Cost != nil || records[0].UnpricedModelCalls != 1 {
 					t.Fatal("unknown cost was advertised as a measured zero")
 				}
-			} else if math.Abs(u.GetCost()-.00002) > 1e-12 || records[0].EstimatedCost != u.GetCost() {
+			} else if records[0].UnpricedModelCalls != 0 || math.Abs(u.GetCost()-.00002) > 1e-12 || records[0].EstimatedCost != u.GetCost() {
 				t.Errorf("record=%+v usage=%+v", records, u)
 			}
 		})
 	}
+}
+
+func TestCachedUsageSeparatesZeroSpendAndUnpricedSavings(t *testing.T) {
+	ctx := t.Context()
+	s := &Server{ctx: ctx}
+	m := captureLicenseUsage(s)
+	cat := catalog.NewCache()
+	require.NoError(t, cat.Load([]byte(attemptCatalog), []byte("providers: {}\n")))
+	metrics.SetGlobalCalculator(metrics.NewCostCalculatorFromCache(cat))
+	t.Cleanup(func() { metrics.SetGlobalCalculator(nil) })
+	for _, model := range []string{"m-primary", "no-rate"} {
+		s.reportCachedChat(ctx, trace.SpanFromContext(ctx), gw.ChatCompletionResponse{
+			Model: model, Usage: gw.Usage{PromptTokens: 1000, CompletionTokens: 100, Provider: "pp"},
+		}, 1)
+	}
+	got := m.records()
+	require.Len(t, got, 2)
+	for i, record := range got {
+		require.True(t, record.CacheHit)
+		require.Zero(t, record.EstimatedCost)
+		require.Zero(t, record.UnpricedModelCalls)
+		require.EqualValues(t, i, record.UnpricedCachedCalls)
+	}
+	require.InDelta(t, .013, got[0].CacheSavings, 1e-12)
+	require.Zero(t, got[1].CacheSavings)
 }

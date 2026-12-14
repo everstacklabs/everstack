@@ -12,6 +12,8 @@ import (
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	agentsquery "github.com/everstacklabs/everstack/internal/query/handlers/agents"
+	"github.com/everstacklabs/everstack/internal/services/catalog"
+	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 )
@@ -80,4 +82,26 @@ func TestCodingKeepsUsageFromInterruptedModel(t *testing.T) {
 	require.Equal(t, 6, reply.OutputTokens)
 	require.NotNil(t, reply.EstimateUSD)
 	require.Equal(t, .018, *reply.EstimateUSD)
+}
+
+func TestRunUsageMonitorKeepsCacheSavingsAndUnknownsSeparate(t *testing.T) {
+	cat := catalog.NewCache()
+	require.NoError(t, cat.Load([]byte("providers:\n  openai: {name: openai, models: [{name: gpt-4o-mini, input_cost_per_1k: 0.00015, output_cost_per_1k: 0.0006, capabilities: [chat], status: available}]}\n"), []byte("providers: {}\n")))
+	metrics.SetGlobalCalculator(metrics.NewCostCalculatorFromCache(cat))
+	t.Cleanup(func() { metrics.SetGlobalCalculator(nil) })
+	m := &agentUsageMonitor{LicenseMonitor: enterprise.LicenseMonitorFromContext(context.Background())}
+	s := &Server{ctx: context.WithValue(context.Background(), contextkeys.LicenseMonitor, enterprise.LicenseMonitor(m))}
+	s.reportRunUsage([]inferenceusage.Call{
+		{ID: "a", Provider: "p", Model: "paid", Input: 1, Source: inferenceusage.SourceSettlement, USD: .12},
+		{ID: "b", Provider: "openai", Model: "gpt-4o-mini", Input: 1000000, Source: inferenceusage.SourceCache},
+		{ID: "c", Provider: "other", Model: "missing", Input: 1, Source: inferenceusage.SourceUnknown},
+		{ID: "d", Provider: "other", Model: "missing", Input: 80, Source: inferenceusage.SourceCache},
+	})
+	require.Len(t, m.recorded, 1)
+	req := m.recorded[0]
+	require.Equal(t, .12, req.EstimatedCost)
+	require.InDelta(t, .15, req.CacheSavings, 1e-12, "a cached model call in a multi-call turn has no charge and an independent saving")
+	require.EqualValues(t, 1, req.UnpricedModelCalls)
+	require.EqualValues(t, 1, req.UnpricedCachedCalls)
+	require.False(t, req.CacheHit, "the entire turn was not served from cache")
 }
