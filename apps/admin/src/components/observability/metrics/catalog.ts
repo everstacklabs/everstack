@@ -146,7 +146,7 @@ export const METRICS: Record<MetricId, MetricDef> = {
     unit: 'usd',
     lowerIsBetter: true,
     additive: true,
-    definition: `Estimated spend in USD across requests. ${REQ}`,
+    definition: `Known model cost estimates in USD. Missing prices are excluded from the subtotal. ${REQ}`,
   },
   cost_per_request: {
     label: 'Cost per request',
@@ -155,7 +155,7 @@ export const METRICS: Record<MetricId, MetricDef> = {
     unit: 'usd',
     lowerIsBetter: true,
     additive: false,
-    definition: `Estimated spend divided by the number of requests. ${REQ}`,
+    definition: `Model cost estimates divided by the number of requests. Available when all measured calls have prices. ${REQ}`,
   },
   total_tokens: {
     label: 'Tokens',

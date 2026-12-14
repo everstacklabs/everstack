@@ -6,6 +6,16 @@ export type CostRecord = {
   unpricedSpanCount?: number | bigint
 }
 
+// Older gateways expose only the split. Prefer the reported total because
+// some calls have no split at all.
+export function sessionTokenCount(session?: {
+  totalTokens?: bigint
+  totalInputTokens: bigint
+  totalOutputTokens: bigint
+}) {
+  return session?.totalTokens || (session?.totalInputTokens ?? 0n) + (session?.totalOutputTokens ?? 0n)
+}
+
 export type TracePrice =
   | { status: 'priced' | 'partial'; amount: number }
   | { status: 'unpriced' | 'unavailable'; amount?: undefined }

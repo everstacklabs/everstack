@@ -1,4 +1,5 @@
 import { TriangleAlert, SearchX } from 'lucide-react'
+import { formatTracePrice } from '@/utils/trace-price'
 import { createFileRoute } from '@tanstack/react-router'
 import { useTraceUser } from '@/hooks/observability/use-users'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
@@ -66,7 +67,7 @@ function UserDetailPage() {
                             { label: 'Sessions', value: (user?.sessionCount ?? 0).toLocaleString() },
                             { label: 'Traces', value: (user?.traceCount ?? 0).toLocaleString() },
                             { label: 'Total tokens', value: Number(user?.totalTokens ?? 0).toLocaleString() },
-                            { label: 'Total cost', value: `$${user?.totalCost?.toFixed(4) ?? '0.0000'}` },
+                            { label: 'Estimated cost', value: formatTracePrice(user) },
                             { label: 'Error rate', value: `${(errorRate * 100).toFixed(1)}%`, tone: errorRate > 0.05 ? 'danger' : undefined },
                         ]}
                     />

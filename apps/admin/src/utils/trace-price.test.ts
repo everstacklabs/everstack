@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { costChange, formatTracePrice, summarizeTracePrices, tracePrice } from './trace-price'
+import { costChange, formatTracePrice, sessionTokenCount, summarizeTracePrices, tracePrice } from './trace-price'
 
 const measuredZero = { totalCost: 0, pricedSpanCount: 1 }
 const priced = { totalCost: 0.05, pricedSpanCount: 2 }
@@ -8,6 +8,12 @@ const missing = { totalCost: 0, unpricedSpanCount: 1 }
 const noEvidence = { totalCost: 0 }
 
 describe('trace cost coverage', () => {
+  it('includes total-only calls and supports servers with only an input/output split', () => {
+    const session = { totalInputTokens: 5n, totalOutputTokens: 7n }
+    expect(sessionTokenCount({ ...session, totalTokens: 57n })).toBe(57n)
+    expect(sessionTokenCount({ ...session, totalTokens: 0n })).toBe(12n)
+    expect(sessionTokenCount(session)).toBe(12n)
+  })
   it('preserves a measured zero and legacy positive totals', () => {
     expect(formatTracePrice(measuredZero)).toBe('$0.00000')
     expect(formatTracePrice({ totalCost: 0.012 })).toBe('$0.01200')
