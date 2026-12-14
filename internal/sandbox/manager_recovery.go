@@ -17,6 +17,7 @@ import (
 	retentionpolicy "github.com/everstacklabs/everstack/internal/retention"
 	"github.com/everstacklabs/everstack/internal/sandbox/recovery"
 	"github.com/everstacklabs/everstack/internal/sandbox/snapshot"
+	"github.com/everstacklabs/everstack/pkg/plans"
 	"github.com/google/uuid"
 )
 
@@ -49,6 +50,30 @@ func (m *SandboxManager) RecoveryRepository() *recovery.Repository {
 	return recovery.NewRepository(m.db)
 }
 func (m *SandboxManager) RecoveryTier(tenant string) string { return m.resolveTenantTier(tenant) }
+
+// RecoveryEstimateTier is only for the shadow price. The admission path
+// deliberately falls back to Starter or a single tenant on lookup failure.
+// Either fallback can misstate an organization-wide estimate.
+func (m *SandboxManager) RecoveryEstimateTier(ctx context.Context, scope recovery.Scope) (string, error) {
+	lookup := m.computeTierResolver.Load()
+	if lookup == nil {
+		return plans.CanonicalTier(m.RecoveryTier(scope.TenantID)), nil
+	}
+	// The managed resolver uses an organization key. SingleTenantScope
+	// uses the tenant ID itself when the organization lookup fails.
+	if scope.OrganizationID == "" || scope.OrganizationID == scope.TenantID {
+		return "", errors.New("recovery estimate missing organization scope")
+	}
+	tier, err := (*lookup)(ctx, scope.TenantID)
+	if err != nil {
+		return "", err
+	}
+	if tier = plans.CanonicalTier(tier); tier == "" {
+		return "", errors.New("recovery estimate missing plan")
+	}
+	return tier, nil
+}
+
 func (m *SandboxManager) RecoveryScope(ctx context.Context, tenant, instance string) recovery.Scope {
 	organization := m.ConcurrencyScope(ctx, tenant)
 	if organization.Key == "" {
