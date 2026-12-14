@@ -32,6 +32,19 @@ func NewCache() *Cache {
 	}
 }
 
+// Snapshot pins a single published catalog for an operation that may span
+// a reload. Load replaces the indexes atomically and never edits their
+// definitions in place, so readers can share them without copying the
+// catalog or holding an RLock across network calls.
+func (c *Cache) Snapshot() *Cache {
+	if c == nil {
+		return nil
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return &Cache{models: c.models, providers: c.providers, version: c.version, lastUpdated: c.lastUpdated}
+}
+
 // Load parses and caches the models and providers YAML
 func (c *Cache) Load(modelsYAML, providersYAML []byte) error {
 	c.mu.Lock()

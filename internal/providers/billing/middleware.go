@@ -160,6 +160,7 @@ type attempt struct {
 	// apiKeyID is the verified gateway API key the request authenticated
 	// with, read once at dispatch; empty when it used none.
 	apiKeyID string
+	rates    attemptRates
 	// Both provenance paths use the same immutable catalog quote. Only
 	// customer-owned keys have an estimated spend column.
 	pricing       *billingmeter.AttemptPricing
@@ -194,6 +195,13 @@ type attempt struct {
 // the price check (fail closed), org resolution and, for platform attempts,
 // G1 shadow admission (never denies). Callers must defer m.done(a).
 func (m *Middleware) preDispatch(ctx context.Context, modality, model string, est func() estimateInput) (*attempt, error) {
+	rates := m.captureRates()
+	if m.debit && !rates.calculator.IsPriced(rates.provider, model) {
+		unpricedRejected.WithLabelValues(m.inner.Name(), modality).Inc()
+		return nil, &UnpricedModelError{Provider: m.inner.Name(), Model: model}
+	}
+	a := &attempt{id: m.newID(), rates: rates, modality: modality, model: model, internal: contextkeys.IsInternalCall(ctx),
+		apiKeyID: contextkeys.GetAPIKeyID(ctx), deadAtDispatch: ctx.Err() != nil}
 	org, ok, err := m.cfg.Meter.ResolveOrg(ctx)
 	switch {
 	case err != nil:
@@ -208,7 +216,9 @@ func (m *Middleware) preDispatch(ctx context.Context, modality, model string, es
 	// enforce per-key budgets; shadow-only sinks retain their old contract.
 	if budget, ok := m.cfg.Meter.(enforcingSpendBudget); ok {
 		estimate := a.estimateMicros
+		priced := rates.calculator.IsPriced(rates.provider, model)
 		if !m.debit && est != nil {
+			estimate, priced = rates.estimateMicros(a.model, est())
 		}
 		a.spendEstimate = estimate
 		a.pending, err = budget.AcquireSpend(ctx, billingmeter.SpendAttempt{AttemptID: a.id, Unpriced: !priced, OrgID: a.org, APIKeyID: a.apiKeyID, EstimateMicros: estimate, Internal: a.internal})
@@ -241,6 +251,7 @@ func (m *Middleware) shadowSpend(ctx context.Context, a *attempt, est func() est
 	}()
 	estimate := a.estimateMicros // platform: the marked-up G1 estimate, what it settles as
 	if !m.debit && est != nil {
+		estimate, _ = a.rates.estimateMicros(a.model, est())
 	}
 	a.spendEstimate = estimate
 	a.pending = budget.AdmitSpend(ctx, billingmeter.SpendAttempt{
@@ -321,7 +332,9 @@ func (m *Middleware) settle(ctx context.Context, a *attempt, end attemptEnd, res
 		// Optional BYOK operations can report tokens without a usable tariff.
 		byokUnpriced.WithLabelValues(provider, a.modality).Inc()
 	} else if in != 0 || out != 0 || !usage.Valid() {
+		quote, usd := a.rates.calculator.QuoteUsage(provider, model, usage)
 		cost = quote
+		markup := a.rates.markup
 		amount, representable := billingmeter.QuoteMicros(usd, markup)
 		a.unpriced = !cost.Priceable || cost.EstimatedUSD <= 0 || !representable
 		a.pricing = &billingmeter.AttemptPricing{
