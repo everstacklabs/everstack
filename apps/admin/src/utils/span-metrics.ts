@@ -54,6 +54,7 @@ const TOTAL_TOKEN_KEYS = [
     'llm.tokens.total',
     'gen_ai.usage.total_tokens',
     'llm.token_count.total',
+    'llm.usage.total_tokens',
     'total_tokens',
     'total_token_count',
     'agent.tokens.total',
@@ -90,6 +91,12 @@ export interface SpanTokens {
     output: number
     cacheRead: number
     cacheWrite: number
+    /** Subset of writes. */
+    cacheWrite1h: number
+    reasoning: number
+    audio: number
+    text: number
+    invalidTotal?: boolean
     /** Inclusive input plus output. Bare coding-agent input omits cache. */
     total: number
 }
@@ -116,10 +123,25 @@ export function getSpanTokens(span: Span): SpanTokens {
         ![base, output, cacheRead, cacheWrite, hourWrite].every(Number.isFinite) ||
         cacheRead < 0 || cacheRead + cacheWrite > input || hourWrite > cacheWrite
     ) {
-        return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0, invalid: true }
+        return {
+            input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0,
+            reasoning: 0, audio: 0, text: 0, total: 0, invalid: true,
+        }
     }
-    const total = count(first(TOTAL_TOKEN_KEYS)) || input + output
-    return { input, output, cacheRead, cacheWrite, total }
+    const reported = count(first(TOTAL_TOKEN_KEYS))
+    // Only count output details that fit in the same call. A bad split must
+    // never borrow an output budget from a sibling generation.
+    const subset = (keys: string[], remaining: number) => {
+        const n = count(first(keys))
+        return n <= remaining ? n : 0
+    }
+    const reasoning = subset(['llm.tokens.reasoning', 'gen_ai.usage.reasoning_tokens', 'llm.token_count.reasoning', 'reasoning_tokens'], output)
+    const audio = subset(['llm.tokens.audio'], output - reasoning)
+    const text = subset(['llm.tokens.text'], output - reasoning - audio)
+    return {
+        input, output, cacheRead, cacheWrite, cacheWrite1h: hourWrite, reasoning, audio, text,
+        total: reported || input + output, invalidTotal: !Number.isFinite(reported),
+    }
 }
 
 /** Explicit amounts, including zero, precede catalog estimates. */

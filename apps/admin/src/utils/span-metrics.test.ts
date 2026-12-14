@@ -125,6 +125,19 @@ describe('isGenerationSpan', () => {
 })
 
 describe('usage partitions and price provenance', () => {
+  it('retains the one-hour write subset and provider-reported total', () => {
+    expect(getSpanTokens(span('provider.test', {
+      'llm.tokens.input': '15', 'llm.tokens.cache_write': '8', 'llm.tokens.cache_write_1h': '3',
+      'llm.usage.total_tokens': '30',
+    }))).toMatchObject({ input: 15, cacheWrite: 8, cacheWrite1h: 3, total: 30 })
+  })
+
+  it('never displays more reasoning, text or audio tokens than the call produced', () => {
+    expect(getSpanTokens(span('provider.test', {
+      'llm.tokens.output': '5', 'llm.tokens.reasoning': '6', 'llm.tokens.audio': '-1', 'llm.tokens.text': '8',
+    }))).toMatchObject({ output: 5, reasoning: 0, audio: 0, text: 0 })
+  })
+
   it('treats dotted cache tokens as part of GenAI input', () => {
     const tokens = getSpanTokens(
       span('chat', {

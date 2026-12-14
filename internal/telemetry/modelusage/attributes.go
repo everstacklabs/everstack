@@ -23,7 +23,7 @@ var (
 	ReadKeys      = []string{"llm.tokens.cache_read", "gen_ai.usage.cache_read.input_tokens", "gen_ai.usage.cache_read_input_tokens", "llm.token_count.cache_read", "cache_read_tokens", "cache_read_input_tokens"}
 	WriteKeys     = []string{"llm.tokens.cache_creation", "llm.tokens.cache_write", "gen_ai.usage.cache_creation.input_tokens", "gen_ai.usage.cache_write.input_tokens", "gen_ai.usage.cache_creation_input_tokens", "gen_ai.usage.cache_write_input_tokens", "llm.token_count.cache_write", "cache_creation_tokens", "cache_creation_input_tokens"}
 	HourWriteKeys = []string{"llm.tokens.cache_write_1h", "cache_creation.ephemeral_1h_input_tokens"}
-	ReasoningKeys = []string{"llm.tokens.reasoning", "gen_ai.usage.reasoning_tokens", "reasoning_tokens"}
+	ReasoningKeys = []string{"llm.tokens.reasoning", "gen_ai.usage.reasoning_tokens", "llm.token_count.reasoning", "reasoning_tokens"}
 	CostKeys      = []string{"llm.cost.total", "cost_usd", "gen_ai.usage.cost", "cost.estimated_usd"}
 	tokenKeys     = slices.Concat(InputKeys, OutputKeys, TotalKeys, ReadKeys, WriteKeys, HourWriteKeys, ReasoningKeys, []string{"llm.tokens.cached"})
 )

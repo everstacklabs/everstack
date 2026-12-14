@@ -41,7 +41,7 @@ export function traceTokenSpans(spans: Span[]): Span[] {
     return contributions(spans, (span) => {
         if (getAttr(span, 'usage.included') === 'false') return false
         const tokens = getSpanTokens(span)
-        return tokens.total > 0 || tokens.invalid === true
+        return tokens.total > 0 || tokens.invalid === true || tokens.invalidTotal === true
     })
 }
 
