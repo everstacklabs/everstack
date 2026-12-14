@@ -273,7 +273,6 @@ func TestTieredDiskCostUSD(t *testing.T) {
 		included = 20.0
 		tier2at  = 50.0
 		tier2mul = 1.25
-		hours    = 1.0
 		gib      = int64(1024) // MB per GiB
 	)
 
@@ -290,7 +289,7 @@ func TestTieredDiskCostUSD(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := tieredDiskCostUSD(tc.diskMB, hours, rate, included, tier2at, tier2mul)
+			got := diskHourlyUSD(tc.diskMB, SandboxPricingConfig{DiskGBPerHourUSD: rate, IncludedDiskGiB: included, DiskTier2ThresholdGiB: tier2at, DiskTier2Multiplier: tier2mul}).InexactFloat64()
 			if math.Abs(got-tc.want) > 1e-12 {
 				t.Fatalf("got %.12f, want %.12f", got, tc.want)
 			}
@@ -299,14 +298,14 @@ func TestTieredDiskCostUSD(t *testing.T) {
 
 	// Defensive: zero allowance + unusable tier-2 config bills every GiB at
 	// the base rate (legacy behavior, never gives storage away).
-	if got, want := tieredDiskCostUSD(4*gib, hours, rate, 0, 0, 0), 4*rate; math.Abs(got-want) > 1e-12 {
+	if got, want := diskHourlyUSD(4*gib, SandboxPricingConfig{DiskGBPerHourUSD: rate}).InexactFloat64(), 4*rate; math.Abs(got-want) > 1e-12 {
 		t.Fatalf("legacy fallback: got %.12f, want %.12f", got, want)
 	}
 	// Zero rate or zero disk → no charge.
-	if got := tieredDiskCostUSD(70*gib, hours, 0, included, tier2at, tier2mul); got != 0 {
+	if got := diskHourlyUSD(70*gib, SandboxPricingConfig{}).InexactFloat64(); got != 0 {
 		t.Fatalf("zero rate: got %v, want 0", got)
 	}
-	if got := tieredDiskCostUSD(0, hours, rate, included, tier2at, tier2mul); got != 0 {
+	if got := diskHourlyUSD(0, SandboxPricingConfig{DiskGBPerHourUSD: rate}).InexactFloat64(); got != 0 {
 		t.Fatalf("zero disk: got %v, want 0", got)
 	}
 }

@@ -23,6 +23,13 @@ type sandboxUsageCostBreakdown struct {
 	TotalUSD    float64 `json:"total_usd"`
 }
 
+// computeSandboxCost projects the same accrual used by the closed ledger
+// and the live meter into the existing dollar-valued display fields.
+func computeSandboxCost(cfg InstanceConfig, start, end time.Time, pricing SandboxPricingConfig, multiplier float64) (sandboxUsageCostBreakdown, int64) {
+	a, seconds := accrueCompute(cfg, start, end, pricing, multiplier)
+	return a.breakdown(), seconds
+}
+
 // EffectiveDiskRateUSD returns the per-GiB-hour storage rate for a tenant,
 // including any tier multiplier, resolved from the same runtime-config pricing
 // source the sandbox meter uses. Returns 0 when pricing is disabled or the
@@ -271,6 +278,15 @@ func (m *SandboxManager) recordUsageSnapshot(
 	}
 	pricing, tier, tierMultiplier := terms.Pricing, terms.Tier, terms.multiplier()
 
+	// Shared cost math with LiveAccruedCost — when this row replaces a
+	// running sandbox's live estimate, the totals must match exactly so
+	// the displayed cost doesn't jump on lifecycle transitions.
+	accrual, durationSeconds := accrueCompute(cfg, periodStart, periodEnd, pricing, tierMultiplier)
+	if _, err := computeMicros(accrual.total()); err != nil {
+		logger.WithError(err).Warn("sandbox: cannot settle amount outside meter range")
+		return false
+	}
+	cost := accrual.breakdown()
 	if durationSeconds <= 0 {
 		// Negative or empty windows cannot accrue. Clear only this pinned
 		// allocation so a concurrent revive retains its own start.
@@ -304,12 +320,15 @@ func (m *SandboxManager) recordUsageSnapshot(
 		// New fields — the resolved tier and applied multiplier are
 		// recorded explicitly so a future audit can answer "why was
 		// this tenant charged $X" without re-running the resolver.
-		"tier":            tier,
-		"tier_multiplier": tierMultiplier,
-		"cost_breakdown":  cost,
+		"tier":                     tier,
+		"tier_multiplier":          tierMultiplier,
+		"cost_breakdown":           cost,
+		"hourly_usd_times_seconds": accrual.stored(),
 	}
 	pricingJSON, err := json.Marshal(pricingSnapshot)
 	if err != nil {
+		logger.WithError(err).Warn("sandbox: cannot persist an unpriced ledger entry")
+		return false
 	}
 
 	usageMetadata := map[string]interface{}{
@@ -524,6 +543,10 @@ func parseInstanceConfig(raw []byte) (InstanceConfig, error) {
 	}
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return cfg, err
+	}
+	cpu, memory, disk := cfg.BillableResources()
+	if cpu < 0 || memory < 0 || disk < 0 {
+		return cfg, errors.New("negative billable resources")
 	}
 	return cfg, nil
 }
