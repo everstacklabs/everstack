@@ -4205,6 +4205,8 @@ func (m *SandboxManager) LookupInstanceByNameFromDBInScope(ctx context.Context, 
 
 type sandboxInstanceLookupRow struct {
 	ID             string         `db:"id"`
+	TenantID       sql.NullString `db:"tenant_id"`
+	SessionID      sql.NullString `db:"session_id"`
 	InstanceID     sql.NullString `db:"instance_id"`
 	ContainerID    sql.NullString `db:"container_id"`
 	Backend        string         `db:"backend"`
@@ -4233,6 +4235,12 @@ func (m *SandboxManager) lookupSandboxInstanceRow(ctx context.Context, query str
 	}
 	if cfg.Image == "" {
 		cfg.Image = row.Image
+	}
+	if row.TenantID.Valid {
+		cfg.TenantID = row.TenantID.String
+	}
+	if row.SessionID.Valid {
+		cfg.SessionID = row.SessionID.String
 	}
 	inst := &Instance{
 		ID:               row.ID,

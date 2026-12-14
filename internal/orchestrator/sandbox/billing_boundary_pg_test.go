@@ -83,3 +83,55 @@ func TestTerminatingDoesNotDiscardUnsettledComputeOnRouteError(t *testing.T) {
 		t.Fatalf("terminating lost open window: %s, %v", got.LifecycleState, err)
 	}
 }
+
+func TestPGTransitionPreservesUnsettledWindow(t *testing.T) {
+	db := pgscratch.New(t, "hold_window")
+	pgscratch.MustExec(t, db, sandboxInstancesDDL)
+	repo := NewRepository(db)
+	for _, tc := range []struct{ from, to string }{
+		{StateStopping, StateSleeping},
+		{StateTerminating, StateTerminated},
+		{StateReviving, StateRunning},
+	} {
+		id := "sbx_" + tc.from
+		seedSandbox(t, repo, id, sbxOrgA, tc.from)
+		if _, err := db.Exec("UPDATE sandbox_instances SET billing_started_at=NOW()-INTERVAL '1 hour',billing_ended_at=NOW() WHERE id=$1", id); err != nil {
+			t.Fatal(err)
+		}
+		next := newRow(tc.to, tc.to)
+		next.ID = id
+		if err := repo.ApplyTransition(t.Context(), "", next); err == nil {
+			t.Errorf("%s to %s erased a pending window", tc.from, tc.to)
+		}
+		var pending bool
+		if err := db.Get(&pending, "SELECT billing_started_at IS NOT NULL AND billing_ended_at IS NOT NULL AND lifecycle_state=$2 FROM sandbox_instances WHERE id=$1", id, tc.from); err != nil || !pending {
+			t.Errorf("%s lost original window: %v", tc.from, err)
+		}
+	}
+}
+
+func TestPGPendingComputeRetriesInItsClaimedState(t *testing.T) {
+	db := pgscratch.New(t, "retry_pinned")
+	pgscratch.MustExec(t, db, sandboxInstancesDDL)
+	repo := NewRepository(db)
+	for _, state := range []string{StateStopping, StateTerminating} {
+		id := "sbx_" + state
+		seedSandbox(t, repo, id, sbxOrgA, state)
+		row := newRow(state, DesireTerminated)
+		row.ID = id
+		row.ReconcileAttempts = 4
+		if err := repo.RecordFailure(t.Context(), "", row, sandbox.ErrComputeSettlementPending, 5); err != nil {
+			t.Fatal(err)
+		}
+		if got := loadCommitted(t, repo, id); got.Lifecycle != state {
+			t.Errorf("pending settlement moved %s to %s", state, got.Lifecycle)
+		}
+	}
+	row := newRow(StateReviving, DesireRunning)
+	row.BillingStartedAt.Valid = true
+	row.BillingEndedAt.Valid = true
+	next, err := Step(t.Context(), &fakeBackend{}, row)
+	if err != nil || next.LifecycleState != StateStopping || next.DesiredState != DesireRunning {
+		t.Fatalf("revive skipped pending stop: %s %v", next.LifecycleState, err)
+	}
+}

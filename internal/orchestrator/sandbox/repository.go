@@ -640,6 +640,11 @@ func (r *Repository) ApplyTransition(ctx context.Context, leaderID string, next 
 		    updated_at          = NOW()
 		FROM nxt
 		WHERE si.id = nxt.id AND ($11 = '' OR si.reconcile_locked_by = $11)
+		  -- Only the usage transaction clears an allocated window. A stale
+		  -- result cannot silently clear it or start another allocation.
+		  AND (si.billing_started_at IS NULL OR (
+		      $2::text NOT IN ('sleeping','archived','terminated') AND
+		      ($2::text <> 'running' OR si.lifecycle_state NOT IN ('creating','reviving'))))
 		  AND ($2::text <> 'running' OR $16::text = '' OR
 		       (si.lifecycle_state = 'reviving' AND si.revive_runner = $16 AND si.workspace_run_id = $19))
 		RETURNING si.lifecycle_state`
@@ -762,6 +767,7 @@ func (r *Repository) RecordFailure(
 	// Keep retrying its fenced operation. Generic recovery would run revive
 	// on another node and could duplicate both the allocation and its cost.
 	terminal := !errors.Is(cause, runtimesandbox.ErrCreateOutcomeUnknown) &&
+		!errors.Is(cause, runtimesandbox.ErrComputeSettlementPending) &&
 		(nextAttempt >= maxAttempts || errors.Is(cause, runtimesandbox.ErrGitImportFailed))
 
 	const q = `

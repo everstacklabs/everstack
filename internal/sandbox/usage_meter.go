@@ -156,6 +156,11 @@ func (m *SandboxManager) recordUsageSnapshot(
 		return true
 	}
 
+	// A disconnect after confirmed teardown must not move the boundary to
+	// the next sweep. Limit the independent persistence attempt.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	defer cancel()
+
 	// Pin the first backend-confirmed end before doing the ledger transaction.
 	// If persistence or the process fails afterward, a retry reuses this exact
 	// timestamp rather than billing the retry/outage delay.

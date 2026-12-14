@@ -273,7 +273,11 @@ func newWorkspaceTestManager(t *testing.T, backend Backend) *SandboxManager {
 // treats as best-effort.
 func withSQL(t *testing.T, m *SandboxManager, snapshotRef, archiveRef string) sqlmock.Sqlmock {
 	t.Helper()
-	return withSQLN(t, m, snapshotRef, archiveRef, 4)
+	mock := withSQLN(t, m, snapshotRef, archiveRef, 4)
+	mock.ExpectQuery("SELECT id, tenant_id, session_id, instance_id").WithArgs("sbx-1", LifecycleStopping).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "tenant_id", "session_id", "config", "lifecycle_state"}).
+			AddRow("sbx-1", "tenant-a", "sess-1", []byte("{}"), LifecycleStopping))
+	return mock
 }
 
 // withSQLN is withSQL with exactly n owner lookups expected, so

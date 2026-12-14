@@ -421,6 +421,17 @@ func Step(ctx context.Context, ex Executor, row Row) (Row, error) {
 		}
 
 	case StateReviving:
+		// A recovered stop can have a pinned end awaiting settlement.
+		// Finish that stop before creating a replacement on any runner.
+		if row.BillingStartedAt.Valid {
+			next := row
+			next.LifecycleState, next.Status = StateStopping, StateStopping
+			if row.DesiredState == DesireTerminated {
+				next.LifecycleState, next.Status = StateTerminating, StateTerminating
+			}
+			next.ReconcileAfter = time.Now()
+			return next, nil
+		}
 		var inst *sandbox.Instance
 		cfg, err := unmarshalConfig(row.Config)
 		if err != nil {

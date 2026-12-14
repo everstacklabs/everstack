@@ -35,6 +35,10 @@ var ErrSandboxRouteMissing = errors.New("sandbox route is missing")
 // ErrCreateOutcomeUnknown keeps a reconciled create on its assigned runner across retries.
 var ErrCreateOutcomeUnknown = errors.New("sandbox create awaiting runner confirmation")
 
+// ErrComputeSettlementPending keeps a completed teardown retryable while
+// the durable ledger or billing outbox is unavailable.
+var ErrComputeSettlementPending = errors.New("close sandbox compute billing window")
+
 // ErrAllowlistedNetworkUnavailable is safe to return to a function owner when
 // whitelist enforcement cannot be provided by the configured sandbox backend.
 var ErrAllowlistedNetworkUnavailable = errors.New("Allowlisted network access is not available on this gateway: no egress controller is configured.")
