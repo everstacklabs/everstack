@@ -36,9 +36,9 @@ func (r *Reaper) run(ctx context.Context) {
 	ticker := time.NewTicker(r.interval)
 	defer ticker.Stop()
 
-	// Immediate startup sweep
-	r.sweep()
-
+	// The gateway calls TriggerRecoverySweep once it has attached the DB,
+	// recovered billing windows and verified the backend. A constructor-time
+	// sweep can destroy a restored VM before this manager even knows its role.
 	for {
 		select {
 		case <-ctx.Done():
@@ -50,6 +50,8 @@ func (r *Reaper) run(ctx context.Context) {
 }
 
 func (r *Reaper) sweep() {
+	r.manager.startupMu.RLock()
+	defer r.manager.startupMu.RUnlock()
 	logger.Info("sandbox_reaper: sweep started")
 	defer logger.Info("sandbox_reaper: sweep completed")
 

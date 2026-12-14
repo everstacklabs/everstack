@@ -129,7 +129,10 @@ func (m *SandboxManager) runEventWriter(ctx context.Context) {
 
 // writeEvent performs the actual DB insert for a single event envelope.
 func (m *SandboxManager) writeEvent(env eventEnvelope) {
-	if m.db == nil {
+	m.startupMu.RLock()
+	db := m.db
+	m.startupMu.RUnlock()
+	if db == nil {
 		return
 	}
 
@@ -149,7 +152,7 @@ func (m *SandboxManager) writeEvent(env eventEnvelope) {
 	writeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	if _, err := m.db.ExecContext(writeCtx, q,
+	if _, err := db.ExecContext(writeCtx, q,
 		env.sandboxID, env.sessionID, env.tenantID,
 		string(env.eventType), env.message, metadataJSON,
 		env.durationMs, env.errStr,

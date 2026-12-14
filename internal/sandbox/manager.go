@@ -67,6 +67,9 @@ type SandboxManager struct {
 	// into the same guest every tick. See coding_agents_idle.go.
 	codingAgentProbes sync.Map
 
+	// Background workers exist before the DB and recovered billing windows
+	// are attached. Never let them observe a partially restored manager.
+	startupMu          sync.RWMutex
 	reaper             *Reaper
 	lastUsedFlushStop  context.CancelFunc // stops the standalone last_used_at flusher
 	lastTouchWrite     sync.Map           // "id:<sandbox>" or "session_id:<session>" -> time of last write-through
@@ -305,6 +308,8 @@ func (m *SandboxManager) SetAccessOnly() {
 // Also syncs any previously restored in-memory instances to the DB and
 // proactively recreates keep-warm sandboxes that may have been lost.
 func (m *SandboxManager) SetDB(db *sqlx.DB) {
+	m.startupMu.Lock()
+	defer m.startupMu.Unlock()
 	m.db = db
 	if m.accessOnly {
 		return
@@ -2978,7 +2983,9 @@ func (m *SandboxManager) startLastUsedFlusher() {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+				m.startupMu.RLock()
 				m.flushLastUsedTimestamps()
+				m.startupMu.RUnlock()
 			}
 		}
 	}()
@@ -5296,6 +5303,8 @@ func (m *SandboxManager) DB() *sqlx.DB {
 
 // SetDBForTest attaches a database without running startup restoration.
 func (m *SandboxManager) SetDBForTest(db *sqlx.DB) {
+	m.startupMu.Lock()
+	defer m.startupMu.Unlock()
 	m.db = db
 }
 
