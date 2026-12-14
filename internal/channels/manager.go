@@ -145,10 +145,9 @@ const quotaNoticeInterval = 6 * time.Hour
 const messageCountTTL = time.Minute
 
 type activeConnector struct {
-	connector   Connector
-	reconnector *ReconnectingConnector
-	config      ConnectorConfig
-	cancel      context.CancelFunc
+	connector *ReconnectingConnector
+	config    ConnectorConfig
+	cancel    context.CancelFunc
 }
 
 // NewChannelManager creates a new ChannelManager.
@@ -316,7 +315,7 @@ func (m *ChannelManager) Stop(ctx context.Context) error {
 	for id, ac := range m.connectors {
 		logger.WithFields("channel", ac.config.Name).Info("channels: stopping connector")
 		ac.cancel()
-		if err := ac.reconnector.Stop(ctx); err != nil {
+		if err := ac.connector.Stop(ctx); err != nil {
 			logger.WithFields("channel", ac.config.Name).WithError(err).Warn("channels: error stopping connector")
 		}
 		delete(m.connectors, id)
@@ -376,7 +375,7 @@ func (m *ChannelManager) GetConnector(channelConfigID string) Connector {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	if ac, ok := m.connectors[channelConfigID]; ok {
-		return ac.connector
+		return ac.connector.current()
 	}
 	return nil
 }
@@ -441,54 +440,30 @@ func (m *ChannelManager) startConnector(cfg *ChannelConfigRecord) error {
 		CoalesceWindow:  time.Duration(cfg.CoalesceWindowMs) * time.Millisecond,
 	}
 
-	// Create connector with message handler
-	connector, err := factory(connCfg, m.handleMessage)
+	// Keep one owner of the current connector across reconnects. The first
+	// construction runs in the manager, before the worker goroutine exists.
+	create := func() (Connector, error) {
+		conn, err := factory(connCfg, m.handleMessage)
+		if err != nil {
+			return nil, err
+		}
+		if ic, ok := conn.(interface{ SetInteractionHandler(InteractionHandler) }); ok {
+			ic.SetInteractionHandler(m.handleInteraction)
+		}
+		return conn, nil
+	}
+	connector, err := createInitialConnector(create)
 	if err != nil {
 		return fmt.Errorf("create connector: %w", err)
 	}
 
 	connCtx, connCancel := context.WithCancel(m.ctx)
 
-	// Set interaction handler for HITL approval buttons
-	type interactable interface {
-		SetInteractionHandler(InteractionHandler)
-	}
-	if ic, ok := connector.(interactable); ok {
-		ic.SetInteractionHandler(m.handleInteraction)
-	}
-
 	ac := &activeConnector{
-		connector: connector,
+		connector: NewReconnectingConnector(connector, create, DefaultReconnectConfig()),
 		config:    connCfg,
 		cancel:    connCancel,
 	}
-
-	// Wrap with auto-reconnect. The factory propagates the interaction handler
-	// to newly created connectors and updates the activeConnector reference so
-	// that Send calls from the router always use the live connector.
-	reconnector := NewReconnectingConnector(connector, func() (Connector, error) {
-		newConn, err := factory(connCfg, m.handleMessage)
-		if err != nil {
-			return nil, err
-		}
-
-		// Propagate interaction handler to the new connector
-		type interactable interface {
-			SetInteractionHandler(InteractionHandler)
-		}
-		if ic, ok := newConn.(interactable); ok {
-			ic.SetInteractionHandler(m.handleInteraction)
-		}
-
-		// Update the active connector reference so Send/Status use the new instance
-		m.mu.Lock()
-		ac.connector = newConn
-		m.mu.Unlock()
-
-		return newConn, nil
-	}, DefaultReconnectConfig())
-
-	ac.reconnector = reconnector
 
 	m.mu.Lock()
 	m.connectors[cfg.ID] = ac
@@ -496,8 +471,9 @@ func (m *ChannelManager) startConnector(cfg *ChannelConfigRecord) error {
 
 	// Start in background with auto-reconnect
 	go func() {
-		if err := reconnector.Start(connCtx); err != nil {
-			logger.WithFields("channel", cfg.Name, "platform", cfg.Platform).WithError(err).
+		defer connCancel()
+		if err := ac.connector.Start(connCtx); err != nil && connCtx.Err() == nil {
+			logger.WithFields("channel_config_id", connCfg.ID, "platform", connCfg.Platform).WithError(err).
 				Error("channels: connector stopped with error")
 		}
 	}()
@@ -512,6 +488,11 @@ func (m *ChannelManager) startConnector(cfg *ChannelConfigRecord) error {
 	return nil
 }
 
+func createInitialConnector(create func() (Connector, error)) (conn Connector, err error) {
+	defer recoverConnectorPanic(&err)
+	return create()
+}
+
 func (m *ChannelManager) stopConnector(channelConfigID string) {
 	m.mu.Lock()
 	ac, ok := m.connectors[channelConfigID]
@@ -522,7 +503,7 @@ func (m *ChannelManager) stopConnector(channelConfigID string) {
 
 	if ok {
 		ac.cancel()
-		_ = ac.reconnector.Stop(context.Background())
+		_ = ac.connector.Stop(context.Background())
 	}
 }
 
@@ -669,7 +650,7 @@ func (m *ChannelManager) handleMessage(ctx context.Context, msg InboundMessage) 
 			ThreadRef:        msg.PlatformThreadRef,
 		}
 		// If the connector supports history fetching, pass it through
-		if hf, ok := ac.connector.(HistoryFetcher); ok {
+		if hf, ok := ac.connector.current().(HistoryFetcher); ok {
 			createParams.HistoryFetcher = hf
 		}
 		sessionID, emitter, err := m.sessionCreator.CreateChannelSession(ctx, createParams)
