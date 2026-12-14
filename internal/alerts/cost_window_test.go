@@ -9,6 +9,44 @@ import (
 	"github.com/everstacklabs/everstack/internal/telemetry/tracestest"
 )
 
+func TestCostAlertCountsNestedGenerationsAtTheirLeaves(t *testing.T) {
+	conn := tracestest.Open(t)
+	ctx := t.Context()
+	end := time.Now().UTC().Truncate(time.Second)
+	batch, err := conn.PrepareBatch(ctx, `INSERT INTO otel_traces
+		(Timestamp,TraceId,SpanId,ParentSpanId,SpanName,SpanAttributes)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := func(id, parent, name string, a map[string]string) {
+		a["tenant.id"] = "nested"
+		if err := batch.Append(end.Add(-time.Second), "trace", id, parent, name, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// An imported SDK reports a generation around its provider. Its price
+	// should not survive a filter that excludes the actual provider call.
+	add("root", "", "gen_ai.chat", map[string]string{"gen_ai.response.model": "outer", "cost_usd": "0.06"})
+	add("bridge", "root", "internal", map[string]string{})
+	add("a", "bridge", "provider.a", map[string]string{"gen_ai.response.model": "actual", "cost_usd": "0.06"})
+	add("a", "bridge", "provider.a", map[string]string{"gen_ai.response.model": "actual", "cost_usd": "0.06"})
+	add("b", "root", "provider.b", map[string]string{"gen_ai.response.model": "retry", "cost_usd": "0.02"})
+	// A parent with tokens only cannot make a fully priced window incomplete.
+	add("parent", "", "gen_ai.chat", map[string]string{"gen_ai.usage.input_tokens": "12"})
+	add("c", "parent", "provider.c", map[string]string{"gen_ai.response.model": "actual", "cost_usd": "0"})
+	if err := batch.Send(); err != nil {
+		t.Fatal(err)
+	}
+	e := NewEvaluator(nil, conn, nil)
+	for filters, want := range map[string]float64{"": .08, `{"model":"actual"}`: .06, `{"model":"outer"}`: 0, `{"model":"retry"}`: .02} {
+		r := &AlertRuleRecord{TenantID: "nested", Metric: "total_cost", DurationSeconds: 300, Operator: ">", Threshold: 1, Filters: []byte(filters)}
+		got, err := e.queryCostAt(ctx, r, end)
+		if err != nil || math.Abs(got-want) > 1e-10 {
+			t.Errorf("filter %q got %g, %v, want %g", filters, got, err, want)
+		}
+	}
+}
+
 func TestRollingCostAlertsClickHouse(t *testing.T) {
 	conn := tracestest.Open(t)
 	ctx := t.Context()

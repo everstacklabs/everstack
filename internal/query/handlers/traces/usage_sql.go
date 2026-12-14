@@ -37,17 +37,7 @@ func usageRollupSQL(inner string) string {
 		if(p.1!='' AND p.1=t.1 AND p.4+p.5=0, tuple(p.1,p.2,p.3,t.4,t.5,t.6,t.7), p),
 		sorted_usage, arrayReverseFill(r -> r.4+r.5>0,sorted_usage)) AS records`)
 	project("records", `arrayFilter((r,n)->r.1='' OR n=1,records,arrayEnumerateUniq(records.1)) AS calls`)
-	inner = `SELECT *, arrayMap(r->if(r.2='',toUInt64(0),indexOfAssumeSorted(calls.1,r.2)),calls) AS parents FROM (` + inner + `)`
-	project("parents", `arrayFold((s,step) -> (
-				arrayMap(i -> s.1[i],s.1),
-				arrayDistinct(arrayConcat(s.2,arrayMap(i -> s.1[i],s.2))),
-				arrayDistinct(arrayConcat(s.3,arrayMap(i -> s.1[i],s.3)))
-			),
-			range(toUInt64(ceil(log2(length(calls)+1)))),
-			(parents,
-			 arrayDistinct(arrayFilter((p,r) -> isNotNull(r.3),parents,calls)),
-			 arrayDistinct(arrayFilter((p,r) -> (r.4+r.5)>0,parents,calls)))
-		) AS ancestors`)
+	inner = withUsageAncestors(inner, "(r.4+r.5)>0")
 	project("calls,ancestors", `
 		toFloat64(arraySum((r,i)->if(has(ancestors.2,i),0,ifNull(r.3,0)),calls,arrayEnumerate(calls))) AS cost,
 		arrayFilter((r,i)->NOT has(ancestors.3,i),calls,arrayEnumerate(calls)) AS token_calls`)
@@ -57,4 +47,24 @@ func usageRollupSQL(inner string) string {
 		toFloat64(arraySum(token_calls.6)) AS cached_tokens,
 		toFloat64(arraySum(token_calls.7)) AS reasoning_tokens`)
 	return inner
+}
+
+// withUsageAncestors expects one sorted calls array per trace. The first
+// three fields are span ID, parent ID and nullable price. The last fields
+// differ between alerts and token rollups. hasUsage is a fixed SQL
+// expression on a tuple r, never a filter supplied by a user.
+func withUsageAncestors(inner, hasUsage string) string {
+	return fmt.Sprintf(`SELECT * EXCEPT(parents), arrayFold((s,step) -> (
+				arrayMap(i -> s.1[i],s.1),
+				arrayDistinct(arrayConcat(s.2,arrayMap(i -> s.1[i],s.2))),
+				arrayDistinct(arrayConcat(s.3,arrayMap(i -> s.1[i],s.3)))
+			),
+			range(toUInt64(ceil(log2(length(calls)+1)))),
+			(parents,
+			 arrayDistinct(arrayFilter((p,r) -> isNotNull(r.3),parents,calls)),
+			 arrayDistinct(arrayFilter((p,r) -> %s,parents,calls)))
+		) AS ancestors FROM (
+			SELECT *, arrayMap(r->if(r.2='',toUInt64(0),indexOfAssumeSorted(calls.1,r.2)),calls) AS parents
+			FROM (%s)
+		)`, hasUsage, inner)
 }
