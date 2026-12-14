@@ -24,14 +24,16 @@ var (
 	WriteKeys     = []string{"llm.tokens.cache_creation", "llm.tokens.cache_write", "gen_ai.usage.cache_creation.input_tokens", "gen_ai.usage.cache_write.input_tokens", "gen_ai.usage.cache_creation_input_tokens", "gen_ai.usage.cache_write_input_tokens", "llm.token_count.cache_write", "cache_creation_tokens", "cache_creation_input_tokens"}
 	HourWriteKeys = []string{"llm.tokens.cache_write_1h", "cache_creation.ephemeral_1h_input_tokens"}
 	ReasoningKeys = []string{"llm.tokens.reasoning", "gen_ai.usage.reasoning_tokens", "llm.token_count.reasoning", "reasoning_tokens"}
-	CostKeys      = []string{"llm.cost.total", "cost_usd", "gen_ai.usage.cost", "cost.estimated_usd"}
-	tokenKeys     = slices.Concat(InputKeys, OutputKeys, TotalKeys, ReadKeys, WriteKeys, HourWriteKeys, ReasoningKeys, []string{"llm.tokens.cached"})
+	// Older gateways copied their estimate into cost.actual_usd. Preserve
+	// this field as supplied telemetry without claiming invoice evidence.
+	CostKeys  = []string{"llm.cost.total", "cost_usd", "gen_ai.usage.cost", "cost.actual_usd", "cost.estimated_usd"}
+	tokenKeys = slices.Concat(InputKeys, OutputKeys, TotalKeys, ReadKeys, WriteKeys, HourWriteKeys, ReasoningKeys, []string{"llm.tokens.cached"})
 )
 
 // SelectKeys is the allow-list for batch valuation. Never load prompts,
 // responses, headers, or arbitrary metadata into a cost query.
 func SelectKeys() []string {
-	result := []string{"llm.cost_details", "observation.type", "span.type", "gen_ai.operation.name", "cost.pricing_model", "cost.unpriced", "cost.known_subtotal_usd", "cost.savings_usd", "cache.savings", "cost.unpriced_cached_calls", "cost.source", "cost.rate_version", "cost.provider", "cost.model"}
+	result := []string{"llm.cost_details", "llm.cost.currency", "observation.type", "span.type", "gen_ai.operation.name", "cost.pricing_model", "cost.unpriced", "cost.known_subtotal_usd", "cost.savings_usd", "cache.savings", "cost.unpriced_cached_calls", "cost.source", "cost.rate_version", "cost.provider", "cost.model"}
 	return slices.Concat(result, ModelKeys, ProviderKeys, tokenKeys, CostKeys)
 }
 
@@ -116,13 +118,22 @@ func Tokens(attrs map[string]string) Measurement {
 func Price(attrs map[string]string) (float64, string, bool) {
 	for _, k := range CostKeys {
 		raw := strings.TrimSpace(attrs[k])
+		if currency := strings.TrimSpace(attrs["llm.cost.currency"]); k == "llm.cost.total" && currency != "" && !strings.EqualFold(currency, "USD") {
+			continue
+		}
 		// Older writers only stored the serialized breakdown. Extract the
 		// numeric literal so null, a string or a missing key cannot become a
 		// measured zero. Other keys can include non-numeric metadata.
 		if k == "llm.cost.total" && raw == "" && attrs["llm.cost_details"] != "" {
-			var details map[string]json.RawMessage
+			var details struct {
+				Total    json.RawMessage `json:"total"`
+				Currency string          `json:"currency"`
+			}
 			if json.Unmarshal([]byte(attrs["llm.cost_details"]), &details) == nil {
-				raw, k = string(details["total"]), "llm.cost_details"
+				if currency := strings.TrimSpace(details.Currency); currency != "" && !strings.EqualFold(currency, "USD") {
+					continue
+				}
+				raw, k = string(details.Total), "llm.cost_details"
 			}
 		}
 		if raw != "" {

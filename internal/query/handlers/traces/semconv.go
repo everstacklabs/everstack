@@ -151,7 +151,15 @@ func nullablePriceSQL(mapName string, attrs []string) string {
 		raw := fmt.Sprintf("trimBoth(%s['%s'])", mapName, a)
 		if a == "llm.cost.total" {
 			// JSONExtractFloat returns zero for an absent or malformed field.
-			raw = fmt.Sprintf("coalesce(nullIf(%s,''),JSONExtractRaw(%s['llm.cost_details'],'total'))", raw, mapName)
+			// Legacy trace amounts default to USD only when currency is
+			// omitted. A foreign amount cannot enter a USD rollup.
+			raw = fmt.Sprintf(`multiIf(
+				upper(trimBoth(%[1]s['llm.cost.currency'])) NOT IN ('','USD'), '',
+				%[2]s!='',%[2]s,
+				JSONExtractRaw(%[1]s['llm.cost_details'],'currency') IN ('','null') OR
+					(JSONType(%[1]s['llm.cost_details'],'currency')='String' AND
+					 upper(trimBoth(JSONExtractString(%[1]s['llm.cost_details'],'currency'))) IN ('','USD')),
+				JSONExtractRaw(%[1]s['llm.cost_details'],'total'), '')`, mapName, raw)
 		}
 		v := "toFloat64OrNull(" + raw + ")"
 		if a == "cost.estimated_usd" {

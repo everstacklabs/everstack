@@ -79,7 +79,7 @@ const CACHE_WRITE_KEYS = [
     'cache_creation_input_tokens',
 ] as const
 const HOUR_WRITE_KEYS = ['llm.tokens.cache_write_1h', 'cache_creation.ephemeral_1h_input_tokens'] as const
-const COST_KEYS = ['llm.cost.total', 'cost_usd', 'gen_ai.usage.cost', 'cost.estimated_usd'] as const
+const COST_KEYS = ['llm.cost.total', 'cost_usd', 'gen_ai.usage.cost', 'cost.actual_usd', 'cost.estimated_usd'] as const
 // Time to first token. Native/OTel keys are nanoseconds; coding agents emit ms.
 const TTFT_NS_KEYS = ['llm.stream.time_to_first_token', 'llm.time_to_first_token_ns', 'llm.ttft_ns'] as const
 const TTFT_MS_KEYS = ['ttft_ms'] as const
@@ -149,11 +149,14 @@ export function getSpanPrice(span: Span): { cost: number; source: string } | und
     for (const key of COST_KEYS) {
         let raw = getAttr(span, key)
         let source: string = key
+        if (key === 'llm.cost.total' && !isUsd(getAttr(span, 'llm.cost.currency'))) continue
         if (key === 'llm.cost.total' && !String(raw ?? '').trim()) {
             const details = getAttr(span, 'llm.cost_details')
             if (!details) continue
             try {
-                raw = JSON.parse(details)?.total
+                const parsed = JSON.parse(details)
+                if (!isUsd(parsed?.currency)) continue
+                raw = parsed?.total
                 if (typeof raw !== 'number') continue
                 source = 'llm.cost_details'
             } catch {
@@ -172,6 +175,11 @@ export function getSpanPrice(span: Span): { cost: number; source: string } | und
         return { cost, source: getAttr(span, 'cost.source') || source }
     }
     return undefined
+}
+
+function isUsd(raw: unknown) {
+    const currency = String(raw ?? '').trim().toUpperCase()
+    return !currency || currency === 'USD'
 }
 
 export function getSpanCostUSD(span: Span): number {

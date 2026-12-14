@@ -16,15 +16,21 @@ func TestStoredPriceEvidenceClickHouse(t *testing.T) {
 		usd   float64
 		known bool
 	}{
-		"json":     {map[string]string{"llm.cost_details": `{"total":0.017,"currency":"USD"}`}, .017, true},
-		"zero":     {map[string]string{"llm.cost_details": `{"total":0}`, "cost_usd": "1"}, 0, true},
-		"missing":  {map[string]string{"llm.cost_details": `{"input":1}`}, 0, false},
-		"unpriced": {map[string]string{"llm.cost_details": `{"total":0}`, "cost.unpriced": "true"}, 0, false},
-		"null":     {map[string]string{"llm.cost_details": `{"total":null}`}, 0, false},
-		"string":   {map[string]string{"llm.cost_details": `{"total":"1"}`}, 0, false},
-		"invalid":  {map[string]string{"llm.cost_details": `{"total":-1}`, "cost_usd": "0.004"}, .004, true},
-		"explicit": {map[string]string{"llm.cost.total": "0", "llm.cost_details": `{"total":1}`}, 0, true},
-		"spaced":   {map[string]string{"cost_usd": " 0.0200 ", "cost.estimated_usd": "1"}, .02, true},
+		"actual":           {map[string]string{"cost.actual_usd": "0.012", "cost.estimated_usd": "1"}, .012, true},
+		"free-actual":      {map[string]string{"cost.actual_usd": "0", "cost.estimated_usd": "1"}, 0, true},
+		"foreign":          {map[string]string{"llm.cost.total": "99", "llm.cost.currency": "EUR"}, 0, false},
+		"numeric-currency": {map[string]string{"llm.cost_details": `{"total":99,"currency":978}`}, 0, false},
+		"foreign-json":     {map[string]string{"llm.cost_details": `{"total":99,"currency":"CAD"}`, "cost_usd": "0.15"}, .15, true},
+		"usd":              {map[string]string{"llm.cost.total": "0.129", "llm.cost.currency": " usd "}, .129, true},
+		"json":             {map[string]string{"llm.cost_details": `{"total":0.017,"currency":"USD"}`}, .017, true},
+		"zero":             {map[string]string{"llm.cost_details": `{"total":0}`, "cost_usd": "1"}, 0, true},
+		"missing":          {map[string]string{"llm.cost_details": `{"input":1}`}, 0, false},
+		"unpriced":         {map[string]string{"llm.cost_details": `{"total":0}`, "cost.unpriced": "true"}, 0, false},
+		"null":             {map[string]string{"llm.cost_details": `{"total":null}`}, 0, false},
+		"string":           {map[string]string{"llm.cost_details": `{"total":"1"}`}, 0, false},
+		"invalid":          {map[string]string{"llm.cost_details": `{"total":-1}`, "cost_usd": "0.004"}, .004, true},
+		"explicit":         {map[string]string{"llm.cost.total": "0", "llm.cost_details": `{"total":1}`}, 0, true},
+		"spaced":           {map[string]string{"cost_usd": " 0.0200 ", "cost.estimated_usd": "1"}, .02, true},
 	} {
 		var got *float64
 		if err := conn.QueryRow(ctx, "SELECT "+nullablePriceSQL("attrs", costAttrs)+" FROM (SELECT ? AS attrs)", tc.a).Scan(&got); err != nil {

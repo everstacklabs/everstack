@@ -7,6 +7,15 @@ function span(spanName: string, attrs: Record<string, unknown>): Span {
   return { spanName, spanAttributes: attrs } as unknown as Span
 }
 
+it('preserves supplied USD amounts and leaves other currencies out of a dollar subtotal', () => {
+  const amount = (attrs: Record<string, string>) => getSpanPrice(span('provider', attrs))?.cost
+  expect(amount({ 'cost.actual_usd': '0', 'cost.estimated_usd': '0.25' })).toBe(0)
+  expect(amount({ 'cost.actual_usd': '0.03', 'cost.estimated_usd': '0.25' })).toBe(0.03)
+  expect(amount({ 'llm.cost.total': '7', 'llm.cost.currency': 'INR' })).toBeUndefined()
+  expect(amount({ 'llm.cost.total': '.1', 'llm.cost.currency': ' usd ' })).toBe(0.1)
+  expect(amount({ 'llm.cost_details': '{"total":99,"currency":"CAD"}', cost_usd: '0.15' })).toBe(0.15)
+})
+
 it('keeps a measured zero and a missing legacy cost distinct', () => {
   const read = (details: string, attrs: Record<string, unknown> = {}) =>
     getSpanPrice(span('provider.legacy', { 'llm.cost_details': details, ...attrs }))?.cost

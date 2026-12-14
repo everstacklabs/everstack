@@ -31,6 +31,8 @@ func TestCatalogPricesImportedSpans(t *testing.T) {
 		{"legacy_read_control", "gpt-5.4-mini", "gen_ai.usage.cache_read_input_tokens", "9000", 0.001425},
 		{"standard_write", "gpt-6-astra", "gen_ai.usage.cache_creation.input_tokens", "9000", 0.1225},
 		{"legacy_write", "gpt-6-astra", "gen_ai.usage.cache_creation_input_tokens", "9000", 0.1225},
+		{"supplied_actual", "gpt-5.4-mini", "cost.actual_usd", "0.0007", 0},
+		{"supplied_actual_free", "gpt-5.4-mini", "cost.actual_usd", "0", 0},
 		{"explicit_cost_preserved", "gpt-5.4-mini", "cost_usd", "0.001", 0},
 		{"alternative_cost_preserved", "gpt-5.4-mini", "gen_ai.usage.cost", "0.001", 0},
 		{"explicit_estimate_control", "gpt-5.4-mini", "cost.estimated_usd", "0.001", 0.001},
@@ -45,7 +47,7 @@ func TestCatalogPricesImportedSpans(t *testing.T) {
 					t.Fatalf("invented estimate: %v", attrs)
 				}
 			}
-			if x.k == "cost_usd" || x.k == "gen_ai.usage.cost" {
+			if x.k == "cost.actual_usd" || x.k == "cost_usd" || x.k == "gen_ai.usage.cost" {
 				if attrs[x.k] != x.v || attrs["cost.source"] != x.k {
 					t.Errorf("lost supplied cost: %v", attrs)
 				}
