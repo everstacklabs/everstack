@@ -4,6 +4,7 @@ package everstack.license.v1;
 
 import "google/protobuf/timestamp.proto";
 import "everstack/license/v1/license.proto";
+import "everstack/usage/v1/inference.proto";
 
 option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/license/v1;license";
 
@@ -199,6 +200,12 @@ message UsageReport {
   // The start of this counter generation. Stable across retries, different
   // after a gateway restart or a monthly counter reset. Absent on old clients.
   google.protobuf.Timestamp counter_started_at = 38;
+
+  // Activation-scoped measurements. The monthly totals above remain the
+  // source for license limits, independent of the subscription anchor.
+  everstack.usage.v1.InstanceUsageBatch measured_usage = 39;
+  // Gauges and lifetime meters that could not be observed in this report.
+  repeated string unavailable_metrics = 40;
 }
 
 // ReportUsageRequest sends usage metrics from gateway to license service

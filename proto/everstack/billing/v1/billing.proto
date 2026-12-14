@@ -3,6 +3,7 @@ syntax = "proto3";
 package everstack.billing.v1;
 
 import "google/protobuf/timestamp.proto";
+import "everstack/usage/v1/inference.proto";
 
 option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/billing/v1;billing";
 
@@ -236,6 +237,16 @@ message GetUsageResponse {
   // The current monthly allowances may have a different window from the
   // subscription (for example, on an annual plan).
   ComputeAllowanceUsage compute_allowance_usage = 23;
+  // Present when installed gateways have reported model estimates.
+  ModelUsageCoverage model_usage_coverage = 24;
+}
+
+message ModelUsageCoverage {
+  int64 measured_requests = 1;
+  int64 unpriced_model_calls = 2;
+  int64 unpriced_cached_calls = 3;
+  // Legacy values, missing reports or other sources prevent a full total.
+  bool partial = 4;
 }
 
 // GetUsageHistoryRequest - Get time-series usage data for charts
@@ -332,10 +343,15 @@ message ReportInstanceSnapshotRequest {
   // positive deltas against the source watermark.
   int64 cumulative_browser_runtime_seconds = 25;
   int64 cumulative_browser_runtime_cost_micros = 26;
+  everstack.usage.v1.InstanceUsageBatch measured_usage = 27;
+  google.protobuf.Timestamp observed_at = 28;
+  repeated string unavailable_metrics = 29;
 }
 
 message ReportInstanceSnapshotResponse {
   bool success = 1;
+  // Echoed only by a receiver that persisted the timed usage.
+  bool measured_usage_accepted = 2;
 }
 
 // SyncPlansRequest - Sync plans from config to Stripe
