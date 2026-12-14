@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/services/catalog"
+	"github.com/shopspring/decimal"
 )
 
 // CostDetails contains comprehensive cost information
@@ -94,7 +95,7 @@ func (cc *CostCalculator) CalculateCost(provider, model string, inputTokens, out
 	if cachedTokens > 0 && usesAnthropicCachePricing(provider, model) {
 		inclusiveInputTokens += cachedTokens
 	}
-	result := cc.calculateUsageCost(provider, model, TokenUsage{
+	result, _ := cc.calculateUsageCost(provider, model, TokenUsage{
 		Input: inclusiveInputTokens, Output: outputTokens, CacheRead: cachedTokens,
 	}, inputTokens)
 	// Preserve the legacy result field as well as its input convention.
@@ -126,108 +127,96 @@ func (u TokenUsage) Valid() bool {
 }
 
 func (cc *CostCalculator) CalculateUsageCost(provider, model string, usage TokenUsage) CostDetails {
-	return cc.calculateUsageCost(provider, model, usage, usage.Input)
+	cost, _ := cc.QuoteUsage(provider, model, usage)
+	return cost
 }
 
 func CalculateUsageCost(provider, model string, usage TokenUsage) CostDetails {
 	return globalCalculator.CalculateUsageCost(provider, model, usage)
 }
 
-func (cc *CostCalculator) calculateUsageCost(provider, model string, usage TokenUsage, thresholdInputTokens int) CostDetails {
-	if !usage.Valid() {
-		return CostDetails{PricingModel: "unknown", InputTokens: usage.Input, OutputTokens: usage.Output}
-	}
-	inputTokens, outputTokens := usage.Input, usage.Output
-	cacheReadTokens, cacheWriteTokens := usage.CacheRead, usage.CacheWrite
-	cachedTokens := cacheReadTokens + cacheWriteTokens
+// QuoteUsage supplies both the trace breakdown and the unrounded amount
+// for settlement. Keep the catalog decimals through markup. Converting a
+// half-microdollar tie to binary floating point can round it down.
+func (cc *CostCalculator) QuoteUsage(provider, model string, usage TokenUsage) (CostDetails, decimal.Decimal) {
+	return cc.calculateUsageCost(provider, model, usage, usage.Input)
+}
 
-	// Get model from catalog (see resolveCatalogModel for the lookup order).
+func (cc *CostCalculator) calculateUsageCost(provider, model string, usage TokenUsage, thresholdInputTokens int) (CostDetails, decimal.Decimal) {
+	unknown := CostDetails{PricingModel: "unknown", InputTokens: usage.Input, OutputTokens: usage.Output}
+	if !usage.Valid() {
+		return unknown, decimal.Zero
+	}
+	unknown.CachedTokens = usage.CacheRead + usage.CacheWrite
 	models := cc.models()
 	if models == nil {
-		return CostDetails{
-			PricingModel: "unknown",
-			InputTokens:  inputTokens,
-			OutputTokens: outputTokens,
-			CachedTokens: cachedTokens,
-		}
+		return unknown, decimal.Zero
 	}
-	modelDef, resolvedProvider, found := resolveCatalogModel(models, provider, model)
-	if !found || !hasPrice(modelDef) || (usage.CacheWrite1h > 0 && modelDef.CacheWrite1hCostPer1k <= 0) {
-		// Model or rate not in catalog — return zero cost. Do not use hardcoded pricing.
-		return CostDetails{
-			PricingModel: "unknown",
-			InputTokens:  inputTokens,
-			OutputTokens: outputTokens,
-			CachedTokens: cachedTokens,
-		}
+	d, resolvedProvider, found := resolveCatalogModel(models, provider, model)
+	if !found || !hasPrice(d) || (usage.CacheWrite1h > 0 && d.CacheWrite1hCostPer1k <= 0) {
+		return unknown, decimal.Zero
 	}
 
-	// Prices in the catalog are per 1k tokens; convert to per-token rates.
-	baseInputPricePerToken := modelDef.InputCostPer1k / 1000.0
-	baseOutputPricePerToken := modelDef.OutputCostPer1k / 1000.0
+	// An omitted multiplier means the base rate. Long context applies to
+	// the whole request, including the appropriate cache buckets.
 	inputMultiplier, cacheMultiplier, outputMultiplier := 1.0, 1.0, 1.0
-	if modelDef.LongContextThresholdTokens > 0 && thresholdInputTokens > modelDef.LongContextThresholdTokens {
-		if modelDef.LongContextInputMultiplier > 0 {
-			inputMultiplier = modelDef.LongContextInputMultiplier
+	if d.LongContextThresholdTokens > 0 && thresholdInputTokens > d.LongContextThresholdTokens {
+		if d.LongContextInputMultiplier > 0 {
+			inputMultiplier = d.LongContextInputMultiplier
 		}
-		if modelDef.LongContextCacheMultiplier > 0 {
-			cacheMultiplier = modelDef.LongContextCacheMultiplier
+		if d.LongContextCacheMultiplier > 0 {
+			cacheMultiplier = d.LongContextCacheMultiplier
 		}
-		if modelDef.LongContextOutputMultiplier > 0 {
-			outputMultiplier = modelDef.LongContextOutputMultiplier
+		if d.LongContextOutputMultiplier > 0 {
+			outputMultiplier = d.LongContextOutputMultiplier
 		}
 	}
-	inputPricePerToken := baseInputPricePerToken * inputMultiplier
-	outputPricePerToken := baseOutputPricePerToken * outputMultiplier
-
-	// Prefer exact catalog rates. The historical provider-shaped cache-read
-	// multipliers remain only for older catalogs without those fields. Cache
-	// writes default to the common 1.25x input rate for the same compatibility
-	// reason; current OpenAI and Anthropic models publish an exact write rate.
-	fallbackMultiplier := 0.5
+	// Rates are USD per thousand tokens. A decimal shift is exact even
+	// for the smallest rates. Older catalogs omit explicit cache rates.
+	part := func(tokens int, perThousand, multiplier float64) decimal.Decimal {
+		if tokens == 0 || perThousand == 0 {
+			return decimal.Zero
+		}
+		usd := decimal.NewFromFloat(perThousand).Mul(decimal.NewFromInt(int64(tokens))).Shift(-3)
+		if multiplier != 1 {
+			usd = usd.Mul(decimal.NewFromFloat(multiplier))
+		}
+		return usd
+	}
+	cachePart := func(tokens int, rate, legacyFactor float64) decimal.Decimal {
+		if tokens == 0 || rate > 0 {
+			return part(tokens, rate, cacheMultiplier)
+		}
+		return part(tokens, d.InputCostPer1k, cacheMultiplier).Mul(decimal.NewFromFloat(legacyFactor))
+	}
+	readFactor := 0.5
 	if usesAnthropicCachePricing(resolvedProvider, model) {
-		fallbackMultiplier = 0.1
+		readFactor = 0.1
 	}
-	cacheReadPricePerToken := baseInputPricePerToken * fallbackMultiplier
-	if modelDef.CacheReadCostPer1k > 0 {
-		cacheReadPricePerToken = modelDef.CacheReadCostPer1k / 1000.0
+	input := part(usage.Input-unknown.CachedTokens, d.InputCostPer1k, inputMultiplier)
+	output := part(usage.Output, d.OutputCostPer1k, outputMultiplier)
+	cache := cachePart(usage.CacheRead, d.CacheReadCostPer1k, readFactor).
+		Add(cachePart(usage.CacheWrite-usage.CacheWrite1h, d.CacheWriteCostPer1k, 1.25)).
+		Add(part(usage.CacheWrite1h, d.CacheWrite1hCostPer1k, cacheMultiplier))
+	total := input.Add(cache).Add(output)
+	estimate := total.InexactFloat64()
+	if math.IsInf(estimate, 0) || math.IsNaN(estimate) {
+		return unknown, decimal.Zero
 	}
-	cacheReadPricePerToken *= cacheMultiplier
-
-	cacheWritePricePerToken := baseInputPricePerToken * 1.25
-	if modelDef.CacheWriteCostPer1k > 0 {
-		cacheWritePricePerToken = modelDef.CacheWriteCostPer1k / 1000.0
-	}
-	cacheWritePricePerToken *= cacheMultiplier
-
-	freshInputTokens := inputTokens - cachedTokens
-	inputCost := float64(freshInputTokens) * inputPricePerToken
-	cacheReadCost := float64(cacheReadTokens) * cacheReadPricePerToken
-	cacheWriteCost := float64(cacheWriteTokens-usage.CacheWrite1h)*cacheWritePricePerToken +
-		float64(usage.CacheWrite1h)*modelDef.CacheWrite1hCostPer1k/1000*cacheMultiplier
-	cachedCost := cacheReadCost + cacheWriteCost
-	outputCost := float64(outputTokens) * outputPricePerToken
-	totalCost := inputCost + cachedCost + outputCost
-	if totalCost < 0 || math.IsInf(totalCost, 0) || math.IsNaN(totalCost) {
-		return CostDetails{PricingModel: "unknown", InputTokens: inputTokens, OutputTokens: outputTokens, CachedTokens: cachedTokens}
-	}
-
 	return CostDetails{
 		Priceable:        true,
 		ResolvedProvider: strings.ToLower(resolvedProvider),
-		ResolvedModel:    modelDef.Name,
-		RateVersion:      rateVersion(resolvedProvider, modelDef),
-		EstimatedUSD:     totalCost,
-		SavingsUSD:       0,
+		ResolvedModel:    d.Name,
+		RateVersion:      rateVersion(resolvedProvider, d),
+		EstimatedUSD:     estimate,
 		PricingModel:     "pay_per_token",
-		CarbonSavedGrams: 0, // Not saved yet, only calculated for cache hits
-		InputTokens:      inputTokens,
-		OutputTokens:     outputTokens,
-		CachedTokens:     cachedTokens,
-		InputCost:        inputCost,
-		CachedCost:       cachedCost,
-		OutputCost:       outputCost,
-	}
+		InputTokens:      usage.Input,
+		OutputTokens:     usage.Output,
+		CachedTokens:     unknown.CachedTokens,
+		InputCost:        input.InexactFloat64(),
+		CachedCost:       cache.InexactFloat64(),
+		OutputCost:       output.InexactFloat64(),
+	}, total
 }
 
 // RateVersion is independent of loading time and of edits to unrelated
@@ -239,7 +228,7 @@ func rateVersion(provider string, d *catalog.ModelDefinition) string {
 		d.LongContextThresholdTokens, d.LongContextInputMultiplier,
 		d.LongContextCacheMultiplier, d.LongContextOutputMultiplier)
 	sum := sha256.Sum256([]byte(identity))
-	return fmt.Sprintf("catalog-v1:%x", sum[:16])
+	return fmt.Sprintf("catalog-v2:%x", sum[:16])
 }
 
 // IsPriced reports whether provider/model resolves in the catalog with a
@@ -254,10 +243,7 @@ func (cc *CostCalculator) IsPriced(provider, model string) bool {
 		return false
 	}
 	def, _, found := resolveCatalogModel(models, provider, model)
-	if !found || def == nil {
-		return false
-	}
-	return def.InputCostPer1k > 0 || def.OutputCostPer1k > 0
+	return found && hasPrice(def)
 }
 
 func resolveCatalogModel(models *catalog.Cache, provider, model string) (*catalog.ModelDefinition, string, bool) {
@@ -314,7 +300,18 @@ func resolveCatalogModel(models *catalog.Cache, provider, model string) (*catalo
 }
 
 func hasPrice(def *catalog.ModelDefinition) bool {
-	return def != nil && (def.InputCostPer1k > 0 || def.OutputCostPer1k > 0)
+	if def == nil || (def.InputCostPer1k == 0 && def.OutputCostPer1k == 0) {
+		return false
+	}
+	for _, value := range [...]float64{
+		def.InputCostPer1k, def.OutputCostPer1k, def.CacheReadCostPer1k, def.CacheWriteCostPer1k, def.CacheWrite1hCostPer1k,
+		def.LongContextInputMultiplier, def.LongContextCacheMultiplier, def.LongContextOutputMultiplier,
+	} {
+		if value < 0 || math.IsNaN(value) || math.IsInf(value, 0) {
+			return false
+		}
+	}
+	return true
 }
 
 var (

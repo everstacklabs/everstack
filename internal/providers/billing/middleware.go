@@ -170,7 +170,8 @@ type attempt struct {
 	estimated bool
 	// estimateMicros is the G1 admission estimate (the reservation S5
 	// would place), recorded on the settle unit to measure the estimator.
-	estimateMicros int64
+	estimateMicros  int64
+	invalidEstimate bool
 	// inflightOrg is set while the attempt holds an in-flight slot.
 	inflightOrg string
 	// spendEstimate is the estimate the spend limit evaluator holds in P
@@ -210,6 +211,7 @@ func (m *Middleware) preDispatch(ctx context.Context, modality, model string, es
 		if !m.debit && est != nil {
 		}
 		a.spendEstimate = estimate
+		a.pending, err = budget.AcquireSpend(ctx, billingmeter.SpendAttempt{AttemptID: a.id, Unpriced: !priced, OrgID: a.org, APIKeyID: a.apiKeyID, EstimateMicros: estimate, Internal: a.internal})
 		if err != nil {
 			m.done(a)
 			return nil, err
@@ -319,14 +321,21 @@ func (m *Middleware) settle(ctx context.Context, a *attempt, end attemptEnd, res
 		// Optional BYOK operations can report tokens without a usable tariff.
 		byokUnpriced.WithLabelValues(provider, a.modality).Inc()
 	} else if in != 0 || out != 0 || !usage.Valid() {
+		cost = quote
+		amount, representable := billingmeter.QuoteMicros(usd, markup)
+		a.unpriced = !cost.Priceable || cost.EstimatedUSD <= 0 || !representable
 		a.pricing = &billingmeter.AttemptPricing{
 			RequestedModel: a.model, PricedModel: cost.ResolvedModel, RateVersion: cost.RateVersion,
 			CatalogUSD: cost.EstimatedUSD, CacheReadTokens: usage.CacheRead, CacheWriteTokens: usage.CacheWrite, CacheWrite1hTokens: usage.CacheWrite1h,
+		}
+		if cost.Priceable {
+			a.pricing.CatalogUSDDecimal = usd.String()
 		}
 		switch {
 		case a.unpriced:
 			byokUnpriced.WithLabelValues(provider, a.modality).Inc()
 		default:
+			a.estCostMicros = amount
 		}
 	}
 	billingmeter.ObserveSettle(ctx, billingmeter.SettledUsage{
