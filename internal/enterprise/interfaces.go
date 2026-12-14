@@ -16,6 +16,7 @@ import (
 	"github.com/jmoiron/sqlx"
 
 	"github.com/everstacklabs/everstack/internal/auth/m2m"
+	"github.com/everstacklabs/everstack/internal/billingperiod"
 	"github.com/everstacklabs/everstack/internal/commands"
 	"github.com/everstacklabs/everstack/internal/edition"
 	"github.com/everstacklabs/everstack/internal/inferenceusage"
@@ -110,6 +111,10 @@ type LicenseMonitor interface {
 // ResourceCountsProvider returns current per-instance resource counts that
 // the syncer can attach to each usage report.
 type ResourceCountsProvider func(context.Context) ResourceCounts
+
+// The reporter and the enterprise adapter share every field, including
+// availability. Adding a meter must not require a second conversion list.
+type ResourceCounts = billingperiod.ResourceCounts
 
 // PersistentMonitor extends LicenseMonitor with storage-backed persistence
 // and remote usage syncing.  Consumers that need these extra methods should
