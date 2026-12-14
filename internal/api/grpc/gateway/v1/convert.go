@@ -321,10 +321,12 @@ func toProtoUsage(u *gw.Usage) *gatewaypb.Usage {
 		TotalTokens:      int32(u.TotalTokens),
 	}
 	if d := u.PromptDetails; d != nil {
-		if cached := u.CacheReadCount(); cached > 0 || d.AudioTokens > 0 {
+		if cached := u.CacheReadCount(); cached > 0 || d.CacheWriteTokens > 0 || d.AudioTokens > 0 {
 			out.PromptTokensDetails = &gatewaypb.UsageTokenDetails{
-				CachedTokens: int32(cached),
-				AudioTokens:  int32(d.AudioTokens),
+				CachedTokens:        int32(cached),
+				CacheWriteTokens:    int32(d.CacheWriteTokens),
+				CacheWrite_1HTokens: int32(d.CacheWrite1hTokens),
+				AudioTokens:         int32(d.AudioTokens),
 			}
 		}
 	}

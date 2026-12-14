@@ -42,11 +42,11 @@ func TestMarkDestroyedMakesDirectCleanupTerminalForReconciler(t *testing.T) {
 	t.Setenv("EVS_SANDBOX_RECONCILER_ENABLED", "true")
 
 	manager := &SandboxManager{db: sqlx.NewDb(rawDB, "sqlmock")}
-	mock.ExpectExec(`UPDATE sandbox_instances[\s\S]*desired_state = CASE WHEN [$]6 THEN 'terminated'[\s\S]*lifecycle_state = CASE`).
-		WithArgs("stopped", nil, "manual", "sbx-test", true, true).
+	mock.ExpectExec(`UPDATE sandbox_instances[\s\S]*desired_state='terminated'[\s\S]*lifecycle_state=CASE[\s\S]*workspace_run_id=[$]5[\s\S]*billing_started_at IS NULL`).
+		WithArgs(true, nil, "manual", "sbx-test", "run-1").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 
-	manager.markDestroyedWithReason("sbx-test", nil, "manual")
+	manager.finishDirectCleanup("sbx-test", "run-1", nil, "manual")
 
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("unmet SQL expectations: %v", err)
@@ -133,11 +133,19 @@ func TestPGDirectDestroyReleasesOnlyConfirmedSlots(t *testing.T) {
 		if _, err := db.Exec(seed, mode); err != nil {
 			t.Fatal(err)
 		}
-		manager.markDestroyedWithReason(mode, errors.New("not confirmed"), "manual")
+		var runID string
+		if err := db.Get(&runID, "SELECT workspace_run_id FROM sandbox_instances WHERE id=$1", mode); err != nil {
+			t.Fatal(err)
+		}
+		if err := manager.finishDirectCleanup(mode, runID, errors.New("not confirmed"), "manual"); err != nil {
+			t.Fatal(err)
+		}
 		if n, err := manager.ConcurrentSandboxCount(t.Context(), "owner", ""); err != nil || n != 1 {
 			t.Fatalf("mode %s: lost unconfirmed machine, slots=%d err=%v", mode, n, err)
 		}
-		manager.markDestroyedWithReason(mode, nil, "manual")
+		if err := manager.finishDirectCleanup(mode, runID, nil, "manual"); err != nil {
+			t.Fatal(err)
+		}
 		if n, err := manager.ConcurrentSandboxCount(t.Context(), "owner", ""); err != nil || n != 0 {
 			t.Fatalf("mode %s: retained destroyed machine, slots=%d err=%v", mode, n, err)
 		}
@@ -160,11 +168,11 @@ func TestMarkDestroyedQueuesFailedCleanupForTermination(t *testing.T) {
 	t.Setenv("EVS_SANDBOX_RECONCILER_ENABLED", "true")
 
 	manager := &SandboxManager{db: sqlx.NewDb(rawDB, "sqlmock")}
-	mock.ExpectExec(`UPDATE sandbox_instances[\s\S]*desired_state = CASE WHEN [$]6 THEN 'terminated'[\s\S]*lifecycle_state = CASE`).
-		WithArgs("terminating", "backend unavailable", "shutdown", "sbx-test", false, true).
+	mock.ExpectExec(`UPDATE sandbox_instances[\s\S]*desired_state='terminated'[\s\S]*lifecycle_state=CASE[\s\S]*workspace_run_id=[$]5[\s\S]*billing_started_at IS NULL`).
+		WithArgs(false, "backend unavailable", "shutdown", "sbx-test", "run-1").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 
-	manager.markDestroyedWithReason("sbx-test", errors.New("backend unavailable"), "shutdown")
+	manager.finishDirectCleanup("sbx-test", "run-1", errors.New("backend unavailable"), "shutdown")
 
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("unmet SQL expectations: %v", err)

@@ -28,9 +28,17 @@ func TestDirectCleanupReleasesScorerCapacity(t *testing.T) {
 		}
 	}
 	check(1)
-	m.markDestroyed(id, errors.New("cleanup unconfirmed"))
+	var runID string
+	if err := db.Get(&runID, "SELECT workspace_run_id FROM sandbox_instances WHERE id=$1", id); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.finishDirectCleanup(id, runID, errors.New("cleanup unconfirmed"), "manual"); err != nil {
+		t.Fatal(err)
+	}
 	check(1)
-	m.markDestroyed(id, nil)
+	if err := m.finishDirectCleanup(id, runID, nil, "manual"); err != nil {
+		t.Fatal(err)
+	}
 	check(0)
 	var lifecycle, desired string
 	if err := db.QueryRow(`SELECT lifecycle_state, desired_state FROM sandbox_instances WHERE id=$1 AND destroyed_at IS NOT NULL`, id).Scan(&lifecycle, &desired); err != nil {

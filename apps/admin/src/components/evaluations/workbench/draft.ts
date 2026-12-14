@@ -267,7 +267,7 @@ export function metricDetail(m: PlaygroundMetric) {
   const delta = m.draft - m.original
   if (!delta) return 'No change'
   if (m.kind === 'cost') {
-    if (m.original <= 0) return 'No earlier price'
+    if (m.original === 0) return 'Up from $0.00'
     const change = Math.abs((100 * delta) / m.original)
     return `${change < 0.05 ? '<0.1' : change.toFixed(1)}% ${delta > 0 ? 'more' : 'less'}`
   }

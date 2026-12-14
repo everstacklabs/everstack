@@ -995,7 +995,7 @@ func (s *Server) buildTrooperLoopInput(
 		spawnConfig: spawnConfig,
 		sandboxCfg:  sandboxConfig,
 		initialState: &agentrt.LoopState{
-			TurnNumber:         int32(len(swt.Turns)),
+			TurnNumber:         swt.LastTurnNumber(),
 			Messages:           messages,
 			PriorSessionTokens: int(swt.Session.TotalTokens),
 		},
@@ -1098,6 +1098,10 @@ func (s *Server) prepareAndLaunchTrooperSession(
 	emitter, err := s.sessionMgr.PrepareSession(ctx, sessionID, "", result.loopInput.TenantID, result.loopInput, config)
 	if err != nil {
 		return nil, fmt.Errorf("prepare session: %w", err)
+	}
+
+	if s.db != nil {
+		s.reconcileTurnNumber(ctx, sessionID, result.initialState)
 	}
 
 	// Wire interceptor handlers that need emitter reference

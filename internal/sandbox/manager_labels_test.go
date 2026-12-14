@@ -25,13 +25,17 @@ func TestSyncCreatePersistsLabels(t *testing.T) {
 	}
 	// Unlimited concurrency skips the unrelated database slot lookup.
 	m.SetTenantTierResolver(func(string) string { return "enterprise" })
-	args := make([]driver.Value, 26)
+	args := make([]driver.Value, 27)
 	for i := range args {
 		args[i] = sqlmock.AnyArg()
 	}
 	args[25] = []byte(`{"everstack.created_by":"mcp"}`)
 	// Both the pending reservation and final running row must persist the label.
 	for i := 0; i < 2; i++ {
+		if i == 1 {
+			mock.ExpectQuery("SELECT config FROM runtime_config").WillReturnRows(sqlmock.NewRows([]string{"config"}))
+		}
+		mock.ExpectExec(`INSERT INTO sandbox_instances .*billing_started_at, labels, billing_terms\).*COALESCE\(\$26::jsonb, '\{\}'::jsonb\).*labels\s*= COALESCE\(\$26::jsonb, sandbox_instances.labels\)`).WithArgs(args...).WillReturnResult(sqlmock.NewResult(0, 1))
 	}
 	cfg := DefaultSandboxConfig()
 	cfg.Name = "labeled-sandbox"

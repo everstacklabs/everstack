@@ -59,22 +59,7 @@ func (h *ListSessionsHandler) Handle(ctx context.Context, q query.Query) (interf
 	sessions := []SessionReadModel{}
 	for rows.Next() {
 		s := SessionReadModel{TenantID: tenantID}
-		if err := rows.Scan(
-			&s.SessionID,
-			&s.UserID,
-			&s.FirstTraceAt,
-			&s.LastTraceAt,
-			&s.TraceCount,
-			&s.TotalDurationNs,
-			&s.TotalInputTokens,
-			&s.TotalOutputTokens,
-			&s.TotalCost,
-			&s.ErrorCount,
-			&s.Models,
-			&s.Tags,
-			&s.Environment,
-			&s.Kinds,
-		); err != nil {
+		if err := rows.Scan(s.scanTargets()...); err != nil {
 			logger.WithFields("error", err.Error()).Error("failed to scan session row")
 			return nil, fmt.Errorf("failed to scan session: %w", err)
 		}
@@ -142,22 +127,7 @@ func (h *GetSessionHandler) Handle(ctx context.Context, q query.Query) (interfac
 	}
 
 	s := SessionReadModel{TenantID: tenantID}
-	if err := rows.Scan(
-		&s.SessionID,
-		&s.UserID,
-		&s.FirstTraceAt,
-		&s.LastTraceAt,
-		&s.TraceCount,
-		&s.TotalDurationNs,
-		&s.TotalInputTokens,
-		&s.TotalOutputTokens,
-		&s.TotalCost,
-		&s.ErrorCount,
-		&s.Models,
-		&s.Tags,
-		&s.Environment,
-		&s.Kinds,
-	); err != nil {
+	if err := rows.Scan(s.scanTargets()...); err != nil {
 		logger.WithFields("error", err.Error()).Error("failed to scan session row")
 		return nil, fmt.Errorf("failed to scan session: %w", err)
 	}
@@ -167,4 +137,27 @@ func (h *GetSessionHandler) Handle(ctx context.Context, q query.Query) (interfac
 	}
 
 	return s, nil
+}
+
+// scanTargets follows groupedSessionsSQL for both list and detail.
+func (s *SessionReadModel) scanTargets() []any {
+	return []any{
+		&s.SessionID,
+		&s.UserID,
+		&s.FirstTraceAt,
+		&s.LastTraceAt,
+		&s.TraceCount,
+		&s.TotalDurationNs,
+		&s.TotalInputTokens,
+		&s.TotalOutputTokens,
+		&s.TotalTokens,
+		&s.TotalCost,
+		&s.PricedSpanCount,
+		&s.UnpricedSpanCount,
+		&s.ErrorCount,
+		&s.Models,
+		&s.Tags,
+		&s.Environment,
+		&s.Kinds,
+	}
 }

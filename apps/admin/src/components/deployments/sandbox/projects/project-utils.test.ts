@@ -37,6 +37,22 @@ describe('Sandbox projects', () => {
     expect(receipt(first)).not.toContain('private')
   })
 
+  it('marks gross runtime value separately from any wallet charge', () => {
+    expect(JSON.parse(receipt(first))).toMatchObject({
+      currency: 'USD', computeBasis: 'gross_before_allowances', modelBasis: 'estimate',
+      settledComputeUsd: 0.000037, estimatedTotalUsd: 0.001037,
+    })
+    expect(JSON.parse(receipt({ ...first, testOnly: true }))).toMatchObject({ modelBasis: 'not_used' })
+  })
+
+  it('withholds a total until there is a measured attempt and trustworthy amounts', () => {
+    expect(totals([]).settledComputeUsd).toBeUndefined()
+    expect(totals([], true).estimatedTotalUsd).toBeUndefined()
+    expect(totals([{ ...base, modelEstimateUsd: -0.00001 }]).estimatedTotalUsd).toBeUndefined()
+    expect(totals([{ ...base, settledComputeUsd: Number.NaN }]).estimatedTotalUsd).toBeUndefined()
+    expect(totals([{ ...base, modelEstimateUsd: 0, settledComputeUsd: 0 }]).estimatedTotalUsd).toBe(0)
+  })
+
   it('runs a pinned test without a model, prompt or retry and reports only settled usage', async () => {
     const attempt = { ...base, modelEstimateUsd: undefined }
     const task = { ...first, testOnly: true, model: undefined, attempts: [attempt] }

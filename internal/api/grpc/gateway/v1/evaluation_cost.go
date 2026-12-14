@@ -8,6 +8,7 @@ import (
 
 	"github.com/everstacklabs/everstack/internal/api/internalauth"
 	"github.com/everstacklabs/everstack/internal/evaluations"
+	"github.com/everstacklabs/everstack/internal/inferenceusage"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
 	gatewaypb "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1"
@@ -34,4 +35,20 @@ func reportEvaluationCost(ctx context.Context, cost metrics.CostDetails) {
 	}
 	// A missing estimate must not turn an otherwise valid completion into an error.
 	send(evaluations.EstimatedCostHeader, strconv.FormatFloat(cost.EstimatedUSD, 'g', -1, 64))
+}
+
+// The legacy positive-only amount cannot distinguish a free cache hit
+// from a request where one of several calls could not be priced.
+func reportEvaluationUsage(ctx context.Context, calls []inferenceusage.Call) {
+	send, _ := ctx.Value(evaluationCostKey{}).(func(string, string))
+	if send == nil {
+		return
+	}
+	receipt := inferenceusage.Receipt(calls)
+	if encoded := evaluations.EncodeInference(receipt); encoded != "" {
+		send(evaluations.InferenceHeader, encoded)
+	}
+	if receipt != nil && receipt.EstimatedUsd != nil {
+		reportEvaluationCost(ctx, metrics.CostDetails{Priceable: true, EstimatedUSD: *receipt.EstimatedUsd})
+	}
 }

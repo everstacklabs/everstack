@@ -4,54 +4,15 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"os"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 
-	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
-	"github.com/google/uuid"
+	"github.com/everstacklabs/everstack/internal/telemetry/tracestest"
 )
 
-func liveIdentityTestConn(t *testing.T) driver.Conn {
-	t.Helper()
-	dsn := os.Getenv("EVS_TRACES_TEST_CLICKHOUSE_DSN")
-	if dsn == "" {
-		t.Skip("EVS_TRACES_TEST_CLICKHOUSE_DSN not set")
-	}
-	opts, err := clickhouse.ParseDSN(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	admin, err := clickhouse.Open(opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = admin.Close() })
-	db := "liveidentities_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	if err := admin.Exec(context.Background(), "CREATE DATABASE "+db); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = admin.Exec(context.Background(), "DROP DATABASE IF EXISTS "+db) })
-	if err := admin.Exec(context.Background(), `CREATE TABLE `+db+`.otel_traces (
-		Timestamp DateTime64(9), TraceId String, SpanId String, ParentSpanId String,
-		SpanName LowCardinality(String), ServiceName LowCardinality(String),
-		ResourceAttributes Map(LowCardinality(String), String),
-		SpanAttributes Map(LowCardinality(String), String),
-		Duration Int64, StatusCode LowCardinality(String)
-	) ENGINE = MergeTree ORDER BY (ServiceName, Timestamp)`); err != nil {
-		t.Fatal(err)
-	}
-	opts.Auth.Database = db
-	conn, err := clickhouse.Open(opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = conn.Close() })
-	return conn
-}
+func liveIdentityTestConn(t *testing.T) driver.Conn { return tracestest.Open(t) }
 
 func TestLiveIdentities_ClickHouse(t *testing.T) {
 	conn := liveIdentityTestConn(t)

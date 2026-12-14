@@ -16,8 +16,10 @@ import (
 	"github.com/jmoiron/sqlx"
 
 	"github.com/everstacklabs/everstack/internal/auth/m2m"
+	"github.com/everstacklabs/everstack/internal/billingperiod"
 	"github.com/everstacklabs/everstack/internal/commands"
 	"github.com/everstacklabs/everstack/internal/edition"
+	"github.com/everstacklabs/everstack/internal/inferenceusage"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/cache"
 )
 
@@ -109,6 +111,10 @@ type LicenseMonitor interface {
 // ResourceCountsProvider returns current per-instance resource counts that
 // the syncer can attach to each usage report.
 type ResourceCountsProvider func(context.Context) ResourceCounts
+
+// The reporter and the enterprise adapter share every field, including
+// availability. Adding a meter must not require a second conversion list.
+type ResourceCounts = billingperiod.ResourceCounts
 
 // PersistentMonitor extends LicenseMonitor with storage-backed persistence
 // and remote usage syncing.  Consumers that need these extra methods should
@@ -304,19 +310,35 @@ type UsageStats struct {
 	TotalOutputTokens int64
 	TotalTokens       int64
 
-	EstimatedCostUSD float64
-	CacheSavingsUSD  float64
-	CacheHits        int64
-	CacheMisses      int64
+	EstimatedCostUSD    float64
+	CacheSavingsUSD     float64
+	UnpricedModelCalls  int64
+	UnpricedCachedCalls int64
+	HasPricingCoverage  bool // false for counters restored from older gateways
+	CacheHits           int64
+	CacheMisses         int64
 }
 
 // RequestMetrics contains metrics for a single request.
 type RequestMetrics struct {
-	InputTokens   int64
-	OutputTokens  int64
-	EstimatedCost float64
-	CacheSavings  float64
-	CacheHit      bool
+	InputTokens         int64
+	OutputTokens        int64
+	EstimatedCost       float64
+	CacheSavings        float64
+	CacheHit            bool
+	UnpricedModelCalls  int64
+	UnpricedCachedCalls int64
+}
+
+// ModelRequestMetrics records one gateway request or agent turn. A turn
+// containing a mix of hits and misses counts as a miss, while retaining
+// every known saving separately from the paid subtotal.
+func ModelRequestMetrics(t inferenceusage.Total, s inferenceusage.CacheSavings) RequestMetrics {
+	return RequestMetrics{
+		InputTokens: int64(t.Input), OutputTokens: int64(t.Output),
+		EstimatedCost: t.USD, CacheSavings: s.USD, CacheHit: s.AllCached,
+		UnpricedModelCalls: int64(t.Unpriced), UnpricedCachedCalls: int64(s.Unpriced),
+	}
 }
 
 // SpendLimit represents a spending limit configuration.

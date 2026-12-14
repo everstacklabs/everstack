@@ -35,7 +35,7 @@ export function LogsSummary({
   onLoadMore,
   isFetchingMore,
   noun = ['request', 'requests'],
-  spent,
+  estimatedCost,
   filterCount = 0,
   onClearFilters,
 }: {
@@ -56,8 +56,8 @@ export function LogsSummary({
   isFetchingMore?: boolean
   /** What a row is, singular and plural. */
   noun?: [string, string]
-  /** Total spend over the rows, already formatted ("$0.14"). */
-  spent?: string
+  /** Estimate for visible traces, including any missing price qualifier. */
+  estimatedCost?: string
   /** Filters narrowing the list; the sentence says so and offers to clear them. */
   filterCount?: number
   onClearFilters?: () => void
@@ -113,10 +113,10 @@ export function LogsSummary({
             <span className="font-medium text-brand-main-200">{ms(p50)}</span>
           </>
         )}
-        {spent && (
+        {estimatedCost && (
           <>
             {', '}
-            <span className="font-medium text-brand-main-200">{spent}</span> spent
+            <span className="font-medium text-brand-main-200">{estimatedCost}</span>
           </>
         )}
         {' · '}

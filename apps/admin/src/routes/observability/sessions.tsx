@@ -1,5 +1,6 @@
 import { Search as SearchIcon, MessagesSquare } from 'lucide-react'
 import { RelativeTime } from '@everstack/admin-core'
+import { formatTracePrice, sessionTokenCount } from '@/utils/trace-price'
 import { ListError } from '@/components/layout/shell/list-error'
 import { useMemo } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
@@ -114,17 +115,17 @@ function SessionsPage() {
             minWidth: 80,
             render: (s: any) => (
                 <span className="text-xs tabular-nums text-brand-main-100">
-                    {(Number(s.totalInputTokens) + Number(s.totalOutputTokens)).toLocaleString()}
+                    {sessionTokenCount(s).toLocaleString()}
                 </span>
             ),
         },
         {
             id: 'cost',
-            header: 'Cost',
-            width: 90,
-            minWidth: 70,
+            header: 'Estimated cost',
+            width: 154,
+            minWidth: 122,
             render: (s: any) => (
-                <span className="font-mono text-xs tabular-nums text-brand-main-100">${s.totalCost?.toFixed(4) ?? '0.0000'}</span>
+                <span className="font-mono text-xs tabular-nums text-brand-main-100">{formatTracePrice(s)}</span>
             ),
         },
         {

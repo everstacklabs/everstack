@@ -78,6 +78,7 @@ func (m *SandboxManager) ExecuteCreate(ctx context.Context, sandboxID string, cf
 	// CreatedAt remains the sandbox identity timestamp.
 	inst.BillingStartedAt = time.Now().UTC()
 	inst.BillingEndedAt = time.Time{}
+	m.captureOpeningTerms(ctx, inst, cfg.TenantID)
 	m.registerInstanceInMemory(inst, cfg.SessionID)
 	if cfg.AgentID == "" && !cfg.AgentSession {
 		onboarding.Mark(ctx, cfg.TenantID, onboarding.S1, nil)
@@ -130,7 +131,7 @@ func (m *SandboxManager) createWithGitImport(ctx context.Context, sandboxID stri
 // failure returns an error with the VM still running (the reconciler
 // retries); a workspace over the size cap returns ErrWorkspaceTooLarge.
 func (m *SandboxManager) ExecuteStop(ctx context.Context, sandboxID string) (string, error) {
-	inst, err := m.findInstanceBySandboxIDWithDBFallback(ctx, sandboxID)
+	inst, err := m.teardownInstance(ctx, sandboxID, LifecycleStopping)
 	if err != nil {
 		return "", err
 	}
@@ -233,6 +234,7 @@ func (m *SandboxManager) ExecuteStop(ctx context.Context, sandboxID string) (str
 	stoppedAt := time.Now()
 	if wasBillable {
 		if !m.recordUsageForInstance(ctx, inst, EventSandboxStopped, "stopped", stoppedAt) {
+			return "", ErrComputeSettlementPending
 		}
 		inst.BillingStartedAt = time.Time{}
 		inst.BillingEndedAt = time.Time{}
@@ -243,6 +245,8 @@ func (m *SandboxManager) ExecuteStop(ctx context.Context, sandboxID string) (str
 	// fail fast instead of dialing a destroyed VM.
 	m.mu.Lock()
 	if cached, ok := m.instances[sessionID]; ok && cached.ID == sandboxID {
+		cached.BillingStartedAt = time.Time{}
+		cached.BillingEndedAt = time.Time{}
 		cached.Status = StatusStopped
 		cached.LifecycleState = LifecycleStopped
 		cached.TrooperSnapshotRef = workspaceRef
@@ -337,6 +341,7 @@ func (m *SandboxManager) executeRevive(ctx context.Context, sandboxID, snapshotR
 		inst.Persistent = true
 	}
 	inst.BillingEndedAt = time.Time{}
+	m.captureOpeningTerms(ctx, inst, savedConfig.TenantID)
 	m.seedRouteFromInstance(inst)
 	inst.LifecycleState = LifecycleRunning
 	inst.Status = StatusRunning
@@ -517,11 +522,9 @@ func (m *SandboxManager) ExecuteTerminate(ctx context.Context, sandboxID string)
 	// Capture the instance before teardown. The billing window is closed only
 	// after Destroy succeeds (or the backend confirms the VM is already gone),
 	// never before: a failed destroy still owns billable compute.
-	inst := m.findInstanceBySandboxID(sandboxID)
-	if inst == nil {
-		if persisted, err := m.findInstanceBySandboxIDWithDBFallback(ctx, sandboxID); err == nil {
-			inst = persisted
-		}
+	inst, err := m.teardownInstance(ctx, sandboxID, LifecycleTerminating)
+	if err != nil && m.db != nil {
+		return fmt.Errorf("load terminating allocation: %w", err)
 	}
 	if inst != nil && !inst.BillingStartedAt.IsZero() {
 		m.captureNetworkBytes(ctx, inst)
@@ -537,6 +540,7 @@ func (m *SandboxManager) ExecuteTerminate(ctx context.Context, sandboxID string)
 	terminatedAt := time.Now()
 	if inst != nil && !inst.BillingStartedAt.IsZero() {
 		if !m.recordUsageForInstance(ctx, inst, EventSandboxTerminated, "terminated", terminatedAt) {
+			return ErrComputeSettlementPending
 		}
 		inst.BillingStartedAt = time.Time{}
 		inst.BillingEndedAt = time.Time{}

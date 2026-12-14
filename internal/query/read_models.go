@@ -246,15 +246,17 @@ type TraceReadModel struct {
 	TenantID       string    `json:"tenant_id" db:"TenantID"`
 	SpanCount      uint64    `json:"span_count" db:"SpanCount"`
 	// Rich trace fields
-	TraceInput       string  `json:"trace_input,omitempty" db:"TraceInput"`
-	TraceOutput      string  `json:"trace_output,omitempty" db:"TraceOutput"`
-	UserID           string  `json:"user_id,omitempty" db:"UserId"`
-	SessionID        string  `json:"session_id,omitempty" db:"SessionId"`
-	ThreadID         string  `json:"thread_id,omitempty" db:"ThreadId"`
-	TotalCost        float64 `json:"total_cost" db:"TotalCost"`
-	TotalSavings     float64 `json:"total_savings" db:"TotalSavings"`
-	TotalCarbonSaved float64 `json:"total_carbon_saved" db:"TotalCarbonSaved"`
-	ModelParameters  string  `json:"model_parameters,omitempty" db:"ModelParameters"`
+	TraceInput        string  `json:"trace_input,omitempty" db:"TraceInput"`
+	TraceOutput       string  `json:"trace_output,omitempty" db:"TraceOutput"`
+	UserID            string  `json:"user_id,omitempty" db:"UserId"`
+	SessionID         string  `json:"session_id,omitempty" db:"SessionId"`
+	ThreadID          string  `json:"thread_id,omitempty" db:"ThreadId"`
+	TotalCost         float64 `json:"total_cost" db:"TotalCost"`
+	PricedSpanCount   uint32  `json:"priced_span_count"`
+	UnpricedSpanCount uint32  `json:"unpriced_span_count"`
+	TotalSavings      float64 `json:"total_savings" db:"TotalSavings"`
+	TotalCarbonSaved  float64 `json:"total_carbon_saved" db:"TotalCarbonSaved"`
+	ModelParameters   string  `json:"model_parameters,omitempty" db:"ModelParameters"`
 	// Aggregated token usage + metadata for the traces list columns.
 	InputTokens     int64    `json:"input_tokens" db:"InputTokens"`
 	OutputTokens    int64    `json:"output_tokens" db:"OutputTokens"`

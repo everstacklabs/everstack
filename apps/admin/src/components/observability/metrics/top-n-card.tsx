@@ -2,6 +2,7 @@ import { ui } from '@everstack/ui'
 import { cn } from '@everstack/utils/functions/cn'
 import { ProviderDisplay } from '../../providers/provider-icon'
 import { deltaBadge } from './delta'
+import { comparableCosts, type PriceComparison } from './table-model'
 import {
   DeltaPill,
   WidgetEmpty,
@@ -13,7 +14,7 @@ import {
 
 const { Card, CardContent, Tooltip } = ui
 
-export type TopNRow = {
+export type TopNRow = PriceComparison & {
   key: string
   value: number
   requestCount?: bigint | number
@@ -78,7 +79,8 @@ export function TopNCard({
           <div className="space-y-1.5">
             {rows.map((row, index) => {
               const width = max > 0 ? Math.max((row.value / max) * 100, 4) : 0
-              const badge = compare
+              const canCompare = comparableCosts(row) && (!row.costCoverage || (row.previousValue ?? 0) > 0)
+              const badge = compare && canCompare
                 ? deltaBadge(row.value, row.previousValue, lowerIsBetter)
                 : null
               const button = (
@@ -118,7 +120,7 @@ export function TopNCard({
                     <div className="flex shrink-0 items-center gap-2">
                       <DeltaPill badge={badge} />
                       <span className="font-mono text-xs text-white light:text-brand-main-50">
-                        {valueFormatter(row.value)}
+                        {valueFormatter(row.value)}{row.costCoverage && row.costCoverage.unpricedSpanCount > 0 ? ' (partial)' : ''}
                       </span>
                     </div>
                   </div>

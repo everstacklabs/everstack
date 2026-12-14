@@ -18,6 +18,34 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
+func TestCostCoverageOnTheWire(t *testing.T) {
+	known := traceshandler.MetricsDashboardResult{TotalCost: 2, PricedSpanCount: 1}
+	free := traceshandler.MetricsDashboardResult{PricedSpanCount: 1}
+	partial := traceshandler.MetricsDashboardResult{TotalCost: 1, PricedSpanCount: 1, UnpricedSpanCount: 1}
+	for name, tc := range map[string]struct {
+		current, previous traceshandler.MetricsDashboardResult
+		want              float64
+		unavailable       bool
+	}{
+		"missing":          {traceshandler.MetricsDashboardResult{}, known, 0, true},
+		"partial current":  {partial, known, 0, true},
+		"partial previous": {known, partial, 0, true},
+		"zero baseline":    {known, free, 0, true},
+		"free":             {free, known, -1, false},
+		"unchanged":        {known, known, 0, false},
+	} {
+		d := metricsDeltasToProto(tc.current, tc.previous)
+		if d.CostUnavailable != tc.unavailable || d.Cost != tc.want {
+			t.Errorf("%s: %+v", name, d)
+		}
+	}
+	s := sessionToProto(&traceshandler.SessionReadModel{TotalTokens: 57, PricedSpanCount: 1, UnpricedSpanCount: 2})
+	u := userToProto(&traceshandler.UserReadModel{TotalTokens: 57, PricedSpanCount: 1, UnpricedSpanCount: 2})
+	if s.TotalTokens != 57 || u.TotalTokens != 57 || s.PricedSpanCount != 1 || u.PricedSpanCount != 1 || s.UnpricedSpanCount != 2 || u.UnpricedSpanCount != 2 {
+		t.Errorf("missing session or user coverage: %v, %v", s, u)
+	}
+}
+
 // TestMetricsRPCs_ClickHouse drives the three metrics RPCs the way the admin
 // app does: request message in, through the query bus (which validates), the
 // handlers and the proto mapping, response message out.
@@ -97,6 +125,7 @@ func TestMetricsRPCs_ClickHouse(t *testing.T) {
 	bus.RegisterHandler(traceshandler.NewMetricsDashboardHandler(conn))
 	bus.RegisterHandler(traceshandler.NewMetricsTimeSeriesHandler(conn))
 	bus.RegisterHandler(traceshandler.NewMetricsBreakdownHandler(conn))
+	bus.RegisterHandler(traceshandler.NewMetricsTableHandler(conn))
 	rpcCtx := cqrs.WithSystem(database.WithTenantSchema(ctx, "t1"), &cqrs.System{QueryBus: bus})
 	srv := CreateServerWithContext(rpcCtx)
 
@@ -118,6 +147,9 @@ func TestMetricsRPCs_ClickHouse(t *testing.T) {
 		}
 		if d.GetTotalCost() != 0.02 {
 			t.Fatalf("cost=%v, want 0.02", d.GetTotalCost())
+		}
+		if d.GetPricedSpanCount() != 1 || d.GetUnpricedSpanCount() != 0 || prev.GetPricedSpanCount() != 0 || prev.GetUnpricedSpanCount() != 1 || !deltas.GetCostUnavailable() {
+			t.Errorf("cost coverage current %d/%d previous %d/%d unavailable %v", d.GetPricedSpanCount(), d.GetUnpricedSpanCount(), prev.GetPricedSpanCount(), prev.GetUnpricedSpanCount(), deltas.GetCostUnavailable())
 		}
 		if d.GetTotalLlmCalls() != 2 || d.GetTotalLlmErrors() != 1 || d.GetLlmErrorRate() != 0.5 {
 			t.Fatalf("llm calls=%d errors=%d rate=%v", d.GetTotalLlmCalls(), d.GetTotalLlmErrors(), d.GetLlmErrorRate())
@@ -231,6 +263,93 @@ func TestMetricsRPCs_ClickHouse(t *testing.T) {
 		}
 		if resp.Msg.GetDashboard().GetTotalRequests() != 0 || resp.Msg.GetDashboard().GetTotalLlmCalls() != 0 {
 			t.Fatalf("tenant t2 read tenant t1's data: %v", resp.Msg.GetDashboard())
+		}
+	})
+
+	t.Run("cost rankings and comparisons", func(t *testing.T) {
+		start := t0.Add(72 * time.Hour)
+		f := &tracespb.MetricsFilter{StartTime: timestamppb.New(start), EndTime: timestamppb.New(start.Add(3 * time.Hour))}
+		batch, err := conn.PrepareBatch(ctx, "INSERT INTO otel_traces (Timestamp,TraceId,SpanId,SpanName,SpanAttributes)")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			hour             int
+			id, model, price string
+		}{
+			{-1, "old", "mixed", "0.4"},
+			{0, "known", "mixed", "0.2"}, {0, "partial", "mixed", ""},
+			{1, "missing", "absent", ""}, {2, "cached", "free", "0"},
+		} {
+			a := map[string]string{"tenant.id": "t1", "llm.request.model": tc.model, "llm.tokens.input": "4", "cost_usd": tc.price}
+			if err := batch.Append(start.Add(time.Duration(tc.hour)*time.Hour), tc.id, "one", "provider.test", a); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := batch.Send(); err != nil {
+			t.Fatal(err)
+		}
+		total, err := srv.GetMetricsTimeSeries(rpcCtx, connect.NewRequest(&tracespb.GetMetricsTimeSeriesRequest{
+			Filter: f, Metric: "total_cost", Granularity: "hour",
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := total.Msg.Series[0].Buckets
+		if len(b) != 3 || b[0].Value != .2 || b[0].GetCostCoverage().GetUnpricedSpanCount() != 1 ||
+			b[1].GetCostCoverage().GetPricedSpanCount() != 0 || b[1].GetCostCoverage().GetUnpricedSpanCount() != 1 ||
+			b[2].GetCostCoverage().GetPricedSpanCount() != 1 || b[2].Value != 0 {
+			t.Errorf("mixed, missing or measured zero bucket: %v", b)
+		}
+		avg, err := srv.GetMetricsTimeSeries(rpcCtx, connect.NewRequest(&tracespb.GetMetricsTimeSeriesRequest{
+			Filter: f, Metric: "cost_per_request", Granularity: "hour", GroupBy: "model",
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(avg.Msg.Series) != 1 || avg.Msg.Series[0].MetricName != "free" || len(avg.Msg.Series[0].Buckets) != 1 || avg.Msg.Series[0].Buckets[0].Value != 0 {
+			t.Errorf("averages without complete prices: %v", avg.Msg.Series)
+		}
+		rank, err := srv.GetMetricsBreakdown(rpcCtx, connect.NewRequest(&tracespb.GetMetricsBreakdownRequest{
+			Filter: f, Metric: "cost", GroupBy: "model", Compare: true,
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := rank.Msg.Rows
+		if rank.Msg.TotalGroups != 2 || len(rows) != 2 || rows[0].Key != "mixed" || rows[0].Value != .2 || rows[0].PreviousValue != .4 ||
+			rows[0].GetCostCoverage().GetUnpricedSpanCount() != 1 || rows[0].GetPreviousCostCoverage().GetPricedSpanCount() != 1 ||
+			rows[1].Key != "free" || rows[1].Value != 0 || rows[1].PreviousCostCoverage != nil {
+			t.Errorf("cost ranking: %v", rank.Msg)
+		}
+		tab, err := srv.GetMetricsTable(rpcCtx, connect.NewRequest(&tracespb.GetMetricsTableRequest{
+			Filter: f, Metrics: []string{"request_count", "total_cost", "cost_per_request"}, GroupBy: "model", Compare: true,
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(tab.Msg.Rows) != 3 {
+			t.Fatalf("table: %v", tab.Msg)
+		}
+		for _, row := range tab.Msg.Rows {
+			usd, hasCost := row.Values["total_cost"]
+			per, hasAverage := row.Values["cost_per_request"]
+			switch row.Key {
+			case "mixed":
+				if hasAverage || usd != .2 || row.PreviousValues["cost_per_request"] != .4 || row.GetCostCoverage().GetUnpricedSpanCount() != 1 || row.GetPreviousCostCoverage().GetPricedSpanCount() != 1 {
+					t.Errorf("partial: %v", row)
+				}
+			case "free":
+				if !hasAverage || !hasCost || usd != 0 || per != 0 {
+					t.Errorf("free: %v", row)
+				}
+			case "absent":
+				if hasAverage || hasCost || row.Values["request_count"] != 1 {
+					t.Errorf("unpriced: %v", row)
+				}
+			default:
+				t.Fatalf("unexpected model: %q", row.Key)
+			}
 		}
 	})
 }

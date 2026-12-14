@@ -1328,12 +1328,12 @@ func (s *Server) EnsureProvidersForRequest(ctx context.Context) error {
 // Also records token usage to the trial manager when in trial mode.
 // Returns a SpendLimitExceededError if the spend limit is exceeded with BLOCK action,
 // which can be used to terminate the request/stream.
-func (s *Server) recordUsageMetrics(inputTokens, outputTokens int64, estimatedCost, cacheSavings float64, cacheHit bool) error {
+func (s *Server) recordUsageMetrics(metrics enterprise.RequestMetrics) error {
 	if s.ctx == nil {
 		return nil
 	}
 
-	totalTokens := inputTokens + outputTokens
+	totalTokens := metrics.InputTokens + metrics.OutputTokens
 
 	// Record tokens to trial manager if in trial mode
 	le := enterprise.LicenseEnforcerFromContext(s.ctx)

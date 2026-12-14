@@ -108,6 +108,19 @@ func (m *SandboxManager) waitForLifecycleState(ctx context.Context, sandboxID, w
 	return fmt.Errorf("timed out waiting for sandbox %s to reach %s", sandboxID, want)
 }
 
+// Teardown must match the claimed durable state. A routing cache restored by
+// another gateway can omit the current run or carry an earlier billing start.
+func (m *SandboxManager) teardownInstance(ctx context.Context, id, state string) (*Instance, error) {
+	if m.db == nil {
+		return m.findInstanceBySandboxIDWithDBFallback(ctx, id)
+	}
+	return m.lookupSandboxInstanceRow(ctx, `
+		SELECT id, tenant_id, session_id, instance_id, container_id, backend, status,
+		       lifecycle_state, created_at, billing_started_at, billing_ended_at, billing_terms,
+		       name, agent_id, persistent, config, image, short_code, agent_target
+		FROM sandbox_instances WHERE id=$1 AND lifecycle_state=$2`, id, state)
+}
+
 // StopSandbox stops a running sandbox: snapshots the workspace, destroys the container,
 // but preserves the host-side data dir (repo clone + snapshot) for revival.
 //
@@ -183,12 +196,7 @@ func (m *SandboxManager) StopSandbox(ctx context.Context, sandboxID string) erro
 		return fmt.Errorf("failed to claim stop transition: %w", err)
 	}
 
-	// Find the instance to get session ID + container ID. After a gateway
-	// pod restart the in-memory cache is empty for any sandbox the gateway
-	// didn't directly create; fall back to the DB row so Stop still works.
-	// The actual VM lives on fcagent; the DB has enough metadata to drive
-	// the transition.
-	inst, err := m.findInstanceBySandboxIDWithDBFallback(ctx, sandboxID)
+	inst, err := m.teardownInstance(ctx, sandboxID, LifecycleStopping)
 	if err != nil {
 		// Compensate: revert to running
 		m.compensateLifecycle(ctx, sandboxID, LifecycleRunning, LifecycleStopping)
@@ -292,7 +300,7 @@ finalize:
 		SET lifecycle_state = 'stopped', status = 'stopped', stopped_at = NOW(),
 		    workspace_snapshot_ref = $2, revivable_until = $3,
 		    billing_started_at = NULL, billing_ended_at = NULL
-		WHERE id = $1 AND lifecycle_state = 'stopping'`,
+		WHERE id = $1 AND lifecycle_state = 'stopping' AND billing_started_at IS NULL`,
 		sandboxID, snapshotPath, revivableParam)
 	if err != nil {
 		return fmt.Errorf("failed to finalize stop: %w", err)
@@ -303,7 +311,9 @@ finalize:
 
 	// Update in-memory state
 	m.mu.Lock()
-	if inst, ok := m.instances[sessionID]; ok {
+	if inst, ok := m.instances[sessionID]; ok && inst.ID == sandboxID {
+		inst.BillingStartedAt = time.Time{}
+		inst.BillingEndedAt = time.Time{}
 		inst.Status = StatusStopped
 		inst.LifecycleState = LifecycleStopped
 		inst.TrooperSnapshotRef = snapshotPath
@@ -395,6 +405,7 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 		UPDATE sandbox_instances
 		SET lifecycle_state = 'reviving', status = 'reviving'
 		WHERE id = $1 AND lifecycle_state = 'stopped'
+		  AND billing_started_at IS NULL
 		  AND (revivable_until IS NULL OR revivable_until > NOW())
 		RETURNING workspace_snapshot_ref`, sandboxID).Scan(&snapshotRef)
 	if err != nil {
@@ -501,6 +512,17 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 	billingStartedAt := time.Now().UTC()
 	inst.BillingStartedAt = billingStartedAt
 	inst.BillingEndedAt = time.Time{}
+	m.captureOpeningTerms(ctx, inst, savedConfig.TenantID)
+	res, err := m.db.ExecContext(ctx, `
+		UPDATE sandbox_instances
+		SET lifecycle_state = 'running', status = 'running', container_id = $2,
+		    agent_target = COALESCE($3, agent_target),
+		    stopped_at = NULL, workspace_snapshot_ref = NULL,
+		    billing_started_at = $4, billing_ended_at = NULL, billing_terms = $6::jsonb,
+		    config = $5, workspace_run_id = gen_random_uuid()::text,
+		    last_used_at = NOW(), updated_at = NOW()
+		WHERE id = $1 AND lifecycle_state = 'reviving' AND billing_started_at IS NULL`,
+		sandboxID, inst.ContainerID, nullableString(strings.TrimSpace(inst.AgentTarget)), billingStartedAt, configJSON, inst.OpeningRates())
 	if err != nil {
 		return nil, fmt.Errorf("failed to finalize revive: %w", err)
 	}
@@ -546,6 +568,12 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 // Idempotent like the legacy path: terminating an already-terminated
 // sandbox is a no-op success.
 func (m *SandboxManager) TerminateSandbox(ctx context.Context, sandboxID string) error {
+	return m.terminateSandbox(ctx, sandboxID, nil)
+}
+
+// A reaper can resume abandoned work only if the observed state, age and
+// lease still match under the row lock. Manual repeats remain idempotent.
+func (m *SandboxManager) terminateSandbox(ctx context.Context, sandboxID string, candidate *cleanupCandidate) error {
 	if m.db == nil {
 		return fmt.Errorf("lifecycle operations require a database connection")
 	}
@@ -564,9 +592,7 @@ func (m *SandboxManager) TerminateSandbox(ctx context.Context, sandboxID string)
 		prevState        string
 		sessionID        string
 		tenantID         string
-		backend          string
 		billingStartedAt sql.NullTime
-		configRaw        []byte
 		agentID          sql.NullString
 	)
 	tx, err := m.db.BeginTxx(ctx, nil)
@@ -575,8 +601,19 @@ func (m *SandboxManager) TerminateSandbox(ctx context.Context, sandboxID string)
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	query := `SELECT lifecycle_state, session_id, tenant_id, billing_started_at, agent_id
+		FROM sandbox_instances WHERE id=$1`
+	args := []any{sandboxID}
+	if candidate != nil {
+		query += ` AND lifecycle_state=$2 AND updated_at=$3 AND reconcile_locked_at IS NOT DISTINCT FROM $4`
+		args = append(args, candidate.State, candidate.UpdatedAt, candidate.LockedAt)
+	}
+	err = tx.QueryRowxContext(ctx, query+" FOR UPDATE", args...).Scan(&prevState, &sessionID, &tenantID, &billingStartedAt, &agentID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
+			if candidate != nil {
+				return nil
+			}
 			// DB row can be missing when instance persistence failed or schema is stale.
 			// Fall back to best-effort runtime/backend cleanup so terminate remains usable.
 			return m.terminateWithoutLifecycleRow(ctx, sandboxID)
@@ -594,7 +631,7 @@ func (m *SandboxManager) TerminateSandbox(ctx context.Context, sandboxID string)
 	// those are now also a no-op here. The reaper / orchestrator handles
 	// driving terminating → terminated; user-initiated retries should not
 	// race with that and lose data.
-	if prevState == LifecycleTerminated || prevState == LifecycleTerminating {
+	if prevState == LifecycleTerminated || (prevState == LifecycleTerminating && candidate == nil) {
 		if err := tx.Commit(); err != nil {
 			return fmt.Errorf("failed to commit terminate no-op: %w", err)
 		}
@@ -603,13 +640,13 @@ func (m *SandboxManager) TerminateSandbox(ctx context.Context, sandboxID string)
 		return nil
 	}
 
-	if prevState != LifecycleRunning && prevState != LifecycleStopped && prevState != LifecycleFailed {
+	if candidate == nil && prevState != LifecycleRunning && prevState != LifecycleStopped && prevState != LifecycleFailed {
 		return fmt.Errorf("%w: terminate requires running/stopped/failed state", ErrLifecycleTransitionRejected)
 	}
 
 	if _, err = tx.ExecContext(ctx, `
 		UPDATE sandbox_instances
-		SET lifecycle_state = 'terminating', status = 'terminating'
+		SET lifecycle_state = 'terminating', status = 'terminating', updated_at=NOW()
 		WHERE id = $1 AND lifecycle_state = $2`, sandboxID, prevState); err != nil {
 		return fmt.Errorf("failed to claim terminate transition: %w", err)
 	}
@@ -634,12 +671,8 @@ func (m *SandboxManager) TerminateSandbox(ctx context.Context, sandboxID string)
 	}
 	terminatedAt := time.Now()
 	if billingStartedAt.Valid {
-		cfg, parseErr := parseInstanceConfig(configRaw)
-		if parseErr != nil {
-			return fmt.Errorf("parse sandbox config for usage metering on terminate: %w", parseErr)
-		}
 		if !m.recordUsageSnapshot(
-			ctx, sandboxID, sessionID, tenantID, backend, cfg,
+			ctx, sandboxID,
 			billingStartedAt.Time, terminatedAt,
 			EventSandboxTerminated, "terminated", 0, 0,
 		) {
@@ -655,7 +688,7 @@ func (m *SandboxManager) TerminateSandbox(ctx context.Context, sandboxID string)
 		UPDATE sandbox_instances
 		SET lifecycle_state = 'terminated', status = 'terminated', destroyed_at = NOW(),
 		    destroy_reason = 'terminated', billing_started_at = NULL, billing_ended_at = NULL
-		WHERE id = $1 AND lifecycle_state = 'terminating'`,
+		WHERE id = $1 AND lifecycle_state = 'terminating' AND billing_started_at IS NULL`,
 		sandboxID)
 	if err != nil {
 		logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).
@@ -1061,12 +1094,16 @@ func (m *SandboxManager) findInstanceBySandboxIDWithDBFallback(ctx context.Conte
 		CreatedAt      time.Time      `db:"created_at"`
 		BillingStarted sql.NullTime   `db:"billing_started_at"`
 		BillingEnded   sql.NullTime   `db:"billing_ended_at"`
+		BillingTerms   []byte         `db:"billing_terms"`
 		Name           string         `db:"name"`
 		AgentID        sql.NullString `db:"agent_id"`
 		Persistent     sql.NullBool   `db:"persistent"`
 		InstanceID     sql.NullString `db:"instance_id"`
 		DestroyedAt    sql.NullTime   `db:"destroyed_at"`
 	}
+	const q = `
+		SELECT container_id, backend, status, lifecycle_state, created_at, billing_started_at, billing_ended_at, billing_terms, name, agent_id, persistent, instance_id, destroyed_at
+		FROM sandbox_instances WHERE id = $1`
 	if err := m.db.GetContext(ctx, &row, q, sandboxID); err != nil {
 		return nil, fmt.Errorf("sandbox %s row lookup failed: %w", sandboxID, err)
 	}
@@ -1080,6 +1117,7 @@ func (m *SandboxManager) findInstanceBySandboxIDWithDBFallback(ctx context.Conte
 		CreatedAt:        row.CreatedAt,
 		BillingStartedAt: nullTimeValue(row.BillingStarted),
 		BillingEndedAt:   nullTimeValue(row.BillingEnded),
+		openingQuote:     storedQuote(nullTimeValue(row.BillingStarted), row.BillingTerms),
 		Config:           *cfg,
 		Name:             row.Name,
 		AgentID:          row.AgentID.String,

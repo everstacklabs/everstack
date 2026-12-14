@@ -289,13 +289,14 @@ func SetAgentTokens(span trace.Span, inputTokens, outputTokens, totalTokens int6
 // CacheReadTokens and CacheWriteTokens are non-overlapping subsets of
 // the inclusive prompt total.
 type TokenBreakdown struct {
-	CachedTokens     int64 `json:"cached_tokens,omitempty"`
-	CacheReadTokens  int64 `json:"cache_read_tokens,omitempty"`
-	CacheWriteTokens int64 `json:"cache_write_tokens,omitempty"`
-	ReasoningTokens  int64 `json:"reasoning_tokens,omitempty"`
-	AudioTokens      int64 `json:"audio_tokens,omitempty"`
-	ImageTokens      int64 `json:"image_tokens,omitempty"`
-	TextTokens       int64 `json:"text_tokens,omitempty"`
+	CacheWrite1hTokens int64 `json:"cache_write_1h_tokens,omitempty"`
+	CachedTokens       int64 `json:"cached_tokens,omitempty"`
+	CacheReadTokens    int64 `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens   int64 `json:"cache_write_tokens,omitempty"`
+	ReasoningTokens    int64 `json:"reasoning_tokens,omitempty"`
+	AudioTokens        int64 `json:"audio_tokens,omitempty"`
+	ImageTokens        int64 `json:"image_tokens,omitempty"`
+	TextTokens         int64 `json:"text_tokens,omitempty"`
 }
 
 // SetLLMTokenBreakdown sets detailed token breakdown attributes on a span
@@ -313,6 +314,9 @@ func SetLLMTokenBreakdown(span trace.Span, promptDetails, completionDetails *Tok
 		}
 		if promptDetails.CacheWriteTokens > 0 {
 			attrs = append(attrs, attribute.Int64(LLMTokensCacheWrite, promptDetails.CacheWriteTokens))
+		}
+		if promptDetails.CacheWrite1hTokens > 0 {
+			attrs = append(attrs, attribute.Int64(LLMTokensCacheWrite1h, promptDetails.CacheWrite1hTokens))
 		}
 		// Serialize full prompt details as JSON
 		promptDetailsJSON := SerializeToJSON(promptDetails)

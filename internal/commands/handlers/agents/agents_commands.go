@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/commands"
+	"github.com/everstacklabs/everstack/internal/inferenceusage"
 	"github.com/google/uuid"
 )
 
@@ -347,21 +348,23 @@ func (c CancelSessionCommand) Validate() error {
 // cache-write breakdown and apply per-bucket billing rates.
 type CompleteTurnCommand struct {
 	commands.BaseCommand
-	SessionID             string `json:"session_id"`
-	TurnNumber            int32  `json:"turn_number"`
-	ExpectedTurnCount     int32  `json:"expected_turn_count"` // Optimistic concurrency: expected session turn_count before this turn
-	UserInput             string `json:"user_input"`
-	AssistantOutput       string `json:"assistant_output"`
-	ToolCalls             string `json:"tool_calls"` // JSON
-	Timeline              string `json:"timeline"`   // JSON: ordered interleaved turn timeline (set post-construction)
-	PromptTokens          int32  `json:"prompt_tokens"`
-	CompletionTokens      int32  `json:"completion_tokens"`
-	TotalTokens           int32  `json:"total_tokens"`
-	CacheReadInputTokens  int32  `json:"cache_read_input_tokens"`
-	CacheWriteInputTokens int32  `json:"cache_write_input_tokens"`
-	LatencyMs             int64  `json:"latency_ms"`
-	Error                 string `json:"error"`
-	SessionStatus         string `json:"session_status"`
+	TenantID              string                `json:"tenant_id,omitempty"`
+	ModelCalls            []inferenceusage.Call `json:"model_calls,omitempty"`
+	SessionID             string                `json:"session_id"`
+	TurnNumber            int32                 `json:"turn_number"`
+	ExpectedTurnCount     int32                 `json:"expected_turn_count"` // Kept for old event consumers. Replays are guarded by completion time.
+	UserInput             string                `json:"user_input"`
+	AssistantOutput       string                `json:"assistant_output"`
+	ToolCalls             string                `json:"tool_calls"` // JSON
+	Timeline              string                `json:"timeline"`   // JSON: ordered interleaved turn timeline (set post-construction)
+	PromptTokens          int32                 `json:"prompt_tokens"`
+	CompletionTokens      int32                 `json:"completion_tokens"`
+	TotalTokens           int32                 `json:"total_tokens"`
+	CacheReadInputTokens  int32                 `json:"cache_read_input_tokens"`
+	CacheWriteInputTokens int32                 `json:"cache_write_input_tokens"`
+	LatencyMs             int64                 `json:"latency_ms"`
+	Error                 string                `json:"error"`
+	SessionStatus         string                `json:"session_status"`
 }
 
 func NewCompleteTurnCommand(sessionID string, turnNumber, expectedTurnCount int32, userInput, assistantOutput, toolCalls string,

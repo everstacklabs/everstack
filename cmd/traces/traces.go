@@ -4,6 +4,7 @@ package traces
 import (
 	"context"
 	"fmt"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -37,13 +38,16 @@ type listOptions struct {
 }
 
 type traceView struct {
-	Time       string  `json:"time" yaml:"time"`
-	TraceID    string  `json:"trace_id" yaml:"trace_id"`
-	Name       string  `json:"name,omitempty" yaml:"name,omitempty"`
-	Status     string  `json:"status" yaml:"status"`
-	DurationMS float64 `json:"duration_ms" yaml:"duration_ms"`
-	Tokens     int64   `json:"tokens,omitempty" yaml:"tokens,omitempty"`
-	Cost       float64 `json:"cost,omitempty" yaml:"cost,omitempty"`
+	Time              string   `json:"time" yaml:"time"`
+	TraceID           string   `json:"trace_id" yaml:"trace_id"`
+	Name              string   `json:"name,omitempty" yaml:"name,omitempty"`
+	Status            string   `json:"status" yaml:"status"`
+	DurationMS        float64  `json:"duration_ms" yaml:"duration_ms"`
+	Tokens            int64    `json:"tokens,omitempty" yaml:"tokens,omitempty"`
+	Cost              *float64 `json:"cost,omitempty" yaml:"cost,omitempty"`
+	CostStatus        string   `json:"cost_status" yaml:"cost_status"`
+	PricedSpanCount   uint32   `json:"priced_span_count,omitempty" yaml:"priced_span_count,omitempty"`
+	UnpricedSpanCount uint32   `json:"unpriced_span_count,omitempty" yaml:"unpriced_span_count,omitempty"`
 }
 
 // New creates the `evs traces` command group.
@@ -66,7 +70,8 @@ func newListCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List traces in a time range",
-		Long:  "List trace summaries and filter them by time, status, model, agent, session, duration, or text found in trace input and output.",
+		Long: "List trace summaries and filter them by time, status, model, agent, session, duration, or text found in trace input and output. " +
+			"Estimated cost is in USD. A partial amount includes only priced calls. Check Billing for wallet charges.",
 		Example: "  evs traces list --since 30m --status error\n" +
 			"  evs traces list --from 2026-11-12T09:00:00Z --until 2026-11-12T10:00:00Z\n" +
 			"  evs traces list --agent researcher --min-duration 2s -o json",
@@ -122,7 +127,7 @@ func newGetCmd() *cobra.Command {
 			}
 			trace := traceResp.Msg.GetTrace()
 			if trace != nil {
-				fmt.Fprintf(cmd.OutOrStdout(), "Trace %s  %s  %s\n", trace.GetTraceId(), trace.GetStatus(), formatDuration(trace.GetTotalDuration()))
+				fmt.Fprintf(cmd.OutOrStdout(), "Trace %s  %s  %s  Est. cost %s\n", trace.GetTraceId(), trace.GetStatus(), formatDuration(trace.GetTotalDuration()), makeTraceView(trace).costLabel())
 			}
 			if treeResp.Msg.GetRoot() == nil {
 				fmt.Fprintln(cmd.OutOrStdout(), "No spans were returned for this trace.")
@@ -323,9 +328,9 @@ func printTraceList(cmd *cobra.Command, items []traceView) error {
 	}
 	rows := make([][]string, 0, len(items))
 	for _, item := range items {
-		rows = append(rows, []string{item.Time, shortID(item.TraceID), item.Name, item.Status, fmt.Sprintf("%.1fms", item.DurationMS), strconv.FormatInt(item.Tokens, 10), fmt.Sprintf("$%.6f", item.Cost)})
+		rows = append(rows, []string{item.Time, shortID(item.TraceID), item.Name, item.Status, fmt.Sprintf("%.1fms", item.DurationMS), strconv.FormatInt(item.Tokens, 10), item.costLabel()})
 	}
-	printer.Table([]string{"TIME", "TRACE", "NAME", "STATUS", "DURATION", "TOKENS", "COST"}, rows)
+	printer.Table([]string{"TIME", "TRACE", "NAME", "STATUS", "DURATION", "TOKENS", "EST. COST"}, rows)
 	return nil
 }
 
@@ -341,11 +346,47 @@ func makeTraceView(trace *tracesv1.Trace) traceView {
 	if trace.GetStartTime() != nil {
 		when = trace.GetStartTime().AsTime().UTC().Format(time.RFC3339)
 	}
-	return traceView{
+	view := traceView{
 		Time: when, TraceID: trace.GetTraceId(), Name: name, Status: trace.GetStatus(),
-		DurationMS: float64(trace.GetTotalDuration()) / float64(time.Millisecond),
-		Tokens:     trace.GetTokenBreakdown().GetTotalTokens(), Cost: trace.GetTotalCost(),
+		DurationMS:      float64(trace.GetTotalDuration()) / float64(time.Millisecond),
+		Tokens:          trace.GetTokenBreakdown().GetTotalTokens(),
+		PricedSpanCount: trace.GetPricedSpanCount(), UnpricedSpanCount: trace.GetUnpricedSpanCount(),
+		CostStatus: "unavailable",
 	}
+	// Older gateways have no coverage fields. Only a positive total is
+	// evidence of a price in that case. Keep an explicit priced zero.
+	cost := trace.GetTotalCost()
+	switch {
+	case cost < 0 || math.IsInf(cost, 0) || math.IsNaN(cost):
+	case view.PricedSpanCount > 0 || cost > 0:
+		view.Cost, view.CostStatus = &cost, "priced"
+		if view.UnpricedSpanCount > 0 {
+			view.CostStatus = "partial"
+		}
+	case view.UnpricedSpanCount > 0:
+		view.CostStatus = "unpriced"
+	}
+	return view
+}
+
+func (v traceView) costLabel() string {
+	if v.CostStatus == "unpriced" {
+		return "Unpriced"
+	}
+	if v.Cost == nil {
+		return "Unavailable"
+	}
+	cost := *v.Cost
+	label := fmt.Sprintf("$%.6f", cost)
+	if cost > 0 && cost < 1e-10 {
+		label = "<$0.0000000001"
+	} else if cost > 0 && cost < 0.001 {
+		label = strings.TrimRight(fmt.Sprintf("$%.10f", cost), "0")
+	}
+	if v.CostStatus == "partial" {
+		label += " (partial)"
+	}
+	return label
 }
 
 func printSpanTree(cmd *cobra.Command, node *tracesv1.SpanTreeNode, prefix string, color bool) {
@@ -428,7 +469,7 @@ func normalizeStatus(status string) string {
 }
 
 func formatTraceLine(item traceView) string {
-	return fmt.Sprintf("%s  %-8s  %-7s  %8.1fms  %s", item.Time, shortID(item.TraceID), item.Status, item.DurationMS, item.Name)
+	return fmt.Sprintf("%s  %-8s  %-7s  %8.1fms  %s  Est. cost %s", item.Time, shortID(item.TraceID), item.Status, item.DurationMS, item.Name, item.costLabel())
 }
 
 func formatDuration(nanoseconds int64) string { return time.Duration(nanoseconds).String() }

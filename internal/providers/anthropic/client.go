@@ -195,9 +195,33 @@ type usageBlock struct {
 	OutputTokens             int `json:"output_tokens"`
 	CacheReadInputTokens     int `json:"cache_read_input_tokens,omitempty"`
 	CacheCreationInputTokens int `json:"cache_creation_input_tokens,omitempty"`
+	CacheCreation            struct {
+		FiveMinutes int `json:"ephemeral_5m_input_tokens"`
+		OneHour     int `json:"ephemeral_1h_input_tokens"`
+	} `json:"cache_creation"`
+}
+
+// Anthropic input_tokens covers fresh tokens. Gateway prompt tokens also
+// include cache reads and writes. The two write lifetimes partition writes.
+func (u usageBlock) gatewayUsage() gw.Usage {
+	writes := u.CacheCreationInputTokens
+	if writes == 0 {
+		writes = u.CacheCreation.FiveMinutes + u.CacheCreation.OneHour
+	}
+	cached := u.CacheReadInputTokens + writes
+	input := u.InputTokens + cached
+	usage := gw.Usage{PromptTokens: input, CompletionTokens: u.OutputTokens, TotalTokens: input + u.OutputTokens}
+	if u.CacheReadInputTokens != 0 || writes != 0 || u.CacheCreation.OneHour != 0 {
+		usage.PromptDetails = &gw.TokenDetails{
+			CachedTokens: cached, CacheReadTokens: u.CacheReadInputTokens,
+			CacheWriteTokens: writes, CacheWrite1hTokens: u.CacheCreation.OneHour,
+		}
+	}
+	return usage
 }
 
 type messagesResp struct {
+	Model      string         `json:"model"`
 	ID         string         `json:"id"`
 	Type       string         `json:"type"`
 	Role       string         `json:"role"`
@@ -622,35 +646,7 @@ func (p *Provider) Chat(ctx context.Context, req gw.ChatCompletionRequest) (gw.C
 		Message:      gw.Message{Role: gw.RoleAssistant, Content: parts, ToolCalls: toolCalls},
 		FinishReason: finishReason,
 	}
-	// Anthropic's `input_tokens` field counts ONLY fresh, non-cached input
-	// for this call. The cached portion lands in `cache_read_input_tokens`
-	// + `cache_creation_input_tokens` but those tokens are still part of
-	// the prompt sent to the model and still consume context-window space.
-	//
-	// OpenAI's convention (which the gw.Usage struct follows) is that
-	// `prompt_tokens` is the TOTAL input — cached + fresh — with the
-	// cached subset reported separately under prompt_tokens_details.
-	// Normalise Anthropic to that shape so context-window gauges and
-	// cross-provider rollups match reality. Without this, sessions with
-	// cache_control: ephemeral (the default agent path) under-report
-	// prompt size by the cached portion, which can be most of the prompt.
-	cachedTokens := out.Usage.CacheReadInputTokens + out.Usage.CacheCreationInputTokens
-	totalInput := out.Usage.InputTokens + cachedTokens
-	usage := gw.Usage{
-		PromptTokens:     totalInput,
-		CompletionTokens: out.Usage.OutputTokens,
-		TotalTokens:      totalInput + out.Usage.OutputTokens,
-	}
-
-	if cachedTokens > 0 {
-		usage.PromptDetails = &gw.TokenDetails{
-			CachedTokens:     cachedTokens,
-			CacheReadTokens:  out.Usage.CacheReadInputTokens,
-			CacheWriteTokens: out.Usage.CacheCreationInputTokens,
-		}
-	}
-
-	return gw.NewChatResponse(out.ID, req.Model, []gw.Choice{choice}, usage), nil
+	return gw.NewChatResponse(out.ID, firstNonEmpty(out.Model, req.Model), []gw.Choice{choice}, out.Usage.gatewayUsage()), nil
 }
 
 var streamErrorStatus = map[string]int{
@@ -689,8 +685,7 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 
 	reader := bufio.NewReader(resp.Body)
 	var id, model string
-	var inputTokens, outputTokens int
-	var cacheReadInputTokens, cacheCreationInputTokens int
+	var usage usageBlock
 	var stopReason string
 
 	// Track streaming tool calls: index → accumulated data
@@ -753,31 +748,24 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 			typ, _ := m["type"].(string)
 			switch typ {
 			case "message_start":
-				if msg, ok := m["message"].(map[string]any); ok {
-					if v, ok := msg["id"].(string); ok {
-						id = v
-					}
-					if v, ok := msg["model"].(string); ok {
-						model = v
-					}
-					// Extract input tokens from message_start
-					if usage, ok := msg["usage"].(map[string]any); ok {
-						if v, ok := usage["input_tokens"].(float64); ok {
-							inputTokens = int(v)
-						}
-						// Extract cache tokens from message_start
-						if v, ok := usage["cache_read_input_tokens"].(float64); ok {
-							cacheReadInputTokens = int(v)
-						}
-						if v, ok := usage["cache_creation_input_tokens"].(float64); ok {
-							cacheCreationInputTokens = int(v)
-						}
-						// The prompt usage is exact from here on: hand it
-						// to the metering seam, so a stream that breaks off
-						// before message_delta prices its prompt on it.
-						cached := cacheReadInputTokens + cacheCreationInputTokens
-						pending.SetPromptUsage(inputTokens+cached, cacheReadInputTokens, cacheCreationInputTokens)
-					}
+				var start struct {
+					Message struct {
+						ID    string      `json:"id"`
+						Model string      `json:"model"`
+						Usage *usageBlock `json:"usage"`
+					} `json:"message"`
+				}
+				if err := json.Unmarshal([]byte(payload), &start); err != nil {
+					return fmt.Errorf("anthropic message_start: %w", err)
+				}
+				id, model = start.Message.ID, start.Message.Model
+				if start.Message.Usage != nil {
+					usage = *start.Message.Usage
+					u := usage.gatewayUsage()
+					pending.SetPromptDetails(billingmeter.PendingPrompt{
+						Model: model, InputTokens: u.PromptTokens, CacheReadTokens: u.CacheReadCount(),
+						CacheWriteTokens: u.CacheWriteCount(), CacheWrite1hTokens: u.CacheWrite1hCount(),
+					})
 				}
 
 			case "content_block_start":
@@ -921,7 +909,7 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 				// Extract usage from message_delta (includes output_tokens)
 				if usageData, ok := m["usage"].(map[string]any); ok {
 					if v, ok := usageData["output_tokens"].(float64); ok {
-						outputTokens = int(v)
+						usage.OutputTokens = int(v)
 					}
 				}
 
@@ -937,33 +925,14 @@ func (p *Provider) ChatStream(ctx context.Context, req gw.ChatCompletionRequest,
 					return err
 				}
 
-				// Send a final chunk with usage data if available.
-				// See the non-streaming branch above for why we add cached
-				// tokens into PromptTokens: Anthropic's input_tokens is the
-				// fresh-only count, but cached tokens still occupy the
-				// context window, so we normalise to OpenAI's "total input"
-				// semantic for cross-provider consistency.
-				if inputTokens > 0 || outputTokens > 0 {
-					cachedTokens := cacheReadInputTokens + cacheCreationInputTokens
-					totalInput := inputTokens + cachedTokens
-					usage := &gw.Usage{
-						PromptTokens:     totalInput,
-						CompletionTokens: outputTokens,
-						TotalTokens:      totalInput + outputTokens,
-					}
-					if cachedTokens > 0 {
-						usage.PromptDetails = &gw.TokenDetails{
-							CachedTokens:     cachedTokens,
-							CacheReadTokens:  cacheReadInputTokens,
-							CacheWriteTokens: cacheCreationInputTokens,
-						}
-					}
+				u := usage.gatewayUsage()
+				if u.PromptTokens > 0 || u.CompletionTokens > 0 {
 					finalChunk := gw.ChatResponseChunk{
 						ID:      id,
 						Created: time.Now(),
 						Model:   firstNonEmpty(model, req.Model),
 						Choices: []gw.ChoiceDelta{},
-						Usage:   usage,
+						Usage:   &u,
 					}
 					if err := onChunk(finalChunk); err != nil {
 						return err

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"connectrpc.com/connect"
+	"github.com/everstacklabs/everstack/internal/billingmeter"
 	"github.com/everstacklabs/everstack/internal/enterprise"
 	"github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
@@ -14,6 +15,20 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 )
+
+func TestManagedBudgetModeRequiresAnActiveCloudMeter(t *testing.T) {
+	old := billingmeter.SpendLimitEnforced()
+	defer billingmeter.SetSpendLimitEnforcement(old)
+	s := &Server{ctx: t.Context()}
+	require.Nil(t, s.organizationBudgetMode())
+	s.ctx = context.WithValue(s.ctx, contextkeys.SharedGatewayMode, true)
+	require.Nil(t, s.organizationBudgetMode())
+	s.ctx = context.WithValue(s.ctx, contextkeys.BillingDB, &sqlx.DB{})
+	for _, mode := range []bool{false, true} {
+		billingmeter.SetSpendLimitEnforcement(mode)
+		require.Equal(t, proto.Bool(mode), s.organizationBudgetMode())
+	}
+}
 
 func TestLocalSpendMutationScopeAndReadFailure(t *testing.T) {
 	db, err := sqlx.Open("pgx", "postgres://unused")

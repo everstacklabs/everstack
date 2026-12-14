@@ -23,6 +23,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/evaluations"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	traces "github.com/everstacklabs/everstack/internal/query/handlers/traces"
+	usagepb "github.com/everstacklabs/everstack/pkg/grpc/everstack/usage/v1"
 )
 
 // There is one listener per gateway process. Register its actual port before
@@ -62,6 +63,8 @@ var gatewayHTTPClient = &http.Client{
 }
 
 type gatewayResult struct {
+	dispatched    bool
+	receipt       *usagepb.InferenceReceipt
 	estimatedUSD  float64
 	data          map[string]any
 	correlationID string
@@ -127,6 +130,7 @@ func callGateway(ctx context.Context, tenantID, sessionID string, payload map[st
 		return result, err
 	}
 	start := time.Now()
+	result.dispatched = true
 	resp, err := gatewayHTTPClient.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -137,14 +141,15 @@ func callGateway(ctx context.Context, tenantID, sessionID string, payload map[st
 	defer resp.Body.Close()
 	result.correlationID = resp.Header.Get("X-Correlation-ID")
 	result.latencyMS = time.Since(start).Milliseconds()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return result, fmt.Errorf("gateway request failed (HTTP %d)", resp.StatusCode)
-	}
 	if payload != nil && internalauth.IsInternalRequest(req) {
+		result.receipt = evaluations.DecodeInference(resp.Header.Get("Grpc-Metadata-" + evaluations.InferenceHeader))
 		raw := resp.Header.Get("Grpc-Metadata-" + evaluations.EstimatedCostHeader)
 		if price, err := strconv.ParseFloat(raw, 64); err == nil && price > 0 && !math.IsInf(price, 0) {
 			result.estimatedUSD = price
 		}
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return result, fmt.Errorf("gateway request failed (HTTP %d)", resp.StatusCode)
 	}
 	result.data, err = evaluations.ReadGatewayResult(resp.Body)
 	result.latencyMS = time.Since(start).Milliseconds()
@@ -163,6 +168,9 @@ func GenerateText(ctx context.Context, tenantID string, payload map[string]any, 
 		return "", errors.New("missing chat request")
 	}
 	result, err := callGateway(ctx, tenantID, traces.AuxiliarySessionPrefix+uuid.NewString(), payload, timeout)
+	if g, _ := ctx.Value(gradingKey{}).(*gradingUsage); g != nil {
+		g.add(result.inference())
+	}
 	if err != nil {
 		return "", err
 	}

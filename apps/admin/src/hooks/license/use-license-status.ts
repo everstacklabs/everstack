@@ -56,6 +56,8 @@ export interface NormalizedLicenseStatus {
     // Cost metrics (in USD)
     estimated_cost_usd: number
     cache_savings_usd: number
+    unpriced_model_calls?: number
+    unpriced_cached_calls?: number
     // Cache performance metrics
     cache_hits: number
     cache_misses: number
@@ -118,6 +120,10 @@ function normalizeResponse(
       rps: Number(data.usage?.rps ?? 0),
       rph: Number(data.usage?.rph ?? 0),
       total_requests: Number(data.usage?.totalRequests ?? 0),
+      // A no-op monitor returns Go's year-one timestamp. It has no usage data.
+      last_reset: data.usage?.lastReset && data.usage.lastReset.seconds > 0n
+        ? timestampToISO(data.usage.lastReset)
+        : null,
       requests_in_min: Number(data.usage?.requestsInMin ?? 0),
       requests_in_sec: Number(data.usage?.requestsInSec ?? 0),
       requests_in_hour: Number(data.usage?.requestsInHour ?? 0),
@@ -128,6 +134,10 @@ function normalizeResponse(
       // Cost metrics
       estimated_cost_usd: Number(data.usage?.estimatedCostUsd ?? 0),
       cache_savings_usd: Number(data.usage?.cacheSavingsUsd ?? 0),
+      unpriced_model_calls: data.usage?.unpricedModelCalls == null
+        ? undefined : safeBigIntToNumber(data.usage.unpricedModelCalls),
+      unpriced_cached_calls: data.usage?.unpricedCachedCalls == null
+        ? undefined : safeBigIntToNumber(data.usage.unpricedCachedCalls),
       // Cache performance metrics
       cache_hits: Number(data.usage?.cacheHits ?? 0),
       cache_misses: Number(data.usage?.cacheMisses ?? 0),
@@ -378,6 +388,10 @@ export function useLicenseSummary() {
   // Calculate cache hit rate
   const totalCacheRequests =
     (usage?.cache_hits ?? 0) + (usage?.cache_misses ?? 0)
+  const cacheHitRate =
+    totalCacheRequests > 0
+      ? ((usage?.cache_hits ?? 0) / totalCacheRequests) * 100
+      : undefined
 
   return {
     tier: license?.tier ?? '',
@@ -398,6 +412,11 @@ export function useLicenseSummary() {
     totalInputTokens: usage?.total_input_tokens ?? 0,
     totalOutputTokens: usage?.total_output_tokens ?? 0,
     totalTokens: usage?.total_tokens ?? 0,
+    // Cost metrics
+    estimatedCostUSD: usage.last_reset ? usage.estimated_cost_usd : undefined,
+    cacheSavingsUSD: usage.last_reset ? usage.cache_savings_usd : undefined,
+    unpricedModelCalls: usage.unpriced_model_calls,
+    unpricedCachedCalls: usage.unpriced_cached_calls,
     // Cache metrics
     cacheHits: usage?.cache_hits ?? 0,
     cacheMisses: usage?.cache_misses ?? 0,

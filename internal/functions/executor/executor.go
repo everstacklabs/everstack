@@ -31,6 +31,10 @@ type ToolCall struct {
 
 // ToolResult represents the result of a tool execution.
 type ToolResult struct {
+	// NotStarted marks a refusal before executor work or outbound I/O.
+	// Only executor code sets this flag. Returned error text is not evidence
+	// that a call was refused.
+	NotStarted bool        `json:"-"`
 	ToolCallID string      `json:"tool_call_id"`
 	Content    interface{} `json:"content"`
 	Error      string      `json:"error,omitempty"`
@@ -140,6 +144,7 @@ func (r *Registry) Execute(ctx context.Context, execCtx *ExecutionContext, confi
 	r.mu.RUnlock()
 	if !ok {
 		return &ToolResult{
+			NotStarted: true,
 			ToolCallID: toolCall.ID,
 			Success:    false,
 			Error:      fmt.Sprintf("no executor registered for mode: %s", config.Mode),

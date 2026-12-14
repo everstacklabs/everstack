@@ -62,7 +62,7 @@ export const GATEWAY_METRICS: GatewayMetric[] = METRIC_GROUPS.flatMap(g => g.met
 
 /** Built-in rules use a few gateway metrics the picker does not offer. */
 const EXTRA_GATEWAY_LABELS: Record<string, GatewayMetric> = {
-    hourly_cost: { value: 'hourly_cost', label: 'Hourly Cost', unit: 'USD' },
+    hourly_cost: { value: 'hourly_cost', label: 'Window Cost', unit: 'USD' },
     token_count: { value: 'token_count', label: 'Total Tokens', unit: 'count' },
     carbon_emissions: { value: 'carbon_emissions', label: 'Carbon Emissions', unit: 'g CO₂e' },
 }

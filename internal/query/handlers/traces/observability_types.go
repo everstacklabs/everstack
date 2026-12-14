@@ -8,6 +8,8 @@ type MetricsDashboardResult struct {
 	TotalErrors       uint64  `json:"total_errors"`
 	AvgLatencyMs      float64 `json:"avg_latency_ms"`
 	TotalCost         float64 `json:"total_cost"`
+	PricedSpanCount   uint64  `json:"priced_span_count"`
+	UnpricedSpanCount uint64  `json:"unpriced_span_count"`
 	ErrorRate         float64 `json:"error_rate"`
 	TotalTokens       int64   `json:"total_tokens"`
 	TotalInputTokens  int64   `json:"total_input_tokens"`
@@ -46,9 +48,10 @@ type MetricsDashboardCompareResult struct {
 
 // TimeSeriesBucketResult represents a single time-series data point
 type TimeSeriesBucketResult struct {
-	Timestamp time.Time `json:"timestamp"`
-	Value     float64   `json:"value"`
-	Label     string    `json:"label"`
+	CostCoverage *MetricCostCoverage `json:"cost_coverage,omitempty"`
+	Timestamp    time.Time           `json:"timestamp"`
+	Value        float64             `json:"value"`
+	Label        string              `json:"label"`
 }
 
 // MetricsTimeSeriesResult represents a named time series
@@ -71,10 +74,12 @@ type MetricsTimeSeriesCompareResult struct {
 
 // MetricsBreakdownRowResult represents one Top-N grouped metric row.
 type MetricsBreakdownRowResult struct {
-	Key           string  `json:"key"`
-	Value         float64 `json:"value"`
-	RequestCount  uint64  `json:"request_count"`
-	PreviousValue float64 `json:"previous_value"`
+	CostCoverage         *MetricCostCoverage `json:"cost_coverage,omitempty"`
+	PreviousCostCoverage *MetricCostCoverage `json:"previous_cost_coverage,omitempty"`
+	Key                  string              `json:"key"`
+	Value                float64             `json:"value"`
+	RequestCount         uint64              `json:"request_count"`
+	PreviousValue        float64             `json:"previous_value"`
 	// Provider is the dominant provider for the row, populated for
 	// group_by = "model" and "provider_api_key_id". Empty otherwise.
 	Provider string `json:"provider"`
@@ -95,9 +100,12 @@ type SessionReadModel struct {
 	LastTraceAt       time.Time `json:"last_trace_at"`
 	TraceCount        uint32    `json:"trace_count"`
 	TotalDurationNs   uint64    `json:"total_duration_ns"`
+	TotalTokens       uint64    `json:"total_tokens"`
 	TotalInputTokens  uint64    `json:"total_input_tokens"`
 	TotalOutputTokens uint64    `json:"total_output_tokens"`
 	TotalCost         float64   `json:"total_cost"`
+	PricedSpanCount   uint64    `json:"priced_span_count"`
+	UnpricedSpanCount uint64    `json:"unpriced_span_count"`
 	ErrorCount        uint32    `json:"error_count"`
 	Models            []string  `json:"models"`
 	Tags              []string  `json:"tags"`
@@ -110,16 +118,18 @@ type SessionReadModel struct {
 
 // UserReadModel represents a live aggregation of request samples by user
 type UserReadModel struct {
-	TenantID     string    `json:"tenant_id"`
-	UserID       string    `json:"user_id"`
-	FirstSeen    time.Time `json:"first_seen"`
-	LastSeen     time.Time `json:"last_seen"`
-	SessionCount uint32    `json:"session_count"`
-	TraceCount   uint32    `json:"trace_count"`
-	TotalTokens  uint64    `json:"total_tokens"`
-	TotalCost    float64   `json:"total_cost"`
-	ErrorRate    float64   `json:"error_rate"`
-	AvgLatencyNs uint64    `json:"avg_latency_ns"`
+	TenantID          string    `json:"tenant_id"`
+	UserID            string    `json:"user_id"`
+	FirstSeen         time.Time `json:"first_seen"`
+	LastSeen          time.Time `json:"last_seen"`
+	SessionCount      uint32    `json:"session_count"`
+	TraceCount        uint32    `json:"trace_count"`
+	TotalTokens       uint64    `json:"total_tokens"`
+	TotalCost         float64   `json:"total_cost"`
+	PricedSpanCount   uint64    `json:"priced_span_count"`
+	UnpricedSpanCount uint64    `json:"unpriced_span_count"`
+	ErrorRate         float64   `json:"error_rate"`
+	AvgLatencyNs      uint64    `json:"avg_latency_ns"`
 }
 
 // SessionListResult wraps paginated session results

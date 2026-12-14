@@ -55,8 +55,12 @@ export async function readFiles(input: File[]): Promise<SourceFile[]> {
   }))
 }
 
+function validAmount(value?: number): value is number {
+  return value != null && Number.isFinite(value) && value >= 0
+}
+
 export function amount(value?: number) {
-  if (value == null || !Number.isFinite(value) || value < 0) return 'Unavailable'
+  if (!validAmount(value)) return 'Unavailable'
   if (value > 0 && value < 0.00000001) return '<$0.00000001'
   return `$${value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 8 })}`
 }
@@ -64,13 +68,15 @@ export function amount(value?: number) {
 // A missing cost is never a free attempt. Preserve both parts and their units
 // in the export so a reader can distinguish an estimate from a ledger entry.
 export function totals(attempts: Attempt[], testOnly = false) {
-  let compute: number | undefined = 0
+  let compute: number | undefined = attempts.length ? 0 : undefined
   let model: number | undefined = testOnly || attempts.length ? 0 : undefined
   for (const a of attempts) {
     if (a.computeStatus !== 'not_started') {
+      if (a.computeStatus !== 'settled' || !validAmount(a.settledComputeUsd)) compute = undefined
+      else if (compute != null) compute += a.settledComputeUsd
     }
     if (testOnly) continue
-    if (a.modelEstimateUsd == null) model = undefined
+    if (!validAmount(a.modelEstimateUsd)) model = undefined
     else if (model != null) model += a.modelEstimateUsd
   }
   return { settledComputeUsd: compute, modelEstimateUsd: model,
@@ -82,6 +88,9 @@ export function receipt(t: CodingTask) {
   return JSON.stringify({
     projectId, taskId, model, baseVersion, createdAt, finishedAt, status, acceptedVersion, proposedDigest,
     testOnly: !!t.testOnly,
+    currency: 'USD',
+    computeBasis: 'gross_before_allowances',
+    modelBasis: t.testOnly ? 'not_used' : 'estimate',
     ...totals(t.attempts, t.testOnly),
     attempts: t.attempts.map(({ output: _output, ...rest }) => rest),
   }, null, 2)

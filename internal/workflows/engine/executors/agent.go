@@ -447,6 +447,9 @@ func (e *AgentExecutor) Execute(ctx context.Context, node *engine.GraphNode, ec 
 	ec.SetNodeData("context_mode", contextMode)
 
 	finalState, runErr := loop.Run(ctx, state, loopInput)
+	if finalState != nil {
+		ec.Usage().Add(finalState.TurnCalls...)
+	}
 	if runErr != nil {
 		logger.WithFields(
 			"agent_id", agentDef.ID,

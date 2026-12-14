@@ -133,6 +133,7 @@ func MessagesHandler(router *Router, defaultModel string) http.Handler {
 					cachedResp := &cache.CachedResponse{
 						Response:     respBytes,
 						Model:        resp.Model,
+						Provider:     resp.Usage.Provider,
 						OutputTokens: resp.Usage.CompletionTokens,
 					}
 					// Store in exact cache

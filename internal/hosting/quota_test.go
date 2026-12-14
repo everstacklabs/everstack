@@ -10,7 +10,39 @@ import (
 	"github.com/jmoiron/sqlx"
 
 	internalcfg "github.com/everstacklabs/everstack/internal/config"
+	"github.com/everstacklabs/everstack/pkg/plans"
 )
+
+func TestPublishQuotaUsesRetainedBytesIndependentlyOfDeliveryTerms(t *testing.T) {
+	cfg, err := plans.Embedded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		tier               string
+		retained, delivery int64
+	}{
+		{"free", 500 << 20, 500_000_000},
+		{"basic", 5 << 30, 5_000_000_000},
+		{"pro", 50 << 30, 25_000_000_000},
+	} {
+		t.Run(tc.tier, func(t *testing.T) {
+			q, err := QuotaForTier(cfg, tc.tier)
+			if err != nil || q.MaxStorageBytes != tc.retained || cfg.SiteDeliveryPricing.Plans[tc.tier].StorageBytes != tc.delivery {
+				t.Fatalf("unexpected publish quota or delivery allowance: %+v, %v", q, err)
+			}
+			last := TenantUsage{StorageBytes: 1}
+			if err := q.Check(TenantUsage{StorageBytes: tc.retained - 1}, last); err != nil {
+				t.Fatalf("final included byte denied: %v", err)
+			}
+			err = q.Check(TenantUsage{StorageBytes: tc.retained}, last)
+			var exceeded *QuotaExceededError
+			if !errors.As(err, &exceeded) || exceeded.Resource != QuotaResourceStorage {
+				t.Fatalf("one byte over should reject publication: %v", err)
+			}
+		})
+	}
+}
 
 func TestQuotaForTier(t *testing.T) {
 	plans := &internalcfg.PlansConfig{Plans: map[string]internalcfg.PlanConfig{

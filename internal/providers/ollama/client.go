@@ -3,6 +3,7 @@ package ollama
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -432,6 +433,8 @@ func (p *Provider) Embed(ctx context.Context, req gw.EmbeddingsRequest) (gw.Embe
 	}
 
 	var ollamaResp struct {
+		Model     string    `json:"model"`
+		Prompt    *int      `json:"prompt_eval_count"`
 		Embedding []float64 `json:"embedding"`
 	}
 
@@ -443,7 +446,7 @@ func (p *Provider) Embed(ctx context.Context, req gw.EmbeddingsRequest) (gw.Embe
 	if err != nil {
 		return gw.EmbeddingsResponse{}, err
 	}
-	return gw.EmbeddingsResponse{Embedding: vec}, nil
+	return gw.EmbeddingsResponse{Embedding: vec, Model: cmp.Or(ollamaResp.Model, req.Model), Usage: gw.EmbeddingUsage(ollamaResp.Prompt)}, nil
 }
 
 // SupportsModel checks if a model is supported

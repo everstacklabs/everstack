@@ -164,11 +164,6 @@ func (h *BatchAnalyticsHandler) Handle(ctx context.Context, q query.Query) (inte
 			toInt64(max(Duration)) as max_latency_ns,
 			toInt64(min(Duration)) as min_latency_ns,
 			
-			-- Token and cost statistics
-			sum(toInt64OrZero(SpanAttributes['llm.usage.prompt_tokens'])) as total_input_tokens,
-			sum(toInt64OrZero(SpanAttributes['llm.usage.completion_tokens'])) as total_output_tokens,
-			sum(greatest(toFloat64OrZero(SpanAttributes['cost.estimated_usd']), toFloat64OrZero(SpanAttributes['llm.cost.total']))) as total_cost,
-			sum(toFloat64OrZero(SpanAttributes['cost.savings_usd'])) as total_savings,
 			sum(toFloat64OrZero(SpanAttributes['carbon.saved_grams'])) as total_carbon_saved,
 			
 			-- Observation type breakdown
@@ -215,10 +210,6 @@ func (h *BatchAnalyticsHandler) Handle(ctx context.Context, q query.Query) (inte
 			&result.AvgLatencyNs,
 			&result.MaxLatencyNs,
 			&result.MinLatencyNs,
-			&result.TotalInputTokens,
-			&result.TotalOutputTokens,
-			&result.TotalCost,
-			&result.TotalSavings,
 			&result.TotalCarbonSaved,
 			&obsTypeCounts,
 			&obsTypeDurations,
@@ -267,6 +258,20 @@ func (h *BatchAnalyticsHandler) Handle(ctx context.Context, q query.Query) (inte
 		return nil, fmt.Errorf("error iterating trace analytics: %w", err)
 	}
 
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	usage := make([]query.TraceReadModel, len(results))
+	for i, r := range results {
+		usage[i].TraceID = r.TraceID
+	}
+	if err := traceshandler.LoadTraceUsage(ctx, h.conn, usage, tenantID, analyticsQuery.FromTime, analyticsQuery.ToTime); err != nil {
+		return nil, err
+	}
+	for i, u := range usage {
+		results[i].TotalInputTokens, results[i].TotalOutputTokens, results[i].TotalCost = u.InputTokens, u.OutputTokens, u.TotalCost
+		results[i].TotalSavings = u.TotalSavings
+	}
 	return results, nil
 }
 

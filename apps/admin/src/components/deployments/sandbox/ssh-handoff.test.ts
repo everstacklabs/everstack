@@ -31,6 +31,15 @@ function fragmentOf(url: string): string {
 
 describe('SSH handoff URL', () => {
   it('round-trips through the page parser', () => {
+    const url = buildSSHHandoffURL('https://acme.everstack.ai', '/', {
+      user: 'soft-lynx',
+      host: 'ssh.eu-gra-1.evs.run',
+      port: 22,
+      token: TOKEN,
+      name: 'my sandbox',
+      expiresAt: '2026-12-07T10:00:00Z',
+    })
+    expect(url.startsWith('https://acme.everstack.ai/ssh-connect.html#')).toBe(true)
     expect(page.parseHandoff(fragmentOf(url))).toEqual({
       user: 'soft-lynx',
       host: 'ssh.eu-gra-1.evs.run',
@@ -42,6 +51,9 @@ describe('SSH handoff URL', () => {
   })
 
   it('keeps the token out of the path and query', () => {
+    const url = new URL(
+      buildSSHHandoffURL('https://acme.everstack.ai', '/console/', { user: 'u', host: 'h.example', port: 2222, token: TOKEN }),
+    )
     expect(url.pathname).toBe('/console/ssh-connect.html')
     expect(url.search).toBe('')
     expect(url.hash).toContain(TOKEN)
@@ -122,6 +134,7 @@ describe('sshQRTarget', () => {
   const handoff = { user: 'soft-lynx', host: 'ssh.eu-gra-1.evs.run', port: 22, token: TOKEN }
 
   it('links the handoff page when the console is reachable', () => {
+    const target = sshQRTarget('https://acme.everstack.ai', '/', handoff)
     expect(target.kind).toBe('page')
   })
 
@@ -130,6 +143,7 @@ describe('sshQRTarget', () => {
   })
 
   it('offers nothing when SSH itself is on localhost', () => {
+    expect(sshQRTarget('https://acme.everstack.ai', '/', { ...handoff, host: '127.0.0.1', port: 2223 })).toEqual({ kind: 'unavailable' })
   })
 })
 

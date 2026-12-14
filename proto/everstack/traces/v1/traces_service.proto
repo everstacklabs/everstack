@@ -702,6 +702,9 @@ message RichTrace {
   double total_cost = 10;    // in USD
   repeated RichObservation observations = 11;
   optional string thread_id = 12;
+  // A non-zero unpriced count makes total_cost a known subtotal.
+  uint32 priced_span_count = 13;
+  uint32 unpriced_span_count = 14;
 }
 
 message RichObservation {

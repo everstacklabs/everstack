@@ -23,6 +23,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/enterprise"
+	"github.com/everstacklabs/everstack/internal/inferenceusage"
 	"github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
@@ -37,7 +38,6 @@ import (
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 	"github.com/everstacklabs/everstack/internal/telemetry/autoscorer"
-	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
 	"github.com/everstacklabs/everstack/internal/trooper"
 	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -1937,7 +1937,7 @@ func (s *Server) RunTurn(ctx context.Context, req *connect.Request[agentspb.RunT
 	}
 
 	// Check max turns (0 = unlimited)
-	nextTurnNumber := int32(len(swt.Turns)) + 1
+	nextTurnNumber := swt.LastTurnNumber() + 1
 	if agent.MaxTurns > 0 && nextTurnNumber > agent.MaxTurns {
 		// Auto-complete the session when max turns are reached
 		completeCmd := agentscmd.NewCompleteSessionCommand(tenantID, swt.Session.ID, contextkeys.GetUserID(ctx), "")
@@ -2039,10 +2039,8 @@ func (s *Server) RunTurn(ctx context.Context, req *connect.Request[agentspb.RunT
 		toolCallCount = len(toolCallsArr)
 	}
 
-	// ExpectedTurnCount is the current session turn_count before this turn.
-	// Used for optimistic concurrency: the projection will only update metrics
-	// if the session's turn_count still matches, preventing double-increments
-	// from concurrent RunTurn calls.
+	// Legacy event consumers still read this field. The projection
+	// reconciles from stored turns independently of arrival order.
 	expectedTurnCount := swt.Session.TurnCount
 
 	completeTurnCmd := agentscmd.NewCompleteTurnCommand(
@@ -2059,26 +2057,19 @@ func (s *Server) RunTurn(ctx context.Context, req *connect.Request[agentspb.RunT
 		result.Error,
 		sessionStatus,
 	)
+	completeTurnCmd.TenantID = swt.Session.TenantID
+	completeTurnCmd.ModelCalls = result.ModelCalls
 	completeTurnCmd.CacheReadInputTokens = result.CacheReadTokens
 	completeTurnCmd.CacheWriteInputTokens = result.CacheWriteTokens
 
-	if err := sys.CommandBus.Dispatch(ctx, completeTurnCmd); err != nil {
+	// A completed provider call remains usage even if persistence fails
+	// or the client cancels while we are saving its result.
+	s.reportRunUsage(result.ModelCalls)
+	saveCtx, saveCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer saveCancel()
+	if err := sys.CommandBus.Dispatch(saveCtx, completeTurnCmd); err != nil {
 		telemetry.RecordError(span, err)
 		return nil, connect.NewError(connect.CodeInternal, err)
-	}
-
-	if result.TotalTokens > 0 {
-		provider := s.getProviderForModel(ctx, agent.Model)
-		costDetails := metrics.CalculateCostWithCacheTokens(
-			provider,
-			agent.Model,
-			int(result.PromptTokens),
-			int(result.CompletionTokens),
-			int(result.CacheReadTokens),
-			int(result.CacheWriteTokens),
-		)
-		if err := s.recordUsageMetrics(int64(result.PromptTokens), int64(result.CompletionTokens), costDetails.EstimatedUSD, 0, false); err != nil {
-		}
 	}
 
 	// Build turn proto
@@ -2099,7 +2090,9 @@ func (s *Server) RunTurn(ctx context.Context, req *connect.Request[agentspb.RunT
 
 	return connect.NewResponse(&agentspb.RunTurnResponse{
 		Turn: &agentspb.AgentSessionTurn{
-			Id:               completeTurnCmd.ID,
+			Id:                   completeTurnCmd.ID,
+			Inference:            inferenceusage.Receipt(result.ModelCalls),
+			CacheReadInputTokens: result.CacheReadTokens, CacheWriteInputTokens: result.CacheWriteTokens,
 			SessionId:        swt.Session.ID,
 			TurnNumber:       nextTurnNumber,
 			Status:           turnStatus,
@@ -2450,7 +2443,7 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 
 	// Check session-level max turns BEFORE auto-wake to avoid waking a sandbox
 	// only to immediately reject the turn.
-	nextStreamTurnNumber := int32(len(swt.Turns)) + 1
+	nextStreamTurnNumber := swt.LastTurnNumber() + 1
 	if agent.MaxTurns > 0 && nextStreamTurnNumber > agent.MaxTurns {
 		completeCmd := agentscmd.NewCompleteSessionCommand(tenantID, swt.Session.ID, "", "")
 		_ = sys.CommandBus.Dispatch(ctx, completeCmd)
@@ -3319,9 +3312,10 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 	}
 
 	config := agentrt.SessionRunnerConfig{
+		OnRunUsage: s.reportRunUsage,
 		LoopConfig: loopConfig,
 		InitialState: &agentrt.LoopState{
-			TurnNumber:         int32(len(swt.Turns)), // so loop's TurnNumber++ gives the correct next turn
+			TurnNumber:         swt.LastTurnNumber(), // so loop's TurnNumber++ gives the correct next turn
 			Messages:           messages,
 			PriorSessionTokens: int(swt.Session.TotalTokens),
 		},
@@ -3586,19 +3580,6 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 			}
 			// Stop streaming when session ends
 			if event.Type == agentrt.EventSessionEnd || event.Type == agentrt.EventSessionError {
-				if event.Usage != nil && event.Usage.TotalTokens > 0 {
-					provider := s.getProviderForModel(ctx, agent.Model)
-					costDetails := metrics.CalculateCostWithCacheTokens(
-						provider,
-						agent.Model,
-						event.Usage.PromptTokens,
-						event.Usage.CompletionTokens,
-						event.Usage.CacheReadTokens,
-						event.Usage.CacheWriteTokens,
-					)
-					if err := s.recordUsageMetrics(int64(event.Usage.PromptTokens), int64(event.Usage.CompletionTokens), costDetails.EstimatedUSD, 0, false); err != nil {
-					}
-				}
 				logger.WithFields("session_id", swt.Session.ID, "events_sent", eventCount, "reason", string(event.Type)).
 					Info("agents: streaming loop ended")
 				telemetry.AddSpanEvent(span, attrs.EventRequestComplete,
@@ -3629,21 +3610,6 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 						logger.WithFields("session_id", swt.Session.ID, "event_type", string(event.Type), "error", err.Error()).
 							Warn("agents: failed to send drained event")
 						telemetry.RecordError(span, err)
-					}
-					// Record usage on session end/error during drain
-					if (event.Type == agentrt.EventSessionEnd || event.Type == agentrt.EventSessionError) &&
-						event.Usage != nil && event.Usage.TotalTokens > 0 {
-						provider := s.getProviderForModel(ctx, agent.Model)
-						costDetails := metrics.CalculateCostWithCacheTokens(
-							provider,
-							agent.Model,
-							event.Usage.PromptTokens,
-							event.Usage.CompletionTokens,
-							event.Usage.CacheReadTokens,
-							event.Usage.CacheWriteTokens,
-						)
-						if err := s.recordUsageMetrics(int64(event.Usage.PromptTokens), int64(event.Usage.CompletionTokens), costDetails.EstimatedUSD, 0, false); err != nil {
-						}
 					}
 				default:
 					logger.WithFields("session_id", swt.Session.ID, "events_sent", eventCount, "drained", drainCount, "reason", "runner_done").
@@ -3921,6 +3887,18 @@ func runtimeEventToProto(e *agentrt.Event) *agentspb.AgentEvent {
 		proto.TotalTokens = int32(e.Usage.TotalTokens)
 		proto.CacheReadTokens = int32(e.Usage.CacheReadTokens)
 		proto.CacheWriteTokens = int32(e.Usage.CacheWriteTokens)
+	}
+
+	if e.Type == agentrt.EventTurnEnd && e.Usage != nil {
+		text, _ := e.Data["assistant_text"].(string)
+		tools, _ := e.Data["tool_calls_json"].(string)
+		proto.Turn = &agentspb.AgentSessionTurn{
+			SessionId: e.SessionID, TurnNumber: e.TurnNumber, Status: agentspb.TurnStatus_TURN_STATUS_COMPLETED,
+			AssistantOutput: text, ToolCalls: tools,
+			PromptTokens: proto.PromptTokens, CompletionTokens: proto.CompletionTokens, TotalTokens: proto.TotalTokens,
+			CacheReadInputTokens: proto.CacheReadTokens, CacheWriteInputTokens: proto.CacheWriteTokens,
+			Inference: inferenceusage.Receipt(e.ModelCalls),
+		}
 	}
 
 	// Populate spawn-specific fields in the proto Data
@@ -4432,6 +4410,7 @@ func sessionReadModelToProto(rm *agentsquery.AgentSessionReadModel) *agentspb.Ag
 
 func turnReadModelToProto(rm *agentsquery.AgentSessionTurnReadModel) *agentspb.AgentSessionTurn {
 	turn := &agentspb.AgentSessionTurn{
+		Inference:             inferenceusage.StoredReceipt(rm.ModelCalls),
 		Id:                    rm.ID,
 		SessionId:             rm.SessionID,
 		TurnNumber:            rm.TurnNumber,
@@ -4581,7 +4560,8 @@ func (s *Server) GetSandboxOverview(ctx context.Context, req *connect.Request[ag
 	if s.sandboxMgr == nil {
 		return connect.NewResponse(&agentspb.GetSandboxOverviewResponse{
 			Overview: &agentspb.SandboxOverview{
-				Healthy: false,
+				Healthy:            false,
+				ComputeUnavailable: true,
 			},
 		}), nil
 	}
@@ -4606,13 +4586,14 @@ func (s *Server) GetSandboxOverview(ctx context.Context, req *connect.Request[ag
 	healthCancel()
 
 	overview := &agentspb.SandboxOverview{
-		TotalInstances:   int32(len(instances)),
-		RunningInstances: int32(running),
-		MaxSandboxes:     int32(s.sandboxMgr.ConcurrentSandboxLimit(tenantID)),
-		Backend:          publicBackendLabel(s.sandboxMgr.BackendName()),
-		MaxCpu:           config.MaxCPU,
-		MaxMemoryMb:      config.MaxMemoryMB,
-		Healthy:          healthy,
+		ComputeUnavailable: true,
+		TotalInstances:     int32(len(instances)),
+		RunningInstances:   int32(running),
+		MaxSandboxes:       int32(s.sandboxMgr.ConcurrentSandboxLimit(tenantID)),
+		Backend:            publicBackendLabel(s.sandboxMgr.BackendName()),
+		MaxCpu:             config.MaxCPU,
+		MaxMemoryMb:        config.MaxMemoryMB,
+		Healthy:            healthy,
 	}
 
 	// Aggregate resource stats across all running instances.
@@ -4656,12 +4637,20 @@ func (s *Server) GetSandboxOverview(ctx context.Context, req *connect.Request[ag
 		}
 		statsCancel()
 
+		// Cost and active allocation must refer to the same ledger snapshot.
+		// Keep the capacity and health response available if billing is down.
 		billingCtx, billingCancel := context.WithTimeout(ctx, 2*time.Second)
+		compute, err := s.sandboxMgr.TenantComputeSnapshot(billingCtx, s.db, []string{tenantID}, time.Now())
 		billingCancel()
-
-		liveCost, liveSecs := s.sandboxMgr.LiveAccruedCost(ctx, tenantID)
-		overview.ActiveCostUsd = liveCost
-		overview.ActiveComputeSeconds = liveSecs
+		if err != nil {
+			logger.WithError(err).Warn("sandbox-billing: compute snapshot unavailable")
+		} else {
+			overview.LifetimeCostUsd = compute.TotalUSD
+			overview.LifetimeComputeSeconds = compute.Seconds
+			overview.ActiveCostUsd = compute.ActiveUSD
+			overview.ActiveComputeSeconds = compute.ActiveSeconds
+			overview.ComputeUnavailable = false
+		}
 	}
 
 	return connect.NewResponse(&agentspb.GetSandboxOverviewResponse{
@@ -4800,12 +4789,14 @@ func (s *Server) ListSandboxInstances(ctx context.Context, req *connect.Request[
 					}
 					pb := sandboxInstanceReadModelToProto(rm)
 					if rm.BillingStartedAt.Valid {
+						pb.CurrentComputeUnavailable = true
 						var cfg sandbox.InstanceConfig
 						if err := json.Unmarshal(rm.Config, &cfg); err == nil {
 							periodEnd := time.Now()
 							if rm.BillingEndedAt.Valid {
 								periodEnd = rm.BillingEndedAt.Time
 							}
+							s.populateSandboxBillingSnapshot(ctx, pb, cfg, rm.TenantID, rm.BillingStartedAt.Time, periodEnd, rm.BillingTerms)
 						}
 					}
 					protoInstances = append(protoInstances, pb)
@@ -4857,12 +4848,14 @@ func (s *Server) sandboxLifecycleDetail(ctx context.Context, row *sandboxlc.Row,
 		}
 	}
 	if row.BillingStartedAt.Valid {
+		pb.CurrentComputeUnavailable = true
 		var cfg sandbox.InstanceConfig
 		if err := json.Unmarshal(row.Config, &cfg); err == nil {
 			periodEnd := now
 			if row.BillingEndedAt.Valid {
 				periodEnd = row.BillingEndedAt.Time
 			}
+			s.populateSandboxBillingSnapshot(ctx, pb, cfg, row.TenantID, row.BillingStartedAt.Time, periodEnd, row.BillingTerms)
 		}
 	}
 	return pb
@@ -5012,6 +5005,7 @@ func (s *Server) GetSandboxInstance(ctx context.Context, req *connect.Request[ag
 			pb.Persistent, pb.KeepWarm, pb.AgentId = detail.Persistent, detail.KeepWarm, detail.AgentId
 			pb.BillingStartedAt, pb.BillingEndedAt = detail.BillingStartedAt, detail.BillingEndedAt
 			pb.CurrentComputeCostUsd, pb.CurrentComputeSeconds = detail.CurrentComputeCostUsd, detail.CurrentComputeSeconds
+			pb.CurrentComputeUnavailable = detail.CurrentComputeUnavailable
 		}
 	}
 	if !fromRepo {
@@ -6016,6 +6010,7 @@ func (s *Server) populateInstanceBillingSnapshot(ctx context.Context, pb *agents
 	if periodEnd.IsZero() {
 		periodEnd = time.Now()
 	}
+	s.populateSandboxBillingSnapshot(ctx, pb, inst.Config, inst.Config.TenantID, inst.BillingStartedAt, periodEnd, inst.OpeningRates())
 }
 
 func (s *Server) populateSandboxBillingSnapshot(
@@ -6024,12 +6019,14 @@ func (s *Server) populateSandboxBillingSnapshot(
 	cfg sandbox.InstanceConfig,
 	tenantID string,
 	startedAt, now time.Time,
+	terms []byte,
 ) {
-	if pb == nil || s.sandboxMgr == nil || startedAt.IsZero() {
+	if pb == nil || startedAt.IsZero() {
 		return
 	}
 	pb.BillingStartedAt = timestamppb.New(startedAt)
-	cost, seconds := s.sandboxMgr.AccruedCostForWindow(ctx, tenantID, cfg, startedAt, now)
+	cost, seconds, err := s.sandboxMgr.AccruedCostForWindow(ctx, tenantID, cfg, startedAt, now, terms)
+	pb.CurrentComputeUnavailable = err != nil
 	pb.CurrentComputeSeconds = seconds
 	pb.CurrentComputeCostUsd = cost
 }
