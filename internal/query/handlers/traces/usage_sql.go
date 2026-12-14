@@ -2,6 +2,15 @@ package traces
 
 import "fmt"
 
+// A partial amount is a lower bound. Retain the missing-price flag beside
+// this value in both dashboard rollups and the alert window.
+func storedPriceOrSubtotalSQL() string {
+	return fmt.Sprintf(`coalesce(%s,
+		arrayFirstOrNull(v -> isFinite(v) AND v>0 AND SpanAttributes['cost.unpriced']='true',
+			[toFloat64OrNull(trimBoth(SpanAttributes['cost.known_subtotal_usd']))]))`,
+		nullablePriceSQL("SpanAttributes", costAttrs))
+}
+
 // Store each wide extraction expression only once, in the inner SELECT. The
 // ClickHouse analyzer inlines WITH aliases and would otherwise duplicate the
 // entire attribute lookup on every reference to calls or parents.
@@ -12,12 +21,10 @@ func usageRecordsSQL() string {
 	// counters, and explicit missing prices from an absence of any evidence.
 	return fmt.Sprintf(`groupArray(if(SpanName = 'gateway.response.process',
 		tuple(SpanId,ParentSpanId,NULL,tuple(0,0,0,0,0,0),0,0),
-		tuple(SpanId,ParentSpanId,coalesce(%s,
-			arrayFirstOrNull(v -> isFinite(v) AND v>0 AND SpanAttributes['cost.unpriced']='true',
-				[toFloat64OrNull(trimBoth(SpanAttributes['cost.known_subtotal_usd']))])),
+		tuple(SpanId,ParentSpanId,%s,
 			%s, %s OR startsWith(lower(SpanName),'agent.turn.') OR %s!='',
 			SpanAttributes['cost.unpriced']='true'))) AS raw_usage`,
-		nullablePriceSQL("SpanAttributes", costAttrs), tokenUsageSQL(nil, nil, nil), isGenerationSpanSQL, modelSQL())
+		storedPriceOrSubtotalSQL(), tokenUsageSQL(nil, nil, nil), isGenerationSpanSQL, modelSQL())
 }
 
 // usageRollupSQL supplies the stored-price counterpart of modelusage.Attribute

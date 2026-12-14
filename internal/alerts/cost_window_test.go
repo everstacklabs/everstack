@@ -198,3 +198,92 @@ func TestCacheAndTokenAlertsFollowCallsClickHouse(t *testing.T) {
 		t.Errorf("live savings got %g, %.100v want 2.06", got, err)
 	}
 }
+
+func TestAlertReplayKeepsTheSelectedMeasurementAndItsLabelsTogether(t *testing.T) {
+	conn := tracestest.Open(t)
+	ctx := t.Context()
+	end := time.Now().UTC().Truncate(time.Second)
+	b, err := conn.PrepareBatch(ctx, `INSERT INTO otel_traces
+		(Timestamp,TraceId,SpanId,SpanName,ResourceAttributes,SpanAttributes)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := func(timeAgo time.Duration, tenant, id, label string, a map[string]string) {
+		t.Helper()
+		a["tenant.id"], a["gen_ai.response.model"], a["provider"] = tenant, label, label
+		if err := b.Append(end.Add(-timeAgo), tenant, id, "provider.chat",
+			map[string]string{"deployment.environment": label}, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A delayed, incomplete copy of one span must not create a second label
+	// for the original measurement or replace a complete measurement.
+	add(2*time.Second, "replay", "one", "served", map[string]string{
+		"cost_usd": ".05", "llm.tokens.input": "8", "llm.tokens.output": "2", "cost.savings_usd": ".04",
+	})
+	add(time.Second, "replay", "one", "stale", map[string]string{
+		"cost.unpriced": "true", "cost.known_subtotal_usd": ".03", "llm.tokens.total": "10",
+		"cost.savings_usd": ".01", "cost.unpriced_cached_calls": "1",
+	})
+	// Only nonempty IDs establish a replay. Two anonymous calls stay distinct.
+	for _, cost := range []string{".02", ".04"} {
+		add(time.Second, "anonymous", "", "model", map[string]string{"cost_usd": cost, "llm.tokens.input": "3"})
+	}
+	add(time.Second, "partial", "one", "model", map[string]string{
+		"cost.unpriced": "true", "cost.known_subtotal_usd": ".03",
+	})
+	if err := b.Send(); err != nil {
+		t.Fatal(err)
+	}
+	e := NewEvaluator(nil, conn, nil)
+	check := func(tenant, metric, filter string, want float64) {
+		t.Helper()
+		r := &AlertRuleRecord{TenantID: tenant, Metric: metric, DurationSeconds: 300, Operator: ">", Threshold: 1, Filters: []byte(filter)}
+		got, err := e.queryUsageAt(ctx, r, end)
+		if err != nil || math.Abs(got-want) > 1e-9 {
+			t.Errorf("%s %s %s = %g, %v, want %g", tenant, metric, filter, got, err, want)
+		}
+	}
+	for metric, want := range map[string]float64{"total_cost": .05, "cost_savings": .04, "total_tokens": 10} {
+		check("replay", metric, `{"model":"served","provider":"served","environment":"served"}`, want)
+		check("replay", metric, `{"model":"stale"}`, 0)
+	}
+	check("anonymous", "total_cost", "", .06)
+	check("anonymous", "total_tokens", "", 6)
+	// A lower bound can prove a breach, but never that the cost is low.
+	r := &AlertRuleRecord{TenantID: "partial", Metric: "total_cost", DurationSeconds: 300, Operator: ">", Threshold: .02}
+	if got, err := e.queryUsageAt(ctx, r, end); err != nil || math.Abs(got-.03) > 1e-9 {
+		t.Errorf("known subtotal = %g, %v, want .03", got, err)
+	}
+	r.Threshold = 1
+	if _, err := e.queryUsageAt(ctx, r, end); !errors.Is(err, errNoData) {
+		t.Errorf("partial subtotal must not clear an alert, got %v", err)
+	}
+}
+
+func TestCostAlertCountsDeepCallsAcrossClickHouseBlocks(t *testing.T) {
+	conn := tracestest.Open(t)
+	ctx := t.Context()
+	end := time.Now().UTC().Truncate(time.Second)
+	// Ten thousand traces, each with an imported model span that mirrors
+	// its provider's cost through eight unpriced intermediate spans.
+	if err := conn.Exec(ctx, `INSERT INTO otel_traces
+		(Timestamp,TraceId,SpanId,ParentSpanId,SpanName,SpanAttributes)
+		SELECT fromUnixTimestamp64Nano(?), toString(intDiv(number,10)), toString(number),
+			if(number%10=0,'',toString(number-1)),
+			multiIf(number%10=0,'gen_ai.chat',number%10=9,'provider.p.chat','router'),
+			if(number%10 IN (0,9),
+				map('tenant.id','deep','gen_ai.response.model','served','cost_usd','0.0032','llm.tokens.input','40'),
+				map('tenant.id','deep'))
+		FROM numbers(100000)`, end.Add(-time.Second).UnixNano()); err != nil {
+		t.Fatal(err)
+	}
+	e := NewEvaluator(nil, conn, nil)
+	for filter, want := range map[string]float64{"": 32, `{"model":"served"}`: 32, `{"model":"other"}`: 0} {
+		r := &AlertRuleRecord{TenantID: "deep", Metric: "total_cost", DurationSeconds: 300, Filters: []byte(filter)}
+		got, err := e.queryUsageAt(ctx, r, end)
+		if err != nil || math.Abs(got-want) > 1e-8 {
+			t.Errorf("filter %q got %g, %v, want %g", filter, got, err, want)
+		}
+	}
+}
