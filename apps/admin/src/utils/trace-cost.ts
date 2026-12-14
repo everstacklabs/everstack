@@ -1,5 +1,6 @@
 import type { Span, SpanTreeNode } from '@everstack/proto/everstack/traces/v1/traces_pb'
 import { getAttr } from './traces-common'
+import { getSpanModelName } from './extract-provider-name'
 import { getSpanPrice, getSpanTokens, isGenerationSpan } from './span-metrics'
 
 // Spans carry the same measurement at several levels (turn, gateway and
@@ -20,6 +21,11 @@ function contributions(spans: Span[], measured: (span: Span) => boolean): Span[]
         }
     }
     const candidates = [...byId.values(), ...anonymous].filter(contributes)
+    const parents = ancestors(candidates, byId)
+    return candidates.filter((span) => !parents.has(span))
+}
+
+function ancestors(candidates: Span[], byId: Map<string, Span>) {
     const parents = new Set<Span>()
     for (const span of candidates) {
         let parent = byId.get(span.parentSpanId)
@@ -28,22 +34,36 @@ function contributions(spans: Span[], measured: (span: Span) => boolean): Span[]
             parent = byId.get(parent.parentSpanId)
         }
     }
-    return candidates.filter((span) => !parents.has(span))
+    return parents
 }
 
 export function traceTokenSpans(spans: Span[]): Span[] {
     return contributions(spans, (span) => {
         if (getAttr(span, 'usage.included') === 'false') return false
         const tokens = getSpanTokens(span)
-        return tokens.total > 0 || tokens.invalid === true || getAttr(span, 'cost.unpriced') === 'true'
+        return tokens.total > 0 || tokens.invalid === true
     })
 }
 
+function partial(span: Span) {
+    return String(getAttr(span, 'cost.unpriced')) === 'true'
+}
+
+// An incomplete aggregate retains its known subtotal when all its priced
+// child spans are absent. It must never price the remaining calls.
+function knownAmount(span: Span) {
+    const price = getSpanPrice(span)
+    if (price || !partial(span)) return price
+    const source = 'cost.known_subtotal_usd'
+    const cost = Number(getAttr(span, source))
+    return Number.isFinite(cost) && cost > 0 ? { cost, source } : undefined
+}
+
 export function traceCostJson(spans: Span[]) {
-    const priced = contributions(spans, (s) => getAttr(s, 'cost.included') !== 'false' && getSpanPrice(s) !== undefined)
+    const priced = contributions(spans, (s) => getAttr(s, 'cost.included') !== 'false' && knownAmount(s) !== undefined)
     const rows = priced
         .map((span) => {
-            const price = getSpanPrice(span)!
+            const price = knownAmount(span)!
             return {
                 spanId: span.spanId,
                 name: span.spanName,
@@ -57,20 +77,27 @@ export function traceCostJson(spans: Span[]) {
         })
         .sort((a, b) => b.cost - a.cost)
     const byId = new Map(spans.filter((s) => s.spanId).map((s) => [s.spanId, s]))
-    const covered = new Set(priced.filter((s) => s.spanId).map((span) => span.spanId))
+    const parents = ancestors(priced, byId)
+    const tokenSpans = new Set(traceTokenSpans(spans))
+    const amounts = new Set(priced.filter((s) => s.spanId).map((s) => s.spanId))
+    const missing = contributions(spans, (s) => {
+        if (getAttr(s, 'cost.unpriced_included') === 'false') return false
+        if (partial(s)) return true
+        // A sampled-out provider can have tokens only on its parent, or a
+        // replay can carry the price on a second copy of the same span.
+        if (!tokenSpans.has(s) || parents.has(s) || amounts.has(s.spanId) || getSpanPrice(s)) return false
+        return isGenerationSpan(s) || s.spanName.startsWith('agent.turn.') || Boolean(getSpanModelName(s))
+    })
+    const covered = new Set(priced.filter((s) => s.spanId && !partial(s)).map((s) => s.spanId))
     const unpricedSpanIds: string[] = []
-    for (const call of traceTokenSpans(spans)) {
-        if (getSpanPrice(call)) continue
-        if (!isGenerationSpan(call) && !call.spanName.startsWith('agent.turn.') && !getAttr(call, 'cost.unpriced'))
-            continue
-        // A sampled-out price may be present only on this call's wrapper.
-        let cursor: Span | undefined = call
+    for (const call of missing) {
+        let parent = byId.get(call.parentSpanId)
         const seen = new Set<Span>()
-        while (cursor && !covered.has(cursor.spanId) && !seen.has(cursor)) {
-            seen.add(cursor)
-            cursor = byId.get(cursor.parentSpanId)
+        while (parent && !covered.has(parent.spanId) && !seen.has(parent)) {
+            seen.add(parent)
+            parent = byId.get(parent.parentSpanId)
         }
-        if (!cursor || !covered.has(cursor.spanId)) unpricedSpanIds.push(call.spanId)
+        if (!parent || !covered.has(parent.spanId)) unpricedSpanIds.push(call.spanId)
     }
     return {
         totalCost: rows.reduce((sum, row) => sum + row.cost, 0),

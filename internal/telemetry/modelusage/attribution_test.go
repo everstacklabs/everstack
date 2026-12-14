@@ -50,6 +50,36 @@ func TestAttributePricesEachCall(t *testing.T) {
 	}
 }
 
+func TestPartialPriceIsNeverACompleteCallOrAnExtraCharge(t *testing.T) {
+	partial := func() Span {
+		return Span{"root", "", "agent.turn.1", map[string]string{"cost.known_subtotal_usd": ".03", "cost.unpriced": "true", "llm.tokens.input": "12"}}
+	}
+	known := func() Span { return Span{"one", "root", "provider.a", map[string]string{"cost_usd": ".03"}} }
+	missing := func() Span { return Span{"two", "root", "provider.b", map[string]string{"cost.unpriced": "true"}} }
+	for name, tc := range map[string]struct {
+		spans           []Span
+		priced, missing uint32
+		tokens          int64
+	}{
+		"marker with no token split":                    {[]Span{missing()}, 0, 1, 0},
+		"partial subtotal alone":                        {[]Span{partial()}, 1, 1, 12},
+		"partial subtotal with only the price child":    {[]Span{partial(), known()}, 1, 1, 12},
+		"partial subtotal with only the unpriced child": {[]Span{partial(), missing()}, 1, 1, 12},
+		"partial subtotal with both children":           {[]Span{partial(), missing(), known()}, 1, 1, 12},
+		"tokens on parent and price on child":           {[]Span{{"root", "", "gen_ai.chat", map[string]string{"llm.tokens.input": "12"}}, known()}, 1, 0, 12},
+		"unpriced child below complete wrapper":         {[]Span{{"root", "", "gateway.chat", map[string]string{"cost_usd": ".03"}}, missing()}, 1, 0, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for i := 0; i < 2; i++ {
+				got := Attribute(tc.spans)
+				if got.USD != float64(tc.priced)*.03 || got.Priced != tc.priced || got.Unpriced != tc.missing || got.Tokens != tc.tokens {
+					t.Fatalf("pass %d: %+v", i+1, got)
+				}
+			}
+		})
+	}
+}
+
 func TestMeasuredZeroAndUnavailableAreDifferent(t *testing.T) {
 	root := Span{"root", "", "gateway.chat", map[string]string{"cost.estimated_usd": "1"}}
 	zero := Span{"a", "root", "provider.x", map[string]string{"llm.tokens.input": "100", "cost_usd": "0"}}

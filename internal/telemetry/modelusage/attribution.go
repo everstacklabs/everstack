@@ -1,6 +1,7 @@
 package modelusage
 
 import (
+	"math"
 	"strconv"
 	"strings"
 
@@ -25,6 +26,8 @@ type reading struct {
 	usage                                   Measurement
 	cost                                    float64
 	priced                                  bool
+	source                                  string
+	missing, hasMissingChild                bool
 	duplicate, hasTokenChild, hasPriceChild bool
 }
 
@@ -61,7 +64,44 @@ func (r *reading) read(s Span) {
 		return
 	}
 	r.usage = Tokens(a)
-	r.cost, _, r.priced = Price(a)
+	r.readPrice()
+}
+
+// A turn can be the only surviving measurement after sampling. Retain its
+// known amount for the trace subtotal, without making that amount a price
+// for the entire call in Price, enrichment, alerts or downstream billing.
+func (r *reading) readPrice() {
+	r.cost, r.source, r.priced = Price(r.Attrs)
+	if !r.priced && r.Attrs["cost.unpriced"] == "true" {
+		const key = "cost.known_subtotal_usd"
+		v, err := strconv.ParseFloat(strings.TrimSpace(r.Attrs[key]), 64)
+		if err == nil && v > 0 && !math.IsInf(v, 0) {
+			r.cost, r.source, r.priced = v, key, true
+		}
+	}
+}
+
+func (r *reading) markPriceParents(byID map[string]*reading) {
+	if !r.priced {
+		return
+	}
+	for p := byID[r.Parent]; p != nil && p != r && !p.hasPriceChild; p = byID[p.Parent] {
+		p.hasPriceChild = true
+	}
+}
+
+func (r *reading) covered(byID map[string]*reading) bool {
+	// A discarded wrapper cannot price an unmeasured sibling. A partial
+	// subtotal cannot cover the missing calls that produced it either.
+	for p, n := byID[r.Parent], 0; p != nil && p != r && n < len(byID); p, n = byID[p.Parent], n+1 {
+		if p.hasPriceChild {
+			return false
+		}
+		if p.priced {
+			return p.Attrs["cost.unpriced"] != "true"
+		}
+	}
+	return false
 }
 
 // A replay can carry a price and its earlier copy the only token
@@ -81,6 +121,9 @@ func (r *reading) absorbReplay(other *reading) {
 	other.duplicate = true
 	if other.Attrs != nil {
 		other.Attrs["cost.included"], other.Attrs["usage.included"] = "false", "false"
+		if other.Attrs["cost.unpriced"] == "true" {
+			other.Attrs["cost.unpriced_included"] = "false"
+		}
 	}
 }
 
@@ -108,7 +151,11 @@ func attribute(spans []Span, calculate Calculator) Total {
 	// also terminate walks over cycles in malformed imported data.
 	for i := range rows {
 		r := &rows[i]
-		if r.duplicate || !r.usage.HasUsage {
+		if r.duplicate {
+			continue
+		}
+		r.markPriceParents(byID)
+		if !r.usage.HasUsage {
 			continue
 		}
 		for p := byID[r.Parent]; p != nil && p != r && !p.hasTokenChild; p = byID[p.Parent] {
@@ -120,15 +167,26 @@ func attribute(spans []Span, calculate Calculator) Total {
 		if r.duplicate {
 			continue
 		}
-		if !r.hasTokenChild && r.usage.HasUsage && !r.priced {
+		if !r.hasTokenChild && !r.hasPriceChild && r.usage.HasUsage && !r.priced {
 			Enrich(r.Attrs, "catalog.read", calculate)
-			r.cost, _, r.priced = Price(r.Attrs)
+			r.readPrice()
+			r.markPriceParents(byID)
 		}
-		if !r.priced {
+	}
+	// Missing-price evidence is independent of token evidence. A call can
+	// lack both a rate and a token split, while its wrapper still has usage.
+	for i := range rows {
+		r := &rows[i]
+		if r.duplicate || r.Name == "gateway.response.process" {
 			continue
 		}
-		for p := byID[r.Parent]; p != nil && p != r && !p.hasPriceChild; p = byID[p.Parent] {
-			p.hasPriceChild = true
+		r.missing = r.Attrs["cost.unpriced"] == "true" ||
+			(!r.priced && !r.hasPriceChild && !r.hasTokenChild && r.usage.HasUsage && r.modelCall())
+		if !r.missing {
+			continue
+		}
+		for p := byID[r.Parent]; p != nil && p != r && !p.hasMissingChild; p = byID[p.Parent] {
+			p.hasMissingChild = true
 		}
 	}
 	var total Total
@@ -144,9 +202,16 @@ func attribute(spans []Span, calculate Calculator) Total {
 				total.USD += r.cost
 				total.Priced++
 				if r.Attrs["cost.source"] == "" {
-					_, key, _ := Price(r.Attrs)
-					r.Attrs["cost.source"] = key
+					r.Attrs["cost.source"] = r.source
 				}
+			}
+		}
+		if r.missing {
+			included := !r.hasMissingChild && !r.covered(byID)
+			r.Attrs["cost.unpriced_included"] = strconv.FormatBool(included)
+			if included {
+				r.Attrs["cost.unpriced"] = "true"
+				total.Unpriced++
 			}
 		}
 		u := r.usage
@@ -164,27 +229,6 @@ func attribute(spans []Span, calculate Calculator) Total {
 			total.Tokens += int64(u.Total)
 			total.Cached += int64(u.CacheRead)
 			total.Reasoning += int64(u.Reasoning)
-		}
-		if r.priced || !r.modelCall() {
-			continue
-		}
-		// A wrapper may carry the only measurement for a sampled-out call.
-		covered := false
-		for p, n := byID[r.Parent], 0; p != nil && n < len(rows); p, n = byID[p.Parent], n+1 {
-			if p.hasPriceChild {
-				break
-			}
-			if p.priced {
-				covered = true
-				break
-			}
-			if p.hasTokenChild && !p.priced && p.Parent == r.ID {
-				break
-			}
-		}
-		if !covered {
-			r.Attrs["cost.unpriced"] = "true"
-			total.Unpriced++
 		}
 	}
 	return total

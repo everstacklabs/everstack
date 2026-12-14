@@ -59,6 +59,24 @@ it('keeps a known subtotal and identifies a missing price', () => {
     expect(text(spans)).toContain('1 unpriced')
     expect(text(spans)).toContain('Subtotal')
 })
+it('retains a partial turn once when either or both calls are sampled out', () => {
+    const turn = span('root', 'agent.turn.1')
+    turn.spanAttributes['cost.known_subtotal_usd'] = '0.05'
+    turn.spanAttributes['cost.unpriced'] = 'true'
+    const missing = span('b', 'provider.unknown', 'true', 'cost.unpriced')
+    for (const children of [[], [missing], [call], [call, missing]]) {
+        const spans = [turn, ...children]
+        expect(aggregateTraceMetrics(spans)).toMatchObject({
+            totalCost: 0.05, pricedSpans: 1, unpricedSpans: 1, totalTokens: 10,
+        })
+        expect(text(spans)).toContain('Subtotal')
+        expect(traceCostJson(spans).unpricedSpanIds).toEqual([children.includes(missing) ? 'b' : 'root'])
+    }
+    expect(aggregateTraceMetrics([span('root', 'gen_ai.chat'), call])).toMatchObject({
+        totalCost: 0.05, pricedSpans: 1, unpricedSpans: 0, totalTokens: 10,
+    })
+    expect(aggregateTraceMetrics([wrapper, missing])).toMatchObject({ unpricedSpans: 0 })
+})
 it('keeps a malformed generation unpriced without summing part of its counts', () => {
     const malformed = span('bad', 'provider.unknown')
     malformed.spanAttributes['llm.tokens.cache_read'] = '12'

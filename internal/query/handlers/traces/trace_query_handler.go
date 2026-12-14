@@ -799,7 +799,7 @@ func buildTraceTree(spans []query.SpanReadModel) *query.SpanTreeNode {
 	nodes := make([]*query.SpanTreeNode, 0, len(spans))
 	for _, span := range spans {
 		if previous := spanMap[span.SpanID]; previous != nil {
-			if span.SpanAttributes["cost.included"] == "true" || span.SpanAttributes["usage.included"] == "true" {
+			if span.SpanAttributes["cost.included"] == "true" || span.SpanAttributes["usage.included"] == "true" || span.SpanAttributes["cost.unpriced_included"] == "true" {
 				previous.Span = span
 			}
 			continue
