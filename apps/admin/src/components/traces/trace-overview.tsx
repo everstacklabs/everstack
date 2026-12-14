@@ -16,9 +16,9 @@ import {
   type SpanIOPayload,
 } from '@/utils/traces-common'
 import { formatTraceCost, traceCacheSavings, traceCostJson } from '@/utils/trace-cost'
-import { getSpanPrice, getSpanTokens, getSpanTtftMs } from '@/utils/span-metrics'
+import { getSpanCostDetails, getSpanTokens, getSpanTtftMs } from '@/utils/span-metrics'
 import { TONE_CLASS, kindStyle, traceKindStyle } from '@/utils/trace-kind-style'
-import { fmtCost, fmtDuration, fmtTokens } from './trace-grid'
+import { fmtDuration, fmtTokens } from './trace-grid'
 import { QUIET_ICON_BUTTON } from './saved-views'
 import { DETAIL_GUTTER, PANE_PAD } from './trace-detail-layout'
 import { MarkdownText, Segmented, UnderlineTabs } from './trace-detail-parts'
@@ -626,7 +626,7 @@ function getSpanStreamingMetrics(span: Span): Record<string, number> {
 
 function getSpanSummaryMetrics(span: Span): Record<string, unknown> {
   const tokens = getSpanTokens(span)
-  const costUsd = getSpanPrice(span)?.cost
+  const price = getSpanCostDetails(span)
   const summary: Record<string, unknown> = {
     'span.duration': span.duration,
   }
@@ -640,7 +640,10 @@ function getSpanSummaryMetrics(span: Span): Record<string, unknown> {
   if (tokens.cacheWrite1h > 0) summary['tokens.cache_write_1h'] = tokens.cacheWrite1h
   if (tokens.reasoning > 0) summary['tokens.reasoning'] = tokens.reasoning
   if (tokens.total > 0) summary['tokens.total'] = tokens.total
-  if (costUsd != null) summary['cost.total_usd'] = costUsd
+  if (price.cost != null) summary[price.partial ? 'cost.known_subtotal_usd' : 'cost.total_usd'] = price.cost
+  if (price.partial) summary['cost.unpriced'] = true
+  if (price.input != null) summary['cost.input_usd'] = price.input
+  if (price.output != null) summary['cost.output_usd'] = price.output
 
   return summary
 }
@@ -650,8 +653,8 @@ const SUMMARY_METRIC_PATTERNS = [
   /^gen_ai\.usage\./,
   /^llm\.token_count\./,
   /^(input|output|cache_read|cache_creation)_tokens$/,
-  /^llm\.cost\.total$/,
-  /^cost\.estimated_usd$/,
+  /^llm\.cost\.(total|input|output)$/,
+  /^cost\.((estimated|known_subtotal|input|output|actual)_usd|unpriced)$/,
   /^cost_usd$/,
 ] as const
 
@@ -1045,18 +1048,25 @@ function IOViewer({
 
 // --- Per-Span Cost Badge ---
 
+function spanCostLabels(span: Span) {
+  const { cost, partial, input, output } = getSpanCostDetails(span)
+  const amount = cost != null ? formatTraceCost(cost) : undefined
+  const split = [
+    input != null && `${formatTraceCost(input)} in`,
+    output != null && `${formatTraceCost(output)} out`,
+  ].filter(Boolean).join(' · ')
+  const subtotal = partial && amount != null
+  const value = amount ?? (partial ? 'Unpriced' : split ? 'Total unavailable' : undefined)
+  return { subtotal, value, split }
+}
+
 function SpanCostBadges({ span }: { span: Span }) {
-  const costInput = Number(getAttr(span, 'llm.cost.input') || 0)
-  const costOutput = Number(getAttr(span, 'llm.cost.output') || 0)
-  const costTotal = getSpanPrice(span)?.cost
-
-  if (costTotal == null && costInput === 0 && costOutput === 0) return null
-
+  const { subtotal, value, split } = spanCostLabels(span)
+  if (!value) return null
   return (
     <div className="flex items-center gap-1.5">
-      {costTotal != null && <Chip className="tabular-nums">{formatCost(costTotal)}</Chip>}
-      {costInput > 0 && <Chip className="tabular-nums">in {formatCost(costInput)}</Chip>}
-      {costOutput > 0 && <Chip className="tabular-nums">out {formatCost(costOutput)}</Chip>}
+      <Chip className="tabular-nums">{subtotal && 'Subtotal '}{value}</Chip>
+      {split && <Chip className="tabular-nums">{split}</Chip>}
     </div>
   )
 }
@@ -1307,7 +1317,7 @@ function TraceExecutionSummary({
               { label: 'Total tokens', value: fmtTokens(facts.totalTokens) },
               {
                 label: facts.unpricedSpans && facts.pricedSpans ? 'Cost subtotal' : 'Cost',
-                value: facts.pricedSpans ? formatTraceCost(facts.cost) : 'Unavailable',
+                value: facts.pricedSpans ? formatTraceCost(facts.cost) : facts.unpricedSpans ? 'Unpriced' : 'Unavailable',
               },
               {
                 label: 'Spans',
@@ -1979,6 +1989,9 @@ function formatMetricNumber(key: string, value: unknown): string | null {
   if (num == null) return null
 
   const lowerKey = key.toLowerCase()
+  if (lowerKey.endsWith('_calls') || lowerKey.endsWith('_count')) return METRIC_NUMBER_FORMATTER.format(num)
+  if (lowerKey === 'cache.savings') return formatTraceCost(num)
+  if (lowerKey.includes('token') && !lowerKey.includes('usd') && !lowerKey.includes('per_second')) return formatTokens(num)
   if (
     lowerKey.includes('cost') ||
     lowerKey.includes('price') ||
@@ -1993,10 +2006,6 @@ function formatMetricNumber(key: string, value: unknown): string | null {
     lowerKey.includes('throughput')
   ) {
     return `${METRIC_NUMBER_FORMATTER.format(num)} tok/s`
-  }
-
-  if (lowerKey.includes('token')) {
-    return formatTokens(num)
   }
 
   if (
@@ -2483,9 +2492,7 @@ function SpanDetailView({
 
   // ---- metrics card ----
   const tokens = getSpanTokens(span)
-  const cost = getSpanPrice(span)?.cost
-  const costIn = Number(getAttr(span, 'llm.cost.input') || 0)
-  const costOut = Number(getAttr(span, 'llm.cost.output') || 0)
+  const price = spanCostLabels(span)
   const ttft = getSpanTtftMs(span)
   const win = traceWindowFromSpans(allSpans)
   const ms = Number(span.duration) / 1_000_000
@@ -2554,17 +2561,13 @@ function SpanDetailView({
   if (tokens.reasoning > 0) cells.push({ label: 'Reasoning tokens', value: fmtTokens(tokens.reasoning) })
   const unsplit = tokens.total - tokens.input - tokens.output
   if (unsplit > 0 && unsplit < tokens.total) cells.push({ label: 'Unsplit tokens', value: fmtTokens(unsplit) })
-  if (cost != null || costIn > 0 || costOut > 0)
+  if (price.value)
     cells.push({
-      label: 'Cost',
+      label: price.subtotal ? 'Cost subtotal' : 'Cost',
       value: (
         <>
-          {formatTraceCost(cost ?? costIn + costOut)}
-          {(costIn > 0 || costOut > 0) && (
-            <Unit>
-              {fmtCost(costIn)} in · {fmtCost(costOut)} out
-            </Unit>
-          )}
+          {price.value}
+          {price.split && <Unit>{price.split}</Unit>}
         </>
       ),
     })

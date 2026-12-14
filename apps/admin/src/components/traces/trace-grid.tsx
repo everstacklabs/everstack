@@ -106,11 +106,6 @@ export function fmtTokens(n: number): string {
     return `${(n / 1_000_000).toFixed(1)}M`
 }
 
-export function fmtCost(v: number): string {
-    if (!v || v <= 0) return '-'
-    return formatTraceCost(v)
-}
-
 function fmtCustom(raw: string | undefined, valueType: string): string {
     if (raw === undefined || raw === '') return '-'
     if (valueType === 'number') {

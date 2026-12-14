@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import type { Span } from '@everstack/proto/everstack/traces/v1/traces_pb'
-import { getSpanTokens, getSpanPrice, getSpanCostUSD, getSpanTtftMs, isGenerationSpan } from './span-metrics'
+import { getSpanTokens, getSpanPrice, getSpanCostDetails, getSpanCostUSD, getSpanTtftMs, isGenerationSpan } from './span-metrics'
 
 // Minimal Span stub: the helpers only touch spanName + spanAttributes.
 function span(spanName: string, attrs: Record<string, unknown>): Span {
@@ -14,6 +14,24 @@ it('preserves supplied USD amounts and leaves other currencies out of a dollar s
   expect(amount({ 'llm.cost.total': '7', 'llm.cost.currency': 'INR' })).toBeUndefined()
   expect(amount({ 'llm.cost.total': '.1', 'llm.cost.currency': ' usd ' })).toBe(0.1)
   expect(amount({ 'llm.cost_details': '{"total":99,"currency":"CAD"}', cost_usd: '0.15' })).toBe(0.15)
+})
+
+it('shows measured components without inventing a price or an absent component', () => {
+  const read = (attrs: Record<string, string>) => getSpanCostDetails(span('provider', attrs))
+  expect(read({ 'cost.input_usd': '0.01' })).toEqual({ input: 0.01, partial: false })
+  expect(read({ 'llm.cost.output': '-1', 'llm.cost.input': 'oops' })).toEqual({ partial: false })
+  expect(read({ 'llm.cost.input': '1', 'llm.cost.currency': 'EUR' })).toEqual({ partial: false })
+  expect(read({ 'llm.cost_details': '{"input":0.1,"output":0.2,"total":0.3}' })).toMatchObject({
+    input: 0.1, output: 0.2, cost: 0.3, partial: false,
+  })
+  expect(read({ 'cost.input_usd': '0', 'cost.output_usd': '.01', 'cost.estimated_usd': '0.01' })).toMatchObject({
+    input: 0, output: 0.01, cost: 0.01, partial: false,
+  })
+  const free = read({ 'cost.actual_usd': '0', 'cost.input_usd': '0.05' })
+  expect(free.cost).toBe(0)
+  expect(free.input).toBeUndefined()
+  expect(read({ 'cost.unpriced': 'true', 'cost.known_subtotal_usd': '.05' })).toMatchObject({ cost: 0.05, partial: true })
+  expect(read({ 'cost.unpriced': 'true', 'cost.known_subtotal_usd': '0' })).toEqual({ partial: true })
 })
 
 it('keeps a measured zero and a missing legacy cost distinct', () => {

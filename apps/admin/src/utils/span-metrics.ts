@@ -182,6 +182,53 @@ function isUsd(raw: unknown) {
     return !currency || currency === 'USD'
 }
 
+// An incomplete aggregate may retain the only surviving subtotal. Never
+// use it as a price for the entire call or add it to a measured child.
+export function getKnownSpanAmount(span: Span) {
+    const price = getSpanPrice(span)
+    if (price || String(getAttr(span, 'cost.unpriced')) !== 'true') return price
+    const source = 'cost.known_subtotal_usd'
+    const cost = Number(getAttr(span, source))
+    return Number.isFinite(cost) && cost > 0 ? { cost, source } : undefined
+}
+
+function component(raw: unknown) {
+    if (typeof raw !== 'number' && (typeof raw !== 'string' || !raw.trim())) return undefined
+    const n = Number(raw)
+    return Number.isFinite(n) && n >= 0 ? n : undefined
+}
+
+/** A price split is supporting detail. It can be absent or omit other fees. */
+export function getSpanCostDetails(span: Span) {
+    const cost = getKnownSpanAmount(span)?.cost
+    const partial = String(getAttr(span, 'cost.unpriced')) === 'true'
+    const usd = isUsd(getAttr(span, 'llm.cost.currency'))
+    let input = usd ? component(getAttr(span, 'llm.cost.input')) : undefined
+    let output = usd ? component(getAttr(span, 'llm.cost.output')) : undefined
+    const legacy = getAttr(span, 'llm.cost_details')
+    if (usd && legacy && input == null && output == null) {
+        try {
+            const parts = JSON.parse(legacy)
+            if (isUsd(parts?.currency)) {
+                input = component(parts?.input)
+                output = component(parts?.output)
+            }
+        } catch {
+            // Malformed legacy data cannot override a measured USD split.
+        }
+    }
+    if (input == null && output == null) {
+        input = component(getAttr(span, 'cost.input_usd'))
+        output = component(getAttr(span, 'cost.output_usd'))
+    }
+    // Allow floating point addition (e.g. 0.1 + 0.2). A conflicting
+    // estimate cannot be the breakdown of a supplied lower amount.
+    if (cost != null && (input ?? 0) + (output ?? 0) > cost * (1 + 4 * Number.EPSILON)) {
+        input = output = undefined
+    }
+    return { cost, partial, input, output }
+}
+
 export function getSpanCostUSD(span: Span): number {
     return getSpanPrice(span)?.cost ?? 0
 }

@@ -1,7 +1,7 @@
 import type { Span, SpanTreeNode } from '@everstack/proto/everstack/traces/v1/traces_pb'
 import { getAttr } from './traces-common'
 import { getSpanModelName } from './extract-provider-name'
-import { getSpanPrice, getSpanTokens, isGenerationSpan } from './span-metrics'
+import { getKnownSpanAmount, getSpanPrice, getSpanTokens, isGenerationSpan } from './span-metrics'
 import { tracePrice } from './trace-price'
 
 // Spans carry the same measurement at several levels (turn, gateway and
@@ -67,21 +67,11 @@ function partial(span: Span) {
     return String(getAttr(span, 'cost.unpriced')) === 'true'
 }
 
-// An incomplete aggregate retains its known subtotal when all its priced
-// child spans are absent. It must never price the remaining calls.
-function knownAmount(span: Span) {
-    const price = getSpanPrice(span)
-    if (price || !partial(span)) return price
-    const source = 'cost.known_subtotal_usd'
-    const cost = Number(getAttr(span, source))
-    return Number.isFinite(cost) && cost > 0 ? { cost, source } : undefined
-}
-
 export function traceCostJson(spans: Span[]) {
-    const priced = contributions(spans, (s) => getAttr(s, 'cost.included') !== 'false' && knownAmount(s) !== undefined)
+    const priced = contributions(spans, (s) => getAttr(s, 'cost.included') !== 'false' && getKnownSpanAmount(s) !== undefined)
     const rows = priced
         .map((span) => {
-            const price = knownAmount(span)!
+            const price = getKnownSpanAmount(span)!
             return {
                 spanId: span.spanId,
                 name: span.spanName,
