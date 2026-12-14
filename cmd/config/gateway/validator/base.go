@@ -284,6 +284,20 @@ func SandboxLogHistoryConfigFromEnvironment() (SandboxLogHistoryConfig, error) {
 	return cfg, validateSandboxLogHistory(cfg)
 }
 
+// RedisConfigFromEnvironment shares connection settings with an embedded
+// gateway that does not load a gateway YAML file or enable response caching.
+func RedisConfigFromEnvironment() (RedisCacheConfig, error) {
+	v := viper.New()
+	for _, ev := range EnvVarRegistry {
+		if key, ok := strings.CutPrefix(ev.ConfigKey, "cache.redis."); ok {
+			_ = v.BindEnv(key, ev.EnvName)
+		}
+	}
+	var cfg RedisCacheConfig
+	err := v.Unmarshal(&cfg)
+	return cfg, err
+}
+
 // LoadDefaultConfigs loads all default configuration files as raw bytes
 func LoadDefaultConfigs() (*DefaultConfigs, error) {
 	defaults := &DefaultConfigs{}

@@ -38,10 +38,11 @@ const (
 
 // InboundMessage represents a message received from a messaging platform.
 type InboundMessage struct {
+	EventID         string // Stable platform event ID, scoped to this channel.
 	Platform        Platform
 	ChannelConfigID string
 	AgentID         string
-	TrooperID     string // Set when routed to a trooper instead of an agent
+	TrooperID       string // Set when routed to a trooper instead of an agent
 	TenantID        string
 
 	// Platform identifiers
@@ -169,6 +170,8 @@ type InteractionHandler func(ctx context.Context, interaction Interaction) error
 
 // Interaction represents a user clicking a button or selecting a menu item.
 type Interaction struct {
+	TenantID           string
+	EventID            string // Stable platform event ID, scoped to this channel.
 	Platform           Platform
 	ChannelConfigID    string
 	PlatformChannelRef string
@@ -182,6 +185,7 @@ type Interaction struct {
 // AgentID may be empty when the channel operates in dispatcher mode —
 // messages are routed dynamically via mention matching or HITL confirmation.
 type ConnectorConfig struct {
+	Revision        int64 // Database update time, for versioned worker quarantine.
 	ID              string
 	TenantID        string
 	AgentID         string // empty = dispatcher mode (no default agent)

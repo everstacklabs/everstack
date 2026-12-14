@@ -224,6 +224,8 @@ func (c *Connector) handleCallback(ctx context.Context, tbCtx telebot.Context) e
 	}
 
 	interaction := channels.Interaction{
+		TenantID:           c.config.TenantID,
+		EventID:            cb.ID,
 		Platform:           channels.PlatformTelegram,
 		ChannelConfigID:    c.config.ID,
 		PlatformChannelRef: fmt.Sprintf("%d", tbCtx.Chat().ID),
@@ -284,6 +286,7 @@ func (c *Connector) handleText(ctx context.Context, tbCtx telebot.Context) error
 	}
 
 	msg := channels.InboundMessage{
+		EventID:            fmt.Sprint(tbCtx.Message().ID),
 		Platform:           channels.PlatformTelegram,
 		ChannelConfigID:    c.config.ID,
 		AgentID:            c.config.AgentID,

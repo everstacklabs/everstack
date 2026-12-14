@@ -14,6 +14,9 @@ import (
 // ErrConnectorConfig stops retries until the user reloads the configuration.
 var ErrConnectorConfig = errors.New("connector configuration rejected")
 
+// ErrConnectorDependency backs off while a shared dependency is unavailable.
+var ErrConnectorDependency = errors.New("connector coordination unavailable")
+
 // Recover on the goroutine that calls the connector. Never include the panic
 // value in logs or returned errors, as it can contain customer credentials.
 func recoverConnectorPanic(err *error) {
@@ -61,7 +64,7 @@ func DefaultReconnectConfig() ReconnectConfig {
 	return ReconnectConfig{
 		InitialDelay: 1 * time.Second,
 		MaxDelay:     5 * time.Minute,
-		MaxRetries:   0, // unlimited
+		MaxRetries:   5, // quarantine rapid failures until the configuration changes
 		Multiplier:   2.0,
 	}
 }
@@ -129,11 +132,16 @@ func (rc *ReconnectingConnector) Start(ctx context.Context) (err error) {
 			delay = rc.config.InitialDelay
 		}
 
-		attempt++
+		if !errors.Is(err, ErrConnectorDependency) {
+			attempt++
+		}
 
 		if rc.config.MaxRetries > 0 && attempt >= rc.config.MaxRetries {
 			logger.WithFields("attempts", attempt, "error", err).
 				Error("channels: max reconnect attempts reached, giving up")
+			if err == nil {
+				return errors.New("connector exited repeatedly")
+			}
 			return err
 		}
 
