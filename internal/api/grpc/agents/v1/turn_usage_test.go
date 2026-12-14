@@ -93,7 +93,7 @@ func TestRunUsageMonitorKeepsCacheSavingsAndUnknownsSeparate(t *testing.T) {
 	s := &Server{ctx: context.WithValue(context.Background(), contextkeys.LicenseMonitor, enterprise.LicenseMonitor(m))}
 	s.reportRunUsage([]inferenceusage.Call{
 		{ID: "a", Provider: "p", Model: "paid", Input: 1, Source: inferenceusage.SourceSettlement, USD: .12},
-		{ID: "b", Provider: "openai", Model: "gpt-4o-mini", Input: 1000000, Source: inferenceusage.SourceCache},
+		inferenceusage.FromUsage("openai", "gpt-4o-mini", metrics.TokenUsage{Input: 1000000}, true),
 		{ID: "c", Provider: "other", Model: "missing", Input: 1, Source: inferenceusage.SourceUnknown},
 		{ID: "d", Provider: "other", Model: "missing", Input: 80, Source: inferenceusage.SourceCache},
 	})

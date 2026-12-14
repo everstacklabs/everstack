@@ -28,6 +28,7 @@ func (m *TracingMiddleware) recordCost(span trace.Span, observed *inferenceusage
 		}
 		return cost
 	}
+	cost := observed.CatalogCost(m.provider.Name(), model, usage)
 	attrs.SetLLMCatalogCost(span, cost)
 	return cost
 }

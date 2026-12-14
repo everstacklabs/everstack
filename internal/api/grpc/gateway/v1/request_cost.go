@@ -99,7 +99,7 @@ func dispatchEmbedding(ctx context.Context, router *gw.Router, req gw.Embeddings
 	if err != nil && (resp.Usage == nil || resp.Usage.Estimated || resp.Usage.InvalidTokenCounts || resp.Usage.PromptTokens <= 0) {
 		return embeddingAttempt{}, err
 	}
-	c := inferenceusage.FromUsage(resp.Usage.Provider, resp.Model, modelusage.FromChat(resp.Usage), false)
+	c := observed.FromUsage(resp.Usage.Provider, resp.Model, modelusage.FromChat(resp.Usage), false)
 	c.Estimated = resp.Usage.Estimated
 	c.Modality = billingmeter.MetricEmbeddings
 	if billingmeter.AttemptKindFrom(ctx) == billingmeter.KindFallback {

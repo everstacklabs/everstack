@@ -172,7 +172,7 @@ func (m *TracingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 
 	// Call actual provider
 	start := time.Now()
-	attemptCtx, observed := inferenceusage.Capture(ctx)
+	attemptCtx, observed := inferenceusage.CaptureWithCalculator(ctx, m.costCalculator)
 	resp, err := m.provider.Chat(attemptCtx, req)
 	latencyMs := time.Since(start).Milliseconds()
 
@@ -412,7 +412,7 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 		attribute.String("model", req.Model))
 
 	// Call actual provider stream
-	attemptCtx, observed := inferenceusage.Capture(ctx)
+	attemptCtx, observed := inferenceusage.CaptureWithCalculator(ctx, m.costCalculator)
 	err := m.provider.ChatStream(attemptCtx, req, wrappedCallback)
 	totalLatencyMs := time.Since(start).Milliseconds()
 
@@ -543,7 +543,7 @@ func (m *TracingMiddleware) Embed(ctx context.Context, req gw.EmbeddingsRequest)
 
 	// Call actual provider
 	start := time.Now()
-	attemptCtx, observed := inferenceusage.Capture(ctx)
+	attemptCtx, observed := inferenceusage.CaptureWithCalculator(ctx, m.costCalculator)
 	resp, err := m.provider.Embed(attemptCtx, req)
 	latencyMs := time.Since(start).Milliseconds()
 

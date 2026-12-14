@@ -46,6 +46,9 @@ type Call struct {
 	InputUSD     float64 `json:"input_usd,omitempty"`
 	OutputUSD    float64 `json:"output_usd,omitempty"`
 	USD          float64 `json:"estimated_usd,omitempty"`
+	// AvoidedUSD is the value of a gateway cache hit at execution time.
+	// It must never contribute to provider spend, charges or spend limits.
+	AvoidedUSD float64 `json:"avoided_usd,omitempty"`
 }
 
 func (c Call) Tokens() metrics.TokenUsage {
@@ -101,19 +104,38 @@ func FromSettlement(u billingmeter.SettledUsage) Call {
 // FromUsage covers providers without a meter, including self-hosted routes.
 // Resolve at execution time, never against an agent's later configuration.
 func FromUsage(provider, model string, tokens metrics.TokenUsage, cacheHit bool) Call {
+	return fromUsage(provider, model, tokens, cacheHit, metrics.CalculateUsageCost(provider, model, tokens))
+}
+
+// FromUsage applies the rate table captured before a provider call, even
+// when the response is partial or the final model differs from the request.
+func (r *Recorder) FromUsage(provider, model string, tokens metrics.TokenUsage, cacheHit bool) Call {
+	return fromUsage(provider, model, tokens, cacheHit, r.CatalogCost(provider, model, tokens))
+}
+
+func (r *Recorder) CatalogCost(provider, model string, tokens metrics.TokenUsage) metrics.CostDetails {
+	if r == nil || r.prices == nil {
+		return metrics.CalculateUsageCost(provider, model, tokens)
+	}
+	return r.prices.CalculateUsageCost(provider, model, tokens)
+}
+
+func fromUsage(provider, model string, tokens metrics.TokenUsage, cacheHit bool, cost metrics.CostDetails) Call {
 	c := Call{ID: uuid.NewString(), Provider: provider, Model: model, Source: SourceUnknown, Reason: "primary",
 		Input: tokens.Input, Output: tokens.Output, CacheRead: tokens.CacheRead, CacheWrite: tokens.CacheWrite, CacheWrite1h: tokens.CacheWrite1h}
+	if cost.Priceable && cost.EstimatedUSD > 0 {
+		c.Provider = cmp.Or(provider, cost.ResolvedProvider)
+		c.PricedModel, c.RateVersion = cost.ResolvedModel, cost.RateVersion
+		if cacheHit {
+			c.AvoidedUSD = cost.EstimatedUSD
+		} else {
+			c.Source = SourceCatalog
+			c.USD, c.InputUSD, c.OutputUSD = cost.EstimatedUSD, cost.InputCost+cost.CachedCost, cost.OutputCost
+		}
+	}
 	if cacheHit {
 		c.Source = SourceCache
 		c.Reason = "cache_hit"
-		return c
-	}
-	cost := metrics.CalculateUsageCost(provider, model, tokens)
-	if cost.Priceable && cost.EstimatedUSD > 0 {
-		c.Provider = cmp.Or(provider, cost.ResolvedProvider)
-		c.Source = SourceCatalog
-		c.PricedModel, c.RateVersion = cost.ResolvedModel, cost.RateVersion
-		c.USD, c.InputUSD, c.OutputUSD = cost.EstimatedUSD, cost.InputCost+cost.CachedCost, cost.OutputCost
 	}
 	return c
 }
@@ -121,7 +143,17 @@ func FromUsage(provider, model string, tokens metrics.TokenUsage, cacheHit bool)
 // Capture observes a single provider dispatch. The settlement is authoritative
 // when present, even if the reported stream is empty or interrupted.
 func Capture(ctx context.Context) (context.Context, *Recorder) {
-	r := new(Recorder)
+	return capture(ctx, metrics.GlobalCostSnapshot())
+}
+
+// CaptureWithCalculator uses the provider's own catalog for trace pricing.
+// A provider with no catalog must not inherit unrelated global prices.
+func CaptureWithCalculator(ctx context.Context, cc *metrics.CostCalculator) (context.Context, *Recorder) {
+	return capture(ctx, cc.Snapshot())
+}
+
+func capture(ctx context.Context, prices *metrics.CostCalculator) (context.Context, *Recorder) {
+	r := &Recorder{prices: prices}
 	return billingmeter.WithSettleObserver(ctx, func(u billingmeter.SettledUsage) { r.Add(FromSettlement(u)) }), r
 }
 
@@ -139,7 +171,8 @@ func (r *Recorder) FinishChat(provider, model string, usage *gw.Usage, hit bool)
 		if usage != nil {
 			provider = cmp.Or(usage.Provider, provider)
 		}
-		c := FromUsage(provider, model, modelusage.FromChat(usage), hit)
+		c := r.FromUsage(provider, model, modelusage.FromChat(usage), hit)
+		c.Estimated = usage != nil && usage.Estimated
 		c.Modality = billingmeter.MetricChat
 		calls = append(calls, c)
 	}
@@ -149,9 +182,10 @@ func (r *Recorder) FinishChat(provider, model string, usage *gw.Usage, hit bool)
 // Recorder can be shared by parallel workflow branches. Replayed settlements
 // and calls observed by nested handlers share one ID.
 type Recorder struct {
-	mu    sync.Mutex
-	calls []Call
-	seen  map[string]struct{}
+	prices *metrics.CostCalculator
+	mu     sync.Mutex
+	calls  []Call
+	seen   map[string]struct{}
 }
 
 func (r *Recorder) Add(calls ...Call) {

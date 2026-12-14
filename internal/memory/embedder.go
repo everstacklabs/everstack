@@ -136,7 +136,7 @@ spawnLoop:
 			// A managed provider already notified the scope. Preserve usage on
 			// self-hosted routes too, including a partial result on error.
 			if run != nil && observed.Len() == 0 && resp.Usage != nil && resp.Usage.PromptTokens > 0 {
-				call := inferenceusage.FromUsage(cmp.Or(resp.Usage.Provider, route.ProviderName), cmp.Or(resp.Model, resolvedModel),
+				call := observed.FromUsage(cmp.Or(resp.Usage.Provider, route.ProviderName), cmp.Or(resp.Model, resolvedModel),
 					metrics.TokenUsage{Input: resp.Usage.PromptTokens}, false)
 				call.Estimated = resp.Usage.Estimated
 				call.Modality = billingmeter.MetricEmbeddings

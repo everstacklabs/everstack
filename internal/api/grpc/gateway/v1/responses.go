@@ -976,7 +976,7 @@ func (s *Server) recordNativeResponse(ctx context.Context, observed *inferenceus
 		}
 	}
 	if len(r.calls.Calls()) == 0 && u != nil {
-		r.calls.Add(inferenceusage.FromUsage(provider, model, modelusage.FromResponse(u), cacheHit))
+		r.calls.Add(observed.FromUsage(provider, model, modelusage.FromResponse(u), cacheHit))
 	}
 	r.report(ctx, s, trace.SpanFromContext(ctx))
 }

@@ -6,6 +6,7 @@ import (
 	"math"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/services/catalog"
@@ -70,6 +71,16 @@ func NewCostCalculatorFromCache(catalogCache *catalog.Cache) *CostCalculator {
 	}
 }
 
+// Snapshot fixes the rate table for one dispatch. An absent catalog stays
+// absent if the service is configured while the provider is responding.
+func (cc *CostCalculator) Snapshot() *CostCalculator {
+	return NewCostCalculatorFromCache(cc.models().Snapshot())
+}
+
+func GlobalCostSnapshot() *CostCalculator {
+	return globalCalculator.Load().Snapshot()
+}
+
 // models resolves the model lookup, from whichever source this calculator was
 // built with. Returns nil when neither is available.
 func (cc *CostCalculator) models() *catalog.Cache {
@@ -132,7 +143,7 @@ func (cc *CostCalculator) CalculateUsageCost(provider, model string, usage Token
 }
 
 func CalculateUsageCost(provider, model string, usage TokenUsage) CostDetails {
-	return globalCalculator.CalculateUsageCost(provider, model, usage)
+	return globalCalculator.Load().CalculateUsageCost(provider, model, usage)
 }
 
 // QuoteUsage supplies both the trace breakdown and the unrounded amount
@@ -475,19 +486,19 @@ func CalculateCacheEfficiency(cachedLatencyMs, normalLatencyMs float64) float64 
 }
 
 // Global calculator instance (will be initialized with catalog service)
-var globalCalculator *CostCalculator
+var globalCalculator atomic.Pointer[CostCalculator]
 
 // SetGlobalCalculator sets the global cost calculator instance
 func SetGlobalCalculator(calculator *CostCalculator) {
-	globalCalculator = calculator
+	globalCalculator.Store(calculator)
 }
 
 // CalculateCost is a convenience function that uses the global calculator.
 // Returns zero cost if the global calculator is not set — the catalog is the
 // single source of truth and we never fall back to hardcoded pricing.
 func CalculateCost(provider, model string, inputTokens, outputTokens, cachedTokens int) CostDetails {
-	if globalCalculator != nil {
-		return globalCalculator.CalculateCost(provider, model, inputTokens, outputTokens, cachedTokens)
+	if calculator := globalCalculator.Load(); calculator != nil {
+		return calculator.CalculateCost(provider, model, inputTokens, outputTokens, cachedTokens)
 	}
 	// No catalog available — return zero cost rather than wrong cost
 	return CostDetails{
@@ -502,14 +513,14 @@ func CalculateCost(provider, model string, inputTokens, outputTokens, cachedToke
 // It keeps cache reads and writes separate so each catalog rate is applied to
 // the correct subset of the inclusive prompt token count.
 func CalculateCostWithCacheTokens(provider, model string, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens int) CostDetails {
-	return globalCalculator.CalculateCostWithCacheTokens(provider, model, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens)
+	return globalCalculator.Load().CalculateCostWithCacheTokens(provider, model, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens)
 }
 
 // CalculateCacheSavings is a convenience function that uses the global calculator.
 // Returns zero savings if the global calculator is not set.
 func CalculateCacheSavings(provider, model string, inputTokens, outputTokens int) CostDetails {
-	if globalCalculator != nil {
-		return globalCalculator.CalculateCacheSavings(provider, model, inputTokens, outputTokens)
+	if calculator := globalCalculator.Load(); calculator != nil {
+		return calculator.CalculateCacheSavings(provider, model, inputTokens, outputTokens)
 	}
 	return CostDetails{
 		PricingModel: "unknown",

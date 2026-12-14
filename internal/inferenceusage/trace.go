@@ -1,8 +1,9 @@
 package inferenceusage
 
 import (
+	"math"
+
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
-	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -22,12 +23,11 @@ func EstimateCacheSavings(calls []Call) CacheSavings {
 			s.AllCached = false
 			continue
 		}
-		cost := metrics.CalculateUsageCost(c.Provider, c.Model, c.Tokens())
-		if !cost.Priceable || c.Input == 0 && c.Output == 0 {
+		if !(c.AvoidedUSD > 0) || math.IsInf(c.AvoidedUSD, 0) || !c.Priceable() || c.Input == 0 && c.Output == 0 {
 			s.Unpriced++
 			continue
 		}
-		s.USD += cost.EstimatedUSD
+		s.USD += c.AvoidedUSD
 	}
 	return s
 }
