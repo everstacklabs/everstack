@@ -7,7 +7,7 @@ import { tracePrice } from './trace-price'
 // Spans carry the same measurement at several levels (turn, gateway and
 // provider). Keep the deepest measurement on each branch independently.
 // IDs identify replays. Neither the amount nor the model identifies a call.
-function contributions(spans: Span[], measured: (span: Span) => boolean): Span[] {
+function contributions(spans: Span[], measured: (span: Span) => boolean, rank?: (span: Span) => number): Span[] {
     const byId = new Map<string, Span>()
     const anonymous: Span[] = []
     // Response processing can connect a provider to its wrapper. Its own
@@ -18,7 +18,9 @@ function contributions(spans: Span[], measured: (span: Span) => boolean): Span[]
             anonymous.push(span)
         } else {
             const previous = byId.get(span.spanId)
-            if (!previous || (!contributes(previous) && contributes(span))) byId.set(span.spanId, span)
+            if (!previous || (contributes(span) && (!contributes(previous) || (rank && rank(span) > rank(previous))))) {
+                byId.set(span.spanId, span)
+            }
         }
     }
     const candidates = [...byId.values(), ...anonymous].filter(contributes)
@@ -56,11 +58,13 @@ export function traceCacheSavings(spans: Span[]) {
 }
 
 export function traceTokenSpans(spans: Span[]): Span[] {
-    return contributions(spans, (span) => {
-        if (getAttr(span, 'usage.included') === 'false') return false
+    const quality = (span: Span) => {
+        if (getAttr(span, 'usage.included') === 'false') return 0
         const tokens = getSpanTokens(span)
-        return tokens.total > 0 || tokens.invalid === true || tokens.invalidTotal === true
-    })
+        if (!tokens.total) return tokens.invalid || tokens.invalidTotal ? 1 : 0
+        return !tokens.invalidTotal && tokens.input + tokens.output === tokens.total ? 3 : 2
+    }
+    return contributions(spans, (span) => quality(span) > 0, quality)
 }
 
 function partial(span: Span) {
@@ -68,7 +72,11 @@ function partial(span: Span) {
 }
 
 export function traceCostJson(spans: Span[]) {
-    const priced = contributions(spans, (s) => getAttr(s, 'cost.included') !== 'false' && getKnownSpanAmount(s) !== undefined)
+    const priced = contributions(
+        spans,
+        (s) => getAttr(s, 'cost.included') !== 'false' && getKnownSpanAmount(s) !== undefined,
+        (s) => partial(s) ? 1 : 2,
+    )
     const rows = priced
         .map((span) => {
             const price = getKnownSpanAmount(span)!
@@ -88,15 +96,15 @@ export function traceCostJson(spans: Span[]) {
     const parents = ancestors(priced, byId)
     const tokenSpans = new Set(traceTokenSpans(spans))
     const amounts = new Set(priced.filter((s) => s.spanId).map((s) => s.spanId))
+    const covered = new Set(priced.filter((s) => s.spanId && !partial(s)).map((s) => s.spanId))
     const missing = contributions(spans, (s) => {
-        if (getAttr(s, 'cost.unpriced_included') === 'false') return false
+        if (getAttr(s, 'cost.unpriced_included') === 'false' || covered.has(s.spanId)) return false
         if (partial(s)) return true
         // A sampled-out provider can have tokens only on its parent, or a
         // replay can carry the price on a second copy of the same span.
         if (!tokenSpans.has(s) || parents.has(s) || amounts.has(s.spanId) || getSpanPrice(s)) return false
         return isGenerationSpan(s) || s.spanName.startsWith('agent.turn.') || Boolean(getSpanModelName(s))
     })
-    const covered = new Set(priced.filter((s) => s.spanId && !partial(s)).map((s) => s.spanId))
     const unpricedSpanIds: string[] = []
     for (const call of missing) {
         let parent = byId.get(call.parentSpanId)

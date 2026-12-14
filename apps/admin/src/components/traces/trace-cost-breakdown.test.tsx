@@ -114,3 +114,18 @@ it('keeps the avoided estimate independent from actual spend and marks partial c
     expect(traceCacheSavings([span('free', 'gateway.chat.completion', '0', 'cost.savings_usd')])).toEqual({ status: 'priced', amount: 0 })
     expect(traceCacheSavings([span('old', 'cache.get', '0.1', 'cache.savings')])).toEqual({ status: 'priced', amount: 0.1 })
 })
+
+it('prefers complete measurements on replays in either order', () => {
+    const partial = span('r', 'agent.turn.1', '0.03', 'cost.known_subtotal_usd')
+    Object.assign(partial.spanAttributes, { 'cost.unpriced': 'true', 'llm.tokens.input': '10', 'llm.tokens.output': '2' })
+    for (const evidence of [{}, { 'llm.tokens.input': '-1' }, { 'llm.tokens.total': '12' }]) {
+        const full = span('r', 'agent.turn.1', '0.05', 'cost_usd')
+        Object.assign(full.spanAttributes, evidence)
+        for (const copies of [[partial, full], [full, partial]]) {
+            expect(aggregateTraceMetrics(copies)).toMatchObject({
+                totalCost: 0.05, pricedSpans: 1, unpricedSpans: 0, totalTokens: 12, inputTokens: 10, outputTokens: 2,
+            })
+            expect(text(copies)).not.toContain('Subtotal')
+        }
+    }
+})

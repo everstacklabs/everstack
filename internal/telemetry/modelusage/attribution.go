@@ -111,9 +111,36 @@ func (r *reading) covered(byID map[string]*reading) bool {
 	return false
 }
 
-// A replay can carry a price and its earlier copy the only token
-// measurement. Keep the complete token partition together. Never merge
-// prompts, credentials, estimated amounts or unrelated span metadata.
+// Prefer positive evidence of a missing price over a copy with no
+// measurement. Any complete price, even zero, supersedes a subtotal.
+func (r *reading) priceRank() int {
+	switch {
+	case r.priced && r.Attrs["cost.unpriced"] != "true":
+		return 3
+	case r.priced:
+		return 2
+	case r.Attrs["cost.unpriced"] == "true":
+		return 1
+	default:
+		return 0
+	}
+}
+
+func (u Measurement) tokenRank() int {
+	switch {
+	case !u.HasUsage:
+		return 0
+	case !u.Valid || u.Total == 0:
+		return 1
+	case u.Incomplete:
+		return 2
+	default:
+		return 3
+	}
+}
+
+// One copy can carry a complete price and another a better token split.
+// Keep the entire partition together. Never merge unrelated span metadata.
 func (r *reading) absorbReplay(other *reading) {
 	// Cache savings can be reported on a different copy from the actual
 	// price, including when the price was explicitly zero.
@@ -126,7 +153,7 @@ func (r *reading) absorbReplay(other *reading) {
 	if r.Attrs != nil && r.Attrs["cost.unpriced_cached_calls"] == "" && other.Attrs["cost.unpriced_cached_calls"] != "" {
 		r.Attrs["cost.unpriced_cached_calls"] = other.Attrs["cost.unpriced_cached_calls"]
 	}
-	if r.priced && !r.usage.HasUsage && other.usage.HasUsage {
+	if other.usage.tokenRank() > r.usage.tokenRank() {
 		for _, k := range tokenKeys {
 			if v, ok := other.Attrs[k]; ok {
 				r.Attrs[k] = v
@@ -155,7 +182,7 @@ func attribute(spans []Span, calculate Calculator) Total {
 			continue
 		}
 		if prev := byID[s.ID]; prev != nil {
-			if (!prev.priced && r.priced) || (prev.priced == r.priced && !prev.usage.HasUsage && r.usage.HasUsage) {
+			if r.priceRank() > prev.priceRank() || (r.priceRank() == prev.priceRank() && r.usage.tokenRank() > prev.usage.tokenRank()) {
 				r.absorbReplay(prev)
 			} else {
 				prev.absorbReplay(r)

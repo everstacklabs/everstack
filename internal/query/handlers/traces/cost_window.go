@@ -68,7 +68,7 @@ func (w UsageWindow) GenerationCostsSQL() (string, []any) {
 func (w UsageWindow) TokensSQL() (string, []any) {
 	graph, args := w.graph("SpanName!='gateway.response.process'", tokenUsageSQL(nil, nil, nil),
 		`CAST(NULL AS Nullable(Float64)) AS price,
-		  argMaxIf(measurement,(measurement.6,measurement.5>0,Timestamp),eligible) AS used`, "r.4.6")
+		  argMaxIf(measurement,(measurement.6,measurement.5>0,measurement.1+measurement.2=measurement.5,Timestamp),eligible) AS used`, "r.4.6")
 	return `SELECT TraceId, hit.4.1 AS input_tokens, hit.4.2 AS output_tokens, hit.4.5 AS reported_tokens,
 			hit.4.5=0 AS incomplete
 		FROM (` + graph + `)

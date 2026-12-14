@@ -262,3 +262,65 @@ func TestDashboardUsageReplayClickHouse(t *testing.T) {
 		t.Fatalf("got %g USD, %g in, %g out, %g reads, %g reasoning. Want 0.06 USD, 30, 12, 8, 2", usd, input, output, cached, reasoning)
 	}
 }
+
+// Copies need not be adjacent or arrive in producer order. A missing
+// measurement on one copy must not suppress evidence on another.
+func TestReplayPrefersCompleteEvidenceClickHouse(t *testing.T) {
+	c := liveIdentityTestConn(t)
+	ctx := t.Context()
+	now := time.Now().UTC().Truncate(time.Second)
+	b, err := c.PrepareBatch(ctx, "INSERT INTO otel_traces (Timestamp,TraceId,SpanId,SpanName,SpanAttributes)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, reverse := range []bool{false, true} {
+		for id, partial := range map[string]map[string]string{
+			"subtotal": {"llm.tokens.input": "10", "llm.tokens.output": "2", "cost.unpriced": "true", "cost.known_subtotal_usd": ".03"},
+			"total":    {"llm.tokens.input": "10", "llm.tokens.output": "2"},
+			"invalid":  {"llm.tokens.input": "10", "llm.tokens.output": "2"},
+		} {
+			p := map[string]string{"cost_usd": ".05"}
+			switch id {
+			case "total":
+				p["llm.tokens.total"] = "12"
+			case "invalid":
+				p["llm.tokens.input"] = "-1"
+			}
+			if reverse {
+				id += "-reverse"
+				p, partial = partial, p
+			}
+			var spans []modelusage.Span
+			for _, a := range []map[string]string{partial, p} {
+				a["tenant.id"] = "a"
+				if err := b.Append(now, id, "one", "provider.a", a); err != nil {
+					t.Fatal(err)
+				}
+				spans = append(spans, modelusage.Span{ID: "one", Name: "provider.a", Attrs: a})
+			}
+			for i := 0; i < 2; i++ {
+				u := modelusage.Attribute(spans)
+				if u.USD != .05 || u.Priced != 1 || u.Unpriced != 0 || u.Input != 10 || u.Output != 2 || u.Tokens != 12 {
+					t.Errorf("detail %s pass %d %+v", id, i, u)
+				}
+			}
+		}
+	}
+	if err := b.Send(); err != nil {
+		t.Fatal(err)
+	}
+	start, end := now.Add(-time.Second), now.Add(time.Second)
+	whole, args := requestSamplesSQL(metricsWindow{TenantID: "a", Start: start, End: end})
+	var failures []string
+	err = c.QueryRow(ctx, `SELECT groupArray(TraceId) FROM (`+whole+`)
+		WHERE cost!=0.05 OR priced_spans!=1 OR unpriced_spans>0 OR input_tokens!=10 OR output_tokens!=2 OR reported_tokens!=12`, args...).Scan(&failures)
+	if err != nil || len(failures) > 0 {
+		t.Errorf("dashboard failures %v, error %v", failures, err)
+	}
+	sql, args := (UsageWindow{Tenant: "a", Start: start, End: end}).TokensSQL()
+	var n uint64
+	err = c.QueryRow(ctx, "SELECT countIf(input_tokens=10 AND output_tokens=2 AND reported_tokens=12) FROM ("+sql+")", args...).Scan(&n)
+	if err != nil || n != 6 {
+		t.Errorf("alert matched %d/6, error %v", n, err)
+	}
+}

@@ -35,13 +35,15 @@ func usageRollupSQL(inner string) string {
 	project := func(drop, expr string) {
 		inner = "SELECT * EXCEPT(" + drop + "), " + expr + " FROM (" + inner + ")"
 	}
-	project("raw_usage", `arraySort(r -> (r.1,isNull(r.3),-r.4.5),raw_usage) AS sorted_usage`)
-	// A price-only copy sorts before an unpriced one with token counts.
-	// Look ahead once in ID order for a complete usage partition. Never
-	// mix measurements across IDs or treat anonymous rows as replays.
-	project("sorted_usage", `arrayMap((p,t) ->
-		if(p.1!='' AND p.1=t.1 AND NOT p.4.6, tuple(p.1,p.2,p.3,t.4,p.5,p.6), p),
-		sorted_usage, arrayReverseFill(r -> r.4.6,sorted_usage)) AS records`)
+	// Sort by ID and quality independently. The first price and token
+	// partition for each ID occupy the same position. Preserve anonymous
+	// rows as individual calls. Avoid a second sort in the common case.
+	project("raw_usage", `arraySort(r -> (r.1,isNull(r.3),if(isNull(r.3),NOT r.6,r.6),-r.4.5), raw_usage) AS price_order,
+		if(arrayUniq(raw_usage.1)=length(raw_usage), [],
+			arraySort(r -> (r.1,NOT r.4.6,r.4.5=0,r.4.1+r.4.2!=r.4.5,-r.4.5),raw_usage)) AS token_order`)
+	project("price_order,token_order", `if(empty(token_order),price_order,
+		arrayMap((p,t) -> if(p.1!='' AND p.1=t.1,
+			tuple(p.1,p.2,p.3,t.4,p.5 OR t.5,p.6),p),price_order,token_order)) AS records`)
 	project("records", `arrayFilter((r,n)->r.1='' OR n=1,records,arrayEnumerateUniq(records.1)) AS calls`)
 	inner = withUsageAncestors(inner, "r.4.6")
 	project("ancestors", `
