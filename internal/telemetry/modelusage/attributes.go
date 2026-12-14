@@ -4,6 +4,7 @@ package modelusage
 
 import (
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -23,16 +24,14 @@ var (
 	HourWriteKeys = []string{"llm.tokens.cache_write_1h", "cache_creation.ephemeral_1h_input_tokens"}
 	ReasoningKeys = []string{"llm.tokens.reasoning", "gen_ai.usage.reasoning_tokens", "reasoning_tokens"}
 	CostKeys      = []string{"llm.cost.total", "cost_usd", "gen_ai.usage.cost", "cost.estimated_usd"}
+	tokenKeys     = slices.Concat(InputKeys, OutputKeys, TotalKeys, ReadKeys, WriteKeys, HourWriteKeys, ReasoningKeys, []string{"llm.tokens.cached"})
 )
 
 // SelectKeys is the allow-list for batch valuation. Never load prompts,
 // responses, headers, or arbitrary metadata into a cost query.
 func SelectKeys() []string {
-	result := []string{"llm.cost_details", "llm.tokens.cached", "observation.type", "span.type", "gen_ai.operation.name", "cost.pricing_model", "cost.unpriced", "cost.source", "cost.rate_version", "cost.provider", "cost.model"}
-	for _, group := range [][]string{ModelKeys, ProviderKeys, InputKeys, OutputKeys, TotalKeys, ReadKeys, WriteKeys, HourWriteKeys, ReasoningKeys, CostKeys} {
-		result = append(result, group...)
-	}
-	return result
+	result := []string{"llm.cost_details", "observation.type", "span.type", "gen_ai.operation.name", "cost.pricing_model", "cost.unpriced", "cost.source", "cost.rate_version", "cost.provider", "cost.model"}
+	return slices.Concat(result, ModelKeys, ProviderKeys, tokenKeys, CostKeys)
 }
 
 func First(attrs map[string]string, keys ...string) string {

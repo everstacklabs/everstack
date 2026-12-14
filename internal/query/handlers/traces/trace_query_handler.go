@@ -795,19 +795,32 @@ func buildTraceTree(spans []query.SpanReadModel) *query.SpanTreeNode {
 	if len(spans) == 0 {
 		return nil
 	}
+	// The raw list retains replays for inspection. In the tree each span
+	// ID gets one node and one parent edge. Keep the copy selected by
+	// attribution even when a discarded copy arrived later.
 	spanMap := make(map[string]*query.SpanTreeNode, len(spans))
+	nodes := make([]*query.SpanTreeNode, 0, len(spans))
 	for _, span := range spans {
-		spanMap[span.SpanID] = &query.SpanTreeNode{Span: span}
+		if previous := spanMap[span.SpanID]; previous != nil {
+			if span.SpanAttributes["cost.included"] == "true" || span.SpanAttributes["usage.included"] == "true" {
+				previous.Span = span
+			}
+			continue
+		}
+		node := &query.SpanTreeNode{Span: span}
+		nodes = append(nodes, node)
+		if span.SpanID != "" {
+			spanMap[span.SpanID] = node
+		}
 	}
 
-	// Build tree structure
 	var rootNodes []*query.SpanTreeNode
-	parentBySpanID := make(map[string]string, len(spans))
-	for _, span := range spans {
-		parentBySpanID[span.SpanID] = span.ParentSpanID
+	parentBySpanID := make(map[string]string, len(spanMap))
+	for id, node := range spanMap {
+		parentBySpanID[id] = node.Span.ParentSpanID
 	}
-	for _, span := range spans {
-		node := spanMap[span.SpanID]
+	for _, node := range nodes {
+		span := node.Span
 		if span.ParentSpanID == "" {
 			// Root span
 			rootNodes = append(rootNodes, node)
@@ -835,12 +848,12 @@ func buildTraceTree(spans []query.SpanReadModel) *query.SpanTreeNode {
 	}
 
 	if len(rootNodes) == 0 {
-		first := spans[0]
+		first := nodes[0].Span
 		logger.WithFields(
 			"trace_id", first.TraceID,
 			"span_id", first.SpanID,
 		).Warn("trace tree has no explicit root, using earliest span as root")
-		rootNodes = append(rootNodes, spanMap[first.SpanID])
+		rootNodes = append(rootNodes, nodes[0])
 	}
 
 	if len(rootNodes) == 1 {

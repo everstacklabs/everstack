@@ -48,41 +48,66 @@ func Attribute(spans []Span) Total {
 	return attribute(spans, metrics.CalculateUsageCost)
 }
 
+// read handles only the measurements. Every span, even one with no
+// attributes or a legacy response formatter, still connects its descendants
+// to their parents.
+func (r *reading) read(s Span) {
+	r.Span = s
+	a := s.Attrs
+	if a == nil {
+		return
+	}
+	if s.Name == "gateway.response.process" {
+		a["cost.included"], a["usage.included"] = "false", "false"
+		return
+	}
+	// Some older traces only captured the serialized breakdown.
+	if raw := a["llm.cost_details"]; raw != "" && a["llm.cost.total"] == "" {
+		var parts map[string]float64
+		if json.Unmarshal([]byte(raw), &parts) == nil {
+			if total, ok := parts["total"]; ok && total >= 0 {
+				a["llm.cost.total"] = strconv.FormatFloat(total, 'f', -1, 64)
+			}
+		}
+	}
+	r.usage = Tokens(a)
+	r.cost, _, r.priced = Price(a)
+}
+
+// A replay can carry a price and its earlier copy the only token
+// measurement. Keep the complete token partition together. Never merge
+// prompts, credentials, estimated amounts or unrelated span metadata.
+func (r *reading) absorbReplay(other *reading) {
+	if r.priced && !r.usage.HasUsage && other.usage.HasUsage {
+		for _, k := range tokenKeys {
+			if v, ok := other.Attrs[k]; ok {
+				r.Attrs[k] = v
+			} else {
+				delete(r.Attrs, k)
+			}
+		}
+		r.usage = other.usage
+	}
+	other.duplicate = true
+	if other.Attrs != nil {
+		other.Attrs["cost.included"], other.Attrs["usage.included"] = "false", "false"
+	}
+}
+
 func attribute(spans []Span, calculate Calculator) Total {
 	rows := make([]reading, len(spans))
 	byID := make(map[string]*reading, len(rows))
 	for i, s := range spans {
-		a := s.Attrs
-		if a == nil {
-			continue
-		}
-		// Older gateway versions copied usage onto the response formatter,
-		// a sibling of the provider call. It never performs inference.
-		if s.Name == "gateway.response.process" {
-			a["cost.included"], a["usage.included"] = "false", "false"
-			continue
-		}
-		// Some older traces only captured the serialized breakdown.
-		if raw := a["llm.cost_details"]; raw != "" && a["llm.cost.total"] == "" {
-			var parts map[string]float64
-			if json.Unmarshal([]byte(raw), &parts) == nil {
-				if total, ok := parts["total"]; ok && total >= 0 {
-					a["llm.cost.total"] = strconv.FormatFloat(total, 'f', -1, 64)
-				}
-			}
-		}
 		r := &rows[i]
-		r.Span = s
-		r.usage = Tokens(a)
-		r.cost, _, r.priced = Price(a)
+		r.read(s)
 		if s.ID == "" {
 			continue
 		}
 		if prev := byID[s.ID]; prev != nil {
 			if (!prev.priced && r.priced) || (prev.priced == r.priced && !prev.usage.HasUsage && r.usage.HasUsage) {
-				prev.duplicate = true
+				r.absorbReplay(prev)
 			} else {
-				r.duplicate = true
+				prev.absorbReplay(r)
 				continue
 			}
 		}
@@ -120,8 +145,6 @@ func attribute(spans []Span, calculate Calculator) Total {
 	for i := range rows {
 		r := &rows[i]
 		if r.duplicate {
-			r.Attrs["cost.included"] = "false"
-			r.Attrs["usage.included"] = "false"
 			continue
 		}
 		if r.priced {

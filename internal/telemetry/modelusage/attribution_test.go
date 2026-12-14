@@ -1,9 +1,26 @@
 package modelusage
 
 import (
-	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
 	"testing"
+
+	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
 )
+
+func TestAttributionCrossesUnmeasuredSpans(t *testing.T) {
+	for _, link := range []Span{
+		{"middle", "root", "router", nil},
+		{"middle", "root", "gateway.response.process", map[string]string{"llm.tokens.input": "99", "cost_usd": "9"}},
+	} {
+		spans := []Span{
+			{"root", "", "gateway.chat", map[string]string{"llm.tokens.input": "10", "cost_usd": "0.01"}},
+			link,
+			{"child", "middle", "provider.x", map[string]string{"llm.tokens.input": "10", "cost_usd": "0.01"}},
+		}
+		if got := Attribute(spans); got.USD != .01 || got.Priced != 1 || got.Tokens != 10 {
+			t.Errorf("intermediate %q disconnected the provider: %+v", link.Name, got)
+		}
+	}
+}
 
 func TestAttributePricesEachCall(t *testing.T) {
 	price := func(provider, model string, u metrics.TokenUsage) metrics.CostDetails {

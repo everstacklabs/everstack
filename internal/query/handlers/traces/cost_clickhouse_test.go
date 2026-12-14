@@ -140,6 +140,18 @@ func TestMixedTracePricingClickHouse(t *testing.T) {
 	if tree.(*query.SpanTreeNode).Span.SpanAttributes["cost.included"] != "false" {
 		t.Error("wrapped price counted in tree")
 	}
+	var legacyChildren int
+	for _, node := range tree.(*query.SpanTreeNode).Children {
+		if node.Span.SpanID == "legacy" {
+			legacyChildren++
+			if node.Span.SpanAttributes["cost.included"] != "true" || node.Span.SpanAttributes["usage.included"] != "true" {
+				t.Error("tree kept discarded replay of priced call")
+			}
+		}
+	}
+	if legacyChildren != 1 {
+		t.Errorf("want one legacy generation in tree, got %d", legacyChildren)
+	}
 	var original uint64
 	if err := conn.QueryRow(ctx, `SELECT count() FROM otel_traces WHERE SpanId='legacy' AND mapContains(SpanAttributes,'cost.estimated_usd')`).Scan(&original); err != nil || original != 0 {
 		t.Fatalf("stored data was changed count=%d err=%v", original, err)

@@ -29,6 +29,11 @@ const text = (spans: Span[]) =>
 it.each([
     ['wrapper and provider', [wrapper, call], 0.05],
     ['response processing mirrors a sibling', [wrapper, call, span('response', 'gateway.response.process', '0.05')], 0.05],
+    [
+        'response processing between wrapper and call keeps the parent link',
+        [wrapper, span('processing', 'gateway.response.process', '0.05'), span('a', 'provider.openai', '0.05', 'cost_usd', 'processing')],
+        0.05,
+    ],
     ['identical distinct retries', [wrapper, call, span('b', 'provider.openai', '0.05')], 0.1],
     ['fallback and winner', [call, span('b', 'provider.anthropic', '0.06')], 0.11],
     ['upstream cost only', [span('a', 'provider.openai', '0.05', 'cost_usd')], 0.05],

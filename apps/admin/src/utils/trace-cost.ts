@@ -8,17 +8,18 @@ import { getSpanPrice, getSpanTokens, isGenerationSpan } from './span-metrics'
 function contributions(spans: Span[], measured: (span: Span) => boolean): Span[] {
     const byId = new Map<string, Span>()
     const anonymous: Span[] = []
+    // Response processing can connect a provider to its wrapper. Its own
+    // measurements mirror the request, so only retain the parent link.
+    const contributes = (s: Span) => s.spanName !== 'gateway.response.process' && measured(s)
     for (const span of spans) {
-        // Older gateways mirrored usage on this non-inference sibling.
-        if (span.spanName === 'gateway.response.process') continue
         if (!span.spanId) {
             anonymous.push(span)
         } else {
             const previous = byId.get(span.spanId)
-            if (!previous || (!measured(previous) && measured(span))) byId.set(span.spanId, span)
+            if (!previous || (!contributes(previous) && contributes(span))) byId.set(span.spanId, span)
         }
     }
-    const candidates = [...byId.values(), ...anonymous].filter(measured)
+    const candidates = [...byId.values(), ...anonymous].filter(contributes)
     const parents = new Set<Span>()
     for (const span of candidates) {
         let parent = byId.get(span.parentSpanId)
