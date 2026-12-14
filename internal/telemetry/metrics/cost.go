@@ -190,7 +190,7 @@ func (cc *CostCalculator) calculateUsageCost(provider, model string, usage Token
 		return part(tokens, d.InputCostPer1k, cacheMultiplier).Mul(decimal.NewFromFloat(legacyFactor))
 	}
 	readFactor := 0.5
-	if usesAnthropicCachePricing(resolvedProvider, model) {
+	if usesAnthropicCachePricing(resolvedProvider, d.Name) {
 		readFactor = 0.1
 	}
 	input := part(usage.Input-unknown.CachedTokens, d.InputCostPer1k, inputMultiplier)
@@ -228,7 +228,7 @@ func rateVersion(provider string, d *catalog.ModelDefinition) string {
 		d.LongContextThresholdTokens, d.LongContextInputMultiplier,
 		d.LongContextCacheMultiplier, d.LongContextOutputMultiplier)
 	sum := sha256.Sum256([]byte(identity))
-	return fmt.Sprintf("catalog-v2:%x", sum[:16])
+	return fmt.Sprintf("catalog-v3:%x", sum[:16])
 }
 
 // IsPriced reports whether provider/model resolves in the catalog with a
@@ -267,7 +267,12 @@ func resolveCatalogModel(models *catalog.Cache, provider, model string) (*catalo
 		if !found && id != model {
 			def, found = models.GetModel(providerName, id)
 		}
-		if !hasPrice(def) && base != id {
+		// Only a missing snapshot or one with absent base rates inherits
+		// pricing. An invalid explicit tariff must fail closed.
+		if found && !validRates(def) {
+			return def, true
+		}
+		if base != id && (!found || (def.InputCostPer1k == 0 && def.OutputCostPer1k == 0)) {
 			if parent, ok := models.GetModel(providerName, base); ok && hasPrice(parent) {
 				return parent, true
 			}
@@ -300,7 +305,11 @@ func resolveCatalogModel(models *catalog.Cache, provider, model string) (*catalo
 }
 
 func hasPrice(def *catalog.ModelDefinition) bool {
-	if def == nil || (def.InputCostPer1k == 0 && def.OutputCostPer1k == 0) {
+	return validRates(def) && (def.InputCostPer1k > 0 || def.OutputCostPer1k > 0)
+}
+
+func validRates(def *catalog.ModelDefinition) bool {
+	if def == nil || def.LongContextThresholdTokens < 0 {
 		return false
 	}
 	for _, value := range [...]float64{
@@ -348,7 +357,10 @@ func usesAnthropicCachePricing(provider, model string) bool {
 		return true
 	}
 	model = strings.ToLower(model)
-	return strings.HasPrefix(model, "claude") || strings.HasPrefix(model, "@anthropic/claude")
+	if strings.HasPrefix(model, "@") {
+		_, model, _ = strings.Cut(model, "/")
+	}
+	return strings.HasPrefix(model, "claude")
 }
 
 // CalculateCacheSavings calculates cost savings from cache hit
@@ -375,9 +387,18 @@ func (cc *CostCalculator) CalculateCacheSavings(provider, model string, inputTok
 func (cc *CostCalculator) CalculatePartialCacheSavings(provider, model string, inputTokens, outputTokens, cachedTokens int) CostDetails {
 	// Calculate cost with cached tokens
 	costWithCache := cc.CalculateCost(provider, model, inputTokens, outputTokens, cachedTokens)
-
-	// Calculate what cost would have been without cache
+	if !costWithCache.Priceable {
+		return costWithCache
+	}
+	// The original Anthropic input count excludes cache reads. Without
+	// the cache those tokens would have been fresh input to the same call.
+	if usesAnthropicCachePricing(provider, model) {
+		inputTokens += cachedTokens
+	}
 	costWithoutCache := cc.CalculateCost(provider, model, inputTokens, outputTokens, 0)
+	if !costWithoutCache.Priceable {
+		return costWithCache
+	}
 
 	// Savings is the difference
 	costWithCache.SavingsUSD = costWithoutCache.EstimatedUSD - costWithCache.EstimatedUSD
