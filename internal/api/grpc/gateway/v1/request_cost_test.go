@@ -10,6 +10,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/enterprise"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
+	"github.com/everstacklabs/everstack/internal/providers/billing"
 	"github.com/everstacklabs/everstack/internal/services/catalog"
 	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
 	pb "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1"
@@ -108,4 +109,92 @@ func TestCachedUsageSeparatesZeroSpendAndUnpricedSavings(t *testing.T) {
 	}
 	require.InDelta(t, .013, got[0].CacheSavings, 1e-12)
 	require.Zero(t, got[1].CacheSavings)
+}
+
+type partialUsageProvider struct {
+	*routeModel
+	usage *gw.Usage
+}
+
+func (p *partialUsageProvider) Embed(context.Context, gw.EmbeddingsRequest) (gw.EmbeddingsResponse, error) {
+	return gw.EmbeddingsResponse{Usage: p.usage}, p.fail
+}
+func (p *partialUsageProvider) Chat(context.Context, gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
+	resp := gw.ChatCompletionResponse{}
+	if p.usage != nil {
+		resp.Usage = *p.usage
+	}
+	return resp, p.fail
+}
+func TestEmbeddingReportsMeasuredAttemptsOnce(t *testing.T) {
+	cat := catalog.NewCache()
+	require.NoError(t, cat.Load([]byte(attemptCatalog), []byte("providers: {}\n")))
+	metrics.SetGlobalCalculator(metrics.NewCostCalculatorFromCache(cat))
+	t.Cleanup(func() { metrics.SetGlobalCalculator(nil) })
+	for _, billed := range []bool{false, true} {
+		for _, tc := range []struct {
+			name    string
+			usage   *gw.Usage
+			recover bool
+			want    int64
+		}{
+			{"empty", nil, false, 0},
+			{"estimate", &gw.Usage{PromptTokens: 7, Estimated: true}, false, 0},
+			{"invalid", &gw.Usage{PromptTokens: 8, TotalTokens: 7}, false, 0},
+			{"measured", &gw.Usage{TotalTokens: 7}, false, 7},
+			{"fallback", &gw.Usage{PromptTokens: 7}, true, 9},
+		} {
+			kind := "catalog"
+			if billed {
+				kind = "metered"
+			}
+			t.Run(kind+"/"+tc.name, func(t *testing.T) {
+				var fb validator.FallbackConfig
+				if tc.recover {
+					fb.Factors = []validator.FallbackFactorConfig{{Name: "backup", Priority: 1, Strategy: "priority", Models: models("m-a")}}
+				}
+				sink := newAttemptSink()
+				s := routeServer(t, fb)
+				register := func(p gw.Provider) {
+					if billed {
+					}
+					s.defaultBundle.Load().reg.Register(p)
+				}
+				register(&partialUsageProvider{routeModel: &routeModel{name: "pp", model: "m-primary", fail: errors.New("upstream 503")}, usage: tc.usage})
+				if tc.recover {
+					register(&routeModel{name: "pa", model: "m-a"})
+				}
+				monitor := captureLicenseUsage(s)
+				var reply *pb.EmbeddingsResponse
+				err := processEmbeddings(tenantCtx(), s, &pb.EmbeddingsRequest{Model: "m-primary", Input: "12345678"}, func(r *pb.EmbeddingsResponse) error { reply = r; return nil })
+				if tc.recover {
+					require.NoError(t, err)
+					require.EqualValues(t, 2, reply.GetUsage().GetPromptTokens())
+					require.InDelta(t, .00002, reply.GetUsage().GetCost(), 1e-12)
+				} else {
+					require.Error(t, err)
+					require.Nil(t, reply)
+				}
+				got := monitor.records()
+				if tc.want == 0 {
+					require.Empty(t, got)
+					return
+				}
+				require.Len(t, got, 1)
+				require.Equal(t, tc.want, got[0].InputTokens)
+				require.InDelta(t, float64(tc.want)*.00001, got[0].EstimatedCost, 1e-12)
+				require.Zero(t, got[0].UnpricedModelCalls)
+			})
+		}
+	}
+}
+
+func TestChatFailureRetainsUnmeteredServedIdentity(t *testing.T) {
+	s := routeServer(t, validator.FallbackConfig{})
+	s.defaultBundle.Load().reg.Register(&partialUsageProvider{routeModel: &routeModel{name: "pp", model: "m-primary", fail: errors.New("upstream 503")}, usage: &gw.Usage{PromptTokens: 7}})
+	a, err := dispatchChat(tenantCtx(), s.routerFor(tenantCtx()), gw.ChatCompletionRequest{Model: "m-primary"})
+	require.Error(t, err)
+	require.Len(t, a.calls, 1)
+	require.Equal(t, "pp", a.calls[0].Provider)
+	require.Equal(t, "m-primary", a.calls[0].Model)
 }

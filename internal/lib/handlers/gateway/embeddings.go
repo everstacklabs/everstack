@@ -109,7 +109,7 @@ func HandleEmbeddings(ctx context.Context, router *Router, req EmbeddingsRequest
 	}
 
 	resp, err := provider.Embed(ctx, req)
-	if err != nil {
+	if err != nil && resp.Usage == nil {
 		return EmbeddingsResponse{}, err
 	}
 
@@ -120,6 +120,11 @@ func HandleEmbeddings(ctx context.Context, router *Router, req EmbeddingsRequest
 
 	resp.Usage = NormalizeEmbeddingUsage(req.Input, resp.Usage)
 	resp.Usage.Provider = provider.Name()
+	if err != nil {
+		// A partial upstream reply can report consumed tokens. Propagate
+		// only that receipt, never a vector from a failed operation.
+		return EmbeddingsResponse{Model: resp.Model, Usage: resp.Usage}, err
+	}
 	return resp, nil
 }
 

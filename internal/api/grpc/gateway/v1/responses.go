@@ -694,7 +694,7 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 		hold = s.newStreamToolHold(ctx, toolLoopTenantID)
 	}
 
-	var requestUsage chatRequestUsage
+	var requestUsage modelRequestUsage
 	defer requestUsage.report(ctx, s, trace.SpanFromContext(ctx))
 	// Execute the agentic loop
 	maxIterations := 10 // Prevent infinite loops
@@ -969,7 +969,7 @@ func markServerExecuted(items []gw.ResponseOutputItem, calls []gw.ToolCall) {
 // A native Responses provider may report usage on a final snapshot and
 // then fail to deliver it. Record that same settlement on either exit.
 func (s *Server) recordNativeResponse(ctx context.Context, observed *inferenceusage.Recorder, provider, model string, u *gw.ResponseUsage, cacheHit bool) {
-	var r chatRequestUsage
+	var r modelRequestUsage
 	for _, call := range observed.Calls() {
 		if call.Modality == billingmeter.MetricResponses {
 			r.calls.Add(call)

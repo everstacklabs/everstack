@@ -445,7 +445,7 @@ func processChatCompletion(ctx context.Context, base *Server, req *gatewaypb.Cha
 		"message_count", len(norm.Messages),
 	).Info("chat completion request processing")
 
-	var requestUsage chatRequestUsage
+	var requestUsage modelRequestUsage
 	// Error paths can consume tokens too, including a disconnected stream.
 	defer requestUsage.report(ctx, base, span)
 	if norm.Stream {
@@ -1783,9 +1783,12 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 	}
 
 	// Primary provider call
+	var requestUsage modelRequestUsage
+	defer requestUsage.report(ctx, base, span)
 	norm := gw.EmbeddingsRequest{Model: model, Input: inputText}
 	resp, err := dispatchEmbedding(billingmeter.WithLastAttempt(billingmeter.WithAttemptKind(ctx, billingmeter.KindPrimary),
 		!hasFallbackTarget(base.fallbackPlan(ctx), model)), base.routerFor(ctx), norm)
+	requestUsage.addEmbedding(resp)
 	if err == nil {
 		// Start response processing span
 		_, respSpan := telemetry.StartResponseProcessingSpan(ctx)
@@ -1793,7 +1796,7 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 		// Record success metrics
 		latencyMs := time.Since(startTime).Milliseconds()
 
-		usage := resp.report(base, span)
+		usage := resp.usage()
 		inputTokens := resp.call.Input
 		providerName := resp.call.Provider
 
@@ -1924,7 +1927,8 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 				)
 				span.SetStatus(codes.Ok, "fallback succeeded")
 
-				usage := rr.report(base, span)
+				requestUsage.addEmbedding(rr)
+				usage := rr.usage()
 
 				emb := make([]float32, len(rr.Embedding))
 				for i, v := range rr.Embedding {
@@ -1949,6 +1953,39 @@ func processEmbeddings(ctx context.Context, base *Server, req *gatewaypb.Embeddi
 		for _, alias := range step.Aliases {
 			if alias == "" || alias == model {
 				continue
+			}
+			rr, e := dispatchEmbedding(billingmeter.WithAttemptKind(ctx, billingmeter.KindFallback), base.routerFor(ctx), gw.EmbeddingsRequest{Model: alias, Input: inputText})
+			requestUsage.addEmbedding(rr)
+			if e == nil {
+				// Record fallback success
+				latencyMs := time.Since(startTime).Milliseconds()
+				span.SetAttributes(
+					attribute.Bool("fallback.triggered", true),
+					attribute.String("fallback.model", alias),
+					attribute.Int("llm.embeddings.dimension", len(rr.Embedding)),
+					attribute.Int64("latency_ms", latencyMs),
+				)
+				span.SetStatus(codes.Ok, "fallback succeeded")
+
+				usage := rr.usage()
+
+				emb := make([]float32, len(rr.Embedding))
+				for i, v := range rr.Embedding {
+					emb[i] = float32(v)
+				}
+				return send(&gatewaypb.EmbeddingsResponse{
+					Object: "list",
+					Data: []*gatewaypb.EmbeddingData{
+						{
+							Object:    "embedding",
+							Embedding: emb,
+							Index:     0,
+						},
+					},
+					Model: rr.Model,
+					Id:    correlationID,
+					Usage: usage,
+				})
 			}
 		}
 	}

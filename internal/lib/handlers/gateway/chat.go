@@ -58,7 +58,7 @@ func HandleChat(ctx context.Context, router *Router, req ChatCompletionRequest) 
 	touchProviderLastUsed(ctx, route.ProviderName)
 
 	resp, err := provider.Chat(ctx, req)
-	if err == nil {
+	if err == nil || resp.Usage.PromptTokens > 0 || resp.Usage.CompletionTokens > 0 {
 		resp.Usage.Provider = provider.Name()
 		if resp.Model == "" {
 			resp.Model = req.Model
