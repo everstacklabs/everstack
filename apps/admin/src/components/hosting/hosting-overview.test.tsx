@@ -17,13 +17,12 @@ const sandbox = { id: 'one', name: 'Invoicing', status: 'stopped' }
 function show(overrides: object, page = 0) {
   const onPage = vi.fn()
   const retryFailed = vi.fn()
-  const refresh = vi.fn()
   read.mockReturnValue({
     access, map: empty, targets: [], problems: [], total: 0, running: 0,
-    refresh, retryFailed, ...overrides,
+    instanceName: 'Inventory', retryFailed, ...overrides,
   })
   render(<HostingOverview page={page} onPage={onPage} />)
-  return { onPage, retryFailed, refresh }
+  return { onPage, retryFailed }
 }
 
 afterEach(() => {
@@ -66,7 +65,7 @@ it('distinguishes access denied from an empty account', () => {
 })
 
 it('keeps the sandbox when hosting is off and omits unavailable figures', () => {
-  const { refresh } = show({
+  show({
     appsOff: true, sitesOff: true, total: 1,
     map: { ...empty, sandboxes: [{ sandbox }] },
   })
@@ -76,8 +75,7 @@ it('keeps the sandbox when hosting is off and omits unavailable figures', () => 
   expect(Array.from(strip.querySelectorAll('dt'), (label) => label.textContent)).toEqual(['Sandboxes'])
   expect(within(strip).getByText('1')).toBeTruthy()
   expect(within(strip).getByText('0 running')).toBeTruthy()
-  fireEvent.click(screen.getByRole('button', { name: 'Refresh map' }))
-  expect(refresh).toHaveBeenCalledOnce()
+  expect(screen.getByRole('heading', { name: 'Inventory' })).toBeTruthy()
 })
 
 it('keeps available cards during partial failures, flags real problems and retries', () => {
@@ -236,4 +234,25 @@ it('keeps data and apps separate and names real sandbox capacity', () => {
   expect(screen.getByLabelText('Loading agents')).toBeTruthy()
   expect(screen.getByLabelText('Loading buckets')).toBeTruthy()
   expect(screen.getByText('Sandbox, 2 vCPU, 4 GB').closest('[data-resources]')).toBeTruthy()
+})
+
+it('opens the first live HTTP app internally and displays its repository and ref', () => {
+  const app = { ...live, host: 'web.invalid', release: { repo: 'team/site', ref: 'stable' } }
+  const worker = { ...app, worker: true, name: 'Worker', id: 'other' }
+  show({ map: { ...empty, apps: [worker, app], cards: [app] } })
+  expect(screen.getByText('team/site, stable')).toBeTruthy()
+  expect(screen.getByRole('link', { name: 'Open Web' }).getAttribute('href')).toBe('/deployments/sandboxes/$sandboxId/deployments')
+})
+
+it('moves through additional inventories independently', () => {
+  const agents = vi.fn()
+  const buckets = vi.fn()
+  show({
+    agentPaging: { page: 0, next: true, onPage: agents },
+    bucketPaging: { page: 2, next: false, onPage: buckets },
+  })
+  fireEvent.click(within(screen.getByRole('navigation', { name: 'Agents' })).getByRole('button', { name: 'Next page' }))
+  fireEvent.click(within(screen.getByRole('navigation', { name: 'Buckets' })).getByRole('button', { name: 'Previous page' }))
+  expect(agents).toHaveBeenCalledWith(1)
+  expect(buckets).toHaveBeenCalledWith(1)
 })

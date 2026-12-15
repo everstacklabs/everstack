@@ -1,13 +1,12 @@
 import { useEffect, useState } from 'react'
-import { ChevronLeft, ChevronRight, CloudOff, Lock, RefreshCw, TriangleAlert } from 'lucide-react'
+import { CloudOff, Lock, TriangleAlert } from 'lucide-react'
 import { Button } from '@everstack/ui/components'
 import { sandboxTitle } from '@/components/deployments/sandbox/sandbox-model'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { ListError } from '@/components/layout/shell/list-error'
 import { PageSummary } from '@/components/layout/shell/page-summary'
-import { PageToolbar } from '@/components/layout/shell/page-toolbar'
-import { QuietIconButton } from '@/components/layout/shell/toolbar-controls'
-import { AddMenu, EmptyHosting } from './add-menu'
+import { EmptyHosting } from './add-menu'
+import { HostingHeader, InventoryPages } from './hosting-header'
 import { HostingMap } from './hosting-map'
 import { HostingSkeleton } from './hosting-skeleton'
 import { NeedsAttention, SummaryStrip } from './hosting-summary'
@@ -98,8 +97,7 @@ function Resources({ data, actions }: { data: Overview; actions: HostingActions 
 export function HostingOverview({ page, onPage }: { page: number; onPage: (page: number) => void }) {
   const data = useHostingMap(page)
   const actions = useHostingActions(data)
-  const { access, total, loading, refreshing } = data
-  const canRead = readable(data)
+  const { total } = data
   const pages = total === undefined ? undefined : Math.max(1, Math.ceil(total / PAGE_SIZE))
   useEffect(() => {
     if (pages && page >= pages) onPage(pages - 1)
@@ -107,30 +105,13 @@ export function HostingOverview({ page, onPage }: { page: number; onPage: (page:
 
   return (
     <>
-      <PageToolbar>
-        <div className="flex w-full min-w-0 items-center gap-2 px-0.5 py-2 md:px-2 md:py-2.5">
-          <h1 className="mr-auto text-lg font-semibold tracking-tight text-brand-main-50 md:text-xl">Overview</h1>
-          {!loading && canRead && !access.create && !access.deploy && !access.publish && (
-            <span className="flex items-center gap-1.5 text-xs whitespace-nowrap text-brand-main-400">
-              <Lock aria-hidden className="size-3.5" />Read only
-            </span>
-          )}
-          {canRead && (
-            <QuietIconButton label="Refresh map" disabled={refreshing} onClick={data.refresh}
-              icon={<RefreshCw aria-hidden className="size-3.5" />} />
-          )}
-          {!loading && !data.accessError && <AddMenu actions={actions} />}
-        </div>
-      </PageToolbar>
-      <div className="w-full px-4 pt-5 pb-10 md:px-6">
-        {pages && pages > 1 && total !== undefined && (
-          <nav aria-label="Sandbox pages" className="mb-3 flex items-center justify-end gap-1 text-xs text-brand-main-300 tabular-nums">
-            <span className="mr-auto">Sandboxes {page * PAGE_SIZE + 1} to {Math.min((page + 1) * PAGE_SIZE, total)} of {total}</span>
-            <QuietIconButton label="Previous page" disabled={!page} icon={<ChevronLeft aria-hidden className="size-4" />} onClick={() => onPage(page - 1)} />
-            <span>{page + 1} / {pages}</span>
-            <QuietIconButton label="Next page" disabled={page + 1 >= pages} icon={<ChevronRight aria-hidden className="size-4" />} onClick={() => onPage(page + 1)} />
-          </nav>
+      <div className="hosting-page">
+        <HostingHeader data={data} actions={actions} />
+        {pages && pages > 1 && (
+          <InventoryPages label="Sandboxes" page={page} next={page + 1 < pages} onPage={onPage} total={total} />
         )}
+        <InventoryPages label="Agents" {...data.agentPaging} />
+        <InventoryPages label="Buckets" {...data.bucketPaging} />
         <Resources key={page} data={data} actions={actions} />
       </div>
       {actions.dialog}

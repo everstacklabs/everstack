@@ -112,6 +112,5 @@ export function useHostingMap(page: number) {
     refreshing: query.isFetching || queries.some((q) => q.isFetching),
     retryAccess: query.refetch,
     retryFailed: () => queries.filter((q) => q.isError && !q.isFetching).forEach((q) => void q.refetch()),
-    refresh: () => queries.forEach((q) => void q.refetch()),
   }
 }

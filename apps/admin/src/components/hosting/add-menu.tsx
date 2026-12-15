@@ -13,8 +13,8 @@ export function AddMenu({ actions }: { actions: HostingActions }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="outline" size="sm" ref={addButton} className="h-7 gap-1.5 px-2.5 text-[13px] data-[state=open]:bg-[var(--es-press)]">
-          <Plus aria-hidden className="size-3.5" />Add
+        <Button variant="outline" size="sm" ref={addButton} className="hosting-control">
+          <Plus aria-hidden size={15} />Add
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" sideOffset={6} className="min-w-52" onCloseAutoFocus={(event) => { if (dialog) event.preventDefault() }}>

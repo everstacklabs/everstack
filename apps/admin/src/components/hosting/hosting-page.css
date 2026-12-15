@@ -1,0 +1,50 @@
+.hosting-page {
+  width: 100%;
+  min-width: 0;
+  padding: 22px 24px 40px;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.hosting-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.hosting-control {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  min-height: 0;
+  max-width: 100%;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  color: var(--color-brand-main-50);
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+  white-space: nowrap;
+  background: var(--es-control-bg);
+  box-shadow: var(--es-shadow-button);
+  outline: none;
+}
+
+.hosting-heading .hosting-control > svg { width: 15px; height: 15px; }
+.hosting-heading a { max-width: min(50%, 340px); }
+.hosting-control:hover { background-image: linear-gradient(var(--es-hover), var(--es-hover)); }
+.hosting-control:is(:active, [data-state="open"]) { background-image: linear-gradient(var(--es-press), var(--es-press)); }
+.hosting-control:focus-visible { box-shadow: var(--es-focus-edge); }
+
+@media (max-width: 860px) {
+  .hosting-page { padding: 16px 14px 32px; }
+  .hosting-heading { flex-wrap: wrap; }
+  .hosting-heading > div { min-width: min(205px, 100%); }
+  .hosting-heading a { max-width: 100%; }
+}
