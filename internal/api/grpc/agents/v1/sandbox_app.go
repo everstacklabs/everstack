@@ -46,7 +46,7 @@ func (s *Server) HandleSandboxApp(w http.ResponseWriter, r *http.Request) {
 			"variables":           service.CanManageVariables(r.Context(), tenant) && sandbox.SupportsGuestGitCheckout(inst.Backend),
 			"app_services":        service.CanManageVariables(r.Context(), tenant) && sandbox.SupportsGuestGitCheckout(inst.Backend) && service.Databases.Can(r.Context(), tenant, appservices.Use),
 			"managed_releases":    service != nil && inst.Backend != "docker",
-			"workers":             service.WorkersEnabled() && sandbox.SupportsGuestGitCheckout(inst.Backend),
+			"workers":             service.AcceptsWorkers() && sandbox.SupportsGuestGitCheckout(inst.Backend),
 			"private_repo_deploy": service != nil && inst.Backend != "docker" && gitplan.Allowed(r.Context()),
 		})
 		return

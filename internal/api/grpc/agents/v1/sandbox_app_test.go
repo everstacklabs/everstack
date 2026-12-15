@@ -246,6 +246,11 @@ func TestPGSandboxAppWorker(t *testing.T) {
 	}
 	call("POST", "/app", worker, 409)
 	svc.Transport = testReleaseTransport{}
+	if !strings.Contains(call("GET", "/app?capabilities=1", "", 200), `"workers":false`) {
+		t.Fatal("workers advertised before the operator enabled them")
+	}
+	call("POST", "/app", worker, 409)
+	svc.Workers = true
 	if !strings.Contains(call("GET", "/app?capabilities=1", "", 200), `"workers":true`) {
 		t.Fatal("missing worker capability")
 	}

@@ -34,7 +34,7 @@ var (
 	ErrInvalid        = errors.New("public must be true, port must be 1024-65535 except 8080, and health_path must be a local path")
 	ErrWorker         = errors.New("workers require worker=true, public=false, keep_running=true and a managed source without a port, health path, domain or autoscaling")
 	ErrMode           = errors.New("the deployment type must match this sandbox's existing app or worker")
-	ErrWorkerRunner   = errors.New("workers require a verified Firecracker release transport")
+	ErrWorkerRunner   = errors.New("workers are not enabled on this gateway")
 )
 
 type Service struct {
@@ -46,11 +46,15 @@ type Service struct {
 	Transport      sandbox.ReleaseTransport
 	Databases      *appservices.Manager
 	AllowVariables func(context.Context, string) bool
-	Dialer         sandbox.PortDialer
-	Domain         previewurl.Config
-	Runtime        Runtime
-	DNS            DNSResolver
-	GitHub         interface {
+	// Workers accepts new worker deployments. Enable it only once every
+	// gateway sharing the database understands them. An older one claims a
+	// worker's release as a web app and probes it over HTTP.
+	Workers bool
+	Dialer  sandbox.PortDialer
+	Domain  previewurl.Config
+	Runtime Runtime
+	DNS     DNSResolver
+	GitHub  interface {
 		OpenGitHubRepository(context.Context, string, string, int64) (*github.RepositoryAccess, error)
 	}
 	// History records running app output to the sandbox log history. Nil leaves app logs off.
@@ -123,6 +127,10 @@ const httpOrigin = `a.label ~ '` + publicLabel + `' AND a.health_path<>''
 func (s *Service) WorkersEnabled() bool {
 	return s != nil && s.Transport != nil && s.Transport.ReleaseTransportEnabled()
 }
+
+// AcceptsWorkers gates new worker releases only. Workers that already run
+// stay supervised, and can be stopped and cleaned up, after it is turned off.
+func (s *Service) AcceptsWorkers() bool { return s.WorkersEnabled() && s.Workers }
 
 // Resolve is read-only. A request can never expose a port or wake a guest.
 func (s *Service) Resolve(ctx context.Context, label string) (*sandbox.PortMapping, error) {
@@ -270,7 +278,7 @@ func (s *Service) Deploy(ctx context.Context, tenant, id string, req Request) (D
 		return Deployment{}, ErrInvalid
 	}
 	if req.Worker {
-		if !s.WorkersEnabled() {
+		if !s.AcceptsWorkers() {
 			return Deployment{}, ErrWorkerRunner
 		}
 	} else {

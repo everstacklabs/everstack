@@ -116,6 +116,10 @@ func TestPGWorkerValidationAndMode(t *testing.T) {
 	s.Transport = nil
 	deploy(workerRequest(), ErrWorkerRunner)
 	s.Transport = g
+	// Off until every gateway supports workers, even with a verified runner.
+	s.Workers = false
+	deploy(workerRequest(), ErrWorkerRunner)
+	s.Workers = true
 	pgscratch.MustExec(t, s.DB, `UPDATE sandbox_instances SET backend='docker' WHERE id='main'`)
 	deploy(workerRequest(), ErrManagedBackend)
 	pgscratch.MustExec(t, s.DB, `UPDATE sandbox_instances SET backend='firecracker-agent' WHERE id='main'`)

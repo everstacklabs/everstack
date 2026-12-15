@@ -36,7 +36,8 @@ type Manager struct {
 	CheckAccess func(context.Context, string) (bool, error)
 	// CheckLogin refreshes the CLI user's access during a long-lived connection.
 	CheckLogin func(context.Context, string) bool
-	clients    clientLimits
+	tunnels    clientLimits
+	previews   clientLimits
 }
 
 type Action string

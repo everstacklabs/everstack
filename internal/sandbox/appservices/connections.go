@@ -15,38 +15,81 @@ import (
 
 var ErrBusy = errors.New("database connection limit reached")
 
+// Counts are per gateway process and cover the whole connection, including
+// setup, so they limit work before any Kubernetes, billing or SCRAM operation.
+const (
+	// Long-lived client tunnels. A database allows 8, so a pool of
+	// up to 32 databases cannot overrun the process and lock other tenants out.
+	maxTunnels, maxTenantTunnels, maxServiceTunnels = 256, 16, 8
+	// Short read-only previews. Kept apart so open tunnels never block them.
+	maxPreviews, maxTenantPreviews, maxServicePreviews = 64, 8, 4
+
+	tunnelLifetime = time.Hour
+	tunnelIdle     = 15 * time.Minute
+)
+
+// The tenant is part of the key. A database ID alone would let another
+// tenant learn from the limit that the database exists.
+type clientKey struct{ tenant, service string }
+
 type clientLimits struct {
-	mu                sync.Mutex
-	total             int
-	tenants, services map[string]int
+	mu      sync.Mutex
+	total   int
+	tenants map[string]int
+	clients map[clientKey]int
 }
 
-func (l *clientLimits) reserve(tenant, id string) (func(), error) {
+func (l *clientLimits) reserve(tenant, id string, total, perTenant, perService int) (func(), error) {
+	key := clientKey{tenant, id}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.total >= 64 || l.tenants[tenant] >= 16 || l.services[id] >= 8 {
+	if l.total >= total || l.tenants[tenant] >= perTenant || l.clients[key] >= perService {
 		return nil, ErrBusy
 	}
 	if l.tenants == nil {
 		l.tenants = make(map[string]int)
-		l.services = make(map[string]int)
+		l.clients = make(map[clientKey]int)
 	}
 	l.total++
 	l.tenants[tenant]++
-	l.services[id]++
+	l.clients[key]++
 	return sync.OnceFunc(func() {
 		l.mu.Lock()
 		defer l.mu.Unlock()
 		l.total--
 		l.tenants[tenant]--
-		l.services[id]--
+		l.clients[key]--
 		if l.tenants[tenant] == 0 {
 			delete(l.tenants, tenant)
 		}
-		if l.services[id] == 0 {
-			delete(l.services, id)
+		if l.clients[key] == 0 {
+			delete(l.clients, key)
 		}
 	}), nil
+}
+
+// idleConn ends a tunnel that carries no data in either direction. Each
+// direction passes through exactly one Read or Write on the database side.
+type idleConn struct {
+	net.Conn
+	timer *time.Timer
+	idle  time.Duration
+}
+
+func (c idleConn) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	if n > 0 {
+		c.timer.Reset(c.idle)
+	}
+	return n, err
+}
+
+func (c idleConn) Write(b []byte) (int, error) {
+	n, err := c.Conn.Write(b)
+	if n > 0 {
+		c.timer.Reset(c.idle)
+	}
+	return n, err
 }
 
 func (m *Manager) clientDial(ctx context.Context, tenant, id, expected string) (Resource, net.Conn, error) {
@@ -82,7 +125,7 @@ func (m *Manager) Inspect(ctx context.Context, tenant, id string, req dbinspect.
 	if !m.Can(ctx, tenant, Connect) {
 		return dbinspect.Result{}, ErrForbidden
 	}
-	release, err := m.clients.reserve(tenant, id)
+	release, err := m.previews.reserve(tenant, id, maxPreviews, maxTenantPreviews, maxServicePreviews)
 	if err != nil {
 		return dbinspect.Result{}, err
 	}
@@ -104,12 +147,12 @@ func (m *Manager) WithClient(ctx context.Context, tenant, id, kind string, relay
 	if !ok || !m.Can(ctx, tenant, Connect) || m.CheckLogin == nil || Variable(kind) == "" {
 		return ErrForbidden
 	}
-	release, err := m.clients.reserve(tenant, id)
+	release, err := m.tunnels.reserve(tenant, id, maxTunnels, maxTenantTunnels, maxServiceTunnels)
 	if err != nil {
 		return err
 	}
 	defer release()
-	deadline := time.Now().Add(time.Hour)
+	deadline := time.Now().Add(tunnelLifetime)
 	if login.ExpiresAt.Before(deadline) {
 		deadline = login.ExpiresAt
 	}
@@ -148,7 +191,9 @@ func (m *Manager) WithClient(ctx context.Context, tenant, id, kind string, relay
 	closeOnCancel := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer closeOnCancel()
 	go superviseClient(ctx, cancel, check, 5*time.Second, 12*time.Second)
-	relay(ctx, welcome, conn)
+	idle := time.AfterFunc(tunnelIdle, cancel)
+	defer idle.Stop()
+	relay(ctx, welcome, idleConn{conn, idle, tunnelIdle})
 	return nil
 }
 

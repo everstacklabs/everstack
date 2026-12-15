@@ -3058,6 +3058,12 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 						return nil, errors.New("app variables require a credential cipher and a local or mutual TLS Firecracker runner")
 					}
 				}
+				if enabled, _ := envBoolValue("EVS_SANDBOX_APP_WORKERS_ENABLED"); enabled {
+					appService.Workers = true
+					if !appService.WorkersEnabled() {
+						return nil, errors.New("app workers require EVS_SANDBOX_APP_VARIABLES_ENABLED and its Firecracker runner")
+					}
+				}
 				if err := configureAppServices(appService, cookieSessionAuthDB, appServiceBilling); err != nil {
 					return nil, err
 				}
