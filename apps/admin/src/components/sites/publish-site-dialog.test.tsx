@@ -10,7 +10,7 @@ vi.mock('@/hooks/auth/use-permissions', () => ({
   usePermissions: () => ({ can: () => true }),
 }))
 vi.mock('@/server/sites', () => ({
-  sitesClient: {},
+  getSitesClient: () => ({}),
 }))
 vi.mock('@/server/site-upload', async (original) => ({
   ...(await original<object>()),
