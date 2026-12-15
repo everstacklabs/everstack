@@ -48,6 +48,7 @@ import type {
     DeleteAgentLinkResponse,
 } from '@everstack/proto/everstack/agents/v1/agents_pb'
 import { useSession } from '@/hooks/auth/use-auth'
+import { getApiBaseUrl } from '@/lib/api-url'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAgentSessionStore, type ToolResultCacheEntry, readPersistedExposedURLs } from '@/stores/agent-session-store'
 
@@ -63,7 +64,7 @@ function useOrganizationId(): string {
 
 // ─── Agent Query Hooks ──────────────────────────────────────────────
 
-export function useAgents(params: Omit<ListAgentsParams, 'tenantId'> = {}): UseQueryResult<AgentDefinition[], Error> {
+export function useAgents(params: Omit<ListAgentsParams, 'tenantId'> = {}, enabled = true): UseQueryResult<AgentDefinition[], Error> {
     const orgId = useOrganizationId()
     const enabledFilter = params.enabled
     const limit = params.limit
@@ -73,8 +74,8 @@ export function useAgents(params: Omit<ListAgentsParams, 'tenantId'> = {}): UseQ
     const lifecycleMode = params.lifecycleMode
 
     return useQuery({
-        queryKey: [...AGENTS_QUERY_KEY, orgId, enabledFilter ?? null, limit ?? null, offset ?? null, includeHidden, mode, lifecycleMode ?? null],
-        queryFn: async () => {
+        queryKey: [...AGENTS_QUERY_KEY, orgId, enabledFilter ?? null, limit ?? null, offset ?? null, includeHidden, mode, lifecycleMode ?? null, getApiBaseUrl()],
+        queryFn: async ({ signal }) => {
             const response = await listAgents({
                 tenantId: orgId,
                 enabled: enabledFilter,
@@ -83,10 +84,10 @@ export function useAgents(params: Omit<ListAgentsParams, 'tenantId'> = {}): UseQ
                 includeHidden,
                 mode,
                 lifecycleMode,
-            })
+            }, signal)
             return response.agents ?? []
         },
-        enabled: true,
+        enabled,
         refetchOnWindowFocus: false,
         refetchOnMount: true,
         staleTime: 30_000,
