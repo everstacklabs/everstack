@@ -229,3 +229,24 @@ func TestPGPlacementWaitsForPendingRelease(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, env.Components)
 }
+
+func TestPGProductionReplicaAfterFlagChange(t *testing.T) {
+	s, _ := setup(t)
+	p := enableProjects(t, s)
+	admin := projectUser(t.Context(), "admin")
+	member := projectUser(t.Context(), "member")
+	require.NoError(t, placeMachine(admin, s, p, "replica"))
+	// An operator can disable projects, allowing the old app routes to
+	// recruit an already placed machine for an unplaced app.
+	store := s.Projects
+	s.Projects = nil
+	req := deployment()
+	req.Source.Pool = []string{"replica"}
+	d, err := s.Deploy(member, "t", "main", req)
+	require.NoError(t, err)
+	s.Projects = store
+	require.ErrorIs(t, s.Unpublish(member, "t", "main"), projects.ErrForbidden)
+	require.Equal(t, d.Pending, cycle(t, s).Active)
+	require.ErrorIs(t, s.Unpublish(member, "t", "main"), projects.ErrForbidden)
+	require.NoError(t, s.Unpublish(admin, "t", "main"))
+}
