@@ -50,13 +50,16 @@ function Connections({ map }: { map: MapData }) {
     }
   }, [map])
 
+  const group = active?.parentElement
+  const isActive = ({ source, target }: (typeof lines)[number]) =>
+    group?.hasAttribute('data-apps') ? group.children[source] === active : group?.children[target] === active
+  const highlighting = lines.some(isActive)
   return (
     <svg ref={ref} aria-hidden="true" className="hosting-lines" fill="none" stroke="currentColor" strokeWidth="1.5">
-      {lines.map(({ start, end, path, source, target }) => {
-        const group = active?.parentElement
-        const hot = group?.hasAttribute('data-apps') ? group.children[source] === active : group?.children[target] === active
+      {lines.map((line) => {
+        const { start, end, path, source, target } = line
         return (
-          <g key={`${source}:${target}`} className={hot ? 'text-brand-main-50' : 'text-brand-main-400'}>
+          <g key={`${source}:${target}`} className={isActive(line) ? 'is-active' : highlighting ? 'is-dim' : undefined}>
             <path d={path} />
             <circle cx={start[0]} cy={start[1]} r="3" />
             <circle cx={end[0]} cy={end[1]} r="3" />

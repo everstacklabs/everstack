@@ -2,12 +2,12 @@
   position: relative;
   container-type: inline-size;
   display: grid;
-  gap: 20px;
+  gap: 22px;
 }
 
 .hosting-grid {
   display: grid;
-  gap: 20px;
+  gap: 22px;
   grid-template-columns: minmax(0, 1fr);
 }
 
@@ -23,6 +23,8 @@
 
 .hosting-lines {
   display: none;
+  color: oklch(0.62 0.014 272);
+  z-index: 1;
   position: absolute;
   inset: 0;
   width: 100%;
@@ -31,17 +33,26 @@
   pointer-events: none;
 }
 
+html[data-theme="light"] .hosting-lines { color: rgb(141 134 152); }
 .hosting-lines circle { fill: var(--es-raised-bg); }
+.hosting-lines .is-active { color: var(--color-brand-main-50); }
+.hosting-lines .is-active circle { fill: currentColor; }
+.hosting-lines .is-dim { opacity: 0.3; }
 
-@media (min-width: 768px) {
-  .hosting-link-space { row-gap: 80px; }
+@media (min-width: 861px) {
+  .hosting-map { row-gap: 82px; }
   .hosting-lines { display: block; }
+}
+
+@media (max-width: 860px) {
+  .hosting-map, .hosting-grid { gap: 14px; }
+  .hosting-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* Keep the card bounds fixed throughout entry so ports stay attached. */
 @media (prefers-reduced-motion: no-preference) {
   .hosting-card, .hosting-lines { animation: hosting-enter 220ms ease-out; }
-  .hosting-lines g { transition: color 150ms; }
+  .hosting-lines g { transition: color 150ms, opacity 150ms; }
 }
 
 @keyframes hosting-enter {

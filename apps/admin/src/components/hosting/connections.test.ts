@@ -48,3 +48,17 @@ it('anchors a finished app in its inventory slot while its neighbour is loading'
   expect(line.source).toBe(1)
   expect(line.start).toEqual([290, 120])
 })
+
+it('uses engine ports, shared destinations and a straight drop for an aligned database', () => {
+  const postgres = { ...db('sql'), kind: 'postgres' as const }
+  const redis = db('cache')
+  const map = { cards: [app('one', [postgres, redis]), app('two', [redis])], databases: [postgres, redis] }
+  const lines = connections(map, [rect(0, 0, 300), rect(322, 0, 300)], [rect(0, 202, 300), rect(322, 202, 300)], 11)
+  expect(lines[0].start[0]).toBeCloseTo(84)
+  expect(lines[0].end[0]).toBe(lines[0].start[0])
+  expect(lines[0].path).not.toContain('Q')
+  expect(lines[1].start).toEqual([150, 120])
+  expect(lines[1].end).toEqual([422, 202])
+  expect(lines[2].end).toEqual([522, 202])
+  expect(lines[1].path).toContain('L150,154 Q150,163 159,163')
+})
