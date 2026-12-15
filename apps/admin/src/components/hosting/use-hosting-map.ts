@@ -1,0 +1,98 @@
+import { useQueries } from '@tanstack/react-query'
+import { useState } from 'react'
+import { useDatabases } from '@/components/deployments/sandbox/deployments/use-databases'
+import { useDeployCapabilities } from '@/components/deployments/sandbox/deployments/use-deployments'
+import { useSandboxInstances } from '@/hooks/deployments/use-sandbox'
+import { useSites } from '@/hooks/sites/use-sites'
+import { getApiBaseUrl } from '@/lib/api-url'
+import { sandboxApp } from '@/server/sandbox-app'
+import { appSnapshot, buildMap } from './map-model'
+import { useHostingAccess } from './use-hosting-access'
+
+export const PAGE_SIZE = 8
+
+// Reading a published app also probes its guest. Share a queue between
+// cards, including retries, and discard queued reads when leaving a page.
+function createAppReader() {
+  const waiting: Array<() => void> = []
+  let active = 0
+  return async (id: string, signal: AbortSignal) => {
+    if (active < 3) active++
+    else await new Promise<void>((start) => waiting.push(start))
+    try {
+      signal.throwIfAborted()
+      const timeout = AbortSignal.any([signal, AbortSignal.timeout(15_000)])
+      return appSnapshot(await sandboxApp(id, undefined, timeout, { limit: 1 }))
+    } finally {
+      const next = waiting.shift()
+      if (next) next()
+      else active--
+    }
+  }
+}
+
+export function useHostingMap(page: number) {
+  const { access, query, sites, databases, showSites, showDatabases } = useHostingAccess()
+  const inventory = useSandboxInstances(
+    { limit: PAGE_SIZE, offset: page * PAGE_SIZE },
+    { enabled: access.sandboxes, live: false },
+  )
+  const siteList = useSites(showSites)
+  const catalog = useDatabases(showDatabases, { live: false })
+  // Older gateways may return their entire in-memory list despite the limit.
+  const rows = access.sandboxes ? inventory.data?.instances ?? [] : []
+  const start = rows.length > PAGE_SIZE ? page * PAGE_SIZE : 0
+  const boxes = rows.slice(start, start + PAGE_SIZE)
+  // Only the enabled bit is gateway-wide. The deployment form checks the
+  // chosen sandbox's own managed release, plan and variable capabilities.
+  const capabilities = useDeployCapabilities(boxes[0]?.id ?? '')
+  const appsEnabled = !!boxes.length && capabilities.data?.enabled === true
+  const [read] = useState(createAppReader)
+  const instance = getApiBaseUrl()
+  const apps = useQueries({
+    queries: appsEnabled ? boxes.map(({ id }) => ({
+      queryKey: ['hosting-app', instance, id],
+      queryFn: ({ signal }: { signal: AbortSignal }) => read(id, signal),
+      retry: false,
+      gcTime: 0,
+      refetchOnWindowFocus: false,
+      refetchOnReconnect: false,
+    })) : [],
+  })
+
+  const reads = boxes.map((sandbox, i) => ({
+    sandbox, app: apps[i]?.data ?? null, failed: apps[i]?.isError,
+  }))
+  const visibleCatalog = showDatabases ? catalog.data : undefined
+  const visibleSites = showSites ? siteList.data : undefined
+  const map = buildMap(reads, visibleCatalog?.services ?? [], visibleSites ?? [])
+  const queries = [
+    ...(access.sandboxes ? [inventory, databases] : []),
+    ...(boxes.length ? [capabilities] : []),
+    ...(access.sites ? [sites] : []),
+    ...(showSites ? [siteList] : []),
+    ...(showDatabases ? [catalog] : []),
+    ...apps,
+  ]
+  const problems = [
+    access.sandboxes && inventory.isError && 'sandboxes',
+    boxes.length && capabilities.isError && 'app hosting',
+    access.sandboxes && (databases.isError || (showDatabases && catalog.isError)) && 'databases',
+    access.sites && (sites.isError || (showSites && siteList.isError)) && 'sites',
+  ].filter(Boolean)
+  return {
+    map, boxes, access, appsEnabled,
+    catalog: visibleCatalog,
+    sites: showSites ? sites.data : undefined,
+    total: access.sandboxes ? inventory.data?.total : undefined,
+    appsOff: !!boxes.length && capabilities.data?.enabled === false,
+    sitesOff: access.sites && sites.data?.hostingEnabled === false,
+    accessError: query.isError || query.data?.unavailable,
+    problems,
+    loading: query.isLoading || queries.some((q) => q.isLoading),
+    refreshing: query.isFetching || queries.some((q) => q.isFetching),
+    retryAccess: query.refetch,
+    retryFailed: () => queries.filter((q) => q.isError).forEach((q) => void q.refetch()),
+    refresh: () => queries.forEach((q) => void q.refetch()),
+  }
+}

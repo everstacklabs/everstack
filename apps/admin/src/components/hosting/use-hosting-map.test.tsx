@@ -1,0 +1,155 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { canViewPath } from '@/hooks/auth/use-my-access'
+import { hostingAccess } from './use-hosting-access'
+import { PAGE_SIZE, useHostingMap } from './use-hosting-map'
+
+const context = vi.hoisted(() => ({ base: '', sites: vi.fn(), capability: vi.fn() }))
+vi.mock('@/lib/api-url', () => ({ getApiBaseUrl: () => context.base }))
+vi.mock('@/server/sites', () => ({ getHostingCapabilities: context.capability, listAllSites: context.sites }))
+vi.mock('@/hooks/auth/use-auth', () => ({
+  useSession: () => ({ data: { user: { organizations: [{ id: 'same-org', role: 1 }] } } }),
+}))
+vi.mock('@/hooks/auth', () => ({}))
+
+const http = vi.fn<(url: string, options: RequestInit) => Promise<Response>>()
+const client = () => new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+function show(cache = client()) {
+  return renderHook((page: number) => useHostingMap(page), {
+    initialProps: 0,
+    wrapper: ({ children }) => <QueryClientProvider client={cache}>{children}</QueryClientProvider>,
+  })
+}
+
+beforeEach(() => {
+  context.base = 'https://first.example.test'
+  context.capability.mockResolvedValue({ hostingEnabled: true })
+  context.sites.mockImplementation(async () => [{ id: 'same-site', slug: new URL(context.base).hostname }])
+  vi.stubGlobal('fetch', http)
+})
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+  vi.clearAllMocks()
+})
+
+function serve({ total = 1, enabled = true, databases = true, fail = '', wait = 0 } = {}) {
+  let active = 0
+  const metrics = { peak: 0, ids: [] as string[] }
+  http.mockImplementation(async (url, options) => {
+    const origin = context.base
+    if (url === '/api/access/me') return Response.json({ enforced: false, permissions: [] })
+    if (url.endsWith('/ListSandboxInstances')) {
+      const { offset, limit } = JSON.parse(String(options.body))
+      return Response.json({
+        instances: Array.from({ length: Math.min(total - offset, limit) }, (_, i) => ({
+          id: String(offset + i), name: new URL(origin).hostname, status: 'SANDBOX_STATUS_RUNNING',
+        })),
+        total,
+      })
+    }
+    if (url.endsWith('app-services?capabilities=1')) return Response.json({ enabled: databases })
+    if (url.endsWith('/app-services')) return Response.json({
+      services: [{ name: new URL(origin).hostname, id: 'db', linked_apps: ['0'], kind: 'postgres', status: 'ready' }],
+      storage_gib: 1, limit: 3,
+    })
+    if (url.endsWith('app?capabilities=1')) return Response.json({ enabled })
+    const id = url.match(/instances\/(\d+)\/app\?limit=1$/)?.[1]
+    if (!id) throw new Error('Unexpected request')
+    metrics.ids.push(id)
+    metrics.peak = Math.max(metrics.peak, ++active)
+    if (wait) await new Promise((done) => setTimeout(done, wait))
+    active--
+    if (id === fail) return Response.json({ error: 'private response' }, { status: 500 })
+    return Response.json({ published: true, healthy: true, url: origin, revision: 1, keep_running: true })
+  })
+  return metrics
+}
+
+it('bounds a 50-sandbox instance, isolates one failure and requests only the next page', async () => {
+  const metrics = serve({ total: 50, wait: 10, fail: '2' })
+  const { result, rerender } = show()
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  expect(result.current.total).toBe(50)
+  expect(metrics.peak).toBe(3)
+  expect(metrics.ids).toHaveLength(PAGE_SIZE)
+  expect(result.current.map.apps).toHaveLength(PAGE_SIZE - 1)
+  expect(result.current.map.sandboxes).toMatchObject([{ sandbox: { id: '2' }, failed: true }])
+  expect(result.current.map.apps[0].databases[0].id).toBe('db')
+  rerender(1)
+  await waitFor(() => expect(result.current.map.apps[0]?.id).toBe(String(PAGE_SIZE)))
+  expect(metrics.ids).toHaveLength(2 * PAGE_SIZE)
+  expect(result.current.map.apps[0].databases).toEqual([])
+})
+
+it('keeps same-id resources and capability decisions separate across instances', async () => {
+  serve()
+  const { result, rerender } = show()
+  await waitFor(() => expect(result.current.map.apps[0]?.preview).toBe(context.base + '/'))
+  context.base = 'https://second.example.test'
+  rerender(0)
+  expect(JSON.stringify(result.current.map)).not.toContain('first.example.test')
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  expect(result.current.map.apps[0]?.preview).toBe(context.base + '/')
+  expect(result.current.map.databases[0].name).toBe('second.example.test')
+  expect(result.current.map.sites[0].slug).toBe('second.example.test')
+  expect(context.capability).toHaveBeenCalledTimes(2)
+})
+
+it('aborts the active page and never starts queued requests after leaving', async () => {
+  const metrics = serve({ total: 50, wait: 100 })
+  const { unmount } = show()
+  await waitFor(() => expect(metrics.ids).toHaveLength(3))
+  unmount()
+  await act(async () => { await new Promise((done) => setTimeout(done, 150)) })
+  expect(metrics.ids).toHaveLength(3)
+  for (const [url, options] of http.mock.calls) {
+    if (url.includes('app?limit=')) expect(options.signal?.aborted).toBe(true)
+  }
+})
+
+it('keeps sandboxes visible without reading disabled resources', async () => {
+  context.capability.mockResolvedValue({ hostingEnabled: false })
+  const metrics = serve({ enabled: false, databases: false })
+  const { result } = show()
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  expect(result.current.appsOff).toBe(true)
+  expect(result.current.sitesOff).toBe(true)
+  expect(result.current.map.sandboxes).toHaveLength(1)
+  expect(metrics.ids).toEqual([])
+  expect(context.sites).not.toHaveBeenCalled()
+  expect(http.mock.calls.some(([url]) => url.endsWith('/app-services'))).toBe(false)
+})
+
+it('keeps the database catalog and Sites available without any sandboxes', async () => {
+  serve({ total: 0 })
+  const { result } = show()
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  expect(result.current.map.databases).toHaveLength(1)
+  expect(result.current.map.sites).toHaveLength(1)
+  expect(http.mock.calls.some(([url]) => url.includes('/instances/'))).toBe(false)
+})
+
+it('allows a Sites-only role without making any sandbox or database request', async () => {
+  http.mockImplementation(async () => Response.json({ enforced: true, permissions: ['sites.view', 'sites.read'] }))
+  const { result } = show()
+  await waitFor(() => expect(result.current.map.sites).toHaveLength(1))
+  expect(http).toHaveBeenCalledTimes(1)
+  expect(result.current.access).toMatchObject({ sandboxes: false, publish: false, create: false, deploy: false })
+})
+
+it('intersects page access, read and write grants with the session role', () => {
+  const access = { enforced: true, permissions: ['sandboxes.view', 'sandboxes.read', 'sites.view', 'sites.read'] }
+  expect(canViewPath(access, '/hosting')).toBe(true)
+  expect(canViewPath({ ...access, permissions: ['sites.view'] }, '/hosting')).toBe(true)
+  expect(canViewPath({ ...access, permissions: ['agents.view'] }, '/hosting')).toBe(false)
+  const readonly = { create: false, publish: false, deploy: false }
+  expect(hostingAccess(undefined, () => true)).toMatchObject(readonly)
+  expect(hostingAccess(access, () => true)).toMatchObject(readonly)
+  access.permissions.push('sandboxes.write', 'sites.write')
+  expect(hostingAccess(access, () => false)).toMatchObject(readonly)
+  expect(hostingAccess(access, () => true)).toMatchObject({ create: true, publish: true, deploy: true })
+})
