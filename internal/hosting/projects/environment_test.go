@@ -110,6 +110,42 @@ UPDATE sandbox_apps SET incarnation='new-inc',run_id='new-run' WHERE sandbox_id=
 	for _, hidden := range []string{"DO_NOT_RETURN", "private-volume", "live-reused", "new-inc", "backend", "peer"} {
 		require.NotContains(t, string(encoded), hidden)
 	}
+	// With no current lease, use the newest observed result, including a
+	// successful observation whose lease has since expired.
+	pgscratch.MustExec(t, s.DB, `UPDATE sandbox_app_targets SET next_probe=now()-interval '2 minutes',
+ detail='Health check failed',ready_until=NULL WHERE sandbox_id='web';
+ UPDATE sandbox_app_targets SET ready_until=now()-interval '1 second' WHERE sandbox_id='peer';
+ UPDATE sandbox_apps SET verified_until=now()-interval '1 second' WHERE sandbox_id='web';
+ UPDATE sandbox_apps SET custom_domain='secret.svc.cluster.local' WHERE sandbox_id='api';
+ UPDATE sandbox_instances SET lifecycle_state='terminated' WHERE id='port'`)
+	s.Domain.ListenPort = "443@10.0.0.1"
+	env, err = s.Environment(t.Context(), "one", "shop", "production")
+	require.NoError(t, err)
+	for _, c := range env.Components {
+		switch c.ID {
+		case "c-web":
+			require.Zero(t, c.App.Ready)
+			require.True(t, *c.App.Healthy)
+			require.NotNil(t, c.App.CheckedAt)
+			require.Empty(t, c.App.URL)
+			require.Empty(t, c.App.VerifiedDomain)
+		case "c-api":
+			require.Empty(t, c.App.VerifiedDomain)
+		case "c-port":
+			require.Equal(t, "missing", c.Placement)
+			require.Nil(t, c.App)
+		}
+	}
+	pgscratch.MustExec(t, s.DB, `UPDATE sandbox_app_targets SET next_probe=now()+interval '10 seconds' WHERE sandbox_id='web'`)
+	env, err = s.Environment(t.Context(), "one", "shop", "production")
+	require.NoError(t, err)
+	for _, c := range env.Components {
+		if c.ID == "c-web" {
+			require.False(t, *c.App.Healthy)
+			require.NotNil(t, c.App.CheckedAt)
+		}
+	}
+	pgscratch.MustExec(t, s.DB, `UPDATE sandbox_app_targets SET detail='' WHERE sandbox_id='web'`)
 	pgscratch.MustExec(t, s.DB, `UPDATE sandbox_instances SET workspace_incarnation='other' WHERE id='peer'`)
 	env, err = s.Environment(t.Context(), "one", "shop", "production")
 	require.NoError(t, err)

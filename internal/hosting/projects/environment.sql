@@ -15,10 +15,11 @@ SELECT p.id AS project_id, p.slug AS project_slug, p.name AS project_name, p.rev
        CASE WHEN a.verified_until>now() THEN COALESCE(a.custom_domain,'') ELSE '' END AS verified_domain,
        health.targets, health.ready,
        CASE WHEN live.id=a.port_release AND live.live_at IS NOT NULL THEN true
-            WHEN health.ready>0 OR (health.checked IS NOT NULL AND health.failed IS NULL) THEN true
-            WHEN health.failed IS NOT NULL THEN false END AS healthy,
+            WHEN health.ready>0 THEN true
+            WHEN health.failed IS NOT NULL AND (health.checked IS NULL OR health.failed>=health.checked) THEN false
+            WHEN health.checked IS NOT NULL THEN true END AS healthy,
        CASE WHEN live.id=a.port_release THEN live.live_at
-            WHEN health.ready>0 THEN health.checked ELSE COALESCE(health.failed,health.checked) END AS checked_at,
+            WHEN health.ready>0 THEN health.checked ELSE greatest(health.failed,health.checked) END AS checked_at,
        COALESCE(links.service_id,'') AS linked_service, COALESCE(links.state,'') AS link_state,
        links.service_id IS NOT NULL AND db_placement.service_id IS NULL AS outside
 FROM hosting_projects p
@@ -32,6 +33,7 @@ LEFT JOIN hosting_placements h ON h.tenant_id=p.tenant_id AND h.project_id=p.id
 LEFT JOIN sandbox_instances s ON s.id=h.sandbox_id AND s.workspace_incarnation=h.incarnation
     AND COALESCE(NULLIF(s.instance_id,''),s.tenant_id)=$1
     AND s.destroyed_at IS NULL AND s.desired_state<>'terminated'
+    AND s.lifecycle_state NOT IN ('terminated','terminating')
 LEFT JOIN sandbox_app_services d ON d.tenant_id=$1 AND d.id=h.service_id AND d.kind=c.kind
 LEFT JOIN sandbox_apps a ON a.tenant_id=$1 AND a.sandbox_id=s.id AND a.incarnation=s.workspace_incarnation
 LEFT JOIN sandbox_app_releases live ON live.app_label=a.label AND live.id=COALESCE(a.active_release,a.port_release)

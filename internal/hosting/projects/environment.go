@@ -5,6 +5,7 @@ import (
 	"context"
 	_ "embed"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -85,6 +86,19 @@ func publicDomain(host string) bool {
 	return true
 }
 
+func publicURL(config previewurl.Config, label string) string {
+	if !publicDomain(config.BaseDomain) || len(label)+1+len(config.BaseDomain) > 253 {
+		return ""
+	}
+	if config.ListenPort != "" {
+		port, err := strconv.ParseUint(config.ListenPort, 10, 16)
+		if err != nil || port == 0 || len(config.ListenPort) > 5 {
+			return ""
+		}
+	}
+	return previewurl.SubdomainURL(config, label)
+}
+
 // Environment reads a single statement snapshot. Limit components before
 // expanding saved and serving references so no component is split at the cap.
 func (s *Store) Environment(ctx context.Context, tenant, project, environment string) (Environment, error) {
@@ -119,9 +133,7 @@ func (s *Store) Environment(ctx context.Context, tenant, project, environment st
 					c.Kind = "worker"
 				} else if publicLabel.MatchString(row.Label) {
 					c.Kind = "app"
-					if publicDomain(s.Domain.BaseDomain) {
-						row.App.URL = previewurl.SubdomainURL(s.Domain, row.Label)
-					}
+					row.App.URL = publicURL(s.Domain, row.Label)
 				}
 				if c.Kind != "app" || !publicDomain(row.VerifiedDomain) {
 					row.VerifiedDomain = ""
