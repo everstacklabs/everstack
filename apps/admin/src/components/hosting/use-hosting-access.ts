@@ -21,12 +21,12 @@ export function hostingAccess(access: MyAccess | undefined, can: OrgPermissions[
 export function useHostingAccess() {
   const permissions = usePermissions()
   const query = useMyAccess()
-  const access = hostingAccess(query.data, permissions.can)
+  const access = hostingAccess(query.isSuccess ? query.data : undefined, permissions.can)
   const databases = useDatabasesEnabled(access.sandboxes)
   const sites = useHostingCapabilities(access.sites)
   return {
     query, access, databases, sites,
-    showDatabases: access.sandboxes && databases.data === true,
-    showSites: access.sites && sites.data?.hostingEnabled === true,
+    showDatabases: access.sandboxes && databases.isSuccess && databases.data,
+    showSites: access.sites && sites.isSuccess && sites.data.hostingEnabled,
   }
 }

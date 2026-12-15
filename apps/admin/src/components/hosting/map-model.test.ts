@@ -35,6 +35,15 @@ describe('hosting map', () => {
     expect(map.apps[0].preview).toBe('https://web.example.test/')
   })
 
+  it('drops stale previews and reports a failed refresh even for a labelled worker', () => {
+    const map = buildMap([
+      { sandbox: box('web'), failed: true, app },
+      { sandbox: box('jobs', 'running', { kind: 'worker' }), failed: true, app: null },
+    ], [], [])
+    expect(map.apps).toEqual([])
+    expect(map.sandboxes.map(({ sandbox }) => sandbox.id)).toEqual(['web', 'jobs'])
+  })
+
   it('shows explicitly labelled workers without promoting every empty sandbox to an app', () => {
     const empty = appSnapshot({ published: false, revision: 0, keep_running: false })
     const map = buildMap([

@@ -61,7 +61,7 @@ export function buildMap(reads: AppRead[], databases: AppDatabase[], sites: Site
     // Workers are explicitly labelled sandboxes. No deployment is also
     // a normal sandbox, and an absent URL alone does not imply a worker.
     const worker = labels?.kind === 'worker'
-    if (!worker && !app) {
+    if (read.failed || (!worker && !app)) {
       sandboxes.push(read)
       continue
     }
