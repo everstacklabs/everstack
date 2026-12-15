@@ -83,17 +83,15 @@ export function AppCard({ app }: { app: AppNode }) {
       </div>
       <ResourceLink
         resource={{ kind: app.worker ? 'sandbox' : 'app', id: app.id }}
-        className="flex min-w-0 items-center gap-2.5 rounded-[inherit] px-3.5 py-3 outline-none after:absolute after:inset-0 after:rounded-[inherit]"
+        className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-px rounded-[inherit] px-3.5 py-3 outline-none after:absolute after:inset-0 after:rounded-[inherit]"
       >
-        <Logo aria-hidden className="size-6 shrink-0 text-brand-main-100" />
-        <span className="grid min-w-0 flex-1 gap-px">
-          <span className="truncate text-sm font-medium text-brand-main-50">{app.name}</span>
-          <span className="truncate text-xs text-brand-main-400">{app.worker ? 'Worker' : app.host || 'HTTP app'}</span>
-        </span>
-        <span className={cn('flex shrink-0 items-center gap-1.5 text-xs text-brand-main-300', alert && 'text-danger')}>
+        <Logo aria-hidden className="row-span-2 size-6 text-brand-main-100" />
+        <span className="truncate text-sm font-medium text-brand-main-50">{app.name}</span>
+        <span className={cn('flex items-center gap-1.5 text-xs text-brand-main-300', alert && 'text-danger')}>
           <span aria-hidden className="size-1.5 rounded-full bg-current" />
           {app.status}
         </span>
+        <span className="col-span-2 truncate text-xs text-brand-main-400">{app.worker ? 'Worker' : app.host || 'HTTP app'}</span>
       </ResourceLink>
       {app.databases.length > 0 && (
         <p className="px-3.5 pb-3 text-xs break-words text-brand-main-300 md:sr-only">
