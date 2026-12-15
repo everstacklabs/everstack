@@ -41,10 +41,10 @@ export function ResourceSkeleton({ label }: { label?: string }) {
 
 export function HostingSkeleton() {
   return (
-    <div role="status" aria-label="Loading hosting overview" className="grid gap-5">
-      <div className="grid grid-cols-2 divide-x divide-[var(--es-edge)] rounded-xl shadow-[0_0_0_1px_var(--es-edge)] md:grid-cols-4">
+    <div role="status" aria-label="Loading hosting overview" className="grid gap-[22px]">
+      <div className="hosting-summary">
         {cells.map((key) => (
-          <div key={key} className="grid gap-3 p-4"><SkelLine className="w-14" /><SkelBlock className="h-4 w-24" /></div>
+          <div key={key} className="hosting-stat"><SkelLine className="w-14" /><SkelBlock className="mt-2 h-4 w-24" /></div>
         ))}
       </div>
       <div className="hosting-map">

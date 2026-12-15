@@ -139,7 +139,7 @@ it('keeps the slot, hides incomplete totals and surfaces known problems during s
   const summary = screen.getByLabelText('Hosting summary')
   expect(within(summary).getByText('3')).toBeTruthy()
   expect(within(summary).getByText('0 running')).toBeTruthy()
-  for (const label of ['Apps', 'Sites', 'Databases']) {
+  for (const label of ['Apps', 'Domains', 'Databases']) {
     expect(within(summary).getByText(label).nextElementSibling?.textContent).toBe('Loading')
   }
   expect(within(screen.getByRole('region', { name: 'Needs attention' })).getByText('Orders')).toBeTruthy()
