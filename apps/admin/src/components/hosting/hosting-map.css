@@ -50,7 +50,7 @@
 .hosting-lines circle { fill: var(--es-raised-bg); }
 
 @media (min-width: 768px) {
-  .hosting-map:has(.hosting-lines), .hosting-skeleton { row-gap: 80px; }
+  .hosting-link-space { row-gap: 80px; }
   .hosting-lines { display: block; }
 }
 

@@ -127,6 +127,7 @@ it('keeps the slot, hides incomplete totals and surfaces known problems during s
     map: { ...empty, cards: [waiting, orders, failed], sandboxes: [waiting, failed], apps: [orders] },
   })
   const map = screen.getByLabelText('Hosting map')
+  expect(map.classList.contains('hosting-link-space')).toBe(true)
   const slot = within(map).getByRole('status', { name: 'Loading app for Invoicing' })
   expect(slot.textContent).toContain('Invoicing')
   expect(slot.hasAttribute('aria-label')).toBe(false)
@@ -150,4 +151,17 @@ it('does not announce an empty instance before sites and databases have loaded',
   expect(screen.queryByText('Nothing hosted yet')).toBeNull()
   expect(screen.getByLabelText('Loading databases')).toBeTruthy()
   expect(screen.getByLabelText('Loading sites')).toBeTruthy()
+})
+
+it('reserves the line gap for a pending linked app without drawing a speculative line', () => {
+  const waiting = { sandbox, pending: true }
+  const database = { id: 'db', name: 'Ledger', kind: 'postgres', status: 'ready', linked_apps: ['one'] }
+  show({
+    appsPending: true, total: 1,
+    map: { ...empty, cards: [waiting], sandboxes: [waiting], databases: [database] },
+  })
+  const map = screen.getByLabelText('Hosting map')
+  expect(map.classList.contains('hosting-link-space')).toBe(true)
+  expect(map.querySelector('.hosting-lines')).toBeNull()
+  expect(within(map).getByText('Ledger')).toBeTruthy()
 })

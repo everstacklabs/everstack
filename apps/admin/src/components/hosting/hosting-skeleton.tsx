@@ -47,7 +47,7 @@ export function HostingSkeleton() {
           <div key={key} className="grid gap-3 p-4"><SkelLine className="w-14" /><SkelBlock className="h-4 w-24" /></div>
         ))}
       </div>
-      <div className="hosting-map hosting-skeleton">
+      <div className="hosting-map hosting-link-space">
         <div className="hosting-grid">{cells.map((key) => <AppSkeleton key={key} />)}</div>
         <div className="hosting-grid">{cells.map((key) => <ResourceSkeleton key={key} />)}</div>
       </div>

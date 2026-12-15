@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { cn } from '@/lib/utils'
 import { AppCard } from './app-card'
 import { connections } from './connections'
 import { ResourceSkeleton } from './hosting-skeleton'
@@ -77,8 +78,12 @@ export function HostingMap({ map, databasesPending, sitesPending }: MapProps) {
   const resources = databases.length + sites.length
   const columns = Math.max(2, Math.min(4, cards.length || resources))
   const linked = apps.some((app) => app.databases.length > 0)
+  // Hold the connector gap while a linked sandbox is still being read.
+  const pendingLinks = databasesPending || map.sandboxes.some(({ pending, sandbox }) =>
+    pending && databases.some((db) => db.linked_apps.includes(sandbox.id)))
   return (
-    <section aria-label="Hosting map" className="hosting-map" style={{ '--map-columns': columns } as CSSProperties}>
+    <section aria-label="Hosting map" className={cn('hosting-map', (linked || pendingLinks) && 'hosting-link-space')}
+      style={{ '--map-columns': columns } as CSSProperties}>
       {cards.length > 0 && (
         <div data-apps className="hosting-grid">
           {cards.map((card) => 'sandbox' in card
