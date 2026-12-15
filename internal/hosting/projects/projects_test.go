@@ -131,3 +131,29 @@ func TestConcurrentRenames(t *testing.T) {
 	}
 	require.ElementsMatch(t, []error{nil, ErrChanged}, []error{<-results, <-results})
 }
+
+func TestConcurrentCreateLimit(t *testing.T) {
+	s := newStore(t)
+	ctx := t.Context()
+	_, err := s.DB.Exec(`INSERT INTO hosting_projects(id,tenant_id,slug,name,created_by)
+SELECT 'p'||n,'one','p'||n,'Example','me' FROM generate_series(1,$1::int) n`, projectLimit-1)
+	require.NoError(t, err)
+	results := make(chan error, 2)
+	start := make(chan struct{})
+	for _, slug := range []string{"blue", "green"} {
+		go func() {
+			<-start
+			_, err := s.Create(ctx, "one", "me", slug, slug)
+			results <- err
+		}()
+	}
+	close(start)
+	require.ElementsMatch(t, []error{nil, ErrLimit}, []error{<-results, <-results})
+	var count int
+	require.NoError(t, s.DB.Get(&count, "SELECT count(*) FROM hosting_projects WHERE tenant_id='one'"))
+	require.Equal(t, projectLimit, count)
+	require.NoError(t, s.DB.Get(&count, "SELECT count(*) FROM hosting_environments WHERE tenant_id='one'"))
+	require.Equal(t, 1, count)
+	_, err = s.Create(ctx, "two", "me", "green", "Green")
+	require.NoError(t, err)
+}

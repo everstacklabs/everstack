@@ -26,7 +26,7 @@ var (
 	ErrInvalid  = errors.New("invalid hosting request")
 	ErrConflict = errors.New("name or resource already in use")
 	ErrChanged  = errors.New("project changed, reload before editing")
-	ErrLimit    = errors.New("project component limit reached")
+	ErrLimit    = errors.New("project or component limit reached")
 	ErrBusy     = errors.New("a deployment or replica is using this machine")
 	validSlug   = regexp.MustCompile(`^[a-z][a-z0-9-]{0,46}[a-z0-9]$`)
 )
@@ -44,7 +44,10 @@ type Page struct {
 	Next     string    `json:"next,omitempty"`
 }
 
-const pageSize = 200
+const (
+	pageSize     = 200
+	projectLimit = 100
+)
 
 func validName(name string) bool {
 	return len(name) > 0 && len(name) <= 96 && strings.TrimSpace(name) == name &&
@@ -66,12 +69,36 @@ func storeError(err error) error {
 	return err
 }
 
+func (s *Store) groupingTx(ctx context.Context, tenant string) (*sqlx.Tx, error) {
+	tx, err := s.DB.BeginTxx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, lockGrouping, tenant); err != nil {
+		tx.Rollback()
+		return nil, err
+	}
+	return tx, nil
+}
+
 func (s *Store) Create(ctx context.Context, tenant, actor, slug, name string) (Project, error) {
 	if !validID(tenant) || !validID(actor) || !validSlug.MatchString(slug) || !validName(name) {
 		return Project{}, ErrInvalid
 	}
+	tx, err := s.groupingTx(ctx, tenant)
+	if err != nil {
+		return Project{}, err
+	}
+	defer tx.Rollback()
+	var count int
+	if err := tx.GetContext(ctx, &count, `SELECT count(*) FROM hosting_projects WHERE tenant_id=$1`, tenant); err != nil {
+		return Project{}, err
+	}
+	if count >= projectLimit {
+		return Project{}, ErrLimit
+	}
 	p := Project{ID: uuid.NewString(), ProductionID: uuid.NewString(), Slug: slug, Name: name, Revision: 1}
-	_, err := s.DB.ExecContext(ctx, `WITH project AS (
+	_, err = tx.ExecContext(ctx, `WITH project AS (
  INSERT INTO hosting_projects(tenant_id,id,slug,name,created_by) VALUES($1,$2,$3,$4,$5)
  RETURNING tenant_id,id)
  INSERT INTO hosting_environments(tenant_id,project_id,id,slug,name,kind)
@@ -80,7 +107,7 @@ func (s *Store) Create(ctx context.Context, tenant, actor, slug, name string) (P
 	if err != nil {
 		return Project{}, storeError(err)
 	}
-	return p, nil
+	return p, tx.Commit()
 }
 
 const projectSQL = `SELECT p.id AS project_id,p.name AS project_name,p.slug AS project_slug,p.revision,e.id AS production_id
@@ -108,14 +135,11 @@ func (s *Store) edit(ctx context.Context, tenant, id string, revision int64, cha
 	if !validID(tenant) || !validID(id) || revision < 1 {
 		return Project{}, ErrInvalid
 	}
-	tx, err := s.DB.BeginTxx(ctx, nil)
+	tx, err := s.groupingTx(ctx, tenant)
 	if err != nil {
 		return Project{}, err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, lockGrouping, tenant); err != nil {
-		return Project{}, err
-	}
 	var p Project
 	if err = tx.GetContext(ctx, &p, projectSQL+` AND p.id=$2 FOR UPDATE OF p`, tenant, id); err != nil {
 		return Project{}, storeError(err)
