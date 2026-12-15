@@ -1,0 +1,66 @@
+.hosting-map {
+  position: relative;
+  container-type: inline-size;
+  display: grid;
+  gap: 20px;
+}
+
+.hosting-grid {
+  display: grid;
+  gap: 20px;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@container (min-width: 430px) {
+  .hosting-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container (min-width: 650px) {
+  .hosting-grid { grid-template-columns: repeat(min(3, var(--map-columns, 4)), minmax(0, 1fr)); }
+}
+@container (min-width: 840px) {
+  .hosting-grid { grid-template-columns: repeat(var(--map-columns, 4), minmax(0, 1fr)); }
+}
+
+.hosting-card {
+  border-radius: 11px;
+  background: var(--es-raised-bg);
+  box-shadow: var(--es-shadow-control);
+  outline: none;
+}
+
+.hosting-card:hover {
+  box-shadow: 0 0 0 1px var(--es-edge-strong), var(--es-shadow-control);
+}
+
+.hosting-card:focus-visible,
+.hosting-card:has(:focus-visible) {
+  box-shadow: var(--es-focus-edge);
+}
+
+.hosting-lines {
+  display: none;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.hosting-lines circle { fill: var(--es-raised-bg); }
+
+@media (min-width: 768px) {
+  .hosting-map:has(.hosting-lines) { row-gap: 80px; }
+  .hosting-lines { display: block; }
+}
+
+/* Keep the card bounds fixed throughout entry so ports stay attached. */
+@media (prefers-reduced-motion: no-preference) {
+  .hosting-card, .hosting-lines { animation: hosting-enter 220ms ease-out; }
+  .hosting-card { transition: box-shadow 150ms; }
+  .hosting-lines g { transition: color 150ms; }
+}
+
+@keyframes hosting-enter {
+  from { opacity: 0; }
+}
