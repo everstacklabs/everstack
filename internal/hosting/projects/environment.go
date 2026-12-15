@@ -1,0 +1,158 @@
+// Package projects groups existing sandbox resources without owning their lifecycle.
+package projects
+
+import (
+	"context"
+	_ "embed"
+	"errors"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/everstacklabs/everstack/internal/sandbox/previewurl"
+	"github.com/jmoiron/sqlx"
+)
+
+type Store struct {
+	DB     *sqlx.DB
+	Domain previewurl.Config
+}
+
+var ErrNotFound = errors.New("resource not found")
+
+type Project struct {
+	ID           string `json:"id" db:"project_id"`
+	Slug         string `json:"slug" db:"project_slug"`
+	Name         string `json:"name" db:"project_name"`
+	Revision     int64  `json:"revision"`
+	ProductionID string `json:"production_id" db:"production_id"`
+}
+
+type Environment struct {
+	ID         string      `json:"id"`
+	Slug       string      `json:"slug"`
+	Name       string      `json:"name"`
+	Kind       string      `json:"kind"`
+	Project    Project     `json:"project"`
+	Components []Component `json:"components"`
+	Links      []Link      `json:"links"`
+	Truncated  bool        `json:"truncated"`
+}
+
+type Component struct {
+	ID             string `json:"id"`
+	Slug           string `json:"slug"`
+	Name           string `json:"name"`
+	Kind           string `json:"kind"`
+	Placement      string `json:"placement"`
+	SandboxID      string `json:"sandbox_id,omitempty" db:"sandbox_id"`
+	ServiceID      string `json:"service_id,omitempty" db:"service_id"`
+	DatabaseStatus string `json:"database_status,omitempty" db:"database_status"`
+	App            *App   `json:"app,omitempty" db:"-"`
+}
+
+type App struct {
+	ServingRelease string     `json:"serving_release,omitempty" db:"serving_release"`
+	PendingRelease string     `json:"pending_release,omitempty" db:"pending_release"`
+	LastFailure    string     `json:"last_failure,omitempty" db:"last_failure"`
+	FailedAt       *time.Time `json:"failed_at,omitempty" db:"failed_at"`
+	URL            string     `json:"url,omitempty" db:"-"`
+	VerifiedDomain string     `json:"verified_domain,omitempty" db:"verified_domain"`
+	Healthy        *bool      `json:"healthy,omitempty"`
+	CheckedAt      *time.Time `json:"checked_at,omitempty" db:"checked_at"`
+	Targets        int        `json:"targets"`
+	Ready          int        `json:"ready"`
+}
+
+type Link struct {
+	ComponentID string `json:"component_id"`
+	ServiceID   string `json:"service_id"`
+	State       string `json:"state"`
+	Outside     bool   `json:"outside_environment,omitempty"`
+}
+
+const componentLimit = 200
+
+//go:embed environment.sql
+var environmentSQL string
+
+type environmentRow struct {
+	Project
+	Component
+	App
+	EnvironmentName string `db:"environment_name"`
+	Label           string
+	LinkedService   string `db:"linked_service"`
+	LinkState       string `db:"link_state"`
+	Outside         bool
+}
+
+var publicLabel = regexp.MustCompile(`^app-[a-f0-9]{32}$`)
+var publicHost = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}$`)
+
+func publicDomain(host string) bool {
+	if len(host) > 253 || !publicHost.MatchString(host) {
+		return false
+	}
+	for _, suffix := range []string{".local", ".localhost", ".internal", ".svc", ".lan"} {
+		if strings.HasSuffix(host, suffix) {
+			return false
+		}
+	}
+	return true
+}
+
+// Environment reads a single statement snapshot. Limit components before
+// expanding saved and serving references so no component is split at the cap.
+func (s *Store) Environment(ctx context.Context, tenant, project, environment string) (Environment, error) {
+	out := Environment{Slug: environment, Kind: "production", Components: []Component{}, Links: []Link{}}
+	rows, err := s.DB.QueryxContext(ctx, environmentSQL, tenant, project, environment, componentLimit+1)
+	if err != nil {
+		return Environment{}, err
+	}
+	defer rows.Close()
+	var last string
+	for rows.Next() {
+		var row environmentRow
+		if err := rows.StructScan(&row); err != nil {
+			return Environment{}, err
+		}
+		out.Project, out.ID, out.Name = row.Project, row.ProductionID, row.EnvironmentName
+		c := row.Component
+		if c.ID == "" {
+			continue
+		}
+		if c.ID != last {
+			if len(out.Components) == componentLimit {
+				out.Truncated = true
+				break
+			}
+			last = c.ID
+			if row.Label != "" {
+				if strings.HasPrefix(row.Label, "worker-") {
+					c.Kind = "worker"
+				} else if publicLabel.MatchString(row.Label) {
+					c.Kind = "app"
+					if publicDomain(s.Domain.BaseDomain) {
+						row.App.URL = previewurl.SubdomainURL(s.Domain, row.Label)
+					}
+				}
+				if c.Kind != "app" || !publicDomain(row.VerifiedDomain) {
+					row.VerifiedDomain = ""
+				}
+				c.App = &row.App
+			}
+			out.Components = append(out.Components, c)
+		}
+		if row.LinkedService != "" {
+			out.Links = append(out.Links, Link{ComponentID: c.ID, ServiceID: row.LinkedService, State: row.LinkState, Outside: row.Outside})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return Environment{}, err
+	}
+	if out.ID == "" {
+		return Environment{}, ErrNotFound
+	}
+	return out, nil
+}
