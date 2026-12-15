@@ -5,7 +5,7 @@ const cells = [0, 1, 2, 3]
 
 function Caption({ name, labelId }: { name?: string; labelId?: string }) {
   return (
-    <div className="flex h-16 items-center gap-3 px-3.5">
+    <div className="flex h-[60px] items-center gap-3 px-3.5">
       <SkelBlock className="size-6" />
       <div className="grid min-w-0 flex-1 gap-1.5">
         {name
@@ -32,7 +32,7 @@ export function AppSkeleton({ name }: { name?: string }) {
 export function ResourceSkeleton({ label }: { label?: string }) {
   const labelId = useId()
   return (
-    <div className="hosting-card" aria-busy="true" aria-labelledby={label ? labelId : undefined} role={label ? 'status' : undefined}>
+    <div className="hosting-card min-h-[66px] content-center" aria-busy="true" aria-labelledby={label ? labelId : undefined} role={label ? 'status' : undefined}>
       {label && <span id={labelId} className="sr-only">{label}</span>}
       <Caption />
     </div>
@@ -47,7 +47,7 @@ export function HostingSkeleton() {
           <div key={key} className="grid gap-3 p-4"><SkelLine className="w-14" /><SkelBlock className="h-4 w-24" /></div>
         ))}
       </div>
-      <div className="hosting-map hosting-link-space">
+      <div className="hosting-map">
         <div className="hosting-grid">{cells.map((key) => <AppSkeleton key={key} />)}</div>
         <div className="hosting-grid">{cells.map((key) => <ResourceSkeleton key={key} />)}</div>
       </div>

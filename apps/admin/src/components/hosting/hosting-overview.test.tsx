@@ -68,7 +68,7 @@ it('distinguishes access denied from an empty account', () => {
 it('keeps the sandbox when hosting is off and omits unavailable figures', () => {
   const { refresh } = show({
     appsOff: true, sitesOff: true, total: 1,
-    map: { ...empty, cards: [{ sandbox }], sandboxes: [{ sandbox }] },
+    map: { ...empty, sandboxes: [{ sandbox }] },
   })
   expect(screen.getByText('App and site hosting are off for this instance.')).toBeTruthy()
   expect(screen.getByRole('link', { name: /Invoicing/ })).toBeTruthy()
@@ -127,7 +127,8 @@ it('keeps the slot, hides incomplete totals and surfaces known problems during s
     map: { ...empty, cards: [waiting, orders, failed], sandboxes: [waiting, failed], apps: [orders] },
   })
   const map = screen.getByLabelText('Hosting map')
-  expect(map.classList.contains('hosting-link-space')).toBe(true)
+  expect(map.querySelector('[data-apps]')).toBeTruthy()
+  expect(map.querySelector('[data-resources]')).toBeTruthy()
   const slot = within(map).getByRole('status', { name: 'Loading app for Invoicing' })
   expect(slot.textContent).toContain('Invoicing')
   expect(slot.hasAttribute('aria-label')).toBe(false)
@@ -161,7 +162,78 @@ it('reserves the line gap for a pending linked app without drawing a speculative
     map: { ...empty, cards: [waiting], sandboxes: [waiting], databases: [database] },
   })
   const map = screen.getByLabelText('Hosting map')
-  expect(map.classList.contains('hosting-link-space')).toBe(true)
+  expect(map.querySelector('[data-apps]')).toBeTruthy()
+  expect(map.querySelector('[data-resources]')).toBeTruthy()
   expect(map.querySelector('.hosting-lines')).toBeNull()
   expect(within(map).getByText('Ledger')).toBeTruthy()
+})
+
+const db = { id: 'db1', name: 'ledger', kind: 'postgres', status: 'ready', linked_apps: [] }
+const live = { id: sandbox.id, name: 'Web', worker: false, status: 'Live', databases: [], release: { linkable: true } }
+const connectable = {
+  appsEnabled: true, targets: [sandbox], catalog: { can_link: true },
+  map: { ...empty, cards: [live], apps: [live], databases: [db] },
+}
+
+it('offers a link only to a managed app and returns focus when cancelled', () => {
+  show(connectable)
+  expect(screen.getByText('Postgres, unused')).toBeTruthy()
+  const trigger = screen.getByRole('button', { name: 'Connect ledger' })
+  expect(trigger.closest('a')).toBeNull()
+  fireEvent.click(trigger)
+  expect(screen.getByText('Which app should use ledger?')).toBeTruthy()
+  const choice = screen.getByRole('link', { name: /Use ledger here/ })
+  expect(choice.getAttribute('href')).toBe('/deployments/sandboxes/$sandboxId/deployments/variables')
+  fireEvent.keyDown(choice, { key: 'Escape' })
+  expect(document.activeElement).toBe(trigger)
+  expect(screen.queryByText('Use ledger here')).toBeNull()
+})
+
+it.each([
+  { access: { ...access, deploy: false } },
+  { targets: [] },
+  { catalog: { can_link: false } },
+  { map: { ...connectable.map, databases: [{ ...db, status: 'provisioning' }] } },
+  { map: { ...connectable.map, apps: [{ ...live, release: { linkable: false } }] } },
+  { map: { ...connectable.map, apps: [{ ...live, worker: true }] } },
+])('does not offer a link when required access, a ready database or a managed target is missing (%#)', (overrides) => {
+  show({ ...connectable, ...overrides })
+  expect(screen.queryByRole('button', { name: 'Connect ledger' })).toBeNull()
+})
+
+it('distinguishes known, off-page and shared database users from bucket names', () => {
+  show({ ...connectable, map: { ...connectable.map, databases: [
+    { ...db, id: 'a', linked_apps: [live.id, live.id] },
+    { ...db, id: 'b', linked_apps: ['hidden'] },
+    { ...db, id: 'c', kind: 'redis', linked_apps: ['a', 'b'] },
+  ], buckets: [{ id: 'f', name: 'files', enabled: true }] } })
+  expect(screen.getByText('Postgres, used by Web')).toBeTruthy()
+  expect(screen.getByText('Postgres, used by 1 app')).toBeTruthy()
+  expect(screen.getByText('Redis, used by 2 apps')).toBeTruthy()
+  expect(screen.getByText('Files')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Connect ledger' })).toBeNull()
+})
+
+it('shows agent and bucket inventory independently for a reader without sandbox access', () => {
+  show({
+    access: { agents: true, storage: true }, total: undefined,
+    map: { ...empty,
+      agents: [{ id: 'a', name: 'Support', status: 'Live', model: 'anthropic/claude' }],
+      buckets: [{ id: 'b', name: 'reports', enabled: true }],
+    },
+  })
+  expect(screen.getByRole('link', { name: /Support/ }).getAttribute('href')).toBe('/deployments/agents/$agentId/overview')
+  expect(screen.getByRole('link', { name: /reports/ }).getAttribute('href')).toBe('/storage/overview')
+  expect(screen.queryByRole('button', { name: 'Add' })).toBeNull()
+})
+
+it('keeps data and apps separate and names real sandbox capacity', () => {
+  show({
+    agentsPending: true, bucketsPending: true,
+    map: { ...empty, sandboxes: [{ sandbox: { ...sandbox, image: 'ubuntu:24.04', status: 'running',
+      config: { cpuLimit: 2, memoryMb: 4096 } } }] },
+  })
+  expect(screen.getByLabelText('Loading agents')).toBeTruthy()
+  expect(screen.getByLabelText('Loading buckets')).toBeTruthy()
+  expect(screen.getByText('Sandbox, 2 vCPU, 4 GB').closest('[data-resources]')).toBeTruthy()
 })

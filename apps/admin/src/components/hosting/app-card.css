@@ -74,3 +74,25 @@ html[data-theme="light"] .hosting-cover {
     transition: box-shadow 150ms;
   }
 }
+
+.hosting-card.hosting-data {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 66px;
+  padding: 10px 14px;
+}
+
+.hosting-connect {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 0 12px;
+  background: rgb(10 11 16 / 34%);
+}
+
+.hosting-connect:hover {
+  background: rgb(10 11 16 / 55%);
+}

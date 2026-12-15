@@ -7,6 +7,7 @@ import { replayBlock } from '@/lib/replay-privacy'
 import { cn } from '@/lib/utils'
 import { AgentMark } from './brand-mark'
 import { frameworkFor, FrameworkLogo } from './framework-logo'
+import type { AppDatabase } from '@/server/app-services'
 import type { AgentNode } from './inventory'
 import type { AppNode } from './map-model'
 import { ResourceLink } from './resource-link'
@@ -59,7 +60,12 @@ function Caption({ item, detail, children }: { item: AppNode | AgentNode; detail
       {children}
       <div className="grid min-w-0 flex-1">
         <span className="truncate text-sm leading-[19px] font-medium">{item.name}</span>
-        <span className="truncate text-xs leading-[17px] text-brand-main-400">{detail}</span>
+        <span className="flex min-w-0 gap-2 text-xs leading-[17px] text-brand-main-400">
+          <span className="truncate">{detail}</span>
+          {'databases' in item && item.databases.length > 0 && (
+            <span className="truncate min-[861px]:sr-only">Uses {item.databases.map((db) => db.name).join(', ')}</span>
+          )}
+        </span>
       </div>
       <span className={cn('flex items-center gap-1.5 text-xs leading-5 whitespace-nowrap text-brand-main-200',
         item.attention && !live && 'text-danger')}>
@@ -71,14 +77,22 @@ function Caption({ item, detail, children }: { item: AppNode | AgentNode; detail
   )
 }
 
-export function AppCard({ app }: { app: AppNode }) {
+export function AppCard({ app, connect }: { app: AppNode; connect?: AppDatabase }) {
   const framework = frameworkFor(app.framework)
   const active = app.status === 'Live' || app.status === 'Running'
   return (
-    <ResourceLink resource={{ kind: app.worker ? 'sandbox' : 'app', id: app.id }} className="hosting-card">
+    <ResourceLink resource={connect ? { kind: 'connect', id: app.id, database: connect.id }
+      : { kind: app.worker ? 'sandbox' : 'app', id: app.id }} className="hosting-card">
       <div className="hosting-cover relative aspect-[1.7]">
         {!active ? <StatusCover app={app} /> : app.worker
           ? <WorkerOutput id={app.id} /> : <ReleaseCover app={app} />}
+        {connect && (
+          <span className="hosting-connect">
+            <span className="max-w-full truncate rounded-lg bg-brand-main-50 px-3.5 text-sm leading-8 font-medium text-brand-main-950">
+              Use {connect.name} here
+            </span>
+          </span>
+        )}
       </div>
       <Caption item={app} detail={app.worker ? 'Worker' : app.host || framework?.name || 'HTTP app'}>
         {framework
@@ -86,11 +100,6 @@ export function AppCard({ app }: { app: AppNode }) {
           : app.worker ? <Cog aria-hidden className="size-6 shrink-0" />
             : <span aria-hidden className="grid size-6 shrink-0 place-items-center rounded-md bg-[var(--es-press)] text-sm font-medium">{app.name.slice(0, 1).toUpperCase()}</span>}
       </Caption>
-      {app.databases.length > 0 && (
-        <p className="px-3.5 pb-3 text-xs break-words text-brand-main-300 min-[861px]:sr-only">
-          Uses {app.databases.map((db) => db.name).join(', ')}
-        </p>
-      )}
     </ResourceLink>
   )
 }

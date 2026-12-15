@@ -67,7 +67,7 @@ it('renders a worker without a URL or simulated output', () => {
 })
 
 it('uses release text and keeps the framework mark in the caption with or without a picture', () => {
-  const release = { title: 'Fix <b>layout</b>', ref: 'feature', author: 'Jo', when: new Date().toISOString(), source: 'GitHub', linkable: true }
+  const release = { repo: 'example/app', title: 'Fix <b>layout</b>', ref: 'feature', author: 'Jo', when: new Date().toISOString(), source: 'GitHub', linkable: true }
   const { container } = render(<AppCard app={{ ...app, release, previewImage: '/release.png' }} />)
   expect(container.querySelector('svg title')?.textContent).toBe('Next.js')
   fireEvent.error(container.querySelector('img')!)

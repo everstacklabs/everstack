@@ -1,10 +1,11 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
-import { cn } from '@/lib/utils'
-import { AppCard } from './app-card'
+import type { AppDatabase } from '@/server/app-services'
+import { AgentCard, AppCard } from './app-card'
 import { connections } from './connections'
-import { ResourceSkeleton } from './hosting-skeleton'
+import { AppSkeleton, ResourceSkeleton } from './hosting-skeleton'
 import type { HostingMap as MapData } from './map-model'
-import { DatabaseCard, SandboxCard, SiteCard } from './resource-cards'
+import type { useHostingMap } from './use-hosting-map'
+import { BucketCard, DatabaseCard, SandboxCard, SiteCard } from './resource-cards'
 import './hosting-map.css'
 
 function Connections({ map }: { map: MapData }) {
@@ -71,36 +72,44 @@ function Connections({ map }: { map: MapData }) {
 }
 
 type MapProps = {
-  map: MapData
-  databasesPending: boolean
-  sitesPending: boolean
+  data: ReturnType<typeof useHostingMap>
+  connect?: (id: string, trigger: HTMLButtonElement) => void
+  selected?: AppDatabase
+  eligible: Set<string>
 }
 
-export function HostingMap({ map, databasesPending, sitesPending }: MapProps) {
-  const { cards, apps, databases, sites } = map
-  const resources = databases.length + sites.length
-  const columns = Math.max(2, Math.min(4, cards.length || resources))
+export function HostingMap({ data, connect, selected, eligible }: MapProps) {
+  const { map, agentsPending, bucketsPending, databasesPending, sitesPending } = data
+  const { cards, apps, agents, buckets, databases, sites } = map
+  const boxes = map.sandboxes.filter((read) => !read.pending && !read.failed)
+  const resources = databases.length + buckets.length + sites.length + boxes.length
+  const top = cards.length + agents.length
+  const columns = Math.min(4, Math.max(2, top, resources))
   const linked = apps.some((app) => app.databases.length > 0)
-  // Hold the connector gap while a linked sandbox is still being read.
-  const pendingLinks = databasesPending || map.sandboxes.some(({ pending, sandbox }) =>
-    pending && databases.some((db) => db.linked_apps.includes(sandbox.id)))
+
   return (
-    <section aria-label="Hosting map" className={cn('hosting-map', (linked || pendingLinks) && 'hosting-link-space')}
-      style={{ '--map-columns': columns } as CSSProperties}>
-      {cards.length > 0 && (
+    <section aria-label="Hosting map" className="hosting-map" style={{ '--map-columns': columns } as CSSProperties}>
+      {(top > 0 || agentsPending) && (
         <div data-apps className="hosting-grid">
           {cards.map((card) => 'sandbox' in card
             ? <SandboxCard key={card.sandbox.id} read={card} />
-            : <AppCard key={card.id} app={card} />)}
+            : <AppCard key={card.id} app={card} connect={eligible.has(card.id) ? selected : undefined} />)}
+          {agents.map((agent) => <AgentCard key={agent.id} agent={agent} />)}
+          {agentsPending && <div role="status" aria-label="Loading agents"><AppSkeleton /></div>}
         </div>
       )}
       {linked && <Connections map={map} />}
-      {(resources > 0 || databasesPending || sitesPending) && (
+      {(resources > 0 || databasesPending || bucketsPending || sitesPending) && (
         <div data-resources className="hosting-grid">
-          {databases.map((database) => <DatabaseCard key={database.id} database={database} />)}
+          {databases.map((database) => (
+            <DatabaseCard key={database.id} database={database} apps={apps} connect={connect} />
+          ))}
           {databasesPending && <ResourceSkeleton label="Loading databases" />}
+          {buckets.map((bucket) => <BucketCard key={bucket.id} bucket={bucket} />)}
+          {bucketsPending && <ResourceSkeleton label="Loading buckets" />}
           {sites.map((site) => <SiteCard key={site.id} site={site} />)}
           {sitesPending && <ResourceSkeleton label="Loading sites" />}
+          {boxes.map((read) => <SandboxCard key={read.sandbox.id} read={read} />)}
         </div>
       )}
     </section>

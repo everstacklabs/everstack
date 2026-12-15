@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { ChevronLeft, ChevronRight, CloudOff, Lock, RefreshCw, TriangleAlert } from 'lucide-react'
 import { Button } from '@everstack/ui/components'
 import { sandboxTitle } from '@/components/deployments/sandbox/sandbox-model'
@@ -19,32 +19,57 @@ type Overview = ReturnType<typeof useHostingMap>
 // ListError logs its error object. Gateway bodies may contain customer data.
 const unavailable = new Error('Hosting overview unavailable')
 
+function readable({ access }: Overview) {
+  return access.sandboxes || access.sites || access.agents || access.storage
+}
+
 function Resources({ data, actions }: { data: Overview; actions: HostingActions }) {
   const { map, access, problems, sitesOff, appsOff } = data
+  const [choice, setChoice] = useState<{ id: string; trigger: HTMLButtonElement }>()
   if (data.loading) return <HostingSkeleton />
   if (data.accessError) {
     return <ListError title="Couldn’t check your access" error={unavailable} onRetry={data.retryAccess} retrying={data.refreshing} />
   }
-  if (!access.sandboxes && !access.sites) {
-    return <ListEmpty icon={Lock} title="No hosting access">Ask an admin for permission to read sandboxes or sites.</ListEmpty>
+  if (!readable(data)) {
+    return <ListEmpty icon={Lock} title="No hosting access">Ask an admin for permission to view hosted resources.</ListEmpty>
   }
 
-  const empty = !map.cards.length && !map.databases.length && !map.sites.length &&
+  const empty = !map.cards.length && !map.sandboxes.length && !map.databases.length && !map.sites.length &&
+    !map.agents.length && !map.buckets.length && !data.agentsPending && !data.bucketsPending &&
     !data.databasesPending && !data.sitesPending
   const failures = map.sandboxes.filter((item) => item.failed)
   if (empty && problems.length) {
     return <ListError title="Couldn’t load hosting" error={unavailable} onRetry={data.retryFailed} retrying={data.refreshing} />
   }
   if (empty) {
-    if (!access.sandboxes && sitesOff) {
+    if (!access.sandboxes && !access.storage && !access.agents && sitesOff) {
       return <ListEmpty icon={CloudOff} title="Site hosting is off">Ask an admin to enable site hosting for this instance.</ListEmpty>
     }
     return <EmptyHosting actions={actions} />
   }
 
+  const eligible = new Set(map.apps.filter((app) => !app.worker && app.release?.linkable &&
+    data.targets.some((target) => target.id === app.id)).map((app) => app.id))
+  const connect = access.deploy && data.catalog?.can_link && eligible.size
+    ? (id: string, trigger: HTMLButtonElement) => setChoice({ id, trigger }) : undefined
+  const selected = connect && map.databases.find((db) =>
+    db.id === choice?.id && !db.linked_apps.length && db.status === 'ready' && !db.purge_after)
+  const cancel = () => {
+    setChoice(undefined)
+    choice?.trigger.focus()
+  }
+
   return (
-    <>
-      <SummaryStrip data={data} />
+    <div onKeyDown={(event) => { if (selected && event.key === 'Escape') cancel() }}>
+      {selected ? (
+        <div className="flex min-h-14 items-center gap-2.5 rounded-[10px] bg-[var(--es-hover)] py-2.5 pr-3 pl-4 shadow-[0_0_0_0.5px_var(--es-edge-strong)]">
+          <div className="grid min-w-0 flex-1 gap-px" role="status">
+            <span className="truncate text-sm font-medium text-brand-main-50">Which app should use {selected.name}?</span>
+            <span className="text-xs text-brand-main-400">Pick an app below to review the link.</span>
+          </div>
+          <button type="button" className="hosting-control" autoFocus onClick={cancel}>Cancel</button>
+        </div>
+      ) : <SummaryStrip data={data} />}
       {(appsOff || sitesOff) && (
         <PageSummary className="mt-4 flex items-center gap-2 rounded-lg bg-[var(--es-hover)] text-[13px]">
           <CloudOff aria-hidden className="size-4 shrink-0" />
@@ -62,11 +87,11 @@ function Resources({ data, actions }: { data: Overview; actions: HostingActions 
           <Button variant="outline" size="sm" onClick={data.retryFailed}>Try again</Button>
         </div>
       )}
-      <div className="mt-5">
-        <HostingMap map={map} databasesPending={data.databasesPending} sitesPending={data.sitesPending} />
+      <div className="mt-[22px]">
+        <HostingMap data={data} connect={connect} selected={selected} eligible={eligible} />
       </div>
       <NeedsAttention map={map} />
-    </>
+    </div>
   )
 }
 
@@ -74,7 +99,7 @@ export function HostingOverview({ page, onPage }: { page: number; onPage: (page:
   const data = useHostingMap(page)
   const actions = useHostingActions(data)
   const { access, total, loading, refreshing } = data
-  const readable = access.sandboxes || access.sites
+  const canRead = readable(data)
   const pages = total === undefined ? undefined : Math.max(1, Math.ceil(total / PAGE_SIZE))
   useEffect(() => {
     if (pages && page >= pages) onPage(pages - 1)
@@ -85,12 +110,12 @@ export function HostingOverview({ page, onPage }: { page: number; onPage: (page:
       <PageToolbar>
         <div className="flex w-full min-w-0 items-center gap-2 px-0.5 py-2 md:px-2 md:py-2.5">
           <h1 className="mr-auto text-lg font-semibold tracking-tight text-brand-main-50 md:text-xl">Overview</h1>
-          {!loading && readable && !access.create && !access.deploy && !access.publish && (
+          {!loading && canRead && !access.create && !access.deploy && !access.publish && (
             <span className="flex items-center gap-1.5 text-xs whitespace-nowrap text-brand-main-400">
               <Lock aria-hidden className="size-3.5" />Read only
             </span>
           )}
-          {readable && (
+          {canRead && (
             <QuietIconButton label="Refresh map" disabled={refreshing} onClick={data.refresh}
               icon={<RefreshCw aria-hidden className="size-3.5" />} />
           )}
@@ -106,7 +131,7 @@ export function HostingOverview({ page, onPage }: { page: number; onPage: (page:
             <QuietIconButton label="Next page" disabled={page + 1 >= pages} icon={<ChevronRight aria-hidden className="size-4" />} onClick={() => onPage(page + 1)} />
           </nav>
         )}
-        <Resources data={data} actions={actions} />
+        <Resources key={page} data={data} actions={actions} />
       </div>
       {actions.dialog}
     </>
