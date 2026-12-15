@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
+import { listDeployments } from './agent-deployments'
 import { listAgents } from './agents'
 import { listIssues } from './issues'
 import { listStorageConfigs } from './storage'
@@ -15,7 +16,7 @@ afterEach(() => vi.unstubAllGlobals())
 
 it('uses the current authenticated instance for every overview read after a switch', async () => {
   const fetch = vi.fn(async (url: string, _options: RequestInit) => {
-    if (/\/(GetHostingCapabilities|ListAgents|ListStorageConfigs|ListIssues|ListWorkspaces)$/.test(url)) {
+    if (/\/(GetHostingCapabilities|ListAgents|ListDeployments|ListStorageConfigs|ListIssues|ListWorkspaces)$/.test(url)) {
       // Empty protobuf message and an OK trailer.
       const trailer = new TextEncoder().encode('grpc-status: 0\r\n')
       return new Response(new Uint8Array([0, 0, 0, 0, 0, 128, 0, 0, 0, trailer.length, ...trailer]), {
@@ -33,10 +34,11 @@ it('uses the current authenticated instance for every overview read after a swit
     await databasesEnabled(signal)
     expect((await getHostingCapabilities(signal)).hostingEnabled).toBe(false)
     await listAgents({ tenantId: 'org', limit: 9 }, signal)
+    await listDeployments({ tenantId: 'org', agentId: '' }, signal)
     await listStorageConfigs({ tenantId: 'org' }, signal)
     await listIssues({ limit: 1 }, signal)
     await listWorkspaces('org', signal)
-    expect(fetch).toHaveBeenCalledTimes(8)
+    expect(fetch).toHaveBeenCalledTimes(9)
     for (const [url, options] of fetch.mock.calls) {
       expect(new URL(url).origin).toBe(instance.url)
       expect(options.credentials).toBe('include')
