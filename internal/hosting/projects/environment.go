@@ -61,9 +61,9 @@ const componentLimit = 200
 var environmentSQL string
 
 type environmentRow struct {
-	Project
-	Component
-	App
+	Project         `json:"-"`
+	Component       `json:"-"`
+	App             `json:"-"`
 	EnvironmentName string `db:"environment_name"`
 	Label           string
 	LinkedService   string `db:"linked_service"`
