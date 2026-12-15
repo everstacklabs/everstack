@@ -100,6 +100,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/functions/isolation/sandboxenv"
 	ingressgw "github.com/everstacklabs/everstack/internal/gateway"
 	ghpkg "github.com/everstacklabs/everstack/internal/github"
+	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	"github.com/everstacklabs/everstack/internal/interop"
 	issuepkg "github.com/everstacklabs/everstack/internal/issues"
 	issuealertspkg "github.com/everstacklabs/everstack/internal/issues/issuealerts"
@@ -1151,6 +1152,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	var sandboxFSListHandler, sandboxFSUploadHandler, sandboxFSDownloadHandler, sandboxFSMkdirHandler, sandboxFSDeleteHandler, sandboxFSMoveHandler, sandboxFSPermissionsHandler http.Handler
 	var sandboxAppHandler http.Handler
 	var appServicesHandler http.Handler
+	var hostingProjectsHandler http.Handler
 	var sandboxProcessSessionsHandler, sandboxProcessSessionHandler, sandboxProcessExecHandler, sandboxProcessCommandHandler, sandboxProcessLogsHandler http.Handler
 	// Snapshot handlers (POR-75: named sandbox snapshots)
 	var snapshotListHandler, snapshotCreateHandler, snapshotGetHandler, snapshotDeleteHandler http.Handler
@@ -1416,10 +1418,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			}
 		}).Methods(method)
 	}
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/app", "POST", "sandboxes.write", &sandboxAppHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/app", "GET", "sandboxes.read", &sandboxAppHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/app/variables", "GET", "sandboxes.read", &sandboxAppHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/app/variables/detach", "POST", "sandboxes.write", &sandboxAppHandler)
+	registerHostingRoutes(registerOptionalRoute, &hostingProjectsHandler, &sandboxAppHandler)
 	registerOptionalRoute("/v1/sandbox/app-services", "GET", "sandboxes.read", &appServicesHandler)
 	registerOptionalRoute("/v1/sandbox/app-services", "POST", "sandboxes.write", &appServicesHandler)
 	registerOptionalRoute("/v1/sandbox/app-services/{service_id}", "DELETE", "sandboxes.delete", &appServicesHandler)
@@ -1427,9 +1426,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	registerOptionalRoute("/v1/sandbox/app-services/{service_id}/probe", "POST", "sandboxes.write", &appServicesHandler)
 	registerOptionalRoute("/v1/sandbox/app-services/{service_id}/inspect", "POST", "sandboxes.write", &appServicesHandler)
 	registerOptionalRoute("/v1/sandbox/app-services/{service_id}/connect", "GET", "sandboxes.write", &appServicesHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/app/releases/{release_id}", "GET", "sandboxes.read", &sandboxAppHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/app/releases/{release_id}/logs", "GET", "sandboxes.read", &sandboxAppHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/app", "DELETE", "sandboxes.delete", &sandboxAppHandler)
 	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/fs/list", "GET", "sandboxes.view", &sandboxFSListHandler)
 	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/fs/upload", "POST", "sandboxes.write", &sandboxFSUploadHandler)
 	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/fs/download", "GET", "sandboxes.read", &sandboxFSDownloadHandler)
@@ -2645,6 +2641,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			}
 			appsEnabled = true
 		}
+		projectsEnabled, _ := envBoolValue("EVS_HOSTING_PROJECTS_ENABLED")
+		if projectsEnabled && !appsEnabled {
+			return nil, errors.New("hosting projects require sandbox app hosting")
+		}
 		if appsEnabled && (!reconcilerEnabled() || agentsDB == nil || sandboxMgr.PortDialer() == nil) {
 			return nil, errors.New("sandbox apps require the lifecycle reconciler, database and guest tunnel")
 		}
@@ -3063,6 +3063,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					if !appService.WorkersEnabled() {
 						return nil, errors.New("app workers require EVS_SANDBOX_APP_VARIABLES_ENABLED and its Firecracker runner")
 					}
+				}
+				if projectsEnabled {
+					appService.Projects = &projects.Store{DB: agentsDB, Domain: appService.Domain}
 				}
 				if err := configureAppServices(appService, cookieSessionAuthDB, appServiceBilling); err != nil {
 					return nil, err

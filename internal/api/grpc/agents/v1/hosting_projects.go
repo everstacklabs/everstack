@@ -1,0 +1,185 @@
+package v1
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/everstacklabs/everstack/internal/hosting/projects"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	"github.com/everstacklabs/everstack/internal/lib/httpcors"
+	"github.com/gorilla/mux"
+)
+
+var hostingOrigins = httpcors.PolicyFromEnv()
+
+func (s *Server) HandleHostingProjects(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if status, msg := hostingOrigins.CookieWriteRejection(r, httpcors.WriteGuardOptions{RequireJSON: true}); status != 0 {
+		writeJSONError(w, status, msg)
+		return
+	}
+	tenant, ok := s.requireVerifiedTenantHTTP(w, r)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	var store *projects.Store
+	if host := s.sandboxApps; host != nil && (host.CanaryTenant == "" || host.CanaryTenant == tenant) {
+		store = host.Projects
+	}
+	if len(r.URL.Path) > 2048 || len(r.URL.RawQuery) > 1024 || (r.Method == http.MethodGet && r.ContentLength != 0) {
+		writeHostingError(w, projects.ErrInvalid)
+		return
+	}
+	access := projects.Access(ctx, tenant)
+	vars := mux.Vars(r)
+	if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/capabilities") && vars["environment_slug"] == "" {
+		if r.URL.RawQuery != "" {
+			writeHostingError(w, projects.ErrInvalid)
+			return
+		}
+		if !access.Read {
+			writeJSONError(w, 403, "hosting access denied")
+			return
+		}
+		enabled := store != nil
+		writeHostingJSON(w, map[string]bool{"enabled": enabled, "can_write": enabled && access.Write,
+			"can_change_production": enabled && access.Production, "can_delete": enabled && access.Delete})
+		return
+	}
+	if store == nil {
+		writeHostingError(w, projects.ErrNotFound)
+		return
+	}
+	allowed := false
+	switch r.Method {
+	case http.MethodGet:
+		allowed = access.Read
+	case http.MethodPost, http.MethodPatch:
+		allowed = access.Write
+	case http.MethodDelete:
+		if vars["component_id"] != "" {
+			allowed = access.Production
+		} else {
+			allowed = access.Delete
+		}
+	}
+	if !allowed {
+		writeJSONError(w, 403, "hosting access denied")
+		return
+	}
+
+	var result any
+	var err error
+	if r.Method == http.MethodGet {
+		result, err = readHosting(ctx, store, r, tenant, vars)
+	} else {
+		result, err = changeHosting(ctx, store, w, r, tenant, vars)
+	}
+	if err != nil {
+		writeHostingError(w, err)
+		return
+	}
+	if result == nil {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	writeHostingJSON(w, result)
+}
+
+func readHosting(ctx context.Context, store *projects.Store, r *http.Request, tenant string, vars map[string]string) (any, error) {
+	if vars["environment_slug"] != "" {
+		if r.URL.RawQuery != "" {
+			return nil, projects.ErrInvalid
+		}
+		return store.Environment(ctx, tenant, vars["project_slug"], vars["environment_slug"])
+	}
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil || len(q) > 1 || (len(q) == 1 && len(q["after"]) != 1) {
+		return nil, projects.ErrInvalid
+	}
+	if strings.HasSuffix(r.URL.Path, "/unplaced") {
+		return store.Unplaced(ctx, tenant, q.Get("after"))
+	}
+	return store.List(ctx, tenant, q.Get("after"))
+}
+
+func changeHosting(ctx context.Context, store *projects.Store, w http.ResponseWriter, r *http.Request, tenant string, vars map[string]string) (any, error) {
+	if r.URL.RawQuery != "" {
+		return nil, projects.ErrInvalid
+	}
+	decode := func(body any) bool {
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+		dec.DisallowUnknownFields()
+		return dec.Decode(body) == nil && dec.Decode(new(any)) == io.EOF
+	}
+	project, env, component := vars["project_id"], vars["environment_id"], vars["component_id"]
+	switch r.Method {
+	case http.MethodPost:
+		if env != "" {
+			var in projects.Placement
+			if !decode(&in) {
+				return nil, projects.ErrInvalid
+			}
+			return store.Place(ctx, tenant, project, env, in)
+		}
+		var in struct {
+			Slug string `json:"slug"`
+			Name string `json:"name"`
+		}
+		if !decode(&in) {
+			return nil, projects.ErrInvalid
+		}
+		return store.Create(ctx, tenant, contextkeys.GetAuthenticatedUserID(ctx), in.Slug, in.Name)
+	case http.MethodPatch:
+		var in struct {
+			Slug     string `json:"slug"`
+			Name     string `json:"name"`
+			Revision int64  `json:"revision"`
+		}
+		if !decode(&in) {
+			return nil, projects.ErrInvalid
+		}
+		return store.Rename(ctx, tenant, project, in.Revision, in.Slug, in.Name)
+	case http.MethodDelete:
+		var in struct {
+			Revision int64 `json:"revision"`
+		}
+		if !decode(&in) {
+			return nil, projects.ErrInvalid
+		}
+		if component != "" {
+			return store.Remove(ctx, tenant, project, env, component, in.Revision)
+		}
+		return nil, store.Delete(ctx, tenant, project, in.Revision)
+	}
+	return nil, projects.ErrInvalid
+}
+
+func writeHostingJSON(w http.ResponseWriter, value any) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(value)
+}
+
+func writeHostingError(w http.ResponseWriter, err error) {
+	for _, e := range []struct {
+		status int
+		public error
+	}{
+		{400, projects.ErrInvalid}, {403, projects.ErrForbidden}, {404, projects.ErrNotFound},
+		{409, projects.ErrChanged}, {409, projects.ErrConflict}, {409, projects.ErrBusy}, {409, projects.ErrLimit},
+	} {
+		if errors.Is(err, e.public) {
+			writeJSONError(w, e.status, e.public.Error())
+			return
+		}
+	}
+	writeJSONError(w, http.StatusServiceUnavailable, "hosting unavailable")
+}

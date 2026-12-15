@@ -12,6 +12,8 @@ import (
 	"github.com/gorilla/mux"
 
 	"github.com/everstacklabs/everstack/internal/github"
+	"github.com/everstacklabs/everstack/internal/hosting/projects"
+	"github.com/everstacklabs/everstack/internal/lib/httpcors"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox/apps"
 	"github.com/everstacklabs/everstack/internal/sandbox/appservices"
@@ -55,6 +57,11 @@ func (s *Server) HandleSandboxApp(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusServiceUnavailable, "sandbox app hosting is not enabled")
 		return
 	}
+	if service.Projects != nil && r.Method != http.MethodGet {
+		if status, _ := hostingOrigins.CookieWriteRejection(r, httpcors.WriteGuardOptions{RequireJSON: r.Method == http.MethodPost}); status != 0 {
+			r = r.WithContext(projects.DenyProductionWrite(r.Context()))
+		}
+	}
 	if release != "" {
 		s.handleSandboxRelease(w, r, service, tenant, inst.ID, release)
 		return
@@ -65,6 +72,10 @@ func (s *Server) HandleSandboxApp(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := service.DetachServices(r.Context(), tenant, inst.ID, patch); err != nil {
+			if errors.Is(err, projects.ErrForbidden) {
+				writeHostingError(w, err)
+				return
+			}
 			writeAppServiceError(w, err)
 			return
 		}
@@ -148,6 +159,8 @@ func (s *Server) HandleSandboxApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case errors.Is(err, projects.ErrForbidden), errors.Is(err, projects.ErrBusy), errors.Is(err, projects.ErrInvalid):
+		writeHostingError(w, err)
 	case errors.Is(err, apps.ErrLinkCapacity):
 		writeJSONError(w, http.StatusTooManyRequests, apps.ErrLinkCapacity.Error())
 	case errors.Is(err, appservices.ErrForbidden), errors.Is(err, appservices.ErrReference):
@@ -193,4 +206,19 @@ func (s *Server) handleSandboxRelease(w http.ResponseWriter, r *http.Request, se
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(result)
 	}
+}
+
+// A private machine normally looks absent to a key. Once the owned
+// machine is resolved, production app writes have an explicit 403 contract.
+func (s *Server) privateProductionWrite(r *http.Request, tenant, id string) bool {
+	host := s.sandboxApps
+	if host == nil || host.Projects == nil || (host.CanaryTenant != "" && host.CanaryTenant != tenant) ||
+		(r.Method != http.MethodPost && r.Method != http.MethodDelete) {
+		return false
+	}
+	path := r.URL.Path
+	if !strings.HasPrefix(path, "/v1/sandbox/instances/") || !(strings.HasSuffix(path, "/app") || strings.HasSuffix(path, "/app/variables/detach")) {
+		return false
+	}
+	return errors.Is(host.Projects.CheckWrite(r.Context(), nil, tenant, id, nil, r.Method == http.MethodDelete), projects.ErrForbidden)
 }
