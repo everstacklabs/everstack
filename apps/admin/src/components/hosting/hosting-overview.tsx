@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { Box, ChevronLeft, ChevronRight, CloudOff, Lock, RefreshCw, TriangleAlert } from 'lucide-react'
+import { ChevronLeft, ChevronRight, CloudOff, Lock, RefreshCw, TriangleAlert } from 'lucide-react'
 import { Button } from '@everstack/ui/components'
 import { sandboxTitle } from '@/components/deployments/sandbox/sandbox-model'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
@@ -7,10 +7,11 @@ import { ListError } from '@/components/layout/shell/list-error'
 import { PageSummary } from '@/components/layout/shell/page-summary'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 import { QuietIconButton } from '@/components/layout/shell/toolbar-controls'
-import { AddMenu } from './add-menu'
+import { AddMenu, EmptyHosting } from './add-menu'
 import { HostingMap } from './hosting-map'
 import { HostingSkeleton } from './hosting-skeleton'
 import { NeedsAttention, SummaryStrip } from './hosting-summary'
+import { useHostingActions, type HostingActions } from './use-hosting-actions'
 import { PAGE_SIZE, useHostingMap } from './use-hosting-map'
 
 type Overview = ReturnType<typeof useHostingMap>
@@ -18,7 +19,7 @@ type Overview = ReturnType<typeof useHostingMap>
 // ListError logs its error object. Gateway bodies may contain customer data.
 const unavailable = new Error('Hosting overview unavailable')
 
-function Resources({ data }: { data: Overview }) {
+function Resources({ data, actions }: { data: Overview; actions: HostingActions }) {
   const { map, access, problems, sitesOff, appsOff } = data
   if (data.loading) return <HostingSkeleton />
   if (data.accessError) {
@@ -38,13 +39,7 @@ function Resources({ data }: { data: Overview }) {
     if (!access.sandboxes && sitesOff) {
       return <ListEmpty icon={CloudOff} title="Site hosting is off">Ask an admin to enable site hosting for this instance.</ListEmpty>
     }
-    return (
-      <ListEmpty icon={Box} title="Nothing hosted yet">
-        {access.create ? 'Choose Add, then New sandbox to deploy your first app.'
-          : access.publish && data.sites ? 'Choose Add, then Publish site to upload your first site.'
-          : 'An instance admin can add the first app or site.'}
-      </ListEmpty>
-    )
+    return <EmptyHosting actions={actions} />
   }
 
   return (
@@ -77,6 +72,7 @@ function Resources({ data }: { data: Overview }) {
 
 export function HostingOverview({ page, onPage }: { page: number; onPage: (page: number) => void }) {
   const data = useHostingMap(page)
+  const actions = useHostingActions(data)
   const { access, total, loading, refreshing } = data
   const readable = access.sandboxes || access.sites
   const pages = total === undefined ? undefined : Math.max(1, Math.ceil(total / PAGE_SIZE))
@@ -98,7 +94,7 @@ export function HostingOverview({ page, onPage }: { page: number; onPage: (page:
             <QuietIconButton label="Refresh map" disabled={refreshing} onClick={data.refresh}
               icon={<RefreshCw aria-hidden className="size-3.5" />} />
           )}
-          {!loading && !data.accessError && <AddMenu access={access} sites={data.sites} targets={data.targets} catalog={data.catalog} />}
+          {!loading && !data.accessError && <AddMenu actions={actions} />}
         </div>
       </PageToolbar>
       <div className="w-full px-4 pt-5 pb-10 md:px-6">
@@ -110,8 +106,9 @@ export function HostingOverview({ page, onPage }: { page: number; onPage: (page:
             <QuietIconButton label="Next page" disabled={page + 1 >= pages} icon={<ChevronRight aria-hidden className="size-4" />} onClick={() => onPage(page + 1)} />
           </nav>
         )}
-        <Resources data={data} />
+        <Resources data={data} actions={actions} />
       </div>
+      {actions.dialog}
     </>
   )
 }

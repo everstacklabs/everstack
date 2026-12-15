@@ -42,14 +42,20 @@ it('shows content-shaped placeholders and no invented counts while loading', () 
 
 it('directs an empty instance to the first available flow', () => {
   show({})
-  expect(screen.getByText(/Choose Add, then New sandbox/)).toBeTruthy()
+  const start = screen.getByRole('link', { name: /Deploy an app/ })
+  expect(start.getAttribute('href')).toBe('/deployments/sandboxes/new')
+  expect(start.textContent).toContain('Start a sandbox')
+  expect(screen.queryByText('New database')).toBeNull()
   expect(screen.getByRole('button', { name: 'Add' })).toBeTruthy()
 })
 
 it('does not offer creation or misleading instructions to a reader', () => {
   show({ access: { ...access, create: false, deploy: false, publish: false } })
   expect(screen.getByText('Read only')).toBeTruthy()
-  expect(screen.queryByText(/Choose Add/)).toBeNull()
+  expect(screen.getByText('An instance admin can add the first app or site.')).toBeTruthy()
+  expect(screen.queryByRole('link')).toBeNull()
+  expect(screen.queryByText('New database')).toBeNull()
+  expect(screen.queryByText('Publish site')).toBeNull()
   expect(screen.queryByRole('button', { name: 'Add' })).toBeNull()
 })
 

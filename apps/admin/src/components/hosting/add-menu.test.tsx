@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import type { ComponentProps, ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { AddMenu } from './add-menu'
+import { AddMenu, EmptyHosting } from './add-menu'
+import { useHostingActions } from './use-hosting-actions'
 
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ to, params, search: _, children, ...props }: {
@@ -15,7 +16,7 @@ vi.mock('@tanstack/react-router', () => ({
 }))
 vi.mock('@/hooks/auth/use-permissions', () => ({ usePermissions: () => ({ can: () => true }) }))
 
-const options: ComponentProps<typeof AddMenu> = {
+const options: Parameters<typeof useHostingActions>[0] = {
   access: { create: true, deploy: true, publish: true, sandboxes: true, sites: true },
   targets: [{
     id: 'web', name: 'Website', tenantId: 'org', sessionId: '', status: 'running',
@@ -30,11 +31,16 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function show(overrides: Partial<typeof options> = {}) {
+function Actions({ options, empty }: { options: Parameters<typeof useHostingActions>[0]; empty: boolean }) {
+  const actions = useHostingActions(options)
+  return <><AddMenu actions={actions} />{empty && <EmptyHosting actions={actions} />}{actions.dialog}</>
+}
+
+function show(overrides: Partial<typeof options> = {}, empty = false) {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <AddMenu {...options} {...overrides} />
+      <Actions options={{ ...options, ...overrides }} empty={empty} />
     </QueryClientProvider>,
   )
 }
@@ -78,8 +84,55 @@ it('leaves out disabled flows, including deployments without a target', async ()
 it.each([
   { limit: 0 }, { can_provision: false }, { pool_status: 'full' as const }, { pool_status: 'unavailable' as const },
 ])('hides database creation when the catalog reports %j', async (catalog) => {
-  show({ catalog: { ...options.catalog!, ...catalog } })
+  show({ targets: [], catalog: { ...options.catalog!, ...catalog } }, true)
+  expect(screen.queryByText('New database')).toBeNull()
   const menu = await openMenu()
   expect(menu.queryByText('New database')).toBeNull()
   expect(menu.getByText('New sandbox')).toBeTruthy()
+})
+
+it('starts with deployment setup on an empty instance and shares the sandbox link with Add', async () => {
+  show({ targets: [] }, true)
+  const start = screen.getByRole('link', { name: /Deploy an app/ })
+  const empty = within(start.closest('[data-slot="list-empty"]') as HTMLElement)
+  expect(empty.getAllByRole('button')).toEqual([
+    empty.getByRole('button', { name: /New database/ }), empty.getByRole('button', { name: /Publish site/ }),
+  ])
+  expect(empty.getByText(/Create a private Postgres/)).toBeTruthy()
+  expect(empty.getByText(/Upload a folder/)).toBeTruthy()
+  const menu = await openMenu()
+  expect(menu.getByText('New sandbox').getAttribute('href')).toBe(start.getAttribute('href'))
+  expect(menu.queryByText('New deployment')).toBeNull()
+})
+
+it.each([
+  ['New database', 'New database'],
+  ['Publish site', 'Publish a static site'],
+])('opens %s directly from the empty page and restores focus on close', async (action, title) => {
+  show({ targets: [] }, true)
+  const trigger = screen.getByRole('button', { name: new RegExp(action) })
+  fireEvent.click(trigger)
+  const dialog = await screen.findByRole('dialog', { name: title })
+  fireEvent.keyDown(dialog, { key: 'Escape' })
+  await vi.waitFor(() => expect(document.activeElement).toBe(trigger))
+})
+
+it('only offers deployment setup to a member without database or publishing rights', async () => {
+  show({
+    targets: [], access: { ...options.access, publish: false },
+    catalog: { ...options.catalog!, can_provision: false },
+  }, true)
+  expect(screen.getByRole('link', { name: /Deploy an app/ })).toBeTruthy()
+  expect(screen.getAllByRole('button')).toHaveLength(1)
+  const menu = await openMenu()
+  expect(menu.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['New sandbox'])
+})
+
+it('can offer just site publishing in both places', async () => {
+  show({ targets: [], access: { ...options.access, create: false, deploy: false } }, true)
+  expect(screen.queryByRole('link')).toBeNull()
+  expect(screen.getByRole('button', { name: /Publish site/ })).toBeTruthy()
+  expect(screen.queryByText('New database')).toBeNull()
+  const menu = await openMenu()
+  expect(menu.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Publish site'])
 })
