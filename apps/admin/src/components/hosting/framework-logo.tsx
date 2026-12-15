@@ -20,14 +20,15 @@ type Framework = {
   color?: string
 }
 
+const monochrome = 'text-neutral-100 light:text-neutral-900'
 const frameworks = new Map<string, Framework>([
   ['vue', { name: 'Vue', Icon: VueLogo }],
   ['astro', { name: 'Astro', Icon: SiAstro }],
   ['django', { name: 'Django', Icon: SiDjango, color: 'text-[#44B78B] light:text-[#092E20]' }],
-  ['express', { name: 'Express', Icon: SiExpress, color: 'text-brand-main-100' }],
+  ['express', { name: 'Express', Icon: SiExpress, color: monochrome }],
   ['fastapi', { name: 'FastAPI', Icon: SiFastapi }],
-  ['flask', { name: 'Flask', Icon: SiFlask, color: 'text-brand-main-100' }],
-  ['next', { name: 'Next.js', Icon: SiNextdotjs, color: 'text-brand-main-100' }],
+  ['flask', { name: 'Flask', Icon: SiFlask, color: monochrome }],
+  ['next', { name: 'Next.js', Icon: SiNextdotjs, color: monochrome }],
   ['node', { name: 'Node.js', Icon: SiNodedotjs }],
   ['nuxt', { name: 'Nuxt', Icon: SiNuxt, color: 'text-[#00DC82] light:text-[#008A55]' }],
   ['react', { name: 'React', Icon: SiReact, color: 'text-[#61DAFB] light:text-[#087EA4]' }],
