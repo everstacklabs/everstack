@@ -38,7 +38,7 @@ export function canViewPath(access: MyAccess | undefined, pathname: string): boo
   const resource = pageResource(pathname)
   if (resource === null || resource === 'unclassified') return true
   if (resource === 'hosting') {
-    return access.permissions.includes('sandboxes.view') || access.permissions.includes('sites.view')
+    return ['sandboxes', 'sites', 'agents', 'storage'].some((key) => access.permissions.includes(`${key}.view`))
   }
   return access.permissions.includes(`${resource}.view`)
 }

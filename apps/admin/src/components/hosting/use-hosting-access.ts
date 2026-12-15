@@ -8,10 +8,14 @@ export function hostingAccess(access: MyAccess | undefined, can: OrgPermissions[
     !!access && !access.unavailable && (!access.enforced || access.permissions.includes(permission))
   const sandboxes = allowed('sandboxes.view') && allowed('sandboxes.read')
   const sites = allowed('sites.view') && allowed('sites.read')
+  const agents = allowed('agents.view') && allowed('agents.read')
+  const storage = allowed('storage.view') && allowed('storage.read')
+  const readable = sandboxes || sites || agents || storage
   const write = sandboxes && allowed('sandboxes.write')
   return {
-    sandboxes,
-    sites,
+    sandboxes, sites, agents, storage,
+    issues: readable && allowed('issues.view') && allowed('issues.read'),
+    workspace: readable && allowed('members.read'),
     create: write && can('resource:create'),
     deploy: write && can('resource:edit'),
     publish: sites && allowed('sites.write') && can('resource:edit'),

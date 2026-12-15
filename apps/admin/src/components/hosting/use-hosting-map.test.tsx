@@ -6,13 +6,21 @@ import { canViewPath } from '@/hooks/auth/use-my-access'
 import { hostingAccess } from './use-hosting-access'
 import { PAGE_SIZE, useHostingMap } from './use-hosting-map'
 
-const context = vi.hoisted(() => ({ base: '', sites: vi.fn(), capability: vi.fn() }))
+const context = vi.hoisted(() => ({
+  base: '', sites: vi.fn(), capability: vi.fn(), agents: vi.fn(), configs: vi.fn(),
+  deployments: vi.fn(), issues: vi.fn(), workspaces: vi.fn(),
+}))
 vi.mock('@/lib/api-url', () => ({ getApiBaseUrl: () => context.base }))
 vi.mock('@/server/sites', () => ({ getHostingCapabilities: context.capability, listAllSites: context.sites }))
 vi.mock('@/hooks/auth/use-auth', () => ({
   useSession: () => ({ data: { user: { organizations: [{ id: 'same-org', role: 1 }] } } }),
 }))
-vi.mock('@/hooks/auth', () => ({}))
+vi.mock('@/hooks/auth', () => import('@/hooks/auth/use-auth'))
+vi.mock('@/server/agents', () => ({ listAgents: context.agents, AgentMode: { UNSPECIFIED: 0 } }))
+vi.mock('@/server/agent-deployments', () => ({ listDeployments: context.deployments }))
+vi.mock('@/server/storage', () => ({ listStorageConfigs: context.configs }))
+vi.mock('@/server/issues', () => ({ listIssues: context.issues }))
+vi.mock('@/server/organizations', () => ({ listWorkspaces: context.workspaces }))
 
 const http = vi.fn<(url: string, options: RequestInit) => Promise<Response>>()
 const client = () => new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -28,6 +36,15 @@ beforeEach(() => {
   context.base = 'https://first.example.test'
   context.capability.mockResolvedValue({ hostingEnabled: true })
   context.sites.mockImplementation(async () => [{ id: 'same-site', slug: new URL(context.base).hostname }])
+  context.agents.mockImplementation(async () => ({
+    agents: [{ id: 'agent', name: context.base, model: 'anthropic/example', enabled: true }],
+  }))
+  context.configs.mockImplementation(async () => ({ configs: [{ id: 'bucket', bucket: context.base, enabled: true }] }))
+  context.deployments.mockImplementation(async () => ({
+    deployments: context.base.includes('first') ? [{ agentId: 'agent', status: 'active' }] : [],
+  }))
+  context.issues.mockImplementation(async () => ({ total: context.base.includes('first') ? 2 : 1, truncated: false }))
+  context.workspaces.mockImplementation(async () => ({ workspaces: [{ name: new URL(context.base).hostname }] }))
   vi.stubGlobal('fetch', http)
 })
 afterEach(() => {
@@ -129,6 +146,8 @@ it('keeps same-id resources and capability decisions separate across instances',
   serve()
   const { result, rerender } = show()
   await waitFor(() => expect(result.current.map.apps[0]?.host).toBe(new URL(context.base).hostname))
+  await waitFor(() => expect(result.current.map.agents[0]?.status).toBe('Live'))
+  expect(result.current.issues?.count).toBe(2)
   context.base = 'https://second.example.test'
   rerender(0)
   expect(JSON.stringify(result.current.map)).not.toContain('first.example.test')
@@ -136,6 +155,10 @@ it('keeps same-id resources and capability decisions separate across instances',
   expect(result.current.map.apps[0]?.host).toBe(new URL(context.base).hostname)
   expect(result.current.map.databases[0].name).toBe('second.example.test')
   expect(result.current.map.sites[0].slug).toBe('second.example.test')
+  expect(result.current.map.agents[0]).toMatchObject({ name: context.base, status: 'On demand' })
+  expect(result.current.map.buckets[0].name).toBe(context.base)
+  expect(result.current.instanceName).toBe('second.example.test')
+  expect(result.current.issues?.count).toBe(1)
   expect(context.capability).toHaveBeenCalledTimes(2)
 })
 
@@ -178,6 +201,9 @@ it('allows a Sites-only role without making any sandbox or database request', as
   const { result } = show()
   await waitFor(() => expect(result.current.map.sites).toHaveLength(1))
   expect(http).toHaveBeenCalledTimes(1)
+  for (const read of [context.agents, context.deployments, context.issues, context.configs, context.workspaces]) {
+    expect(read).not.toHaveBeenCalled()
+  }
   expect(result.current.access).toMatchObject({ sandboxes: false, publish: false, create: false, deploy: false })
 })
 
@@ -185,7 +211,9 @@ it('intersects page access, read and write grants with the session role', () => 
   const access = { enforced: true, permissions: ['sandboxes.view', 'sandboxes.read', 'sites.view', 'sites.read'] }
   expect(canViewPath(access, '/hosting')).toBe(true)
   expect(canViewPath({ ...access, permissions: ['sites.view'] }, '/hosting')).toBe(true)
-  expect(canViewPath({ ...access, permissions: ['agents.view'] }, '/hosting')).toBe(false)
+  expect(canViewPath({ ...access, permissions: ['agents.view'] }, '/hosting')).toBe(true)
+  expect(canViewPath({ ...access, permissions: ['storage.view'] }, '/hosting')).toBe(true)
+  expect(canViewPath({ ...access, permissions: ['issues.view'] }, '/hosting')).toBe(false)
   const readonly = { create: false, publish: false, deploy: false }
   expect(hostingAccess(undefined, () => true)).toMatchObject(readonly)
   expect(hostingAccess(access, () => true)).toMatchObject(readonly)
@@ -247,4 +275,54 @@ it('shows the database catalog before a slow site list, even with no sandboxes',
   expect(result.current.loading).toBe(false)
   expect(result.current.databasesPending).toBe(false)
   expect(result.current.sitesPending).toBe(true)
+})
+
+it('pages agents with one lookahead row and buckets from their existing catalog', async () => {
+  serve({ total: 0 })
+  const rows = Array.from({ length: 10 }, (_, i) => ({
+    id: String(i), name: 'Helper ' + i, bucket: 'files-' + i, enabled: true, systemPrompt: 'private',
+  }))
+  context.agents.mockImplementation(async ({ limit, offset }) => ({ agents: rows.slice(offset, offset + limit) }))
+  context.configs.mockResolvedValue({ configs: rows })
+  const { result } = show()
+  await waitFor(() => expect(result.current.map.agents).toHaveLength(PAGE_SIZE))
+  expect(result.current.agentPaging.next).toBe(true)
+  expect(result.current.map.buckets).toHaveLength(PAGE_SIZE)
+  expect(result.current.bucketPaging.next).toBe(true)
+  expect(JSON.stringify(result.current.map)).not.toContain('private')
+  act(() => {
+    result.current.agentPaging.onPage(1)
+    result.current.bucketPaging.onPage(1)
+  })
+  await waitFor(() => expect(result.current.map.agents).toHaveLength(2))
+  expect(result.current.map.agents[0].name).toBe('Helper 8')
+  expect(result.current.map.buckets[0].name).toBe('files-8')
+  expect(result.current.agentPaging.next).toBe(false)
+  expect(context.agents.mock.calls[1][0]).toMatchObject({ limit: 9, offset: 8 })
+  expect(context.configs).toHaveBeenCalledOnce()
+  expect(context.issues.mock.calls[0][0]).toMatchObject({ limit: 1, statusFilter: 1 })
+})
+
+it('keeps an agent-only map independent of storage, workspace and issue grants', async () => {
+  http.mockImplementation(async () => Response.json({ enforced: true, permissions: [
+    'agents.view', 'agents.read', 'storage.view', 'issues.read', 'sandboxes.view',
+  ] }))
+  const { result } = show()
+  await waitFor(() => expect(result.current.map.agents).toHaveLength(1))
+  expect(result.current.map.buckets).toEqual([])
+  expect(result.current.issues).toBeUndefined()
+  expect(context.configs).not.toHaveBeenCalled()
+  expect(context.issues).not.toHaveBeenCalled()
+  expect(context.workspaces).not.toHaveBeenCalled()
+  expect(http).toHaveBeenCalledOnce()
+})
+
+it('keeps the main map visible when agents and storage are slow', async () => {
+  serve()
+  context.agents.mockImplementationOnce(() => new Promise(() => {}))
+  context.configs.mockImplementationOnce(() => new Promise(() => {}))
+  const { result } = show()
+  await waitFor(() => expect(result.current.map.apps).toHaveLength(1))
+  expect(result.current).toMatchObject({ agentsPending: true, bucketsPending: true, loading: false })
+  expect(context.deployments).not.toHaveBeenCalled()
 })

@@ -11,7 +11,7 @@ vi.mock('@tanstack/react-router', () => ({
 }))
 
 const access = { sandboxes: true, sites: true, create: true, deploy: true, publish: true }
-const empty = { cards: [], apps: [], databases: [], sites: [], sandboxes: [] }
+const empty = { agents: [], buckets: [], cards: [], apps: [], databases: [], sites: [], sandboxes: [] }
 const sandbox = { id: 'one', name: 'Invoicing', status: 'stopped' }
 
 function show(overrides: object, page = 0) {

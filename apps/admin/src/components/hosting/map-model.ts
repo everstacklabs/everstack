@@ -5,6 +5,7 @@ import type { AppDatabase } from '@/server/app-services'
 import type { SandboxInstance } from '@/server/sandbox'
 import type { AppStatus } from '@/server/sandbox-app'
 import type { Site } from '@/server/sites'
+import type { AgentNode, BucketNode } from './inventory'
 import { customDomain, releaseSummary } from './release-summary'
 
 export function appSnapshot(app: AppStatus) {
@@ -60,9 +61,13 @@ export type AppNode = {
   databases: AppDatabase[]
 }
 
-export function buildMap(reads: AppRead[], databases: AppDatabase[], sites: Site[]) {
-  // The inventory has no deployment flag. Keep one card per sandbox in
-  // inventory order, even when a later read finds no app or fails.
+export function buildMap(
+  reads: AppRead[], databases: AppDatabase[], sites: Site[],
+  agents: AgentNode[] = [], buckets: BucketNode[] = [],
+) {
+  // An unknown deployment keeps its named position among the apps. Only
+  // a confirmed standalone sandbox belongs in the lower row.
+  const sandboxes: AppRead[] = []
   const cards: (AppNode | AppRead)[] = []
   for (const read of reads) {
     const { sandbox, app } = read
@@ -71,7 +76,8 @@ export function buildMap(reads: AppRead[], databases: AppDatabase[], sites: Site
     // a normal sandbox, and an absent URL alone does not imply a worker.
     const worker = labels?.kind === 'worker'
     if (read.pending || read.failed || (!worker && !app)) {
-      cards.push(read)
+      sandboxes.push(read)
+      if (read.pending || read.failed) cards.push(read)
       continue
     }
     const status = appState(sandbox, app, worker)
@@ -88,8 +94,7 @@ export function buildMap(reads: AppRead[], databases: AppDatabase[], sites: Site
     })
   }
   const apps = cards.filter((card) => 'databases' in card)
-  const sandboxes = cards.filter((card) => 'sandbox' in card)
-  return { cards, apps, databases, sandboxes, sites }
+  return { cards, apps, databases, sandboxes, sites, agents, buckets }
 }
 
 export type HostingMap = ReturnType<typeof buildMap>
@@ -98,6 +103,9 @@ export function needsAttention(map: HostingMap) {
   return [
     ...map.apps.flatMap((app) => app.attention
       ? [{ kind: app.worker ? 'sandbox' as const : 'app' as const, id: app.id, name: app.name, reason: app.attention }]
+      : []),
+    ...map.agents.flatMap((agent) => agent.attention
+      ? [{ kind: 'agent' as const, id: agent.id, name: agent.name, reason: agent.attention }]
       : []),
     ...map.databases.flatMap((db) => db.status === 'error' || db.status === 'storage_error'
       ? [{ kind: 'database' as const, id: db.id, name: db.name, reason: db.status === 'storage_error' ? 'Storage needs recovery' : 'Database retrying' }]

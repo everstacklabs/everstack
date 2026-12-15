@@ -9,9 +9,11 @@ import { useSites } from '@/hooks/sites/use-sites'
 import { getApiBaseUrl } from '@/lib/api-url'
 import { sandboxApp } from '@/server/sandbox-app'
 import { appSnapshot, buildMap } from './map-model'
+import { PAGE_SIZE } from './inventory'
 import { useHostingAccess } from './use-hosting-access'
+import { useHostingInventory } from './use-hosting-inventory'
 
-export const PAGE_SIZE = 8
+export { PAGE_SIZE }
 
 // Reading a published app also probes its guest. Share a queue between
 // cards, including retries, and discard queued reads when leaving a page.
@@ -35,6 +37,7 @@ function createAppReader() {
 
 export function useHostingMap(page: number) {
   const { access, query, sites, databases, showSites, showDatabases } = useHostingAccess()
+  const { queries: extraQueries, problems: otherProblems, agents, buckets, ...extra } = useHostingInventory(access)
   const inventory = useSandboxInstances(
     { limit: PAGE_SIZE, offset: page * PAGE_SIZE },
     { enabled: access.sandboxes, live: false },
@@ -72,23 +75,24 @@ export function useHostingMap(page: number) {
   }))
   const visibleCatalog = showDatabases && catalog.isSuccess ? catalog.data : undefined
   const visibleSites = showSites ? siteList.data : undefined
-  const map = buildMap(reads, visibleCatalog?.services ?? [], visibleSites ?? [])
+  const map = buildMap(reads, visibleCatalog?.services ?? [], visibleSites ?? [], agents, buckets)
   const queries = [
     ...(access.sandboxes ? [inventory, databases] : []),
     ...(boxes.length ? [capabilities] : []),
     ...(access.sites ? [sites] : []),
     ...(showSites ? [siteList] : []),
     ...(showDatabases ? [catalog] : []),
-    ...apps,
+    ...extraQueries, ...apps,
   ]
   const problems = [
+    ...otherProblems,
     access.sandboxes && inventory.isError && 'sandboxes',
     boxes.length && capabilities.isError && 'app hosting',
     access.sandboxes && (databases.isError || (showDatabases && catalog.isError)) && 'databases',
     access.sites && (sites.isError || (showSites && siteList.isError)) && 'sites',
   ].filter(Boolean)
   return {
-    map, access, appsEnabled,
+    ...extra, map, access, appsEnabled,
     targets: appsEnabled && access.deploy
       ? boxes.filter((box, i) => isSandboxRunning(box) && networkRule(sandboxNetworkMode(box)) !== 'deny' &&
         apps[i]?.isSuccess && !apps[i].data?.building)
