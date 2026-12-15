@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router'
 import { Plus, RotateCcw } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ui } from '@everstack/ui'
 import { Button } from '@everstack/ui/components'
 import { SkelRows } from '@everstack/ui/rows'
@@ -19,10 +19,15 @@ function DatabaseItem({ database, catalog }: { database: AppDatabase; catalog: D
   const [confirm, setConfirm] = useState<string>()
   const change = useDatabaseChange()
   const { id, name, kind, linked_apps: linked, status, purge_after: purge } = database
+  const row = useRef<HTMLDivElement>(null)
+  // The catalog arrives after the router's initial fragment scroll.
+  useEffect(() => {
+    if (window.location.hash === `#database-${id}`) row.current?.scrollIntoView({ block: 'center' })
+  }, [id])
   const canRestore = purge && status !== 'purging' && Date.parse(purge) > Date.now() && catalog.can_provision
   const canDelete = !purge && !linked.length && catalog.can_delete
   return (
-    <div className="border-t border-[var(--es-edge)]">
+    <div ref={row} id={`database-${id}`} className="border-t border-[var(--es-edge)] target:bg-[var(--es-press)]">
       <SettingsRow
         label={<span className="flex flex-wrap items-center gap-x-3 gap-y-1"><strong className="font-medium">{name}</strong><DatabaseStatus status={status} /></span>}
         detail={(

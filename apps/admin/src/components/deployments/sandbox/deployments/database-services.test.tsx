@@ -147,3 +147,18 @@ it('reports regional exhaustion when another instance takes the last disk during
   expect(catalog.services).toHaveLength(0)
   expect(screen.queryByText(/awaiting deletion/)).toBeNull()
 })
+
+it('scrolls to the database selected on the map after the catalog arrives', async () => {
+  const previous = HTMLElement.prototype.scrollIntoView
+  const scroll = vi.fn()
+  HTMLElement.prototype.scrollIntoView = scroll
+  window.location.hash = '#database-second'
+  try {
+    open({ services: [service, { ...service, id: 'second', name: 'inventory' }] })
+    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1))
+    expect(scroll.mock.contexts[0]).toBe(document.getElementById('database-second'))
+  } finally {
+    window.location.hash = ''
+    HTMLElement.prototype.scrollIntoView = previous
+  }
+})

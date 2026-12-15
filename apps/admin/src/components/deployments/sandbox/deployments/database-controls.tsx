@@ -27,7 +27,7 @@ export function Engine({ kind }: { kind: DatabaseKind }) {
   return <span className="inline-flex items-center gap-1.5"><Icon aria-hidden className="size-3.5" />{name}</span>
 }
 
-const statusText: Record<AppDatabase['status'], string> = {
+export const databaseStatusText: Record<AppDatabase['status'], string> = {
   provisioning: 'Provisioning',
   ready: 'Ready',
   suspending: 'Pausing',
@@ -43,7 +43,7 @@ export function DatabaseStatus({ status }: { status: AppDatabase['status'] }) {
   return (
     <span className={cn('inline-flex items-center gap-1.5 text-xs', status === 'error' || status === 'storage_error' ? 'text-danger' : 'text-brand-main-300')}>
       <span aria-hidden className={cn('size-1.5 rounded-full', status === 'ready' ? 'bg-emerald-500' : 'bg-current')} />
-      {statusText[status]}
+      {databaseStatusText[status]}
     </span>
   )
 }
