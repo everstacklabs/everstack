@@ -1,6 +1,5 @@
-import { SiPostgresql, SiRedis } from '@everstack/ui/icons'
 import { Box, Globe } from 'lucide-react'
-import { databaseStatusText } from '@/components/deployments/sandbox/deployments/database-controls'
+import { DatabaseLogo, databaseStatusText } from '@/components/deployments/sandbox/deployments/database-controls'
 import { phaseLabel, sandboxPhase, sandboxTitle } from '@/components/deployments/sandbox/sandbox-model'
 import type { AppDatabase } from '@/server/app-services'
 import type { Site } from '@/server/sites'
@@ -23,9 +22,7 @@ export function DatabaseCard({ database }: { database: AppDatabase }) {
   const detail = `${engine} · ${status === 'ready' ? links : databaseStatusText[status]}`
   return (
     <ResourceLink resource={{ kind: 'database', id }} className={node}>
-      {kind === 'postgres'
-        ? <SiPostgresql aria-hidden className="size-6 shrink-0 text-info" />
-        : <SiRedis aria-hidden className="size-6 shrink-0 text-danger" />}
+      <DatabaseLogo kind={kind} className="size-6 shrink-0" />
       <Caption name={name} detail={detail} warn={status === 'error' || status === 'storage_error'} />
     </ResourceLink>
   )

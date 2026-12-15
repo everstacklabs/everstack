@@ -1,7 +1,8 @@
-import { Database, Layers3 } from 'lucide-react'
 import { useId, useState } from 'react'
 import { ui } from '@everstack/ui'
 import { Button } from '@everstack/ui/components'
+import postgres from '@/assets/logos/postgres.svg'
+import redis from '@/assets/logos/redis.svg'
 import { cn } from '@/lib/utils'
 import type { AppDatabase, DatabaseCatalog, DatabaseKind } from '@/server/app-services'
 import { SETTINGS_LINK } from '../settings-rows'
@@ -10,8 +11,8 @@ import { useDatabaseChange } from './use-databases'
 
 const { Input } = ui
 const engines = {
-  postgres: { name: 'Postgres', icon: Database, variable: 'DATABASE_URL' },
-  redis: { name: 'Redis', icon: Layers3, variable: 'REDIS_URL' },
+  postgres: { name: 'Postgres', logo: postgres, variable: 'DATABASE_URL' },
+  redis: { name: 'Redis', logo: redis, variable: 'REDIS_URL' },
 } as const
 export const databaseVariable = (kind: DatabaseKind) => engines[kind].variable
 
@@ -22,9 +23,16 @@ export function databaseCapacityNote(catalog: DatabaseCatalog) {
   return ''
 }
 
+export function DatabaseLogo({ kind, className }: { kind: DatabaseKind; className: string }) {
+  return <img alt="" src={engines[kind].logo} className={className} />
+}
+
 export function Engine({ kind }: { kind: DatabaseKind }) {
-  const { name, icon: Icon } = engines[kind]
-  return <span className="inline-flex items-center gap-1.5"><Icon aria-hidden className="size-3.5" />{name}</span>
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <DatabaseLogo kind={kind} className="size-4" />{engines[kind].name}
+    </span>
+  )
 }
 
 export const databaseStatusText: Record<AppDatabase['status'], string> = {
