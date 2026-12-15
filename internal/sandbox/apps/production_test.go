@@ -55,6 +55,7 @@ func TestPGProductionReplicaPool(t *testing.T) {
 		}
 		for _, ctx := range []context.Context{member, key, t.Context()} {
 			for _, machine := range []string{"main", "replica"} {
+				require.ErrorIs(t, s.Projects.CheckMachines(ctx, "t", []string{machine}, false), projects.ErrForbidden, phase, machine)
 				_, err := s.Deploy(ctx, "t", machine, deployment())
 				require.ErrorIs(t, err, projects.ErrForbidden, phase, machine)
 				require.ErrorIs(t, s.Unpublish(ctx, "t", machine), projects.ErrForbidden, phase, machine)
@@ -245,8 +246,10 @@ func TestPGProductionReplicaAfterFlagChange(t *testing.T) {
 	d, err := s.Deploy(member, "t", "main", req)
 	require.NoError(t, err)
 	s.Projects = store
+	require.ErrorIs(t, store.CheckMachines(member, "t", []string{"main"}, false), projects.ErrForbidden)
 	require.ErrorIs(t, s.Unpublish(member, "t", "main"), projects.ErrForbidden)
 	require.Equal(t, d.Pending, cycle(t, s).Active)
+	require.ErrorIs(t, store.CheckMachines(member, "t", []string{"main"}, false), projects.ErrForbidden)
 	require.ErrorIs(t, s.Unpublish(member, "t", "main"), projects.ErrForbidden)
 	require.NoError(t, s.Unpublish(admin, "t", "main"))
 }

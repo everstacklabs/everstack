@@ -61,6 +61,8 @@ func TestHostingMigrationLockRetry(t *testing.T) {
 		require.NoError(t, db.Get(&n, `SELECT count(*) FROM unnest(ARRAY['hosting_projects','hosting_environments',
  'hosting_components','hosting_placements']) t WHERE to_regclass(t) IS NOT NULL`))
 		require.Equal(t, tables, n)
+		require.NoError(t, db.Get(&n, "SELECT count(*) WHERE to_regclass('hosting_pending_machines') IS NOT NULL"))
+		require.Equal(t, records, n)
 		require.NoError(t, db.Get(&n, "SELECT count(*) FROM schema_migrations WHERE dialect='postgres' AND version=20261216010000"))
 		require.Equal(t, records, n)
 	}

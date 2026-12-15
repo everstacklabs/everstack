@@ -1,5 +1,9 @@
 SET LOCAL lock_timeout = '5s';
 
+-- A building replica does not yet have a sandbox_app_targets row.
+CREATE INDEX hosting_pending_machines ON sandbox_app_releases
+    USING gin ((spec->'Machines') jsonb_path_ops) WHERE state IN ('queued','building');
+
 CREATE TABLE hosting_projects (
     id          text PRIMARY KEY,
     tenant_id   text NOT NULL CHECK (tenant_id <> ''),

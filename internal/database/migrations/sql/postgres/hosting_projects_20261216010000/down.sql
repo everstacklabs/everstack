@@ -9,6 +9,7 @@ BEGIN
        OR EXISTS (SELECT 1 FROM hosting_placements) THEN
         RAISE EXCEPTION 'refusing to drop nonempty hosting project tables';
     END IF;
+    DROP INDEX hosting_pending_machines;
     DROP TABLE hosting_placements, hosting_components, hosting_environments, hosting_projects;
 END;
 $$;
