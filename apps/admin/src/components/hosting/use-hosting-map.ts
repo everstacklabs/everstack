@@ -1,5 +1,7 @@
 import { useQueries } from '@tanstack/react-query'
 import { useState } from 'react'
+import { isSandboxRunning } from '@/components/deployments/sandbox/lifecycle'
+import { networkRule, sandboxNetworkMode } from '@/components/deployments/sandbox/sandbox-model'
 import { useDatabases } from '@/components/deployments/sandbox/deployments/use-databases'
 import { useDeployCapabilities } from '@/components/deployments/sandbox/deployments/use-deployments'
 import { useSandboxInstances } from '@/hooks/deployments/use-sandbox'
@@ -46,7 +48,7 @@ export function useHostingMap(page: number) {
   // Only the enabled bit is gateway-wide. The deployment form checks the
   // chosen sandbox's own managed release, plan and variable capabilities.
   const capabilities = useDeployCapabilities(boxes[0]?.id ?? '')
-  const appsEnabled = !!boxes.length && capabilities.data?.enabled === true
+  const appsEnabled = !!boxes.length && capabilities.isSuccess && capabilities.data.enabled
   const [read] = useState(createAppReader)
   const instance = getApiBaseUrl()
   const apps = useQueries({
@@ -63,7 +65,7 @@ export function useHostingMap(page: number) {
   const reads = boxes.map((sandbox, i) => ({
     sandbox, app: apps[i]?.data ?? null, failed: apps[i]?.isError,
   }))
-  const visibleCatalog = showDatabases ? catalog.data : undefined
+  const visibleCatalog = showDatabases && catalog.isSuccess ? catalog.data : undefined
   const visibleSites = showSites ? siteList.data : undefined
   const map = buildMap(reads, visibleCatalog?.services ?? [], visibleSites ?? [])
   const queries = [
@@ -81,10 +83,15 @@ export function useHostingMap(page: number) {
     access.sites && (sites.isError || (showSites && siteList.isError)) && 'sites',
   ].filter(Boolean)
   return {
-    map, boxes, access, appsEnabled,
+    map, access, appsEnabled,
+    targets: appsEnabled && access.deploy
+      ? boxes.filter((box, i) => isSandboxRunning(box) && networkRule(sandboxNetworkMode(box)) !== 'deny' &&
+        apps[i]?.isSuccess && !apps[i].data?.building)
+      : [],
     catalog: visibleCatalog,
     sites: showSites ? sites.data : undefined,
     total: access.sandboxes ? inventory.data?.total : undefined,
+    running: boxes.filter(isSandboxRunning).length,
     appsOff: !!boxes.length && capabilities.data?.enabled === false,
     sitesOff: access.sites && sites.data?.hostingEnabled === false,
     accessError: query.isError || query.data?.unavailable,

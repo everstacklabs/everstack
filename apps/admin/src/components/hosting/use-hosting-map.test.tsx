@@ -85,6 +85,30 @@ it('bounds a 50-sandbox instance, isolates one failure and requests only the nex
   expect(result.current.map.apps[0].databases).toEqual([])
 })
 
+it('only offers running, deployable sandboxes with a successful status check', async () => {
+  context.capability.mockResolvedValue({ hostingEnabled: false })
+  http.mockImplementation(async (url) => {
+    if (url === '/api/access/me') return Response.json({ enforced: false })
+    if (url.endsWith('/ListSandboxInstances')) return Response.json({
+      instances: [
+        { id: 'ready', status: 'running' },
+        { id: 'offline', status: 'stopped' },
+        { id: 'private', status: 'running', config: { network_mode: 'deny' } },
+        { id: 'busy', status: 'running' },
+        { id: 'failed', status: 'running' },
+      ],
+      total: 5,
+    })
+    if (url.includes('capabilities=1')) return Response.json({ enabled: url.includes('/instances/') })
+    if (url.includes('/failed/')) return Response.json({}, { status: 503 })
+    return Response.json({ published: false, pending_release: url.includes('/busy/') ? 'pending' : undefined })
+  })
+  const { result } = show()
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  expect(result.current.targets.map((box) => box.id)).toEqual(['ready'])
+  expect(result.current.running).toBe(4)
+})
+
 it('keeps same-id resources and capability decisions separate across instances', async () => {
   serve()
   const { result, rerender } = show()
