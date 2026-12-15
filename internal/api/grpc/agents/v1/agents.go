@@ -6045,6 +6045,9 @@ func storedSandboxSettings(data []byte) *structpb.Struct {
 		}
 	}
 	if env, ok := stored["env_vars"].(map[string]any); ok {
+		if key, ok := env["EVS_SEALED_TAILNET_KEY"].(string); ok && key != "" {
+			public["tailscale_auto_join"] = true
+		}
 		if env["SANDBOX_COMPUTER_USE"] == "1" {
 			public["computer_use"] = true
 		}

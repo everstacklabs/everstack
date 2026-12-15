@@ -586,6 +586,10 @@ export function startBlocker(
   form: CreateForm,
   opts: { managedCloud: boolean; catalog: SandboxMachineProfile[] },
 ): string {
+  if (form.tailscaleAuthKey.trim() && (form.networkMode !== 'allow' || form.networkBlockAll))
+    return 'Choose internet access to join a tailnet.'
+  if (form.tailscaleAuthKey.trim() && !/^tskey-auth-[A-Za-z0-9_-]{8,240}$/.test(form.tailscaleAuthKey.trim()))
+    return 'Enter a Tailscale auth key beginning with tskey-auth-.'
   if (form.image === CUSTOM_IMAGE && !form.customImage.trim())
     return 'Name an image to start from.'
   if (opts.managedCloud && sizeId(form, opts.catalog) === CUSTOM_SIZE)

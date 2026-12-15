@@ -96,9 +96,10 @@ func TestDesktopFramesAndGeometry(t *testing.T) {
 
 type desktopTestBackend struct {
 	namedCatalogBackend
-	calls []sandbox.ExecRequest
-	frame string
-	fail  bool
+	calls   []sandbox.ExecRequest
+	frame   string
+	tailnet string
+	fail    bool
 }
 
 func (b *desktopTestBackend) Exec(_ context.Context, id string, req sandbox.ExecRequest) (*sandbox.ExecResult, error) {
@@ -108,6 +109,8 @@ func (b *desktopTestBackend) Exec(_ context.Context, id string, req sandbox.Exec
 	}
 	stdout := ""
 	switch req.Command[4] {
+	case "tailscale/join", "tailscale/status", "tailscale/leave", "tailscale/ssh/enable":
+		stdout = b.tailnet
 	case "status", "start":
 		stdout = "ready"
 	case "capture":
