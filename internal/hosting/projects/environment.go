@@ -4,29 +4,12 @@ package projects
 import (
 	"context"
 	_ "embed"
-	"errors"
 	"regexp"
 	"strings"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/sandbox/previewurl"
-	"github.com/jmoiron/sqlx"
 )
-
-type Store struct {
-	DB     *sqlx.DB
-	Domain previewurl.Config
-}
-
-var ErrNotFound = errors.New("resource not found")
-
-type Project struct {
-	ID           string `json:"id" db:"project_id"`
-	Slug         string `json:"slug" db:"project_slug"`
-	Name         string `json:"name" db:"project_name"`
-	Revision     int64  `json:"revision"`
-	ProductionID string `json:"production_id" db:"production_id"`
-}
 
 type Environment struct {
 	ID         string      `json:"id"`
@@ -105,6 +88,9 @@ func publicDomain(host string) bool {
 // Environment reads a single statement snapshot. Limit components before
 // expanding saved and serving references so no component is split at the cap.
 func (s *Store) Environment(ctx context.Context, tenant, project, environment string) (Environment, error) {
+	if !validID(tenant) || !validSlug.MatchString(project) || environment != "production" {
+		return Environment{}, ErrNotFound
+	}
 	out := Environment{Slug: environment, Kind: "production", Components: []Component{}, Links: []Link{}}
 	rows, err := s.DB.QueryxContext(ctx, environmentSQL, tenant, project, environment, componentLimit+1)
 	if err != nil {
