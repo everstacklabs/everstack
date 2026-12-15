@@ -3,7 +3,8 @@ import type { AppDatabase } from '@/server/app-services'
 import type { SandboxInstance } from '@/server/sandbox'
 import type { AppStatus } from '@/server/sandbox-app'
 import type { Site } from '@/server/sites'
-import { appSnapshot, buildMap, needsAttention, publicAddress } from './map-model'
+import { publicAddress } from '@/lib/hosting-address'
+import { appSnapshot, buildMap, needsAttention } from './map-model'
 
 const box = (id: string, state = 'started', labels?: Record<string, string>): SandboxInstance => ({
   id, name: 'Same name', state, labels, status: 'running', sessionId: '', tenantId: 'org',
