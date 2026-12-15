@@ -129,6 +129,8 @@ it('keeps the slot, hides incomplete totals and surfaces known problems during s
   const map = screen.getByLabelText('Hosting map')
   const slot = within(map).getByRole('status', { name: 'Loading app for Invoicing' })
   expect(slot.textContent).toContain('Invoicing')
+  expect(slot.hasAttribute('aria-label')).toBe(false)
+  expect(slot.getAttribute('aria-labelledby')).not.toContain('Invoicing')
   expect(slot.nextElementSibling?.textContent).toContain('Orders')
   expect(within(map).getByLabelText('Loading databases')).toBeTruthy()
   expect(within(map).getByLabelText('Loading sites')).toBeTruthy()
