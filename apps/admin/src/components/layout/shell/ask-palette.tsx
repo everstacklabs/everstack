@@ -13,6 +13,7 @@ import { ui } from '@everstack/ui'
 import { cn } from '@everstack/utils/functions/cn'
 import { toast } from '@everstack/ui/components'
 import { useSession } from '@/hooks/auth/use-auth'
+import { useMyAccess } from '@/hooks/auth/use-my-access'
 import { useAgents } from '@/hooks/deployments/use-agents'
 import {
   getOrCreatePlatformAgent,
@@ -215,9 +216,12 @@ export function AskPalette({
   const [query, setQuery] = useState('')
   const navigate = useNavigate()
   const { ask, status } = useAskAssistant(open)
-  // No `enabled` here: on useAgents it filters by agent status, and the
-  // palette lists every agent.
-  const { data: agents } = useAgents()
+  const { data: access } = useMyAccess()
+  const canRead = !!access && !access.unavailable && (!access.enforced ||
+    (access.permissions.includes('agents.view') && access.permissions.includes('agents.read')))
+  // Opening the palette is the only reason to request its unfiltered list.
+  const allAgents = useAgents({}, open && canRead)
+  const agents = canRead ? allAgents.data : undefined
 
   useEffect(() => {
     if (!open) setQuery('')
