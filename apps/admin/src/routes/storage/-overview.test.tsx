@@ -8,6 +8,10 @@ const storage = vi.hoisted(() => ({
     pages: vi.fn(),
     usage: vi.fn(),
 }))
+vi.mock('@tanstack/react-router', async (importOriginal) => ({
+    ...await importOriginal<typeof import('@tanstack/react-router')>(),
+    useLocation: () => window.location.hash.slice(1),
+}))
 vi.mock('@/hooks/settings/use-storage', () => ({
     useStorageConfigs: storage.configs,
     useStoragePages: storage.pages,
@@ -34,6 +38,28 @@ afterEach(() => {
     cleanup()
     vi.unstubAllGlobals()
     vi.clearAllMocks()
+})
+
+it('highlights the linked bucket after the catalog arrives', async () => {
+    const Page = Route.options.component!
+    const previous = HTMLElement.prototype.scrollIntoView
+    const scroll = vi.fn()
+    HTMLElement.prototype.scrollIntoView = scroll
+    window.location.hash = '#bucket-b'
+    try {
+        const { rerender } = render(<Page />)
+        await screen.findByRole('status', { name: 'Loading buckets' })
+        storage.configs.mockReturnValue({ isSuccess: true, data: [
+            { id: 'a', bucket: 'exports', enabled: true },
+            { id: 'b', bucket: 'assets', enabled: true },
+        ] })
+        rerender(<Page />)
+        expect(screen.getByText('assets').closest('[aria-current="location"]')?.id).toBe('bucket-b')
+        expect(scroll).toHaveBeenCalledWith({ block: 'center' })
+    } finally {
+        window.location.hash = ''
+        HTMLElement.prototype.scrollIntoView = previous
+    }
 })
 
 it('replaces the quota and bucket placeholders independently as the requests finish', async () => {
