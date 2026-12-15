@@ -1,3 +1,5 @@
+SET LOCAL lock_timeout = '5s';
+
 DO $$
 BEGIN
     LOCK TABLE hosting_projects, hosting_environments, hosting_components, hosting_placements IN ACCESS EXCLUSIVE MODE;

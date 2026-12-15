@@ -1,3 +1,5 @@
+SET LOCAL lock_timeout = '5s';
+
 CREATE TABLE hosting_projects (
     id          text PRIMARY KEY,
     tenant_id   text NOT NULL CHECK (tenant_id <> ''),
