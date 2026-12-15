@@ -51,6 +51,7 @@ function open(options: {
   read?: () => Response | Promise<Response>
   post?: () => Response | Promise<Response>
   catalog?: DatabaseCatalog
+  linkDatabase?: string
   detach?: (body: unknown) => Response
 } = {}) {
   const requests: string[] = []
@@ -84,7 +85,7 @@ function open(options: {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={client}>
-      <DeploymentVariables sandboxId="primary" onDone={onDone} onCancel={() => {}} onNew={onNew} />
+      <DeploymentVariables sandboxId="primary" linkDatabase={options.linkDatabase} onDone={onDone} onCancel={() => {}} onNew={onNew} />
     </QueryClientProvider>,
   )
   return { app, requests, posts, onDone, onNew, client }
@@ -281,6 +282,22 @@ const postgres: AppDatabase = { id: 'db-1', kind: 'postgres', name: 'orders', li
 const linked = { version: 'v2', variables: [{ name: 'DATABASE_URL', secret: true, service_id: postgres.id, value: 'must-never-display' }] }
 const databases = (...services: AppDatabase[]): DatabaseCatalog => ({
   services, limit: 2, storage_gib: 2, can_delete: true, can_link: true, can_provision: true,
+})
+
+it('opens the requested database for review without staging or deploying a change', async () => {
+  const catalog = databases({ ...postgres, id: 'db-2', name: 'other' }, postgres)
+  const { posts } = open({ catalog, linkDatabase: postgres.id })
+  expect(await screen.findByRole('button', { name: 'Link orders' })).toBe(document.activeElement)
+  fireEvent.click(button('Cancel link'))
+  expect(button('Deploy changes').disabled).toBe(true)
+  expect(posts).toEqual([])
+})
+
+it('rechecks database link permission when opened from the map', async () => {
+  const { posts } = open({ catalog: { ...databases(postgres), can_link: false }, linkDatabase: postgres.id })
+  expect((await screen.findByRole('alert')).textContent).toContain('permission to link')
+  expect(screen.queryByRole('button', { name: 'Link orders' })).toBeNull()
+  expect(posts).toEqual([])
 })
 
 it('creates a Redis database from a deployment, waits for readiness and sends only the typed link', async () => {

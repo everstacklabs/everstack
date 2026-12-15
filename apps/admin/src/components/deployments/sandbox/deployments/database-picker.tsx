@@ -46,7 +46,7 @@ export function DatabasePicker({ form }: { form: AppVariablesForm }) {
                 detail={<span className="flex flex-wrap items-center gap-2"><Engine kind={db.kind} /><code>{name}</code></span>}>
                 {db.status !== 'ready' ? <DatabaseStatus status={db.status} /> :
                   linked ? <span className={cn('text-xs', META)}>Linked</span> : (
-                    <Button type="button" variant="outline" className="h-7 px-2 text-xs" onClick={() => stage(db)}>
+                    <Button type="button" variant="outline" className="h-7 px-2 text-xs" autoFocus={db.id === form.linkDatabase} onClick={() => stage(db)}>
                       {previous ? `Replace ${name}` : 'Link'}<span className="sr-only">{previous ? ' with ' : ' '}{db.name}</span>
                     </Button>
                   )}

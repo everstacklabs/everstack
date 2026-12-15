@@ -4,13 +4,15 @@ import { variablePlan, type VariableEdits, type VariableRow } from './variable-m
 import { useDatabases } from './use-databases'
 
 /** The version and its edits stay paired for the lifetime of this form. No background rebasing. */
-export function useAppVariables(sandboxId: string, enabled: boolean, servicesEnabled = false) {
+export function useAppVariables(sandboxId: string, enabled: boolean, servicesEnabled = false, linkDatabase?: string) {
   const databases = useDatabases(enabled && servicesEnabled)
   const [saved, setSaved] = useState<AppVariables>()
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
   const [edits, setEdits] = useState<VariableEdits>(() => new Map())
-  const [editor, setEditor] = useState<VariableRow | 'add' | 'paste' | 'database' | null>(null)
+  const [editor, setEditor] = useState<VariableRow | 'add' | 'paste' | 'database' | null>(
+    servicesEnabled && linkDatabase ? 'database' : null,
+  )
 
   useEffect(() => {
     if (!enabled || saved) return
@@ -62,7 +64,7 @@ export function useAppVariables(sandboxId: string, enabled: boolean, servicesEna
     (editor && 'Stage or cancel the variable edit first.') || plan?.problem || databaseProblem || ''
 
   return {
-    saved, error, reload, problem, editor, setEditor, stage, undo, servicesEnabled, databases,
+    saved, error, reload, problem, editor, setEditor, stage, undo, servicesEnabled, databases, linkDatabase,
     remove: (name: string) => setEdits(new Map(edits).set(name, null)),
     rows: plan?.rows ?? [],
     count: plan?.count ?? 0,

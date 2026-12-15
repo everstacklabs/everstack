@@ -24,13 +24,14 @@ import { ReloadVariables, VariableEditor } from './variable-editor'
 const { Input } = ui
 
 type VariablesProps = {
+  linkDatabase?: string
   sandboxId: string
   onDone: (releaseId: string | undefined) => void
   onCancel: () => void
   onNew: () => void
 }
 
-export function DeploymentVariables({ sandboxId, onDone, onCancel, onNew }: VariablesProps) {
+export function DeploymentVariables({ sandboxId, linkDatabase, onDone, onCancel, onNew }: VariablesProps) {
   const capabilities = useDeployCapabilities(sandboxId)
   const { app, releases, error, refetch, isFetching } = useDeployments(sandboxId)
   const permissions = usePermissions()
@@ -84,6 +85,7 @@ export function DeploymentVariables({ sandboxId, onDone, onCancel, onNew }: Vari
       app={app}
       current={current}
       servicesEnabled={capabilities.data.appServices}
+      linkDatabase={linkDatabase}
       running={!!instance && isSandboxRunning(instance)}
       session={instance?.sessionId}
       onDone={onDone}
@@ -132,14 +134,14 @@ function SavedLinks({ sandboxId, onNew, onCancel }: Omit<VariablesProps, 'onDone
   )
 }
 
-function VariablesForm({ sandboxId, app, current, running, session, onDone, onCancel, servicesEnabled }: Omit<VariablesProps, 'onNew'> & {
+function VariablesForm({ sandboxId, linkDatabase, app, current, running, session, onDone, onCancel, servicesEnabled }: Omit<VariablesProps, 'onNew'> & {
   app: AppStatus
   current: Release
   servicesEnabled: boolean
   running: boolean
   session?: string
 }) {
-  const variables = useAppVariables(sandboxId, true, servicesEnabled)
+  const variables = useAppVariables(sandboxId, true, servicesEnabled, linkDatabase)
   const deploy = useReleaseSubmit(sandboxId, onDone)
   const { data: listeners = [] } = useDetectedPorts(running ? session : undefined)
   const [baseId, setBaseId] = useState(current.id)
