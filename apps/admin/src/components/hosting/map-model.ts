@@ -13,7 +13,7 @@ export function appSnapshot(app: AppStatus) {
   return {
     published: app.published === true,
     healthy: app.healthy,
-    address: publicAddress(app.url),
+    host: publicAddress(app.url)?.host,
     state: app.status ?? latest?.state,
     building: !!app.pending_release || app.status === 'queued' || app.status === 'building',
     failed: latest?.state === 'failed',
@@ -46,7 +46,7 @@ export type AppNode = {
   worker: boolean
   framework?: string
   status: string
-  preview?: string
+  previewImage?: string
   host?: string
   attention?: string
   databases: AppDatabase[]
@@ -73,8 +73,7 @@ export function buildMap(reads: AppRead[], databases: AppDatabase[], sites: Site
     apps.push({
       id, name: sandboxTitle(sandbox), worker, status, attention,
       framework: labels?.framework,
-      host: !worker ? app?.address?.host : undefined,
-      preview: status === 'Live' ? app?.address?.href : undefined,
+      host: worker ? undefined : app?.host,
       databases: databases.filter((db) => db.linked_apps.includes(id)),
     })
   }

@@ -17,5 +17,4 @@ export {
   SiReact,
   SiSvelte,
   SiVite,
-  SiVuedotjs,
 } from "@icons-pack/react-simple-icons";

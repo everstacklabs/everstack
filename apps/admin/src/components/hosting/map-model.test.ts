@@ -32,10 +32,11 @@ describe('hosting map', () => {
     expect(map.sandboxes.map(({ sandbox }) => sandbox.id)).toEqual(['web', 'other'])
     expect(map.sites).toEqual(sites)
     expect(map.databases).toHaveLength(3)
-    expect(map.apps[0].preview).toBe('https://web.example.test/')
+    expect(map.apps[0].host).toBe('web.example.test')
+    expect(map.apps[0].previewImage).toBeUndefined()
   })
 
-  it('drops stale previews and reports a failed refresh even for a labelled worker', () => {
+  it('drops stale app data and reports a failed refresh even for a labelled worker', () => {
     const map = buildMap([
       { sandbox: box('web'), failed: true, app },
       { sandbox: box('jobs', 'running', { kind: 'worker' }), failed: true, app: null },
@@ -51,7 +52,7 @@ describe('hosting map', () => {
       { sandbox: box('b'), app: empty },
     ], [], [])
     expect(map.apps).toHaveLength(1)
-    expect(map.apps[0]).toMatchObject({ worker: true, status: 'Running', framework: 'express', preview: undefined })
+    expect(map.apps[0]).toMatchObject({ worker: true, status: 'Running', framework: 'express', host: undefined })
     expect(map.sandboxes[0].sandbox.id).toBe('b')
   })
 
@@ -67,9 +68,9 @@ describe('hosting map', () => {
     ['sleeping', {}, 'Sleeping'],
     ['archived', {}, 'Archived'],
     ['error', {}, 'Error'],
-  ])('does not frame %s with %j', (state, overrides, expected) => {
+  ])('reports the correct status for %s with %j', (state, overrides, expected) => {
     const map = buildMap([{ sandbox: box('a', state), app: appSnapshot({ ...live, ...overrides }) }], [], [])
-    expect(map.apps[0]).toMatchObject({ status: expected, preview: undefined })
+    expect(map.apps[0].status).toBe(expected)
   })
 
   it('reports real failures, including a failed candidate with a healthy active release', () => {

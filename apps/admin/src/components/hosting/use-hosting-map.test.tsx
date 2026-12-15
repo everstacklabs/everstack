@@ -123,12 +123,12 @@ it('only offers running, deployable sandboxes with a successful status check', a
 it('keeps same-id resources and capability decisions separate across instances', async () => {
   serve()
   const { result, rerender } = show()
-  await waitFor(() => expect(result.current.map.apps[0]?.preview).toBe(context.base + '/'))
+  await waitFor(() => expect(result.current.map.apps[0]?.host).toBe(new URL(context.base).hostname))
   context.base = 'https://second.example.test'
   rerender(0)
   expect(JSON.stringify(result.current.map)).not.toContain('first.example.test')
   await waitFor(() => expect(result.current.loading).toBe(false))
-  expect(result.current.map.apps[0]?.preview).toBe(context.base + '/')
+  expect(result.current.map.apps[0]?.host).toBe(new URL(context.base).hostname)
   expect(result.current.map.databases[0].name).toBe('second.example.test')
   expect(result.current.map.sites[0].slug).toBe('second.example.test')
   expect(context.capability).toHaveBeenCalledTimes(2)
