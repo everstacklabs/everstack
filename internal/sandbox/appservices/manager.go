@@ -34,6 +34,9 @@ type Manager struct {
 	// CheckAccess returns false,nil for an authoritative suspension. An
 	// error stops traffic but must never destroy or suspend a workload.
 	CheckAccess func(context.Context, string) (bool, error)
+	// CheckLogin refreshes the CLI user's access during a long-lived connection.
+	CheckLogin func(context.Context, string) bool
+	clients    clientLimits
 }
 
 type Action string
@@ -41,6 +44,7 @@ type Action string
 const (
 	View      Action = "view"
 	Use       Action = "use"
+	Connect   Action = "connect"
 	Provision Action = "provision"
 	Remove    Action = "remove"
 )

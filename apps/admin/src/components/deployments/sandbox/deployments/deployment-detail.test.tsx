@@ -256,3 +256,30 @@ it('names the sandboxes a release was placed on', async () => {
   const placement = within(await screen.findByRole('list', { name: 'Placement' })).getAllByRole('listitem')
   expect(placement.map((item) => item.textContent)).toEqual(['shopsb1', 'shop-2sb2'])
 })
+
+it('shows process health for a private worker and hides stale HTTP and replica fields', async () => {
+  const { onRedeploy } = show(live.id, {
+    published: true, worker: true, healthy: true, active_release: live.id,
+    url: 'https://unused.example.test', domain: 'unused.example.test', port: 3030,
+    targets: [{ id: 'sb1', ready: true, wanted: true, detail: '' }],
+    history: [{ ...live, worker: true, machines: ['sb1', 'sb2'], start: 'node jobs.js' }],
+  })
+  await screen.findByText('Private worker')
+  expect(screen.getByText('Worker process')).toBeTruthy()
+  expect(screen.getByText('Healthy')).toBeTruthy()
+  expect(screen.getByText('Process check')).toBeTruthy()
+  expect(screen.getByText('node jobs.js')).toBeTruthy()
+  expect(screen.queryByRole('link', { name: 'Visit' })).toBeNull()
+  expect(screen.queryByRole('list', { name: 'Replicas' })).toBeNull()
+  expect(document.body.textContent).not.toMatch(/unused\.example\.test|Health check|Port|Scaling|Placed on/)
+  fireEvent.click(screen.getByRole('button', { name: 'Redeploy' }))
+  expect(onRedeploy).toHaveBeenCalledWith(expect.objectContaining({ id: live.id, worker: true }))
+})
+
+it('keeps rollback available on a retired private worker without referring to traffic', async () => {
+  const { onRollBack } = show(old.id, { worker: true, history: [{ ...old, worker: true, port: 0 }] })
+  fireEvent.click(await screen.findByRole('button', { name: 'Roll back to this release' }))
+  expect(onRollBack).toHaveBeenCalledWith(expect.objectContaining({ id: old.id, worker: true }))
+  expect(screen.getByText(/Process health is available/)).toBeTruthy()
+  expect(document.body.textContent).not.toMatch(/serving traffic|Port/)
+})

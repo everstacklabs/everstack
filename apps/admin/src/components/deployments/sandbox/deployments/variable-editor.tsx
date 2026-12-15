@@ -193,14 +193,45 @@ function VariableItem({ row, form, readOnly }: { row: VariableRow; form: AppVari
   )
 }
 
-export function VariableEditor({ form, readOnly = false, title = 'Variables' }: { form: AppVariablesForm; readOnly?: boolean; title?: string }) {
+function ConnectionReview({ form }: { form: AppVariablesForm }) {
+  const { request } = form
+  if (!request) return form.alreadyLinked ? <SettingsNote>The selected database is already linked.</SettingsNote> : null
+  if (request.state === 'loading' || request.state === 'stage' || request.state === 'linked') {
+    return <p role="status" className={cn('pb-3 text-xs', META)}>Checking the selected database…</p>
+  }
+  return (
+    <div className="space-y-2 border-t border-[var(--es-edge)] py-3 text-xs">
+      {request.state === 'replace' ? (
+        <>
+          <p className="text-brand-main-200"><code>{request.input.name}</code> is already set. Replacing it will stage a link to {request.name}.</p>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button type="button" variant="outline" className={BUTTON} onClick={form.replaceWithDatabase}>
+              Replace {request.input.name} with {request.name}
+            </Button>
+            <button type="button" className={SETTINGS_LINK} onClick={form.dismissRequest}>Keep existing</button>
+          </div>
+        </>
+      ) : (
+        <>
+          <p role="alert" className="text-danger">{request.message}</p>
+          <div className="flex flex-wrap items-center gap-3">
+            <button type="button" className={SETTINGS_LINK} onClick={() => void form.databases.refetch()}>Check again</button>
+            <button type="button" className={SETTINGS_LINK} onClick={form.dismissRequest}>Dismiss connection</button>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
+export function VariableEditor({ form, readOnly = false, worker = false, title = 'Variables' }: { form: AppVariablesForm; readOnly?: boolean; worker?: boolean; title?: string }) {
   const { editor, saved, error, rows, count } = form
   return (
     <div {...replayBlock}>
       <SettingsCard
         id="deployment-variables"
         title={title}
-        action={!readOnly && saved && !editor && (
+        action={!readOnly && saved && !editor && !form.request && (
           <>
             {form.servicesEnabled && (
               <Button type="button" variant="transparent" className={BUTTON} onClick={() => form.setEditor('database')}>
@@ -227,26 +258,31 @@ export function VariableEditor({ form, readOnly = false, title = 'Variables' }: 
           <>
             <div className="space-y-1 py-3 text-xs leading-5">
               <p className="text-brand-main-200">
-                {readOnly
-                  ? 'Rollback uses the latest saved variables on every replica, even for an older release.'
-                  : 'Every replica gets these values at runtime. Builds, previews and running ports don’t receive them.'}
+                {worker
+                  ? readOnly
+                    ? 'Rollback uses the latest saved variables for the worker, even for an older release.'
+                    : 'The worker receives these values at runtime. Builds don’t receive them.'
+                  : readOnly
+                    ? 'Rollback uses the latest saved variables on every replica, even for an older release.'
+                    : 'Every replica gets these values at runtime. Builds, previews and running ports don’t receive them.'}
               </p>
               <p className={META}>People and processes with sandbox access can read the app’s environment, including secrets.</p>
               <p className={META}>On managed instances, saving variables restricts machine access. Scheduled jobs and webhooks can’t run on these machines.</p>
             </div>
+            <ConnectionReview form={form} />
             {editor === 'database' ? <DatabasePicker form={form} /> :
               editor === 'paste' ? <PasteEnv form={form} /> : editor && <VariableFields form={form} row={editor === 'add' ? undefined : editor} />}
             {rows.length ? (
               <ul aria-label="Application variables">
-                {rows.map((row) => <VariableItem key={row.variable.name} row={row} form={form} readOnly={readOnly} />)}
+                {rows.map((row) => <VariableItem key={row.variable.name} row={row} form={form} readOnly={readOnly || !!form.request} />)}
               </ul>
-            ) : !editor && <SettingsNote>No variables yet.</SettingsNote>}
+            ) : !editor && !form.request && <SettingsNote>No variables yet.</SettingsNote>}
             {count > 0 && (
               <p role="status" className={cn('border-t border-[var(--es-edge)] py-2.5 text-xs', META)}>
                 {count} {count === 1 ? 'change' : 'changes'} staged. Variables are saved when the deployment is queued, even if it fails.
               </p>
             )}
-            {!editor && form.problem && <p role="alert" className="pb-3 text-xs text-danger">{form.problem}</p>}
+            {!editor && !form.request && form.problem && <p role="alert" className="pb-3 text-xs text-danger">{form.problem}</p>}
           </>
         )}
       </SettingsCard>

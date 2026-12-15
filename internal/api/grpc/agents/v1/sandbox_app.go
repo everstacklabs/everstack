@@ -46,6 +46,7 @@ func (s *Server) HandleSandboxApp(w http.ResponseWriter, r *http.Request) {
 			"variables":           service.CanManageVariables(r.Context(), tenant) && sandbox.SupportsGuestGitCheckout(inst.Backend),
 			"app_services":        service.CanManageVariables(r.Context(), tenant) && sandbox.SupportsGuestGitCheckout(inst.Backend) && service.Databases.Can(r.Context(), tenant, appservices.Use),
 			"managed_releases":    service != nil && inst.Backend != "docker",
+			"workers":             service.WorkersEnabled() && sandbox.SupportsGuestGitCheckout(inst.Backend),
 			"private_repo_deploy": service != nil && inst.Backend != "docker" && gitplan.Allowed(r.Context()),
 		})
 		return
@@ -107,15 +108,28 @@ func (s *Server) HandleSandboxApp(w http.ResponseWriter, r *http.Request) {
 	case http.MethodDelete:
 		err = service.Unpublish(r.Context(), tenant, inst.ID)
 	case http.MethodPost:
-		var req apps.Request
+		// For a worker the caller must explicitly choose public=false, even
+		// for a rollback or redeploy. A missing field or null is ambiguous.
+		var input struct {
+			apps.Request
+			Public      *bool `json:"public"`
+			KeepRunning *bool `json:"keep_running"`
+		}
 		// Up to 64 KiB of variables plus JSON escape sequences and settings.
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 448<<10))
 		dec.DisallowUnknownFields()
-		if dec.Decode(&req) != nil || dec.Decode(new(any)) != io.EOF {
+		if dec.Decode(&input) != nil || dec.Decode(new(any)) != io.EOF {
 			writeJSONError(w, 400, "invalid app deployment")
 			return
 		}
-		if req.Domain != nil && (req.Source != nil || req.Public || req.Rollback != "" || req.Redeploy != "" || req.Variables != nil) {
+		if input.Worker && (input.Public == nil || (input.KeepRunning != nil && !*input.KeepRunning)) {
+			writeJSONError(w, 400, apps.ErrWorker.Error())
+			return
+		}
+		req := input.Request
+		req.Public = input.Public != nil && *input.Public
+		req.KeepRunning = input.KeepRunning != nil && *input.KeepRunning
+		if req.Domain != nil && (req.Source != nil || req.Worker || req.Public || req.Rollback != "" || req.Redeploy != "" || req.Variables != nil) {
 			writeJSONError(w, 400, "send domain changes separately")
 			return
 		}
@@ -144,11 +158,11 @@ func (s *Server) HandleSandboxApp(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusServiceUnavailable, apps.ErrVariablesUnavailable.Error())
 	case errors.Is(err, apps.ErrVariablesChanged):
 		writeJSONError(w, http.StatusConflict, apps.ErrVariablesChanged.Error())
-	case errors.Is(err, apps.ErrInvalid), errors.Is(err, apps.ErrSpec), errors.Is(err, apps.ErrDomain), errors.Is(err, apps.ErrDNS), errors.Is(err, apps.ErrHistoryPage):
+	case errors.Is(err, apps.ErrInvalid), errors.Is(err, apps.ErrWorker), errors.Is(err, apps.ErrSpec), errors.Is(err, apps.ErrDomain), errors.Is(err, apps.ErrDNS), errors.Is(err, apps.ErrHistoryPage):
 		writeJSONError(w, 400, err.Error())
 	case errors.Is(err, sandbox.ErrPrivateRepoPlan), errors.Is(err, github.ErrRepositoryAccess):
 		writeJSONError(w, http.StatusForbidden, err.Error())
-	case errors.Is(err, apps.ErrManagedBackend), errors.Is(err, apps.ErrBusy), errors.Is(err, apps.ErrUnavailable), errors.Is(err, apps.ErrChanged):
+	case errors.Is(err, apps.ErrManagedBackend), errors.Is(err, apps.ErrWorkerRunner), errors.Is(err, apps.ErrMode), errors.Is(err, apps.ErrBusy), errors.Is(err, apps.ErrUnavailable), errors.Is(err, apps.ErrChanged):
 		writeJSONError(w, 409, err.Error())
 	case errors.Is(err, apps.ErrUnhealthy):
 		writeJSONError(w, 422, err.Error())

@@ -26,6 +26,8 @@ export type Release = {
   installation_id?: number
   build?: string
   start?: string
+  /** A private background process has no HTTP endpoint. */
+  worker?: boolean
   port: number
   health_path?: string
   minimum?: number
@@ -72,6 +74,8 @@ export type AppStatus = {
   /** The application's state: its current release's, or the newest one's when nothing is published. */
   status?: ReleaseState
   url?: string
+  /** A published worker is active but has no public address. */
+  worker?: boolean
   published: boolean
   healthy?: boolean
   revision: number
@@ -117,12 +121,17 @@ export type AppVariablePatch = {
 }
 
 type PublishEndpoint = { public: true; port: number; health_path: string; keep_running: boolean }
+type WorkerEndpoint = { worker: true; public: false; port?: never; health_path?: never }
+type WorkerSource = Omit<AppSource, 'pool' | 'minimum' | 'rpm'> & { pool?: never; minimum?: never; rpm?: never }
+type RepeatEndpoint = Pick<PublishEndpoint, 'public' | 'port'> | WorkerEndpoint
 
 export type ReleaseAction =
   | (PublishEndpoint & { source: AppSource; variables?: AppVariablePatch })
   | (PublishEndpoint & { source?: never; variables?: never })
-  | { redeploy: string; port: number; public: true; variables: AppVariablePatch }
-  | { rollback: string; port: number; public: true; variables?: { version: string; set?: never; remove?: never } }
+  | (WorkerEndpoint & { keep_running: true; source: WorkerSource; variables?: AppVariablePatch })
+  | (Pick<PublishEndpoint, 'public' | 'port'> & { redeploy: string; variables: AppVariablePatch })
+  | (WorkerEndpoint & { redeploy: string; variables?: AppVariablePatch })
+  | (RepeatEndpoint & { rollback: string; variables?: { version: string; set?: never; remove?: never } })
 
 export type AppAction = ReleaseAction | { domain: string } | 'unpublish'
 
@@ -131,6 +140,8 @@ export type AppCapabilities = {
   enabled: boolean
   /** Builds and releases from a repository or the workspace (not on Docker sandboxes). */
   managedReleases: boolean
+  /** Managed releases may run as private background workers. */
+  workers: boolean
   /** The plan includes deploying from private GitHub repositories. */
   privateRepoDeploy: boolean
   /** This gateway supports editing runtime variables on managed deployments. */
@@ -148,7 +159,7 @@ export async function sandboxAppCapabilities(
   id: string,
   signal: AbortSignal,
 ): Promise<AppCapabilities> {
-  const off = { enabled: false, managedReleases: false, privateRepoDeploy: false, variables: false, appServices: false }
+  const off = { enabled: false, managedReleases: false, workers: false, privateRepoDeploy: false, variables: false, appServices: false }
   const res = await fetch(appUrl(id) + '?capabilities=1', {
     method: 'GET',
     credentials: 'include',
@@ -162,6 +173,7 @@ export async function sandboxAppCapabilities(
     enabled: true,
     // A gateway from before managed releases were reported serves them wherever hosting is on.
     managedReleases: data.managed_releases ?? true,
+    workers: data.workers === true && data.managed_releases !== false,
     privateRepoDeploy: data.private_repo_deploy === true,
     variables: data.variables === true && data.managed_releases !== false,
     appServices: data.app_services === true && data.variables === true && data.managed_releases !== false,

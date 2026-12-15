@@ -19,6 +19,7 @@ import (
 	chatcmd "github.com/everstacklabs/everstack/cmd/chat"
 	cliconfig "github.com/everstacklabs/everstack/cmd/cli_config"
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
+	"github.com/everstacklabs/everstack/cmd/database"
 	datasetscmd "github.com/everstacklabs/everstack/cmd/datasets"
 	"github.com/everstacklabs/everstack/cmd/doctor"
 	evalscmd "github.com/everstacklabs/everstack/cmd/evals"
@@ -190,6 +191,7 @@ Get started:
 	rootCmd.AddCommand(otel.New())
 	rootCmd.AddCommand(memory.New())
 	rootCmd.AddCommand(sandbox.New())
+	rootCmd.AddCommand(database.New())
 	rootCmd.AddCommand(agentscmd.New())
 	rootCmd.AddCommand(agentscmd.NewInit())
 	rootCmd.AddCommand(agentscmd.NewDeploy())

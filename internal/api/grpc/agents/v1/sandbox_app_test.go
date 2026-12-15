@@ -219,6 +219,75 @@ type testReleaseTransport struct{ sandbox.ReleaseTransport }
 
 func (testReleaseTransport) ReleaseTransportEnabled() bool { return true }
 
+func TestPGSandboxAppWorker(t *testing.T) {
+	db := sandboxAppDatabase(t)
+	pgscratch.MustExec(t, db, `INSERT INTO sandbox_instances(id,tenant_id,session_id,backend,image,status) VALUES('sb','one','session','firecracker-agent','test','running')`)
+	mgr := &sandbox.SandboxManager{}
+	mgr.SeedLiveInstancesForTest(map[string]*sandbox.Instance{"sb": {ID: "sb", Backend: "firecracker-agent", LifecycleState: sandbox.LifecycleRunning, Config: sandbox.InstanceConfig{TenantID: "one", SessionID: "session"}}})
+	svc := &apps.Service{DB: db, Domain: previewurl.Config{BaseDomain: "preview.test", TLSEnabled: true}}
+	s := &Server{sandboxMgr: mgr, sandboxApps: svc}
+	h := s.RequireSandboxOwnership(http.HandlerFunc(s.HandleSandboxApp))
+	call := func(method, path, body string, want int) string {
+		t.Helper()
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		ctx := contextkeys.WithTenantID(r.Context(), "one")
+		ctx = contextkeys.WithTenantAuthenticated(contextkeys.WithAPIKeyHash(ctx, "hash"))
+		r = mux.SetURLVars(r.WithContext(ctx), map[string]string{"sandbox_id": "sb"})
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != want || w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("%s %s %s got %d %s want %d", method, path, body, w.Code, w.Body.String(), want)
+		}
+		return w.Body.String()
+	}
+	const worker = `{"worker":true,"public":false,"keep_running":true,"source":{"start":"node consumer.js"}}`
+	if !strings.Contains(call("GET", "/app?capabilities=1", "", 200), `"workers":false`) {
+		t.Fatal("workers advertised without verified runner")
+	}
+	call("POST", "/app", worker, 409)
+	svc.Transport = testReleaseTransport{}
+	if !strings.Contains(call("GET", "/app?capabilities=1", "", 200), `"workers":true`) {
+		t.Fatal("missing worker capability")
+	}
+	for _, invalid := range []string{
+		strings.Replace(worker, `"public":false,`, "", 1),
+		strings.Replace(worker, `"public":false`, `"public":null`, 1),
+		strings.Replace(worker, `"public":false`, `"public":true`, 1),
+		strings.Replace(worker, `"keep_running":true,`, "", 1),
+		strings.Replace(worker, `"source":`, `"port":1024,"source":`, 1),
+		strings.Replace(worker, `"source":`, `"health_path":"/","source":`, 1),
+		strings.Replace(worker, `"start":`, `"rpm":10,"start":`, 1),
+		strings.Replace(worker, `"start":`, `"unknown":true,"start":`, 1),
+		`{"worker":true,"public":false,"keep_running":true}`,
+		`{"worker":true,"public":false,"domain":"test.example.com"}`,
+		`{"worker":true,"rollback":"anything"}`,
+		`{"worker":true,"redeploy":"anything"}`,
+		`{"worker":true,"public":false,"keep_running":false,"redeploy":"anything"}`,
+		worker + " {}",
+	} {
+		call("POST", "/app", invalid, 400)
+	}
+	check := func(body string) {
+		t.Helper()
+		var d apps.Deployment
+		if err := json.Unmarshal([]byte(body), &d); err != nil || !d.Worker || d.Port != 0 || d.URL != "" ||
+			d.HealthPath != "" || len(d.History) == 0 || !d.History[0].Worker || d.History[0].Port != 0 ||
+			strings.Contains(body, `"url":`) || strings.Contains(body, "preview.test") {
+			t.Fatalf("unexpected worker response %s", body)
+		}
+	}
+	check(call("POST", "/app", worker, 200))
+	check(call("GET", "/app", "", 200))
+	call("POST", "/app", `{"public":true,"port":1024}`, 409)
+	call("POST", "/app", `{"domain":"test.example.com"}`, 400)
+	// Repeat requests inherit keep_running and reach the release lookup.
+	call("POST", "/app", `{"worker":true,"public":false,"redeploy":"missing"}`, 409)
+	call("POST", "/app", `{"worker":true,"public":false,"rollback":"missing"}`, 409)
+	call("DELETE", "/app", "", 200)
+	check(call("GET", "/app", "", 200))
+	check(call("POST", "/app", strings.Replace(worker, `"source":`, `"port":0,"health_path":"","source":`, 1), 200))
+}
+
 func TestPGAppVariableAPI(t *testing.T) {
 	db := sandboxAppDatabase(t)
 	pgscratch.MustExec(t, db, `INSERT INTO sandbox_instances(id,tenant_id,session_id,backend,image,status) VALUES('sb','one','session','firecracker-agent','test','running')`)

@@ -7,6 +7,8 @@ import { DeploymentNew } from '@/components/deployments/sandbox/deployments/depl
 const newDeploymentSearchSchema = z.object({
   from: z.string().optional().catch(undefined),
   rollback: z.string().optional().catch(undefined),
+  worker: z.boolean().optional().catch(undefined),
+  database: z.string().uuid().toLowerCase().optional().catch(undefined),
 })
 
 export const Route = createFileRoute('/deployments/sandboxes/$sandboxId/deployments/new')({
@@ -16,16 +18,18 @@ export const Route = createFileRoute('/deployments/sandboxes/$sandboxId/deployme
 
 function NewDeploymentRoute() {
   const { sandboxId } = Route.useParams()
-  const { from, rollback } = Route.useSearch()
+  const { from, rollback, worker, database } = Route.useSearch()
   const navigate = Route.useNavigate()
   const toList = () => void navigate({ to: '/deployments/sandboxes/$sandboxId/deployments', params: { sandboxId } })
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <DeploymentNew
-        key={`${from ?? ''}:${rollback ?? ''}`}
+        key={JSON.stringify([sandboxId, from, rollback, worker, database])}
         sandboxId={sandboxId}
         fromId={from}
         rollbackId={rollback}
+        worker={worker}
+        databaseId={database}
         // Straight to the new deployment's page, to watch it build.
         onDone={(releaseId) =>
           releaseId

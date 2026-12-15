@@ -148,3 +148,22 @@ it('says so when there are no deployments, or no hosting', async () => {
   show({}, { enabled: false })
   await waitFor(() => expect(screen.getByText('Deployments are not available here')).toBeTruthy())
 })
+
+it.each(['status', 'release'])('identifies a worker marked only on the %s in history, search and status without advertising web targets', async (marker) => {
+  show({
+    published: true, active_release: 'r', healthy: true,
+    worker: marker === 'status' || undefined,
+    url: 'https://unused.example.test', domain: 'unused.example.test', port: 3030,
+    targets: [{ id: 'sb1', ready: true, wanted: true, detail: '' }],
+    history: [release({ state: 'live', worker: marker === 'release' || undefined, kind: 'workspace', repo: undefined, start: 'node jobs.js' })],
+  }, { enabled: true, workers: true, variables: true }, { query: 'worker', onVariables: () => {} })
+  await screen.findByText('node jobs.js')
+  expect(screen.getByText('Worker')).toBeTruthy()
+  expect(screen.getByText('Current')).toBeTruthy()
+  const footer = screen.getByLabelText('Application status')
+  expect(footer.textContent).toContain('Private worker')
+  expect(footer.textContent).toContain('Live')
+  expect(footer.textContent).not.toMatch(/3030|replica|unused\.example\.test/)
+  expect(footer.querySelector('a')).toBeNull()
+  expect(screen.getByRole('button', { name: 'Variables' })).toBeTruthy()
+})

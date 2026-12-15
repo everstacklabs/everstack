@@ -95,7 +95,7 @@ export function useDeployment(sandboxId: string, releaseId: string) {
     error,
     refetch: () => {
       deployments.refetch()
-      void single.refetch()
+      if (releaseId) void single.refetch()
     },
     isFetching: deployments.isFetching || single.isFetching,
     /** Still looking: the release or the application has not been read yet. */
@@ -198,7 +198,7 @@ export function useDeploymentAction(sandboxId: string) {
 }
 
 /** A release can carry credentials. Keep its payload out of React Query, including on failure. */
-export function useReleaseSubmit(sandboxId: string, onDone: (releaseId: string | undefined) => void) {
+export function useReleaseSubmit(sandboxId: string, onDone: (releaseId: string | undefined) => void, verifyLinks?: () => Promise<boolean>) {
   const cache = useQueryClient()
   const [isPending, setPending] = useState(false)
   const [error, setError] = useState<Error | null>(null)
@@ -215,6 +215,10 @@ export function useReleaseSubmit(sandboxId: string, onDone: (releaseId: string |
     setPending(true)
     setError(null)
     try {
+      if (verifyLinks) {
+        const valid = await verifyLinks()
+        if (!valid || !mounted.current) return
+      }
       const data = await sandboxApp(sandboxId, action)
       void cache.invalidateQueries({ queryKey: databaseKey(), exact: true })
       void cache.invalidateQueries({ queryKey: appKey(sandboxId) })

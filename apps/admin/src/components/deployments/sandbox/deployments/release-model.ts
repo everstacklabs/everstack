@@ -6,11 +6,11 @@
 import type { AppStatus, Release, ReleaseKind } from '@/server/sandbox-app'
 import type { StatusName } from './status'
 
-type AppRefs = Pick<AppStatus, 'active_release' | 'pending_release'>
+type AppRefs = Pick<AppStatus, 'active_release' | 'pending_release' | 'worker'>
 
 export function blockedReason(app: AppStatus, running: boolean): string {
   if (!running) return 'Start the sandbox to deploy.'
-  if (app.pending_release) return 'A deployment is in progress. Wait for it to finish, or unpublish to cancel it.'
+  if (app.pending_release) return 'A deployment is in progress. Wait for it to finish before deploying again.'
   return ''
 }
 
@@ -31,9 +31,24 @@ export function suggestPort(current: number, listeners: readonly { port: number 
   return ''
 }
 
-/** The release serving the application's traffic right now. */
+/** The release currently active, including private workers. */
 export const isCurrent = (release: Release, app: AppRefs): boolean =>
   !!app.active_release && release.id === app.active_release
+
+/** The service type survives deactivation. Older responses may mark only the release. */
+export function isWorkerApp(app: AppStatus): boolean {
+  const id = app.active_release || app.pending_release
+  return app.worker === true || !!app.history?.some((release) => (!id || release.id === id) && release.worker)
+}
+
+export function isWorkerRelease(release: Release, app: AppStatus): boolean {
+  return release.worker === true || app.worker === true || (isCurrent(release, app) && isWorkerApp(app))
+}
+
+/** Pinned rollbacks and variable-only redeploys reuse the recorded service type. */
+export function repeatEndpoint(worker: boolean, port: string) {
+  return worker ? { worker: true, public: false } as const : { public: true, port: Number(port) } as const
+}
 
 /**
  * A release's status as the product names it. The gateway stores queued,
@@ -170,10 +185,11 @@ export function releaseFilter(status: StatusName): ReleaseFilter {
 }
 
 /** The words a row can be found by. */
-export function releaseMatches(release: Release, query: string): boolean {
+export function releaseMatches(release: Release, query: string, app?: AppStatus): boolean {
   const term = query.trim().toLowerCase()
   if (!term) return true
-  return [releaseSha(release), release.commit_message, release.commit_author, release.ref, repoName(release.repo), release.id, kindLabel(releaseKind(release))]
+  const worker = app ? isWorkerRelease(release, app) : release.worker
+  return [releaseSha(release), release.commit_message, release.commit_author, release.ref, repoName(release.repo), release.id, kindLabel(releaseKind(release)), worker ? 'Private worker' : '']
     .some((value) => (value ?? '').toLowerCase().includes(term))
 }
 
@@ -233,7 +249,8 @@ export function releaseSteps(release: Release, app: AppRefs): ReleaseStep[] {
   }
   return order.map((name) => {
     const at = times[name]
-    const step: ReleaseStep = { name, label: STEP_LABEL[name], applies: applies[name], status: 'pending', at }
+    const label = name === 'readiness' && (release.worker || app.worker) ? 'Process check' : STEP_LABEL[name]
+    const step: ReleaseStep = { name, label, applies: applies[name], status: 'pending', at }
     if (!applies[name]) return { ...step, status: 'skipped' }
     // A step with no time: not reached yet, never reached, or (a release from
     // before step times were recorded) passed without one.

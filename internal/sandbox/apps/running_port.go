@@ -11,6 +11,9 @@ import (
 )
 
 func (s *Service) publishRunningPort(ctx context.Context, tenant, id, incarnation, run string, d Deployment, createdBy string) (Deployment, error) {
+	if d.Worker || !LabelPattern.MatchString(d.Label) {
+		return Deployment{}, ErrMode
+	}
 	started := time.Now()
 	probeErr := s.probe(ctx, id, d)
 	detail := ""

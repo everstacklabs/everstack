@@ -81,6 +81,7 @@ func TestAppServicePermission(t *testing.T) {
 				c := entryaccess.WithDecision(ctx, d)
 				require.Equal(t, tc.view, appServicePermission(c, "instance", appservices.View))
 				require.Equal(t, tc.use, canManageAppVariables(c, "instance"))
+				require.Equal(t, tc.view && tc.use, appServicePermission(c, "instance", appservices.Connect))
 				require.Equal(t, tc.provision, appServicePermission(c, "instance", appservices.Provision))
 				require.Equal(t, tc.remove, appServicePermission(c, "instance", appservices.Remove))
 				require.False(t, appServicePermission(c, "instance", "other"))

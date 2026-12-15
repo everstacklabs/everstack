@@ -106,3 +106,26 @@ it('offers no menu to a role that can neither edit nor delete', async () => {
   expect(screen.queryByRole('button', { name: 'More deployment actions' })).toBeNull()
   expect(fetched).toEqual([])
 })
+
+it('hides the domain action for a worker and asks before deactivation', async () => {
+  const sent = serve({ published: true, worker: true, active_release: 'jobs' })
+  vi.stubGlobal('PointerEvent', MouseEvent)
+  wrap(<DeploymentsMenu sandboxId="sb1" onDomain={() => {}} onVariables={() => {}} />)
+  fireEvent.pointerDown(await screen.findByRole('button', { name: 'More deployment actions' }), { button: 0, ctrlKey: false })
+  await screen.findByRole('menuitem', { name: 'Variables' })
+  expect(screen.queryByRole('menuitem', { name: 'Custom domain' })).toBeNull()
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Deactivate worker' }))
+  await screen.findByText('Deactivate this worker?')
+  expect(screen.queryByText(/public address/)).toBeNull()
+  expect(sent).toEqual([])
+  fireEvent.click(screen.getByRole('button', { name: 'Deactivate worker' }))
+  await waitFor(() => expect(sent).toEqual([{ method: 'DELETE', body: undefined }]))
+})
+
+it('rejects opening the domain page for a private worker even if a stale URL is returned', async () => {
+  const sent = serve({ published: true, worker: true, url: 'https://unused.example.test' })
+  wrap(<DeploymentDomain sandboxId="sb1" onDone={() => {}} />)
+  await screen.findByText('This worker is private')
+  expect(screen.queryByRole('button', { name: 'Verify DNS' })).toBeNull()
+  expect(sent).toEqual([])
+})

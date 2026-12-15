@@ -16,6 +16,7 @@ import type { AppStatus } from '@/server/sandbox-app'
 import { ConsoleConfirm } from '../console-panel'
 import { SETTINGS_LINK } from '../settings-rows'
 import { Field, FIELD, FormFooter, Frame, META, Section } from './page-parts'
+import { isWorkerApp } from './release-model'
 import { Status } from './status'
 import { useDeploymentAction, useDeployments } from './use-deployments'
 
@@ -63,6 +64,13 @@ export function DeploymentDomain({ sandboxId, onDone }: { sandboxId: string; onD
     return (
       <ListEmpty icon={Lock} title="Your role can't change the domain">
         Changing the custom domain needs a role that can edit resources. Ask an admin of this workspace.
+      </ListEmpty>
+    )
+  }
+  if (isWorkerApp(app)) {
+    return (
+      <ListEmpty icon={Lock} title="This worker is private" action={<Button variant="outline" onClick={onDone}>All deployments</Button>}>
+        Only web services can have a custom domain.
       </ListEmpty>
     )
   }

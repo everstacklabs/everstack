@@ -33,6 +33,7 @@ type Release struct {
 	State           ReleaseState   `json:"state"`
 	Detail          string         `json:"detail"`
 	Kind            string         `json:"kind"`
+	Worker          bool           `json:"worker"`
 	Commit          string         `json:"commit,omitempty"`
 	CommitSHA       string         `db:"commit_sha" json:"commit_sha,omitempty"`
 	CommitAuthor    string         `db:"commit_author" json:"commit_author,omitempty"`
@@ -61,6 +62,7 @@ type Release struct {
 }
 
 const releaseFields = `id,state,detail,commit_sha,commit_sha AS commit,created_at,created_at AS queued_at,
+ COALESCE((spec->>'worker')::boolean,false) AS worker,
  ARRAY(SELECT jsonb_array_elements_text(spec->'variable_changes')) AS variable_changes,
  created_by,started_at,checkout_at,build_at,readiness_at,live_at,finished_at,commit_author,commit_message,
  (EXTRACT(EPOCH FROM (finished_at-started_at))*1000)::bigint AS duration_ms,

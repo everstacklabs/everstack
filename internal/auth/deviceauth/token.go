@@ -37,6 +37,8 @@ type Identity struct {
 	ClientID         string
 	// IssuedAt is the token's iat, set by Verify. Issue ignores it.
 	IssuedAt time.Time
+	// ExpiresAt is the signed deadline, without the verification leeway.
+	ExpiresAt time.Time
 }
 
 type tokenClaims struct {
@@ -145,6 +147,7 @@ func (m *TokenManager) Verify(tokenString string) (*Identity, error) {
 	if claims.IssuedAt != nil {
 		identity.IssuedAt = claims.IssuedAt.Time
 	}
+	identity.ExpiresAt = claims.ExpiresAt.Time
 	return identity, nil
 }
 

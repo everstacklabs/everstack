@@ -63,6 +63,9 @@ func (s *Service) setDomain(ctx context.Context, tenant, id, host string) (Deplo
 	if err != nil {
 		return Deployment{}, err
 	}
+	if d.Worker {
+		return Deployment{}, ErrWorker
+	}
 	if host != "" {
 		if !d.Published {
 			return Deployment{}, ErrUnavailable
@@ -99,7 +102,7 @@ func (s *Service) renew(ctx context.Context) {
 		case <-timer.C:
 		}
 		var due []struct{ Label, Host string }
-		if err := s.DB.SelectContext(ctx, &due, `SELECT label,custom_domain AS host FROM sandbox_apps WHERE ($1::text='' OR tenant_id=$1) AND custom_domain IS NOT NULL AND published AND verified_until<now()+interval '12 hours' ORDER BY random() LIMIT 25`, s.CanaryTenant); err != nil {
+		if err := s.DB.SelectContext(ctx, &due, `SELECT label,custom_domain AS host FROM sandbox_apps a WHERE `+httpOrigin+` AND ($1::text='' OR tenant_id=$1) AND custom_domain IS NOT NULL AND published AND verified_until<now()+interval '12 hours' ORDER BY random() LIMIT 25`, s.CanaryTenant); err != nil {
 			logError("domain lookup", err)
 			continue
 		}

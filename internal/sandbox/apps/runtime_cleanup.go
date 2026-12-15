@@ -63,7 +63,7 @@ func (s *Service) runUnitCleanup(ctx context.Context) {
 // no longer owns its unit. The cleanup record outlives the release history.
 // Concurrent gateways skip rows already being cleaned by another worker.
 func (s *Service) reapUnits(ctx context.Context, label, release string) {
-	if !s.VariablesEnabled() {
+	if !s.VariablesEnabled() && !s.WorkersEnabled() {
 		return
 	}
 	for i := 0; i < 16 && ctx.Err() == nil; i++ {
