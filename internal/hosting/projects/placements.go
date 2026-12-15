@@ -8,11 +8,12 @@ import (
 )
 
 type Placement struct {
-	Revision  int64  `json:"revision"`
-	Slug      string `json:"slug"`
-	Name      string `json:"name"`
-	SandboxID string `json:"sandbox_id,omitempty"`
-	ServiceID string `json:"service_id,omitempty"`
+	Revision    int64  `json:"revision"`
+	ComponentID string `json:"component_id,omitempty"`
+	Slug        string `json:"slug,omitempty"`
+	Name        string `json:"name,omitempty"`
+	SandboxID   string `json:"sandbox_id,omitempty"`
+	ServiceID   string `json:"service_id,omitempty"`
 }
 
 type Placed struct {
@@ -69,12 +70,57 @@ func lockResource(ctx context.Context, tx *sqlx.Tx, tenant string, in Placement)
 	return
 }
 
+func (in Placement) valid() bool {
+	if (in.SandboxID == "") == (in.ServiceID == "") || !validID(in.SandboxID+in.ServiceID) {
+		return false
+	}
+	if in.ComponentID == "" {
+		return validSlug.MatchString(in.Slug) && validName(in.Name)
+	}
+	return validID(in.ComponentID) && (in.Slug == "" || validSlug.MatchString(in.Slug)) &&
+		(in.Name == "" || validName(in.Name))
+}
+
+func machineComponent(kind string) bool {
+	return kind == "app" || kind == "worker" || kind == "sandbox"
+}
+
+// The FK uses the component's saved kind. Its current machine may have
+// acquired or lost an app since the component was captured.
+func placementComponent(ctx context.Context, tx *sqlx.Tx, tenant, project string, in Placement, kind string) (string, string, error) {
+	if in.ComponentID != "" {
+		var saved, slug, name string
+		err := tx.QueryRowContext(ctx, `SELECT kind,slug,name FROM hosting_components
+ WHERE tenant_id=$1 AND project_id=$2 AND id=$3 FOR UPDATE`, tenant, project, in.ComponentID).Scan(&saved, &slug, &name)
+		if err != nil {
+			return "", "", err
+		}
+		if saved != kind && !(machineComponent(saved) && machineComponent(kind)) {
+			return "", "", ErrInvalid
+		}
+		if (in.Slug != "" && in.Slug != slug) || (in.Name != "" && in.Name != name) {
+			return "", "", ErrConflict
+		}
+		return in.ComponentID, saved, nil
+	}
+	var count int
+	if err := tx.GetContext(ctx, &count, `SELECT count(*) FROM hosting_components WHERE tenant_id=$1 AND project_id=$2`, tenant, project); err != nil {
+		return "", "", err
+	}
+	if count >= componentLimit {
+		return "", "", ErrLimit
+	}
+	id := uuid.NewString()
+	_, err := tx.ExecContext(ctx, `INSERT INTO hosting_components(tenant_id,project_id,id,kind,slug,name)
+ VALUES($1,$2,$3,$4,$5,$6)`, tenant, project, id, kind, in.Slug, in.Name)
+	return id, kind, err
+}
+
 func (s *Store) Place(ctx context.Context, tenant, project, environment string, in Placement) (Placed, error) {
-	if !validSlug.MatchString(in.Slug) || !validName(in.Name) || !validID(environment) ||
-		(in.SandboxID == "") == (in.ServiceID == "") || !validID(in.SandboxID+in.ServiceID) {
+	if !validID(environment) || !in.valid() {
 		return Placed{}, ErrInvalid
 	}
-	out := Placed{ComponentID: uuid.NewString()}
+	var out Placed
 	p, err := s.edit(ctx, tenant, project, in.Revision, func(tx *sqlx.Tx, p *Project) error {
 		if p.ProductionID != environment {
 			return ErrNotFound
@@ -83,21 +129,14 @@ func (s *Store) Place(ctx context.Context, tenant, project, environment string, 
 		if err != nil {
 			return err
 		}
-		var count int
-		if err = tx.GetContext(ctx, &count, `SELECT count(*) FROM hosting_components WHERE tenant_id=$1 AND project_id=$2`, tenant, project); err != nil {
-			return err
-		}
-		if count >= componentLimit {
-			return ErrLimit
-		}
-		out.Kind = kind
-		_, err = tx.ExecContext(ctx, `INSERT INTO hosting_components(tenant_id,project_id,id,kind,slug,name)
- VALUES($1,$2,$3,$4,$5,$6)`, tenant, project, out.ComponentID, kind, in.Slug, in.Name)
+		id, saved, err := placementComponent(ctx, tx, tenant, project, in, kind)
 		if err != nil {
 			return err
 		}
+		out.ComponentID, out.Kind = id, kind
+		// The environment/component primary key rejects an occupied slot.
 		_, err = tx.ExecContext(ctx, `INSERT INTO hosting_placements(tenant_id,project_id,environment_id,component_id,kind,sandbox_id,incarnation,service_id)
- VALUES($1,$2,$3,$4,$5,NULLIF($6,''),NULLIF($7,''),NULLIF($8,''))`, tenant, project, environment, out.ComponentID, kind, in.SandboxID, inc, in.ServiceID)
+ VALUES($1,$2,$3,$4,$5,NULLIF($6,''),NULLIF($7,''),NULLIF($8,''))`, tenant, project, environment, id, saved, in.SandboxID, inc, in.ServiceID)
 		return err
 	})
 	if err != nil {

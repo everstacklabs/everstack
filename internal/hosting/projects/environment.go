@@ -128,6 +128,9 @@ func (s *Store) Environment(ctx context.Context, tenant, project, environment st
 				break
 			}
 			last = c.ID
+			if c.SandboxID != "" && row.Label == "" {
+				c.Kind = "sandbox"
+			}
 			if row.Label != "" {
 				if strings.HasPrefix(row.Label, "worker-") {
 					c.Kind = "worker"

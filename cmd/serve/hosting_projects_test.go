@@ -96,6 +96,7 @@ func TestHostingTenantBoundaries(t *testing.T) {
 		compare("POST", projectRoot+"/"+own.ID+"/environments/#/placements", place, foreign.ProductionID)
 		compare("POST", ownPath, `{"revision":2,"slug":"app","name":"App","sandbox_id":"#"}`, other+"-spare")
 		compare("POST", ownPath, `{"revision":2,"slug":"db","name":"DB","service_id":"#"}`, databases[other])
+		compare("POST", ownPath, `{"revision":2,"component_id":"#","sandbox_id":"`+tenant+`-spare"}`, v[other].ComponentID)
 		compare("DELETE", ownPath+"/#", `{"revision":2}`, v[other].ComponentID)
 		compare("DELETE", projectRoot+"/"+own.ID+"/environments/#/placements/"+v[tenant].ComponentID, `{"revision":2}`, foreign.ProductionID)
 		compare("DELETE", projectRoot+"/#/environments/"+foreign.ProductionID+"/placements/"+v[other].ComponentID, `{"revision":2}`, foreign.ID)
@@ -103,6 +104,10 @@ func TestHostingTenantBoundaries(t *testing.T) {
 			compare(op.method, "/v1/sandbox/instances/#/app"+op.suffix, op.body, other+"-main")
 		}
 		h.call(t, ctx, "POST", projectRoot, createProject, 200)
+		_, err := h.store.DB.Exec("DELETE FROM hosting_placements WHERE tenant_id=$1 AND component_id=$2", tenant, v[tenant].ComponentID)
+		require.NoError(t, err)
+		result := h.call(t, ctx, "POST", ownPath, `{"revision":2,"component_id":"`+v[tenant].ComponentID+`","sandbox_id":"`+tenant+`-spare"}`, 200)
+		require.Contains(t, result, v[tenant].ComponentID)
 	}
 }
 
