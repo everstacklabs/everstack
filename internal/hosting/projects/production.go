@@ -72,7 +72,7 @@ func (s *Store) CheckWrite(ctx context.Context, tx *sqlx.Tx, tenant, id string, 
 		return nil
 	}
 	access := Access(ctx, tenant)
-	if !access.Production || (unpublish && !access.Delete) {
+	if !access.Production || (unpublish && !access.Delete) || ctx.Value(denyProductionKey{}) == true {
 		return ErrForbidden
 	}
 	var origin string

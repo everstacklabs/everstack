@@ -40,3 +40,11 @@ func Access(ctx context.Context, tenant string) Permissions {
 		Delete:     admin && d.Perms.Has("sandboxes.delete"),
 	}
 }
+
+type denyProductionKey struct{}
+
+// DenyProductionWrite preserves existing unplaced app behavior while carrying
+// a failed browser origin check through a concurrent placement.
+func DenyProductionWrite(ctx context.Context) context.Context {
+	return context.WithValue(ctx, denyProductionKey{}, true)
+}
