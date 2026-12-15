@@ -27,8 +27,8 @@ func TestHostingRoutePermissions(t *testing.T) {
 			write := wantAccess(c.write, 200)
 			capabilities := h.call(t, ctx, "GET", hostingRoot+"/capabilities", "", read)
 			if c.read {
-				require.JSONEq(t, fmt.Sprintf(`{"enabled":true,"can_write":%t,"can_change_production":%t,"can_delete":%t}`,
-					c.write, c.production, c.remove), capabilities)
+				require.JSONEq(t, fmt.Sprintf(`{"enabled":true,"can_write":%t,"can_place":%t,"can_change_production":%t,"can_delete":%t}`,
+					c.write, c.production, c.production, c.remove), capabilities)
 			}
 			list := h.call(t, ctx, "GET", projectRoot, "", read)
 			inventory := h.call(t, ctx, "GET", hostingRoot+"/unplaced", "", read)
@@ -42,10 +42,12 @@ func TestHostingRoutePermissions(t *testing.T) {
 			path := projectRoot + "/" + p.ID
 			updated := h.call(t, ctx, "PATCH", path, `{"name":"Renamed","revision":1}`, write)
 			placements := path + "/environments/" + p.ProductionID + "/placements"
-			placed := h.call(t, ctx, "POST", placements, `{"name":"Web","slug":"web","sandbox_id":"one-main","revision":2}`, write)
+			placed := h.call(t, ctx, "POST", placements, `{"name":"Web","slug":"web","sandbox_id":"one-main","revision":2}`, wantAccess(c.production, 200))
 			id := "absent"
 			if c.write {
 				require.Contains(t, updated, `"revision":2`)
+			}
+			if c.production {
 				var v projects.Placed
 				require.NoError(t, json.Unmarshal([]byte(placed), &v))
 				require.Equal(t, int64(3), v.Revision)
@@ -127,7 +129,7 @@ func TestHostingInputAndCookieProtection(t *testing.T) {
 			h.apps.CanaryTenant = ""
 			h.apps.Projects = nil
 		}
-		require.JSONEq(t, `{"enabled":false,"can_write":false,"can_change_production":false,"can_delete":false}`,
+		require.JSONEq(t, `{"enabled":false,"can_write":false,"can_place":false,"can_change_production":false,"can_delete":false}`,
 			h.call(t, ctx, "GET", hostingRoot+"/capabilities", "", 200))
 		h.call(t, ctx, "GET", projectRoot, "", 404)
 		h.call(t, ctx, "POST", projectRoot, createProject, 404)

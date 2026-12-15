@@ -51,7 +51,8 @@ func (s *Server) HandleHostingProjects(w http.ResponseWriter, r *http.Request) {
 		}
 		enabled := store != nil
 		writeHostingJSON(w, map[string]bool{"enabled": enabled, "can_write": enabled && access.Write,
-			"can_change_production": enabled && access.Production, "can_delete": enabled && access.Delete})
+			"can_place": enabled && access.Production, "can_change_production": enabled && access.Production,
+			"can_delete": enabled && access.Delete})
 		return
 	}
 	if store == nil {
@@ -64,6 +65,9 @@ func (s *Server) HandleHostingProjects(w http.ResponseWriter, r *http.Request) {
 		allowed = access.Read
 	case http.MethodPost, http.MethodPatch:
 		allowed = access.Write
+		if vars["environment_id"] != "" {
+			allowed = access.Production
+		}
 	case http.MethodDelete:
 		if vars["component_id"] != "" {
 			allowed = access.Production
