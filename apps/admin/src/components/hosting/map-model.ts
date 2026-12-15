@@ -5,15 +5,19 @@ import type { AppDatabase } from '@/server/app-services'
 import type { SandboxInstance } from '@/server/sandbox'
 import type { AppStatus } from '@/server/sandbox-app'
 import type { Site } from '@/server/sites'
+import { customDomain, releaseSummary } from './release-summary'
 
 export function appSnapshot(app: AppStatus) {
   const latest = app.history?.[0]
   if (!app.published && !app.active_release && !app.pending_release && !app.status && !latest) return null
-  // Keep source, commands, commit metadata and health details out of the map cache.
+  // Keep launch commands, variables and raw failure details out of the map cache.
   return {
     published: app.published === true,
     healthy: app.healthy,
     host: publicAddress(app.url)?.host,
+    release: releaseSummary(app),
+    domain: customDomain(app.domain),
+    verified: app.domain_verified === true,
     state: app.status ?? latest?.state,
     building: !!app.pending_release || app.status === 'queued' || app.status === 'building',
     failed: latest?.state === 'failed',
@@ -35,7 +39,7 @@ function appState(sandbox: SandboxInstance, app: AppSnapshot, worker: boolean) {
   if (app?.state === 'unhealthy' || (app?.published && app.healthy === false)) return 'Unhealthy'
   if (app?.building) return 'Building'
   if (app?.state === 'failed') return 'Failed'
-  if (worker) return phaseIsRunning(phase) ? 'Running' : 'Unknown'
+  if (worker && !app?.published) return phaseIsRunning(phase) ? 'Running' : 'Unknown'
   if (!app?.published) return 'Unpublished'
   if (app.healthy === true && (!app.state || app.state === 'live')) return 'Live'
   return 'Published'
@@ -48,6 +52,9 @@ export type AppNode = {
   framework?: string
   status: string
   previewImage?: string
+  release?: ReturnType<typeof releaseSummary>
+  domain?: string
+  verified?: boolean
   host?: string
   attention?: string
   databases: AppDatabase[]
@@ -76,6 +83,7 @@ export function buildMap(reads: AppRead[], databases: AppDatabase[], sites: Site
       id, name: sandboxTitle(sandbox), worker, status, attention,
       framework: labels?.framework,
       host: worker ? undefined : app?.host,
+      release: app?.release, domain: app?.domain, verified: app?.verified,
       databases: databases.filter((db) => db.linked_apps.includes(id)),
     })
   }

@@ -76,8 +76,9 @@ describe('hosting map', () => {
   it('reports real failures, including a failed candidate with a healthy active release', () => {
     const snapshot = appSnapshot({
       ...live,
-      history: [{ id: 'fail', state: 'failed', port: 80, created_at: '', detail: 'private', commit_message: 'private', start: 'private' }],
+      history: [{ id: 'fail', state: 'failed', port: 80, created_at: '', detail: 'private', commit_message: 'Latest change\nprivate', start: 'private' }],
     })
+    expect(snapshot?.release?.title).toBe('Latest change')
     expect(JSON.stringify(snapshot)).not.toContain('private')
     const map = buildMap([
       { sandbox: box('a'), app: snapshot },
