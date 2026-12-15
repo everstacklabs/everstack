@@ -155,9 +155,10 @@ export async function sandboxAppCapabilities(
     cache: 'no-store',
     signal,
   })
-  if (!res.ok) return off
-  const data = await res.json().catch(() => null)
-  if (data?.enabled !== true) return off
+  if (res.status === 403 || res.status === 404) return off
+  const data = res.ok ? await res.json().catch(() => null) : null
+  if (typeof data?.enabled !== 'boolean') throw new Error('Couldn’t check application hosting.')
+  if (!data.enabled) return off
   return {
     enabled: true,
     // A gateway from before managed releases were reported serves them wherever hosting is on.

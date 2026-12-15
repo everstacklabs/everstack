@@ -6,6 +6,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { getApiBaseUrl } from '@/lib/api-url'
 import { useCurrentWorkspace, useSession, useWorkspaceMembers } from '@/hooks/auth'
 import {
   sandboxApp,
@@ -22,13 +23,14 @@ import { databaseKey } from './use-databases'
 
 const PAGE_SIZE = 25
 
-const appKey = (sandboxId: string) => ['sandbox-app', sandboxId] as const
+const appKey = (sandboxId: string) => ['sandbox-app', getApiBaseUrl(), sandboxId] as const
 const deploymentsKey = (sandboxId: string) => [...appKey(sandboxId), 'deployments'] as const
 
 /** What this gateway and plan can do for the sandbox's deployments. */
 export function useDeployCapabilities(sandboxId: string) {
   return useQuery({
-    queryKey: ['sandbox-app-capability', sandboxId],
+    queryKey: ['sandbox-app-capability', getApiBaseUrl(), sandboxId],
+    enabled: !!sandboxId,
     queryFn: ({ signal }) => sandboxAppCapabilities(sandboxId, signal),
     staleTime: 60_000,
     retry: false,

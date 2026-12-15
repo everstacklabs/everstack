@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import { getApiBaseUrl } from '@/lib/api-url'
 import { pageResource } from '@/lib/page-resource'
 
 /**
@@ -20,7 +21,7 @@ async function fetchMyAccess(): Promise<MyAccess> {
 
 export function useMyAccess() {
   return useQuery({
-    queryKey: myAccessKey,
+    queryKey: [...myAccessKey, getApiBaseUrl()],
     queryFn: fetchMyAccess,
     staleTime: 5 * 60_000,
     retry: false,
