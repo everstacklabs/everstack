@@ -11,7 +11,7 @@ vi.mock('@tanstack/react-router', () => ({
 }))
 
 const access = { sandboxes: true, sites: true, create: true, deploy: true, publish: true }
-const empty = { apps: [], databases: [], sites: [], sandboxes: [] }
+const empty = { cards: [], apps: [], databases: [], sites: [], sandboxes: [] }
 const sandbox = { id: 'one', name: 'Invoicing', status: 'stopped' }
 
 function show(overrides: object, page = 0) {
@@ -62,7 +62,7 @@ it('distinguishes access denied from an empty account', () => {
 it('keeps the sandbox when hosting is off and omits unavailable figures', () => {
   const { refresh } = show({
     appsOff: true, sitesOff: true, total: 1,
-    map: { ...empty, sandboxes: [{ sandbox }] },
+    map: { ...empty, cards: [{ sandbox }], sandboxes: [{ sandbox }] },
   })
   expect(screen.getByText('App and site hosting are off for this instance.')).toBeTruthy()
   expect(screen.getByRole('link', { name: /Invoicing/ })).toBeTruthy()
@@ -75,13 +75,11 @@ it('keeps the sandbox when hosting is off and omits unavailable figures', () => 
 })
 
 it('keeps available cards during partial failures, flags real problems and retries', () => {
+  const failed = { sandbox, failed: true }
+  const orders = { id: 'two', name: 'Orders', databases: [], status: 'Unhealthy', attention: 'Health check failed' }
   const { retryFailed, onPage } = show({
     appsEnabled: true, problems: ['sites'], total: 50,
-    map: {
-      ...empty,
-      sandboxes: [{ sandbox, failed: true }],
-      apps: [{ id: 'two', name: 'Orders', databases: [], status: 'Unhealthy', attention: 'Health check failed' }],
-    },
+    map: { ...empty, cards: [failed, orders], sandboxes: [failed], apps: [orders] },
   })
   const alert = within(screen.getByRole('alert'))
   expect(alert.getByText(/Couldn’t load sites/)).toBeTruthy()
@@ -111,4 +109,37 @@ it('offers a retry when every read fails without exposing transport details', ()
 it('moves to the last remaining page after deletion', () => {
   const { onPage } = show({ total: 8 }, 1)
   expect(onPage).toHaveBeenCalledWith(0)
+})
+
+it('keeps the slot, hides incomplete totals and surfaces known problems during slow reads', () => {
+  const waiting = { sandbox, pending: true }
+  const failed = { sandbox: { ...sandbox, id: 'three', name: 'Dispatch' }, failed: true }
+  const orders = { id: 'two', name: 'Orders', databases: [], status: 'Unhealthy', attention: 'Health check failed' }
+  const { retryFailed } = show({
+    appsEnabled: true, appsPending: true, databasesPending: true, sitesPending: true,
+    total: 3, refreshing: true, sites: { hostingEnabled: true }, access: { ...access, publish: false },
+    map: { ...empty, cards: [waiting, orders, failed], sandboxes: [waiting, failed], apps: [orders] },
+  })
+  const map = screen.getByLabelText('Hosting map')
+  const slot = within(map).getByRole('status', { name: 'Loading app for Invoicing' })
+  expect(slot.textContent).toContain('Invoicing')
+  expect(slot.nextElementSibling?.textContent).toContain('Orders')
+  expect(within(map).getByLabelText('Loading databases')).toBeTruthy()
+  expect(within(map).getByLabelText('Loading sites')).toBeTruthy()
+  const summary = screen.getByLabelText('Hosting summary')
+  expect(within(summary).getByText('3')).toBeTruthy()
+  expect(within(summary).getByText('0 running')).toBeTruthy()
+  for (const label of ['Apps', 'Sites', 'Databases']) {
+    expect(within(summary).getByText(label).nextElementSibling?.textContent).toBe('Loading')
+  }
+  expect(within(screen.getByRole('region', { name: 'Needs attention' })).getByText('Orders')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+  expect(retryFailed).toHaveBeenCalledOnce()
+})
+
+it('does not announce an empty instance before sites and databases have loaded', () => {
+  show({ databasesPending: true, sitesPending: true })
+  expect(screen.queryByText('Nothing hosted yet')).toBeNull()
+  expect(screen.getByLabelText('Loading databases')).toBeTruthy()
+  expect(screen.getByLabelText('Loading sites')).toBeTruthy()
 })

@@ -47,7 +47,7 @@ export function AppCard({ app }: { app: AppNode }) {
           </div>
         ) : <StatusCover app={app} />}
       </div>
-      <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-px px-3.5 py-3">
+      <div className="grid min-h-16 min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] content-center items-center gap-x-2.5 gap-y-px px-3.5 py-3">
         {framework && !showBrand
           ? <FrameworkLogo framework={framework} className="row-span-2 size-6" />
           : <Icon aria-hidden className="row-span-2 size-5 text-brand-main-300" />}

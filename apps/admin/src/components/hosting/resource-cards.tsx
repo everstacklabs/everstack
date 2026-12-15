@@ -1,10 +1,11 @@
-import { Box, Globe } from 'lucide-react'
+import { Box, Globe, TriangleAlert } from 'lucide-react'
 import { DatabaseLogo, databaseStatusText } from '@/components/deployments/sandbox/deployments/database-controls'
 import { phaseLabel, sandboxPhase, sandboxTitle } from '@/components/deployments/sandbox/sandbox-model'
 import type { AppDatabase } from '@/server/app-services'
 import type { Site } from '@/server/sites'
 import { cn } from '@/lib/utils'
 import { publicAddress } from '@/lib/hosting-address'
+import { AppSkeleton } from './hosting-skeleton'
 import type { AppRead } from './map-model'
 import { ResourceLink } from './resource-link'
 
@@ -30,15 +31,19 @@ export function DatabaseCard({ database }: { database: AppDatabase }) {
 
 export function SandboxCard({ read }: { read: AppRead }) {
   const { sandbox, failed } = read
+  const name = sandboxTitle(sandbox)
+  if (read.pending) return <AppSkeleton name={name} />
   const phase = sandboxPhase(sandbox)
   return (
-    <ResourceLink resource={{ kind: 'sandbox', id: sandbox.id }} className={node}>
-      <Box aria-hidden className={icon} />
-      <Caption
-        name={sandboxTitle(sandbox)}
-        detail={failed ? 'App status unavailable' : `Sandbox · ${phaseLabel(phase)}`}
-        warn={failed || phase === 'error'}
-      />
+    <ResourceLink resource={{ kind: 'sandbox', id: sandbox.id }} className="hosting-card block min-w-0">
+      <div className="flex aspect-[1.7] flex-col items-center justify-center gap-2 rounded-t-[inherit] bg-brand-main-950 text-xs text-brand-main-300 light:bg-brand-main-900">
+        {failed
+          ? <><TriangleAlert aria-hidden className="size-6" strokeWidth={1.5} />App status unavailable</>
+          : <Box aria-hidden className="size-9" strokeWidth={1.5} />}
+      </div>
+      <div className="grid min-h-16 items-center px-3.5 py-3">
+        <Caption name={name} detail={`Sandbox · ${phaseLabel(phase)}`} warn={phase === 'error'} />
+      </div>
     </ResourceLink>
   )
 }

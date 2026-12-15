@@ -36,11 +36,15 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-function serve({ total = 1, enabled = true, databases = true, fail = '', wait = 0, lost = 0 } = {}) {
+function serve(
+  { total = 1, enabled = true, databases = true, fail = '', wait = 0, lost = 0 } = {},
+  beforeRead?: (url: string) => Promise<void> | undefined,
+) {
   let active = 0
   const metrics = { peak: 0, ids: [] as string[] }
   http.mockImplementation(async (url, options) => {
     const origin = context.base
+    if (beforeRead) await beforeRead(url)
     if (url === '/api/access/me') return Response.json({ enforced: false, permissions: [] })
     if (url.endsWith('/ListSandboxInstances')) {
       const { offset, limit } = JSON.parse(String(options.body))
@@ -73,7 +77,7 @@ function serve({ total = 1, enabled = true, databases = true, fail = '', wait = 
 it('bounds a 50-sandbox instance, isolates one failure and requests only the next page', async () => {
   const metrics = serve({ total: 50, wait: 10, fail: '2' })
   const { result, rerender } = show()
-  await waitFor(() => expect(result.current.loading).toBe(false))
+  await waitFor(() => expect(result.current.refreshing).toBe(false))
   expect(result.current.total).toBe(50)
   expect(metrics.peak).toBe(3)
   expect(metrics.ids).toHaveLength(PAGE_SIZE)
@@ -81,7 +85,8 @@ it('bounds a 50-sandbox instance, isolates one failure and requests only the nex
   expect(result.current.map.sandboxes).toMatchObject([{ sandbox: { id: '2' }, failed: true }])
   expect(result.current.map.apps[0].databases[0].id).toBe('db')
   rerender(1)
-  await waitFor(() => expect(result.current.map.apps[0]?.id).toBe(String(PAGE_SIZE)))
+  await waitFor(() => expect(result.current.map.apps).toHaveLength(PAGE_SIZE))
+  expect(result.current.map.apps[0].id).toBe(String(PAGE_SIZE))
   expect(metrics.ids).toHaveLength(2 * PAGE_SIZE)
   expect(result.current.map.apps[0].databases).toEqual([])
 })
@@ -89,7 +94,7 @@ it('bounds a 50-sandbox instance, isolates one failure and requests only the nex
 it.each([404, 503])('keeps the rest of the page when the first capability read fails with %i', async (lost) => {
   const metrics = serve({ total: 3, fail: '0', lost })
   const { result } = show()
-  await waitFor(() => expect(result.current.loading).toBe(false))
+  await waitFor(() => expect(result.current.refreshing).toBe(false))
   expect(metrics.ids).toEqual(['0', '1', '2'])
   expect(result.current.map.apps.map((app) => app.id)).toEqual(['1', '2'])
   expect(result.current.map.sandboxes[0].failed).toBe(true)
@@ -115,7 +120,7 @@ it('only offers running, deployable sandboxes with a successful status check', a
     return Response.json({ published: false, pending_release: url.includes('/busy/') ? 'pending' : undefined })
   })
   const { result } = show()
-  await waitFor(() => expect(result.current.loading).toBe(false))
+  await waitFor(() => expect(result.current.refreshing).toBe(false))
   expect(result.current.targets.map((box) => box.id)).toEqual(['ready'])
   expect(result.current.running).toBe(4)
 })
@@ -127,7 +132,7 @@ it('keeps same-id resources and capability decisions separate across instances',
   context.base = 'https://second.example.test'
   rerender(0)
   expect(JSON.stringify(result.current.map)).not.toContain('first.example.test')
-  await waitFor(() => expect(result.current.loading).toBe(false))
+  await waitFor(() => expect(result.current.refreshing).toBe(false))
   expect(result.current.map.apps[0]?.host).toBe(new URL(context.base).hostname)
   expect(result.current.map.databases[0].name).toBe('second.example.test')
   expect(result.current.map.sites[0].slug).toBe('second.example.test')
@@ -150,7 +155,7 @@ it('keeps sandboxes visible without reading disabled resources', async () => {
   context.capability.mockResolvedValue({ hostingEnabled: false })
   const metrics = serve({ enabled: false, databases: false })
   const { result } = show()
-  await waitFor(() => expect(result.current.loading).toBe(false))
+  await waitFor(() => expect(result.current.refreshing).toBe(false))
   expect(result.current.appsOff).toBe(true)
   expect(result.current.sitesOff).toBe(true)
   expect(result.current.map.sandboxes).toHaveLength(1)
@@ -162,7 +167,7 @@ it('keeps sandboxes visible without reading disabled resources', async () => {
 it('keeps the database catalog and Sites available without any sandboxes', async () => {
   serve({ total: 0 })
   const { result } = show()
-  await waitFor(() => expect(result.current.loading).toBe(false))
+  await waitFor(() => expect(result.current.refreshing).toBe(false))
   expect(result.current.map.databases).toHaveLength(1)
   expect(result.current.map.sites).toHaveLength(1)
   expect(http.mock.calls.some(([url]) => url.includes('/instances/'))).toBe(false)
@@ -187,4 +192,59 @@ it('intersects page access, read and write grants with the session role', () => 
   access.permissions.push('sandboxes.write', 'sites.write')
   expect(hostingAccess(access, () => false)).toMatchObject(readonly)
   expect(hostingAccess(access, () => true)).toMatchObject({ create: true, publish: true, deploy: true })
+})
+
+it('renders four finished apps around a read that never answers', async () => {
+  const never = new Promise<void>(() => {})
+  serve({ total: 5 }, (url) => url.endsWith('/2/app?limit=1') ? never : undefined)
+  const { result } = show()
+  await waitFor(() => expect(result.current.map.apps).toHaveLength(4))
+  const { loading, appsPending, map, targets } = result.current
+  expect(loading).toBe(false)
+  expect(appsPending).toBe(true)
+  expect(map.cards.map((card) => 'sandbox' in card ? card.sandbox.id : card.id)).toEqual(['0', '1', '2', '3', '4'])
+  expect(map.cards[2]).toMatchObject({ pending: true })
+  expect(map.apps.map(({ id }) => id)).toEqual(['0', '1', '3', '4'])
+  expect(targets.map(({ id }) => id)).not.toContain('2')
+  expect(map.databases).toHaveLength(1)
+  expect(map.sites).toHaveLength(1)
+})
+
+it('reserves all named cards before the hosting capability comes back', async () => {
+  const never = new Promise<void>(() => {})
+  serve({ total: 2 }, (url) => url.endsWith('/app?capabilities=1') ? never : undefined)
+  const { result } = show()
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  expect(result.current.map.cards).toMatchObject([
+    { sandbox: { id: '0' }, pending: true }, { sandbox: { id: '1' }, pending: true },
+  ])
+  expect(result.current.appsPending).toBe(true)
+  expect(result.current.map.apps).toHaveLength(0)
+})
+
+it('shows apps and sites while databases load and connects them when ready', async () => {
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  const metrics = serve({}, (url) => url.endsWith('/app-services') ? gate : undefined)
+  const { result } = show()
+  await waitFor(() => expect(result.current.map.apps).toHaveLength(1))
+  expect(result.current.loading).toBe(false)
+  expect(result.current.appsPending).toBe(false)
+  expect(result.current.databasesPending).toBe(true)
+  expect(result.current.map.apps[0].databases).toHaveLength(0)
+  expect(result.current.map.sites).toHaveLength(1)
+  release()
+  await waitFor(() => expect(result.current.databasesPending).toBe(false))
+  expect(result.current.map.apps[0].databases[0].id).toBe('db')
+  expect(metrics.ids).toEqual(['0'])
+})
+
+it('shows the database catalog before a slow site list, even with no sandboxes', async () => {
+  context.sites.mockImplementationOnce(() => new Promise(() => {}))
+  serve({ total: 0 })
+  const { result } = show()
+  await waitFor(() => expect(result.current.map.databases).toHaveLength(1))
+  expect(result.current.loading).toBe(false)
+  expect(result.current.databasesPending).toBe(false)
+  expect(result.current.sitesPending).toBe(true)
 })

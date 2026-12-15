@@ -18,10 +18,10 @@ function roundedPath(points: Point[]) {
 
 // In a wrapped grid, exit each inner row through its gutter. Only cross
 // columns in the clear space between the app grid and the data grid.
-export function connections(map: HostingMap, apps: Box[], data: Box[], gap: number) {
+export function connections(map: Pick<HostingMap, 'cards' | 'databases'>, apps: Box[], data: Box[], gap: number) {
   const upper = Math.max(...apps.map((box) => box.bottom))
   const lower = data[0]?.top
-  const edges = map.apps.flatMap((app, source) => app.databases.map((db, i) => ({
+  const edges = map.cards.flatMap((app, source) => 'sandbox' in app ? [] : app.databases.map((db, i) => ({
     source, target: map.databases.indexOf(db), port: (i + 1) / (app.databases.length + 1),
   })))
   return edges.map(({ source, target, port }, index) => {

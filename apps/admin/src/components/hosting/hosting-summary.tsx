@@ -1,3 +1,4 @@
+import { SkelBlock } from '@everstack/ui/rows'
 import { ChevronRight, TriangleAlert } from 'lucide-react'
 import { needsAttention, type HostingMap } from './map-model'
 import { ResourceLink } from './resource-link'
@@ -9,19 +10,25 @@ export function SummaryStrip({ data }: { data: Overview }) {
   const { map, catalog, sites, total, running, appsEnabled } = data
   const paged = total !== undefined && total > PAGE_SIZE
   const failed = map.sandboxes.some((read) => read.failed)
-  const figures = []
-  if (appsEnabled) {
+  const figures: { label: string; value?: number; detail?: string }[] = []
+  if (data.appsPending) {
+    figures.push({ label: paged ? 'Apps shown' : 'Apps' })
+  } else if (appsEnabled) {
     const live = map.apps.filter((app) => app.status === 'Live' || app.status === 'Running').length
     figures.push({ label: paged || failed ? 'Apps shown' : 'Apps', value: map.apps.length, detail: `${live} running` })
   }
   if (total !== undefined) {
     figures.push({ label: 'Sandboxes', value: total, detail: paged ? 'in this instance' : `${running} running` })
   }
-  if (catalog) {
+  if (data.databasesPending) {
+    figures.push({ label: 'Databases' })
+  } else if (catalog) {
     const linked = map.databases.filter((db) => db.linked_apps.length).length
     figures.push({ label: 'Databases', value: map.databases.length, detail: `${linked} linked` })
   }
-  if (sites && !data.problems.includes('sites')) {
+  if (data.sitesPending) {
+    figures.push({ label: 'Sites' })
+  } else if (sites && !data.problems.includes('sites')) {
     const active = map.sites.filter((site) => site.status === 'active').length
     figures.push({ label: 'Sites', value: map.sites.length, detail: `${active} active` })
   }
@@ -31,10 +38,16 @@ export function SummaryStrip({ data }: { data: Overview }) {
       {figures.map(({ label, value, detail }) => (
         <div key={label} className="bg-[var(--es-raised-bg)] px-4 py-3 last:odd:max-md:col-span-2">
           <dt className="text-xs text-brand-main-400">{label}</dt>
-          <dd className="mt-1 flex flex-wrap items-baseline gap-x-2 text-xs text-brand-main-400">
-            <span className="text-lg font-medium tracking-tight text-brand-main-50 tabular-nums">{value}</span>
-            {detail}
-          </dd>
+          {value === undefined ? (
+            <dd aria-busy="true" className="mt-1 flex h-7 items-center">
+              <span className="sr-only">Loading</span><SkelBlock className="h-4 w-20" />
+            </dd>
+          ) : (
+            <dd className="mt-1 flex flex-wrap items-baseline gap-x-2 text-xs text-brand-main-400">
+              <span className="text-lg font-medium tracking-tight text-brand-main-50 tabular-nums">{value}</span>
+              {detail}
+            </dd>
+          )}
         </div>
       ))}
     </dl>

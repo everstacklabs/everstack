@@ -2,11 +2,33 @@ import { SkelBlock, SkelLine } from '@everstack/ui/rows'
 
 const cells = [0, 1, 2, 3]
 
-function Caption() {
+function Caption({ name }: { name?: string }) {
   return (
     <div className="flex h-16 items-center gap-3 px-3.5">
       <SkelBlock className="size-6" />
-      <div className="grid flex-1 gap-2"><SkelLine className="w-2/3" /><SkelLine className="w-1/2" /></div>
+      <div className="grid min-w-0 flex-1 gap-1.5">
+        {name
+          ? <span className="truncate text-sm font-medium text-brand-main-50">{name}</span>
+          : <SkelLine className="w-2/3" />}
+        <SkelLine className="w-1/2" />
+      </div>
+    </div>
+  )
+}
+
+export function AppSkeleton({ name }: { name?: string }) {
+  return (
+    <div className="hosting-card min-w-0" aria-busy="true" aria-label={name && `Loading app for ${name}`} role={name ? 'status' : undefined}>
+      <SkelBlock className="aspect-[1.7] rounded-t-[inherit] rounded-b-none" />
+      <Caption name={name} />
+    </div>
+  )
+}
+
+export function ResourceSkeleton({ label }: { label?: string }) {
+  return (
+    <div className="hosting-card" aria-busy="true" aria-label={label} role={label ? 'status' : undefined}>
+      <Caption />
     </div>
   )
 }
@@ -20,17 +42,8 @@ export function HostingSkeleton() {
         ))}
       </div>
       <div className="hosting-map hosting-skeleton">
-        <div className="hosting-grid">
-          {cells.map((key) => (
-            <div key={key} className="hosting-card">
-              <SkelBlock className="aspect-[1.7] max-h-64 rounded-t-[inherit] rounded-b-none" />
-              <Caption />
-            </div>
-          ))}
-        </div>
-        <div className="hosting-grid">
-          {cells.map((key) => <div key={key} className="hosting-card"><Caption /></div>)}
-        </div>
+        <div className="hosting-grid">{cells.map((key) => <AppSkeleton key={key} />)}</div>
+        <div className="hosting-grid">{cells.map((key) => <ResourceSkeleton key={key} />)}</div>
       </div>
     </div>
   )

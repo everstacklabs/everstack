@@ -68,6 +68,7 @@ export function useHostingMap(page: number) {
 
   const reads = boxes.map((sandbox, i) => ({
     sandbox, app: apps[i]?.data ?? null, failed: apps[i]?.isError,
+    pending: capabilities.isPending || apps[i]?.isPending,
   }))
   const visibleCatalog = showDatabases && catalog.isSuccess ? catalog.data : undefined
   const visibleSites = showSites ? siteList.data : undefined
@@ -100,10 +101,13 @@ export function useHostingMap(page: number) {
     sitesOff: access.sites && sites.data?.hostingEnabled === false,
     accessError: query.isError || query.data?.unavailable,
     problems,
-    loading: query.isLoading || queries.some((q) => q.isLoading),
+    loading: query.isPending || (access.sandboxes && inventory.isPending),
+    appsPending: reads.some((read) => read.pending),
+    databasesPending: access.sandboxes && (databases.isPending || (showDatabases && catalog.isPending)),
+    sitesPending: access.sites && (sites.isPending || (showSites && siteList.isPending)),
     refreshing: query.isFetching || queries.some((q) => q.isFetching),
     retryAccess: query.refetch,
-    retryFailed: () => queries.filter((q) => q.isError).forEach((q) => void q.refetch()),
+    retryFailed: () => queries.filter((q) => q.isError && !q.isFetching).forEach((q) => void q.refetch()),
     refresh: () => queries.forEach((q) => void q.refetch()),
   }
 }

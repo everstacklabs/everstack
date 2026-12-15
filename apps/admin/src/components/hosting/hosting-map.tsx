@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { AppCard } from './app-card'
 import { connections } from './connections'
+import { ResourceSkeleton } from './hosting-skeleton'
 import type { HostingMap as MapData } from './map-model'
 import { DatabaseCard, SandboxCard, SiteCard } from './resource-cards'
 import './hosting-map.css'
@@ -65,24 +66,33 @@ function Connections({ map }: { map: MapData }) {
   )
 }
 
-export function HostingMap({ map }: { map: MapData }) {
-  const { apps, databases, sandboxes, sites } = map
-  const resources = databases.length + sandboxes.length + sites.length
-  const columns = Math.max(2, Math.min(4, Math.max(apps.length, resources)))
+type MapProps = {
+  map: MapData
+  databasesPending: boolean
+  sitesPending: boolean
+}
+
+export function HostingMap({ map, databasesPending, sitesPending }: MapProps) {
+  const { cards, apps, databases, sites } = map
+  const resources = databases.length + sites.length
+  const columns = Math.max(2, Math.min(4, cards.length || resources))
   const linked = apps.some((app) => app.databases.length > 0)
   return (
     <section aria-label="Hosting map" className="hosting-map" style={{ '--map-columns': columns } as CSSProperties}>
-      {apps.length > 0 && (
+      {cards.length > 0 && (
         <div data-apps className="hosting-grid">
-          {apps.map((app) => <AppCard key={app.id} app={app} />)}
+          {cards.map((card) => 'sandbox' in card
+            ? <SandboxCard key={card.sandbox.id} read={card} />
+            : <AppCard key={card.id} app={card} />)}
         </div>
       )}
       {linked && <Connections map={map} />}
-      {resources > 0 && (
+      {(resources > 0 || databasesPending || sitesPending) && (
         <div data-resources className="hosting-grid">
           {databases.map((database) => <DatabaseCard key={database.id} database={database} />)}
+          {databasesPending && <ResourceSkeleton label="Loading databases" />}
           {sites.map((site) => <SiteCard key={site.id} site={site} />)}
-          {sandboxes.map((read) => <SandboxCard key={read.sandbox.id} read={read} />)}
+          {sitesPending && <ResourceSkeleton label="Loading sites" />}
         </div>
       )}
     </section>

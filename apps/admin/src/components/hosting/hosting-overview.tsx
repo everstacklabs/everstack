@@ -28,7 +28,8 @@ function Resources({ data }: { data: Overview }) {
     return <ListEmpty icon={Lock} title="No hosting access">Ask an admin for permission to read sandboxes or sites.</ListEmpty>
   }
 
-  const empty = !map.apps.length && !map.sandboxes.length && !map.databases.length && !map.sites.length
+  const empty = !map.cards.length && !map.databases.length && !map.sites.length &&
+    !data.databasesPending && !data.sitesPending
   const failures = map.sandboxes.filter((item) => item.failed)
   if (empty && problems.length) {
     return <ListError title="Couldn’t load hosting" error={unavailable} onRetry={data.retryFailed} retrying={data.refreshing} />
@@ -63,11 +64,11 @@ function Resources({ data }: { data: Overview }) {
             {problems.length > 0 && <p>Couldn’t load {problems.join(' or ')}.</p>}
             {failures.length > 0 && <p>Couldn’t load app status for {failures.map(({ sandbox }) => sandboxTitle(sandbox)).join(', ')}.</p>}
           </div>
-          <Button variant="outline" size="sm" disabled={data.refreshing} onClick={data.retryFailed}>Try again</Button>
+          <Button variant="outline" size="sm" onClick={data.retryFailed}>Try again</Button>
         </div>
       )}
       <div className="mt-5">
-        <HostingMap map={map} />
+        <HostingMap map={map} databasesPending={data.databasesPending} sitesPending={data.sitesPending} />
       </div>
       <NeedsAttention map={map} />
     </>
