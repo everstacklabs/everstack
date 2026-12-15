@@ -41,7 +41,10 @@ export function HostingHeader({ data, actions }: { data: Overview; actions: Host
   )
 }
 
-type Pages = Overview['agentPaging'] & {
+type Pages = {
+  page: number
+  next: boolean
+  onPage: (page: number) => void
   label: string
   total?: number
 }
