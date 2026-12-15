@@ -138,3 +138,22 @@ func TestHostingReplicaWrites(t *testing.T) {
 		}
 	}
 }
+
+func TestHostingExistingAppReads(t *testing.T) {
+	h := hostingFixture(t)
+	h.place(t, "one", h.create(t, "one"))
+	h.prepare(t, appWrite{name: "unpublish"})
+	for _, c := range hostingCallers {
+		t.Run(c.name, func(t *testing.T) {
+			ctx := c.context(t.Context(), "one")
+			for _, suffix := range []string{"", "?capabilities=1", "/variables", "/releases/live", "/releases/live/logs"} {
+				status := 200
+				if suffix == "/variables" && !c.write {
+					status = 503 // The existing variables API requires sandbox write access.
+				}
+				h.call(t, ctx, "GET", hostingApp+suffix, "", status)
+				h.call(t, ctx, "GET", "/v1/sandbox/instances/two-main/app"+suffix, "", 404)
+			}
+		})
+	}
+}
