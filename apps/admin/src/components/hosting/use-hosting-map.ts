@@ -47,7 +47,11 @@ export function useHostingMap(page: number) {
   const boxes = rows.slice(start, start + PAGE_SIZE)
   // Only the enabled bit is gateway-wide. The deployment form checks the
   // chosen sandbox's own managed release, plan and variable capabilities.
-  const capabilities = useDeployCapabilities(boxes[0]?.id ?? '')
+  const first = useDeployCapabilities(boxes[0]?.id ?? '')
+  // The first sandbox can disappear between listing and checking it.
+  const alternateId = first.isError || first.data?.missing ? boxes[1]?.id : undefined
+  const alternate = useDeployCapabilities(alternateId ?? '')
+  const capabilities = alternateId ? alternate : first
   const appsEnabled = !!boxes.length && capabilities.isSuccess && capabilities.data.enabled
   const [read] = useState(createAppReader)
   const instance = getApiBaseUrl()

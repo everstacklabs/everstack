@@ -127,6 +127,8 @@ export type ReleaseAction =
 export type AppAction = ReleaseAction | { domain: string } | 'unpublish'
 
 export type AppCapabilities = {
+  /** A missing resource cannot establish the whole gateway's capability. */
+  missing?: boolean
   /** Application hosting is on for this gateway. */
   enabled: boolean
   /** Builds and releases from a repository or the workspace (not on Docker sandboxes). */
@@ -155,7 +157,8 @@ export async function sandboxAppCapabilities(
     cache: 'no-store',
     signal,
   })
-  if (res.status === 403 || res.status === 404) return off
+  if (res.status === 404) return { ...off, missing: true }
+  if (res.status === 403) return off
   const data = res.ok ? await res.json().catch(() => null) : null
   if (typeof data?.enabled !== 'boolean') throw new Error('Couldn’t check application hosting.')
   if (!data.enabled) return off

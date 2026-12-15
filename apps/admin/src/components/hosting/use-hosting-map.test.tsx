@@ -36,7 +36,7 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-function serve({ total = 1, enabled = true, databases = true, fail = '', wait = 0 } = {}) {
+function serve({ total = 1, enabled = true, databases = true, fail = '', wait = 0, lost = 0 } = {}) {
   let active = 0
   const metrics = { peak: 0, ids: [] as string[] }
   http.mockImplementation(async (url, options) => {
@@ -56,6 +56,7 @@ function serve({ total = 1, enabled = true, databases = true, fail = '', wait = 
       services: [{ name: new URL(origin).hostname, id: 'db', linked_apps: ['0'], kind: 'postgres', status: 'ready' }],
       storage_gib: 1, limit: 3,
     })
+    if (lost && url.endsWith('/0/app?capabilities=1')) return Response.json({}, { status: lost })
     if (url.endsWith('app?capabilities=1')) return Response.json({ enabled })
     const id = url.match(/instances\/(\d+)\/app\?limit=1$/)?.[1]
     if (!id) throw new Error('Unexpected request')
@@ -83,6 +84,16 @@ it('bounds a 50-sandbox instance, isolates one failure and requests only the nex
   await waitFor(() => expect(result.current.map.apps[0]?.id).toBe(String(PAGE_SIZE)))
   expect(metrics.ids).toHaveLength(2 * PAGE_SIZE)
   expect(result.current.map.apps[0].databases).toEqual([])
+})
+
+it.each([404, 503])('keeps the rest of the page when the first capability read fails with %i', async (lost) => {
+  const metrics = serve({ total: 3, fail: '0', lost })
+  const { result } = show()
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  expect(metrics.ids).toEqual(['0', '1', '2'])
+  expect(result.current.map.apps.map((app) => app.id)).toEqual(['1', '2'])
+  expect(result.current.map.sandboxes[0].failed).toBe(true)
+  expect(http.mock.calls.filter(([url]) => url.endsWith('/app?capabilities=1'))).toHaveLength(2)
 })
 
 it('only offers running, deployable sandboxes with a successful status check', async () => {
