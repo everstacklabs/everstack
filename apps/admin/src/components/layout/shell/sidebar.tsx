@@ -9,7 +9,7 @@ import { useState, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import { Iconify } from '@everstack/ui/icons'
 import {
-  Bell, Bot, Box, Bug, ChevronDown, CircleDashed, Clock, Gauge, KeyRound, Lock, Plug, Plus,
+  ArrowLeft, Bell, Bot, Box, Bug, ChevronDown, CircleDashed, Clock, Gauge, KeyRound, Lock, Plug, Plus,
   Send, Sparkles, TriangleAlert, type LucideIcon,
 } from 'lucide-react'
 import { Button } from '@everstack/ui/components'
@@ -32,6 +32,8 @@ import {
   type StackItem,
   type Tone,
 } from './signals'
+import { useHostingAccess } from '@/components/hosting/use-hosting-access'
+import { hostingGroups } from './hosting-navigation'
 import type { ConsoleNav } from './use-console-nav'
 
 /* ── Pieces ─────────────────────────────────────────────────────────────── */
@@ -693,6 +695,31 @@ export function ExpandedSidebar({
   touch?: boolean
   onNavigate?: () => void
 }) {
+  const hosting = nav.current?.id === 'hosting'
+  return (
+    <nav
+      aria-label="Main"
+      className="flex h-full min-h-0 w-[var(--es-sidebar-drag-w,var(--es-sidebar-w,15rem))] flex-col px-2.5 pb-2.5 pt-0.5 max-md:w-full"
+    >
+      {hosting && (
+        <RowLink to="/" onNavigate={onNavigate} className="mb-1 text-[13px]">
+          <ArrowLeft aria-hidden className="size-3.5" />
+          All products
+        </RowLink>
+      )}
+      <AskBox onAsk={onAsk} />
+      {hosting
+        ? <HostingLinks nav={nav} onNavigate={onNavigate} />
+        : <MainLinks nav={nav} touch={touch} onNavigate={onNavigate} />}
+    </nav>
+  )
+}
+
+function MainLinks({ nav, touch, onNavigate }: {
+  nav: ConsoleNav
+  touch: boolean
+  onNavigate?: () => void
+}) {
   // An agent in Your stack carries the selection itself, like an instance
   // in cloud; the Agents product only lights up when the agent isn't listed.
   const { items } = useStack()
@@ -700,11 +727,7 @@ export function ExpandedSidebar({
     !!nav.agentId &&
     items.some((i) => i.kind === 'agent' && i.id === nav.agentId)
   return (
-    <nav
-      aria-label="Main"
-      className="flex h-full min-h-0 w-[var(--es-sidebar-drag-w,var(--es-sidebar-w,15rem))] flex-col px-2.5 pb-2.5 pt-0.5 max-md:w-full"
-    >
-      <AskBox onAsk={onAsk} />
+    <>
       <div className="-mx-2.5 flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-2.5 pb-4 scrollbar-hide [mask-image:linear-gradient(to_bottom,black_calc(100%-1.5rem),transparent)]">
         <AssistantSection touch={touch} onNavigate={onNavigate} />
         {nav.inChat ? (
@@ -736,7 +759,44 @@ export function ExpandedSidebar({
         touch={touch}
         onNavigate={onNavigate}
       />
-    </nav>
+    </>
+  )
+}
+
+function HostingLinks({ nav, rail = false, onNavigate }: {
+  nav: ConsoleNav
+  rail?: boolean
+  onNavigate?: () => void
+}) {
+  const { showDatabases, showSites } = useHostingAccess()
+  const groups = hostingGroups(nav.products, showDatabases, showSites)
+  return (
+    <div className={cn('min-h-0 flex-1 overflow-y-auto pb-3 scrollbar-hide', rail ? 'px-1' : '-mx-2.5 px-2.5')}>
+      {groups.map(({ name, links }) => (
+        <div key={name} className="flex flex-col gap-px">
+          {name && (rail
+            ? <hr className="my-1 w-6 self-center border-[var(--es-edge)]" />
+            : <Label>{name}</Label>)}
+          {links.map(({ Icon, label, href, search }) => {
+            const on = href === '/hosting'
+            if (rail) return (
+              <HoverPanel key={label} panel={label} sideOffset={8}>
+                <Link to={href as never} search={search as never} aria-current={on ? 'page' : undefined} className={cn(RAIL_BTN, on && ROW_ON)}>
+                  <span className="sr-only">{label}</span>
+                  <Icon aria-hidden className="size-4.5" />
+                </Link>
+              </HoverPanel>
+            )
+            return (
+              <RowLink key={label} to={href} search={search} on={on} onNavigate={onNavigate} className="md:h-7">
+                <Icon aria-hidden className="size-4 shrink-0" />
+                {label}
+              </RowLink>
+            )
+          })}
+        </div>
+      ))}
+    </div>
   )
 }
 
@@ -882,15 +942,20 @@ export function RailSidebar({
   nav: ConsoleNav
   onAsk: () => void
 }) {
-  const { items } = useStack()
-  const agentListed =
-    !!nav.agentId &&
-    items.some((i) => i.kind === 'agent' && i.id === nav.agentId)
+  const hosting = nav.current?.id === 'hosting'
   return (
     <nav
       aria-label="Main"
       className="flex h-full min-h-0 w-[var(--es-sidebar-drag-w,3.5rem)] flex-col items-center gap-1 pb-2.5 pt-0.5"
     >
+      {hosting && (
+        <HoverPanel panel="All products" sideOffset={8}>
+          <Link to="/" className={RAIL_BTN}>
+            <span className="sr-only">All products</span>
+            <ArrowLeft aria-hidden className="size-4.5" />
+          </Link>
+        </HoverPanel>
+      )}
       <HoverPanel
         panel={
           <span className="font-head text-base font-semibold text-brand-main-50">
@@ -910,6 +975,18 @@ export function RailSidebar({
           <Sparkles aria-hidden className="size-4.5" />
         </button>
       </HoverPanel>
+      {hosting ? <HostingLinks nav={nav} rail /> : <MainRailLinks nav={nav} />}
+    </nav>
+  )
+}
+
+function MainRailLinks({ nav }: { nav: ConsoleNav }) {
+  const { items } = useStack()
+  const agentListed =
+    !!nav.agentId &&
+    items.some((i) => i.kind === 'agent' && i.id === nav.agentId)
+  return (
+    <>
       <RailAssistant />
       <hr className="my-1 w-6 border-0 border-t border-[var(--es-edge)]" />
       <div className="flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto scrollbar-hide">
@@ -924,6 +1001,6 @@ export function RailSidebar({
         ))}
       </div>
       <RailProduct product={nav.settings} nav={nav} />
-    </nav>
+    </>
   )
 }

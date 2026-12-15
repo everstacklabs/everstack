@@ -567,7 +567,7 @@ export function ConsoleShell({ children }: PropsWithChildren) {
 
   const [switcherTarget, setSwitcherTarget] = useState<HTMLElement | null>(null)
   const showTabs =
-    !!nav.current && !nav.sandboxId && !nav.agentId && !nav.studioEditor && !nav.isHome
+    !!nav.current && nav.current.id !== 'hosting' && !nav.sandboxId && !nav.agentId && !nav.studioEditor && !nav.isHome
   // On an agent the actions sit at the right of its tabs instead.
   const showActions = !nav.sandboxId && !nav.studioEditor && !nav.isHome && !nav.agentId
   // The tab says which page this is; the actions row keeps its title only
