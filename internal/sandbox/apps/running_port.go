@@ -25,7 +25,7 @@ func (s *Service) publishRunningPort(ctx context.Context, tenant, id, incarnatio
 		return Deployment{}, err
 	}
 	release := uuid.NewString()
-	tx, err := s.DB.BeginTxx(ctx, nil)
+	tx, err := s.beginWrite(ctx, tenant, id, nil, false)
 	if err != nil {
 		return Deployment{}, err
 	}

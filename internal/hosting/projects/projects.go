@@ -113,6 +113,9 @@ func (s *Store) edit(ctx context.Context, tenant, id string, revision int64, cha
 		return Project{}, err
 	}
 	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, lockGrouping, tenant); err != nil {
+		return Project{}, err
+	}
 	var p Project
 	if err = tx.GetContext(ctx, &p, projectSQL+` AND p.id=$2 FOR UPDATE OF p`, tenant, id); err != nil {
 		return Project{}, storeError(err)
