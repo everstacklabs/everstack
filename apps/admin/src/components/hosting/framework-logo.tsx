@@ -1,8 +1,10 @@
 import {
-  SiAstro, SiDjango, SiExpress, SiFastapi, SiFlask, SiNextdotjs, SiNodedotjs,
+  SiAstro, SiDjango, SiExpress, SiFastapi, SiFlask, SiNextdotjs,
   SiNuxt, SiReact, SiSvelte, SiVite,
 } from '@everstack/ui/icons'
 import type { ComponentType } from 'react'
+import nodeLogo from '@/assets/logos/node.svg'
+import pythonLogo from '@/assets/logos/python.svg'
 import { cn } from '@/lib/utils'
 
 function VueLogo({ className }: { className: string }) {
@@ -29,7 +31,8 @@ const frameworks = new Map<string, Framework>([
   ['fastapi', { name: 'FastAPI', Icon: SiFastapi }],
   ['flask', { name: 'Flask', Icon: SiFlask, color: monochrome }],
   ['next', { name: 'Next.js', Icon: SiNextdotjs, color: monochrome }],
-  ['node', { name: 'Node.js', Icon: SiNodedotjs }],
+  ['node', { name: 'Node.js', Icon: ({ className }) => <img alt="" src={nodeLogo} className={className} /> }],
+  ['python', { name: 'Python', Icon: ({ className }) => <img alt="" src={pythonLogo} className={className} /> }],
   ['nuxt', { name: 'Nuxt', Icon: SiNuxt, color: 'text-[#00DC82] light:text-[#008A55]' }],
   ['react', { name: 'React', Icon: SiReact, color: 'text-[#61DAFB] light:text-[#087EA4]' }],
   ['svelte', { name: 'Svelte', Icon: SiSvelte }],
