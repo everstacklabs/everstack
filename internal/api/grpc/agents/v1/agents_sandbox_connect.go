@@ -245,12 +245,16 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 		cfg.NetworkAllowCIDRs = allowCIDRs
 	}
 
-	// Tailscale VPN: inject auth key as env var for sandbox-agent.
-	if tsKey := msg.GetTailscaleAuthKey(); tsKey != "" {
-		if err := s.sandboxMgr.ValidateTailscaleAccess(ctx, tenantID); err != nil {
-			if errors.Is(err, sandbox.ErrTailscalePlan) {
-				return nil, connect.NewError(connect.CodePermissionDenied, err)
-			}
+	// Managed keys are sealed until the gateway enrolls the guest.
+	if tsKey := strings.TrimSpace(msg.GetTailscaleAuthKey()); tsKey != "" {
+		if err := s.checkTailnetPlan(ctx, tenantID); err != nil {
+			return nil, err
+		}
+		if !sandbox.ValidTailnetKey(tsKey) {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("provide a Tailscale auth key"))
+		}
+		if cfg.NetworkBlockAll || (cfg.NetworkMode != "" && cfg.NetworkMode != "allow") {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("Tailscale requires internet access"))
 		}
 		if err := s.sandboxMgr.StoreTailnetKey(&cfg, tenantID, sessionID, tsKey); err != nil {
 			return nil, connect.NewError(connect.CodeUnavailable, err)

@@ -734,7 +734,7 @@ export function SandboxCreateForm({
                 meta={
                   request.tailscaleAuthKey
                     ? 'auth key set'
-                    : 'needs an auth key'
+                    : 'needs a Tailscale auth key'
                 }
                 off={!request.tailscaleAuthKey}
                 action={request.tailscaleAuthKey ? 'Change' : 'Add'}

@@ -784,6 +784,13 @@ service AgentsService {
     };
   }
 
+  rpc UpdateSandboxAccess(UpdateSandboxAccessRequest) returns (UpdateSandboxAccessResponse) {
+    option (google.api.http) = {
+      post: "/v1/sandbox/instances/{sandbox_id}/access"
+      body: "*"
+    };
+  }
+
   rpc ResizeSandbox(ResizeSandboxRequest) returns (ResizeSandboxResponse) {
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
       responses: {

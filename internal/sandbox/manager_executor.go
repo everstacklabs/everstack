@@ -420,10 +420,12 @@ func (m *SandboxManager) provisionRevive(ctx context.Context, id, snapshotRef, a
 		if err != nil {
 			return nil, err
 		}
+		tailnetKey := m.takeTailnetKey(&launchCfg)
 		inst, err := fleet.ReviveAssigned(ctx, id, launchCfg, probeToken, snapshotPath)
 		if err != nil {
 			return nil, fmt.Errorf("%w: dispatch revive: %w", ErrCreateOutcomeUnknown, err)
 		}
+		m.joinTailnetAtBoot(ctx, id, cfg, tailnetKey)
 		if m.cloudNetworkAccess != nil {
 			inst = preserveRequestedNetwork(inst, cfg)
 		}

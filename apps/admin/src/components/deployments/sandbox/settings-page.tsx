@@ -24,6 +24,7 @@ import { errorSentence, exactTime, keptByAgent, phaseIsBusy, phaseLabel, sandbox
 import { ConsoleConfirm } from './console-panel'
 import { durationLabel, intervalConsequence, intervalOptions, type IntervalKind } from './lifecycle-presets'
 import { SandboxQuestions, useSandboxQuestion } from './sandbox-row-menu'
+import { AccessSettings } from './access-settings'
 import { SSHCard } from './ssh-access'
 import { BackupsCard, recoveryAvailable, useRecoverySettings } from './recovery-tab'
 import { CARD, SETTINGS_LINK, SettingsCard, SettingsRow, SettingsSelect } from './settings-rows'
@@ -62,6 +63,7 @@ function SettingsBody({ instance, backups }: { instance: SandboxInstance; backup
         <div className="grid min-w-0 grid-cols-1 gap-7 xl:grid-cols-2">
           <IdleCard instance={instance} />
           <SSHCard sandboxId={instance.id} running={isSandboxRunning(instance)} />
+          {instance.backend === 'isolated' && <AccessSettings key={instance.id} instance={instance} />}
           {backups && <BackupsCard />}
           <DangerCard instance={instance} />
         </div>

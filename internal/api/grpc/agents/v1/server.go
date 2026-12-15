@@ -1536,6 +1536,18 @@ func (g *GrpcServer) GetSandboxPreviewUrl(ctx context.Context, req *agentspb.Get
 	return resp.Msg, nil
 }
 
+func (g *GrpcServer) UpdateSandboxAccess(ctx context.Context, req *agentspb.UpdateSandboxAccessRequest) (*agentspb.UpdateSandboxAccessResponse, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
+	cReq := &connect.Request[agentspb.UpdateSandboxAccessRequest]{Msg: req}
+	resp, err := g.base.UpdateSandboxAccess(ctx, cReq)
+	if err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
+	return resp.Msg, nil
+}
+
 func (g *GrpcServer) ResizeSandbox(ctx context.Context, req *agentspb.ResizeSandboxRequest) (*agentspb.ResizeSandboxResponse, error) {
 	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
 		return nil, connectToGRPCStatus(err)
