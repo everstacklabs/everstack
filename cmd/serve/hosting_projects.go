@@ -20,3 +20,13 @@ func registerHostingRoutes(register func(string, string, string, *http.Handler),
 	register("/v1/sandbox/instances/{sandbox_id}/app/releases/{release_id}/logs", "GET", "sandboxes.read", app)
 	register("/v1/sandbox/instances/{sandbox_id}/app", "DELETE", "sandboxes.delete", app)
 }
+
+func registerDatabaseRoutes(register func(string, string, string, *http.Handler), services *http.Handler) {
+	register("/v1/sandbox/app-services", "GET", "sandboxes.read", services)
+	register("/v1/sandbox/app-services", "POST", "sandboxes.write", services)
+	register("/v1/sandbox/app-services/{service_id}", "DELETE", "sandboxes.delete", services)
+	register("/v1/sandbox/app-services/{service_id}/restore", "POST", "sandboxes.write", services)
+	register("/v1/sandbox/app-services/{service_id}/probe", "POST", "sandboxes.write", services)
+	register("/v1/sandbox/app-services/{service_id}/inspect", "POST", "sandboxes.write", services)
+	register("/v1/sandbox/app-services/{service_id}/connect", "GET", "sandboxes.write", services)
+}

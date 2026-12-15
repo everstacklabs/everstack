@@ -7,10 +7,12 @@ import (
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
 	"github.com/everstacklabs/everstack/internal/lib/pgscratch"
 	"github.com/google/uuid"
+	"github.com/jmoiron/sqlx"
 	"github.com/stretchr/testify/require"
 )
 
-func TestHostingSignedLogin(t *testing.T) {
+func hostingPolicy(t *testing.T) (*sqlx.DB, string, *deviceauth.TokenManager) {
+	t.Helper()
 	t.Setenv("EVS_ACCESS_ENTRY_MODE", "enforce")
 	policy := pgscratch.New(t, "hosting_policy")
 	pgscratch.MustExec(t, policy, `CREATE SCHEMA everstack;
@@ -26,6 +28,11 @@ func TestHostingSignedLogin(t *testing.T) {
 	require.NoError(t, policy.Get(&org, `SELECT id FROM everstack.organizations`))
 	tokens, err := deviceauth.NewTokenManager([]byte(uuid.NewString()), time.Hour)
 	require.NoError(t, err)
+	return policy, org, tokens
+}
+
+func TestHostingSignedLogin(t *testing.T) {
+	policy, org, tokens := hostingPolicy(t)
 	h := hostingFixtureWithTokens(t, tokens, policy)
 	h.place(t, "one", h.create(t, "one"))
 	h.call(t, t.Context(), "GET", projectRoot, "", 401, "Authorization", "Bearer invalid")

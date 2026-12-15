@@ -35,7 +35,7 @@ type Manager struct {
 	// error stops traffic but must never destroy or suspend a workload.
 	CheckAccess func(context.Context, string) (bool, error)
 	// CheckLogin refreshes the CLI user's access during a long-lived connection.
-	CheckLogin func(context.Context, string) bool
+	CheckLogin func(ctx context.Context, tenant, service string) error
 	tunnels    clientLimits
 	previews   clientLimits
 }

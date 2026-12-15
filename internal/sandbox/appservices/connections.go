@@ -160,8 +160,8 @@ func (m *Manager) WithClient(ctx context.Context, tenant, id, kind string, relay
 	defer cancel()
 	setup, finish := context.WithTimeout(ctx, 12*time.Second)
 	defer finish()
-	if !m.CheckLogin(setup, tenant) {
-		return ErrForbidden
+	if err := m.CheckLogin(setup, tenant, id); err != nil {
+		return err
 	}
 	r, conn, err := m.clientDial(setup, tenant, id, kind)
 	if err != nil {
@@ -174,23 +174,29 @@ func (m *Manager) WithClient(ctx context.Context, tenant, id, kind string, relay
 	}
 	finish()
 	// Re-read the claim after authentication. Retirement can race the dial.
-	check := func() bool {
+	check := func() error {
 		refresh, stop := context.WithTimeout(ctx, 4*time.Second)
 		defer stop()
-		if !m.CheckLogin(refresh, tenant) || !m.Active(refresh, tenant) {
-			return false
+		if err := m.CheckLogin(refresh, tenant, id); err != nil {
+			return err
+		}
+		if !m.Active(refresh, tenant) {
+			return ErrForbidden
 		}
 		var valid bool
 		err := m.DB.GetContext(refresh, &valid, `SELECT true FROM sandbox_app_services WHERE tenant_id=$1
    AND id=$2 AND kind=$3 AND volume_uid=$4 AND status='ready' AND purge_after IS NULL`, tenant, id, kind, r.VolumeUID)
-		return err == nil && valid && refresh.Err() == nil
+		if err != nil || !valid || refresh.Err() != nil {
+			return ErrForbidden
+		}
+		return nil
 	}
-	if !check() {
-		return ErrForbidden
+	if err := check(); err != nil {
+		return err
 	}
 	closeOnCancel := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer closeOnCancel()
-	go superviseClient(ctx, cancel, check, 5*time.Second, 12*time.Second)
+	go superviseClient(ctx, cancel, func() bool { return check() == nil }, 5*time.Second, 12*time.Second)
 	idle := time.AfterFunc(tunnelIdle, cancel)
 	defer idle.Stop()
 	relay(ctx, welcome, idleConn{conn, idle, tunnelIdle})
