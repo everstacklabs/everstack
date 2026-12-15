@@ -1,0 +1,76 @@
+.hosting-card {
+  --hosting-meta: var(--es-text-meta);
+  --hosting-live: oklch(0.82 0.095 156);
+  position: relative;
+  display: block;
+  min-width: 0;
+  border-radius: 11px;
+  background: var(--es-raised-bg);
+  box-shadow: var(--es-lip), 0 0 0 0.5px var(--es-edge-strong), 0 1px 2px -1px var(--es-drop);
+  outline: none;
+}
+
+html[data-theme="light"] .hosting-card {
+  --hosting-meta: var(--color-brand-main-400);
+  --hosting-live: var(--es-ok);
+}
+
+.hosting-card:hover {
+  box-shadow: var(--es-lip), 0 0 0 1px var(--hosting-meta), 0 6px 18px -8px var(--es-drop);
+}
+
+.hosting-card:focus-visible,
+.hosting-card:has(:focus-visible) {
+  box-shadow: var(--es-focus-edge);
+}
+
+.hosting-cover {
+  overflow: hidden;
+  border-radius: 10.5px 10.5px 0 0;
+  background: var(--color-brand-main-950);
+  color: var(--color-brand-main-200);
+  font-size: 12px;
+  line-height: 17px;
+}
+
+html[data-theme="light"] .hosting-cover {
+  background: var(--color-brand-main-900);
+}
+
+.hosting-output,
+.hosting-release {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  width: 100%;
+  height: 100%;
+  gap: 5px;
+  padding: 8%;
+}
+
+.hosting-output {
+  font-family: "Geist Mono", ui-monospace, monospace;
+  line-height: 19px;
+}
+
+.hosting-output span {
+  overflow: hidden;
+  white-space: pre;
+  text-overflow: ellipsis;
+}
+
+.hosting-output span:not(:last-child) {
+  color: var(--hosting-meta);
+}
+
+.hosting-release {
+  padding: min(8%, 20px);
+  overflow-wrap: anywhere;
+  gap: 7px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hosting-card {
+    transition: box-shadow 150ms;
+  }
+}

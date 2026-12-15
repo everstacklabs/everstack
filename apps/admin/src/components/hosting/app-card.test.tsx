@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
-import { AppCard } from './app-card'
+import { AgentCard, AppCard } from './app-card'
 import type { AppNode } from './map-model'
 
 vi.mock('@tanstack/react-router', () => ({
@@ -40,8 +40,9 @@ it('reserves a top-aligned image slot and recovers after failure or a change of 
   const cover = image.parentElement
   fireEvent.error(image)
   expect(container.querySelector('img')).toBeNull()
-  expect(cover?.textContent).toContain('app.example.test')
-  expect(cover?.querySelector('svg title')?.textContent).toBe('Next.js')
+  expect(cover?.textContent).toContain('HTTP app')
+  expect(screen.getByText('app.example.test')).toBeTruthy()
+  expect(container.querySelector('svg title')?.textContent).toBe('Next.js')
   rerender(<AppCard app={{ ...app, previewImage: 'https://gateway.test/second.png' }} />)
   expect(container.querySelector('img')?.src).toBe('https://gateway.test/second.png')
 })
@@ -63,4 +64,25 @@ it('renders a worker without a URL or simulated output', () => {
   expect(screen.getByText('Background worker')).toBeTruthy()
   expect(container.querySelector('img')).toBeNull()
   expect(container.textContent).not.toContain('example.test')
+})
+
+it('uses release text and keeps the framework mark in the caption with or without a picture', () => {
+  const release = { title: 'Fix <b>layout</b>', ref: 'feature', author: 'Jo', when: new Date().toISOString(), source: 'GitHub', linkable: true }
+  const { container } = render(<AppCard app={{ ...app, release, previewImage: '/release.png' }} />)
+  expect(container.querySelector('svg title')?.textContent).toBe('Next.js')
+  fireEvent.error(container.querySelector('img')!)
+  expect(screen.getByText('Fix <b>layout</b>')).toBeTruthy()
+  expect(screen.getByText('feature')).toBeTruthy()
+  expect(screen.getByText('Jo, just now')).toBeTruthy()
+  expect(container.querySelector('b')).toBeNull()
+})
+
+it('uses a bundled model provider mark with only the agent list fields', () => {
+  const { container } = render(<AgentCard agent={{
+    id: 'agent', name: 'Guide', model: 'anthropic/claude', description: 'Answers questions', status: 'Live', attention: undefined,
+  }} />)
+  expect(screen.getByText('Answers questions')).toBeTruthy()
+  expect(screen.getByText('anthropic/claude')).toBeTruthy()
+  expect(container.querySelector('svg')?.getAttribute('width')).toBe('24')
+  expect(container.querySelector('[src]')).toBeNull()
 })

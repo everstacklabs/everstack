@@ -1,70 +1,111 @@
-import { useState } from 'react'
-import { AppWindow, CirclePause, Cog, Hammer, MonitorOff, TriangleAlert } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
+import { CirclePause, Cog, GitBranch, Hammer, MonitorOff, TriangleAlert } from 'lucide-react'
+import { timeAgo } from '@/components/deployments/sandbox/sandbox-model'
 import { getApiBaseUrl } from '@/lib/api-url'
 import { gatewayImageAddress } from '@/lib/hosting-address'
 import { replayBlock } from '@/lib/replay-privacy'
 import { cn } from '@/lib/utils'
+import { AgentMark } from './brand-mark'
 import { frameworkFor, FrameworkLogo } from './framework-logo'
+import type { AgentNode } from './inventory'
 import type { AppNode } from './map-model'
 import { ResourceLink } from './resource-link'
+import { WorkerOutput } from './worker-output'
+import './app-card.css'
 
 function StatusCover({ app }: { app: AppNode }) {
   const building = app.status === 'Building'
   const paused = ['Stopped', 'Sleeping', 'Archived'].includes(app.status)
-  const Icon = app.attention ? TriangleAlert : building ? Hammer : paused ? CirclePause : app.worker ? Cog : MonitorOff
-  const label = app.attention || (building ? 'Building release' : paused ? `Sandbox ${app.status.toLowerCase()}`
-    : app.worker ? 'Background worker' : app.status)
+  const Icon = app.attention ? TriangleAlert : building ? Hammer : paused ? CirclePause : MonitorOff
+  const label = app.attention || (building ? 'Building release' : paused ? `Sandbox ${app.status.toLowerCase()}` : app.status)
   return (
-    <div className="flex flex-col items-center gap-2 text-xs text-brand-main-300">
+    <div className="grid h-full place-content-center justify-items-center gap-2 text-brand-main-300">
       <Icon className="size-6" strokeWidth={1.5} />
       {label}
     </div>
   )
 }
 
+function ReleaseCover({ app }: { app: AppNode }) {
+  const [failedImage, setFailedImage] = useState<string>()
+  const image = gatewayImageAddress(app.previewImage, getApiBaseUrl())
+  if (image && image !== failedImage) {
+    return (
+      <img {...replayBlock} src={image} alt="" loading="lazy" referrerPolicy="no-referrer"
+        className="absolute inset-0 size-full object-cover object-top" onError={() => setFailedImage(image)} />
+    )
+  }
+  const release = app.release
+  const byline = [release?.author, timeAgo(release?.when)].filter(Boolean).join(', ')
+  return (
+    <div className="hosting-release">
+      <span className="line-clamp-2 text-sm font-medium text-brand-main-50">
+        {release?.title || release?.source || 'HTTP app'}
+      </span>
+      {release?.ref && (
+        <span className="flex min-w-0 items-center gap-1.5">
+          <GitBranch className="size-3.5 shrink-0" /><span className="truncate font-mono">{release.ref}</span>
+        </span>
+      )}
+      {byline && <span className="truncate text-brand-main-400">{byline}</span>}
+    </div>
+  )
+}
+
+function Caption({ item, detail, children }: { item: AppNode | AgentNode; detail: string; children: ReactNode }) {
+  const live = item.status === 'Live' || item.status === 'Running'
+  return (
+    <div className="flex min-w-0 items-center gap-[11px] px-3.5 py-3 text-brand-main-50">
+      {children}
+      <div className="grid min-w-0 flex-1">
+        <span className="truncate text-sm leading-[19px] font-medium">{item.name}</span>
+        <span className="truncate text-xs leading-[17px] text-brand-main-400">{detail}</span>
+      </div>
+      <span className={cn('flex items-center gap-1.5 text-xs leading-5 whitespace-nowrap text-brand-main-200',
+        item.attention && !live && 'text-danger')}>
+        <span aria-hidden className={cn('size-[7px] rounded-full', live ? 'bg-[var(--hosting-live)]' :
+          item.status === 'Building' ? 'bg-[var(--es-warn)]' : 'bg-current')} />
+        {item.status}
+      </span>
+    </div>
+  )
+}
+
 export function AppCard({ app }: { app: AppNode }) {
   const framework = frameworkFor(app.framework)
-  const live = !app.worker && app.status === 'Live'
-  const [failedImage, setFailedImage] = useState<string>()
-  const image = live && gatewayImageAddress(app.previewImage, getApiBaseUrl())
-  const showImage = image && image !== failedImage
-  const showBrand = live && !showImage
-  const Icon = app.worker ? Cog : AppWindow
-  const alert = app.attention && app.status !== 'Live'
+  const active = app.status === 'Live' || app.status === 'Running'
   return (
-    <ResourceLink resource={{ kind: app.worker ? 'sandbox' : 'app', id: app.id }} className="hosting-card block min-w-0">
-      <div
-        aria-hidden={!showBrand}
-        className="relative grid aspect-[1.7] place-items-center overflow-hidden rounded-t-[inherit] bg-brand-main-950 light:bg-brand-main-900"
-      >
-        {showImage ? (
-          <img {...replayBlock} src={image} alt="" loading="lazy" referrerPolicy="no-referrer"
-            className="absolute inset-0 size-full object-cover object-top" onError={() => setFailedImage(image)} />
-        ) : showBrand ? (
-          <div className="grid w-full min-w-0 justify-items-center gap-3 px-4 text-brand-main-100">
-            {framework ? <FrameworkLogo framework={framework} className="size-12" /> : <AppWindow aria-hidden className="size-11" strokeWidth={1.5} />}
-            {app.host && <span className="max-w-full truncate text-xs text-brand-main-300">{app.host}</span>}
-          </div>
-        ) : <StatusCover app={app} />}
+    <ResourceLink resource={{ kind: app.worker ? 'sandbox' : 'app', id: app.id }} className="hosting-card">
+      <div className="hosting-cover relative aspect-[1.7]">
+        {!active ? <StatusCover app={app} /> : app.worker
+          ? <WorkerOutput id={app.id} /> : <ReleaseCover app={app} />}
       </div>
-      <div className="grid min-h-16 min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] content-center items-center gap-x-2.5 gap-y-px px-3.5 py-3">
-        {framework && !showBrand
-          ? <FrameworkLogo framework={framework} className="row-span-2 size-6" />
-          : <Icon aria-hidden className="row-span-2 size-5 text-brand-main-300" />}
-        <span className="truncate text-sm font-medium text-brand-main-50">{app.name}</span>
-        <span className={cn('flex items-center gap-1.5 text-xs text-brand-main-300', alert && 'text-danger')}>
-          <span aria-hidden className="size-1.5 rounded-full bg-current" />
-          {app.status}
-        </span>
-        <span className="col-span-2 truncate text-xs text-brand-main-400">
-          {app.worker ? 'Worker' : (showBrand ? framework?.name : app.host) || 'HTTP app'}
-        </span>
-      </div>
+      <Caption item={app} detail={app.worker ? 'Worker' : app.host || framework?.name || 'HTTP app'}>
+        {framework
+          ? <FrameworkLogo framework={framework} className="size-6 shrink-0" />
+          : app.worker ? <Cog aria-hidden className="size-6 shrink-0" />
+            : <span aria-hidden className="grid size-6 shrink-0 place-items-center rounded-md bg-[var(--es-press)] text-sm font-medium">{app.name.slice(0, 1).toUpperCase()}</span>}
+      </Caption>
       {app.databases.length > 0 && (
-        <p className="px-3.5 pb-3 text-xs break-words text-brand-main-300 md:sr-only">
+        <p className="px-3.5 pb-3 text-xs break-words text-brand-main-300 min-[861px]:sr-only">
           Uses {app.databases.map((db) => db.name).join(', ')}
         </p>
       )}
+    </ResourceLink>
+  )
+}
+
+export function AgentCard({ agent }: { agent: AgentNode }) {
+  return (
+    <ResourceLink resource={{ kind: 'agent', id: agent.id }} className="hosting-card">
+      <div className="hosting-cover aspect-[1.7]">
+        <div className="hosting-release">
+          {agent.description && <span className="line-clamp-2 text-brand-main-50">{agent.description}</span>}
+          {agent.model && <span className="truncate font-mono text-brand-main-400">{agent.model}</span>}
+          {!agent.description && !agent.model && <span>{agent.status}</span>}
+        </div>
+      </div>
+      <Caption item={agent} detail="Agent"><AgentMark model={agent.model} /></Caption>
     </ResourceLink>
   )
 }

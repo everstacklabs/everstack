@@ -21,22 +21,6 @@
   .hosting-grid { grid-template-columns: repeat(var(--map-columns, 4), minmax(0, 1fr)); }
 }
 
-.hosting-card {
-  border-radius: 11px;
-  background: var(--es-raised-bg);
-  box-shadow: var(--es-shadow-control);
-  outline: none;
-}
-
-.hosting-card:hover {
-  box-shadow: 0 0 0 1px var(--es-edge-strong), var(--es-shadow-control);
-}
-
-.hosting-card:focus-visible,
-.hosting-card:has(:focus-visible) {
-  box-shadow: var(--es-focus-edge);
-}
-
 .hosting-lines {
   display: none;
   position: absolute;
@@ -57,7 +41,6 @@
 /* Keep the card bounds fixed throughout entry so ports stay attached. */
 @media (prefers-reduced-motion: no-preference) {
   .hosting-card, .hosting-lines { animation: hosting-enter 220ms ease-out; }
-  .hosting-card { transition: box-shadow 150ms; }
   .hosting-lines g { transition: color 150ms; }
 }
 
