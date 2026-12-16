@@ -4,7 +4,6 @@ import (
 	"context"
 	"io"
 	"net"
-	"net/url"
 	"sync"
 	"time"
 
@@ -97,33 +96,36 @@ func (p *pipe) screenshot(address string) ([]byte, error) {
 	if err := (proto.PageEnable{}).Call(p); err != nil {
 		return nil, err
 	}
+	if err := (proto.PageSetLifecycleEventsEnabled{Enabled: true}).Call(p); err != nil {
+		return nil, err
+	}
 	if err := (proto.NetworkSetBypassServiceWorker{Bypass: true}).Call(p); err != nil {
 		return nil, err
 	}
 	if err := (proto.FetchEnable{}).Call(p); err != nil {
 		return nil, err
 	}
+	// Capture always has a 12 s or shorter render context. Reserve the
+	// tail for the screenshot, bounded re-encoding and optional icon.
+	deadline, _ := p.ctx.Deadline()
+	p.captureBy = deadline.Add(-2500 * time.Millisecond)
 	nav, err := (proto.PageNavigate{URL: address + "/"}).Call(p)
 	if err != nil || nav.FrameID != p.mainFrame || nav.ErrorText != "" {
 		return nil, errCapture
 	}
-	if !p.loaded {
-		if _, err := p.wait(0); err != nil {
-			return nil, err
-		}
+	if _, err := p.wait(0); err != nil {
+		return nil, err
 	}
-	select {
-	case <-p.ctx.Done():
-		return nil, errCapture
-	case <-time.After(300 * time.Millisecond): // let initial paint and hydration finish
-	}
+	p.frozen = true
+	// Page.getFrameTree also drains lifecycle events that may have been
+	// queued behind a slow response. Accept an incomplete load only if
+	// this exact, allowed document has already painted.
 	tree, err := (proto.PageGetFrameTree{}).Call(p)
 	if err != nil || tree.FrameTree == nil || tree.FrameTree.Frame == nil {
 		return nil, errCapture
 	}
 	frame := tree.FrameTree.Frame
-	current, err := url.Parse(frame.URL)
-	if err != nil || !p.reader.allowed(current) || frame.ID != p.mainFrame || frame.LoaderID != nav.LoaderID || frame.UnreachableURL != "" {
+	if !p.document || (!p.loaded && !p.painted) || !p.validFrame(frame) || frame.LoaderID != p.loader {
 		return nil, errBlocked
 	}
 	metrics, err := (proto.PageGetLayoutMetrics{}).Call(p)

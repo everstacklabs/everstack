@@ -92,6 +92,16 @@ type resource struct {
 	policies []string
 }
 
+// Server redirects and client-initiated main-frame navigations consume
+// the same small budget, including hops made while obtaining the icon.
+func (r *originReader) redirect() error {
+	if r.redirects >= maxRedirects {
+		return errLimit
+	}
+	r.redirects++
+	return nil
+}
+
 // Always construct a fresh GET. No cookie jar, ambient proxy, authentication,
 // browser headers, redirects or fallback dialer. The ingress and this reader
 // use the same public guest mapping and forwarded scheme.
@@ -146,10 +156,9 @@ func (r *originReader) get(ctx context.Context, address string, limit int) (reso
 	}
 	switch out.status {
 	case 301, 302, 303, 307, 308:
-		if r.redirects >= maxRedirects {
-			return out, errLimit
+		if err := r.redirect(); err != nil {
+			return out, err
 		}
-		r.redirects++
 		raw := resp.Header.Get("Location")
 		next, err := u.Parse(raw)
 		if raw == "" || err != nil || !r.allowed(next) {

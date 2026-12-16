@@ -7,24 +7,35 @@ import (
 	"encoding/json"
 	"io"
 	"mime"
+	"net/url"
+	"time"
 
 	"github.com/go-rod/rod/lib/cdp"
 	"github.com/go-rod/rod/lib/proto"
 )
 
-// Chrome's --remote-debugging-pipe uses NUL-delimited JSON. Use Rod's
-// protocol types with a bounded synchronous reader: no debug logging,
-// unbounded queues, panics on malformed input or concurrent request handlers.
+const (
+	quietPeriod = 500 * time.Millisecond
+	maxSettle   = 4 * time.Second
+)
+
+// Chrome's --remote-debugging-pipe uses NUL-delimited JSON. The scanner
+// hands off one bounded frame at a time so a quiet page need not produce
+// another event before we take its picture. All CDP writes, page state and
+// guest requests stay on the calling goroutine.
 type pipe struct {
-	ctx              context.Context
-	stream           io.Writer
-	frames           *bufio.Scanner
-	seq              int
-	session          proto.TargetSessionID
-	reader           *originReader
-	mainFrame        proto.PageFrameID
-	document, loaded bool
-	paused           int
+	ctx                       context.Context
+	stream                    io.Writer
+	frames                    <-chan []byte
+	seq                       int
+	session                   proto.TargetSessionID
+	reader                    *originReader
+	mainFrame                 proto.PageFrameID
+	loader                    proto.NetworkLoaderID
+	document, loaded, painted bool
+	captureBy, quietAt        time.Time
+	frozen                    bool
+	paused                    int
 }
 
 func newPipe(ctx context.Context, stream io.ReadWriter, reader *originReader) *pipe {
@@ -39,7 +50,18 @@ func newPipe(ctx context.Context, stream io.ReadWriter, reader *originReader) *p
 		}
 		return 0, nil, nil
 	})
-	return &pipe{ctx: ctx, stream: stream, frames: frames, reader: reader}
+	messages := make(chan []byte)
+	go func() {
+		defer close(messages)
+		for frames.Scan() {
+			select {
+			case messages <- bytes.Clone(frames.Bytes()):
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return &pipe{ctx: ctx, stream: stream, frames: messages, reader: reader}
 }
 
 func (p *pipe) GetSessionID() proto.TargetSessionID { return p.session }
@@ -66,15 +88,42 @@ func (p *pipe) Call(_ context.Context, session, method string, params any) ([]by
 	return p.wait(id)
 }
 
+// ID zero has no outstanding foreground command. Pump the same events and
+// answer Fetch requests until load plus a quiet period or the hard deadline.
 func (p *pipe) wait(id int) ([]byte, error) {
-	for p.ctx.Err() == nil && p.frames.Scan() {
+	var alarm *time.Timer
+	var timeout <-chan time.Time
+	if id == 0 {
+		alarm = time.NewTimer(time.Until(p.captureBy))
+		defer alarm.Stop()
+		timeout = alarm.C
+	}
+	for {
+		if alarm != nil {
+			until := p.captureBy
+			if p.loaded && p.quietAt.Before(until) {
+				until = p.quietAt
+			}
+			if !time.Now().Before(until) {
+				return nil, nil
+			}
+			alarm.Reset(time.Until(until))
+		}
+		var raw []byte
+		select {
+		case <-p.ctx.Done():
+			return nil, errCapture
+		case <-timeout:
+			return nil, nil
+		case raw = <-p.frames:
+		}
 		var m struct {
 			ID                    int
 			SessionID             proto.TargetSessionID
 			Method                string
 			Params, Result, Error json.RawMessage
 		}
-		if json.Unmarshal(p.frames.Bytes(), &m) != nil || len(m.Error) > 0 {
+		if json.Unmarshal(raw, &m) != nil || len(m.Error) > 0 {
 			return nil, errCapture
 		}
 		if m.ID != 0 {
@@ -94,12 +143,24 @@ func (p *pipe) wait(id int) ([]byte, error) {
 			if err != nil {
 				return nil, err
 			}
-		case "Page.loadEventFired":
-			if p.document {
-				p.loaded = true
-				if id == 0 {
-					return nil, nil
+		case "Page.frameNavigated":
+			var e proto.PageFrameNavigated
+			if json.Unmarshal(m.Params, &e) != nil || e.Frame == nil {
+				return nil, errCapture
+			}
+			if e.Frame.ID == p.mainFrame && p.document {
+				if !p.validFrame(e.Frame) || p.loader != "" {
+					return nil, errBlocked
 				}
+				p.loader = e.Frame.LoaderID
+			}
+		case "Page.lifecycleEvent":
+			var e proto.PageLifecycleEvent
+			if json.Unmarshal(m.Params, &e) != nil {
+				return nil, errCapture
+			}
+			if e.FrameID == p.mainFrame && p.loader != "" && e.LoaderID == p.loader {
+				p.lifecycle(e.Name)
 			}
 		case "Page.javascriptDialogOpening":
 			reply = proto.PageHandleJavaScriptDialog{Accept: false}
@@ -110,9 +171,31 @@ func (p *pipe) wait(id int) ([]byte, error) {
 			if _, err := p.send(string(p.session), reply.ProtoReq(), reply); err != nil {
 				return nil, err
 			}
+			p.quietAt = time.Now().Add(quietPeriod)
 		}
 	}
-	return nil, errCapture
+}
+
+func (p *pipe) validFrame(frame *proto.PageFrame) bool {
+	u, err := url.Parse(frame.URL)
+	return err == nil && p.reader.allowed(u) && frame.ID == p.mainFrame &&
+		frame.LoaderID != "" && frame.UnreachableURL == ""
+}
+
+func (p *pipe) lifecycle(name proto.PageLifecycleEventName) {
+	switch name {
+	case proto.PageLifecycleEventNameFirstPaint, proto.PageLifecycleEventNameFirstContentfulPaint:
+		p.painted = true
+	case proto.PageLifecycleEventNameLoad:
+		now := time.Now()
+		p.loaded = true
+		p.quietAt = now.Add(quietPeriod)
+		// Neither perpetual activity nor a series of navigations can
+		// push back the first load's cap or consume the screenshot budget.
+		if cap := now.Add(maxSettle); cap.Before(p.captureBy) {
+			p.captureBy = cap
+		}
+	}
 }
 
 func (p *pipe) respond(raw json.RawMessage) (proto.Request, error) {
@@ -130,15 +213,18 @@ func (p *pipe) respond(raw json.RawMessage) (proto.Request, error) {
 	// Exhaustion stops traffic, not the screenshot of the document we
 	// already rendered. Keep answering paused requests until capture.
 	p.paused++
-	if p.paused > maxRequests || p.reader.requests >= maxRequests || p.reader.remaining.Load() <= 0 ||
+	if p.frozen || p.paused > maxRequests || p.reader.requests >= maxRequests || p.reader.remaining.Load() <= 0 ||
 		e.FrameID != p.mainFrame || e.Request.Method != "GET" {
 		return deny, nil
 	}
 	switch e.ResourceType {
 	case "Document":
-		// Only the initial navigation and its server-side redirects.
+		// The first request after a completed HTML response is a new
+		// navigation. HTTP redirects already consumed a hop in get().
 		if p.document {
-			return nil, errBlocked
+			if err := p.reader.redirect(); err != nil {
+				return nil, err
+			}
 		}
 	case "Stylesheet", "Script", "Image", "Font", "XHR", "Fetch":
 		if !p.document {
@@ -147,14 +233,25 @@ func (p *pipe) respond(raw json.RawMessage) (proto.Request, error) {
 	default:
 		return deny, nil
 	}
-	res, err := p.reader.get(p.ctx, e.Request.URL, maxResource)
+	// Serial guest reads have a shared cutoff. A slow image cannot
+	// spend the time reserved for the screenshot and its validation.
+	if !time.Now().Before(p.captureBy) {
+		return deny, nil
+	}
+	ctx, cancel := context.WithDeadline(p.ctx, p.captureBy)
+	defer cancel()
+	res, err := p.reader.get(ctx, e.Request.URL, maxResource)
 	if err != nil {
 		if e.ResourceType == "Document" {
 			return nil, err
 		}
 		return deny, nil
 	}
-	if e.ResourceType == "Document" && res.location == "" {
+	if e.ResourceType == "Document" {
+		p.document, p.loaded, p.painted, p.loader = false, false, false, ""
+		if res.location != "" {
+			return res.response(e.RequestID), nil
+		}
 		kind, _, err := mime.ParseMediaType(res.mime)
 		if err != nil || (kind != "text/html" && kind != "application/xhtml+xml") || len(res.body) == 0 {
 			return nil, errBlocked
