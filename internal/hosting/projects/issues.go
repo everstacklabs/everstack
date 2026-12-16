@@ -10,6 +10,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/issues"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/retention"
+	"github.com/jmoiron/sqlx"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
@@ -102,12 +103,12 @@ func (s *Store) controllerFailure(ctx context.Context, tenant, label, release st
 	s.recordOccurrences(ctx, []occurrence{{Tenant: tenant, Placement: placement, Signature: "Hosting " + resource + " " + kind, LastSeen: time.Now().UTC()}})
 }
 
-func (s *Store) openIssues(ctx context.Context, tenant string, env *Environment, asOf time.Time) *Issues {
+func openIssues(ctx context.Context, q sqlx.QueryerContext, tenant string, env *Environment, asOf time.Time) *Issues {
 	var rows []struct {
 		Signature string
 		Seen      time.Time
 	}
-	err := s.DB.SelectContext(ctx, &rows, `SELECT x.signature,max(x.last_seen) AS seen`+appScope+`
+	err := sqlx.SelectContext(ctx, q, &rows, `SELECT x.signature,max(x.last_seen) AS seen`+appScope+`
  JOIN hosting_issue_occurrences x ON x.tenant_id=h.tenant_id AND x.placement_id=h.placement_id
  WHERE h.tenant_id=$1 AND h.project_id=$2 AND h.environment_id=$3 AND x.last_seen>=h.placed_at
  AND x.last_seen>=$4 AND x.last_seen<=$5 GROUP BY x.signature`, tenant, env.Project.ID, env.ID, asOf.Add(-issues.Retention), asOf)
@@ -118,7 +119,7 @@ func (s *Store) openIssues(ctx context.Context, tenant string, env *Environment,
 	for _, r := range rows {
 		latest[r.Signature] = r.Seen
 	}
-	n, err := issues.CountAttributedOpen(ctx, s.DB, tenant, latest)
+	n, err := issues.CountAttributedOpen(ctx, q, tenant, latest)
 	if err != nil {
 		return nil
 	}

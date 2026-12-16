@@ -56,7 +56,7 @@ func TestHostingOverviewTraffic(t *testing.T) {
 	s, ids, end := overviewFixture(t)
 	ctx := overviewReader(t.Context(), "sandboxes.read")
 	window := Environment{ID: "p", Project: Project{ID: "p"}}
-	traffic := func() *Traffic { return s.traffic(ctx, "one", &window, end) }
+	traffic := func() *Traffic { return environmentTraffic(ctx, s.DB, "one", &window, end) }
 	require.Nil(t, traffic())
 	start := end.Add(-time.Hour)
 	last := end.Add(-time.Minute)
@@ -132,4 +132,43 @@ func TestHostingOverviewTraffic(t *testing.T) {
 	s.expireRequests()
 	require.NoError(t, s.DB.Get(&count, "SELECT count(*) FROM hosting_request_minutes"))
 	require.Zero(t, count)
+}
+
+func TestHostingOverviewSnapshot(t *testing.T) {
+	s, _, _ := overviewFixture(t)
+	reader := overviewReader(t.Context(), "sandboxes.read")
+	tx, err := s.DB.Beginx()
+	require.NoError(t, err)
+	defer tx.Rollback()
+	_, err = tx.Exec("LOCK TABLE hosting_request_minutes,hosting_activity IN ACCESS EXCLUSIVE MODE")
+	require.NoError(t, err)
+	type result struct {
+		env Environment
+		err error
+	}
+	ch := make(chan result, 1)
+	go func() { env, err := s.Environment(reader, "one", "shop", "production"); ch <- result{env, err} }()
+	// Wait until the map has been read and the first panel is blocked.
+	require.Eventually(t, func() bool {
+		var blocked bool
+		err := tx.Get(&blocked, `SELECT EXISTS(SELECT 1 FROM pg_locks
+ WHERE database=(SELECT oid FROM pg_database WHERE datname=current_database())
+ AND relation IN ('hosting_request_minutes'::regclass,'hosting_activity'::regclass)
+ AND NOT granted AND pid<>pg_backend_pid())`)
+		return err == nil && blocked
+	}, time.Second, 10*time.Millisecond)
+	_, err = tx.Exec(`INSERT INTO hosting_request_minutes(tenant_id,placement_id,minute,response_us,failed_requests)
+ SELECT tenant_id,placement_id,date_trunc('minute',now())-interval '2 minutes',ARRAY[111],0
+ FROM hosting_placements WHERE tenant_id='one' AND sandbox_id='site'`)
+	require.NoError(t, err)
+	require.NoError(t, placementActivity(reader, tx, "one", "p", "p", "site", "resource_added"))
+	require.NoError(t, tx.Commit())
+	first := <-ch
+	require.NoError(t, first.err)
+	require.Nil(t, first.env.Traffic)
+	require.Empty(t, first.env.Activity)
+	next, err := s.Environment(reader, "one", "shop", "production")
+	require.NoError(t, err)
+	require.NotNil(t, next.Traffic)
+	require.Len(t, next.Activity, 1)
 }

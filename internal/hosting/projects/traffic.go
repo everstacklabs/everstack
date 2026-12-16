@@ -7,6 +7,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/jmoiron/sqlx"
 )
 
 const requestBatch = 4096
@@ -169,14 +171,14 @@ type Minute struct {
 	FailedRequests *int64    `json:"failed_requests"`
 }
 
-func (s *Store) traffic(ctx context.Context, tenant string, env *Environment, end time.Time) *Traffic {
+func environmentTraffic(ctx context.Context, q sqlx.QueryerContext, tenant string, env *Environment, end time.Time) *Traffic {
 	start := end.Add(-time.Hour)
 	var rows []struct {
 		Minute           time.Time
 		Requests, Failed int64
 		Median           float64
 	}
-	err := s.DB.SelectContext(ctx, &rows, `WITH batches AS MATERIALIZED (
+	err := sqlx.SelectContext(ctx, q, &rows, `WITH batches AS MATERIALIZED (
  SELECT x.minute,x.response_us,x.failed_requests`+appScope+`
  JOIN hosting_request_minutes x ON x.tenant_id=h.tenant_id AND x.placement_id=h.placement_id
  WHERE h.tenant_id=$1 AND h.project_id=$2 AND h.environment_id=$3 AND a.label LIKE 'app-%'

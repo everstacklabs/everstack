@@ -107,9 +107,9 @@ type activityRow struct {
 	Actor string `db:"actor_id"`
 }
 
-func (s *Store) recentActivity(ctx context.Context, tenant, org string, env *Environment, variables bool) []Activity {
+func recentActivity(ctx context.Context, q sqlx.QueryerContext, tenant string, env *Environment, variables bool) []activityRow {
 	var rows []activityRow
-	err := s.DB.SelectContext(ctx, &rows, `SELECT x.id::text,x.occurred_at,x.actor_id,x.action,x.component_id,
+	err := sqlx.SelectContext(ctx, q, &rows, `SELECT x.id::text,x.occurred_at,x.actor_id,x.action,x.component_id,
  x.component_name,x.resource_kind,COALESCE(s.id,'') AS sandbox_id,COALESCE(d.id,'') AS service_id,
  COALESCE(r.id,'') AS release_id,COALESCE(x.variable_name,'') AS variable_name
  FROM hosting_activity x
@@ -124,7 +124,14 @@ func (s *Store) recentActivity(ctx context.Context, tenant, org string, env *Env
    AND ($4 OR x.action<>'variable_changed')
    AND (h.placement_id IS NULL OR (x.occurred_at>=h.placed_at AND (h.service_id IS NOT NULL OR s.id IS NOT NULL)))
  ORDER BY x.occurred_at DESC,x.id DESC LIMIT 5`, tenant, env.Project.ID, env.ID, variables)
-	if err != nil || len(rows) == 0 {
+	if err != nil {
+		return nil
+	}
+	return rows
+}
+
+func (s *Store) nameActors(ctx context.Context, org string, rows []activityRow) []Activity {
+	if len(rows) == 0 {
 		return nil
 	}
 	ids := make([]string, 0, len(rows))
