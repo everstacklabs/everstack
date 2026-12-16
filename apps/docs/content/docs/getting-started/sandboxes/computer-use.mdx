@@ -4,7 +4,9 @@ description: View a running sandbox, pause automated desktop input and hand cont
 icon: Monitor
 ---
 
-Enable **Desktop** when creating a sandbox, or set `computerUse` to `true` on `CreateSandbox`. On supported managed images, opening the desktop starts a local X display, a window manager and a terminal as the sandbox user. No preview port or public viewer is needed.
+For an existing managed Linux sandbox, open **Settings → Desktop** and turn on **Allow desktop access**. Running sandboxes keep their files and processes. Sleeping or archived sandboxes stay offline until you start them. Turning access off revokes desktop control and blocks further Console and Computer Use access. Applications inside the guest keep running.
+
+You can also enable **Desktop** when creating a sandbox, or set `computerUse` to `true` on `CreateSandbox`. On supported managed images, opening the desktop starts a local X display, a window manager and a terminal as the sandbox user. No preview port or public viewer is needed.
 
 ## Open the desktop
 
@@ -19,7 +21,7 @@ The viewer takes periodic screenshots. Viewing alone does not keep a sandbox awa
 
 ## Drive the screen from a client
 
-Use the instance's authenticated Agents service with sandbox read and write permissions. Call `ComputerUseInfo` to see available operations for the running sandbox. Send `ComputerUse` a `sandboxId`, an `op` and the fields for that operation. Check the response before sending the next action.
+Use the instance's authenticated Agents service with sandbox read and write permissions. For an existing managed sandbox, call `UpdateSandboxAccess` with `sandboxId` and `op` set to `desktop/enable` or `desktop/disable`. Call `ComputerUseInfo` to see available operations for the running sandbox. Send `ComputerUse` a `sandboxId`, an `op` and the fields for that operation. Check the response before sending the next action.
 
 | Operation | Use |
 | --- | --- |
@@ -57,4 +59,4 @@ Send `control/renew` or `control/release` with the same `sandboxId` and `control
 
 ## Image support
 
-A sandbox created on an older image may lack the desktop helper. Use a supported image and enable Desktop during creation. Self-hosted images with an existing X display on `:99` can provide direct automation using `xdotool` and ImageMagick or `scrot`. Screen recording requires a compatible custom image with `ffmpeg`. Separate applications such as browsers must be present in the guest to use them.
+A sandbox created on an older image may lack the desktop helper. Save your workspace and restart with a supported image before enabling Desktop. Self-hosted images with an existing X display on `:99` can provide direct automation using `xdotool` and ImageMagick or `scrot`. Screen recording requires a compatible custom image with `ffmpeg`. Separate applications such as browsers must be present in the guest to use them.

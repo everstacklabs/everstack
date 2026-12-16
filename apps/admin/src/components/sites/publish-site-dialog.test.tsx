@@ -10,7 +10,7 @@ vi.mock('@/hooks/auth/use-permissions', () => ({
   usePermissions: () => ({ can: () => true }),
 }))
 vi.mock('@/server/sites', () => ({
-  sitesClient: {},
+  getSitesClient: () => ({}),
 }))
 vi.mock('@/server/site-upload', async (original) => ({
   ...(await original<object>()),
@@ -152,4 +152,13 @@ it('aborts a pending upload without losing the selected folder and permits retry
   await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Upload canceled.'))
   expect(screen.getByText('dist')).toBeTruthy()
   expect((screen.getByRole('button', { name: 'Publish site' }) as HTMLButtonElement).disabled).toBe(false)
+})
+
+it('keeps an unsafe address out of the publish result', async () => {
+  submit.mockResolvedValue({ url: 'javascript:alert(1)', slug: 'demo', version: 2 })
+  choose()
+  fireEvent.click(screen.getByRole('button', { name: 'Publish site' }))
+  expect(await screen.findByText('Site published')).toBeTruthy()
+  expect(screen.queryByRole('link')).toBeNull()
+  expect(document.body.innerHTML).not.toContain('javascript:')
 })

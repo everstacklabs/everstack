@@ -23,6 +23,7 @@ import type {
 } from '@everstack/proto/everstack/agents/v1/agents_pb'
 import { useSession } from '@/hooks/auth/use-auth'
 import { useMemo } from 'react'
+import { getApiBaseUrl } from '@/lib/api-url'
 
 const DEPLOYMENTS_QUERY_KEY = ['agent-deployments']
 const DEPLOYMENT_KEYS_QUERY_KEY = ['deployment-keys']
@@ -49,21 +50,17 @@ export function useAgentDeployments(agentId: string): UseQueryResult<AgentDeploy
     })
 }
 
-/**
- * Set of agent ids that have an *active* deployment for the current tenant.
- * One bulk query (listDeployments with no agentId returns the whole tenant),
- * used to gate A2A/MCP publish controls: an agent is only runnable over those
- * protocols when it has an active deployment (see agentrun.Runner).
- */
-export function useTenantDeployments() {
+// Keep the gateway's default bound explicit. Only a returned active record
+// confirms a deployment. Other agents keep their ordinary lifecycle label.
+export function useTenantDeployments(enabled = true) {
     const orgId = useOrganizationId()
     return useQuery({
-        queryKey: [...DEPLOYMENTS_QUERY_KEY, 'tenant-active', orgId],
-        queryFn: async () => {
-            const response = await listDeployments({ tenantId: orgId, agentId: '' })
+        queryKey: [...DEPLOYMENTS_QUERY_KEY, 'tenant-active', orgId, getApiBaseUrl()],
+        queryFn: async ({ signal }) => {
+            const response = await listDeployments({ tenantId: orgId, agentId: '', limit: 50 }, signal)
             return response.deployments ?? []
         },
-        enabled: !!orgId,
+        enabled: enabled && !!orgId,
         refetchOnWindowFocus: false,
         staleTime: 30_000,
     })

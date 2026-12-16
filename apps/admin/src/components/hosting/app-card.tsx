@@ -1,0 +1,120 @@
+import { useState, type ReactNode } from 'react'
+import { CirclePause, Cog, GitBranch, Hammer, MonitorOff, TriangleAlert } from 'lucide-react'
+import { timeAgo } from '@/components/deployments/sandbox/sandbox-model'
+import { getApiBaseUrl } from '@/lib/api-url'
+import { gatewayImageAddress } from '@/lib/hosting-address'
+import { replayBlock } from '@/lib/replay-privacy'
+import { cn } from '@/lib/utils'
+import { AgentMark } from './brand-mark'
+import { frameworkFor, FrameworkLogo } from './framework-logo'
+import type { AppDatabase } from '@/server/app-services'
+import type { AgentNode } from './inventory'
+import type { AppNode } from './map-model'
+import { ResourceLink } from './resource-link'
+import { WorkerOutput } from './worker-output'
+import './app-card.css'
+
+function StatusCover({ app }: { app: AppNode }) {
+  const building = app.status === 'Building'
+  const paused = ['Stopped', 'Sleeping', 'Archived'].includes(app.status)
+  const Icon = app.attention ? TriangleAlert : building ? Hammer : paused ? CirclePause : MonitorOff
+  const label = app.attention || (building ? 'Building release' : paused ? `Sandbox ${app.status.toLowerCase()}` : app.status)
+  return (
+    <div className="grid h-full place-content-center justify-items-center gap-2 text-brand-main-300">
+      <Icon className="size-6" strokeWidth={1.5} />
+      {label}
+    </div>
+  )
+}
+
+function ReleaseCover({ app }: { app: AppNode }) {
+  const [failedImage, setFailedImage] = useState<string>()
+  const image = gatewayImageAddress(app.previewImage, getApiBaseUrl())
+  if (image && image !== failedImage) {
+    return (
+      <img {...replayBlock} src={image} alt="" loading="lazy" referrerPolicy="no-referrer"
+        className="absolute inset-0 size-full object-cover object-top" onError={() => setFailedImage(image)} />
+    )
+  }
+  const release = app.release
+  const byline = [release?.author, timeAgo(release?.when)].filter(Boolean).join(', ')
+  return (
+    <div className="hosting-release">
+      <span className="line-clamp-2 text-sm font-medium text-brand-main-50">
+        {release?.title || release?.source || 'HTTP app'}
+      </span>
+      {release?.ref && (
+        <span className="flex min-w-0 items-center gap-1.5">
+          <GitBranch className="size-3.5 shrink-0" /><span className="truncate font-mono">{release.ref}</span>
+        </span>
+      )}
+      {byline && <span className="truncate text-brand-main-400">{byline}</span>}
+    </div>
+  )
+}
+
+function Caption({ item, detail, children }: { item: AppNode | AgentNode; detail: string; children: ReactNode }) {
+  const live = item.status === 'Live' || item.status === 'Running'
+  return (
+    <div className="flex min-w-0 items-center gap-[11px] px-3.5 py-3 text-brand-main-50">
+      {children}
+      <div className="grid min-w-0 flex-1">
+        <span className="truncate text-sm leading-[19px] font-medium">{item.name}</span>
+        <span className="flex min-w-0 gap-2 text-xs leading-[17px] text-brand-main-400">
+          <span className="truncate">{detail}</span>
+          {'databases' in item && item.databases.length > 0 && (
+            <span className="truncate min-[861px]:sr-only">Uses {item.databases.map((db) => db.name).join(', ')}</span>
+          )}
+        </span>
+      </div>
+      <span className={cn('flex items-center gap-1.5 text-xs leading-5 whitespace-nowrap text-brand-main-200',
+        item.attention && !live && 'text-danger')}>
+        <span aria-hidden className={cn('size-[7px] rounded-full', live ? 'bg-[var(--hosting-live)]' :
+          item.status === 'Building' ? 'bg-[var(--es-warn)]' : 'bg-current')} />
+        {item.status}
+      </span>
+    </div>
+  )
+}
+
+export function AppCard({ app, connect }: { app: AppNode; connect?: AppDatabase }) {
+  const framework = frameworkFor(app.framework)
+  const active = app.status === 'Live' || app.status === 'Running'
+  return (
+    <ResourceLink resource={connect ? { kind: 'connect', id: app.id, database: connect.id }
+      : { kind: app.worker ? 'sandbox' : 'app', id: app.id }} className="hosting-card">
+      <div className="hosting-cover relative aspect-[1.7]">
+        {!active ? <StatusCover app={app} /> : app.worker
+          ? <WorkerOutput id={app.id} /> : <ReleaseCover app={app} />}
+        {connect && (
+          <span className="hosting-connect">
+            <span className="max-w-full truncate rounded-lg bg-brand-main-50 px-3.5 text-sm leading-8 font-medium text-brand-main-950">
+              Use {connect.name} here
+            </span>
+          </span>
+        )}
+      </div>
+      <Caption item={app} detail={app.worker ? 'Worker' : app.host || framework?.name || 'HTTP app'}>
+        {framework
+          ? <FrameworkLogo framework={framework} className="size-6 shrink-0" />
+          : app.worker ? <Cog aria-hidden className="size-6 shrink-0" />
+            : <span aria-hidden className="grid size-6 shrink-0 place-items-center rounded-md bg-[var(--es-press)] text-sm font-medium">{app.name.slice(0, 1).toUpperCase()}</span>}
+      </Caption>
+    </ResourceLink>
+  )
+}
+
+export function AgentCard({ agent }: { agent: AgentNode }) {
+  return (
+    <ResourceLink resource={{ kind: 'agent', id: agent.id }} className="hosting-card">
+      <div className="hosting-cover aspect-[1.7]">
+        <div className="hosting-release">
+          {agent.description && <span className="line-clamp-2 text-brand-main-50">{agent.description}</span>}
+          {agent.model && <span className="truncate font-mono text-brand-main-400">{agent.model}</span>}
+          {!agent.description && !agent.model && <span>{agent.status}</span>}
+        </div>
+      </div>
+      <Caption item={agent} detail="Agent"><AgentMark model={agent.model} /></Caption>
+    </ResourceLink>
+  )
+}

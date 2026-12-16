@@ -18,11 +18,13 @@ function releaseBody() {
   document.body.style.userSelect = ''
 }
 
-export function SidebarResizer({ collapsed, onCollapsedChange }: {
+export function SidebarResizer({ collapsed, onCollapsedChange, displayedWidth }: {
   collapsed: boolean
+  displayedWidth?: number
   onCollapsedChange: (collapsed: boolean) => void
 }) {
-  const width = useSidebarStore((s) => s.width)
+  const storedWidth = useSidebarStore((s) => s.width)
+  const width = displayedWidth ?? storedWidth
   const setWidth = useSidebarStore((s) => s.setWidth)
   const drag = useRef<{ aside: HTMLElement; id: number; x: number; startWidth: number; startedCollapsed: boolean } | null>(null)
 

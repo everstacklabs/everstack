@@ -9,6 +9,7 @@ vi.mock('@iconify/react', () => ({ Icon: () => null }))
 vi.mock('@/lib/api-url', () => ({ getApiBaseUrl: () => '' }))
 vi.mock('@tanstack/react-router', async (actual) => ({
   ...await actual<typeof import('@tanstack/react-router')>(),
+  useLocation: () => window.location.hash.slice(1),
   Link: ({ children, params, to }: { children: string; params: { sandboxId: string }; to: string }) =>
     <a href={to.replace('$sandboxId', params.sandboxId)}>{children}</a>,
 }))
@@ -146,4 +147,21 @@ it('reports regional exhaustion when another instance takes the last disk during
   await screen.findByText(/region has no free database slots/)
   expect(catalog.services).toHaveLength(0)
   expect(screen.queryByText(/awaiting deletion/)).toBeNull()
+})
+
+it('scrolls to the database selected on the map after the catalog arrives', async () => {
+  const previous = HTMLElement.prototype.scrollIntoView
+  const scroll = vi.fn()
+  HTMLElement.prototype.scrollIntoView = scroll
+  window.location.hash = '#database-second'
+  try {
+    open({ services: [service, { ...service, id: 'second', name: 'inventory' }] })
+    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1))
+    expect(scroll.mock.contexts[0]).toBe(document.getElementById('database-second'))
+    expect(document.getElementById('database-second')?.getAttribute('aria-current')).toBe('location')
+    expect(document.getElementById('database-first')?.hasAttribute('aria-current')).toBe(false)
+  } finally {
+    window.location.hash = ''
+    HTMLElement.prototype.scrollIntoView = previous
+  }
 })

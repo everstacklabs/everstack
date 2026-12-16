@@ -14,6 +14,7 @@ import { ui } from '@everstack/ui'
 import { Iconify } from '@everstack/ui/icons'
 import { BranchPicker, RepositoryPicker } from '@/components/github/repository-field'
 import type { SandboxMachineProfile } from '@/lib/sandbox-pricing'
+import { replayBlock } from '@/lib/replay-privacy'
 import { cn } from '@/lib/utils'
 import type {
   SandboxCodingAgent,
@@ -791,7 +792,7 @@ export function TailnetBody({
   onDone,
 }: BodyProps & { onDone: () => void }) {
   return (
-    <div className="flex flex-col gap-2 p-2">
+    <div {...replayBlock} className="flex flex-col gap-2 p-2">
       <Input
         aria-label="Tailscale auth key"
         type="password"
@@ -807,9 +808,9 @@ export function TailnetBody({
         className={cn(FIELD, 'font-mono')}
       />
       <Hint>
-        Joins the sandbox to your tailnet when it starts. The key is sent on
-        Start and is never shown in the line above, which reads it from
-        TAILSCALE_AUTH_KEY instead.
+        <a className="underline" href="https://login.tailscale.com/admin/settings/keys" target="_blank" rel="noreferrer">Create a Tailscale auth key</a> for a paid sandbox with internet access.
+        Use a scoped, reusable ephemeral key to join on every start. Everstack Cloud stores it encrypted.
+        For a single run, join from Settings instead. Enable Tailscale SSH there to get the connection command.
       </Hint>
       {form.tailscaleAuthKey && (
         <button

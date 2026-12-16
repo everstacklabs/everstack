@@ -1,6 +1,5 @@
-import { createServerTransport } from '@/server'
+import { instanceTransport } from './instance-transport'
 import { createClientFor, create } from '@everstack/client'
-import { getApiBaseUrl } from '@/lib/api-url'
 import { OrganizationService } from '@everstack/proto/everstack/org/v1/org_service_pb'
 import {
   ListOrganizationsRequestSchema,
@@ -25,21 +24,7 @@ import type {
   ListAvailableWorkspaceMembersResponse,
 } from '@everstack/proto/everstack/org/v1/org_pb'
 
-const env = (
-  (typeof import.meta !== 'undefined'
-    ? (import.meta as unknown as { env?: Record<string, string | undefined> }).env
-    : undefined) ?? {}
-) as Record<string, string | undefined>
-
-const baseUrl = getApiBaseUrl()
-const connectBase = (env.VITE_CONNECT_BASE_PATH as string | undefined) ?? ''
-
-const transport = createServerTransport(undefined, {
-  baseUrl: `${baseUrl}${connectBase}`,
-  interceptors: [],
-})
-
-const organizationClient = createClientFor(OrganizationService)(transport)
+const organizationClient = createClientFor(OrganizationService)(instanceTransport())
 
 export async function listOrganizations(): Promise<ListOrganizationsResponse> {
   const req = create(ListOrganizationsRequestSchema, {})
@@ -62,9 +47,9 @@ export async function updateOrganization(params: {
 
 // ========== Workspace Operations ==========
 
-export async function listWorkspaces(organizationId: string): Promise<ListWorkspacesResponse> {
+export async function listWorkspaces(organizationId: string, signal?: AbortSignal): Promise<ListWorkspacesResponse> {
   const req = create(ListWorkspacesRequestSchema, { organizationId })
-  return organizationClient.listWorkspaces(req)
+  return createClientFor(OrganizationService)(instanceTransport()).listWorkspaces(req, { signal })
 }
 
 export async function updateWorkspace(params: {
