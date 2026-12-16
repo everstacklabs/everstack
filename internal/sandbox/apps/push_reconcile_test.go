@@ -162,7 +162,13 @@ func TestPGPushElectedSweep(t *testing.T) {
 	require.Equal(t, 1, f.count(t, `SELECT count(*) FROM hosting_push_sources WHERE tenant_id=$1
  AND next_check_at-last_check_at BETWEEN interval '59 seconds' AND interval '61 seconds'`))
 	require.Len(t, f.remote.requests, before+2)
-	// Both supervisors must relinquish the advisory lock on shutdown.
+	// Cancellation during history pruning can close the leader's connection.
+	// Wait for PostgreSQL to finish releasing its session lock. This statement
+	// releases its own lock at commit, so the next replica must win normally.
+	handoff, stop := context.WithTimeout(t.Context(), 2*time.Second)
+	defer stop()
+	_, err = f.DB.ExecContext(handoff, "SELECT pg_advisory_xact_lock(hashtext($1))", pushLeaderLock)
+	require.NoError(t, err)
 	lead := f.keepLead(t.Context(), nil, pushLeaderLock)
 	require.NotNil(t, lead)
 	defer releaseLead(lead, pushLeaderLock)
