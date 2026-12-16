@@ -1,4 +1,6 @@
 import type { AppDatabase } from '@/server/app-services'
+import type { SandboxInstance } from '@/server/sandbox'
+import { imageWords, sandboxSpec, specWords } from '@/components/deployments/sandbox/sandbox-model'
 import type { Component, Environment, Inventory, Placement, Resource } from '@/server/hosting-projects'
 import { publicAddress } from '@/lib/hosting-address'
 import { buildMap, type AppNode } from './map-model'
@@ -64,7 +66,17 @@ function appNode(item: Component, id: string, databases: AppDatabase[]): AppNode
   }
 }
 
-export function projectMap(environment: Environment) {
+export function machineMark(machine: SandboxInstance) {
+  return {
+    framework: machine.labels?.framework,
+    ubuntu: /^ubuntu(?: |$)/i.test(imageWords(machine.image).name),
+    spec: specWords(sandboxSpec(machine)),
+  }
+}
+
+export type MachineMarks = ReadonlyMap<string, ReturnType<typeof machineMark>>
+
+export function projectMap(environment: Environment, marks?: MachineMarks) {
   const { components, links } = environment
   const placed = components.filter(componentResource)
   const byId = new Map(placed.map((item) => [item.id, item]))
@@ -77,9 +89,10 @@ export function projectMap(environment: Environment) {
     return [{ id: service_id, name, kind, status: database_status, linked_apps }]
   })
   const apps = placed.flatMap((item) => item.sandbox_id && (item.kind === 'app' || item.kind === 'worker')
-    ? [appNode(item, item.sandbox_id, databases)] : []).sort((a, b) => Number(a.worker) - Number(b.worker))
+    ? [{ ...appNode(item, item.sandbox_id, databases), framework: marks?.get(item.sandbox_id)?.framework }] : []
+  ).sort((a, b) => Number(a.worker) - Number(b.worker))
   const sandboxes = placed.flatMap((item) => item.sandbox_id && item.kind === 'sandbox'
-    ? [{ id: item.sandbox_id, name: item.name }] : [])
+    ? [{ id: item.sandbox_id, name: item.name, mark: marks?.get(item.sandbox_id) }] : [])
   const missing = components.filter((item) => !componentResource(item))
   const outside = links.flatMap((link) => {
     const item = byId.get(link.component_id)

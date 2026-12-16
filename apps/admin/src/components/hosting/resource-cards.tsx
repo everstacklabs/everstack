@@ -25,15 +25,16 @@ function Caption({ name, detail, warn }: { name: string; detail: string; warn?: 
   )
 }
 
-export function DatabaseCard({ database, apps, connect }: {
+export function DatabaseCard({ database, apps, connect, scoped }: {
   database: AppDatabase
   apps: AppNode[]
   connect?: (id: string, trigger: HTMLButtonElement) => void
+  scoped?: boolean
 }) {
   const { id, name, kind, status, linked_apps } = database
   const count = new Set(linked_apps).size
   const user = count === 1 && apps.find((app) => app.id === linked_apps[0])
-  const usage = !count ? 'unused' : `used by ${user ? user.name : count === 1 ? '1 app' : count + ' apps'}`
+  const usage = !count ? scoped ? 'no links shown' : 'unused' : `used by ${user ? user.name : count === 1 ? '1 app' : count + ' apps'}`
   const engine = kind === 'postgres' ? 'Postgres' : 'Redis'
   const detail = `${engine}, ${status === 'ready' ? usage : databaseStatusText[status]}`
   return (
@@ -70,11 +71,17 @@ export function SandboxCard({ read }: { read: AppRead }) {
   }
   const spec = specWords(sandboxSpec(sandbox))
   const detail = ['Sandbox', phase === 'started' ? '' : phaseLabel(phase), spec].filter(Boolean).join(', ')
+  return <SandboxTile id={sandbox.id} name={name} detail={detail} warn={phase === 'error'}
+    isUbuntu={/^ubuntu(?: |$)/i.test(imageWords(sandbox.image).name)} />
+}
+
+export function SandboxTile({ id, name, detail, warn, isUbuntu }: {
+  id: string; name: string; detail: string; warn?: boolean; isUbuntu?: boolean
+}) {
   return (
-    <ResourceLink resource={resource} className={node}>
-      {/^ubuntu(?: |$)/i.test(imageWords(sandbox.image).name)
-        ? <img alt="" src={ubuntu} className={icon} /> : <Box aria-hidden className={icon} />}
-      <Caption name={name} detail={detail} warn={phase === 'error'} />
+    <ResourceLink resource={{ id, kind: 'sandbox' }} className={node}>
+      {isUbuntu ? <img alt="" src={ubuntu} className={icon} /> : <Box aria-hidden className={icon} />}
+      <Caption name={name} detail={detail} warn={warn} />
     </ResourceLink>
   )
 }

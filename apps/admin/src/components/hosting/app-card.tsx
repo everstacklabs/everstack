@@ -98,6 +98,10 @@ function ReleaseImage({ url, org, icon = false, children }: {
 }
 
 function ReleaseCover({ app }: { app: AppNode }) {
+  const framework = frameworkFor(app.framework)
+  if (app.imageRelease && framework) {
+    return <div className="grid h-full place-content-center"><FrameworkLogo framework={framework} className="size-10" /></div>
+  }
   const release = app.release
   const byline = [release?.author, timeAgo(release?.when)].filter(Boolean).join(', ')
   return (

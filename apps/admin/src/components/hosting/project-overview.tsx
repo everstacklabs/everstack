@@ -19,7 +19,7 @@ import { ResourceMark } from './project-list'
 import { kinds, projectMap, type ProjectMap } from './project-model'
 import { projectInfo } from './project-navigation'
 import { ResourceLink } from './resource-link'
-import { productionQuery, useProjectCapabilities } from './use-projects'
+import { productionQuery, useMachineMarks, useProjectCapabilities } from './use-projects'
 
 const { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger, DropdownMenuItem } = ui
 
@@ -29,21 +29,6 @@ function ProjectActions({ caps, environment }: { caps: ProjectCapabilities; envi
   const canRemove = caps.place && environment.components.length > 0
   return (
     <>
-      {caps.place && (
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <button className="hosting-control" type="button"><Plus aria-hidden size={15} />Add</button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" sideOffset={6} className="project-menu"
-            onCloseAutoFocus={(event) => { if (kind) event.preventDefault() }}>
-            {(Object.keys(kinds) as Resource['kind'][]).map((key) => (
-              <DropdownMenuItem key={key} onSelect={() => setKind(key)}>
-                <ResourceMark kind={key} className="size-[18px]" />{kinds[key]}
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      )}
       {(caps.write || caps.remove) && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -56,6 +41,21 @@ function ProjectActions({ caps, environment }: { caps: ProjectCapabilities; envi
             {caps.remove && <DropdownMenuItem variant="destructive" onSelect={() => setEdit('Delete project')}>
               <Trash2 aria-hidden />Delete project
             </DropdownMenuItem>}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+      {caps.place && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button className="hosting-control" type="button"><Plus aria-hidden size={15} />Add</button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" sideOffset={6} className="project-menu"
+            onCloseAutoFocus={(event) => { if (kind) event.preventDefault() }}>
+            {(Object.keys(kinds) as Resource['kind'][]).map((key) => (
+              <DropdownMenuItem key={key} onSelect={() => setKind(key)}>
+                <ResourceMark kind={key} className="size-[18px]" />{kinds[key]}
+              </DropdownMenuItem>
+            ))}
           </DropdownMenuContent>
         </DropdownMenu>
       )}
@@ -84,17 +84,17 @@ function ProjectSummary({ map, sandboxes }: ProjectMap) {
 
 function ProjectOverview({ environment, caps }: { environment: Environment; caps: ProjectCapabilities }) {
   const key = useHostingKey()
-  const model = projectMap(environment)
+  const model = projectMap(environment, useMachineMarks())
   const { map, sandboxes, missing, outside } = model
   const { project, truncated } = environment
   const main = mainApp(map.apps)
   usePublishHosting(projectInfo(environment, model, caps, JSON.stringify(key)))
   return (
-    <div className="hosting-page" {...replayMask}>
+    <div className="hosting-page project-overview" {...replayMask}>
       <header className="hosting-heading">
         <div className="min-w-0 flex-1">
           <h1 className="truncate text-xl leading-[26px] font-semibold tracking-[-0.012em] text-brand-main-50">{project.name}</h1>
-          <p className="truncate text-xs leading-[17px] text-[var(--hosting-meta)]">/hosting/{project.slug}/production</p>
+          <p className="mt-px truncate text-xs leading-[17px] text-[var(--hosting-meta)]">/hosting/{project.slug}/production</p>
         </div>
         <ProjectActions environment={environment} caps={caps} />
         {main && <ResourceLink className="hosting-control" resource={{ kind: 'app', id: main.id }}>

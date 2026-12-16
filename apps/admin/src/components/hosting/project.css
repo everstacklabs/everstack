@@ -73,6 +73,10 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 .project-grid .hd-state { font-size: 12px; line-height: 17px; }
+html[data-theme="light"] .projects-heading .hosting-control {
+  color: var(--color-brand-main-950);
+  background-color: var(--color-brand-main-50);
+}
 .project-unplaced { margin-top: 30px; }
 .project-unplaced[open] summary svg { transform: rotate(90deg); }
 .project-unplaced summary::-webkit-details-marker { display: none; }
@@ -80,4 +84,9 @@
 
 @media (max-width: 860px) {
   .project-grid { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .project-overview .hosting-summary { grid-auto-rows: minmax(86px, auto); }
+}
+
+@media (max-width: 480px) {
+  .projects-heading { flex-direction: column; align-items: flex-start; }
 }

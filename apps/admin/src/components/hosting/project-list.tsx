@@ -17,11 +17,11 @@ import { AppSkeleton } from './hosting-skeleton'
 import { mainApp } from './map-facts'
 import type { AppNode } from './map-model'
 import { PlaceResources } from './place-resources'
-import { isDatabase, kinds, projectMap } from './project-model'
+import { isDatabase, kinds, projectMap, type MachineMarks } from './project-model'
 import { emptyHosting } from './project-navigation'
 import { excerpt } from './release-summary'
 import { ResourceLink } from './resource-link'
-import { productionQuery, useProjects, useUnplaced } from './use-projects'
+import { productionQuery, useMachineMarks, useProjects, useUnplaced } from './use-projects'
 
 export function ResourceMark({ kind, className }: { kind: Resource['kind']; className: string }) {
   if (kind === 'postgres' || kind === 'redis') return <DatabaseLogo kind={kind} className={className} />
@@ -29,9 +29,9 @@ export function ResourceMark({ kind, className }: { kind: Resource['kind']; clas
   return <Icon aria-hidden className={className} />
 }
 
-function projectCover(environment?: Environment) {
+function projectCover(environment?: Environment, marks?: MachineMarks) {
   if (!environment) return {}
-  const { map, missing, sandboxes, outside } = projectMap(environment)
+  const { map, missing, sandboxes, outside } = projectMap(environment, marks)
   const app = mainApp(map.apps) ?? map.apps.find((item) => item.status === 'Live') ?? map.apps.at(0)
   const database = map.databases.at(0)
   const status = missing.length || outside.length || map.apps.some((item) => item.attention) ||
@@ -79,7 +79,6 @@ function ProjectCard({ project, cover, failed }: { project: Project; cover: Cove
   const logos = [
     ...others.map((item) => <AppMark key={'app/' + item.id} app={item} className="size-[17px]" />),
     ...services.map((kind) => <DatabaseLogo key={kind} kind={kind} className="size-[17px]" />),
-    ...(sandboxes?.length && (app || database) ? [<Box key="box" aria-hidden size={17} />] : []),
   ]
   return (
     <Link className="hosting-card" to="/hosting/$project/production" params={{ project: project.slug }}>
@@ -159,7 +158,8 @@ export function ProjectList({ caps, page, onPage }: {
   // The project index returns names only. Limit environment and cover reads to one page.
   const visible = projects.slice(page * pageSize, (page + 1) * pageSize)
   const results = useQueries({ queries: visible.map((item) => productionQuery(key, item.slug)) })
-  const covers = new Map(visible.map((item, i) => [item.id, projectCover(results[i].data)]))
+  const marks = useMachineMarks(visible.length > 0)
+  const covers = new Map(visible.map((item, i) => [item.id, projectCover(results[i].data, marks)]))
   usePublishHosting({
     ...emptyHosting,
     projects: projects.map(({ id, name, slug }) => ({
@@ -168,7 +168,7 @@ export function ProjectList({ caps, page, onPage }: {
   })
   return (
     <div className="hosting-page" {...replayMask}>
-      <header className="hosting-heading min-h-[34px]">
+      <header className="hosting-heading projects-heading min-h-[34px]">
         <h1 className="flex-1 text-xl leading-[26px] font-semibold tracking-[-0.012em] text-brand-main-50">Projects</h1>
         {caps.write && <button type="button" className="hosting-control" onClick={() => setCreate({})}>
           <Plus aria-hidden size={15} />New project

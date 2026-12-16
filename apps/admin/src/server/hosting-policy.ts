@@ -36,8 +36,8 @@ export async function projectCapabilities(signal: AbortSignal) {
 
 export type ProjectCapabilities = Awaited<ReturnType<typeof projectCapabilities>>
 
-export async function hostingPolicy(signal: AbortSignal): Promise<HostingPolicy> {
-  const caps = await projectCapabilities(signal)
+export async function hostingPolicy(signal: AbortSignal, known?: ProjectCapabilities): Promise<HostingPolicy> {
+  const caps = known ?? await projectCapabilities(signal)
   if (!caps.enabled) return { edit: 'all', remove: true }
   const edit = new Set<string>()
   const remove = caps.remove

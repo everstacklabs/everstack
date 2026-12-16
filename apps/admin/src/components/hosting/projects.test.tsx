@@ -77,6 +77,9 @@ function setup(node: ReactNode, options: {
     calls.push({ path: p, signal: init.signal! })
     if (p === '/v1/hosting/capabilities') return options.capabilities?.() ?? json(caps)
     if (p === '/v1/hosting/unplaced') return json(inventory)
+    if (p.endsWith('ListSandboxInstances')) return json({ instances: [
+      { id: 'box', labels: { framework: 'python', note: 'private' }, image: 'ubuntu:24.04' },
+    ] })
     if (init.method !== 'GET') {
       bodies.push({ path: p, method: init.method!, body: JSON.parse(String(init.body)) })
       const response = options.responses?.shift()
@@ -131,13 +134,16 @@ it.each([() => json({}, 503), () => json({ enabled: 'yes', can_write: true })])(
 })
 
 it('includes the scoped projects and unplaced entry for a reader, with no write actions', async () => {
-  const { client } = setup(<Landing />, { capabilities: () => json({ enabled: true }) })
+  const { client, calls } = setup(<Landing />, { capabilities: () => json({ enabled: true }) })
   expect((await screen.findByRole('link', { name: /Shop/ })).getAttribute('href')).toBe('/hosting/shop-2/production')
   expect(screen.getByText('Not in a project')).toBeTruthy()
   expect(screen.queryByText('New project')).toBeNull()
   const keys = client.getQueryCache().getAll().map((q) => q.queryKey).filter(([prefix]) => String(prefix).startsWith('hosting-'))
   expect(keys.length).toBeGreaterThanOrEqual(4)
   expect(keys.every((key) => key.slice(1, 4).join('/') === [session.base, session.org, session.user].join('/'))).toBe(true)
+  expect(calls.filter((call) => call.path.endsWith('ListSandboxInstances'))).toHaveLength(1)
+  const marks = client.getQueryData<Map<string, object>>(['hosting-marks', session.base, session.org, session.user])
+  expect(marks?.get('box')).toEqual({ framework: 'python', ubuntu: true, spec: '' })
 })
 
 it('renders a single environment, shows partial and external links and never opens a replacement', async () => {
@@ -185,7 +191,7 @@ it('creates once with an editable selection and resumes a partial result at the 
   await screen.findByText(/machine is busy/)
   expect(screen.getByText('/hosting/shop-2/production')).toBeTruthy()
   expect(screen.getByText(/Added Web/)).toBeTruthy()
-  expect(screen.getByText(/Still to add: Jobs/)).toBeTruthy()
+  expect(screen.getByText(/Still waiting to add Jobs/)).toBeTruthy()
   expect(bodies).toHaveLength(3)
   click('Retry')
   await waitFor(() => expect(session.navigate).toHaveBeenCalledWith({ to: '/hosting/$project/production', params: { project: 'shop-2' } }))

@@ -70,7 +70,9 @@ export function EditProject({ environment, action, onClose }: {
   environment: Environment; action: Edit; onClose: () => void
 }) {
   const navigate = useNavigate()
-  const { project, components } = environment
+  // Confirm against the revision shown when the dialog opened, even if
+  // a background refetch has since updated the page.
+  const [{ project, components }] = useState(environment)
   const rename = action === 'Rename project'
   const remove = action === 'Remove resource'
   const [text, setText] = useState(rename ? project.name : '')
@@ -91,7 +93,7 @@ export function EditProject({ environment, action, onClose }: {
       else if (remove) await removeResource(project, component, signal)
       else await deleteProject(project, signal)
       if (signal.aborted) return
-      change.refresh(project.slug)
+      change.refresh(rename || remove ? project.slug : undefined)
       onClose()
       if (!rename && !remove) void navigate({ to: '/hosting' })
       else if (updated && updated.slug !== project.slug) {

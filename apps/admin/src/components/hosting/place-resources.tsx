@@ -76,6 +76,7 @@ type Props = { onClose: () => void } & (
 export function PlaceResources({ environment, kind, canPlace, repository: initial, onClose }: Props) {
   const navigate = useNavigate()
   const change = useProjectChange()
+  const [snapshot] = useState(environment)
   const inventory = useUnplaced(!!environment || canPlace === true)
   const [name, setName] = useState(initial?.split('/').pop() ?? '')
   const [repository, setRepository] = useState(initial)
@@ -94,16 +95,16 @@ export function PlaceResources({ environment, kind, canPlace, repository: initia
   const current = batch?.remaining[0]
   const reload = !!batch && ['changed', 'missing', 'unknown'].includes(error?.reason ?? '')
   const close = () => {
-    if (batch) change.refresh(batch.project.slug)
+    if (batch || error?.reason === 'unknown') change.refresh(batch?.project.slug)
     onClose()
   }
 
   function submit() {
     void change.run(async (signal) => {
-      const project = batch?.project ?? environment?.project ?? await createProject(name.trim(), signal)
+      const project = batch?.project ?? snapshot?.project ?? await createProject(name.trim(), signal)
       if (signal.aborted) return
       let progress = batch ?? {
-        project, taken: new Set(environment?.components.map((item) => item.slug)), added: [], remaining: selected,
+        project, taken: new Set(snapshot?.components.map((item) => item.slug)), added: [], remaining: selected,
       }
       if (reload) {
         const latest = await readProduction(project.slug, signal)
@@ -149,7 +150,7 @@ export function PlaceResources({ environment, kind, canPlace, repository: initia
       : environment ? choice ? 'Add to production' : undefined : 'Create project'
   return (
     <ProjectForm title={environment ? 'Add ' + kinds[kind] : batch ? 'Project created' : 'New project'}
-      description={environment ? 'Choose an existing resource for ' + environment.project.name + '.'
+      description={snapshot ? 'Choose an existing resource for ' + snapshot.project.name + '.'
         : batch ? '/hosting/' + batch.project.slug + '/production' : 'Every project starts with Production.'}
       busy={busy} error={error} onClose={close} onSubmit={submit} submit={failedCreate ? undefined : button}
       disabled={batch ? customName !== undefined && !validName(customName) : !environment && !validName(name)}>
@@ -174,15 +175,16 @@ export function PlaceResources({ environment, kind, canPlace, repository: initia
         <div role="status" className="grid gap-1">
           {!!batch.added.length && <span className="flex gap-1.5"><Check aria-hidden size={16} className="shrink-0" />
             Added {batch.added.map((item) => item.name).join(', ')}.</span>}
-          {current && <span>{busy ? 'Adding ' : 'Still to add: '}{batch.remaining.map((item) => item.name).join(', ')}</span>}
+          {current && <span>{busy ? 'Adding ' : 'Still waiting to add '}{batch.remaining.map((item) => item.name).join(', ')}.</span>}
         </div>
       )}
       {current && !error?.review && (error?.reason === 'conflict' || customName !== undefined) && (
         <ProjectName name={customName ?? current.name} onName={setCustomName} label="Name in this project" />
       )}
       {(batch ? !!current : !!selected.length) && (
-        <p className="text-brand-main-200">This adds {batch ? current?.name : selected.length === 1 ? selected[0].name : 'the selected apps'} to Production.
-          {' '}Afterwards, only owners and admins can deploy to them or open a shell on them.</p>
+        <p className="text-brand-main-200">{!batch && selected.length > 1
+          ? 'This adds the selected apps to Production. Afterwards, only owners and admins can deploy to them or open a shell on them.'
+          : <>This adds {current?.name ?? selected[0]?.name} to Production. Afterwards, only owners and admins can deploy to it or open a shell on it.</>}</p>
       )}
       {error?.review && <ReviewList review={error.review} changed={confirmed} />}
     </ProjectForm>

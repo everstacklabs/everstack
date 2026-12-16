@@ -5,6 +5,7 @@ import { useDatabasesEnabled } from '@/components/deployments/sandbox/deployment
 import { useMyAccess, type MyAccess } from '@/hooks/auth/use-my-access'
 import { usePermissions, type OrgPermissions } from '@/hooks/auth/use-permissions'
 import { useHostingCapabilities } from '@/hooks/sites/use-sites'
+import { useProjectCapabilities } from './use-projects'
 
 export function hostingAccess(access: MyAccess | undefined, can: OrgPermissions['can']) {
   const allowed = (permission: string) =>
@@ -33,17 +34,18 @@ export function useHostingAccess(watch = false) {
   const databases = useDatabasesEnabled(access.sandboxes, { watch })
   const sites = useHostingCapabilities(access.sites)
   const key = useHostingKey()
+  const caps = useProjectCapabilities(access.deploy)
   const policy = useQuery({
-    queryKey: ['hosting-policy', ...key],
-    queryFn: ({ signal }) => hostingPolicy(signal),
-    enabled: access.deploy,
+    queryKey: ['hosting-policy', ...key, caps.data],
+    queryFn: ({ signal }) => hostingPolicy(signal, caps.data),
+    enabled: access.deploy && caps.isSuccess,
     retry: false,
     gcTime: 0,
     refetchInterval: 30_000,
   })
-  const grants = access.deploy && policy.isSuccess ? policy.data : undefined
+  const grants = access.deploy && caps.isSuccess && policy.isSuccess ? policy.data : undefined
   return {
-    query, access, databases, sites, policy,
+    query, access, databases, sites, policy: caps.isSuccess ? policy : caps,
     editApp: (id: string) => allows(grants, 'machine', id),
     editDatabase: (id: string) => allows(grants, 'database', id),
     remove: access.remove && grants?.remove === true,

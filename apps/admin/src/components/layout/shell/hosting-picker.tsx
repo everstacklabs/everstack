@@ -24,11 +24,11 @@ export function HostingPicker({ picker, choices, children, className, active }: 
       </DropdownMenuTrigger>
       <DropdownMenuContent side="bottom" align="start" sideOffset={4} className="min-w-52 max-w-72 p-1">
         <DropdownMenuLabel className="text-xs font-normal text-brand-main-400">
-          {picker === 'stores' ? 'Choose a database' : picker === 'jobs' ? 'Choose a sandbox' : 'Choose an app'}
+          {picker === 'stores' ? 'Choose a database' : picker === 'jobs' || picker === 'machines' ? 'Choose a sandbox' : 'Choose an app'}
         </DropdownMenuLabel>
         {choices.map(({ id, name, domain }) => (
           <DropdownMenuItem asChild key={id}>
-            <Link {...hostingTarget(picker, { id, name })} state={project && picker !== 'jobs' ? { hostingProject: project } : undefined}
+            <Link {...hostingTarget(picker, { id, name })} state={project && picker !== 'jobs' && picker !== 'machines' ? { hostingProject: project } : undefined}
               className="grid gap-0.5" {...replayMask}>
               <span className="truncate">{name}</span>
               {domain && <span className="truncate text-xs text-brand-main-400">{domain}</span>}

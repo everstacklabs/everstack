@@ -19,6 +19,7 @@ export type HostingInfo = {
   projects?: Array<{ id: string; name: string; slug: string; mark: ReactNode }>
   databases: boolean
   stores: HostingChoice[]
+  machines?: HostingChoice[]
   releases?: HostingChoice[]
   active?: HostingSection
   crumb?: string

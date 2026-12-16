@@ -60,16 +60,18 @@ function ProjectSwitcher({ project, caps }: { project: Project; caps: ProjectCap
 export function projectInfo(environment: Environment, { map, sandboxes }: ProjectMap, caps: ProjectCapabilities, scope: string): HostingInfo {
   const { project } = environment
   const apps = map.apps.map(({ id, name }) => ({ id, name }))
+  const machines = sandboxes.map(({ id, name }) => ({ id, name }))
   return {
     name: project.name,
     project: { slug: project.slug, id: project.id, scope },
     switcher: <ProjectSwitcher key={project.id} project={project} caps={caps} />,
     databases: !!map.databases.length,
     stores: map.databases.map(({ id, name }) => ({ id, name })),
+    machines,
     deployments: apps,
     releases: map.apps.flatMap(({ id, name, releaseId }) => releaseId
       ? [{ id, name: name + ' release ' + releaseNumber(releaseId), releaseId }] : []),
-    jobs: caps.production ? [...apps, ...sandboxes] : [],
+    jobs: caps.production ? [...apps, ...machines] : [],
     domains: map.apps.filter((app) => !app.worker && (app.host || app.domain))
       .map(({ id, name, domain, host }) => ({ id, name, domain: domain || host })),
     variables: caps.production ? apps : [],

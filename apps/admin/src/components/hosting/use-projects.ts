@@ -3,6 +3,8 @@ import { queryOptions, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useHostingKey } from '@/components/layout/shell/hosting-scope'
 import { projectCapabilities } from '@/server/hosting-policy'
 import { listProjects, ProjectError, readProduction, unplacedResources } from '@/server/hosting-projects'
+import { listSandboxInstances } from '@/server/sandbox'
+import { machineMark } from './project-model'
 
 const options = { retry: false, gcTime: 0, staleTime: 15_000 } as const
 type Key = ReturnType<typeof useHostingKey>
@@ -30,6 +32,20 @@ export function useUnplaced(enabled = true) {
     ...options, enabled, queryKey: ['hosting-unplaced', ...key],
     queryFn: ({ signal }) => unplacedResources(signal),
   })
+}
+
+// The index can decorate cards from one bounded inventory page. Overview
+// only reuses those marks, never using a machine lookup to infer membership.
+export function useMachineMarks(load = false) {
+  const key = useHostingKey()
+  return useQuery({
+    ...options, enabled: load, queryKey: ['hosting-marks', ...key], gcTime: 30_000,
+    queryFn: async ({ signal }) => {
+      const limit = 100
+      const page = await listSandboxInstances(key[1] ?? '', { limit }, signal)
+      return new Map(page.instances.slice(0, limit).map((machine) => [machine.id, machineMark(machine)]))
+    },
+  }).data
 }
 
 export function productionQuery(key: Key, slug: string) {

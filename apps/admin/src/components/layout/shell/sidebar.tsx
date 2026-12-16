@@ -709,9 +709,10 @@ export function ExpandedSidebar({
     >
       {hosting && info?.projects ? <ProjectsSidebar nav={nav} projects={info.projects} /> : hosting ? (
         <>
-          <RowLink to={info?.project ? '/hosting' : '/'} onNavigate={onNavigate} className="hosting-row hosting-back">
+          <Link to={info?.project ? '/hosting' : '/'} activeOptions={{ exact: true }}
+            onClick={onNavigate} className="hosting-row hosting-back">
             <ArrowLeft aria-hidden size={15} />{info?.project ? 'All projects' : 'All products'}
-          </RowLink>
+          </Link>
           <HostingFinder onAsk={onAsk} />
         </>
       ) : <AskBox onAsk={onAsk} />}
@@ -843,7 +844,7 @@ function HostingLinks({ nav, rail = false, onNavigate }: {
               </>
             )
             const className = rail ? cn(RAIL_BTN, on && ROW_ON) : 'hosting-row'
-            if (picker && info) return (
+            if (picker && info?.[picker]) return (
               <HostingPicker key={label} picker={picker} choices={info[picker]} className={className} active={on}>
                 {content}
               </HostingPicker>

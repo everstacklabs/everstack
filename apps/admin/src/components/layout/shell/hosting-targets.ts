@@ -6,6 +6,7 @@ type Target = Picker | 'app' | 'release'
 export function hostingTarget(kind: Target, { id, releaseId }: HostingChoice) {
   const params = { sandboxId: id }
   if (kind === 'jobs') return { to: '/deployments/sandboxes/$sandboxId/automations', params } as const
+  if (kind === 'machines') return { to: '/deployments/sandboxes/$sandboxId', params } as const
   if (kind === 'stores') return { to: '/hosting/databases/$databaseId', params: { databaseId: id } } as const
   if (kind === 'release' && releaseId) {
     return { to: '/hosting/apps/$sandboxId/releases/$releaseId', params: { sandboxId: id, releaseId } } as const
@@ -28,7 +29,7 @@ export function hostingCommands(info: HostingInfo) {
     rows.map((choice) => ({
       label, name: choice.name, target: {
         ...hostingTarget(kind, choice),
-        ...(info.project && { state: { hostingProject: info.project } }),
+        ...(info.project && kind !== 'machines' && { state: { hostingProject: info.project } }),
       },
       keywords: [choice.name, label, choice.domain ?? '', choice.releaseId ?? ''],
     }))
@@ -39,6 +40,7 @@ export function hostingCommands(info: HostingInfo) {
     })),
     ...choices('app', 'App', info.deployments),
     ...choices('stores', 'Database', info.stores),
+    ...choices('machines', 'Sandbox', info.machines ?? []),
     ...choices('release', 'Release', info.releases ?? []),
     ...choices('deployments', 'Deployments', info.deployments),
     ...choices('variables', 'Variables', info.variables),

@@ -296,7 +296,7 @@ export function AskPalette({
     const term = query.trim().toLowerCase()
     const exact = rows.find((row) => row.name.toLowerCase() === term)
     return (
-      <CommandGroup heading="Hosting" className={GROUP} {...replayBlock}>
+      <CommandGroup heading={info.project ? info.name : info.projects ? 'Projects' : 'Hosting'} className={GROUP} {...replayBlock}>
         {rows.map((row) => (
           <HostingResult key={JSON.stringify([row.target, row.keywords])} row={row} exact={row === exact} prefer={prefer}
             onSelect={() => { onOpenChange(false); void navigate(row.target) }} />
@@ -327,9 +327,9 @@ export function AskPalette({
         // unlayered, so the palette's own frame needs !important.
         className="es-floating top-[14vh] translate-y-0 gap-0! overflow-hidden rounded-2xl! border-0 p-0! sm:max-w-[640px]"
       >
-        <DialogTitle className="sr-only">{findHosting ? 'Find in Hosting' : 'Ask or go to'}</DialogTitle>
+        <DialogTitle className="sr-only">{findHosting ? 'Find in ' + (hosting?.project ? hosting.name : 'Hosting') : 'Ask or go to'}</DialogTitle>
         <DialogDescription className="sr-only">
-          {findHosting ? 'Search apps, releases and databases.' : 'Ask the assistant, or jump to a page or an agent.'}
+          {findHosting ? hosting?.projects ? 'Search projects.' : 'Search apps, releases and databases.' : 'Ask the assistant, or jump to a page or an agent.'}
         </DialogDescription>
         <Command filter={askFirst} value={selection} onValueChange={setSelection}
           onKeyDownCapture={(event) => {
@@ -342,7 +342,8 @@ export function AskPalette({
           <CommandInput
             value={query}
             onValueChange={(text) => { moved.current = false; setQuery(text) }}
-            placeholder={findHosting ? 'Find an app, release or database…' : 'Ask the assistant, or go to a page or agent…'}
+            placeholder={findHosting ? hosting?.projects ? 'Find a project…' : hosting?.project ? 'Find in ' + hosting.name + '…'
+              : 'Find an app, release or database…' : 'Ask the assistant, or go to a page or agent…'}
             className="h-13 py-0 text-[15px] placeholder:text-brand-main-400"
           />
           <CommandList className="max-h-[min(440px,60vh)] scroll-py-1.5 px-1.5 pb-1.5">
