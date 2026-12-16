@@ -320,6 +320,24 @@ it('pages agents with one lookahead row and buckets from their existing catalog'
   expect(context.issues.mock.calls[0][0]).toMatchObject({ limit: 1, statusFilter: 1 })
 })
 
+it('preserves ordinary agent metadata and bounds untrusted names like other excerpts', async () => {
+  serve({ total: 0 })
+  const model = 'provider/customer-service-international-v2'
+  const description = 'Help with password resets and session token errors'
+  context.agents.mockResolvedValueOnce({ agents: [
+    { id: 'one', name: 'Cookie assistant\nmore', model, description },
+    { id: 'two', name: 'Unsafe\u202ename', model: 'hidden\u0000model' },
+    { id: 'three', name: 'A'.repeat(180) },
+  ] })
+  const { result } = show()
+  await waitFor(() => expect(result.current.map.agents).toHaveLength(3))
+  expect(result.current.map.agents).toMatchObject([
+    { name: 'Cookie assistant', model, description },
+    { name: 'Agent', model: undefined },
+    { name: 'A'.repeat(160) },
+  ])
+})
+
 it('keeps an agent-only map independent of storage, workspace and issue grants', async () => {
   http.mockImplementation(async () => Response.json({ enforced: true, permissions: [
     'agents.view', 'agents.read', 'storage.view', 'issues.read', 'sandboxes.view',

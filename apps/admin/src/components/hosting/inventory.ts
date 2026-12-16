@@ -11,7 +11,7 @@ export function agentNodes(agents: AgentDefinition[], deployments: AgentDeployme
     const { label, tone } = agentState(agent)
     const deployed = agent.enabled && live.has(agent.id) && (label === 'On demand' || label === 'Running')
     return {
-      id: agent.id, name: agent.name, status: deployed ? 'Live' : label,
+      id: agent.id, name: excerpt(agent.name) ?? 'Agent', status: deployed ? 'Live' : label,
       model: excerpt(agent.model), description: excerpt(agent.description),
       attention: tone === 'bad' ? 'Agent failed' : undefined,
     }
