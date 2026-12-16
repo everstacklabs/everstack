@@ -47,8 +47,15 @@ func ManagedMountIDs(tenant, storedBucket, raw string) []string {
 	for _, m := range mounts {
 		fields := make(map[string]string, 3)
 		for key, data := range m {
-			key = strings.ToLower(key)
-			if key != "type" && key != "bucket" && key != "subpath" {
+			// Use the same Unicode case folding as encoding/json's struct decoder.
+			switch {
+			case strings.EqualFold(key, "type"):
+				key = "type"
+			case strings.EqualFold(key, "bucket"):
+				key = "bucket"
+			case strings.EqualFold(key, "subpath"):
+				key = "subpath"
+			default:
 				continue
 			}
 			// JSONB loses the order of differently cased keys. An ambiguous
