@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/lib/pgscratch"
 	sandboxlc "github.com/everstacklabs/everstack/internal/orchestrator/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox"
@@ -61,4 +62,30 @@ func TestMachineTerminateRecreate(t *testing.T) {
         lifecycle_state='running',desired_state='running',destroyed_at=NULL WHERE id='main'`)
 	call(member, "POST", "main/stop", "{}", 200)
 	state("main", "sleeping")
+}
+
+func TestColdSessionCleanup(t *testing.T) {
+	s, tenant, _ := productionRPCFixture(t)
+	db := s.sandboxApps.Projects.DB
+	s.SetLifecycleRepo(sandboxlc.NewRepository(db))
+	m := &sandbox.SandboxManager{}
+	m.SetDBForTest(db)
+	m.SetProductionPolicy(s.sandboxApps.Projects)
+	s.SetSandboxManager(m)
+	member := machineCallers[2].context(t.Context(), tenant)
+	state := func(id, want string) {
+		t.Helper()
+		var got string
+		require.NoError(t, db.Get(&got, `SELECT desired_state FROM sandbox_instances WHERE id=$1`, id))
+		require.Equal(t, want, got)
+	}
+	require.Equal(t, connect.CodePermissionDenied, connect.CodeOf(s.cleanupSessionMachine(member, "sid-main", tenant)))
+	state("main", "running")
+	pgscratch.MustExec(t, db, `UPDATE sandbox_instances SET persistent=true WHERE id='peer'; DELETE FROM hosting_placements`)
+	require.NoError(t, s.cleanupSessionMachine(member, "sid-main", "foreign"))
+	state("main", "running")
+	require.NoError(t, s.cleanupSessionMachine(member, "sid-main", tenant))
+	require.NoError(t, s.cleanupSessionMachine(member, "sid-peer", tenant))
+	state("main", "terminated")
+	state("peer", "sleeping")
 }

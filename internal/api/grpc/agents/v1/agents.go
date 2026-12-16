@@ -2174,7 +2174,9 @@ func (s *Server) CancelSession(ctx context.Context, req *connect.Request[agentsp
 	}
 
 	// Clean up sandbox if session was in waiting_for_input state (no active runner)
-	s.cleanupSessionMachine(ctx, req.Msg.GetSessionId(), tenantID)
+	if err := s.cleanupSessionMachine(ctx, req.Msg.GetSessionId(), tenantID); err != nil {
+		return nil, err
+	}
 
 	return connect.NewResponse(&agentspb.CancelSessionResponse{
 		Success: true,
@@ -2221,7 +2223,9 @@ func (s *Server) CompleteSession(ctx context.Context, req *connect.Request[agent
 	}
 
 	// Clean up sandbox if session was in waiting_for_input state (no active runner)
-	s.cleanupSessionMachine(ctx, req.Msg.GetSessionId(), tenantID)
+	if err := s.cleanupSessionMachine(ctx, req.Msg.GetSessionId(), tenantID); err != nil {
+		return nil, err
+	}
 
 	return connect.NewResponse(&agentspb.CompleteSessionResponse{
 		Success: true,

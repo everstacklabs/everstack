@@ -2,6 +2,7 @@ package v1
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"net/http"
 
@@ -172,17 +173,48 @@ func (s *Server) checkMachineRPC(ctx context.Context, msg any, tenant, id string
 
 // Cancelling an agent session verifies the agent session's owner. Its ID
 // alone is not proof of ownership of the optional guest with the same key.
-func (s *Server) cleanupSessionMachine(ctx context.Context, session, tenant string) {
+func (s *Server) cleanupSessionMachine(ctx context.Context, session, tenant string) error {
 	if s.sandboxMgr == nil {
-		return
+		return nil
 	}
-	if s.productionProjects() != nil {
-		inst, ok := s.sandboxMgr.GetInstance(session)
-		if !ok || !(sandbox.TenantInstanceScope{TenantID: tenant}).MatchesInstance(inst) {
-			return
+	store := s.productionProjects()
+	if store == nil {
+		_ = s.sandboxMgr.Destroy(ctx, session)
+		return nil
+	}
+	if inst, ok := s.sandboxMgr.GetInstance(session); ok && inst != nil {
+		if (sandbox.TenantInstanceScope{TenantID: tenant}).MatchesInstance(inst) {
+			_ = s.sandboxMgr.Destroy(ctx, session)
 		}
+		return nil
 	}
-	_ = s.sandboxMgr.Destroy(ctx, session)
+
+	// Destroy only addresses the local session map. After a restart or on
+	// another replica request the same transition by the durable machine ID.
+	var id string
+	var persistent bool
+	if store.DB == nil {
+		return productionError(errors.New("database unavailable"))
+	}
+	err := store.DB.QueryRowxContext(ctx, `SELECT id,COALESCE(persistent,false)
+ FROM sandbox_instances WHERE session_id=$1 AND COALESCE(NULLIF(instance_id,''),tenant_id)=$2
+   AND destroyed_at IS NULL AND desired_state<>'terminated'
+ ORDER BY created_at DESC LIMIT 1`, session, tenant).Scan(&id, &persistent)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return productionError(err)
+	}
+	if err := store.CheckMachines(ctx, tenant, []string{id}, true); err != nil {
+		return productionError(err)
+	}
+	if persistent {
+		_, err = s.lifecycleService().Stop(ctx, id)
+	} else {
+		_, err = s.lifecycleService().Terminate(ctx, id)
+	}
+	return productionError(err)
 }
 
 type machineActionKey struct{}
