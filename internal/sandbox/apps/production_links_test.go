@@ -56,8 +56,13 @@ func TestPGProductionDatabaseKeepsServingLinks(t *testing.T) {
 	replica := openDatabase(t, vm.link("replica", d.Pending), appservices.Postgres)
 	pgscratch.MustExec(t, s.DB, `UPDATE sandbox_instances SET workspace_run_id='new' WHERE id='replica'`)
 	expectRevoked(t, replica)
-	clear(g.units)
+	// Only the replica rebooted. Clearing the primary's unit would trigger
+	// a second recovery and invalidate the stream under test.
+	unit := "/evs-release-" + d.Pending + ".service"
+	require.True(t, g.units["replica"+unit])
+	delete(g.units, "replica"+unit)
 	cycle(t, s)
+	require.True(t, g.units["replica"+unit])
 	openDatabase(t, vm.link("replica", d.Pending), appservices.Postgres)
 	pingDatabase(t, primary)
 }
