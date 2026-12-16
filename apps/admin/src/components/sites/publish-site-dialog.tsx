@@ -5,6 +5,8 @@ import { ui } from '@everstack/ui'
 import { usePermissions } from '@/hooks/auth/use-permissions'
 import { inventory, uploadSite, type Asset, type UploadResult } from '@/server/site-upload'
 import { type Site } from '@/server/sites'
+import { publicAddress } from '@/lib/hosting-address'
+import { useHostingRedesign } from '@/lib/hosting-redesign'
 import { replayBlock } from '@/lib/replay-privacy'
 import { formatBytes } from '@/utils/trace-formatters'
 
@@ -69,6 +71,17 @@ function BuildFolder({ assets, onPick }: { assets: Asset[]; onPick: (files: File
   )
 }
 
+// Existing self-hosted site links may include a path or use local HTTP.
+function siteAddress(value: string) {
+  try {
+    const url = new URL(value)
+    return (url.protocol === 'https:' || url.protocol === 'http:') &&
+      !url.username && !url.password && !url.search && !url.hash
+  } catch {
+    return false
+  }
+}
+
 export function PublishSiteDialog({
   open: controlledOpen,
   onOpenChange,
@@ -79,6 +92,7 @@ export function PublishSiteDialog({
   baseDomain,
   hostLabelSuffix = '',
 }: Props) {
+  const redesign = useHostingRedesign()
   const [localOpen, setLocalOpen] = useState(false)
   const open = controlledOpen ?? localOpen
   const [assets, setAssets] = useState<Asset[]>([])
@@ -173,12 +187,12 @@ export function PublishSiteDialog({
           </DialogHeader>
           {live ? (
             <>
-              <a {...replayBlock} href={live.url} target="_blank" rel="noopener noreferrer"
+              {(redesign ? publicAddress(live.url) : siteAddress(live.url)) && <a {...replayBlock} href={live.url} target="_blank" rel="noopener noreferrer"
                 className="flex min-w-0 items-center gap-2 break-all text-sm text-brand-main-50 hover:underline">
                 <Check aria-hidden className="size-4 shrink-0 text-success" />
                 {live.url}
                 <ArrowUpRight aria-hidden className="size-4 shrink-0 text-brand-main-300" />
-              </a>
+              </a>}
               <DialogFooter><Button onClick={() => show(false)}>Done</Button></DialogFooter>
             </>
           ) : (

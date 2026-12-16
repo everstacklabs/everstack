@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	agentsv1 "github.com/everstacklabs/everstack/internal/api/grpc/agents/v1"
 	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	authdomain "github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
 	"github.com/everstacklabs/everstack/internal/auth/sessionlive"
@@ -93,6 +94,9 @@ type cookieOrganizationMembership struct {
 // that request.
 func cookieSessionAuthMiddleware(dbFn, policyDBFn func() *sqlx.DB) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
+		if enabled, _ := envBoolValue("EVS_HOSTING_PROJECTS_ENABLED"); enabled {
+			next = agentsv1.WithProductionCookiePolicy(next)
+		}
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			// The cloud instance-token exchange and the launch-code callback
 			// authenticate the presented credential against the host-selected
@@ -159,7 +163,7 @@ func cookieSessionAuthMiddleware(dbFn, policyDBFn func() *sqlx.DB) func(http.Han
 			// request for a downstream cookie branch to re-authenticate.
 			// sessionlive.Lookup also rejects a mirror row whose Better
 			// Auth session is gone (sign-out, revocation, user deletion).
-			var userID string
+			var userID, sessionID string
 			var storeUnavailable bool
 			for _, token := range tokens {
 				session, err := sessionlive.Lookup(lookupCtx, db, token)
@@ -170,7 +174,7 @@ func cookieSessionAuthMiddleware(dbFn, policyDBFn func() *sqlx.DB) func(http.Han
 					}
 					continue
 				}
-				userID = session.UserID
+				userID, sessionID = session.UserID, session.ID
 				break
 			}
 			if userID == "" {
@@ -350,6 +354,7 @@ func cookieSessionAuthMiddleware(dbFn, policyDBFn func() *sqlx.DB) func(http.Han
 			if requestInstance.InstanceID != "" {
 				ctx = contextkeys.WithRequestInstanceScope(ctx, requestInstance)
 			}
+			ctx = sessionlive.WithVerifiedID(ctx, sessionID)
 			ctx = contextkeys.WithCloudUserID(ctx, userID)
 			ctx = contextkeys.WithTenantAuthenticated(ctx)
 			if requestInstance.InstanceID != "" {

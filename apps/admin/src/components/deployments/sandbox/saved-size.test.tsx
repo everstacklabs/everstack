@@ -33,6 +33,18 @@ describe('Size on next start', () => {
       expect(container.textContent).toBe('')
     }
   })
+  it('allows project settings to explain why no compatible sizes are available', () => {
+    render(<SavedSize instance={box} sizes={sizes.slice(1)} unavailable="No compatible sizes" />)
+    expect(screen.getByText('No compatible sizes')).toBeTruthy()
+    expect(screen.queryByRole('combobox')).toBeNull()
+  })
+  it('keeps the size comparison without prices when Hosting hides pricing', () => {
+    const client = new QueryClient()
+    render(<QueryClientProvider client={client}><SavedSize instance={box} sizes={sizes} showPrices={false} /></QueryClientProvider>)
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'nano' } })
+    expect(document.body.textContent).toContain('1 vCPU, 1 GB → 0.5 vCPU, 512 MB')
+    expect(document.body.textContent).not.toMatch(/Estimated hourly rate|[€$£]|billing/)
+  })
   it('displays the actual catalog, estimates and disk constraint, and sends a single fenced request', async () => {
     const fetch = vi.fn().mockResolvedValue(new Response('{}', { status: 409 }))
     vi.stubGlobal('fetch', fetch)

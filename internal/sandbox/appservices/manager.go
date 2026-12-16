@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	"github.com/everstacklabs/everstack/internal/services/encryption"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
@@ -34,6 +35,12 @@ type Manager struct {
 	// CheckAccess returns false,nil for an authoritative suspension. An
 	// error stops traffic but must never destroy or suspend a workload.
 	CheckAccess func(context.Context, string) (bool, error)
+	// CheckLogin refreshes the CLI user's access during a long-lived connection.
+	CheckLogin func(ctx context.Context, tenant, service string) error
+	// Zero keeps the original fail-fast client policy without hosting.
+	ProductionRecheckInterval time.Duration
+	tunnels                   clientLimits
+	previews                  clientLimits
 }
 
 type Action string
@@ -41,6 +48,7 @@ type Action string
 const (
 	View      Action = "view"
 	Use       Action = "use"
+	Connect   Action = "connect"
 	Provision Action = "provision"
 	Remove    Action = "remove"
 )
@@ -253,7 +261,7 @@ func (m *Manager) Create(ctx context.Context, tenant, name, kind string) (Info, 
 	return info, tx.Commit()
 }
 
-func (m *Manager) Retire(ctx context.Context, tenant, id, confirm string) error {
+func (m *Manager) Retire(ctx context.Context, tenant, id, confirm string, policy *projects.Store) error {
 	if !m.Can(ctx, tenant, Remove) {
 		return ErrForbidden
 	}
@@ -262,6 +270,12 @@ func (m *Manager) Retire(ctx context.Context, tenant, id, confirm string) error 
 		return err
 	}
 	defer tx.Rollback()
+	if err := policy.CheckRetirement(ctx, tx, tenant, id); err != nil {
+		if errors.Is(err, projects.ErrForbidden) {
+			return ErrForbidden
+		}
+		return ErrUnavailable
+	}
 	var name string
 	err = tx.GetContext(ctx, &name, `SELECT name FROM sandbox_app_services WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, tenant, id)
 	if errors.Is(err, sql.ErrNoRows) {

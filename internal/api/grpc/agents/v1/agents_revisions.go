@@ -31,7 +31,11 @@ func (s *Server) CreateAgentRevision(
 	if req.Msg.GetAgentId() == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("agent_id is required"))
 	}
-	if _, err := s.requireOwnedAgent(ctx, req.Msg.GetAgentId(), tenantID); err != nil {
+	agent, err := s.requireOwnedAgent(ctx, req.Msg.GetAgentId(), tenantID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.checkAgentWorkspace(ctx, tenantID, "", agent); err != nil {
 		return nil, err
 	}
 	files := make([]agentrevision.File, 0, len(req.Msg.GetFiles()))

@@ -62,7 +62,7 @@ func TestRawAgentsHandlersAreWiredThroughAnAuthWrapper(t *testing.T) {
 		"sandboxRestoreHandler", "sandboxRecoverHandler", "sandboxStartVerbHandler",
 		"sandboxStopVerbHandler", "sandboxArchiveVerbHandler", "sandboxDeleteVerbHandler",
 		"sandboxFSListHandler", "sandboxFSUploadHandler", "sandboxFSDownloadHandler",
-		"sandboxFSMkdirHandler", "sandboxFSDeleteHandler", "sandboxFSMoveHandler",
+		"sandboxFSMkdirHandler", "sandboxFSDeleteHandler", "sandboxFSMoveHandler", "pushDeployHandler",
 		"sandboxFSPermissionsHandler", "sandboxAppHandler", "sandboxProcessSessionsHandler", "sandboxProcessSessionHandler",
 		"sandboxProcessExecHandler", "sandboxProcessCommandHandler", "sandboxProcessLogsHandler",
 	} {
@@ -70,7 +70,7 @@ func TestRawAgentsHandlersAreWiredThroughAnAuthWrapper(t *testing.T) {
 			t.Errorf("%s must be wired through rawSandboxOwned", name)
 		}
 	}
-	for _, name := range []string{"snapshotCreateHandler", "lcWebhookCreateHandler", "otlpUpsertHandler", "imageBuildHandler", "sandboxLifecycleEventsHandler", "appServicesHandler"} {
+	for _, name := range []string{"snapshotCreateHandler", "lcWebhookCreateHandler", "otlpUpsertHandler", "imageBuildHandler", "sandboxLifecycleEventsHandler", "appServicesHandler", "hostingProjectsHandler"} {
 		if !regexp.MustCompile(`(?m)^\s*` + name + ` = rawTenantVerified\(`).Match(src) {
 			t.Errorf("%s must be wired through rawTenantVerified", name)
 		}

@@ -4,6 +4,7 @@
  * traffic) the application's health. Redeploy and Roll back sit in the
  * page's header.
  */
+import { useHostingRedesign } from '@/lib/hosting-redesign'
 import { Search } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { RelativeTime } from '@everstack/admin-core'
@@ -27,6 +28,7 @@ import {
   durationWords,
   gatewayWasBusy,
   isCurrent,
+  isWorkerRelease,
   kindLabel,
   refWords,
   releaseDuration,
@@ -112,9 +114,29 @@ function targetStatus(target: AppTarget): { name: StatusName; label?: string } {
   return target.detail ? { name: 'unhealthy' } : { name: 'starting' }
 }
 
-function HealthCard({ app, release, status }: { app: AppStatus; release: Release; status: StatusName }) {
+function HealthCard({ app, release, status, worker }: { app: AppStatus; release: Release; status: StatusName; worker: boolean }) {
   const { instances } = useSandboxContext()
   const current = isCurrent(release, app)
+  if (worker) {
+    const state = appStatusName(app)
+    return (
+      <SettingsCard id="deployment-health" title="Health">
+        {current ? (
+          <dl>
+            <Fact label="Worker process" detail={state.name === 'unhealthy' ? release.detail || 'The worker is unhealthy.' : undefined}>
+              <Status name={state.name === 'live' ? 'healthy' : state.name} className="text-[13px]">{state.label}</Status>
+            </Fact>
+          </dl>
+        ) : (
+          <SettingsNote>
+            {releaseIsBusy(release)
+              ? 'The worker process is checked after it starts.'
+              : 'Process health is available for the active worker only.'}
+          </SettingsNote>
+        )}
+      </SettingsCard>
+    )
+  }
   if (!current) {
     return (
       <SettingsCard id="deployment-health" title="Health">
@@ -128,7 +150,7 @@ function HealthCard({ app, release, status }: { app: AppStatus; release: Release
       </SettingsCard>
     )
   }
-  const state = appStatusName(app)
+  const state = appStatusName(app, worker)
   const targets = app.targets ?? []
   return (
     <SettingsCard id="deployment-health" title="Health">
@@ -191,6 +213,7 @@ export function DeploymentDetail({
 }) {
   const { app, release, searching, error, refetch, isFetching } = useDeployment(sandboxId, releaseId)
   const { instances } = useSandboxContext()
+  const redesign = useHostingRedesign()
   const actorOf = useActors()
   const canEdit = usePermissions().can('resource:edit')
   const now = useNow(!!release && releaseIsBusy(release))
@@ -207,6 +230,7 @@ export function DeploymentDetail({
 
   const status = releaseStatus(release, app)
   const current = isCurrent(release, app)
+  const worker = redesign && isWorkerRelease(release, app)
   const kind = releaseKind(release)
   const sha = shortSha(release)
   const url = commitUrl(release)
@@ -215,7 +239,7 @@ export function DeploymentDetail({
   const title = commitTitle(release) || (kind === 'github' ? repoName(release.repo) : kind === 'workspace' ? 'Workspace deployment' : `Port ${release.port}`)
   const ref = refWords(release)
   const took = releaseDuration(release, now)
-  const steps = releaseSteps(release, app)
+  const steps = releaseSteps(release, app, worker)
   const failed = status === 'failed' || status === 'unhealthy'
   // Where the release was put: this sandbox and the replicas chosen with it.
   const placed = release.machines?.length ? release.machines : release.pool?.length ? [sandboxId, ...release.pool.filter((id) => id !== sandboxId)] : []
@@ -228,6 +252,7 @@ export function DeploymentDetail({
             <div className="flex items-center gap-2">
               <Status pill name={status} />
               {current && <span className={INFO_BADGE}>Current</span>}
+              {worker && <span className={INFO_BADGE}>Private worker</span>}
             </div>
             <h1 className="mt-3 break-words font-head text-[22px] font-semibold leading-7 tracking-tight text-brand-main-50" {...replayMask}>
               {title}
@@ -263,7 +288,7 @@ export function DeploymentDetail({
             </p>
           </div>
           <div className="flex shrink-0 flex-wrap items-center gap-2">
-            {current && app.published && app.url && (
+            {!worker && current && app.published && app.url && (
               <Button asChild variant="outline" className={ACTION}>
                 <a {...replayBlock} href={app.url} target="_blank" rel="noopener noreferrer">
                   Visit
@@ -391,20 +416,22 @@ export function DeploymentDetail({
                 <Moment value={release.finished_at} />
               </Fact>
             )}
-            <Fact label="Port">
-              <Mono>{release.port}</Mono>
-            </Fact>
+            {!worker && (
+              <Fact label="Port">
+                <Mono>{release.port}</Mono>
+              </Fact>
+            )}
             {!!release.variable_changes?.length && (
               <Fact label="Changed variables">
                 <Mono>{release.variable_changes.join(', ')}</Mono>
               </Fact>
             )}
-            {release.health_path && (
+            {!worker && release.health_path && (
               <Fact label="Health check path">
                 <Mono>{release.health_path}</Mono>
               </Fact>
             )}
-            {placed.length > 1 && (
+            {!worker && placed.length > 1 && (
               <Fact label="Placed on" detail={`This sandbox and ${placed.length - 1} ${placed.length === 2 ? 'replica' : 'replicas'}, as saved with the release.`}>
                 <ul aria-label="Placement" className="space-y-1">
                   {placed.map((id) => {
@@ -419,7 +446,7 @@ export function DeploymentDetail({
                 </ul>
               </Fact>
             )}
-            {kind === 'github' && !!release.minimum && (
+            {!worker && kind === 'github' && !!release.minimum && (
               <Fact label="Scaling">
                 At least {release.minimum} running
                 {release.rpm ? `, one more for every ${release.rpm.toLocaleString()} requests a minute` : ''}
@@ -428,7 +455,7 @@ export function DeploymentDetail({
           </dl>
         </SettingsCard>
 
-        <HealthCard app={app} release={release} status={status} />
+        <HealthCard app={app} release={release} status={status} worker={worker} />
       </div>
     </div>
   )

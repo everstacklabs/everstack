@@ -3,6 +3,7 @@ package apps
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/sandbox"
@@ -113,6 +114,9 @@ const eligibleLinks = `SELECT g.tenant_id,g.app_label,g.version,g.release_id,g.s
 const authorizedLinks = eligibleLinks + ` AND g.tenant_id=$1`
 
 func (s *Service) validGrant(ctx context.Context, g linkGrant) bool {
+	if strings.HasPrefix(g.Label, workerPrefix) && !s.Projects.EnabledFor(g.Tenant) {
+		return false
+	}
 	var current linkGrant
 	return s.Databases.Active(ctx, g.Tenant) && s.DB.GetContext(ctx, &current, authorizedLinks+` AND g.release_id=$2 AND g.sandbox_id=$3`, g.Tenant, g.Release, g.Sandbox) == nil && current == g
 }

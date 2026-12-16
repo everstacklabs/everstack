@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { HostingRedesign } from '@/lib/hosting-redesign'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -29,7 +30,11 @@ function serve(app: Partial<AppStatus>) {
   return sent
 }
 
-const wrap = (node: React.ReactNode) => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{node}</QueryClientProvider>)
+const wrap = (node: React.ReactNode, redesign = true) => render(
+  <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <HostingRedesign value={redesign}>{node}</HostingRedesign>
+  </QueryClientProvider>,
+)
 
 it('shows the two DNS records for the hostname and verifies it', async () => {
   const sent = serve({ published: true, url: 'https://app-1.apps.example.test', port: 3000 })
@@ -105,4 +110,45 @@ it('offers no menu to a role that can neither edit nor delete', async () => {
   await new Promise((resolve) => setTimeout(resolve, 20))
   expect(screen.queryByRole('button', { name: 'More deployment actions' })).toBeNull()
   expect(fetched).toEqual([])
+})
+
+it('hides the domain action for a worker and asks before deactivation', async () => {
+  const sent = serve({ published: true, worker: true, active_release: 'jobs' })
+  vi.stubGlobal('PointerEvent', MouseEvent)
+  wrap(<DeploymentsMenu sandboxId="sb1" onDomain={() => {}} onVariables={() => {}} />)
+  fireEvent.pointerDown(await screen.findByRole('button', { name: 'More deployment actions' }), { button: 0, ctrlKey: false })
+  await screen.findByRole('menuitem', { name: 'Variables' })
+  expect(screen.queryByRole('menuitem', { name: 'Custom domain' })).toBeNull()
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Deactivate worker' }))
+  await screen.findByText('Deactivate this worker?')
+  expect(screen.queryByText(/public address/)).toBeNull()
+  expect(sent).toEqual([])
+  fireEvent.click(screen.getByRole('button', { name: 'Deactivate worker' }))
+  await waitFor(() => expect(sent).toEqual([{ method: 'DELETE', body: undefined }]))
+})
+
+it('rejects opening the domain page for a private worker even if a stale URL is returned', async () => {
+  const sent = serve({ published: true, worker: true, url: 'https://unused.example.test' })
+  wrap(<DeploymentDomain sandboxId="sb1" onDone={() => {}} />)
+  await screen.findByText('This worker is private')
+  expect(screen.queryByRole('button', { name: 'Verify DNS' })).toBeNull()
+  expect(sent).toEqual([])
+})
+
+it('keeps the DNS form when Hosting is off even if the application has a worker flag', async () => {
+  serve({ published: true, worker: true, url: 'https://app-1.apps.example.test', port: 3000 })
+  wrap(<DeploymentDomain sandboxId="sb1" onDone={() => {}} />, false)
+  expect(await screen.findByRole('button', { name: 'Verify DNS' })).toBeTruthy()
+  expect(screen.getByLabelText('Hostname')).toBeTruthy()
+})
+
+it('keeps Custom domain and Unpublish in the deployment menu when Hosting is off', async () => {
+  serve({ published: true, worker: true, url: 'https://app-1.apps.example.test' })
+  vi.stubGlobal('PointerEvent', MouseEvent)
+  wrap(<DeploymentsMenu sandboxId="sb1" onDomain={() => {}} />, false)
+  fireEvent.pointerDown(await screen.findByRole('button', { name: 'More deployment actions' }), { button: 0, ctrlKey: false })
+  expect(await screen.findByRole('menuitem', { name: 'Custom domain' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Unpublish' }))
+  expect(await screen.findByText('Unpublish this application?')).toBeTruthy()
+  expect(screen.queryByText(/Deactivate worker/)).toBeNull()
 })

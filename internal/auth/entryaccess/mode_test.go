@@ -505,9 +505,13 @@ func TestResolverBranchUnknownHostsAreNotStoredOrStarved(t *testing.T) {
 	release := make(chan struct{})
 	defer close(release)
 	c, db, _, _ = modeChecker(excludedMember, func(Target) (string, Mode, error) { return "org", Enforce, nil })
-	c.modeBudget = 5 * time.Millisecond
+	c.modeBudget = time.Second
+	// Let each caller return immediately while its detached lookup waits.
+	// Keep the budget immutable until the last loader exits.
+	caller, cancel := context.WithCancel(context.Background())
+	cancel()
 	for i := 0; i < maxHostLoads+20; i++ {
-		ctx := WithTargetResolver(context.Background(), fmt.Sprintf("slow%d.example", i), func(loadCtx context.Context) (Target, error) {
+		ctx := WithTargetResolver(caller, fmt.Sprintf("slow%d.example", i), func(loadCtx context.Context) (Target, error) {
 			select {
 			case <-release:
 			case <-loadCtx.Done():
@@ -516,7 +520,12 @@ func TestResolverBranchUnknownHostsAreNotStoredOrStarved(t *testing.T) {
 		})
 		c.effectiveMode(ctx, db, Target{}, Shadow)
 	}
-	c.modeBudget = time.Second
+	c.mu.Lock()
+	active := c.hostLoads
+	c.mu.Unlock()
+	if active != maxHostLoads {
+		t.Fatalf("wanted a full resolver pool, got %d host lookups", active)
+	}
 	if c.effectiveMode(context.Background(), db, Target{OrganizationID: "org", InstanceID: "inst"}, Shadow) != Enforce {
 		t.Fatal("host lookups starved a server-resolved target")
 	}

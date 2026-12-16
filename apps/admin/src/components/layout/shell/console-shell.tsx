@@ -42,6 +42,8 @@ import {
 import { UserMenu } from '../sidebar/user-menu'
 import { HelpMenu } from '../sidebar/help-menu'
 import { ExpandedSidebar, RailSidebar } from './sidebar'
+import { HostingScope, useHostingInfo } from './hosting-scope'
+import { BAR_TRIGGER, BarSwitcher, MENU_ITEM, NavigationAction, NavigationOpener } from './bar-menu'
 import { AskPalette } from './ask-palette'
 import { SidebarResizer } from './sidebar-resizer'
 import { useConsoleNav, type ConsoleNav } from './use-console-nav'
@@ -59,12 +61,6 @@ const {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } = ui
-
-/** A trigger in the top bar: quiet until hovered or open. Same as cloud's. */
-export const BAR_TRIGGER =
-  'flex h-8 min-w-0 items-center gap-2 rounded-md px-1.5 text-sm font-medium text-brand-main-50 outline-none transition-colors hover:bg-[var(--es-hover)] focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] data-[state=open]:bg-[var(--es-hover)]'
-export const MENU_ITEM =
-  'cursor-pointer gap-2.5 rounded-md px-2 py-1.5 text-sm text-brand-main-50 focus:bg-[var(--es-hover)]'
 
 function Slash({ className }: { className?: string }) {
   return (
@@ -113,13 +109,7 @@ function OrgMenu({ nav }: { nav: ConsoleNav }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button type="button" className={BAR_TRIGGER} {...replayMask}>
-          <span className="max-w-48 truncate">{name}</span>
-          <Iconify.Icon
-            icon="lucide:chevrons-up-down"
-            className="size-3.5 shrink-0 text-brand-main-400"
-          />
-        </button>
+        <BarSwitcher {...replayMask}>{name}</BarSwitcher>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" sideOffset={6} className="w-64 p-1.5">
         <DropdownMenuLabel className="px-2 pb-2 pt-1.5 font-normal">
@@ -225,10 +215,7 @@ function AgentSwitcher({ nav, agentId }: { nav: ConsoleNav; agentId: string }) {
             )}
           />
           <span className="max-w-48 truncate">{agent?.name || 'Agent'}</span>
-          <Iconify.Icon
-            icon="lucide:chevrons-up-down"
-            className="size-3.5 shrink-0 text-brand-main-400"
-          />
+          <Iconify.Icon icon="lucide:chevrons-up-down" className="size-3.5 shrink-0 text-brand-main-400" />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" sideOffset={6} className="w-64 p-1.5">
@@ -301,14 +288,40 @@ function WhereYouAre({ nav }: { nav: ConsoleNav }) {
   )
 }
 
+/** The standard product crumb is hidden on phones. Keep the project
+ * switchers available in the navigation drawer at that size. */
+function ProjectCrumbs({ drawer = false }: { drawer?: boolean }) {
+  const info = useHostingInfo()
+  if (!info?.project && !info?.pendingProject) return null
+  return (
+    <div className={cn('flex min-w-0 items-center gap-2', drawer ? 'flex-wrap px-2.5 pb-1 md:hidden' : 'ml-2 max-md:hidden')} {...replayMask}>
+      {!drawer && <Slash />}
+      {info.switcher}
+      <Slash />
+      {info.environmentSwitcher}
+      {info.crumb && (
+        <>
+          <Slash className={drawer ? 'hidden' : undefined} />
+          <span className={cn('flex min-w-0 items-center gap-2 px-1.5 text-sm font-medium text-brand-main-50', drawer && 'basis-full')}>
+            {info.crumbMark}
+            <span className="truncate">{info.crumb}</span>
+          </span>
+        </>
+      )}
+    </div>
+  )
+}
+
 function TopBar({
   nav,
   collapsed,
   switcherRef,
+  openerRef,
 }: {
   nav: ConsoleNav
   collapsed: boolean
   switcherRef: (node: HTMLElement | null) => void
+  openerRef?: RefObject<HTMLButtonElement | null>
 }) {
   const { isDesktop } = useMediaQuery()
   const isMobile = !isDesktop
@@ -325,6 +338,7 @@ function TopBar({
         {isMobile && (
           <ui.SheetTrigger asChild>
             <button
+              ref={openerRef}
               type="button"
               aria-label="Open navigation"
               className="grid size-9 shrink-0 place-items-center rounded-md text-brand-main-400 outline-none transition-colors hover:bg-[var(--es-hover)] hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]"
@@ -350,6 +364,7 @@ function TopBar({
           <Slash className="max-md:hidden" /><div ref={switcherRef} className="flex min-w-0 max-w-full" />
         </div>
       ) : <WhereYouAre nav={nav} />}
+      {nav.current?.id === 'hosting' && <ProjectCrumbs />}
       <div className="ml-auto flex shrink-0 items-center gap-1.5">
         <HelpMenu />
         <UserMenu />
@@ -537,12 +552,19 @@ export function ConsoleShell({ children }: PropsWithChildren) {
   const nav = useConsoleNav()
   const [frame, setFrame] = useState<HTMLDivElement | null>(null)
   const { isDesktop } = useMediaQuery()
+  const hosting = nav.current?.id === 'hosting'
   const isMobile = !isDesktop
   const saved = useSidebarStore((s) => s.collapsed)
   const setSavedCollapsed = useSidebarStore((s) => s.setCollapsed)
   const sidebarWidth = useSidebarStore((s) => s.width)
   const [drawerOpen, setDrawerOpen] = useState(false)
+  const drawerAction = useRef<(() => void) | undefined>(undefined)
+  const opener = useRef<HTMLButtonElement>(null)
   const [askOpen, setAskOpen] = useState(false)
+  const openAsk = () => {
+    setDrawerOpen(false)
+    setAskOpen(true)
+  }
   // Studio canvases collapse on their own. Expanding one there lasts until
   // you leave the page, and never changes the saved choice.
   const [studioExpanded, setStudioExpanded] = useState(false)
@@ -556,6 +578,7 @@ export function ConsoleShell({ children }: PropsWithChildren) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (hosting && e.defaultPrevented) return
       if (e.target instanceof Element && e.target.closest('.xterm')) return
       if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return
       if (e.key === 'k' || e.key === 'K') {
@@ -573,9 +596,9 @@ export function ConsoleShell({ children }: PropsWithChildren) {
 
   const [switcherTarget, setSwitcherTarget] = useState<HTMLElement | null>(null)
   const showTabs =
-    !!nav.current && !nav.sandboxId && !nav.agentId && !nav.studioEditor && !nav.isHome
+    !!nav.current && nav.current.id !== 'hosting' && !nav.sandboxId && !nav.agentId && !nav.studioEditor && !nav.isHome
   // On an agent the actions sit at the right of its tabs instead.
-  const showActions = !nav.sandboxId && !nav.studioEditor && !nav.isHome && !nav.agentId
+  const showActions = !hosting && !nav.sandboxId && !nav.studioEditor && !nav.isHome && !nav.agentId
   // The tab says which page this is; the actions row keeps its title only
   // on pages below a tab (a run, an issue) and on pages without tabs.
   const hideTitle =
@@ -583,17 +606,22 @@ export function ConsoleShell({ children }: PropsWithChildren) {
   const toolbar = usePageToolbarSlot(showActions)
   const tabsTrailing = usePageTabsTrailingSlot(showTabs || !!nav.sandboxId || !!nav.agentId)
 
-  return (
+  const shell = (
     <div ref={setFrame} className="relative flex h-dvh flex-col overflow-hidden bg-brand-main-950 light:bg-brand-main-900">
       <ui.Sheet open={drawerOpen && isMobile} onOpenChange={setDrawerOpen}>
-        <TopBar nav={nav} switcherRef={setSwitcherTarget} collapsed={collapsed} />
+        <TopBar nav={nav} switcherRef={setSwitcherTarget} collapsed={collapsed} openerRef={opener} />
         {isMobile && (
           <ui.SheetContent
             side="left"
             aria-describedby={undefined}
             className="w-[min(20rem,85vw)] gap-0 border-[var(--es-edge)] bg-brand-main-950 pt-2 shadow-[var(--es-shadow-floating)] data-[state=closed]:duration-150 data-[state=open]:duration-200 motion-reduce:animate-none light:bg-brand-main-900"
             overlayClassName="bg-black/40 backdrop-blur-sm motion-reduce:animate-none"
-            onCloseAutoFocus={(event) => { if (askOpen) event.preventDefault() }}
+            onCloseAutoFocus={(event) => {
+              const action = drawerAction.current
+              drawerAction.current = undefined
+              if (askOpen || action) event.preventDefault()
+              action?.()
+            }}
           >
             <ui.SheetTitle className="sr-only">Navigation</ui.SheetTitle>
             <div className="flex h-12 shrink-0 items-center gap-2 px-3">
@@ -607,17 +635,20 @@ export function ConsoleShell({ children }: PropsWithChildren) {
                 <X aria-hidden className="size-5" />
               </button>
             </div>
-            <div className="min-h-0 flex-1">
-              <ExpandedSidebar
-                nav={nav}
-                touch
-                onAsk={() => {
-                  setDrawerOpen(false)
-                  setAskOpen(true)
-                }}
-                onNavigate={() => setDrawerOpen(false)}
-              />
-            </div>
+            <NavigationAction.Provider value={(action) => {
+              drawerAction.current = action
+              setDrawerOpen(false)
+            }}>
+              {hosting && <ProjectCrumbs drawer />}
+              <div className="min-h-0 flex-1">
+                <ExpandedSidebar
+                  nav={nav}
+                  touch
+                  onAsk={openAsk}
+                  onNavigate={() => setDrawerOpen(false)}
+                />
+              </div>
+            </NavigationAction.Provider>
           </ui.SheetContent>
         )}
       </ui.Sheet>
@@ -628,15 +659,15 @@ export function ConsoleShell({ children }: PropsWithChildren) {
             style={{ '--es-sidebar-w': `${sidebarWidth}px` } as CSSProperties}
           >
             {collapsed ? (
-              <RailSidebar nav={nav} onAsk={() => setAskOpen(true)} />
+              <RailSidebar nav={nav} onAsk={openAsk} />
             ) : (
-              <ExpandedSidebar nav={nav} onAsk={() => setAskOpen(true)} />
+              <ExpandedSidebar nav={nav} onAsk={openAsk} />
             )}
             <SidebarResizer collapsed={collapsed} onCollapsedChange={setCollapsed} />
           </aside>
         )}
         <div className="flex min-w-0 flex-1 flex-col lg:pb-2 lg:pr-2">
-          <div className="es-raised relative flex min-h-0 flex-1 flex-col overflow-hidden lg:rounded-xl">
+          <div className="es-raised relative flex min-h-0 flex-1 flex-col overflow-hidden lg:rounded-xl" data-hosting-content={hosting ? '' : undefined}>
             <PanelFrame.Provider value={nav.pathname.startsWith('/observability/') ? frame : null}>
               {nav.sandboxId && (
                 <FrameTabs compact watch={nav.pathname} tabs={sandboxTabs(nav.sandboxId, nav.pathname)} trailing={<div ref={tabsTrailing.setTarget} className="ml-auto max-w-full py-1.5 empty:hidden" />} />
@@ -657,7 +688,9 @@ export function ConsoleShell({ children }: PropsWithChildren) {
               )}
               <PageToolbarProvider value={toolbar.slot}>
                 <PageTabsTrailingProvider value={tabsTrailing.slot}>
-                  <SandboxSwitcherTarget.Provider value={switcherTarget}>{children}</SandboxSwitcherTarget.Provider>
+                  <SandboxSwitcherTarget.Provider value={switcherTarget}>
+                    <NavigationOpener.Provider value={opener}>{children}</NavigationOpener.Provider>
+                  </SandboxSwitcherTarget.Provider>
                 </PageTabsTrailingProvider>
               </PageToolbarProvider>
             </PanelFrame.Provider>
@@ -673,4 +706,5 @@ export function ConsoleShell({ children }: PropsWithChildren) {
       />
     </div>
   )
+  return hosting ? <HostingScope>{shell}</HostingScope> : shell
 }

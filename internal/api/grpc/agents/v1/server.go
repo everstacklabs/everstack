@@ -123,6 +123,8 @@ type Server struct {
 	githubApp   *ghpkg.App
 	githubStore *ghpkg.Store
 
+	ProductionRecheckInterval time.Duration
+
 	// SSH integration (may be nil if not configured)
 	entryAuthorizationDB  *sqlx.DB // authoritative platform DB for human SSH admission
 	sshKeyStore           *sshpkg.KeyStore
@@ -1367,7 +1369,7 @@ func (g *GrpcServer) ListGitHubBranches(ctx context.Context, req *agentspb.ListG
 // Sandbox Lifecycle GrpcServer wrappers
 
 func (g *GrpcServer) StopSandbox(ctx context.Context, req *agentspb.StopSandboxRequest) (*agentspb.StopSandboxResponse, error) {
-	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+	if err := g.base.checkTransportOwnership(ctx, req); err != nil {
 		return nil, connectToGRPCStatus(err)
 	}
 	cReq := &connect.Request[agentspb.StopSandboxRequest]{Msg: req}
@@ -1537,7 +1539,7 @@ func (g *GrpcServer) GetSandboxPreviewUrl(ctx context.Context, req *agentspb.Get
 }
 
 func (g *GrpcServer) UpdateSandboxAccess(ctx context.Context, req *agentspb.UpdateSandboxAccessRequest) (*agentspb.UpdateSandboxAccessResponse, error) {
-	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+	if err := g.base.checkTransportOwnership(ctx, req); err != nil {
 		return nil, connectToGRPCStatus(err)
 	}
 	cReq := &connect.Request[agentspb.UpdateSandboxAccessRequest]{Msg: req}
@@ -1669,7 +1671,7 @@ func (g *GrpcServer) SandboxMetricsBatch(ctx context.Context, req *agentspb.Sand
 }
 
 func (g *GrpcServer) ComputerUse(ctx context.Context, req *agentspb.ComputerUseRequest) (*agentspb.ComputerUseResponse, error) {
-	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+	if err := g.base.checkTransportOwnership(ctx, req); err != nil {
 		return nil, connectToGRPCStatus(err)
 	}
 	cReq := &connect.Request[agentspb.ComputerUseRequest]{Msg: req}

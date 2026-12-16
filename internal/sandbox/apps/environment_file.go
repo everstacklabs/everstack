@@ -31,7 +31,9 @@ func (env environment) file() []byte {
 // Never send release secrets through a generic exec or file upload. Require
 // the runner to verify the exact backend boot while we hold the app lease.
 func (s *Service) installEnvironment(ctx context.Context, j job, m machine, run string, env environment) (string, error) {
-	if !s.VariablesEnabled() || !toolbox.ValidReleaseID(j.Key) || !toolbox.ValidReleaseID(j.Lease) || run == "" {
+	emptyWorker := j.Config.Worker && j.Config.VariableVersion == "" && len(env) == 0
+	enabled := s.VariablesEnabled() || (emptyWorker && s.WorkersEnabled())
+	if !enabled || !toolbox.ValidReleaseID(j.Key) || !toolbox.ValidReleaseID(j.Lease) || run == "" {
 		return "", ErrVariablesUnavailable
 	}
 	parent := ctx
@@ -89,7 +91,14 @@ func (s *Service) installEnvironment(ctx context.Context, j job, m machine, run 
 		j.Key, m.ID, t.OwnerRunID, j.Lease); err != nil || !tracked {
 		return "", ErrChanged
 	}
-	if err = s.Transport.InstallReleaseEnvironment(ctx, t, env.file()); err != nil {
+	content := env.file()
+	if emptyWorker {
+		// An empty payload means stop to the runner. A comment creates a
+		// required file without injecting variables. Removing it on unpublish
+		// fences even a delayed systemd-run or an automatic restart.
+		content = []byte("# worker\n")
+	}
+	if err = s.Transport.InstallReleaseEnvironment(ctx, t, content); err != nil {
 		return "", ErrVariablesUnavailable
 	}
 	if env.linked() {

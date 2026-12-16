@@ -190,7 +190,7 @@ func (s *Server) handleRunCronNow(w http.ResponseWriter, r *http.Request, pathPa
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(productionHTTPContext(r), 2*time.Minute)
 	defer cancel()
 
 	runCronNow := s.runCronNow
@@ -198,6 +198,10 @@ func (s *Server) handleRunCronNow(w http.ResponseWriter, r *http.Request, pathPa
 		runCronNow = s.sandboxMgr.RunCronNow
 	}
 	if err := runCronNow(ctx, cronID, tenantID); err != nil {
+		if errors.Is(err, sandbox.ErrProductionForbidden) || errors.Is(err, sandbox.ErrProductionUnavailable) {
+			productionHTTPDenied(w, err)
+			return
+		}
 		logger.WithFields("cron_id", cronID, "error", err.Error()).Error("handleRunCronNow: failed to run cron")
 		http.Error(w, fmt.Sprintf(`{"error":{"code":"internal","message":%q}}`, err.Error()), http.StatusInternalServerError)
 		return

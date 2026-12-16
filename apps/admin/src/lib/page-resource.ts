@@ -7,6 +7,8 @@ const sectionResources: Record<string, string> = {
   'deployments/memory': 'memory',
   'deployments/models': 'models',
   'deployments/sandboxes': 'sandboxes',
+  'hosting/apps': 'sandboxes',
+  'hosting/databases': 'sandboxes',
   'deployments/studio': 'workflows',
   // Redirects kept for old bookmarks take their destination's resource.
   'deployments/troopers': 'agents',
@@ -57,6 +59,8 @@ export function pageResource(pathname: string): string | null {
       (section === 'settings' && page === 'ssh-keys')) return null
   if (section === 'chat') return 'inference'
   if (section === 'sites') return 'sites'
+  if (section === 'hosting' && !page) return 'hosting'
+  if (section === 'hosting' && child === 'production') return 'sandboxes'
   if (!page) {
     if (section === 'evaluations') return 'evals'
     if (section === 'observability') return 'observability'

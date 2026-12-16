@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -156,6 +157,12 @@ func (wr *WebhookRouter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ctx, err = wr.manager.storedJob(ctx, webhook.TenantID, webhook.SandboxID, webhook.SessionID)
+	if err != nil {
+		wr.writeJobRefusal(ctx, w, webhook, err)
+		return
+	}
+
 	start := time.Now()
 
 	// Get or recreate sandbox
@@ -178,6 +185,10 @@ func (wr *WebhookRouter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		err = fmt.Errorf("sandbox not running for session %s", webhook.SessionID)
 	}
 
+	if errors.Is(err, errJobMoved) || errors.Is(err, ErrProductionUnavailable) {
+		wr.writeJobRefusal(ctx, w, webhook, err)
+		return
+	}
 	if err != nil {
 		wr.recordTrigger(ctx, webhook, "", "failed", err.Error(), 0, r, body)
 		http.Error(w, fmt.Sprintf(`{"error":"%s"}`, err.Error()), http.StatusServiceUnavailable)
@@ -196,6 +207,10 @@ func (wr *WebhookRouter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Env:     map[string]string{"WEBHOOK_BODY": string(body), "WEBHOOK_METHOD": r.Method},
 	}, webhook.TenantID, "webhook", webhook.Name))
 
+	if errors.Is(execErr, errJobMoved) || errors.Is(execErr, ErrProductionUnavailable) {
+		wr.writeJobRefusal(ctx, w, webhook, execErr)
+		return
+	}
 	durationMs := time.Since(start).Milliseconds()
 	status := "completed"
 	errStr := ""
@@ -307,4 +322,27 @@ func (wr *WebhookRouter) recordTrigger(ctx context.Context, webhook SandboxWebho
 
 	logger.WithFields("webhook_id", webhook.ID, "status", status).
 		Info("webhook_router: trigger recorded")
+}
+
+func (wr *WebhookRouter) writeJobRefusal(ctx context.Context, w http.ResponseWriter, webhook SandboxWebhook, err error) {
+	// A refused delivery has no execution. Keep only the reason on the
+	// original machine, without retaining the incoming payload or headers.
+	const q = `WITH skipped AS (
+		UPDATE sandbox_webhooks SET last_error=$1,updated_at=NOW()
+		WHERE id=$2 AND tenant_id=$3 AND sandbox_id=$4 AND session_id=$5
+		RETURNING id, sandbox_id
+	)
+	INSERT INTO sandbox_triggers (trigger_type,trigger_id,sandbox_id,status,error)
+	SELECT 'webhook',id,sandbox_id,'skipped',$1 FROM skipped`
+	if _, dbErr := wr.manager.DB().ExecContext(ctx, q, err.Error(), webhook.ID, webhook.TenantID, webhook.SandboxID, webhook.SessionID); dbErr != nil {
+		logger.WithFields("webhook_id", webhook.ID).Warn("webhook_router: could not record refused delivery")
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	status := http.StatusServiceUnavailable
+	if errors.Is(err, errJobMoved) {
+		status = http.StatusForbidden
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
 }

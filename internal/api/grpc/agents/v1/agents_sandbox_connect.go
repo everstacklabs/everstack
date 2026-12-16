@@ -84,6 +84,20 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 			return nil, connect.NewError(connect.CodeInternal, err)
 		}
 	}
+	if store := s.productionProjects().For(tenantID); store != nil && len(msg.GetMounts()) > 0 {
+		if tenantErr != nil {
+			return nil, tenantErr
+		}
+		var ids []string
+		for _, m := range msg.GetMounts() {
+			if id, managed := sandbox.ManagedVolumeID(tenantID, m.GetType(), m.GetBucket(), m.GetSubpath()); managed {
+				ids = append(ids, id)
+			}
+		}
+		if err := store.CheckVolumeMounts(ctx, nil, tenantID, "sbx_"+sessionID, ids); err != nil {
+			return nil, productionError(err)
+		}
+	}
 	logger.WithFields("tenant_id", tenantID, "session_id", sessionID).Info("CreateSandbox: tenant resolved, building config")
 	spanCtx, span := telemetry.StartSandboxCreateSpan(ctx, sessionID, "", "",
 		telemetry.WithTenantID(tenantID),
@@ -394,6 +408,9 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 	logger.WithFields("session_id", sessionID, "tenant_id", tenantID, "err", fmt.Sprintf("%v", err)).
 		Info("CreateSandbox: GetOrCreate returned")
 	if err != nil {
+		if errors.Is(err, sandbox.ErrProductionForbidden) || errors.Is(err, sandbox.ErrProductionUnavailable) {
+			return nil, productionError(err)
+		}
 		logger.WithFields("error", err.Error()).Error("CreateSandbox: failed to create sandbox")
 		telemetry.RecordError(span, err)
 		if errors.Is(err, sandbox.ErrTenantPaused) || errors.Is(err, sandbox.ErrSandboxBillingRequired) {
@@ -604,7 +621,13 @@ func (s *Server) createSandboxAsync(
 	defer cancel()
 	concurrentLimit := s.sandboxMgr.ConcurrentSandboxLimit(tenantID)
 	concurrencyScope := s.sandboxMgr.ConcurrencyScope(insCtx, tenantID)
-	inserted, err := s.lifecycleRepo.InsertPendingWithLimit(insCtx, row, concurrentLimit, concurrencyScope)
+	var admit func(*sql.Tx) error
+	if store := s.productionProjects().For(tenantID); store != nil {
+		if ids := sandbox.ManagedMounts(tenantID, envVars); len(ids) > 0 {
+			admit = func(tx *sql.Tx) error { return store.CheckVolumeMounts(insCtx, tx, tenantID, row.ID, ids) }
+		}
+	}
+	inserted, err := s.lifecycleRepo.InsertPendingWithAdmission(insCtx, row, concurrentLimit, concurrencyScope, admit)
 	if errors.Is(err, sandboxlc.ErrTerminalRow) && fingerprint != "" {
 		return createRowResponse(inserted), nil
 	}
@@ -614,9 +637,12 @@ func (s *Server) createSandboxAsync(
 		// use a fresh sessionID per Create so this is rare, but we
 		// avoid hard-failing on the user's click.
 		row.ID = row.ID + "_" + uuid.New().String()[:6]
-		inserted, err = s.lifecycleRepo.InsertPendingWithLimit(insCtx, row, concurrentLimit, concurrencyScope)
+		inserted, err = s.lifecycleRepo.InsertPendingWithAdmission(insCtx, row, concurrentLimit, concurrencyScope, admit)
 	}
 	if err != nil {
+		if errors.Is(err, sandbox.ErrProductionForbidden) || errors.Is(err, sandbox.ErrProductionUnavailable) {
+			return nil, productionError(err)
+		}
 		if errors.Is(err, sandboxlc.ErrIdentityConflict) {
 			return nil, connect.NewError(connect.CodeAlreadyExists, sandboxlc.ErrIdentityConflict)
 		}
@@ -729,13 +755,10 @@ func (s *Server) RecreateSandbox(ctx context.Context, req *connect.Request[agent
 		telemetry.RecordError(span, err)
 		return nil, err
 	}
-	source, ok := s.sandboxMgr.GetBySandboxIDOrNameScoped(msg.GetSandboxId(), tenantID)
-	if !ok || source == nil {
-		dbCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		defer cancel()
-		source, err = s.sandboxMgr.LookupInstanceByIDFromDBScoped(dbCtx, msg.GetSandboxId(), tenantID)
-	}
-	if err != nil || source == nil {
+	dbCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	source := s.resolveSandboxByScope(dbCtx, msg.GetSandboxId(), sandbox.TenantInstanceScope{TenantID: tenantID})
+	if source == nil {
 		connErr := connect.NewError(connect.CodeNotFound, errors.New("sandbox not found"))
 		telemetry.RecordError(span, connErr)
 		return nil, connErr

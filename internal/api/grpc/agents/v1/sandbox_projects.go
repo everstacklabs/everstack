@@ -296,6 +296,9 @@ func (g *GrpcServer) ListSandboxCodingTasks(ctx context.Context, req *pb.ListSan
 }
 
 func (g *GrpcServer) StartSandboxCodingTask(ctx context.Context, req *pb.StartSandboxCodingTaskRequest) (*pb.SandboxCodingTask, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	resp, err := g.base.StartSandboxCodingTask(ctx, connect.NewRequest(req))
 	if err != nil {
 		return nil, connectToGRPCStatus(err)
@@ -312,6 +315,9 @@ func (g *GrpcServer) GetSandboxCodingTask(ctx context.Context, req *pb.GetSandbo
 }
 
 func (g *GrpcServer) ControlSandboxCodingTask(ctx context.Context, req *pb.ControlSandboxCodingTaskRequest) (*pb.SandboxCodingTask, error) {
+	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
 	resp, err := g.base.ControlSandboxCodingTask(ctx, connect.NewRequest(req))
 	if err != nil {
 		return nil, connectToGRPCStatus(err)

@@ -13,6 +13,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 
+	"github.com/everstacklabs/everstack/internal/hosting/projects"
+	"github.com/everstacklabs/everstack/internal/hosting/pushauth"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox/appservices"
 	"github.com/everstacklabs/everstack/internal/sandbox/servicelink"
@@ -182,6 +184,11 @@ func (s *Service) CanManageVariables(ctx context.Context, tenant string) bool {
 	return s.VariablesEnabled() && (s.AllowVariables == nil || s.AllowVariables(ctx, tenant))
 }
 
+// The push gate permits reuse of one reviewed version, never an edit.
+func (s *Service) CanManagePushVariables(proof *pushauth.PushAuthority, tenant, label, version string) bool {
+	return s.VariablesEnabled() && proof.Variables(tenant, label, version)
+}
+
 // A protected VM can expose a credential through its filesystem, process
 // tree, snapshots or shell. Keep its administrative surface scoped to users
 // authorized to deploy code with those credentials, including after unlink.
@@ -226,6 +233,10 @@ func (s *Service) Variables(ctx context.Context, tenant, id string) (Variables, 
 // failed deployment leaves the latest edits available for retry while the
 // serving release (including replacement replicas) keeps its own snapshot.
 func (s *Service) stageEnvironment(ctx context.Context, tx *sqlx.Tx, tenant, label string, p *VariablePatch, cfg *spec, detachOnly bool) error {
+	return s.stageReleaseEnvironment(ctx, tx, tenant, label, p, cfg, detachOnly, nil)
+}
+
+func (s *Service) stageReleaseEnvironment(ctx context.Context, tx *sqlx.Tx, tenant, label string, p *VariablePatch, cfg *spec, detachOnly bool, proof *pushauth.PushAuthority) error {
 	var version, ciphertext string
 	err := tx.QueryRowContext(ctx, `SELECT version,ciphertext FROM sandbox_app_environments
  WHERE tenant_id=$1 AND app_label=$2 AND is_current`, tenant, label).Scan(&version, &ciphertext)
@@ -235,7 +246,12 @@ func (s *Service) stageEnvironment(ctx context.Context, tx *sqlx.Tx, tenant, lab
 	if (version != "" || p != nil) && !s.VariablesEnabled() {
 		return ErrVariablesUnavailable
 	}
-	if (version != "" || p != nil) && !s.CanManageVariables(ctx, tenant) {
+	if proof != nil {
+		if detachOnly || p.changed() || len(cfg.VariableChanges) != 0 || !proof.Variables(tenant, label, version) ||
+			(version != "" && !s.CanManagePushVariables(proof, tenant, label, version)) {
+			return appservices.ErrForbidden
+		}
+	} else if (version != "" || p != nil) && !s.CanManageVariables(ctx, tenant) {
 		return appservices.ErrForbidden
 	}
 	if p != nil && p.Version != version {
@@ -256,10 +272,14 @@ func (s *Service) stageEnvironment(ctx context.Context, tx *sqlx.Tx, tenant, lab
 		if err = tx.GetContext(ctx, &inUse, `SELECT EXISTS(SELECT 1 FROM sandbox_app_environment_services WHERE tenant_id=$1 AND app_label=$2)`, tenant, label); err != nil {
 			return err
 		}
-		if (env.linked() || inUse) && !s.Databases.Can(ctx, tenant, appservices.Use) {
+		if proof == nil && (env.linked() || inUse) && !s.Databases.Can(ctx, tenant, appservices.Use) {
 			return appservices.ErrForbidden
 		}
+		if proof != nil && env.linked() != cfg.Linked {
+			return ErrVariablesChanged
+		}
 	}
+	previous := env
 	if p.changed() {
 		env, cfg.VariableChanges, err = env.apply(p)
 		if err != nil {
@@ -284,9 +304,6 @@ func (s *Service) stageEnvironment(ctx context.Context, tx *sqlx.Tx, tenant, lab
  VALUES($1,$2,$3,$4,true)`, tenant, label, version, sealed); err != nil {
 				return err
 			}
-			if err = pruneEnvironments(ctx, tx, tenant, label); err != nil {
-				return err
-			}
 		}
 	}
 	if len(env) > 0 {
@@ -304,17 +321,34 @@ func (s *Service) stageEnvironment(ctx context.Context, tx *sqlx.Tx, tenant, lab
 			continue
 		}
 		ref := appservices.Reference{Tenant: tenant, Label: label, Version: version, Kind: appservices.Kind(v.Name), ID: v.ServiceID}
-		if detachOnly {
+		if proof != nil {
+			if !s.Databases.CanPushUse(proof, ref) {
+				return appservices.ErrForbidden
+			}
+			err = s.Databases.BindPush(ctx, tx, ref, s.Projects, proof)
+		} else if detachOnly {
 			// Removing one link from an unpublished app doesn't grant any
 			// access. Other saved references may be temporarily unavailable.
-			_, err = tx.ExecContext(ctx, `INSERT INTO sandbox_app_environment_services (tenant_id,app_label,version,kind,service_id)
- VALUES($1,$2,$3,$4,$5)`, tenant, label, version, ref.Kind, ref.ID)
+			var copied bool
+			err = tx.GetContext(ctx, &copied, `INSERT INTO sandbox_app_environment_services (tenant_id,app_label,version,kind,service_id)
+ SELECT tenant_id,app_label,$3,kind,service_id FROM sandbox_app_environment_services
+ WHERE tenant_id=$1 AND app_label=$2 AND version=$6 AND kind=$4 AND service_id=$5 RETURNING true`,
+				tenant, label, version, ref.Kind, ref.ID, p.Version)
 		} else {
-			err = s.Databases.Bind(ctx, tx, ref, len(cfg.VariableChanges) > 0)
+			err = s.Databases.Bind(ctx, tx, ref, len(cfg.VariableChanges) > 0, s.Projects)
 		}
 		if err != nil {
 			return err
 		}
+	}
+	if len(cfg.VariableChanges) > 0 {
+		if s.Projects.For(tenant) != nil {
+			changes := variableChanges(previous, env, cfg.VariableChanges)
+			if err := s.Projects.VariablesChanged(ctx, tx, tenant, label, changes); err != nil {
+				return err
+			}
+		}
+		return pruneEnvironments(ctx, tx, tenant, label)
 	}
 	return nil
 }
@@ -372,7 +406,7 @@ func (s *Service) DetachServices(ctx context.Context, tenant, id string, patch V
 	if patch.validate() != nil || len(patch.Set) != 0 || len(patch.Remove) == 0 || patch.Version == "" {
 		return ErrVariables
 	}
-	tx, err := s.DB.BeginTxx(ctx, nil)
+	tx, err := s.beginWrite(ctx, tenant, id, nil, false)
 	if err != nil {
 		return err
 	}
@@ -400,4 +434,25 @@ func (s *Service) DetachServices(ctx context.Context, tenant, id string, patch V
 		return err
 	}
 	return tx.Commit()
+}
+
+func variableChanges(previous, current environment, names []string) []projects.VariableChange {
+	links := func(env environment) map[string]string {
+		out := make(map[string]string)
+		for _, v := range env {
+			if v.ServiceID != "" {
+				out[v.Name] = v.ServiceID
+			}
+		}
+		return out
+	}
+	before, after := links(previous), links(current)
+	var changes []projects.VariableChange
+	for _, name := range names {
+		if before[name] != "" && before[name] == after[name] {
+			continue
+		}
+		changes = append(changes, projects.VariableChange{Name: name, Removed: before[name], Added: after[name]})
+	}
+	return changes
 }

@@ -1,0 +1,169 @@
+import { useMemo, useRef, useState } from 'react'
+import { Link, useRouterState } from '@tanstack/react-router'
+import { useQuery } from '@tanstack/react-query'
+import { Ellipsis, FolderMinus, Pencil, Plus, Trash2, TriangleAlert } from 'lucide-react'
+import { ui } from '@everstack/ui'
+import { useHostingKey, usePublishHosting } from '@/components/layout/shell/hosting-scope'
+import { replayMask } from '@/lib/replay-privacy'
+import type { ProjectCapabilities } from '@/server/hosting-policy'
+import { ProjectError, type Environment } from '@/server/hosting-projects'
+import { BrandMark } from './brand-mark'
+import { DetailMessage } from './detail-parts'
+import type { ProductionSearch } from './hosting-search'
+import { HostingSkeleton } from './hosting-skeleton'
+import { ProjectSummary } from './hosting-summary'
+import { domainsFor } from './map-facts'
+import { EditProject, type Edit } from './project-forms'
+import { BuildBanner, BuildDock, useProjectBuild } from './project-build'
+import { ProjectStacks } from './project-stacks'
+import { ProductionActivity } from './push-activity'
+import { PriceSlot } from './start-options'
+import { useStartPalette } from './start-palette'
+import { projectMap } from './project-model'
+import { pendingProject, projectInfo, serviceProject, usePublishProject } from './project-navigation'
+import { ProjectSandbox } from './project-sandbox'
+import { productionQuery, useMachineMarks, useProjectCapabilities, useProjectRelease } from './use-projects'
+
+import './hosting-page.css'
+
+const { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger, DropdownMenuItem } = ui
+
+function ProjectActions({ caps, environment, open, onOpenChange }: {
+  caps: ProjectCapabilities; environment: Environment; open: boolean; onOpenChange: (open: boolean) => void
+}) {
+  const [edit, setEdit] = useState<Edit>()
+  const settings = useRef<HTMLButtonElement>(null)
+  const canRemove = caps.place && environment.components.length > 0
+  return (
+    <>
+      {(caps.write || caps.remove) && (
+        <DropdownMenu modal={false} open={open} onOpenChange={onOpenChange}>
+          <DropdownMenuTrigger asChild>
+            <button ref={settings} className="hosting-control" type="button" aria-label="Project settings"><Ellipsis aria-hidden /></button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" sideOffset={6} className="project-menu"
+            onCloseAutoFocus={(event) => { if (edit) event.preventDefault() }}>
+            {caps.write && <DropdownMenuItem onSelect={() => setEdit('Rename project')}><Pencil aria-hidden />Rename project</DropdownMenuItem>}
+            {canRemove && <DropdownMenuItem onSelect={() => setEdit('Remove resource')}><FolderMinus aria-hidden />Remove resource</DropdownMenuItem>}
+            {caps.remove && <DropdownMenuItem variant="destructive" onSelect={() => setEdit('Delete project')}>
+              <Trash2 aria-hidden />Delete project
+            </DropdownMenuItem>}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+      {edit && (edit === 'Delete project' ? caps.remove : edit === 'Remove resource' ? canRemove : caps.write) &&
+        <EditProject environment={environment} action={edit} trigger={settings} onClose={() => setEdit(undefined)} />}
+    </>
+  )
+}
+
+function ProjectOverview({ environment, caps }: { environment: Environment; caps: ProjectCapabilities }) {
+  const key = useHostingKey()
+  const marks = useMachineMarks(!environment.truncated && environment.components.some((item) =>
+    item.placement === 'placed' && !!item.sandbox_id && (item.kind !== 'app' || !item.app?.serving_release)))
+  const model = useMemo(() => projectMap(environment, marks), [environment, marks])
+  const requested = useRouterState({ select: ({ location }) => location.state.hostingSettings })
+  const [settings, setSettings] = useState(requested?.id === environment.project.id && requested.scope === JSON.stringify(key))
+  const palette = useStartPalette(caps, environment)
+  const build = useProjectBuild(environment)
+  const { map, primary, missing, outside } = model
+  const { project, truncated } = environment
+  const hint = { id: project.id, slug: project.slug, scope: JSON.stringify(key) }
+  const domains = domainsFor(map.apps)
+  const source = useProjectRelease(primary)?.source ?? build?.source
+  const github = source?.repo && source.ref ? source.repo + ', ' + source.ref : undefined
+  const count = environment.components.length
+  const services = count ? count + (count === 1 ? ' service' : ' services') : 'No services yet'
+  const caption = github ?? domains.host ?? (!truncated && !missing.length ? services : undefined)
+  const creation = usePublishProject({
+    ...projectInfo(environment, model, caps, JSON.stringify(key)),
+    start: palette.toggle,
+    settings: caps.write || caps.remove ? () => setSettings(true) : undefined,
+  }, caps)
+  return (
+    <div className="hosting-page project-overview" {...replayMask}>
+      <header className="project-heading">
+        <div className="min-w-0 flex-1">
+          <h1 className="truncate text-lg leading-6 font-semibold tracking-[-0.012em] text-brand-main-50">{project.name}</h1>
+          {caption && (
+            <div className="mt-px flex min-w-0 items-center gap-1.5 text-[12px] leading-[17px] text-[var(--hosting-meta)]">
+              {github && <BrandMark name="github" size={13} />}
+              <span className="truncate">{caption}</span>
+            </div>
+          )}
+        </div>
+        <PriceSlot label="This month" />
+        <ProjectActions environment={environment} caps={caps} open={settings} onOpenChange={setSettings} />
+        {caps.place && <button type="button" className="hosting-control" onClick={palette.toggle}>
+          <Plus size={15} aria-hidden />Add<span className="hosting-keys" aria-hidden><kbd>⌘</kbd><kbd>K</kbd></span>
+        </button>}
+      </header>
+      {build && <BuildBanner build={build} />}
+      <div className="project-content">
+        {(truncated || !!missing.length || !!outside.length) && (
+          <div role="alert" className="mb-5 flex items-start gap-3 rounded-lg border border-[var(--es-edge)] px-3.5 py-3">
+            <TriangleAlert aria-hidden size={16} className="mt-0.5 shrink-0 text-warning" />
+            <ul className="grid min-w-0 gap-1.5 break-words text-brand-main-200">
+              {truncated && <li>Only part of Production is shown. Counts and connections may be incomplete.</li>}
+              {missing.map((item) => (
+                <li key={item.id}>{item.name} · {item.placement === 'machine_replaced' ? 'Machine replaced' :
+                  item.kind === 'postgres' || item.kind === 'redis' ? 'Database missing' : 'Machine missing'}.
+                  {caps.place && ' Remove the old entry in Project settings.'}</li>
+              ))}
+              {outside.map((link) => (
+                <li key={link.component_id + '/' + link.service_id}>{link.name} has a {link.state === 'both' ? 'saved and live'
+                  : link.state === 'serving' ? 'live' : 'saved'} link to a database outside Production.{' '}
+                  <Link className="underline" to="/hosting/databases/$databaseId" params={{ databaseId: link.service_id }}>
+                    {link.service_id}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        <ProjectSummary environment={environment} domains={domains} project={hint} />
+        <ProjectStacks model={model} project={project} truncated={truncated}
+          start={caps.place ? palette.open : undefined} emptyOpen={!environment.components.length && !!palette.dialog} build={build} />
+        {!caps.place && !environment.components.length && <p className="start-meta">An owner or admin can add the first resource.</p>}
+        {environment.activity?.some((event) => event.action.startsWith('push_')) &&
+          <ProductionActivity events={environment.activity} project={hint} components={environment.components} />}
+      </div>
+      {build && <BuildDock key={build.id} build={build} />}
+      {creation || palette.dialog}
+    </div>
+  )
+}
+
+function ProjectLoading({ slug }: { slug: string }) {
+  usePublishHosting(pendingProject(slug))
+  return <div className="hosting-page"><HostingSkeleton /></div>
+}
+
+export function ProductionPage({ slug, search }: { slug: string; search?: ProductionSearch }) {
+  const key = useHostingKey()
+  const caps = useProjectCapabilities()
+  const available = caps.data?.redesign && caps.data.enabled
+  const result = useQuery({
+    ...productionQuery(key, available ? slug : ''),
+    refetchInterval: ({ state }) => state.data?.components.some(({ app, database_status }) =>
+      app?.pending_release || (app?.serving_release && app.healthy === undefined) || database_status === 'provisioning')
+      ? 2500 : 30_000,
+  })
+  if (caps.isLoadingError) return <DetailMessage title="Couldn’t check project access" retry={caps.refetch} />
+  if (caps.data && !available) return <DetailMessage title="Projects are off for this instance" />
+  if (result.isError) {
+    const missing = result.error instanceof ProjectError && result.error.reason === 'missing'
+    return <DetailMessage title={missing ? 'Project not found' : 'Couldn’t load Production'} retry={missing ? undefined : result.refetch} />
+  }
+  if (!caps.data || !result.isSuccess) return <ProjectLoading slug={slug} />
+  if (search?.sandbox) {
+    const box = result.data.components.find((item) =>
+      item.kind === 'sandbox' && item.placement === 'placed' && item.sandbox_id === search.sandbox)
+    if (!box) return <DetailMessage title="Sandbox not found in Production">
+      <Link className="hd-link" to="/hosting/$project/production" params={{ project: slug }}>Back to Overview</Link>
+    </DetailMessage>
+    return <ProjectSandbox key={box.id} id={search.sandbox} tab={search.tab}
+      project={serviceProject(result.data, box, caps.data, JSON.stringify(key))} />
+  }
+  return <ProjectOverview key={result.data.project.id} environment={result.data} caps={caps.data} />
+}

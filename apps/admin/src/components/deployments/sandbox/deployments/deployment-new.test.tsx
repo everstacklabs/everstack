@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { HostingRedesign } from '@/lib/hosting-redesign'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -57,11 +58,14 @@ function release(over: Partial<Release>): Release {
   return { id: 'r', state: 'retired', detail: '', kind: 'github', repo: 'https://github.com/acme/site', ref: 'main', port: 3000, created_at: new Date().toISOString(), ...over }
 }
 
+const databaseId = 'faf17982-fd5b-456f-9d4b-7a674127deee'
+
 function open(
   app: Partial<AppStatus> = {},
   capabilities: object = { enabled: true, managed_releases: true, private_repo_deploy: true },
   props: Partial<Parameters<typeof DeploymentNew>[0]> = {},
   variables: AppVariables = { version: '', variables: [] },
+  redesign = true,
 ) {
   const posts: Record<string, unknown>[] = []
   const state: Partial<AppStatus> = { published: false, revision: 1, keep_running: false, ...app }
@@ -70,6 +74,7 @@ function open(
     vi.fn(async (url: string, init?: RequestInit) => {
       if (url.endsWith('?capabilities=1')) return Response.json(capabilities)
       if (url.endsWith('/app-services')) return Response.json({
+        services: [{ id: databaseId, name: 'orders', kind: 'postgres', status: 'ready', linked_apps: [], password: 'must-never-copy' }],
         limit: 2, storage_gib: 2, can_link: true,
       })
       if (url.endsWith('/app/variables')) return Response.json(variables)
@@ -89,12 +94,15 @@ function open(
   const onDone = vi.fn()
   const onCancel = vi.fn()
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(
+  const form = (enabled: boolean) => (
     <QueryClientProvider client={client}>
-      <DeploymentNew sandboxId="primary" onDone={onDone} onCancel={onCancel} {...props} />
-    </QueryClientProvider>,
+      <HostingRedesign value={enabled}>
+        <DeploymentNew sandboxId="primary" onDone={onDone} onCancel={onCancel} {...props} />
+      </HostingRedesign>
+    </QueryClientProvider>
   )
-  return { posts, onDone, onCancel, client }
+  const { rerender } = render(form(redesign))
+  return { posts, onDone, onCancel, client, setRedesign: (enabled: boolean) => rerender(form(enabled)) }
 }
 
 const deployButton = (name = 'Deploy') => screen.getByRole('button', { name }) as HTMLButtonElement
@@ -351,7 +359,7 @@ it('links Postgres to a first Git deployment without copying a credential into t
   confirm()
   fireEvent.click(deployButton())
   await waitFor(() => expect(posts).toHaveLength(1))
-  expect(posts[0].variables).toEqual({ version: '', set: [{ name: 'DATABASE_URL', service_id: 'db-1', secret: true }] })
+  expect(posts[0].variables).toEqual({ version: '', set: [{ name: 'DATABASE_URL', service_id: databaseId, secret: true }] })
   expect(JSON.stringify([posts, client.getQueriesData({}), document.body.innerHTML])).not.toContain('must-never-copy')
 })
 
@@ -364,5 +372,138 @@ it('requires a ready saved database even when rolling back an older commit', asy
   await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/must be ready/))
   expect(screen.queryByRole('button', { name: 'Link database' })).toBeNull()
   expect(deployButton('Roll back').disabled).toBe(true)
+  expect(posts).toEqual([])
+})
+
+const workerSupport = { ...supported, workers: true, private_repo_deploy: true, app_services: true }
+const databaseLink = { name: 'DATABASE_URL', service_id: databaseId, secret: true }
+
+function expectPrivateWorker() {
+  expect(screen.queryByRole('radio', { name: /Running port/ })).toBeNull()
+  expect(screen.queryByRole('heading', { name: /Endpoint|Scaling/ })).toBeNull()
+  expect(screen.queryByLabelText(/port|Health check|Keep running|Anyone with the URL|replica/i)).toBeNull()
+}
+
+it('stages a reviewed Postgres reference on the first private Git worker, with no HTTP or scaling fields', async () => {
+  const { posts, client } = open({}, workerSupport, { worker: true, databaseId })
+  await screen.findByText('orders')
+  expectPrivateWorker()
+  expect(screen.getByText('Added')).toBeTruthy()
+  expect(screen.getByText(/1 change staged/)).toBeTruthy()
+  expect((screen.getByLabelText(/^Start command/) as HTMLInputElement).value).toBe('npm start')
+  fireEvent.click(deployButton('Pick acme/site'))
+  fireEvent.click(deployButton('TypeScript'))
+  expect(posts).toEqual([])
+  fireEvent.click(deployButton())
+  await waitFor(() => expect(posts).toHaveLength(1))
+  expect(posts).toEqual([{
+    worker: true, public: false, keep_running: true,
+    source: { repo: 'https://github.com/acme/site', ref: 'main', installation_id: 42, build: 'npm ci && npm run build', start: 'node dist/worker.js' },
+    variables: { version: '', set: [databaseLink] },
+  }])
+  expect(JSON.stringify([client.getQueriesData({}), posts, document.body.innerHTML])).not.toContain('must-never-copy')
+})
+
+it('switches from a running port to a private workspace worker without carrying over web settings', async () => {
+  const { posts } = open({}, { enabled: true, workers: true })
+  fireEvent.click(await screen.findByRole('radio', { name: /Running port/ }))
+  changeField('HTTP port', '4000')
+  confirm()
+  fireEvent.click(screen.getByRole('radio', { name: /Worker/ }))
+  expectPrivateWorker()
+  expect(deployButton().disabled).toBe(true)
+  fireEvent.click(screen.getByRole('radio', { name: /Workspace/ }))
+  fireEvent.click(deployButton('JavaScript'))
+  fireEvent.change(screen.getByLabelText(/^Start command/), { target: { value: 'node queue.js' } })
+  fireEvent.click(deployButton())
+  await waitFor(() => expect(posts).toEqual([{
+    worker: true, public: false, keep_running: true, source: { build: 'npm ci', start: 'node queue.js' },
+  }]))
+})
+
+it.each([{}, { workers: 'true' }, { workers: true, managed_releases: false }])('fails closed for a worker URL without explicit worker support (%j)', async (flags) => {
+  const { posts } = open({}, { enabled: true, ...flags }, { worker: true })
+  await screen.findByText('Workers are unavailable here')
+  expect(screen.queryByRole('button', { name: 'Deploy' })).toBeNull()
+  expect(posts).toEqual([])
+})
+
+it('keeps an unpublished worker private and prevents a query from changing its type', async () => {
+  open({ worker: true }, workerSupport)
+  await screen.findByRole('heading', { name: 'New deployment' })
+  expectPrivateWorker()
+  expect(screen.queryByRole('radio', { name: /Web service/ })).toBeNull()
+  cleanup()
+  open({ worker: true }, workerSupport, { worker: false })
+  await screen.findByText('This sandbox already has a service')
+  expect(screen.queryByRole('button', { name: 'Deploy' })).toBeNull()
+})
+
+it('redeploys the active worker by id with its pinned source, even if a query requests web', async () => {
+  const current = release({ worker: true, state: 'live', start: 'node process.js', commit_sha: 'b'.repeat(40), port: 0 })
+  const { posts } = open({ published: true, active_release: current.id, history: [current] }, workerSupport, { fromId: current.id, worker: false })
+  await screen.findByText(/the pinned commit bbbbbbb/)
+  expectPrivateWorker()
+  await screen.findByText('No variables yet.')
+  fireEvent.click(deployButton())
+  await waitFor(() => expect(posts).toEqual([{ worker: true, public: false, redeploy: 'r' }]))
+})
+
+it('rolls a worker back with only the reviewed variable version and no endpoint', async () => {
+  const old = release({ worker: true, commit_sha: 'a'.repeat(40), start: 'node jobs.js', port: 0 })
+  const { posts } = open({ worker: true, history: [old] }, workerSupport, { rollbackId: old.id }, configured)
+  await screen.findByText('Secret set')
+  expectPrivateWorker()
+  expect(screen.queryByRole('button', { name: 'Add variable' })).toBeNull()
+  fireEvent.click(deployButton('Roll back'))
+  await waitFor(() => expect(posts).toEqual([{ worker: true, public: false, rollback: 'r', variables: { version: 'v7' } }]))
+})
+
+it('requires explicit replacement on the first managed deployment and sends the selected service id after review', async () => {
+  const current = release({ state: 'live', kind: 'running_port', repo: undefined, ref: undefined })
+  const { posts } = open({ active_release: current.id, published: true, history: [current] }, workerSupport, { databaseId },
+    { version: 'v9', variables: [{ name: 'DATABASE_URL', secret: true }] })
+  const replace = await screen.findByRole('button', { name: 'Replace DATABASE_URL with orders' })
+  expect(screen.queryByRole('radio', { name: /Running port/ })).toBeNull()
+  fireEvent.click(screen.getByRole('radio', { name: /Workspace/ }))
+  changeField('Unused port', '4000')
+  confirm()
+  expect(deployButton().disabled).toBe(true)
+  fireEvent.click(replace)
+  expect(screen.getByText('Updated')).toBeTruthy()
+  expect(posts).toEqual([])
+  fireEvent.click(deployButton())
+  await waitFor(() => expect(posts).toEqual([{
+    public: true, port: 4000, health_path: '/', keep_running: true, source: { build: '', start: 'npm start' },
+    variables: { version: 'v9', set: [databaseLink] },
+  }]))
+})
+
+it('keeps the public form and payload when Hosting is off, even with worker and database search parameters', async () => {
+  const { posts } = open({}, workerSupport, { worker: true, databaseId }, undefined, false)
+  const port = await screen.findByRole('radio', { name: /Running port/ })
+  expect(port.tagName).toBe('BUTTON')
+  expect(port.getAttribute('aria-checked')).toBe('false')
+  expect(screen.queryByText('Service type')).toBeNull()
+  expect(screen.queryByText('Fill in npm commands')).toBeNull()
+  expect(screen.queryByText('orders')).toBeNull()
+  fireEvent.click(port)
+  fireEvent.click(screen.getByRole('button', { name: /Node/ }))
+  confirm()
+  fireEvent.click(deployButton())
+  await waitFor(() => expect(posts).toEqual([{ public: true, port: 3030, health_path: '/', keep_running: false }]))
+})
+
+it('drops a private worker draft when the rollout switches back to the public form', async () => {
+  const { posts, setRedesign } = open({}, workerSupport, {}, undefined, false)
+  await screen.findByRole('radio', { name: /Running port/ })
+  setRedesign(true)
+  fireEvent.click(await screen.findByRole('radio', { name: /Worker/ }))
+  fireEvent.change(screen.getByLabelText(/^Start command/), { target: { value: 'node queue.js' } })
+  setRedesign(false)
+  await screen.findByRole('radio', { name: /Running port/ })
+  expect(screen.queryByText('Service type')).toBeNull()
+  expect((screen.getByLabelText(/^Start command/) as HTMLInputElement).value).toBe('npm start')
+  expect(deployButton().disabled).toBe(true)
   expect(posts).toEqual([])
 })

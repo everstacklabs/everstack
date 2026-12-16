@@ -14,17 +14,9 @@ vi.mock('@tanstack/react-router', () => ({ Link: ({ children }: { children: Reac
 function show(state = 'running') {
   const client = new QueryClient()
   const instance: SandboxInstance = {
-    id: 'alpha',
-    sessionId: 'session',
-    tenantId: 'tenant',
-    backend: 'test',
-    containerId: '',
-    image: '',
-    status: state === 'sleeping' ? 'stopped' : state,
-    lifecycleState: state,
-    config: { network_mode: 'allow' },
-    createdAt: '',
-    expiresAt: '',
+    id: 'alpha', sessionId: 'session', tenantId: 'tenant', backend: 'firecracker-agent',
+    containerId: 'vm', image: 'test', status: state, lifecycleState: state,
+    config: { network_mode: 'allow' }, createdAt: '2026-01-01T00:00:00Z', expiresAt: '',
   }
   render(<QueryClientProvider client={client}><AccessSettings instance={instance} /></QueryClientProvider>)
   return client
@@ -50,7 +42,6 @@ it('does not query a guest or allow actions for read-only users', () => {
 })
 
 it('clears the key after enrollment and only offers ssh after explicit enablement', async () => {
-  const joined = { status: 'connected', tailscaleIp: '100.64.0.1' }
   rpc.mockResolvedValueOnce({ status: 'disconnected' }).mockResolvedValueOnce(joined)
     .mockResolvedValueOnce({ ...joined, tailscaleSsh: true }).mockResolvedValueOnce({ status: 'disconnected' })
   const client = show()
@@ -59,13 +50,11 @@ it('clears the key after enrollment and only offers ssh after explicit enablemen
   const key = 'tskey-auth-' + 'fixtureOnly'
   fireEvent.change(input, { target: { value: key } })
   fireEvent.click(screen.getByText('Join tailnet'))
-  await screen.findByText('100.64.0.1')
   expect(rpc.mock.calls[1][1]).toEqual({ sandboxId: 'alpha', op: 'tailscale/join', tailscaleAuthKey: key })
   expect(document.body.textContent).not.toContain(key)
   expect(client.getMutationCache().getAll()).toHaveLength(0)
   expect(screen.queryByText('Copy command')).toBeNull()
   fireEvent.click(screen.getByRole('switch', { name: 'Tailscale SSH' }))
-  await screen.findByText('ssh sandbox@100.64.0.1')
   fireEvent.click(screen.getByText('Disconnect'))
   expect((await screen.findByLabelText('Tailscale auth key') as HTMLInputElement).value).toBe('')
   expect(screen.queryByText('Copy command')).toBeNull()

@@ -103,10 +103,19 @@ func (s TenantInstanceScope) MatchesInstance(inst *Instance) bool {
 	if want == "" {
 		return false
 	}
-	if inst.InstanceID != "" {
-		return inst.InstanceID == want
+	return inst.EffectiveTenantID() == want
+}
+
+// EffectiveTenantID mirrors COALESCE(NULLIF(instance_id, ”), tenant_id)
+// for resolved machines, including legacy rows that have both values.
+func (inst *Instance) EffectiveTenantID() string {
+	if inst == nil {
+		return ""
 	}
-	return inst.Config.TenantID == want
+	if inst.InstanceID != "" {
+		return inst.InstanceID
+	}
+	return inst.Config.TenantID
 }
 
 // MatchesInstance reports whether a loaded instance matches this sandbox scope.

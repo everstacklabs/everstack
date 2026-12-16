@@ -1,6 +1,5 @@
-import { createServerTransport } from '@/server'
+import { instanceTransport } from './instance-transport'
 import { createClientFor, create } from '@everstack/client'
-import { getApiBaseUrl } from '@/lib/api-url'
 import { ObjectStorageService } from '@everstack/proto/everstack/storage/v1/storage_service_pb'
 import {
     StorageProvider,
@@ -44,20 +43,7 @@ import {
     GetStorageUsageRequestSchema,
 } from '@everstack/proto/everstack/storage/v1/storage_pb'
 
-const env = (
-    (typeof import.meta !== 'undefined'
-        ? (import.meta as unknown as { env?: Record<string, string | undefined> }).env
-        : undefined) ?? {}
-) as Record<string, string | undefined>
-
-const baseUrl = getApiBaseUrl()
-const connectBase = (env.VITE_CONNECT_BASE_PATH as string | undefined) ?? ''
-
-const transport = createServerTransport(undefined, {
-    baseUrl: `${baseUrl}${connectBase}`,
-    interceptors: [],
-})
-const storageClient = createClientFor(ObjectStorageService)(transport)
+const storageClient = createClientFor(ObjectStorageService)(instanceTransport())
 
 // ─── Storage Config CRUD ─────────────────────────────────────────────
 
@@ -95,11 +81,11 @@ export type ListStorageConfigsParams = {
     tenantId?: string
 }
 
-export async function listStorageConfigs(params: ListStorageConfigsParams = {}): Promise<ListStorageConfigsResponse> {
+export async function listStorageConfigs(params: ListStorageConfigsParams = {}, signal?: AbortSignal): Promise<ListStorageConfigsResponse> {
     const req: ListStorageConfigsRequest = create(ListStorageConfigsRequestSchema, {
         tenantId: params.tenantId ?? '',
     })
-    return storageClient.listStorageConfigs(req)
+    return createClientFor(ObjectStorageService)(instanceTransport()).listStorageConfigs(req, { signal })
 }
 
 export type UpdateStorageConfigParams = {

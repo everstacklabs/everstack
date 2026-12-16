@@ -8,9 +8,14 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/everstacklabs/everstack/internal/hosting/projects"
 )
 
 func (s *Service) publishRunningPort(ctx context.Context, tenant, id, incarnation, run string, d Deployment, createdBy string) (Deployment, error) {
+	if d.Worker || !LabelPattern.MatchString(d.Label) {
+		return Deployment{}, ErrMode
+	}
 	started := time.Now()
 	probeErr := s.probe(ctx, id, d)
 	detail := ""
@@ -22,7 +27,8 @@ func (s *Service) publishRunningPort(ctx context.Context, tenant, id, incarnatio
 		return Deployment{}, err
 	}
 	release := uuid.NewString()
-	tx, err := s.DB.BeginTxx(ctx, nil)
+	publish := &projects.Publish{Port: d.Port}
+	tx, err := s.beginWrite(ctx, tenant, id, publish, false)
 	if err != nil {
 		return Deployment{}, err
 	}
@@ -62,6 +68,11 @@ func (s *Service) publishRunningPort(ctx context.Context, tenant, id, incarnatio
 	if err != nil {
 		return Deployment{}, err
 	}
+	if probeErr == nil {
+		if err := s.Projects.ReleaseServed(ctx, tx, tenant, d.Label, release, publish.ActivityActor); err != nil {
+			return Deployment{}, err
+		}
+	}
 	if err := pruneReleaseHistory(ctx, tx, tenant, id, d.Label); err != nil {
 		return Deployment{}, err
 	}
@@ -69,6 +80,7 @@ func (s *Service) publishRunningPort(ctx context.Context, tenant, id, incarnatio
 		return Deployment{}, err
 	}
 	if probeErr != nil {
+		s.Projects.ReleaseFailed(ctx, tenant, d.Label, release, started)
 		return Deployment{}, probeErr
 	}
 	published, err := s.Status(ctx, tenant, id)

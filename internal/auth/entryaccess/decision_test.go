@@ -92,10 +92,11 @@ func TestAwaitVerifiedRejectsFailedOrExpiredShadowLookup(t *testing.T) {
 		name string
 		s    snapshot
 		err  error
+		want error
 	}{
-		{"not a member", snapshot{}, nil},
-		{"read failure", snapshot{member: true, role: "owner"}, errors.New("unavailable")},
-		{"expired", snapshot{member: true, role: "owner"}, nil},
+		{"not a member", snapshot{}, nil, ErrPermissionDenied},
+		{"read failure", snapshot{member: true, role: "owner"}, errors.New("unavailable"), ErrPolicyUnavailable},
+		{"expired", snapshot{member: true, role: "owner"}, nil, ErrPolicyUnavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, _, _ := testChecker(tc.s, tc.err)
@@ -105,6 +106,9 @@ func TestAwaitVerifiedRejectsFailedOrExpiredShadowLookup(t *testing.T) {
 			d := c.evaluate(t.Context(), nil, "user", Target{InstanceID: "inst"}, "path", Shadow, false, nil, false).decision("user")
 			if _, ok := d.AwaitVerified(t.Context(), "inst"); ok {
 				t.Fatal("unverified lookup granted access")
+			}
+			if _, err := d.RequireVerified(t.Context(), "inst"); !errors.Is(err, tc.want) {
+				t.Fatalf("got %v, want %v", err, tc.want)
 			}
 		})
 	}

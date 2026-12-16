@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { HostingRedesign } from '@/lib/hosting-redesign'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -9,6 +10,7 @@ vi.mock('@iconify/react', () => ({ Icon: () => null }))
 vi.mock('@/lib/api-url', () => ({ getApiBaseUrl: () => '' }))
 vi.mock('@tanstack/react-router', async (actual) => ({
   ...await actual<typeof import('@tanstack/react-router')>(),
+  useLocation: () => window.location.hash.slice(1),
   Link: ({ children, params, to }: { children: string; params: { sandboxId: string }; to: string }) =>
     <a href={to.replace('$sandboxId', params.sandboxId)}>{children}</a>,
 }))
@@ -22,7 +24,7 @@ const base = '/v1/sandbox/app-services'
 const service: AppDatabase = { id: 'first', kind: 'postgres', name: 'orders', linked_apps: [], status: 'ready' }
 const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement
 
-function open(options: Partial<DatabaseCatalog> = {}) {
+function open(options: Partial<DatabaseCatalog> = {}, redesign = true) {
   const catalog: DatabaseCatalog = { services: [], limit: 2, storage_gib: 5, can_provision: true, can_link: true, can_delete: true, ...options }
   const changes: unknown[] = []
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -51,7 +53,7 @@ function open(options: Partial<DatabaseCatalog> = {}) {
     expect(url).toBe(base)
     return Response.json({ ...catalog, secret: 'hidden-secret' })
   }))
-  render(<QueryClientProvider client={client}><DatabaseServices /></QueryClientProvider>)
+  render(<QueryClientProvider client={client}><HostingRedesign value={redesign}><DatabaseServices /></HostingRedesign></QueryClientProvider>)
   return { client, changes, catalog }
 }
 
@@ -146,4 +148,35 @@ it('reports regional exhaustion when another instance takes the last disk during
   await screen.findByText(/region has no free database slots/)
   expect(catalog.services).toHaveLength(0)
   expect(screen.queryByText(/awaiting deletion/)).toBeNull()
+})
+
+it('scrolls to the database selected on the map after the catalog arrives', async () => {
+  const previous = HTMLElement.prototype.scrollIntoView
+  const scroll = vi.fn()
+  HTMLElement.prototype.scrollIntoView = scroll
+  window.location.hash = '#database-second'
+  try {
+    open({ services: [service, { ...service, id: 'second', name: 'inventory' }] })
+    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1))
+    expect(scroll.mock.contexts[0]).toBe(document.getElementById('database-second'))
+    expect(document.getElementById('database-second')?.getAttribute('aria-current')).toBe('location')
+    expect(document.getElementById('database-first')?.hasAttribute('aria-current')).toBe(false)
+  } finally {
+    window.location.hash = ''
+    HTMLElement.prototype.scrollIntoView = previous
+  }
+})
+
+it('keeps the original database list and icons without map selection or inspector actions when Hosting is off', async () => {
+  window.location.hash = '#database-first'
+  try {
+    open({ services: [service, { ...service, id: 'second', name: 'cache', kind: 'redis' }], limit: 3, can_connect: true }, false)
+    expect((await screen.findByText('Postgres')).querySelector('svg')).toBeTruthy()
+    expect(screen.getByText('Redis').querySelector('svg')).toBeTruthy()
+    expect(document.getElementById('database-first')).toBeNull()
+    expect(screen.getByRole('button', { name: 'New database' })).toBeTruthy()
+    expect(screen.queryByText(/Test connection|Inspector/)).toBeNull()
+  } finally {
+    window.location.hash = ''
+  }
 })

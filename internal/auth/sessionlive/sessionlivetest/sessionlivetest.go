@@ -2,15 +2,16 @@
 // session validators against Better Auth revocation. Tests import it; it
 // is never linked into a binary.
 //
-// Fixtures need EVS_SESSION_TEST_DSN: a superuser DSN whose database is
+// Fixtures use EVS_SESSION_TEST_DSN or EVS_TEST_PG_DSN. The database must be
 // "postgres" (for example postgres://postgres:pw@localhost:54322/postgres).
 // Each fixture creates its own scratch database and drops it on cleanup.
-// Without the variable the calling test is skipped.
+// Without either variable the calling test is skipped.
 package sessionlivetest
 
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,6 +26,7 @@ import (
 
 	"github.com/everstacklabs/everstack/internal/auth/sessionlive"
 	"github.com/everstacklabs/everstack/internal/database/migrations"
+	"github.com/everstacklabs/everstack/internal/lib/pgscratch"
 )
 
 // DSNEnv names the environment variable holding the superuser DSN.
@@ -158,9 +160,18 @@ var scratchSeq atomic.Int64
 
 func scratchDB(t *testing.T, ctx context.Context) (*sqlx.DB, string) {
 	t.Helper()
-	adminDSN := strings.TrimSpace(os.Getenv(DSNEnv))
+	key := DSNEnv
+	adminDSN := strings.TrimSpace(os.Getenv(key))
 	if adminDSN == "" {
-		t.Skip(DSNEnv + " not set")
+		key = pgscratch.EnvDSN
+		adminDSN = strings.TrimSpace(os.Getenv(key))
+	}
+	if adminDSN == "" {
+		t.Skipf("set %s or %s", DSNEnv, pgscratch.EnvDSN)
+	}
+	u, err := url.Parse(adminDSN)
+	if err != nil || u.Path != "/postgres" || u.Query().Has("dbname") {
+		t.Fatalf("%s must name the postgres database", key)
 	}
 	admin, err := sqlx.ConnectContext(ctx, "pgx", adminDSN)
 	if err != nil {
@@ -171,6 +182,8 @@ func scratchDB(t *testing.T, ctx context.Context) (*sqlx.DB, string) {
 		_ = admin.Close()
 		t.Fatalf("create scratch database: %v", err)
 	}
+	u.Path, u.RawPath = "/"+name, ""
+	dsn := u.String()
 	db, err := sqlx.ConnectContext(ctx, "pgx", dsn)
 	if err != nil {
 		t.Fatalf("connect scratch: %v", err)

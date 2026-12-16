@@ -66,7 +66,8 @@ func (s *Service) ReleaseLogs(ctx context.Context, tenant, id, release, after st
  ) AS line), '[]'::json)
  FROM sandbox_app_releases r JOIN sandbox_apps a ON a.label=r.app_label
  JOIN sandbox_instances s ON `+sameApp+`
- WHERE a.tenant_id=$1 AND a.sandbox_id=$2 AND r.id=$3`, tenant, id, release, cursor, releaseLogPageSize+1, allowed, releaseLogCursorPrefix)
+ WHERE a.tenant_id=$1 AND a.sandbox_id=$2 AND r.id=$3
+ AND (a.label NOT LIKE 'worker-%' OR $8)`, tenant, id, release, cursor, releaseLogPageSize+1, allowed, releaseLogCursorPrefix, s.Projects.EnabledFor(tenant))
 	if err != nil {
 		return ReleaseLogsPage{}, err
 	}

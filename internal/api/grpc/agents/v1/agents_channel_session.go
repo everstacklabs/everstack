@@ -280,6 +280,9 @@ func (s *Server) buildChannelSessionLoop(
 	swt *agentsquery.SessionWithTurns,
 	requestWebSearch bool,
 ) (*channelLoopResult, error) {
+	if err := s.checkAgentWorkspace(ctx, tenantID, sessionID, agent); err != nil {
+		return nil, err
+	}
 	if s.engine == nil {
 		return nil, fmt.Errorf("agent runtime engine not initialized")
 	}

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { HostingRedesign } from '@/lib/hosting-redesign'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -32,12 +33,13 @@ function release(over: Partial<Release>): Release {
 type Stub = {
   /** Releases the gateway serves one at a time but that are not on the first page of history. */
   older?: Release[]
+  redesign?: boolean
   /** What the release's commands printed. */
   lines?: ReleaseLogLine[]
 }
 
 /** The gateway: the application, one release by id, and a release's output. */
-function show(releaseId: string, app: Partial<AppStatus>, { older = [], lines = [] }: Stub = {}) {
+function show(releaseId: string, app: Partial<AppStatus>, { older = [], lines = [], redesign = true }: Stub = {}) {
   const asked: string[] = []
   vi.stubGlobal(
     'fetch',
@@ -60,7 +62,9 @@ function show(releaseId: string, app: Partial<AppStatus>, { older = [], lines = 
   const onRollBack = vi.fn()
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <DeploymentDetail sandboxId="sb1" releaseId={releaseId} onBack={onBack} onRedeploy={onRedeploy} onRollBack={onRollBack} />
+      <HostingRedesign value={redesign}>
+        <DeploymentDetail sandboxId="sb1" releaseId={releaseId} onBack={onBack} onRedeploy={onRedeploy} onRollBack={onRollBack} />
+      </HostingRedesign>
     </QueryClientProvider>,
   )
   return { onBack, onRedeploy, onRollBack, asked }
@@ -255,4 +259,42 @@ it('names the sandboxes a release was placed on', async () => {
   show('r2', { published: true, healthy: true, port: 3000, active_release: 'r2', history: [scaled] })
   const placement = within(await screen.findByRole('list', { name: 'Placement' })).getAllByRole('listitem')
   expect(placement.map((item) => item.textContent)).toEqual(['shopsb1', 'shop-2sb2'])
+})
+
+it('shows process health for a private worker and hides stale HTTP and replica fields', async () => {
+  const { onRedeploy } = show(live.id, {
+    published: true, worker: true, healthy: true, active_release: live.id,
+    url: 'https://unused.example.test', domain: 'unused.example.test', port: 3030,
+    targets: [{ id: 'sb1', ready: true, wanted: true, detail: '' }],
+    history: [{ ...live, worker: true, machines: ['sb1', 'sb2'], start: 'node jobs.js' }],
+  })
+  await screen.findByText('Private worker')
+  expect(screen.getByText('Worker process')).toBeTruthy()
+  expect(screen.getByText('Healthy')).toBeTruthy()
+  expect(screen.getByText('Process check')).toBeTruthy()
+  expect(screen.getByText('node jobs.js')).toBeTruthy()
+  expect(screen.queryByRole('link', { name: 'Visit' })).toBeNull()
+  expect(screen.queryByRole('list', { name: 'Replicas' })).toBeNull()
+  expect(document.body.textContent).not.toMatch(/unused\.example\.test|Health check|Port|Scaling|Placed on/)
+  fireEvent.click(screen.getByRole('button', { name: 'Redeploy' }))
+  expect(onRedeploy).toHaveBeenCalledWith(expect.objectContaining({ id: live.id, worker: true }))
+})
+
+it('keeps rollback available on a retired private worker without referring to traffic', async () => {
+  const { onRollBack } = show(old.id, { worker: true, history: [{ ...old, worker: true, port: 0 }] })
+  fireEvent.click(await screen.findByRole('button', { name: 'Roll back to this release' }))
+  expect(onRollBack).toHaveBeenCalledWith(expect.objectContaining({ id: old.id, worker: true }))
+  expect(screen.getByText(/Process health is available/)).toBeTruthy()
+  expect(document.body.textContent).not.toMatch(/serving traffic|Port/)
+})
+
+it('keeps the release endpoint, visit action and HTTP health steps when Hosting is off', async () => {
+  show(live.id, {
+    published: true, worker: true, healthy: true, active_release: live.id,
+    url: 'https://shop.example.test', history: [{ ...live, worker: true }],
+  }, { redesign: false })
+  expect((await screen.findByRole('link', { name: 'Visit' })).getAttribute('href')).toBe('https://shop.example.test')
+  expect(screen.getByText('Port')).toBeTruthy()
+  expect(screen.getByText('Application')).toBeTruthy()
+  expect(document.body.textContent).not.toMatch(/Private worker|Worker process|Process check/)
 })

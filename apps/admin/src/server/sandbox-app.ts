@@ -3,7 +3,9 @@
  * serves them at /v1/sandbox/instances/{id}/app (internal/sandbox/apps).
  * The shapes follow the Go JSON tags.
  */
+import { activeOrgHeaders } from '@/lib/active-org'
 import { getApiBaseUrl } from '@/lib/api-url'
+import { gatewayImageAddress } from '@/lib/hosting-address'
 
 export type ReleaseState = 'queued' | 'building' | 'live' | 'failed' | 'retired' | 'unhealthy'
 /** What was deployed: a GitHub checkout, a command in /workspace, or a port already listening. */
@@ -26,6 +28,8 @@ export type Release = {
   installation_id?: number
   build?: string
   start?: string
+  /** A private background process has no HTTP endpoint. */
+  worker?: boolean
   port: number
   health_path?: string
   minimum?: number
@@ -72,6 +76,8 @@ export type AppStatus = {
   /** The application's state: its current release's, or the newest one's when nothing is published. */
   status?: ReleaseState
   url?: string
+  /** A published worker is active but has no public address. */
+  worker?: boolean
   published: boolean
   healthy?: boolean
   revision: number
@@ -79,6 +85,7 @@ export type AppStatus = {
   keep_running: boolean
   health_path?: string
   active_release?: string
+  preview?: { release_id: string; ready: boolean; icon: boolean }
   pending_release?: string
   /** One page, newest first. The first page also carries the current release wherever it sits. */
   history?: Release[]
@@ -117,25 +124,35 @@ export type AppVariablePatch = {
 }
 
 type PublishEndpoint = { public: true; port: number; health_path: string; keep_running: boolean }
+type WorkerEndpoint = { worker: true; public: false; port?: never; health_path?: never }
+type WorkerSource = Omit<AppSource, 'pool' | 'minimum' | 'rpm'> & { pool?: never; minimum?: never; rpm?: never }
+type RepeatEndpoint = Pick<PublishEndpoint, 'public' | 'port'> | WorkerEndpoint
 
 export type ReleaseAction =
   | (PublishEndpoint & { source: AppSource; variables?: AppVariablePatch })
   | (PublishEndpoint & { source?: never; variables?: never })
-  | { redeploy: string; port: number; public: true; variables: AppVariablePatch }
-  | { rollback: string; port: number; public: true; variables?: { version: string; set?: never; remove?: never } }
+  | (WorkerEndpoint & { keep_running: true; source: WorkerSource; variables?: AppVariablePatch })
+  | (Pick<PublishEndpoint, 'public' | 'port'> & { redeploy: string; variables: AppVariablePatch })
+  | (WorkerEndpoint & { redeploy: string; variables?: AppVariablePatch })
+  | (RepeatEndpoint & { rollback: string; variables?: { version: string; set?: never; remove?: never } })
 
 export type AppAction = ReleaseAction | { domain: string } | 'unpublish'
 
 export type AppCapabilities = {
+  /** A missing resource cannot establish the whole gateway's capability. */
+  missing?: boolean
   /** Application hosting is on for this gateway. */
   enabled: boolean
   /** Builds and releases from a repository or the workspace (not on Docker sandboxes). */
   managedReleases: boolean
+  /** Managed releases may run as private background workers. */
+  workers: boolean
   /** The plan includes deploying from private GitHub repositories. */
   privateRepoDeploy: boolean
   /** This gateway supports editing runtime variables on managed deployments. */
   variables: boolean
   appServices: boolean
+  pushDeploys?: boolean
 }
 
 function appUrl(id: string) {
@@ -147,24 +164,31 @@ function appUrl(id: string) {
 export async function sandboxAppCapabilities(
   id: string,
   signal: AbortSignal,
+  strict = true,
 ): Promise<AppCapabilities> {
-  const off = { enabled: false, managedReleases: false, privateRepoDeploy: false, variables: false, appServices: false }
+  const off = { enabled: false, managedReleases: false, workers: false, privateRepoDeploy: false, variables: false, appServices: false }
   const res = await fetch(appUrl(id) + '?capabilities=1', {
     method: 'GET',
     credentials: 'include',
+    headers: activeOrgHeaders(),
     cache: 'no-store',
     signal,
   })
-  if (!res.ok) return off
-  const data = await res.json().catch(() => null)
-  if (data?.enabled !== true) return off
+  if (res.status === 404) return { ...off, missing: true }
+  if (res.status === 403) return off
+  const data = res.ok ? await res.json().catch(() => null) : null
+  if (!strict && data?.enabled !== true) return off
+  if (typeof data?.enabled !== 'boolean') throw new Error('Couldn’t check application hosting.')
+  if (!data.enabled) return off
   return {
     enabled: true,
     // A gateway from before managed releases were reported serves them wherever hosting is on.
     managedReleases: data.managed_releases ?? true,
+    workers: data.workers === true && data.managed_releases !== false,
     privateRepoDeploy: data.private_repo_deploy === true,
     variables: data.variables === true && data.managed_releases !== false,
     appServices: data.app_services === true && data.variables === true && data.managed_releases !== false,
+    ...(data.push_deploys === true && data.managed_releases === true ? { pushDeploys: true } : {}),
   }
 }
 
@@ -172,6 +196,7 @@ export async function sandboxAppCapabilities(
 export async function sandboxAppVariables(id: string, signal: AbortSignal): Promise<AppVariables> {
   const response = await fetch(appUrl(id) + '/variables', {
     credentials: 'include',
+    headers: activeOrgHeaders(),
     cache: 'no-store',
     signal,
   })
@@ -198,6 +223,36 @@ export async function sandboxAppVariables(id: string, signal: AbortSignal): Prom
   return { version: data.version, variables }
 }
 
+// Release and history reads are shared through the query cache. Project
+// the public response here so extra fields from a different gateway version
+// (in particular variables and connection credentials) cannot enter it.
+function fields<T extends object, K extends keyof T>(row: T, keys: K[]): Pick<T, K> {
+  const result = {} as Pick<T, K>
+  for (const key of keys) if (Object.hasOwn(row, key)) result[key] = row[key]
+  return result
+}
+
+function releaseFields(row: Release): Release {
+  return fields(row, [
+    'id', 'state', 'detail', 'kind', 'commit_sha', 'commit', 'commit_author', 'commit_message', 'repo',
+    'ref', 'installation_id', 'build', 'start', 'worker', 'port', 'health_path', 'minimum', 'rpm',
+    'pool', 'machines', 'created_by', 'created_at', 'queued_at', 'started_at', 'checkout_at', 'build_at',
+    'readiness_at', 'live_at', 'finished_at', 'duration_ms', 'variable_changes',
+  ])
+}
+
+function appFields(row: AppStatus): AppStatus {
+  return {
+    ...fields(row, [
+      'status', 'url', 'worker', 'published', 'healthy', 'revision', 'port', 'keep_running', 'health_path',
+      'active_release', 'pending_release', 'next_cursor', 'domain', 'domain_verified',
+    ]),
+    ...(row.preview && { preview: fields(row.preview, ['release_id', 'ready', 'icon']) }),
+    ...(row.history && { history: row.history.map(releaseFields) }),
+    ...(row.targets && { targets: row.targets.map((target) => fields(target, ['id', 'ready', 'wanted', 'detail'])) }),
+  }
+}
+
 export async function sandboxApp(
   id: string,
   action?: AppAction,
@@ -210,15 +265,11 @@ export async function sandboxApp(
   if (method === 'GET' && page?.limit) query.set('limit', String(page.limit))
   const result = await fetch(appUrl(id) + (query.size ? '?' + query : ''), {
     credentials: 'include',
+    headers: { ...activeOrgHeaders(), ...(method === 'POST' && { 'Content-Type': 'application/json' }) },
     method,
     signal,
     cache: 'no-store',
-    ...(method === 'POST'
-      ? {
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(action),
-        }
-      : {}),
+    body: method === 'POST' ? JSON.stringify(action) : undefined,
   })
   // A proxy or gateway might reflect part of a submitted value in its error.
   // Never parse or surface the body of a failed variable write.
@@ -239,11 +290,11 @@ export async function sandboxApp(
   }
   if (!result.ok || typeof data?.published !== 'boolean')
     throw new SandboxAppError(
-      data?.error ||
+      (action && data?.error) ||
         'Unable to load application hosting (HTTP ' + result.status + ').',
       result.status,
     )
-  return data
+  return appFields(data)
 }
 
 /** A failed request, with the HTTP status that came back. */
@@ -257,6 +308,13 @@ function releaseUrl(id: string, releaseId: string) {
   return appUrl(id) + '/releases/' + encodeURIComponent(releaseId)
 }
 
+// Only a gateway-issued release id can select these two fixed resources.
+// Never use the app's public URL or an image address from its metadata.
+export function releaseImageUrl(id: string, releaseId: string, kind: 'preview' | 'icon') {
+  if (!id || id === '..' || id === '.' || !/^[a-z0-9_-]{1,128}$/i.test(releaseId)) return
+  return gatewayImageAddress(releaseUrl(id, releaseId) + '/' + kind, getApiBaseUrl())
+}
+
 /** One release by id, or null when this sandbox has no such release. */
 export async function sandboxRelease(
   id: string,
@@ -265,6 +323,7 @@ export async function sandboxRelease(
 ): Promise<Release | null> {
   const result = await fetch(releaseUrl(id, releaseId), {
     credentials: 'include',
+    headers: activeOrgHeaders(),
     cache: 'no-store',
     signal,
   })
@@ -272,10 +331,10 @@ export async function sandboxRelease(
   const data = await result.json().catch(() => null)
   if (!result.ok || typeof data?.id !== 'string')
     throw new SandboxAppError(
-      data?.error || 'Unable to load this deployment (HTTP ' + result.status + ').',
+      'Unable to load this deployment (HTTP ' + result.status + ').',
       result.status,
     )
-  return data
+  return releaseFields(data)
 }
 
 /**
@@ -291,6 +350,7 @@ export async function sandboxReleaseLogs(
   const query = after ? '?after=' + encodeURIComponent(after) : ''
   const result = await fetch(releaseUrl(id, releaseId) + '/logs' + query, {
     credentials: 'include',
+    headers: activeOrgHeaders(),
     cache: 'no-store',
     signal,
   })

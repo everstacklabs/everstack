@@ -54,10 +54,11 @@ interface SandboxProviderProps {
     // setters become no-ops so embedded tab components cannot navigate
     // the user away.
     pinned?: boolean
+    liveInventory?: boolean
 }
 
-export function SandboxProvider({ children, initialSessionId, initialSandboxId, pinned = false }: SandboxProviderProps) {
-    const list = useSandboxInstances()
+export function SandboxProvider({ children, initialSessionId, initialSandboxId, pinned = false, liveInventory = true }: SandboxProviderProps) {
+    const list = useSandboxInstances(undefined, { live: liveInventory })
     const detail = useSandboxInstance(pinned ? initialSandboxId : undefined)
     const instances = useMemo(() => {
         const rows = list.data?.instances ?? []
