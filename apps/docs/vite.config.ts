@@ -6,6 +6,7 @@ import react from "@vitejs/plugin-react";
 import mdx from "fumadocs-mdx/vite";
 import { defineConfig } from "vite";
 import tsConfigPaths from "vite-tsconfig-paths";
+import { docsPages } from "./scripts/docs-pages";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
 
@@ -37,8 +38,10 @@ export default defineConfig({
       projects: ["./tsconfig.json"],
     }),
     tanstackStart({
+      pages: docsPages().map(({ url }) => ({ path: url })),
       prerender: {
         enabled: true,
+        crawlLinks: false,
       },
     }),
     react(),
