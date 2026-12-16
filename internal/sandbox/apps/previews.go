@@ -192,12 +192,19 @@ func (s *Service) finishPreview(ctx context.Context, j previewJob, screenshot, i
 	if len(screenshot) > 0 {
 		// Hold the same route and machine rows until commit. Unpublish
 		// and deletion then either win first or remove the committed bytes.
+		// Use RETURNING to prune only after a successful, current write.
+		// Removing the entire old row makes that release eligible again
+		// if a rollback later restores the same pointer.
 		_, err = tx.ExecContext(ctx, `WITH current_release AS (
- SELECT r.id `+previewTargets+` WHERE `+previewEligible+` AND `+previewIdentity+`
+ SELECT r.id,a.active_release,a.port_release `+previewTargets+` WHERE `+previewEligible+` AND `+previewIdentity+`
  AND a.label=$5 AND a.port=$6 AND s.id=$7 AND s.workspace_run_id=$8
- FOR SHARE OF a,origin,s,r)
+ FOR SHARE OF a,origin,s,r), stored AS (
  UPDATE sandbox_app_previews p SET screenshot=$9,icon=$10 FROM current_release c
- WHERE p.release_id=c.id AND p.tenant_id=$1 AND p.sandbox_id=$2 AND p.incarnation=$3 AND p.screenshot IS NULL`,
+ WHERE p.release_id=c.id AND p.tenant_id=$1 AND p.sandbox_id=$2 AND p.incarnation=$3 AND p.screenshot IS NULL
+ RETURNING c.active_release,c.port_release)
+ DELETE FROM sandbox_app_previews p USING stored
+ WHERE p.tenant_id=$1 AND p.sandbox_id=$2 AND p.incarnation=$3
+ AND p.release_id IS DISTINCT FROM stored.active_release AND p.release_id IS DISTINCT FROM stored.port_release`,
 			j.tenant, j.machine, j.incarnation, j.release, j.label, j.port, j.target, j.run, screenshot, icon)
 		if err != nil {
 			return err

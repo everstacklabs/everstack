@@ -196,6 +196,64 @@ func TestPGPreviewRevocation(t *testing.T) {
 	}
 }
 
+func TestPGPreviewReplacementPrunesOnlyAfterStorageAndRecapturesRollback(t *testing.T) {
+	s := previewService(t)
+	ctx := t.Context()
+	store := func(release, description string) {
+		t.Helper()
+		j, err := s.claimPreview(ctx)
+		require.NoError(t, err)
+		require.Equal(t, release, j.release)
+		require.NoError(t, s.finishPreview(ctx, j, []byte(description), []byte("icon")))
+	}
+	// Another app in the same instance and another instance both survive.
+	store(publishPort(t, s, "t", "replica").Active, "peer")
+	store(publishPort(t, s, "x", "other").Active, "foreign")
+	first := publishPort(t, s, "t", "main")
+	store(first.Active, "first")
+	next := publishPort(t, s, "t", "main")
+	previewCount(t, s, "WHERE screenshot='first'", 1)
+	require.Empty(t, s.PreviewImage(ctx, "t", "main", first.Active, false))
+	store(next.Active, "second")
+	previewCount(t, s, "WHERE screenshot='first'", 0)
+	previewCount(t, s, "WHERE icon IS NOT NULL", 3)
+	// Re-activate the exact previous pointer, including the same release ID.
+	_, err := s.DB.Exec(`UPDATE sandbox_app_releases SET state=CASE WHEN id=$1 THEN 'live' ELSE 'retired' END
+ WHERE id IN ($1,$2)`, first.Active, next.Active)
+	require.NoError(t, err)
+	_, err = s.DB.Exec(`UPDATE sandbox_apps SET port_release=$1 WHERE sandbox_id='main'`, first.Active)
+	require.NoError(t, err)
+	require.Empty(t, s.PreviewImage(ctx, "t", "main", first.Active, false))
+	store(first.Active, "recaptured")
+	previewCount(t, s, "WHERE screenshot='second'", 0)
+	previewCount(t, s, "WHERE screenshot IN ('peer','foreign','recaptured')", 3)
+}
+
+func TestPGPreviewManagedRollback(t *testing.T) {
+	s := previewService(t)
+	ctx := t.Context()
+	deploy := func(req Request, shot string) string {
+		t.Helper()
+		_, err := s.Deploy(ctx, "t", "main", req)
+		require.NoError(t, err)
+		live := cycle(t, s)
+		require.Equal(t, ReleaseLive, live.State)
+		j, err := s.claimPreview(ctx)
+		require.NoError(t, err)
+		require.Equal(t, live.Active, j.release)
+		require.NoError(t, s.finishPreview(ctx, j, []byte(shot), nil))
+		previewCount(t, s, "WHERE screenshot IS NOT NULL", 1)
+		require.Equal(t, []byte(shot), s.PreviewImage(ctx, "t", "main", live.Active, false))
+		return live.Active
+	}
+	first := deploy(deployment(), "old")
+	second := deployment()
+	second.Port++
+	deploy(second, "new")
+	rolled := deploy(Request{Public: true, Rollback: first, Port: 3002}, "fresh")
+	require.NotEqual(t, first, rolled)
+}
+
 func TestPGPreviewReplacedAndFailed(t *testing.T) {
 	s := previewService(t)
 	ctx := t.Context()
