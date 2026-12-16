@@ -43,6 +43,7 @@ type Source struct {
 type spec struct {
 	Source
 	Worker          bool     `json:"worker,omitempty"`
+	HostingActor    string   `json:"hosting_actor,omitempty"`
 	VariableVersion string   `json:"variable_version,omitempty"`
 	Linked          bool     `json:"linked,omitempty"`
 	VariableChanges []string `json:"variable_changes,omitempty"`
@@ -157,7 +158,8 @@ func (s *Service) validateSource(ctx context.Context, tenant string, d Deploymen
 func (s *Service) queue(ctx context.Context, tenant, id, inc, run string, d Deployment, req Request) (Deployment, error) {
 	source := *req.Source
 	cfg := spec{Source: source, Worker: d.Worker, Port: d.Port, Health: d.HealthPath, Machines: []machine{{id, inc}}}
-	tx, err := s.beginWrite(ctx, tenant, id, &projects.Publish{Pool: source.Pool, Port: d.Port}, false)
+	publish := &projects.Publish{Pool: source.Pool, Port: d.Port}
+	tx, err := s.beginWrite(ctx, tenant, id, publish, false)
 	if err != nil {
 		return Deployment{}, err
 	}
@@ -220,6 +222,7 @@ func (s *Service) queue(ctx context.Context, tenant, id, inc, run string, d Depl
 			return Deployment{}, err
 		}
 	}
+	cfg.HostingActor = publish.ActivityActor
 	raw, err := json.Marshal(cfg)
 	if err != nil {
 		return Deployment{}, err
@@ -364,7 +367,7 @@ func (s *Service) promote(ctx context.Context, j job, run string) error {
  WHERE lease=$5`, j.Key, storedPort(j.Config.Worker, j.Config.Port), j.Config.Health, run, j.Lease, j.Config.Worker); err != nil {
 		return err
 	}
-	if err = s.Projects.ReleaseServed(ctx, tx, j.Tenant, j.Label, j.Key); err != nil {
+	if err = s.Projects.ReleaseServed(ctx, tx, j.Tenant, j.Label, j.Key, j.Config.HostingActor); err != nil {
 		return err
 	}
 	if err = pruneEnvironments(ctx, tx, j.Tenant, j.Label); err != nil {

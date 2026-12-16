@@ -9,6 +9,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	"github.com/everstacklabs/everstack/internal/lib/access"
 	"github.com/everstacklabs/everstack/internal/lib/pgscratch"
+	"github.com/everstacklabs/everstack/internal/retention"
 	"github.com/everstacklabs/everstack/internal/sandbox/appservices"
 	"github.com/stretchr/testify/require"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -153,4 +154,80 @@ func TestPGHostingOverviewRunningPort(t *testing.T) {
 	require.Equal(t, "release_served", env.Activity[0].Action)
 	require.Equal(t, live.Active, env.Activity[0].ReleaseID)
 	require.Equal(t, "resource_added", env.Activity[1].Action)
+}
+
+func TestPGHostingOverviewReleaseActor(t *testing.T) {
+	for _, queued := range []bool{true, false} {
+		name := "running port"
+		if queued {
+			name = "queued"
+		}
+		t.Run(name, func(t *testing.T) {
+			s, _ := setup(t)
+			p := enableProjects(t, s)
+			s.Projects.Accounts = s.DB
+			pgscratch.MustExec(t, s.DB, `CREATE SCHEMA IF NOT EXISTS everstack;
+    CREATE TABLE everstack.users(id text PRIMARY KEY, name text);
+    CREATE TABLE everstack.organization_members(user_id text,organization_id text);
+    INSERT INTO everstack.users VALUES ('platform-user','Alex Rivera'),('user','Wrong Person');
+    INSERT INTO everstack.organization_members VALUES ('platform-user','org'),('user','org')`)
+			ctx := projectUser(t.Context(), "admin")
+			d, ok := entryaccess.RequestDecision(ctx)
+			require.True(t, ok)
+			d.OrgID = "org"
+			d.PlatformUserID = "platform-user"
+			ctx = entryaccess.WithDecision(ctx, d)
+			require.NoError(t, placeMachine(ctx, s, p, "main"))
+			req := Request{Public: true, Port: 3000}
+			if queued {
+				req = deployment()
+			}
+			req.CreatedBy = d.UserID
+			live, err := s.Deploy(ctx, "t", "main", req)
+			require.NoError(t, err)
+			if queued {
+				live = cycle(t, s)
+			}
+			require.NotEmpty(t, live.Active)
+			require.Equal(t, d.UserID, live.History[0].CreatedBy)
+			env, err := s.Projects.Environment(ctx, "t", "shop", "production")
+			require.NoError(t, err)
+			require.Len(t, env.Activity, 2)
+			require.Equal(t, "release_served", env.Activity[0].Action)
+			require.Equal(t, "Alex Rivera", env.Activity[0].ActorName)
+			raw, err := json.Marshal([]any{env.Activity, live.History})
+			require.NoError(t, err)
+			require.NotContains(t, string(raw), d.PlatformUserID)
+		})
+	}
+}
+
+func TestPGHostingOverviewReleasePrivacy(t *testing.T) {
+	for _, tc := range []string{"unplaced", "zero retention", "same identity"} {
+		t.Run(tc, func(t *testing.T) {
+			s, _ := setup(t)
+			p := enableProjects(t, s)
+			ctx := projectUser(t.Context(), "owner")
+			d, ok := entryaccess.RequestDecision(ctx)
+			require.True(t, ok)
+			d.PlatformUserID = "platform-user"
+			if tc == "same identity" {
+				d.PlatformUserID = d.UserID
+			}
+			ctx = entryaccess.WithDecision(ctx, d)
+			if tc == "zero retention" {
+				ctx = retention.WithPolicy(ctx, true)
+			}
+			if tc != "unplaced" {
+				require.NoError(t, placeMachine(ctx, s, p, "main"))
+			}
+			req := deployment()
+			req.CreatedBy = d.UserID
+			release, err := s.Deploy(ctx, "t", "main", req)
+			require.NoError(t, err)
+			var recorded bool
+			require.NoError(t, s.DB.Get(&recorded, `SELECT spec ? 'hosting_actor' FROM sandbox_app_releases WHERE id=$1`, release.Pending))
+			require.False(t, recorded)
+		})
+	}
 }

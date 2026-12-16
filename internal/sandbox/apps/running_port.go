@@ -27,7 +27,8 @@ func (s *Service) publishRunningPort(ctx context.Context, tenant, id, incarnatio
 		return Deployment{}, err
 	}
 	release := uuid.NewString()
-	tx, err := s.beginWrite(ctx, tenant, id, &projects.Publish{Port: d.Port}, false)
+	publish := &projects.Publish{Port: d.Port}
+	tx, err := s.beginWrite(ctx, tenant, id, publish, false)
 	if err != nil {
 		return Deployment{}, err
 	}
@@ -68,7 +69,7 @@ func (s *Service) publishRunningPort(ctx context.Context, tenant, id, incarnatio
 		return Deployment{}, err
 	}
 	if probeErr == nil {
-		if err := s.Projects.ReleaseServed(ctx, tx, tenant, d.Label, release); err != nil {
+		if err := s.Projects.ReleaseServed(ctx, tx, tenant, d.Label, release, publish.ActivityActor); err != nil {
 			return Deployment{}, err
 		}
 	}

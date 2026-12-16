@@ -63,15 +63,24 @@ func placementActivity(ctx context.Context, tx *sqlx.Tx, tenant, project, env, c
 	return err
 }
 
-// Release promotion runs on a controller, so the actor comes from the
-// authenticated request that queued this release.
-func (s *Store) ReleaseServed(ctx context.Context, tx *sqlx.Tx, tenant, label, release string) error {
+// A local login may use a different ID from its platform membership.
+func releaseActor(ctx context.Context, tenant string) string {
+	actor := activityActor(ctx, tenant)
+	if actor == contextkeys.GetAuthenticatedUserID(ctx) || retention.Enabled(contextkeys.WithTenantID(ctx, tenant)) {
+		return ""
+	}
+	return actor
+}
+
+// Promotion on a controller has no user session. Carry a verified platform
+// identity across the queue only when the release creator is a local alias.
+func (s *Store) ReleaseServed(ctx context.Context, tx *sqlx.Tx, tenant, label, release, actor string) error {
 	if s == nil || retention.Enabled(contextkeys.WithTenantID(ctx, tenant)) {
 		return nil
 	}
-	_, err := tx.ExecContext(ctx, insertActivity+`'release_served',COALESCE(r.created_by,''),NULL,r.id,NULL`+placementScope+`
+	_, err := tx.ExecContext(ctx, insertActivity+`'release_served',COALESCE(NULLIF($4,''),r.created_by,''),NULL,r.id,NULL`+placementScope+`
  JOIN sandbox_app_releases r ON r.app_label=a.label AND r.id=$3 AND r.state='live'
- WHERE h.tenant_id=$1 AND a.label=$2 AND COALESCE(a.active_release,a.port_release)=r.id`, tenant, label, release)
+ WHERE h.tenant_id=$1 AND a.label=$2 AND COALESCE(a.active_release,a.port_release)=r.id`, tenant, label, release, actor)
 	return err
 }
 
