@@ -104,6 +104,11 @@ func (s *VolumeService) DeleteVolume(ctx context.Context, scope sandbox.TenantIn
 		return ErrVolumeIDRequired
 	}
 	if s.LockDelete != nil {
+		// The purge runs before the row delete. Only a single volume ID
+		// can name a prefix covered by the production check.
+		if len(id) > 255 || id == "." || id == ".." || strings.ContainsAny(id, "/\\\x00") {
+			return ErrVolumeNotFound
+		}
 		release, err := s.LockDelete(ctx, scope.SandboxTenantID(), id)
 		if err != nil {
 			return err

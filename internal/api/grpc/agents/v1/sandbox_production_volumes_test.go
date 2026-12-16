@@ -77,6 +77,12 @@ func TestProductionVolumeTransports(t *testing.T) {
 			raw := &pb.CreateSandboxRequest{TemplateId: "stop-before-guest", Mounts: []*pb.StorageMount{
 				{Type: "r2", Bucket: volstore.BucketName(tenant), Subpath: "volumes/" + id + "/dir", MountPath: "/data"}}}
 			require.Equal(t, create.blocked(codes.PermissionDenied), rpc.callRequest(t, ctx, create, raw, create.path))
+			// The purge lists a prefix before deleting its database row.
+			// A nested path must never be treated as a separate volume ID.
+			before := probe.calls
+			child := &pb.DeleteSandboxVolumeRequest{VolumeId: id + "/cache"}
+			require.Equal(t, remove.blocked(codes.NotFound), rpc.callRequest(t, ctx, remove, child, "/v1/volumes/"+child.VolumeId))
+			require.Equal(t, before, probe.calls)
 			store := s.sandboxApps.Projects
 			s.sandboxApps.Projects = nil
 			require.Equal(t, create.blocked(codes.InvalidArgument), rpc.callRequest(t, ctx, create, attach, create.path))
