@@ -98,6 +98,9 @@ func (s *Service) currentRun(ctx context.Context, j job, m machine) (string, err
 func (s *Service) guest(ctx context.Context, id string, timeout time.Duration, args ...string) (string, error) {
 	result, err := s.Runtime.ExecBySandboxID(ctx, id, sandbox.ExecRequest{Command: args, WorkDir: "/workspace", Timeout: timeout, SilentLog: true, MaxOutputBytes: 8192})
 	if err != nil || result == nil || result.ExitCode != 0 || result.TimedOut {
+		if r := commandReason(err, ""); r != "" {
+			return "", r
+		}
 		return "", errors.New("guest command failed")
 	}
 	return strings.TrimSpace(result.Stdout), nil
@@ -192,6 +195,7 @@ func (s *Service) launch(ctx context.Context, j *job, id string) (failure string
 			return err
 		})
 		if err != nil {
+			j.push.reason = commandReason(err, pushBuildFailed)
 			return "Build failed. Check the build command and dependencies."
 		}
 	}
@@ -210,9 +214,11 @@ func (s *Service) launch(ctx context.Context, j *job, id string) (failure string
 	}
 	// The unit name identifies the release. Never adopt an arbitrary listener
 	// that happens to have come up on the requested port.
-	if !cfg.Worker && !s.releasePortFree(ctx, id, cfg.Port) {
-		j.push.reason = pushPortBusy
-		return "Port unavailable. Choose an unused port."
+	if !cfg.Worker {
+		if err := s.checkReleasePort(ctx, id, cfg.Port); err != nil {
+			j.push.reason = reasonFor(err)
+			return "Port unavailable. Choose an unused port."
+		}
 	}
 	if err := s.recordReadiness(ctx, j); err != nil {
 		return "Could not record readiness."
@@ -244,6 +250,7 @@ func (s *Service) launch(ctx context.Context, j *job, id string) (failure string
 		s.captureReleaseOutput(ctx, *j, id, "start", result.Stdout, result.Stderr)
 	}
 	if err != nil || result == nil || result.ExitCode != 0 || result.TimedOut {
+		j.push.reason = commandReason(err, pushStartFailed)
 		return "Could not start the guest service."
 	}
 	j.push.reason = pushUnhealthy
@@ -282,11 +289,14 @@ func (s *Service) launch(ctx context.Context, j *job, id string) (failure string
 	return "Readiness failed. Check the port and health path."
 }
 
-func (s *Service) releasePortFree(ctx context.Context, id string, port int) bool {
+func (s *Service) checkReleasePort(ctx context.Context, id string, port int) error {
 	_, err := s.guest(ctx, id, 5*time.Second, "python3", "-c", `import socket,sys
 s=socket.socket()
 s.bind(("0.0.0.0",int(sys.argv[1])))`, strconv.Itoa(port))
-	return err == nil
+	if err != nil {
+		return commandReason(err, pushPortBusy)
+	}
+	return nil
 }
 
 func desired(c spec, requests, previous int, canShrink bool) int {

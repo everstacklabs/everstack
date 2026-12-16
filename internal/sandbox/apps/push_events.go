@@ -73,6 +73,16 @@ func reasonFor(err error) pushReason {
 	}
 }
 
+// A pause or a billing change can arrive after the preflight check. Retain
+// those typed errors through checkout, the port probe, build and startup.
+func commandReason(err error, fallback pushReason) pushReason {
+	switch r := reasonFor(err); r {
+	case pushPaused, pushBilling, pushBusy, pushGitHubUnavailable:
+		return r
+	}
+	return fallback
+}
+
 // The release spec retains this marker even after a cascading placement
 // deletion. Only internal admission can create one. Public Source has no marker.
 type pushMarker struct {

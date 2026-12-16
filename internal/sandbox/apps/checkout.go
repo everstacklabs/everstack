@@ -72,6 +72,7 @@ func (s *Service) checkout(ctx context.Context, j *job, id, dir string) string {
 			return "Authenticated Git checkout is unsupported on this gateway platform"
 		}
 		if err != nil {
+			j.push.reason = commandReason(err, pushCheckoutFailed)
 			return "Git checkout failed. Check repository access and ref."
 		}
 	} else {
@@ -81,6 +82,7 @@ func (s *Service) checkout(ctx context.Context, j *job, id, dir string) string {
 			s.captureReleaseOutput(ctx, *j, id, "checkout", result.Stderr)
 		}
 		if err != nil || result == nil || result.ExitCode != 0 || result.TimedOut {
+			j.push.reason = commandReason(err, pushCheckoutFailed)
 			return "Git checkout failed. Check repository access and ref."
 		}
 		sha = strings.TrimSpace(result.Stdout)

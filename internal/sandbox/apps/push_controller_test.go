@@ -17,6 +17,7 @@ import (
 type pushGuest struct {
 	*guest
 	billing            error
+	pauseDuring        string
 	occupied, mismatch bool
 	onBuild            func()
 	fetched            []string
@@ -27,6 +28,9 @@ func (g *pushGuest) RequireSandboxBilling(string) error { return g.billing }
 func (g *pushGuest) ExecBySandboxID(ctx context.Context, id string, req sandbox.ExecRequest) (*sandbox.ExecResult, error) {
 	g.calls = append(g.calls, id)
 	line := strings.Join(req.Command, " ")
+	if g.pauseDuring != "" && strings.Contains(line, g.pauseDuring) {
+		return nil, sandbox.ErrTenantPaused
+	}
 	if strings.Contains(line, "github_git fetch") {
 		ref := req.Command[len(req.Command)-1]
 		g.fetched = append(g.fetched, ref)
@@ -211,4 +215,26 @@ func TestPushFailureTypes(t *testing.T) {
 		require.GreaterOrEqual(t, delay, 15*time.Second)
 		require.LessOrEqual(t, delay, 5*time.Minute)
 	}
+}
+
+func TestPGPushPauseAfterPreflight(t *testing.T) {
+	f := newPushFixture(t)
+	g := f.runtime()
+	saved := f.enable(t)
+	key := f.admit(t, strings.Repeat("e", 40))
+	for i, command := range []string{"github_git fetch", "npm ci", "s.bind(", "systemd-run"} {
+		g.pauseDuring = command
+		j := f.claimPush(t)
+		f.process(t.Context(), j)
+		last := f.lastEvent(t, key)
+		require.Equal(t, pushPaused, last.Reason, command)
+		require.Equal(t, i+1, last.Attempt)
+		require.Equal(t, key, f.status(t).Pending)
+		require.Equal(t, saved.Active, f.status(t).Active)
+	}
+	g.pauseDuring = ""
+	f.process(t.Context(), f.claimPush(t))
+	require.Equal(t, key, f.status(t).Active)
+	require.Equal(t, 5, f.lastEvent(t, key).Attempt)
+	require.Equal(t, 2, f.count(t, countHistory))
 }

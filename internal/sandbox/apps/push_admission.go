@@ -316,8 +316,8 @@ func (s *Service) admitPush(ctx context.Context, db pushSession, src pushSource,
 	if err = s.Runtime.RequireSandboxBilling(m.Tenant); err != nil {
 		return err
 	}
-	if !s.releasePortFree(ctx, m.Origin, port) {
-		return pushPortBusy
+	if err = s.checkReleasePort(ctx, m.Origin, port); err != nil {
+		return err
 	}
 	source := a.Config.Source
 	source.Ref, source.Repo, source.InstallationID = m.SHA, head.FullName, src.Installation
