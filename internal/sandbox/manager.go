@@ -1391,14 +1391,18 @@ func (m *SandboxManager) cleanupDeferredLegacyShadows() {
 // Only when *all three* misses do we fail — that means the linked sandbox
 // truly does not exist.
 func (m *SandboxManager) GetLinked(ctx context.Context, linkedSessionID, callerSessionID, callerTenantID string) (*Instance, error) {
-	if err := m.CheckAgentTarget(ctx, callerTenantID, AgentTarget{LinkedSessionID: linkedSessionID, SessionID: callerSessionID}); err != nil {
-		return nil, err
-	}
 	m.mu.RLock()
 	inst, ok := m.instances[linkedSessionID]
 	m.mu.RUnlock()
 
-	if !ok || inst.Status != StatusRunning {
+	target := AgentTarget{LinkedSessionID: linkedSessionID, SessionID: callerSessionID}
+	if inst != nil {
+		target.SandboxID = inst.ID
+	}
+	if err := m.CheckAgentTarget(ctx, callerTenantID, target); err != nil {
+		return nil, err
+	}
+	if !ok || inst == nil || inst.Status != StatusRunning {
 		rehydrated, err := m.rehydrateLinkedSandbox(ctx, linkedSessionID, callerTenantID)
 		if err != nil {
 			return nil, err
@@ -2534,6 +2538,9 @@ func (m *SandboxManager) SearchFiles(ctx context.Context, sessionID, rootPath, q
 		return nil, fmt.Errorf("no sandbox for session %s", sessionID)
 	}
 
+	if err := m.checkAgentInstance(ctx, inst); err != nil {
+		return nil, err
+	}
 	if limit <= 0 || limit > 100 {
 		limit = 50
 	}
@@ -5090,6 +5097,9 @@ func (p InstancePorts) ListExposedPorts(ctx context.Context) ([]PortMapping, err
 		return nil, fmt.Errorf("no sandbox for session %s", sessionID)
 	}
 
+	if err := m.checkAgentInstance(ctx, inst); err != nil {
+		return nil, err
+	}
 	if m.db == nil {
 		return nil, nil
 	}
@@ -5322,6 +5332,9 @@ func (p InstancePorts) DetectListeningPorts(ctx context.Context) ([]ListeningPor
 		return nil, fmt.Errorf("no sandbox for session %s", sessionID)
 	}
 
+	if err := m.checkAgentInstance(ctx, inst); err != nil {
+		return nil, err
+	}
 	if !CapabilitiesForBackend(m.backend).Features.PortDetection {
 		return nil, fmt.Errorf("backend %s does not support port detection", m.backend.Name())
 	}

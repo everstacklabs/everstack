@@ -2,10 +2,13 @@ package executors
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"testing"
 	"time"
 
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
+	agenttools "github.com/everstacklabs/everstack/internal/agents/runtime/tools"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 )
 
@@ -34,5 +37,33 @@ func TestAttachSyntheticToolsKeepsReservedStoredAgentSandboxName(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("tools = %#v, want sandbox_shell", loopInput.Tools)
+	}
+}
+
+type protectedWorkflowMachine struct{ sandbox.ProductionPolicy }
+
+func (protectedWorkflowMachine) CheckWorkload(_ context.Context, tenant string, _ []string, sessions []string, approved string) error {
+	if tenant == "tenant" && approved == "" && slices.Contains(sessions, "production") {
+		return sandbox.ErrProductionForbidden
+	}
+	return sandbox.ErrProductionUnavailable
+}
+
+func TestWorkflowAgentCannotUseProductionLink(t *testing.T) {
+	manager := &sandbox.SandboxManager{}
+	manager.SetProductionPolicy(protectedWorkflowMachine{})
+	executor := &AgentExecutor{SandboxManager: manager}
+	loop := &agentrt.LoopInput{}
+	agent := &agentConfig{ID: "agent", RuntimeConfig: map[string]any{"sandbox": map[string]any{
+		"enabled": true, "linked_session_id": "production",
+	}}}
+	executor.attachSyntheticTools(t.Context(), agent, loop, "workflow", "tenant", nil, time.Now())
+	ti, ok := loop.Interceptor.(*agenttools.ToolInterceptor)
+	if !ok || !ti.IsSyntheticTool("sandbox_shell") {
+		t.Fatal("missing workflow sandbox tool")
+	}
+	_, err := ti.ExecuteSyntheticTool(t.Context(), "sandbox_shell", `{"command":"true"}`)
+	if !errors.Is(err, sandbox.ErrAgentProduction) {
+		t.Fatalf("workflow got %v, want production refusal", err)
 	}
 }

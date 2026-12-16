@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/stretchr/testify/require"
 )
@@ -47,6 +48,19 @@ func TestProductionToolIntegration(t *testing.T) {
 		require.EqualError(t, err, "This machine runs a production app. Work in another sandbox, then deploy.")
 	}
 }
+
+func TestProductionSkillRefusal(t *testing.T) {
+	manager := &sandbox.SandboxManager{}
+	manager.SetProductionPolicy(&protectedToolTarget{id: "turn"})
+	h := &UseSkillHandler{
+		SandboxCtx:      &SandboxSessionContext{Manager: manager, TenantID: "tenant", SessionID: "turn"},
+		AvailableSkills: []agentrt.SkillEntry{{Name: "demo", Content: "in memory"}},
+	}
+	result, err := h.Execute(t.Context(), map[string]any{"skill_name": "demo"})
+	require.ErrorIs(t, err, sandbox.ErrAgentProduction)
+	require.Empty(t, result)
+}
+
 func TestProductionBrowserChecksCachedSidecar(t *testing.T) {
 	manager := &sandbox.SandboxManager{}
 	policy := &protectedToolTarget{id: "other"}
