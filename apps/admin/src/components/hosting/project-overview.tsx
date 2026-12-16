@@ -17,7 +17,6 @@ import { EditProject, type Edit } from './project-forms'
 import { BuildBanner, BuildDock, useProjectBuild } from './project-build'
 import { ProjectStacks } from './project-stacks'
 import { ProductionActivity } from './push-activity'
-import { PriceSlot } from './start-options'
 import { useStartPalette } from './start-palette'
 import { projectMap } from './project-model'
 import { pendingProject, projectInfo, serviceProject, usePublishProject } from './project-navigation'
@@ -92,7 +91,6 @@ function ProjectOverview({ environment, caps }: { environment: Environment; caps
             </div>
           )}
         </div>
-        <PriceSlot label="This month" />
         <ProjectActions environment={environment} caps={caps} open={settings} onOpenChange={setSettings} />
         {caps.place && <button type="button" className="hosting-control" onClick={palette.toggle}>
           <Plus size={15} aria-hidden />Add<span className="hosting-keys" aria-hidden><kbd>⌘</kbd><kbd>K</kbd></span>

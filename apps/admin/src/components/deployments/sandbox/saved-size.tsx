@@ -14,7 +14,10 @@ import { SettingsSelect } from './settings-rows'
 
 const { Button } = ui
 
-export function SavedSize({ instance, sizes, showPrices = true, unavailable = null }: {
+type RenderEstimate = (next: Size) => ReactNode
+
+export function SavedSize({ instance, sizes, showPrices = true, unavailable = null, renderEstimate }: {
+  renderEstimate?: RenderEstimate
   instance: SandboxInstance; sizes: Size[]; showPrices?: boolean; unavailable?: ReactNode
 }) {
   const spec = sandboxSpec(instance)
@@ -25,11 +28,13 @@ export function SavedSize({ instance, sizes, showPrices = true, unavailable = nu
       !available.some((s) => s.id !== current?.id)) return unavailable
   return (
     <SizePicker key={instance.id + instance.resizeRevision} revision={instance.resizeRevision} id={instance.id}
-      showPrices={showPrices} sizes={available} current={current ?? { id: '', cpu: spec.cpu, memoryMb: spec.memoryMb, diskMb: spec.diskMb }} />
+      showPrices={showPrices} renderEstimate={renderEstimate} sizes={available}
+      current={current ?? { id: '', cpu: spec.cpu, memoryMb: spec.memoryMb, diskMb: spec.diskMb }} />
   )
 }
 
-function SizePicker({ id, revision, current, sizes, showPrices }: {
+function SizePicker({ id, revision, current, sizes, showPrices, renderEstimate }: {
+  renderEstimate?: RenderEstimate
   id: string; revision: string; current: Size; sizes: Size[]; showPrices: boolean
 }) {
   const [chosen, choose] = useState(current.id)
@@ -65,6 +70,7 @@ function SizePicker({ id, revision, current, sizes, showPrices }: {
           {next ? <>{specWords(current)} → {specWords(next)}. {billed && pricing.enabled && <>Estimated hourly rate {rate(current)} → {rate(next)}. </>}</> : null}
           Your saved workspace and disk size stay the same.{billed && ' Compute billing resumes when you start.'}
         </p>
+        {next && renderEstimate?.(next)}
         {save.isError && <p role="alert" className="mt-1 text-xs text-danger">Could not save the size. Check the latest state and plan before retrying.</p>}
       </div>
       <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 max-sm:w-full">

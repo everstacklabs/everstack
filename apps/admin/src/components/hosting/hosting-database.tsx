@@ -16,7 +16,7 @@ import { resourceId, type DatabaseTab } from './hosting-search'
 import { useDetailProject, usePublishDetail, type ProjectService } from './project-navigation'
 import { LockedTab, ReadOnlyBar, ServiceFrame } from './service-frame'
 import { ServiceSettings, webOnlySource } from './service-settings'
-import { PriceSlot } from './start-options'
+import { HostingEstimate, legacyDatabaseItem, useHostingPrices } from './hosting-prices'
 import { hostingInfo } from './map-facts'
 import { useHostingMap } from './use-hosting-map'
 import { useRefreshProduction } from './use-projects'
@@ -128,6 +128,7 @@ function DatabaseSettings({ db, catalog, data, service }: {
   db: AppDatabase; catalog: DatabaseCatalog; data: Overview; service: ProjectService
 }) {
   const refresh = useRefreshProduction(service.environment.project.slug)
+  const book = useHostingPrices()
   const edit = data.scope.editDatabase(db.id)
   const linked = db.linked_apps.length > 0
   const restore = !!db.purge_after
@@ -141,7 +142,10 @@ function DatabaseSettings({ db, catalog, data, service }: {
       { title: 'Size', rows: [
         { label: 'Size', detail: catalog.storage_gib + ' GiB of allocated storage', soon: true },
         { label: 'Version', detail: db.kind === 'postgres' ? 'Postgres' : 'Redis', soon: true },
-      ], footer: <PriceSlot label="Monthly estimate" /> },
+      ], footer: !restore && book && <div className="pt-2">
+        <HostingEstimate book={book} title="For the whole database"
+          items={[legacyDatabaseItem(db.id, db.kind, catalog.storage_gib)]} />
+      </div> },
       { title: 'Networking', rows: [
         { label: 'Private address', detail: 'Connected apps receive a private URL at runtime.',
           field: <Link className="hosting-control" to="/hosting/databases/$databaseId" state

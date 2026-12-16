@@ -19,7 +19,7 @@ import { Unplaced } from './project-unplaced'
 import { excerpt, releaseAge } from './release-summary'
 import { ResourceMark } from './resource-cards'
 import { MiniStacks } from './project-stacks'
-import { githubLink, PriceSlot, SHOW_PRICES, starts, TemplateMark, type Start } from './start-options'
+import { githubLink, starts, TemplateMark, type Start } from './start-options'
 import { useStartPalette } from './start-palette'
 import { productionQuery, useMachineMarks, useProjectRelease, useProjects } from './use-projects'
 import './project-home.css'
@@ -32,6 +32,48 @@ function FirstProject({ start, caps }: { start: Start; caps: ProjectCapabilities
   const [link, setLink] = useState('')
   const [problem, setProblem] = useState(false)
   const options = starts(false, caps)
+  return (
+    <section className="project-first">
+      <div>
+        <h2 className="text-base font-medium text-brand-main-50">Put your first app online</h2>
+        <p className="mt-0.5 text-brand-main-200">{write
+          ? 'Start with a GitHub repository or a database. You can add more services to the project later.'
+          : 'Ask an owner or admin to create your first project.'}</p>
+      </div>
+      <form className="flex max-w-[640px] gap-2 max-[860px]:flex-col" onSubmit={(event) => {
+        event.preventDefault()
+        const repo = githubLink(link)
+        if (repo && place) start({ kind: 'configure', repo: { fullName: repo } })
+        else setProblem(true)
+      }}>
+        <input className="project-field" aria-label="GitHub repository link" value={link} autoComplete="off"
+          placeholder="Paste a GitHub repo link, like github.com/acme/help-center" disabled={!place}
+          onChange={(event) => { setLink(event.target.value); setProblem(false) }} />
+        <button className="hosting-control" disabled={!place}>Continue</button>
+      </form>
+      {problem && <p role="alert" className="text-danger">Enter a GitHub repository URL without a branch or credentials.</p>}
+      <div className="grid grid-cols-3 gap-2.5 max-[860px]:grid-cols-1">
+        {[...options.slice(0, 5), options[options.length - 1]].map(({ title, detail, icon, page, disabled }) => (
+          <button type="button" className="first-choice" key={title} disabled={!page || !!disabled}
+            onClick={() => { if (page && write) start(page) }}>
+            <span aria-hidden>{title === 'Template' ? <TemplateMark /> : title === 'Database' ? <>
+              <DatabaseLogo kind="postgres" className="size-[18px]" />
+              <DatabaseLogo kind="redis" className="size-[18px]" />
+            </> : icon}</span>
+            <span className="truncate text-sm font-medium text-brand-main-50">{title.replace(' import', '')}</span>
+            <span className="start-meta truncate">{!page ? 'Coming soon' : disabled && page.kind !== 'empty' ? disabled : detail}</span>
+          </button>
+        ))}
+      </div>
+      <div className="flex flex-wrap gap-x-5 gap-y-1.5">
+        {['Every project starts with Production', 'You can move existing resources into a project'].map((text) => (
+          <span key={text} className="start-meta inline-flex items-center gap-1.5">
+            <Check aria-hidden size={14} className="text-[var(--hosting-live)]" />{text}
+          </span>
+        ))}
+      </div>
+    </section>
+  )
 }
 
 function CoverMark({ model, size }: { model?: ProjectMap; size: string }) {
@@ -114,7 +156,6 @@ function ProjectRows({ entries, favourite, toggle, grid }: {
           }) : 'None'}
           {environment && environment.components.length > 7 && '+' + (environment.components.length - 7)}
         </div></td>
-        {SHOW_PRICES && <td><PriceSlot label="Monthly usage" /></td>}
         <td><div className="flex items-center gap-2"><LastChange entry={entry} /></div></td>
       </tr>
     )
@@ -128,7 +169,7 @@ function ProjectRows({ entries, favourite, toggle, grid }: {
         <div className="flex items-center gap-[11px] px-3.5 py-3">
           <CoverMark model={model} size="size-[22px] shrink-0" />
           <div className="grid min-w-0 flex-1 gap-0.5">{link}{status}</div>
-          <PriceSlot label="This month" />{star}
+          {star}
         </div>
         <div className="start-meta flex gap-3 border-t border-[var(--es-edge)] px-3.5 py-[9px]"><LastChange entry={entry} /></div>
       </article>
@@ -137,7 +178,7 @@ function ProjectRows({ entries, favourite, toggle, grid }: {
   return grid ? <div className="project-grid">{rows}</div> : (
     <table className="project-table">
       <thead><tr><th aria-label="Favourite" /><th>Name</th><th>Status</th><th>Services</th>
-        {SHOW_PRICES && <th>This month</th>}<th>Last change</th></tr></thead>
+        <th>Last change</th></tr></thead>
       <tbody>{rows}</tbody>
     </table>
   )

@@ -11,12 +11,12 @@ import { readSandboxMachines, type SandboxInstance } from '@/server/sandbox'
 import type { AppDetail } from './app-detail'
 import { BrandMark } from './brand-mark'
 import { Setting } from './detail-parts'
+import { HostingEstimate, machineItem, useHostingPrices, type HostingPriceBook } from './hosting-prices'
 import { EditProject } from './project-forms'
 import type { ProjectService } from './project-navigation'
 import { usePushDeployRow, webOnlyPush } from './push-deploy'
 import { excerpt, releaseSource } from './release-summary'
 import { ownerOnly } from './service-frame'
-import { PriceSlot, SHOW_PRICES } from './start-options'
 
 export type Row = { label: string; detail?: string; notice?: ReactNode; rule?: string; field?: ReactNode; soon?: boolean }
 type Section = { title: string; rows: Row[]; footer?: ReactNode }
@@ -54,7 +54,7 @@ export function ServiceSettings({ sections }: { sections: Section[] }) {
   )
 }
 
-function Resize({ machine }: { machine: SandboxInstance }) {
+function Resize({ machine, book }: { machine: SandboxInstance; book: HostingPriceBook | null }) {
   const key = useHostingKey()
   const sizes = useQuery({
     queryKey: ['hosting-sizes', ...key], queryFn: ({ signal }) => readSandboxMachines(signal),
@@ -62,16 +62,29 @@ function Resize({ machine }: { machine: SandboxInstance }) {
   })
   if (sizes.isError) return <button type="button" className="hd-link" onClick={() => void sizes.refetch()}>Retry loading sizes</button>
   if (!sizes.isSuccess) return <span className="hd-meta" role="status">Loading sizes…</span>
-  return <SavedSize instance={machine} sizes={sizes.data.sizes} showPrices={SHOW_PRICES}
+  return <SavedSize instance={machine} sizes={sizes.data.sizes} showPrices={false}
+    renderEstimate={(next) => <HostingEstimate book={book} title="Proposed size, per copy"
+      items={[machineItem(machine.id, sizes.data.machineClass, next)]} />}
     unavailable={<span className="hd-meta">No other sizes fit this disk.</span>} />
 }
 
-export function sizeRow(machine: SandboxInstance, edit: boolean): Row {
+// A release pool lists IDs, not verified replica shapes. Show a rate for
+// this machine only, never multiply it by a readiness or replica limit.
+export function CurrentSizeEstimate({ machine, book }: { machine: SandboxInstance; book: HostingPriceBook | null }) {
+  if (!book) return null
+  const machineClass = machine.config?.machine_class ?? machine.config?.machineClass
+  return <div className="pt-2">
+    <HostingEstimate book={book} title="Current size, per copy"
+      items={[machineItem(machine.id, machineClass, sandboxSpec(machine))]} />
+  </div>
+}
+
+export function sizeRow(machine: SandboxInstance, edit: boolean, book: HostingPriceBook | null): Row {
   const saved = machine.resizeRevision && machine.continuity?.saveState === 'verified' && !machine.billingStartedAt
   return {
     label: 'Size', detail: specWords(sandboxSpec(machine), true) || 'No size reported',
     rule: !edit ? ownerOnly : !saved ? 'Resize is available after the machine is stopped with a verified save.' : undefined,
-    field: edit && saved ? <Resize machine={machine} /> : <button type="button" disabled className="hosting-control">Resize</button>,
+    field: edit && saved ? <Resize machine={machine} book={book} /> : <button type="button" disabled className="hosting-control">Resize</button>,
   }
 }
 
@@ -92,6 +105,7 @@ function RemoveService({ service, edit }: { service: ProjectService; edit: boole
 export function ProjectAppSettings({ service, detail }: { service: ProjectService; detail: AppDetail }) {
   const { node, app, machine, current, deploy, edit, capabilities } = detail
   const push = usePushDeployRow(service, detail)
+  const book = useHostingPrices()
   const release = current ?? detail.history.releases[0]
   const source = release && releaseSource(release)
   const managed = release && canRedeploy(release) && capabilities.managedReleases
@@ -129,7 +143,7 @@ export function ProjectAppSettings({ service, detail }: { service: ProjectServic
       { label: 'Private address', detail: 'An internal address for other services in the project.', soon: true },
     ] },
     { title: 'Scale', rows: [
-      sizeRow(machine, edit),
+      sizeRow(machine, edit, book),
       ...(!worker ? [
         { label: 'Fewest copies', detail: 'Minimum running copies for this release.',
           rule: release?.minimum ? 'This release keeps at least ' + release.minimum + (release.minimum === 1 ? ' copy' : ' copies') + ' in Production.' : undefined,
@@ -140,7 +154,7 @@ export function ProjectAppSettings({ service, detail }: { service: ProjectServic
           rule: managed ? 'Managed releases stay running in Production.' : 'Set when publishing a port.',
           field: <button type="button" disabled className="hosting-control">{managed || app.keep_running ? 'Off' : 'Allowed'}</button> },
       ] : []),
-    ], footer: <PriceSlot label="Monthly estimate" /> },
+    ], footer: <CurrentSizeEstimate machine={machine} book={book} /> },
     { title: 'Build', rows: [
       { label: 'Builder', detail: 'Choose how the source is built.', soon: true },
       { label: 'Build command', detail: 'Runs before the release starts.', field: change('Edit and deploy', excerpt(release?.build)) },
