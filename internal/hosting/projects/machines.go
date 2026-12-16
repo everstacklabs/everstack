@@ -2,6 +2,7 @@ package projects
 
 import (
 	"context"
+	"database/sql"
 	"time"
 
 	"github.com/lib/pq"
@@ -11,7 +12,7 @@ import (
 // but during a build only the pending release spec contains the new pool.
 // Include idle replicas and stopped origins: otherwise stop followed by
 // recreate could shed protection before the incarnation changes.
-const machineSQL = `), requested AS MATERIALIZED (
+const machineOriginsSQL = `), requested AS MATERIALIZED (
  SELECT s.id,s.workspace_incarnation AS incarnation
  FROM targets t JOIN sandbox_instances s ON s.id=t.id
  WHERE COALESCE(NULLIF(s.instance_id,''),s.tenant_id)=$1
@@ -27,7 +28,18 @@ const machineSQL = `), requested AS MATERIALIZED (
  JOIN sandbox_app_releases r ON r.state IN ('queued','building')
    AND r.spec->'Machines' @> jsonb_build_array(jsonb_build_object('ID',s.id,'Incarnation',s.incarnation))
  JOIN sandbox_apps a ON a.tenant_id=$1 AND a.label=r.app_label AND a.pending_release=r.id
-), members AS MATERIALIZED (
+)`
+
+// AccessTargetIDs locks just the addressed machine and its current pool
+// origins against placement. Collect all IDs before returning even for a
+// replica. The next statement then sees placements committed before the lock.
+// $1 is the instance and $2 the owned machine ID.
+const AccessTargetIDs = `ARRAY(WITH targets(id) AS (SELECT $2::text` + machineOriginsSQL + `
+ SELECT o.id FROM origins a JOIN sandbox_instances o ON o.id=a.id
+ WHERE COALESCE(NULLIF(o.instance_id,''),o.tenant_id)=$1
+ ORDER BY o.id FOR KEY SHARE OF o NOWAIT)`
+
+const machineSQL = machineOriginsSQL + `, members AS MATERIALIZED (
  SELECT pool.id,pool.incarnation FROM origins
  JOIN sandbox_apps a ON a.tenant_id=$1 AND a.sandbox_id=origins.id
  JOIN sandbox_instances o ON o.id=a.sandbox_id AND o.workspace_incarnation=a.incarnation
@@ -52,6 +64,10 @@ SELECT EXISTS (
 )`
 
 func (s *Store) checkTargets(ctx context.Context, tenant string, destroy bool, targets string, args ...any) error {
+	return s.checkTargetsTx(ctx, nil, tenant, destroy, targets, args...)
+}
+
+func (s *Store) checkTargetsTx(ctx context.Context, tx *sql.Tx, tenant string, destroy bool, targets string, args ...any) error {
 	if s == nil {
 		return nil
 	}
@@ -64,7 +80,11 @@ func (s *Store) checkTargets(ctx context.Context, tenant string, destroy bool, t
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	var protected bool
-	if err := s.DB.GetContext(ctx, &protected, `WITH targets(id) AS (`+targets+machineSQL, append([]any{tenant}, args...)...); err != nil {
+	query := s.DB.QueryRowContext
+	if tx != nil {
+		query = tx.QueryRowContext
+	}
+	if err := query(ctx, `WITH targets(id) AS (`+targets+machineSQL, append([]any{tenant}, args...)...).Scan(&protected); err != nil {
 		return err
 	}
 	if protected {
@@ -76,7 +96,13 @@ func (s *Store) checkTargets(ctx context.Context, tenant string, destroy bool, t
 // CheckMachines is for external writes after resolving ownership. In contrast
 // to CheckWrite, a placement alone does not protect a development machine.
 func (s *Store) CheckMachines(ctx context.Context, tenant string, ids []string, destroy bool) error {
-	return s.checkTargets(ctx, tenant, destroy, `SELECT unnest($2::text[])`, pq.Array(ids))
+	return s.CheckMachinesTx(ctx, nil, tenant, ids, destroy)
+}
+
+// CheckMachinesTx evaluates production access after the caller locks the
+// target and its pool origins. Pass nil for admission without a transaction.
+func (s *Store) CheckMachinesTx(ctx context.Context, tx *sql.Tx, tenant string, ids []string, destroy bool) error {
+	return s.checkTargetsTx(ctx, tx, tenant, destroy, `SELECT unnest($2::text[])`, pq.Array(ids))
 }
 
 // Recovery retries the stored desired state. A caller with Production

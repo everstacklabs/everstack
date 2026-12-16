@@ -17,17 +17,24 @@ import (
 // machine, replace a workspace, or trust an opt-in from the process cache.
 func (s *Server) UpdateSandboxAccess(ctx context.Context, req *connect.Request[pb.UpdateSandboxAccessRequest]) (*connect.Response[pb.UpdateSandboxAccessResponse], error) {
 	m := req.Msg
-	if s.productionProjects() != nil {
+	managed := s.sandboxMgr != nil && s.lifecycleRepo != nil && s.db != nil && s.sandboxMgr.SupportsMachineClass(sandbox.LinuxCPUClass)
+	guard := managed && s.productionProjects() != nil && machineRPC(m) != noMachineWrite
+	if !guard && s.productionProjects() != nil {
 		if err := s.checkSandboxOwnership(ctx, m); err != nil {
 			return nil, err
 		}
 	}
-	if s.sandboxMgr == nil || s.lifecycleRepo == nil || s.db == nil || !s.sandboxMgr.SupportsMachineClass(sandbox.LinuxCPUClass) {
+	if !managed {
 		return nil, connect.NewError(connect.CodeUnimplemented, errors.New("access settings require a managed Linux sandbox"))
 	}
 	scope, err := s.resolveSandboxTenantInstanceScope(ctx, "")
 	if err != nil {
 		return nil, err
+	}
+	owner := scope.SandboxTenantID()
+	inst := s.resolveSandboxByScope(ctx, m.SandboxId, scope)
+	if owner == "" || m.SandboxId == "" || !scope.MatchesInstance(inst) {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("sandbox not found"))
 	}
 	// The common procedure admits reads. Require both grants on every
 	// operation except the fixed status query, even when Hosting is off.
@@ -40,26 +47,8 @@ func (s *Server) UpdateSandboxAccess(ctx context.Context, req *connect.Request[p
 		return nil, err
 	}
 	key := strings.TrimSpace(m.TailscaleAuthKey)
-	invalid := connect.NewError(connect.CodeInvalidArgument, errors.New("invalid access operation or Tailscale auth key"))
-	switch m.Op {
-	case "desktop/enable", "desktop/disable", "tailscale/status", "tailscale/leave", "tailscale/ssh/enable", "tailscale/ssh/disable":
-		if key != "" {
-			return nil, invalid
-		}
-	case "tailscale/join":
-		if !sandbox.ValidTailnetKey(key) {
-			return nil, invalid
-		}
-	default:
-		return nil, invalid
-	}
-	owner := scope.SandboxTenantID()
-	inst := s.resolveSandboxByScope(ctx, m.SandboxId, scope)
-	if owner == "" || m.SandboxId == "" || !scope.MatchesInstance(inst) {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("sandbox not found"))
-	}
-	if m.Op == "tailscale/join" || m.Op == "tailscale/ssh/enable" {
-		if err = s.checkTailnetPlan(ctx, owner); err != nil {
+	if !guard {
+		if err := s.validateSandboxAccess(ctx, owner, m.Op, key); err != nil {
 			return nil, err
 		}
 	}
@@ -71,23 +60,14 @@ func (s *Server) UpdateSandboxAccess(ctx context.Context, req *connect.Request[p
 		return nil, unavailable
 	}
 	defer tx.Rollback()
-	var state string
-	var internet bool
-	// A row lock fences stop/revive and serializes lease revocation against
-	// desktop input. Do not queue a stale second click behind another action.
-	err = tx.QueryRowContext(ctx, `SELECT lifecycle_state,
- COALESCE(config->>'network_mode','') IN ('','allow','cloud-internet')
- AND COALESCE(config->>'network_block_all','false') <> 'true'
- AND COALESCE(config->'env_vars'->>'SANDBOX_NETWORK_BLOCK_ALL','') <> '1'
- FROM sandbox_instances WHERE id=$1 AND tenant_id=$2 AND COALESCE(NULLIF(instance_id,''),tenant_id)=$2
- AND destroyed_at IS NULL AND desired_state=lifecycle_state
- AND ((lifecycle_state='running' AND status='running' AND NULLIF(workspace_run_id,'') IS NOT NULL)
- OR lifecycle_state IN ('sleeping','archived')) FOR UPDATE NOWAIT`, inst.ID, owner).Scan(&state, &internet)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("wait for the sandbox to finish changing state"))
-	}
+	state, internet, err := s.lockAccessTarget(ctx, tx, owner, inst, guard)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeAborted, errors.New("sandbox busy. Try again"))
+		return nil, err
+	}
+	if guard {
+		if err := s.validateSandboxAccess(ctx, owner, m.Op, key); err != nil {
+			return nil, err
+		}
 	}
 	var out *pb.UpdateSandboxAccessResponse
 	if strings.HasPrefix(m.Op, "desktop/") {
@@ -148,6 +128,26 @@ func (s *Server) changeDesktop(ctx context.Context, tx *sql.Tx, owner, id string
 		return nil, desktopUnavailable()
 	}
 	return &pb.UpdateSandboxAccessResponse{Status: "disabled"}, nil
+}
+
+func (s *Server) validateSandboxAccess(ctx context.Context, owner, op, key string) error {
+	invalid := connect.NewError(connect.CodeInvalidArgument, errors.New("invalid access operation or Tailscale auth key"))
+	switch op {
+	case "desktop/enable", "desktop/disable", "tailscale/status", "tailscale/leave", "tailscale/ssh/enable", "tailscale/ssh/disable":
+		if key != "" {
+			return invalid
+		}
+	case "tailscale/join":
+		if !sandbox.ValidTailnetKey(key) {
+			return invalid
+		}
+	default:
+		return invalid
+	}
+	if op == "tailscale/join" || op == "tailscale/ssh/enable" {
+		return s.checkTailnetPlan(ctx, owner)
+	}
+	return nil
 }
 
 func (s *Server) checkTailnetPlan(ctx context.Context, owner string) error {

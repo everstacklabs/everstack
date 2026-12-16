@@ -248,6 +248,10 @@ func WithMachinePermission(r *http.Request, path, permission string) *http.Reque
 // ordinary ID writes, but never let an ambiguous session redirect a write
 // onto or away from a protected machine, even for an owner.
 func (s *Server) checkSelectedMachine(ctx context.Context, tenant, id, session string, destroy bool) error {
+	return s.checkSelectedMachineTx(ctx, nil, tenant, id, session, destroy)
+}
+
+func (s *Server) checkSelectedMachineTx(ctx context.Context, tx *sql.Tx, tenant, id, session string, destroy bool) error {
 	store := s.productionProjects()
 	if session != "" {
 		if current, ok := s.sandboxMgr.GetInstance(session); ok && current != nil {
@@ -255,7 +259,7 @@ func (s *Server) checkSelectedMachine(ctx context.Context, tenant, id, session s
 				return projects.ErrNotFound
 			}
 			if current.ID != id {
-				err := store.CheckMachines(projects.DenyProductionWrite(ctx), tenant, []string{id, current.ID}, destroy)
+				err := store.CheckMachinesTx(projects.DenyProductionWrite(ctx), tx, tenant, []string{id, current.ID}, destroy)
 				if errors.Is(err, projects.ErrForbidden) {
 					return projects.ErrNotFound
 				}
@@ -263,7 +267,7 @@ func (s *Server) checkSelectedMachine(ctx context.Context, tenant, id, session s
 			}
 		}
 	}
-	return store.CheckMachines(ctx, tenant, []string{id}, destroy)
+	return store.CheckMachinesTx(ctx, tx, tenant, []string{id}, destroy)
 }
 
 func (s *Server) checkHTTPMachine(r *http.Request, tenant, id, session string) error {

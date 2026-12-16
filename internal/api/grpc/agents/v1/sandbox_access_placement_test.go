@@ -1,0 +1,113 @@
+package v1
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect"
+	"github.com/everstacklabs/everstack/internal/hosting/projects"
+	"github.com/everstacklabs/everstack/internal/lib/pgscratch"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+)
+
+// At the point the gateway asks about the plan, a placement must either
+// wait for this access change or cause a refusal before any guest action.
+func TestAccessPlacementDuringPlan(t *testing.T) {
+	rpc, tenant, targets, guest := productionAccessFixture(t)
+	s := rpc.server
+	store := s.productionProjects()
+	member := machineCallers[2].context(t.Context(), tenant)
+	for _, target := range targets {
+		t.Run(target.id, func(t *testing.T) {
+			guest.calls = nil
+			pgscratch.MustExec(t, s.db, `DELETE FROM hosting_placements`)
+			p, err := store.Create(t.Context(), tenant, "user", "race-"+target.id, "Race")
+			require.NoError(t, err)
+			place := func(ctx context.Context) error {
+				_, err := store.Place(ctx, tenant, p.ID, p.ProductionID, projects.Placement{Revision: p.Revision, Slug: "web", Name: "Web", SandboxID: "main"})
+				return err
+			}
+			otherID := "other-" + target.id
+			_, err = s.db.Exec(`INSERT INTO sandbox_instances(id,tenant_id,instance_id,session_id,backend,image,lifecycle_state,workspace_incarnation)
+			 VALUES($1::text,$2::text,$2::text,'sid-'||$1::text,'firecracker','test','running','inc-'||$1)`, otherID, tenant)
+			require.NoError(t, err)
+			unrelated, err := store.Create(t.Context(), tenant, "user", otherID, "Other")
+			require.NoError(t, err)
+			var attempted bool
+			var placementErr error
+			s.sandboxMgr.ConfigureCloudNetwork(func(ctx context.Context, _ string) (bool, error) {
+				attempted = true
+				unrelatedCtx, release := context.WithTimeout(ctx, 2*time.Second)
+				defer release()
+				_, err := store.Place(unrelatedCtx, tenant, unrelated.ID, unrelated.ProductionID, projects.Placement{Revision: unrelated.Revision, Slug: "worker", Name: "Worker", SandboxID: otherID})
+				require.NoError(t, err, "an unrelated placement must not wait for a guest")
+				other, cancel := context.WithTimeout(ctx, 350*time.Millisecond)
+				defer cancel()
+				placementErr = place(other)
+				return true, nil
+			}, nil)
+			_, err = s.UpdateSandboxAccess(member, connect.NewRequest(accessRequest(target.id, "tailscale/ssh/enable")))
+			require.True(t, attempted)
+			switch {
+			case errors.Is(placementErr, context.DeadlineExceeded):
+				require.NoError(t, err)
+				require.Len(t, guest.calls, 1)
+				require.NoError(t, place(t.Context()))
+			case placementErr == nil:
+				require.Empty(t, guest.calls, "machine was placed before the access change")
+				require.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
+			default:
+				t.Fatal(placementErr)
+			}
+			attempted = false
+			_, err = s.UpdateSandboxAccess(member, connect.NewRequest(accessRequest(target.id, "tailscale/ssh/enable")))
+			require.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
+			require.False(t, attempted)
+		})
+	}
+}
+
+// Pause a real placement after it has locked the origin but before the
+// insert is visible. A second gateway must not reach the plan or guest.
+func TestPlacementBeforeAccess(t *testing.T) {
+	rpc, tenant, targets, guest := productionAccessFixture(t)
+	s := rpc.server
+	member := machineCallers[2].context(t.Context(), tenant)
+	pgscratch.MustExec(t, s.db, `DELETE FROM hosting_placements`)
+	p, err := s.productionProjects().Create(t.Context(), tenant, "user", "race", "Race")
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	blocker, err := s.db.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer blocker.Rollback()
+	_, err = blocker.ExecContext(ctx, `LOCK TABLE hosting_placements IN SHARE MODE`)
+	require.NoError(t, err)
+	placed := make(chan error, 1)
+	go func() {
+		_, err := s.productionProjects().Place(ctx, tenant, p.ID, p.ProductionID, projects.Placement{Revision: p.Revision, Slug: "web", Name: "Web", SandboxID: "main"})
+		placed <- err
+	}()
+	require.Eventually(t, func() bool {
+		var waiting bool
+		err := s.db.GetContext(ctx, &waiting, `SELECT EXISTS (
+         SELECT 1 FROM pg_locks WHERE relation='hosting_placements'::regclass
+         AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
+         AND NOT granted AND mode='RowExclusiveLock')`)
+		return err == nil && waiting
+	}, 5*time.Second, 10*time.Millisecond)
+	for _, target := range targets {
+		rpc.access(t, member, accessRequest(target.id, "tailscale/ssh/enable"), codes.Aborted)
+	}
+	require.NoError(t, blocker.Commit())
+	require.NoError(t, <-placed)
+	for _, target := range targets {
+		rpc.access(t, member, accessRequest(target.id, "tailscale/ssh/enable"), codes.PermissionDenied)
+		rpc.access(t, member, accessRequest(target.id, "unrecognized"), codes.PermissionDenied)
+	}
+	require.Empty(t, guest.calls)
+	require.Zero(t, guest.plans)
+}
