@@ -21,6 +21,7 @@ const component = z.object({
 })
 const environment = z.object({
   id, slug: z.literal('production'), kind: z.literal('production'), project, truncated: z.boolean(),
+  issues: z.object({ open_count: z.number().int().nonnegative() }).optional(),
   components: z.array(component),
   activity: z.array(z.object({
     id, occurred_at: z.string(), actor_name: z.string(), action: z.string(), component_name: z.string(),
@@ -42,7 +43,7 @@ const review = z.object({
   fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
   automations: z.array(z.object({
     kind: z.enum(['cron', 'webhook', 'linked_app', 'production_database']), id: z.string().min(1), name: z.string(),
-    sandbox_id: z.string().optional(), command: z.string().optional(), schedule: z.string().optional(),
+    sandbox_id: z.string().optional(), command: z.string().optional(), schedule: z.string().optional(), event: z.string().optional(),
   })).max(200),
 })
 

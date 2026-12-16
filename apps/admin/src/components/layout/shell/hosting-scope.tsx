@@ -1,4 +1,4 @@
-import { createContext, useContext, useLayoutEffect, useState, type PropsWithChildren, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useLayoutEffect, useState, type PropsWithChildren, type ReactNode } from 'react'
 import { getActiveOrgId } from '@/lib/active-org'
 import { getApiBaseUrl } from '@/lib/api-url'
 import { useHostingIdentity } from '@/hooks/use-hosting-capabilities'
@@ -8,6 +8,7 @@ export type ProjectHint = { slug: string; id: string; scope: string }
 declare module '@tanstack/react-router' {
   interface HistoryState {
     hostingProject?: ProjectHint
+    hostingBuild?: { project: string; scope: string; machine: string; id: string }
   }
 }
 
@@ -16,6 +17,10 @@ export type HostingInfo = {
   name: string
   project?: ProjectHint
   switcher?: ReactNode
+  environmentSwitcher?: ReactNode
+  start?: () => void
+  search?: () => void
+  settings?: () => void
   projects?: Array<{ id: string; name: string; slug: string; mark: ReactNode }>
   databases: boolean
   stores: HostingChoice[]
@@ -51,6 +56,26 @@ export function HostingScope({ children }: PropsWithChildren) {
 
 function ScopeState({ children }: PropsWithChildren) {
   const [info, setInfo] = useState<HostingInfo>()
+  useEffect(() => {
+    if (!info?.start) return
+    // Handle these before the window-level console shortcuts. Leaving the
+    // project also hands the shortcuts back to the normal console palette.
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.altKey || event.shiftKey || event.isComposing) return
+      const target = event.target instanceof Element ? event.target : null
+      if (target?.closest('.xterm, [role="menu"], [role="dialog"]:not([data-hosting-start])')) return
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        info.start?.()
+      } else if (event.key === '/' && !event.metaKey && !event.ctrlKey &&
+        !target?.closest('input, textarea, select, [contenteditable], [role="dialog"]')) {
+        event.preventDefault()
+        ;(info.search ?? info.start)?.()
+      }
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [info])
   return (
     <Publish.Provider value={setInfo}>
       <Read.Provider value={info}>{children}</Read.Provider>

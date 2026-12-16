@@ -18,7 +18,7 @@ import {
 import { Link } from '@tanstack/react-router'
 import { ui, useMediaQuery } from '@everstack/ui'
 import { useSlidingEdges, SLIDING_MARK } from '@everstack/ui/hooks'
-import { Menu, X } from 'lucide-react'
+import { Menu, Search, X } from 'lucide-react'
 import { Iconify } from '@everstack/ui/icons'
 import { cn } from '@/lib/utils'
 import { EverstackLogo } from '@/components/brand/everstack-logo'
@@ -312,7 +312,7 @@ function HostingCrumbs() {
       <Slash />
       {info.switcher}
       <Slash />
-      <span className="shrink-0 px-[5px] font-medium text-brand-main-50">Production</span>
+      {info.environmentSwitcher ?? <span className="shrink-0 px-[5px] font-medium text-brand-main-50">Production</span>}
       {info.crumb && (
         <>
           <Slash className="max-[860px]:hidden" />
@@ -342,6 +342,18 @@ function HostingCrumbs() {
         </>
       ) : <span className="truncate px-[5px] font-medium text-brand-main-50" {...replayMask}>{info?.name}</span>}
     </div>
+  )
+}
+
+function HostingSearch() {
+  const info = useHostingInfo()
+  if (!info?.start) return null
+  return (
+    <button type="button" className="hosting-search" onClick={info.start} aria-keyshortcuts="Meta+K Control+K">
+      <Search size={14} aria-hidden />
+      <span className="max-[860px]:sr-only">{info.project ? 'Search or add' : 'Search or create'}</span>
+      <span aria-hidden className="hosting-keys"><kbd>⌘</kbd><kbd>K</kbd></span>
+    </button>
   )
 }
 
@@ -397,7 +409,7 @@ function TopBar({
         </div>
       ) : hosting ? <HostingCrumbs /> : <WhereYouAre nav={nav} />}
       <div className="ml-auto flex shrink-0 items-center gap-1.5">
-        {!hosting && <HelpMenu />}
+        {hosting ? <HostingSearch /> : <HelpMenu />}
         <UserMenu />
       </div>
     </header>
@@ -610,6 +622,7 @@ export function ConsoleShell({ children }: PropsWithChildren) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (hosting && e.defaultPrevented) return
       if (e.target instanceof Element && e.target.closest('.xterm')) return
       if (hosting && e.key === '/' && !e.defaultPrevented && !e.metaKey && !e.ctrlKey && !e.altKey &&
         !(e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable], [role="dialog"], [role="menu"]'))) {

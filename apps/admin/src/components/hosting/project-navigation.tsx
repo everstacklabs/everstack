@@ -8,13 +8,15 @@ import { replayMask } from '@/lib/replay-privacy'
 import type { ProjectCapabilities } from '@/server/hosting-policy'
 import type { Environment, Project } from '@/server/hosting-projects'
 import { releaseNumber } from './app-detail'
-import { PlaceResources } from './place-resources'
+import { AppMark } from './app-card'
+import type { AppNode } from './map-model'
+import { StartPalette } from './start-palette'
 import { componentResource, isDatabase, projectMap, type ProjectMap } from './project-model'
 import { productionQuery, useProjectCapabilities, useProjects } from './use-projects'
 
 const { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } = ui
 
-function ProjectSwitcher({ project, caps }: { project: Project; caps: ProjectCapabilities }) {
+function ProjectSwitcher({ project, caps, app }: { project: Project; caps: ProjectCapabilities; app?: AppNode }) {
   const [open, setOpen] = useState(false)
   const [creating, setCreating] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -25,6 +27,7 @@ function ProjectSwitcher({ project, caps }: { project: Project; caps: ProjectCap
         <DropdownMenuTrigger asChild>
           <button ref={trigger} type="button" className="hosting-project-switch" {...replayMask}>
             <span className="sr-only">Switch project, </span>
+            <span aria-hidden className="grid shrink-0">{app ? <AppMark app={app} className="size-4" /> : <Folder size={15} />}</span>
             <span className="truncate">{project.name}</span><ChevronsUpDown size={14} aria-hidden />
           </button>
         </DropdownMenuTrigger>
@@ -53,8 +56,31 @@ function ProjectSwitcher({ project, caps }: { project: Project; caps: ProjectCap
           )}
         </DropdownMenuContent>
       </DropdownMenu>
-      {creating && caps.write && <PlaceResources canPlace={caps.place} trigger={trigger} onClose={() => setCreating(false)} />}
+      {creating && caps.write && <StartPalette caps={caps} onClose={() => {
+        setCreating(false)
+        trigger.current?.focus()
+      }} />}
     </>
+  )
+}
+
+function EnvironmentSwitcher({ slug }: { slug: string }) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button type="button" className="hosting-project-switch" aria-label="Switch environment, Production">
+          Production <ChevronsUpDown size={14} aria-hidden />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent className="project-menu" align="start" sideOffset={6}>
+        <DropdownMenuItem asChild>
+          <Link to="/hosting/$project/production" params={{ project: slug }} aria-current="page">
+            <span className="flex-1">Production</span><Check aria-hidden size={15} />
+          </Link>
+        </DropdownMenuItem>
+        <DropdownMenuItem disabled>Preview <span className="ml-auto text-xs">Coming soon</span></DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 
@@ -65,7 +91,9 @@ export function projectInfo(environment: Environment, { map, sandboxes }: Projec
   return {
     name: project.name,
     project: { slug: project.slug, id: project.id, scope },
-    switcher: <ProjectSwitcher key={project.id} project={project} caps={caps} />,
+    switcher: <ProjectSwitcher key={project.id} project={project} caps={caps} app={map.apps[0]} />,
+    environmentSwitcher: <EnvironmentSwitcher slug={project.slug} />,
+    issues: environment.issues?.open_count ? String(environment.issues.open_count) : undefined,
     databases: !!map.databases.length,
     stores: map.databases.map(({ id, name }) => ({ id, name })),
     machines,
@@ -97,10 +125,11 @@ export function useDetailProject(kind: 'app' | 'database', id: string) {
   const scope = JSON.stringify(key)
   const slug = hint && hint.scope === scope ? hint.slug : ''
   const caps = useProjectCapabilities(!!slug)
-  const production = useQuery(productionQuery(key, caps.isSuccess && caps.data.enabled ? slug : ''))
+  const available = caps.isSuccess && caps.data.redesign && caps.data.enabled
+  const production = useQuery(productionQuery(key, available ? slug : ''))
   const environment = production.isSuccess ? production.data : undefined
-  if (slug && (caps.isPending || (caps.isSuccess && caps.data.enabled && production.isPending))) return emptyHosting
-  if (environment && caps.isSuccess && environment.project.id === hint?.id && environment.components.some((item) =>
+  if (slug && (caps.isPending || (available && production.isPending))) return emptyHosting
+  if (environment && available && environment.project.id === hint?.id && environment.components.some((item) =>
     (kind === 'database') === isDatabase(item) && componentResource(item) === id)) {
     return projectInfo(environment, projectMap(environment), caps.data, scope)
   }

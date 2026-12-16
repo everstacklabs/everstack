@@ -1,0 +1,236 @@
+import { useMemo, useState, type CSSProperties } from 'react'
+import { Link } from '@tanstack/react-router'
+import { useMediaQuery } from '@everstack/ui'
+import { ChevronRight, Globe, LayoutTemplate, Link as Chain, Lock, Plus, SquareDashed } from 'lucide-react'
+import { databaseStatusText, databaseVariable, DatabaseLogo } from '@/components/deployments/sandbox/deployments/database-controls'
+import { useHostingKey } from '@/components/layout/shell/hosting-scope'
+import type { AppDatabase } from '@/server/app-services'
+import type { Project } from '@/server/hosting-projects'
+import { AppCover, AppMark } from './app-card'
+import { BrandMark } from './brand-mark'
+import type { AppNode } from './map-model'
+import { BuildPreview, type Build } from './project-build'
+import { kinds, serviceNames, type ProjectMap } from './project-model'
+import { ResourceMark } from './resource-cards'
+import { ResourceLink } from './resource-link'
+import { platePosition, stackLayout, type StackPlate, type StackRow } from './stack-layout'
+import { DatabasePair, type Start } from './start-options'
+import './project-stacks.css'
+
+export function MiniStacks({ model, project }: { model: ProjectMap; project: Project }) {
+  const scope = JSON.stringify(useHostingKey())
+  const state = { hostingProject: { slug: project.slug, id: project.id, scope } }
+  const { apps, databases } = model.map
+  const columns = Math.min(apps.length, 4)
+  const row = useMemo(() => stackLayout(apps, databases, columns || 1).rows[0], [apps, databases, columns])
+  const head = databases[0] ?? model.sandboxes[0]
+  if (!row) return (
+    <div className="mini-stacks">
+      <div className={head ? 'mini-head' : 'mini-empty'}>
+        {head ? <ResourceMark kind={'kind' in head ? head.kind : 'sandbox'} className="size-[22px]" />
+          : <SquareDashed size={22} aria-hidden />}
+        <span className="max-w-full truncate">{head?.name || (model.missing.length ? 'Needs attention' : 'No services yet')}</span>
+      </div>
+    </div>
+  )
+  return (
+    <div className="mini-stacks">
+      <div className="mini-grid" style={{ gridTemplateColumns: columns === 1 ? 'minmax(0, 58%)' : 'repeat(' + columns + ', minmax(0, 1fr))' }}>
+        {row.apps.map((app, col) => (
+          <Link key={app.id} to="/hosting/apps/$sandboxId" params={{ sandboxId: app.id }} state={state}
+            aria-label={'Open ' + app.name} className="mini-app" data-docked={row.next[col] > 3}>
+            <span aria-hidden><AppCover app={app} /></span>
+          </Link>
+        ))}
+        {row.plates.map((cell, i) => {
+          const style = platePosition(cell, row.next, true)
+          if (cell.kind === 'spacer') return <div key={i} style={style} className="mini-plate" />
+          const { database } = cell
+          return (
+            <Link key={i} style={style} to="/hosting/databases/$databaseId" params={{ databaseId: database.id }}
+              state={state} className="mini-plate" aria-label={'Open ' + database.name}>
+              {cell.kind === 'reference' ? <Chain size={10} aria-hidden /> : <DatabaseLogo kind={database.kind} className="size-[11px]" />}
+              <span className="truncate">{database.name}</span>
+            </Link>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+function AddColumn({ name, database, start }: { name: string; database?: AppDatabase; start: Start }) {
+  return (
+    <section className="stack-add">
+      <h2 className="flex min-w-0 items-center gap-2 px-1 pt-0.5 pb-2 font-medium">
+        <Plus size={14} aria-hidden /><span className="truncate">Add to {name}</span>
+      </h2>
+      <button type="button" onClick={() => start({ kind: 'github', database: database?.id })}>
+        <BrandMark name="github" size={16} />
+        <span><span className="truncate">{database ? 'An app that uses ' + database.name : 'An app'}</span>
+          <span className="start-meta">{database ? 'Connect with ' + databaseVariable(database.kind) : 'From a GitHub repository'}</span>
+        </span><ChevronRight size={14} aria-hidden />
+      </button>
+      <button type="button" onClick={() => start({ kind: 'database' })}>
+        <DatabasePair /><span>A database<span className="start-meta">It docks under the app you connect it to</span></span>
+        <ChevronRight size={14} aria-hidden />
+      </button>
+      <button type="button" disabled><LayoutTemplate size={16} aria-hidden /><span>A template<span className="start-meta">Coming soon</span></span></button>
+      <p className="start-meta px-1 pt-2">New apps get their own column.</p>
+    </section>
+  )
+}
+
+function Plate({ cell, row, mobile, added }: { cell: StackPlate; row: StackRow; mobile: boolean; added: boolean }) {
+  const { database, users } = cell
+  const shared = users.length > 1
+  const also = shared && cell.width === 1
+  const other = users.filter((app) => app !== row.apps[cell.col - 1])
+  const names = serviceNames.format((also ? other : users).map((app) => app.name))
+  const kind = kinds[database.kind]
+  return (
+    <div className="stack-plate" data-added={added} style={platePosition(cell, row.next)}>
+      <ResourceLink resource={{ kind: 'database', id: database.id }} className="stack-store">
+        {cell.kind === 'reference' ? <>
+          <Chain size={14} aria-hidden /><span className="truncate">{database.name}</span>
+          <span className="start-meta truncate">with {users[0].name}</span>
+        </> : <>
+          <DatabaseLogo kind={database.kind} className="size-5 shrink-0" />
+          <span className="stack-name">{database.name}</span>
+          {also && !mobile ? <span className="stack-also"><Chain size={12} aria-hidden />
+            <span className="truncate">also used by {names}</span></span> :
+            <span className="start-meta truncate">{shared ? (mobile ? 'shared with ' : 'Shared by ') + names : kind}</span>}
+          {database.status !== 'ready' ? <span className="ml-auto text-xs">{databaseStatusText[database.status]}</span> :
+            !also && !mobile && <code>{databaseVariable(database.kind)}</code>}
+        </>}
+      </ResourceLink>
+    </div>
+  )
+}
+
+function StackApp({ app, docked, build, column }: { app: AppNode; docked: boolean; build?: Build; column: number }) {
+  const address = app.domain || app.host
+  const progress = build && build.state !== 'live' ? build : undefined
+  const status = progress?.state === 'failed' ? 'Build failed' : progress ? 'Building' : app.status
+  const tone = status === 'Live' ? 'live' : app.attention || status === 'Build failed' ? 'error' : 'waiting'
+  return (
+    <>
+      <div className="stack-address" style={{ gridColumn: column, gridRow: 1 }}>
+        {address ? <Globe size={12} aria-hidden /> : <Lock size={12} aria-hidden />}
+        <span className="truncate">{address || (app.worker ? 'Private, worker' : 'No address yet')}</span>
+      </div>
+      <article className="hosting-card stack-app" style={{ gridColumn: column, gridRow: 2 }} data-docked={docked} data-state={tone}>
+        <ResourceLink resource={{ kind: 'app', id: app.id }} className="stack-link">
+          <div className="hosting-cover">
+            {progress ? <BuildPreview build={progress} /> : <AppCover app={app} />}
+          </div>
+          <div className="stack-caption">
+            <AppMark app={app} className="size-[26px]" />
+            <div className="grid min-w-0 flex-1">
+              <span className="truncate font-medium text-brand-main-50">{app.name}</span>
+              <span className="start-meta truncate">{progress ? progress.serving ? 'Previous release still serving'
+                : progress.state === 'failed' ? 'Not live yet' : 'Goes live after the build' : app.worker ? 'Worker' : 'App'}</span>
+            </div>
+            <span className="stack-status"><i className="project-dot" data-tone={tone} />{status}</span>
+          </div>
+        </ResourceLink>
+      </article>
+    </>
+  )
+}
+
+function DatabaseHead({ database, col }: { database: AppDatabase; col: number }) {
+  const { id, name, kind, status } = database
+  return (
+    <>
+      <div className="stack-address" style={{ gridColumn: col, gridRow: 1 }}><Lock size={12} aria-hidden />Private, no app yet</div>
+      <div className="hosting-card stack-head" style={{ gridColumn: col, gridRow: 2 }}>
+        <ResourceLink resource={{ kind: 'database', id }} className="stack-link">
+          <div className="hosting-cover">
+            <DatabaseLogo kind={kind} className="size-[34px]" />{kinds[kind]}
+            <span className="flex items-center gap-1.5"><Chain size={13} />Connect an app with <code>{databaseVariable(kind)}</code></span>
+          </div>
+          <div className="stack-caption"><DatabaseLogo kind={kind} className="size-[26px]" />
+            <span className="grid min-w-0 flex-1"><span className="truncate font-medium text-brand-main-50">{name}</span>
+              <span className="start-meta">No app uses it yet</span></span>
+            <span className="stack-status"><i className="project-dot" data-tone={status === 'ready' ? 'live' : 'waiting'} />{databaseStatusText[status]}</span>
+          </div>
+        </ResourceLink>
+      </div>
+    </>
+  )
+}
+
+function grid(columns: number, count: number, mobile: boolean): CSSProperties {
+  if (mobile) return { gridTemplateColumns: 'minmax(0, 1fr)' }
+  if (columns >= 4) return { gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' }
+  return { gridTemplateColumns: count > 1 ? 'repeat(2, minmax(0, 440px)) minmax(0, 340px)' :
+    count === 1 ? 'minmax(0, 520px) minmax(0, 340px)' : 'minmax(0, 520px)' }
+}
+
+export function ProjectStacks({ model, project, truncated, start, emptyOpen, build }: {
+  model: ProjectMap; project: Project; truncated: boolean; start?: Start; emptyOpen: boolean; build?: Build
+}) {
+  const { width } = useMediaQuery()
+  const mobile = width !== undefined && width <= 860
+  const { map: { apps, databases }, sandboxes } = model
+  // Animate the first confirmed connection, never an optimistic placement.
+  const [initialLinks] = useState(() => new Set(databases.filter((db) => db.linked_apps.length).map((db) => db.id)))
+  const heads = !apps.length && !truncated ? databases.slice(0, mobile ? 1 : 3) : []
+  const count = apps.length || heads.length
+  const columns = mobile ? 1 : Math.min(4, count + 1)
+  const { rows, loose } = useMemo(() => stackLayout(apps, databases, columns), [apps, databases, columns])
+  const standalone = loose.filter((db) => !heads.includes(db))
+  const showSlot = mobile || (!!count && count % columns === 0)
+  const add = start && !showSlot && !emptyOpen && <AddColumn name={project.name}
+    database={heads.find((db) => db.status === 'ready')} start={start} />
+  const style = grid(columns, count, mobile)
+  return (
+    <section aria-label="Hosting map" className="project-stacks" data-density={count >= 5 ? 'compact' : count >= 3 ? 'regular' : count === 2 ? 'pair' : 'single'}>
+      {rows.map((row, r) => (
+        <div className="stack-row" key={r} style={style}>
+          {row.apps.map((app, col) => <StackApp key={app.id} app={app} column={col + 1} docked={row.next[col] > 3}
+            build={build?.sandboxId === app.id ? build : undefined} />)}
+          {row.plates.map((cell, i) => cell.kind === 'spacer'
+            ? <div key={i} className="stack-plate" style={platePosition(cell, row.next)} />
+            : <Plate key={cell.database.id + '/' + cell.col} cell={cell} row={row} mobile={mobile}
+              added={!initialLinks.has(cell.database.id)} />)}
+          {r === rows.length - 1 && add}
+        </div>
+      ))}
+      {!apps.length && (!!heads.length || add) && <div className="stack-row" style={style}>
+        {heads.map((db, i) => <DatabaseHead database={db} key={db.id} col={i + 1} />)}
+        {add}
+      </div>}
+      {(!!standalone.length || !!sandboxes.length || showSlot || !count) && <div className="stack-shelf">
+        <span className="start-meta">{truncated ? 'Other services' : 'On its own'}</span>
+        <div className="grid min-w-0 gap-2">
+          {!standalone.length && !sandboxes.length && <span className="start-meta">Nothing yet</span>}
+          {standalone.map((db) => (
+            <article key={db.id} className="hosting-card stack-solo">
+              <ResourceLink resource={{ kind: 'database', id: db.id }} className="stack-store">
+                <DatabaseLogo kind={db.kind} className="size-5" /><span className="stack-name">{db.name}</span>
+                <span className="start-meta truncate">{truncated ? 'Links not loaded' :
+                  kinds[db.kind] + ', ' + (db.status === 'ready' ? 'unused' : databaseStatusText[db.status])}</span>
+              </ResourceLink>
+              {start && !truncated && db.status === 'ready' && <ResourceLink resource={{ kind: 'database', id: db.id, hash: 'connect' }}
+                className="hosting-control">Connect<span className="sr-only"> {db.name}</span></ResourceLink>}
+            </article>
+          ))}
+          {sandboxes.map((box) => (
+            <ResourceLink key={box.id} resource={{ kind: 'sandbox', id: box.id }} className="hosting-card stack-store stack-solo">
+              <ResourceMark kind="sandbox" mark={box.mark} className="size-5" />
+              <span className="stack-name">{box.name}</span><span className="start-meta truncate">
+                {['Sandbox', box.mark?.spec].filter(Boolean).join(', ')}</span>
+            </ResourceLink>
+          ))}
+        </div>
+        {start && showSlot && !emptyOpen && <button type="button" className="stack-slot" onClick={() => start({ kind: 'root' })}>
+          <Plus size={14} aria-hidden /><span className="grid min-w-0">Add<span className="start-meta">
+            New apps get their own column. A database docks under the app that uses it.
+          </span></span>
+        </button>}
+      </div>}
+    </section>
+  )
+}

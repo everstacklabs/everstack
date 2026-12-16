@@ -8,6 +8,7 @@
 }
 
 .project-menu {
+  box-shadow: var(--es-shadow-floating);
   width: min(236px, calc(100vw - 24px));
   padding: 5px;
   max-height: min(420px, var(--radix-dropdown-menu-content-available-height));
@@ -26,7 +27,6 @@
 }
 
 .project-menu [role="menuitem"] svg { color: inherit; }
-.project-add-menu [role="menuitem"] svg { width: 18px; height: 18px; }
 .project-menu [role="menuitem"]:is([data-highlighted], [aria-current="page"]) {
   color: var(--color-brand-main-50);
   background: var(--es-press);
@@ -42,17 +42,6 @@
   overflow-wrap: anywhere;
   padding: 20px;
 }
-
-.project-placement {
-  display: grid;
-  gap: 9px;
-  width: min(290px, calc(100vw - 24px));
-  max-height: var(--radix-popover-content-available-height);
-  padding: 13px;
-}
-.project-placement:has([role="alert"]) { width: min(380px, calc(100vw - 24px)); }
-.project-placement fieldset { gap: 9px; }
-.project-placement p { font-size: 12px; line-height: 17px; }
 
 .project-field {
   min-width: 0;
@@ -92,14 +81,9 @@ html[data-theme="light"] :is(.projects-heading, .project-form) .hosting-control:
   color: var(--color-brand-main-950);
   background-color: var(--color-brand-main-50);
 }
-.project-unplaced { margin-top: 30px; }
-.project-unplaced[open] summary svg { transform: rotate(90deg); }
-.project-unplaced summary::-webkit-details-marker { display: none; }
-.project-unplaced :is(summary, a):focus-visible { outline: 2px solid var(--es-focus); border-radius: 5px; }
 
 @media (max-width: 860px) {
   .project-grid { grid-template-columns: minmax(0, 1fr); gap: 14px; }
-  .project-overview .hosting-summary { grid-template-rows: auto; grid-auto-rows: minmax(87px, auto); }
 }
 
 @media (max-width: 480px) {

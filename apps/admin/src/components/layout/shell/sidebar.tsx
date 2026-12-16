@@ -807,7 +807,7 @@ function MainLinks({ nav, touch, onNavigate }: {
 function HostingFinder({ onAsk }: { onAsk: () => void }) {
   const info = useHostingInfo()
   return (
-    <button type="button" className="hosting-find" onClick={onAsk} aria-keyshortcuts="/ Meta+K Control+K">
+    <button type="button" className="hosting-find" onClick={info?.start ?? onAsk} aria-keyshortcuts="/ Meta+K Control+K">
       <Search size={15} aria-hidden />
       <span className="min-w-0 flex-1 truncate" {...replayMask}>Find in {info?.name || 'Hosting'}</span>
       <kbd aria-hidden>/</kbd>
@@ -833,7 +833,7 @@ function HostingLinks({ nav, rail = false, onNavigate }: {
                 onClick={() => setClosed({ ...closed, [name]: !closed[name] })}>
                 {name}{closed[name] && <ChevronRight size={13} aria-hidden />}
               </button>)}
-          {links.map(({ Icon, label, href, search, picker, count }) => {
+          {links.map(({ Icon, label, href, search, picker, count, disabled, instance, action }) => {
             const section = info?.active ?? 'overview'
             const on = section === 'overview' ? href === '/hosting' : picker === section || (section === 'stores' && !!search)
             const content = (
@@ -841,9 +841,20 @@ function HostingLinks({ nav, rail = false, onNavigate }: {
                 <Icon aria-hidden size={16} />
                 <span className={rail ? 'sr-only' : 'min-w-0 flex-1 truncate'}>{label}</span>
                 {!rail && !!count && <span className="hosting-count">{count}</span>}
+                {disabled && <span className={rail ? 'sr-only' : 'text-xs'}>{disabled}</span>}
+                {instance && <span className="sr-only"> (instance)</span>}
               </>
             )
             const className = rail ? cn(RAIL_BTN, on && ROW_ON) : 'hosting-row'
+            if (disabled || action) return (
+              <button key={label} type="button" disabled={!!disabled} className={className} onClick={action}>
+                {content}
+              </button>
+            )
+            if (instance) return (
+              <Link key={label} to={href as never} className={className} onClick={onNavigate}
+                title={label + ' for this instance'}>{content}</Link>
+            )
             if (picker && info?.[picker]) return (
               <HostingPicker key={label} picker={picker} choices={info[picker]} className={className} active={on}>
                 {content}
@@ -1044,7 +1055,7 @@ export function RailSidebar({
       >
         <button
           type="button"
-          onClick={onAsk}
+          onClick={info?.start ?? onAsk}
           aria-keyshortcuts="Meta+K"
           className={cn(RAIL_BTN, 'es-control')}
         >

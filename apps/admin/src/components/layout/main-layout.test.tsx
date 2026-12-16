@@ -12,6 +12,7 @@ import { MainLayout } from './main-layout'
 import { buildProducts } from './shell/products'
 
 const scope = vi.hoisted(() => ({ gateway: '', org: '', user: '' }))
+vi.mock('@iconify/react', () => ({ Icon: () => null }))
 vi.mock('@/hooks/use-onboarding-sync', () => ({ useOnboardingSync: () => {} }))
 vi.mock('@/lib/api-url', () => ({ getApiBaseUrl: () => scope.gateway }))
 vi.mock('@/hooks/auth/use-auth', () => ({
@@ -78,6 +79,23 @@ it.each([
   expect(request).toHaveBeenCalledTimes(1)
   expect(request).toHaveBeenCalledWith(scope.gateway + '/v1/hosting/capabilities',
     expect.objectContaining({ headers: { 'x-org-id': scope.org }, cache: 'no-store' }))
+})
+
+it('keeps the original console and ignores the project shortcut for an unlisted owner', async () => {
+  request.mockResolvedValue(Response.json({
+    enabled: true, hosting_redesign: false, can_write: true, can_place: true, can_change_production: true,
+  }))
+  const page = visit('/hosting')
+  await waitFor(() => expect(client.getQueryState(key())?.status).toBe('success'))
+  const event = new KeyboardEvent('keydown', { key: 'k', metaKey: true, cancelable: true })
+  document.dispatchEvent(event)
+  expect(event.defaultPrevented).toBe(false)
+  expect(screen.getByText('Not Found')).toBeTruthy()
+  expect(screen.getByText('Sandboxes')).toBeTruthy()
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(screen.queryByText('Hosting')).toBeNull()
+  expect(page).not.toHaveBeenCalled()
+  expect(request).toHaveBeenCalledOnce()
 })
 
 it.each([

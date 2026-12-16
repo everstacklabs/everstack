@@ -1,6 +1,6 @@
 import {
-  Bell, Bot, Box, Braces, ChartGantt, ChartNoAxesCombined, Clock, createLucideIcon, Database, FolderOpen,
-  Globe, History, KeyRound, LayoutGrid, Plug, Rocket, ScrollText, Settings, Sparkles, type LucideIcon,
+  Activity, Bell, Bot, Box, Braces, ChartGantt, ChartNoAxesCombined, Clock, createLucideIcon, Database, Flag, FolderOpen,
+  Globe, History, KeyRound, Layers, LayoutGrid, Plug, Rocket, ScrollText, Settings, ShieldCheck, Sparkles, type LucideIcon,
 } from 'lucide-react'
 import type { HostingInfo } from './hosting-scope'
 import type { Product } from './products'
@@ -28,6 +28,9 @@ type Destination = {
   search?: { view: 'databases' }
   picker?: Picker
   count?: string | number
+  disabled?: string
+  instance?: boolean
+  action?: () => void
 }
 
 const sandboxes = '/deployments/sandboxes'
@@ -36,11 +39,14 @@ const sandboxes = '/deployments/sandboxes'
 export function hostingGroups(products: Product[], info?: HostingInfo) {
   const allowed = new Set(products.flatMap((product) => product.pages
     .filter((page) => !page.badge).map((page) => page.href)))
+  const soon = (label: string, Icon: LucideIcon): Destination => ({ label, Icon, href: '', disabled: 'Coming soon' })
+  const planned = (label: string, Icon: LucideIcon) => info?.project ? [soon(label, Icon)] : []
   const groups: Array<{ name: string; links: Destination[] }> = [
     { name: '', links: [
       { label: 'Overview', href: '/hosting', Icon: LayoutGrid },
-      { label: 'Deployments', href: sandboxes, Icon: Rocket, picker: 'deployments' },
-      { label: info?.project ? 'App variables' : 'Variables', href: sandboxes, Icon: KeyRound, picker: 'variables' },
+      { label: 'Deployments', href: sandboxes, Icon: Rocket, picker: 'deployments', count: info?.project && info.deployments.length },
+      ...planned('Environments', Layers),
+      { label: 'Variables', href: sandboxes, Icon: KeyRound, picker: 'variables' },
     ] },
     { name: 'Run', links: [
       { label: 'Databases', href: sandboxes, search: { view: 'databases' }, Icon: Database,
@@ -50,10 +56,12 @@ export function hostingGroups(products: Product[], info?: HostingInfo) {
       { label: 'Jobs', href: sandboxes, Icon: Clock, picker: 'jobs' },
       { label: 'Sandboxes', href: sandboxes, Icon: Box, picker: info?.project ? 'machines' : undefined },
       { label: 'Sites', href: '/sites', Icon: Globe },
+      ...planned('Flags', Flag),
     ] },
     { name: 'Watch', links: [
       { label: 'Logs', href: '/observability/logs', Icon: ScrollText },
       { label: 'Traces', href: '/observability/traces', Icon: ChartGantt },
+      ...planned('Traffic', Activity),
       { label: 'Issues', href: '/observability/issues', Icon: Bug, count: info?.issues },
       { label: 'Alerts', href: '/observability/alerts', Icon: Bell },
     ] },
@@ -62,25 +70,34 @@ export function hostingGroups(products: Product[], info?: HostingInfo) {
       { label: 'Models', href: '/vault/llm-providers', Icon: Sparkles },
     ] },
     { name: 'Network', links: [
-      { label: 'Domains', href: sandboxes, Icon: Globe, picker: 'domains', count: info?.waiting },
+      { label: 'Domains', href: sandboxes, Icon: Globe, picker: 'domains', count: info?.project ? info.domains.length : info?.waiting },
+      ...planned('Firewall', ShieldCheck),
     ] },
-    { name: 'Instance', links: [
+    { name: info?.project ? 'Project' : 'Instance', links: [
       { label: 'Integrations', href: '/settings/integrations', Icon: Plug },
       { label: 'Activity', href: '/settings/events', Icon: History },
-      { label: 'Settings', href: '/settings/general', Icon: Settings },
+      info?.project
+        ? { label: 'Settings', href: '', Icon: Settings, action: info.settings, disabled: info.settings ? undefined : 'Read only' }
+        : { label: 'Settings', href: '/settings/general', Icon: Settings },
     ] },
   ]
-  // Keep instance destinations available without implying their data is
-  // filtered to the open project.
-  const visible = groups.map(({ name, links }) => ({
+  if (info?.project) {
+    // Existing product shortcuts open the instance. A missing project
+    // picker must never silently fall back to all resources in the instance.
+    return groups.map(({ name, links }) => ({
+      name,
+      links: links.filter(({ href }) => !href || (allowed.has(href) && href !== '/sites')).map((link) => {
+        if (!link.href || link.href === '/hosting') return link
+        const picker = link.search ? 'stores' : link.picker
+        if (!picker) return { ...link, instance: true }
+        return { ...link, picker, disabled: info[picker]?.length ? undefined : 'None' }
+      }),
+    })).filter((group) => group.links.length)
+  }
+  return groups.map(({ name, links }) => ({
     name,
     links: links.filter(({ href, search, picker }) =>
       allowed.has(href) && (href !== '/sites' || info?.sites) && (!search || info?.databases) &&
       (!picker || info?.[picker]?.length)),
   })).filter((group) => group.links.length)
-  if (!info?.project) return visible
-  const scoped = (link: Destination) => link.href === '/hosting' || !!link.picker
-  const shortcuts = visible.flatMap(({ links }) => links.filter((link) => !scoped(link)))
-  const local = visible.map(({ name, links }) => ({ name, links: links.filter(scoped) })).filter(({ links }) => links.length)
-  return shortcuts.length ? [...local, { name: 'Instance', links: shortcuts }] : local
 }

@@ -108,9 +108,11 @@ it('keeps project pickers separate from instance shortcuts, including standalone
   const data = { ...info, project, deployments: [{ id: 'web', name: 'Web' }], machines: [{ id: 'box', name: 'Dev' }],
     stores: [{ id: 'pg', name: 'Orders' }] }
   const groups = hostingGroups([...products, settings], data)
-  const instance = groups.find((group) => group.name === 'Instance')
-  expect(instance?.links.map(({ label }) => label)).toEqual(expect.arrayContaining(['Storage', 'Functions', 'Agents', 'Sites']))
-  const links = groups.filter((group) => group !== instance).flatMap(({ links }) => links)
+  const all = groups.flatMap(({ links }) => links)
+  const instance = all.filter((link) => link.instance)
+  expect(instance.map(({ label }) => label)).toEqual(expect.arrayContaining(['Storage', 'Functions', 'Agents']))
+  expect(all.find((link) => link.label === 'Usage')?.disabled).toBe('Coming soon')
+  const links = all.filter((link) => !link.instance && !link.disabled)
   expect(links.map(({ label }) => label)).toEqual(['Overview', 'Deployments', 'Databases', 'Sandboxes'])
   const commands = hostingCommands(data)
   expect(commands.find((row) => row.label === 'Sandbox')?.target).toEqual({

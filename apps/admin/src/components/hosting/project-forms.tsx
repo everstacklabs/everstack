@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { ui } from '@everstack/ui'
 import { replayBlock } from '@/lib/replay-privacy'
@@ -9,7 +9,7 @@ import { kinds, validName } from './project-model'
 import { useProjectChange } from './use-projects'
 import './project.css'
 
-const { Dialog, DialogContent, DialogTitle, DialogDescription, PopoverContent } = ui
+const { Dialog, DialogContent, DialogTitle, DialogDescription } = ui
 
 export type FormOrigin = { trigger?: RefObject<HTMLButtonElement | null>; onClose: () => void }
 
@@ -38,6 +38,7 @@ export function ReviewList({ review, changed, removal }: { review: Review; chang
             </span>
             <bdi className="font-medium">{item.name}</bdi>
             {item.schedule && <code>{item.schedule}</code>}
+            {item.event && <code>{item.event}</code>}
             {item.command && <pre className="whitespace-pre-wrap text-xs leading-5">{item.command}</pre>}
           </li>
         ))}
@@ -48,9 +49,8 @@ export function ReviewList({ review, changed, removal }: { review: Review; chang
   )
 }
 
-export function ProjectForm({ title, mark, description, children, busy, error, trigger, onClose, onSubmit, submit, disabled, danger, machineId }: FormOrigin & {
+export function ProjectForm({ title, description, children, busy, error, trigger, onClose, onSubmit, submit, disabled, danger, machineId, embedded }: FormOrigin & {
   title: string
-  mark?: ReactNode
   description: ReactNode
   children: ReactNode
   busy: boolean
@@ -60,12 +60,8 @@ export function ProjectForm({ title, mark, description, children, busy, error, t
   disabled?: boolean
   danger?: boolean
   machineId?: string
+  embedded?: boolean
 }) {
-  const heading = useId()
-  const dismiss = (event: Event) => {
-    event.preventDefault()
-    if (!busy) onClose()
-  }
   const restore = (event: Event) => {
     if (!trigger?.current?.isConnected) return
     event.preventDefault()
@@ -86,26 +82,23 @@ export function ProjectForm({ title, mark, description, children, busy, error, t
             Machine storage settings<span className="sr-only"> (opens in a new tab)</span>
           </Link></>}
         </p>}
-        <div className={mark ? 'flex flex-wrap items-center gap-2' : 'mt-1 flex flex-wrap items-center justify-end gap-2'}>
-          {!mark && cancel}
+        <div className="mt-1 flex flex-wrap items-center justify-end gap-2">
+          {cancel}
           {busy ? <span role="status">Saving…</span> : submit && (
             <button className="hosting-control" disabled={disabled} data-danger={danger || undefined}
               type={error?.review ? 'button' : 'submit'} onClick={error?.review ? onSubmit : undefined}>
               {submit}
             </button>
           )}
-          {mark && cancel}
         </div>
       </fieldset>
     </form>
   )
-  if (mark) return (
-    <PopoverContent align="end" sideOffset={6} collisionPadding={12} className="project-form project-placement"
-      aria-labelledby={heading} onPointerDownOutside={dismiss} onEscapeKeyDown={dismiss} onCloseAutoFocus={restore} {...replayBlock}>
-      <h2 id={heading} className="flex items-center gap-2 font-medium">{mark}{title}</h2>
-      <p className="sr-only">{description}</p>
+  if (embedded) return (
+    <div className="start-embedded" {...replayBlock}>
+      <p className="start-meta">{description}</p>
       {form}
-    </PopoverContent>
+    </div>
   )
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose() }}>

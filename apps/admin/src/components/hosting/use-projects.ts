@@ -3,6 +3,8 @@ import { queryOptions, useQuery, useQueryClient } from '@tanstack/react-query'
 import { commitTitle } from '@/components/deployments/sandbox/deployments/release-model'
 import { useHostingKey } from '@/components/layout/shell/hosting-scope'
 import { hostingCapabilitiesQuery } from '@/hooks/use-hosting-capabilities'
+import { getActiveOrgId, subscribeActiveOrg } from '@/lib/active-org'
+import { getApiBaseUrl } from '@/lib/api-url'
 import { listProjects, ProjectError, readProduction, unplacedResources } from '@/server/hosting-projects'
 import { listSandboxInstances } from '@/server/sandbox'
 import { sandboxRelease } from '@/server/sandbox-app'
@@ -33,8 +35,8 @@ export function useUnplaced(enabled = true) {
   })
 }
 
-// The index can decorate cards from one bounded inventory page. Overview
-// only reuses those marks, never using a machine lookup to infer membership.
+// Decorate workers and machines from one bounded inventory page. Membership
+// always comes from the environment, even when a mark is missing or stale.
 export function useMachineMarks(load = false) {
   const key = useHostingKey()
   return useQuery({
@@ -86,7 +88,7 @@ export function useProjectChange() {
   useLayoutEffect(() => () => active.current?.abort(), [])
 
   function refresh(slug?: string) {
-    for (const prefix of ['hosting-projects', 'hosting-unplaced', 'hosting-policy']) {
+    for (const prefix of ['hosting-projects', 'hosting-unplaced', 'hosting-policy', 'hosting-marks', 'hosting-start-databases']) {
       void client.invalidateQueries({ queryKey: [prefix, ...key] })
     }
     if (slug) void client.invalidateQueries({ queryKey: productionQuery(key, slug).queryKey })
@@ -94,7 +96,11 @@ export function useProjectChange() {
 
   async function run(action: (signal: AbortSignal) => Promise<void>) {
     if (active.current) return
+    if (key[0] !== getApiBaseUrl() || key[1] !== getActiveOrgId()) return
     const request = new AbortController()
+    // The transport switches organizations synchronously. Abort before a
+    // pending write can enqueue the next request with the new header.
+    const unsubscribe = subscribeActiveOrg(() => request.abort())
     active.current = request
     setBusy(true)
     setError(undefined)
@@ -110,6 +116,7 @@ export function useProjectChange() {
         void client.invalidateQueries({ queryKey: ['hosting-capabilities', ...key] })
       }
     } finally {
+      unsubscribe()
       active.current = null
       if (!request.signal.aborted) setBusy(false)
     }
