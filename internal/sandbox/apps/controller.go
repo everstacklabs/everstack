@@ -21,9 +21,6 @@ func (s *Service) process(parent context.Context, j job) {
 		s.processPush(parent, j)
 		return
 	}
-	if j.Config.Worker && !s.Projects.EnabledFor(j.Tenant) {
-		return
-	}
 	ctx, cancel := context.WithTimeout(parent, 6*time.Minute)
 	defer cancel()
 	detail := ""
@@ -35,6 +32,9 @@ func (s *Service) process(parent context.Context, j job) {
 			logError("finish", err)
 		}
 	}()
+	if j.Config.Worker && strings.HasPrefix(j.Label, workerPrefix) && !s.Projects.EnabledFor(j.Tenant) {
+		return
+	}
 	if err := s.Runtime.RequireSandboxBilling(j.Tenant); err != nil {
 		detail = "Compute is paused or unavailable."
 		return
@@ -405,22 +405,33 @@ func (s *Service) target(ctx context.Context, j job, m machine, run string, want
 // Stop only units created by this controller, after the routing transaction
 // commits. Never select processes by port or run cleanup on a reused ID.
 func (s *Service) stopRetired(parent context.Context, j job, old string, raw []byte) {
-	var cfg spec
+	// Cleanup must not depend on recognizing all the old build settings.
+	var cfg struct {
+		Machines        []machine
+		Worker          bool            `json:"worker"`
+		VariableVersion string          `json:"variable_version"`
+		BuildSettings   json.RawMessage `json:"build_settings"`
+	}
 	if json.Unmarshal(raw, &cfg) != nil {
 		return
 	}
-	ctx, stop := context.WithTimeout(context.WithoutCancel(parent), 20*time.Second)
-	defer stop()
-	if cfg.needsEnvironmentFile() {
+	cleanup := context.WithoutCancel(parent)
+	unit := spec{Worker: cfg.Worker, VariableVersion: cfg.VariableVersion, BuildSettings: cfg.BuildSettings}
+	if unit.needsEnvironmentFile() {
+		ctx, stop := context.WithTimeout(cleanup, 20*time.Second)
+		defer stop()
 		s.reapUnits(ctx, j.Label, old)
 		return
 	}
+	// A slow stop on one machine cannot exhaust the next ownership check.
 	for _, m := range cfg.Machines {
 		var owned bool
-		if err := s.DB.GetContext(ctx, &owned, `SELECT EXISTS(SELECT 1 FROM sandbox_instances s WHERE s.id=$1 AND s.workspace_incarnation=$2
-        AND `+owner+`=$3 AND `+live+`)`, m.ID, m.Incarnation, j.Tenant); err != nil || !owned {
-			continue
+		ctx, cancel := context.WithTimeout(cleanup, 3*time.Second)
+		err := s.DB.GetContext(ctx, &owned, `SELECT EXISTS(SELECT 1 FROM sandbox_instances s WHERE s.id=$1 AND s.workspace_incarnation=$2
+        AND `+owner+`=$3 AND `+live+`)`, m.ID, m.Incarnation, j.Tenant)
+		cancel()
+		if err == nil && owned {
+			s.stopUnit(cleanup, m.ID, old)
 		}
-		s.stopUnit(ctx, m.ID, old)
 	}
 }

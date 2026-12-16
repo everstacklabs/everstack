@@ -126,7 +126,12 @@ func TestPGRequiredSpecReaders(t *testing.T) {
 	_, err = next.claim(ctx)
 	require.ErrorIs(t, err, ErrSpec)
 	require.Empty(t, g.commands)
-	_, err = s.DB.Exec(`UPDATE sandbox_app_releases SET spec=spec||'{"build_settings":{"Start":"npm start"}}'::jsonb WHERE id=$1`, d.Pending)
+	var rejected bool
+	require.NoError(t, s.DB.Get(&rejected, `SELECT state='failed' AND detail='Invalid release settings.' FROM sandbox_app_releases WHERE id=$1`, d.Pending))
+	require.True(t, rejected)
+	d, err = next.Deploy(ctx, "t", "main", deployment())
+	require.NoError(t, err)
+	_, err = s.DB.Exec(`UPDATE sandbox_app_releases SET spec=spec||'{"requires":["build_settings"],"build_settings":{"Start":"npm start"}}'::jsonb WHERE id=$1`, d.Pending)
 	require.NoError(t, err)
 	live := cycle(t, &next)
 	require.Equal(t, d.Pending, live.Active)
@@ -161,6 +166,17 @@ func TestPGIncompatiblePendingAllowsLiveRecovery(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, j.Pending)
 	require.Equal(t, live.Active, j.Key)
+	// A failed recovery leaves the old run on the target. That stale boot
+	// must not cause the controller to immediately reacquire the same lease.
+	g.paused = true
+	s.process(ctx, j)
+	_, err = s.claim(ctx)
+	require.ErrorIs(t, err, sql.ErrNoRows)
+	g.paused = false
+	pgscratch.MustExec(t, s.DB, `UPDATE sandbox_apps SET next_check=now() WHERE tenant_id='t'`)
+	j, err = s.claim(ctx)
+	require.NoError(t, err)
+	require.Equal(t, live.Active, j.Key)
 	s.process(ctx, j)
 	got, err := s.Status(ctx, "t", "main")
 	require.NoError(t, err)
@@ -181,6 +197,63 @@ func TestPGIncompatiblePendingAllowsLiveRecovery(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, j.Pending)
 	require.Equal(t, d.Pending, j.Key)
+}
+
+func TestPGMalformedCandidateLeavesLiveRecoverable(t *testing.T) {
+	s, g := setup(t)
+	ctx := t.Context()
+	_, err := s.Deploy(ctx, "t", "main", deployment())
+	require.NoError(t, err)
+	live := cycle(t, s)
+	for i, invalid := range []string{`{"start":123}`, `{"worker":true}`} {
+		req := deployment()
+		req.Port = 3001
+		d, err := s.Deploy(ctx, "t", "main", req)
+		require.NoError(t, err)
+		_, err = s.DB.Exec(`UPDATE sandbox_app_releases SET spec=spec||$1::jsonb WHERE id=$2`, invalid, d.Pending)
+		require.NoError(t, err)
+		_, err = s.DB.Exec(`UPDATE sandbox_instances SET workspace_run_id=$1 WHERE id='main'`, []string{"boot-2", "boot-3"}[i])
+		require.NoError(t, err)
+		clear(g.units)
+		g.commands = nil
+		candidate, err := s.claim(ctx)
+		if err == nil {
+			require.Equal(t, d.Pending, candidate.Key)
+			s.process(ctx, candidate)
+		} else {
+			require.ErrorIs(t, err, ErrSpec)
+		}
+		require.Empty(t, g.commands)
+		var failed bool
+		require.NoError(t, s.DB.Get(&failed, `SELECT a.pending_release IS NULL AND a.lease IS NULL AND r.state='failed'
+ FROM sandbox_apps a JOIN sandbox_app_releases r ON r.app_label=a.label WHERE a.tenant_id='t' AND r.id=$1`, d.Pending))
+		require.True(t, failed, invalid)
+		got := cycle(t, s)
+		require.Equal(t, live.Active, got.Active)
+		require.True(t, got.Targets[0].Ready)
+		require.Contains(t, strings.Join(g.commands, " "), sha)
+	}
+}
+
+func TestPGRetireUsesOnlyCleanupFields(t *testing.T) {
+	s, g := setup(t)
+	ctx := t.Context()
+	pgscratch.MustExec(t, s.DB, `INSERT INTO sandbox_instances(id,session_id,tenant_id,backend,image)
+ VALUES ('r2','r2','t','firecracker-agent','img'),('r3','r3','t','firecracker-agent','img')`)
+	var targets []machine
+	require.NoError(t, s.DB.Select(&targets, `SELECT id, workspace_incarnation AS incarnation FROM sandbox_instances ORDER BY id`))
+	require.Len(t, targets, 5)
+	const old = "3eeadb9b-14c6-4713-8ad3-d85fc61bd311"
+	unit := "/evs-release-" + old + ".service"
+	for _, m := range targets {
+		g.units[m.ID+unit] = true
+	}
+	payload, err := json.Marshal(map[string]any{"Machines": targets, "requires": "bad", "start": 7})
+	require.NoError(t, err)
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	s.stopRetired(canceled, job{Tenant: "t"}, old, payload)
+	require.Equal(t, map[string]bool{"other" + unit: true}, g.units)
 }
 
 func TestPGMalformedLiveDoesNotStarveOtherInstances(t *testing.T) {

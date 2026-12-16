@@ -334,13 +334,23 @@ func (s *Service) claim(ctx context.Context, busyTenants ...string) (job, error)
 		j.Lease, s.CanaryTenant, pq.Array(busyTenants), s.hostingInstances(), pq.Array(s.SpecKeys.names())).Scan(&j.Label, &j.Tenant, &j.ID, &j.Key, &raw, &j.Commit, &j.Pending, &marked)
 	if err == nil {
 		err = json.Unmarshal(raw, &j.Config)
-		// A corrupt marker, including JSON null, can only go to push cleanup.
-		if j.Pending && marked && (err != nil || j.Config.Push == nil) {
-			j.Config, err = spec{Push: &pushMarker{}}, nil
+		if j.Pending && (err != nil || marked != (j.Config.Push != nil) || s.SpecKeys.validatePending(j.Config) != nil) {
+			// Unknown reader requirements were excluded before taking the lease.
+			// A known but corrupt candidate cannot win every subsequent claim
+			// over the serving release. Preserve the push run's cleanup path.
+			if marked {
+				j.Config = spec{Push: &pushMarker{}}
+				return j, nil
+			}
+			j.Config = spec{}
+			if err := s.finish(ctx, j, "Invalid release settings."); err != nil {
+				return job{}, err
+			}
+			return job{}, ErrSpec
 		}
-		if err != nil || (j.Pending && s.SpecKeys.validatePending(j.Config) != nil) {
-			// Quarantine malformed objects without holding the lease or exposing
-			// decoder errors (which can contain private settings).
+		if err != nil {
+			// Leave a corrupt serving release untouched. Never expose decoder
+			// errors, which may include private settings.
 			_, err = s.DB.ExecContext(ctx, `UPDATE sandbox_apps SET lease=NULL,lease_until=NULL,next_check=now()+interval '30 seconds'
  WHERE tenant_id=$1 AND label=$2 AND $3 IN (pending_release,active_release) AND lease=$4`, j.Tenant, j.Label, j.Key, j.Lease)
 			if err != nil {
@@ -357,9 +367,15 @@ func (s *Service) finish(ctx context.Context, j job, detail string) error {
 		return ErrChanged
 	}
 	started := time.Now()
+	// Hand off a waiting candidate immediately only after the primary is
+	// healthy on its current boot. A stale run can bypass the normal probe
+	// interval in claim, so failed or incomplete recovery must back off here.
 	result, err := s.DB.ExecContext(ctx, `WITH done AS (
- UPDATE sandbox_apps SET lease=NULL,lease_until=NULL,
- next_check=CASE WHEN active_release=$2 AND pending_release IS NOT NULL THEN now() ELSE now()+interval '10 seconds' END,
+ UPDATE sandbox_apps a SET lease=NULL,lease_until=NULL,
+ next_check=CASE WHEN active_release=$2 AND pending_release IS NOT NULL AND $3='' AND EXISTS (
+   SELECT 1 FROM sandbox_instances s JOIN sandbox_app_targets t ON t.sandbox_id=s.id AND t.incarnation=s.workspace_incarnation
+   WHERE `+sameApp+` AND t.release_id=$2 AND t.run_id<>'' AND t.run_id=s.workspace_run_id AND t.ready_until>now()
+ ) THEN now() ELSE now()+interval '10 seconds' END,
  pending_release=CASE WHEN pending_release=$2 AND $3<>'' THEN NULL ELSE pending_release END
  WHERE lease=$1 RETURNING label,active_release), revoked AS (
  DELETE FROM sandbox_app_link_targets WHERE lease=$1 AND release_id=$2 AND $3<>'' AND app_label IN (SELECT label FROM done WHERE active_release IS DISTINCT FROM $2))
