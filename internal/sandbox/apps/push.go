@@ -119,6 +119,7 @@ func (s *Service) servingPushHead(ctx context.Context, j job) (github.PushHead, 
 
 // pushApp is the serving snapshot. It is never decoded from a request.
 type pushApp struct {
+	ProjectName, AppName                                                string
 	Tenant, Origin, Label, Incarnation, Placement, Project, Environment string
 	Active, Pending, Commit, Version                                    string
 	Port                                                                int
@@ -131,13 +132,15 @@ type pushApp struct {
 }
 
 const pushAppSQL = `SELECT a.tenant_id AS tenant,a.sandbox_id AS origin,a.label,a.incarnation,
- h.placement_id AS placement,h.project_id AS project,h.environment_id AS environment,
+ h.placement_id AS placement,h.project_id AS project,h.environment_id AS environment,p.name AS projectname,c.name AS appname,
  a.active_release AS active,COALESCE(a.pending_release,'') AS pending, a.port,a.revision,a.keep_running AS keeprunning,
  r.spec AS raw,r.commit_sha AS commit,COALESCE(v.version,'') AS version,
  ARRAY(SELECT l.service_id FROM sandbox_app_environment_services l
   WHERE l.tenant_id=$1 AND l.app_label=a.label AND l.version=v.version ORDER BY l.service_id) AS services
  FROM sandbox_apps a JOIN sandbox_instances s ON ` + sameApp + `
  JOIN hosting_placements h ON h.tenant_id=$1 AND h.sandbox_id=a.sandbox_id AND h.incarnation=a.incarnation
+ JOIN hosting_projects p ON p.tenant_id=$1 AND p.id=h.project_id
+ JOIN hosting_components c ON c.tenant_id=$1 AND c.project_id=h.project_id AND c.id=h.component_id
  JOIN hosting_environments e ON e.tenant_id=$1 AND e.project_id=h.project_id AND e.id=h.environment_id AND e.kind='production'
  JOIN sandbox_app_releases r ON r.id=a.active_release AND r.app_label=a.label AND r.state='live'
  LEFT JOIN sandbox_app_environments v ON v.tenant_id=$1 AND v.app_label=a.label AND v.is_current

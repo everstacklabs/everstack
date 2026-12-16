@@ -18,6 +18,9 @@ import (
 )
 
 type PushSettings struct {
+	Instance     string        `json:"instance_id"`
+	AppName      string        `json:"app_name"`
+	ProjectName  string        `json:"project_name"`
 	Enabled      bool          `json:"enabled"`
 	Revision     int64         `json:"revision"`
 	CanEdit      bool          `json:"can_edit"`
@@ -83,7 +86,7 @@ func (s *Service) readPushSettings(ctx context.Context, tenant, id string) (Push
 		return PushSettings{}, err
 	}
 	name, _ := sandbox.GitHubCloneURL(a.Config.Repo)
-	out := PushSettings{Placement: a.Placement, Project: a.Project, Environment: a.Environment, Active: a.Active, Digest: a.Digest,
+	out := PushSettings{Instance: tenant, AppName: a.AppName, ProjectName: a.ProjectName, Placement: a.Placement, Project: a.Project, Environment: a.Environment, Active: a.Active, Digest: a.Digest,
 		FullName: strings.TrimSuffix(strings.TrimPrefix(name, "https://github.com/"), ".git"), Port: a.Port,
 		Branch: a.Config.Ref, Build: a.Config.Build, Start: a.Config.Start, Services: a.Services,
 		CanEdit: projects.Access(ctx, tenant).Production}

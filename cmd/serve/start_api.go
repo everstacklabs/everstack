@@ -2614,6 +2614,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					appService.Projects = &projects.Store{Instances: projectInstances, DB: agentsDB, Accounts: cookieSessionAuthDB, Domain: appService.Domain}
 					if len(pushInstances) > 0 && appService.LivePush != nil {
 						appService.Push = appService.LivePush
+						appService.Projects.PushEnabled = appService.PushEnabled
 						pushApps = appService
 					}
 					if evalClickHouseConn != nil {
