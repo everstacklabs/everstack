@@ -59,8 +59,9 @@ func (s *CLIServer) SetSandboxManager(mgr *sandbox.SandboxManager) {
 
 // apiKeyContext holds the user/org resolved from an API key.
 type apiKeyContext struct {
-	UserID string
-	OrgID  string
+	Email, OrgSlug string // Display hints from a verified device token only.
+	UserID         string
+	OrgID          string
 	// Decision is the entry decision for a device-token principal, made for
 	// the member the token resolved to on the request's instance. The CLI
 	// handlers authenticate inside the handler, so there is no later context
@@ -257,7 +258,7 @@ func (s *CLIServer) resolveJWTContext(ctx context.Context, tokenStr string) (*ap
 			return nil, err
 		}
 	}
-	return &apiKeyContext{UserID: identity.UserID, OrgID: identity.OrganizationID, Decision: decision}, nil
+	return &apiKeyContext{UserID: identity.UserID, OrgID: identity.OrganizationID, Email: identity.Email, OrgSlug: identity.OrganizationSlug, Decision: decision}, nil
 }
 
 // requestOrganizationID returns the organization the middleware bound this
@@ -369,6 +370,13 @@ func (s *CLIServer) Whoami(ctx context.Context, req *connect.Request[clipb.Whoam
 	_ = s.db.GetContext(ctx, &email, `SELECT email FROM users WHERE id = $1`, akCtx.UserID)
 	_ = s.db.GetContext(ctx, &orgSlug, `SELECT slug FROM organizations WHERE id = $1`, akCtx.OrgID)
 
+	// Managed identity records may be absent from the local gateway DB.
+	if email == "" {
+		email = akCtx.Email
+	}
+	if orgSlug == "" {
+		orgSlug = akCtx.OrgSlug
+	}
 	return connect.NewResponse(&clipb.WhoamiResponse{
 		UserId:  akCtx.UserID,
 		Email:   email,
