@@ -44,6 +44,16 @@ it('uses the full dock on the first app and a reference when a store crosses row
   expect(rows[2].plates[0]).toMatchObject({ kind: 'reference', col: 1, database: { id: 'far' } })
 })
 
+it('keeps the desktop stack order when shared stores repeat on the phone', () => {
+  const input = apps(7)
+  const stores = [store('orders', 0, 2, 4), store('sessions', 0, 1), store('help', 1, 6)]
+  const desktop = stackLayout(input, stores, 4).rows.flatMap((row) => row.apps)
+  const phone = stackLayout(input, stores, 1).rows
+  expect(desktop).not.toEqual(input)
+  expect(phone.map((row) => row.apps[0])).toEqual(desktop)
+  expect(phone[0].plates.map((plate) => plate.kind)).toEqual(['store', 'store'])
+})
+
 it('lists the shared store in every single-column stack without phantom users', () => {
   const { rows } = stackLayout(apps(2), [store('shared', 0, 0, 1, 99)], 1)
   expect(rows).toHaveLength(2)

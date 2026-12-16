@@ -13,7 +13,7 @@ import { BuildPreview, type Build } from './project-build'
 import { kinds, serviceNames, type ProjectMap } from './project-model'
 import { ResourceMark } from './resource-cards'
 import { ResourceLink } from './resource-link'
-import { platePosition, stackLayout, type StackPlate, type StackRow } from './stack-layout'
+import { platePosition, STACK_COLUMNS, stackLayout, type StackPlate, type StackRow } from './stack-layout'
 import { DatabasePair, type Start } from './start-options'
 import './project-stacks.css'
 
@@ -21,7 +21,7 @@ export function MiniStacks({ model, project }: { model: ProjectMap; project: Pro
   const scope = JSON.stringify(useHostingKey())
   const state = { hostingProject: { slug: project.slug, id: project.id, scope } }
   const { apps, databases } = model.map
-  const columns = Math.min(apps.length, 4)
+  const columns = Math.min(apps.length, STACK_COLUMNS)
   const row = useMemo(() => stackLayout(apps, databases, columns || 1).rows[0], [apps, databases, columns])
   const head = databases[0] ?? model.sandboxes[0]
   if (!row) return (
@@ -139,20 +139,20 @@ function StackApp({ app, docked, build, column }: { app: AppNode; docked: boolea
   )
 }
 
-function DatabaseHead({ database, col }: { database: AppDatabase; col: number }) {
+function DatabaseHead({ database, col, compact }: { database: AppDatabase; col: number; compact?: boolean }) {
   const { id, name, kind, status } = database
   return (
     <>
       <div className="stack-address" style={{ gridColumn: col, gridRow: 1 }}><Lock size={12} aria-hidden />Private, no app yet</div>
       <div className="hosting-card stack-head" style={{ gridColumn: col, gridRow: 2 }}>
         <ResourceLink resource={{ kind: 'database', id }} className="stack-link">
-          <div className="hosting-cover">
+          {!compact && <div className="hosting-cover">
             <DatabaseLogo kind={kind} className="size-[34px]" />{kinds[kind]}
             <span className="flex items-center gap-1.5"><Chain size={13} />Connect an app with <code>{databaseVariable(kind)}</code></span>
-          </div>
+          </div>}
           <div className="stack-caption"><DatabaseLogo kind={kind} className="size-[26px]" />
             <span className="grid min-w-0 flex-1"><span className="truncate font-medium text-brand-main-50">{name}</span>
-              <span className="start-meta">No app uses it yet</span></span>
+              <span className="start-meta">{compact ? kinds[kind] : 'No app uses it yet'}</span></span>
             <span className="stack-status"><i className="project-dot" data-tone={status === 'ready' ? 'live' : 'waiting'} />{databaseStatusText[status]}</span>
           </div>
         </ResourceLink>
@@ -163,7 +163,7 @@ function DatabaseHead({ database, col }: { database: AppDatabase; col: number })
 
 function grid(columns: number, count: number, mobile: boolean): CSSProperties {
   if (mobile) return { gridTemplateColumns: 'minmax(0, 1fr)' }
-  if (columns >= 4) return { gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' }
+  if (columns >= STACK_COLUMNS) return { gridTemplateColumns: `repeat(${STACK_COLUMNS}, minmax(0, 1fr))` }
   return { gridTemplateColumns: count > 1 ? 'repeat(2, minmax(0, 440px)) minmax(0, 340px)' :
     count === 1 ? 'minmax(0, 520px) minmax(0, 340px)' : 'minmax(0, 520px)' }
 }
@@ -202,14 +202,15 @@ export function ProjectStacks({ model, project, truncated, start, emptyOpen, bui
   const { map: { apps, databases }, sandboxes } = model
   // Animate the first confirmed connection, never an optimistic placement.
   const [initialLinks] = useState(() => new Set(databases.filter((db) => db.linked_apps.length).map((db) => db.id)))
-  const heads = !apps.length && !truncated ? databases.slice(0, mobile ? 1 : 3) : []
+  const heads = !apps.length && !truncated ? databases.slice(0, mobile ? undefined : STACK_COLUMNS - 1) : []
   const count = apps.length || heads.length
-  const columns = mobile ? 1 : Math.min(4, count + 1)
+  const columns = mobile ? 1 : Math.min(STACK_COLUMNS, count + 1)
   const { rows, loose } = useMemo(() => stackLayout(apps, databases, columns), [apps, databases, columns])
-  const standalone = loose.filter((db) => !heads.includes(db))
-  const showSlot = mobile || (!!count && count % columns === 0)
-  const add = start && !showSlot && !emptyOpen && <AddColumn name={project.name}
-    database={heads.find((db) => db.status === 'ready')} start={start} />
+  // With no apps, every database is loose and the first ones have their own cards.
+  const standalone = loose.slice(heads.length)
+  const showSlot = !mobile && count > 0 && count % columns === 0
+  const firstReady = heads.find((db) => db.status === 'ready')
+  const add = start && !mobile && !showSlot && !emptyOpen && <AddColumn name={project.name} database={firstReady} start={start} />
   const style = grid(columns, count, mobile)
   return (
     <section ref={map} aria-label="Hosting map" className="project-stacks" data-density={count >= 5 ? 'compact' : count >= 3 ? 'regular' : count === 2 ? 'pair' : 'single'}>
@@ -224,11 +225,16 @@ export function ProjectStacks({ model, project, truncated, start, emptyOpen, bui
           {r === rows.length - 1 && add}
         </div>
       ))}
-      {!apps.length && (!!heads.length || add) && <div className="stack-row" style={style}>
+      {mobile && heads.map((db) => (
+        <div className="stack-row" style={style} key={db.id}>
+          <DatabaseHead database={db} col={1} compact />
+        </div>
+      ))}
+      {!mobile && !apps.length && (!!heads.length || add) && <div className="stack-row" style={style}>
         {heads.map((db, i) => <DatabaseHead database={db} key={db.id} col={i + 1} />)}
         {add}
       </div>}
-      {(!!standalone.length || !!sandboxes.length || showSlot || !count) && <div className="stack-shelf">
+      {(!!standalone.length || !!sandboxes.length || showSlot || (!mobile && !count)) && <div className="stack-shelf">
         <span className="start-meta">{truncated ? 'Other services' : 'On its own'}</span>
         <div className="grid min-w-0 gap-2">
           {!standalone.length && !sandboxes.length && <span className="start-meta">Nothing yet</span>}
@@ -257,6 +263,13 @@ export function ProjectStacks({ model, project, truncated, start, emptyOpen, bui
           </span></span>
         </button>}
       </div>}
+      {mobile && start && !emptyOpen && <button type="button" className="stack-slot" onClick={() => start({ kind: 'root' })}>
+        <Plus size={14} aria-hidden /><span className="grid min-w-0">
+          <span className="truncate">Add to {project.name}</span>
+          <span className="start-meta">{firstReady ? 'Add an app and connect it in one step'
+            : apps.length ? 'A database docks under the app that uses it' : 'Add an app or a database'}</span>
+        </span>
+      </button>}
     </section>
   )
 }

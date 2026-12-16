@@ -305,6 +305,24 @@ it('cancels an old release read and ignores a late source after switching user',
   expect(screen.getByRole('heading', { name: 'Shop' }).nextElementSibling?.textContent).toBe('shop.example.test')
 })
 
+it('shows a compact row for each database and no empty phone shelf before the first app', async () => {
+  vi.stubGlobal('innerWidth', 390)
+  const db = production.components[3]
+  const { bodies } = setup(<ProductionPage slug={project.slug} />, {
+    environment: { ...production, components: [db, {
+      ...db, id: 'cache', name: 'Sessions', slug: 'sessions', service_id: 'sessions', kind: 'redis',
+    }], links: [] },
+  })
+  await screen.findByText('2 services')
+  expect(screen.getAllByText('Private, no app yet')).toHaveLength(2)
+  expect(document.querySelectorAll('.stack-head .hosting-cover')).toHaveLength(0)
+  expect(screen.getByRole('link', { name: /Sessions/ }).getAttribute('href')).toBe('/hosting/databases/sessions')
+  expect(screen.queryByText('On its own')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: /Add to Shop/ }))
+  expect(await screen.findByRole('dialog', { name: 'Add to Shop' })).toBeTruthy()
+  expect(bodies).toEqual([])
+})
+
 it('omits a source line and release request when the project has no app', async () => {
   const { calls } = setup(<ProductionPage slug={project.slug} />, {
     environment: { ...production, components: [], links: [] },

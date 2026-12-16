@@ -1,6 +1,8 @@
 import type { AppDatabase } from '@/server/app-services'
 import type { AppNode } from './map-model'
 
+export const STACK_COLUMNS = 4
+
 // Coordinates are one-based CSS grid lines. Titles and cards occupy rows 1 and 2.
 type Cell = { col: number; row: number; width: number; height: number }
 type Plate = Cell & (
@@ -58,7 +60,8 @@ export function stackLayout(apps: AppNode[], databases: AppDatabase[], columns: 
     const linked = new Set(db.linked_apps)
     return apps.flatMap((app, index) => linked.has(app.id) ? [index] : [])
   })
-  const order = arrange(apps.length, columns, groups)
+  // Phone rows repeat shared stores but follow the same app order as the map.
+  const order = arrange(apps.length, columns === 1 ? STACK_COLUMNS : columns, groups)
   const positions: number[] = []
   order.forEach((index, position) => { positions[index] = position })
   const rows: { apps: AppNode[]; next: number[]; plates: Plate[] }[] = []

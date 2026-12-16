@@ -73,6 +73,9 @@ function ProjectOverview({ environment, caps }: { environment: Environment; caps
   const domains = domainsFor(map.apps)
   const source = useProjectRelease(primary)?.source ?? build?.source
   const github = source?.repo && source.ref ? source.repo + ', ' + source.ref : undefined
+  const count = environment.components.length
+  const services = count ? count + (count === 1 ? ' service' : ' services') : 'No services yet'
+  const caption = github ?? domains.host ?? (!truncated && !missing.length ? services : undefined)
   const access = useMyAccess()
   const canReadSites = access.isSuccess && !access.data.unavailable &&
     (!access.data.enforced || ['sites.view', 'sites.read'].every((permission) => access.data.permissions.includes(permission)))
@@ -88,10 +91,10 @@ function ProjectOverview({ environment, caps }: { environment: Environment; caps
       <header className="project-heading">
         <div className="min-w-0 flex-1">
           <h1 className="truncate text-lg leading-6 font-semibold tracking-[-0.012em] text-brand-main-50">{project.name}</h1>
-          {(github || domains.host || !environment.components.length) && (
+          {caption && (
             <div className="mt-px flex min-w-0 items-center gap-1.5 text-[12px] leading-[17px] text-[var(--hosting-meta)]">
               {github && <BrandMark name="github" size={13} />}
-              <span className="truncate">{github ?? domains.host ?? 'No services yet'}</span>
+              <span className="truncate">{caption}</span>
             </div>
           )}
         </div>
