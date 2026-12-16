@@ -32,7 +32,8 @@ func Access(ctx context.Context, tenant string) Permissions {
 	if !ok {
 		return Permissions{}
 	}
-	admin := d.Role == "owner" || d.Role == "admin"
+	// Agent tools cannot inherit a human initiator's production rights.
+	admin := (d.Role == "owner" || d.Role == "admin") && !sandbox.IsAgentSandbox(ctx) && contextkeys.AgentHop(ctx) == 0
 	write := d.Perms.Has("sandboxes.write")
 	return Permissions{
 		Read:       d.Perms.Has("sandboxes.read"),

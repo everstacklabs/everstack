@@ -8,6 +8,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	"github.com/everstacklabs/everstack/internal/lib/access"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/stretchr/testify/require"
 )
 
@@ -18,6 +19,9 @@ func TestAccessRequiresVerifiedDecision(t *testing.T) {
 	full := Permissions{Read: true, Write: true, Production: true, Delete: true}
 	admin := entryaccess.WithDecision(ctx, d)
 	require.Equal(t, full, Access(admin, "one"))
+	ordinary := Permissions{Read: true, Write: true}
+	require.Equal(t, ordinary, Access(sandbox.WithAgentSandbox(admin), "one"))
+	require.Equal(t, ordinary, Access(contextkeys.WithAgentHop(admin, 1), "one"))
 	require.Empty(t, Access(admin, "other"))
 	require.Empty(t, Access(contextkeys.WithUserRole(ctx, "owner"), "one"))
 	require.Empty(t, Access(contextkeys.WithAuthenticatedAPIKey(admin, "one", "hash"), "one"))

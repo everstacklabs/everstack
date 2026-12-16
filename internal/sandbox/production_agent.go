@@ -71,7 +71,7 @@ func (m *SandboxManager) CheckAgentTarget(ctx context.Context, tenant string, ta
 // handle. Controllers, stored automations and authorized human actions do
 // not enter through the agent adapter.
 func (m *SandboxManager) checkAgentInstance(ctx context.Context, inst *Instance) error {
-	if !m.ProductionEnabled() || ctx.Value(agentSandboxKey{}) != true {
+	if !m.ProductionEnabled() || !IsAgentSandbox(ctx) {
 		return nil
 	}
 	if inst == nil || inst.ID == "" {
