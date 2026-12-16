@@ -34,7 +34,9 @@ CREATE TABLE everstack.tenant_config(instance_id text,organization_id uuid,statu
 CREATE TABLE everstack.organization_members(user_id uuid,organization_id uuid,role text);
 INSERT INTO everstack.organizations VALUES(gen_random_uuid(),'shop');
 INSERT INTO everstack.tenant_config SELECT 'instance',id,'active' FROM everstack.organizations;`)
-	pgscratch.MustExec(t, db, `
+	// Entry checks resolve local identity in everstack.users even when
+	// the migration runner created gateway tables in public.
+	pgscratch.MustExec(t, db, `CREATE TABLE IF NOT EXISTS everstack.users (LIKE users)`, `
 INSERT INTO sandbox_instances(id,tenant_id,session_id,backend,image,lifecycle_state,workspace_incarnation)
  SELECT id,'instance','sid-'||id,'firecracker','test','running','inc-'||id FROM unnest(ARRAY['main','peer','dev']) id;
 UPDATE sandbox_instances SET short_code='code-'||id, instance_id='instance',

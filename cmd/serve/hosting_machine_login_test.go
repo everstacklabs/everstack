@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
+	"github.com/everstacklabs/everstack/internal/lib/pgscratch"
 	sshproxy "github.com/everstacklabs/everstack/internal/ssh"
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
@@ -24,6 +25,8 @@ func TestSignedMachineHTTP(t *testing.T) {
 	policy, org, tokens := hostingPolicy(t)
 	h := hostingFixtureWithTokens(t, tokens, policy)
 	h.productionPool(t)
+	// SSH entry resolves local identity by the qualified gateway table.
+	pgscratch.MustExec(t, h.store.DB, `CREATE TABLE IF NOT EXISTS everstack.users (LIKE users)`)
 	keys := sshproxy.NewKeyStore(h.store.DB)
 	h.server.SetSSHKeyStore(keys)
 	h.server.SetEntryAuthorizationDB(policy)
