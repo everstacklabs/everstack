@@ -562,20 +562,19 @@ type PortDialer interface {
 
 // PortMapping represents an active port exposure for a sandbox.
 type PortMapping struct {
-	EffectiveInstanceID string     `json:"-" db:"effective_instance_id"`
-	HostingPlacementID  string     `json:"-" db:"hosting_placement_id"`
-	ID                  int64      `json:"id" db:"id"`
-	SandboxID           string     `json:"sandbox_id" db:"sandbox_id"`
-	SessionID           string     `json:"session_id" db:"session_id"`
-	TenantID            string     `json:"tenant_id" db:"tenant_id"`
-	Port                int        `json:"port" db:"port"`
-	Protocol            string     `json:"protocol" db:"protocol"`
-	Subdomain           string     `json:"subdomain" db:"subdomain"`
-	HostPort            int        `json:"host_port" db:"host_port"`
-	BackendTarget       string     `json:"backend_target" db:"backend_target"`
-	Status              string     `json:"status" db:"status"`
-	CreatedAt           time.Time  `json:"created_at" db:"created_at"`
-	ClosedAt            *time.Time `json:"closed_at,omitempty" db:"closed_at"`
+	HostingPlacementID string     `json:"-" db:"hosting_placement_id"`
+	ID                 int64      `json:"id" db:"id"`
+	SandboxID          string     `json:"sandbox_id" db:"sandbox_id"`
+	SessionID          string     `json:"session_id" db:"session_id"`
+	TenantID           string     `json:"tenant_id" db:"tenant_id"`
+	Port               int        `json:"port" db:"port"`
+	Protocol           string     `json:"protocol" db:"protocol"`
+	Subdomain          string     `json:"subdomain" db:"subdomain"`
+	HostPort           int        `json:"host_port" db:"host_port"`
+	BackendTarget      string     `json:"backend_target" db:"backend_target"`
+	Status             string     `json:"status" db:"status"`
+	CreatedAt          time.Time  `json:"created_at" db:"created_at"`
+	ClosedAt           *time.Time `json:"closed_at,omitempty" db:"closed_at"`
 }
 
 // FilesystemForker creates an independent cold-booted child on the source host.

@@ -5058,16 +5058,15 @@ func (p InstancePorts) ExposePort(ctx context.Context, port int, protocol string
 	}
 
 	mapping := &PortMapping{
-		EffectiveInstanceID: inst.EffectiveTenantID(),
-		SandboxID:           inst.ID,
-		SessionID:           sessionID,
-		TenantID:            inst.Config.TenantID,
-		Port:                port,
-		Protocol:            protocol,
-		Subdomain:           subdomain,
-		HostPort:            hostPort,
-		BackendTarget:       backendTarget,
-		Status:              "active",
+		SandboxID:     inst.ID,
+		SessionID:     sessionID,
+		TenantID:      inst.Config.TenantID,
+		Port:          port,
+		Protocol:      protocol,
+		Subdomain:     subdomain,
+		HostPort:      hostPort,
+		BackendTarget: backendTarget,
+		Status:        "active",
 	}
 
 	// Persist to DB
@@ -5391,23 +5390,6 @@ func (m *SandboxManager) PortDialer() PortDialer {
 	return dialer
 }
 
-type previewOwnerKey struct{}
-
-// WithPreviewOwner resolves the effective owner in the existing port lookup
-// only for upgrades. A legacy mapping can carry a workspace as its tenant.
-func WithPreviewOwner(ctx context.Context) context.Context {
-	return context.WithValue(ctx, previewOwnerKey{}, true)
-}
-
-func portMappingSelect(ctx context.Context) string {
-	if ctx.Value(previewOwnerKey{}) != true {
-		return `SELECT * FROM sandbox_ports`
-	}
-	return `SELECT p.*,COALESCE((SELECT COALESCE(NULLIF(s.instance_id,''),s.tenant_id)
- FROM sandbox_instances s WHERE s.id=p.sandbox_id AND (s.tenant_id=p.tenant_id OR s.instance_id=p.tenant_id)), '') AS effective_instance_id
- FROM sandbox_ports p`
-}
-
 // LookupPortMapping looks up an active port mapping by subdomain.
 // Used by the reverse proxy to route incoming requests.
 func (m *SandboxManager) LookupPortMapping(ctx context.Context, subdomain string) (*PortMapping, error) {
@@ -5417,13 +5399,13 @@ func (m *SandboxManager) LookupPortMapping(ctx context.Context, subdomain string
 
 	var mapping PortMapping
 	subdomain = strings.ToLower(subdomain)
-	q := portMappingSelect(ctx) + ` WHERE subdomain = $1 AND status = 'active'`
+	const q = `SELECT * FROM sandbox_ports WHERE subdomain = $1 AND status = 'active'`
 	err := m.db.GetContext(ctx, &mapping, q, subdomain)
 	if errors.Is(err, sql.ErrNoRows) {
 		// Rows registered before hostnames were lowercased keep the mixed-case
 		// short code until the port is exposed again. Should two codes differ
 		// only by case, the token's sandbox claim check refuses the wrong one.
-		legacy := portMappingSelect(ctx) + ` WHERE lower(subdomain) = $1 AND status = 'active' ORDER BY created_at DESC LIMIT 1`
+		const legacy = `SELECT * FROM sandbox_ports WHERE lower(subdomain) = $1 AND status = 'active' ORDER BY created_at DESC LIMIT 1`
 		err = m.db.GetContext(ctx, &mapping, legacy, subdomain)
 	}
 	if err != nil {
@@ -5460,7 +5442,7 @@ func (m *SandboxManager) LookupPortMappingByPort(ctx context.Context, sandboxID 
 	}
 
 	var mapping PortMapping
-	q := portMappingSelect(ctx) + ` WHERE sandbox_id = $1 AND port = $2 AND status = 'active'`
+	const q = `SELECT * FROM sandbox_ports WHERE sandbox_id = $1 AND port = $2 AND status = 'active'`
 	if err := m.db.GetContext(ctx, &mapping, q, sandboxID, port); err == nil {
 		return &mapping, nil
 	}
