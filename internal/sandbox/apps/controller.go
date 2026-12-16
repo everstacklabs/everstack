@@ -17,6 +17,10 @@ import (
 
 func logError(op string, err error) { slog.Warn("sandbox apps", "operation", op, "error", err) }
 func (s *Service) process(parent context.Context, j job) {
+	if j.Pending && j.Config.Push != nil {
+		s.processPush(parent, j)
+		return
+	}
 	if j.Config.Worker && !s.Projects.EnabledFor(j.Tenant) {
 		return
 	}
@@ -83,7 +87,7 @@ func (s *Service) currentRun(ctx context.Context, j job, m machine) (string, err
 	var run string
 	err := s.DB.GetContext(ctx, &run, `SELECT s.workspace_run_id FROM sandbox_instances s
  WHERE s.id=$1 AND s.workspace_incarnation=$2 AND `+owner+`=$3 AND `+live+`
- AND EXISTS(SELECT 1 FROM sandbox_apps WHERE label=$4 AND lease=$5 AND (active_release=$6 OR pending_release=$6)
+ AND EXISTS(SELECT 1 FROM sandbox_apps WHERE tenant_id=$3 AND label=$4 AND lease=$5 AND (active_release=$6 OR pending_release=$6)
  AND (sandbox_id=s.id OR (s.agent_id IS NULL AND NOT s.persistent)))`, m.ID, m.Incarnation, j.Tenant, j.Label, j.Lease, j.Key)
 	return run, err
 }
@@ -106,7 +110,8 @@ func (s *Service) ready(ctx context.Context, j job, id string) bool {
 // The build and start commands run as the guest sandbox user.
 func (s *Service) launch(ctx context.Context, j *job, id string) (failure string) {
 	cfg := j.Config
-	if cfg.needsEnvironmentFile() {
+	j.push.reason = pushStartFailed
+	if cfg.needsEnvironmentFile() && !(j.Pending && cfg.Push != nil) {
 		defer func() {
 			if failure != "" {
 				s.cancelUnit(ctx, *j, id)
@@ -127,6 +132,10 @@ func (s *Service) launch(ctx context.Context, j *job, id string) (failure string
 	}
 	j.redact = env.redactor()
 	if s.unitActive(ctx, j.Tenant, id, j.Key) {
+		if j.Pending && cfg.Push != nil && !j.push.canAdopt {
+			j.push.reason = pushSHAMismatch
+			return "The candidate checkout has not been verified."
+		}
 		// A worker may have lost its lease between starting a unit and
 		// recording readiness. Reauthorize the exact boot before adoption.
 		if cfg.needsEnvironmentFile() {
@@ -143,16 +152,19 @@ func (s *Service) launch(ctx context.Context, j *job, id string) (failure string
 		}
 		// Give systemd a chance to recover between failed probes. Do not
 		// mutate a running checkout while it serves requests.
+		j.push.reason = pushUnhealthy
 		return "Service is running but not ready."
 	}
 	dir := "/workspace"
 	if cfg.Repo != "" {
+		j.push.reason = pushCheckoutFailed
 		dir += "/.evs-releases/" + j.Key
 		if detail := s.checkout(ctx, j, id, dir); detail != "" {
 			return detail
 		}
 	}
 	if cfg.Build != "" {
+		j.push.reason = pushBuildFailed
 		if err := s.recordPhase(ctx, *j, "build"); err != nil {
 			return "Could not record build."
 		}
@@ -170,8 +182,10 @@ func (s *Service) launch(ctx context.Context, j *job, id string) (failure string
 		}
 	}
 	if err := s.Runtime.RequireSandboxBilling(j.Tenant); err != nil {
+		j.push.reason = reasonFor(err)
 		return "Compute unavailable."
 	}
+	j.push.reason = pushStartFailed
 	run, err := s.currentRun(ctx, *j, selected)
 	if err != nil {
 		return "Deployment canceled."
@@ -179,6 +193,7 @@ func (s *Service) launch(ctx context.Context, j *job, id string) (failure string
 	// The unit name identifies the release. Never adopt an arbitrary listener
 	// that happens to have come up on the requested port.
 	if !cfg.Worker && !s.releasePortFree(ctx, id, cfg.Port) {
+		j.push.reason = pushPortBusy
 		return "Port unavailable. Choose an unused port."
 	}
 	if err := s.recordPhase(ctx, *j, "readiness"); err != nil {
@@ -213,6 +228,7 @@ func (s *Service) launch(ctx context.Context, j *job, id string) (failure string
 	if err != nil || result == nil || result.ExitCode != 0 || result.TimedOut {
 		return "Could not start the guest service."
 	}
+	j.push.reason = pushUnhealthy
 	err = s.followReleaseOutput(ctx, *j, id, "start", "_SYSTEMD_UNIT="+unit, func() error {
 		if cfg.Worker {
 			if s.workerReady(ctx, j.Tenant, id, j.Key) {
@@ -242,7 +258,7 @@ func (s *Service) launch(ctx context.Context, j *job, id string) (failure string
 	if cfg.Worker {
 		return "Worker did not stay running. Check the start command and logs."
 	}
-	if !cfg.needsEnvironmentFile() {
+	if !cfg.needsEnvironmentFile() && !(j.Pending && cfg.Push != nil) {
 		s.stopUnit(ctx, id, j.Key)
 	}
 	return "Readiness failed. Check the port and health path."

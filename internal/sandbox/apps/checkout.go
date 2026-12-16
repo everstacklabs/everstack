@@ -24,7 +24,25 @@ func (s *Service) checkout(ctx context.Context, j *job, id, dir string) string {
 	if err := s.recordPhase(ctx, *j, "checkout"); err != nil {
 		return "Could not record checkout."
 	}
-	url, err := sandbox.GitHubCloneURL(j.Config.Repo)
+	repo := j.Config.Repo
+	var access *github.RepositoryAccess
+	if m := j.Config.Push; m != nil {
+		if !j.Pending {
+			head, err := s.servingPushHead(ctx, *j)
+			if err != nil {
+				return "Could not verify the serving repository."
+			}
+			j.push.head = &head
+		}
+		head := j.push.head
+		if head == nil || head.Ref != m.Ref || j.Commit != m.SHA || j.Config.Ref != m.SHA {
+			return "Could not verify the approved release."
+		}
+		repo, access = head.FullName, head.Access
+		j.push.head = nil
+		defer access.Close(ctx)
+	}
+	url, err := sandbox.GitHubCloneURL(repo)
 	if err != nil {
 		return "Git checkout failed. Check the repository URL."
 	}
@@ -32,11 +50,13 @@ func (s *Service) checkout(ctx context.Context, j *job, id, dir string) string {
 	if j.Commit != "" {
 		ref = j.Commit
 	}
-	access, err := s.openGitHubRepository(ctx, j.Tenant, j.Config.Source)
-	if err != nil {
-		return err.Error()
+	if j.Config.Push == nil {
+		access, err = s.openGitHubRepository(ctx, j.Tenant, j.Config.Source)
+		if err != nil {
+			return err.Error()
+		}
+		defer access.Close(ctx)
 	}
-	defer access.Close(ctx)
 	var sha string
 	if access != nil {
 		var output func(string)
@@ -45,6 +65,7 @@ func (s *Service) checkout(ctx context.Context, j *job, id, dir string) string {
 		}
 		sha, err = s.Runtime.CheckoutAuthenticatedGitHubRelease(ctx, j.Tenant, id, dir, url, ref, access, output)
 		if errors.Is(err, sandbox.ErrGitCheckoutBusy) {
+			j.push.reason = pushBusy
 			return "Too many deployments are running on this gateway; try again shortly"
 		}
 		if errors.Is(err, sandbox.ErrHostGitCheckoutUnsupported) {
@@ -65,6 +86,7 @@ func (s *Service) checkout(ctx context.Context, j *job, id, dir string) string {
 		sha = strings.TrimSpace(result.Stdout)
 	}
 	if !commitPattern.MatchString(sha) || (j.Commit != "" && sha != j.Commit) {
+		j.push.reason = pushSHAMismatch
 		return "Git checkout returned an unexpected commit."
 	}
 	j.Commit = sha
@@ -76,14 +98,19 @@ func (s *Service) checkout(ctx context.Context, j *job, id, dir string) string {
 	if access != nil {
 		metadata, err = access.Commit(ctx, sha)
 		if err != nil {
+			j.push.reason = pushGitHubUnavailable
 			return "Could not read commit details from GitHub."
 		}
 	}
-	_, err = s.DB.ExecContext(ctx, `UPDATE sandbox_app_releases r SET commit_sha=$2,commit_message=$3,commit_author=$4
- FROM sandbox_apps a WHERE r.id=$1 AND r.state='building' AND a.pending_release=r.id AND a.lease=$5`,
-		j.Key, sha, commitSubject(metadata.Message), metadata.Author, j.Lease)
+	result, err := s.DB.ExecContext(ctx, `UPDATE sandbox_app_releases r SET commit_sha=$2,commit_message=$3,commit_author=$4
+ FROM sandbox_apps a WHERE r.id=$1 AND r.state='building' AND a.pending_release=r.id AND a.lease=$5
+ AND a.label=r.app_label AND a.tenant_id=$6 AND a.sandbox_id=$7`,
+		j.Key, sha, commitSubject(metadata.Message), metadata.Author, j.Lease, j.Tenant, j.ID)
 	if err != nil {
 		return "Could not save the source revision."
+	}
+	if n, _ := result.RowsAffected(); n != 1 && j.Config.Push != nil {
+		return "Deployment lease changed."
 	}
 	return ""
 }
@@ -113,8 +140,9 @@ func (s *Service) recordPhase(ctx context.Context, j job, phase string) error {
  checkout_at=COALESCE(checkout_at,CASE WHEN $3='checkout' THEN now() END),
  build_at=COALESCE(build_at,CASE WHEN $3='build' THEN now() END),
  readiness_at=COALESCE(readiness_at,CASE WHEN $3='readiness' THEN now() END)
- FROM sandbox_apps a WHERE r.id=$1 AND r.state IN ('queued','building') AND a.lease=$2 AND a.pending_release=r.id`,
-		j.Key, j.Lease, phase)
+ FROM sandbox_apps a WHERE r.id=$1 AND r.state IN ('queued','building') AND a.lease=$2 AND a.pending_release=r.id
+ AND a.label=r.app_label AND a.tenant_id=$4 AND a.sandbox_id=$5`,
+		j.Key, j.Lease, phase, j.Tenant, j.ID)
 	if err != nil {
 		return err
 	}

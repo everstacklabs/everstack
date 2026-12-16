@@ -1,0 +1,203 @@
+package apps
+
+import (
+	"database/sql"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/everstacklabs/everstack/internal/github"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+)
+
+func TestPGPushMarkedOrphanCannotPromote(t *testing.T) {
+	for _, tc := range []struct{ name, mutate string }{
+		{"run", `DELETE FROM hosting_push_runs WHERE tenant_id=$1`},
+		{"link", `UPDATE hosting_push_runs SET release_id=NULL WHERE tenant_id=$1`},
+		{"placement", `DELETE FROM hosting_placements WHERE tenant_id=$1`},
+		{"project", `DELETE FROM hosting_projects WHERE tenant_id=$1`},
+		{"marker", `UPDATE sandbox_app_releases r SET spec=jsonb_set(spec,'{push}','null'::jsonb)
+ FROM sandbox_apps a WHERE a.tenant_id=$1 AND a.pending_release=r.id AND a.label=r.app_label`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newPushFixture(t)
+			f.runtime()
+			saved := f.enable(t)
+			tip := strings.Repeat("f", 40)
+			key := f.admit(t, tip)
+			j := f.claimPush(t)
+			ctx := t.Context()
+			require.NoError(t, f.beginPushAttempt(ctx, &j))
+			require.NoError(t, f.recordPhase(ctx, j, "start"))
+			require.NoError(t, f.preparePushCheckout(ctx, &j))
+			require.Empty(t, f.launch(ctx, &j, j.ID))
+			// Lose the run after the last successful GitHub response. The
+			// transaction itself must refuse the swap even with that response.
+			head, err := f.candidateHead(ctx, j)
+			require.NoError(t, err)
+			_, err = f.DB.Exec(tc.mutate, f.tenant)
+			require.NoError(t, err)
+			require.ErrorIs(t, f.promoteRelease(ctx, j, j.push.boot, head), pushRunMissing)
+			manual := j
+			manual.Config.Push = nil
+			require.ErrorIs(t, f.promote(ctx, manual, j.push.boot), pushRunMissing)
+			require.NoError(t, f.finishPush(ctx, j, pushRunMissing))
+			require.Equal(t, pushRunMissing, f.lastEvent(t, key).Reason)
+			require.Equal(t, "failed", f.releaseState(t, key))
+			require.Equal(t, saved.Active, f.status(t).Active)
+			require.Empty(t, f.status(t).Pending)
+			require.Zero(t, f.count(t, countInFlight))
+		})
+	}
+}
+
+func TestPGPushOrphanAtClaim(t *testing.T) {
+	f := newPushFixture(t)
+	g := f.runtime()
+	saved := f.enable(t)
+	key := f.admit(t, strings.Repeat("d", 40))
+	_, err := f.DB.Exec(`UPDATE sandbox_app_releases r SET spec=jsonb_set(spec,'{push}','null'::jsonb)
+ FROM sandbox_apps a WHERE a.tenant_id=$1 AND a.pending_release=r.id AND a.label=r.app_label`, f.tenant)
+	require.NoError(t, err)
+	before := len(g.calls)
+	f.process(t.Context(), f.claimPush(t))
+	require.Len(t, g.calls, before)
+	require.Equal(t, pushRunMissing, f.lastEvent(t, key).Reason)
+	require.Empty(t, f.status(t).Pending)
+	require.Equal(t, saved.Active, f.status(t).Active)
+}
+
+func TestPGPushReplicaFencingAndReclaim(t *testing.T) {
+	f := newPushFixture(t)
+	g := f.runtime()
+	f.enable(t)
+	tip := strings.Repeat("e", 40)
+	f.observe(t, tip)
+	ctx := t.Context()
+	done := make(chan error, 2)
+	for range 2 {
+		go func() { done <- f.admitNextPush(ctx, f.DB, f.tenant) }()
+	}
+	for range 2 {
+		err := <-done
+		if !errors.Is(err, sql.ErrNoRows) {
+			require.NoError(t, err)
+		}
+	}
+	require.Equal(t, 2, f.count(t, countHistory))
+	require.Equal(t, 1, f.count(t, countInFlight))
+	original := f.claimPush(t)
+	require.NoError(t, f.beginPushAttempt(ctx, &original))
+	require.NoError(t, f.recordPhase(ctx, original, "start"))
+	require.NoError(t, f.preparePushCheckout(ctx, &original))
+	require.Empty(t, f.launch(ctx, &original, original.ID))
+	_, err := f.DB.Exec(`UPDATE sandbox_apps SET lease_until=now()-interval '1 second' WHERE tenant_id=$1 AND lease=$2`, f.tenant, original.Lease)
+	require.NoError(t, err)
+	second := f.claimPush(t)
+	require.Equal(t, second.Key, original.Key)
+	require.NotEqual(t, second.Lease, original.Lease)
+	require.ErrorIs(t, f.promote(ctx, original, original.push.boot), ErrChanged)
+	require.ErrorIs(t, f.finishPush(ctx, original, pushSuperseded), ErrChanged)
+	require.Equal(t, second.Key, f.status(t).Pending)
+	require.True(t, g.units[f.id+"/evs-release-"+second.Key+".service"])
+	f.process(ctx, second)
+	require.Equal(t, second.Key, f.status(t).Active)
+	require.Equal(t, 2, f.lastEvent(t, second.Key).Attempt)
+	require.Equal(t, []string{tip}, g.fetched)
+}
+
+func TestPGPushPruneNullsLink(t *testing.T) {
+	f := newPushFixture(t)
+	f.runtime()
+	f.enable(t)
+	key := f.admit(t, strings.Repeat("d", 40))
+	f.process(t.Context(), f.claimPush(t))
+	require.Equal(t, key, f.status(t).Active)
+	f.admit(t, strings.Repeat("e", 40))
+	j := f.claimPush(t)
+	f.process(t.Context(), j)
+	require.Equal(t, j.Key, f.status(t).Active)
+	require.Equal(t, "retired", f.releaseState(t, key))
+	ctx := t.Context()
+	tx, err := f.DB.BeginTxx(ctx, nil)
+	require.NoError(t, err)
+	defer tx.Rollback()
+	_, err = tx.Exec(`INSERT INTO sandbox_app_releases(id,app_label,spec,state,created_by)
+ SELECT gen_random_uuid()::text,a.label,'{}','failed','test' FROM sandbox_apps a CROSS JOIN generate_series(1,21)
+ WHERE a.tenant_id=$1 AND a.label=$2`, f.tenant, j.Label)
+	require.NoError(t, err)
+	require.NoError(t, pruneReleaseHistory(ctx, tx, j.Tenant, j.ID, j.Label))
+	require.NoError(t, tx.Commit())
+	require.Equal(t, 1, f.count(t, countRuns+" AND state='served' AND release_id IS NULL"))
+	require.Equal(t, "served", f.lastEvent(t, key).Transition)
+	require.Equal(t, j.Key, f.status(t).Active)
+}
+
+func TestPGPushRevocationAtCheckoutAndPromotion(t *testing.T) {
+	for _, phase := range []string{"checkout", "promotion"} {
+		t.Run(phase, func(t *testing.T) {
+			f := newPushFixture(t)
+			g := f.runtime()
+			saved := f.enable(t)
+			key := f.admit(t, strings.Repeat("d", 40))
+			j := f.claimPush(t)
+			if phase == "checkout" {
+				t.Setenv("EVS_ACCESS_ENTRY_MODE", "shadow")
+				f.platform.Exec(t, `UPDATE everstack.organization_members SET role='member' WHERE organization_id=$1 AND user_id=$2`, f.org, f.user)
+			} else {
+				g.onBuild = func() {
+					f.platform.Exec(t, `DELETE FROM everstack.organization_members WHERE organization_id=$1 AND user_id=$2`, f.org, f.user)
+					f.platform.AddOrgMembership(t, uuid.MustParse(f.org), "owner")
+				}
+			}
+			f.process(t.Context(), j)
+			require.Equal(t, saved.Active, f.status(t).Active)
+			require.Equal(t, pushApprovalRevoked, f.lastEvent(t, key).Reason)
+			require.Equal(t, 1, f.count(t, `SELECT count(*) FROM hosting_push_rules WHERE tenant_id=$1 AND NOT enabled AND revision=2`))
+			require.Equal(t, 1, f.count(t, countEvents+" AND transition='revoked'"))
+			if phase == "checkout" {
+				require.Empty(t, g.fetched)
+			} else {
+				require.Len(t, g.fetched, 1)
+			}
+		})
+	}
+}
+
+func TestPGPushPolicyOffBlocksAndRecovers(t *testing.T) {
+	f := newPushFixture(t)
+	g := f.runtime()
+	saved := f.enable(t)
+	key := f.admit(t, strings.Repeat("e", 40))
+	t.Setenv("EVS_ACCESS_ENTRY_MODE", "off")
+	f.process(t.Context(), f.claimPush(t))
+	require.Equal(t, pushPolicyUnavailable, f.lastEvent(t, key).Reason)
+	require.Empty(t, g.fetched)
+	require.Equal(t, key, f.status(t).Pending)
+	require.Equal(t, saved.Active, f.status(t).Active)
+	t.Setenv("EVS_ACCESS_ENTRY_MODE", "enforce")
+	g.onBuild = func() { t.Setenv("EVS_ACCESS_ENTRY_MODE", "off") }
+	f.process(t.Context(), f.claimPush(t))
+	require.Equal(t, pushPolicyUnavailable, f.lastEvent(t, key).Reason)
+	require.Equal(t, 1, f.count(t, `SELECT count(*) FROM hosting_push_rules WHERE tenant_id=$1 AND enabled AND revision=1`))
+	require.Equal(t, saved.Active, f.status(t).Active)
+	require.Equal(t, key, f.status(t).Pending)
+	t.Setenv("EVS_ACCESS_ENTRY_MODE", "enforce")
+	g.onBuild = nil
+	f.process(t.Context(), f.claimPush(t))
+	require.Equal(t, key, f.status(t).Active)
+	// A live release keeps its pinned SHA after the rollout and rule turn off.
+	f.LivePush, f.Push = f.Push, nil
+	f.remote.setTip("")
+	_, err := f.DB.Exec("UPDATE sandbox_apps SET next_check=now() WHERE tenant_id=$1", f.tenant)
+	require.NoError(t, err)
+	j, err := f.claim(t.Context())
+	require.NoError(t, err)
+	require.False(t, j.Pending)
+	head, err := f.servingPushHead(t.Context(), j)
+	require.NoError(t, err)
+	require.True(t, head.Missing)
+	require.Equal(t, j.Commit, f.remote.requests[len(f.remote.requests)-1].ServingCommit)
+	require.ErrorIs(t, f.promoteRelease(t.Context(), j, "", github.PushHead{}), pushDisabled)
+}

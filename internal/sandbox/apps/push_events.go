@@ -77,14 +77,14 @@ func reasonFor(err error) pushReason {
 // deletion. Only internal admission can create one. Public Source has no marker.
 type pushMarker struct {
 	Tenant, Project, Environment, Placement, Origin, Incarnation, Label string
-	Rule, Source, Run, Approver, SHA                                    string
+	Rule, Source, Run, Approver, SHA, Organization                      string
 	Revision                                                            int64
 	Ref                                                                 github.PushRef
 }
 
 func (r pushRule) marker(src pushSource) pushMarker {
 	return pushMarker{Tenant: r.Tenant, Project: r.Project, Environment: r.Environment, Placement: r.Placement,
-		Origin: r.Origin, Incarnation: r.Incarnation, Label: r.Label, Rule: r.ID, Revision: r.Revision, Source: src.ID, Ref: src.ref(), Approver: r.User}
+		Origin: r.Origin, Incarnation: r.Incarnation, Label: r.Label, Rule: r.ID, Revision: r.Revision, Source: src.ID, Ref: src.ref(), Approver: r.User, Organization: src.Organization}
 }
 
 type pushEvent struct {

@@ -26,7 +26,8 @@ import (
 // PushDeploys is installed only after both rollout gates and the app canary.
 // The platform pool used for policy is separate from the release transaction.
 type PushDeploys struct {
-	GitHub interface {
+	Accounts *sqlx.DB
+	GitHub   interface {
 		OpenPushRepository(context.Context, github.PushLookup) (github.PushHead, error)
 	}
 	Retention func(context.Context) (bool, error)
@@ -57,7 +58,16 @@ func (s *Service) pushPolicy(ctx context.Context, tenant string) (github.PushLoo
 	if !s.pushRetention(ctx, tenant) || s.Projects.Accounts == nil || s.Push.GitHub == nil {
 		return github.PushLookup{}, ErrPushUnavailable
 	}
+	return currentPushPolicy(ctx, s.Projects.Accounts, tenant)
+}
+
+func currentPushPolicy(ctx context.Context, accounts *sqlx.DB, tenant string) (github.PushLookup, error) {
 	var org, tier string
+	err := accounts.QueryRowxContext(ctx, `SELECT mi.organization_id::text, o.plan_tier
+ FROM everstack.managed_instances mi
+ JOIN everstack.organizations o ON o.id=mi.organization_id
+ JOIN everstack.tenant_config tc ON tc.instance_id=mi.id AND tc.organization_id=mi.organization_id AND tc.workspace_id=mi.workspace_id
+ WHERE mi.id::text=$1 AND mi.deleted_at IS NULL`, tenant).Scan(&org, &tier)
 	if err != nil || org == "" {
 		return github.PushLookup{}, ErrPushUnavailable
 	}
@@ -70,6 +80,41 @@ func (s *Service) pushPolicy(ctx context.Context, tenant string) (github.PushLoo
 		return github.PushLookup{}, ErrPushUnavailable
 	}
 	return github.PushLookup{Instance: tenant, Organization: org, PrivateAllowed: ent.Features["sandbox_private_repo_deploy"]}, nil
+}
+
+// Serving replicas recover only the already published SHA. They need current
+// ownership and repository access, but a later disable, branch deletion or
+// rollout rollback must not replace that SHA or make it follow a new head.
+func (s *Service) servingPushHead(ctx context.Context, j job) (github.PushHead, error) {
+	m := j.Config.Push
+	if j.Pending || m == nil || m.Tenant != j.Tenant || m.Label != j.Label || m.Origin != j.ID ||
+		j.Commit != m.SHA || !commitPattern.MatchString(j.Commit) || j.Config.Ref != j.Commit {
+		return github.PushHead{}, pushRunMissing
+	}
+	p := s.LivePush
+	if p == nil {
+		p = s.Push
+	}
+	if p == nil || p.GitHub == nil || p.Retention == nil {
+		return github.PushHead{}, ErrPushUnavailable
+	}
+	zero, err := p.Retention(contextkeys.WithTenantID(retention.WithoutPolicy(ctx), j.Tenant))
+	if zero || err != nil {
+		return github.PushHead{}, ErrPushUnavailable
+	}
+	accounts := p.Accounts
+	if accounts == nil && s.Projects != nil {
+		accounts = s.Projects.Accounts
+	}
+	if accounts == nil {
+		return github.PushHead{}, ErrPushUnavailable
+	}
+	q, err := currentPushPolicy(ctx, accounts, j.Tenant)
+	if err != nil || q.Organization != m.Organization || (m.Ref.TenantKey != q.Organization && m.Ref.TenantKey != j.Tenant) {
+		return github.PushHead{}, ErrPushUnavailable
+	}
+	q.Ref, q.ServingCommit = m.Ref, m.SHA
+	return p.GitHub.OpenPushRepository(ctx, q)
 }
 
 // pushApp is the serving snapshot. It is never decoded from a request.

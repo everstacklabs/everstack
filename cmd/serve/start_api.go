@@ -2605,8 +2605,17 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 						return nil, errors.New("app workers require EVS_SANDBOX_APP_VARIABLES_ENABLED and its Firecracker runner")
 					}
 				}
+				if managedGateway && cookieSessionAuthDB != nil && retentionStore != nil {
+					store := ghpkg.NewStore(agentsDB)
+					store.SetSharedGateway(true)
+					appService.LivePush = &sandboxapps.PushDeploys{GitHub: store, Retention: retentionStore.Resolve, Accounts: cookieSessionAuthDB}
+				}
 				if projectsEnabled {
 					appService.Projects = &projects.Store{Instances: projectInstances, DB: agentsDB, Accounts: cookieSessionAuthDB, Domain: appService.Domain}
+					if len(pushInstances) > 0 && appService.LivePush != nil {
+						appService.Push = appService.LivePush
+						pushApps = appService
+					}
 					if evalClickHouseConn != nil {
 						appService.Projects.IssueTracer = telemetry.GetGlobalTracerProvider().Tracer("everstack-hosting")
 					}

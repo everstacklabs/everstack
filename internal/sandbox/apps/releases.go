@@ -291,6 +291,7 @@ var (
 
 type job struct {
 	redact                                func(string) string
+	push                                  pushAttempt
 	Label, Tenant, ID, Key, Lease, Commit string
 	Pending                               bool
 	Config                                spec
@@ -302,6 +303,7 @@ func (s *Service) claim(ctx context.Context, busyTenants ...string) (job, error)
 	var j job
 	var raw []byte
 	j.Lease = uuid.NewString()
+	var marked bool
 	err := s.DB.QueryRowContext(ctx, `WITH candidate AS (
  SELECT a.label FROM sandbox_apps a JOIN sandbox_instances s ON `+sameApp+`
  WHERE (a.pending_release IS NOT NULL OR a.active_release IS NOT NULL)
@@ -311,15 +313,22 @@ func (s *Service) claim(ctx context.Context, busyTenants ...string) (job, error)
  AND COALESCE(s.config->>'network_mode','') IN ('','allow','whitelist')
  ORDER BY a.next_check LIMIT 1 FOR UPDATE OF a SKIP LOCKED)
  UPDATE sandbox_apps a SET lease=$1,lease_until=now()+interval '7 minutes'
- FROM candidate c,sandbox_app_releases r WHERE a.label=c.label AND r.id=COALESCE(a.pending_release,a.active_release)
- RETURNING a.label,a.tenant_id,a.sandbox_id,r.id,r.spec,r.commit_sha,a.pending_release IS NOT NULL`, j.Lease, s.CanaryTenant, pq.Array(busyTenants), s.hostingInstances()).Scan(&j.Label, &j.Tenant, &j.ID, &j.Key, &raw, &j.Commit, &j.Pending)
+ FROM candidate c,sandbox_app_releases r WHERE a.label=c.label AND r.app_label=a.label AND r.id=COALESCE(a.pending_release,a.active_release)
+ RETURNING a.label,a.tenant_id,a.sandbox_id,r.id,r.spec,r.commit_sha,a.pending_release IS NOT NULL,r.spec ? 'push'`, j.Lease, s.CanaryTenant, pq.Array(busyTenants), s.hostingInstances()).Scan(&j.Label, &j.Tenant, &j.ID, &j.Key, &raw, &j.Commit, &j.Pending, &marked)
 	if err == nil {
 		err = json.Unmarshal(raw, &j.Config)
+		// A corrupt marker, including JSON null, can only go to push cleanup.
+		if j.Pending && marked && (err != nil || j.Config.Push == nil) {
+			j.Config, err = spec{Push: &pushMarker{}}, nil
+		}
 	}
 	return j, err
 }
 
 func (s *Service) finish(ctx context.Context, j job, detail string) error {
+	if j.Pending && j.Config.Push != nil {
+		return ErrChanged
+	}
 	started := time.Now()
 	result, err := s.DB.ExecContext(ctx, `WITH done AS (
  UPDATE sandbox_apps SET lease=NULL,lease_until=NULL,next_check=now()+interval '10 seconds',
@@ -337,15 +346,53 @@ func (s *Service) finish(ctx context.Context, j job, detail string) error {
 }
 
 func (s *Service) promote(ctx context.Context, j job, run string) error {
+	var head github.PushHead
+	if j.Config.Push != nil {
+		var err error
+		head, err = s.candidateHead(ctx, j)
+		if err != nil {
+			return err
+		}
+		head.Access.Close(ctx)
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		return s.promoteRelease(ctx, j, run, head)
+	}
+	return s.promoteRelease(ctx, j, run, head)
+}
+
+func (s *Service) promoteRelease(ctx context.Context, j job, run string, head github.PushHead) error {
 	tx, err := s.DB.BeginTxx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	var old, backend string
-	if err = tx.QueryRowxContext(ctx, `SELECT COALESCE(a.active_release,a.port_release,''),s.backend FROM sandbox_apps a JOIN sandbox_instances s ON `+sameApp+`
- WHERE a.lease=$1 AND a.pending_release=$2 AND s.workspace_run_id=$3 AND a.lease_until>clock_timestamp() AND `+live+` FOR UPDATE OF a,s`, j.Lease, j.Key, run).Scan(&old, &backend); err != nil {
+	if m := j.Config.Push; m != nil {
+		w, err := s.lockPushPhase(ctx, tx, *m, j.Config, pushauth.Promotion, &j, head.Access != nil)
+		if err != nil {
+			return err
+		}
+		if head.Missing || head.SHA != m.SHA {
+			return pushSuperseded
+		}
+		if w.boot != run || j.Commit != m.SHA || w.run.Attempts != j.push.attempt || j.push.attempt == 0 {
+			return pushRunMissing
+		}
+	}
+	var old, backend, checkedOut string
+	var marked bool
+	if err = tx.QueryRowxContext(ctx, `SELECT COALESCE(a.active_release,a.port_release,''),s.backend,r.spec ? 'push',r.commit_sha
+ FROM sandbox_apps a JOIN sandbox_instances s ON `+sameApp+`
+ JOIN sandbox_app_releases r ON r.app_label=a.label AND r.id=a.pending_release
+ WHERE a.lease=$1 AND a.pending_release=$2 AND s.workspace_run_id=$3 AND a.lease_until>clock_timestamp()
+ AND a.tenant_id=$4 AND a.sandbox_id=$5 AND a.label=$6 AND `+live+` FOR UPDATE OF a,s,r`, j.Lease, j.Key, run, j.Tenant, j.ID, j.Label).Scan(&old, &backend, &marked, &checkedOut); err != nil {
 		return err
+	}
+	if marked != (j.Config.Push != nil) {
+		return pushRunMissing
+	}
+	if marked && checkedOut != j.Config.Push.SHA {
+		return pushSHAMismatch
 	}
 	if !sandbox.SupportsGuestGitCheckout(backend) {
 		return ErrManagedBackend
@@ -389,16 +436,29 @@ func (s *Service) promote(ctx context.Context, j job, run string) error {
 			return err
 		}
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE sandbox_app_releases SET state='live',commit_sha=$2,detail='',live_at=now(),finished_at=now() WHERE id=$1`, j.Key, j.Commit); err != nil {
+	if _, err = tx.ExecContext(ctx, `UPDATE sandbox_app_releases SET state='live',commit_sha=$2,detail='',live_at=now(),finished_at=now() WHERE id=$1 AND app_label=$3`, j.Key, j.Commit, j.Label); err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE sandbox_apps SET active_release=$1,pending_release=NULL,port_release=NULL,port=$2,health_path=$3,keep_running=true,
+	result, err := tx.ExecContext(ctx, `UPDATE sandbox_apps SET active_release=$1,pending_release=NULL,port_release=NULL,port=$2,health_path=$3,keep_running=true,
  run_id=$4,published=true,updated_at=now(),last_scale=now(),
  custom_domain=CASE WHEN $6 THEN NULL ELSE custom_domain END,verified_until=CASE WHEN $6 THEN NULL ELSE verified_until END
- WHERE lease=$5`, j.Key, storedPort(j.Config.Worker, j.Config.Port), j.Config.Health, run, j.Lease, j.Config.Worker); err != nil {
+ WHERE lease=$5 AND tenant_id=$7 AND label=$8 AND pending_release=$1 AND lease_until>clock_timestamp()`,
+		j.Key, storedPort(j.Config.Worker, j.Config.Port), j.Config.Health, run, j.Lease, j.Config.Worker, j.Tenant, j.Label)
+	if err != nil {
 		return err
 	}
-	if err = s.Projects.ReleaseServed(ctx, tx, j.Tenant, j.Label, j.Key, j.Config.HostingActor); err != nil {
+	if n, _ := result.RowsAffected(); n != 1 {
+		return ErrChanged
+	}
+	if marked {
+		err = recordPushServed(ctx, tx, j)
+	} else {
+		if err = s.manualPushChange(ctx, tx, j.Tenant, j.ID, j.Label, j.Config.HostingActor, false); err != nil {
+			return err
+		}
+		err = s.Projects.ReleaseServed(ctx, tx, j.Tenant, j.Label, j.Key, j.Config.HostingActor)
+	}
+	if err != nil {
 		return err
 	}
 	if err = pruneEnvironments(ctx, tx, j.Tenant, j.Label); err != nil {

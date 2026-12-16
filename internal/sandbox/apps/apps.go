@@ -44,6 +44,7 @@ type Service struct {
 	// Empty means the operator explicitly enabled hosting for all tenants.
 	CanaryTenant   string
 	Push           *PushDeploys
+	LivePush       *PushDeploys // Only for recovering an already promoted, pinned release after rollback.
 	Previews       PreviewBrowser
 	DB             *sqlx.DB
 	Cipher         *encryption.CredentialCipher
@@ -244,24 +245,35 @@ func (s *Service) Unpublish(ctx context.Context, tenant, id string) error {
 	}
 	defer tx.Rollback()
 	var label string
-	err = tx.GetContext(ctx, &label, `SELECT a.label FROM sandbox_apps a JOIN sandbox_instances s ON `+sameApp+`
- WHERE a.sandbox_id=$1 AND a.tenant_id=$2 FOR UPDATE OF a`, id, tenant)
+	var draining bool
+	err = tx.QueryRowxContext(ctx, `SELECT a.label,EXISTS(SELECT 1 FROM sandbox_app_releases r
+ WHERE r.app_label=a.label AND r.id=a.pending_release AND r.spec ? 'push')
+ FROM sandbox_apps a JOIN sandbox_instances s ON `+sameApp+`
+ WHERE a.sandbox_id=$1 AND a.tenant_id=$2 FOR UPDATE OF a`, id, tenant).Scan(&label, &draining)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
+	if err = s.manualPushChange(ctx, tx, tenant, id, label, "", true); err != nil {
+		return err
+	}
+	// Remove the public route immediately. Only the owning worker can fail
+	// a marked candidate and relinquish its pending pointer.
 	_, err = tx.ExecContext(ctx, `WITH cleared AS (
- UPDATE sandbox_apps a SET published=false,keep_running=false,active_release=NULL,pending_release=NULL,port_release=NULL,lease=NULL,lease_until=NULL,
+ UPDATE sandbox_apps a SET published=false,keep_running=false,active_release=NULL,port_release=NULL,
+ pending_release=CASE WHEN $3 THEN a.pending_release END,
+ lease=CASE WHEN $3 THEN a.lease END,lease_until=CASE WHEN $3 THEN a.lease_until END,
  custom_domain=NULL, verified_until=NULL,
  revision=revision+1,updated_at=now() FROM sandbox_instances s
- WHERE `+sameApp+` AND a.sandbox_id=$1 AND a.tenant_id=$2 RETURNING a.label), retired AS (
+ WHERE `+sameApp+` AND a.sandbox_id=$1 AND a.tenant_id=$2 RETURNING a.label,a.pending_release), retired AS (
  UPDATE sandbox_app_releases SET state='retired',
  finished_at=CASE WHEN state IN ('queued','building') THEN now() ELSE finished_at END
  WHERE app_label IN (SELECT label FROM cleared)
+ AND id IS DISTINCT FROM (SELECT pending_release FROM cleared)
  AND state IN ('live','queued','building') RETURNING id)
- DELETE FROM sandbox_app_targets WHERE release_id IN (SELECT id FROM retired)`, id, tenant)
+ DELETE FROM sandbox_app_targets WHERE release_id IN (SELECT id FROM retired)`, id, tenant, draining)
 	if err != nil {
 		return err
 	}

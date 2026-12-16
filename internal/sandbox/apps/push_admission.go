@@ -21,12 +21,13 @@ const maxPushAttempts = 5
 
 type pushRun struct {
 	ID, Rule, SHA, State, Release, Active string
+	Reason                                pushReason
 	Revision                              int64
 	Attempts                              int
 	Expired                               bool
 }
 
-const runColumns = `run_id AS id,rule_id AS rule,rule_revision AS revision,sha,state,
+const runColumns = `run_id AS id,rule_id AS rule,rule_revision AS revision,sha,state,reason,
  COALESCE(release_id,'') AS release,expected_active_id AS active,attempts,
  COALESCE(retry_deadline<=clock_timestamp(),false) AS expired`
 
@@ -126,7 +127,7 @@ func (s *Service) lockPushPhase(ctx context.Context, tx *sqlx.Tx, m pushMarker, 
 	if expected != m {
 		return w, pushRunMissing
 	}
-	if !r.matchesSettings(a) || run.Active != a.Active {
+	if !r.matchesSettings(a) || !r.matchesSource(a, src) || run.Active != a.Active {
 		return w, pushDrift
 	}
 	if phase != pushauth.Admission && (cfg.Port != r.nextPort(a.Port) || cfg.VariableVersion != a.Config.VariableVersion ||
@@ -279,7 +280,11 @@ func (s *Service) admitPush(ctx context.Context, db pushSession, src pushSource,
 	if before.Pending != "" {
 		return ErrBusy
 	}
-	head, err := s.openPush(ctx, src, "")
+	var verify string
+	if before.Config.Push == nil {
+		verify = before.Commit
+	}
+	head, err := s.openPush(ctx, src, verify)
 	if err != nil {
 		return err
 	}
@@ -299,6 +304,9 @@ func (s *Service) admitPush(ctx context.Context, db pushSession, src pushSource,
 	}
 	if w.run.Expired || w.run.Attempts >= maxPushAttempts {
 		return pushExhausted
+	}
+	if before.Active != w.app.Active || before.Commit != w.app.Commit {
+		return ErrBusy
 	}
 	a := w.app
 	port := w.rule.nextPort(a.Port)
@@ -356,6 +364,22 @@ func (s *Service) deferPushAdmission(ctx context.Context, db pushSession, m push
 	}
 	if run.State != "waiting" {
 		return nil
+	}
+	if reason == pushBilling {
+		// Billing is a prerequisite. Checking it again does not constitute
+		// another checkout attempt or refresh an existing deadline.
+		_, err = tx.ExecContext(ctx, `UPDATE hosting_push_runs SET reason=$3,next_attempt_at=now()+interval '1 minute'
+ WHERE tenant_id=$1 AND run_id=$2 AND state='waiting'`, m.Tenant, m.Run, reason)
+		if err != nil {
+			return err
+		}
+		if run.Reason != reason {
+			e := pushEvent{pushMarker: m, Attempt: run.Attempts, Reason: reason, Transition: "blocked", Trigger: "reconciler"}
+			if err = e.append(ctx, tx); err != nil {
+				return err
+			}
+		}
+		return tx.Commit()
 	}
 	attempt := min(maxPushAttempts, run.Attempts+1)
 	state, transition := "waiting", "retry"

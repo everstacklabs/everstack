@@ -222,7 +222,7 @@ func (a *App) pushHead(ctx context.Context, q PushLookup) (PushHead, error) {
 	if err != nil {
 		return PushHead{}, err
 	}
-	if q.PrivateAllowed && !head.Missing {
+	if q.PrivateAllowed && (!head.Missing || q.ServingCommit != "") {
 		head.Access = access
 		keep = true
 	}

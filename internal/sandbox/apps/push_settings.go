@@ -291,6 +291,9 @@ func (s *Service) approvePush(ctx context.Context, before pushApp, c PushChange,
 	if err != nil || fresh.Organization != approval.Organization {
 		return ErrPushUnavailable
 	}
+	if head.Access != nil && !fresh.PrivateAllowed {
+		return github.ErrPushPrivate
+	}
 	member, role, err := s.confirmPush(ctx, approval)
 	if err != nil {
 		return err
