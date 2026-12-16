@@ -3,6 +3,7 @@ import type { SandboxInstance } from '@/server/sandbox'
 import { imageWords, sandboxSpec, specWords } from '@/components/deployments/sandbox/sandbox-model'
 import type { Component, Environment, Inventory, Placement, Resource } from '@/server/hosting-projects'
 import { publicAddress } from '@/lib/hosting-address'
+import { mainApp } from './map-facts'
 import { buildMap, type AppNode } from './map-model'
 import { customDomain } from './release-summary'
 
@@ -44,7 +45,7 @@ export function placement(resource: Resource, taken: Set<string>, name = resourc
   return { name, slug, ...(isDatabase(resource) ? { service_id: resource.id } : { sandbox_id: resource.id }) }
 }
 
-function appNode(item: Component, id: string, databases: AppDatabase[]): AppNode {
+function appNode(item: Component, id: string, databases: AppDatabase[]): AppNode & { serving: boolean } {
   const app = item.app
   const worker = item.kind === 'worker'
   const serving = app?.serving_release
@@ -59,7 +60,7 @@ function appNode(item: Component, id: string, databases: AppDatabase[]): AppNode
     id, name: item.name, worker, status,
     host: !worker ? publicAddress(app?.url)?.host : undefined,
     domain, verified: !!domain,
-    releaseId: serving ?? app?.pending_release ?? app?.last_failure,
+    serving: !!serving, releaseId: serving ?? app?.pending_release ?? app?.last_failure,
     imageRelease: !worker && healthy ? serving : undefined,
     attention: status === 'Unhealthy' ? 'Health check failed' : status === 'Failed' ? 'Deployment failed' : undefined,
     databases: databases.filter((db) => db.linked_apps.includes(id)),
@@ -98,7 +99,9 @@ export function projectMap(environment: Environment, marks?: MachineMarks) {
     const item = byId.get(link.component_id)
     return link.outside_environment && item ? [{ ...link, name: item.name }] : []
   })
-  return { map: { ...buildMap([], databases, []), cards: apps, apps }, sandboxes, missing, outside }
+  const main = mainApp(apps)
+  const primary = main ?? apps.find((app) => app.status === 'Live') ?? apps.find((app) => app.serving)
+  return { map: { ...buildMap([], databases, []), cards: apps, apps }, main, primary, sandboxes, missing, outside }
 }
 
 export type ProjectMap = ReturnType<typeof projectMap>

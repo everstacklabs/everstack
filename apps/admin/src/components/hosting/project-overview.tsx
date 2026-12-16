@@ -15,7 +15,7 @@ import { DetailMessage } from './detail-parts'
 import { HostingMap } from './hosting-map'
 import { HostingSkeleton } from './hosting-skeleton'
 import { NeedsAttention, SummaryCells } from './hosting-summary'
-import { domainsFor, mainApp } from './map-facts'
+import { domainsFor } from './map-facts'
 import { PlaceResources } from './place-resources'
 import { EditProject, type Edit } from './project-forms'
 import { kinds, projectMap, type ProjectMap } from './project-model'
@@ -111,11 +111,9 @@ function ProjectSummary({ map, sandboxes, domains }: ProjectMap & { domains: Ret
 function ProjectOverview({ environment, caps }: { environment: Environment; caps: ProjectCapabilities }) {
   const key = useHostingKey()
   const model = projectMap(environment, useMachineMarks())
-  const { map, sandboxes, missing, outside } = model
+  const { map, main, primary, sandboxes, missing, outside } = model
   const { project, truncated } = environment
-  const main = mainApp(map.apps)
   const domains = domainsFor(map.apps)
-  const primary = main ?? domains.target ?? map.apps.find((item) => item.status === 'Live')
   const source = useProjectRelease(primary)?.source
   const github = source?.repo && source.ref ? source.repo + ', ' + source.ref : undefined
   const access = useMyAccess()

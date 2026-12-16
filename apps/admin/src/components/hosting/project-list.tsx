@@ -11,7 +11,6 @@ import { AppCover, AppMark } from './app-card'
 import { Retry, StateDot } from './detail-parts'
 import { InventoryPages } from './hosting-header'
 import { AppSkeleton } from './hosting-skeleton'
-import { mainApp } from './map-facts'
 import type { AppNode } from './map-model'
 import { PlaceResources } from './place-resources'
 import { isDatabase, kinds, projectMap, type MachineMarks } from './project-model'
@@ -23,8 +22,8 @@ import { productionQuery, useMachineMarks, useProjectRelease, useProjects, useUn
 
 function projectCover(environment?: Environment, marks?: MachineMarks) {
   if (!environment) return {}
-  const { map, missing, sandboxes, outside } = projectMap(environment, marks)
-  const app = mainApp(map.apps) ?? map.apps.find((item) => item.status === 'Live') ?? map.apps.at(0)
+  const { map, primary, missing, sandboxes, outside } = projectMap(environment, marks)
+  const app = primary ?? map.apps.at(0)
   const database = map.databases.at(0)
   const status = missing.length || outside.length || map.apps.some((item) => item.attention) ||
     map.databases.some((db) => db.status === 'error' || db.status === 'storage_error') ? 'Needs attention'

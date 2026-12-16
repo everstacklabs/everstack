@@ -244,6 +244,17 @@ it.each([
   expect(title.nextElementSibling?.textContent).toBe('store.example.test')
 })
 
+it('shows a worker’s serving repository before its first health check', async () => {
+  const { calls } = setup(<ProductionPage slug={project.slug} />, {
+    release: () => json({ ...github, worker: true }),
+    environment: { ...production, links: [], components: [{
+      ...production.components[0], kind: 'worker', app: { serving_release: '14', pending_release: '15', targets: 1, ready: 0 },
+    }] },
+  })
+  await screen.findByText('acme/shop, main')
+  expect(calls.some(({ path }) => path.endsWith('/releases/15'))).toBe(false)
+})
+
 it('cancels an old release read and ignores a late source after switching user', async () => {
   let resolve!: (response: Response) => void
   const pending = new Promise<Response>((done) => { resolve = done })
