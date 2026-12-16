@@ -1,4 +1,4 @@
-import { Telescope, Route, FlaskConical, Bot, Box, Cloud, SquareFunction, Library, Settings, type LucideIcon } from 'lucide-react'
+import { Telescope, Route, FlaskConical, Bot, Box, Server, SquareFunction, Library, Settings, type LucideIcon } from 'lucide-react'
 
 /**
  * The admin console's products and their pages. The sidebar lists the
@@ -189,7 +189,7 @@ export function buildProducts(f: ProductFlags): {
     {
       id: 'hosting',
       label: 'Hosting',
-      Icon: Cloud,
+      Icon: Server,
       pages: [{ label: 'Overview', href: '/hosting', icon: 'lucide:layout-grid', exact: true }],
     },
     {

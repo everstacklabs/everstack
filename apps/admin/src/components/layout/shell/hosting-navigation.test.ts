@@ -1,3 +1,4 @@
+import { Server } from 'lucide-react'
 import { expect, it } from 'vitest'
 import { hostingGroups } from './hosting-navigation'
 import { buildProducts, productForPath } from './products'
@@ -10,6 +11,7 @@ const info = {
 
 it('gives only the overview to Hosting and keeps existing destinations in their products', () => {
   expect(productForPath(products, '/hosting/')?.id).toBe('hosting')
+  expect(productForPath(products, '/hosting/')?.Icon).toBe(Server)
   const groups = hostingGroups(products, info)
   expect(groups.map(({ name }) => name)).toEqual(['', 'Run', 'Watch', 'AI'])
   const links = groups.flatMap(({ links }) => links)
