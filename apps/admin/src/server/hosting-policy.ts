@@ -29,6 +29,7 @@ export async function projectCapabilities(signal: AbortSignal) {
   const write = enabled && caps.can_write === true
   const production = write && caps.can_change_production === true
   return {
+    redesign: caps.hosting_redesign === true,
     enabled,
     write,
     production,

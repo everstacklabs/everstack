@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useHostingRedesign } from '@/lib/hosting-redesign'
 import { getActiveOrgId } from '@/lib/active-org'
 import { getApiBaseUrl } from '@/lib/api-url'
 import { changeDatabase, databasesEnabled, listDatabases, type DatabaseCatalog } from '@/server/app-services'
@@ -6,10 +7,11 @@ import { changeDatabase, databasesEnabled, listDatabases, type DatabaseCatalog }
 export const databaseKey = () => ['app-databases', getApiBaseUrl(), getActiveOrgId()] as const
 
 export function useDatabasesEnabled(enabled = true, { watch = false } = {}) {
+  const strict = useHostingRedesign()
   return useQuery({
-    queryKey: [...databaseKey(), 'capabilities'],
+    queryKey: [...databaseKey(), 'capabilities', strict],
     enabled,
-    queryFn: ({ signal }) => databasesEnabled(signal),
+    queryFn: ({ signal }) => databasesEnabled(signal, strict),
     retry: false,
     staleTime: 60_000,
     ...(watch && { refetchInterval: 30_000 }),

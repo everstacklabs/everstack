@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { HostingRedesign } from '@/lib/hosting-redesign'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -32,12 +33,13 @@ function release(over: Partial<Release>): Release {
 type Stub = {
   /** Releases the gateway serves one at a time but that are not on the first page of history. */
   older?: Release[]
+  redesign?: boolean
   /** What the release's commands printed. */
   lines?: ReleaseLogLine[]
 }
 
 /** The gateway: the application, one release by id, and a release's output. */
-function show(releaseId: string, app: Partial<AppStatus>, { older = [], lines = [] }: Stub = {}) {
+function show(releaseId: string, app: Partial<AppStatus>, { older = [], lines = [], redesign = true }: Stub = {}) {
   const asked: string[] = []
   vi.stubGlobal(
     'fetch',
@@ -60,7 +62,9 @@ function show(releaseId: string, app: Partial<AppStatus>, { older = [], lines = 
   const onRollBack = vi.fn()
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <DeploymentDetail sandboxId="sb1" releaseId={releaseId} onBack={onBack} onRedeploy={onRedeploy} onRollBack={onRollBack} />
+      <HostingRedesign value={redesign}>
+        <DeploymentDetail sandboxId="sb1" releaseId={releaseId} onBack={onBack} onRedeploy={onRedeploy} onRollBack={onRollBack} />
+      </HostingRedesign>
     </QueryClientProvider>,
   )
   return { onBack, onRedeploy, onRollBack, asked }
@@ -282,4 +286,15 @@ it('keeps rollback available on a retired private worker without referring to tr
   expect(onRollBack).toHaveBeenCalledWith(expect.objectContaining({ id: old.id, worker: true }))
   expect(screen.getByText(/Process health is available/)).toBeTruthy()
   expect(document.body.textContent).not.toMatch(/serving traffic|Port/)
+})
+
+it('keeps the release endpoint, visit action and HTTP health steps when Hosting is off', async () => {
+  show(live.id, {
+    published: true, worker: true, healthy: true, active_release: live.id,
+    url: 'https://shop.example.test', history: [{ ...live, worker: true }],
+  }, { redesign: false })
+  expect((await screen.findByRole('link', { name: 'Visit' })).getAttribute('href')).toBe('https://shop.example.test')
+  expect(screen.getByText('Port')).toBeTruthy()
+  expect(screen.getByText('Application')).toBeTruthy()
+  expect(document.body.textContent).not.toMatch(/Private worker|Worker process|Process check/)
 })

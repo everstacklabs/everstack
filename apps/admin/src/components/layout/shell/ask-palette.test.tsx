@@ -15,6 +15,7 @@ vi.mock('@/hooks/auth/use-auth', () => ({ useSession: () => ({}) }))
 vi.mock('@/hooks/auth/use-my-access', () => ({ useMyAccess: () => ({}) }))
 vi.mock('@/hooks/deployments/use-agents', () => ({ useAgents: () => ({}) }))
 
+const flags = { guardrails: false, customDomain: false, catalog: false, canManageBilling: false, badges: {} }
 const app = { id: 'web', name: 'Storefront' }
 const results: HostingInfo = {
   name: 'Retail', databases: true, stores: [{ id: 'db', name: 'orders' }], sites: false,
@@ -33,7 +34,8 @@ afterEach(() => {
   Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
 })
 
-function openPalette(findHosting = false) {
+function openPalette(findHosting = false, hostingRedesign = true) {
+  const config = buildProducts({ ...flags, hostingRedesign })
   const client = new QueryClient()
   const tree = () => (
     <QueryClientProvider client={client}>
@@ -90,6 +92,20 @@ it('keeps ordinary page searches working after a Hosting match', async () => {
   const { input } = openPalette()
   fireEvent.change(input, { target: { value: 'Storefront' } })
   await screen.findByText('App')
+  fireEvent.change(input, { target: { value: 'Observability Logs' } })
+  const row = await screen.findByText('Logs')
+  await waitFor(() => expect(row.closest('[role=option]')?.getAttribute('aria-selected')).toBe('true'))
+  fireEvent.keyDown(input, { key: 'Enter' })
+  expect(state.navigate).toHaveBeenCalledWith({ to: '/observability/logs' })
+})
+
+it('keeps the original page palette and ignores stale Hosting selections when the rollout is off', async () => {
+  state.info = { ...results, deployments: [app] }
+  const { input } = openPalette(true, false)
+  expect(input.getAttribute('placeholder')).toBe('Ask the assistant, or go to a page or agent…')
+  fireEvent.change(input, { target: { value: 'Storefront' } })
+  expect(screen.queryByText('App')).toBeNull()
+  expect(document.querySelector('[data-value^="hosting-"]')).toBeNull()
   fireEvent.change(input, { target: { value: 'Observability Logs' } })
   const row = await screen.findByText('Logs')
   await waitFor(() => expect(row.closest('[role=option]')?.getAttribute('aria-selected')).toBe('true'))

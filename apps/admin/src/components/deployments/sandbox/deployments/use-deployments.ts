@@ -6,6 +6,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { queryOptions, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useHostingRedesign } from '@/lib/hosting-redesign'
 import { getActiveOrgId } from '@/lib/active-org'
 import { getApiBaseUrl } from '@/lib/api-url'
 import { useCurrentWorkspace, useSession, useWorkspaceMembers } from '@/hooks/auth'
@@ -28,11 +29,11 @@ const appKey = (sandboxId: string) => ['sandbox-app', getApiBaseUrl(), getActive
 const deploymentsKey = (sandboxId: string) => [...appKey(sandboxId), 'deployments'] as const
 
 /** What this gateway and plan can do for the sandbox's deployments. */
-export function deployCapabilitiesOptions(sandboxId: string) {
+export function deployCapabilitiesOptions(sandboxId: string, strict = true) {
   return queryOptions({
-    queryKey: ['sandbox-app-capability', getApiBaseUrl(), getActiveOrgId(), sandboxId],
+    queryKey: ['sandbox-app-capability', getApiBaseUrl(), getActiveOrgId(), sandboxId, strict],
     enabled: !!sandboxId,
-    queryFn: ({ signal }) => sandboxAppCapabilities(sandboxId, signal),
+    queryFn: ({ signal }) => sandboxAppCapabilities(sandboxId, signal, strict),
     staleTime: 60_000,
     retry: false,
   })
@@ -40,7 +41,7 @@ export function deployCapabilitiesOptions(sandboxId: string) {
 
 export function useDeployCapabilities(sandboxId: string, { watch = false } = {}) {
   return useQuery({
-    ...deployCapabilitiesOptions(sandboxId),
+    ...deployCapabilitiesOptions(sandboxId, useHostingRedesign()),
     ...(watch && { refetchInterval: 30_000 }),
   })
 }

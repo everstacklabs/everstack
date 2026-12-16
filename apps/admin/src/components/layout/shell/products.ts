@@ -41,6 +41,7 @@ export type Product = {
 }
 
 export type ProductFlags = {
+  hostingRedesign?: boolean
   guardrails: boolean
   customDomain: boolean
   catalog: boolean
@@ -186,12 +187,12 @@ export function buildProducts(f: ProductFlags): {
         },
       ],
     },
-    {
-      id: 'hosting',
+    ...(f.hostingRedesign === true ? [{
+      id: 'hosting' as const,
       label: 'Hosting',
       Icon: Server,
       pages: [{ label: 'Overview', href: '/hosting', icon: 'lucide:layout-grid', exact: true }],
-    },
+    }] : []),
     {
       id: 'sandboxes',
       label: 'Sandboxes',

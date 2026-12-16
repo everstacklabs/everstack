@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { LoaderCircle } from 'lucide-react'
+import { Icon } from '@iconify/react'
 import { EverstackLogo } from '@/components/brand/everstack-logo'
 
 export interface AuthLayoutProps {
@@ -106,7 +106,8 @@ export function AuthLoadingScreen({ label = 'Checking your session' }: { label?:
             <div className="flex flex-col items-center gap-4">
                 <EverstackLogo />
                 <div role="status" className="flex items-center gap-2 text-sm text-brand-main-200">
-                    <LoaderCircle
+                    <Icon
+                        icon="lucide:loader-circle"
                         className="size-4 animate-spin motion-reduce:animate-none"
                         aria-hidden="true"
                     />

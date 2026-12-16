@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { HostingRedesign } from '@/lib/hosting-redesign'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { Route } from './overview'
@@ -47,18 +48,31 @@ it('highlights the linked bucket after the catalog arrives', async () => {
     HTMLElement.prototype.scrollIntoView = scroll
     window.location.hash = '#bucket-b'
     try {
-        const { rerender } = render(<Page />)
+        const { rerender } = render(<HostingRedesign value={true}><Page /></HostingRedesign>)
         await screen.findByRole('status', { name: 'Loading buckets' })
         storage.configs.mockReturnValue({ isSuccess: true, data: [
             { id: 'a', bucket: 'exports', enabled: true },
             { id: 'b', bucket: 'assets', enabled: true },
         ] })
-        rerender(<Page />)
+        rerender(<HostingRedesign value={true}><Page /></HostingRedesign>)
         expect(screen.getByText('assets').closest('[aria-current="location"]')?.id).toBe('bucket-b')
         expect(scroll).toHaveBeenCalledWith({ block: 'center' })
     } finally {
         window.location.hash = ''
         HTMLElement.prototype.scrollIntoView = previous
+    }
+})
+
+it('keeps ordinary bucket rows even with a Hosting fragment when the rollout is off', async () => {
+    const Page = Route.options.component!
+    storage.configs.mockReturnValue({ isSuccess: true, data: [{ id: 'a', bucket: 'exports', enabled: true }] })
+    window.location.hash = '#bucket-a'
+    try {
+        render(<HostingRedesign value={false}><Page /></HostingRedesign>)
+        expect((await screen.findByText('exports')).closest('[aria-current="location"]')).toBeNull()
+        expect(document.getElementById('bucket-a')).toBeNull()
+    } finally {
+        window.location.hash = ''
     }
 })
 
