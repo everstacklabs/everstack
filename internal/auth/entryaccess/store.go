@@ -48,7 +48,12 @@ func loadSnapshot(ctx context.Context, db *sqlx.DB, target Target, userID string
 			return s, err
 		}
 	}
-	err = tx.GetContext(ctx, &s.role, `SELECT COALESCE(role,'') FROM everstack.organization_members WHERE organization_id=$1::uuid AND user_id=$2::uuid LIMIT 1`, s.organizationID, userID)
+	if ctx.Value(membershipLookup{}) == true {
+		err = tx.QueryRowxContext(ctx, `SELECT id::text, COALESCE(role,'') FROM everstack.organization_members
+ WHERE organization_id=$1::uuid AND user_id=$2::uuid`, s.organizationID, userID).Scan(&s.membershipID, &s.role)
+	} else {
+		err = tx.GetContext(ctx, &s.role, `SELECT COALESCE(role,'') FROM everstack.organization_members WHERE organization_id=$1::uuid AND user_id=$2::uuid LIMIT 1`, s.organizationID, userID)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return s, nil
 	}

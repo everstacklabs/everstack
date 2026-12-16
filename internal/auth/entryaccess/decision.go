@@ -30,6 +30,9 @@ type Decision struct {
 	// Empty until Known. It differs from UserID for gateway-local sessions
 	// and cloud subjects.
 	PlatformUserID string
+	// MembershipID is read only for a fresh standing approval check.
+	MembershipID string `json:"-"`
+	readStarted  time.Time
 	// OrgID and InstanceID are the target's. WorkspaceID is the instance's
 	// workspace from the snapshot, empty until Known.
 	OrgID, InstanceID, WorkspaceID string
@@ -126,6 +129,7 @@ func (o outcome) decision(userID string) Decision {
 		d.InstanceID = o.instanceID
 	}
 	d.PlatformUserID, d.WorkspaceID, d.Role = o.userID, o.workspaceID, o.role
+	d.MembershipID, d.readStarted = o.membershipID, o.readStarted
 	d.Perms = maps.Clone(o.perms)
 	return d
 }

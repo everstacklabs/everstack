@@ -138,6 +138,7 @@ func FromContext(ctx context.Context) Target {
 }
 
 type snapshot struct {
+	membershipID                      string
 	organizationID, workspaceID, role string
 	member, legacy                    bool
 	bindings                          []access.Binding
@@ -145,6 +146,8 @@ type snapshot struct {
 	roles                             map[string]access.Role
 }
 type result struct {
+	membershipID                        string
+	readStarted                         time.Time
 	allowed                             bool
 	organizationID, workspaceID, reason string
 	expires                             time.Time
@@ -172,6 +175,7 @@ type outcome struct {
 	admit, known, unavailable bool
 }
 type cacheKey struct {
+	membership  bool
 	db          *sqlx.DB
 	target      Target
 	userID      string
@@ -376,6 +380,7 @@ func (c *checker) evaluate(ctx context.Context, db *sqlx.DB, userID string, targ
 	}
 	unavailable := outcome{mode: mode, scope: sc, unavailable: true}
 	key := cacheKey{db: db, target: target, userID: userID, path: path, external: external, localDB: localDB, resolverKey: resolverKey, storedUser: storedUser}
+	key.membership = ctx.Value(membershipLookup{}) == true
 	// One budget covers the wait for a slot and the wait for the load. It is
 	// this request's own: a caller's shorter lookup deadline does not end it,
 	// only an explicit cancellation does.
@@ -538,6 +543,9 @@ func (c *checker) loadDecision(ctx context.Context, key cacheKey, resolver targe
 		value.perms = nil
 	}
 	value.loaded = !value.unavailable
+	if key.membership {
+		value.readStarted = started
+	}
 	value.expires = started.Add(sessionlive.MaxCacheTTL)
 	c.mu.Lock()
 	// Never cache store/resolution errors. A separate expiring warning ledger
@@ -609,7 +617,7 @@ func prune(entries map[cacheKey]result, now time.Time) {
 // An unknown organization role is the viewer set in both cases (logged by the
 // snapshot read). The set is fresh here and never written afterwards.
 func decide(userID string, s snapshot) result {
-	r := result{organizationID: s.organizationID, workspaceID: s.workspaceID}
+	r := result{organizationID: s.organizationID, workspaceID: s.workspaceID, membershipID: s.membershipID}
 	if !s.member {
 		r.reason = "not_org_member"
 		return r

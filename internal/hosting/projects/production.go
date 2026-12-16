@@ -3,6 +3,7 @@ package projects
 import (
 	"context"
 
+	"github.com/everstacklabs/everstack/internal/hosting/pushauth"
 	"github.com/jmoiron/sqlx"
 	"github.com/lib/pq"
 )
@@ -64,6 +65,43 @@ type Publish struct {
 // the write transaction is authoritative. Take locks in a separate statement:
 // a SELECT that waited for placement still has its pre-lock snapshot.
 func (s *Store) CheckWrite(ctx context.Context, tx *sqlx.Tx, tenant, id string, publish *Publish, unpublish bool) error {
+	return s.checkWrite(ctx, tx, tenant, id, publish, unpublish, nil, "")
+}
+
+// LockPushPool establishes the same lock order as a human deployment before
+// taking the app and approval row locks. It grants no write permission.
+func (s *Store) LockPushPool(ctx context.Context, tx *sqlx.Tx, tenant string, machines []string) error {
+	if s.For(tenant) == nil || tx == nil || len(machines) == 0 || len(machines) > 8 {
+		return ErrForbidden
+	}
+	return lockDeploymentPool(ctx, tx, tenant, machines, true)
+}
+
+func lockDeploymentPool(ctx context.Context, tx *sqlx.Tx, tenant string, machines []string, requireAll bool) error {
+	if _, err := tx.ExecContext(ctx, lockDeployment, tenant); err != nil {
+		return err
+	}
+	var locked []string
+	if err := tx.SelectContext(ctx, &locked, `SELECT s.id FROM sandbox_instances s
+ WHERE COALESCE(NULLIF(s.instance_id,''),s.tenant_id)=$1 AND s.id=ANY($2::text[]) ORDER BY s.id FOR UPDATE`, tenant, pq.Array(machines)); err != nil {
+		return err
+	}
+	if requireAll && len(locked) != len(machines) {
+		return ErrForbidden
+	}
+	return nil
+}
+
+// CheckPushWrite only accepts publication of the approved Production origin.
+// A disappearing placement must never turn this into an unplaced write.
+func (s *Store) CheckPushWrite(ctx context.Context, tx *sqlx.Tx, tenant, id, placement string, publish *Publish, proof *pushauth.PushAuthority) error {
+	if tx == nil || s.For(tenant) == nil || publish == nil || !proof.Publish(tenant, id, placement, publish.Pool, publish.Port) {
+		return ErrForbidden
+	}
+	return s.checkWrite(ctx, tx, tenant, id, publish, false, proof, placement)
+}
+
+func (s *Store) checkWrite(ctx context.Context, tx *sqlx.Tx, tenant, id string, publish *Publish, unpublish bool, proof *pushauth.PushAuthority, placement string) error {
 	if s.For(tenant) == nil {
 		return nil
 	}
@@ -83,12 +121,7 @@ func (s *Store) CheckWrite(ctx context.Context, tx *sqlx.Tx, tenant, id string, 
 	ids := pq.Array(machines)
 	var db sqlx.QueryerContext = s.DB
 	if tx != nil {
-		if _, err := tx.ExecContext(ctx, lockDeployment, tenant); err != nil {
-			return err
-		}
-		var locked []string
-		if err := tx.SelectContext(ctx, &locked, `SELECT s.id FROM sandbox_instances s
- WHERE COALESCE(NULLIF(s.instance_id,''),s.tenant_id)=$1 AND s.id=ANY($2::text[]) ORDER BY s.id FOR UPDATE`, tenant, ids); err != nil {
+		if err := lockDeploymentPool(ctx, tx, tenant, machines, proof != nil); err != nil {
 			return err
 		}
 		db = tx
@@ -101,9 +134,23 @@ func (s *Store) CheckWrite(ctx context.Context, tx *sqlx.Tx, tenant, id string, 
 		return err
 	}
 	if len(rows) == 0 {
+		if proof != nil {
+			return ErrForbidden
+		}
 		return nil
 	}
-	access := Access(ctx, tenant)
+	var access Permissions
+	if proof != nil {
+		var incarnation string
+		if err := tx.GetContext(ctx, &incarnation, `SELECT h.incarnation FROM hosting_placements h
+ JOIN hosting_environments e ON e.tenant_id=h.tenant_id AND e.project_id=h.project_id AND e.id=h.environment_id
+ WHERE h.tenant_id=$1 AND h.sandbox_id=$2 AND h.placement_id=$3 AND e.kind='production'`, tenant, id, placement); err != nil {
+			return err
+		}
+		access = PushAccess(proof, tenant, id, incarnation)
+	} else {
+		access = Access(ctx, tenant)
+	}
 	if !access.Production || (unpublish && !access.Delete) || ctx.Value(denyProductionKey{}) == true {
 		return ErrForbidden
 	}
@@ -129,7 +176,11 @@ func (s *Store) CheckWrite(ctx context.Context, tx *sqlx.Tx, tenant, id string, 
 			if err := checkProductionVolumes(ctx, tx, tenant, machines); err != nil {
 				return err
 			}
-			publish.ActivityActor = releaseActor(ctx, tenant)
+			if proof == nil {
+				publish.ActivityActor = releaseActor(ctx, tenant)
+			} else {
+				publish.ActivityActor = "github_push"
+			}
 		}
 	}
 	return nil
