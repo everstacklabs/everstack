@@ -36,9 +36,7 @@
             }
           }
         },
-        "tags": [
-          "WorkflowsService"
-        ]
+        "tags": ["WorkflowsService"]
       }
     },
     "/v1/workflows": {
@@ -102,9 +100,7 @@
             }
           }
         ],
-        "tags": [
-          "WorkflowsService"
-        ]
+        "tags": ["WorkflowsService"]
       },
       "post": {
         "operationId": "WorkflowsService_CreateWorkflow",
@@ -140,9 +136,7 @@
           },
           "required": true
         },
-        "tags": [
-          "WorkflowsService"
-        ]
+        "tags": ["WorkflowsService"]
       }
     },
     "/v1/workflows/executions/{executionId}": {
@@ -189,9 +183,7 @@
             }
           }
         ],
-        "tags": [
-          "WorkflowsService"
-        ]
+        "tags": ["WorkflowsService"]
       }
     },
     "/v1/workflows/executions/{executionId}/replay": {
@@ -249,9 +241,7 @@
           },
           "required": true
         },
-        "tags": [
-          "WorkflowsService"
-        ]
+        "tags": ["WorkflowsService"]
       }
     },
     "/v1/workflows/{id}": {
@@ -297,9 +287,7 @@
             }
           }
         ],
-        "tags": [
-          "WorkflowsService"
-        ]
+        "tags": ["WorkflowsService"]
       },
       "delete": {
         "operationId": "WorkflowsService_DeleteWorkflow",
@@ -343,9 +331,7 @@
             }
           }
         ],
-        "tags": [
-          "WorkflowsService"
-        ]
+        "tags": ["WorkflowsService"]
       },
       "patch": {
         "operationId": "WorkflowsService_UpdateWorkflow",
@@ -391,9 +377,7 @@
           },
           "required": true
         },
-        "tags": [
-          "WorkflowsService"
-        ]
+        "tags": ["WorkflowsService"]
       }
     },
     "/v1/workflows/{id}/draft": {
@@ -442,9 +426,7 @@
           },
           "required": true
         },
-        "tags": [
-          "WorkflowsService"
-        ]
+        "tags": ["WorkflowsService"]
       }
     },
     "/v1/workflows/{id}/publish": {
@@ -493,9 +475,7 @@
           },
           "required": true
         },
-        "tags": [
-          "WorkflowsService"
-        ]
+        "tags": ["WorkflowsService"]
       }
     },
     "/v1/workflows/{id}/unpublish": {
@@ -544,9 +524,7 @@
           },
           "required": true
         },
-        "tags": [
-          "WorkflowsService"
-        ]
+        "tags": ["WorkflowsService"]
       }
     },
     "/v1/workflows/{id}/versions": {
@@ -594,9 +572,7 @@
             }
           }
         ],
-        "tags": [
-          "WorkflowsService"
-        ]
+        "tags": ["WorkflowsService"]
       }
     },
     "/v1/workflows/{id}/versions/{version}": {
@@ -654,9 +630,7 @@
             }
           }
         ],
-        "tags": [
-          "WorkflowsService"
-        ]
+        "tags": ["WorkflowsService"]
       }
     },
     "/v1/workflows/{workflowId}/execute": {
@@ -714,9 +688,7 @@
           },
           "required": true
         },
-        "tags": [
-          "WorkflowsService"
-        ]
+        "tags": ["WorkflowsService"]
       }
     },
     "/v1/workflows/{workflowId}/executions": {
@@ -790,9 +762,7 @@
             }
           }
         ],
-        "tags": [
-          "WorkflowsService"
-        ]
+        "tags": ["WorkflowsService"]
       }
     },
     "/v1/workflows/{workflowId}/test": {
@@ -850,9 +820,7 @@
           },
           "required": true
         },
-        "tags": [
-          "WorkflowsService"
-        ]
+        "tags": ["WorkflowsService"]
       }
     }
   },
@@ -1049,9 +1017,7 @@
       },
       "protobufNullValue": {
         "type": "string",
-        "enum": [
-          "NULL_VALUE"
-        ],
+        "enum": ["NULL_VALUE"],
         "default": "NULL_VALUE",
         "description": "`NullValue` is a singleton enumeration to represent the null value for the\n`Value` type union.\n\nThe JSON representation for `NullValue` is JSON `null`.\n\n - NULL_VALUE: Null value."
       },

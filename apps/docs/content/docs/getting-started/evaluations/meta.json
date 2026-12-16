@@ -1,4 +1,12 @@
 {
   "title": "Evaluations",
-  "pages": ["overview", "datasets", "scorers", "running-evals", "playground", "live-traffic", "annotations"]
+  "pages": [
+    "overview",
+    "datasets",
+    "scorers",
+    "running-evals",
+    "playground",
+    "live-traffic",
+    "annotations"
+  ]
 }
