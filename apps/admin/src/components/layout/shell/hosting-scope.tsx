@@ -3,10 +3,16 @@ import { getActiveOrgId, subscribeActiveOrg } from '@/lib/active-org'
 import { getApiBaseUrl } from '@/lib/api-url'
 import { useSession } from '@/hooks/auth/use-auth'
 
-export type HostingChoice = { id: string; name: string; domain?: string }
+export type HostingChoice = { id: string; name: string; domain?: string; releaseId?: string }
+export type HostingSection = 'overview' | 'deployments' | 'variables' | 'domains' | 'stores'
 export type HostingInfo = {
   name: string
   databases: boolean
+  stores: HostingChoice[]
+  releases?: HostingChoice[]
+  active?: HostingSection
+  crumb?: string
+  parent?: HostingChoice
   sites: boolean
   issues?: string
   waiting?: number

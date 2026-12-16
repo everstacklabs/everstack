@@ -17,7 +17,7 @@ function Label() {
 
 function Detail() {
   const [name, setName] = useState('')
-  const info = useMemo(() => ({ name, databases: false, sites: false,
+  const info = useMemo(() => ({ name, databases: false, stores: [], sites: false,
     deployments: [], jobs: [], domains: [], variables: [] }), [name])
   usePublishHosting(info)
   return <input value={name} onChange={(event) => setName(event.target.value)} />

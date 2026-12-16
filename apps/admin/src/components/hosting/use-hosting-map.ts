@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { isSandboxRunning } from '@/components/deployments/sandbox/lifecycle'
 import { networkRule, sandboxNetworkMode } from '@/components/deployments/sandbox/sandbox-model'
 import { useDatabases } from '@/components/deployments/sandbox/deployments/use-databases'
-import { useDeployCapabilities } from '@/components/deployments/sandbox/deployments/use-deployments'
+import { deployCapabilitiesOptions, useDeployCapabilities } from '@/components/deployments/sandbox/deployments/use-deployments'
 import { useSandboxInstances } from '@/hooks/deployments/use-sandbox'
 import { useSites } from '@/hooks/sites/use-sites'
 import { getActiveOrgId } from '@/lib/active-org'
@@ -37,7 +37,7 @@ function createAppReader() {
 }
 
 export function useHostingMap(page: number, detail?: { appId?: string }) {
-  const scope = useHostingAccess()
+  const scope = useHostingAccess(!!detail)
   const { access, query, sites, databases, showSites, showDatabases, policy } = scope
   const { queries: extraQueries, problems: otherProblems, agents, buckets, ...extra } = useHostingInventory(
     detail ? { ...access, agents: false, storage: false } : access,
@@ -88,6 +88,12 @@ export function useHostingMap(page: number, detail?: { appId?: string }) {
   const visibleCatalog = showDatabases && catalog.isSuccess ? catalog.data : undefined
   const visibleSites = showSites ? siteList.data : undefined
   const map = buildMap(reads, visibleCatalog?.services ?? [], visibleSites ?? [], agents, buckets)
+  // A mixed Docker and microVM inventory can have different variable and
+  // link capabilities. Only check eligible apps on this page, never probe
+  // another guest or assume that the first machine speaks for them all.
+  const managed = map.apps.filter((app) => scope.editApp(app.id) && (app.release?.linkable || app.databases.length))
+  const tools = useQueries({ queries: managed.map((app) => deployCapabilitiesOptions(app.id)) })
+  const appTools = new Map(managed.map((app, i) => [app.id, tools[i].isSuccess ? tools[i].data : undefined]))
   const queries = [
     ...(access.sandboxes ? [inventory, databases] : []),
     ...(access.deploy ? [policy] : []),
@@ -95,18 +101,19 @@ export function useHostingMap(page: number, detail?: { appId?: string }) {
     ...(access.sites ? [sites] : []),
     ...(showSites && !detail ? [siteList] : []),
     ...(showDatabases ? [catalog] : []),
-    ...extraQueries, ...apps,
+    ...extraQueries, ...apps, ...tools,
   ]
   const problems = [
     ...otherProblems,
     access.deploy && policy.isError && 'production access',
     access.sandboxes && inventory.isError && 'sandboxes',
     boxes.length && capabilities.isError && 'app hosting',
+    tools.some((tool) => tool.isError) && 'deployment settings',
     access.sandboxes && (databases.isError || (showDatabases && catalog.isError)) && 'databases',
     access.sites && (sites.isError || (showSites && siteList.isError)) && 'sites',
   ].filter(Boolean)
   return {
-    ...extra, map, access, appsEnabled, showDatabases, showSites, scope,
+    ...extra, map, appTools, access, appsEnabled, showDatabases, showSites, scope,
     databaseError: databases.isError || (showDatabases && catalog.isError),
     inventoryError: inventory.isError,
     targets: appsEnabled && access.deploy
@@ -123,6 +130,8 @@ export function useHostingMap(page: number, detail?: { appId?: string }) {
     problems,
     loading: query.isPending || (access.sandboxes && inventory.isPending),
     appsPending: reads.some((read) => read.pending),
+    toolsPending: tools.some((tool) => tool.isPending),
+    toolsError: tools.some((tool) => tool.isError),
     databasesPending: access.sandboxes && (databases.isPending || (showDatabases && catalog.isPending)),
     sitesPending: access.sites && (sites.isPending || (showSites && siteList.isPending)),
     refreshing: query.isFetching || queries.some((q) => q.isFetching),

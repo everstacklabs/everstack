@@ -8,6 +8,7 @@ import type { AppStatus } from '@/server/sandbox-app'
 import type { Site } from '@/server/sites'
 import type { AgentNode, BucketNode } from './inventory'
 import { customDomain, releaseSummary } from './release-summary'
+import { resourceId } from './hosting-search'
 
 export function appSnapshot(app: AppStatus) {
   const latest = app.history?.[0]
@@ -17,6 +18,7 @@ export function appSnapshot(app: AppStatus) {
   // Keep launch commands, variables and raw failure details out of the map cache.
   return {
     worker: isWorkerApp(app),
+    releaseId: latest?.id && resourceId(latest.id) ? latest.id : undefined,
     published: app.published === true,
     preview: app.published === true && app.healthy === true && !app.worker && app.status === 'live' &&
       typeof active === 'string' && active && preview?.release_id === active
@@ -61,6 +63,7 @@ export type AppNode = {
   framework?: string
   status: string
   preview?: NonNullable<AppSnapshot>['preview']
+  releaseId?: string
   release?: ReturnType<typeof releaseSummary>
   domain?: string
   verified?: boolean
@@ -99,7 +102,7 @@ export function buildMap(
       preview: !worker && (status === 'Live' || status === 'Building') && app?.preview?.ready
         ? app.preview : undefined,
       host: worker ? undefined : app?.host,
-      release: app?.release, domain: app?.domain, verified: app?.verified,
+      releaseId: app?.releaseId, release: app?.release, domain: app?.domain, verified: app?.verified,
       databases: databases.filter((db) => db.linked_apps.includes(id)),
     })
   }
