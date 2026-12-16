@@ -123,6 +123,8 @@ type Server struct {
 	githubApp   *ghpkg.App
 	githubStore *ghpkg.Store
 
+	ProductionRecheckInterval time.Duration
+
 	// SSH integration (may be nil if not configured)
 	entryAuthorizationDB  *sqlx.DB // authoritative platform DB for human SSH admission
 	sshKeyStore           *sshpkg.KeyStore

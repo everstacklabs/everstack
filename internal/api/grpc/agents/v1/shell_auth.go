@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	"golang.org/x/crypto/ssh"
 
@@ -46,11 +47,11 @@ const (
 // gateway process), so one forged header plus a sandbox id opened an
 // interactive shell inside another tenant's sandbox.
 func (s *Server) authenticateShellRequest(r *http.Request, sandboxID, tenantID string) error {
-	return s.authenticateShellSession(r, sandboxID, tenantID, "")
+	_, err := s.authenticateShellSession(r, sandboxID, tenantID, "")
+	return err
 }
 
-func (s *Server) authenticateShellSession(r *http.Request, sandboxID, tenantID, sessionID string) error {
-
+func (s *Server) authenticateShellSession(r *http.Request, sandboxID, tenantID, sessionID string) (*streamReview, error) {
 	// Path 1: authenticated caller who owns this sandbox. A tenant id in the
 	// context is not proof of a caller on its own (the standalone local-tenant
 	// middleware sets one on every request), so require a verified principal
@@ -58,15 +59,15 @@ func (s *Server) authenticateShellSession(r *http.Request, sandboxID, tenantID, 
 	if callerTenant, err := s.resolveTenantID(r.Context(), ""); contextkeys.HasVerifiedTenantPrincipal(r.Context()) && err == nil && callerTenant != "" {
 		if callerTenant == tenantID {
 			if err := s.checkHTTPMachine(r, tenantID, sandboxID, sessionID); err != nil {
-				return productionError(err)
+				return nil, productionError(err)
 			}
 			if !s.sandboxMgr.CanAccessMachine(r.Context(), tenantID, sandboxID) {
-				return fmt.Errorf("sandbox not found")
+				return nil, fmt.Errorf("sandbox not found")
 			}
 			if retention.Enabled(contextkeys.WithTenantID(r.Context(), tenantID)) {
-				return retention.ErrContentPersistence
+				return nil, retention.ErrContentPersistence
 			}
-			return nil
+			return s.newStreamReview(r, tenantID, sandboxID, sessionID, false), nil
 		}
 		// Mirror ownedSandboxHTTP: do not confirm that another
 		// tenant's sandbox exists.
@@ -75,21 +76,22 @@ func (s *Server) authenticateShellSession(r *http.Request, sandboxID, tenantID, 
 			"caller_tenant", callerTenant,
 			"sandbox_tenant", tenantID,
 		).Warn("shell auth: cross-tenant attempt refused")
-		return fmt.Errorf("sandbox not found")
+		return nil, fmt.Errorf("sandbox not found")
 	}
 
 	// Path 2: SSH key signature (CLI), which carries its own proof of identity
 	// and is verified against the sandbox's tenant.
 	if !s.sandboxMgr.CanAccessMachine(r.Context(), tenantID, sandboxID) {
-		return fmt.Errorf("sandbox not found")
+		return nil, fmt.Errorf("sandbox not found")
 	}
-	if err := s.verifySSHSignature(r, sandboxID, tenantID, sessionID); err != nil {
-		return err
+	var verified entryaccess.Decision
+	if err := s.verifySSHSignature(r, sandboxID, tenantID, sessionID, &verified); err != nil {
+		return nil, err
 	}
 	if retention.Enabled(contextkeys.WithTenantID(r.Context(), tenantID)) {
-		return retention.ErrContentPersistence
+		return nil, retention.ErrContentPersistence
 	}
-	return nil
+	return s.newStreamReview(r.WithContext(projects.WithLoginDecision(r.Context(), verified)), tenantID, sandboxID, sessionID, true), nil
 }
 
 func (s *Server) prepareShellLookup(r *http.Request) (string, bool, error) {
@@ -130,7 +132,7 @@ func writeShellAuthenticationRequired(w http.ResponseWriter) {
 //   - alg: key algorithm (e.g. "ssh-ed25519", "ssh-rsa", "ecdsa-sha2-nistp256")
 //
 // The signed message is: "{ts}:{sandboxID}"
-func (s *Server) verifySSHSignature(r *http.Request, sandboxID, tenantID, sessionID string) error {
+func (s *Server) verifySSHSignature(r *http.Request, sandboxID, tenantID, sessionID string, verified *entryaccess.Decision) error {
 	if s.sshKeyStore == nil {
 		return fmt.Errorf("SSH key authentication is not configured; ensure SSH is enabled in server config")
 	}
@@ -200,9 +202,6 @@ func (s *Server) verifySSHSignature(r *http.Request, sandboxID, tenantID, sessio
 
 	// The sandbox's persisted tenant selects the instance; query its owning
 	// organization on the platform, exactly as the direct SSH proxy does.
-	// The signature branch authenticates inside this handler and returns
-	// only an error, so the decision is held here rather than on a context.
-	// The permission check for this branch belongs at this point (design 3.8).
 	decision := s.sshKeyStore.EntryDecision(ctx, s.entryAuthorizationDB, sshKey.UserID, tenantID, "ssh_shell_signature")
 	if err := decision.CheckPermission("ssh_shell_signature", "sandboxes.write"); err != nil {
 		return fmt.Errorf("SSH signature verification failed")
@@ -211,6 +210,7 @@ func (s *Server) verifySSHSignature(r *http.Request, sandboxID, tenantID, sessio
 		return productionError(err)
 	}
 
+	*verified = decision
 	// Update last-used timestamp (background, non-blocking).
 	go s.sshKeyStore.TouchKeyLastUsed(context.Background(), sshKey.ID)
 
