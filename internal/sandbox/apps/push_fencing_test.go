@@ -291,3 +291,81 @@ func TestPGPushRetentionDuringBuild(t *testing.T) {
 	require.Equal(t, key, f.status(t).Active)
 	require.Equal(t, 2, f.lastEvent(t, key).Attempt)
 }
+
+func TestPGPushPrivatePlanDowngrade(t *testing.T) {
+	for _, phase := range []string{"observation", "admission", "checkout", "promotion"} {
+		t.Run(phase, func(t *testing.T) {
+			f := newPushFixture(t)
+			g := f.runtime()
+			f.platform.Exec(t, "UPDATE everstack.organizations SET plan_tier='pro' WHERE id=$1", f.org)
+			f.remote.private = true
+			saved := f.enable(t)
+			ctx := t.Context()
+			tip := strings.Repeat("d", 40)
+			downgrade := func() {
+				f.platform.Exec(t, "UPDATE everstack.organizations SET plan_tier='free' WHERE id=$1", f.org)
+			}
+			switch phase {
+			case "observation":
+				downgrade()
+				f.observe(t, tip)
+				require.Zero(t, f.count(t, countRuns))
+			case "admission":
+				f.observe(t, tip)
+				downgrade()
+				require.NoError(t, f.admitNextPush(ctx, f.DB, f.tenant))
+				require.Equal(t, 1, f.count(t, countHistory))
+			case "checkout":
+				f.admit(t, tip)
+				downgrade()
+				f.process(ctx, f.claimPush(t))
+			case "promotion":
+				f.admit(t, tip)
+				j := f.claimPush(t)
+				require.NoError(t, f.beginPushAttempt(ctx, &j))
+				require.NoError(t, f.recordPhase(ctx, j, "start"))
+				require.NoError(t, f.preparePushCheckout(ctx, &j))
+				require.Empty(t, f.launch(ctx, &j, j.ID))
+				// A freshly verified authenticated head cannot overrule a
+				// downgrade that lands before the promotion transaction.
+				head, err := f.candidateHead(ctx, j)
+				require.NoError(t, err)
+				head.Access = &github.RepositoryAccess{}
+				downgrade()
+				require.ErrorIs(t, f.promoteRelease(ctx, j, j.push.boot, head), pushPrivateDenied)
+				require.NoError(t, f.finishPush(ctx, j, pushPrivateDenied))
+			}
+			if phase != "promotion" {
+				require.Empty(t, g.fetched)
+				require.False(t, f.remote.requests[len(f.remote.requests)-1].PrivateAllowed)
+			}
+			require.Equal(t, 1, f.count(t, countEvents+" AND reason='private_repo_denied'"))
+			require.Equal(t, saved.Active, f.status(t).Active)
+			require.Empty(t, f.status(t).Pending)
+		})
+	}
+}
+
+func TestPGPushRolloutWithdrawal(t *testing.T) {
+	f := newPushFixture(t)
+	g := f.runtime()
+	saved := f.enable(t)
+	ctx := t.Context()
+	key := f.admit(t, strings.Repeat("b", 40))
+	j := f.claimPush(t)
+	require.NoError(t, f.beginPushAttempt(ctx, &j))
+	require.NoError(t, f.recordPhase(ctx, j, "start"))
+	require.NoError(t, f.preparePushCheckout(ctx, &j))
+	require.Empty(t, f.launch(ctx, &j, j.ID))
+	before := len(f.remote.requests)
+	delete(f.Projects.Instances, f.tenant)
+	err := f.promote(ctx, j, j.push.boot)
+	require.ErrorIs(t, err, pushDisabled)
+	require.Len(t, f.remote.requests, before)
+	require.NoError(t, f.finishPush(ctx, j, reasonFor(err)))
+	require.Equal(t, saved.Active, f.status(t).Active)
+	require.Empty(t, f.status(t).Pending)
+	require.False(t, g.units[f.id+"/evs-release-"+key+".service"])
+	require.True(t, g.units[f.id+"/evs-release-"+saved.Active+".service"])
+	require.Equal(t, 1, f.count(t, "SELECT count(*) FROM hosting_push_rules WHERE tenant_id=$1 AND enabled AND revision=1"))
+}
