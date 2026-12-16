@@ -79,7 +79,7 @@ POST,OPTIONS /v1/deploy/{agent_id}/stream direct`
 
 func TestOtherMachineEntryPoints(t *testing.T) {
 	var routes, channels, forwarded []string
-	for _, dir := range []string{".", "../../internal/api/grpc/agents/v1", "../../internal/api/grpc/cli/v1", "../../internal/ssh", "../../internal/gateway"} {
+	for _, dir := range []string{".", "../../internal/api", "../../internal/api/grpc/agents/v1", "../../internal/api/grpc/cli/v1", "../../internal/ssh", "../../internal/gateway"} {
 		files, err := filepath.Glob(filepath.Join(dir, "*.go"))
 		require.NoError(t, err)
 		for _, path := range files {
@@ -108,7 +108,7 @@ func TestOtherMachineEntryPoints(t *testing.T) {
 									var verbs []string
 									for _, arg := range v.Args {
 										verb := routeLiteral(arg)
-										if verb == "" && routeExpr(arg) != "method" {
+										if verb == "" && !(filepath.Base(path) == "start_api.go" && f.Name.Name == "startAPI" && routeExpr(arg) == "method") {
 											t.Fatalf("unreadable HTTP method in %s.%s: %s", path, f.Name, routeExpr(arg))
 										}
 										verbs = append(verbs, verb)
@@ -128,6 +128,21 @@ func TestOtherMachineEntryPoints(t *testing.T) {
 							b = routeLiteral(v.Args[1])
 						}
 						switch name {
+						case "RegisterHandlerPrefixes", "MountGRPCGatewayPrefixes", "RegisterHandlerOnPrefix", "registerProxy":
+							// Prefix handlers can claim an entire route family. Pin every
+							// literal and every source, even outside today's machine paths.
+							first, last := 0, len(v.Args)
+							switch name {
+							case "RegisterHandlerPrefixes":
+								first = 1
+							case "RegisterHandlerOnPrefix":
+								last = 1
+							case "registerProxy":
+								first, last = 1, 2
+							}
+							for _, arg := range v.Args[first:last] {
+								forwarded = append(forwarded, fmt.Sprintf("%s %s %s(%s)", filepath.Base(path), f.Name, routeExpr(v.Fun), routeExpr(arg)))
+							}
 						case "HandlePath":
 							require.NotEmpty(t, a, "unreadable verb in %s.%s", path, f.Name)
 							require.NotEmpty(t, b, "unreadable route in %s.%s", path, f.Name)
@@ -186,6 +201,26 @@ func TestOtherMachineEntryPoints(t *testing.T) {
 	// Count each forwarding site, including non-HTTP calls named Handle.
 	// A new computed path, even with the same expression, changes this set.
 	require.ElementsMatch(t, []string{
+		"proxy.go wireReverseProxies registerProxy(s.prefix)",
+		"proxy.go registerProxy apis.RegisterHandlerPrefixes(prefix)",
+		"start_api.go startAPI apis.RegisterHandlerPrefixes(\"/api/model-metrics/v1\")",
+		"start_api.go startAPI apis.RegisterHandlerOnPrefix(path)",
+		"start_api.go startAPI apis.RegisterHandlerPrefixes(prefix)",
+		"start_api.go startAPI apis.RegisterHandlerPrefixes(billingPrefix)",
+		"start_api.go startAPI apis.RegisterHandlerPrefixes(\"/everstack.auth.v1.AuthService/\")",
+		"api.go NewAPI api.RegisterHandlerOnPrefix(\"/debug\")",
+		"api.go NewAPI api.RegisterHandlerPrefixes(\"/v1\")",
+		"api.go NewAPI api.RegisterHandlerPrefixes(\"/openai/v1\")",
+		"api.go NewAPI api.RegisterHandlerOnPrefix(\"/openapi\")",
+		"api.go serverReflection a.RegisterHandlerPrefixes(v1Pattern)",
+		"api.go serverReflection a.RegisterHandlerPrefixes(v1aPattern)",
+		"api.go registerConnectServer a.RegisterHandlerPrefixes(prefix)",
+		"api.go HandleFunc a.router.HandleFunc(path)",
+		"api.go RegisterHandlerOnPrefix a.router.PathPrefix(prefix)",
+		"api.go RegisterHandlerOnPrefix subRouter.PathPrefix(\"\")",
+		"api.go RegisterHandlerPrefixes a.router.PathPrefix(prefix)",
+		"api.go RegisterHandlerPrefixes subRouter.PathPrefix(\"\")",
+		"api.go MountGRPCGatewayPrefixes a.RegisterHandlerPrefixes(prefixes)",
 		"start_api.go startAPI router.Handle(template)",
 		"start_api.go startAPI registerRaw(pattern)",
 		"start_api.go registerMachineRoutes registerRaw(path)",
