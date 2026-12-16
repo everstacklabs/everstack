@@ -1,12 +1,14 @@
 package v1
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"time"
+	"unicode/utf8"
 
 	"github.com/everstacklabs/everstack/internal/github"
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
@@ -49,10 +51,8 @@ func (s *Server) HandlePushDeploy(w http.ResponseWriter, r *http.Request) {
 			writeHostingError(w, projects.ErrForbidden)
 			return
 		}
-		var change apps.PushChange
-		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
-		dec.DisallowUnknownFields()
-		if dec.Decode(&change) != nil || dec.Decode(new(any)) != io.EOF {
+		change, ok := decodePushChange(http.MaxBytesReader(w, r.Body, 4096))
+		if !ok {
 			writeHostingError(w, projects.ErrInvalid)
 			return
 		}
@@ -75,4 +75,36 @@ func (s *Server) HandlePushDeploy(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeHostingError(w, err)
 	}
+}
+
+// Consent fields must be unambiguous. The default struct decoder accepts
+// case aliases and silently replaces an earlier value on duplicate keys.
+func decodePushChange(body io.Reader) (apps.PushChange, bool) {
+	var c apps.PushChange
+	data, err := io.ReadAll(body)
+	if err != nil || !utf8.Valid(data) {
+		return c, false
+	}
+	d := json.NewDecoder(bytes.NewReader(data))
+	if tok, err := d.Token(); err != nil || tok != json.Delim('{') {
+		return c, false
+	}
+	fields := map[string]any{
+		"enabled": &c.Enabled, "expected_revision": &c.Revision,
+		"placement_id": &c.Placement, "expected_active_release_id": &c.Active, "settings_digest": &c.Digest,
+		"installation_id": &c.Installation, "repository_id": &c.Repository, "branch": &c.Branch,
+		"port": &c.Port, "other_port": &c.OtherPort, "confirm_production": &c.Confirmed,
+	}
+	for d.More() {
+		tok, err := d.Token()
+		key, ok := tok.(string)
+		var raw json.RawMessage
+		if err != nil || !ok || fields[key] == nil || d.Decode(&raw) != nil || string(raw) == "null" ||
+			json.Unmarshal(raw, fields[key]) != nil {
+			return c, false
+		}
+		delete(fields, key)
+	}
+	end, err := d.Token()
+	return c, err == nil && end == json.Delim('}') && d.Decode(new(any)) == io.EOF && c.Enabled != nil && c.Revision != nil
 }

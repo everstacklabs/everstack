@@ -49,9 +49,17 @@ func TestHostingPushRoutes(t *testing.T) {
 	h.call(t, owner, "PUT", path, "{}", 403, "Origin", "https://other.test", "Cookie", "session=test")
 	h.call(t, login(2, "one"), "PUT", path, "{", 403)
 	h.call(t, contextkeys.WithAgentHop(owner, 1), "PUT", path, "{", 403)
-	for _, body := range []string{`{"tenant_id":"two"}`, `{}{}`, `{"enabled":"yes"}`, `{"enabled":true}`} {
+	for _, body := range []string{
+		`{"tenant_id":"two"}`, `{}{}`, `{"enabled":"yes"}`, `{"enabled":true}`,
+		`{"enabled":false,"expected_revision":1,"enabled":true}`,
+		`{"enabled":false,"expected_revision":1,"Enabled":true}`,
+		`{"enabled":false,"expected_revision":1,"branch":null}`,
+		`{"enabled":false,"expected_revision":1,"marker":{}}`,
+		`{"enabled":false,"expected_revision":1}{}`,
+	} {
 		h.call(t, owner, "PUT", path, body, 400)
 	}
+	h.call(t, owner, "PUT", path, `{"enabled":false,"expected_revision":1}`, 503)
 	h.call(t, owner, "GET", path, "", 404)
 	h.place(t, "one", h.create(t, "one"))
 	pgscratch.MustExec(t, h.store.DB, `INSERT INTO sandbox_apps(sandbox_id,tenant_id,incarnation,run_id,label,port,health_path,keep_running,published,revision,active_release)

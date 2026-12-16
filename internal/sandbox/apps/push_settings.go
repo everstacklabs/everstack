@@ -191,6 +191,12 @@ func (s *Service) PutPushSettings(ctx context.Context, tenant, id string, c Push
 	if c.Enabled == nil || c.Revision == nil || *c.Revision < 0 {
 		return PushSettings{}, ErrPushInvalid
 	}
+	var ref github.PushRef
+	if *c.Enabled {
+		if ref, err = c.source(); err != nil {
+			return PushSettings{}, err
+		}
+	}
 	q, err := s.pushPolicy(ctx, tenant)
 	if err != nil || login.OrgID != q.Organization {
 		return PushSettings{}, ErrPushUnavailable
@@ -199,10 +205,7 @@ func (s *Service) PutPushSettings(ctx context.Context, tenant, id string, c Push
 	if !*c.Enabled {
 		return s.turnOffPush(ctx, tenant, id, *c.Revision, approval)
 	}
-	q.Ref, err = c.source()
-	if err != nil {
-		return PushSettings{}, err
-	}
+	q.Ref = ref
 	before, err := loadPushApp(ctx, s.DB, tenant, id, false)
 	if err != nil {
 		return PushSettings{}, err
