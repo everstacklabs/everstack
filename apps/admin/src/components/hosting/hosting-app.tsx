@@ -21,7 +21,7 @@ import { AppLogs, Load } from './app-output'
 import { DetailHeading, DetailLoading, DetailMessage, DetailTabs, Retry, StateDot } from './detail-parts'
 import { resourceId, type AppSearch } from './hosting-search'
 import { HostingRelease } from './hosting-release'
-import { usePublishDetail } from './project-navigation'
+import { useDetailProject, usePublishDetail } from './project-navigation'
 import { hostingInfo } from './map-facts'
 import { appSnapshot, buildMap } from './map-model'
 import { useHostingMap } from './use-hosting-map'
@@ -32,7 +32,8 @@ const { Dialog, DialogTitle, DialogContent, DialogDescription, DropdownMenu, Dro
 type Props = { sandboxId: string; releaseId?: string; search?: AppSearch }
 
 export function HostingApp({ sandboxId, releaseId, search = {} }: Props) {
-  const data = useHostingMap(0, { appId: sandboxId })
+  const project = useDetailProject('app', sandboxId)
+  const data = useHostingMap(0, { appId: sandboxId, project })
   const { scope, access } = data
   const valid = resourceId(sandboxId) && (releaseId === undefined || resourceId(releaseId))
   const id = valid && access.sandboxes ? sandboxId : ''
@@ -63,7 +64,7 @@ export function HostingApp({ sandboxId, releaseId, search = {} }: Props) {
       })),
       ...(info.releases?.filter((item) => item.id !== id) ?? []),
     ] : info.releases,
-  }, { id: sandboxId, kind: 'app' })
+  }, project, sandboxId)
   const navigate = useNavigate()
   const [change, setChange] = useState<Change>()
   const done = (next?: string) => {

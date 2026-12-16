@@ -13,7 +13,7 @@ import { DetailHeading, DetailLoading, DetailMessage, DetailTabs, Retry, Setting
 import { InventoryPages } from './hosting-header'
 import { PAGE_SIZE } from './inventory'
 import { resourceId } from './hosting-search'
-import { usePublishDetail } from './project-navigation'
+import { useDetailProject, usePublishDetail } from './project-navigation'
 import { hostingInfo } from './map-facts'
 import { useHostingMap } from './use-hosting-map'
 import './hosting-database.css'
@@ -122,12 +122,12 @@ function Settings({ db, catalog, data, connect }: {
 
 export function HostingDatabase({ databaseId, tab }: { databaseId: string; tab?: 'settings' }) {
   const [appPage, setAppPage] = useState(0)
-  const data = useHostingMap(appPage, {})
+  const project = useDetailProject('database', databaseId)
+  const data = useHostingMap(appPage, { project })
   const { scope, access, catalog } = data
   const db = catalog?.services.find((item) => item.id === databaseId)
   const [refresh, setRefresh] = useState(0)
-  usePublishDetail({ ...hostingInfo(data), active: 'stores', crumb: db?.name, sites: data.showSites },
-    { id: databaseId, kind: db?.kind ?? 'postgres' })
+  usePublishDetail({ ...hostingInfo(data), active: 'stores', crumb: db?.name, sites: data.showSites }, project)
   if (scope.query.isPending || data.databasesPending) return <DetailLoading kind="Database" tab={tab} />
   if (data.accessError) return <DetailMessage title="Couldn’t check your access" retry={data.retryAccess} />
   if (!access.sandboxes) return <DetailMessage title="You don’t have access to this database" />

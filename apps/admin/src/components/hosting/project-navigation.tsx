@@ -6,10 +6,10 @@ import { ui } from '@everstack/ui'
 import { useHostingKey, usePublishHosting, type HostingInfo } from '@/components/layout/shell/hosting-scope'
 import { replayMask } from '@/lib/replay-privacy'
 import type { ProjectCapabilities } from '@/server/hosting-policy'
-import type { Environment, Project, Resource } from '@/server/hosting-projects'
+import type { Environment, Project } from '@/server/hosting-projects'
 import { releaseNumber } from './app-detail'
 import { PlaceResources } from './place-resources'
-import { containsResource, projectMap, type ProjectMap } from './project-model'
+import { componentResource, isDatabase, projectMap, type ProjectMap } from './project-model'
 import { productionQuery, useProjectCapabilities, useProjects } from './use-projects'
 
 const { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } = ui
@@ -85,7 +85,7 @@ export const emptyHosting: HostingInfo = {
 
 // A resource URL has no project slug. Verify the navigation hint against
 // one environment, including after refresh or a move in another tab.
-export function usePublishDetail(info: HostingInfo, resource: Pick<Resource, 'id' | 'kind'>) {
+export function useDetailProject(kind: 'app' | 'database', id: string) {
   const hint = useLocation({ select: (location) => location.state.hostingProject })
   const key = useHostingKey()
   const scope = JSON.stringify(key)
@@ -93,17 +93,18 @@ export function usePublishDetail(info: HostingInfo, resource: Pick<Resource, 'id
   const caps = useProjectCapabilities(!!slug)
   const production = useQuery(productionQuery(key, caps.isSuccess && caps.data.enabled ? slug : ''))
   const environment = production.isSuccess ? production.data : undefined
-  let nav = info
-  if (environment && caps.isSuccess && environment.project.id === hint?.id && containsResource(environment, resource)) {
-    const project = projectInfo(environment, projectMap(environment), caps.data, scope)
-    const history = info.releases?.filter((item) => resource.kind === 'app' && item.id === resource.id)
-    nav = {
-      ...project, active: info.active, crumb: info.crumb, parent: info.parent,
-      releases: history?.length ? [...history, ...(project.releases ?? []).filter((item) => item.id !== resource.id)]
-        : project.releases,
-    }
-  } else if (slug && (caps.isPending || (caps.isSuccess && caps.data.enabled && production.isPending))) {
-    nav = emptyHosting
+  if (slug && (caps.isPending || (caps.isSuccess && caps.data.enabled && production.isPending))) return emptyHosting
+  if (environment && caps.isSuccess && environment.project.id === hint?.id && environment.components.some((item) =>
+    (kind === 'database') === isDatabase(item) && componentResource(item) === id)) {
+    return projectInfo(environment, projectMap(environment), caps.data, scope)
   }
-  usePublishHosting(nav)
+}
+
+export function usePublishDetail(info: HostingInfo, project: HostingInfo | undefined, appId?: string) {
+  const history = info.releases?.filter((item) => item.id === appId)
+  usePublishHosting(project?.project ? {
+    ...project, active: info.active, crumb: info.crumb, parent: info.parent,
+    releases: history?.length ? [...history, ...(project.releases ?? []).filter((item) => item.id !== appId)]
+      : project.releases,
+  } : project ?? info)
 }

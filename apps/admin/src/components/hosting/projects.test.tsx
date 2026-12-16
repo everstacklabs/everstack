@@ -10,7 +10,7 @@ import { Route } from '@/routes/hosting/index'
 import type { Environment, Project } from '@/server/hosting-projects'
 import { PlaceResources } from './place-resources'
 import { EditProject } from './project-forms'
-import { emptyHosting, usePublishDetail } from './project-navigation'
+import { emptyHosting, useDetailProject, usePublishDetail } from './project-navigation'
 import { ProductionPage } from './project-overview'
 
 const session = vi.hoisted(() => ({
@@ -361,7 +361,8 @@ it.each(['org', 'base', 'user'] as const)('aborts an in-flight batch and ignores
 })
 
 function Detail({ id }: { id: string }) {
-  usePublishDetail({ ...emptyHosting, name: 'Instance', deployments: [{ id: 'other', name: 'Unrelated' }] }, { kind: 'app', id })
+  const project = useDetailProject('app', id)
+  usePublishDetail({ ...emptyHosting, name: 'Instance', deployments: [{ id: 'other', name: 'Unrelated' }] }, project, id)
   return null
 }
 
