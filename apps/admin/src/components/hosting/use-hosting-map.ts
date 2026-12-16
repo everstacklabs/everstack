@@ -1,4 +1,4 @@
-import { useQueries } from '@tanstack/react-query'
+import { queryOptions, useQueries } from '@tanstack/react-query'
 import { useState } from 'react'
 import { isSandboxRunning } from '@/components/deployments/sandbox/lifecycle'
 import { networkRule, sandboxNetworkMode } from '@/components/deployments/sandbox/sandbox-model'
@@ -59,12 +59,18 @@ export function useHostingMap(page: number) {
   const [read] = useState(createAppReader)
   const instance = getApiBaseUrl()
   const apps = useQueries({
-    queries: appsEnabled ? boxes.map(({ id }) => ({
+    queries: appsEnabled ? boxes.map(({ id }) => queryOptions({
       queryKey: ['hosting-app', instance, id],
       queryFn: ({ signal }: { signal: AbortSignal }) => read(id, signal),
       retry: false,
       gcTime: 0,
-      refetchOnWindowFocus: false,
+      // Bound health probes even if a gateway stops processing its queue.
+      // A pending capture can take three attempts, spaced 90 seconds apart.
+      refetchInterval: ({ state }) => {
+        if (state.status !== 'success' || !state.data?.preview || state.data.preview.ready) return false
+        return state.dataUpdateCount <= 3 ? 5_000 : state.dataUpdateCount <= 10 ? 30_000 : false
+      },
+      refetchOnWindowFocus: ({ state }) => !!state.data?.preview,
       refetchOnReconnect: false,
     })) : [],
   })

@@ -42,6 +42,7 @@ type Service struct {
 	// CanaryTenant limits both public routing and background work to one instance.
 	// Empty means the operator explicitly enabled hosting for all tenants.
 	CanaryTenant   string
+	Previews       PreviewBrowser
 	DB             *sqlx.DB
 	Cipher         *encryption.CredentialCipher
 	Transport      sandbox.ReleaseTransport
@@ -96,6 +97,7 @@ type Deployment struct {
 	KeepRunning bool         `db:"keep_running" json:"keep_running"`
 	Published   bool         `json:"published"`
 	Healthy     *bool        `json:"healthy,omitempty"`
+	Preview     *Preview     `json:"preview,omitempty"`
 	Revision    int64        `json:"revision"`
 }
 
@@ -134,6 +136,21 @@ func (s *Service) WorkersEnabled() bool {
 // stay supervised, and can be stopped and cleaned up, after it is turned off.
 func (s *Service) AcceptsWorkers() bool { return s.WorkersEnabled() && s.Workers }
 
+// Ingress and offline previews must agree about which guest is allowed
+// to serve a public address, including healthy replicas and running ports.
+const publicTargets = `
+        FROM sandbox_apps a
+        JOIN sandbox_instances origin ON origin.id=a.sandbox_id AND origin.workspace_incarnation=a.incarnation
+             AND COALESCE(NULLIF(origin.instance_id,''),origin.tenant_id)=a.tenant_id
+        LEFT JOIN sandbox_app_targets t ON t.release_id=a.active_release AND t.wanted AND t.ready_until>now()
+        JOIN sandbox_instances s ON s.id=COALESCE(t.sandbox_id,a.sandbox_id)`
+const publicTargetReady = httpOrigin + `
+          AND a.published AND origin.desired_state='running'
+          AND COALESCE(origin.config->>'network_mode','') IN ('','allow','whitelist')
+          AND a.tenant_id=` + owner + ` AND ` + live + `
+          AND ((a.active_release IS NULL AND a.run_id=s.workspace_run_id)
+            OR (t.incarnation=s.workspace_incarnation AND t.run_id=s.workspace_run_id AND ` + eligibleTarget + `))`
+
 // Resolve is read-only. A request can never expose a port or wake a guest.
 func (s *Service) Resolve(ctx context.Context, label string) (*sandbox.PortMapping, error) {
 	if !LabelPattern.MatchString(label) && !s.customHost(label) {
@@ -142,18 +159,9 @@ func (s *Service) Resolve(ctx context.Context, label string) (*sandbox.PortMappi
 	var m sandbox.PortMapping
 	err := s.DB.GetContext(ctx, &m, `
         SELECT a.tenant_id,s.id AS sandbox_id,a.port,$1::text AS subdomain
-        FROM sandbox_apps a
-        JOIN sandbox_instances origin ON origin.id=a.sandbox_id AND origin.workspace_incarnation=a.incarnation
-             AND COALESCE(NULLIF(origin.instance_id,''),origin.tenant_id)=a.tenant_id
-        LEFT JOIN sandbox_app_targets t ON t.release_id=a.active_release AND t.wanted AND t.ready_until>now()
-        JOIN sandbox_instances s ON s.id=COALESCE(t.sandbox_id,a.sandbox_id)
+        `+publicTargets+`
         WHERE (a.label=$1 OR (a.custom_domain=$1 AND a.verified_until>now()))
-          AND `+httpOrigin+`
-          AND ($2::text='' OR a.tenant_id=$2) AND a.published AND origin.desired_state='running'
-          AND COALESCE(origin.config->>'network_mode','') IN ('','allow','whitelist')
-          AND a.tenant_id=`+owner+` AND `+live+`
-          AND ((a.active_release IS NULL AND a.run_id=s.workspace_run_id)
-            OR (t.incarnation=s.workspace_incarnation AND t.run_id=s.workspace_run_id AND `+eligibleTarget+`))
+          AND ($2::text='' OR a.tenant_id=$2) AND `+publicTargetReady+`
         ORDER BY random() LIMIT 1`, label, s.CanaryTenant)
 	if err != nil {
 		return nil, err

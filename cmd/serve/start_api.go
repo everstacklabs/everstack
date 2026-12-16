@@ -812,6 +812,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		// empty policy table in the tenant DB. A nil policy DB fails closed.
 		retentionStore = retentionsettings.NewStore(retentionPolicyDB, initRes.Primary.RW, managedGateway)
 		retention.SetResolver(retentionStore.Resolve, retentionStore.AnyEnabled)
+		go sandboxapps.RunPreviewRetention(ctx, initRes.Primary.RW, retentionStore.Resolve)
 		logger.InstallRetentionLogging()
 	}
 	if router != nil {
@@ -1906,6 +1907,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			Namespace: getEnvOrDefault("EVS_BROWSER_POOL_NAMESPACE", ""),
 			Image:     getEnvOrDefault("EVS_BROWSER_POOL_IMAGE", ""),
 		}
+		if enabled, _ := envBoolValue("EVS_SANDBOX_APP_PREVIEWS_ENABLED"); enabled {
+			poolCfg.PreviewNamespace = os.Getenv("EVS_SANDBOX_APP_PREVIEW_NAMESPACE")
+			poolCfg.PreviewSeccompProfile = os.Getenv("EVS_SANDBOX_APP_PREVIEW_SECCOMP_PROFILE")
+		}
 		if v, err := strconv.Atoi(os.Getenv("EVS_BROWSER_POOL_MAX_PODS")); err == nil && v > 0 {
 			poolCfg.MaxPodsTotal = v
 		}
@@ -2565,6 +2570,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					Cipher:       credentialCipher,
 					DB:           agentsDB, Dialer: sandboxMgr.PortDialer(), Runtime: sandboxMgr, GitHub: sandboxMgr, History: sandboxMgr,
 					Domain: previewurl.Config{BaseDomain: gatewayCfg.BaseDomain, TLSEnabled: true, ListenPort: publicPort},
+				}
+				if browserPool.PreviewsEnabled() && appService.Dialer != nil {
+					appService.Previews = browserPool
 				}
 				if managedGateway {
 					appService.AllowVariables = canManageAppVariables

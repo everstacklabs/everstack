@@ -33,7 +33,30 @@ describe('hosting map', () => {
     expect(map.sites).toEqual(sites)
     expect(map.databases).toHaveLength(3)
     expect(map.apps[0].host).toBe('web.example.test')
-    expect(map.apps[0].previewImage).toBeUndefined()
+    expect(map.apps[0].preview).toBeUndefined()
+  })
+
+  it('keeps only a ready picture for the current public release, even during a later build', () => {
+    const current = {
+      ...live, active_release: 'live-1',
+      preview: { release_id: 'live-1', ready: true, icon: true, url: 'https://private.test' },
+    }
+    const card = (change: Partial<AppStatus>, state = 'started', labels?: Record<string, string>) =>
+      buildMap([{ sandbox: box('a', state, labels), app: appSnapshot({ ...current, ...change }) }], [], []).apps[0]
+    const expected = { releaseId: 'live-1', ready: true, icon: true }
+    expect(card({}).preview).toEqual(expected)
+    expect(card({ pending_release: 'next' }).preview).toEqual(expected)
+    expect(JSON.stringify(appSnapshot(current))).not.toContain('private.test')
+    expect(card({ active_release: 'next' }).preview).toBeUndefined()
+    expect(card({ active_release: undefined }).preview).toBeUndefined()
+    expect(card({ preview: { ...current.preview, ready: false } }).preview).toBeUndefined()
+    expect(card({ published: false }).preview).toBeUndefined()
+    expect(card({ healthy: false }).preview).toBeUndefined()
+    // Even a worker without a machine label must ignore a stale preview.
+    expect(card({ worker: true }).preview).toBeUndefined()
+    expect(card({ worker: true })).toEqual(card({ worker: true, preview: undefined }))
+    expect(card({}, 'running', { kind: 'worker' }).preview).toBeUndefined()
+    expect(card({}, 'stopped').preview).toBeUndefined()
   })
 
   it('drops stale app data and reports a failed refresh even for a labelled worker', () => {

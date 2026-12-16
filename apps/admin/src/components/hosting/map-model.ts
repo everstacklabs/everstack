@@ -11,9 +11,15 @@ import { customDomain, releaseSummary } from './release-summary'
 export function appSnapshot(app: AppStatus) {
   const latest = app.history?.[0]
   if (!app.published && !app.active_release && !app.pending_release && !app.status && !latest) return null
+  const active = app.active_release
+  const preview = app.preview
   // Keep launch commands, variables and raw failure details out of the map cache.
   return {
     published: app.published === true,
+    preview: app.published === true && app.healthy === true && !app.worker && app.status === 'live' &&
+      typeof active === 'string' && active && preview?.release_id === active
+      ? { releaseId: active, ready: preview.ready === true, icon: preview.icon === true }
+      : undefined,
     healthy: app.healthy,
     host: app.published ? publicAddress(app.url)?.host : undefined,
     release: releaseSummary(app),
@@ -52,7 +58,7 @@ export type AppNode = {
   worker: boolean
   framework?: string
   status: string
-  previewImage?: string
+  preview?: NonNullable<AppSnapshot>['preview']
   release?: ReturnType<typeof releaseSummary>
   domain?: string
   verified?: boolean
@@ -88,6 +94,8 @@ export function buildMap(
     cards.push({
       id, name: sandboxTitle(sandbox), worker, status, attention,
       framework: labels?.framework,
+      preview: !worker && (status === 'Live' || status === 'Building') && app?.preview?.ready
+        ? app.preview : undefined,
       host: worker ? undefined : app?.host,
       release: app?.release, domain: app?.domain, verified: app?.verified,
       databases: databases.filter((db) => db.linked_apps.includes(id)),
