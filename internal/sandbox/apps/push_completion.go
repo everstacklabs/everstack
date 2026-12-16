@@ -135,6 +135,16 @@ func (s *Service) finishPush(parent context.Context, j job, reason pushReason) e
 	if err = tx.Commit(); err != nil {
 		return err
 	}
+	if !retry {
+		result := "failed"
+		switch reason {
+		case pushSuperseded, pushApprovalRevoked, pushDisabled, pushDeleted:
+			result = "canceled"
+		}
+		event := j.releaseEvent()
+		event.Placement = e.Placement
+		s.observeFinished(ctx, event, result)
+	}
 	if protected {
 		s.reapUnits(ctx, j.Label, j.Key)
 	}

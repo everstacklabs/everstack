@@ -760,7 +760,7 @@ it('opens just one palette with New project, skips unavailable choices on Enter 
   fireEvent.click(screen.getByRole('button', { name: 'New project' }))
   const panel = await screen.findByRole('dialog', { name: 'New project' })
   const search = within(panel).getByRole('textbox')
-  for (const title of ['Docker image', 'Kubernetes or compose import', 'Template', 'File storage', 'Website', 'Agent', 'Function']) {
+  for (const title of ['Docker image', 'Docker Compose import', 'Template', 'File storage', 'Website', 'Agent', 'Function']) {
     fireEvent.change(search, { target: { value: title } })
     const choice = within(panel).getByText(title).closest('button')!
     expect(choice.disabled).toBe(true)

@@ -32,12 +32,12 @@ func (s *Store) WriteAutomation(ctx context.Context, db *sqlx.DB, tenant string,
 	}
 	switch {
 	case target.SandboxID != "":
-		err = s.checkTargetsTx(ctx, tx.Tx, tenant, false, `SELECT m.id FROM (
+		err = s.checkTargetsTx(ctx, tx.Tx, tenant, MachineWrite, `SELECT m.id FROM (
  SELECT $2::text AS sandbox_id,$3::text AS session_id`+jobTargets, target.SandboxID, target.SessionID)
 	case target.Webhook:
-		err = s.checkTargetsTx(ctx, tx.Tx, tenant, true, webhookTargets, target.ID)
+		err = s.checkTargetsTx(ctx, tx.Tx, tenant, MachineDestroy, webhookTargets, target.ID)
 	default:
-		err = s.checkTargetsTx(ctx, tx.Tx, tenant, target.Remove, cronTargets, target.ID)
+		err = s.checkTargetsTx(ctx, tx.Tx, tenant, writeOp(target.Remove), cronTargets, target.ID)
 	}
 	if errors.Is(err, ErrForbidden) {
 		return ErrForbidden

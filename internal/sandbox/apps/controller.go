@@ -21,9 +21,6 @@ func (s *Service) process(parent context.Context, j job) {
 		s.processPush(parent, j)
 		return
 	}
-	if j.Config.Worker && !s.Projects.EnabledFor(j.Tenant) {
-		return
-	}
 	ctx, cancel := context.WithTimeout(parent, 6*time.Minute)
 	defer cancel()
 	detail := ""
@@ -35,15 +32,24 @@ func (s *Service) process(parent context.Context, j job) {
 			logError("finish", err)
 		}
 	}()
+	if j.Config.Worker && strings.HasPrefix(j.Label, workerPrefix) && !s.Projects.EnabledFor(j.Tenant) {
+		return
+	}
 	if err := s.Runtime.RequireSandboxBilling(j.Tenant); err != nil {
 		detail = "Compute is paused or unavailable."
 		return
 	}
 	// Recheck the persisted spec before adopting, recovering or starting a
 	// unit. A worker cannot inherit an HTTP origin or a replica assignment.
+	if len(j.Config.Machines) == 0 || j.Config.Machines[0].ID != j.ID || j.Config.Machines[0].Incarnation == "" ||
+		j.Config.Minimum < 1 || j.Config.Minimum > len(j.Config.Machines) || strings.TrimSpace(j.Config.Start) == "" ||
+		(!j.Config.Worker && (j.Config.RPM < 1 || !validPushPort(j.Config.Port))) {
+		detail = "Invalid release settings."
+		return
+	}
 	if j.Config.Worker != strings.HasPrefix(j.Label, workerPrefix) ||
 		(j.Config.Worker && (j.Config.Port != 0 || j.Config.Health != "" || len(j.Config.Machines) != 1 ||
-			j.Config.Machines[0].ID != j.ID || j.Config.Minimum != 1 || j.Config.RPM != 0 || len(j.Config.Pool) != 0)) {
+			j.Config.Minimum != 1 || j.Config.RPM != 0 || len(j.Config.Pool) != 0)) {
 		detail = "Invalid deployment type or worker settings."
 		return
 	}
@@ -191,8 +197,7 @@ func (s *Service) launch(ctx context.Context, j *job, id string) (failure string
 			command = append([]string{"systemd-cat", "--identifier=" + tag}, command...)
 		}
 		err := s.followReleaseOutput(ctx, *j, id, "build", "SYSLOG_IDENTIFIER="+tag, func() error {
-			_, err := s.guest(ctx, id, 3*time.Minute, command...)
-			return err
+			return s.buildGuest(ctx, *j, id, command)
 		})
 		if err != nil {
 			j.push.reason = commandReason(err, pushBuildFailed)
@@ -399,23 +404,34 @@ func (s *Service) target(ctx context.Context, j job, m machine, run string, want
 
 // Stop only units created by this controller, after the routing transaction
 // commits. Never select processes by port or run cleanup on a reused ID.
-func (s *Service) stopRetired(ctx context.Context, j job, old string, raw []byte) {
-	var cfg spec
+func (s *Service) stopRetired(parent context.Context, j job, old string, raw []byte) {
+	// Cleanup must not depend on recognizing all the old build settings.
+	var cfg struct {
+		Machines        []machine
+		Worker          bool            `json:"worker"`
+		VariableVersion string          `json:"variable_version"`
+		BuildSettings   json.RawMessage `json:"build_settings"`
+	}
 	if json.Unmarshal(raw, &cfg) != nil {
 		return
 	}
-	if cfg.needsEnvironmentFile() {
-		cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+	cleanup := context.WithoutCancel(parent)
+	unit := spec{Worker: cfg.Worker, VariableVersion: cfg.VariableVersion, BuildSettings: cfg.BuildSettings}
+	if unit.needsEnvironmentFile() {
+		ctx, stop := context.WithTimeout(cleanup, 20*time.Second)
 		defer stop()
-		s.reapUnits(cleanup, j.Label, old)
+		s.reapUnits(ctx, j.Label, old)
 		return
 	}
+	// A slow stop on one machine cannot exhaust the next ownership check.
 	for _, m := range cfg.Machines {
 		var owned bool
-		if err := s.DB.GetContext(ctx, &owned, `SELECT EXISTS(SELECT 1 FROM sandbox_instances s WHERE s.id=$1 AND s.workspace_incarnation=$2
-        AND `+owner+`=$3 AND `+live+`)`, m.ID, m.Incarnation, j.Tenant); err != nil || !owned {
-			continue
+		ctx, cancel := context.WithTimeout(cleanup, 3*time.Second)
+		err := s.DB.GetContext(ctx, &owned, `SELECT EXISTS(SELECT 1 FROM sandbox_instances s WHERE s.id=$1 AND s.workspace_incarnation=$2
+        AND `+owner+`=$3 AND `+live+`)`, m.ID, m.Incarnation, j.Tenant)
+		cancel()
+		if err == nil && owned {
+			s.stopUnit(cleanup, m.ID, old)
 		}
-		s.stopUnit(ctx, m.ID, old)
 	}
 }

@@ -8,53 +8,31 @@ import (
 	"slices"
 
 	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
+	"github.com/everstacklabs/everstack/internal/hosting/authority"
 	"github.com/jmoiron/sqlx"
 )
 
-type Verdict uint8
+type Verdict = authority.Verdict
+type Approval = authority.Approval
 
 const (
-	Retry Verdict = iota
-	Revoke
-	Permit
+	Retry  = authority.Retry
+	Revoke = authority.Revoke
+	Permit = authority.Permit
 )
 
-// Approval identifies a platform membership. The saved role is audit data.
-type Approval struct {
-	Instance, Organization, User, Membership string
+func pushNeed() authority.Need {
+	return authority.Need{Roles: []string{"owner", "admin"}, Permission: "sandboxes.write"}
 }
 
 func verdict(a Approval, d entryaccess.Decision) Verdict {
-	if !d.Known || d.Unavailable || (d.Mode != entryaccess.Enforce && d.Mode != entryaccess.Shadow) ||
-		a.Instance == "" || a.Organization == "" || a.User == "" || !entryaccess.HumanPrincipal(a.User) ||
-		d.InstanceID != a.Instance || d.OrgID != a.Organization || d.PlatformUserID != a.User || d.UserID != a.User {
-		return Retry
-	}
-	if (d.Role != "owner" && d.Role != "admin") || !d.Perms.Has("sandboxes.write") {
-		return Revoke
-	}
-	if d.MembershipID == "" {
-		return Retry
-	}
-	if a.Membership != "" && d.MembershipID != a.Membership {
-		return Revoke
-	}
-	return Permit
-}
-
-func read(ctx context.Context, db *sqlx.DB, a Approval) (entryaccess.Decision, Verdict) {
-	if db == nil || ctx.Err() != nil || a.User == "" || a.Organization == "" || a.Instance == "" {
-		return entryaccess.Decision{}, Retry
-	}
-	d := entryaccess.DecideMembership(ctx, db, a.User, entryaccess.Target{OrganizationID: a.Organization, InstanceID: a.Instance})
-	return d, verdict(a, d)
+	return pushNeed().Verdict(a, d)
 }
 
 // Check returns the two fields recorded at approval and the current verdict.
 // It grants no access to any machine, secret, database or deployment.
 func Check(ctx context.Context, db *sqlx.DB, a Approval) (membership, role string, result Verdict) {
-	d, v := read(ctx, db, a)
-	return d.MembershipID, d.Role, v
+	return authority.Decide(ctx, db, a, pushNeed())
 }
 
 type Phase uint8
@@ -81,7 +59,7 @@ type Release struct {
 type PushAuthority struct {
 	approval Approval
 	release  Release
-	decision entryaccess.Decision
+	decision Verdict
 	done     <-chan struct{}
 }
 
@@ -91,17 +69,17 @@ func ForRelease(ctx context.Context, db *sqlx.DB, a Approval, r Release) (*PushA
 		r.Phase < Admission || r.Phase > Promotion || r.Port < 1024 || r.Port > 65535 || r.Port == 8080 {
 		return nil, Retry
 	}
-	d, v := read(ctx, db, a)
+	_, _, v := Check(ctx, db, a)
 	if v != Permit {
 		return nil, v
 	}
 	r.Machines = maps.Clone(r.Machines)
 	r.Services = slices.Clone(r.Services)
-	return &PushAuthority{a, r, d, ctx.Done()}, Permit
+	return &PushAuthority{a, r, v, ctx.Done()}, Permit
 }
 
 func (p *PushAuthority) valid(tenant string) bool {
-	if p == nil || p.done == nil || p.approval.Instance != tenant || verdict(p.approval, p.decision) != Permit {
+	if p == nil || p.done == nil || p.approval.Instance != tenant || p.decision != Permit {
 		return false
 	}
 	select {

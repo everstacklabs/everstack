@@ -66,7 +66,7 @@ func (s *Service) lockPushPhase(ctx context.Context, tx *sqlx.Tx, m pushMarker, 
 	if !s.PushEnabled(m.Tenant) {
 		return w, pushDisabled
 	}
-	if len(cfg.Machines) == 0 || cfg.Worker || cfg.Machines[0] != (machine{m.Origin, m.Incarnation}) {
+	if len(cfg.Machines) == 0 || cfg.Worker || cfg.Machines[0] != (machine{ID: m.Origin, Incarnation: m.Incarnation}) {
 		return w, pushRunMissing
 	}
 	machines := make(map[string]string, len(cfg.Machines))
@@ -130,7 +130,7 @@ func (s *Service) lockPushPhase(ctx context.Context, tx *sqlx.Tx, m pushMarker, 
 	if !r.matchesSettings(a) || !r.matchesSource(a, src) || run.Active != a.Active {
 		return w, pushDrift
 	}
-	if phase != pushauth.Admission && (cfg.Port != r.nextPort(a.Port) || cfg.VariableVersion != a.Config.VariableVersion ||
+	if phase != pushauth.Admission && (!cfg.flatSettings() || cfg.Port != r.nextPort(a.Port) || cfg.VariableVersion != a.Config.VariableVersion ||
 		cfg.Linked != a.Config.Linked || cfg.InstallationID != src.Installation ||
 		pushDigest(cfg, true, a.Version, a.Services) != r.Digest) {
 		return w, pushDrift
@@ -331,7 +331,7 @@ func (s *Service) admitPush(ctx context.Context, db pushSession, src pushSource,
 	q := releaseSubmission{tenant: m.Tenant, origin: m.Origin, incarnation: m.Incarnation, boot: w.boot, key: key, actor: "github_push", push: &m, linked: a.Config.Linked,
 		deployment: &Deployment{Port: port, Label: m.Label, Revision: a.Revision, HealthPath: a.Config.Health, Published: true, KeepRunning: true},
 		request:    Request{Source: &source, expectedActive: a.Active, CreatedBy: "github_push", Variables: patch}}
-	if err = s.queueRelease(ctx, tx, q, w.proof); err != nil {
+	if err = s.queueRelease(ctx, tx, &q, w.proof); err != nil {
 		return err
 	}
 	res, err := tx.ExecContext(ctx, `UPDATE hosting_push_runs SET state='in_flight',release_id=$3,reason=''
@@ -346,7 +346,11 @@ func (s *Service) admitPush(ctx context.Context, db pushSession, src pushSource,
 	if err = e.append(ctx, tx); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	s.observeQueued(ctx, q.event)
+	return nil
 }
 
 // An unadmitted failure has no release row. Preserve a single retry budget

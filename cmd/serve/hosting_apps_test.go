@@ -6,8 +6,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	"github.com/everstacklabs/everstack/internal/lib/pgscratch"
 	"github.com/everstacklabs/everstack/internal/sandbox/apps"
+	"github.com/jmoiron/sqlx"
 	"github.com/stretchr/testify/require"
 )
 
@@ -69,6 +71,28 @@ func (h *hostingHTTP) prepare(t *testing.T, op appWrite) string {
 		return strings.Replace(op.body, "current", values.Version, 1)
 	}
 	return op.body
+}
+
+type hostingMinimumOverride int
+
+func (m hostingMinimumOverride) MinimumOverride(context.Context, *sqlx.Tx, string, string) (int, bool, error) {
+	return int(m), m > 0, nil
+}
+
+func TestHostingReleaseConflicts(t *testing.T) {
+	h := hostingFixture(t)
+	h.place(t, "one", h.create(t, "one"))
+	ctx := hostingCallers[0].context(t.Context(), "one")
+	h.apps.ReleaseGuards.Add("test", func(context.Context, *sqlx.Tx, apps.ReleaseCheck) error {
+		return fmt.Errorf("DO_NOT_RETURN: %w", &projects.Conflict{Code: "review_required", Message: "Review the settings."})
+	})
+	const body = `{"public":true,"port":3000,"keep_running":true,"source":{"start":"run"}}`
+	require.JSONEq(t, `{"code":"review_required","error":"Review the settings."}`, h.call(t, ctx, "POST", hostingApp, body, 409))
+	h.apps.ScaleOverrides = hostingMinimumOverride(2)
+	require.Contains(t, h.call(t, ctx, "POST", hostingApp, body, 409), `"code":"scale_overridden"`)
+	var count int
+	require.NoError(t, h.store.DB.Get(&count, "SELECT count(*) FROM sandbox_app_releases"))
+	require.Zero(t, count)
 }
 
 func TestHostingProductionWrites(t *testing.T) {

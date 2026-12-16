@@ -21,6 +21,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/enterprise"
 	"github.com/everstacklabs/everstack/internal/functions/toolloop"
 	ghpkg "github.com/everstacklabs/everstack/internal/github"
+	"github.com/everstacklabs/everstack/internal/hosting/capabilities"
 	"github.com/everstacklabs/everstack/internal/inferenceusage"
 	"github.com/everstacklabs/everstack/internal/interop"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
@@ -94,6 +95,7 @@ type Server struct {
 	externalRuns             *interop.RunService
 	interopStore             *interop.Store // Interop control plane (saved A2A remotes, etc.; may be nil)
 
+	HostingCapabilities    capabilities.Registry
 	sandboxApps            *apps.Service
 	portExposureBaseDomain string               // Base domain for sandbox port URLs (e.g., "sandbox.run")
 	portExposureTLSEnabled bool                 // Whether port exposure proxy uses TLS

@@ -54,6 +54,12 @@ func TestRawAgentsHandlersAreWiredThroughAnAuthWrapper(t *testing.T) {
 		}
 	}
 
+	// Hosting binds one wrapper per route. TestHostingRouteBindings verifies
+	// the choice of wrapper for every entry, including sandbox apps and push deployments.
+	if !strings.Contains(string(src), "bindHosting(agentsServer, rawTenantVerified, rawSandboxOwned)") {
+		t.Fatal("Hosting routes must use the verified tenant and sandbox ownership wrappers")
+	}
+
 	// The routes that were open until 2026-11-11 must stay wrapped.
 	for _, name := range []string{
 		"sandboxCommandHandler", "sandboxExecuteCodeHandler", "sandboxUploadFileHandler",
@@ -62,15 +68,15 @@ func TestRawAgentsHandlersAreWiredThroughAnAuthWrapper(t *testing.T) {
 		"sandboxRestoreHandler", "sandboxRecoverHandler", "sandboxStartVerbHandler",
 		"sandboxStopVerbHandler", "sandboxArchiveVerbHandler", "sandboxDeleteVerbHandler",
 		"sandboxFSListHandler", "sandboxFSUploadHandler", "sandboxFSDownloadHandler",
-		"sandboxFSMkdirHandler", "sandboxFSDeleteHandler", "sandboxFSMoveHandler", "pushDeployHandler",
-		"sandboxFSPermissionsHandler", "sandboxAppHandler", "sandboxProcessSessionsHandler", "sandboxProcessSessionHandler",
+		"sandboxFSMkdirHandler", "sandboxFSDeleteHandler", "sandboxFSMoveHandler",
+		"sandboxFSPermissionsHandler", "sandboxProcessSessionsHandler", "sandboxProcessSessionHandler",
 		"sandboxProcessExecHandler", "sandboxProcessCommandHandler", "sandboxProcessLogsHandler",
 	} {
 		if !regexp.MustCompile(`(?m)^\s*` + name + ` = rawSandboxOwned\(`).Match(src) {
 			t.Errorf("%s must be wired through rawSandboxOwned", name)
 		}
 	}
-	for _, name := range []string{"snapshotCreateHandler", "lcWebhookCreateHandler", "otlpUpsertHandler", "imageBuildHandler", "sandboxLifecycleEventsHandler", "appServicesHandler", "hostingProjectsHandler"} {
+	for _, name := range []string{"snapshotCreateHandler", "lcWebhookCreateHandler", "otlpUpsertHandler", "imageBuildHandler", "sandboxLifecycleEventsHandler", "appServicesHandler"} {
 		if !regexp.MustCompile(`(?m)^\s*` + name + ` = rawTenantVerified\(`).Match(src) {
 			t.Errorf("%s must be wired through rawTenantVerified", name)
 		}

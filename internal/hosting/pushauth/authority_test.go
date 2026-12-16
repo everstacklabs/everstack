@@ -12,7 +12,7 @@ import (
 )
 
 func TestDecisionTable(t *testing.T) {
-	a := Approval{"instance", "org", "user", "membership"}
+	a := Approval{Instance: "instance", Organization: "org", User: "user", Membership: "membership"}
 	valid := entryaccess.Decision{InstanceID: a.Instance, OrgID: a.Organization, PlatformUserID: a.User, UserID: a.User,
 		Role: "owner", MembershipID: a.Membership, Mode: entryaccess.Enforce, Known: true, Perms: access.Set{"sandboxes.write": {}}}
 	for _, tc := range []struct {

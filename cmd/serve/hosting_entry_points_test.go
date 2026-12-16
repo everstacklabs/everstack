@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	agents "github.com/everstacklabs/everstack/internal/api/grpc/agents/v1"
 	"github.com/stretchr/testify/require"
 )
 
@@ -151,7 +152,7 @@ func TestOtherMachineEntryPoints(t *testing.T) {
 							require.NotEmpty(t, a, "unreadable verb in %s.%s", path, f.Name)
 							require.NotEmpty(t, b, "unreadable route in %s.%s", path, f.Name)
 							routes = append(routes, a+" "+b+" manual")
-						case "registerRaw", "register", "Handle", "HandleFunc", "Path", "PathPrefix", "registerOptionalRoute":
+						case "registerRaw", "register", "Handle", "HandleFunc", "Path", "PathPrefix", "registerOptionalRoute", "registerOptional":
 							if a == "" {
 								forwarded = append(forwarded, fmt.Sprintf("%s %s %s(%s)", filepath.Base(path), f.Name, routeExpr(v.Fun), routeExpr(v.Args[0])))
 								return true
@@ -167,7 +168,7 @@ func TestOtherMachineEntryPoints(t *testing.T) {
 							case "registerRaw":
 								require.NotEmpty(t, b, "unreadable permission for %s", a)
 								routes = append(routes, method[v]+" "+a+" "+b)
-							case "register", "registerOptionalRoute":
+							case "register", "registerOptionalRoute", "registerOptional":
 								require.GreaterOrEqual(t, len(v.Args), 3, "review %s", a)
 								routes = append(routes, b+" "+a+" "+routeLiteral(v.Args[2]))
 							default:
@@ -202,6 +203,11 @@ func TestOtherMachineEntryPoints(t *testing.T) {
 			}
 		}
 	}
+	// Hosting's dynamic forwarding site below is fed only by this table.
+	// Pin the complete runtime inventory, including per-method permissions.
+	for _, route := range agents.NewHostingRoutes().Freeze() {
+		routes = append(routes, route.Method+" "+route.Template+" "+route.Permission)
+	}
 	// Count each forwarding site, including non-HTTP calls named Handle.
 	// A new computed path, even with the same expression, changes this set.
 	require.ElementsMatch(t, []string{
@@ -226,7 +232,10 @@ func TestOtherMachineEntryPoints(t *testing.T) {
 		"api.go RegisterHandlerPrefixes subRouter.PathPrefix(\"\")",
 		"api.go MountGRPCGatewayPrefixes a.RegisterHandlerPrefixes(prefixes)",
 		"start_api.go startAPI router.Handle(template)",
-		"start_api.go startAPI registerRaw(pattern)",
+		"start_api.go startAPI router.Handle(pattern)",
+		"start_api.go startAPI registerOptional(pattern)",
+		"hosting_projects.go registerHostingRoutes route.Handle(server)",
+		"hosting_projects.go registerHostingRoutes register(route.Template)",
 		"start_api.go registerMachineRoutes registerRaw(path)",
 		"start_api.go startAPI router.Handle(path)",
 		"start_api.go startAPI router.Handle(rt.Path)",

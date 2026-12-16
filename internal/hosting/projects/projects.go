@@ -25,6 +25,8 @@ type Store struct {
 	Domain          previewurl.Config
 	LiveControlPort func(tenant, id string, port int) (bool, error)
 	PushEnabled     func(tenant string) bool
+	Guards          Guards
+	Membership      []MembershipHook
 }
 
 var (
@@ -278,9 +280,10 @@ func (s *Store) Delete(ctx context.Context, tenant, id string, in Removal) error
 		return ErrNotFound
 	}
 	_, err := s.edit(ctx, tenant, id, in.Revision, func(tx *sqlx.Tx, _ *Project) error {
-		if err := in.confirm(ctx, tx, tenant, id, ""); err != nil {
+		if err := s.checkRemoval(ctx, tx, in, RemovalCheck{Tenant: tenant, Project: id, WholeProject: true}); err != nil {
 			return err
 		}
+		s.MembershipTx(ctx, tx, MembershipChange{Kind: MembershipProjectDeleted, Tenant: tenant, Project: id})
 		_, err := tx.ExecContext(ctx, `DELETE FROM hosting_projects WHERE tenant_id=$1 AND id=$2`, tenant, id)
 		return err
 	})

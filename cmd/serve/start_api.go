@@ -1151,12 +1151,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 		openAIAgentsHandler.ServeHTTP(w, r)
 	})
-	var sandboxAppHandler http.Handler
-	var pushDeployHandler http.Handler
 	pushInstances := pushInstancesFromEnv(projectInstances)
 	var pushApps *sandboxapps.Service
 	var appServicesHandler http.Handler
-	var hostingProjectsHandler http.Handler
 	// Snapshot handlers (POR-75: named sandbox snapshots)
 	var snapshotListHandler, snapshotCreateHandler, snapshotGetHandler, snapshotDeleteHandler http.Handler
 	// Lifecycle webhook handlers (POR-78: customer-facing outgoing webhooks)
@@ -1165,11 +1162,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Image build endpoint (POR-86)
 	router.HandleFunc("/api/access/me", myAccess()).Methods(http.MethodGet)
 	registerRaw := func(template, permission string, h http.HandlerFunc) *mux.Route {
-		instances := projectInstances
-		if template == "/v1/hosting/apps/{sandbox_id}/push-deploy" {
-			instances = pushInstances
-		}
-		return router.Handle(template, withRawInstancePermission(retentionPolicyDB, template, permission, h, instances))
+		return router.Handle(template, withRawInstancePermission(retentionPolicyDB, template, permission, h, projectInstances))
 	}
 	registerRaw("/v1/images/build", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
 		if h := imageBuildHandler; h != nil {
@@ -1256,16 +1249,20 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 	}).Methods("POST")
 
-	registerOptionalRoute := func(pattern, method, permission string, h *http.Handler) {
-		registerRaw(pattern, permission, func(w http.ResponseWriter, r *http.Request) {
+	registerOptional := func(pattern, method, permission string, h *http.Handler, instances projects.Instances) {
+		next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if handler := *h; handler != nil {
 				handler.ServeHTTP(w, r)
 			} else {
 				sandboxNotReady.ServeHTTP(w, r)
 			}
-		}).Methods(method)
+		})
+		router.Handle(pattern, withRawInstancePermission(retentionPolicyDB, pattern, permission, next, instances)).Methods(method)
 	}
-	registerHostingRoutes(registerOptionalRoute, &hostingProjectsHandler, &sandboxAppHandler, &pushDeployHandler)
+	bindHosting := registerHostingRoutes(agents.NewHostingRoutes(), hostingRouteInstances(projectInstances, pushInstances), registerOptional)
+	registerOptionalRoute := func(pattern, method, permission string, h *http.Handler) {
+		registerOptional(pattern, method, permission, h, projectInstances)
+	}
 	registerDatabaseRoutes(registerOptionalRoute, &appServicesHandler)
 	registerSnapshotRoutes(registerOptionalRoute, &snapshotListHandler, &snapshotCreateHandler, &snapshotGetHandler, &snapshotDeleteHandler)
 
@@ -2438,8 +2435,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 		bindMachines(agentsServer, rawSandboxOwned)
 		sandboxLifecycleEventsHandler = rawTenantVerified(agentsServer.HandleSandboxEvents)
-		sandboxAppHandler = rawSandboxOwned(agentsServer.HandleSandboxApp)
-		pushDeployHandler = rawSandboxOwned(agentsServer.HandlePushDeploy)
+		bindHosting(agentsServer, rawTenantVerified, rawSandboxOwned)
 		appServicesHandler = rawTenantVerified(agentsServer.HandleAppServices)
 		imageBuildHandler = rawTenantVerified(agentsServer.HandleBuildImage)
 		otlpGetHandler = rawTenantVerified(agentsServer.HandleGetOTLPConfig)
