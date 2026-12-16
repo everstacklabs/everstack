@@ -104,7 +104,7 @@ async function request(path: string, signal: AbortSignal, method = 'GET', body?:
     ...(body && { headers: { ...options.headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
   })
   const data: unknown = response.status === 204 ? null : await response.json().catch(() => null)
-  signal.throwIfAborted()
+  options.signal.throwIfAborted()
   if (!response.ok) {
     const action = method === 'DELETE' ? 'remove' : path.endsWith('/placements') ? 'place' : undefined
     throw problem(response.status, data, action)

@@ -74,7 +74,8 @@ it('uses server ids and revisions, sends the name alone and keeps all writes sco
   await deleteProject(updated, signal)
   expect(request.mock.calls.map(([url, init]) => {
     expect(init).toMatchObject({
-      headers: { 'x-org-id': 'active', 'Content-Type': 'application/json' }, signal, credentials: 'include', cache: 'no-store',
+      headers: { 'x-org-id': 'active', 'Content-Type': 'application/json' },
+      signal: expect.any(AbortSignal), credentials: 'include', cache: 'no-store',
     })
     return [init.method, url.split('/v1/hosting/')[1], JSON.parse(init.body)]
   })).toEqual([
@@ -84,6 +85,21 @@ it('uses server ids and revisions, sends the name alone and keeps all writes sco
     ['DELETE', 'projects/one/environments/prod/placements/cmp', { revision: 6 }],
     ['DELETE', 'projects/one', { revision: 7 }],
   ])
+})
+
+it('does not accept a late successful write after a timeout', async () => {
+  const deadline = new AbortController()
+  const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal)
+  try {
+    respond(Response.json(project))
+    const pending = createProject('Shop', signal)
+    deadline.abort(new DOMException('Timed out', 'TimeoutError'))
+    await expect(pending).rejects.toMatchObject({ name: 'TimeoutError' })
+    expect(request.mock.calls[0][1].signal.aborted).toBe(true)
+    expect(signal.aborted).toBe(false)
+  } finally {
+    timeout.mockRestore()
+  }
 })
 
 it.each([

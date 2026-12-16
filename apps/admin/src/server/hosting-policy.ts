@@ -13,14 +13,17 @@ export function allows(policy: HostingPolicy | undefined, kind: 'machine' | 'dat
 
 const unreadable = () => new Error('Couldn’t check production access.')
 
-export function hostingRequest(signal: AbortSignal) {
+export function hostingRequest(scope: AbortSignal) {
+  const signal = AbortSignal.any([scope, AbortSignal.timeout(15_000)])
   return { signal, credentials: 'include', headers: activeOrgHeaders(), cache: 'no-store', redirect: 'error' } as const
 }
 
 export async function projectCapabilities(signal: AbortSignal) {
-  const response = await fetch(getApiBaseUrl() + '/v1/hosting/capabilities', hostingRequest(signal))
+  const options = hostingRequest(signal)
+  const response = await fetch(getApiBaseUrl() + '/v1/hosting/capabilities', options)
   // Gateways predating projects have no production placements.
   const caps = response.status === 404 ? { enabled: false } : response.ok ? await response.json().catch(() => null) : null
+  options.signal.throwIfAborted()
   if (typeof caps?.enabled !== 'boolean') throw unreadable()
   const enabled = caps.enabled === true
   const write = enabled && caps.can_write === true
