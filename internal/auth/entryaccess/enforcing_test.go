@@ -434,8 +434,9 @@ func TestEnforcingListAppliesWhicheverPoolTheSiteUses(t *testing.T) {
 
 // Every process that decides entry on a platform pool must keep the
 // enforcing list, or an enforcing organization there depends on its own
-// first read again. This pins the three places that start the watcher, and
-// requires it next to every WithAuthorizationDB (the gateway's own wiring).
+// first read again. This pins the gateway and SSH proxy and requires the
+// watcher next to every WithAuthorizationDB. The hosted services process
+// checks its own startup in services/cmd.
 // It is a text check: it does not prove the call is reached, only that
 // removing it does not go unnoticed.
 func TestEveryEntryProcessWatchesTheEnforcingList(t *testing.T) {
@@ -444,6 +445,15 @@ func TestEveryEntryProcessWatchesTheEnforcingList(t *testing.T) {
 		t.Fatal(err)
 	}
 	const call = "entryaccess.WatchEnforcingOrganizations("
+	for _, rel := range []string{"cmd/serve/start_api.go", "cmd/serve/ssh_proxy.go"} {
+		body, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatalf("%s: %v", rel, err)
+		}
+		if !bytes.Contains(body, []byte(call)) {
+			t.Errorf("%s no longer starts the enforcing list watcher", rel)
+		}
+	}
 	skipDirs := map[string]bool{".git": true, "node_modules": true, "dist": true, ".artifacts": true, ".turbo": true, ".worktrees": true, "vendor": true}
 	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {

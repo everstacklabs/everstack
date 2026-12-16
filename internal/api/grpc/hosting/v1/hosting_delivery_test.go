@@ -155,7 +155,7 @@ func TestPGHostingPresignedDelivery(t *testing.T) {
 // The Worker imports the very same JSON. Catch drift in field names, object
 // keys and moderation state even when Go and TypeScript both still compile.
 func TestSitesWorkerManifestContract(t *testing.T) {
-	b, err := os.ReadFile("../../../../../infra/cloudflare/publish-worker/test/gateway-manifest.json")
+	b, err := os.ReadFile("testdata/gateway-manifest.json")
 	if err != nil {
 		t.Fatal(err)
 	}
