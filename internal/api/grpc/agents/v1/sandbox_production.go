@@ -1,0 +1,200 @@
+package v1
+
+import (
+	"context"
+	"errors"
+	"net/http"
+
+	"connectrpc.com/connect"
+	"github.com/everstacklabs/everstack/internal/hosting/projects"
+	"github.com/everstacklabs/everstack/internal/lib/httpcors"
+	"github.com/everstacklabs/everstack/internal/sandbox"
+	pb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
+)
+
+func (s *Server) productionProjects() *projects.Store {
+	if s.sandboxApps == nil {
+		return nil
+	}
+	return s.sandboxApps.Projects
+}
+
+func productionError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, projects.ErrForbidden) {
+		return connect.NewError(connect.CodePermissionDenied, projects.ErrForbidden)
+	}
+	return connect.NewError(connect.CodeUnavailable, errors.New("production access check unavailable"))
+}
+
+func productionHTTPContext(r *http.Request) context.Context {
+	ctx := r.Context()
+	// Shell and browser WebSockets use GET, but accept input. Apply the
+	// same cookie-origin rule as POST without changing the handshake.
+	if r.Method == http.MethodGet {
+		upgrade := *r
+		upgrade.Method = http.MethodPost
+		r = &upgrade
+	}
+	if status, _ := hostingOrigins.CookieWriteRejection(r, httpcors.WriteGuardOptions{}); status != 0 {
+		return projects.DenyProductionWrite(ctx)
+	}
+	return ctx
+}
+
+func productionHTTPDenied(w http.ResponseWriter, err error) bool {
+	if err == nil {
+		return false
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeHostingError(w, err)
+	return true
+}
+
+type machineAction uint8
+
+const (
+	noMachineWrite machineAction = iota
+	changeMachine
+	destroyMachine
+)
+
+// All three RPC transports enter the same ownership check. Only external
+// requests use this gate. The lifecycle controller and the agent runtime
+// call the manager directly and never rely on a missing decision for trust.
+func machineRPC(msg any) machineAction {
+	switch m := msg.(type) {
+	case *pb.TerminateSandboxRequest, *pb.DestroySandboxRequest, *pb.RecreateSandboxRequest,
+		*pb.CancelSessionRequest, *pb.CompleteSessionRequest, *pb.DeleteSandboxCheckpointRequest,
+		*pb.DeleteSSHKeyRequest, *pb.RevokeSandboxSSHAccessRequest, *pb.RevokeSandboxSSHTokenRequest,
+		*pb.DeleteCronRequest, *pb.DeleteWebhookRequest, *pb.UpdateAgentRequest, *pb.DeleteAgentRequest, *pb.DeleteTrooperRequest:
+		return destroyMachine
+	case *pb.StopSandboxRequest, *pb.ReviveSandboxRequest, *pb.UpdateSandboxAutoIntervalsRequest,
+		*pb.ResizeSandboxRequest, *pb.ExposePortRequest, *pb.UnexposePortRequest,
+		*pb.ForkSandboxRequest, *pb.CaptureSandboxCheckpointRequest, *pb.RestoreSandboxCheckpointRequest,
+		*pb.UpdateSandboxBackupPolicyRequest, *pb.GlobalReplaceRequest, *pb.SandboxLSPRequest,
+		*pb.AddSSHKeyRequest, *pb.GrantSandboxSSHAccessRequest, *pb.CreateSandboxSSHTokenRequest,
+		*pb.CreateCronRequest, *pb.UpdateCronRequest, *pb.CreateWebhookRequest,
+		*pb.StartSandboxCodingTaskRequest, *pb.ControlSandboxCodingTaskRequest,
+		*pb.ProvisionAgentRequest, *pb.SleepAgentRequest, *pb.WakeAgentRequest,
+		*pb.ProvisionTrooperRequest, *pb.SleepTrooperRequest, *pb.WakeTrooperRequest:
+		return changeMachine
+	case *pb.ComputerUseRequest:
+		switch m.GetOp() {
+		case "desktop/status", "displays", "screenshot":
+			return noMachineWrite
+		}
+		return changeMachine
+	}
+	return noMachineWrite
+}
+
+// id is the canonical owned ID, never a name from the request. Requests
+// without a sandbox_id can address a machine through a different resource.
+func (s *Server) checkMachineRPC(ctx context.Context, msg any, tenant, id string) error {
+	store := s.productionProjects()
+	if store == nil {
+		return nil
+	}
+	action := machineRPC(msg)
+	if action == noMachineWrite {
+		return nil
+	}
+	if tenant == "" {
+		scope, err := s.resolveSandboxTenantInstanceScope(ctx, "")
+		if err != nil {
+			return err
+		}
+		tenant = scope.SandboxTenantID()
+	}
+	destroy := action == destroyMachine
+	var err error
+	switch m := msg.(type) {
+	case *pb.DestroySandboxRequest, *pb.CancelSessionRequest, *pb.CompleteSessionRequest,
+		*pb.ExposePortRequest, *pb.UnexposePortRequest, *pb.CreateCronRequest, *pb.CreateWebhookRequest:
+		session := msg.(interface{ GetSessionId() string }).GetSessionId()
+		ids := []string{id}
+		// Leave a foreign session to the handler's existing ownership
+		// check, exactly as for an absent session.
+		if inst, ok := s.sandboxMgr.GetInstance(session); ok && inst != nil {
+			if (sandbox.TenantInstanceScope{TenantID: tenant}).MatchesInstance(inst) {
+				ids = append(ids, inst.ID)
+			} else if inst.Config.TenantID == tenant {
+				return connect.NewError(connect.CodeNotFound, errors.New("sandbox not found"))
+			}
+		}
+		err = store.CheckSession(ctx, tenant, session, ids, destroy)
+	case *pb.RestoreSandboxCheckpointRequest:
+		err = store.CheckCheckpoint(ctx, tenant, m.GetCheckpointId(), false)
+	case *pb.DeleteSandboxCheckpointRequest:
+		err = store.CheckCheckpoint(ctx, tenant, m.GetCheckpointId(), true)
+	case *pb.AddSSHKeyRequest:
+		err = store.CheckSSHKey(ctx, tenant, 0, false)
+	case *pb.DeleteSSHKeyRequest:
+		err = store.CheckSSHKey(ctx, tenant, m.GetKeyId(), true)
+	case *pb.UpdateCronRequest:
+		err = store.CheckCron(ctx, tenant, m.GetId(), false)
+	case *pb.DeleteCronRequest:
+		err = store.CheckCron(ctx, tenant, m.GetId(), true)
+	case *pb.DeleteWebhookRequest:
+		err = store.CheckWebhook(ctx, tenant, m.GetId())
+	case *pb.StartSandboxCodingTaskRequest:
+		err = store.CheckCoding(ctx, tenant, m.GetProjectId(), "", m.GetRequestId())
+	case *pb.ControlSandboxCodingTaskRequest:
+		err = store.CheckCoding(ctx, tenant, m.GetProjectId(), m.GetTaskId(), "")
+	case *pb.UpdateAgentRequest, *pb.DeleteAgentRequest, *pb.DeleteTrooperRequest:
+		err = store.CheckAgent(ctx, tenant, msg.(interface{ GetId() string }).GetId(), true)
+	case *pb.ProvisionAgentRequest, *pb.SleepAgentRequest, *pb.WakeAgentRequest:
+		err = store.CheckAgent(ctx, tenant, msg.(interface{ GetAgentId() string }).GetAgentId(), false)
+	case *pb.ProvisionTrooperRequest, *pb.SleepTrooperRequest, *pb.WakeTrooperRequest:
+		err = store.CheckAgent(ctx, tenant, msg.(interface{ GetTrooperId() string }).GetTrooperId(), false)
+	default:
+		if id == "" {
+			return nil
+		} // existing handlers validate missing IDs
+		err = store.CheckMachines(ctx, tenant, []string{id}, destroy)
+	}
+	return productionError(err)
+}
+
+// Cancelling an agent session verifies the agent session's owner. Its ID
+// alone is not proof of ownership of the optional guest with the same key.
+func (s *Server) cleanupSessionMachine(ctx context.Context, session, tenant string) {
+	if s.sandboxMgr == nil {
+		return
+	}
+	if s.productionProjects() != nil {
+		inst, ok := s.sandboxMgr.GetInstance(session)
+		if !ok || !(sandbox.TenantInstanceScope{TenantID: tenant}).MatchesInstance(inst) {
+			return
+		}
+	}
+	_ = s.sandboxMgr.Destroy(ctx, session)
+}
+
+type machineActionKey struct{}
+
+// WithMachinePermission uses the server's route declaration, including
+// write-capable GET upgrades and POST endpoints that delete files.
+func WithMachinePermission(r *http.Request, permission string) *http.Request {
+	var action machineAction
+	switch permission {
+	case "sandboxes.view", "sandboxes.read":
+		return r
+	case "sandboxes.write":
+		action = changeMachine
+	default:
+		action = destroyMachine
+	}
+	return r.WithContext(context.WithValue(r.Context(), machineActionKey{}, action))
+}
+
+func (s *Server) checkHTTPMachine(r *http.Request, tenant, id string) error {
+	action, _ := r.Context().Value(machineActionKey{}).(machineAction)
+	if action == noMachineWrite || s.productionProjects() == nil {
+		return nil
+	}
+	return s.productionProjects().CheckMachines(productionHTTPContext(r), tenant, []string{id}, action == destroyMachine)
+}

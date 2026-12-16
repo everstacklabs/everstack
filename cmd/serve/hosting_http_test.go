@@ -55,7 +55,7 @@ func (c hostingCaller) context(ctx context.Context, tenant string) context.Conte
 		ctx = deviceauth.WithVerifiedLogin(ctx, deviceauth.Login{UserID: "user", InstanceID: tenant, OrganizationID: "org",
 			IssuedAt: time.Now().Add(-time.Minute), ExpiresAt: time.Now().Add(time.Hour)})
 	}
-	perms := access.Set{"sandboxes.read": {}}
+	perms := access.Set{"sandboxes.read": {}, "sandboxes.view": {}}
 	if c.write {
 		perms["sandboxes.write"] = struct{}{}
 	}
@@ -70,8 +70,10 @@ func (c hostingCaller) context(ctx context.Context, tenant string) context.Conte
 
 type hostingHTTP struct {
 	http.Handler
-	store *projects.Store
-	apps  *apps.Service
+	store   *projects.Store
+	apps    *apps.Service
+	server  *agentsv1.Server
+	manager *sandbox.SandboxManager
 }
 
 type hostingTransport struct{ sandbox.ReleaseTransport }
@@ -133,7 +135,7 @@ func hostingFixtureWithTokens(t *testing.T, tokens *deviceauth.TokenManager, pol
 	registerHostingRoutes(register, &project, &app)
 	database := withRawDeviceTokenAuth(agents.RequireVerifiedTenant(http.HandlerFunc(agents.HandleAppServices)), tokens, policy, policy)
 	registerDatabaseRoutes(register, &database)
-	return &hostingHTTP{Handler: router, store: store, apps: svc}
+	return &hostingHTTP{Handler: router, store: store, apps: svc, server: agents, manager: mgr}
 }
 
 func (h *hostingHTTP) call(t *testing.T, ctx context.Context, method, path, body string, want int, headers ...string) string {
