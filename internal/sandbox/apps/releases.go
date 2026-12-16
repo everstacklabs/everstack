@@ -12,6 +12,7 @@ import (
 
 	"github.com/everstacklabs/everstack/internal/github"
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
+	"github.com/everstacklabs/everstack/internal/hosting/pushauth"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
@@ -157,34 +158,63 @@ func (s *Service) validateSource(ctx context.Context, tenant string, d Deploymen
 }
 
 func (s *Service) queue(ctx context.Context, tenant, id, inc, run string, d Deployment, req Request) (Deployment, error) {
-	source := *req.Source
-	cfg := spec{Source: source, Worker: d.Worker, Port: d.Port, Health: d.HealthPath, Machines: []machine{{id, inc}}}
-	publish := &projects.Publish{Pool: source.Pool, Port: d.Port}
+	publish := &projects.Publish{Pool: req.Source.Pool, Port: d.Port}
 	tx, err := s.beginWrite(ctx, tenant, id, publish, false)
 	if err != nil {
 		return Deployment{}, err
 	}
 	defer tx.Rollback()
+	q := releaseSubmission{tenant: tenant, origin: id, incarnation: inc, boot: run, key: uuid.NewString(), actor: publish.ActivityActor, deployment: &d, request: req}
+	if err = s.queueRelease(ctx, tx, q, nil); err != nil {
+		return Deployment{}, err
+	}
+	if err = tx.Commit(); err != nil {
+		return Deployment{}, err
+	}
+	return s.Status(ctx, tenant, id)
+}
+
+type releaseSubmission struct {
+	tenant, origin, incarnation, boot, key, actor string
+	deployment                                    *Deployment
+	request                                       Request
+	push                                          *pushMarker
+	linked                                        bool
+}
+
+// Both paths reserve the same slot, ports, bindings and release history.
+// The caller owns the transaction so admission and the run link commit together.
+func (s *Service) queueRelease(ctx context.Context, tx *sqlx.Tx, q releaseSubmission, proof *pushauth.PushAuthority) error {
+	tenant, id, inc, run, key, d, req := q.tenant, q.origin, q.incarnation, q.boot, q.key, q.deployment, q.request
+	if (q.push != nil) != (proof != nil) {
+		return projects.ErrForbidden
+	}
+	if p := q.push; p != nil && (!proof.Matches(tenant, p.Rule, p.Revision, p.Run, pushauth.Admission) || !sandbox.CanAccessPushMachine(proof, tenant, id, inc)) {
+		return projects.ErrForbidden
+	}
+	source := *req.Source
+	cfg := spec{Source: source, Worker: d.Worker, Port: d.Port, Health: d.HealthPath, Machines: []machine{{id, inc}}, Push: q.push, Linked: q.linked}
+	var err error
 	var backend string
 	if err := tx.GetContext(ctx, &backend, `SELECT s.backend FROM sandbox_instances s WHERE s.id=$1 AND `+owner+`=$2
  AND s.workspace_incarnation=$3 FOR UPDATE OF s`, id, tenant, inc); err != nil {
-		return Deployment{}, err
+		return err
 	}
 	if !sandbox.SupportsGuestGitCheckout(backend) {
-		return Deployment{}, ErrManagedBackend
+		return ErrManagedBackend
 	}
 	// A rejected initial release must not permanently assign the sandbox
 	// a deployment type. Reserve the label in the queue transaction.
-	if err := reserveOrigin(ctx, tx, tenant, id, inc, run, &d); err != nil {
-		return Deployment{}, err
+	if err := reserveOrigin(ctx, tx, tenant, id, inc, run, d); err != nil {
+		return err
 	}
 	seen := map[string]bool{id: true}
 	for _, peer := range source.Pool {
 		if len(peer) > 255 || seen[peer] {
-			return Deployment{}, ErrSpec
+			return ErrSpec
 		}
-		if !s.CanAccessMachine(ctx, tenant, peer) {
-			return Deployment{}, ErrUnavailable
+		if proof == nil && !s.CanAccessMachine(ctx, tenant, peer) {
+			return ErrUnavailable
 		}
 		seen[peer] = true
 		var identity string
@@ -194,14 +224,16 @@ func (s *Service) queue(ctx context.Context, tenant, id, inc, run string, d Depl
    AND NOT EXISTS (SELECT 1 FROM sandbox_apps a WHERE a.sandbox_id=s.id AND (a.published OR a.pending_release IS NOT NULL))
    AND NOT EXISTS (SELECT 1 FROM sandbox_app_targets t JOIN sandbox_apps a ON a.active_release=t.release_id WHERE t.sandbox_id=s.id AND a.label<>$3)`, peer, tenant, d.Label).Scan(&identity, &backend)
 		if err != nil {
-			return Deployment{}, ErrUnavailable
+			return ErrUnavailable
 		}
 		if !sandbox.SupportsGuestGitCheckout(backend) {
-			return Deployment{}, ErrManagedBackend
+			return ErrManagedBackend
+		}
+		if proof != nil && !sandbox.CanAccessPushMachine(proof, tenant, peer, identity) {
+			return ErrUnavailable
 		}
 		cfg.Machines = append(cfg.Machines, machine{peer, identity})
 	}
-	key := uuid.NewString()
 	// Preserve the live release until the candidate passes readiness. A worker
 	// has no listener to collide with. Consumers must tolerate overlap.
 	res, err := tx.ExecContext(ctx, `UPDATE sandbox_apps SET pending_release=$1,next_check=now(),revision=revision+1,updated_at=now()
@@ -210,34 +242,31 @@ func (s *Service) queue(ctx context.Context, tenant, id, inc, run string, d Depl
  AND NOT EXISTS (SELECT 1 FROM sandbox_app_targets t JOIN sandbox_apps other ON other.active_release=t.release_id
  WHERE t.sandbox_id=$6 AND other.label<>$2)`, key, d.Label, tenant, d.Revision, d.Port, id, req.expectedActive, d.Worker)
 	if err != nil {
-		return Deployment{}, err
+		return err
 	}
 	if n, _ := res.RowsAffected(); n != 1 {
-		return Deployment{}, ErrBusy
+		return ErrBusy
 	}
-	if err = s.stageEnvironment(ctx, tx, tenant, d.Label, req.Variables, &cfg, false); err != nil {
-		return Deployment{}, err
+	if err = s.stageReleaseEnvironment(ctx, tx, tenant, d.Label, req.Variables, &cfg, false, proof); err != nil {
+		return err
 	}
 	if cfg.Linked {
 		if err = reserveLinks(ctx, tx, tenant, len(cfg.Machines)); err != nil {
-			return Deployment{}, err
+			return err
 		}
 	}
-	cfg.HostingActor = publish.ActivityActor
+	cfg.HostingActor = q.actor
 	raw, err := json.Marshal(cfg)
 	if err != nil {
-		return Deployment{}, err
+		return err
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO sandbox_app_releases(id,app_label,spec,state,created_by) VALUES($1,$2,$3,'queued',$4)`, key, d.Label, string(raw), req.CreatedBy); err != nil {
-		return Deployment{}, err
+		return err
 	}
 	if err := pruneReleaseHistory(ctx, tx, tenant, id, d.Label); err != nil {
-		return Deployment{}, err
+		return err
 	}
-	if err = tx.Commit(); err != nil {
-		return Deployment{}, err
-	}
-	return s.Status(ctx, tenant, id)
+	return nil
 }
 
 const releaseHistoryLimit = 20

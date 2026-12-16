@@ -178,12 +178,8 @@ func (s *Service) launch(ctx context.Context, j *job, id string) (failure string
 	}
 	// The unit name identifies the release. Never adopt an arbitrary listener
 	// that happens to have come up on the requested port.
-	if !cfg.Worker {
-		if _, err := s.guest(ctx, id, 5*time.Second, "python3", "-c", `import socket,sys
-s=socket.socket()
-s.bind(("0.0.0.0",int(sys.argv[1])))`, strconv.Itoa(cfg.Port)); err != nil {
-			return "Port unavailable. Choose an unused port."
-		}
+	if !cfg.Worker && !s.releasePortFree(ctx, id, cfg.Port) {
+		return "Port unavailable. Choose an unused port."
 	}
 	if err := s.recordPhase(ctx, *j, "readiness"); err != nil {
 		return "Could not record readiness."
@@ -250,6 +246,13 @@ s.bind(("0.0.0.0",int(sys.argv[1])))`, strconv.Itoa(cfg.Port)); err != nil {
 		s.stopUnit(ctx, id, j.Key)
 	}
 	return "Readiness failed. Check the port and health path."
+}
+
+func (s *Service) releasePortFree(ctx context.Context, id string, port int) bool {
+	_, err := s.guest(ctx, id, 5*time.Second, "python3", "-c", `import socket,sys
+s=socket.socket()
+s.bind(("0.0.0.0",int(sys.argv[1])))`, strconv.Itoa(port))
+	return err == nil
 }
 
 func desired(c spec, requests, previous int, canShrink bool) int {

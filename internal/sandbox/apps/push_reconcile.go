@@ -232,6 +232,12 @@ func (s *Service) runPushReconciler(ctx context.Context) {
 				// Never log remote diagnostics, installation identifiers or credentials.
 				logError("push reconciliation", reasonFor(err))
 			}
+			work, cancel = context.WithTimeout(ctx, 20*time.Second)
+			err = s.admitNextPush(work, lead, tenant)
+			cancel()
+			if err != nil && !errors.Is(err, sql.ErrNoRows) && ctx.Err() == nil {
+				logError("push admission", reasonFor(err))
+			}
 		}
 	}
 }
