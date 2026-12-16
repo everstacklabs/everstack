@@ -92,7 +92,7 @@ export function useHostingMap(page: number) {
     access.sites && (sites.isError || (showSites && siteList.isError)) && 'sites',
   ].filter(Boolean)
   return {
-    ...extra, map, access, appsEnabled,
+    ...extra, map, access, appsEnabled, showDatabases, showSites,
     targets: appsEnabled && access.deploy
       ? boxes.filter((box, i) => isSandboxRunning(box) && networkRule(sandboxNetworkMode(box)) !== 'deny' &&
         apps[i]?.isSuccess && !apps[i].data?.building)

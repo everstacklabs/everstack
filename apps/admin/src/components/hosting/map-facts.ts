@@ -1,3 +1,5 @@
+import { sandboxTitle } from '@/components/deployments/sandbox/sandbox-model'
+import type { HostingInfo } from '@/components/layout/shell/hosting-scope'
 import type { AppNode } from './map-model'
 import { PAGE_SIZE } from './inventory'
 import type { useHostingMap } from './use-hosting-map'
@@ -29,5 +31,23 @@ export function domainsFor(apps: AppNode[]) {
   return {
     host, target: pending[0] ?? primary, waiting,
     detail: waiting ? `${waiting}${more} waiting for DNS` : all.size ? `${all.size} in total` : undefined,
+  }
+}
+
+export function hostingInfo(data: Overview): HostingInfo {
+  const { access, map, targets, issues } = data
+  const apps = map.apps.filter((app) => !app.worker)
+  const target = ({ id, name }: AppNode) => ({ id, name })
+  return {
+    name: data.instanceName,
+    databases: data.showDatabases,
+    sites: data.showSites,
+    issues: issues?.count ? issueCount(issues) : undefined,
+    waiting: data.appsPending || partialApps(data) ? undefined : domainsFor(apps).waiting,
+    deployments: apps.map(target),
+    variables: access.deploy ? apps.filter((app) => app.release?.linkable).map(target) : [],
+    jobs: access.deploy ? targets.map((box) => ({ id: box.id, name: sandboxTitle(box) })) : [],
+    domains: access.deploy ? apps.filter((app) => app.host).map((app) =>
+      ({ ...target(app), domain: app.domain || app.host })) : [],
   }
 }

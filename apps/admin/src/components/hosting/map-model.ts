@@ -15,7 +15,7 @@ export function appSnapshot(app: AppStatus) {
   return {
     published: app.published === true,
     healthy: app.healthy,
-    host: publicAddress(app.url)?.host,
+    host: app.published ? publicAddress(app.url)?.host : undefined,
     release: releaseSummary(app),
     domain: customDomain(app.domain),
     verified: app.domain_verified === true,

@@ -3,10 +3,12 @@ import { CloudOff, Lock, TriangleAlert } from 'lucide-react'
 import { Button } from '@everstack/ui/components'
 import { sandboxTitle } from '@/components/deployments/sandbox/sandbox-model'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { usePublishHosting } from '@/components/layout/shell/hosting-scope'
 import { ListError } from '@/components/layout/shell/list-error'
 import { PageSummary } from '@/components/layout/shell/page-summary'
 import { EmptyHosting } from './add-menu'
 import { HostingHeader, InventoryPages } from './hosting-header'
+import { hostingInfo } from './map-facts'
 import { HostingMap } from './hosting-map'
 import { HostingSkeleton } from './hosting-skeleton'
 import { NeedsAttention, SummaryStrip } from './hosting-summary'
@@ -96,6 +98,7 @@ function Resources({ data, actions }: { data: Overview; actions: HostingActions 
 
 export function HostingOverview({ page, onPage }: { page: number; onPage: (page: number) => void }) {
   const data = useHostingMap(page)
+  usePublishHosting(hostingInfo(data))
   const actions = useHostingActions(data)
   const { total } = data
   const pages = total === undefined ? undefined : Math.max(1, Math.ceil(total / PAGE_SIZE))
