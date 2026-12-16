@@ -1367,7 +1367,7 @@ func (g *GrpcServer) ListGitHubBranches(ctx context.Context, req *agentspb.ListG
 // Sandbox Lifecycle GrpcServer wrappers
 
 func (g *GrpcServer) StopSandbox(ctx context.Context, req *agentspb.StopSandboxRequest) (*agentspb.StopSandboxResponse, error) {
-	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+	if err := g.base.checkTransportOwnership(ctx, req); err != nil {
 		return nil, connectToGRPCStatus(err)
 	}
 	cReq := &connect.Request[agentspb.StopSandboxRequest]{Msg: req}

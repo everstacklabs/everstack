@@ -10,6 +10,7 @@ import (
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/sandbox"
+	pb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 	"github.com/everstacklabs/everstack/pkg/tenant"
 )
 
@@ -40,12 +41,21 @@ type sandboxIDCarrier interface {
 func (s *Server) sandboxOwnershipInterceptor() connect.Interceptor {
 	return connect.UnaryInterceptorFunc(func(next connect.UnaryFunc) connect.UnaryFunc {
 		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
-			if err := s.checkSandboxOwnership(ctx, req.Any()); err != nil {
+			if err := s.checkTransportOwnership(ctx, req.Any()); err != nil {
 				return nil, err
 			}
 			return next(ctx, req)
 		}
 	})
+}
+
+// StopSandbox also serves direct calls from the platform MCP provider.
+// With Hosting enabled its service method owns the entire check.
+func (s *Server) checkTransportOwnership(ctx context.Context, msg any) error {
+	if _, stop := msg.(*pb.StopSandboxRequest); stop && s.productionProjects() != nil {
+		return nil
+	}
+	return s.checkSandboxOwnership(ctx, msg)
 }
 
 // checkSandboxOwnership verifies ownership for any request that addresses a

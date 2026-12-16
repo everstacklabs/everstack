@@ -25,8 +25,19 @@ func (s *Server) ExecuteSandboxCommand(ctx context.Context, id, command string, 
 	if s.sandboxMgr == nil {
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("sandbox not found"))
 	}
-	inst, ok := s.resolveOwnedSandbox(ctx, map[string]string{"sandbox_id": id}, tenant)
+	inst, ok := s.lookupOwnedSandbox(ctx, map[string]string{"sandbox_id": id}, tenant)
 	if !ok || inst == nil || inst.Config.TenantID != tenant || !s.sandboxSessionMatchesTenant(inst) {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("sandbox not found"))
+	}
+	if store := s.productionProjects(); store != nil {
+		if !(sandbox.TenantInstanceScope{TenantID: tenant}).MatchesInstance(inst) {
+			return nil, connect.NewError(connect.CodeNotFound, errors.New("sandbox not found"))
+		}
+		if err := store.CheckMachines(ctx, tenant, []string{inst.ID}, false); err != nil {
+			return nil, productionError(err)
+		}
+	}
+	if !s.sandboxMgr.CanAccessMachine(ctx, tenant, inst.ID) {
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("sandbox not found"))
 	}
 	if strings.TrimSpace(command) == "" || timeout <= 0 || timeout > 120*time.Second {
