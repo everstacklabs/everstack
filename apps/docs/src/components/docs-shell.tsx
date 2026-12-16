@@ -13,7 +13,7 @@ import {
 import defaultMdxComponents from "fumadocs-ui/mdx";
 import { BookOpen, Boxes, Code, Rocket, Terminal } from "lucide-react";
 import type { MDXContent } from "mdx/types";
-import { useMemo } from "react";
+import { type ComponentProps, useMemo } from "react";
 import {
   APIContent,
   APIHeader,
@@ -61,6 +61,49 @@ const mdxComponents = {
   ...ProviderIcons,
 };
 
+// Resolve legacy links before TanStack builds the href. A shared URL goes
+// through Cloudflare's _redirects, but client-side navigation bypasses it.
+function pageComponents(page: NonNullable<ReturnType<typeof source.getPage>>) {
+  function resolve(href?: string) {
+    if (!href) return href;
+    if (href.startsWith("./") && page.url.startsWith("/api-reference/")) {
+      // The endpoint paths in older API indexes are relative to the MDX
+      // file, not to the trailing-slash URL served for that file.
+      const file = href.replace(/^(\.\/[\w/-]+)(?=#|$)/, "$1.mdx");
+      const target = source.resolveHref(file, page);
+      return target === file ? href : target;
+    }
+    const path = href.replace(
+      /^\/docs\/getting-started\//,
+      "/getting-started/",
+    );
+    switch (path) {
+      case "/getting-started/mcp":
+      case "/getting-started/sandboxes":
+      case "/getting-started/storage":
+        return `${path}/overview`;
+      case "/sdks/client-libraries/typescript":
+        return "/sdks/typescript";
+      case "/api-reference/sandbox/sandbox":
+        return "/api-reference/sandbox";
+      default:
+        return path;
+    }
+  }
+  return {
+    ...mdxComponents,
+    a: ({ href, ...props }: ComponentProps<"a">) => (
+      <defaultMdxComponents.a href={resolve(href)} {...props} />
+    ),
+    Card: ({
+      href,
+      ...props
+    }: ComponentProps<typeof defaultMdxComponents.Card>) => (
+      <defaultMdxComponents.Card href={resolve(href)} {...props} />
+    ),
+  };
+}
+
 /**
  * Renders one docs page inside the shared layout.
  *
@@ -70,6 +113,7 @@ const mdxComponents = {
  */
 export function DocsShell({ slugs }: { slugs: string[] }) {
   const page = source.getPage(slugs);
+  const components = useMemo(() => page && pageComponents(page), [page]);
   const tree = useMemo(() => addMethodBadges(source.getPageTree()), []);
 
   if (!page) {
@@ -123,7 +167,7 @@ export function DocsShell({ slugs }: { slugs: string[] }) {
           <DocsDescription>{page.data.description as string}</DocsDescription>
         )}
         <DocsBody>
-          <MDX components={mdxComponents} />
+          <MDX components={components} />
         </DocsBody>
       </DocsPage>
     </DocsLayout>

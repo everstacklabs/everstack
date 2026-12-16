@@ -1,2 +1,33 @@
 /getting-started/evaluations/runs  /getting-started/evaluations/running-evals/  301
 /getting-started/evaluations/runs/  /getting-started/evaluations/running-evals/  301
+
+# Old share URLs should land on the documented page, including its preview.
+/api-reference/sandbox/sandbox  /api-reference/sandbox/  301
+/api-reference/sandbox/sandbox/  /api-reference/sandbox/  301
+/api-reference/sandbox/sandbox-lifecycle-webhooks/webhooks  /api-reference/sandbox/webhooks/  301
+/api-reference/sandbox/sandbox-lifecycle-webhooks/webhooks/  /api-reference/sandbox/webhooks/  301
+/docs/getting-started/mcp  /getting-started/mcp/overview/  301
+/docs/getting-started/mcp/  /getting-started/mcp/overview/  301
+/getting-started/sandboxes  /getting-started/sandboxes/overview/  301
+/getting-started/sandboxes/  /getting-started/sandboxes/overview/  301
+/getting-started/storage  /getting-started/storage/overview/  301
+/getting-started/storage/  /getting-started/storage/overview/  301
+/sdks/client-libraries/typescript  /sdks/typescript/  301
+/sdks/client-libraries/typescript/  /sdks/typescript/  301
+
+# Older guides linked to the former /docs prefix.
+/docs/getting-started/*  /getting-started/:splat  301
+
+# Relative API links duplicated the service segment on trailing-slash pages.
+/api-reference/agents/agents/*  /api-reference/agents/:splat  301
+/api-reference/api-keys/api-keys/*  /api-reference/api-keys/:splat  301
+/api-reference/auth/auth/*  /api-reference/auth/:splat  301
+/api-reference/config/config/*  /api-reference/config/:splat  301
+/api-reference/functions/functions/*  /api-reference/functions/:splat  301
+/api-reference/gateway/gateway/*  /api-reference/gateway/:splat  301
+/api-reference/mcp/mcp/*  /api-reference/mcp/:splat  301
+/api-reference/memory/memory/*  /api-reference/memory/:splat  301
+/api-reference/openai-agents/openai-agents/*  /api-reference/openai-agents/:splat  301
+/api-reference/openai-agents-rest/openai-agents-rest/*  /api-reference/openai-agents-rest/:splat  301
+/api-reference/providers/providers/*  /api-reference/providers/:splat  301
+/api-reference/sandbox/sandbox/*  /api-reference/sandbox/:splat  301
