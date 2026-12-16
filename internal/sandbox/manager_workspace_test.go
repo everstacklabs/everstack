@@ -558,6 +558,31 @@ func writeSrc(t *testing.T, data string) string {
 	return p
 }
 
+func TestReviveTimingMeasuresOnlyLocalArchiveFiles(t *testing.T) {
+	archive := writeSrc(t, "saved workspace")
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(archive, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		path string
+		want int64
+	}{
+		{"", 0},
+		{archive, int64(len("saved workspace"))},
+		{link, -1},
+		{t.TempDir(), -1},
+		{filepath.Join(t.TempDir(), "gone"), -1},
+	} {
+		start := time.Now().Add(-time.Second)
+		obs := reviveTiming{started: start}
+		obs.workspace(start, tc.path)
+		if obs.archiveBytes != tc.want || obs.fetch < time.Second {
+			t.Errorf("workspace(%q) measured %d bytes in %s, want %d bytes after at least a second", tc.path, obs.archiveBytes, obs.fetch, tc.want)
+		}
+	}
+}
+
 func TestExecuteReviveRestoresVerifiedWorkspace(t *testing.T) {
 	log := &callLog{}
 	backend := &workspaceFakeBackend{log: log}

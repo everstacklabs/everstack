@@ -360,6 +360,7 @@ finalize:
 // reconciler to converge the row to running (callers exec into the
 // sandbox immediately after), and returns the live instance.
 func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*Instance, error) {
+	timing := reviveTiming{started: time.Now()}
 	if ctx.Value(unlistedAgentWakeKey{}) == true {
 		if inst, ok := m.GetBySandboxID(sandboxID); ok && m.ProductionEnabled(inst.EffectiveTenantID()) {
 			return nil, ErrSessionOwnedElsewhere
@@ -421,6 +422,7 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 	}
 	// Preflight a promised save before reserving a new machine or rotating
 	// its identity. Only an explicitly empty ref permits a fresh workspace.
+	fetchStart := time.Now()
 	snapshotPath := ""
 	if snapshotRef.Valid && snapshotRef.String != "" {
 		path, downloaded, fetchErr := m.fetchWorkspaceRef(ctx, savedConfigForBilling.TenantID, sandboxID, snapshotRef.String)
@@ -433,6 +435,7 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 		}
 		snapshotPath = path
 	}
+	timing.workspace(fetchStart, snapshotPath)
 
 	// Get saved config from DB
 	savedConfig, owner, err := m.instanceConfigAndOwner(ctx, sandboxID)
@@ -564,7 +567,7 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 		`, sandboxID)
 	}
 
-	logger.WithFields("sandbox_id", sandboxID).Info("sandbox_manager: sandbox revived")
+	timing.log(sandboxID, inst.RunnerNode, "sandbox_manager: sandbox revived")
 	return inst, nil
 }
 

@@ -306,7 +306,43 @@ func (m *SandboxManager) ExecuteAssignedRevive(ctx context.Context, sandboxID, s
 	return m.executeRevive(ctx, sandboxID, snapshotRef, archiveRef, runner, allocationID)
 }
 
+// reviveTiming covers one gateway attempt. The runner does not yet report
+// whether the VM was warm or when the guest first answered. Neither can be
+// inferred from the billing timestamp, which follows workspace restoration.
+type reviveTiming struct {
+	started      time.Time
+	archiveBytes int64
+	fetch        time.Duration
+	replayed     bool
+}
+
+func (r *reviveTiming) workspace(start time.Time, path string) {
+	r.fetch = time.Since(start)
+	if path == "" {
+		return
+	}
+	// Observe the verified local archive before its deferred cleanup. Never
+	// log a path or turn a metadata lookup failure into a failed wake.
+	r.archiveBytes = -1
+	if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() {
+		r.archiveBytes = info.Size()
+	}
+}
+
+func (r reviveTiming) log(id, runner, message string) {
+	entry := logger.WithFields("sandbox_id", id, "duration_ms", time.Since(r.started).Milliseconds(),
+		"runner", runner, "receipt_replay", r.replayed)
+	if !r.replayed {
+		entry.WithField("workspace_fetch_ms", r.fetch.Milliseconds())
+		if r.archiveBytes >= 0 {
+			entry.WithField("archive_bytes", r.archiveBytes)
+		}
+	}
+	entry.Info(message)
+}
+
 func (m *SandboxManager) executeRevive(ctx context.Context, sandboxID, snapshotRef, archiveRef, runner, allocationID string) (*Instance, error) {
+	timing := reviveTiming{started: time.Now()}
 	savedConfig, owner, err := m.instanceConfigAndOwner(ctx, sandboxID)
 	if err != nil {
 		if runner != "" {
@@ -318,7 +354,7 @@ func (m *SandboxManager) executeRevive(ctx context.Context, sandboxID, snapshotR
 	if err := m.prepareWakeIdentity(ctx, sandboxID, savedConfig); err != nil {
 		return nil, err
 	}
-	inst, err := m.provisionRevive(ctx, sandboxID, snapshotRef, archiveRef, runner, allocationID, *savedConfig)
+	inst, err := m.provisionRevive(ctx, sandboxID, snapshotRef, archiveRef, runner, allocationID, *savedConfig, &timing)
 	if err != nil {
 		return nil, err
 	}
@@ -358,11 +394,11 @@ func (m *SandboxManager) executeRevive(ctx context.Context, sandboxID, snapshotR
 			WHERE sandbox_id = $1 AND deleted_at IS NULL`, sandboxID)
 	}
 
-	logger.WithFields("sandbox_id", sandboxID).Info("sandbox_executor: revive executed")
+	timing.log(sandboxID, inst.RunnerNode, "sandbox_executor: revive executed")
 	return inst, nil
 }
 
-func (m *SandboxManager) provisionRevive(ctx context.Context, id, snapshotRef, archiveRef, runner, allocationID string, cfg InstanceConfig) (inst *Instance, err error) {
+func (m *SandboxManager) provisionRevive(ctx context.Context, id, snapshotRef, archiveRef, runner, allocationID string, cfg InstanceConfig, timing *reviveTiming) (inst *Instance, err error) {
 	var fleet assignedReviveBackend
 	var probeToken string
 	if runner != "" {
@@ -379,6 +415,7 @@ func (m *SandboxManager) provisionRevive(ctx context.Context, id, snapshotRef, a
 		}
 		if found != nil {
 			if !found.BillingStartedAt.IsZero() {
+				timing.replayed = true
 				return found, nil
 			}
 			// The VM exists. Keep the assignment and quota through preflight
@@ -405,6 +442,7 @@ func (m *SandboxManager) provisionRevive(ctx context.Context, id, snapshotRef, a
 		return nil, err
 	}
 	owner := m.resolveTenantID(ctx, id, cfg.TenantID)
+	fetchStart := time.Now()
 	snapshotPath, downloaded, err := m.materializeWorkspace(ctx, owner, id, snapshotRef, archiveRef)
 	if err != nil {
 		return nil, err
@@ -412,6 +450,7 @@ func (m *SandboxManager) provisionRevive(ctx context.Context, id, snapshotRef, a
 	if downloaded {
 		defer os.Remove(snapshotPath)
 	}
+	timing.workspace(fetchStart, snapshotPath)
 	if fleet != nil {
 		var current bool
 		err := m.db.GetContext(ctx, &current, `SELECT EXISTS (SELECT 1 FROM sandbox_instances WHERE id = $1 AND workspace_run_id = $2 AND revive_runner = $3 AND lifecycle_state = 'reviving')`, id, allocationID, runner)
