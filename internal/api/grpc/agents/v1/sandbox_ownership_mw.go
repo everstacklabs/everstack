@@ -330,12 +330,18 @@ func (s *Server) jobSandboxID(ctx context.Context, sessionID, requested, tenantI
 	if sessionID == "" || tenantID == "" {
 		return "", connect.NewError(connect.CodeInvalidArgument, errors.New("session_id is required"))
 	}
-	var id, owner string
-	err := s.sandboxMgr.DB().QueryRowContext(ctx, `
-        SELECT id, COALESCE(NULLIF(instance_id, ''), tenant_id) FROM sandbox_instances
+	const bySession = ` FROM sandbox_instances
 		WHERE session_id = $1 AND tenant_id = $2
 		ORDER BY (destroyed_at IS NULL) DESC, created_at DESC
-		LIMIT 1`, sessionID, tenantID).Scan(&id, &owner)
+		LIMIT 1`
+	var id, owner string
+	var err error
+	if s.productionProjects() == nil {
+		err = s.sandboxMgr.DB().GetContext(ctx, &id, `SELECT id`+bySession, sessionID, tenantID)
+	} else {
+		const withOwner = `SELECT id, COALESCE(NULLIF(instance_id,''),tenant_id)` + bySession
+		err = s.sandboxMgr.DB().QueryRowContext(ctx, withOwner, sessionID, tenantID).Scan(&id, &owner)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", connect.NewError(connect.CodeFailedPrecondition,
 			errors.New("this session has no sandbox yet; start the sandbox, then add the job"))
