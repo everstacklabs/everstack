@@ -98,7 +98,7 @@ func (s *Server) HandleSandboxShell(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Authenticate: same-origin (admin UI) or SSH key signature (CLI)
-	if err := s.authenticateShellRequest(r, inst.ID, inst.Config.TenantID); err != nil {
+	if err := s.authenticateShellSession(r, inst.ID, inst.Config.TenantID, inst.Config.SessionID); err != nil {
 		writeShellAuthError(w, err)
 		return
 	}
@@ -146,7 +146,7 @@ func (s *Server) HandleSandboxShellByIDOrName(w http.ResponseWriter, r *http.Req
 	}
 
 	// Authenticate: same-origin (admin UI) or SSH key signature (CLI)
-	if err := s.authenticateShellRequest(r, inst.ID, inst.Config.TenantID); err != nil {
+	if err := s.authenticateShellSession(r, inst.ID, inst.Config.TenantID, inst.Config.SessionID); err != nil {
 		writeShellAuthError(w, err)
 		return
 	}
@@ -161,8 +161,7 @@ func (s *Server) HandleSandboxShellByIDOrName(w http.ResponseWriter, r *http.Req
 }
 
 func (s *Server) checkedShellTarget(inst *sandbox.Instance, ok bool) (*sandbox.Instance, bool) {
-	if ok && s.productionProjects() != nil && (!s.sandboxSessionMatchesTenant(inst) ||
-		!(sandbox.TenantInstanceScope{TenantID: inst.Config.TenantID}).MatchesInstance(inst)) {
+	if ok && s.productionProjects() != nil && !(sandbox.TenantInstanceScope{TenantID: inst.Config.TenantID}).MatchesInstance(inst) {
 		return nil, false
 	}
 	return inst, ok

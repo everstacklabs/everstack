@@ -68,7 +68,7 @@ func (s *Server) HandleBrowserStream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Authenticate: same-origin (admin UI) or SSH key signature (CLI)
-	if err := s.authenticateShellRequest(r, inst.ID, inst.Config.TenantID); err != nil {
+	if err := s.authenticateShellSession(r, inst.ID, inst.Config.TenantID, inst.Config.SessionID); err != nil {
 		logger.WithFields("session_id", sessionID, "error", err.Error()).Warn("browser_stream: auth failed")
 		writeShellAuthError(w, err)
 		return
@@ -271,7 +271,7 @@ func (s *Server) HandleBrowserStreamByIDOrName(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	if err := s.authenticateShellRequest(r, inst.ID, inst.Config.TenantID); err != nil {
+	if err := s.authenticateShellSession(r, inst.ID, inst.Config.TenantID, inst.Config.SessionID); err != nil {
 		writeShellAuthError(w, err)
 		return
 	}

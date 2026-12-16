@@ -46,6 +46,10 @@ const (
 // gateway process), so one forged header plus a sandbox id opened an
 // interactive shell inside another tenant's sandbox.
 func (s *Server) authenticateShellRequest(r *http.Request, sandboxID, tenantID string) error {
+	return s.authenticateShellSession(r, sandboxID, tenantID, "")
+}
+
+func (s *Server) authenticateShellSession(r *http.Request, sandboxID, tenantID, sessionID string) error {
 
 	// Path 1: authenticated caller who owns this sandbox. A tenant id in the
 	// context is not proof of a caller on its own (the standalone local-tenant
@@ -53,7 +57,7 @@ func (s *Server) authenticateShellRequest(r *http.Request, sandboxID, tenantID s
 	// before trusting it. Anyone else must prove identity by SSH signature.
 	if callerTenant, err := s.resolveTenantID(r.Context(), ""); contextkeys.HasVerifiedTenantPrincipal(r.Context()) && err == nil && callerTenant != "" {
 		if callerTenant == tenantID {
-			if err := s.checkHTTPMachine(r, tenantID, sandboxID); err != nil {
+			if err := s.checkHTTPMachine(r, tenantID, sandboxID, sessionID); err != nil {
 				return productionError(err)
 			}
 			if !s.sandboxMgr.CanAccessMachine(r.Context(), tenantID, sandboxID) {
@@ -79,7 +83,7 @@ func (s *Server) authenticateShellRequest(r *http.Request, sandboxID, tenantID s
 	if !s.sandboxMgr.CanAccessMachine(r.Context(), tenantID, sandboxID) {
 		return fmt.Errorf("sandbox not found")
 	}
-	if err := s.verifySSHSignature(r, sandboxID, tenantID); err != nil {
+	if err := s.verifySSHSignature(r, sandboxID, tenantID, sessionID); err != nil {
 		return err
 	}
 	if retention.Enabled(contextkeys.WithTenantID(r.Context(), tenantID)) {
@@ -126,7 +130,7 @@ func writeShellAuthenticationRequired(w http.ResponseWriter) {
 //   - alg: key algorithm (e.g. "ssh-ed25519", "ssh-rsa", "ecdsa-sha2-nistp256")
 //
 // The signed message is: "{ts}:{sandboxID}"
-func (s *Server) verifySSHSignature(r *http.Request, sandboxID, tenantID string) error {
+func (s *Server) verifySSHSignature(r *http.Request, sandboxID, tenantID, sessionID string) error {
 	if s.sshKeyStore == nil {
 		return fmt.Errorf("SSH key authentication is not configured; ensure SSH is enabled in server config")
 	}
@@ -203,7 +207,7 @@ func (s *Server) verifySSHSignature(r *http.Request, sandboxID, tenantID string)
 	if err := decision.CheckPermission("ssh_shell_signature", "sandboxes.write"); err != nil {
 		return fmt.Errorf("SSH signature verification failed")
 	}
-	if err := s.checkHTTPMachine(r.WithContext(projects.WithLoginDecision(ctx, decision)), tenantID, sandboxID); err != nil {
+	if err := s.checkHTTPMachine(r.WithContext(projects.WithLoginDecision(ctx, decision)), tenantID, sandboxID, sessionID); err != nil {
 		return productionError(err)
 	}
 

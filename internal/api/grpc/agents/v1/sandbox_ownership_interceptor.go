@@ -70,7 +70,7 @@ func (s *Server) checkSandboxOwnership(ctx context.Context, msg any) error {
 	}
 	carrier, ok := msg.(sandboxIDCarrier)
 	if !ok || carrier.GetSandboxId() == "" {
-		return s.checkMachineRPC(ctx, msg, "", "")
+		return s.checkMachineRPC(ctx, msg, "", "", "")
 	}
 	sandboxID := carrier.GetSandboxId()
 
@@ -87,10 +87,10 @@ func (s *Server) checkSandboxOwnership(ctx context.Context, msg any) error {
 	}
 
 	if inst := s.resolveSandboxByScope(ctx, sandboxID, scope); inst != nil {
-		if guardMachine && (!scope.MatchesInstance(inst) || !s.sandboxSessionMatchesTenant(inst)) {
+		if guardMachine && !scope.MatchesInstance(inst) {
 			return connect.NewError(connect.CodeNotFound, fmt.Errorf("sandbox not found"))
 		}
-		if err := s.checkMachineRPC(ctx, msg, scope.SandboxTenantID(), inst.ID); err != nil {
+		if err := s.checkMachineRPC(ctx, msg, scope.SandboxTenantID(), inst.ID, inst.Config.SessionID); err != nil {
 			return err
 		}
 		if !s.sandboxMgr.CanAccessMachine(ctx, scope.SandboxTenantID(), inst.ID) {
@@ -106,7 +106,7 @@ func (s *Server) checkSandboxOwnership(ctx context.Context, msg any) error {
 	if owned, err := s.ownsHistoricalRecoveryRequest(ctx, scope, msg); err != nil {
 		return recoveryError(err)
 	} else if owned {
-		return s.checkMachineRPC(ctx, msg, scope.SandboxTenantID(), sandboxID)
+		return s.checkMachineRPC(ctx, msg, scope.SandboxTenantID(), sandboxID, "")
 	}
 	if s.sandboxOwnershipEnforce || guardMachine {
 		// Return 404 so the response does not confirm whether a sandbox exists

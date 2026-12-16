@@ -25,6 +25,9 @@ func productionError(err error) error {
 	if err == nil {
 		return nil
 	}
+	if errors.Is(err, projects.ErrNotFound) {
+		return connect.NewError(connect.CodeNotFound, errors.New("sandbox not found"))
+	}
 	if errors.Is(err, projects.ErrForbidden) {
 		return connect.NewError(connect.CodePermissionDenied, projects.ErrForbidden)
 	}
@@ -96,7 +99,7 @@ func machineRPC(msg any) machineAction {
 
 // id is the canonical owned ID, never a name from the request. Requests
 // without a sandbox_id can address a machine through a different resource.
-func (s *Server) checkMachineRPC(ctx context.Context, msg any, tenant, id string) error {
+func (s *Server) checkMachineRPC(ctx context.Context, msg any, tenant, id, sessionID string) error {
 	store := s.productionProjects()
 	if store == nil {
 		return nil
@@ -166,7 +169,7 @@ func (s *Server) checkMachineRPC(ctx context.Context, msg any, tenant, id string
 		if id == "" {
 			return nil
 		} // existing handlers validate missing IDs
-		err = store.CheckMachines(ctx, tenant, []string{id}, destroy)
+		err = s.checkSelectedMachine(ctx, tenant, id, sessionID, destroy)
 	}
 	return productionError(err)
 }
@@ -237,7 +240,29 @@ func WithMachinePermission(r *http.Request, path, permission string) *http.Reque
 	return r.WithContext(context.WithValue(r.Context(), machineActionKey{}, action))
 }
 
-func (s *Server) checkHTTPMachine(r *http.Request, tenant, id string) error {
+// During handover an ID can still refer to the previous machine. Preserve
+// ordinary ID writes, but never let an ambiguous session redirect a write
+// onto or away from a protected machine, even for an owner.
+func (s *Server) checkSelectedMachine(ctx context.Context, tenant, id, session string, destroy bool) error {
+	store := s.productionProjects()
+	if session != "" {
+		if current, ok := s.sandboxMgr.GetInstance(session); ok && current != nil {
+			if !(sandbox.TenantInstanceScope{TenantID: tenant}).MatchesInstance(current) {
+				return projects.ErrNotFound
+			}
+			if current.ID != id {
+				err := store.CheckMachines(projects.DenyProductionWrite(ctx), tenant, []string{id, current.ID}, destroy)
+				if errors.Is(err, projects.ErrForbidden) {
+					return projects.ErrNotFound
+				}
+				return err
+			}
+		}
+	}
+	return store.CheckMachines(ctx, tenant, []string{id}, destroy)
+}
+
+func (s *Server) checkHTTPMachine(r *http.Request, tenant, id, session string) error {
 	action, _ := r.Context().Value(machineActionKey{}).(machineAction)
 	if action == noMachineWrite || s.productionProjects() == nil {
 		return nil
@@ -245,5 +270,5 @@ func (s *Server) checkHTTPMachine(r *http.Request, tenant, id string) error {
 	if action == recoverMachine {
 		return s.productionProjects().CheckRecovery(productionHTTPContext(r), tenant, id)
 	}
-	return s.productionProjects().CheckMachines(productionHTTPContext(r), tenant, []string{id}, action == destroyMachine)
+	return s.checkSelectedMachine(productionHTTPContext(r), tenant, id, session, action == destroyMachine)
 }
