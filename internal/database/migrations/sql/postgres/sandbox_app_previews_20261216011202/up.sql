@@ -38,7 +38,7 @@ CREATE TABLE sandbox_app_preview_leases (
 );
 
 CREATE FUNCTION discard_sandbox_app_previews() RETURNS trigger
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
 BEGIN
     IF TG_TABLE_NAME = 'sandbox_apps' THEN
         DELETE FROM sandbox_app_previews WHERE tenant_id = OLD.tenant_id
