@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useState } from 'react'
-import { useNavigate } from '@tanstack/react-router'
+import { Link, useNavigate } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@everstack/ui/components'
 import { DatabaseLogo, databaseCapacityNote, databaseVariable } from '@/components/deployments/sandbox/deployments/database-controls'
@@ -82,7 +82,7 @@ export function StartConfig({ page, environment, onBusy, onClose }: {
   const { repo, resolving } = usePastedRepository(page.kind === 'configure' ? page.repo : undefined)
   const [snapshot] = useState(environment)
   const model = useMemo(() => snapshot && projectMap(snapshot), [snapshot])
-  const [name, setName] = useState(() => repo?.fullName.split('/').pop() ??
+  const [draftName, setName] = useState(() => repo?.fullName.split('/').pop() ??
     (engine ? (snapshot?.project.slug || 'project') + (engine === 'postgres' ? '-db' : '-cache') : 'dev-box'))
   const [start, setStart] = useState('')
   const [build, setBuild] = useState('')
@@ -96,6 +96,7 @@ export function StartConfig({ page, environment, onBusy, onClose }: {
   const [sizeId, chooseSize] = useState<string>()
   const [progress] = useState(() => newProgress(snapshot))
   const [saved, setSaved] = useState<StartPlan>()
+  const name = saved?.name ?? draftName
   const [status, setStatus] = useState({ message: '', waiting: false })
   const report = (message: string, waiting = false) => setStatus({ message, waiting })
   const [confirmed, setConfirmed] = useState(false)
@@ -139,7 +140,9 @@ export function StartConfig({ page, environment, onBusy, onClose }: {
     : database && !('id' in database) && catalog?.services.some((item) => item.name === database.name) ? 'That database name is already in use.'
     : requiresStore && (repo || connect.length) && !catalog?.can_link ? 'You cannot connect a database here.'
     : supportProblem || parsed.error || startProblem(plan)
-  const disabled = busy || progress.manual || (!saved && (waiting || !!setupProblem))
+  const retryMachine = !!progress.pendingMachine
+  const needsReview = progress.manual && !retryMachine
+  const disabled = busy || needsReview || (!saved && (waiting || !!setupProblem))
   const machineImage = <div className="start-label">
     <span>Machine image</span>
     <Select value={template?.id ?? ''} disabled={busy || !!saved || !profiles?.templates.length}
@@ -153,9 +156,9 @@ export function StartConfig({ page, environment, onBusy, onClose }: {
     </Select>
     <span className="start-meta">Outbound access allowed</span>
   </div>
-  const button = error?.review ? 'Confirm and add' : progress.changed ? 'Reload project' : saved ? 'Continue'
-    : repo ? 'Deploy' : !engine ? 'Create sandbox' : connect.length ? 'Create and connect to ' + connect.length +
-      (connect.length === 1 ? ' app' : ' apps') : 'Create database'
+  const button = retryMachine ? 'Retry same request' : error?.review ? 'Confirm and add'
+    : progress.changed ? 'Reload project' : saved ? 'Continue' : repo ? 'Deploy' : !engine ? 'Create sandbox'
+    : connect.length ? 'Create and connect to ' + connect.length + (connect.length === 1 ? ' app' : ' apps') : 'Create database'
   const invalidate = () => {
     refresh(progress.project?.slug)
     if (progress.store) void client.invalidateQueries({ queryKey: ['app-databases', scope[0], scope[1]] })
@@ -195,7 +198,7 @@ export function StartConfig({ page, environment, onBusy, onClose }: {
 
   return (
     <form className="start-config" onSubmit={(event) => { event.preventDefault(); if (!error?.review) submit() }}>
-      <fieldset className="start-fields" disabled={busy || !!saved} onChange={clear}>
+      <fieldset className="start-fields" disabled={busy || !!saved} onChange={saved ? undefined : clear}>
         {repo && <SourceFields repo={repo} branch={branch} setBranch={setRef} build={build} setBuild={setBuild}
           start={start} setStart={setStart} port={port} setPort={setPort} />}
         {repo && <Variables value={env} onChange={setEnv} map={model} selection={selection} select={select}
@@ -208,7 +211,7 @@ export function StartConfig({ page, environment, onBusy, onClose }: {
         <NameFields name={name} onName={setName} inside={!!snapshot} app={!!repo} />
       </fieldset>
       <div className="start-summary">
-        <fieldset disabled={busy || !!saved} className="min-w-0" onChange={clear}>
+        <fieldset disabled={busy || !!saved} className="min-w-0" onChange={saved ? undefined : clear}>
           <h3>What gets created</h3>
           {!engine && <MachineLine name={name} template={template} sizes={profiles?.sizes || []} size={size} choose={chooseSize} />}
           {database && <div className="start-summary-line">
@@ -233,7 +236,11 @@ export function StartConfig({ page, environment, onBusy, onClose }: {
             {[...progress.releases.values()].map((id) => <p key={id}>Release · {id}</p>)}
           </div>}
           {error?.review ? <ReviewList review={error.review} changed={confirmed} /> :
-            error ? <p role="alert" className="text-danger">{error.message}</p> :
+            error ? <p role="alert" className="text-danger">
+              {error.message}
+              {retryMachine && <> Check <Link to="/hosting" hash="unplaced" target="_blank" rel="noreferrer"
+                className="underline">Not in a project</Link> before retrying.</>}
+            </p> :
             busy || saved || waiting ? <p role="status">{status.message || 'Checking available resources…'}</p> :
             setupProblem && <p className="start-meta">{setupProblem}</p>}
           {!busy && (machines.isError || databases.isError) && !saved &&
@@ -241,7 +248,7 @@ export function StartConfig({ page, environment, onBusy, onClose }: {
               if (machines.isError) void machines.refetch()
               if (databases.isError) void databases.refetch()
             }}>Check again</button>}
-          {progress.manual && !busy ? <button type="button" className="hosting-control" onClick={onClose}>Close and check resources</button> :
+          {needsReview && !busy ? <button type="button" className="hosting-control" onClick={onClose}>Close and check resources</button> :
             <button type="button" className="hosting-control start-primary" disabled={disabled} onClick={submit}>{busy ? 'Working…' : button}</button>}
           {busy && status.waiting && <>
             <button type="button" className="start-quiet" onClick={() => {

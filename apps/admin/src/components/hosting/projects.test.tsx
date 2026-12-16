@@ -15,7 +15,7 @@ import { ProductionPage } from './project-overview'
 
 const session = vi.hoisted(() => ({
   org: 'org', user: 'person', base: 'https://gateway.example.test', navigate: vi.fn(), hint: undefined as ProjectHint | undefined,
-  leaving: false,
+  leaving: false, hash: '',
 }))
 vi.mock('@/lib/api-url', () => ({ getApiBaseUrl: () => session.base }))
 vi.mock('@/hooks/auth/use-auth', () => ({
@@ -27,7 +27,7 @@ vi.mock('@tanstack/react-router', async (load) => ({
   useRouterState: ({ select }: { select: (state: unknown) => unknown }) => select({
     isLoading: session.leaving,
     resolvedLocation: { state: { hostingProject: session.hint } },
-    location: { state: { hostingProject: session.leaving ? undefined : session.hint } },
+    location: { hash: session.hash, state: { hostingProject: session.leaving ? undefined : session.hint } },
   }),
   useNavigate: () => session.navigate,
   Link: ({ children, to, params, state, hash, ...rest }: {
@@ -79,7 +79,7 @@ function setup(node: ReactNode, options: {
   capabilities?: () => Response; environment?: Environment; responses?: Array<Response | Promise<Response>>
   inventory?: typeof inventory; projects?: Project[]
   permissions?: string[]
-  route?: (path: string, init: RequestInit) => Response | undefined
+  route?: (path: string, init: RequestInit) => Response | Promise<Response> | undefined
   release?: () => Response | Promise<Response>
 } = {}) {
   const calls: { path: string; signal: AbortSignal }[] = []
@@ -124,6 +124,7 @@ beforeEach(() => {
   setActiveOrgId(session.org)
   session.hint = undefined
   session.leaving = false
+  session.hash = ''
   vi.spyOn(Route, 'useSearch').mockReturnValue({})
   vi.spyOn(Route, 'useNavigate').mockReturnValue(session.navigate)
   vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
@@ -813,14 +814,7 @@ function sandboxCatalog(url: string) {
   if (url.endsWith('GetSandboxInstance')) return json({ instance: { id: 'created', status: 'SANDBOX_STATUS_RUNNING' } })
 }
 
-it.each(['home', 'project'])('keeps a sandbox create mounted through a failed capabilities refresh on %s', async (where) => {
-  let finish!: (response: Response) => void
-  const pending = new Promise<Response>((resolve) => { finish = resolve })
-  let online = true
-  const { client, calls, bodies } = setup(where === 'home' ? <Landing /> : <ProductionPage slug={project.slug} />, {
-    capabilities: () => online ? json(caps) : json({}, 503), route: sandboxCatalog,
-    responses: [...(where === 'home' ? [json(project)] : []), pending, json({ component_id: 'sandbox', kind: 'sandbox', revision: 2 })],
-  })
+async function addSandbox(where: 'home' | 'project' = 'project') {
   if (where === 'home') fireEvent.click(await screen.findByRole('button', { name: 'New project' }))
   else {
     await screen.findByRole('heading', { name: 'Shop' })
@@ -829,6 +823,87 @@ it.each(['home', 'project'])('keeps a sandbox create mounted through a failed ca
   fireEvent.click(within(await screen.findByRole('dialog')).getByText('Sandbox'))
   await waitFor(() => expect((button('Create sandbox') as HTMLButtonElement).disabled).toBe(false))
   click('Create sandbox')
+}
+
+it('freezes the form after a sandbox timeout and retries the same request before placing it once', async () => {
+  const timeout = new AbortController()
+  const realTimeout = AbortSignal.timeout.bind(AbortSignal)
+  vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) =>
+    ms === 30_000 && !timeout.signal.aborted ? timeout.signal : realTimeout(ms))
+  let fail!: (reason: unknown) => void
+  const pending = new Promise<Response>((_, reject) => { fail = reject })
+  const { calls, bodies } = setup(<ProductionPage slug={project.slug} />, {
+    route: sandboxCatalog, responses: [pending, json({ id: 'created' }), json({ component_id: 'sandbox', kind: 'sandbox', revision: 2 })],
+  })
+  await addSandbox()
+  await screen.findByText('Starting the sandbox…')
+  const { signal } = calls.find(({ path }) => path.endsWith('/CreateSandbox'))!
+  signal.addEventListener('abort', () => fail(signal.reason), { once: true })
+  await act(async () => timeout.abort(new DOMException('Timed out', 'TimeoutError')))
+  expect(signal.aborted).toBe(true)
+  const field = screen.getByRole('textbox', { name: 'Service name' }) as HTMLInputElement
+  expect(field.matches(':disabled')).toBe(true)
+  expect(screen.getByRole('combobox', { name: 'Machine image' }).matches(':disabled')).toBe(true)
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).toContain('A sandbox may already exist')
+  const check = within(alert).getByRole('link', { name: 'Not in a project' })
+  expect(check.getAttribute('href')).toBe('/hosting#unplaced')
+  expect(check.getAttribute('target')).toBe('_blank')
+  fireEvent.change(field, { target: { value: 'edited' } })
+  expect(field.value).toBe('dev-box')
+  click('Retry same request')
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(bodies.map(({ path }) => path.split('/').pop())).toEqual(['CreateSandbox', 'CreateSandbox', 'placements'])
+  expect(bodies[0].body).toMatchObject({ name: 'dev-box', requestId: expect.any(String) })
+  expect(bodies[1].body).toEqual(bodies[0].body)
+  expect(bodies[2].body).toMatchObject({ name: 'dev-box', sandbox_id: 'created' })
+})
+
+it('lets the user edit after a definite sandbox rejection without displaying gateway input', async () => {
+  const { bodies } = setup(<ProductionPage slug={project.slug} />, {
+    route: sandboxCatalog, responses: [json({ message: 'private-input' }, 400)],
+  })
+  await addSandbox()
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).toContain('The sandbox request was rejected')
+  expect(alert.textContent).not.toContain('private-input')
+  const field = screen.getByRole('textbox', { name: 'Service name' }) as HTMLInputElement
+  expect(field.matches(':disabled')).toBe(false)
+  fireEvent.change(field, { target: { value: 'corrected' } })
+  expect(field.value).toBe('corrected')
+  expect(button('Create sandbox').matches(':disabled')).toBe(false)
+  expect(bodies).toHaveLength(1)
+})
+
+it('scrolls to the unplaced inventory from a sandbox recovery link after it loads', async () => {
+  session.hash = 'unplaced'
+  const scroll = vi.fn()
+  const original = HTMLElement.prototype.scrollIntoView
+  HTMLElement.prototype.scrollIntoView = scroll
+  try {
+    let finish!: (response: Response) => void
+    const pending = new Promise<Response>((resolve) => { finish = resolve })
+    setup(<Landing />, { route: (url) => url === '/v1/hosting/projects' ? pending : undefined })
+    const section = await screen.findByRole('region', { name: 'Not in a project' })
+    expect(section.id).toBe('unplaced')
+    await within(section).findByText('Cache')
+    expect(scroll).not.toHaveBeenCalled()
+    await act(async () => finish(json({ projects: [project] })))
+    await waitFor(() => expect(scroll.mock.contexts).toContain(section))
+  } finally {
+    HTMLElement.prototype.scrollIntoView = original
+  }
+})
+
+it.each(['home', 'project'] as const)('keeps a sandbox create mounted through a failed capabilities refresh on %s', async (where) => {
+  let finish!: (response: Response) => void
+  const pending = new Promise<Response>((resolve) => { finish = resolve })
+  let online = true
+  const { client, calls, bodies } = setup(where === 'home' ? <Landing /> : <ProductionPage slug={project.slug} />, {
+    capabilities: () => online ? json(caps) : json({}, 503), route: sandboxCatalog,
+    responses: [...(where === 'home' ? [json(project)] : []), pending, json({ component_id: 'sandbox', kind: 'sandbox', revision: 2 })],
+  })
+  await addSandbox(where)
   const message = await screen.findByText('Starting the sandbox…')
   const request = calls.find(({ path }) => path.endsWith('/CreateSandbox'))!
   online = false

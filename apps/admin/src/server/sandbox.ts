@@ -325,6 +325,12 @@ export function snakeToCamel<T>(obj: unknown): T {
 
 export { connectRPC as sandboxRPC }
 
+export class SandboxRPCError extends Error {
+  constructor(readonly status: number, text: string) {
+    super(`RPC error ${status}: ${text}`)
+  }
+}
+
 async function connectRPC<TReq, TResp>(
   method: string,
   body: TReq,
@@ -341,7 +347,7 @@ async function connectRPC<TReq, TResp>(
   })
   if (!res.ok) {
     const text = await res.text()
-    throw new Error(`RPC error ${res.status}: ${text}`)
+    throw new SandboxRPCError(res.status, text)
   }
   return res.json()
 }

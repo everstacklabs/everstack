@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link } from '@tanstack/react-router'
+import { Link, useRouterState } from '@tanstack/react-router'
 import { useQueries } from '@tanstack/react-query'
 import { Check, ChevronDown, Folder, LayoutGrid, List, Plus, Search, Star } from 'lucide-react'
 import { ui } from '@everstack/ui'
@@ -165,6 +165,7 @@ export function ProjectList({ caps, page, onPage }: {
   caps: ProjectCapabilities; page: number; onPage: (page: number) => void
 }) {
   const list = useProjects()
+  const showUnplaced = useRouterState({ select: (state) => state.location.hash === 'unplaced' })
   const key = useHostingKey()
   const [grid, setGrid] = useState(true)
   const [term, setTerm] = useState('')
@@ -243,7 +244,8 @@ export function ProjectList({ caps, page, onPage }: {
                 : <p role="status" className="py-6 text-brand-main-300">No matching projects.</p>}
             </>
           )}
-        <Unplaced start={caps.place ? palette.open : undefined} move={projects.length > 0} marks={marks} />
+        <Unplaced start={caps.place ? palette.open : undefined} move={projects.length > 0} marks={marks}
+          scrollTo={showUnplaced && !list.isPending} />
       </div>
       {palette.dialog}
     </>

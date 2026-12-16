@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronUp } from 'lucide-react'
 import { phaseLabel } from '@/components/deployments/sandbox/sandbox-model'
 import type { Resource } from '@/server/hosting-projects'
@@ -51,9 +51,15 @@ function LooseRow({ copies, start, move, marks }: {
   )
 }
 
-export function Unplaced({ start, move, marks }: { start?: Start; move: boolean; marks?: MachineMarks }) {
+export function Unplaced({ start, move, marks, scrollTo }: {
+  start?: Start; move: boolean; marks?: MachineMarks; scrollTo: boolean
+}) {
   const query = useUnplaced()
   const [show, setShow] = useState(false)
+  const section = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (scrollTo && query.isSuccess) section.current?.scrollIntoView?.({ block: 'start' })
+  }, [scrollTo, query.isSuccess])
   if (query.isError) return <Retry onRetry={query.refetch}>Couldn’t load resources outside projects.</Retry>
   const resources = query.data?.resources ?? []
   const active = resources.filter((item) => !archived(item))
@@ -69,7 +75,7 @@ export function Unplaced({ start, move, marks }: { start?: Start; move: boolean;
   )
   const Icon = show ? ChevronUp : ChevronDown
   return (
-    <section className="mt-[34px]" aria-label="Not in a project">
+    <section id="unplaced" ref={section} className="mt-[34px]" aria-label="Not in a project">
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
         <h2 className="text-sm font-medium text-brand-main-50">Not in a project</h2>
         <span className="start-meta">{query.isPending ? 'Loading resources…' :

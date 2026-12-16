@@ -134,6 +134,27 @@ it('omits installation, variable and database fields for a public URL with no va
   } })
 })
 
+it.each([408, 409, 503, 200])('keeps a sandbox request frozen after an uncertain HTTP %i result', async (status) => {
+  const replies = [response({ message: 'untrusted' }, status), response({}, 403)]
+  const { writes } = gateway((path) => path === rpc + 'CreateSandbox' ? replies.shift() : undefined)
+  const progress = newProgress()
+  const plan = { name: 'Shop', machine, connect: [] }
+  await expect(run(plan, progress)).rejects.toThrow(/sandbox may already exist/)
+  expect(progress.manual).toBe(true)
+  expect(progress.machine).toBeUndefined()
+  await expect(run({ ...plan, name: 'Edited', machine: { ...machine, name: 'Edited' } }, progress)).rejects.toThrow()
+  expect(writes).toHaveLength(2)
+  // A rejected retry does not prove the original request failed.
+  await expect(run(plan, progress)).rejects.toThrow()
+  expect(progress.manual).toBe(true)
+  await run(plan, progress)
+  expect(progress.manual).toBe(false)
+  expect(progress.machine).toBe('new-box')
+  expect(writes.map(({ path }) => path)).toEqual([projects, rpc + 'CreateSandbox', rpc + 'CreateSandbox', rpc + 'CreateSandbox', placements])
+  expect(writes[2]).toEqual(writes[1])
+  expect(writes[3]).toEqual(writes[1])
+})
+
 it('resumes a placement after the exact 409 consent without recreating the machine or forwarding consent to a store', async () => {
   let pending = true
   const fingerprint = 'f'.repeat(64)

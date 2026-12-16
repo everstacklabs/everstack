@@ -8,7 +8,7 @@ import {
   createProject, placeResource, ProjectError, readProduction,
   type Environment, type Project, type Resource,
 } from '@/server/hosting-projects'
-import { createSandbox, getSandboxInstance, type CreateSandboxParams } from '@/server/sandbox'
+import { createSandbox, getSandboxInstance, SandboxRPCError, type CreateSandboxParams } from '@/server/sandbox'
 import {
   sandboxApp, sandboxAppCapabilities, SandboxAppError, sandboxAppVariables, type AppCapabilities, type AppVariableInput, type ReleaseAction,
 } from '@/server/sandbox-app'
@@ -34,6 +34,7 @@ export function newProgress(environment?: Environment) {
     taken: new Set(environment?.components.map((item) => item.slug)),
     requestId: crypto.randomUUID(),
     machine: undefined as string | undefined,
+    pendingMachine: undefined as CreateSandboxParams | undefined,
     store: undefined as string | undefined,
     placed: new Set<string>(),
     releases: new Map<string, string>(),
@@ -162,7 +163,10 @@ export async function startResources(
   }
 
   check()
-  if (progress.manual || progress.changed) throw new ProjectError('Check the project before continuing.')
+  const retry = progress.pendingMachine
+  if (progress.changed || (progress.manual && (!retry || !machine || retry.name !== name))) {
+    throw new ProjectError('Check the project before continuing.')
+  }
   if (database && !progress.store) {
     report('Checking database access…')
     const catalog = await listDatabases(timed())
@@ -192,9 +196,27 @@ export async function startResources(
   if (machine) {
     if (!progress.machine) {
       report('Starting the sandbox…')
-      const created = await createSandbox({ ...machine, requestId: progress.requestId }, timed())
-      if (!validId(created.id)) throw new ProjectError('Couldn’t identify the new sandbox.')
+      const attempt = timed()
+      // The gateway fingerprints the entire request. Only this exact payload
+      // can recover a sandbox after a lost acknowledgement.
+      progress.pendingMachine = retry ?? { ...machine, requestId: progress.requestId }
+      progress.manual = true
+      const uncertain = new ProjectError('A sandbox may already exist.', 'unknown')
+      const created = await createSandbox(progress.pendingMachine, attempt).catch((error: unknown) => {
+        // A conflict can mean a sandbox already exists. Even a definite
+        // rejection of a retry says nothing about the original attempt.
+        if (retry || !(error instanceof SandboxRPCError) || error.status < 400 || error.status >= 500 ||
+          [408, 409, 499].includes(error.status)) throw uncertain
+        progress.manual = false
+        progress.pendingMachine = undefined
+        if (error.status === 401 || error.status === 403) throw new ProjectError('You don’t have permission to create a sandbox.', 'denied')
+        if (error.status === 429) throw new ProjectError('Sandbox capacity reached. Try again later.')
+        throw new ProjectError('The sandbox request was rejected. Check the name, image and size.')
+      })
+      if (!validId(created?.id)) throw uncertain
       progress.machine = created.id
+      progress.pendingMachine = undefined
+      progress.manual = false
     }
     const id = progress.machine
     const row: Resource = { kind: 'sandbox', name, id, status: 'running' }
