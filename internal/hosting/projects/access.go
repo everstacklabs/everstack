@@ -2,13 +2,14 @@ package projects
 
 import (
 	"context"
-	"errors"
 
 	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	"github.com/everstacklabs/everstack/internal/sandbox"
 )
 
-var ErrForbidden = errors.New("production changes require an owner or admin with sandbox access")
+var ErrForbidden = sandbox.ErrProductionForbidden
+var errAccessUnavailable = sandbox.ErrProductionUnavailable
 
 type Permissions struct {
 	Read       bool
@@ -47,4 +48,15 @@ type denyProductionKey struct{}
 // a failed browser origin check through a concurrent placement.
 func DenyProductionWrite(ctx context.Context) context.Context {
 	return context.WithValue(ctx, denyProductionKey{}, true)
+}
+
+// WithLoginDecision binds credentials verified inside a handler, such as a
+// signed SSH request, to the user whose decision the handler just obtained.
+// Never borrow a decision attached to an outer request.
+func WithLoginDecision(ctx context.Context, d entryaccess.Decision) context.Context {
+	if d.InstanceID == "" || d.UserID == "" || !entryaccess.HumanPrincipal(d.UserID) {
+		return DenyProductionWrite(ctx)
+	}
+	ctx = contextkeys.WithTenantAuthenticated(contextkeys.WithUserID(contextkeys.WithTenantID(ctx, d.InstanceID), d.UserID))
+	return entryaccess.WithDecision(ctx, d)
 }

@@ -38,7 +38,7 @@ INSERT INTO hosting_placements(tenant_id,project_id,environment_id,component_id,
  SELECT 'one','p','prod','c-'||id,'sandbox',id,workspace_incarnation FROM sandbox_instances WHERE id IN ('main','worker','port','dev','past');`)
 	for _, id := range []string{"main", "peer", "standby", "next", "worker", "port"} {
 		require.ErrorIs(t, s.CheckMachines(ctx, "one", []string{id}, false), ErrForbidden, id)
-		require.ErrorIs(t, s.CheckSession(ctx, "one", "session-"+id, "", true), ErrForbidden, id)
+		require.ErrorIs(t, s.CheckSession(ctx, "one", "session-"+id, nil, true), ErrForbidden, id)
 		require.NoError(t, s.CheckMachines(ctx, "two", []string{id}, false))
 	}
 	require.NoError(t, s.CheckMachines(ctx, "one", []string{"dev", "free", "past"}, true))
@@ -54,6 +54,7 @@ INSERT INTO hosting_placements(tenant_id,project_id,environment_id,component_id,
 	require.NoError(t, s.CheckMachines(ctx, "one", []string{"main", "peer", "standby"}, false))
 	pgscratch.MustExec(t, s.DB, `UPDATE sandbox_instances SET desired_state='terminated', lifecycle_state='terminated',destroyed_at=now() WHERE id='port'`)
 	require.ErrorIs(t, s.CheckMachines(ctx, "one", []string{"port"}, true), ErrForbidden)
+	require.ErrorIs(t, s.CheckSession(ctx, "one", "session-port", nil, true), ErrForbidden)
 	pgscratch.MustExec(t, s.DB, `UPDATE sandbox_instances SET workspace_incarnation='new',desired_state='running',lifecycle_state='running',destroyed_at=NULL WHERE id='port'`)
 	require.NoError(t, s.CheckMachines(ctx, "one", []string{"port"}, true))
 	require.NoError(t, s.CheckAgent(ctx, uuid.NewString(), uuid.NewString(), false))

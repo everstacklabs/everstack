@@ -64,5 +64,5 @@ func (s *Store) CheckAgent(ctx context.Context, tenant, id string, remove bool) 
 	return s.checkTargets(ctx, tenant, remove, `SELECT m.id FROM (
  SELECT id,sandbox_id FROM agent_definitions WHERE tenant_id=$2 AND id=$3
  UNION ALL SELECT id,sandbox_id FROM troopers WHERE tenant_id=$2 AND id=$3
- ) a CROSS JOIN LATERAL (VALUES (a.sandbox_id),('wks_'||a.id)) m(id)`, owner, agent)
+ ) a CROSS JOIN LATERAL (VALUES (a.sandbox_id),('wks_'||a.id),('sbx_trp-'||a.id)) m(id)`, owner, agent)
 }

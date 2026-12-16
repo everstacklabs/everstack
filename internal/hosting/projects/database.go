@@ -8,6 +8,9 @@ func (s *Store) CheckDatabase(ctx context.Context, tenant, id string) error {
 	if s == nil {
 		return nil
 	}
+	if s.DB == nil {
+		return errAccessUnavailable
+	}
 	var placed bool
 	err := s.DB.GetContext(ctx, &placed, `SELECT EXISTS(
  SELECT 1 FROM hosting_placements h JOIN hosting_environments e

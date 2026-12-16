@@ -55,6 +55,9 @@ func (s *Store) checkTargets(ctx context.Context, tenant string, destroy bool, t
 	if s == nil {
 		return nil
 	}
+	if s.DB == nil {
+		return errAccessUnavailable
+	}
 	if !validID(tenant) {
 		return ErrForbidden
 	}
@@ -76,10 +79,11 @@ func (s *Store) CheckMachines(ctx context.Context, tenant string, ids []string, 
 	return s.checkTargets(ctx, tenant, destroy, `SELECT unnest($2::text[])`, pq.Array(ids))
 }
 
-// A session can have historical machines too. Include current bindings in
-// both storage and memory if a handover is in progress.
-func (s *Store) CheckSession(ctx context.Context, tenant, session, id string, destroy bool) error {
-	return s.checkTargets(ctx, tenant, destroy, `SELECT id FROM sandbox_instances
- WHERE session_id=$2 AND COALESCE(NULLIF(instance_id,''),tenant_id)=$1 AND destroyed_at IS NULL
- UNION SELECT $3::text WHERE $3<>''`, session, id)
+// Destroy can purge the latest terminated row by session. Keep that row
+// and the live mapping when a handover is in progress.
+func (s *Store) CheckSession(ctx context.Context, tenant, session string, ids []string, destroy bool) error {
+	return s.checkTargets(ctx, tenant, destroy, `(SELECT id FROM sandbox_instances
+ WHERE session_id=$2 AND COALESCE(NULLIF(instance_id,''),tenant_id)=$1
+ ORDER BY created_at DESC LIMIT 1)
+ UNION SELECT unnest($3::text[])`, session, pq.Array(ids))
 }
