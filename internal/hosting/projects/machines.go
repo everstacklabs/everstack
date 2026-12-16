@@ -79,6 +79,15 @@ func (s *Store) CheckMachines(ctx context.Context, tenant string, ids []string, 
 	return s.checkTargets(ctx, tenant, destroy, `SELECT unnest($2::text[])`, pq.Array(ids))
 }
 
+// Recovery retries the stored desired state. A caller with Production
+// alone may retry a non-destructive transition. The other targets need
+// Delete too, using the same snapshot as the placement lookup.
+func (s *Store) CheckRecovery(ctx context.Context, tenant, id string) error {
+	return s.checkTargets(ctx, tenant, true, `SELECT id FROM sandbox_instances
+ WHERE id=$2 AND COALESCE(NULLIF(instance_id,''),tenant_id)=$1
+   AND (NOT $3::boolean OR desired_state NOT IN ('running','sleeping','archived'))`, id, allowRetry)
+}
+
 // Destroy can purge the newest row, even when terminated. Jobs prefer
 // live rows. Include both during handover and keep ties fail-closed.
 func (s *Store) CheckSession(ctx context.Context, tenant, session string, ids []string, destroy bool) error {

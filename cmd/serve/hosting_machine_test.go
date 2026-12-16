@@ -114,6 +114,20 @@ func TestMachineHTTPProduction(t *testing.T) {
 					w := op.request(actor.context(t.Context(), "one"), router, id)
 					require.Equalf(t, want, w.Code, "%s %s: %s", actor.name, id, w.Body.String())
 				}
+				if strings.HasSuffix(op.path, "/recover") {
+					_, err := h.store.DB.Exec(`UPDATE sandbox_instances SET desired_state='terminated' WHERE id=$1`, id)
+					require.NoError(t, err)
+					for _, actor := range hostingCallers {
+						want := http.StatusForbidden
+						if actor.production && actor.remove {
+							want = op.accepted()
+						}
+						w := op.request(actor.context(t.Context(), "one"), router, id)
+						require.Equal(t, want, w.Code, actor.name)
+					}
+					_, err = h.store.DB.Exec(`UPDATE sandbox_instances SET desired_state='running' WHERE id=$1`, id)
+					require.NoError(t, err)
+				}
 				if strings.Contains(op.path, "{sandbox_id}") {
 					w := op.request(member, router, "alias-"+id)
 					require.Equal(t, 403, w.Code, w.Body.String())

@@ -59,6 +59,7 @@ const (
 	noMachineWrite machineAction = iota
 	changeMachine
 	destroyMachine
+	recoverMachine
 )
 
 // All three RPC transports enter the same ownership check. Only external
@@ -178,13 +179,16 @@ type machineActionKey struct{}
 
 // WithMachinePermission uses the server's route declaration, including
 // write-capable GET upgrades and POST endpoints that delete files.
-func WithMachinePermission(r *http.Request, permission string) *http.Request {
+func WithMachinePermission(r *http.Request, path, permission string) *http.Request {
 	var action machineAction
 	switch permission {
 	case "sandboxes.view", "sandboxes.read":
 		return r
 	case "sandboxes.write":
 		action = changeMachine
+		if path == "/v1/sandbox/instances/{sandbox_id}/recover" {
+			action = recoverMachine
+		}
 	default:
 		action = destroyMachine
 	}
@@ -195,6 +199,9 @@ func (s *Server) checkHTTPMachine(r *http.Request, tenant, id string) error {
 	action, _ := r.Context().Value(machineActionKey{}).(machineAction)
 	if action == noMachineWrite || s.productionProjects() == nil {
 		return nil
+	}
+	if action == recoverMachine {
+		return s.productionProjects().CheckRecovery(productionHTTPContext(r), tenant, id)
 	}
 	return s.productionProjects().CheckMachines(productionHTTPContext(r), tenant, []string{id}, action == destroyMachine)
 }

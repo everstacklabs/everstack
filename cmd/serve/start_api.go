@@ -5224,7 +5224,7 @@ func registerMachineRoutes(registerRaw func(string, string, http.HandlerFunc) *m
 				http.Error(w, `{"error":"sandbox not available"}`, http.StatusServiceUnavailable)
 				return
 			}
-			(*h).ServeHTTP(w, agents.WithMachinePermission(r, permission))
+			(*h).ServeHTTP(w, agents.WithMachinePermission(r, path, permission))
 		})
 		if method != "" {
 			route.Methods(method)
