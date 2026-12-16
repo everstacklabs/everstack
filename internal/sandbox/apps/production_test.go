@@ -165,7 +165,8 @@ func TestPGPlacementAndSourceQueue(t *testing.T) {
 			block, err := s.DB.BeginTxx(ctx, nil)
 			require.NoError(t, err)
 			defer block.Rollback()
-			_, err = block.ExecContext(ctx, `SELECT id FROM sandbox_instances WHERE id=$1 FOR UPDATE`, id)
+			// Pause after the grouping lock. Placement now refuses a busy machine immediately.
+			_, err = block.ExecContext(ctx, `SELECT id FROM hosting_projects WHERE tenant_id='t' AND id=$1 FOR UPDATE`, p.ID)
 			require.NoError(t, err)
 			placed := make(chan error, 1)
 			go func() { placed <- placeMachine(ctx, s, p, id) }()
