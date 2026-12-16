@@ -12,6 +12,7 @@ export function releaseAge(created?: string) {
 
 const providerKey = /\b(?:sk-[\w-]{6,}|gh[pousr]_[a-zA-Z0-9]{20,}|github_pat_\w{20,}|AKIA[A-Z0-9]{16})/g
 const jwt = /\beyJ[\w-]+\.[\w-]+\.[\w-]+/g
+const privateKey = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----(?:[\s\S]*?-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----)?/g
 const urlPassword = /(:\/\/(?:[^\s:/?#@]*:)?)[^\s/?#]+@/g
 const authorization = /(\bauthorization["']?\s*:\s*["']?(?:bearer|basic)\s+)[\w.~+/-]+=*/gi
 const field = /\b(?:(?:(?:access|refresh|id)[_-]?)?token|(?:client[_-]?)?secret|(?:db[_-]?)?password|api[_-]?key|x-amz-signature|sig)/
@@ -31,6 +32,10 @@ export function excerpt(value: unknown, limit = 160) {
   if (typeof value !== 'string') return
   const text = value.split(/[\r\n\u2028\u2029]/, 1)[0].trim()
   if (!text || /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/.test(text)) return
+  return maskCredentials(text).slice(0, limit)
+}
+
+export function maskCredentials(text: string) {
   return text
     .replace(privateKey, '[redacted]')
     .replace(urlPassword, '$1[redacted]@')
@@ -38,7 +43,6 @@ export function excerpt(value: unknown, limit = 160) {
     .replace(assignment, maskAssignment)
     .replace(providerKey, '[redacted]')
     .replace(jwt, '[redacted]')
-    .slice(0, limit)
 }
 
 export function releaseSource(latest: Release) {

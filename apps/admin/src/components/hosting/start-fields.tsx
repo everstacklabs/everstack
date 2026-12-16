@@ -22,6 +22,7 @@ export function SourceFields({ repo, branch, setBranch, build, setBuild, start, 
 }) {
   const branches = useBranches(repo)
   const list = useId()
+  const hint = useId()
   return (
     <>
       <section className="start-section">
@@ -39,9 +40,12 @@ export function SourceFields({ repo, branch, setBranch, build, setBuild, start, 
           <datalist id={list}>{branches.data?.map(({ name }) => <option key={name} value={name} />)}</datalist>
         </div>
         {branches.isError && <p className="start-meta mt-1">Couldn’t load branches. Type a branch, tag or commit.</p>}
-        <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1">
-          <div className="start-toggle"><input type="checkbox" disabled aria-label="Automatic redeploy" />
-            <ComingSoon name="Deploy again on every push" />
+        <div className="mt-2 flex flex-wrap items-start gap-x-5 gap-y-1">
+          <div>
+            <div className="start-toggle"><input type="checkbox" disabled aria-label="Automatic redeploy" aria-describedby={hint} />
+              <ComingSoon name="Deploy again on every push" />
+            </div>
+            <p id={hint} className="start-meta pl-6">Turn on after the first deploy</p>
           </div>
           <ComingSoon name="Detect framework" />
         </div>

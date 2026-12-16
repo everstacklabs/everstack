@@ -13,8 +13,8 @@ export function allows(policy: HostingPolicy | undefined, kind: 'machine' | 'dat
 
 const unreadable = () => new Error('Couldn’t check production access.')
 
-export function hostingRequest(scope: AbortSignal) {
-  const signal = AbortSignal.any([scope, AbortSignal.timeout(15_000)])
+export function hostingRequest(scope: AbortSignal, timeout = 15_000) {
+  const signal = AbortSignal.any([scope, AbortSignal.timeout(timeout)])
   return { signal, credentials: 'include', headers: activeOrgHeaders(), cache: 'no-store', redirect: 'error' } as const
 }
 

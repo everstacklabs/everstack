@@ -5,7 +5,7 @@ import { ChevronLeft, ChevronRight, Lock, RefreshCw } from 'lucide-react'
 import { useHostingKey } from '@/components/layout/shell/hosting-scope'
 import { installationSettingsUrl, startGitHubInstall } from '@/components/settings/integrations/github-connect'
 import { useMyAccess } from '@/hooks/auth/use-my-access'
-import { listGitHubInstallations, listGitHubRepositories, listGitHubBranches, type GitHubRepository } from '@/server/github'
+import { gitHubId, listGitHubInstallations, listGitHubRepositories, listGitHubBranches, type GitHubRepository } from '@/server/github'
 import { BrandMark } from './brand-mark'
 import { Retry } from './detail-parts'
 import { frameworkFor, FrameworkLogo } from './framework-logo'
@@ -15,7 +15,7 @@ import { githubLink, type Repository, type Start } from './start-options'
 const options = { gcTime: 0, retry: false, staleTime: 15_000 } as const
 const pageSize = 50
 
-function useInstallations(enabled = true) {
+export function useInstallations({ enabled = true, decimalIds = false } = {}) {
   const key = useHostingKey()
   const tenant = key[1]
   const access = useMyAccess()
@@ -28,14 +28,14 @@ function useInstallations(enabled = true) {
     queryFn: async ({ signal }) => {
       const accounts = await listGitHubInstallations(tenant!, signal)
       return accounts.filter((account) => (!account.tenantId || account.tenantId === tenant) &&
-        (!account.status || account.status === 'active') && account.accountLogin &&
-        Number.isSafeInteger(Number(account.installationId)) && Number(account.installationId) > 0)
+        (!account.status || account.status === 'active') && account.accountLogin && gitHubId(account.installationId))
     },
+    select: (accounts) => decimalIds ? accounts : accounts.filter((account) => Number.isSafeInteger(Number(account.installationId))),
   })
   return { list, canConnect, read, tenant, pending: access.isPending || (read && list.isPending) }
 }
 
-function useRepositories(id: number, term: string, page: number) {
+export function useRepositories(id: number | string, term: string, page: number) {
   const key = useHostingKey()
   return useQuery({
     ...options, queryKey: ['hosting-repositories', ...key, id, term, page],
@@ -62,7 +62,7 @@ function LanguageMark({ language }: { language?: string }) {
 // installation, resolve that exact repository before using private access.
 export function usePastedRepository(repo?: Repository) {
   const pasted = !!repo && !repo.installationId
-  const { read, list, pending } = useInstallations(pasted)
+  const { read, list, pending } = useInstallations({ enabled: pasted })
   const [owner, name] = repo?.fullName.toLowerCase().split('/') ?? []
   const account = pasted && read && list.isSuccess && list.data.find((item) => item.accountLogin.toLowerCase() === owner)
   const id = account ? Number(account.installationId) : 0

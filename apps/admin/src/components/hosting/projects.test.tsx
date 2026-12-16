@@ -841,6 +841,7 @@ it('offers scoped repository and branch choices, keeps private variables out of 
   fireEvent.change(panel.getByLabelText('Variables'), { target: { value: 'TOKEN=secret-form-value' } })
   await waitFor(() => expect((button('Deploy') as HTMLButtonElement).disabled).toBe(false))
   expect(panel.getByText(/The deployed app will have a public address/)).toBeTruthy()
+  expect(screen.getByText('Turn on after the first deploy')).toBeTruthy()
   for (const item of ['Deploy again on every push', 'Detect framework', 'Read .env.example', 'Custom address', 'Preview']) {
     const choice = panel.getByText(item).closest('button')!
     expect(choice.disabled).toBe(true)

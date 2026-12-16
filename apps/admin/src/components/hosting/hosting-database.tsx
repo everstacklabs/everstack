@@ -15,7 +15,7 @@ import { PAGE_SIZE } from './inventory'
 import { resourceId, type DatabaseTab } from './hosting-search'
 import { useDetailProject, usePublishDetail, type ProjectService } from './project-navigation'
 import { LockedTab, ReadOnlyBar, ServiceFrame } from './service-frame'
-import { ServiceSettings } from './service-settings'
+import { ServiceSettings, webOnlySource } from './service-settings'
 import { PriceSlot } from './start-options'
 import { hostingInfo } from './map-facts'
 import { useHostingMap } from './use-hosting-map'
@@ -153,6 +153,7 @@ function DatabaseSettings({ db, catalog, data, service }: {
         { label: 'Keep for', detail: 'Choose how long backups are kept.', soon: true },
         { label: 'Restore to a point in time', soon: true },
       ] },
+      webOnlySource,
       { title: label, rows: [{
         label, rule: 'Only owners and admins can change Production databases.',
         detail: linked ? 'Disconnect all saved and live links first.' : restore ? 'This database is awaiting deletion.' :

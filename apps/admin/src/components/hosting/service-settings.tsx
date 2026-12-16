@@ -13,12 +13,15 @@ import { BrandMark } from './brand-mark'
 import { Setting } from './detail-parts'
 import { EditProject } from './project-forms'
 import type { ProjectService } from './project-navigation'
+import { usePushDeployRow, webOnlyPush } from './push-deploy'
 import { excerpt, releaseSource } from './release-summary'
 import { ownerOnly } from './service-frame'
 import { PriceSlot, SHOW_PRICES } from './start-options'
 
-type Row = { label: string; detail?: string; rule?: string; field?: ReactNode; soon?: boolean }
+export type Row = { label: string; detail?: string; notice?: ReactNode; rule?: string; field?: ReactNode; soon?: boolean }
 type Section = { title: string; rows: Row[]; footer?: ReactNode }
+
+export const webOnlySource: Section = { title: 'Source', rows: [webOnlyPush] }
 
 export function ServiceSettings({ sections }: { sections: Section[] }) {
   const [query, setQuery] = useState('')
@@ -35,9 +38,9 @@ export function ServiceSettings({ sections }: { sections: Section[] }) {
       {visible.map(({ title, rows, footer }) => (
         <section key={title} className="hd-section">
           <h2>{title}</h2>
-          {rows.map(({ label, field, detail, rule, soon }) => (
-            <Setting key={label} label={label} detail={(detail || rule) && <>
-              {detail}
+          {rows.map(({ label, field, detail, notice, rule, soon }) => (
+            <Setting key={label} label={label} detail={(detail || notice || rule) && <>
+              {detail}{notice}
               {rule && <span className="service-rule"><ShieldCheck size={13} aria-hidden />{rule}</span>}
             </>}>
               {soon ? <button type="button" className="hosting-control" aria-label={label + ', Coming soon'} disabled>Coming soon</button> : field}
@@ -88,6 +91,7 @@ function RemoveService({ service, edit }: { service: ProjectService; edit: boole
 
 export function ProjectAppSettings({ service, detail }: { service: ProjectService; detail: AppDetail }) {
   const { node, app, machine, current, deploy, edit, capabilities } = detail
+  const push = usePushDeployRow(service, detail)
   const release = current ?? detail.history.releases[0]
   const source = release && releaseSource(release)
   const managed = release && canRedeploy(release) && capabilities.managedReleases
@@ -113,7 +117,7 @@ export function ProjectAppSettings({ service, detail }: { service: ProjectServic
         field: change('Change', source?.repo && <span className="flex items-center gap-2"><BrandMark name="github" size={14} />{source.repo}</span>) },
       { label: 'Branch', detail: 'A new deployment uses the selected branch.', field: change('Edit and deploy', source?.ref),
         rule: 'Only owners and admins can deploy to Production.' },
-      { label: 'Deploy on push', detail: 'Start a release for every push to this branch.', soon: true },
+      push,
       { label: 'Folder', detail: 'Where the service lives in the repository.', soon: true },
     ] },
     { title: 'Networking', rows: [

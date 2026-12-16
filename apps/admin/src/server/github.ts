@@ -120,9 +120,17 @@ export async function removeGitHubInstallation(
     if (!resp.ok) return throwRpcError('removeGitHubInstallation', resp)
 }
 
+// Connect's JSON encoding can return int64 IDs as decimal strings. Never
+// round one through Number when it identifies a repository for approval.
+export function gitHubId(value: unknown): string | undefined {
+    if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) return String(value)
+    if (typeof value === 'string' && /^[1-9]\d{0,18}$/.test(value) &&
+        (value.length < 19 || value <= '9223372036854775807')) return value
+}
+
 export async function listGitHubRepositories(
     tenantId: string,
-    installationId: number,
+    installationId: number | string,
     opts?: { query?: string; page?: number; perPage?: number },
     signal?: AbortSignal,
 ): Promise<{ repositories: GitHubRepository[]; total: number }> {

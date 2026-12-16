@@ -15,7 +15,7 @@ import { machineMark } from './project-model'
 import { emptyHosting, mapTarget, usePublishDetail, type ProjectService, type serviceProject } from './project-navigation'
 import { ResourceMark } from './resource-cards'
 import { LockedTab, ownerOnly, ReadOnlyBar, ServiceFrame } from './service-frame'
-import { ServiceSettings, sizeRow } from './service-settings'
+import { ServiceSettings, sizeRow, webOnlySource } from './service-settings'
 import { ServiceShell } from './service-shell'
 import { useHostingAccess } from './use-hosting-access'
 import { useRefreshProduction } from './use-projects'
@@ -83,6 +83,7 @@ function SandboxSettings({ service, machine, edit, remove }: {
               onChange={(value) => update.mutate({ sandboxId: machine.id, autoStopInterval: Number(value) })} />
               {update.isError && <p role="alert">Couldn’t save the idle time.</p>}</> },
         ] },
+        webOnlySource,
         { title: 'Delete ' + service.item.name, rows: [
           { label: 'Delete sandbox', detail: 'Removes the machine, files and SSH tokens. Recovery points stay until they expire.',
             rule: 'Only owners and admins can delete a Production sandbox.',

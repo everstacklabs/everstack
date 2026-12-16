@@ -78,9 +78,9 @@ const orders: AppDatabase = { id: 'db1', kind: 'postgres', name: 'orders', statu
 
 function setup() {
   const options = {
-    pushes: false,
     permissions: ['sandboxes.view', 'sandboxes.read', 'sandboxes.write', 'sandboxes.delete'],
     production: true, enabled: true, status: 'SANDBOX_STATUS_RUNNING', name: 'Storefront', app, release,
+    push: (_init: RequestInit): Response | Promise<Response> => new Response(null, { status: 404 }),
     databases: [orders], fault: '', code: 503, inspect: false, appLines: true, blocked: '', stalePlacement: false, sandbox: false,
   }
   const requests: string[] = []
@@ -89,6 +89,7 @@ function setup() {
     requests.push(path + search)
     if (options.blocked && path.endsWith(options.blocked)) return new Promise<Response>(() => {})
     if (options.fault && path.endsWith(options.fault)) return Response.json({ error: 'private failure' }, { status: options.code })
+    if (path === '/v1/hosting/apps/web/push-deploy') return options.push(init)
     if (path === '/api/access/me') return Response.json({ enforced: true, permissions: options.permissions })
     if (path === '/v1/hosting/capabilities') return Response.json({
       hosting_redesign: true, enabled: true, can_write: true, can_delete: options.production,
@@ -105,6 +106,14 @@ function setup() {
       links: [{ component_id: 'api', service_id: 'db1', state: 'both' }],
     })
     if (path.endsWith('/unplaced')) return Response.json({ resources: options.stalePlacement ? [{ id: 'web', kind: 'app' }] : [] })
+    if (path.endsWith('/ListGitHubInstallations')) return Response.json({ installations: [
+      { accountLogin: 'acme', installationId: '1', tenantId: 'foreign', status: 'active' },
+      { accountLogin: 'acme', installationId: '9007199254740993', tenantId: 'org', status: 'active' },
+    ] })
+    if (path.endsWith('/ListGitHubRepositories')) return Response.json({ repositories: [
+      { id: '1', fullName: 'acme/shop-copy', defaultBranch: 'main' },
+      { id: '9007199254740995', fullName: 'acme/shop', defaultBranch: 'production' },
+    ] })
     if (path.endsWith('/ListSandboxInstances')) return Response.json({ instances: [], total: 0 })
     if (path.endsWith('/TerminateSandbox')) return Response.json({ success: true })
     if (path.endsWith('/GetSandboxInstance')) return Response.json({
@@ -120,15 +129,6 @@ function setup() {
     }
     if (path.endsWith('/variables')) return Response.json({ version: 'v1', variables: [] })
     if (path.endsWith('/probe')) return Response.json({ ok: true })
-    if (path.endsWith('/app')) return Response.json(search.includes('capabilities')
-      ? { enabled: options.enabled, managed_releases: true, variables: true, app_services: true, workers: true, push_deploys: options.pushes } : options.app)
-    if (path === '/v1/hosting/apps/web/push-deploy') return Response.json({
-      enabled: true, revision: 1, can_edit: true, instance_id: 'i', project_id: 'p', project_name: 'Orders', app_name: 'Storefront',
-      environment_id: 'prod', placement_id: 'place', active_release_id: 'r1', settings_digest: 'a'.repeat(64),
-      full_name: 'acme/shop', branch: 'main', port: 3000, other_port: 3001, build: 'npm ci', start: 'npm start',
-      events: [{ at: release.created_at, run_id: 'run', transition: 'retry', reason: 'checkout_busy', attempt: 2, branch: 'main',
-        sha: 'f'.repeat(40), release_id: 'r1' }],
-    })
     if (path.endsWith('/logs/history')) return Response.json({
       enabled: options.appLines, retention_days: 7, rows: options.appLines ? [
         { sandbox_id: 'web', source: 'app', command: 'release r1', stream: 'stdout', line: 'Serving', ts: release.live_at },
@@ -210,24 +210,6 @@ it.each([
   show(page)
   await screen.findByText(title)
   expect(requests).toEqual(['/api/access/me'])
-})
-
-it('makes no push request without the instance capability', async () => {
-  const { requests } = setup()
-  show(<HostingApp sandboxId="web" />)
-  await screen.findByRole('heading', { name: 'Releases' })
-  expect(requests.some((path) => path.includes('push-deploy'))).toBe(false)
-  expect(screen.queryByText(/Deploy again on every push/)).toBeNull()
-})
-
-it('shows a pending push, retry reason, details and the serving release together', async () => {
-  const { options } = setup()
-  options.pushes = true
-  show(<HostingApp sandboxId="web" />)
-  expect(await screen.findByText(/Waiting to retry · Attempt 2 · Waiting for a checkout slot/)).toBeTruthy()
-  expect(screen.getByText(/Serving release r1/)).toBeTruthy()
-  expect(screen.getByText('main · ffffffff')).toBeTruthy()
-  expect(screen.getByRole('link', { name: 'Details and logs' }).getAttribute('href')).toContain('/hosting/apps/web/releases/r1')
 })
 
 it('routes a plain sandbox back to its machine and shows a real empty history for an app', async () => {
@@ -529,6 +511,300 @@ it('probes a ready database on request, with a safe retry after a failed probe',
   expect(document.body.innerHTML).not.toContain('private failure')
 })
 
+const pushPath = '/v1/hosting/apps/web/push-deploy'
+const pushSettings = {
+  instance_id: 'org', project_id: 'p', project_name: 'Shop', app_name: 'Shop API', environment_id: 'prod',
+  active_release_id: 'r1', placement_id: 'placement-42', settings_digest: 'd'.repeat(64), revision: 7,
+  enabled: false, can_edit: true, installation_id: '9007199254740993', repository_id: '9007199254740995',
+  full_name: 'acme/shop', branch: 'main', port: 3000, other_port: 3001, build: 'npm run build', start: 'npm start',
+  variable_names: ['DATABASE_URL', 'STRIPE_SECRET'], service_ids: ['db1'],
+}
+const pushOn = {
+  ...pushSettings, enabled: true, revision: 8, enabled_by: 'Mira',
+  events: [{ transition: 'served', sha: 'a'.repeat(40), at: release.live_at }],
+}
+
+function pushPage() {
+  session.project = true
+  return show(<HostingApp sandboxId="web" search={{ tab: 'settings' }} />)
+}
+
+const pushSwitch = () => screen.findByRole('switch', { name: /Deploy again on every push/ }) as Promise<HTMLButtonElement>
+async function reviewPush() {
+  fireEvent.click(await pushSwitch())
+  const dialog = within(await screen.findByRole('dialog'))
+  return {
+    dialog,
+    approve: dialog.getByRole('checkbox', { name: /I approve future Production deployments/ }) as HTMLInputElement,
+    submit: dialog.getByRole('button', { name: 'Turn on deploys' }) as HTMLButtonElement,
+  }
+}
+
+it('keeps Deploy on push disabled on gateways without the route (404)', async () => {
+  const { requests } = setup()
+  pushPage()
+  const button = await screen.findByRole('button', { name: 'Deploy on push, Coming soon' })
+  expect((button as HTMLButtonElement).disabled).toBe(true)
+  fireEvent.click(button)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(requests.filter((path) => path.includes('push-deploy'))).toEqual([pushPath])
+})
+
+it('requires explicit Production approval and sends only the reviewed push settings with exact decimal IDs', async () => {
+  const { options, respond } = setup()
+  options.push = (init) => Response.json(init.method === 'PUT' ? pushOn : {
+    ...pushSettings, build: 'TOKEN=secret-value npm run build', variable_values: ['never-show-this'],
+  })
+  pushPage()
+  const { dialog, approve, submit } = await reviewPush()
+  expect(dialog.getByText(/GitHub write access to the branch means Production access/)).toBeTruthy()
+  expect(dialog.getByText('DATABASE_URL, STRIPE_SECRET')).toBeTruthy()
+  expect(dialog.getByText('Orders')).toBeTruthy()
+  expect(dialog.getByText('TOKEN=[redacted] npm run build')).toBeTruthy()
+  expect(document.body.textContent).not.toMatch(/never-show-this|secret-value/)
+  expect(submit.disabled).toBe(true)
+  fireEvent.submit(submit.form!)
+  fireEvent.click(approve)
+  fireEvent.change(dialog.getByLabelText('Branch'), { target: { value: 'feature/one' } })
+  expect(approve.checked).toBe(false)
+  expect(submit.disabled).toBe(true)
+  fireEvent.change(dialog.getByLabelText('Branch'), { target: { value: 'main' } })
+  expect(respond.mock.calls.filter(([url]) => url.endsWith(pushPath))).toHaveLength(1)
+  fireEvent.click(approve)
+  fireEvent.click(submit)
+  await screen.findByText(/Approved by Mira.*Served.*aaaaaaa/)
+  expect((await pushSwitch()).getAttribute('aria-checked')).toBe('true')
+  const calls = respond.mock.calls.filter(([url]) => url.endsWith(pushPath))
+  expect(calls).toHaveLength(2)
+  for (const [url, init] of calls) {
+    expect(url).toBe(session.base + pushPath)
+    expect(new Headers(init.headers).get('x-org-id')).toBe('org')
+    expect(init).toMatchObject({ credentials: 'include', cache: 'no-store', redirect: 'error' })
+  }
+  const put = calls[1]![1]
+  expect(put.method).toBe('PUT')
+  expect(new Headers(put.headers).get('Content-Type')).toBe('application/json')
+  expect(JSON.parse(String(put.body))).toEqual({
+    enabled: true, expected_revision: 7, expected_active_release_id: 'r1', placement_id: 'placement-42',
+    settings_digest: pushSettings.settings_digest, installation_id: '9007199254740993', repository_id: '9007199254740995',
+    branch: 'main', port: 3000, other_port: 3001, confirm_production: true,
+  })
+})
+
+it('requires explicit repository selection for an older push source, resolves its default branch and validates the port pair', async () => {
+  const { options, respond } = setup()
+  options.permissions.push('agents.read')
+  options.push = (init) => Response.json(init.method === 'PUT' ? pushOn : {
+    ...pushSettings, revision: 0, installation_id: undefined, repository_id: undefined, branch: '', other_port: 0,
+  })
+  pushPage()
+  const { dialog, approve, submit } = await reviewPush()
+  expect(approve.disabled).toBe(true)
+  fireEvent.click(await dialog.findByRole('button', { name: 'Select acme/shop' }))
+  expect((dialog.getByLabelText('Branch') as HTMLInputElement).value).toBe('production')
+  expect((dialog.getByLabelText('Second port') as HTMLInputElement).value).toBe('3001')
+  for (const value of ['3000', '8080', '7', '65536', '3e3']) {
+    fireEvent.change(dialog.getByLabelText('Second port'), { target: { value } })
+    expect(approve.disabled).toBe(true)
+  }
+  fireEvent.change(dialog.getByLabelText('Second port'), { target: { value: '4000' } })
+  fireEvent.click(approve)
+  fireEvent.click(submit)
+  await screen.findByText(/Approved by Mira/)
+  const repos = respond.mock.calls.find(([url]) => url.endsWith('/ListGitHubRepositories'))![1]
+  expect(JSON.parse(String(repos.body))).toMatchObject({ installationId: '9007199254740993', tenantId: 'org', query: 'acme/shop' })
+  expect(new Headers(repos.headers).get('x-tenant-id')).toBe('org')
+  expect(new Headers(repos.headers).get('x-org-id')).toBe('org')
+  const put = respond.mock.calls.find(([url, init]) => url.endsWith(pushPath) && init.method === 'PUT')![1]
+  expect(JSON.parse(String(put.body))).toMatchObject({
+    expected_revision: 0, installation_id: '9007199254740993', repository_id: '9007199254740995',
+    branch: 'production', other_port: 4000, confirm_production: true,
+  })
+})
+
+it('lets an admin look up a renamed push source without deriving IDs from the pasted URL', async () => {
+  session.role = 2
+  const { options, respond } = setup()
+  options.permissions.push('agents.read')
+  options.push = () => Response.json({ ...pushSettings, full_name: 'acme/before', repository_id: undefined })
+  pushPage()
+  const { dialog, approve } = await reviewPush()
+  const search = await dialog.findByLabelText('Repository moved or renamed?')
+  fireEvent.change(search, { target: { value: 'https://github.com/acme/shop' } })
+  fireEvent.click(dialog.getByRole('button', { name: 'Find' }))
+  const select = await dialog.findByRole('button', { name: 'Select acme/shop' })
+  expect(approve.disabled).toBe(true)
+  fireEvent.click(select)
+  expect(dialog.getByText('acme/shop')).toBeTruthy()
+  expect(dialog.getByText(/Repository 9007199254740995/)).toBeTruthy()
+  expect(approve.disabled).toBe(false)
+  fireEvent.change(dialog.getByLabelText('Branch'), { target: { value: 'main..test' } })
+  expect(approve.disabled).toBe(true)
+  expect(respond.mock.calls.some(([, init]) => init.method === 'PUT')).toBe(false)
+})
+
+it('disables an enabled push rule during a pending deployment using its revision alone, without GitHub', async () => {
+  const { options, respond, requests } = setup()
+  options.app = { ...app, pending_release: 'r2' }
+  options.push = (init) => Response.json(init.method === 'PUT' ? { ...pushSettings, revision: 9 } : pushOn)
+  pushPage()
+  fireEvent.click(await pushSwitch())
+  await waitFor(async () => expect((await pushSwitch()).getAttribute('aria-checked')).toBe('false'))
+  const put = respond.mock.calls.find(([url, init]) => url.endsWith(pushPath) && init.method === 'PUT')![1]
+  expect(JSON.parse(String(put.body))).toEqual({ enabled: false, expected_revision: 8 })
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(requests.some((path) => path.includes('GitHub'))).toBe(false)
+  expect((await pushSwitch()).disabled).toBe(true)
+})
+
+it('refetches push settings on a 409 and drops the old confirmation without replaying the write', async () => {
+  const { options } = setup()
+  let reads = 0
+  let writes = 0
+  options.push = (init) => {
+    if (init.method === 'PUT') {
+      writes++
+      return Response.json({ error: 'private failure' }, { status: 409 })
+    }
+    return Response.json(++reads === 1 ? pushSettings : { ...pushSettings, revision: 9, branch: 'release' })
+  }
+  pushPage()
+  const { approve, submit } = await reviewPush()
+  fireEvent.click(approve)
+  fireEvent.click(submit)
+  await screen.findByText('Push settings changed. Review them again.')
+  await screen.findByRole('switch', { name: /every push to release/ })
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(reads).toBe(2)
+  expect(writes).toBe(1)
+  expect((await reviewPush()).approve.checked).toBe(false)
+})
+
+it.each([
+  { role: 3, production: true, can_edit: true },
+  { role: 1, production: false, can_edit: true },
+  { role: 2, production: true, can_edit: false },
+])(
+  'keeps push settings read-only when session, Production or rule permissions deny edits (%j)', async ({ role, production, can_edit }) => {
+    const { options, requests } = setup()
+    options.production = production
+    session.role = role
+    options.push = () => Response.json({ ...pushOn, can_edit })
+    pushPage()
+    const toggle = await pushSwitch()
+    expect(toggle.disabled).toBe(true)
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByText('Push deployments require an owner or admin.')).toBeTruthy()
+    fireEvent.click(toggle)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.body.textContent).not.toContain('STRIPE_SECRET')
+    expect(requests.filter((path) => path.endsWith(pushPath))).toHaveLength(1)
+  },
+)
+
+it.each([[403, /not allowed/], [503, /Can't check access right now, try again/]] as const)(
+  'explains a denied or unavailable push check (%s) without exposing the response', async (status, message) => {
+    const { options } = setup()
+    options.push = () => Response.json({ detail: 'private failure' }, { status })
+    pushPage()
+    await screen.findByText(message)
+    expect(document.body.innerHTML).not.toContain('private failure')
+    expect(screen.queryByRole('switch')).toBeNull()
+  },
+)
+
+it.each([{ repository_id: 42 }, { installation_id: '001' }, { repository_id: '9223372036854775808' }, { revision: -1 }])(
+  'does not accept ambiguous or invalid push identifiers (%j)', async (invalid) => {
+    const { options } = setup()
+    options.push = () => Response.json({ ...pushSettings, ...invalid })
+    pushPage()
+    await screen.findByText('Couldn’t check push settings. Try again.')
+    expect(screen.queryByRole('switch')).toBeNull()
+  },
+)
+
+it('never reads push settings for a worker', async () => {
+  const { options, requests } = setup()
+  options.app = { ...app, worker: true }
+  pushPage()
+  expect((await screen.findByRole('button', { name: 'Web apps only for now' }) as HTMLButtonElement).disabled).toBe(true)
+  expect(requests).not.toContain(pushPath)
+})
+
+it.each([[403, /not allowed/], [503, /Can't check access right now, try again/]] as const)(
+  'leaves a failed push update unconfirmed and displays a safe explanation (%s)', async (status, message) => {
+    const { options, requests } = setup()
+    options.push = (init) => init.method === 'PUT'
+      ? Response.json({ detail: 'private failure' }, { status }) : Response.json(pushSettings)
+    pushPage()
+    const { approve, submit } = await reviewPush()
+    fireEvent.click(approve)
+    fireEvent.click(submit)
+    await screen.findByText(message)
+    expect((await pushSwitch()).getAttribute('aria-checked')).toBe('false')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.body.innerHTML).not.toContain('private failure')
+    expect(requests.filter((path) => path === pushPath)).toHaveLength(3)
+  },
+)
+
+it('refetches a stale push read once and tells the operator about the change', async () => {
+  const { options } = setup()
+  let reads = 0
+  options.push = () => ++reads === 1 ? new Response(null, { status: 409 }) : Response.json(pushOn)
+  pushPage()
+  await screen.findByText('Push settings changed. Review them again.')
+  expect((await pushSwitch()).getAttribute('aria-checked')).toBe('true')
+  expect(reads).toBe(2)
+})
+
+it('drops an open push approval when the rule changes during a refresh', async () => {
+  const { options, respond } = setup()
+  options.push = () => Response.json(pushSettings)
+  const { reload } = pushPage()
+  const { approve } = await reviewPush()
+  fireEvent.click(approve)
+  options.push = () => Response.json({ ...pushSettings, revision: 10, settings_digest: 'new-digest' })
+  await reload()
+  await screen.findByText('Push settings changed. Review them again.')
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect((await reviewPush()).approve.checked).toBe(false)
+  expect(respond.mock.calls.some(([, init]) => init.method === 'PUT')).toBe(false)
+})
+
+it('aborts an in-flight push write when the organization changes', async () => {
+  const { options } = setup()
+  let signal: AbortSignal | undefined
+  let complete!: (response: Response) => void
+  options.push = (init) => {
+    if (init.method !== 'PUT') return Response.json(pushSettings)
+    signal = init.signal!
+    return new Promise<Response>((resolve) => { complete = resolve })
+  }
+  const { client } = pushPage()
+  const { approve, submit } = await reviewPush()
+  fireEvent.click(approve)
+  fireEvent.click(submit)
+  await waitFor(() => expect(signal?.aborted).toBe(false))
+  act(() => setActiveOrgId('another-organization'))
+  expect(signal?.aborted).toBe(true)
+  await act(async () => complete(Response.json(pushOn)))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(screen.queryByRole('switch')).toBeNull()
+  expect(JSON.stringify(client.getQueriesData({ queryKey: ['hosting-push-deploy'] }))).not.toContain('enabled_by')
+})
+
+it.each([
+  { project_id: 'different' }, { instance_id: 'another' }, { environment_id: 'elsewhere' }, { active_release_id: 'old' },
+])('suppresses mismatched push settings before showing a source or controls (%j)', async (mismatch) => {
+  const { options } = setup()
+  options.push = () => Response.json({ ...pushOn, ...mismatch, enabled_by: 'Another tenant' })
+  pushPage()
+  await screen.findByText('Push settings changed. Review them again.')
+  expect(screen.queryByRole('switch')).toBeNull()
+  expect(document.body.textContent).not.toContain('Another tenant')
+})
+
 it('keeps Production settings read-only for a member and never opens the terminal or variable editor', async () => {
   session.project = true
   session.role = 3
@@ -538,6 +814,7 @@ it('keeps Production settings read-only for a member and never opens the termina
   await screen.findByText('You can look, not change.')
   expect(screen.getByLabelText('Selected').textContent).toContain('Shop API')
   expect(screen.getByText('Only owners and admins can deploy to Production.')).toBeTruthy()
+  await screen.findByRole('button', { name: 'Deploy on push, Coming soon' })
   for (const name of [/Shell.*Owners only/, /Variables.*Owners only/, 'Change', 'Remove', 'Resize', /Deploy on push, Coming soon/]) {
     const button = screen.getByRole('button', { name }) as HTMLButtonElement
     expect(button.disabled).toBe(true)

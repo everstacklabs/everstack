@@ -109,6 +109,22 @@
 }
 .service-rule { margin-top: 3px; color: var(--color-brand-main-200); }
 .service-rule svg { color: var(--hosting-meta); }
+.project-service .push-switch { width: 32px; height: 19px; }
+.project-service .push-switch [data-slot="switch-thumb"] { width: 16px; height: 16px; }
+.project-service .push-switch[data-state="checked"] { background: var(--color-brand-main-200); }
+.project-service .push-switch[data-state="checked"] [data-slot="switch-thumb"] { background: var(--color-brand-main-950); }
+.project-service .push-switch[data-state="unchecked"] { background: var(--es-press); box-shadow: var(--es-shadow-control); }
+.project-service .push-switch[data-state="unchecked"] [data-slot="switch-thumb"] { background: var(--color-brand-main-200); }
+.project-service .push-switch:focus-visible { outline: 2px solid var(--es-focus); outline-offset: 2px; }
+.push-review {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 12px;
+  border-block: 0.5px solid var(--es-edge);
+  padding-block: 12px;
+}
+.push-review dt { color: var(--color-brand-main-300); }
+.push-review code { white-space: pre-wrap; font-size: 12px; }
 .service-connect { gap: 32px; grid-template-columns: minmax(0, 1fr); }
 .project-service .hd-connection .hd-icon { margin-inline: 0; }
 .service-connect .hd-command code { font-size: 12px; }
@@ -165,5 +181,6 @@
   .service-settings .hd-setting > :first-child { flex-basis: 100%; }
   .service-settings .hd-setting > :last-child:not(:only-child) { max-width: 100%; }
   .service-value { flex-wrap: wrap; justify-content: start; }
+  .push-control { flex-direction: row-reverse; gap: 8px; }
   .service-connect .hd-command code { font-size: 11px; }
 }

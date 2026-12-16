@@ -14,7 +14,6 @@ import { AppCover, AppMark } from './app-card'
 import { releaseNumber, type AppDetail } from './app-detail'
 import { AppLogs, WorkerReleaseOutput } from './app-output'
 import { Address, DetailHeading, StateDot } from './detail-parts'
-import { PushDeploys } from './push-deploys'
 import { excerpt, releaseAge } from './release-summary'
 import './hosting-release.css'
 
@@ -76,8 +75,7 @@ export function ReleaseList({ detail, workerLines, expandable }: { detail: AppDe
   const [expanded, setExpanded] = useState(selected?.id)
   const releases = selected && !history.releases.some((item) => item.id === selected.id)
     ? [...history.releases, selected] : history.releases
-  const actor = useActors(detail.data.access.workspace && (detail.capabilities.pushDeploys ||
-    releases.some((item) => !!item.created_by && !item.commit_author)))
+  const actor = useActors(detail.data.access.workspace && releases.some((item) => !!item.created_by && !item.commit_author))
   const hash = useLocation({ select: (location) => location.hash })
   const list = useRef<HTMLElement>(null)
   useEffect(() => {
@@ -89,8 +87,6 @@ export function ReleaseList({ detail, workerLines, expandable }: { detail: AppDe
   return (
     <section id="releases" ref={list} className="hd-releases mt-9" aria-label="Releases">
       {!expandable && <h2 className="hd-title">Releases</h2>}
-      {detail.capabilities.pushDeploys && !node.worker && app.published && app.active_release && (!detail.current || detail.current.repo) &&
-        <PushDeploys key={node.id + '/' + app.active_release} detail={detail} actor={actor} />}
       {releases.length ? releases.map((item) => {
         const release = selected?.id === item.id ? selected : item
         const params = { sandboxId: node.id, releaseId: release.id }
