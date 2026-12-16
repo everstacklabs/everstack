@@ -137,11 +137,11 @@ func TestPGLinkedVariablesAndUnpublishedDetach(t *testing.T) {
 	require.NoError(t, s.DB.Get(&spec, `SELECT spec::text FROM sandbox_app_releases WHERE id=$1`, d.Pending))
 	require.NotContains(t, spec, pg.ID)
 	require.NotContains(t, spec, "postgresql:")
-	require.ErrorIs(t, s.Databases.Retire(ctx, "t", pg.ID, pg.Name), appservices.ErrLinked)
+	require.ErrorIs(t, s.Databases.Retire(ctx, "t", pg.ID, pg.Name, nil), appservices.ErrLinked)
 	patch := VariablePatch{Version: state.Version, Remove: []string{"DATABASE_URL", "REDIS_URL"}}
 	require.ErrorIs(t, s.DetachServices(ctx, "t", "main", patch), ErrChanged)
 	require.NoError(t, s.Unpublish(ctx, "t", "main"))
-	require.ErrorIs(t, s.Databases.Retire(ctx, "t", pg.ID, pg.Name), appservices.ErrLinked)
+	require.ErrorIs(t, s.Databases.Retire(ctx, "t", pg.ID, pg.Name, nil), appservices.ErrLinked)
 	authorize := s.Databases.Authorize
 	s.Databases.Authorize = func(context.Context, string, appservices.Action) bool { return false }
 	req.Variables = &VariablePatch{Version: state.Version}
@@ -153,12 +153,12 @@ func TestPGLinkedVariablesAndUnpublishedDetach(t *testing.T) {
 	patch.Remove = []string{"DATABASE_URL"}
 	require.NoError(t, s.DetachServices(ctx, "t", "main", patch))
 	require.ErrorIs(t, s.DetachServices(ctx, "t", "main", patch), ErrVariablesChanged)
-	require.NoError(t, s.Databases.Retire(ctx, "t", pg.ID, pg.Name))
-	require.ErrorIs(t, s.Databases.Retire(ctx, "t", rd.ID, rd.Name), appservices.ErrLinked)
+	require.NoError(t, s.Databases.Retire(ctx, "t", pg.ID, pg.Name, nil))
+	require.ErrorIs(t, s.Databases.Retire(ctx, "t", rd.ID, rd.Name, nil), appservices.ErrLinked)
 	state, err = s.Variables(ctx, "t", "main")
 	require.NoError(t, err)
 	require.NoError(t, s.DetachServices(ctx, "t", "main", VariablePatch{Version: state.Version, Remove: []string{"REDIS_URL"}}))
-	require.NoError(t, s.Databases.Retire(ctx, "t", rd.ID, rd.Name))
+	require.NoError(t, s.Databases.Retire(ctx, "t", rd.ID, rd.Name, nil))
 }
 
 func boolPtr(v bool) *bool { return &v }
@@ -314,7 +314,7 @@ func TestPGServiceLinkPromotionRecoveryAndUnpublish(t *testing.T) {
 	expectRevoked(t, stream)
 	require.Empty(t, g.files)
 	require.Empty(t, g.units)
-	require.ErrorIs(t, s.Databases.Retire(ctx, "t", pg.ID, pg.Name), appservices.ErrLinked)
+	require.ErrorIs(t, s.Databases.Retire(ctx, "t", pg.ID, pg.Name, nil), appservices.ErrLinked)
 }
 
 func TestPGServiceLinkRefusesStaleIdentities(t *testing.T) {

@@ -15,6 +15,22 @@ func (s *Store) CheckDatabase(ctx context.Context, tenant, id string) error {
 // The deployment takes lockDeployment before locking the app or service.
 // Read the placement on that transaction, including for an unchanged link.
 func (s *Store) CheckDatabaseTx(ctx context.Context, tx *sqlx.Tx, tenant, id string) error {
+	return s.checkDatabase(ctx, tx, tenant, id, false)
+}
+
+// Serialize retirement with placement before taking the service row lock.
+// A placement that follows retirement cannot place a row with purge_after.
+func (s *Store) CheckRetirement(ctx context.Context, tx *sqlx.Tx, tenant, id string) error {
+	if s == nil {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, lockDeployment, tenant); err != nil {
+		return err
+	}
+	return s.checkDatabase(ctx, tx, tenant, id, true)
+}
+
+func (s *Store) checkDatabase(ctx context.Context, tx *sqlx.Tx, tenant, id string, retire bool) error {
 	if s == nil {
 		return nil
 	}
@@ -32,6 +48,12 @@ func (s *Store) CheckDatabaseTx(ctx context.Context, tx *sqlx.Tx, tenant, id str
  WHERE h.tenant_id=$1 AND h.service_id=$2 AND e.kind='production')`, tenant, id)
 	if err != nil {
 		return err
+	}
+	if placed {
+		access := Access(ctx, tenant)
+		if !access.Production || (retire && !access.Delete) || ctx.Value(denyProductionKey{}) == true {
+			return ErrForbidden
+		}
 	}
 	return nil
 }
