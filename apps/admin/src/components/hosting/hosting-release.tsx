@@ -8,26 +8,19 @@ import {
 import { ReleaseOutput } from '@/components/deployments/sandbox/deployments/release-output'
 import { statusLabel, statusTone } from '@/components/deployments/sandbox/deployments/status'
 import { useActors, useNow } from '@/components/deployments/sandbox/deployments/use-deployments'
-import { timeAgo } from '@/components/deployments/sandbox/sandbox-model'
 import { replayBlock } from '@/lib/replay-privacy'
 import type { Release } from '@/server/sandbox-app'
 import { AppCover, AppMark } from './app-card'
 import { releaseNumber, type AppDetail } from './app-detail'
 import { AppLogs, WorkerReleaseOutput } from './app-output'
 import { Address, DetailHeading, StateDot } from './detail-parts'
-import { excerpt } from './release-summary'
+import { excerpt, releaseAge } from './release-summary'
 import './hosting-release.css'
 
 type Props = { detail: AppDetail; release: Release }
 
 function title(release: Release) {
   return excerpt(commitTitle(release)) || kindLabel(releaseKind(release))
-}
-
-function when(release: Release) {
-  const words = timeAgo(release.created_at)
-  if (words === '1 day ago') return 'Yesterday'
-  return words.replace(/ hours? /, 'h ').replace(/ minutes? /, 'm ')
 }
 
 function ReleaseState({ detail, release }: Props) {
@@ -95,7 +88,7 @@ export function ReleaseList({ detail, workerLines }: { detail: AppDetail; worker
               </span>
             </Link>
             <span className="hd-release-author"><Author actor={actor} release={release} /></span>
-            <span className="hd-meta hd-release-time">{when(release)}</span>
+            <span className="hd-meta hd-release-time">{releaseAge(release.created_at)}</span>
             <div className="hd-release-actions">
               {releaseStatus(release, app) !== 'retired' && <ReleaseState detail={detail} release={release} />}
               <Link className="hosting-control ml-auto" to="/hosting/apps/$sandboxId/releases/$releaseId" state params={params}>
@@ -134,7 +127,7 @@ function Origin({ detail, release }: Props) {
           ? <a className="hd-link" target="_blank" rel="noreferrer" href={commit} {...replayBlock}>{sha}</a> : sha}</code></dd></>}
         {ref && <><dt>Branch</dt><dd><code>{ref}</code></dd></>}
         {!ref && !repo && <><dt>Source</dt><dd>{kindLabel(releaseKind(release))}</dd></>}
-        {when(release) && <><dt>When</dt><dd>{when(release)}</dd></>}
+        {releaseAge(release.created_at) && <><dt>When</dt><dd>{releaseAge(release.created_at)}</dd></>}
         {elapsed && <><dt>Took</dt><dd>{elapsed}</dd></>}
       </dl>
     </section>

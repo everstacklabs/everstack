@@ -1,13 +1,15 @@
-import { Box, FolderOpen, Globe, TriangleAlert } from 'lucide-react'
+import { Box, Cog, FolderOpen, Globe, TriangleAlert } from 'lucide-react'
 import ubuntu from '@/assets/logos/ubuntu.svg'
 import { DatabaseLogo, databaseStatusText } from '@/components/deployments/sandbox/deployments/database-controls'
 import {
   imageWords, phaseLabel, sandboxPhase, sandboxSpec, sandboxTitle, specWords,
 } from '@/components/deployments/sandbox/sandbox-model'
 import type { AppDatabase } from '@/server/app-services'
+import type { Resource } from '@/server/hosting-projects'
 import type { Site } from '@/server/sites'
 import { cn } from '@/lib/utils'
 import { publicAddress } from '@/lib/hosting-address'
+import { frameworkFor, FrameworkLogo } from './framework-logo'
 import { AppSkeleton } from './hosting-skeleton'
 import type { BucketNode } from './inventory'
 import type { AppNode, AppRead } from './map-model'
@@ -15,6 +17,18 @@ import { ResourceLink } from './resource-link'
 
 const node = 'hosting-card hosting-data'
 const icon = 'size-[26px] shrink-0 text-brand-main-200'
+
+export function ResourceMark({ kind, mark, className }: {
+  kind: Resource['kind']; mark?: { ubuntu: boolean; framework?: string }; className: string
+}) {
+  if (kind === 'postgres' || kind === 'redis') return <DatabaseLogo kind={kind} className={className} />
+  if (kind === 'sandbox') return mark?.ubuntu
+    ? <img alt="" src={ubuntu} className={className} /> : <Box aria-hidden className={className} />
+  const framework = frameworkFor(mark?.framework)
+  if (framework) return <FrameworkLogo framework={framework} className={className} />
+  const Icon = kind === 'worker' ? Cog : Globe
+  return <Icon aria-hidden className={className} />
+}
 
 function Caption({ name, detail, warn }: { name: string; detail: string; warn?: boolean }) {
   return (

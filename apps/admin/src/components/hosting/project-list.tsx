@@ -1,14 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useQueries, useQuery } from '@tanstack/react-query'
-import { Box, ChevronRight, Cog, Folder, Globe, Plus } from 'lucide-react'
+import { ChevronRight, Folder, Plus } from 'lucide-react'
 import { DatabaseLogo, databaseStatusText } from '@/components/deployments/sandbox/deployments/database-controls'
 import { commitTitle } from '@/components/deployments/sandbox/deployments/release-model'
-import { timeAgo } from '@/components/deployments/sandbox/sandbox-model'
 import { useHostingKey, usePublishHosting } from '@/components/layout/shell/hosting-scope'
 import { replayMask } from '@/lib/replay-privacy'
 import type { ProjectCapabilities } from '@/server/hosting-policy'
-import type { Environment, Project, Resource } from '@/server/hosting-projects'
+import type { Environment, Project } from '@/server/hosting-projects'
 import { sandboxRelease } from '@/server/sandbox-app'
 import { AppCover, AppMark } from './app-card'
 import { Retry, StateDot } from './detail-parts'
@@ -19,15 +18,10 @@ import type { AppNode } from './map-model'
 import { PlaceResources } from './place-resources'
 import { isDatabase, kinds, projectMap, type MachineMarks } from './project-model'
 import { emptyHosting } from './project-navigation'
-import { excerpt } from './release-summary'
+import { excerpt, releaseAge } from './release-summary'
+import { ResourceMark } from './resource-cards'
 import { ResourceLink } from './resource-link'
 import { productionQuery, useMachineMarks, useProjects, useUnplaced } from './use-projects'
-
-export function ResourceMark({ kind, className }: { kind: Resource['kind']; className: string }) {
-  if (kind === 'postgres' || kind === 'redis') return <DatabaseLogo kind={kind} className={className} />
-  const Icon = kind === 'worker' ? Cog : kind === 'sandbox' ? Box : Globe
-  return <Icon aria-hidden className={className} />
-}
 
 function projectCover(environment?: Environment, marks?: MachineMarks) {
   if (!environment) return {}
@@ -46,8 +40,8 @@ type Cover = ReturnType<typeof projectCover>
 function CoverMark({ cover, className }: { cover: Cover; className: string }) {
   if (cover.app) return <AppMark app={cover.app} className={className} />
   if (cover.database) return <DatabaseLogo kind={cover.database.kind} className={className} />
-  const Icon = cover.sandboxes?.length ? Box : Folder
-  return <Icon className={className} aria-hidden />
+  if (cover.sandboxes?.length) return <ResourceMark kind="sandbox" mark={cover.sandboxes[0].mark} className={className} />
+  return <Folder className={className} aria-hidden />
 }
 
 function ReleaseCaption({ app }: { app: AppNode }) {
@@ -64,7 +58,7 @@ function ReleaseCaption({ app }: { app: AppNode }) {
   return (
     <>
       <span className="min-w-0 flex-1 truncate">{caption.data?.title || app.name}</span>
-      {caption.data?.when && <span className="shrink-0">{timeAgo(caption.data.when)}</span>}
+      {caption.data?.when && <span className="shrink-0">{releaseAge(caption.data.when)}</span>}
     </>
   )
 }
@@ -111,6 +105,7 @@ function ProjectCard({ project, cover, failed }: { project: Project; cover: Cove
 
 function Unplaced({ empty, suggest }: { empty: boolean; suggest?: (trigger: HTMLButtonElement, repository: string) => void }) {
   const query = useUnplaced()
+  const marks = useMachineMarks()
   if (query.isError) return <Retry onRetry={query.refetch}>Couldn’t load resources outside projects.</Retry>
   const data = query.data
   return (
@@ -132,7 +127,7 @@ function Unplaced({ empty, suggest }: { empty: boolean; suggest?: (trigger: HTML
             <ResourceLink key={item.kind + '/' + item.id}
               resource={{ id: item.id, kind: isDatabase(item) ? 'database' : item.kind === 'sandbox' ? 'sandbox' : 'app' }}
               className="flex items-center gap-3 border-t border-[var(--es-edge)] px-3.5 py-2.5 hover:bg-[var(--es-hover)]">
-              <ResourceMark kind={item.kind} className="size-[18px]" />
+              <ResourceMark kind={item.kind} mark={marks?.get(item.id)} className="size-[18px]" />
               <span className="min-w-0 flex-1 truncate">{item.name}</span>
               <span className="text-xs text-brand-main-300">{kinds[item.kind]} · {item.status}</span>
               <ChevronRight size={14} aria-hidden />
