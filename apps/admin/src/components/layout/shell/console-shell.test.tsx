@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { createMemoryHistory, createRootRoute, createRouter, RouterContextProvider } from '@tanstack/react-router'
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterContextProvider, RouterProvider } from '@tanstack/react-router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { SIDEBAR_WIDTH, useSidebarStore } from '@/stores/sidebar-store'
 import { ProductionPage } from '@/components/hosting/project-overview'
+import { emptyHosting, serviceProject, usePublishDetail } from '@/components/hosting/project-navigation'
+import type { Environment } from '@/server/hosting-projects'
 import { ConsoleShell } from './console-shell'
 import { BarSwitcher } from './bar-menu'
 import { usePublishHosting, type HostingInfo } from './hosting-scope'
@@ -256,6 +258,53 @@ it.each([
   expect(screen.queryByRole('menu')).toBeNull()
 })
 
+it('opens project settings from a service drawer and restores focus on the destination page', async () => {
+  state.desktop = false
+  state.path = '/hosting/databases/orders'
+  const key = ['gateway', 'org', 'user']
+  const caps = { redesign: true, enabled: true, write: true, place: false, production: false, remove: false }
+  const env: Environment = {
+    project: { name: 'Shop', slug: 'shop', id: 'p', revision: 1, production_id: 'prod' },
+    id: 'prod', kind: 'production', slug: 'production', links: [], truncated: false,
+    components: [{ id: 'db', name: 'Orders', slug: 'orders', service_id: 'orders', kind: 'postgres', placement: 'placed', database_status: 'ready' }],
+  }
+  const client = new QueryClient()
+  client.setQueryData(['hosting-capabilities', ...key], caps)
+  client.setQueryData(['hosting-production', ...key, 'shop'], env)
+  const detail = serviceProject(env, env.components[0], caps, JSON.stringify(key))
+  function DatabasePage() {
+    const palette = usePublishDetail(emptyHosting, detail)
+    return <main>Orders{palette}</main>
+  }
+  const root = createRootRoute({ component: () => <ConsoleShell><Outlet /></ConsoleShell> })
+  const routeTree = root.addChildren([
+    createRoute({ getParentRoute: () => root, path: '/hosting/databases/$id', component: DatabasePage }),
+    createRoute({ getParentRoute: () => root, path: '/hosting/$project/production', component: () => <ProductionPage slug="shop" /> }),
+  ])
+  const router = createRouter({ routeTree, history: createMemoryHistory({ initialEntries: [state.path] }) })
+  render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>)
+  fireEvent.click(await screen.findByRole('button', { name: 'Open navigation' }))
+  const drawer = await screen.findByRole('dialog', { name: 'Navigation' })
+  fireEvent.click(within(drawer).getByRole('button', { name: 'Settings' }))
+  const rename = await screen.findByRole('menuitem', { name: 'Rename project' })
+  expect(router.state.location.pathname).toBe('/hosting/shop/production')
+  expect(screen.queryByRole('dialog', { name: 'Navigation' })).toBeNull()
+  fireEvent.keyDown(rename, { key: 'Escape' })
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Project settings' })))
+  expect(document.body.style.pointerEvents).not.toBe('none')
+})
+
+it('hides the rail hint while choosing a deployment with the keyboard', async () => {
+  useSidebarStore.setState({ collapsed: true })
+  visit('/hosting/shop/production', project)
+  const trigger = mainNavigation().getByRole('button', { name: 'Deployments' })
+  trigger.focus()
+  await waitFor(() => expect(document.querySelector('[data-hover-panel]')).toBeTruthy())
+  fireEvent.keyDown(trigger, { key: 'Enter' })
+  await screen.findByRole('menuitem', { name: 'Storefront' })
+  await waitFor(() => expect(document.querySelector('[data-hover-panel]')).toBeNull(), { timeout: 500 })
+})
+
 it('releases the phone drawer after choosing a project deployment', async () => {
   state.desktop = false
   visit('/hosting/shop/production', project)
@@ -270,13 +319,14 @@ it('releases the phone drawer after choosing a project deployment', async () => 
   expect(await screen.findByRole('dialog', { name: 'Navigation' })).toBeTruthy()
 })
 
-it('leaves the ordinary product shell untouched when the Hosting gate is off', () => {
+it.each([false, true])('leaves the ordinary product shell untouched when the Hosting gate is off (collapsed %s)', (collapsed) => {
   state.enabled = false
+  useSidebarStore.setState({ collapsed })
   visit('/deployments/studio', project)
   const nav = mainNavigation()
   expect(nav.queryByText('Hosting')).toBeNull()
   expect(nav.queryByText('All projects')).toBeNull()
-  expect(nav.getByText('Sandboxes')).toBeTruthy()
+  expect(nav.getByRole('link', { name: 'Sandboxes' })).toBeTruthy()
   expect(screen.queryByText('Production')).toBeNull()
   expect(document.querySelector('[data-hosting-content]')).toBeNull()
 })

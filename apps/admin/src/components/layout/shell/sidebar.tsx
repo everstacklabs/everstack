@@ -794,7 +794,7 @@ function ProjectLinks({ nav, rail = false, onNavigate }: {
           {name && (rail
             ? <hr className="mx-auto mb-1 w-6 border-0 border-t border-[var(--es-edge)]" />
             : <Label>
-                <button type="button" className="flex w-full items-center gap-1 text-left" aria-expanded={!closed[name]}
+                <button type="button" className="flex w-full items-center gap-1 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]" aria-expanded={!closed[name]}
                   onClick={() => setClosed({ ...closed, [name]: !closed[name] })}>
                   {name}{closed[name] && <ChevronRight aria-hidden className="size-3.5" />}
                 </button>
@@ -812,9 +812,12 @@ function ProjectLinks({ nav, rail = false, onNavigate }: {
                   {instance && <span className="sr-only"> (instance)</span>}
                 </>
               )
-              const className = rail ? cn(RAIL_BTN, on && ROW_ON) : rowClass(on, !!disabled)
-              const item = !project || disabled || action ? (
-                <button type="button" disabled={!project || !!disabled} className={className} onClick={() => run(action)}>
+              const inactive = !project || !!disabled
+              const className = rail
+                ? cn(RAIL_BTN, inactive ? 'cursor-default hover:bg-transparent hover:text-brand-main-400' : on && ROW_ON)
+                : rowClass(on, inactive)
+              const item = inactive || action ? (
+                <button type="button" disabled={inactive} className={className} onClick={() => run(action)}>
                   {content}
                 </button>
               ) : picker ? (
