@@ -94,6 +94,7 @@ function setup() {
       if (action === 'tables') return Response.json({ columns: ['Schema', 'Table'], rows: options.inspect ? [['public', 'orders']] : [] })
       return Response.json({ columns: ['Item'], rows: [['customer-row']] })
     }
+    if (path.endsWith('/variables')) return Response.json({ version: 'v1', variables: [] })
     if (path.endsWith('/probe')) return Response.json({ ok: true })
     if (path.endsWith('/logs/history')) return Response.json({
       enabled: options.appLines, retention_days: 7, rows: options.appLines ? [
@@ -292,6 +293,21 @@ it('keeps worker output and removes public controls when log history is off', as
   expect(screen.getByText('Output')).toBeTruthy()
   expect(screen.queryByText('Domains')).toBeNull()
   expect(screen.queryByText('shop.example.test')).toBeNull()
+})
+
+it('opens the editable worker commands from Settings and keeps the service private', async () => {
+  vi.stubGlobal('EventSource', class extends EventTarget { close() {} })
+  const { options } = setup()
+  options.release = { ...release, kind: 'workspace', worker: true, build: 'npm ci', start: 'node worker.js' }
+  options.app = { ...app, worker: true, history: [options.release] }
+  show(<HostingApp sandboxId="web" search={{ tab: 'settings' }} />)
+  fireEvent.click(await screen.findByText('Edit and deploy'))
+  const command = await screen.findByDisplayValue('node worker.js')
+  expect(screen.getByDisplayValue('npm ci')).toBeTruthy()
+  fireEvent.change(command, { target: { value: 'node queue.js' } })
+  expect(screen.getByDisplayValue('node queue.js')).toBeTruthy()
+  expect(screen.queryByText('Unused port')).toBeNull()
+  expect(screen.queryByText('HTTP port')).toBeNull()
 })
 
 it('keeps the stopped machine readable without an empty chart or a live stream', async () => {

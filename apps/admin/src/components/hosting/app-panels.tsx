@@ -126,6 +126,9 @@ export function AppSettings({ detail }: { detail: AppDetail }) {
   const size = specWords(sandboxSpec(machine))
   const remove = edit && data.scope.remove && (app.published || app.pending_release || app.active_release)
   const count = app.targets?.filter((target) => target.wanted).length
+  // Naming the active worker in DeploymentNew repeats its original commands.
+  // The new deployment form starts from the same worker and allows edits.
+  const editSource = node.worker ? {} : { fromId: current?.id }
   const start = excerpt(current?.start)
   const build = excerpt(current?.build)
   return (
@@ -146,7 +149,7 @@ export function AppSettings({ detail }: { detail: AppDetail }) {
       )}
       <Setting label="Deployment settings" detail={node.worker ? 'Source and commands' : 'Source, commands, health checks, replicas and request limits'}>
         {deploy && current && canRedeploy(current) && capabilities.managedReleases
-          ? <button className="hosting-control" type="button" onClick={() => deploy({ fromId: current.id })}>Edit and deploy</button>
+          ? <button className="hosting-control" type="button" onClick={() => deploy(editSource)}>Edit and deploy</button>
           : <Link className="hosting-control" to="/deployments/sandboxes/$sandboxId/deployments" params={params}>View deployments</Link>}
       </Setting>
       <Setting label="Private network" detail="Ports and private connections">
