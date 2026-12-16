@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { ui } from '@everstack/ui'
 import { replayBlock } from '@/lib/replay-privacy'
@@ -10,6 +10,8 @@ import { useProjectChange } from './use-projects'
 import './project.css'
 
 const { Dialog, DialogContent, DialogTitle, DialogDescription } = ui
+
+export type FormOrigin = { trigger?: RefObject<HTMLButtonElement | null>; onClose: () => void }
 
 const reviewLabels = {
   cron: 'Scheduled job', webhook: 'Incoming webhook', linked_app: 'Linked app', production_database: 'Production database',
@@ -45,13 +47,12 @@ export function ReviewList({ review, changed, removal }: { review: Review; chang
   )
 }
 
-export function ProjectForm({ title, description, children, busy, error, onClose, onSubmit, submit, disabled, danger, machineId }: {
+export function ProjectForm({ title, description, children, busy, error, trigger, onClose, onSubmit, submit, disabled, danger, machineId }: FormOrigin & {
   title: string
   description: ReactNode
   children: ReactNode
   busy: boolean
   error?: ProjectError
-  onClose: () => void
   onSubmit: () => void
   submit?: string
   disabled?: boolean
@@ -60,7 +61,12 @@ export function ProjectForm({ title, description, children, busy, error, onClose
 }) {
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose() }}>
-      <DialogContent showCloseButton={false} className="project-form sm:max-w-[420px]" {...replayBlock}>
+      <DialogContent showCloseButton={false} className="project-form sm:max-w-[420px]" {...replayBlock}
+        onCloseAutoFocus={(event) => {
+          if (!trigger?.current?.isConnected) return
+          event.preventDefault()
+          trigger.current.focus()
+        }}>
         <DialogTitle>{title}</DialogTitle>
         <DialogDescription className="text-[13px] leading-5 text-brand-main-300">{description}</DialogDescription>
         <form onSubmit={(event) => {
@@ -100,15 +106,17 @@ export function ProjectName({ name, onName, label = 'Project name' }: {
       {label}
       <input className="project-field" required value={name} autoComplete="off"
         onChange={(event) => onName(event.target.value)} />
-      {!!name && !validName(name) && <span className="text-danger">Use a shorter name without control characters.</span>}
+      {!!name && !validName(name) && <span className="text-danger">
+        {name.trim() ? 'Use a shorter name without control characters.' : 'Enter a name.'}
+      </span>}
     </label>
   )
 }
 
 export type Edit = 'Rename project' | 'Remove resource' | 'Delete project'
 
-export function EditProject({ environment, action, onClose }: {
-  environment: Environment; action: Edit; onClose: () => void
+export function EditProject({ environment, action, trigger, onClose }: FormOrigin & {
+  environment: Environment; action: Edit
 }) {
   const navigate = useNavigate()
   // Confirm against the revision shown when the dialog opened, even if
@@ -149,7 +157,7 @@ export function EditProject({ environment, action, onClose }: {
     <ProjectForm title={action} description={rename ? 'Change the project’s display name.'
       : remove ? 'This only removes the resource from Production. It keeps running and its links stay in place.'
         : 'This removes the project and its production access rules. Apps, workers, sandboxes and databases stay and keep running.'}
-      error={change.error} busy={change.busy} onClose={onClose} onSubmit={save} danger={!rename && !reload}
+      error={change.error} busy={change.busy} trigger={trigger} onClose={onClose} onSubmit={save} danger={!rename && !reload}
       submit={reload ? 'Reload project' : review ? remove ? 'Confirm and remove' : 'Confirm and delete' : action}
       disabled={!reload && invalid}>
       {remove ? (

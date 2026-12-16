@@ -85,7 +85,10 @@ export function useProjectChange() {
       const problem = failure instanceof ProjectError ? failure
         : new ProjectError('Couldn’t confirm the change. Check the project before trying again.', 'unknown')
       setError(problem)
-      if (problem.reason === 'denied') void client.invalidateQueries({ queryKey: ['hosting-capabilities', ...key] })
+      if (problem.reason === 'denied') {
+        refresh()
+        void client.invalidateQueries({ queryKey: ['hosting-capabilities', ...key] })
+      }
     } finally {
       active.current = null
       if (!request.signal.aborted) setBusy(false)

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useLocation } from '@tanstack/react-router'
 import { Check, ChevronsUpDown, Folder, Plus } from 'lucide-react'
@@ -17,12 +17,13 @@ const { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem
 function ProjectSwitcher({ project, caps }: { project: Project; caps: ProjectCapabilities }) {
   const [open, setOpen] = useState(false)
   const [creating, setCreating] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
   const list = useProjects(open)
   return (
     <>
       <DropdownMenu open={open} onOpenChange={setOpen}>
         <DropdownMenuTrigger asChild>
-          <button type="button" className="hosting-project-switch" {...replayMask}>
+          <button ref={trigger} type="button" className="hosting-project-switch" {...replayMask}>
             <span className="sr-only">Switch project, </span>
             <span className="truncate">{project.name}</span><ChevronsUpDown size={14} aria-hidden />
           </button>
@@ -52,7 +53,7 @@ function ProjectSwitcher({ project, caps }: { project: Project; caps: ProjectCap
           )}
         </DropdownMenuContent>
       </DropdownMenu>
-      {creating && caps.write && <PlaceResources canPlace={caps.place} onClose={() => setCreating(false)} />}
+      {creating && caps.write && <PlaceResources canPlace={caps.place} trigger={trigger} onClose={() => setCreating(false)} />}
     </>
   )
 }

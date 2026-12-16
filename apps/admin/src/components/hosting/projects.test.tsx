@@ -204,6 +204,75 @@ it('creates once with an editable selection and resumes a partial result at the 
   ])
 })
 
+it('keeps the reviewed machine when a background refresh changes the available list', async () => {
+  const { client, bodies } = setup(<PlaceResources environment={production} kind="app" onClose={() => {}} />, {
+    responses: [placed(2)],
+  })
+  await screen.findByRole('combobox')
+  await act(async () => {
+    client.setQueryData(['hosting-unplaced', session.base, session.org, session.user], {
+      ...inventory, resources: inventory.resources.slice(1),
+    })
+  })
+  expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe('box')
+  click('Add to production')
+  await waitFor(() => expect(bodies[0].body).toMatchObject({ sandbox_id: 'box' }))
+})
+
+it('uses the revision shown when the form opened after a background refresh', async () => {
+  const { client, bodies } = setup(<ProductionPage slug={project.slug} />, {
+    responses: [json({ error: 'project changed, reload before editing' }, 409)],
+  })
+  await screen.findByText('/hosting/shop-2/production')
+  fireEvent.keyDown(button('Project settings'), { key: 'Enter' })
+  fireEvent.click(within(await screen.findByRole('menu')).getByText('Rename project'))
+  fireEvent.change(await screen.findByRole('textbox'), { target: { value: 'Updated' } })
+  await act(async () => {
+    client.setQueryData(['hosting-production', session.base, session.org, session.user, project.slug], {
+      ...production, project: { ...project, name: 'Changed', revision: 12 },
+    })
+  })
+  await screen.findByRole('heading', { name: 'Changed', hidden: true })
+  click('Rename project')
+  await screen.findByText(/changed elsewhere/)
+  expect(bodies[0].body).toEqual({ name: 'Updated', revision: 1 })
+})
+
+it('stops a partial creation when placement permission is lost during the first request', async () => {
+  let canPlace = true
+  let resolve!: (response: Response) => void
+  const later = new Promise<Response>((done) => { resolve = done })
+  const { client, bodies } = setup(<Landing />, {
+    responses: [json(project), later], capabilities: () => json({ ...caps, can_place: canPlace }),
+  })
+  fireEvent.click(await screen.findByRole('button', { name: 'New project' }))
+  await screen.findByRole('checkbox', { name: /Web/ })
+  fireEvent.change(screen.getByLabelText('Project name'), { target: { value: 'Shop' } })
+  click('Create project')
+  await waitFor(() => expect(bodies).toHaveLength(2))
+  canPlace = false
+  await act(async () => { await client.invalidateQueries({ queryKey: ['hosting-capabilities'] }) })
+  await waitFor(() => expect(screen.queryByText('org/site · 3 apps')).toBeNull())
+  await act(async () => { resolve(placed(2)) })
+  await screen.findByText(/Added Web/)
+  expect(screen.getByText(/Still waiting to add Jobs, Extra/)).toBeTruthy()
+  expect(screen.getByText(/Ask an owner or admin/)).toBeTruthy()
+  expect(screen.queryByText('Retry')).toBeNull()
+  expect(bodies).toHaveLength(2)
+})
+
+it('reconciles a lost placement response before deciding whether to retry', async () => {
+  const { bodies } = setup(<PlaceResources environment={production} kind="app" onClose={() => {}} />, {
+    responses: [json({}, 503)],
+  })
+  fireEvent.click(await screen.findByRole('button', { name: 'Add to production' }))
+  await screen.findByText(/Couldn’t confirm/)
+  click('Reload project')
+  await screen.findByText(/Added Web/)
+  click('Done')
+  expect(bodies).toHaveLength(1)
+})
+
 it('never replays a previous confirmation and blocks private job data from replay and the query cache', async () => {
   const closed = vi.fn()
   const cron = { id: '1', kind: 'cron', name: '<script>private</script>', command: '<img src=x>', schedule: '0 2 * * *', sandbox_id: 'box' }

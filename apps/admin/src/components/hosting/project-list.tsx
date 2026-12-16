@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { Box, ChevronRight, Cog, Folder, Globe, Plus } from 'lucide-react'
@@ -109,7 +109,7 @@ function ProjectCard({ project, cover, failed }: { project: Project; cover: Cove
   )
 }
 
-function Unplaced({ empty, suggest }: { empty: boolean; suggest?: (repository: string) => void }) {
+function Unplaced({ empty, suggest }: { empty: boolean; suggest?: (trigger: HTMLButtonElement, repository: string) => void }) {
   const query = useUnplaced()
   if (query.isError) return <Retry onRetry={query.refetch}>Couldn’t load resources outside projects.</Retry>
   const data = query.data
@@ -125,7 +125,7 @@ function Unplaced({ empty, suggest }: { empty: boolean; suggest?: (repository: s
           {suggest && data.suggestions.map(({ repository, sandbox_ids }) => (
             <div key={repository} className="flex items-center gap-3 border-t border-[var(--es-edge)] px-3.5 py-2">
               <span className="min-w-0 flex-1 truncate">{repository} · {sandbox_ids.length} {sandbox_ids.length === 1 ? 'app' : 'apps'}</span>
-              <button type="button" className="hosting-control" onClick={() => suggest(repository)}>New project</button>
+              <button type="button" className="hosting-control" onClick={(event) => suggest(event.currentTarget, repository)}>New project</button>
             </div>
           ))}
           {data.resources.map((item) => (
@@ -150,6 +150,11 @@ export function ProjectList({ caps, page, onPage }: {
   caps: ProjectCapabilities; page: number; onPage: (page: number) => void
 }) {
   const [create, setCreate] = useState<{ repository?: string }>()
+  const trigger = useRef<HTMLButtonElement>(null)
+  const open = (button: HTMLButtonElement, repository?: string) => {
+    trigger.current = button
+    setCreate({ repository })
+  }
   const list = useProjects()
   const key = useHostingKey()
   const projects = list.data ?? []
@@ -170,7 +175,7 @@ export function ProjectList({ caps, page, onPage }: {
     <div className="hosting-page" {...replayMask}>
       <header className="hosting-heading projects-heading min-h-[34px]">
         <h1 className="flex-1 text-xl leading-[26px] font-semibold tracking-[-0.012em] text-brand-main-50">Projects</h1>
-        {caps.write && <button type="button" className="hosting-control" onClick={() => setCreate({})}>
+        {caps.write && <button type="button" className="hosting-control" onClick={(event) => open(event.currentTarget)}>
           <Plus aria-hidden size={15} />New project
         </button>}
       </header>
@@ -183,9 +188,9 @@ export function ProjectList({ caps, page, onPage }: {
         </div>
       )}
       {list.isSuccess && !projects.length && <p className="text-brand-main-300">No projects yet.</p>}
-      <Unplaced empty={list.isSuccess && !projects.length}
-        suggest={caps.place ? (repository) => setCreate({ repository }) : undefined} />
-      {create && caps.write && <PlaceResources canPlace={caps.place} repository={create.repository} onClose={() => setCreate(undefined)} />}
+      <Unplaced empty={list.isSuccess && !projects.length} suggest={caps.place ? open : undefined} />
+      {create && caps.write && <PlaceResources canPlace={caps.place} trigger={trigger} repository={create.repository}
+        onClose={() => setCreate(undefined)} />}
     </div>
   )
 }

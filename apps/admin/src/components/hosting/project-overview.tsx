@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { Ellipsis, FolderMinus, Pencil, Plus, Trash2, TriangleAlert } from 'lucide-react'
@@ -26,13 +26,15 @@ const { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger, DropdownMenuItem
 function ProjectActions({ caps, environment }: { caps: ProjectCapabilities; environment: Environment }) {
   const [kind, setKind] = useState<Resource['kind']>()
   const [edit, setEdit] = useState<Edit>()
+  const settings = useRef<HTMLButtonElement>(null)
+  const add = useRef<HTMLButtonElement>(null)
   const canRemove = caps.place && environment.components.length > 0
   return (
     <>
       {(caps.write || caps.remove) && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <button className="hosting-control" type="button" aria-label="Project settings"><Ellipsis aria-hidden /></button>
+            <button ref={settings} className="hosting-control" type="button" aria-label="Project settings"><Ellipsis aria-hidden /></button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" sideOffset={6} className="project-menu"
             onCloseAutoFocus={(event) => { if (edit) event.preventDefault() }}>
@@ -47,7 +49,7 @@ function ProjectActions({ caps, environment }: { caps: ProjectCapabilities; envi
       {caps.place && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <button className="hosting-control" type="button"><Plus aria-hidden size={15} />Add</button>
+            <button ref={add} className="hosting-control" type="button"><Plus aria-hidden size={15} />Add</button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" sideOffset={6} className="project-menu"
             onCloseAutoFocus={(event) => { if (kind) event.preventDefault() }}>
@@ -59,9 +61,9 @@ function ProjectActions({ caps, environment }: { caps: ProjectCapabilities; envi
           </DropdownMenuContent>
         </DropdownMenu>
       )}
-      {kind && caps.place && <PlaceResources environment={environment} kind={kind} onClose={() => setKind(undefined)} />}
+      {kind && caps.place && <PlaceResources environment={environment} kind={kind} trigger={add} onClose={() => setKind(undefined)} />}
       {edit && (edit === 'Delete project' ? caps.remove : edit === 'Remove resource' ? canRemove : caps.write) &&
-        <EditProject environment={environment} action={edit} onClose={() => setEdit(undefined)} />}
+        <EditProject environment={environment} action={edit} trigger={settings} onClose={() => setEdit(undefined)} />}
     </>
   )
 }
