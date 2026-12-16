@@ -15,10 +15,11 @@ import { useDatabaseChange, useDatabases } from './use-databases'
 const { Input } = ui
 const BUTTON = 'h-7 gap-1.5 px-2 text-xs'
 
-function DatabaseItem({ database, catalog, selected }: {
+export function DatabaseItem({ database, catalog, selected, renderLink }: {
   database: AppDatabase
   catalog: DatabaseCatalog
   selected: boolean
+  renderLink?: (id: string) => React.ReactNode
 }) {
   const [confirm, setConfirm] = useState<string>()
   const change = useDatabaseChange()
@@ -58,7 +59,7 @@ function DatabaseItem({ database, catalog, selected }: {
       {linked.length > 0 && (
         <div className={cn('flex flex-wrap items-center gap-x-2 gap-y-1 pb-3 text-xs', META)}>
           <span>Linked to</span>
-          {linked.map((sandboxId) => catalog.can_link
+          {linked.map((sandboxId) => renderLink ? renderLink(sandboxId) : catalog.can_link
             ? <Link key={sandboxId} to="/deployments/sandboxes/$sandboxId/deployments/variables" params={{ sandboxId }} className={SETTINGS_LINK}>{sandboxId}</Link>
             : <span key={sandboxId}>{sandboxId}</span>)}
           {catalog.can_delete && <span className="basis-full">Detach all saved and live links before deleting this database.</span>}

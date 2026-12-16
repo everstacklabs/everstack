@@ -41,6 +41,7 @@ export function useDeployCapabilities(sandboxId: string) {
 export function useDeployments(sandboxId: string) {
   const query = useInfiniteQuery({
     queryKey: deploymentsKey(sandboxId),
+    enabled: !!sandboxId,
     queryFn: ({ pageParam, signal }) =>
       sandboxApp(sandboxId, undefined, signal, { cursor: pageParam || undefined, limit: PAGE_SIZE }),
     initialPageParam: '',
@@ -77,24 +78,26 @@ export function useDeployments(sandboxId: string) {
  * history. The application comes from the first page of history, which also
  * says whether this release is the one serving traffic.
  */
-export function useDeployment(sandboxId: string, releaseId: string) {
+export function useDeployment(sandboxId: string, releaseId: string, { verify = false } = {}) {
   const deployments = useDeployments(sandboxId)
   const single = useQuery({
     // Under the application's key, so a deploy or a rollback refreshes it.
     queryKey: [...appKey(sandboxId), 'release', releaseId],
     queryFn: ({ signal }) => sandboxRelease(sandboxId, releaseId, signal),
-    enabled: !!releaseId,
+    enabled: !!sandboxId && !!releaseId,
     retry: false,
-    refetchInterval: (q) => (q.state.data && releaseIsBusy(q.state.data) ? 2500 : false),
+    refetchInterval: (q) => (q.state.data && releaseIsBusy(q.state.data) ? 2500 : verify && q.state.data ? 30_000 : false),
   })
   const listed = releaseId ? deployments.releases.find((item) => item.id === releaseId) : undefined
   // The history's row for the current release carries the health the gateway just probed.
   const current = !!listed && deployments.app?.active_release === releaseId
-  const release = (current ? listed : single.data) ?? listed
-  const error = deployments.error ?? (release ? null : single.error)
+  const missing = verify && single.isSuccess && single.data === null
+  const release = missing ? undefined : (current ? listed : single.data) ?? listed
+  const error = deployments.error ?? (release && !verify ? null : single.error)
   return {
     ...deployments,
     release,
+    verified: deployments.isFresh && (!releaseId || single.isFetchedAfterMount),
     error,
     refetch: () => {
       deployments.refetch()
@@ -256,11 +259,12 @@ export type Actor = { name: string; you: boolean; known: boolean }
  * workspace's members can be named; any other id (an API key's, a removed
  * member's) is shown as the id it is.
  */
-export function useActors(): (userId: string | undefined) => Actor | undefined {
+export function useActors(enabled = true): (userId: string | undefined) => Actor | undefined {
   const session = useSession()
-  const members = useWorkspaceMembers(workspace.data?.id)
+  const workspace = useCurrentWorkspace(enabled)
+  const members = useWorkspaceMembers(enabled ? workspace.data?.id : undefined)
   const me = session.data?.user?.user
-  const list = members.data
+  const list = enabled ? members.data : undefined
   return useMemo(
     () => (userId) => {
       if (!userId) return undefined
