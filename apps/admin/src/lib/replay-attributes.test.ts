@@ -20,6 +20,8 @@ const PROVIDER = 'provider id from the model catalog'
 const ALLOWED: Allowed[] = [
   { file: 'components/deployments/sandbox/deployments/database-controls.tsx', attribute: 'aria-label', expression: 'engines[engine].name', reason: 'fixed engine names Postgres and Redis' },
   { file: 'components/deployments/sandbox/deployments/database-services.tsx', attribute: 'title', expression: 'new Date(purge).toLocaleString()', reason: 'retention deadline timestamp' },
+  { file: 'components/deployments/sandbox/deployments/deployment-new.tsx', attribute: 'aria-label', expression: 'label', reason: 'choice group name; callers pass Service type or Source' },
+  { file: 'components/deployments/sandbox/deployments/deployment-new.tsx', attribute: 'title', expression: '`${install} · ${command}`', reason: 'built-in npm preset commands, never what the customer typed' },
   { file: 'routes/storage/overview.tsx', attribute: 'aria-label', expression: 'label', reason: 'loading label supplied as a literal' },
   { file: 'ui/loading-table.tsx', attribute: 'aria-label', expression: 'label', reason: 'loading label supplied as a literal' },
   { file: 'components/deployments/agents/identity-editor.tsx', attribute: 'aria-label', expression: 'activeFileMeta?.label', reason: 'one of the four built-in IDENTITY_FILES labels' },
