@@ -136,6 +136,17 @@ func CleanSandboxAbsPath(p string) (string, error) {
 	return path.Clean(p), nil
 }
 
+// FindRoot returns p in a form that find always reads as a starting point.
+// find takes any leading argument beginning with "-", "(" or "!" as part of
+// its expression, so a bare "-delete" would remove files. find has no "--"
+// separator that prevents this. Relative paths keep their meaning.
+func FindRoot(p string) string {
+	if strings.HasPrefix(p, "/") || p == "." || strings.HasPrefix(p, "./") {
+		return p
+	}
+	return "./" + p
+}
+
 // GuardDestructivePaths refuses a destructive operation when any of paths
 // is, or resolves to, a protected system path. Each path must already be
 // cleaned and absolute. Symlinks in the parent directories are resolved

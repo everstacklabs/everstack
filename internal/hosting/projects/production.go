@@ -15,8 +15,8 @@ const lockDeployment = `SELECT pg_advisory_xact_lock_shared(hashtextextended('ho
 
 // Pool membership is bidirectional. A machine that was placed before the
 // operator disabled projects may have joined an unplaced app in the interim.
-// Only current incarnations and current or pending releases confer protection.
-const productionMachines = `WITH production AS (
+// Only current incarnations count. Membership survives loss of serving state.
+const productionPools = `WITH production AS (
  SELECT h.sandbox_id,h.incarnation,h.environment_id
  FROM hosting_placements h
  JOIN hosting_environments e ON e.tenant_id=h.tenant_id AND e.project_id=h.project_id
@@ -30,6 +30,7 @@ const productionMachines = `WITH production AS (
  JOIN sandbox_instances o ON o.id=a.sandbox_id AND o.workspace_incarnation=a.incarnation
    AND COALESCE(NULLIF(o.instance_id,''),o.tenant_id)=$1
  LEFT JOIN sandbox_app_releases r ON r.app_label=a.label AND r.id=a.pending_release
+   AND r.state IN ('queued','building')
  CROSS JOIN LATERAL (
    SELECT a.sandbox_id AS id,a.incarnation
    UNION ALL SELECT t.sandbox_id,t.incarnation FROM sandbox_app_targets t
@@ -37,8 +38,10 @@ const productionMachines = `WITH production AS (
    UNION ALL SELECT machine->>'ID',machine->>'Incarnation' FROM jsonb_array_elements(r.spec->'Machines') machine
      WHERE machine->>'ID'<>a.sandbox_id
  ) m
- WHERE a.tenant_id=$1 AND (a.active_release IS NOT NULL OR a.pending_release IS NOT NULL)
-)
+ WHERE a.tenant_id=$1
+)`
+
+const productionMachines = productionPools + `
  SELECT p.sandbox_id AS id,p.environment_id FROM production p WHERE p.sandbox_id=ANY($2::text[])
  UNION
  SELECT s.id,p.environment_id FROM production p

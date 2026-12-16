@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	agentsv1 "github.com/everstacklabs/everstack/internal/api/grpc/agents/v1"
 	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	authdomain "github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
 	"github.com/everstacklabs/everstack/internal/auth/sessionlive"
@@ -93,6 +94,9 @@ type cookieOrganizationMembership struct {
 // that request.
 func cookieSessionAuthMiddleware(dbFn, policyDBFn func() *sqlx.DB) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
+		if enabled, _ := envBoolValue("EVS_HOSTING_PROJECTS_ENABLED"); enabled {
+			next = agentsv1.WithProductionCookiePolicy(next)
+		}
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			// The cloud instance-token exchange and the launch-code callback
 			// authenticate the presented credential against the host-selected

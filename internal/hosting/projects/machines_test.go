@@ -36,17 +36,40 @@ INSERT INTO hosting_components(id,tenant_id,project_id,kind,slug,name)
  SELECT 'c-'||id,'one','p','sandbox',id,id FROM sandbox_instances WHERE id IN ('main','worker','port','dev','past');
 INSERT INTO hosting_placements(tenant_id,project_id,environment_id,component_id,kind,sandbox_id,incarnation)
  SELECT 'one','p','prod','c-'||id,'sandbox',id,workspace_incarnation FROM sandbox_instances WHERE id IN ('main','worker','port','dev','past');`)
-	for _, id := range []string{"main", "peer", "standby", "next", "worker", "port"} {
+	for _, id := range []string{"main", "peer", "standby", "next", "worker", "port", "past"} {
 		require.ErrorIs(t, s.CheckMachines(ctx, "one", []string{id}, false), ErrForbidden, id)
 		require.ErrorIs(t, s.CheckSession(ctx, "one", "session-"+id, nil, true), ErrForbidden, id)
 		require.NoError(t, s.CheckMachines(ctx, "two", []string{id}, false))
 	}
+	// An unpublished app retains its own placement. A current pool and a
+	// failed first release are also independent of serving state.
+	pgscratch.MustExec(t, s.DB, `UPDATE sandbox_apps SET published=false,pending_release=NULL WHERE sandbox_id IN ('main','worker');
+INSERT INTO sandbox_app_releases(id,app_label,spec,state,finished_at)
+ SELECT 'first',label,'{}','failed',now() FROM sandbox_apps WHERE sandbox_id='worker';`)
+	for _, id := range []string{"main", "peer", "standby", "worker", "past"} {
+		require.ErrorIs(t, s.CheckMachines(ctx, "one", []string{id}, false), ErrForbidden, id)
+		require.ErrorIs(t, s.CheckWrite(ctx, nil, "one", id, nil, false), ErrForbidden, id)
+	}
+	env, err := s.Environment(ctx, "one", "shop", "production")
+	require.NoError(t, err)
+	for _, c := range env.Components {
+		if c.SandboxID == "dev" {
+			require.Nil(t, c.App)
+			continue
+		}
+		require.NotNil(t, c.App)
+		require.Empty(t, c.App.ServingRelease)
+		if c.SandboxID == "worker" {
+			require.Equal(t, "first", c.App.LastFailure)
+		}
+	}
+	pgscratch.MustExec(t, s.DB, `UPDATE sandbox_apps SET pending_release='pending' WHERE sandbox_id='main'`)
 	// A new terminated row can be the destroy target while a job still
 	// uses the live machine under the same session.
 	pgscratch.MustExec(t, s.DB, `INSERT INTO sandbox_instances(id,session_id,tenant_id,backend,image,lifecycle_state,created_at,destroyed_at)
  VALUES ('handover','session-peer','one','firecracker','image','terminated',now()+interval '1 second',now())`)
 	require.ErrorIs(t, s.CheckSession(ctx, "one", "session-peer", nil, false), ErrForbidden)
-	require.NoError(t, s.CheckMachines(ctx, "one", []string{"dev", "free", "past"}, true))
+	require.NoError(t, s.CheckMachines(ctx, "one", []string{"dev", "free"}, true))
 	require.ErrorIs(t, s.CheckMachines(ctx, "one", []string{"dev", "free", "next"}, true), ErrForbidden)
 	require.NoError(t, (*Store)(nil).CheckMachines(ctx, "one", []string{"main"}, true))
 	pgscratch.MustExec(t, s.DB, `UPDATE hosting_placements SET sandbox_id='standby',incarnation='inc-standby' WHERE sandbox_id='main'`)
@@ -67,8 +90,7 @@ INSERT INTO hosting_placements(tenant_id,project_id,environment_id,component_id,
 	require.NoError(t, s.CheckCheckpoint(ctx, "one", "none", false))
 	require.NoError(t, s.CheckCron(ctx, "one", 12, false))
 	require.NoError(t, s.CheckWebhook(ctx, "one", 21))
-	require.ErrorIs(t, s.CheckSSHKey(ctx, "one", 0, false), ErrForbidden)
-	require.NoError(t, s.CheckSSHKey(ctx, "one", 999, true))
+	require.NoError(t, s.CheckSSHKeyDelete(ctx, "one", 999, "owner"))
 	if testing.Verbose() {
 		pgscratch.MustExec(t, s.DB, `
 INSERT INTO sandbox_instances(id,session_id,tenant_id,backend,image,lifecycle_state)

@@ -68,7 +68,8 @@ func (s *Server) HandleBrowserStream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Authenticate: same-origin (admin UI) or SSH key signature (CLI)
-	if err := s.authenticateShellRequest(r, inst.ID, inst.Config.TenantID); err != nil {
+	review, err := s.authenticateShellSession(r, inst.ID, inst.Config.TenantID, inst.Config.SessionID)
+	if err != nil {
 		logger.WithFields("session_id", sessionID, "error", err.Error()).Warn("browser_stream: auth failed")
 		writeShellAuthError(w, err)
 		return
@@ -86,12 +87,12 @@ func (s *Server) HandleBrowserStream(w http.ResponseWriter, r *http.Request) {
 		streamPort = 6080
 	}
 
-	s.openBrowserStreamWebSocket(w, r, sessionID, streamPort)
+	s.openBrowserStreamWebSocket(w, r, sessionID, streamPort, review)
 }
 
 // openBrowserStreamWebSocket upgrades the client connection and creates a
 // bidirectional WebSocket relay to the sidecar streamer.
-func (s *Server) openBrowserStreamWebSocket(w http.ResponseWriter, r *http.Request, sessionID string, streamPort int) {
+func (s *Server) openBrowserStreamWebSocket(w http.ResponseWriter, r *http.Request, sessionID string, streamPort int, review *streamReview) {
 	// 1. Expose the sidecar streamer port
 	logger.WithFields("session_id", sessionID, "stream_port", streamPort).
 		Info("browser_stream: exposing streamer port")
@@ -151,6 +152,7 @@ func (s *Server) openBrowserStreamWebSocket(w http.ResponseWriter, r *http.Reque
 	logger.WithFields("session_id", sessionID, "sidecar_url", streamerWSURL).
 		Info("browser_stream: relay started, sidecar connected")
 
+	s.watchStream(ctx, cancel, review, clientConn)
 	done := make(chan struct{})
 
 	// Goroutine: sidecar → client (binary JPEG frames)
@@ -271,7 +273,8 @@ func (s *Server) HandleBrowserStreamByIDOrName(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	if err := s.authenticateShellRequest(r, inst.ID, inst.Config.TenantID); err != nil {
+	review, err := s.authenticateShellSession(r, inst.ID, inst.Config.TenantID, inst.Config.SessionID)
+	if err != nil {
 		writeShellAuthError(w, err)
 		return
 	}
@@ -292,5 +295,5 @@ func (s *Server) HandleBrowserStreamByIDOrName(w http.ResponseWriter, r *http.Re
 		streamPort = 6080
 	}
 
-	s.openBrowserStreamWebSocket(w, r, sessionID, streamPort)
+	s.openBrowserStreamWebSocket(w, r, sessionID, streamPort, review)
 }

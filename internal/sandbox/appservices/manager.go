@@ -36,8 +36,10 @@ type Manager struct {
 	CheckAccess func(context.Context, string) (bool, error)
 	// CheckLogin refreshes the CLI user's access during a long-lived connection.
 	CheckLogin func(ctx context.Context, tenant, service string) error
-	tunnels    clientLimits
-	previews   clientLimits
+	// Zero keeps the original fail-fast client policy without hosting.
+	ProductionRecheckInterval time.Duration
+	tunnels                   clientLimits
+	previews                  clientLimits
 }
 
 type Action string

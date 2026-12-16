@@ -7,13 +7,14 @@ import (
 	"github.com/google/uuid"
 )
 
-// Keys are tenant-wide. A registered key can sign a shell request without
-// a per-sandbox proxy grant, so consider every production placement.
-func (s *Store) CheckSSHKey(ctx context.Context, tenant string, key int64, remove bool) error {
-	return s.checkTargets(ctx, tenant, remove, `SELECT h.sandbox_id FROM hosting_placements h
+// Users manage their own keys. Removing another person's login affects
+// every protected machine they could reach through a signed shell.
+func (s *Store) CheckSSHKeyDelete(ctx context.Context, tenant string, key int64, user string) error {
+	return s.checkTargets(ctx, tenant, true, `SELECT h.sandbox_id FROM hosting_placements h
  JOIN sandbox_instances m ON m.id=h.sandbox_id AND m.workspace_incarnation=h.incarnation
  WHERE h.tenant_id=$1 AND COALESCE(NULLIF(m.instance_id,''),m.tenant_id)=$1 AND
- (NOT $2::boolean OR EXISTS(SELECT 1 FROM user_ssh_keys WHERE tenant_id=$1 AND id=$3))`, remove, key)
+ EXISTS (SELECT 1 FROM user_ssh_keys WHERE tenant_id=$1 AND id=$2 AND
+  ($3='' OR canonical_api_key_principal($1,user_id) IS DISTINCT FROM canonical_api_key_principal($1,$3)))`, key, user)
 }
 
 func (s *Store) CheckCheckpoint(ctx context.Context, tenant, checkpoint string, remove bool) error {
@@ -31,14 +32,17 @@ const jobTargets = `) job
        AND COALESCE(NULLIF(s.instance_id,''),s.tenant_id)=$1 AND s.destroyed_at IS NULL
  ) m`
 
+const cronTargets = `SELECT m.id FROM (
+ SELECT sandbox_id,session_id FROM sandbox_crons WHERE tenant_id=$1 AND id=$2` + jobTargets
+const webhookTargets = `SELECT m.id FROM (
+ SELECT sandbox_id,session_id FROM sandbox_webhooks WHERE tenant_id=$1 AND id=$2` + jobTargets
+
 func (s *Store) CheckCron(ctx context.Context, tenant string, id int64, remove bool) error {
-	return s.checkTargets(ctx, tenant, remove, `SELECT m.id FROM (
- SELECT sandbox_id,session_id FROM sandbox_crons WHERE tenant_id=$1 AND id=$2`+jobTargets, id)
+	return s.checkTargets(ctx, tenant, remove, cronTargets, id)
 }
 
 func (s *Store) CheckWebhook(ctx context.Context, tenant string, id int64) error {
-	return s.checkTargets(ctx, tenant, true, `SELECT m.id FROM (
- SELECT sandbox_id,session_id FROM sandbox_webhooks WHERE tenant_id=$1 AND id=$2`+jobTargets, id)
+	return s.checkTargets(ctx, tenant, true, webhookTargets, id)
 }
 
 // New tasks allocate fresh machines. A start can also replay a request, and

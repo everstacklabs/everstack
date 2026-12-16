@@ -284,9 +284,6 @@ func (s *Service) stageEnvironment(ctx context.Context, tx *sqlx.Tx, tenant, lab
  VALUES($1,$2,$3,$4,true)`, tenant, label, version, sealed); err != nil {
 				return err
 			}
-			if err = pruneEnvironments(ctx, tx, tenant, label); err != nil {
-				return err
-			}
 		}
 	}
 	if len(env) > 0 {
@@ -307,14 +304,20 @@ func (s *Service) stageEnvironment(ctx context.Context, tx *sqlx.Tx, tenant, lab
 		if detachOnly {
 			// Removing one link from an unpublished app doesn't grant any
 			// access. Other saved references may be temporarily unavailable.
-			_, err = tx.ExecContext(ctx, `INSERT INTO sandbox_app_environment_services (tenant_id,app_label,version,kind,service_id)
- VALUES($1,$2,$3,$4,$5)`, tenant, label, version, ref.Kind, ref.ID)
+			var copied bool
+			err = tx.GetContext(ctx, &copied, `INSERT INTO sandbox_app_environment_services (tenant_id,app_label,version,kind,service_id)
+ SELECT tenant_id,app_label,$3,kind,service_id FROM sandbox_app_environment_services
+ WHERE tenant_id=$1 AND app_label=$2 AND version=$6 AND kind=$4 AND service_id=$5 RETURNING true`,
+				tenant, label, version, ref.Kind, ref.ID, p.Version)
 		} else {
-			err = s.Databases.Bind(ctx, tx, ref, len(cfg.VariableChanges) > 0)
+			err = s.Databases.Bind(ctx, tx, ref, len(cfg.VariableChanges) > 0, s.Projects)
 		}
 		if err != nil {
 			return err
 		}
+	}
+	if len(cfg.VariableChanges) > 0 {
+		return pruneEnvironments(ctx, tx, tenant, label)
 	}
 	return nil
 }

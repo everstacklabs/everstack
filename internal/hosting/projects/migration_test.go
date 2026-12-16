@@ -39,7 +39,7 @@ func TestHostingMigrationLockRetry(t *testing.T) {
 	down, err := os.ReadFile("internal/database/migrations/sql/postgres/hosting_projects_20261216010000/down.sql")
 	require.NoError(t, err)
 	pgscratch.MustExec(t, db, string(down),
-		"DELETE FROM schema_migrations WHERE dialect='postgres' AND version=20261216010000",
+		"DELETE FROM everstack.schema_migrations WHERE dialect='postgres' AND version=20261216010000",
 		`INSERT INTO sandbox_instances(id,session_id,tenant_id,backend,image,lifecycle_state)
  VALUES('web','web','one','firecracker','image','running')`)
 	lock, err := db.Beginx()
@@ -63,7 +63,7 @@ func TestHostingMigrationLockRetry(t *testing.T) {
 		require.Equal(t, tables, n)
 		require.NoError(t, db.Get(&n, "SELECT count(*) WHERE to_regclass('hosting_pending_machines') IS NOT NULL"))
 		require.Equal(t, records, n)
-		require.NoError(t, db.Get(&n, "SELECT count(*) FROM schema_migrations WHERE dialect='postgres' AND version=20261216010000"))
+		require.NoError(t, db.Get(&n, "SELECT count(*) FROM everstack.schema_migrations WHERE dialect='postgres' AND version=20261216010000"))
 		require.Equal(t, records, n)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)

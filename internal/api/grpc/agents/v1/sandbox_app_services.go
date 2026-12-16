@@ -81,7 +81,7 @@ func (s *Server) HandleAppServices(w http.ResponseWriter, r *http.Request) {
 			writeAppServiceError(w, dbinspect.ErrInvalid)
 			return
 		}
-		_, err = m.Inspect(ctx, tenant, id, dbinspect.Request{Action: "probe"})
+		_, err = m.Inspect(productionHTTPContext(r), tenant, id, dbinspect.Request{Action: "probe"}, host.Projects)
 		body = map[string]bool{"ok": true}
 	case r.Method == http.MethodPost && id != "" && strings.HasSuffix(r.URL.Path, "/inspect"):
 		var req dbinspect.Request
@@ -92,7 +92,7 @@ func (s *Server) HandleAppServices(w http.ResponseWriter, r *http.Request) {
 			writeAppServiceError(w, dbinspect.ErrInvalid)
 			return
 		}
-		body, err = m.Inspect(ctx, tenant, id, req)
+		body, err = m.Inspect(productionHTTPContext(r), tenant, id, req, host.Projects)
 	case r.Method == http.MethodGet && id != "" && strings.HasSuffix(r.URL.Path, "/connect"):
 		serveDatabaseClient(w, r, m, tenant, id)
 		return

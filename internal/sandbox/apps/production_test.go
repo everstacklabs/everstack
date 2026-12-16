@@ -17,9 +17,16 @@ import (
 
 func enableProjects(t *testing.T, s *Service) projects.Project {
 	t.Helper()
-	schema, err := os.ReadFile("../../database/migrations/sql/postgres/hosting_projects_20261216010000/up.sql")
-	require.NoError(t, err)
-	pgscratch.MustExec(t, s.DB, string(schema))
+	for _, migration := range []string{
+		"sandbox_crons_webhooks_20260213000000",
+		"sandbox_volumes_20260529030354",
+		"tenant_volume_buckets_20260530173710",
+		"hosting_projects_20261216010000",
+	} {
+		schema, err := os.ReadFile("../../database/migrations/sql/postgres/" + migration + "/up.sql")
+		require.NoError(t, err)
+		pgscratch.MustExec(t, s.DB, string(schema))
+	}
 	s.Projects = &projects.Store{DB: s.DB, Domain: s.Domain}
 	p, err := s.Projects.Create(t.Context(), "t", "owner", "shop", "Shop")
 	require.NoError(t, err)

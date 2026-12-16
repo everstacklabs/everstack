@@ -2,7 +2,9 @@ package sandbox
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"time"
 )
 
 // External actors that reach the manager without the Agents ownership
@@ -10,7 +12,9 @@ import (
 // the manager's normal lifecycle methods, never an "anonymous is trusted" rule.
 type ProductionPolicy interface {
 	CheckMachines(context.Context, string, []string, bool) error
+	CheckVolumeMounts(context.Context, *sql.Tx, string, []string) error
 	CheckSession(context.Context, string, string, []string, bool) error
+	CheckWorkload(context.Context, string, []string, []string, string) error
 }
 
 var (
@@ -50,4 +54,22 @@ func (m *SandboxManager) CheckMachineWrite(ctx context.Context, tenant, id, sess
 		return ErrProductionUnavailable
 	}
 	return err
+}
+
+const ProductionRecheckInterval = 20 * time.Second
+
+// ConnectionReview belongs to one already authenticated connection. Never
+// use the transient failure allowance for initial admission or a new channel.
+type ConnectionReview struct{ failures int }
+
+func (r *ConnectionReview) Keep(err, unavailable error) bool {
+	if err == nil {
+		r.failures = 0
+		return true
+	}
+	if !errors.Is(err, unavailable) {
+		return false
+	}
+	r.failures++
+	return r.failures < 3
 }

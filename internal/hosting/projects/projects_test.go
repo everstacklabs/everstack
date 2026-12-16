@@ -157,3 +157,15 @@ SELECT 'p'||n,'one','p'||n,'Example','me' FROM generate_series(1,$1::int) n`, pr
 	_, err = s.Create(ctx, "two", "me", "green", "Green")
 	require.NoError(t, err)
 }
+
+func TestAvailableProjectSlug(t *testing.T) {
+	for _, name := range []string{"Apps", "Databases", "Ü", "1 app", "a", strings.Repeat("x", 96)} {
+		var taken []string
+		for range projectLimit {
+			slug := availableProjectSlug(name, taken)
+			require.True(t, validProjectSlug(slug), slug)
+			require.NotContains(t, taken, slug)
+			taken = append(taken, slug)
+		}
+	}
+}

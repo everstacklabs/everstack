@@ -2,6 +2,7 @@ package serve
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -166,8 +167,13 @@ func (h *hostingHTTP) create(t *testing.T, tenant string) projects.Project {
 
 func (h *hostingHTTP) place(t *testing.T, tenant string, p projects.Project) projects.Placed {
 	t.Helper()
-	v, err := h.store.Place(t.Context(), tenant, p.ID, p.ProductionID, projects.Placement{Revision: p.Revision,
-		Name: "Web", Slug: "web", SandboxID: tenant + "-main"})
+	in := projects.Placement{Revision: p.Revision, Name: "Web", Slug: "web", SandboxID: tenant + "-main"}
+	v, err := h.store.Place(t.Context(), tenant, p.ID, p.ProductionID, in)
+	var review *projects.AutomationConflict
+	if errors.As(err, &review) {
+		in.AutomationFingerprint = review.Fingerprint
+		v, err = h.store.Place(t.Context(), tenant, p.ID, p.ProductionID, in)
+	}
 	require.NoError(t, err)
 	return v
 }

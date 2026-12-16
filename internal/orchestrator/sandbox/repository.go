@@ -231,11 +231,18 @@ func (r *Repository) InsertPendingWithLimit(
 	limit int,
 	scope runtimesandbox.TenantScope,
 ) (Row, error) {
+	return r.InsertPendingWithAdmission(ctx, row, limit, scope, nil)
+}
+
+// InsertPendingWithAdmission fences managed volume attachment against
+// production placement in the same transaction as the pending machine.
+func (r *Repository) InsertPendingWithAdmission(ctx context.Context, row Row, limit int, scope runtimesandbox.TenantScope, admit func(*sql.Tx) error) (Row, error) {
 	scope = scopeIncluding(scope, row.TenantID)
-	if limit == runtimesandbox.UnlimitedSandboxLimit {
+	unlimited := limit == runtimesandbox.UnlimitedSandboxLimit
+	if unlimited && admit == nil {
 		return r.InsertPending(ctx, row)
 	}
-	if limit <= 0 {
+	if !unlimited && limit <= 0 {
 		return Row{}, fmt.Errorf("%w: no sandbox slots are available", runtimesandbox.ErrConcurrentSandboxLimit)
 	}
 	if !row.ShortCode.Valid || row.ShortCode.String == "" {
@@ -255,7 +262,12 @@ func (r *Repository) InsertPendingWithLimit(
 			return Row{}, fmt.Errorf("InsertPendingWithLimit: begin: %w", err)
 		}
 		rollback := func() { _ = tx.Rollback() }
-
+		if admit != nil {
+			if err := admit(tx.Tx); err != nil {
+				rollback()
+				return Row{}, err
+			}
+		}
 		if _, err := tx.ExecContext(
 			ctx,
 			`SELECT pg_advisory_xact_lock(hashtext($1))`,
@@ -286,25 +298,27 @@ func (r *Repository) InsertPendingWithLimit(
 			return Row{}, fmt.Errorf("InsertPendingWithLimit: read existing: %w", err)
 		}
 
-		var used int
-		if err := tx.GetContext(ctx, &used, `
+		if !unlimited {
+			var used int
+			if err := tx.GetContext(ctx, &used, `
 			SELECT COUNT(*)
 			FROM sandbox_instances
 			WHERE tenant_id = ANY($1::text[])
 			  AND `+runtimesandbox.ConcurrentReservationSQL, scope.AliasArray()); err != nil {
-			rollback()
-			return Row{}, fmt.Errorf("InsertPendingWithLimit: count slots: %w", err)
-		}
-		if used >= limit {
-			rollback()
-			return Row{}, fmt.Errorf(
-				"%w: %d of %d slots are allocated; stop or sleep a sandbox before starting another",
-				runtimesandbox.ErrConcurrentSandboxLimit,
-				used,
-				limit,
-			)
-		}
+				rollback()
+				return Row{}, fmt.Errorf("InsertPendingWithLimit: count slots: %w", err)
+			}
+			if used >= limit {
+				rollback()
+				return Row{}, fmt.Errorf(
+					"%w: %d of %d slots are allocated; stop or sleep a sandbox before starting another",
+					runtimesandbox.ErrConcurrentSandboxLimit,
+					used,
+					limit,
+				)
+			}
 
+		}
 		var insertedID string
 		err = tx.QueryRowxContext(ctx, insertPendingQuery,
 			row.ID, row.SessionID, row.TenantID, row.Backend, row.Image,

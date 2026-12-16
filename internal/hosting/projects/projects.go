@@ -82,7 +82,7 @@ func (s *Store) groupingTx(ctx context.Context, tenant string) (*sqlx.Tx, error)
 }
 
 func (s *Store) Create(ctx context.Context, tenant, actor, slug, name string) (Project, error) {
-	if !validID(tenant) || !validID(actor) || !validSlug.MatchString(slug) || !validName(name) {
+	if !validID(tenant) || !validID(actor) || (slug != "" && !validProjectSlug(slug)) || !validName(name) {
 		return Project{}, ErrInvalid
 	}
 	tx, err := s.groupingTx(ctx, tenant)
@@ -90,12 +90,15 @@ func (s *Store) Create(ctx context.Context, tenant, actor, slug, name string) (P
 		return Project{}, err
 	}
 	defer tx.Rollback()
-	var count int
-	if err := tx.GetContext(ctx, &count, `SELECT count(*) FROM hosting_projects WHERE tenant_id=$1`, tenant); err != nil {
+	slugs, err := projectSlugs(ctx, tx, tenant)
+	if err != nil {
 		return Project{}, err
 	}
-	if count >= projectLimit {
+	if len(slugs) >= projectLimit {
 		return Project{}, ErrLimit
+	}
+	if slug == "" {
+		slug = availableProjectSlug(name, slugs)
 	}
 	p := Project{ID: uuid.NewString(), ProductionID: uuid.NewString(), Slug: slug, Name: name, Revision: 1}
 	_, err = tx.ExecContext(ctx, `WITH project AS (
@@ -158,12 +161,18 @@ func (s *Store) edit(ctx context.Context, tenant, id string, revision int64, cha
 }
 
 func (s *Store) Rename(ctx context.Context, tenant, id string, revision int64, slug, name string) (Project, error) {
-	if !validName(name) || (slug != "" && !validSlug.MatchString(slug)) {
+	if !validName(name) || (slug != "" && !validProjectSlug(slug)) {
 		return Project{}, ErrInvalid
 	}
 	return s.edit(ctx, tenant, id, revision, func(tx *sqlx.Tx, p *Project) error {
 		if slug != "" {
 			p.Slug = slug
+		} else if reservedProjectSlug(p.Slug) {
+			slugs, err := projectSlugs(ctx, tx, tenant)
+			if err != nil {
+				return err
+			}
+			p.Slug = availableProjectSlug(name, slugs)
 		}
 		p.Name = name
 		_, err := tx.ExecContext(ctx, `UPDATE hosting_projects SET name=$3,slug=$4 WHERE tenant_id=$1 AND id=$2`, tenant, id, p.Name, p.Slug)

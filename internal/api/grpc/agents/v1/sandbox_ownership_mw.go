@@ -73,7 +73,7 @@ func (s *Server) RequireSandboxOwnership(next http.Handler) http.Handler {
 		if ok && s.productionProjects() != nil && !(sandbox.TenantInstanceScope{TenantID: tenantID}).MatchesInstance(inst) {
 			ok = false
 		}
-		if ok && inst != nil && productionHTTPDenied(w, s.checkHTTPMachine(r, tenantID, inst.ID)) {
+		if ok && inst != nil && productionHTTPDenied(w, s.checkHTTPMachine(r, tenantID, inst.ID, "")) {
 			return
 		}
 		if ok && inst != nil && !s.sandboxMgr.CanAccessMachine(r.Context(), tenantID, inst.ID) {

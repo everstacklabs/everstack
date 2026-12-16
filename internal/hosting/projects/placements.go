@@ -8,12 +8,13 @@ import (
 )
 
 type Placement struct {
-	Revision    int64  `json:"revision"`
-	ComponentID string `json:"component_id,omitempty"`
-	Slug        string `json:"slug,omitempty"`
-	Name        string `json:"name,omitempty"`
-	SandboxID   string `json:"sandbox_id,omitempty"`
-	ServiceID   string `json:"service_id,omitempty"`
+	Revision              int64  `json:"revision"`
+	ComponentID           string `json:"component_id,omitempty"`
+	Slug                  string `json:"slug,omitempty"`
+	Name                  string `json:"name,omitempty"`
+	SandboxID             string `json:"sandbox_id,omitempty"`
+	ServiceID             string `json:"service_id,omitempty"`
+	AutomationFingerprint string `json:"automation_fingerprint,omitempty"`
 }
 
 type Placed struct {
@@ -71,6 +72,9 @@ func lockResource(ctx context.Context, tx *sqlx.Tx, tenant string, in Placement)
 }
 
 func (in Placement) valid() bool {
+	if in.AutomationFingerprint != "" && len(in.AutomationFingerprint) != 64 {
+		return false
+	}
 	if (in.SandboxID == "") == (in.ServiceID == "") || !validID(in.SandboxID+in.ServiceID) {
 		return false
 	}
@@ -127,6 +131,19 @@ func (s *Store) Place(ctx context.Context, tenant, project, environment string, 
 		}
 		kind, inc, err := lockResource(ctx, tx, tenant, in)
 		if err != nil {
+			return err
+		}
+		var pool []string
+		if in.SandboxID != "" {
+			pool, err = placementPool(ctx, tx, tenant, in.SandboxID, inc)
+			if err != nil {
+				return err
+			}
+			if err := checkSharedVolumes(ctx, tx, tenant, pool); err != nil {
+				return err
+			}
+		}
+		if err := confirmAutomations(ctx, tx, tenant, project, inc, pool, in); err != nil {
 			return err
 		}
 		id, saved, err := placementComponent(ctx, tx, tenant, project, in, kind)

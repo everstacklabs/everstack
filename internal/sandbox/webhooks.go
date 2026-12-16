@@ -150,27 +150,16 @@ func (wr *WebhookRouter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// This is an HMAC trigger. It cannot borrow a browser login attached
-	// to the incoming request, even when a browser sent the webhook.
-	if wr.manager.ProductionEnabled() {
-		check, stop := context.WithTimeout(context.Background(), 3*time.Second)
-		err := wr.manager.CheckMachineWrite(check, webhook.TenantID, webhook.SandboxID, webhook.SessionID)
-		stop()
-		if err != nil {
-			w.Header().Set("Cache-Control", "no-store")
-			status := http.StatusServiceUnavailable
-			if errors.Is(err, ErrProductionForbidden) {
-				status = http.StatusForbidden
-			}
-			http.Error(w, `{"error":"production access not granted"}`, status)
-			return
-		}
-	}
-
 	// Rate limit check
 	limiter := wr.getLimiter(webhook.ID, webhook.RateLimitRPM)
 	if !limiter.Allow() {
 		http.Error(w, `{"error":"rate limit exceeded"}`, http.StatusTooManyRequests)
+		return
+	}
+
+	ctx, err = wr.manager.storedJob(ctx, webhook.TenantID, webhook.SandboxID, webhook.SessionID)
+	if err != nil {
+		wr.writeJobRefusal(ctx, w, webhook, err)
 		return
 	}
 
@@ -196,6 +185,10 @@ func (wr *WebhookRouter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		err = fmt.Errorf("sandbox not running for session %s", webhook.SessionID)
 	}
 
+	if errors.Is(err, errJobMoved) || errors.Is(err, ErrProductionUnavailable) {
+		wr.writeJobRefusal(ctx, w, webhook, err)
+		return
+	}
 	if err != nil {
 		wr.recordTrigger(ctx, webhook, "", "failed", err.Error(), 0, r, body)
 		http.Error(w, fmt.Sprintf(`{"error":"%s"}`, err.Error()), http.StatusServiceUnavailable)
@@ -214,6 +207,10 @@ func (wr *WebhookRouter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Env:     map[string]string{"WEBHOOK_BODY": string(body), "WEBHOOK_METHOD": r.Method},
 	}, webhook.TenantID, "webhook", webhook.Name))
 
+	if errors.Is(execErr, errJobMoved) || errors.Is(execErr, ErrProductionUnavailable) {
+		wr.writeJobRefusal(ctx, w, webhook, execErr)
+		return
+	}
 	durationMs := time.Since(start).Milliseconds()
 	status := "completed"
 	errStr := ""
@@ -325,4 +322,27 @@ func (wr *WebhookRouter) recordTrigger(ctx context.Context, webhook SandboxWebho
 
 	logger.WithFields("webhook_id", webhook.ID, "status", status).
 		Info("webhook_router: trigger recorded")
+}
+
+func (wr *WebhookRouter) writeJobRefusal(ctx context.Context, w http.ResponseWriter, webhook SandboxWebhook, err error) {
+	// A refused delivery has no execution. Keep only the reason on the
+	// original machine, without retaining the incoming payload or headers.
+	const q = `WITH skipped AS (
+		UPDATE sandbox_webhooks SET last_error=$1,updated_at=NOW()
+		WHERE id=$2 AND tenant_id=$3 AND sandbox_id=$4 AND session_id=$5
+		RETURNING id, sandbox_id
+	)
+	INSERT INTO sandbox_triggers (trigger_type,trigger_id,sandbox_id,status,error)
+	SELECT 'webhook',id,sandbox_id,'skipped',$1 FROM skipped`
+	if _, dbErr := wr.manager.DB().ExecContext(ctx, q, err.Error(), webhook.ID, webhook.TenantID, webhook.SandboxID, webhook.SessionID); dbErr != nil {
+		logger.WithFields("webhook_id", webhook.ID).Warn("webhook_router: could not record refused delivery")
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	status := http.StatusServiceUnavailable
+	if errors.Is(err, errJobMoved) {
+		status = http.StatusForbidden
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
 }

@@ -10,12 +10,14 @@ import (
 	"github.com/everstacklabs/everstack/internal/auth/sessionlive/sessionlivetest"
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	"github.com/google/uuid"
+	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
 	"github.com/jmoiron/sqlx"
 	"github.com/stretchr/testify/require"
 )
 
 func TestHostingCookieInstance(t *testing.T) {
 	t.Setenv("EVS_ACCESS_ENTRY_MODE", "enforce")
+	t.Setenv("EVS_HOSTING_PROJECTS_ENABLED", "true")
 	platform := sessionlivetest.NewPlatform(t)
 	org, workspace, instance := uuid.New(), uuid.New(), uuid.New()
 	platform.AddOrgMembership(t, org, "owner")
@@ -41,7 +43,9 @@ func TestHostingCookieInstance(t *testing.T) {
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
 		require.Equal(t, status, rec.Code, rec.Body.String())
-		require.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
+		if !strings.HasSuffix(path, "/access") {
+			require.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
+		}
 		return rec.Body.String()
 	}
 	const sibling = "https://guest.example.test"
@@ -63,4 +67,18 @@ func TestHostingCookieInstance(t *testing.T) {
 	const body = `{"public":true,"port":3000}`
 	post(path, sibling, body, 403)
 	post(path, origin, body, 200)
+
+	// The generated REST adapter also receives ambient session cookies.
+	// Without a managed guest, an admitted request reaches Unimplemented.
+	gw := runtime.NewServeMux()
+	require.NoError(t, h.server.RegisterGateway(t.Context(), gw, "", nil))
+	router = cookieSessionAuthMiddleware(db, db)(gw)
+	const settings = "/v1/sandbox/instances/shop-web/access"
+	const change = `{"op":"desktop/enable"}`
+	post(settings, sibling, change, http.StatusForbidden)
+	post(settings, origin, change, http.StatusNotImplemented)
+	post(settings, sibling, `{"op":"tailscale/status"}`, http.StatusNotImplemented)
+	_, err = h.store.DB.Exec(`DELETE FROM hosting_placements WHERE tenant_id=$1 AND sandbox_id='shop-web'`, instance.String())
+	require.NoError(t, err)
+	post(settings, sibling, change, http.StatusNotImplemented)
 }

@@ -54,7 +54,7 @@ func (s *SandboxScorer) ensureSandbox(ctx context.Context, sessionID, tenantID s
 	s.mu.Unlock()
 
 	if created {
-		return nil
+		return s.manager.CheckAgentTarget(ctx, tenantID, sandbox.AgentTarget{SessionID: sessionID})
 	}
 
 	sbxCfg := sandbox.SandboxConfig{
@@ -102,7 +102,7 @@ func (s *SandboxScorer) runCodeInSandbox(ctx context.Context, sessionID string, 
 		return nil, fmt.Errorf("unsupported sandbox language: %s", lang)
 	}
 	cmd := []string{"sh", "-c", command, "scorer", string(inputJSON), cfg.ScorerCode}
-	result, err := s.manager.Exec(ctx, sessionID, sandbox.ExecRequest{
+	result, err := s.manager.Exec(sandbox.WithAgentSandbox(ctx), sessionID, sandbox.ExecRequest{
 		Command: cmd,
 		Timeout: 30 * time.Second,
 	})
@@ -137,7 +137,7 @@ func (s *SandboxScorer) runCodeInSandbox(ctx context.Context, sessionID string, 
 // DestroyRunSandboxes cleans up all sandboxes for a given run.
 func (s *SandboxScorer) DestroyRunSandboxes(ctx context.Context, runID string) {
 	prefix := fmt.Sprintf("eval-%s-", runID)
-	if err := s.manager.DestroyBySessionPrefix(ctx, prefix); err != nil {
+	if err := s.manager.DestroyBySessionPrefix(sandbox.WithAgentSandbox(ctx), prefix); err != nil {
 		logger.WithFields("eval_run_id", runID).WithError(err).Warn("eval_runner: sandbox prefix cleanup failed")
 	}
 
