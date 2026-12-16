@@ -47,6 +47,8 @@ CREATE TABLE hosting_activity (
     component_id   text NOT NULL,
     component_name text NOT NULL,
     resource_kind  text NOT NULL,
+    sandbox_id     text,
+    incarnation    text,
     service_id     text,
     release_id     text,
     variable_name  text,

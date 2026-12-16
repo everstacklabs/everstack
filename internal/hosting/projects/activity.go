@@ -41,9 +41,9 @@ func activityActor(ctx context.Context, tenant string) string {
 }
 
 const insertActivity = `INSERT INTO hosting_activity
- (tenant_id,project_id,environment_id,placement_id,component_id,component_name,resource_kind,
+ (tenant_id,project_id,environment_id,placement_id,component_id,component_name,sandbox_id,incarnation,resource_kind,
  action,actor_id,service_id,release_id,variable_name)
- SELECT h.tenant_id,h.project_id,h.environment_id,h.placement_id,h.component_id,c.name,
+ SELECT h.tenant_id,h.project_id,h.environment_id,h.placement_id,h.component_id,c.name,h.sandbox_id,h.incarnation,
  CASE WHEN h.service_id IS NOT NULL THEN h.kind ELSE ` + machineKind + ` END, `
 
 const placementScope = ` FROM hosting_placements h
@@ -122,6 +122,9 @@ func recentActivity(ctx context.Context, q sqlx.QueryerContext, tenant string, e
    AND (h.service_id=d.id OR a.label IS NOT NULL)
  WHERE x.tenant_id=$1 AND x.project_id=$2 AND x.environment_id=$3
    AND ($4 OR x.action<>'variable_changed')
+   AND NOT EXISTS (SELECT 1 FROM sandbox_instances current_machine
+    WHERE current_machine.id=x.sandbox_id AND COALESCE(NULLIF(current_machine.instance_id,''),current_machine.tenant_id)=$1
+    AND current_machine.workspace_incarnation IS DISTINCT FROM x.incarnation)
    AND (h.placement_id IS NULL OR (x.occurred_at>=h.placed_at AND (h.service_id IS NOT NULL OR s.id IS NOT NULL)))
  ORDER BY x.occurred_at DESC,x.id DESC LIMIT 5`, tenant, env.Project.ID, env.ID, variables)
 	if err != nil {
@@ -143,6 +146,7 @@ func (s *Store) nameActors(ctx context.Context, org string, rows []activityRow) 
 	names := s.actorNames(ctx, org, ids)
 	events := make([]Activity, 0, len(rows))
 	for _, r := range rows {
+		r.ComponentName = loghistory.RedactJobText(r.ComponentName)
 		r.ActorName = names[r.Actor]
 		if r.ActorName == "" {
 			r.ActorName = "Unknown"

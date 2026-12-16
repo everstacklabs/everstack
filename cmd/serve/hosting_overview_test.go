@@ -62,6 +62,8 @@ func TestHostingOverviewRoute(t *testing.T) {
 	for _, event := range events {
 		require.NotContains(t, event, "sandbox_id")
 	}
+	pgscratch.MustExec(t, h.store.DB, "UPDATE sandbox_instances SET workspace_incarnation='replacement' WHERE id='one-main'")
+	require.NotContains(t, read(owner), "activity", "reusing a removed machine ID must not revive its old history")
 }
 
 func TestHostingOverviewActor(t *testing.T) {
