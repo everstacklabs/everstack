@@ -156,18 +156,16 @@ func (s *Service) Resolve(ctx context.Context, label string) (*sandbox.PortMappi
 	if !LabelPattern.MatchString(label) && !s.customHost(label) {
 		return nil, sql.ErrNoRows
 	}
-	// Bind the observation to the origin in the same snapshot that picks
-	// one serving machine, including when the request uses a custom domain.
-	var projection string
-	if s.Projects != nil {
-		projection = `, COALESCE((SELECT h.placement_id::text FROM hosting_placements h
-          JOIN hosting_environments e ON e.tenant_id=h.tenant_id AND e.project_id=h.project_id AND e.id=h.environment_id
-          WHERE h.tenant_id=a.tenant_id AND h.sandbox_id=a.sandbox_id AND h.incarnation=a.incarnation
-            AND e.kind='production'),'') AS hosting_placement_id`
+	// Select the origin even when the chosen serving target is a replica.
+	// No optional overview table participates in routing a public request.
+	started := time.Now()
+	var m struct {
+		sandbox.PortMapping
+		Origin      string `db:"origin"`
+		Incarnation string `db:"incarnation"`
 	}
-	var m sandbox.PortMapping
 	err := s.DB.GetContext(ctx, &m, `
-        SELECT a.tenant_id,s.id AS sandbox_id,a.port,$1::text AS subdomain`+projection+`
+        SELECT a.tenant_id,s.id AS sandbox_id,a.port,$1::text AS subdomain,a.sandbox_id AS origin,a.incarnation
         `+publicTargets+`
         WHERE (a.label=$1 OR (a.custom_domain=$1 AND a.verified_until>now()))
           AND ($2::text='' OR a.tenant_id=$2) AND `+publicTargetReady+`
@@ -175,7 +173,8 @@ func (s *Service) Resolve(ctx context.Context, label string) (*sandbox.PortMappi
 	if err != nil {
 		return nil, err
 	}
-	return &m, nil
+	m.HostingPlacementID = s.Projects.TrafficPlacement(ctx, m.TenantID, m.Origin, m.Incarnation, started)
+	return &m.PortMapping, nil
 }
 
 func (s *Service) Status(ctx context.Context, tenant, id string) (Deployment, error) {

@@ -3,6 +3,7 @@ package apps
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"testing"
 
 	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
@@ -230,4 +231,55 @@ func TestPGHostingOverviewReleasePrivacy(t *testing.T) {
 			require.False(t, recorded)
 		})
 	}
+}
+
+func TestPGHostingWithoutOverview(t *testing.T) {
+	admin := projectUser(t.Context(), "admin")
+	withoutOverview := func(t *testing.T, s *Service) {
+		t.Helper()
+		sql, err := os.ReadFile("../../database/migrations/sql/postgres/hosting_overview_20261216081337/down.sql")
+		require.NoError(t, err)
+		pgscratch.MustExec(t, s.DB, string(sql))
+	}
+	t.Run("ingress", func(t *testing.T) {
+		s, _ := setup(t)
+		enableProjects(t, s)
+		d, err := s.Deploy(admin, "t", "main", Request{Public: true, Port: 3000})
+		require.NoError(t, err)
+		withoutOverview(t, s)
+		m, err := s.Resolve(admin, d.Label)
+		require.NoError(t, err)
+		require.Equal(t, "main", m.SandboxID)
+		require.Empty(t, m.HostingPlacementID)
+		// A missing *policy* table still stops writes.
+		pgscratch.MustExec(t, s.DB, "DROP TABLE hosting_placements")
+		_, err = s.Deploy(admin, "t", "main", Request{Public: true, Port: 3001})
+		require.Error(t, err)
+		m, err = s.Resolve(admin, d.Label)
+		require.NoError(t, err)
+		require.Equal(t, 3000, m.Port)
+	})
+	t.Run("placement and removal", func(t *testing.T) {
+		s, _ := setup(t)
+		p := enableProjects(t, s)
+		withoutOverview(t, s)
+		c, err := s.Projects.Place(admin, "t", p.ID, p.ProductionID, projects.Placement{Revision: p.Revision, Name: "Main", Slug: "main", SandboxID: "main"})
+		require.NoError(t, err)
+		_, err = s.Deploy(projectUser(t.Context(), "member"), "t", "main", Request{Public: true, Port: 3000})
+		require.ErrorIs(t, err, projects.ErrForbidden)
+		_, err = s.Projects.Remove(admin, "t", p.ID, p.ProductionID, c.ComponentID, projects.Removal{Revision: c.Revision})
+		require.NoError(t, err)
+	})
+	t.Run("variables and promotion", func(t *testing.T) {
+		s, _, _, _, _ := withServices(t)
+		p := enableProjects(t, s)
+		require.NoError(t, placeMachine(admin, s, p, "main"))
+		pgscratch.MustExec(t, s.DB, "DROP TABLE hosting_activity")
+		req := deployment()
+		req.Variables = &VariablePatch{Set: []VariableInput{variable("REGION", "west", false)}}
+		d, err := s.Deploy(admin, "t", "main", req)
+		require.NoError(t, err)
+		require.NotEmpty(t, d.Pending)
+		require.Equal(t, d.Pending, cycle(t, s).Active)
+	})
 }

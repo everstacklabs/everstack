@@ -57,10 +57,9 @@ func placementActivity(ctx context.Context, tx *sqlx.Tx, tenant, project, env, c
 	if retention.Enabled(contextkeys.WithTenantID(ctx, tenant)) {
 		return nil
 	}
-	_, err := tx.ExecContext(ctx, insertActivity+`$5,$6,h.service_id,NULL,NULL`+placementScope+`
+	return writeActivity(ctx, tx, insertActivity+`$5,$6,h.service_id,NULL,NULL`+placementScope+`
  WHERE h.tenant_id=$1 AND h.project_id=$2 AND h.environment_id=$3 AND h.component_id=$4
  AND (s.id IS NOT NULL OR h.service_id IS NOT NULL)`, tenant, project, env, component, action, activityActor(ctx, tenant))
-	return err
 }
 
 // A local login may use a different ID from its platform membership.
@@ -78,10 +77,9 @@ func (s *Store) ReleaseServed(ctx context.Context, tx *sqlx.Tx, tenant, label, r
 	if s == nil || retention.Enabled(contextkeys.WithTenantID(ctx, tenant)) {
 		return nil
 	}
-	_, err := tx.ExecContext(ctx, insertActivity+`'release_served',COALESCE(NULLIF($4,''),r.created_by,''),NULL,r.id,NULL`+placementScope+`
+	return writeActivity(ctx, tx, insertActivity+`'release_served',COALESCE(NULLIF($4,''),r.created_by,''),NULL,r.id,NULL`+placementScope+`
  JOIN sandbox_app_releases r ON r.app_label=a.label AND r.id=$3 AND r.state='live'
  WHERE h.tenant_id=$1 AND a.label=$2 AND COALESCE(a.active_release,a.port_release)=r.id`, tenant, label, release, actor)
-	return err
 }
 
 // VariableChange only accepts names and link identities. A value, even a
@@ -93,14 +91,14 @@ type VariableChange struct {
 }
 
 func (s *Store) VariablesChanged(ctx context.Context, tx *sqlx.Tx, tenant, label string, changes []VariableChange) error {
-	if len(changes) == 0 || retention.Enabled(contextkeys.WithTenantID(ctx, tenant)) {
+	if s == nil || len(changes) == 0 || retention.Enabled(contextkeys.WithTenantID(ctx, tenant)) {
 		return nil
 	}
 	data, err := json.Marshal(changes)
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, insertActivity+`x.action,$3,x.service_id,NULL,x.name`+placementScope+`
+	return writeActivity(ctx, tx, insertActivity+`x.action,$3,x.service_id,NULL,x.name`+placementScope+`
  CROSS JOIN jsonb_to_recordset($4::jsonb) AS v(name text, added text, removed text)
  CROSS JOIN LATERAL (
    SELECT 'database_unlinked' AS action,v.removed AS service_id,NULL::text AS name WHERE v.removed<>''
@@ -108,7 +106,6 @@ func (s *Store) VariablesChanged(ctx context.Context, tx *sqlx.Tx, tenant, label
    UNION ALL SELECT 'variable_changed',NULL,v.name WHERE v.removed='' AND v.added=''
  ) x
  WHERE h.tenant_id=$1 AND a.label=$2`, tenant, label, activityActor(ctx, tenant), string(data))
-	return err
 }
 
 type activityRow struct {
