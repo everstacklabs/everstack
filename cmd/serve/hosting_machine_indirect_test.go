@@ -130,12 +130,20 @@ func TestProductionAutomation(t *testing.T) {
 	invoke := func(ctx context.Context, id string, want int) {
 		t.Helper()
 		mac := hmac.New(sha256.New, []byte("test"))
-		mac.Write([]byte("event"))
-		r := httptest.NewRequestWithContext(ctx, "POST", "/wh/"+id, strings.NewReader("event"))
+		event := "event"
+		if want == 403 {
+			event = "DO_NOT_RETURN"
+		}
+		mac.Write([]byte(event))
+		r := httptest.NewRequestWithContext(ctx, "POST", "/wh/"+id, strings.NewReader(event))
 		r.Header.Set("X-Webhook-Signature", hex.EncodeToString(mac.Sum(nil)))
 		w := httptest.NewRecorder()
 		hook.ServeHTTP(w, r, id)
 		require.Equal(t, want, w.Code, w.Body.String())
+		if want == 403 {
+			require.Contains(t, w.Body.String(), "different machine running a production app")
+			require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+		}
 	}
 	for _, id := range []string{"one-main", "one-peer", "one-spare"} {
 		invoke(t.Context(), id, 200)
@@ -153,6 +161,17 @@ func TestProductionAutomation(t *testing.T) {
 	invoke(owner, "one-main", 403)
 	invoke(t.Context(), "one-spare", 403)
 	require.Empty(t, guest.ran)
+	for _, kind := range []string{"cron", "webhook"} {
+		path := "/v1/sandbox/triggers?trigger_type=" + kind
+		history := h.call(t, owner, "GET", path, "", 200)
+		require.Contains(t, history, `"skipped"`)
+		require.Contains(t, history, "different machine running a production app")
+		require.NotContains(t, h.call(t, hostingCallers[0].context(t.Context(), "two"), "GET", path, "", 200), "different machine")
+	}
+	var disclosed int
+	require.NoError(t, db.Get(&disclosed, `SELECT count(*) FROM sandbox_triggers WHERE status='skipped' AND
+ (webhook_body IS NOT NULL OR COALESCE(webhook_headers, '{}'::jsonb)<>'{}'::jsonb)`))
+	require.Zero(t, disclosed)
 	pgscratch.MustExec(t, h.store.DB, `ALTER TABLE hosting_placements RENAME TO unavailable_placements`)
 	invoke(t.Context(), "one-main", 503)
 	h.call(t, member, "POST", "/v1/agents/crons/1/run", "", 503)

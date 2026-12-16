@@ -155,9 +155,7 @@ func (s *CronScheduler) executeCron(ctx context.Context, c SandboxCron) {
 
 	jobCtx, policyErr := s.manager.storedJob(ctx, c.TenantID, c.SandboxID, c.SessionID)
 	if policyErr != nil {
-		db.ExecContext(ctx, `UPDATE sandbox_crons SET next_run_at=$1,last_error=$2,updated_at=NOW()
-   WHERE id=$3 AND tenant_id=$4`, s.calculateNextRun(c.Schedule), policyErr.Error(), c.ID, c.TenantID)
-		go s.manager.recordCronSkipped(c, policyErr.Error())
+		s.skipStoredCron(ctx, c, policyErr)
 		return
 	}
 	ctx = jobCtx
@@ -170,6 +168,10 @@ func (s *CronScheduler) executeCron(ctx context.Context, c SandboxCron) {
 	skipReason := ""
 	if c.AutoRecreate && len(c.SandboxConfig) > 0 {
 		inst, err = s.manager.GetOrRecreate(ctx, c.SessionID, c.TenantID, c.SandboxConfig)
+		if errors.Is(err, errJobMoved) || errors.Is(err, ErrProductionUnavailable) {
+			s.skipStoredCron(ctx, c, err)
+			return
+		}
 		if err != nil {
 			skipReason = "sandbox could not be started"
 		}
@@ -205,8 +207,10 @@ func (s *CronScheduler) executeCron(ctx context.Context, c SandboxCron) {
 		if execError != nil {
 			execErr = execError.Error()
 			if errors.Is(execError, errJobMoved) || errors.Is(execError, ErrProductionUnavailable) {
-				skipReason = execError.Error()
-			} else if errors.Is(execError, ErrSandboxNotRunning) {
+				s.skipStoredCron(ctx, c, execError)
+				return
+			}
+			if errors.Is(execError, ErrSandboxNotRunning) {
 				skipReason = "sandbox stopped before execution"
 			} else if errors.Is(execError, ErrSessionOwnedElsewhere) {
 				skipReason = "sandbox session is unavailable"
@@ -285,6 +289,22 @@ func (s *CronScheduler) executeCron(ctx context.Context, c SandboxCron) {
 			updated_at = NOW()
 		WHERE id = $3 AND tenant_id = $4`
 	db.ExecContext(ctx, updateQ, nextRun, execErr, c.ID, c.TenantID)
+}
+
+// The trigger history is visible to the job owner. Advance the schedule
+// without counting a refused invocation as a run.
+func (s *CronScheduler) skipStoredCron(ctx context.Context, c SandboxCron, reason error) {
+	const q = `WITH skipped AS (
+		UPDATE sandbox_crons SET next_run_at=$1,last_error=$2,updated_at=NOW()
+		WHERE id=$3 AND tenant_id=$4 AND sandbox_id=$5 AND session_id=$6
+		RETURNING id, sandbox_id
+	)
+	INSERT INTO sandbox_triggers (trigger_type,trigger_id,sandbox_id,status,error)
+	SELECT 'cron',id,sandbox_id,'skipped',$2 FROM skipped`
+	if _, err := s.manager.DB().ExecContext(ctx, q, s.calculateNextRun(c.Schedule), reason.Error(), c.ID, c.TenantID, c.SandboxID, c.SessionID); err != nil {
+		logger.WithFields("cron_id", c.ID).Warn("cron_scheduler: could not record skipped job")
+	}
+	go s.manager.recordCronSkipped(c, reason.Error())
 }
 
 func (s *CronScheduler) execCronCommand(ctx context.Context, c SandboxCron) (*ExecResult, error) {
