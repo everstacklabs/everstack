@@ -16,6 +16,7 @@ export function PriceSlot({ label }: { label: string }) {
 export type Repository = { fullName: string; installationId?: number; branch?: string; private?: boolean; language?: string }
 export type StartPage =
   | { kind: 'root'; query?: string }
+  | { kind: 'directory' }
   | { kind: 'github'; database?: string }
   | { kind: 'database' | 'empty' }
   | { kind: 'sandbox' }

@@ -135,7 +135,8 @@ async function pages<T extends { next?: string }>(path: string, schema: z.ZodTyp
   do {
     if (seen.has(cursor) || seen.size >= 100) throw problem(0, null)
     seen.add(cursor)
-    const page = parse(schema, await request(path + (cursor ? '?after=' + encodeURIComponent(cursor) : ''), signal))
+    const separator = path.includes('?') ? '&' : '?'
+    const page = parse(schema, await request(path + (cursor ? separator + 'after=' + encodeURIComponent(cursor) : ''), signal))
     result.push(page)
     cursor = page.next ?? ''
   } while (cursor)
@@ -145,6 +146,17 @@ async function pages<T extends { next?: string }>(path: string, schema: z.ZodTyp
 export async function listProjects(signal: AbortSignal) {
   const schema = z.object({ projects: z.array(project), next: z.string().optional() })
   return (await pages('projects', schema, signal)).flatMap((page) => page.projects)
+}
+
+const destination = z.object({
+  project_id: id, project_slug: slug, slug, name: z.string().min(1), kind, target_id: id,
+})
+
+// Search locally. Neither palette input nor pasted source links belong in
+// request URLs, logs or query cache keys.
+export async function listProjectServices(signal: AbortSignal) {
+  const schema = z.object({ services: z.array(destination).max(200), next: z.string().optional() })
+  return (await pages('projects?view=services', schema, signal)).flatMap((page) => page.services)
 }
 
 export async function unplacedResources(signal: AbortSignal): Promise<Inventory> {
