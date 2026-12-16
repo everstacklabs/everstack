@@ -191,3 +191,16 @@ func TestOpenProductionSSH(t *testing.T) {
 	pgscratch.MustExec(t, store.DB, `ALTER TABLE hosting_placements RENAME TO unavailable_placements`)
 	require.Eventually(t, allowed.closed.Load, 2*time.Second, 10*time.Millisecond)
 }
+
+func TestProductionSSHShadowPolicyOutage(t *testing.T) {
+	p, store, credential, _ := productionSSHFixture(t, 40*time.Millisecond)
+	t.Setenv("EVS_ACCESS_ENTRY_MODE", "shadow")
+	user, _ := credential("owner")
+	project, err := store.Create(t.Context(), "instance", "user", "protected", "Protected")
+	require.NoError(t, err)
+	_, err = store.Place(t.Context(), "instance", project.ID, project.ProductionID, projects.Placement{Revision: 1, Name: "Web", Slug: "web", SandboxID: "main"})
+	require.NoError(t, err)
+	pgscratch.MustExec(t, p.config.AuthorizationDB, `ALTER TABLE everstack.organization_members RENAME COLUMN role TO unavailable`)
+	ext := map[string]string{"user_id": user, "instance_id": "instance", "sandbox_id": "peer"}
+	require.ErrorIs(t, p.checkChannel(t.Context(), ext), sandbox.ErrProductionUnavailable)
+}

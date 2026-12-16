@@ -80,11 +80,11 @@ func (a *serviceAdmission) checkLogin(ctx context.Context, tenant, id string) er
 	}
 	target := entryaccess.Target{InstanceID: tenant, OrganizationID: login.OrganizationID}
 	decision := entryaccess.Decide(ctx, a.db, login.UserID, target, "openai_bearer")
-	if decision.Unavailable && a.projects != nil {
+	d, policyErr := decision.RequireVerified(ctx, tenant)
+	if errors.Is(policyErr, entryaccess.ErrPolicyUnavailable) && a.projects != nil {
 		return appservices.ErrUnavailable
 	}
-	d, ok := decision.AwaitVerified(ctx, tenant)
-	if !ok || d.PlatformUserID != login.UserID || d.OrgID != login.OrganizationID ||
+	if policyErr != nil || d.PlatformUserID != login.UserID || d.OrgID != login.OrganizationID ||
 		!d.Perms.Has("sandboxes.read") || !d.Perms.Has("sandboxes.write") || ctx.Err() != nil {
 		return appservices.ErrForbidden
 	}

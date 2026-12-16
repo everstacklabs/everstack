@@ -14,6 +14,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox/appservices"
 	"github.com/google/uuid"
@@ -214,4 +215,23 @@ func TestProductionDatabaseInspection(t *testing.T) {
 	check(t, owner, 503)
 	h.apps.Projects = nil
 	check(t, member, 200)
+}
+
+func TestDatabaseShadowPolicyOutage(t *testing.T) {
+	policy, org, _ := hostingPolicy(t)
+	t.Setenv("EVS_ACCESS_ENTRY_MODE", "shadow")
+	admission := serviceAdmission{db: policy, projects: &projects.Store{DB: policy}}
+	check := func() error {
+		user := uuid.NewString()
+		ctx := contextkeys.WithTenantAuthenticated(contextkeys.WithUserID(contextkeys.WithTenantID(t.Context(), "one"), user))
+		ctx = deviceauth.WithVerifiedLogin(ctx, deviceauth.Login{
+			UserID: user, InstanceID: "one", OrganizationID: org, IssuedAt: time.Now().Add(-time.Hour), ExpiresAt: time.Now().Add(time.Hour),
+		})
+		return admission.checkLogin(ctx, "one", "db")
+	}
+	// A definitive non-member refusal ends an open tunnel immediately.
+	require.ErrorIs(t, check(), appservices.ErrForbidden)
+	_, err := policy.Exec("ALTER TABLE everstack.organization_members RENAME COLUMN role TO unavailable")
+	require.NoError(t, err)
+	require.ErrorIs(t, check(), appservices.ErrUnavailable)
 }

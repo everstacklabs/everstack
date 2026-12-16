@@ -545,7 +545,7 @@ func (p *Proxy) checkChannel(ctx context.Context, ext map[string]string) error {
 	if ext["token_id"] != "" {
 		path = "ssh_temporary_token"
 	}
-	return p.checkShell(ctx, ext["user_id"], ext["instance_id"], ext["sandbox_id"], path)
+	return p.checkShell(ctx, ext["user_id"], ext["instance_id"], ext["sandbox_id"], path, true)
 }
 
 // publicKeyCallback authenticates the SSH connection.
@@ -976,11 +976,21 @@ func (p *Proxy) lookupSandboxByNameInScope(ctx context.Context, name string, sco
 // Require an affirmative write decision even in shadow mode. The ordinary
 // entry policy still applies to every other machine.
 func (p *Proxy) authorizedShell(ctx context.Context, user, instance, id, path string) bool {
-	return p.checkShell(ctx, user, instance, id, path) == nil
+	return p.checkShell(ctx, user, instance, id, path, false) == nil
 }
 
-func (p *Proxy) checkShell(ctx context.Context, user, instance, id, path string) error {
+func (p *Proxy) checkShell(ctx context.Context, user, instance, id, path string, protected bool) error {
 	d := p.config.KeyStore.EntryDecision(ctx, p.config.AuthorizationDB, user, instance, path)
+	if protected {
+		verified, err := d.RequireVerified(ctx, instance)
+		if errors.Is(err, entryaccess.ErrPolicyUnavailable) {
+			return sandbox.ErrProductionUnavailable
+		}
+		if err != nil {
+			return sandbox.ErrProductionForbidden
+		}
+		d = verified
+	}
 	if err := d.CheckPermission(path, "sandboxes.write"); err != nil {
 		if errors.Is(err, entryaccess.ErrPolicyUnavailable) {
 			return sandbox.ErrProductionUnavailable

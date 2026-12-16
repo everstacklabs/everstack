@@ -69,28 +69,47 @@ func (d Decision) VerifiedFor(instance string) bool {
 // decision is mandatory. It never changes ordinary admission or starts a new
 // lookup. Callers must still check the required permission on the returned copy.
 func (d Decision) AwaitVerified(ctx context.Context, instance string) (Decision, bool) {
-	if ctx.Err() != nil || instance == "" || d.InstanceID != instance || !d.Allowed || d.Unavailable {
-		return Decision{}, false
+	verified, err := d.RequireVerified(ctx, instance)
+	return verified, err == nil
+}
+
+// RequireVerified distinguishes an unavailable policy from a refusal so an
+// established connection can tolerate a short outage during reauthorization.
+func (d Decision) RequireVerified(ctx context.Context, instance string) (Decision, error) {
+	if ctx.Err() != nil || d.Unavailable {
+		return Decision{}, ErrPolicyUnavailable
+	}
+	if instance == "" || d.InstanceID != instance || !d.Allowed {
+		return Decision{}, ErrPermissionDenied
 	}
 	if d.Known {
-		return d, d.VerifiedFor(instance)
+		if !d.VerifiedFor(instance) {
+			return d, ErrPermissionDenied
+		}
+		return d, nil
 	}
 	p := d.pending
-	if d.Mode != Shadow || p == nil || d.UserID == "" || p.userID != d.UserID {
-		return Decision{}, false
+	if d.Mode != Shadow || d.UserID == "" || (p != nil && p.userID != d.UserID) {
+		return Decision{}, ErrPermissionDenied
+	}
+	if p == nil {
+		// Shadow admission does not wait for capacity to start a lookup.
+		return Decision{}, ErrPolicyUnavailable
 	}
 	wait, cancel := context.WithTimeout(ctx, defaultEnforceBudget)
 	defer cancel()
 	select {
 	case <-wait.Done():
-		return Decision{}, false
+		return Decision{}, ErrPolicyUnavailable
 	case <-p.done:
 		r := p.value
-		if wait.Err() != nil || !r.loaded || !r.allowed || !time.Now().Before(r.expires) ||
-			r.instanceID != instance || (d.OrgID != "" && !strings.EqualFold(r.organizationID, d.OrgID)) {
-			return Decision{}, false
+		if wait.Err() != nil || !r.loaded || !time.Now().Before(r.expires) {
+			return Decision{}, ErrPolicyUnavailable
 		}
-		return (outcome{result: r, mode: Shadow, known: true, admit: true}).decision(d.UserID), true
+		if !r.allowed || r.instanceID != instance || (d.OrgID != "" && !strings.EqualFold(r.organizationID, d.OrgID)) {
+			return Decision{}, ErrPermissionDenied
+		}
+		return (outcome{result: r, mode: Shadow, known: true, admit: true}).decision(d.UserID), nil
 	}
 }
 

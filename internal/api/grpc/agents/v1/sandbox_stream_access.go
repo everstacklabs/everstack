@@ -77,11 +77,12 @@ func (s *Server) newStreamReview(r *http.Request, tenant, id, session string, si
 			default:
 				d = entryaccess.DecideLocalUser(ctx, s.entryAuthorizationDB, store.DB, original.UserID, target, "http_cookie")
 			}
-			if d.Unavailable || ctx.Err() != nil {
+			d, err = d.RequireVerified(ctx, tenant)
+			if errors.Is(err, entryaccess.ErrPolicyUnavailable) {
 				return sandbox.ErrProductionUnavailable
 			}
-			if d.UserID != original.UserID || d.InstanceID != tenant ||
-				(original.PlatformUserID != "" && d.Known && original.PlatformUserID != d.PlatformUserID) {
+			if err != nil || d.UserID != original.UserID ||
+				(original.PlatformUserID != "" && original.PlatformUserID != d.PlatformUserID) {
 				return projects.ErrForbidden
 			}
 			ctx = entryaccess.WithDecision(ctx, d)
