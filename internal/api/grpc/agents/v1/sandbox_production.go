@@ -82,12 +82,15 @@ const (
 	changeMachine
 	destroyMachine
 	recoverMachine
+	volumeWrite
 )
 
 // All three RPC transports enter the same ownership check. Any operation
 // added to a mixed read/write method defaults to a write.
 func machineRPC(msg any) machineAction {
 	switch m := msg.(type) {
+	case *pb.CreateSandboxRequest, *pb.DeleteSandboxVolumeRequest:
+		return volumeWrite
 	case *pb.TerminateSandboxRequest, *pb.DestroySandboxRequest, *pb.RecreateSandboxRequest,
 		*pb.CancelSessionRequest, *pb.CompleteSessionRequest, *pb.DeleteSandboxCheckpointRequest,
 		*pb.DeleteSSHKeyRequest, *pb.RevokeSandboxSSHAccessRequest, *pb.RevokeSandboxSSHTokenRequest,

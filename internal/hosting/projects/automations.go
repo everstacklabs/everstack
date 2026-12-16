@@ -36,7 +36,7 @@ func (*AutomationConflict) Error() string {
 // A connection URL is sensitive even after the password has been removed.
 var connectionURL = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s"'<>]+`)
 
-func automationText(text string) string {
+func safeHostingText(text string) string {
 	return connectionURL.ReplaceAllString(loghistory.RedactString(text), loghistory.Redacted)
 }
 
@@ -96,9 +96,9 @@ func confirmAutomations(ctx context.Context, tx *sqlx.Tx, tenant, project, inc s
 		if size > 256<<10 {
 			return ErrAutomationLimit
 		}
-		a.Name = automationText(a.Name)
-		a.Schedule = automationText(a.Schedule)
-		a.Command = automationText(*command)
+		a.Name = safeHostingText(a.Name)
+		a.Schedule = safeHostingText(a.Schedule)
+		a.Command = safeHostingText(*command)
 		review.Automations = append(review.Automations, a)
 		// Changing a redacted argument must also invalidate the confirmation.
 		if err = encoder.Encode(a); err != nil {

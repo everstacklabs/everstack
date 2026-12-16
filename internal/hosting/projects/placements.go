@@ -138,6 +138,9 @@ func (s *Store) Place(ctx context.Context, tenant, project, environment string, 
 			if err != nil {
 				return err
 			}
+			if err := checkSharedVolumes(ctx, tx, tenant, pool); err != nil {
+				return err
+			}
 			if err := confirmAutomations(ctx, tx, tenant, project, inc, pool, in); err != nil {
 				return err
 			}

@@ -1140,8 +1140,15 @@ func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessio
 	defer m.createSem.Release(1)
 
 	m.shadowAdmitCompute(tenantID, ComputeSurfaceSandboxCreate)
-	inst, err := m.createWithGitImport(ctx, sandboxID, instanceConfig)
+	mounted, err := m.persistMounted(WithAgentSandbox(ctx), placeholder)
+	var inst *Instance
+	if err == nil {
+		inst, err = m.createWithGitImport(ctx, sandboxID, instanceConfig)
+	}
 	if err != nil {
+		if mounted {
+			m.markPlaceholderFailed(placeholder, err)
+		}
 		m.mu.Lock()
 		delete(m.instances, sessionID)
 		delete(m.instancesBySandbox, sandboxID)
@@ -1711,6 +1718,19 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 		// Fall through to acquire write lock and recreate
 	}
 
+	// A recreate can release the old allocation below. Refuse a copied
+	// production mount before that, then check again at persistence.
+	if m.ProductionEnabled() && ok {
+		owner := instanceID
+		if owner == "" {
+			owner = tenantID
+		}
+		if ids := ManagedMounts(owner, config.EnvVars); len(ids) > 0 {
+			if err := m.production.CheckVolumeMounts(ctx, nil, owner, ids); err != nil {
+				return nil, err
+			}
+		}
+	}
 	m.shadowAdmitCompute(tenantID, ComputeSurfaceSandboxCreate)
 	// Resolved before m.mu: the resolver may query the platform database.
 	scope := m.ConcurrencyScope(ctx, tenantID)
@@ -1901,7 +1921,12 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 	// staring at the previous instances list with no indication that
 	// anything is happening. The 10-min stale-pending sweeper in
 	// agents.go reconciles this row to "failed" if Create never completes.
-	m.persistInstance(placeholder)
+	if saved, err := m.persistMounted(ctx, placeholder); err != nil {
+		m.removePlaceholder(sessionID, sandboxID, placeholder)
+		return nil, err
+	} else if !saved {
+		m.persistInstance(placeholder)
+	}
 	logger.WithFields("sandbox_id", sandboxID).Info("sandbox_manager: pending row persisted")
 
 	if async {
@@ -3852,7 +3877,12 @@ func (m *SandboxManager) persistInstance(inst *Instance) {
 	if m.db == nil {
 		return
 	}
+	if _, err := m.writeInstance(inst, m.db); err != nil {
+		logger.WithFields("sandbox_id", inst.ID, "error", err.Error()).Warn("sandbox_manager: failed to persist instance to DB")
+	}
+}
 
+func (m *SandboxManager) writeInstance(inst *Instance, db sqlx.ExecerContext) (sql.Result, error) {
 	configJSON, err := json.Marshal(inst.Config)
 	if err != nil {
 		configJSON = []byte("{}")
@@ -4043,7 +4073,7 @@ func (m *SandboxManager) persistInstance(inst *Instance) {
 	if billingStartedAt != nil && len(terms) == 0 {
 		terms = m.openingTerms(ctx, inst.Config.TenantID)
 	}
-	if _, err := m.db.ExecContext(ctx, q,
+	return db.ExecContext(ctx, q,
 		inst.ID,
 		inst.Config.SessionID,
 		inst.Config.TenantID,
@@ -4070,10 +4100,7 @@ func (m *SandboxManager) persistInstance(inst *Instance) {
 		billingStartedAt,
 		inst.Status == StatusRunning,
 		labelsJSON, terms,
-	); err != nil {
-		logger.WithFields("sandbox_id", inst.ID, "error", err.Error()).
-			Warn("sandbox_manager: failed to persist instance to DB")
-	}
+	)
 }
 
 func preferredSandboxName(inst *Instance) string {

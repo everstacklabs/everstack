@@ -293,6 +293,8 @@ func (s *Server) HandleRecoverSandbox(w http.ResponseWriter, r *http.Request) {
 
 func mapLifecycleError(err error) error {
 	switch {
+	case errors.Is(err, sandbox.ErrProductionForbidden), errors.Is(err, sandbox.ErrProductionUnavailable):
+		return productionError(err)
 	case errors.Is(err, sandboxcp.ErrLifecycleNotConfigured):
 		return connect.NewError(connect.CodeUnimplemented, ErrSandboxNotConfigured)
 	case errors.Is(err, sandboxlc.ErrNotFound):

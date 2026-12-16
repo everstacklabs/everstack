@@ -54,7 +54,8 @@ func (s *Server) sandboxOwnershipInterceptor() connect.Interceptor {
 func (s *Server) checkTransportOwnership(ctx context.Context, msg any) error {
 	if s.productionProjects() != nil {
 		switch msg.(type) {
-		case *pb.StopSandboxRequest, *pb.UpdateSandboxAccessRequest, *pb.ComputerUseRequest:
+		case *pb.StopSandboxRequest, *pb.UpdateSandboxAccessRequest, *pb.ComputerUseRequest,
+			*pb.CreateSandboxRequest, *pb.DeleteSandboxVolumeRequest:
 			return nil
 		}
 	}

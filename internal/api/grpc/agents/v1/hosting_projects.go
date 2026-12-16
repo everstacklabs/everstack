@@ -173,6 +173,11 @@ func writeHostingJSON(w http.ResponseWriter, value any) {
 }
 
 func writeHostingError(w http.ResponseWriter, err error) {
+	var shared *projects.SharedVolumeError
+	if errors.As(err, &shared) {
+		writeJSONError(w, http.StatusConflict, shared.Error())
+		return
+	}
 	var review *projects.AutomationConflict
 	if errors.As(err, &review) {
 		w.Header().Set("Content-Type", "application/json")

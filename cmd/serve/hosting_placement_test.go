@@ -76,3 +76,29 @@ func TestPlacementAutomationConfirmation(t *testing.T) {
 	duplicate := h.call(t, owner, "POST", path, `{"revision":2,"sandbox_id":"one-main","slug":"other","name":"Other"}`, 409)
 	require.NotContains(t, duplicate, "automation_confirmation_required")
 }
+
+func TestPlacementRequiresExclusiveVolume(t *testing.T) {
+	h := hostingFixture(t)
+	h.productionPool(t)
+	db := h.store.DB
+	pgscratch.MustExec(t, db, `DELETE FROM hosting_placements WHERE tenant_id='one' AND sandbox_id='one-main';
+ INSERT INTO sandbox_volumes(id,tenant_id,name) VALUES('shared','one','Shared');
+ INSERT INTO sandbox_volume_mounts(tenant_id,volume_id,sandbox_id,mount_path,read_only) VALUES
+ ('one','shared','one-peer','/data',true),('one','shared','one-main','/data',false),
+ ('two','shared','two-main','/data',false);
+ UPDATE sandbox_instances SET config='{"storage_mounts":[{"type":"everstack-volume","bucket":"shared"}]}' WHERE id='one-spare';`)
+	owner := hostingCallers[0].context(t.Context(), "one")
+	p, err := h.store.Create(owner, "one", "user", "exclusive", "Exclusive")
+	require.NoError(t, err)
+	path := projectRoot + "/" + p.ID + "/environments/" + p.ProductionID + "/placements"
+	place := func(want int) string {
+		t.Helper()
+		return h.call(t, owner, "POST", path, `{"sandbox_id":"one-main","name":"Web","slug":"web","revision":1}`, want)
+	}
+	require.Contains(t, place(409), "alias-one-spare")
+	pgscratch.MustExec(t, db, `UPDATE sandbox_instances SET config='{}' WHERE id='one-spare';
+ INSERT INTO sandbox_volume_mounts(tenant_id,volume_id,sandbox_id,mount_path) VALUES ('one','shared','one-spare','/data')`)
+	require.Contains(t, place(409), "alias-one-spare")
+	pgscratch.MustExec(t, db, `DELETE FROM sandbox_volume_mounts WHERE sandbox_id='one-spare'`)
+	require.Contains(t, place(200), `"revision":2`)
+}

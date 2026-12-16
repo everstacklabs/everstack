@@ -12,6 +12,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoregistry"
 )
 
+// V checks managed mounts and deletes in the service (TestProductionVolumeTransports).
 // P requires production access. D also requires delete. A dash means
 // read only, fresh allocation or no machine operation. Compare the entire
 // service, including methods whose request has no sandbox_id.
@@ -42,7 +43,7 @@ P RestoreSandboxCheckpoint POST /v1/sandbox-recovery/checkpoints/{checkpoint_id}
 - GetSandboxBackupSettings GET /v1/sandbox/{sandbox_id}/backup-settings
 P UpdateSandboxBackupPolicy PUT /v1/sandbox/{sandbox_id}/backup-policy
 - EstimateSandboxRecoveryCost GET /v1/sandbox-recovery/estimate
-- CreateSandbox POST /v1/sandbox
+V CreateSandbox POST /v1/sandbox
 - GetSandboxOverview GET /v1/sandbox/overview
 - ListSandboxUsage GET /v1/sandbox/usage
 - ListSandboxProjects GET /v1/sandbox/projects
@@ -153,7 +154,7 @@ P WakeTrooper POST /v1/troopers/{trooper_id}/wake
 - ListTrooperChannelBindings GET /v1/troopers/{trooper_id}/channels
 - ListSandboxVolumes GET /v1/volumes
 - CreateSandboxVolume POST /v1/volumes
-- DeleteSandboxVolume DELETE /v1/volumes/{volume_id}
+V DeleteSandboxVolume DELETE /v1/volumes/{volume_id}
 - CreateAgentRevision POST /v1/agents/{agent_id}/revisions
 - GetActiveAgentRevision GET /v1/agents/{agent_id}/revisions/active
 - GetAgentRevision GET /v1/agent-revisions/{revision_id}`
@@ -179,8 +180,8 @@ func machineMethods(t *testing.T) []machineMethod {
 		require.Empty(t, rule.AdditionalBindings, m.Name())
 		field := rule.ProtoReflect().WhichOneof(rule.ProtoReflect().Descriptor().Oneofs().ByName("pattern"))
 		method, path := strings.ToUpper(string(field.Name())), rule.ProtoReflect().Get(field).String()
-		inventory = append(inventory, fmt.Sprintf("%s %s %s %s", []string{"-", "P", "D"}[action], m.Name(), method, path))
-		if action != noMachineWrite {
+		inventory = append(inventory, fmt.Sprintf("%s %s %s %s", []string{"-", "P", "D", "R", "V"}[action], m.Name(), method, path))
+		if action != noMachineWrite && action != volumeWrite {
 			result = append(result, machineMethod{string(m.Name()), method, path, input, action})
 		}
 	}
