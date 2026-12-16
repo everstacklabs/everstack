@@ -12,6 +12,93 @@ import (
 	"github.com/everstacklabs/everstack/internal/email/types"
 )
 
+// darkModeStyleBlock is injected into every template's <head> at init time.
+// It uses CSS attribute substring selectors so the existing inline-style
+// templates don't need to grow class attributes - each rule targets the
+// specific inline-style fragment used in the templates and overrides it
+// only when the user's email client honours prefers-color-scheme: dark.
+//
+// Client support: Apple Mail (macOS/iOS), Outlook web/Mac, Thunderbird,
+// Yahoo, ProtonMail. Gmail web/mobile and Outlook for Windows ignore the
+// media query and keep the light design - acceptable graceful fallback.
+//
+// !important is required on every override because inline styles have
+// higher specificity than @media-block class rules.
+const darkModeStyleBlock = `<style>
+/* ─── Default (light mode) overrides applied to all clients ───────────── */
+
+/* Logo: see logoBlock. The default logo is the dark wordmark on a
+   transparent background, shown as is in light mode. */
+
+/* Monochrome CTAs: any indigo button (templates use #6366f1) becomes black
+   in light mode. Dark mode flips to white-on-black below. */
+[style*="background: #6366f1"] {
+  background-color: #18181b !important;
+  color: #ffffff !important;
+}
+
+/* Keep the inline layout flat for narrow screens and clients that strip CSS. */
+@media screen and (min-width: 601px) {
+  .evs-email-body { padding: 40px 20px !important; background-color: #f4f4f5 !important; }
+  .evs-email-content {
+    padding: 40px !important;
+    background-color: #ffffff;
+    border-radius: 12px;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.05);
+  }
+}
+@media screen and (min-width: 601px) and (prefers-color-scheme: dark) {
+  .evs-email-content { background-color: #18181b; }
+}
+
+/* ─── Dark mode (Apple Mail, iOS Mail, Outlook web/Mac, Yahoo, etc.) ──── */
+
+@media (prefers-color-scheme: dark) {
+  body, .evs-email-body, [style*="background-color: #f4f4f5"] {
+    background-color: #0a0a0a !important;
+    color: #fafafa !important;
+  }
+  /* Card / panel surfaces */
+  [style*="background: #ffffff"] { background-color: #18181b !important; }
+  [style*="background: #fafafa"] { background-color: #1f1f23 !important; }
+  [style*="background: #f9fafb"] { background-color: #1f1f23 !important; }
+  [style*="background: #f4f4f5"] { background-color: #27272a !important; }
+  /* Text */
+  [style*="color: #18181b"] { color: #fafafa !important; }
+  [style*="color: #52525b"] { color: #d4d4d8 !important; }
+  [style*="color: #71717a"] { color: #a1a1aa !important; }
+  [style*="color: #a1a1aa"] { color: #71717a !important; }
+  /* Borders / dividers */
+  [style*="border: 1px solid #e4e4e7"] { border-color: #3f3f46 !important; }
+  [style*="border-top: 1px solid #e4e4e7"] { border-top-color: #3f3f46 !important; }
+  [style*="border-bottom: 1px solid #e4e4e7"] { border-bottom-color: #3f3f46 !important; }
+  [style*="border-bottom: 1px solid #f4f4f5"] { border-bottom-color: #27272a !important; }
+  /* Inline link colour - keep indigo as a soft accent (only buttons are forced monochrome) */
+  [style*="color: #6366f1"] { color: #a5b4fc !important; }
+  [style*="color: #4338ca"] { color: #a5b4fc !important; }
+  [style*="background: #eef2ff"] { background-color: #1e1b4b !important; }
+  /* Monochrome CTAs: black button (light mode) → white button (dark mode).
+     Covers both the indigo-overridden buttons and the receipt's native dark CTA. */
+  [style*="background: #6366f1"],
+  [style*="background: #18181b; color: #ffffff"] {
+    background-color: #fafafa !important;
+    color: #18181b !important;
+  }
+  /* Status badges - keep semantic hue, swap to dark-tinted bg with bright fg */
+  [style*="background: #ecfdf5"] { background-color: #064e3b !important; }
+  [style*="color: #047857"] { color: #34d399 !important; }
+  [style*="background: #fef2f2"] { background-color: #7f1d1d !important; }
+  [style*="color: #b91c1c"] { color: #fca5a5 !important; }
+  [style*="background: #fffbeb"] { background-color: #78350f !important; }
+  [style*="color: #b45309"] { color: #fbbf24 !important; }
+  /* Logo: swap to the light wordmark and drop the light chip behind it
+     (only when a light variant exists; see logoBlock). */
+  .evs-logo-chip { background-color: transparent !important; background-image: none !important; }
+  .evs-logo-on-light { display: none !important; }
+  .evs-logo-on-dark { display: block !important; width: 142px !important; height: 30px !important; max-height: none !important; }
+}
+</style>`
+
 // optionalTemplateSets holds template sets that register themselves from
 // their own file with registerTemplateSet, so no other file names them and
 // the file can be left out of a build. They are filled by package-level

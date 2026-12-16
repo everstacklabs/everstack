@@ -25,6 +25,10 @@ type notice struct {
 	Footer   string // why the recipient got this email (footer)
 }
 
+// emailBodyOpen is shared by notices and the standalone billing templates.
+const emailBodyOpen = `<body class="evs-email-body" style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; margin: 0; padding: 0; background-color: #ffffff; color: #18181b;">
+  <div class="evs-email-content" style="max-width: 600px; margin: 0 auto; padding: 24px 16px; overflow-wrap: anywhere;">`
+
 // noticeLayout renders a notice into a full HTML document.
 func noticeLayout(n notice) string {
 	table := ""
@@ -35,6 +39,23 @@ func noticeLayout(n notice) string {
     </table>
 `
 	}
+	return `
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>` + n.Title + ` - Everstack</title>
+</head>
+` + emailBodyOpen + `
+    <img src="{{.logo_url}}" alt="Everstack" style="height: 40px; margin-bottom: 28px;">
+
+    <h1 style="color: #18181b; font-size: 22px; margin: 0 0 24px; font-weight: 600;">` + n.Heading + `</h1>
+` + table + n.Body + n.Next + n.Security + n.Button + n.Extra + n.Footer + `
+  </div>
+</body>
+</html>
+`
 }
 
 // para is one body paragraph.
