@@ -13,7 +13,19 @@ vi.mock('@tanstack/react-router', () => ({ Link: ({ children }: { children: Reac
 
 function show(state = 'running') {
   const client = new QueryClient()
-  const instance = { id: 'alpha', lifecycleState: state, config: { network_mode: 'allow' } } as SandboxInstance
+  const instance: SandboxInstance = {
+    id: 'alpha',
+    sessionId: 'session',
+    tenantId: 'tenant',
+    backend: 'test',
+    containerId: '',
+    image: '',
+    status: state === 'sleeping' ? 'stopped' : state,
+    lifecycleState: state,
+    config: { network_mode: 'allow' },
+    createdAt: '',
+    expiresAt: '',
+  }
   render(<QueryClientProvider client={client}><AccessSettings instance={instance} /></QueryClientProvider>)
   return client
 }
