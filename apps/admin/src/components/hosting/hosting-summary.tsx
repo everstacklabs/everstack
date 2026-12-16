@@ -29,7 +29,7 @@ type Figure = {
 function TrafficChart({ history }: { history: number[] }) {
   if (history.length < 2 || !history.every((v) => Number.isFinite(v) && v >= 0)) return null
   const ceiling = Math.max(1, ...history) * 1.12
-  const points = history.map((v, i) => `${100 * i / (history.length - 1)},${100 - v / ceiling * 100}`).join(' ')
+  const points = history.map((v, i) => `${(100 * i / (history.length - 1)).toFixed(2)},${(100 - v / ceiling * 100).toFixed(2)}`).join(' ')
   return (
     <svg className="hosting-chart" aria-hidden viewBox="0 0 100 100" preserveAspectRatio="none">
       <polygon points={`0,100 ${points} 100,100`} fill="currentColor" opacity="0.1" />

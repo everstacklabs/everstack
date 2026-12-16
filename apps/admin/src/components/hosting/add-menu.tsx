@@ -4,7 +4,7 @@ import { ui } from '@everstack/ui'
 import { ListEmpty } from '@/components/layout/shell/list-empty'
 import type { HostingActions } from './use-hosting-actions'
 
-const { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } = ui
+const { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } = ui
 const newSandbox = { to: '/deployments/sandboxes/new', search: { advanced: false } } as const
 
 export function AddMenu({ actions }: { actions: HostingActions }) {
@@ -13,9 +13,9 @@ export function AddMenu({ actions }: { actions: HostingActions }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="outline" size="sm" ref={addButton} className="hosting-control">
+        <button type="button" ref={addButton} className="hosting-control">
           <Plus aria-hidden size={15} />Add
-        </Button>
+        </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" sideOffset={6} className="min-w-52" onCloseAutoFocus={(event) => { if (dialog) event.preventDefault() }}>
         {items.map(({ kind, label, icon: Icon }) => kind === 'sandbox' ? (

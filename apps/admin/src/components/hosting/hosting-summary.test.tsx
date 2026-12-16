@@ -59,5 +59,5 @@ it('renders only explicitly provided measurements including zero values', () => 
   expect(labels()).toEqual(['Traffic', 'Speed', 'Issues', 'Domains'])
   expect(screen.getByText('32 ms')).toBeTruthy()
   expect(screen.getByText('0% of requests fail')).toBeTruthy()
-  expect(document.querySelector('polyline')?.getAttribute('points')).toMatch(/100,100$/)
+  expect(document.querySelector('polyline')?.getAttribute('points')).toContain('100.00,100.00')
 })
