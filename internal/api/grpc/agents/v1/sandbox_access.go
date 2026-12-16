@@ -16,6 +16,12 @@ import (
 // Keep an access change bound to the current managed guest. Never wake a
 // machine, replace a workspace, or trust an opt-in from the process cache.
 func (s *Server) UpdateSandboxAccess(ctx context.Context, req *connect.Request[pb.UpdateSandboxAccessRequest]) (*connect.Response[pb.UpdateSandboxAccessResponse], error) {
+	m := req.Msg
+	if s.productionProjects() != nil {
+		if err := s.checkSandboxOwnership(ctx, m); err != nil {
+			return nil, err
+		}
+	}
 	if s.sandboxMgr == nil || s.lifecycleRepo == nil || s.db == nil || !s.sandboxMgr.SupportsMachineClass(sandbox.LinuxCPUClass) {
 		return nil, connect.NewError(connect.CodeUnimplemented, errors.New("access settings require a managed Linux sandbox"))
 	}
@@ -23,10 +29,16 @@ func (s *Server) UpdateSandboxAccess(ctx context.Context, req *connect.Request[p
 	if err != nil {
 		return nil, err
 	}
-	if err = s.sandboxControlPermission(ctx, "sandbox_access"); err != nil {
+	// The common procedure admits reads. Require both grants on every
+	// operation except the fixed status query, even when Hosting is off.
+	if machineRPC(m) == noMachineWrite {
+		err = s.sandboxPermissions(ctx, "sandbox_access", "sandboxes.read")
+	} else {
+		err = s.sandboxControlPermission(ctx, "sandbox_access")
+	}
+	if err != nil {
 		return nil, err
 	}
-	m := req.Msg
 	key := strings.TrimSpace(m.TailscaleAuthKey)
 	invalid := connect.NewError(connect.CodeInvalidArgument, errors.New("invalid access operation or Tailscale auth key"))
 	switch m.Op {

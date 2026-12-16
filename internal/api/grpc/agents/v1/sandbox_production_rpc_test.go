@@ -50,6 +50,9 @@ func (m machineMethod) request(t *testing.T, target machineTarget, alias bool) (
 	if m.name == "DeleteTrooper" {
 		fields["id"] = target.trooper
 	}
+	if m.name == "UpdateSandboxAccess" {
+		fields["op"] = "desktop/enable"
+	}
 	if m.name == "ComputerUse" {
 		fields["op"] = "desktop/start"
 	}
@@ -88,6 +91,11 @@ type rpcStatus struct {
 func (r machineRPCServer) call(t *testing.T, ctx context.Context, op machineMethod, target machineTarget, alias bool) rpcStatus {
 	t.Helper()
 	msg, path := op.request(t, target, alias)
+	return r.callRequest(t, ctx, op, msg, path)
+}
+
+func (r machineRPCServer) callRequest(t *testing.T, ctx context.Context, op machineMethod, msg proto.Message, path string) rpcStatus {
+	t.Helper()
 	data, err := protojson.Marshal(msg)
 	require.NoError(t, err)
 	call := func(h http.Handler, method, path string) int {

@@ -97,6 +97,7 @@ P CreateSandboxSSHToken POST /v1/sandbox/{sandbox_id}/ssh-tokens
 - ListSandboxSSHTokens GET /v1/sandbox/{sandbox_id}/ssh-tokens
 D RevokeSandboxSSHToken DELETE /v1/sandbox/{sandbox_id}/ssh-tokens/{token_id}
 - GetSandboxPreviewUrl POST /v1/sandbox/instances/{sandbox_id}/preview-url
+P UpdateSandboxAccess POST /v1/sandbox/instances/{sandbox_id}/access
 P ResizeSandbox POST /v1/sandbox/instances/{sandbox_id}/resize
 - ContentSearch POST /v1/sandbox/instances/{sandbox_id}/files/content-search
 P GlobalReplace POST /v1/sandbox/instances/{sandbox_id}/files/global-replace

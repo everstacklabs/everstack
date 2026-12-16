@@ -16,7 +16,11 @@ import (
 )
 
 func (s *Server) sandboxControlPermission(ctx context.Context, action string) error {
-	for _, permission := range []string{"sandboxes.read", "sandboxes.write"} {
+	return s.sandboxPermissions(ctx, action, "sandboxes.read", "sandboxes.write")
+}
+
+func (s *Server) sandboxPermissions(ctx context.Context, action string, permissions ...string) error {
+	for _, permission := range permissions {
 		if !apikey.Permits(contextkeys.GetAPIKeySurfaces(ctx), permission) ||
 			entryaccess.CheckPermission(ctx, s.entryAuthorizationDB, action, permission) != nil {
 			return connect.NewError(connect.CodePermissionDenied, errors.New("sandbox controls require "+permission))

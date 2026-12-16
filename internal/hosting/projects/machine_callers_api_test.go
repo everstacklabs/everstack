@@ -70,9 +70,10 @@ internal/api/grpc/agents/v1/server.go:GrpcServer.TerminateSandbox rpc.TerminateS
 internal/api/grpc/agents/v1/server.go:GrpcServer.UnexposePort rpc.UnexposePort
 internal/api/grpc/agents/v1/server.go:GrpcServer.UpdateAgent rpc.UpdateAgent
 internal/api/grpc/agents/v1/server.go:GrpcServer.UpdateCron rpc.UpdateCron
+internal/api/grpc/agents/v1/server.go:GrpcServer.UpdateSandboxAccess rpc.UpdateSandboxAccess
 internal/api/grpc/agents/v1/server.go:GrpcServer.UpdateSandboxAutoIntervals rpc.UpdateSandboxAutoIntervals
 internal/api/grpc/agents/v1/server.go:GrpcServer.WakeTrooper rpc.WakeTrooper
-pkg/grpc/everstack/agents/v1/agentsconnect/agents_service.connect.go:NewAgentsServiceHandler rpc.AddSSHKey,rpc.CancelSession,rpc.CaptureSandboxCheckpoint,rpc.CompleteSession,rpc.ComputerUse,rpc.ControlSandboxCodingTask,rpc.CreateAgent,rpc.CreateAgentRevision,rpc.CreateCron,rpc.CreateSandbox,rpc.CreateSandboxSSHToken,rpc.CreateWebhook,rpc.DeleteAgent,rpc.DeleteCron,rpc.DeleteSSHKey,rpc.DeleteSandboxCheckpoint,rpc.DeleteTrooper,rpc.DeleteWebhook,rpc.DestroySandbox,rpc.ExposePort,rpc.ForkSandbox,rpc.GlobalReplace,rpc.GrantSandboxSSHAccess,rpc.ProvisionAgent,rpc.ProvisionTrooper,rpc.RecreateSandbox,rpc.ResizeSandbox,rpc.RestoreSandboxCheckpoint,rpc.ReviveSandbox,rpc.RevokeSandboxSSHAccess,rpc.RevokeSandboxSSHToken,rpc.RunTurnStream,rpc.SandboxLSP,rpc.SleepAgent,rpc.SleepTrooper,rpc.StartSandboxCodingTask,rpc.StopSandbox,rpc.TerminateSandbox,rpc.UnexposePort,rpc.UpdateAgent,rpc.UpdateCron,rpc.UpdateSandboxAutoIntervals,rpc.UpdateSandboxBackupPolicy,rpc.WakeAgent,rpc.WakeTrooper
+pkg/grpc/everstack/agents/v1/agentsconnect/agents_service.connect.go:NewAgentsServiceHandler rpc.AddSSHKey,rpc.CancelSession,rpc.CaptureSandboxCheckpoint,rpc.CompleteSession,rpc.ComputerUse,rpc.ControlSandboxCodingTask,rpc.CreateAgent,rpc.CreateAgentRevision,rpc.CreateCron,rpc.CreateSandbox,rpc.CreateSandboxSSHToken,rpc.CreateWebhook,rpc.DeleteAgent,rpc.DeleteCron,rpc.DeleteSSHKey,rpc.DeleteSandboxCheckpoint,rpc.DeleteTrooper,rpc.DeleteWebhook,rpc.DestroySandbox,rpc.ExposePort,rpc.ForkSandbox,rpc.GlobalReplace,rpc.GrantSandboxSSHAccess,rpc.ProvisionAgent,rpc.ProvisionTrooper,rpc.RecreateSandbox,rpc.ResizeSandbox,rpc.RestoreSandboxCheckpoint,rpc.ReviveSandbox,rpc.RevokeSandboxSSHAccess,rpc.RevokeSandboxSSHToken,rpc.RunTurnStream,rpc.SandboxLSP,rpc.SleepAgent,rpc.SleepTrooper,rpc.StartSandboxCodingTask,rpc.StopSandbox,rpc.TerminateSandbox,rpc.UnexposePort,rpc.UpdateAgent,rpc.UpdateCron,rpc.UpdateSandboxAccess,rpc.UpdateSandboxAutoIntervals,rpc.UpdateSandboxBackupPolicy,rpc.WakeAgent,rpc.WakeTrooper
 
 # Fresh sessions only. The manager also checks persistent agent workspace reuse.
 internal/api/grpc/agents/v1/agents_sandbox_connect.go:Server.CreateSandbox manager.GetOrCreate,manager.StoreTailnetKey
@@ -99,6 +100,8 @@ internal/api/grpc/agents/v1/agents_sandbox_lifecycle.go:Server.UpdateSandboxAuto
 internal/api/grpc/agents/v1/agents_troopers.go:Server.SleepTrooper trooper.Sleep
 internal/api/grpc/agents/v1/agents_troopers.go:Server.WakeTrooper trooper.Wake
 internal/api/grpc/agents/v1/browser_stream.go:Server.openBrowserStreamWebSocket manager.ExposePort
+internal/api/grpc/agents/v1/sandbox_access.go:Server.changeDesktop manager.ObserveExec
+internal/api/grpc/agents/v1/sandbox_access.go:Server.tailnetAction manager.ObserveExec
 internal/api/grpc/agents/v1/sandbox_computer_use.go:Server.ComputerUse manager.ObserveExec,manager.RecordEvent,manager.TouchActivityBySandboxID
 internal/api/grpc/agents/v1/sandbox_desktop_control.go:Server.desktopControl manager.RecordEvent
 internal/api/grpc/agents/v1/sandbox_execd.go:Server.HandleBulkUpload manager.WriteFile

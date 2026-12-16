@@ -49,11 +49,14 @@ func (s *Server) sandboxOwnershipInterceptor() connect.Interceptor {
 	})
 }
 
-// StopSandbox also serves direct calls from the platform MCP provider.
-// With Hosting enabled its service method owns the entire check.
+// With Hosting enabled these methods perform the same ownership check
+// inside the service, including for in-process callers.
 func (s *Server) checkTransportOwnership(ctx context.Context, msg any) error {
-	if _, stop := msg.(*pb.StopSandboxRequest); stop && s.productionProjects() != nil {
-		return nil
+	if s.productionProjects() != nil {
+		switch msg.(type) {
+		case *pb.StopSandboxRequest, *pb.UpdateSandboxAccessRequest, *pb.ComputerUseRequest:
+			return nil
+		}
 	}
 	return s.checkSandboxOwnership(ctx, msg)
 }

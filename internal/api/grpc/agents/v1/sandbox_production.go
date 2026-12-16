@@ -67,9 +67,8 @@ const (
 	recoverMachine
 )
 
-// All three RPC transports enter the same ownership check. Only external
-// requests use this gate. The lifecycle controller and the agent runtime
-// call the manager directly and never rely on a missing decision for trust.
+// All three RPC transports enter the same ownership check. Any operation
+// added to a mixed read/write method defaults to a write.
 func machineRPC(msg any) machineAction {
 	switch m := msg.(type) {
 	case *pb.TerminateSandboxRequest, *pb.DestroySandboxRequest, *pb.RecreateSandboxRequest,
@@ -86,6 +85,11 @@ func machineRPC(msg any) machineAction {
 		*pb.StartSandboxCodingTaskRequest, *pb.ControlSandboxCodingTaskRequest,
 		*pb.ProvisionAgentRequest, *pb.SleepAgentRequest, *pb.WakeAgentRequest,
 		*pb.ProvisionTrooperRequest, *pb.SleepTrooperRequest, *pb.WakeTrooperRequest:
+		return changeMachine
+	case *pb.UpdateSandboxAccessRequest:
+		if m.GetOp() == "tailscale/status" {
+			return noMachineWrite
+		}
 		return changeMachine
 	case *pb.ComputerUseRequest:
 		switch m.GetOp() {

@@ -1537,7 +1537,7 @@ func (g *GrpcServer) GetSandboxPreviewUrl(ctx context.Context, req *agentspb.Get
 }
 
 func (g *GrpcServer) UpdateSandboxAccess(ctx context.Context, req *agentspb.UpdateSandboxAccessRequest) (*agentspb.UpdateSandboxAccessResponse, error) {
-	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+	if err := g.base.checkTransportOwnership(ctx, req); err != nil {
 		return nil, connectToGRPCStatus(err)
 	}
 	cReq := &connect.Request[agentspb.UpdateSandboxAccessRequest]{Msg: req}
@@ -1669,7 +1669,7 @@ func (g *GrpcServer) SandboxMetricsBatch(ctx context.Context, req *agentspb.Sand
 }
 
 func (g *GrpcServer) ComputerUse(ctx context.Context, req *agentspb.ComputerUseRequest) (*agentspb.ComputerUseResponse, error) {
-	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+	if err := g.base.checkTransportOwnership(ctx, req); err != nil {
 		return nil, connectToGRPCStatus(err)
 	}
 	cReq := &connect.Request[agentspb.ComputerUseRequest]{Msg: req}
