@@ -378,6 +378,11 @@ const (
 )
 
 func (s *Service) Run(ctx context.Context) {
+	if s.Previews != nil {
+		for range 2 {
+			go s.runPreviews(ctx)
+		}
+	}
 	if s.VariablesEnabled() || s.WorkersEnabled() {
 		go s.runUnitCleanup(ctx)
 	}
