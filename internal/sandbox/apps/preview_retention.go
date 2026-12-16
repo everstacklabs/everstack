@@ -10,7 +10,7 @@ import (
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 )
 
-const previewRetentionBatch = 32
+const previewRetentionBatch = 128
 
 type previewCursor struct {
 	Tenant  string `db:"tenant_id"`
@@ -29,6 +29,9 @@ func RunPreviewRetention(ctx context.Context, db *sqlx.DB, resolve func(context.
 	defer ticker.Stop()
 	var after previewCursor
 	for {
+		if after == (previewCursor{}) {
+			pruneReplacedPreviews(ctx, db)
+		}
 		after = sweepPreviewRetention(ctx, db, resolve, after)
 		select {
 		case <-ctx.Done():
@@ -36,6 +39,18 @@ func RunPreviewRetention(ctx context.Context, db *sqlx.DB, resolve func(context.
 		case <-ticker.C:
 		}
 	}
+}
+
+// Storing a picture already prunes its predecessors. This covers a replacement
+// that never got one: every attempt failed, it is a worker, or captures are off.
+func pruneReplacedPreviews(ctx context.Context, db *sqlx.DB) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	_, _ = db.ExecContext(ctx, `DELETE FROM sandbox_app_previews WHERE release_id IN (
+ SELECT p.release_id FROM sandbox_app_previews p WHERE p.screenshot IS NOT NULL
+ AND NOT EXISTS (SELECT 1 FROM sandbox_apps a WHERE a.tenant_id=p.tenant_id AND a.sandbox_id=p.sandbox_id
+     AND a.incarnation=p.incarnation AND p.release_id IN (a.active_release,a.port_release))
+ LIMIT $1)`, previewRetentionBatch)
 }
 
 func sweepPreviewRetention(ctx context.Context, db *sqlx.DB, resolve func(context.Context) (bool, error), after previewCursor) previewCursor {

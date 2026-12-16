@@ -190,6 +190,59 @@ func TestPGPreviewLeastRecentlyAdmittedTenant(t *testing.T) {
 	claim("z")
 }
 
+func TestPGPreviewRepublishingKeepsTheTurn(t *testing.T) {
+	s := previewService(t)
+	ctx := t.Context()
+	pgscratch.MustExec(t, s.DB, `INSERT INTO sandbox_instances(id,session_id,tenant_id,backend,image)
+ VALUES('z1','z1','z','firecracker-agent','image')`)
+	apps := map[string]string{"t": "main", "x": "other", "z": "z1"}
+	for tenant, id := range apps {
+		publishPort(t, s, tenant, id)
+	}
+	// Everyone has had a turn, z first. Nobody has a picture yet.
+	claim := func() previewJob {
+		t.Helper()
+		j, err := s.claimPreview(ctx)
+		require.NoError(t, err)
+		require.NoError(t, s.finishPreview(ctx, j, nil, nil))
+		return j
+	}
+	for range apps {
+		claim()
+	}
+	pgscratch.MustExec(t, s.DB, `UPDATE sandbox_app_preview_turns SET claimed_at=now()-interval '1 hour' WHERE tenant_id='z'`,
+		`UPDATE sandbox_app_previews SET retry_at=now()`)
+	// Unpublishing deletes the attempts, not the memory of the last turn.
+	for _, tenant := range []string{"t", "x"} {
+		require.NoError(t, s.Unpublish(ctx, tenant, apps[tenant]))
+		publishPort(t, s, tenant, apps[tenant])
+	}
+	require.Equal(t, "z", claim().tenant)
+}
+
+func TestPGPreviewPrunesPictureWhoseReplacementHasNone(t *testing.T) {
+	s := previewService(t)
+	ctx := t.Context()
+	for _, app := range [][2]string{{"t", "main"}, {"x", "other"}} {
+		publishPort(t, s, app[0], app[1])
+		j, err := s.claimPreview(ctx)
+		require.NoError(t, err)
+		require.NoError(t, s.finishPreview(ctx, j, []byte(app[1]), nil))
+	}
+	pruneReplacedPreviews(ctx, s.DB)
+	previewCount(t, s, "WHERE screenshot IS NOT NULL", 2)
+	publishPort(t, s, "t", "main")
+	j, err := s.claimPreview(ctx)
+	require.NoError(t, err)
+	require.NoError(t, s.finishPreview(ctx, j, nil, nil))
+	previewCount(t, s, "WHERE screenshot='main'", 1)
+	pruneReplacedPreviews(ctx, s.DB)
+	previewCount(t, s, "WHERE screenshot='main'", 0)
+	// The other app's picture and this release's attempt count both stay.
+	previewCount(t, s, "WHERE screenshot='other'", 1)
+	previewCount(t, s, "WHERE tenant_id='t' AND attempts=1", 1)
+}
+
 func TestPGPreviewRevocation(t *testing.T) {
 	for name, change := range map[string]string{
 		"unpublish":        "",

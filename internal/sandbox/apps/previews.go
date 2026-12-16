@@ -119,15 +119,14 @@ func (s *Service) claimPreview(ctx context.Context) (previewJob, error) {
 	if err != nil {
 		return j, err
 	}
-	// Each attempt records its claim time plus the same fixed delay in
-	// retry_at, even on failure. Give tenants without a prior claim the
-	// first turn, then rotate by latest claim before comparing job ages.
+	// Give tenants without a prior claim the first turn, then rotate by
+	// latest claim, failed or not, before comparing job ages.
 	err = tx.QueryRowContext(ctx, `SELECT a.tenant_id,a.sandbox_id,a.incarnation,r.id,a.label,
  s.id,s.workspace_run_id,a.port,a.health_path`+previewTargets+`
  WHERE `+previewEligible+` AND ($1::text='' OR a.tenant_id=$1)
  AND p.screenshot IS NULL AND (p.attempts IS NULL OR (p.attempts<3 AND p.retry_at<=now()))
  AND NOT EXISTS (SELECT 1 FROM sandbox_app_preview_leases b WHERE b.tenant_id=a.tenant_id)
- ORDER BY (SELECT max(h.retry_at) FROM sandbox_app_previews h WHERE h.tenant_id=a.tenant_id) NULLS FIRST,
+ ORDER BY (SELECT claimed_at FROM sandbox_app_preview_turns h WHERE h.tenant_id=a.tenant_id) NULLS FIRST,
           COALESCE(p.retry_at,r.live_at),r.id,t.position LIMIT 1
  FOR SHARE OF a,origin,r SKIP LOCKED`, s.CanaryTenant).Scan(&j.tenant, &j.machine, &j.incarnation, &j.release,
 		&j.label, &j.target, &j.run, &j.port, &j.healthPath)
@@ -150,6 +149,10 @@ func (s *Service) claimPreview(ctx context.Context) (previewJob, error) {
  WHERE p.attempts<3 AND p.screenshot IS NULL AND p.retry_at<=now() RETURNING attempts`,
 		j.tenant, j.machine, j.incarnation, j.release)
 	if err != nil {
+		return j, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO sandbox_app_preview_turns(tenant_id,claimed_at) VALUES($1,clock_timestamp())
+ ON CONFLICT (tenant_id) DO UPDATE SET claimed_at=excluded.claimed_at`, j.tenant); err != nil {
 		return j, err
 	}
 	return j, tx.Commit()
