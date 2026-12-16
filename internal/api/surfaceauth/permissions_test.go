@@ -152,22 +152,22 @@ func TestEvaluationReadAccess(t *testing.T) {
 	}
 }
 
-// Op is only available after decoding. The shared procedure must admit
-// status readers. TestProductionAccessOperations covers the write checks.
-func TestSandboxAccessStatusRoute(t *testing.T) {
+// The shared door needs write, because only the handler can tell a status
+// query from a change. TestProductionAccessOperations covers the handler.
+func TestSandboxAccessRouteNeedsWrite(t *testing.T) {
 	const proc = "/everstack.agents.v1.AgentsService/UpdateSandboxAccess"
 	const path = "/v1/sandbox/instances/box/access"
-	if grant, ok := AccessFor(proc); !ok || grant != "sandboxes.read" {
-		t.Fatal("status must be reachable with the sandbox read grant")
+	if grant, ok := AccessFor(proc); !ok || grant != "sandboxes.write" {
+		t.Fatal("access changes must need the sandbox write grant")
 	}
 	for _, scope := range []string{"sandboxes.read", "sandboxes.write", "agents.read"} {
 		caps, err := apikey.PermissionCapabilities("restricted", []string{scope})
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := scope == "sandboxes.read"
+		want := scope == "sandboxes.write"
 		if Procedure(caps, proc) != want || HTTP(caps, "POST", proc) != want || HTTP(caps, "POST", path) != want {
-			t.Errorf("unexpected status route decision for %s", scope)
+			t.Errorf("unexpected access route decision for %s", scope)
 		}
 	}
 }
