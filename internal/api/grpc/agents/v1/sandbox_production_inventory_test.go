@@ -87,7 +87,7 @@ P StopSandbox POST /v1/sandbox/{sandbox_id}/stop
 P ReviveSandbox POST /v1/sandbox/{sandbox_id}/revive
 D TerminateSandbox POST /v1/sandbox/{sandbox_id}/terminate
 P UpdateSandboxAutoIntervals POST /v1/sandbox/instances/{sandbox_id}/auto-intervals
-P AddSSHKey POST /v1/settings/ssh-keys
+- AddSSHKey POST /v1/settings/ssh-keys
 - ListSSHKeys GET /v1/settings/ssh-keys
 D DeleteSSHKey DELETE /v1/settings/ssh-keys/{key_id}
 P GrantSandboxSSHAccess POST /v1/sandbox/{sandbox_id}/ssh/access

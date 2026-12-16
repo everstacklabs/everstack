@@ -90,7 +90,7 @@ func productionRPCFixture(t *testing.T) (*Server, string, []machineTarget) {
 		_, err = db.Exec(`INSERT INTO sandbox_webhooks(id,tenant_id,sandbox_id,session_id,name,path,secret,command)
             VALUES($1,$2,$3::text,'sid-'||$3::text,$3::text,$3::text,'test','true')`, m.number, owner, m.id)
 		require.NoError(t, err)
-		_, err = db.Exec(`INSERT INTO user_ssh_keys(id,tenant_id,user_id,name,public_key,fingerprint,key_type) VALUES($1,$2,'user',$3::text,'test',$3::text,'ed25519')`, m.number, owner, m.id)
+		_, err = db.Exec(`INSERT INTO user_ssh_keys(tenant_id,user_id,name,public_key,fingerprint,key_type) VALUES($1,'other-user',$2::text,'test',$2::text,'ed25519')`, owner, m.id)
 		require.NoError(t, err)
 	}
 	mgr.SeedLiveInstancesForTest(live)

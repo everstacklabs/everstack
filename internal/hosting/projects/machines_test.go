@@ -67,8 +67,7 @@ INSERT INTO hosting_placements(tenant_id,project_id,environment_id,component_id,
 	require.NoError(t, s.CheckCheckpoint(ctx, "one", "none", false))
 	require.NoError(t, s.CheckCron(ctx, "one", 12, false))
 	require.NoError(t, s.CheckWebhook(ctx, "one", 21))
-	require.ErrorIs(t, s.CheckSSHKey(ctx, "one", 0, false), ErrForbidden)
-	require.NoError(t, s.CheckSSHKey(ctx, "one", 999, true))
+	require.NoError(t, s.CheckSSHKeyDelete(ctx, "one", 999, "owner"))
 	if testing.Verbose() {
 		pgscratch.MustExec(t, s.DB, `
 INSERT INTO sandbox_instances(id,session_id,tenant_id,backend,image,lifecycle_state)

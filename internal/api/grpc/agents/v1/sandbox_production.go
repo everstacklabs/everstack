@@ -7,6 +7,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/httpcors"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	pb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
@@ -76,7 +77,7 @@ func machineRPC(msg any) machineAction {
 		*pb.ResizeSandboxRequest, *pb.ExposePortRequest, *pb.UnexposePortRequest,
 		*pb.ForkSandboxRequest, *pb.CaptureSandboxCheckpointRequest, *pb.RestoreSandboxCheckpointRequest,
 		*pb.UpdateSandboxBackupPolicyRequest, *pb.GlobalReplaceRequest, *pb.SandboxLSPRequest,
-		*pb.AddSSHKeyRequest, *pb.GrantSandboxSSHAccessRequest, *pb.CreateSandboxSSHTokenRequest,
+		*pb.GrantSandboxSSHAccessRequest, *pb.CreateSandboxSSHTokenRequest,
 		*pb.CreateCronRequest, *pb.UpdateCronRequest, *pb.CreateWebhookRequest,
 		*pb.StartSandboxCodingTaskRequest, *pb.ControlSandboxCodingTaskRequest,
 		*pb.ProvisionAgentRequest, *pb.SleepAgentRequest, *pb.WakeAgentRequest,
@@ -131,10 +132,19 @@ func (s *Server) checkMachineRPC(ctx context.Context, msg any, tenant, id string
 		err = store.CheckCheckpoint(ctx, tenant, m.GetCheckpointId(), false)
 	case *pb.DeleteSandboxCheckpointRequest:
 		err = store.CheckCheckpoint(ctx, tenant, m.GetCheckpointId(), true)
-	case *pb.AddSSHKeyRequest:
-		err = store.CheckSSHKey(ctx, tenant, 0, false)
 	case *pb.DeleteSSHKeyRequest:
-		err = store.CheckSSHKey(ctx, tenant, m.GetKeyId(), true)
+		// Do not use resolveUserID's synthetic admin fallback as proof of ownership.
+		var user string
+		if contextkeys.HasVerifiedTenantPrincipal(ctx) {
+			user = contextkeys.GetAuthenticatedUserID(ctx)
+			if user == "" {
+				user = contextkeys.ExtractUserID(ctx, contextkeys.GetAPIKeyHash(ctx))
+				if user == "anonymous" {
+					user = ""
+				}
+			}
+		}
+		err = store.CheckSSHKeyDelete(ctx, tenant, m.GetKeyId(), user)
 	case *pb.UpdateCronRequest:
 		err = store.CheckCron(ctx, tenant, m.GetId(), false)
 	case *pb.DeleteCronRequest:
