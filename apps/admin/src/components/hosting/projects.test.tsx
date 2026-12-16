@@ -818,6 +818,7 @@ it('offers scoped repository and branch choices, keeps private variables out of 
   fireEvent.click(panel.getByText('GitHub repository'))
   fireEvent.click(await panel.findByText('org/service'))
   await waitFor(() => expect(document.querySelector('datalist option[value="staging"]')).toBeTruthy())
+  expect(panel.getByRole('combobox', { name: 'Machine image' }).tagName).toBe('BUTTON')
   fireEvent.change(panel.getByLabelText('Start command'), { target: { value: 'python server.py' } })
   fireEvent.change(panel.getByLabelText('Variables'), { target: { value: 'TOKEN=secret-form-value' } })
   await waitFor(() => expect((button('Deploy') as HTMLButtonElement).disabled).toBe(false))

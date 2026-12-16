@@ -12,7 +12,7 @@ import { sandboxSpec, specWords } from '@/components/deployments/sandbox/sandbox
 import { replayBlock } from '@/lib/replay-privacy'
 import { AppCover, AppMark } from './app-card'
 import type { AppDetail } from './app-detail'
-import { WorkerPanel } from './app-output'
+import { LatestOutput, WorkerPanel } from './app-output'
 import { Uses } from './database-links'
 import { Address, Setting, StateDot } from './detail-parts'
 import type { AppSearch } from './hosting-search'
@@ -21,14 +21,14 @@ import { excerpt } from './release-summary'
 
 const { Dialog, DialogContent, DialogTitle, DialogDescription } = ui
 
-export function AppHome({ detail }: { detail: AppDetail }) {
+export function AppHome({ detail, separateReleases = false }: { detail: AppDetail; separateReleases?: boolean }) {
   const { node, data } = detail
   if (node.worker) return (
     <WorkerPanel detail={detail}>
-      {(lines) => <ReleaseList detail={detail} workerLines={lines} />}
+      {(lines) => !separateReleases && <ReleaseList detail={detail} workerLines={lines} />}
     </WorkerPanel>
   )
-  const rail = data.showDatabases || data.databasesPending || data.databaseError
+  const rail = separateReleases || data.showDatabases || data.databasesPending || data.databaseError
   return (
     <>
       <div className={rail ? 'hd-columns' : undefined}>
@@ -40,14 +40,14 @@ export function AppHome({ detail }: { detail: AppDetail }) {
             <AppCover app={node} />
           </div>
         </div>
-        {rail && <aside className="hd-rail"><Uses detail={detail} /></aside>}
+        {rail && <aside className="hd-rail"><Uses detail={detail} />{separateReleases && <LatestOutput detail={detail} />}</aside>}
       </div>
-      <ReleaseList detail={detail} />
+      {!separateReleases && <ReleaseList detail={detail} />}
     </>
   )
 }
 
-export function Variables({ detail, search }: { detail: AppDetail; search: AppSearch }) {
+export function Variables({ detail, search, project }: { detail: AppDetail; search: AppSearch; project?: boolean }) {
   const { node, current, machine, capabilities, app, done, deploy } = detail
   const key = JSON.stringify([node.id, search.database, search.disconnect])
   const cancel = () => done()
@@ -65,7 +65,7 @@ export function Variables({ detail, search }: { detail: AppDetail; search: AppSe
   // The deployment editor handles unpublished saved links, including
   // version-checked detachment without creating a running deployment.
   return (
-    <SandboxProvider initialSandboxId={node.id} pinned>
+    <SandboxProvider initialSandboxId={node.id} pinned liveInventory={!project}>
       <DeploymentVariables key={key} sandboxId={node.id} databaseId={search.database}
         onDone={done} onCancel={cancel} onNew={deploy ? (databaseId) => deploy({ databaseId }) : undefined} />
     </SandboxProvider>

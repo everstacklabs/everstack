@@ -51,6 +51,15 @@
 
 .hosting-stat dd span { white-space: nowrap; }
 
+.project-content .hosting-summary {
+  margin-bottom: 12px;
+  box-shadow: var(--project-card-edge);
+  background: var(--es-raised-bg);
+}
+.project-content .hosting-stat { min-height: 82px; padding: 10px 16px 11px; }
+.project-content .hosting-stat:has(.hosting-chart) dd { max-width: 51%; flex-wrap: wrap; }
+.project-content .hosting-chart { top: 15%; height: 86%; }
+
 .hosting-chart {
   position: absolute;
   top: 20px;
@@ -69,6 +78,9 @@
     grid-auto-flow: row;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  .project-content .hosting-stat:first-child { min-height: 72px; }
+  .project-content .hosting-stat:first-child + .hosting-stat,
+  .project-content .hosting-stat:last-child:nth-child(even) { border-left: 0; }
   .hosting-stat:first-child, .hosting-stat:last-child:nth-child(even) { grid-column: span 2; }
   .hosting-stat + .hosting-stat { border-top: 0.5px solid var(--es-edge); }
   .hosting-stat dd { flex-wrap: wrap; }

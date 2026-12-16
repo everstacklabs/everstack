@@ -3,10 +3,12 @@ import type { HostingChoice, HostingInfo, HostingSection } from './hosting-scope
 
 type Target = Picker | 'app' | 'release'
 
-export function hostingTarget(kind: Target, { id, releaseId }: HostingChoice) {
+export function hostingTarget(kind: Target, { id, releaseId }: HostingChoice, project?: HostingInfo['project']) {
   const params = { sandboxId: id }
   if (kind === 'jobs') return { to: '/deployments/sandboxes/$sandboxId/automations', params } as const
-  if (kind === 'machines') return { to: '/deployments/sandboxes/$sandboxId', params } as const
+  if (kind === 'machines') return project
+    ? { to: '/hosting/$project/production', params: { project: project.slug }, search: { sandbox: id } } as const
+    : { to: '/deployments/sandboxes/$sandboxId', params } as const
   if (kind === 'stores') return { to: '/hosting/databases/$databaseId', params: { databaseId: id } } as const
   if (kind === 'release' && releaseId) {
     return { to: '/hosting/apps/$sandboxId/releases/$releaseId', params: { sandboxId: id, releaseId } } as const
@@ -19,7 +21,7 @@ export function hostingTarget(kind: Target, { id, releaseId }: HostingChoice) {
 }
 
 export function hostingSection(tab?: string, hash?: string, release?: string): HostingSection {
-  if (release || (!tab && hash === 'releases')) return 'deployments'
+  if (release || tab === 'releases' || (!tab && hash === 'releases')) return 'deployments'
   if (tab === 'variables' || tab === 'domains') return tab
   return 'overview'
 }
@@ -28,7 +30,7 @@ export function hostingCommands(info: HostingInfo) {
   const choices = (kind: Target, label: string, rows: HostingChoice[]) =>
     rows.map((choice) => ({
       label, name: choice.name, target: {
-        ...hostingTarget(kind, choice),
+        ...hostingTarget(kind, choice, info.project),
         ...(info.project && kind !== 'machines' && { state: { hostingProject: info.project } }),
       },
       keywords: [choice.name, label, choice.domain ?? '', choice.releaseId ?? ''],

@@ -1,3 +1,24 @@
+.start-meta { font: 400 12px/17px "Hosting Geist", var(--font-sans); color: var(--hosting-meta); }
+.start-quiet {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 26px;
+  padding: 0 7px;
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--hosting-idle);
+}
+.start-quiet:enabled:hover, .start-quiet[data-state="open"] { color: var(--color-brand-main-50); background: var(--es-hover); }
+.project-home, .project-overview, .start-overlay, .project-service {
+  --project-inset: color-mix(in srgb, var(--es-raised-bg) 50%, var(--color-brand-main-950));
+  --project-card-edge: var(--es-lip), 0 0 0 0.5px var(--es-edge-strong), 0 1px 2px -1px var(--es-drop);
+}
+html[data-theme="light"] :is(.project-home, .project-overview, .start-overlay, .project-service) {
+  --project-inset: color-mix(in srgb, var(--es-raised-bg) 50%, var(--color-brand-main-900));
+}
+
 .project-menu, .project-form {
   font: 400 13px/20px "Hosting Geist", var(--font-sans);
   color: var(--color-brand-main-100);

@@ -316,9 +316,12 @@ function HostingCrumbs() {
       {info.crumb && (
         <>
           <Slash className="max-[860px]:hidden" />
-          <span className="truncate px-[5px] font-medium text-brand-main-50 max-[860px]:hidden">
-            {info.parent && <Link to="/hosting/apps/$sandboxId" state params={{ sandboxId: info.parent.id }}>{info.parent.name} </Link>}
-            {info.crumb}
+          <span className="flex min-w-0 items-center gap-1.5 px-[5px] font-medium text-brand-main-50">
+            {info.crumbMark}
+            <span className="truncate">
+              {info.parent && <Link to="/hosting/apps/$sandboxId" state params={{ sandboxId: info.parent.id }}>{info.parent.name} </Link>}
+              {info.crumb}
+            </span>
           </span>
         </>
       )}

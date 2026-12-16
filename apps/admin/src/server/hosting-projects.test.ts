@@ -52,6 +52,22 @@ it('follows opaque cursors and combines suggestions split across inventory pages
   expect(request.mock.calls[3][0]).toMatch(/unplaced\?after=sandbox%2Fone%2B$/)
 })
 
+it('drops invalid measurements independently and preserves the rest of the project', async () => {
+  const environment = { project, id: 'prod', slug: 'production', kind: 'production', components: [], links: [], truncated: false }
+  const traffic = { partial: true, minutes: [{ requests: 10 }, { requests: null }] }
+  respond(
+    Response.json({ ...environment, traffic: { ...traffic, p50_response_ms: -1, failure_fraction: 2 }, issues: { open_count: -5 } }),
+    Response.json({ ...environment, traffic: { ...traffic, minutes: [{ requests: -1 }] }, issues: { open_count: 0 } }),
+  )
+  const one = await readProduction('shop', signal)
+  expect(one.project).toEqual(project)
+  expect(one.traffic).toEqual(traffic)
+  expect(one.issues).toBeUndefined()
+  const two = await readProduction('shop', signal)
+  expect(two.traffic).toBeUndefined()
+  expect(two.issues?.open_count).toBe(0)
+})
+
 it('rejects redirects, incomplete or mismatched reads and illegal slugs', async () => {
   respond(Response.json({ enabled: 'yes' }), Response.json({ projects: [project], next: 'shop' }),
     Response.json({ projects: [project], next: 'shop' }),

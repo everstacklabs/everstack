@@ -5,6 +5,8 @@ import { ChevronRight, TriangleAlert } from 'lucide-react'
 import { domainsFor, issueCount, partialApps } from './map-facts'
 import { needsAttention, type HostingMap } from './map-model'
 import { HostingPicker } from '@/components/layout/shell/hosting-picker'
+import type { ProjectHint } from '@/components/layout/shell/hosting-scope'
+import type { Environment } from '@/server/hosting-projects'
 import { ResourceLink } from './resource-link'
 import { PAGE_SIZE, type useHostingMap } from './use-hosting-map'
 import './hosting-summary.css'
@@ -24,20 +26,70 @@ type Figure = {
   value?: string | number
   detail?: string
   note?: string
-  history?: number[]
+  history?: (number | null)[]
 }
 
-export function TrafficChart({ history, max }: { history: number[]; max?: number }) {
-  if (history.length < 2 || !history.every((v) => Number.isFinite(v) && v >= 0)) return null
-  const ceiling = max ?? Math.max(1, ...history) * 1.12
-  const points = history.map((v, i) => `${(100 * i / (history.length - 1)).toFixed(2)},${(100 - v / ceiling * 100).toFixed(2)}`).join(' ')
+export function TrafficChart({ history, max }: { history: (number | null)[]; max?: number }) {
+  const readings = history.filter((v) => v !== null)
+  if (history.length < 2 || !readings.length || !readings.every((v) => Number.isFinite(v) && v >= 0)) return null
+  const ceiling = max ?? Math.max(1, ...readings) * 1.12
+  // Keep the minute positions. A null bucket is a gap, not a measured zero.
+  const runs: { start: string; end: string; points: string[] }[] = []
+  history.forEach((v, i) => {
+    if (v === null) return
+    const x = (100 * i / (history.length - 1)).toFixed(2)
+    if (!i || history[i - 1] === null) runs.push({ start: x, end: x, points: [] })
+    const run = runs[runs.length - 1]
+    run.end = x
+    run.points.push(x + ',' + (100 - v / ceiling * 100).toFixed(2))
+  })
   return (
     <svg className="hosting-chart" aria-hidden viewBox="0 0 100 100" preserveAspectRatio="none">
-      <polygon points={`0,100 ${points} 100,100`} fill="currentColor" opacity="0.1" />
-      <polyline points={points} fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round"
-        vectorEffect="non-scaling-stroke" />
+      {runs.map(({ start, end, points }) => (
+        <g key={start}>
+          <polygon points={`${start},100 ${points.join(' ')} ${end},100`} fill="currentColor" opacity="0.1" />
+          <polyline points={points.length === 1 ? points[0] + ' ' + points[0] : points.join(' ')}
+            fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round"
+            vectorEffect="non-scaling-stroke" />
+        </g>
+      ))}
     </svg>
   )
+}
+
+export function ProjectSummary({ environment, domains, project }: {
+  environment: Pick<Environment, 'traffic' | 'issues' | 'truncated'>
+  domains: ReturnType<typeof domainsFor>
+  project: ProjectHint
+}) {
+  const { traffic, issues, truncated } = environment
+  // Only the environment snapshot scopes these measurements to this
+  // project's placements. Never substitute instance-wide issue counts.
+  if (!traffic || !domains.host || !domains.target) return null
+  const history = traffic.minutes.map((minute) => minute.requests)
+  const total = history.reduce<number>((sum, n) => sum + (n ?? 0), 0)
+  if (!total) return null
+  const latest = history.at(-1)
+  const cells: Figure[] = [{
+    name: 'Traffic', value: latest ?? total, history,
+    detail: latest == null ? 'requests last hour' : 'requests a minute',
+    note: traffic.partial ? 'Partial data' : undefined,
+  }]
+  if (traffic.p50_response_ms !== undefined) {
+    cells.push({ name: 'Speed', value: Math.round(traffic.p50_response_ms * 10) / 10 + ' ms', detail: 'typical response' })
+  }
+  if (issues) {
+    const rate = traffic.failure_fraction
+    const percent = rate && rate < 0.001 ? '<0.1' : String(Math.round((rate ?? 0) * 1000) / 10)
+    cells.push({ name: 'Issues', value: issues.open_count || 'None', detail: issues.open_count ? 'open' : undefined,
+      note: rate !== undefined ? percent + '% of requests fail' : undefined })
+  }
+  cells.push({
+    name: 'Domains', value: domains.host, note: truncated ? 'Partial list' : domains.detail,
+    label: <Link to="/hosting/apps/$sandboxId" state={{ hostingProject: project }}
+      params={{ sandboxId: domains.target.id }} search={{ tab: 'domains' }}>Domains</Link>,
+  })
+  return <SummaryCells cells={cells} />
 }
 
 function figures({ data, traffic, speedMs }: Props) {

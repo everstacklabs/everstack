@@ -19,9 +19,19 @@ const component = z.object({
     healthy: z.boolean().optional(), checked_at: z.string().optional(), targets: z.number(), ready: z.number(),
   }).optional(),
 })
+// The gateway omits panels independently when it cannot read them. A bad
+// measurement must not take the project or the other figures down with it.
+const reading = z.number().finite().nonnegative()
+const traffic = z.object({
+  partial: z.boolean(),
+  minutes: z.array(z.object({ requests: reading.int().safe().nullable() })).min(1).max(60),
+  p50_response_ms: reading.optional().catch(undefined),
+  failure_fraction: reading.max(1).optional().catch(undefined),
+})
 const environment = z.object({
   id, slug: z.literal('production'), kind: z.literal('production'), project, truncated: z.boolean(),
-  issues: z.object({ open_count: z.number().int().nonnegative() }).optional(),
+  traffic: traffic.optional().catch(undefined),
+  issues: z.object({ open_count: reading.int().safe() }).optional().catch(undefined),
   components: z.array(component),
   activity: z.array(z.object({
     id, occurred_at: z.string(), actor_name: z.string(), action: z.string(), component_name: z.string(),

@@ -58,13 +58,21 @@ function Rows({ data, redis = false }: { data: DatabaseSample; redis?: boolean }
   )
 }
 
-function Postgres({ id, tables }: { id: string; tables: DatabaseSample }) {
+function Postgres({ id, tables, project }: { id: string; tables: DatabaseSample; project?: boolean }) {
   const [index, setIndex] = useState(0)
   const row = tables.rows[index]
   if (!row) return <div className="hd-box hd-empty min-h-60">No tables yet.</div>
   return (
     <>
-      {tables.rows.length > 1 && (
+      {project ? (
+        <div className="service-tables scrollbar-hide" role="group" aria-label="Tables">
+          {tables.rows.map(([schema, name], i) => (
+            <button key={i} type="button" aria-pressed={i === index} onClick={() => setIndex(i)}>
+              {schema !== 'public' && schema + '.'}{name}
+            </button>
+          ))}
+        </div>
+      ) : tables.rows.length > 1 && (
         <select aria-label="Table" value={index} onChange={(event) => setIndex(Number(event.target.value))} className="hosting-control mb-3">
           {tables.rows.map(([schema, name], i) => <option value={i} key={i}>{schema}.{name}</option>)}
         </select>
@@ -104,13 +112,13 @@ function Redis({ id, keys, onNext }: { id: string; keys: DatabaseSample; onNext:
   )
 }
 
-export function DatabaseInspector({ db }: { db: AppDatabase }) {
+export function DatabaseInspector({ db, project }: { db: AppDatabase; project?: boolean }) {
   const [cursor, setCursor] = useState<string>()
   return (
     <div {...replayBlock}>
       {db.kind === 'postgres' ? (
         <Sample id={db.id} request={{ action: 'tables' }}>
-          {(tables) => <Postgres id={db.id} tables={tables} />}
+          {(tables) => <Postgres id={db.id} tables={tables} project={project} />}
         </Sample>
       ) : (
         <>

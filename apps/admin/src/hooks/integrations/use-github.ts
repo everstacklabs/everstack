@@ -1,3 +1,4 @@
+import { createContext, useContext } from 'react'
 import { useQuery, useMutation, useQueryClient, type UseQueryResult, type UseMutationResult } from '@tanstack/react-query'
 import {
     listGitHubInstallations,
@@ -19,6 +20,10 @@ const GITHUB_BRANCHES_KEY = ['github-branches']
 const GITHUB_TREE_KEY = ['github-tree']
 const GITHUB_TREE_SEARCH_KEY = ['github-tree-search']
 
+// The deployment picker can be embedded in a verified Hosting project.
+// Keep its responses out of the account-wide picker cache.
+export const GitHubPickerScope = createContext<string | undefined>(undefined)
+
 function useOrganizationContext() {
     const sessionQuery = useSession()
     const orgId = sessionQuery.data?.user?.organizations?.[0]?.id ?? ''
@@ -32,11 +37,16 @@ export function useGitHubInstallations(
     options?: { enabled?: boolean }
 ): UseQueryResult<GitHubInstallation[], Error> {
     const { orgId, isSessionReady } = useOrganizationContext()
+    const scope = useContext(GitHubPickerScope)
     const externallyEnabled = options?.enabled ?? true
 
     return useQuery({
-        queryKey: [...GITHUB_INSTALLATIONS_KEY, orgId],
-        queryFn: () => listGitHubInstallations(orgId),
+        queryKey: [...GITHUB_INSTALLATIONS_KEY, orgId, ...(scope ? [scope] : [])],
+        queryFn: async ({ signal }) => {
+            if (!scope) return listGitHubInstallations(orgId)
+            const accounts = await listGitHubInstallations(orgId, signal)
+            return accounts.filter((item) => (!item.tenantId || item.tenantId === orgId) && (!item.status || item.status === 'active'))
+        },
         enabled: externallyEnabled && isSessionReady && !!orgId,
         staleTime: 2 * 60 * 1000,
         gcTime: 15 * 60 * 1000,
@@ -90,13 +100,16 @@ export function useGitHubRepositorySearch(
     refetch: () => void
 } {
     const { orgId, isSessionReady } = useOrganizationContext()
+    const scope = useContext(GitHubPickerScope)
     const term = search.trim().slice(0, REPO_SEARCH_MAX)
     const query = useQuery({
-        queryKey: [...GITHUB_REPOS_KEY, orgId, installationId, 'search', term],
-        queryFn: () => listGitHubRepositories(orgId, installationId, { query: term || undefined, page: 1, perPage: REPO_SEARCH_PAGE }),
+        queryKey: [...GITHUB_REPOS_KEY, orgId, installationId, 'search', term, ...(scope ? [scope] : [])],
+        queryFn: ({ signal }) => listGitHubRepositories(orgId, installationId,
+            { query: term || undefined, page: 1, perPage: REPO_SEARCH_PAGE }, scope ? signal : undefined),
         enabled: (options?.enabled ?? true) && isSessionReady && !!orgId && installationId > 0,
         // Never another account's repositories: only this installation's last answer.
-        placeholderData: (previous, previousQuery) => (previousQuery?.queryKey[2] === installationId ? previous : undefined),
+        placeholderData: (previous, query) => query?.queryKey[1] === orgId &&
+            query.queryKey[2] === installationId && query.queryKey[5] === scope ? previous : undefined,
         staleTime: 60 * 1000,
         refetchOnWindowFocus: false,
         retry: false,
@@ -117,12 +130,13 @@ export function useGitHubBranches(
     opts?: { page?: number; perPage?: number }
 ): UseQueryResult<GitHubBranch[], Error> {
     const { orgId, isSessionReady } = useOrganizationContext()
+    const scope = useContext(GitHubPickerScope)
     const branchPage = opts?.page
     const branchPerPage = opts?.perPage
 
     return useQuery({
-        queryKey: [...GITHUB_BRANCHES_KEY, orgId, installationId, owner, repo, branchPage ?? null, branchPerPage ?? null],
-        queryFn: () => listGitHubBranches(orgId, installationId, owner, repo, opts),
+        queryKey: [...GITHUB_BRANCHES_KEY, orgId, installationId, owner, repo, branchPage ?? null, branchPerPage ?? null, ...(scope ? [scope] : [])],
+        queryFn: ({ signal }) => listGitHubBranches(orgId, installationId, owner, repo, opts, scope ? signal : undefined),
         enabled: isSessionReady && !!orgId && installationId > 0 && !!owner && !!repo,
         staleTime: 60 * 1000,
         refetchOnWindowFocus: false,

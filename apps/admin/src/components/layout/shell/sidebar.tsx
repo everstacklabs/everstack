@@ -746,8 +746,7 @@ function ProjectsSidebar({ projects, nav }: {
         const Icon = hostingIcons[id] ?? Default
         const page = pages.find((item) => !item.badge)
         return id !== 'sandboxes' && page && (
-          <Link key={id} to={page.href as never} className="hosting-row" aria-current={id === 'hosting' ? 'page' : undefined}
-            data-tab-on={id === 'hosting' ? '' : undefined}>
+          <Link key={id} to={page.href as never} className="hosting-row" aria-current={id === 'hosting' ? 'page' : undefined}>
             <Icon size={16} aria-hidden />{label}
           </Link>
         )

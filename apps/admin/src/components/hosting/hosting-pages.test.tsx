@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { HostingScope, useHostingInfo } from '@/components/layout/shell/hosting-scope'
@@ -10,14 +10,19 @@ import type { AppStatus, Release } from '@/server/sandbox-app'
 import type { AppDatabase } from '@/server/app-services'
 import { HostingApp } from './hosting-app'
 import { HostingDatabase } from './hosting-database'
+import { ProductionPage } from './project-overview'
 
-const session = vi.hoisted(() => ({ org: 'org', role: 1, base: 'https://gw.example.test', hash: '' }))
+const session = vi.hoisted(() => ({
+  org: 'org', role: 1, base: 'https://gw.example.test', hash: '', project: false, navigate: vi.fn(),
+}))
 
 vi.mock('@tanstack/react-router', async (actual) => ({
   ...await actual<typeof import('@tanstack/react-router')>(),
   useLocation: () => session.hash,
-  useRouterState: () => undefined,
-  useNavigate: () => vi.fn(),
+  useRouterState: ({ select }: { select: (state: unknown) => unknown }) => select({ location: { state: {
+    hostingProject: session.project ? { id: 'p', slug: 'shop', scope: JSON.stringify([session.base, session.org, undefined]) } : undefined,
+  } } }),
+  useNavigate: () => session.navigate,
   Link: ({ to, children, params, search, ...rest }: {
     to: string; children: ReactNode; params?: Record<string, string>; search?: Record<string, string>; 'aria-current'?: 'page'
   }) => (
@@ -76,7 +81,7 @@ function setup() {
     pushes: false,
     permissions: ['sandboxes.view', 'sandboxes.read', 'sandboxes.write', 'sandboxes.delete'],
     production: true, enabled: true, status: 'SANDBOX_STATUS_RUNNING', name: 'Storefront', app, release,
-    databases: [orders], fault: '', code: 503, inspect: false, appLines: true, blocked: '',
+    databases: [orders], fault: '', code: 503, inspect: false, appLines: true, blocked: '', stalePlacement: false, sandbox: false,
   }
   const requests: string[] = []
   const respond = vi.fn(async (url: string, init: RequestInit) => {
@@ -86,10 +91,22 @@ function setup() {
     if (options.fault && path.endsWith(options.fault)) return Response.json({ error: 'private failure' }, { status: options.code })
     if (path === '/api/access/me') return Response.json({ enforced: true, permissions: options.permissions })
     if (path === '/v1/hosting/capabilities') return Response.json({
-      hosting_redesign: true, enabled: true, can_write: true, can_delete: true, can_change_production: options.production,
+      hosting_redesign: true, enabled: true, can_write: true, can_delete: options.production,
+      can_place: options.production, can_change_production: options.production,
     })
-    if (path.endsWith('/unplaced')) return Response.json({ resources: [] })
+    if (path === '/v1/hosting/projects/shop/environments/production') return Response.json({
+      id: 'prod', kind: 'production', slug: 'production', truncated: false,
+      project: { id: 'p', slug: 'shop', name: 'Shop', production_id: 'prod', revision: 2 },
+      components: [
+        { id: 'api', slug: 'api', kind: options.sandbox ? 'sandbox' : options.app.worker ? 'worker' : 'app', placement: 'placed', name: 'Shop API', sandbox_id: 'web' },
+        { id: 'store', slug: 'store', kind: options.databases[0]?.kind, placement: 'placed', name: 'Orders',
+          service_id: 'db1', database_status: 'ready' },
+      ],
+      links: [{ component_id: 'api', service_id: 'db1', state: 'both' }],
+    })
+    if (path.endsWith('/unplaced')) return Response.json({ resources: options.stalePlacement ? [{ id: 'web', kind: 'app' }] : [] })
     if (path.endsWith('/ListSandboxInstances')) return Response.json({ instances: [], total: 0 })
+    if (path.endsWith('/TerminateSandbox')) return Response.json({ success: true })
     if (path.endsWith('/GetSandboxInstance')) return Response.json({
       instance: { id: 'web', name: options.name, status: options.status, backend: 'isolated', sessionId: 'active' },
     })
@@ -132,6 +149,8 @@ beforeEach(() => {
   session.org = 'org'
   session.role = 1
   session.hash = ''
+  session.project = false
+  session.navigate.mockReset()
   session.base = 'https://gw.example.test'
   setActiveOrgId(session.org)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
@@ -508,4 +527,138 @@ it('probes a ready database on request, with a safe retry after a failed probe',
   fireEvent.click(screen.getByText('Try again'))
   await screen.findByText('Connected')
   expect(document.body.innerHTML).not.toContain('private failure')
+})
+
+it('keeps Production settings read-only for a member and never opens the terminal or variable editor', async () => {
+  session.project = true
+  session.role = 3
+  const { options, requests } = setup()
+  options.production = false
+  show(<HostingApp sandboxId="web" search={{ tab: 'settings' }} />)
+  await screen.findByText('You can look, not change.')
+  expect(screen.getByLabelText('Selected').textContent).toContain('Shop API')
+  expect(screen.getByText('Only owners and admins can deploy to Production.')).toBeTruthy()
+  for (const name of [/Shell.*Owners only/, /Variables.*Owners only/, 'Change', 'Remove', 'Resize', /Deploy on push, Coming soon/]) {
+    const button = screen.getByRole('button', { name }) as HTMLButtonElement
+    expect(button.disabled).toBe(true)
+    fireEvent.click(button)
+  }
+  expect(screen.queryByRole('link', { name: 'Shell' })).toBeNull()
+  expect(screen.queryByRole('dialog')).toBeNull()
+  const search = screen.getByRole('searchbox', { name: 'Filter settings' })
+  fireEvent.change(search, { target: { value: 'pOrT' } })
+  expect(screen.getByText('Networking')).toBeTruthy()
+  expect(screen.getByText('Port')).toBeTruthy()
+  expect(screen.queryByText('Deploy on push')).toBeNull()
+  expect(requests.some((path) => /shell|variables/.test(path))).toBe(false)
+  expect(document.body.textContent).not.toMatch(/[€$£]|Monthly estimate/)
+})
+
+it.each(['variables', 'shell'] as const)('guards the %s URL in Production even when the old loose list grants editing', async (tab) => {
+  session.project = true
+  const { options, requests } = setup()
+  options.production = false
+  options.stalePlacement = true
+  show(<HostingApp sandboxId="web" search={{ tab }} />)
+  await screen.findByText('You can look, not change.')
+  expect(screen.queryByRole('region', { name: 'Sandbox terminal' })).toBeNull()
+  expect(screen.queryByText('Add variable')).toBeNull()
+  expect(requests.some((url) => /shell|variables/.test(url))).toBe(false)
+})
+
+it('keeps release steps in the project with owner-only deployment actions', async () => {
+  session.project = true
+  const { requests } = setup()
+  show(<HostingApp sandboxId="web" search={{ tab: 'releases' }} />)
+  const steps = await screen.findByRole('button', { name: 'Steps for release r1' })
+  fireEvent.click(steps)
+  expect(steps.getAttribute('aria-expanded')).toBe('true')
+  expect(screen.getByText('Build logs')).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Deploy again' })).toBeTruthy()
+  expect(requests.some((path) => path.endsWith('/logs'))).toBe(false)
+  expect(screen.getByRole('link', { name: 'Orders' }).getAttribute('href')).toBe('/hosting/databases/db1')
+  fireEvent.keyDown(window, { key: 'Escape' })
+  expect(session.navigate).toHaveBeenCalledWith(expect.objectContaining({
+    to: '/hosting/$project/production', params: { project: 'shop' },
+    state: { hostingReturn: expect.objectContaining({ resource: 'app/web', project: 'p' }) },
+  }))
+})
+
+it('opens sandbox settings for a member without opening a terminal on the default tab', async () => {
+  session.role = 3
+  const { options, requests } = setup()
+  options.sandbox = true
+  options.production = false
+  show(<ProductionPage slug="shop" search={{ sandbox: 'web' }} />)
+  await screen.findByText('You can look, not change.')
+  expect(screen.queryByRole('link', { name: 'Shell' })).toBeNull()
+  expect(screen.queryByRole('region', { name: 'Sandbox terminal' })).toBeNull()
+  expect((screen.getByRole('button', { name: 'Delete' }) as HTMLButtonElement).disabled).toBe(true)
+  expect((screen.getByRole('combobox', { name: 'Stop when idle' }) as HTMLButtonElement).disabled).toBe(true)
+  expect(requests.some((url) => url.includes('shell'))).toBe(false)
+})
+
+it('refreshes the project snapshot immediately after a confirmed sandbox deletion', async () => {
+  const { options, requests, respond } = setup()
+  options.sandbox = true
+  show(<ProductionPage slug="shop" search={{ sandbox: 'web', tab: 'settings' }} />)
+  const button = await screen.findByRole('button', { name: 'Delete' }) as HTMLButtonElement
+  await waitFor(() => expect(button.disabled).toBe(false))
+  fireEvent.click(button)
+  const dialog = await screen.findByRole('alertdialog')
+  expect(requests.some((url) => url.endsWith('/TerminateSandbox'))).toBe(false)
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Delete sandbox' }))
+  await waitFor(() => expect(session.navigate).toHaveBeenCalledWith(expect.objectContaining({
+    to: '/hosting/$project/production', params: { project: 'shop' },
+  })))
+  const write = respond.mock.calls.find(([url]) => url.endsWith('/TerminateSandbox'))?.[1]
+  expect(new Headers(write?.headers).get('x-org-id')).toBe('org')
+  expect(JSON.parse(String(write?.body))).toEqual({ tenantId: 'org', sandboxId: 'web' })
+  expect(requests.filter((url) => url.endsWith('/environments/production'))).toHaveLength(2)
+})
+
+it('renders Output without Domains for a worker in a project', async () => {
+  session.project = true
+  const { options } = setup()
+  options.app = { ...app, worker: true, history: [{ ...release, worker: true }] }
+  show(<HostingApp sandboxId="web" />)
+  const nav = within(await screen.findByRole('navigation', { name: 'Sections' }))
+  expect(nav.getByRole('link', { name: 'Output' })).toBeTruthy()
+  expect(nav.queryByText('Domains')).toBeNull()
+  expect(await screen.findByRole('button', { name: 'Redeploy' })).toBeTruthy()
+})
+
+it.each(['postgres', 'redis'] as const)('does not submit Coming soon tabs or reveal database strings for %s', async (kind) => {
+  session.project = true
+  const { options, requests } = setup()
+  options.databases = [{ ...orders, kind, linked_apps: ['web'] }]
+  show(<HostingDatabase databaseId="db1" tab="connect" />)
+  await screen.findByText('From your computer')
+  const nav = within(screen.getByRole('navigation', { name: 'Sections' }))
+  const before = requests.length
+  for (const name of ['Query', 'Backups', 'Usage']) {
+    if (name === 'Query' && kind === 'redis') {
+      expect(nav.queryByText(name)).toBeNull()
+      continue
+    }
+    const choice = nav.getByRole('button', { name: name + ' Coming soon' }) as HTMLButtonElement
+    expect(choice.disabled).toBe(true)
+    fireEvent.click(choice)
+  }
+  expect(requests).toHaveLength(before)
+  expect(requests.some((url) => /inspect|query|backups|usage/.test(url))).toBe(false)
+  expect(document.body.textContent).toContain('evs database connect orders')
+  expect(document.body.textContent).not.toMatch(/(redis|postgres):\/\/|[€$£]/)
+})
+
+it('explains why a database still in use cannot be deleted', async () => {
+  session.project = true
+  const { options, requests } = setup()
+  options.databases = [{ ...orders, linked_apps: ['web'] }]
+  show(<HostingDatabase databaseId="db1" tab="settings" />)
+  await screen.findByText('Disconnect all saved and live links first.')
+  expect((screen.getByRole('button', { name: 'Delete' }) as HTMLButtonElement).disabled).toBe(true)
+  expect(screen.queryByText('Delete database')).toBeNull()
+  expect(requests.some((url) => /inspect|probe/.test(url))).toBe(false)
+  expect(document.body.textContent).not.toMatch(/[€$£]|Monthly estimate/)
 })

@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react'
-import { Link } from '@tanstack/react-router'
+import { Link, useRouterState } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { Ellipsis, FolderMinus, Pencil, Plus, Trash2, TriangleAlert } from 'lucide-react'
 import { ui } from '@everstack/ui'
@@ -11,7 +11,9 @@ import type { ProjectCapabilities } from '@/server/hosting-policy'
 import { ProjectError, type Environment } from '@/server/hosting-projects'
 import { BrandMark } from './brand-mark'
 import { DetailMessage } from './detail-parts'
+import type { ProductionSearch } from './hosting-search'
 import { HostingSkeleton } from './hosting-skeleton'
+import { ProjectSummary } from './hosting-summary'
 import { domainsFor } from './map-facts'
 import { EditProject, type Edit } from './project-forms'
 import { BuildBanner, BuildDock, useProjectBuild } from './project-build'
@@ -20,7 +22,8 @@ import { ProductionActivity } from './push-activity'
 import { PriceSlot } from './start-options'
 import { useStartPalette } from './start-palette'
 import { projectMap } from './project-model'
-import { projectInfo } from './project-navigation'
+import { projectInfo, serviceProject } from './project-navigation'
+import { ProjectSandbox } from './project-sandbox'
 import { productionQuery, useMachineMarks, useProjectCapabilities, useProjectRelease } from './use-projects'
 
 import './hosting-page.css'
@@ -61,7 +64,8 @@ function ProjectOverview({ environment, caps }: { environment: Environment; caps
   const marks = useMachineMarks(!environment.truncated && environment.components.some((item) =>
     item.placement === 'placed' && !!item.sandbox_id && (item.kind !== 'app' || !item.app?.serving_release)))
   const model = useMemo(() => projectMap(environment, marks), [environment, marks])
-  const [settings, setSettings] = useState(false)
+  const requested = useRouterState({ select: ({ location }) => location.state.hostingSettings })
+  const [settings, setSettings] = useState(requested?.id === environment.project.id && requested.scope === JSON.stringify(key))
   const palette = useStartPalette(caps, environment)
   const build = useProjectBuild(environment)
   const { map, primary, missing, outside } = model
@@ -120,7 +124,8 @@ function ProjectOverview({ environment, caps }: { environment: Environment; caps
             </ul>
           </div>
         )}
-        {/* The optional project figures go here, above the stacks and shelf. */}
+        <ProjectSummary environment={environment} domains={domains}
+          project={{ id: project.id, slug: project.slug, scope: JSON.stringify(key) }} />
         <ProjectStacks model={model} project={project} truncated={truncated}
           start={caps.place ? palette.open : undefined} emptyOpen={!environment.components.length && !!palette.dialog} build={build} />
         {!caps.place && !environment.components.length && <p className="start-meta">An owner or admin can add the first resource.</p>}
@@ -133,7 +138,7 @@ function ProjectOverview({ environment, caps }: { environment: Environment; caps
   )
 }
 
-export function ProductionPage({ slug }: { slug: string }) {
+export function ProductionPage({ slug, search }: { slug: string; search?: ProductionSearch }) {
   const key = useHostingKey()
   const caps = useProjectCapabilities()
   const available = caps.isSuccess && caps.data.redesign && caps.data.enabled
@@ -150,5 +155,14 @@ export function ProductionPage({ slug }: { slug: string }) {
     return <DetailMessage title={missing ? 'Project not found' : 'Couldn’t load Production'} retry={missing ? undefined : result.refetch} />
   }
   if (!caps.isSuccess || !result.isSuccess) return <div className="hosting-page"><HostingSkeleton /></div>
+  if (search?.sandbox) {
+    const box = result.data.components.find((item) =>
+      item.kind === 'sandbox' && item.placement === 'placed' && item.sandbox_id === search.sandbox)
+    if (!box) return <DetailMessage title="Sandbox not found in Production">
+      <Link className="hd-link" to="/hosting/$project/production" params={{ project: slug }}>Back to Overview</Link>
+    </DetailMessage>
+    return <ProjectSandbox key={box.id} id={search.sandbox} tab={search.tab}
+      project={serviceProject(result.data, box, caps.data, JSON.stringify(key))} />
+  }
   return <ProjectOverview key={result.data.project.id} environment={result.data} caps={caps.data} />
 }

@@ -28,7 +28,7 @@ export function HostingPicker({ picker, choices, children, className, active }: 
         </DropdownMenuLabel>
         {choices.map(({ id, name, domain }) => (
           <DropdownMenuItem asChild key={id}>
-            <Link {...hostingTarget(picker, { id, name })} state={project && picker !== 'jobs' && picker !== 'machines' ? { hostingProject: project } : undefined}
+            <Link {...hostingTarget(picker, { id, name }, project)} state={project && picker !== 'jobs' && picker !== 'machines' ? { hostingProject: project } : undefined}
               className="grid gap-0.5" {...replayMask}>
               <span className="truncate">{name}</span>
               {domain && <span className="truncate text-xs text-brand-main-400">{domain}</span>}

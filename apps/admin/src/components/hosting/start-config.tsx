@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@everstack/ui/components'
 import { DatabaseLogo, databaseCapacityNote, databaseVariable } from '@/components/deployments/sandbox/deployments/database-controls'
 import { parseEnv, variablePlan } from '@/components/deployments/sandbox/deployments/variable-model'
 import { useHostingKey } from '@/components/layout/shell/hosting-scope'
@@ -139,13 +140,19 @@ export function StartConfig({ page, environment, onBusy, onClose }: {
     : requiresStore && (repo || connect.length) && !catalog?.can_link ? 'You cannot connect a database here.'
     : supportProblem || parsed.error || startProblem(plan)
   const disabled = busy || progress.manual || (!saved && (waiting || !!setupProblem))
-  const machineImage = <label className="start-label">
+  const machineImage = <div className="start-label">
     <span>Machine image</span>
-    <select className="project-field" value={template?.id || ''} onChange={(event) => setTemplate(event.target.value)}>
-      {profiles?.templates.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-    </select>
+    <Select value={template?.id ?? ''} disabled={busy || !!saved || !profiles?.templates.length}
+      onValueChange={(id) => { setTemplate(id); clear() }}>
+      <SelectTrigger aria-label="Machine image" className="project-field">
+        <SelectValue placeholder={machines.isPending ? 'Loading images…' : 'No images available'} />
+      </SelectTrigger>
+      <SelectContent align="start" className="project-menu start-images">
+        {profiles?.templates.map((item) => <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>)}
+      </SelectContent>
+    </Select>
     <span className="start-meta">Outbound access allowed</span>
-  </label>
+  </div>
   const button = error?.review ? 'Confirm and add' : progress.changed ? 'Reload project' : saved ? 'Continue'
     : repo ? 'Deploy' : !engine ? 'Create sandbox' : connect.length ? 'Create and connect to ' + connect.length +
       (connect.length === 1 ? ' app' : ' apps') : 'Create database'

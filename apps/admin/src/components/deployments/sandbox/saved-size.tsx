@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
@@ -14,27 +14,29 @@ import { SettingsSelect } from './settings-rows'
 
 const { Button } = ui
 
-export function SavedSize({ instance, sizes }: { instance: SandboxInstance; sizes: Size[] }) {
+export function SavedSize({ instance, sizes, showPrices = true, unavailable = null }: {
+  instance: SandboxInstance; sizes: Size[]; showPrices?: boolean; unavailable?: ReactNode
+}) {
   const spec = sandboxSpec(instance)
   const available = sizes.filter((s) => s.diskMb === spec.diskMb)
   const current = available.find((s) => s.cpu === spec.cpu && s.memoryMb === spec.memoryMb)
   if (!instance.resizeRevision || !spec.cpu || !spec.memoryMb || !spec.diskMb ||
       instance.continuity?.saveState !== 'verified' || instance.billingStartedAt ||
-      !available.some((s) => s.id !== current?.id)) return null
+      !available.some((s) => s.id !== current?.id)) return unavailable
   return (
     <SizePicker key={instance.id + instance.resizeRevision} revision={instance.resizeRevision} id={instance.id}
-      sizes={available} current={current ?? { id: '', cpu: spec.cpu, memoryMb: spec.memoryMb, diskMb: spec.diskMb }} />
+      showPrices={showPrices} sizes={available} current={current ?? { id: '', cpu: spec.cpu, memoryMb: spec.memoryMb, diskMb: spec.diskMb }} />
   )
 }
 
-function SizePicker({ id, revision, current, sizes }: {
-  id: string; revision: string; current: Size; sizes: Size[]
+function SizePicker({ id, revision, current, sizes, showPrices }: {
+  id: string; revision: string; current: Size; sizes: Size[]; showPrices: boolean
 }) {
   const [chosen, choose] = useState(current.id)
   const { data: session } = useSession()
   const org = session?.user?.organizations?.[0]?.id ?? ''
   const client = useQueryClient()
-  const billed = useSandboxBilled()
+  const billed = useSandboxBilled() && showPrices
   const { data: features } = useRuntimeConfigSection('features')
   const pricing = resolveSandboxPricing(features?.config)
   const next = sizes.find((s) => s.id === chosen && chosen !== current.id)

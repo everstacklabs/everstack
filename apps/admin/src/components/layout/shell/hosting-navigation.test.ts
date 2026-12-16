@@ -116,6 +116,9 @@ it('keeps project pickers separate from instance shortcuts, including standalone
   expect(links.map(({ label }) => label)).toEqual(['Overview', 'Deployments', 'Databases', 'Sandboxes'])
   const commands = hostingCommands(data)
   expect(commands.find((row) => row.label === 'Sandbox')?.target).toEqual({
+    to: '/hosting/$project/production', params: { project: 'portal' }, search: { sandbox: 'box' },
+  })
+  expect(hostingTarget('machines', { id: 'box', name: 'Dev' })).toEqual({
     to: '/deployments/sandboxes/$sandboxId', params: { sandboxId: 'box' },
   })
   expect(commands.find((row) => row.label === 'App')?.target).toMatchObject({ state: { hostingProject: project } })

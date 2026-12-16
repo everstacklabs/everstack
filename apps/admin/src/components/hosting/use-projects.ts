@@ -77,6 +77,18 @@ export function useProjectRelease(app?: AppNode) {
   }).data
 }
 
+// Service writes also change the environment snapshot used by the map. The
+// project and sandbox share a route, so returning does not always remount it.
+export function useRefreshProduction(slug?: string) {
+  const client = useQueryClient()
+  const key = useHostingKey()
+  return () => {
+    if (!slug) return
+    void client.invalidateQueries({ queryKey: productionQuery(key, slug).queryKey })
+    void client.invalidateQueries({ queryKey: ['hosting-marks', ...key] })
+  }
+}
+
 // Keep confirmations (including job commands) in the open form only. A
 // scope change unmounts the form and cancels the whole sequential operation.
 export function useProjectChange() {

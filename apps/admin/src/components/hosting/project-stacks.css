@@ -3,26 +3,6 @@
   outline: 2px solid var(--es-focus);
   outline-offset: 2px;
 }
-.start-meta { font: 400 12px/17px "Hosting Geist", var(--font-sans); color: var(--hosting-meta); }
-.start-quiet {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: 26px;
-  padding: 0 7px;
-  border-radius: 6px;
-  font-size: 13px;
-  color: var(--hosting-idle);
-}
-.start-quiet:enabled:hover, .start-quiet[data-state="open"] { color: var(--color-brand-main-50); background: var(--es-hover); }
-.project-home, .project-overview, .start-overlay {
-  --project-inset: color-mix(in srgb, var(--es-raised-bg) 50%, var(--color-brand-main-950));
-  --project-card-edge: var(--es-lip), 0 0 0 0.5px var(--es-edge-strong), 0 1px 2px -1px var(--es-drop);
-}
-html[data-theme="light"] :is(.project-home, .project-overview, .start-overlay) {
-  --project-inset: color-mix(in srgb, var(--es-raised-bg) 50%, var(--color-brand-main-900));
-}
 .project-dot { display: inline-block; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--hosting-faint); }
 .project-dot[data-tone="live"] { background: var(--hosting-live); }
 .project-dot[data-tone="waiting"] { background: var(--es-warn); }
@@ -86,6 +66,10 @@ html[data-theme="light"] :is(.project-home, .project-overview, .start-overlay) {
 .stack-shelf { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1.4fr); gap: 14px; align-items: center; padding-top: 16px; border-top: 0.5px solid var(--es-edge); }
 .hosting-card.stack-solo { display: flex; align-items: center; min-height: 48px; padding-right: 14px; border-radius: 11px; }
 .stack-solo .stack-store { align-self: stretch; }
+.project-stacks [data-returned] {
+  background-color: var(--es-press);
+  box-shadow: inset 0 0 0 1px var(--es-edge-strong);
+}
 .stack-slot { min-height: 44px; padding: 8px 12px; gap: 10px; }
 .stack-slot:hover { background-image: linear-gradient(var(--es-hover), var(--es-hover)); }
 .stack-progress { display: grid; align-content: center; gap: 7px; height: 100%; padding: 10px 8%; color: var(--hosting-meta); }
@@ -111,10 +95,27 @@ html[data-theme="light"] :is(.project-home, .project-overview, .start-overlay) {
 .stack-log-lines div span:first-child { color: var(--hosting-meta); flex: none; }
 .stack-log-lines .text-danger { margin-inline: -16px; padding-inline: 16px; background: color-mix(in srgb, var(--color-danger) 11%, transparent); }
 @media (max-width: 860px) {
-  .project-heading { padding-inline: 14px; }
-  .project-content { padding: 4px 14px 32px; }
+  .project-heading { padding: 14px 18px 13px; }
+  .project-heading .hosting-keys { display: none; }
+  .project-content { padding: 4px 12px 32px; }
   .project-stacks { grid-template-columns: minmax(0, 1fr); gap: 14px; }
   .stack-link .hosting-cover { height: 180px; }
+  .stack-app:not(:has(.stack-progress)) .stack-link {
+    display: grid;
+    grid-template-columns: 96px minmax(0, 1fr);
+    align-items: center;
+    gap: 12px;
+    padding: 8px;
+  }
+  .stack-app .stack-link .hosting-cover:not(:has(.stack-progress)) {
+    height: 58px;
+    overflow: hidden;
+    border-radius: 6px;
+    box-shadow: var(--project-card-edge);
+  }
+  .project-stacks .stack-app .stack-caption { min-width: 0; height: auto; padding: 0 4px 0 0; gap: 6px; }
+  .project-stacks .stack-app:has(.stack-progress) .stack-caption { padding: 10px 12px; }
+  .stack-app .stack-caption > :first-child { display: none; }
   .stack-shelf { grid-template-columns: minmax(0, 1fr); margin-top: 6px; }
   .stack-banner { margin-inline: 14px; flex-wrap: wrap; }
   .stack-banner > div { flex-basis: 70%; }

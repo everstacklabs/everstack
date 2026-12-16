@@ -1,5 +1,5 @@
-import { useMemo, useState, type CSSProperties } from 'react'
-import { Link } from '@tanstack/react-router'
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { Link, useRouterState } from '@tanstack/react-router'
 import { useMediaQuery } from '@everstack/ui'
 import { ChevronRight, Globe, LayoutTemplate, Link as Chain, Lock, Plus, SquareDashed } from 'lucide-react'
 import { databaseStatusText, databaseVariable, DatabaseLogo } from '@/components/deployments/sandbox/deployments/database-controls'
@@ -90,7 +90,7 @@ function Plate({ cell, row, mobile, added }: { cell: StackPlate; row: StackRow; 
   const kind = kinds[database.kind]
   return (
     <div className="stack-plate" data-added={added} style={platePosition(cell, row.next)}>
-      <ResourceLink resource={{ kind: 'database', id: database.id }} className="stack-store">
+      <ResourceLink resource={{ kind: 'database', id: database.id }} className="stack-store" column={row.apps[cell.col - 1].id}>
         {cell.kind === 'reference' ? <>
           <Chain size={14} aria-hidden /><span className="truncate">{database.name}</span>
           <span className="start-meta truncate">with {users[0].name}</span>
@@ -109,7 +109,7 @@ function Plate({ cell, row, mobile, added }: { cell: StackPlate; row: StackRow; 
 }
 
 function StackApp({ app, docked, build, column }: { app: AppNode; docked: boolean; build?: Build; column: number }) {
-  const address = app.domain || app.host
+  const address = app.host || app.domain
   const progress = build && build.state !== 'live' ? build : undefined
   const status = progress?.state === 'failed' ? 'Build failed' : progress ? 'Building' : app.status
   const tone = status === 'Live' ? 'live' : app.attention || status === 'Build failed' ? 'error' : 'waiting'
@@ -168,11 +168,37 @@ function grid(columns: number, count: number, mobile: boolean): CSSProperties {
     count === 1 ? 'minmax(0, 520px) minmax(0, 340px)' : 'minmax(0, 520px)' }
 }
 
+function useReturnedCard(project: Project, mobile: boolean) {
+  const map = useRef<HTMLElement>(null)
+  const scope = JSON.stringify(useHostingKey())
+  const target = useRouterState({ select: ({ location }) => location.state.hostingReturn })
+  const [cleared, setCleared] = useState(false)
+  useLayoutEffect(() => {
+    if (cleared || !map.current || target?.project !== project.id || target.scope !== scope) return
+    const matches = Array.from(map.current.querySelectorAll<HTMLElement>('[data-service]'))
+      .filter((el) => el.dataset.service === target.resource)
+    // Shared plates repeat on phones. Restore the exact row if it still exists.
+    const card = matches.find((el) => el.dataset.column === target.column) ?? matches[0]
+    if (!card) return
+    card.dataset.returned = ''
+    card.focus({ preventScroll: true })
+    card.scrollIntoView?.({ block: 'nearest' })
+    const clear = () => setCleared(true)
+    document.addEventListener('click', clear, true)
+    return () => {
+      delete card.dataset.returned
+      document.removeEventListener('click', clear, true)
+    }
+  }, [target, scope, project.id, cleared, mobile])
+  return map
+}
+
 export function ProjectStacks({ model, project, truncated, start, emptyOpen, build }: {
   model: ProjectMap; project: Project; truncated: boolean; start?: Start; emptyOpen: boolean; build?: Build
 }) {
   const { width } = useMediaQuery()
   const mobile = width !== undefined && width <= 860
+  const map = useReturnedCard(project, mobile)
   const { map: { apps, databases }, sandboxes } = model
   // Animate the first confirmed connection, never an optimistic placement.
   const [initialLinks] = useState(() => new Set(databases.filter((db) => db.linked_apps.length).map((db) => db.id)))
@@ -186,7 +212,7 @@ export function ProjectStacks({ model, project, truncated, start, emptyOpen, bui
     database={heads.find((db) => db.status === 'ready')} start={start} />
   const style = grid(columns, count, mobile)
   return (
-    <section aria-label="Hosting map" className="project-stacks" data-density={count >= 5 ? 'compact' : count >= 3 ? 'regular' : count === 2 ? 'pair' : 'single'}>
+    <section ref={map} aria-label="Hosting map" className="project-stacks" data-density={count >= 5 ? 'compact' : count >= 3 ? 'regular' : count === 2 ? 'pair' : 'single'}>
       {rows.map((row, r) => (
         <div className="stack-row" key={r} style={style}>
           {row.apps.map((app, col) => <StackApp key={app.id} app={app} column={col + 1} docked={row.next[col] > 3}

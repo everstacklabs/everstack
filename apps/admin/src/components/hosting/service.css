@@ -1,0 +1,169 @@
+.hosting-page.project-service {
+  --hd-outline: var(--project-card-edge);
+  padding: 22px 44px 40px 24px;
+}
+
+.service-heading {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  gap: 8px 12px;
+  align-items: center;
+  margin-bottom: 18px;
+}
+
+.service-logo { display: grid; place-items: center; }
+.service-actions, .service-stack, .service-chip, .service-value, .service-bar, .service-rule {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.service-actions { gap: 12px; }
+.project-service .service-actions .hosting-control:not(:disabled) {
+  color: var(--es-primary-fg);
+  background: var(--es-primary-bg);
+  box-shadow: var(--es-primary-shadow);
+}
+.project-service .service-actions .hosting-control:not(:disabled):hover { background: var(--es-primary-bg-hover); }
+.service-stack { grid-column: 2 / -1; flex-wrap: wrap; }
+.service-stack > span { margin-right: 2px; }
+.service-chip {
+  max-width: 100%;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 4px;
+  background: var(--es-control-bg);
+  box-shadow: inset 0 0 0 0.5px var(--es-edge);
+  color: var(--color-brand-main-100);
+}
+
+.service-chip:hover, .project-service .hosting-control[aria-expanded="true"],
+.service-tables button[aria-pressed="true"] {
+  background: var(--es-press);
+  color: var(--color-brand-main-50);
+}
+
+.project-service .hosting-control { height: 30px; }
+.project-service button:disabled { cursor: default; color: var(--hosting-meta); }
+.project-service .service-settings button:disabled[title], .project-service .service-settings button:disabled:not([aria-label]) { color: var(--hosting-faint); }
+.project-service .hd-address { gap: 5px; }
+.project-service .hd-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  height: 43px;
+  margin: 0 0 20px;
+  padding-top: 4px;
+  background: var(--es-raised-bg);
+}
+
+.service-locked-tab {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 5px;
+  font-weight: 500;
+}
+
+.service-locked-tab span { color: var(--hosting-meta); font-size: 11px; font-weight: 400; }
+.service-bar {
+  padding: 10px 14px;
+  margin-bottom: 18px;
+  gap: 10px;
+  flex-wrap: wrap;
+  background: var(--es-raised-bg);
+  box-shadow: var(--es-shadow-raised);
+  border-radius: 10px;
+  color: var(--color-brand-main-200);
+}
+
+.service-bar b { color: var(--color-brand-main-50); font-weight: 500; }
+.service-shell { height: clamp(300px, calc(100dvh - 288px), 850px); }
+.service-shell > div { min-width: 0; }
+
+.project-service .hd-releases { margin-top: -20px; }
+.project-service .hd-release-row:first-child { border-top: 0; }
+.project-service .hd-release-actions { justify-content: end; gap: 6px; }
+.service-steps {
+  padding: 8px 0 8px 106px;
+  border-top: var(--hd-line);
+  background: var(--project-inset);
+}
+
+.service-steps .hd-section > h2 { display: none; }
+.service-steps > .hd-step { border-top: none; }
+.service-steps > .hd-step > summary { padding-left: 26px; }
+.service-settings > input { width: min(100%, 264px); margin-bottom: 30px; }
+.service-settings .hd-section > h2 { padding-bottom: 11px; margin-bottom: 0; border-bottom: var(--hd-line); }
+.service-settings .hd-setting { min-height: 62px; padding-inline: 2px; }
+.service-settings .hd-setting > :last-child > [id^="database-"] { border: none; }
+.service-value { gap: 12px; justify-content: end; }
+.service-value code, .service-readout { font-size: 12px; overflow-wrap: anywhere; }
+.service-readout {
+  min-width: 110px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--es-control-bg);
+  box-shadow: var(--es-shadow-control);
+}
+.service-rule { margin-top: 3px; color: var(--color-brand-main-200); }
+.service-rule svg { color: var(--hosting-meta); }
+.service-connect { gap: 32px; grid-template-columns: minmax(0, 1fr); }
+.project-service .hd-connection .hd-icon { margin-inline: 0; }
+.service-connect .hd-command code { font-size: 12px; }
+.service-tables {
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+  padding: 2px;
+  margin: 0 0 14px;
+  background: var(--es-control-bg);
+  border-radius: 7px;
+  box-shadow: inset 0 0 0 0.5px var(--es-edge);
+  overflow-x: auto;
+}
+.service-tables button {
+  padding-inline: 10px;
+  height: 26px;
+  border-radius: 5px;
+  font: 12px/18px var(--hd-mono);
+  color: var(--hosting-idle);
+  white-space: nowrap;
+}
+.service-tables button[aria-pressed="true"] { box-shadow: var(--es-shadow-button); }
+.service-tables button:focus-visible { outline-offset: -2px; }
+.project-service .hd-sample th { font-family: "Hosting Geist", var(--font-sans); }
+.project-service .hd-sample td { white-space: pre-wrap; }
+@media (max-width: 860px) {
+  .hosting-page.project-service { padding: 16px 14px 32px; }
+  .service-heading { gap: 0 12px; }
+  .service-title { display: contents; }
+  .service-title h1 { min-width: 0; }
+  .service-heading .hd-subtitle { grid-column: 2 / -1; gap: 2px 9px; margin-top: -3px; }
+  .service-heading .hd-subtitle .hd-state { order: -2; }
+  .service-heading .hd-subtitle .service-environment { order: -1; }
+  .service-actions { grid-area: 1 / 3; gap: 10px; }
+  .service-actions .hosting-control { padding-inline: 8px; }
+  .service-stack { grid-column: 1 / -1; margin-top: 8px; }
+  .service-locked-tab { flex-direction: column; gap: 0; line-height: 17px; justify-content: center; }
+  .service-locked-tab span { font-size: 10px; }
+  .service-settings > input { width: min(100%, 280px); }
+  .project-service .hd-rail { grid-template-columns: minmax(0, 1fr); }
+  .project-service .hd-columns .hosting-cover { min-height: 300px; background-color: var(--project-inset); }
+  .project-service .hd-columns .hosting-cover > img { object-fit: contain; object-position: top; }
+  .project-service .hd-tabs { gap: 22px; }
+  .service-bar { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; padding: 12px 16px; }
+  .service-bar b { display: block; }
+  .project-service .hd-release-row { gap: 6px; padding: 8px 2px; }
+  .project-service .hd-thumbnail { width: 92px; height: 58px; }
+  .project-service .hd-release-time, .project-service .hd-release-author { display: none; }
+  .project-service .hd-release-actions { width: 100%; }
+  .project-service .hd-release-actions .hd-state { margin-right: auto; }
+  .service-steps { padding-left: 2px; }
+  .service-settings .hd-setting { row-gap: 8px; }
+  .service-settings .hd-setting > :first-child { flex-basis: 100%; }
+  .service-settings .hd-setting > :last-child:not(:only-child) { max-width: 100%; }
+  .service-value { flex-wrap: wrap; justify-content: start; }
+  .service-connect .hd-command code { font-size: 11px; }
+}

@@ -129,8 +129,8 @@ export function ProjectName({ name, onName, label = 'Project name' }: {
 
 export type Edit = 'Rename project' | 'Remove resource' | 'Delete project'
 
-export function EditProject({ environment, action, trigger, onClose }: FormOrigin & {
-  environment: Environment; action: Edit
+export function EditProject({ environment, action, trigger, onClose, only }: FormOrigin & {
+  environment: Environment; action: Edit; only?: string
 }) {
   const navigate = useNavigate()
   // Confirm against the revision shown when the dialog opened, even if
@@ -139,12 +139,13 @@ export function EditProject({ environment, action, trigger, onClose }: FormOrigi
   const rename = action === 'Rename project'
   const remove = action === 'Remove resource'
   const [text, setText] = useState(rename ? project.name : '')
-  const [component, setComponent] = useState(components[0]?.id)
+  const [component, setComponent] = useState(only ?? components[0]?.id)
+  const selected = components.find((item) => item.id === component)
   const [confirmed, setConfirmed] = useState(false)
   const change = useProjectChange()
   const review = change.error?.review
   const reload = change.error && ['changed', 'missing', 'unknown', 'denied'].includes(change.error.reason ?? '')
-  const invalid = rename ? !validName(text) : remove ? !component : text !== project.name
+  const invalid = rename ? !validName(text) : remove ? !selected : text !== project.name
   const save = () => {
     if (reload) {
       change.refresh(project.slug)
@@ -162,6 +163,7 @@ export function EditProject({ environment, action, trigger, onClose }: FormOrigi
       change.refresh(rename || remove ? project.slug : undefined)
       onClose()
       if (!rename && !remove) void navigate({ to: '/hosting' })
+      else if (remove && only) void navigate({ to: '/hosting/$project/production', params: { project: project.slug }, replace: true })
       else if (updated && updated.slug !== project.slug) {
         void navigate({ to: '/hosting/$project/production', params: { project: updated.slug }, replace: true })
       }
@@ -174,7 +176,7 @@ export function EditProject({ environment, action, trigger, onClose }: FormOrigi
       error={change.error} busy={change.busy} trigger={trigger} onClose={onClose} onSubmit={save} danger={!rename && !reload}
       submit={reload ? 'Reload project' : review ? remove ? 'Confirm and remove' : 'Confirm and delete' : action}
       disabled={!reload && invalid}>
-      {remove ? (
+      {remove && only ? <p>Remove <strong>{selected?.name}</strong> from {project.name}?</p> : remove ? (
         <label className="grid gap-1.5">
           Resource in {project.name}
           <select className="project-field" value={component} onChange={(event) => { change.clear(); setComponent(event.target.value) }}>

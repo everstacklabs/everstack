@@ -16,12 +16,13 @@ import { useDatabaseChange, useDatabases } from './use-databases'
 const { Input } = ui
 const BUTTON = 'h-7 gap-1.5 px-2 text-xs'
 
-export function DatabaseItem({ database, catalog, selected, renderLink, renderActions }: {
+export function DatabaseItem({ database, catalog, selected, renderLink, renderActions, onChanged }: {
   database: AppDatabase
   catalog: DatabaseCatalog
   selected?: boolean
   renderLink?: (id: string) => React.ReactNode
   renderActions?: (actions: React.ReactNode) => React.ReactNode
+  onChanged?: () => void
 }) {
   const [confirm, setConfirm] = useState<string>()
   const change = useDatabaseChange()
@@ -37,7 +38,7 @@ export function DatabaseItem({ database, catalog, selected, renderLink, renderAc
     <>
       {canRestore && (
         <Button type="button" variant="outline" className={BUTTON} disabled={change.isPending}
-          onClick={() => change.mutate({ action: 'restore', id })}>
+          onClick={() => change.mutate({ action: 'restore', id }, { onSuccess: () => onChanged?.() })}>
           <RotateCcw aria-hidden className="size-3.5" />Restore<span className="sr-only"> {name}</span>
         </Button>
       )}
@@ -91,7 +92,9 @@ export function DatabaseItem({ database, catalog, selected, renderLink, renderAc
           </Field>
           <div className="flex flex-wrap items-center gap-3">
             <Button type="button" variant="outline" disabled={confirm !== name || change.isPending} className={cn(BUTTON, 'text-danger')}
-              onClick={() => change.mutate({ action: 'retire', id, confirm_name: confirm }, { onSuccess: () => setConfirm(undefined) })}>
+              onClick={() => change.mutate({ action: 'retire', id, confirm_name: confirm }, {
+                onSuccess: () => { setConfirm(undefined); onChanged?.() },
+              })}>
               Delete database
             </Button>
             <button type="button" className={SETTINGS_LINK} onClick={() => { setConfirm(undefined); change.reset() }}>Cancel</button>

@@ -683,7 +683,7 @@ export interface SandboxMachineSizeOption {
 export function resizeSandbox(sandboxId: string, expectedRevision: string, size: SandboxMachineSizeOption) {
   return connectRPC<unknown, { sandboxId: string; effectiveAt: string }>('ResizeSandbox', {
     sandboxId, expectedRevision, cpuMillicores: Math.round(size.cpu * 1000), memoryMb: size.memoryMb,
-  })
+  }, activeOrgHeaders())
 }
 
 export interface SandboxMachineCatalog {
@@ -1278,7 +1278,7 @@ export async function terminateSandbox(
   await connectRPC<
     { tenantId: string; sandboxId: string },
     { success: boolean }
-  >('TerminateSandbox', { tenantId, sandboxId })
+  >('TerminateSandbox', { tenantId, sandboxId }, activeOrgHeaders())
 }
 
 // recoverSandbox re-enters convergence for a sandbox in the
@@ -1333,7 +1333,7 @@ export async function updateSandboxAutoIntervals(
       autoDeleteInterval?: number
     },
     { instance: SandboxInstance }
-  >('UpdateSandboxAutoIntervals', { tenantId, sandboxId, ...intervals })
+  >('UpdateSandboxAutoIntervals', { tenantId, sandboxId, ...intervals }, activeOrgHeaders())
   return withAutoStopInterval(resp.instance)
 }
 

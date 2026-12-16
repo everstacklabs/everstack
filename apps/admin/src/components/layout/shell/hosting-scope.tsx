@@ -9,6 +9,9 @@ declare module '@tanstack/react-router' {
   interface HistoryState {
     hostingProject?: ProjectHint
     hostingBuild?: { project: string; scope: string; machine: string; id: string }
+    hostingReturn?: { scope: string; project: string; resource: string; column?: string }
+    hostingColumn?: string
+    hostingSettings?: ProjectHint
   }
 }
 
@@ -28,6 +31,7 @@ export type HostingInfo = {
   releases?: HostingChoice[]
   active?: HostingSection
   crumb?: string
+  crumbMark?: ReactNode
   parent?: HostingChoice
   sites: boolean
   issues?: string

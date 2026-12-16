@@ -1,12 +1,12 @@
 import { useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Link, useRouterState } from '@tanstack/react-router'
+import { Link, useNavigate, useRouterState } from '@tanstack/react-router'
 import { Check, ChevronsUpDown, Folder, Plus } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import { useHostingKey, usePublishHosting, type HostingInfo } from '@/components/layout/shell/hosting-scope'
 import { replayMask } from '@/lib/replay-privacy'
 import type { ProjectCapabilities } from '@/server/hosting-policy'
-import type { Environment, Project } from '@/server/hosting-projects'
+import type { Component, Environment, Project } from '@/server/hosting-projects'
 import { releaseNumber } from './app-detail'
 import { AppMark } from './app-card'
 import type { AppNode } from './map-model'
@@ -112,34 +112,77 @@ export const emptyHosting: HostingInfo = {
   name: '', deployments: [], variables: [], stores: [], sites: false, jobs: [], databases: false, domains: [],
 }
 
+export type ProjectService = {
+  environment: Environment
+  caps: ProjectCapabilities
+  item: Component
+  model: ProjectMap
+  scope: string
+  column?: string
+}
+
+type DetailProject = { info: HostingInfo; service?: ProjectService }
+
+export function serviceProject(environment: Environment, item: Component, caps: ProjectCapabilities, scope: string, column?: string) {
+  const model = projectMap(environment)
+  return {
+    info: projectInfo(environment, model, caps, scope),
+    service: { environment, item, model, caps, scope, column },
+  }
+}
+
+export function mapTarget({ environment, item, scope, column }: ProjectService) {
+  const { project } = environment
+  const kind = isDatabase(item) ? 'database' : item.kind === 'sandbox' ? 'sandbox' : 'app'
+  const resource = kind + '/' + componentResource(item)
+  return {
+    to: '/hosting/$project/production', params: { project: project.slug },
+    state: { hostingReturn: { project: project.id, scope, resource, column } },
+  } as const
+}
+
 // A resource URL has no project slug. Verify the navigation hint against
 // one environment, including after refresh or a move in another tab.
-export function useDetailProject(kind: 'app' | 'database', id: string) {
+export function useDetailProject(kind: 'app' | 'database', id: string): DetailProject | undefined {
   // The URL changes before a lazy outlet unmounts. Keep that outlet on
   // its own project so leaving a database cannot start instance probes.
-  const hint = useRouterState({
+  const state = useRouterState({
     select: ({ isLoading, location, resolvedLocation }) =>
-      (isLoading ? resolvedLocation ?? location : location).state.hostingProject,
+      (isLoading ? resolvedLocation ?? location : location).state,
   })
+  const hint = state?.hostingProject
   const key = useHostingKey()
   const scope = JSON.stringify(key)
   const slug = hint && hint.scope === scope ? hint.slug : ''
   const caps = useProjectCapabilities(!!slug)
   const available = caps.isSuccess && caps.data.redesign && caps.data.enabled
-  const production = useQuery(productionQuery(key, available ? slug : ''))
+  const production = useQuery({ ...productionQuery(key, available ? slug : ''), refetchInterval: 30_000 })
   const environment = production.isSuccess ? production.data : undefined
-  if (slug && (caps.isPending || (available && production.isPending))) return emptyHosting
-  if (environment && available && environment.project.id === hint?.id && environment.components.some((item) =>
-    (kind === 'database') === isDatabase(item) && componentResource(item) === id)) {
-    return projectInfo(environment, projectMap(environment), caps.data, scope)
+  if (slug && (caps.isPending || (available && production.isPending))) return { info: emptyHosting }
+  if (environment && available && environment.project.id === hint?.id) {
+    const item = environment.components.find((component) => component.kind !== 'sandbox' &&
+      (kind === 'database') === isDatabase(component) && componentResource(component) === id)
+    if (item) return serviceProject(environment, item, caps.data, scope, state.hostingColumn)
   }
 }
 
-export function usePublishDetail(info: HostingInfo, project: HostingInfo | undefined, appId?: string) {
+export function usePublishDetail(info: HostingInfo, detail: DetailProject | undefined, appId?: string) {
+  const [open, setOpen] = useState(false)
+  const navigate = useNavigate()
+  const project = detail?.info
+  const service = detail?.service
   const history = info.releases?.filter((item) => item.id === appId)
-  usePublishHosting(project?.project ? {
-    ...project, active: info.active, crumb: info.crumb, parent: info.parent, sites: info.sites,
+  usePublishHosting(project?.project && service ? {
+    ...project, active: 'overview', crumb: info.parent ? info.crumb : service.item.name,
+    crumbMark: info.crumbMark, parent: info.parent, sites: info.sites,
+    start: () => setOpen((value) => !value),
+    settings: service.caps.write || service.caps.remove ? () => void navigate({
+      to: '/hosting/$project/production', params: { project: service.environment.project.slug },
+      state: { hostingSettings: project.project },
+    }) : undefined,
+    environmentSwitcher: <Link {...mapTarget(service)} className="hosting-project-switch">Production</Link>,
     releases: history?.length ? [...history, ...(project.releases ?? []).filter((item) => item.id !== appId)]
       : project.releases,
   } : project ?? info)
+  return open && service && <StartPalette caps={service.caps} environment={service.environment} onClose={() => setOpen(false)} />
 }
