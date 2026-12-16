@@ -97,17 +97,24 @@ func TestOtherMachineEntryPoints(t *testing.T) {
 							name = fn.Sel.Name
 							if name == "Methods" && len(v.Args) > 0 {
 								if parent, ok := fn.X.(*ast.CallExpr); ok {
-									method[parent] = routeLiteral(v.Args[0])
+									var verbs []string
+									for _, arg := range v.Args {
+										verbs = append(verbs, routeLiteral(arg))
+									}
+									method[parent] = strings.Join(verbs, ",")
 								}
 							}
 							if name == "Upgrade" || (name == "Accept" && len(v.Args) > 1) {
 								channels = append(channels, "WS "+f.Name.Name)
 							}
 						}
-						if len(v.Args) < 2 {
+						if len(v.Args) == 0 {
 							return true
 						}
-						a, b := routeLiteral(v.Args[0]), routeLiteral(v.Args[1])
+						a, b := routeLiteral(v.Args[0]), ""
+						if len(v.Args) > 1 {
+							b = routeLiteral(v.Args[1])
+						}
 						switch name {
 						case "HandlePath":
 							routes = append(routes, a+" "+b+" manual")
@@ -158,6 +165,9 @@ func TestOtherMachineEntryPoints(t *testing.T) {
 }
 
 func routeLiteral(expr ast.Expr) string {
+	if parts, ok := expr.(*ast.BinaryExpr); ok && parts.Op == token.ADD {
+		return routeLiteral(parts.X) + routeLiteral(parts.Y)
+	}
 	if l, ok := expr.(*ast.BasicLit); ok && l.Kind == token.STRING {
 		s, _ := strconv.Unquote(l.Value)
 		return s
