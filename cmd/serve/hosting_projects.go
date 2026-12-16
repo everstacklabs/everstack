@@ -85,6 +85,7 @@ func registerHostingRoutes(
 		register(route.Template, route.Method, route.Permission, &handlers[i], instances)
 	}
 	return func(server *agents.Server, rawTenantVerified, rawSandboxOwned func(http.HandlerFunc) http.Handler) {
+		server.HostingCapabilities.Provide("prices", []string{"show_prices"}, server.HostingPriceCapabilities)
 		registerHostingCapabilities(&server.HostingCapabilities)
 		for i, route := range routes {
 			wrap := rawTenantVerified

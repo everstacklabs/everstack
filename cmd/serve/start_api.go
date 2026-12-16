@@ -100,6 +100,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/functions/isolation/sandboxenv"
 	ingressgw "github.com/everstacklabs/everstack/internal/gateway"
 	ghpkg "github.com/everstacklabs/everstack/internal/github"
+	"github.com/everstacklabs/everstack/internal/hosting/pricing"
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	"github.com/everstacklabs/everstack/internal/interop"
 	issuepkg "github.com/everstacklabs/everstack/internal/issues"
@@ -2637,6 +2638,12 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					gw.Proxy().EnableAccessLog()
 				}
 				agentsServer.SetSandboxApps(appService)
+				if projectsEnabled && appService != nil && appService.Projects != nil {
+					agentsServer.HostingPrices = pricing.NewCache(agentsDB)
+					go agentsServer.HostingPrices.Run(ctx, func(error) {
+						logger.Warn("hosting: could not refresh the tentative price book")
+					})
+				}
 				if appService != nil {
 					go appService.Run(ctx)
 				}

@@ -69,6 +69,8 @@ func TestHostingRouteBindings(t *testing.T) {
 		switch {
 		case strings.HasPrefix(route.Template, "/v1/hosting/apps/"):
 			handler = (*agents.Server).HandlePushDeploy
+		case route.Template == "/v1/hosting/prices":
+			handler = (*agents.Server).HandleHostingPrices
 		case strings.HasPrefix(route.Template, "/v1/sandbox/"):
 			handler = (*agents.Server).HandleSandboxApp
 		}
