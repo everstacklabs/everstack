@@ -13,6 +13,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/httpcors"
+	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/gorilla/mux"
 )
 
@@ -187,7 +188,8 @@ func writeHostingError(w http.ResponseWriter, err error) {
 		status int
 		public error
 	}{
-		{400, projects.ErrInvalid}, {403, projects.ErrForbidden}, {404, projects.ErrNotFound},
+		{503, sandbox.ErrProductionUnavailable},
+		{400, projects.ErrInvalid}, {403, errStreamSession}, {403, projects.ErrForbidden}, {404, projects.ErrNotFound},
 		{409, projects.ErrControlPort}, {409, projects.ErrVolume}, {409, projects.ErrChanged}, {409, projects.ErrConflict}, {409, projects.ErrBusy}, {409, projects.ErrTailnet}, {409, projects.ErrLimit}, {409, projects.ErrAutomationLimit},
 	} {
 		if errors.Is(err, e.public) {

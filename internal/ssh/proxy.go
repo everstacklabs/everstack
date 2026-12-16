@@ -980,7 +980,17 @@ func (p *Proxy) authorizedShell(ctx context.Context, user, instance, id, path st
 }
 
 func (p *Proxy) checkShell(ctx context.Context, user, instance, id, path string, protected bool) error {
-	d := p.config.KeyStore.EntryDecision(ctx, p.config.AuthorizationDB, user, instance, path)
+	db := p.config.AuthorizationDB
+	if protected && db == nil {
+		// An SSH key authenticates the user, but only a live local policy
+		// decision can authorize the production session on a standalone host.
+		if entryaccess.Managed(ctx) || p.config.KeyStore == nil || p.config.KeyStore.db == nil {
+			return sandbox.ErrProductionUnavailable
+		}
+		db = p.config.KeyStore.db
+		ctx = entryaccess.ForRecheck(ctx)
+	}
+	d := p.config.KeyStore.EntryDecision(ctx, db, user, instance, path)
 	if protected {
 		verified, err := d.RequireVerified(ctx, instance)
 		if errors.Is(err, entryaccess.ErrPolicyUnavailable) {
@@ -998,6 +1008,9 @@ func (p *Proxy) checkShell(ctx context.Context, user, instance, id, path string,
 		return sandbox.ErrProductionForbidden
 	}
 	if err := p.config.SandboxManager.CheckMachineWrite(projects.WithLoginDecision(ctx, d), instance, id, ""); err != nil {
+		if !protected && db == nil && errors.Is(err, sandbox.ErrProductionForbidden) {
+			return p.checkShell(ctx, user, instance, id, path, true)
+		}
 		return err
 	}
 	verified, ok := d.AwaitVerified(ctx, instance)

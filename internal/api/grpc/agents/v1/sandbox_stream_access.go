@@ -9,10 +9,19 @@ import (
 	"github.com/coder/websocket"
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
 	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
+	"github.com/everstacklabs/everstack/internal/auth/sessionlive"
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 )
+
+var errStreamSession = errors.New("Could not verify your session for production access. Sign in again.")
+
+// A standalone gateway may use its primary database for both policy and
+// cookies. Never substitute it for a missing managed authorization pool.
+func (s *Server) localStream(ctx context.Context, store *projects.Store) bool {
+	return s.entryAuthorizationDB == nil || (s.entryAuthorizationDB == store.DB && !entryaccess.Managed(ctx))
+}
 
 type streamReview struct {
 	check func() error
@@ -54,39 +63,57 @@ func (s *Server) newStreamReview(r *http.Request, tenant, id, session string, si
 		if !known || !contextkeys.IsDashboardUser(ctx) || original.InstanceID != tenant {
 			return projects.ErrForbidden
 		}
-		if s.entryAuthorizationDB != nil {
-			target := entryaccess.Target{InstanceID: tenant, OrganizationID: original.OrgID}
-			var d entryaccess.Decision
-			switch {
-			case signed:
-				d = s.sshKeyStore.EntryDecision(ctx, s.entryAuthorizationDB, original.UserID, tenant, "ssh_shell_signature")
-			case cli:
-				if login.UserID != original.UserID || !time.Now().Before(login.ExpiresAt) {
-					return projects.ErrForbidden
-				}
-				revoked, err := deviceauth.CredentialsRevoked(ctx, s.entryAuthorizationDB, login.UserID, login.IssuedAt)
-				if err != nil {
-					return sandbox.ErrProductionUnavailable
-				}
-				if revoked {
-					return projects.ErrForbidden
-				}
-				d = entryaccess.Decide(ctx, s.entryAuthorizationDB, login.UserID, target, "openai_bearer")
-			case contextkeys.CloudUserIDFromContext(ctx) == original.UserID:
-				d = entryaccess.Decide(ctx, s.entryAuthorizationDB, original.UserID, target, "gateway_cookie")
-			default:
-				d = entryaccess.DecideLocalUser(ctx, s.entryAuthorizationDB, store.DB, original.UserID, target, "http_cookie")
-			}
-			d, err = d.RequireVerified(ctx, tenant)
-			if errors.Is(err, entryaccess.ErrPolicyUnavailable) {
+		db := s.entryAuthorizationDB
+		if s.localStream(ctx, store) {
+			if entryaccess.Managed(ctx) || store.DB == nil {
 				return sandbox.ErrProductionUnavailable
 			}
-			if err != nil || d.UserID != original.UserID ||
-				(original.PlatformUserID != "" && original.PlatformUserID != d.PlatformUserID) {
+			db = store.DB
+			ctx = entryaccess.ForRecheck(ctx)
+			if !signed && !cli {
+				if err := sessionlive.Recheck(ctx, db, original.UserID); err != nil {
+					if sessionlive.IsRejected(err) {
+						return errStreamSession
+					}
+					return sandbox.ErrProductionUnavailable
+				}
+			}
+		}
+		target := entryaccess.Target{InstanceID: tenant, OrganizationID: original.OrgID}
+		var d entryaccess.Decision
+		switch {
+		case signed:
+			d = s.sshKeyStore.EntryDecision(ctx, db, original.UserID, tenant, "ssh_shell_signature")
+		case cli:
+			if login.UserID != original.UserID || (original.OrgID != "" && login.OrganizationID != original.OrgID) || !time.Now().Before(login.ExpiresAt) {
 				return projects.ErrForbidden
 			}
-			ctx = entryaccess.WithDecision(ctx, d)
+			revoked, err := deviceauth.CredentialsRevoked(ctx, db, login.UserID, login.IssuedAt)
+			if err != nil {
+				return sandbox.ErrProductionUnavailable
+			}
+			if revoked {
+				return projects.ErrForbidden
+			}
+			d = entryaccess.Decide(ctx, db, login.UserID, target, "openai_bearer")
+		case contextkeys.CloudUserIDFromContext(ctx) == original.UserID:
+			d = entryaccess.Decide(ctx, db, original.UserID, target, "gateway_cookie")
+		default:
+			d = entryaccess.DecideLocalUser(ctx, db, store.DB, original.UserID, target, "http_cookie")
 		}
+		if d.Mode == entryaccess.Off && !d.Unavailable {
+			return errStreamSession
+		}
+		d, err = d.RequireVerified(ctx, tenant)
+		if errors.Is(err, entryaccess.ErrPolicyUnavailable) {
+			return sandbox.ErrProductionUnavailable
+		}
+		if err != nil || d.UserID != original.UserID ||
+			(original.PlatformUserID != "" && original.PlatformUserID != d.PlatformUserID) {
+			return projects.ErrForbidden
+		}
+		ctx = entryaccess.WithDecision(ctx, d)
+
 		err = s.checkSelectedMachine(ctx, tenant, id, session, false)
 		if errors.Is(err, projects.ErrNotFound) {
 			return projects.ErrForbidden

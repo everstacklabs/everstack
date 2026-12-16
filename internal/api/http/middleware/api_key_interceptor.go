@@ -83,6 +83,7 @@ type apiKeyCacheEntry struct {
 // stop trusting the request body for tenant id, which is what caused the
 // 2026-05-06 cross-tenant leak.
 type sessionAuth struct {
+	sessionID string
 	instance  bool // selected tenant_config rather than a standalone org
 	valid     bool
 	userID    string
@@ -830,6 +831,7 @@ func (i *APIKeyInterceptor) resolveSession(ctx context.Context, token string) (a
 	// The first lookup returns an instance; the fallback returns an org.
 
 	auth := sessionAuth{
+		sessionID: session.ID,
 		instance:  resolvedInstance,
 		valid:     true,
 		userID:    userID,
@@ -854,6 +856,7 @@ func applySessionAuth(r *http.Request, auth sessionAuth) *http.Request {
 	}
 	// This request's own entry decision, made for auth.userID on the target
 	// resolveSession resolved. It is not part of the cached session.
+	ctx = sessionlive.WithVerifiedID(ctx, auth.sessionID)
 	ctx = entryaccess.WithDecision(ctx, auth.decision)
 	if auth.tenantID != "" {
 		ctx = contextkeys.WithTenantID(ctx, auth.tenantID)
