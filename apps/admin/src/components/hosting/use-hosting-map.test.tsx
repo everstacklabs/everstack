@@ -300,6 +300,8 @@ it('pages agents with one lookahead row and buckets from their existing catalog'
   expect(result.current.agentPaging.next).toBe(false)
   expect(context.agents.mock.calls[1][0]).toMatchObject({ limit: 9, offset: 8 })
   expect(context.configs).toHaveBeenCalledOnce()
+  expect(context.deployments).toHaveBeenCalledOnce()
+  expect(context.deployments.mock.calls[0][0]).toMatchObject({ agentId: '', limit: 50 })
   expect(context.issues.mock.calls[0][0]).toMatchObject({ limit: 1, statusFilter: 1 })
 })
 
