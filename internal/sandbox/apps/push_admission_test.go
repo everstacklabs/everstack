@@ -86,13 +86,15 @@ func TestPGPushStormDuringManualBuild(t *testing.T) {
 	require.Equal(t, 3, f.count(t, countHistory))
 }
 
-func TestPGPushAdmissionRechecksApproval(t *testing.T) {
+func TestPGPushOwnerBecomingAdminStaysApproved(t *testing.T) {
 	f := newPushFixture(t)
 	f.enable(t)
 	f.observe(t, strings.Repeat("b", 40))
-	f.platform.Exec(t, "UPDATE everstack.organization_members SET role='member' WHERE organization_id=$1 AND user_id=$2", f.org, f.user)
+	f.platform.Exec(t, "UPDATE everstack.organization_members SET role='admin' WHERE organization_id=$1 AND user_id=$2", f.org, f.user)
 	require.NoError(t, f.admitNextPush(t.Context(), f.DB, f.tenant))
-	require.Empty(t, f.status(t).Pending)
-	require.Equal(t, 1, f.count(t, countHistory))
-	require.Equal(t, 1, f.count(t, countEvents+" AND transition='revoked'"))
+	f.runtime()
+	j := f.claimPush(t)
+	f.process(t.Context(), j)
+	require.Equal(t, j.Key, f.status(t).Active)
+	require.Zero(t, f.count(t, countEvents+" AND transition='revoked'"))
 }

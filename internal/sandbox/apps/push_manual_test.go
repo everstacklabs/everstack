@@ -118,12 +118,15 @@ func TestPGPushTerminalFailuresKeepRoute(t *testing.T) {
 		switch reason {
 		case pushUnhealthy:
 			// Recover a still-running candidate and fail its readiness probe.
-			g.units[f.id+"/evs-release-"+key+".service"] = true
-			g.broken[f.id] = true
-			_, err := f.DB.Exec(`UPDATE sandbox_app_releases r SET readiness_at=now(),commit_sha=$3 FROM sandbox_apps a
- WHERE a.tenant_id=$1 AND a.pending_release=$2 AND r.app_label=a.label AND r.id=a.pending_release`, f.tenant, key, tip)
+			require.NoError(t, f.beginPushAttempt(ctx, &j))
+			require.NoError(t, f.recordPhase(ctx, j, "start"))
+			require.NoError(t, f.preparePushCheckout(ctx, &j))
+			require.Empty(t, f.launch(ctx, &j, j.ID))
+			_, err := f.DB.Exec(`UPDATE sandbox_apps SET lease_until=now()-interval '1 second'
+ WHERE tenant_id=$1 AND sandbox_id=$2 AND lease=$3`, f.tenant, f.id, j.Lease)
 			require.NoError(t, err)
-			j.Commit = tip
+			j = f.claimPush(t)
+			g.broken[f.id] = true
 		case pushExhausted:
 			_, err := f.DB.Exec(`UPDATE hosting_push_runs SET attempts=1,retry_deadline=now()-interval '1 minute' WHERE tenant_id=$1 AND release_id=$2`, f.tenant, key)
 			require.NoError(t, err)

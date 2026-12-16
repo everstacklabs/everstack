@@ -134,34 +134,53 @@ func TestPGPushPruneNullsLink(t *testing.T) {
 	require.Equal(t, j.Key, f.status(t).Active)
 }
 
-func TestPGPushRevocationAtCheckoutAndPromotion(t *testing.T) {
-	for _, phase := range []string{"checkout", "promotion"} {
-		t.Run(phase, func(t *testing.T) {
-			f := newPushFixture(t)
-			g := f.runtime()
-			saved := f.enable(t)
-			key := f.admit(t, strings.Repeat("d", 40))
-			j := f.claimPush(t)
-			if phase == "checkout" {
-				t.Setenv("EVS_ACCESS_ENTRY_MODE", "shadow")
-				f.platform.Exec(t, `UPDATE everstack.organization_members SET role='member' WHERE organization_id=$1 AND user_id=$2`, f.org, f.user)
-			} else {
-				g.onBuild = func() {
+func TestPGPushRevocationAtEachPhase(t *testing.T) {
+	for _, phase := range []string{"admission", "checkout", "promotion"} {
+		for _, change := range []string{"departure", "rejoin", "demotion"} {
+			t.Run(phase+"/"+change, func(t *testing.T) {
+				f := newPushFixture(t)
+				g := f.runtime()
+				saved := f.enable(t)
+				loseApproval := func() {
+					if change == "demotion" {
+						t.Setenv("EVS_ACCESS_ENTRY_MODE", "shadow")
+						f.platform.Exec(t, `UPDATE everstack.organization_members SET role='member' WHERE organization_id=$1 AND user_id=$2`, f.org, f.user)
+						return
+					}
 					f.platform.Exec(t, `DELETE FROM everstack.organization_members WHERE organization_id=$1 AND user_id=$2`, f.org, f.user)
-					f.platform.AddOrgMembership(t, uuid.MustParse(f.org), "owner")
+					if change == "rejoin" {
+						f.platform.AddOrgMembership(t, uuid.MustParse(f.org), "owner")
+					}
 				}
-			}
-			f.process(t.Context(), j)
-			require.Equal(t, saved.Active, f.status(t).Active)
-			require.Equal(t, pushApprovalRevoked, f.lastEvent(t, key).Reason)
-			require.Equal(t, 1, f.count(t, `SELECT count(*) FROM hosting_push_rules WHERE tenant_id=$1 AND NOT enabled AND revision=2`))
-			require.Equal(t, 1, f.count(t, countEvents+" AND transition='revoked'"))
-			if phase == "checkout" {
-				require.Empty(t, g.fetched)
-			} else {
-				require.Len(t, g.fetched, 1)
-			}
-		})
+				tip := strings.Repeat("d", 40)
+				if phase == "admission" {
+					f.observe(t, tip)
+					loseApproval()
+					require.NoError(t, f.admitNextPush(t.Context(), f.DB, f.tenant))
+					require.Equal(t, 1, f.count(t, countHistory))
+					require.Zero(t, f.count(t, countWaiting))
+				} else {
+					key := f.admit(t, tip)
+					j := f.claimPush(t)
+					if phase == "checkout" {
+						loseApproval()
+					} else {
+						g.onBuild = loseApproval
+					}
+					f.process(t.Context(), j)
+					require.Equal(t, pushApprovalRevoked, f.lastEvent(t, key).Reason)
+				}
+				require.Equal(t, saved.Active, f.status(t).Active)
+				require.Empty(t, f.status(t).Pending)
+				require.Equal(t, 1, f.count(t, `SELECT count(*) FROM hosting_push_rules WHERE tenant_id=$1 AND NOT enabled AND revision=2`))
+				require.Equal(t, 1, f.count(t, countEvents+" AND transition='revoked'"))
+				if phase == "promotion" {
+					require.Len(t, g.fetched, 1)
+				} else {
+					require.Empty(t, g.fetched)
+				}
+			})
+		}
 	}
 }
 
@@ -201,6 +220,7 @@ func TestPGPushPolicyOffBlocksAndRecovers(t *testing.T) {
 	require.Equal(t, j.Commit, f.remote.requests[len(f.remote.requests)-1].ServingCommit)
 	require.ErrorIs(t, f.promoteRelease(t.Context(), j, "", github.PushHead{}), pushDisabled)
 }
+
 func TestPGPushReclaimAfterCrash(t *testing.T) {
 	for _, scenario := range []string{"orphan", "replacement boot", "orphan on replacement boot"} {
 		t.Run(scenario, func(t *testing.T) {

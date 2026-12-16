@@ -197,3 +197,51 @@ func TestPGPushSettingsRace(t *testing.T) {
 	require.NoError(t, a)
 	require.ErrorIs(t, b, ErrPushConflict)
 }
+
+func TestPGPushCompetingSiblingBindings(t *testing.T) {
+	f := newPushFixture(t)
+	sibling := uuid.NewString()
+	other := f.addInstance(t, f.org, sibling, "other")
+	start := make(chan struct{})
+	type result struct {
+		tenant string
+		err    error
+	}
+	done := make(chan result, 2)
+	for _, c := range []struct {
+		login                    context.Context
+		tenant, id, installation string
+	}{{f.ctx, f.tenant, f.id, "601"}, {other, sibling, "other", "999"}} {
+		review, err := f.GetPushSettings(c.login, c.tenant, c.id)
+		require.NoError(t, err)
+		change := pushChange(review)
+		change.Installation = c.installation
+		go func() {
+			select {
+			case <-start:
+			case <-t.Context().Done():
+				return
+			}
+			_, err := f.PutPushSettings(c.login, c.tenant, c.id, change)
+			done <- result{c.tenant, err}
+		}()
+	}
+	close(start)
+	winner, loser := <-done, <-done
+	if winner.err != nil {
+		winner, loser = loser, winner
+	}
+	require.NoError(t, winner.err)
+	require.ErrorIs(t, loser.err, ErrPushConflict)
+	for _, query := range []string{
+		"SELECT count(*) FROM hosting_push_sources WHERE tenant_id=$1",
+		"SELECT count(*) FROM hosting_push_rules WHERE tenant_id=$1 AND enabled",
+		countEvents + " AND transition='enabled'",
+	} {
+		for tenant, expected := range map[string]int{winner.tenant: 1, loser.tenant: 0} {
+			var n int
+			require.NoError(t, f.DB.Get(&n, query, tenant))
+			require.Equal(t, expected, n)
+		}
+	}
+}
