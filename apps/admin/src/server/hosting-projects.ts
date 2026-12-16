@@ -22,6 +22,11 @@ const component = z.object({
 const environment = z.object({
   id, slug: z.literal('production'), kind: z.literal('production'), project, truncated: z.boolean(),
   components: z.array(component),
+  activity: z.array(z.object({
+    id, occurred_at: z.string(), actor_name: z.string(), action: z.string(), component_name: z.string(),
+    sandbox_id: id.optional(), release_id: id.optional(), branch: z.string().optional(), sha: z.string().optional(),
+    reason: z.string().optional(), attempt: z.number().int().optional(),
+  })).max(5).optional().catch(undefined),
   links: z.array(z.object({
     component_id: id, service_id: id, state: z.enum(['saved', 'serving', 'both']),
     outside_environment: z.boolean().optional(),
@@ -90,7 +95,7 @@ function problem(status: number, body: unknown, action?: 'place' | 'remove') {
   return new ProjectError('Couldn’t confirm the change. Check the project before trying again.', 'unknown')
 }
 
-function parse<T>(schema: z.ZodType<T>, data: unknown) {
+function parse<T extends z.ZodTypeAny>(schema: T, data: unknown): z.output<T> {
   const result = schema.safeParse(data)
   if (!result.success) throw problem(0, null)
   return result.data
