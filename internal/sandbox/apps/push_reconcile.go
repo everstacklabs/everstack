@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/github"
@@ -208,6 +209,7 @@ func (s *Service) runPushReconciler(ctx context.Context) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	tenants := s.Projects.Instances.IDs()
+	var nextPrune time.Time
 	for {
 		select {
 		case <-ctx.Done():
@@ -217,6 +219,11 @@ func (s *Service) runPushReconciler(ctx context.Context) {
 		lead = s.keepLead(ctx, lead, pushLeaderLock)
 		if lead == nil {
 			continue
+		}
+		now := time.Now()
+		prune := !now.Before(nextPrune)
+		if prune {
+			nextPrune = now.Add(time.Minute)
 		}
 		for _, tenant := range tenants {
 			if !s.PushEnabled(tenant) {
@@ -232,6 +239,12 @@ func (s *Service) runPushReconciler(ctx context.Context) {
 			cancel()
 			if err != nil && !errors.Is(err, sql.ErrNoRows) && ctx.Err() == nil {
 				logError("push admission", reasonFor(err))
+			}
+			// History outlives a disabled rule or a deleted placement.
+			if prune {
+				if err := s.prunePushHistory(ctx, lead, tenant); err != nil && ctx.Err() == nil {
+					slog.Warn("Hosting could not expire push deployment history")
+				}
 			}
 		}
 	}

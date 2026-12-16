@@ -94,9 +94,11 @@ func newPushFixture(t *testing.T) *pushFixture {
 	t.Setenv("EVS_ACCESS_ENTRY_MODE", "enforce")
 	s, g := setup(t)
 	enableProjects(t, s)
-	schema, err := os.ReadFile("../../database/migrations/sql/postgres/hosting_push_deploys_20261216145731/up.sql")
-	require.NoError(t, err)
-	pgscratch.MustExec(t, s.DB, string(schema))
+	for _, name := range []string{"hosting_push_deploys_20261216145731", "hosting_push_retention_20261216173454"} {
+		schema, err := os.ReadFile("../../database/migrations/sql/postgres/" + name + "/up.sql")
+		require.NoError(t, err)
+		pgscratch.MustExec(t, s.DB, string(schema))
+	}
 	e := sessionlivetest.NewPlatform(t)
 	org := uuid.New()
 	e.AddOrgMembership(t, org, "owner")

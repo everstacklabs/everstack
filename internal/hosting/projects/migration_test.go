@@ -130,14 +130,30 @@ func TestHostingOverviewMigrationPreservesPlacement(t *testing.T) {
 func TestHostingPushMigrationRoundTrip(t *testing.T) {
 	db := migratedpg.New(t, "hosting_push")
 	db.SetMaxOpenConns(1)
+	const history = "internal/database/migrations/sql/postgres/hosting_push_retention_20261216173454/"
+	indexes, err := os.ReadFile(history + "up.sql")
+	require.NoError(t, err)
+	dropIndexes, err := os.ReadFile(history + "down.sql")
+	require.NoError(t, err)
+	checkIndexes := func(want int) {
+		t.Helper()
+		var n int
+		require.NoError(t, db.Get(&n, `SELECT count(*) FROM unnest(ARRAY['hosting_push_finished_by_age',
+ 'hosting_push_events_by_age','hosting_push_events_by_run']) i WHERE to_regclass(i) IS NOT NULL`))
+		require.Equal(t, want, n)
+	}
 	const root = "internal/database/migrations/sql/postgres/hosting_push_deploys_20261216145731/"
 	up, err := os.ReadFile(root + "up.sql")
 	require.NoError(t, err)
 	down, err := os.ReadFile(root + "down.sql")
 	require.NoError(t, err)
 	pgscratch.MustExec(t, db, "SET lock_timeout='19s'")
+	checkIndexes(3)
+	pgscratch.MustExec(t, db, string(dropIndexes))
+	checkIndexes(0)
 	dropPushSchema(t, db)
-	pgscratch.MustExec(t, db, string(up))
+	pgscratch.MustExec(t, db, string(up), string(indexes))
+	checkIndexes(3)
 	const insert = `INSERT INTO hosting_push_sources(tenant_id,organization_id,github_tenant_key,app_id,installation_id,repository_id,full_name,branch)
  VALUES ($1,'org','org',10,$2,30,'example/web','main')`
 	_, err = db.Exec(insert, "one", 20)
@@ -151,7 +167,8 @@ func TestHostingPushMigrationRoundTrip(t *testing.T) {
 	var count int
 	require.NoError(t, db.Get(&count, "SELECT count(*) FROM hosting_push_sources WHERE tenant_id='one'"))
 	require.Equal(t, 1, count)
-	pgscratch.MustExec(t, db, "DELETE FROM hosting_push_sources WHERE tenant_id='one'", string(down), string(up))
+	pgscratch.MustExec(t, db, "DELETE FROM hosting_push_sources WHERE tenant_id='one'", string(dropIndexes), string(down), string(up), string(indexes))
+	checkIndexes(3)
 	require.NoError(t, db.Get(&count, `SELECT count(*) FROM unnest(ARRAY['hosting_push_sources','hosting_push_rules',
  'hosting_push_runs','hosting_push_events']) t WHERE to_regclass(t) IS NOT NULL`))
 	require.Equal(t, 4, count)
