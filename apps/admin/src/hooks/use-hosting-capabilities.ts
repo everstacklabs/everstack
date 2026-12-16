@@ -9,7 +9,7 @@ export function useHostingIdentity() {
   const { data } = useSession()
   const org = useSyncExternalStore(subscribeActiveOrg, getActiveOrgId)
   // The session can change a render before its transport interceptor.
-  if ((data?.user?.organizations?.[0]?.id ?? null) !== org) return null
+  if ((data?.user?.organizations?.[0]?.id || null) !== org) return null
   return [getApiBaseUrl(), org, data?.user?.user?.id] as const
 }
 
@@ -23,8 +23,7 @@ export function hostingCapabilitiesQuery(key: ReturnType<typeof useHostingIdenti
   })
 }
 
-export function useHostingRollout() {
-  const key = useHostingIdentity()
+export function useHostingRollout(key: ReturnType<typeof useHostingIdentity>) {
   const current = !!key?.[2]
   const caps = useQuery({
     ...hostingCapabilitiesQuery(key),

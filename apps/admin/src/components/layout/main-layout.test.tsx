@@ -97,13 +97,30 @@ it.each([
   expect(screen.queryByText('Hosting')).toBeNull()
 })
 
-it.each(['no identity', 'an organization switch'])('skips the capability request during %s', async (phase) => {
-  if (phase === 'no identity') scope.user = ''
-  else setActiveOrgId('other')
+it('skips the capability request without an identity', async () => {
+  scope.user = ''
   visit('/hosting')
   await screen.findByText('Not Found')
   expect(screen.queryByText('Hosting')).toBeNull()
   expect(request).not.toHaveBeenCalled()
+})
+
+it('waits for the organization header and renders the existing page while rollout is pending', async () => {
+  setActiveOrgId('previous')
+  let resolve!: (result: Response) => void
+  request.mockReturnValueOnce(new Promise((finish) => { resolve = finish }))
+  const page = visit('/sites')
+  await screen.findByText('Checking your session')
+  expect(page).not.toHaveBeenCalled()
+  expect(request).not.toHaveBeenCalled()
+  client.setQueryData([...myAccessKey, scope.gateway, scope.org], { enforced: false, permissions: [] })
+  act(() => setActiveOrgId(scope.org))
+  await screen.findByText('Page content')
+  expect(screen.queryByText('Hosting')).toBeNull()
+  expect(request).toHaveBeenCalledTimes(1)
+  expect(client.getQueryState(key())?.status).toBe('pending')
+  await act(async () => resolve(answer(true)))
+  await screen.findByText('Hosting')
 })
 
 it('requires a fresh decision, supports projects being off and discards a cached success on a failed refresh', async () => {
