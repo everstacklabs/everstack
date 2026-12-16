@@ -62,7 +62,7 @@ func TestRawAgentsHandlersAreWiredThroughAnAuthWrapper(t *testing.T) {
 		"sandboxRestoreHandler", "sandboxRecoverHandler", "sandboxStartVerbHandler",
 		"sandboxStopVerbHandler", "sandboxArchiveVerbHandler", "sandboxDeleteVerbHandler",
 		"sandboxFSListHandler", "sandboxFSUploadHandler", "sandboxFSDownloadHandler",
-		"sandboxFSMkdirHandler", "sandboxFSDeleteHandler", "sandboxFSMoveHandler",
+		"sandboxFSMkdirHandler", "sandboxFSDeleteHandler", "sandboxFSMoveHandler", "pushDeployHandler",
 		"sandboxFSPermissionsHandler", "sandboxAppHandler", "sandboxProcessSessionsHandler", "sandboxProcessSessionHandler",
 		"sandboxProcessExecHandler", "sandboxProcessCommandHandler", "sandboxProcessLogsHandler",
 	} {

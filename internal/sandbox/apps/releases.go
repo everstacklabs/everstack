@@ -42,11 +42,12 @@ type Source struct {
 }
 type spec struct {
 	Source
-	Worker          bool     `json:"worker,omitempty"`
-	HostingActor    string   `json:"hosting_actor,omitempty"`
-	VariableVersion string   `json:"variable_version,omitempty"`
-	Linked          bool     `json:"linked,omitempty"`
-	VariableChanges []string `json:"variable_changes,omitempty"`
+	Push            *pushMarker `json:"push,omitempty"`
+	Worker          bool        `json:"worker,omitempty"`
+	HostingActor    string      `json:"hosting_actor,omitempty"`
+	VariableVersion string      `json:"variable_version,omitempty"`
+	Linked          bool        `json:"linked,omitempty"`
+	VariableChanges []string    `json:"variable_changes,omitempty"`
 	Port            int
 	Health          string
 	Machines        []machine

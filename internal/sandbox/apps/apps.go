@@ -43,6 +43,7 @@ type Service struct {
 	// CanaryTenant limits both public routing and background work to one instance.
 	// Empty means the operator explicitly enabled hosting for all tenants.
 	CanaryTenant   string
+	Push           *PushDeploys
 	Previews       PreviewBrowser
 	DB             *sqlx.DB
 	Cipher         *encryption.CredentialCipher

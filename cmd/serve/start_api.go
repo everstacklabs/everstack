@@ -1152,6 +1152,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		openAIAgentsHandler.ServeHTTP(w, r)
 	})
 	var sandboxAppHandler http.Handler
+	var pushDeployHandler http.Handler
+	pushInstances := pushInstancesFromEnv(projectInstances)
+	var pushApps *sandboxapps.Service
 	var appServicesHandler http.Handler
 	var hostingProjectsHandler http.Handler
 	// Snapshot handlers (POR-75: named sandbox snapshots)
@@ -1162,7 +1165,11 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Image build endpoint (POR-86)
 	router.HandleFunc("/api/access/me", myAccess()).Methods(http.MethodGet)
 	registerRaw := func(template, permission string, h http.HandlerFunc) *mux.Route {
-		return router.Handle(template, withRawInstancePermission(retentionPolicyDB, template, permission, h, projectInstances))
+		instances := projectInstances
+		if template == "/v1/hosting/apps/{sandbox_id}/push-deploy" {
+			instances = pushInstances
+		}
+		return router.Handle(template, withRawInstancePermission(retentionPolicyDB, template, permission, h, instances))
 	}
 	registerRaw("/v1/images/build", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
 		if h := imageBuildHandler; h != nil {
@@ -1258,7 +1265,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			}
 		}).Methods(method)
 	}
-	registerHostingRoutes(registerOptionalRoute, &hostingProjectsHandler, &sandboxAppHandler)
+	registerHostingRoutes(registerOptionalRoute, &hostingProjectsHandler, &sandboxAppHandler, &pushDeployHandler)
 	registerDatabaseRoutes(registerOptionalRoute, &appServicesHandler)
 	registerSnapshotRoutes(registerOptionalRoute, &snapshotListHandler, &snapshotCreateHandler, &snapshotGetHandler, &snapshotDeleteHandler)
 
@@ -2432,6 +2439,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		bindMachines(agentsServer, rawSandboxOwned)
 		sandboxLifecycleEventsHandler = rawTenantVerified(agentsServer.HandleSandboxEvents)
 		sandboxAppHandler = rawSandboxOwned(agentsServer.HandleSandboxApp)
+		pushDeployHandler = rawSandboxOwned(agentsServer.HandlePushDeploy)
 		appServicesHandler = rawTenantVerified(agentsServer.HandleAppServices)
 		imageBuildHandler = rawTenantVerified(agentsServer.HandleBuildImage)
 		otlpGetHandler = rawTenantVerified(agentsServer.HandleGetOTLPConfig)
@@ -2792,6 +2800,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			// Dynamic per-tenant webhook path for manifest-created apps.
 			// Example: /webhooks/github/<webhook_key>
 			webhookHandler := ghpkg.NewWebhookHandler(ghApp, ghStore)
+			if pushApps != nil {
+				webhookHandler.OnPush = pushApps.WakePush
+			}
 			router.Handle("/webhooks/github/{webhook_key}", webhookHandler).Methods("POST")
 
 			// Legacy static webhook path (optional compatibility mode).

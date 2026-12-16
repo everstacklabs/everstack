@@ -30,6 +30,7 @@ GET /v1/agents/skills/registry/browse manual
 GET /v1/agents/skills/registry/search manual
 GET /v1/agents/{agent_id}/lifecycle/subscribe manual
 GET /v1/gateway/status manual
+GET /v1/hosting/apps/{sandbox_id}/push-deploy sandboxes.read
 GET /v1/hosting/capabilities sandboxes.read
 GET /v1/hosting/projects sandboxes.read
 GET /v1/hosting/projects/{project_slug}/environments/{environment_slug} sandboxes.read
@@ -77,7 +78,8 @@ POST /v1/triggers/webhook/{path} direct
 POST /v1/troopers/sessions/{session_id}/turns/stream manual
 POST /v1/troopers/{trooper_id}/sessions/stream manual
 POST,OPTIONS /v1/deploy/{agent_id}/invoke direct
-POST,OPTIONS /v1/deploy/{agent_id}/stream direct`
+POST,OPTIONS /v1/deploy/{agent_id}/stream direct
+PUT /v1/hosting/apps/{sandbox_id}/push-deploy sandboxes.write`
 
 func TestOtherMachineEntryPoints(t *testing.T) {
 	var routes, channels, forwarded []string

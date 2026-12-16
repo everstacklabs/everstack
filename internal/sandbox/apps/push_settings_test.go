@@ -1,0 +1,199 @@
+package apps
+
+import (
+	"context"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
+	"github.com/everstacklabs/everstack/internal/auth/sessionlive/sessionlivetest"
+	"github.com/everstacklabs/everstack/internal/github"
+	"github.com/everstacklabs/everstack/internal/hosting/projects"
+	"github.com/everstacklabs/everstack/internal/lib/access"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	"github.com/everstacklabs/everstack/internal/lib/pgscratch"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+)
+
+type pushRemote struct {
+	mu       sync.Mutex
+	tip      string
+	private  bool
+	requests []github.PushLookup
+}
+
+func (g *pushRemote) setTip(sha string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.tip = sha
+}
+func (g *pushRemote) OpenPushRepository(_ context.Context, q github.PushLookup) (github.PushHead, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.requests = append(g.requests, q)
+	if g.private && !q.PrivateAllowed {
+		return github.PushHead{}, github.ErrPushPrivate
+	}
+	if q.Ref.TenantKey == "" {
+		q.Ref.TenantKey = q.Organization
+		q.Ref.AppID = 22
+	}
+	return github.PushHead{Ref: q.Ref, FullName: "example/app", SHA: g.tip, Missing: g.tip == ""}, nil
+}
+
+type pushFixture struct {
+	*Service
+	guest                 *guest
+	remote                *pushRemote
+	platform              *sessionlivetest.Env
+	tenant, org, user, id string
+	ctx                   context.Context
+}
+
+func (f *pushFixture) addInstance(t *testing.T, org, tenant, id string) context.Context {
+	t.Helper()
+	ws := uuid.NewString()
+	slug := "workspace-" + ws[:8]
+	f.platform.Exec(t, `INSERT INTO everstack.workspaces(id,organization_id,slug,name,gateway_url)
+ VALUES($1,$2,$3,'Workspace','https://instance.test')`, ws, org, slug)
+	f.platform.Exec(t, `INSERT INTO everstack.managed_instances(id,organization_id,workspace_id,slug,gateway_url,status,version)
+ VALUES($1,$2,$3,$4,'https://instance.test','running','test')`, tenant, org, ws, slug)
+	f.platform.Exec(t, `INSERT INTO everstack.tenant_config(instance_id,organization_id,workspace_id,slug,org_slug,schema_name,gateway_url)
+ VALUES($1,$2,$3,$4,'org',$5,'https://instance.test')`, tenant, org, ws, slug, "tenant_"+ws[:8])
+	_, err := f.DB.Exec(`UPDATE sandbox_instances SET instance_id=$1 WHERE id=$2`, tenant, id)
+	require.NoError(t, err)
+	f.Projects.Instances[tenant] = struct{}{}
+	login := contextkeys.WithTenantAuthenticated(contextkeys.WithUserID(contextkeys.WithTenantID(t.Context(), tenant), f.user))
+	ctx := entryaccess.WithDecision(login, entryaccess.Decision{UserID: f.user, PlatformUserID: f.user, InstanceID: tenant, OrgID: org,
+		Role: "owner", Known: true, Allowed: true, Mode: entryaccess.Enforce, Perms: access.Set{"sandboxes.read": {}, "sandboxes.write": {}, "sandboxes.delete": {}}})
+	p, err := f.Projects.Create(ctx, tenant, f.user, "app-shop", "Shop")
+	require.NoError(t, err)
+	_, err = f.Projects.Place(ctx, tenant, p.ID, p.ProductionID, projects.Placement{Revision: p.Revision, Name: "Web", Slug: "web", SandboxID: id})
+	require.NoError(t, err)
+	d, err := f.Deploy(ctx, tenant, id, deployment())
+	require.NoError(t, err)
+	_, err = f.DB.Exec("UPDATE sandbox_apps SET next_check=now()+interval '1 hour' WHERE tenant_id<>$1", tenant)
+	require.NoError(t, err)
+	j, err := f.claim(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, d.Pending, j.Key)
+	f.process(t.Context(), j)
+	live, err := f.deploymentStatus(t.Context(), tenant, id)
+	require.NoError(t, err)
+	require.Equal(t, j.Key, live.Active)
+	return ctx
+}
+
+func newPushFixture(t *testing.T) *pushFixture {
+	t.Helper()
+	t.Setenv("EVS_ACCESS_ENTRY_MODE", "enforce")
+	s, g := setup(t)
+	enableProjects(t, s)
+	schema, err := os.ReadFile("../../database/migrations/sql/postgres/hosting_push_deploys_20261216145731/up.sql")
+	require.NoError(t, err)
+	pgscratch.MustExec(t, s.DB, string(schema))
+	e := sessionlivetest.NewPlatform(t)
+	org := uuid.New()
+	e.AddOrgMembership(t, org, "owner")
+	git := &pushRemote{tip: sha}
+	s.Push = &PushDeploys{GitHub: git, Retention: func(context.Context) (bool, error) { return false, nil }}
+	s.Projects.Accounts = e.DB
+	s.Projects.Instances = projects.Instances{}
+	f := &pushFixture{Service: s, guest: g, remote: git, platform: e, tenant: uuid.NewString(), org: org.String(), user: e.UserID.String(), id: "main"}
+	f.ctx = f.addInstance(t, f.org, f.tenant, f.id)
+	return f
+}
+
+func pushChange(g PushSettings) PushChange {
+	on := true
+	return PushChange{Enabled: &on, Revision: &g.Revision, Placement: g.Placement, Active: g.Active, Digest: g.Digest,
+		Installation: "601", Repository: "30", Branch: "main", Port: g.Port, OtherPort: 3001, Confirmed: true}
+}
+
+func (f *pushFixture) enable(t *testing.T) PushSettings {
+	t.Helper()
+	initial, err := f.GetPushSettings(f.ctx, f.tenant, f.id)
+	require.NoError(t, err)
+	saved, err := f.PutPushSettings(f.ctx, f.tenant, f.id, pushChange(initial))
+	require.NoError(t, err)
+	require.True(t, saved.Enabled)
+	return saved
+}
+
+func TestPGPushSettings(t *testing.T) {
+	f := newPushFixture(t)
+	initial, err := f.GetPushSettings(f.ctx, f.tenant, f.id)
+	require.NoError(t, err)
+	require.False(t, initial.Enabled)
+	require.Zero(t, initial.Revision)
+	require.NotEmpty(t, initial.Active)
+	require.Len(t, initial.Digest, 64)
+	for _, mutate := range []func(*PushChange){
+		func(c *PushChange) { c.Active = "stale" },
+		func(c *PushChange) { c.Digest = strings.Repeat("0", 64) },
+		func(c *PushChange) { c.Placement = uuid.NewString() },
+	} {
+		c := pushChange(initial)
+		mutate(&c)
+		_, err = f.PutPushSettings(f.ctx, f.tenant, f.id, c)
+		require.ErrorIs(t, err, ErrPushConflict)
+	}
+	for _, mutate := range []func(*PushChange){
+		func(c *PushChange) { c.OtherPort = c.Port },
+		func(c *PushChange) { c.OtherPort = 8080 },
+		func(c *PushChange) { c.Confirmed = false },
+		func(c *PushChange) { c.Installation = "-1" },
+		func(c *PushChange) { c.Revision = nil },
+	} {
+		c := pushChange(initial)
+		mutate(&c)
+		_, err = f.PutPushSettings(f.ctx, f.tenant, f.id, c)
+		require.ErrorIs(t, err, ErrPushInvalid)
+	}
+	c := pushChange(initial)
+	c.OtherPort = 6080
+	_, err = f.PutPushSettings(f.ctx, f.tenant, f.id, c)
+	require.ErrorIs(t, err, projects.ErrControlPort)
+	saved := f.enable(t)
+	require.EqualValues(t, 1, saved.Revision)
+	require.Equal(t, f.user, saved.EnabledBy)
+	require.Equal(t, "enabled", saved.Events[0].Transition)
+	require.Equal(t, initial.Active, saved.Active)
+	require.Equal(t, "30", saved.Repository)
+	require.Equal(t, 3001, saved.OtherPort)
+	require.Equal(t, sha, f.remote.requests[0].ServingCommit)
+	var count int
+	require.NoError(t, f.DB.Get(&count, "SELECT count(*) FROM hosting_push_runs WHERE tenant_id=$1", f.tenant))
+	require.Zero(t, count)
+	_, err = f.PutPushSettings(f.ctx, f.tenant, f.id, pushChange(initial))
+	require.ErrorIs(t, err, ErrPushConflict)
+	before := len(f.remote.requests)
+	off := false
+	res, err := f.PutPushSettings(f.ctx, f.tenant, f.id, PushChange{Enabled: &off, Revision: &saved.Revision})
+	require.NoError(t, err)
+	require.False(t, res.Enabled)
+	require.Equal(t, "disabled", res.Events[0].Transition)
+	require.Equal(t, before, len(f.remote.requests))
+	require.EqualValues(t, 2, res.Revision)
+	require.NoError(t, f.DB.Get(&count, "SELECT count(*) FROM hosting_push_sources WHERE tenant_id=$1", f.tenant))
+	require.Zero(t, count)
+}
+
+func TestPGPushSettingsRace(t *testing.T) {
+	f := newPushFixture(t)
+	initial, err := f.GetPushSettings(f.ctx, f.tenant, f.id)
+	require.NoError(t, err)
+	done := make(chan error, 2)
+	for range 2 {
+		go func() { _, err := f.PutPushSettings(f.ctx, f.tenant, f.id, pushChange(initial)); done <- err }()
+	}
+	a, b := <-done, <-done
+	if a != nil {
+		a, b = b, a
+	}
+	require.NoError(t, a)
+	require.ErrorIs(t, b, ErrPushConflict)
+}
