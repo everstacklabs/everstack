@@ -292,12 +292,15 @@ func pushHuman(ctx context.Context, tenant string, write bool) (entryaccess.Deci
 	return d, nil
 }
 
-func (s *Service) openPush(ctx context.Context, src pushSource, commit string) (github.PushHead, error) {
+func (s *Service) openPush(ctx context.Context, src pushSource, admission *pushApp) (github.PushHead, error) {
 	q, err := s.pushPolicy(ctx, src.Tenant)
 	if err != nil || q.Organization != src.Organization || (src.Key != src.Tenant && src.Key != q.Organization) {
 		return github.PushHead{}, ErrPushUnavailable
 	}
-	q.Ref, q.ServingCommit = src.ref(), commit
+	q.Ref, q.Admission = src.ref(), admission != nil
+	if admission != nil && admission.Config.Push == nil {
+		q.ServingCommit = admission.Commit
+	}
 	// Leave time in the reconciler's deadline to record a failed observation
 	// or spend a retry. A GitHub timeout must not reset the run's budget.
 	read, cancel := context.WithTimeout(ctx, 10*time.Second)

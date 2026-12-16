@@ -283,11 +283,7 @@ func (s *Service) admitPush(ctx context.Context, db pushSession, src pushSource,
 	if before.Pending != "" {
 		return ErrBusy
 	}
-	var verify string
-	if before.Config.Push == nil {
-		verify = before.Commit
-	}
-	head, err := s.openPush(ctx, src, verify)
+	head, err := s.openPush(ctx, src, &before)
 	if err != nil {
 		return err
 	}

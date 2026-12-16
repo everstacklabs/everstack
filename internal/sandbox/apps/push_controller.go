@@ -180,7 +180,7 @@ func (s *Service) candidateHead(ctx context.Context, j job) (github.PushHead, er
 	if expected != *m {
 		return github.PushHead{}, pushRunMissing
 	}
-	return s.openPush(ctx, src, "")
+	return s.openPush(ctx, src, nil)
 }
 
 func (s *Service) preparePushCheckout(parent context.Context, j *job) error {

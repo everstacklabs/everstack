@@ -19,7 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func (f *pushFixture) signedPush(t *testing.T, other string) func(string) int {
+func (f *pushFixture) gitHubApp(t *testing.T) (*github.Store, string, string) {
 	t.Helper()
 	githubtest.CredentialEnv(t)
 	for _, dir := range []string{"github_integrations_20260214000000", "github_manifest_apps_20260218000000"} {
@@ -32,6 +32,12 @@ func (f *pushFixture) signedPush(t *testing.T, other string) func(string) int {
 	secret, key := uuid.NewString(), uuid.NewString()
 	_, err := store.UpsertTenantApp(t.Context(), f.org, 22, "app-a", "App A", githubtest.KeyPEM(), secret, key, "", "https://github.com/apps/app-a")
 	require.NoError(t, err)
+	return store, secret, key
+}
+
+func (f *pushFixture) signedPush(t *testing.T, other string) func(string) int {
+	t.Helper()
+	store, secret, key := f.gitHubApp(t)
 	h := github.NewWebhookHandler(nil, store)
 	h.OnPush = f.WakePush
 	return func(body string) int {

@@ -60,7 +60,7 @@ func TestPushHookScopeAndDelivery_Postgres(t *testing.T) {
 
 func TestPushRepositoryIdentity_Postgres(t *testing.T) {
 	_, store, _ := accessFixture(t)
-	var minted, revoked, read, meta atomic.Int32
+	var minted, revoked, read, meta, anonymous atomic.Int32
 	var mode atomic.Value
 	mode.Store("normal")
 	sha := strings.Repeat("a", 40)
@@ -87,7 +87,9 @@ func TestPushRepositoryIdentity_Postgres(t *testing.T) {
 				w.WriteHeader(400)
 				return
 			}
+			token := "contents"
 			if in.Permissions["contents"] == "" {
+				token = "metadata"
 				meta.Add(1)
 			}
 			if mode.Load() == "broad" {
@@ -95,7 +97,7 @@ func TestPushRepositoryIdentity_Postgres(t *testing.T) {
 			}
 			minted.Add(1)
 			w.WriteHeader(201)
-			write(map[string]any{"token": "short-lived", "expires_at": time.Now().Add(time.Hour), "permissions": in.Permissions, "repositories": []any{repo}})
+			write(map[string]any{"token": token, "expires_at": time.Now().Add(time.Hour), "permissions": in.Permissions, "repositories": []any{repo}})
 		case "/installation/token":
 			revoked.Add(1)
 			w.WriteHeader(204)
@@ -105,23 +107,39 @@ func TestPushRepositoryIdentity_Postgres(t *testing.T) {
 				return
 			}
 			write(map[string]any{"total_count": 1, "repositories": []any{repo}})
+		case "/repositories/30":
+			if r.Method != http.MethodGet || r.Header.Get("Authorization") != "Bearer metadata" {
+				t.Error("visibility requires the repository-scoped metadata credential")
+			}
+			switch mode.Load() {
+			case "private":
+				write(map[string]any{"id": 30, "full_name": "acme/renamed", "private": true})
+			case "internal":
+				write(map[string]any{"id": 30, "full_name": "acme/renamed", "private": false, "visibility": "internal"})
+			case "missing private":
+				write(map[string]any{"id": 30, "full_name": "acme/renamed"})
+			case "outage":
+				http.Error(w, "private error text", 503)
+			case "replacement":
+				write(map[string]any{"id": 31, "full_name": "acme/renamed", "private": false})
+			default:
+				write(repo)
+			}
 		case "/repos/acme/renamed":
 			if r.Header.Get("Authorization") != "" {
-				t.Error("public visibility requires anonymous confirmation")
+				t.Error("admission confirmation must be anonymous")
 			}
-			if mode.Load() == "private" {
+			anonymous.Add(1)
+			switch mode.Load() {
+			case "not public":
 				w.WriteHeader(404)
-				return
-			}
-			if mode.Load() == "outage" {
+			case "anonymous outage":
 				http.Error(w, "private error text", 503)
-				return
-			}
-			if mode.Load() == "replacement" {
+			case "reused name":
 				write(map[string]any{"id": 31, "full_name": "acme/renamed", "private": false})
-				return
+			default:
+				write(repo)
 			}
-			write(repo)
 		case "/graphql":
 			read.Add(1)
 			var in struct{ Variables map[string]string }
@@ -134,6 +152,8 @@ func TestPushRepositoryIdentity_Postgres(t *testing.T) {
 			ref := map[string]any{"prefix": "refs/heads/", "name": "Team/Main", "target": obj}
 			node := map[string]any{"id": "NODE", "nameWithOwner": "acme/renamed", "visibility": "PUBLIC", "ref": ref, "serving": obj}
 			switch mode.Load() {
+			case "changed visibility":
+				node["visibility"] = "PRIVATE"
 			case "deleted":
 				node["ref"] = nil
 			case "partial":
@@ -162,17 +182,46 @@ func TestPushRepositoryIdentity_Postgres(t *testing.T) {
 	require.EqualValues(t, 1, meta.Load())
 	q.Ref = head.Ref
 	q.ServingCommit = ""
-	mode.Store("private")
-	_, err = store.OpenPushRepository(t.Context(), q)
-	require.ErrorIs(t, err, github.ErrPushPrivate)
-	mode.Store("outage")
-	_, err = store.OpenPushRepository(t.Context(), q)
-	require.ErrorIs(t, err, github.ErrRepositoryAccess)
-	require.NotContains(t, err.Error(), "private error text")
-	mode.Store("replacement")
-	_, err = store.OpenPushRepository(t.Context(), q)
-	require.ErrorIs(t, err, github.ErrPushBinding)
+	for m, want := range map[string]error{
+		"private": github.ErrPushPrivate, "internal": github.ErrPushPrivate,
+		"missing private": github.ErrRepositoryAccess, "outage": github.ErrRepositoryAccess, "replacement": github.ErrPushBinding,
+	} {
+		mode.Store(m)
+		_, err = store.OpenPushRepository(t.Context(), q)
+		require.ErrorIs(t, err, want, m)
+		require.NotContains(t, err.Error(), "private error text")
+	}
+	require.EqualValues(t, 1, minted.Load()-meta.Load(), "no contents requests without public metadata")
 	require.EqualValues(t, 1, read.Load())
+	require.Zero(t, anonymous.Load())
+	q.Admission = true
+	for m, want := range map[string]error{
+		"not public": github.ErrPushPrivate, "anonymous outage": github.ErrRepositoryAccess, "reused name": github.ErrPushBinding,
+	} {
+		mode.Store(m)
+		_, err = store.OpenPushRepository(t.Context(), q)
+		require.ErrorIs(t, err, want, m)
+		require.NotContains(t, err.Error(), "private error text")
+	}
+	require.EqualValues(t, 3, anonymous.Load(), "unsuccessful confirmations cannot be cached")
+	mode.Store("normal")
+	for range 2 {
+		head, err = store.OpenPushRepository(t.Context(), q)
+		require.NoError(t, err)
+		require.Nil(t, head.Access)
+	}
+	require.EqualValues(t, 4, anonymous.Load(), "share only a positive result within one source")
+	for _, m := range []string{"private", "changed visibility"} {
+		mode.Store(m)
+		_, err = store.OpenPushRepository(t.Context(), q)
+		require.ErrorIs(t, err, github.ErrPushPrivate, m)
+	}
+	sibling := q
+	sibling.Instance = "two"
+	mode.Store("not public")
+	_, err = store.OpenPushRepository(t.Context(), sibling)
+	require.ErrorIs(t, err, github.ErrPushPrivate)
+	require.EqualValues(t, 5, anonymous.Load(), "sibling instances never share anonymous checks")
 	q.PrivateAllowed = true
 	mode.Store("deleted")
 	head, err = store.OpenPushRepository(t.Context(), q)
@@ -193,6 +242,7 @@ func TestPushRepositoryIdentity_Postgres(t *testing.T) {
 		head.Access.Close(t.Context())
 	}
 	require.Equal(t, minted.Load(), revoked.Load())
+	require.EqualValues(t, 5, anonymous.Load())
 	before := minted.Load()
 	q.Organization = "org-b"
 	_, err = store.OpenPushRepository(t.Context(), q)

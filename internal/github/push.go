@@ -9,9 +9,12 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
+	lru "github.com/hashicorp/golang-lru/v2"
+	"golang.org/x/sync/singleflight"
 )
 
 // PushRef contains no credential. Names and event SHAs never identify a source.
@@ -25,6 +28,8 @@ type PushLookup struct {
 	Instance, Organization string
 	Ref                    PushRef
 	PrivateAllowed         bool
+	// Admission adds an anonymous public check before queuing a release.
+	Admission bool
 	// ServingCommit is required when approving a previously deployed source.
 	ServingCommit string
 }
@@ -138,7 +143,48 @@ func (s *Store) OpenPushRepository(ctx context.Context, q PushLookup) (PushHead,
 		return PushHead{}, ErrRepositoryAccess
 	}
 	q.Ref = ref
-	return app.pushHead(ctx, q)
+	head, err := app.pushHead(ctx, q)
+	if err == nil && q.Admission && !q.PrivateAllowed && !head.Missing {
+		if err := s.pushPublic.confirm(ctx, app, q, head.FullName); err != nil {
+			return PushHead{}, err
+		}
+	}
+	return head, err
+}
+
+// Only cache positive anonymous confirmations. Every lookup still requires
+// fresh installation, repository ID, visibility and branch checks. A retry
+// or a second app on the same source need not spend the shared IP quota.
+type pushPublicCache struct {
+	once     sync.Once
+	until    *lru.Cache[string, time.Time]
+	requests singleflight.Group
+}
+
+func (c *pushPublicCache) confirm(ctx context.Context, app *App, q PushLookup, name string) error {
+	c.once.Do(func() { c.until, _ = lru.New[string, time.Time](1024) })
+	ref := q.Ref
+	key := fmt.Sprintf("%q/%q/%q/%d/%d/%d/%q/%q", q.Instance, q.Organization, ref.TenantKey,
+		ref.AppID, ref.InstallationID, ref.RepositoryID, ref.Branch, name)
+	_, err, _ := c.requests.Do(key, func() (any, error) {
+		if until, ok := c.until.Get(key); ok && time.Now().Before(until) {
+			return nil, nil
+		}
+		owner, repo, _ := strings.Cut(name, "/")
+		public, err := app.PublicRepository(ctx, owner, repo)
+		if errors.Is(err, ErrRepositoryNotPublic) {
+			return nil, ErrPushPrivate
+		}
+		if err != nil {
+			return nil, ErrRepositoryAccess
+		}
+		if public.ID != ref.RepositoryID {
+			return nil, ErrPushBinding
+		}
+		c.until.Add(key, time.Now().Add(10*time.Minute))
+		return nil, nil
+	})
+	return err
 }
 
 // Mint a fresh single-repository token even if our local installation looks
@@ -184,23 +230,40 @@ func (a *App) pushToken(ctx context.Context, ref PushRef, contents bool) (*Repos
 	return access, nil
 }
 
+// Verify visibility with a metadata-only credential before asking GitHub
+// for contents access. A missing private field cannot prove public access.
+func (a *App) checkPushVisibility(ctx context.Context, ref PushRef) error {
+	meta, err := a.pushToken(ctx, ref, false)
+	if err != nil {
+		return err
+	}
+	defer meta.Close(ctx)
+	var repo struct {
+		ID         int64  `json:"id"`
+		Name       string `json:"full_name"`
+		Private    *bool  `json:"private"`
+		Visibility string `json:"visibility"`
+	}
+	path := fmt.Sprintf("/repositories/%d", ref.RepositoryID)
+	if err := a.repositoryRequest(ctx, http.MethodGet, path, meta.token, nil, http.StatusOK, &repo); err != nil {
+		return err
+	}
+	if repo.ID != ref.RepositoryID || repo.Name != meta.RepositoryName() {
+		return ErrPushBinding
+	}
+	if repo.Private == nil {
+		return ErrRepositoryAccess
+	}
+	if meta.repo.Private || *repo.Private || (repo.Visibility != "" && repo.Visibility != "public") {
+		return ErrPushPrivate
+	}
+	return nil
+}
+
 func (a *App) pushHead(ctx context.Context, q PushLookup) (PushHead, error) {
 	if !q.PrivateAllowed {
-		meta, err := a.pushToken(ctx, q.Ref, false)
-		if err != nil {
+		if err := a.checkPushVisibility(ctx, q.Ref); err != nil {
 			return PushHead{}, err
-		}
-		owner, name, _ := strings.Cut(meta.RepositoryName(), "/")
-		meta.Close(ctx)
-		public, err := a.PublicRepository(ctx, owner, name)
-		if errors.Is(err, ErrRepositoryNotPublic) {
-			return PushHead{}, ErrPushPrivate
-		}
-		if err != nil {
-			return PushHead{}, ErrRepositoryAccess
-		}
-		if public.ID != q.Ref.RepositoryID {
-			return PushHead{}, ErrPushBinding
 		}
 	}
 	access, err := a.pushToken(ctx, q.Ref, true)

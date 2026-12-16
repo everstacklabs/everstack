@@ -79,7 +79,7 @@ func (s *Service) checkPush(ctx context.Context, db pushSession, check pushCheck
 	}
 	var head github.PushHead
 	if read {
-		head, err = s.openPush(ctx, src, "")
+		head, err = s.openPush(ctx, src, nil)
 		head.Access.Close(ctx)
 	}
 	reason := reasonFor(err)
