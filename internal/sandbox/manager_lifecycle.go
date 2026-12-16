@@ -435,7 +435,7 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 	}
 
 	// Get saved config from DB
-	savedConfig, sessionID, err := m.GetInstanceConfig(ctx, sandboxID)
+	savedConfig, owner, err := m.instanceConfigAndOwner(ctx, sandboxID)
 	if err != nil {
 		m.compensateLifecycle(ctx, sandboxID, LifecycleStopped, LifecycleReviving)
 		return nil, fmt.Errorf("failed to get saved config: %w", err)
@@ -458,6 +458,8 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 		m.compensateLifecycle(ctx, sandboxID, LifecycleStopped, LifecycleReviving)
 		return nil, fmt.Errorf("failed to create container for revive: %w", err)
 	}
+	sessionID := savedConfig.SessionID
+	m.restoreProductionOwner(inst, owner)
 	// Preserve trooper metadata across revive. Backend.Create returns a fresh
 	// instance without manager-only fields like Persistent/AgentID.
 	if prevInst != nil {

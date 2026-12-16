@@ -417,6 +417,7 @@ func (m *SandboxManager) warmInstanceCache() bool {
 			// restoreInstances rebuilds config from the backend, which does
 			// not carry the billing ceiling; the DB row does.
 			if existing.ID == r.ID {
+				m.restoreProductionOwner(existing, r.InstanceID.String)
 				existing.Config.AgentSession = cfg.AgentSession
 				if r.BillingStarted.Valid && existing.BillingStartedAt.Truncate(time.Microsecond).Equal(r.BillingStarted.Time) && len(r.BillingTerms) > 0 {
 					existing.openingQuote = storedQuote(existing.BillingStartedAt, r.BillingTerms)
@@ -610,6 +611,7 @@ func (m *SandboxManager) hydrateRestoredInstanceMetadataFromDB() {
 		BillingTerms     []byte     `db:"billing_terms"`
 		Resources        []byte     `db:"resources"`
 		TenantID         string     `db:"tenant_id"`
+		InstanceID       string     `db:"instance_id"`
 		LastUsedAt       *time.Time `db:"last_used_at"`
 		IdleRetentionSec int        `db:"idle_retention_secs"`
 		KeepWarm         bool       `db:"keep_warm"`
@@ -621,7 +623,7 @@ func (m *SandboxManager) hydrateRestoredInstanceMetadataFromDB() {
 	const q = `
 		SELECT COALESCE(name, '') AS name, billing_started_at, billing_ended_at, billing_terms, last_used_at, COALESCE(idle_retention_secs, 0) AS idle_retention_secs, COALESCE(keep_warm, false) AS keep_warm,
 		       agent_id, COALESCE(persistent, false) AS persistent, COALESCE((config->>'agent_session')::boolean, false) AS agent_session,
-		       tenant_id, jsonb_strip_nulls(jsonb_build_object('cpu_limit',config->'cpu_limit','memory_mb',config->'memory_mb',
+		       tenant_id, COALESCE(instance_id,'') AS instance_id, jsonb_strip_nulls(jsonb_build_object('cpu_limit',config->'cpu_limit','memory_mb',config->'memory_mb',
 		           'disk_mb',config->'disk_mb','metered',config->'metered')) AS resources
 		FROM sandbox_instances
 		WHERE id = $1`
@@ -645,6 +647,7 @@ func (m *SandboxManager) hydrateRestoredInstanceMetadataFromDB() {
 		if r.TenantID != "" && r.TenantID != inst.Config.TenantID {
 			continue
 		}
+		m.restoreProductionOwner(inst, r.InstanceID)
 		inst.Config.AgentSession = r.AgentSession
 		if strings.TrimSpace(inst.Name) == "" && strings.TrimSpace(inst.Config.Name) != "" {
 			inst.Name = strings.TrimSpace(inst.Config.Name)
@@ -2258,6 +2261,7 @@ func (m *SandboxManager) EnsureRepoReady(ctx context.Context, sessionID string) 
 	}
 
 	now := time.Now()
+	m.restoreProductionOwner(recreated, oldInst.InstanceID)
 	recreated.CreatedAt = oldInst.CreatedAt
 	recreated.BillingStartedAt = now.UTC()
 	recreated.BillingEndedAt = time.Time{}
@@ -4205,6 +4209,14 @@ func (m *SandboxManager) IsSandboxRecoverable(ctx context.Context, sandboxID str
 }
 
 func (m *SandboxManager) GetInstanceConfig(ctx context.Context, sandboxID string) (*InstanceConfig, string, error) {
+	cfg, _, err := m.instanceConfigAndOwner(ctx, sandboxID)
+	if err != nil {
+		return nil, "", err
+	}
+	return cfg, cfg.SessionID, nil
+}
+
+func (m *SandboxManager) instanceConfigAndOwner(ctx context.Context, sandboxID string) (*InstanceConfig, string, error) {
 	if m.db == nil {
 		return nil, "", fmt.Errorf("database not available")
 	}
@@ -4217,14 +4229,14 @@ func (m *SandboxManager) GetInstanceConfig(ctx context.Context, sandboxID string
 		Owner     string `db:"owner"`
 	}
 	q := `SELECT config, image, tenant_id, session_id FROM sandbox_instances WHERE id = $1`
-	if ctx.Value(unlistedAgentWakeKey{}) == true {
+	if m.production != nil {
 		// Check cold or reassigned machines in the existing revival read.
 		q = `SELECT config, image, tenant_id, session_id, COALESCE(NULLIF(instance_id,''),tenant_id) AS owner FROM sandbox_instances WHERE id = $1`
 	}
 	if err := m.db.GetContext(ctx, &row, q, sandboxID); err != nil {
 		return nil, "", fmt.Errorf("sandbox instance not found: %w", err)
 	}
-	if row.Owner != "" && m.ProductionEnabled(row.Owner) {
+	if ctx.Value(unlistedAgentWakeKey{}) == true && m.ProductionEnabled(row.Owner) {
 		return nil, "", ErrSessionOwnedElsewhere
 	}
 
@@ -4241,7 +4253,7 @@ func (m *SandboxManager) GetInstanceConfig(ctx context.Context, sandboxID string
 		cfg.Image = row.Image
 	}
 
-	return &cfg, cfg.SessionID, nil
+	return &cfg, row.Owner, nil
 }
 
 // LookupInstanceBySession is the exported wrapper around the DB-fallback
