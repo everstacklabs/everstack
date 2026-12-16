@@ -4,6 +4,7 @@ import { SkelBlock } from '@everstack/ui/rows'
 import { ChevronRight, TriangleAlert } from 'lucide-react'
 import { domainsFor, issueCount, partialApps } from './map-facts'
 import { needsAttention, type HostingMap } from './map-model'
+import { HostingPicker } from '@/components/layout/shell/hosting-picker'
 import { ResourceLink } from './resource-link'
 import { PAGE_SIZE, type useHostingMap } from './use-hosting-map'
 import './hosting-summary.css'
@@ -26,9 +27,9 @@ type Figure = {
   history?: number[]
 }
 
-function TrafficChart({ history }: { history: number[] }) {
+export function TrafficChart({ history, max }: { history: number[]; max?: number }) {
   if (history.length < 2 || !history.every((v) => Number.isFinite(v) && v >= 0)) return null
-  const ceiling = Math.max(1, ...history) * 1.12
+  const ceiling = max ?? Math.max(1, ...history) * 1.12
   const points = history.map((v, i) => `${(100 * i / (history.length - 1)).toFixed(2)},${(100 - v / ceiling * 100).toFixed(2)}`).join(' ')
   return (
     <svg className="hosting-chart" aria-hidden viewBox="0 0 100 100" preserveAspectRatio="none">
@@ -58,7 +59,9 @@ function figures({ data, traffic, speedMs }: Props) {
   } else if (catalog) {
     const linked = map.databases.filter((db) => db.linked_apps.length).length
     result.push({ name: 'Databases', value: map.databases.length, detail: `${linked} linked`,
-      label: <Link to="/deployments/sandboxes" search={{ view: 'databases' }}>Databases</Link> })
+      label: map.databases.length
+        ? <HostingPicker picker="stores" choices={map.databases} className="hover:underline">Databases</HostingPicker>
+        : <Link to="/deployments/sandboxes" search={{ view: 'databases' }}>Databases</Link> })
   }
   if (data.issuesPending) result.push({ name: 'Issues' })
   else if (issues) {
@@ -73,8 +76,8 @@ function figures({ data, traffic, speedMs }: Props) {
   else if (appsEnabled && (!partial || map.apps.length)) {
     const { host, target, detail } = domainsFor(map.apps)
     const name = partial ? 'Domains shown' : 'Domains'
-    const label = target && data.access.deploy
-      ? <Link to="/deployments/sandboxes/$sandboxId/deployments/domain" params={{ sandboxId: target.id }}>{name}</Link>
+    const label = target
+      ? <Link to="/hosting/apps/$sandboxId" params={{ sandboxId: target.id }} search={{ tab: 'domains' }}>{name}</Link>
       : undefined
     result.push({ name, label, value: host || 'None', note: detail })
   }
