@@ -22,6 +22,7 @@ func enableProjects(t *testing.T, s *Service) projects.Project {
 		"sandbox_volumes_20260529030354",
 		"tenant_volume_buckets_20260530173710",
 		"hosting_projects_20261216010000",
+		"hosting_overview_20261216081337",
 	} {
 		schema, err := os.ReadFile("../../database/migrations/sql/postgres/" + migration + "/up.sql")
 		require.NoError(t, err)

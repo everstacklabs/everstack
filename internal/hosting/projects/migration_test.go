@@ -15,6 +15,9 @@ import (
 
 func TestProjectsDownMigration(t *testing.T) {
 	db := migratedpg.New(t, "hosting_down")
+	overview, err := os.ReadFile("internal/database/migrations/sql/postgres/hosting_overview_20261216081337/down.sql")
+	require.NoError(t, err)
+	pgscratch.MustExec(t, db, string(overview))
 	down, err := os.ReadFile("internal/database/migrations/sql/postgres/hosting_projects_20261216010000/down.sql")
 	require.NoError(t, err)
 	pgscratch.MustExec(t, db, `INSERT INTO hosting_projects(id,tenant_id,slug,name,created_by)
@@ -36,10 +39,13 @@ func TestHostingMigrationLockRetry(t *testing.T) {
 	db := migratedpg.New(t, "hosting_retry")
 	db.SetMaxOpenConns(2)
 	db.SetMaxIdleConns(1)
+	overview, err := os.ReadFile("internal/database/migrations/sql/postgres/hosting_overview_20261216081337/down.sql")
+	require.NoError(t, err)
+	pgscratch.MustExec(t, db, string(overview))
 	down, err := os.ReadFile("internal/database/migrations/sql/postgres/hosting_projects_20261216010000/down.sql")
 	require.NoError(t, err)
 	pgscratch.MustExec(t, db, string(down),
-		"DELETE FROM everstack.schema_migrations WHERE dialect='postgres' AND version=20261216010000",
+		"DELETE FROM everstack.schema_migrations WHERE dialect='postgres' AND version IN (20261216010000,20261216081337)",
 		`INSERT INTO sandbox_instances(id,session_id,tenant_id,backend,image,lifecycle_state)
  VALUES('web','web','one','firecracker','image','running')`)
 	lock, err := db.Beginx()
@@ -77,4 +83,27 @@ func TestHostingMigrationLockRetry(t *testing.T) {
 	require.NoError(t, lock.Rollback())
 	require.NoError(t, migrations.MigrateUp(ctx, db, "postgres"))
 	check(4, 1)
+}
+
+func TestHostingOverviewMigrationPreservesPlacement(t *testing.T) {
+	s, p, in := groupingFixture(t)
+	_, err := s.Place(t.Context(), "one", p.ID, p.ProductionID, in)
+	require.NoError(t, err)
+	s.DB.SetMaxOpenConns(1)
+	pgscratch.MustExec(t, s.DB, "SET lock_timeout='19s'")
+	var old string
+	require.NoError(t, s.DB.Get(&old, "SELECT placement_id FROM hosting_placements WHERE tenant_id='one'"))
+	for _, direction := range []string{"down", "up"} {
+		schema, err := os.ReadFile("internal/database/migrations/sql/postgres/hosting_overview_20261216081337/" + direction + ".sql")
+		require.NoError(t, err)
+		pgscratch.MustExec(t, s.DB, string(schema))
+		var current, timeout string
+		require.NoError(t, s.DB.QueryRow("SELECT sandbox_id,current_setting('lock_timeout') FROM hosting_placements WHERE tenant_id='one'").Scan(&current, &timeout))
+		require.Equal(t, "main", current)
+		require.Equal(t, "19s", timeout)
+	}
+	var fresh string
+	require.NoError(t, s.DB.Get(&fresh, "SELECT placement_id FROM hosting_placements WHERE tenant_id='one' AND placed_at<=now()"))
+	require.NotEmpty(t, fresh)
+	require.NotEqual(t, old, fresh)
 }
