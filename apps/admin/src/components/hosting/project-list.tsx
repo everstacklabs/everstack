@@ -1,14 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
-import { useQueries, useQuery } from '@tanstack/react-query'
+import { useQueries } from '@tanstack/react-query'
 import { ChevronRight, Folder, Plus } from 'lucide-react'
 import { DatabaseLogo, databaseStatusText } from '@/components/deployments/sandbox/deployments/database-controls'
-import { commitTitle } from '@/components/deployments/sandbox/deployments/release-model'
 import { useHostingKey, usePublishHosting } from '@/components/layout/shell/hosting-scope'
 import { replayMask } from '@/lib/replay-privacy'
 import type { ProjectCapabilities } from '@/server/hosting-policy'
 import type { Environment, Project } from '@/server/hosting-projects'
-import { sandboxRelease } from '@/server/sandbox-app'
 import { AppCover, AppMark } from './app-card'
 import { Retry, StateDot } from './detail-parts'
 import { InventoryPages } from './hosting-header'
@@ -18,10 +16,10 @@ import type { AppNode } from './map-model'
 import { PlaceResources } from './place-resources'
 import { isDatabase, kinds, projectMap, type MachineMarks } from './project-model'
 import { emptyHosting } from './project-navigation'
-import { excerpt, releaseAge } from './release-summary'
+import { releaseAge } from './release-summary'
 import { ResourceMark } from './resource-cards'
 import { ResourceLink } from './resource-link'
-import { productionQuery, useMachineMarks, useProjects, useUnplaced } from './use-projects'
+import { productionQuery, useMachineMarks, useProjectRelease, useProjects, useUnplaced } from './use-projects'
 
 function projectCover(environment?: Environment, marks?: MachineMarks) {
   if (!environment) return {}
@@ -45,20 +43,11 @@ function CoverMark({ cover, className }: { cover: Cover; className: string }) {
 }
 
 function ReleaseCaption({ app }: { app: AppNode }) {
-  const key = useHostingKey()
-  const id = app.releaseId
-  const caption = useQuery({
-    queryKey: ['hosting-caption', ...key, app.id, id], enabled: !!id, gcTime: 0, retry: false,
-    queryFn: async ({ signal }) => {
-      const release = id && await sandboxRelease(app.id, id, signal)
-      return release && release.id === id
-        ? { title: excerpt(commitTitle(release)), when: release.created_at } : null
-    },
-  })
+  const caption = useProjectRelease(app)
   return (
     <>
-      <span className="min-w-0 flex-1 truncate">{caption.data?.title || app.name}</span>
-      {caption.data?.when && <span className="shrink-0">{releaseAge(caption.data.when)}</span>}
+      <span className="min-w-0 flex-1 truncate">{caption?.title || app.name}</span>
+      {caption?.when && <span className="shrink-0">{releaseAge(caption.when)}</span>}
     </>
   )
 }

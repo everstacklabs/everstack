@@ -2,7 +2,7 @@ import {
   canRedeploy, commitTitle, isCurrent, kindLabel, refWords, releaseKind, repoName,
 } from '@/components/deployments/sandbox/deployments/release-model'
 import { timeAgo } from '@/components/deployments/sandbox/sandbox-model'
-import type { AppStatus } from '@/server/sandbox-app'
+import type { AppStatus, Release } from '@/server/sandbox-app'
 
 export function releaseAge(created?: string) {
   const words = timeAgo(created)
@@ -41,18 +41,24 @@ export function excerpt(value: unknown, limit = 160) {
     .slice(0, limit)
 }
 
-export function releaseSummary(app: AppStatus) {
-  const latest = app.history?.[0]
-  if (!latest) return
-  const current = app.history?.find((item) => isCurrent(item, app))
+export function releaseSource(latest: Release) {
   const repo = latest.repo?.trim()
   const ref = latest.ref?.trim()
   const validRef = !ref || (/^[a-z0-9][\w.-]*(?:\/[\w.-]+)*$/i.test(ref) && !ref.includes('..'))
   const validRepo = repo && /^(?:https:\/\/github\.com\/)?[a-zA-Z0-9][\w.-]*\/[a-zA-Z0-9][\w.-]*$/.test(repo)
   return {
-    title: excerpt(commitTitle(latest)),
     ref: validRef ? excerpt(refWords(latest)) : undefined,
     repo: validRepo ? excerpt(repoName(repo)) : undefined,
+  }
+}
+
+export function releaseSummary(app: AppStatus) {
+  const latest = app.history?.[0]
+  if (!latest) return
+  const current = app.history?.find((item) => isCurrent(item, app))
+  return {
+    ...releaseSource(latest),
+    title: excerpt(commitTitle(latest)),
     author: excerpt(latest.commit_author),
     when: Number.isFinite(Date.parse(latest.created_at)) ? latest.created_at : undefined,
     source: kindLabel(releaseKind(latest)),

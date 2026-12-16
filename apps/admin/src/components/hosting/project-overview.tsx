@@ -22,7 +22,7 @@ import { kinds, projectMap, type ProjectMap } from './project-model'
 import { projectInfo } from './project-navigation'
 import { ResourceMark } from './resource-cards'
 import { ResourceLink } from './resource-link'
-import { productionQuery, useMachineMarks, useProjectCapabilities, useUnplaced } from './use-projects'
+import { productionQuery, useMachineMarks, useProjectCapabilities, useProjectRelease, useUnplaced } from './use-projects'
 
 const { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger, DropdownMenuItem, Popover, PopoverAnchor } = ui
 type Addition = { kind: Resource['kind']; mark: ReactNode }
@@ -93,10 +93,9 @@ function ProjectActions({ caps, environment }: { caps: ProjectCapabilities; envi
   )
 }
 
-function ProjectSummary({ map, sandboxes }: ProjectMap) {
+function ProjectSummary({ map, sandboxes, domains }: ProjectMap & { domains: ReturnType<typeof domainsFor> }) {
   const live = map.apps.filter((app) => app.status === 'Live').length
   const linked = map.databases.filter((item) => item.linked_apps.length).length
-  const domains = domainsFor(map.apps)
   return (
     <SummaryCells cells={[
       { name: 'Apps', value: map.apps.length, detail: live + ' live' },
@@ -115,6 +114,10 @@ function ProjectOverview({ environment, caps }: { environment: Environment; caps
   const { map, sandboxes, missing, outside } = model
   const { project, truncated } = environment
   const main = mainApp(map.apps)
+  const domains = domainsFor(map.apps)
+  const primary = main ?? domains.target ?? map.apps.find((item) => item.status === 'Live')
+  const source = useProjectRelease(primary)?.source
+  const github = source?.repo && source.ref ? source.repo + ', ' + source.ref : undefined
   const access = useMyAccess()
   const canReadSites = access.isSuccess && !access.data.unavailable &&
     (!access.data.enforced || ['sites.view', 'sites.read'].every((permission) => access.data.permissions.includes(permission)))
@@ -128,7 +131,12 @@ function ProjectOverview({ environment, caps }: { environment: Environment; caps
       <header className="hosting-heading">
         <div className="min-w-0 flex-1">
           <h1 className="truncate text-xl leading-[26px] font-semibold tracking-[-0.012em] text-brand-main-50">{project.name}</h1>
-          <p className="mt-px truncate text-xs leading-[17px] text-[var(--hosting-meta)]">/hosting/{project.slug}/production</p>
+          {(github || domains.host) && (
+            <div className="mt-px flex min-w-0 items-center gap-1.5 text-xs leading-[17px] text-[var(--hosting-meta)]">
+              {github && <BrandMark name="github" size={13} />}
+              <span className="truncate">{github ?? domains.host}</span>
+            </div>
+          )}
         </div>
         <ProjectActions environment={environment} caps={caps} />
         {main && <ResourceLink className="hosting-control" resource={{ kind: 'app', id: main.id }}>
@@ -158,7 +166,7 @@ function ProjectOverview({ environment, caps }: { environment: Environment; caps
       )}
       {environment.components.length ? (
         <>
-          <ProjectSummary {...model} />
+          <ProjectSummary {...model} domains={domains} />
           <div className="mt-[22px]"><HostingMap data={{ map }} sandboxes={sandboxes} /></div>
           <NeedsAttention map={map} />
         </>

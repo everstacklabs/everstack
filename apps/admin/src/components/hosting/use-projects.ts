@@ -1,10 +1,14 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { queryOptions, useQuery, useQueryClient } from '@tanstack/react-query'
+import { commitTitle } from '@/components/deployments/sandbox/deployments/release-model'
 import { useHostingKey } from '@/components/layout/shell/hosting-scope'
 import { projectCapabilities } from '@/server/hosting-policy'
 import { listProjects, ProjectError, readProduction, unplacedResources } from '@/server/hosting-projects'
 import { listSandboxInstances } from '@/server/sandbox'
+import { sandboxRelease } from '@/server/sandbox-app'
+import type { AppNode } from './map-model'
 import { machineMark } from './project-model'
+import { excerpt, releaseSource } from './release-summary'
 
 const options = { retry: false, gcTime: 0, staleTime: 15_000 } as const
 type Key = ReturnType<typeof useHostingKey>
@@ -53,6 +57,27 @@ export function productionQuery(key: Key, slug: string) {
     ...options, enabled: !!slug, queryKey: ['hosting-production', ...key, slug],
     queryFn: ({ signal }) => readProduction(slug, signal),
   })
+}
+
+// Reuse the card's release on Overview without loading the app or its deployment history.
+export function useProjectRelease(app?: AppNode) {
+  const key = useHostingKey()
+  const id = app?.releaseId
+  return useQuery({
+    ...options, enabled: !!id, queryKey: ['hosting-caption', ...key, app?.id, id], gcTime: 30_000,
+    queryFn: async ({ signal }) => {
+      if (!app || !id) return null
+      const request = AbortSignal.any([signal, AbortSignal.timeout(15_000)])
+      const release = await sandboxRelease(app.id, id, request)
+      request.throwIfAborted()
+      if (release?.id !== id) return null
+      return {
+        title: excerpt(commitTitle(release)), when: release.created_at,
+        source: (release.state === 'live' || release.state === 'unhealthy') && release.ref?.trim()
+          ? releaseSource(release) : undefined,
+      }
+    },
+  }).data
 }
 
 // Keep confirmations (including job commands) in the open form only. A

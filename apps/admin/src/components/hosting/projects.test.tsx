@@ -77,6 +77,7 @@ function Shell() {
 
 function setup(node: ReactNode, options: {
   capabilities?: () => Response; environment?: Environment; responses?: Array<Response | Promise<Response>>
+  release?: () => Response | Promise<Response>
 } = {}) {
   const calls: { path: string; signal: AbortSignal }[] = []
   const bodies: { path: string; method: string; body: unknown }[] = []
@@ -88,6 +89,7 @@ function setup(node: ReactNode, options: {
     if (p.endsWith('ListSandboxInstances')) return json({ instances: [
       { id: 'box', labels: { framework: 'python', note: 'private' }, image: 'ubuntu:24.04' },
     ] })
+    if (p === '/v1/sandbox/instances/box/app/releases/14') return options.release?.() ?? json({}, 404)
     if (init.method !== 'GET') {
       bodies.push({ path: p, method: init.method!, body: JSON.parse(String(init.body)) })
       const response = options.responses?.shift()
@@ -176,9 +178,69 @@ it('renders a single environment, shows partial and external links and never ope
   expect(calls.some((call) => call.path.endsWith('/app') || call.path.includes('ListSandbox'))).toBe(false)
 })
 
+const github = { id: '14', state: 'live', kind: 'github', repo: 'https://github.com/acme/shop.git', ref: 'main' }
+
+it('shows the primary release source without probing every app or caching release commands', async () => {
+  const { client, calls } = setup(<ProductionPage slug={project.slug} />, {
+    release: () => json({ ...github, build: 'private command', start: 'private command' }),
+    environment: { ...production, components: [...production.components, {
+      id: 'second', name: 'Other', slug: 'other', sandbox_id: 'other', kind: 'app', placement: 'placed',
+      app: { serving_release: '20', url: 'https://other.example.test', targets: 1, ready: 1, healthy: true },
+    }] },
+  })
+  const source = await screen.findByText('acme/shop, main')
+  expect(source.closest('header')?.querySelector('svg[width="13"]')).toBeTruthy()
+  expect(screen.queryByText('/hosting/shop-2/production')).toBeNull()
+  expect(calls.filter((call) => /\/app\/releases\/[^/]+$/.test(call.path)).map((call) => call.path))
+    .toEqual(['/v1/sandbox/instances/box/app/releases/14'])
+  const cached = client.getQueryData(['hosting-caption', session.base, session.org, session.user, 'box', '14'])
+  expect(cached).toMatchObject({ source: { repo: 'acme/shop', ref: 'main' } })
+  expect(JSON.stringify(cached)).not.toContain('private command')
+})
+
+it.each([
+  { ...github, id: 'other' }, { ...github, state: 'failed' }, { ...github, kind: 'workspace' },
+  { ...github, ref: '' }, { ...github, ref: 'main?secret=test' }, { ...github, repo: 'https://private@github.com/acme/shop' }, null,
+])('falls back to the verified primary domain without a usable release source (%j)', async (release) => {
+  const first = production.components[0]
+  const { client } = setup(<ProductionPage slug={project.slug} />, {
+    release: () => release ? json(release) : json({}, 404),
+    environment: { ...production, components: [{ ...first, app: { ...first.app!, verified_domain: 'store.example.test' } }] },
+  })
+  const title = await screen.findByRole('heading', { name: 'Shop' })
+  await waitFor(() => expect(client.isFetching()).toBe(0))
+  expect(title.nextElementSibling?.textContent).toBe('store.example.test')
+})
+
+it('cancels an old release read and ignores a late source after switching user', async () => {
+  let resolve!: (response: Response) => void
+  const pending = new Promise<Response>((done) => { resolve = done })
+  const { calls, rerender } = setup(<ProductionPage slug={project.slug} />, {
+    release: () => session.user === 'person' ? pending : json({}, 404),
+  })
+  const releases = () => calls.filter((call) => call.path.endsWith('/releases/14'))
+  await waitFor(() => expect(releases()).toHaveLength(1))
+  session.user = 'new'
+  rerender()
+  await waitFor(() => expect(releases()).toHaveLength(2))
+  expect(releases()[0].signal.aborted).toBe(true)
+  await act(async () => { resolve(json(github)) })
+  expect(screen.queryByText('acme/shop, main')).toBeNull()
+  expect(screen.getByRole('heading', { name: 'Shop' }).nextElementSibling?.textContent).toBe('shop.example.test')
+})
+
+it('omits a source line and release request when the project has no app', async () => {
+  const { calls } = setup(<ProductionPage slug={project.slug} />, {
+    environment: { ...production, components: [], links: [] },
+  })
+  const title = await screen.findByRole('heading', { name: 'Shop' })
+  expect(title.parentElement?.children).toHaveLength(1)
+  expect(calls.some((call) => call.path.includes('/releases/'))).toBe(false)
+})
+
 it('allows a writer to rename and create, without offering placement or deletion', async () => {
   setup(<ProductionPage slug={project.slug} />, { capabilities: () => json({ enabled: true, can_write: true }) })
-  await screen.findByText('/hosting/shop-2/production')
+  await screen.findByRole('heading', { name: 'Shop' })
   expect(screen.queryByText('Add')).toBeNull()
   fireEvent.keyDown(button('Project settings'), { key: 'Enter' })
   const menu = within(await screen.findByRole('menu'))
@@ -245,7 +307,7 @@ it('uses the revision shown when the form opened after a background refresh', as
   const { client, bodies } = setup(<ProductionPage slug={project.slug} />, {
     responses: [json({ error: 'project changed, reload before editing' }, 409)],
   })
-  await screen.findByText('/hosting/shop-2/production')
+  await screen.findByRole('heading', { name: 'Shop' })
   fireEvent.keyDown(button('Project settings'), { key: 'Enter' })
   fireEvent.click(within(await screen.findByRole('menu')).getByText('Rename project'))
   fireEvent.change(await screen.findByRole('textbox'), { target: { value: 'Updated' } })
