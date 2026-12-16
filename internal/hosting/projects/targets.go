@@ -2,6 +2,7 @@ package projects
 
 import (
 	"context"
+	"strings"
 
 	"github.com/google/uuid"
 )
@@ -52,8 +53,12 @@ func (s *Store) CheckCoding(ctx context.Context, tenant, project, task, request 
 }
 
 func (s *Store) CheckAgent(ctx context.Context, tenant, id string, remove bool) error {
-	// Both catalogs use UUID keys. Leave invalid IDs to the original handler.
-	agent, err := uuid.Parse(id)
+	// PostgreSQL accepts optional braces and a hyphen after any four
+	// hex digits. The catalog queries bind the supplied text directly.
+	if len(id) > 41 {
+		return nil
+	}
+	agent, err := uuid.Parse(strings.ReplaceAll(strings.Trim(id, "{}"), "-", ""))
 	if err != nil {
 		return nil
 	}

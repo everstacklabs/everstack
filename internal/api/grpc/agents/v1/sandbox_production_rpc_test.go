@@ -145,6 +145,17 @@ func TestProductionMachineTransports(t *testing.T) {
 					}
 					require.Equalf(t, want, server.call(t, ctx, op, target, false), "%s %s", actor.name, target.id)
 				}
+				switch op.name {
+				case "UpdateAgent", "DeleteAgent", "DeleteTrooper", "ProvisionAgent", "SleepAgent", "WakeAgent",
+					"ProvisionTrooper", "SleepTrooper", "WakeTrooper":
+					alternate := target
+					alternate.agent = target.agent[:4] + "-" + target.agent[4:]
+					alternate.trooper = target.trooper[:4] + "-" + target.trooper[4:]
+					var canonical bool
+					require.NoError(t, store.DB.Get(&canonical, `SELECT $1::uuid=$2::uuid`, alternate.agent, target.agent))
+					require.True(t, canonical)
+					require.Equal(t, op.blocked(codes.PermissionDenied), server.call(t, member, op, alternate, false), "alternate UUID")
+				}
 				if op.input.Descriptor().Fields().ByName("sandbox_id") != nil {
 					require.Equal(t, op.blocked(codes.PermissionDenied), server.call(t, member, op, target, true), "alias")
 				}
