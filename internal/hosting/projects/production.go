@@ -17,7 +17,7 @@ const lockDeployment = `SELECT pg_advisory_xact_lock_shared(hashtextextended('ho
 // operator disabled projects may have joined an unplaced app in the interim.
 // Only current incarnations count. Membership survives loss of serving state.
 const productionPools = `WITH production AS (
- SELECT h.sandbox_id,h.incarnation,h.environment_id
+ SELECT h.sandbox_id,h.incarnation,h.environment_id,h.project_id,h.component_id
  FROM hosting_placements h
  JOIN hosting_environments e ON e.tenant_id=h.tenant_id AND e.project_id=h.project_id
    AND e.id=h.environment_id AND e.kind='production'

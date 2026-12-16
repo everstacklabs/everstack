@@ -166,20 +166,45 @@ func (s *Store) Place(ctx context.Context, tenant, project, environment string, 
 	return out, nil
 }
 
+type Removal struct {
+	Revision              int64  `json:"revision"`
+	AutomationFingerprint string `json:"automation_fingerprint,omitempty"`
+}
+
+func (in Removal) confirm(ctx context.Context, tx *sqlx.Tx, tenant, project, component string) error {
+	if in.AutomationFingerprint != "" && len(in.AutomationFingerprint) != 64 {
+		return ErrInvalid
+	}
+	q := reviewQuery{
+		sql:     productionDatabasesSQL,
+		args:    []any{tenant, project, component},
+		scope:   []string{"remove", tenant, project, component},
+		message: "Review and confirm the production databases that will remain linked after removal.",
+	}
+	return q.confirm(ctx, tx, in.AutomationFingerprint)
+}
+
 // Remove drops the grouping, including an orphaned or replaced component.
 // Never follow the old sandbox ID to the replacement machine.
-func (s *Store) Remove(ctx context.Context, tenant, project, environment, component string, revision int64) (Project, error) {
+func (s *Store) Remove(ctx context.Context, tenant, project, environment, component string, in Removal) (Project, error) {
 	if !validID(environment) || !validID(component) {
 		return Project{}, ErrInvalid
 	}
-	return s.edit(ctx, tenant, project, revision, func(tx *sqlx.Tx, p *Project) error {
+	return s.edit(ctx, tenant, project, in.Revision, func(tx *sqlx.Tx, p *Project) error {
 		if environment != p.ProductionID {
 			return ErrNotFound
 		}
 		var removed string
-		return tx.GetContext(ctx, &removed, `DELETE FROM hosting_components c
+		if err := tx.GetContext(ctx, &removed, `SELECT c.id FROM hosting_components c
  WHERE c.tenant_id=$1 AND c.project_id=$2 AND c.id=$3
  AND NOT EXISTS (SELECT 1 FROM hosting_placements h WHERE h.tenant_id=$1 AND h.project_id=$2
- AND h.component_id=c.id AND h.environment_id<>$4) RETURNING id`, tenant, project, component, environment)
+ AND h.component_id=c.id AND h.environment_id<>$4) FOR UPDATE`, tenant, project, component, environment); err != nil {
+			return err
+		}
+		if err := in.confirm(ctx, tx, tenant, project, component); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM hosting_components WHERE tenant_id=$1 AND project_id=$2 AND id=$3`, tenant, project, removed)
+		return err
 	})
 }

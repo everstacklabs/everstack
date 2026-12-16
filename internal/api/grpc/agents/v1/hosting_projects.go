@@ -158,16 +158,14 @@ func changeHosting(ctx context.Context, store *projects.Store, w http.ResponseWr
 		}
 		return store.Rename(ctx, tenant, project, in.Revision, in.Slug, in.Name)
 	case http.MethodDelete:
-		var in struct {
-			Revision int64 `json:"revision"`
-		}
+		var in projects.Removal
 		if !decode(&in) {
 			return nil, projects.ErrInvalid
 		}
 		if component != "" {
-			return store.Remove(ctx, tenant, project, env, component, in.Revision)
+			return store.Remove(ctx, tenant, project, env, component, in)
 		}
-		return nil, store.Delete(ctx, tenant, project, in.Revision)
+		return nil, store.Delete(ctx, tenant, project, in)
 	}
 	return nil, projects.ErrInvalid
 }

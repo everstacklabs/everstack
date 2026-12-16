@@ -26,17 +26,19 @@ type Automation struct {
 type AutomationConflict struct {
 	Automations []Automation
 	Fingerprint string
-	database    bool
+	message     string
 }
 
-func (c *AutomationConflict) Error() string {
-	if c.database {
-		return "Review and confirm the linked apps before placing this database in production."
-	}
-	return "Review and confirm the scheduled jobs and webhooks before placing this machine in production."
-}
+func (c *AutomationConflict) Error() string { return c.message }
 
-var ErrAutomationLimit = errors.New("Reduce the number or size of scheduled jobs, webhooks or linked apps before placing this resource in production.")
+var ErrAutomationLimit = errors.New("Reduce the number or size of scheduled jobs, webhooks or database links before changing production.")
+
+type reviewQuery struct {
+	sql     string
+	args    []any
+	scope   []string
+	message string
+}
 
 // Lock the enabled definitions in this placement transaction. Never select
 // signing keys, callback paths, saved environment variables or run history.
@@ -65,21 +67,30 @@ UNION ALL SELECT 'webhook',id,sandbox_id,name,'','incoming_webhook',command,dige
 ORDER BY kind,id LIMIT 201`
 
 func confirmAutomations(ctx context.Context, tx *sqlx.Tx, tenant, project, inc string, pool []string, in Placement) error {
-	query := automationSQL
-	args := []any{tenant, pq.Array(pool), project, in.SandboxID, inc}
-	if in.ServiceID != "" {
-		query = linkedAppsSQL
-		args = []any{tenant, in.ServiceID, project}
+	q := reviewQuery{
+		sql: automationSQL, args: []any{tenant, pq.Array(pool), project, in.SandboxID, inc},
+		scope:   []string{tenant, project, in.SandboxID, inc, in.ServiceID},
+		message: "Review and confirm the scheduled jobs and webhooks before placing this machine in production.",
 	}
+	if in.ServiceID != "" {
+		q.sql = linkedAppsSQL
+		q.args = []any{tenant, in.ServiceID, project}
+		q.message = "Review and confirm the linked apps before placing this database in production."
+	}
+	return q.confirm(ctx, tx, in.AutomationFingerprint)
+}
+
+func (q reviewQuery) confirm(ctx context.Context, tx *sqlx.Tx, expected string) error {
+	rows, err := tx.QueryContext(ctx, q.sql, q.args...)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 
-	review := &AutomationConflict{Automations: make([]Automation, 0), database: in.ServiceID != ""}
+	review := &AutomationConflict{Automations: make([]Automation, 0), message: q.message}
 	hash := sha256.New()
 	encoder := json.NewEncoder(hash)
-	if err = encoder.Encode([]string{tenant, project, in.SandboxID, inc, in.ServiceID}); err != nil {
+	if err = encoder.Encode(q.scope); err != nil {
 		return err
 	}
 	var size int
@@ -110,11 +121,11 @@ func confirmAutomations(ctx context.Context, tx *sqlx.Tx, tenant, project, inc s
 	if err = rows.Err(); err != nil {
 		return err
 	}
-	if len(review.Automations) == 0 && in.AutomationFingerprint == "" {
+	if len(review.Automations) == 0 && expected == "" {
 		return nil
 	}
 	review.Fingerprint = hex.EncodeToString(hash.Sum(nil))
-	if in.AutomationFingerprint != review.Fingerprint {
+	if expected != review.Fingerprint {
 		return review
 	}
 	return nil

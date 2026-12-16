@@ -186,8 +186,11 @@ func (s *Store) Rename(ctx context.Context, tenant, id string, revision int64, s
 	})
 }
 
-func (s *Store) Delete(ctx context.Context, tenant, id string, revision int64) error {
-	_, err := s.edit(ctx, tenant, id, revision, func(tx *sqlx.Tx, _ *Project) error {
+func (s *Store) Delete(ctx context.Context, tenant, id string, in Removal) error {
+	_, err := s.edit(ctx, tenant, id, in.Revision, func(tx *sqlx.Tx, _ *Project) error {
+		if err := in.confirm(ctx, tx, tenant, id, ""); err != nil {
+			return err
+		}
 		_, err := tx.ExecContext(ctx, `DELETE FROM hosting_projects WHERE tenant_id=$1 AND id=$2`, tenant, id)
 		return err
 	})
