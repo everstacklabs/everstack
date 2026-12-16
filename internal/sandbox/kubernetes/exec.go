@@ -163,6 +163,7 @@ func (b *KubernetesBackend) ReadFile(ctx context.Context, id string, path string
 
 // ListFiles lists directory contents inside the sandbox pod.
 func (b *KubernetesBackend) ListFiles(ctx context.Context, id string, path string) ([]sandbox.FileInfo, error) {
+	path = sandbox.FindRoot(path)
 	result, err := b.Exec(ctx, id, sandbox.ExecRequest{
 		Command: []string{"find", path, "-maxdepth", "1", "-printf", "%f\t%s\t%y\n"},
 		Timeout: 10 * time.Second,
