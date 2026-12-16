@@ -29,10 +29,10 @@ func (s *Server) ExecuteSandboxCommand(ctx context.Context, id, command string, 
 	if !ok || inst == nil || inst.Config.TenantID != tenant || !s.sandboxSessionMatchesTenant(inst) {
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("sandbox not found"))
 	}
-	if store := s.productionProjects(); store != nil {
-		if !(sandbox.TenantInstanceScope{TenantID: tenant}).MatchesInstance(inst) {
-			return nil, connect.NewError(connect.CodeNotFound, errors.New("sandbox not found"))
-		}
+	if s.productionOwnerMismatch(tenant, inst) {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("sandbox not found"))
+	}
+	if store := s.productionProjects().For(tenant); store != nil {
 		if err := store.CheckMachines(ctx, tenant, []string{inst.ID}, false); err != nil {
 			return nil, productionError(err)
 		}

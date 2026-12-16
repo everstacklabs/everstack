@@ -224,7 +224,7 @@ func (h *SandboxCronHandler) deleteCron(ctx context.Context, args map[string]int
 	}
 
 	var storedID string
-	if h.Ctx.Manager.ProductionEnabled() {
+	if h.Ctx.Manager.ProductionEnabled(h.Ctx.TenantID) {
 		err := db.GetContext(ctx, &storedID, `SELECT sandbox_id FROM sandbox_crons WHERE id=$1 AND session_id=$2 AND tenant_id=$3`, int64(cronID), h.Ctx.SessionID, h.Ctx.TenantID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return "No cron job found with that ID in this session.", nil
@@ -276,10 +276,10 @@ func (h *SandboxCronHandler) resolveSandboxID(ctx context.Context) (string, erro
 
 func (h *SandboxCronHandler) writeCron(ctx context.Context, target projects.AutomationTarget, write func(sqlx.ExtContext) error) error {
 	db := h.Ctx.Manager.DB()
-	if !h.Ctx.Manager.ProductionEnabled() {
+	if !h.Ctx.Manager.ProductionEnabled(h.Ctx.TenantID) {
 		return write(db)
 	}
-	store := projects.Store{DB: db}
+	store := projects.Store{DB: db, Instances: projects.Instances{h.Ctx.TenantID: {}}}
 	err := store.WriteAutomation(projects.DenyProductionWrite(ctx), db, h.Ctx.TenantID, target, write)
 	if errors.Is(err, projects.ErrForbidden) {
 		return sandbox.ErrAgentProduction

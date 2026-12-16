@@ -2,6 +2,7 @@ package serve
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -82,4 +83,42 @@ func TestProductionPreviewAutoExpose(t *testing.T) {
 	mgr.SetProductionPolicy(nil)
 	request(t.Context(), "one-peer", 404)
 	require.Len(t, guest.exposed, 3)
+}
+
+func TestHostingPreviewEffectiveOwner(t *testing.T) {
+	h := hostingFixture(t)
+	h.productionPool(t)
+	delete(h.store.Instances, "two")
+	pgscratch.MustExec(t, h.store.DB, `UPDATE sandbox_instances SET config='{"browser_sidecar":{"stream_port":7090}}';
+ INSERT INTO sandbox_ports(sandbox_id,session_id,tenant_id,port,subdomain,host_port,backend_target)
+ SELECT id,session_id,tenant_id,7090,id,1,'test' FROM sandbox_instances WHERE id IN ('one-main','two-main')`)
+	transport, err := gateway.NewTransportPool(gateway.MTLSConfig{})
+	require.NoError(t, err)
+	t.Cleanup(transport.Close)
+	proxy := gateway.NewProxyHandler(gateway.NewSimpleLookup(h.manager.LookupPortMapping, h.manager.LookupPortMappingByPort), transport)
+	proxy.SetUpgradeGuard(func(w http.ResponseWriter, r *http.Request, m *sandbox.PortMapping, _ http.Handler) {
+		require.Equal(t, "backend", m.TenantID)
+		require.Equal(t, m.SandboxID[:3], m.EffectiveInstanceID)
+		raw, err := json.Marshal(m)
+		require.NoError(t, err)
+		require.NotContains(t, string(raw), "effective_instance")
+		require.NotContains(t, string(raw), "EffectiveInstance")
+		h.server.GuardPreviewStream(w, r, m, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }))
+	})
+	check := func(id string, status int) {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Header.Set("Upgrade", "websocket")
+		r.Header.Set("X-Tenant-ID", "two")
+		w := httptest.NewRecorder()
+		proxy.ServeSubdomain(w, r, id)
+		require.Equal(t, status, w.Code)
+		w = httptest.NewRecorder()
+		proxy.ServeByID(w, r, id, "7090", "/")
+		require.Equal(t, status, w.Code)
+	}
+	check("one-main", 403)
+	// Port discovery still works. No permission store is available.
+	h.store.DB = nil
+	check("two-main", 204)
+	check("one-main", 503)
 }

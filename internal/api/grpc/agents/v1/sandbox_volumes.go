@@ -298,7 +298,7 @@ func (s *Server) DeleteSandboxVolume(
 		return nil, err
 	}
 	svc := sandboxcp.NewVolumeService(volumeControlPlaneRepo{repo: &volumeRepo{db: s.db}, meter: s.volumeUsageMeter}, s.volumeStore)
-	if store := s.productionProjects(); store != nil {
+	if store := s.productionProjects().For(scope.SandboxTenantID()); store != nil {
 		svc.LockDelete = store.LockVolumeDelete
 	}
 	if err := svc.DeleteVolume(ctx, scope, req.Msg.GetVolumeId()); err != nil {

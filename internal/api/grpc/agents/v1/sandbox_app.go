@@ -77,7 +77,7 @@ func (s *Server) HandleSandboxApp(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusServiceUnavailable, "sandbox app hosting is not enabled")
 		return
 	}
-	if service.Projects != nil && r.Method != http.MethodGet {
+	if service.Projects.For(tenant) != nil && r.Method != http.MethodGet {
 		if status, _ := hostingOrigins.CookieWriteRejection(r, httpcors.WriteGuardOptions{RequireJSON: r.Method == http.MethodPost}); status != 0 {
 			r = r.WithContext(projects.DenyProductionWrite(r.Context()))
 		}
@@ -233,7 +233,7 @@ func (s *Server) handleSandboxRelease(w http.ResponseWriter, r *http.Request, se
 // machine is resolved, production app writes have an explicit 403 contract.
 func (s *Server) privateProductionWrite(r *http.Request, tenant, id string) bool {
 	host := s.sandboxApps
-	if host == nil || host.Projects == nil || (host.CanaryTenant != "" && host.CanaryTenant != tenant) ||
+	if host == nil || host.Projects.For(tenant) == nil || (host.CanaryTenant != "" && host.CanaryTenant != tenant) ||
 		(r.Method != http.MethodPost && r.Method != http.MethodDelete) {
 		return false
 	}

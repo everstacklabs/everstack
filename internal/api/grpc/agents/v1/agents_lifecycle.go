@@ -1311,7 +1311,7 @@ func (s *Server) reprovisionOrphanedAgent(ctx context.Context, agentID, tenantID
 	// A refused link is not a failed guest. Leave the existing lifecycle
 	// and configuration intact, including a terminal machine's link.
 	var rm *agentsquery.AgentDefinitionReadModel
-	if s.productionProjects() != nil {
+	if s.productionProjects().For(tenantID) != nil {
 		rm = s.reloadAgentReadModel(ctx, agentID, tenantID)
 		if rm == nil || s.checkAgentWorkspace(ctx, tenantID, "", rm) != nil {
 			return
@@ -1481,7 +1481,7 @@ freshProvision:
 		UPDATE sandbox_instances SET lifecycle_state = 'terminated', status = 'terminated', updated_at = NOW()
 		WHERE agent_id = $1 AND tenant_id = $2 AND lifecycle_state NOT IN ('terminated')
 		  AND (NOT $3 OR (id IN ($4,$5) AND COALESCE(NULLIF(instance_id,''),tenant_id)=$2))
-	`, agentID, tenantID, s.productionProjects() != nil, legacySandboxID, rm.SandboxID.String)
+	`, agentID, tenantID, s.productionProjects().For(tenantID) != nil, legacySandboxID, rm.SandboxID.String)
 	// Brief wait for the backend to fully release resources
 	time.Sleep(2 * time.Second)
 
@@ -1747,7 +1747,7 @@ func buildProvisionConfigFromReadModel(rm *agentsquery.AgentDefinitionReadModel,
 // running sandbox so the next Shell/Exec lands in the new directory
 // without any reprovision or restart.
 func (s *Server) maybeReprovisionAgent(ctx context.Context, rm *agentsquery.AgentDefinitionReadModel, cmd *agentscmd.UpdateAgentCommand) {
-	if s.productionProjects() != nil && rm != nil {
+	if rm != nil && s.productionProjects().For(rm.TenantID) != nil {
 		if err := s.checkAgentWorkspace(ctx, rm.TenantID, "", rm); err != nil {
 			return
 		}

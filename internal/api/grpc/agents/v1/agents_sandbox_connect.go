@@ -84,7 +84,7 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 			return nil, connect.NewError(connect.CodeInternal, err)
 		}
 	}
-	if store := s.productionProjects(); store != nil && len(msg.GetMounts()) > 0 {
+	if store := s.productionProjects().For(tenantID); store != nil && len(msg.GetMounts()) > 0 {
 		if tenantErr != nil {
 			return nil, tenantErr
 		}
@@ -622,7 +622,7 @@ func (s *Server) createSandboxAsync(
 	concurrentLimit := s.sandboxMgr.ConcurrentSandboxLimit(tenantID)
 	concurrencyScope := s.sandboxMgr.ConcurrencyScope(insCtx, tenantID)
 	var admit func(*sql.Tx) error
-	if store := s.productionProjects(); store != nil {
+	if store := s.productionProjects().For(tenantID); store != nil {
 		if ids := sandbox.ManagedMounts(tenantID, envVars); len(ids) > 0 {
 			admit = func(tx *sql.Tx) error { return store.CheckVolumeMounts(insCtx, tx, tenantID, row.ID, ids) }
 		}

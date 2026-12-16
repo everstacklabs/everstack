@@ -643,16 +643,12 @@ func (s *CLIServer) StopSandbox(ctx context.Context, req *connect.Request[clipb.
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("sandbox not found"))
 	}
 
-	if s.sandboxMgr.ProductionEnabled() {
+	if instance := inst.EffectiveTenantID(); s.sandboxMgr.ProductionEnabled(instance) {
 		accessCtx := ctx
 		// An explicit CLI credential is a second principal. A key or an
 		// unverified device login cannot borrow an outer dashboard decision.
 		if req.Header().Get("Authorization") != "" || common.GetHeader(req.Header().Get, common.EverstackApiKey, common.LegacyMFApiKey, common.LegacyEverstackApiKey) != "" {
 			accessCtx = projects.WithLoginDecision(ctx, akCtx.Decision)
-		}
-		instance := inst.InstanceID
-		if instance == "" {
-			instance = inst.Config.TenantID
 		}
 		if err := s.sandboxMgr.CheckMachineWrite(accessCtx, instance, inst.ID, ""); err != nil {
 			if errors.Is(err, sandbox.ErrProductionForbidden) {

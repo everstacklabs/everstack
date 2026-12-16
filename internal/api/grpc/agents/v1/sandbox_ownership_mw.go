@@ -70,7 +70,7 @@ func (s *Server) RequireSandboxOwnership(next http.Handler) http.Handler {
 
 		vars := mux.Vars(r)
 		inst, ok := s.lookupOwnedSandbox(r.Context(), vars, tenantID)
-		if ok && s.productionProjects() != nil && !(sandbox.TenantInstanceScope{TenantID: tenantID}).MatchesInstance(inst) {
+		if ok && s.productionOwnerMismatch(tenantID, inst) {
 			ok = false
 		}
 		if ok && inst != nil && productionHTTPDenied(w, s.checkHTTPMachine(r, tenantID, inst.ID, "")) {

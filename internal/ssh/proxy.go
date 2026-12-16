@@ -488,7 +488,7 @@ func (p *Proxy) handleConnection(ctx context.Context, netConn net.Conn) {
 	p.config.Traffic.RecordSSH(serverConn.Permissions.Extensions["sandbox_tenant_id"], sandboxID)
 
 	var active *sync.Map
-	if p.config.SandboxManager.ProductionEnabled() {
+	if p.config.SandboxManager.ProductionEnabled(ext["instance_id"]) {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithCancel(ctx)
 		defer cancel()

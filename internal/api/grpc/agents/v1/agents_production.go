@@ -29,7 +29,7 @@ func (s *Server) validateAgentLink(ctx context.Context, tenant string, config *s
 }
 
 func (s *Server) checkAgentWorkspace(ctx context.Context, tenant, session string, agent *agentsquery.AgentDefinitionReadModel) error {
-	if agent == nil || s.productionProjects() == nil {
+	if agent == nil || s.productionProjects().For(tenant) == nil {
 		return nil
 	}
 	return s.checkAgentTarget(ctx, tenant, sandbox.AgentTarget{
@@ -38,10 +38,10 @@ func (s *Server) checkAgentWorkspace(ctx context.Context, tenant, session string
 }
 
 func (s *Server) checkAgentTarget(ctx context.Context, tenant string, target sandbox.AgentTarget) error {
-	if s.productionProjects() == nil {
+	if s.productionProjects().For(tenant) == nil {
 		return nil
 	}
-	if !s.sandboxMgr.ProductionEnabled() {
+	if !s.sandboxMgr.ProductionEnabled(tenant) {
 		return productionError(sandbox.ErrProductionUnavailable)
 	}
 	err := s.sandboxMgr.CheckAgentTarget(ctx, tenant, target)

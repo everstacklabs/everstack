@@ -18,8 +18,8 @@ import (
 func (s *Server) UpdateSandboxAccess(ctx context.Context, req *connect.Request[pb.UpdateSandboxAccessRequest]) (*connect.Response[pb.UpdateSandboxAccessResponse], error) {
 	m := req.Msg
 	managed := s.sandboxMgr != nil && s.lifecycleRepo != nil && s.db != nil && s.sandboxMgr.SupportsMachineClass(sandbox.LinuxCPUClass)
-	guard := managed && s.productionProjects() != nil && machineRPC(m) != noMachineWrite
-	if !guard && s.productionProjects() != nil {
+	guard := managed && s.productionRequest(ctx) && machineRPC(m) != noMachineWrite
+	if !guard && s.productionRequest(ctx) {
 		if err := s.checkSandboxOwnership(ctx, m); err != nil {
 			return nil, err
 		}

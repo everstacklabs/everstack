@@ -163,7 +163,7 @@ func (s *Server) HandleSandboxShellByIDOrName(w http.ResponseWriter, r *http.Req
 }
 
 func (s *Server) checkedShellTarget(inst *sandbox.Instance, ok bool) (*sandbox.Instance, bool) {
-	if ok && s.productionProjects() != nil && !(sandbox.TenantInstanceScope{TenantID: inst.Config.TenantID}).MatchesInstance(inst) {
+	if ok && s.productionOwnerMismatch(inst.Config.TenantID, inst) {
 		return nil, false
 	}
 	return inst, ok

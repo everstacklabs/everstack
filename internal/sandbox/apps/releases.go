@@ -297,7 +297,7 @@ func (s *Service) finish(ctx context.Context, j job, detail string) error {
  DELETE FROM sandbox_app_link_targets WHERE lease=$1 AND release_id=$2 AND $3<>'' AND app_label IN (SELECT label FROM done WHERE active_release IS DISTINCT FROM $2))
  UPDATE sandbox_app_releases SET state='failed',detail=$3,finished_at=now() WHERE id=$2 AND app_label IN (SELECT label FROM done)
  AND $3<>'' AND state IN ('building','queued')`, j.Lease, j.Key, detail)
-	if err == nil && detail != "" && s.Projects != nil {
+	if err == nil && detail != "" && s.Projects.For(j.Tenant) != nil {
 		if n, _ := result.RowsAffected(); n == 1 {
 			s.Projects.ReleaseFailed(ctx, j.Tenant, j.Label, j.Key, started)
 		}

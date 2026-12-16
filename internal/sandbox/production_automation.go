@@ -12,7 +12,7 @@ type storedJobKey struct{}
 // The scheduler, authenticated webhook handler and boot-time warmup bind
 // to the saved machine ID. Manual execution still checks the caller.
 func (m *SandboxManager) storedJob(ctx context.Context, tenant, id, session string) (context.Context, error) {
-	if !m.ProductionEnabled() {
+	if !m.ProductionEnabled(tenant) {
 		return ctx, nil
 	}
 	ctx = context.WithValue(ctx, storedJobKey{}, id)
@@ -26,7 +26,7 @@ func (m *SandboxManager) storedJob(ctx context.Context, tenant, id, session stri
 }
 
 func (m *SandboxManager) checkJobMachine(ctx context.Context, tenant string, inst *Instance) error {
-	if !m.ProductionEnabled() {
+	if !m.ProductionEnabled(tenant) && !m.ProductionEnabled(inst.EffectiveTenantID()) {
 		return nil
 	}
 	if !(TenantInstanceScope{TenantID: tenant}).MatchesInstance(inst) {

@@ -11,6 +11,7 @@ import (
 // middleware (SSH, CLI and job execution) share this policy. Controllers use
 // the manager's normal lifecycle methods, never an "anonymous is trusted" rule.
 type ProductionPolicy interface {
+	EnabledFor(instance string) bool
 	CheckMachines(context.Context, string, []string, bool) error
 	CheckVolumeMounts(context.Context, *sql.Tx, string, string, []string) error
 	CheckSession(context.Context, string, string, []string, bool) error
@@ -27,14 +28,18 @@ func (m *SandboxManager) SetProductionPolicy(policy ProductionPolicy) {
 	m.production = policy
 }
 
-func (m *SandboxManager) ProductionEnabled() bool {
-	return m != nil && m.production != nil
+// HasProductionPolicy is for lookups that must resolve the actual owner
+// before they can select the tenant policy.
+func (m *SandboxManager) HasProductionPolicy() bool { return m != nil && m.production != nil }
+
+func (m *SandboxManager) ProductionEnabled(tenant string) bool {
+	return m.HasProductionPolicy() && m.production.EnabledFor(tenant)
 }
 
 // CheckMachineWrite accepts an already resolved machine or an automation's
 // stored machine and session. Never expose database errors to a caller.
 func (m *SandboxManager) CheckMachineWrite(ctx context.Context, tenant, id, session string) error {
-	if !m.ProductionEnabled() {
+	if !m.ProductionEnabled(tenant) {
 		return nil
 	}
 	var err error

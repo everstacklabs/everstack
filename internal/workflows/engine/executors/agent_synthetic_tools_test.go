@@ -42,6 +42,7 @@ func TestAttachSyntheticToolsKeepsReservedStoredAgentSandboxName(t *testing.T) {
 
 type protectedWorkflowMachine struct{ sandbox.ProductionPolicy }
 
+func (protectedWorkflowMachine) EnabledFor(string) bool { return true }
 func (protectedWorkflowMachine) CheckWorkload(_ context.Context, tenant string, _ []string, sessions []string, approved string) error {
 	if tenant == "tenant" && approved == "" && slices.Contains(sessions, "production") {
 		return sandbox.ErrProductionForbidden

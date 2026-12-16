@@ -165,6 +165,12 @@ func TestMachineHTTPProduction(t *testing.T) {
 		}
 		require.Equal(t, want, op.request(member, router, "one-main").Code, op.path)
 	}
+	outside := &projects.Store{Instances: projects.Instances{"two": {}}}
+	h.apps.Projects = outside
+	h.manager.SetProductionPolicy(outside)
+	for _, op := range routes {
+		require.Equal(t, op.accepted(), op.request(member, router, "one-main").Code, "unlisted "+op.path)
+	}
 	h.apps.Projects = nil
 	h.manager.SetProductionPolicy(nil)
 	for _, op := range routes {

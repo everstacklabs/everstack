@@ -18,7 +18,9 @@ import (
 // Only guard configured control ports, never arbitrary app WebSockets.
 func (s *Server) GuardPreviewStream(w http.ResponseWriter, r *http.Request, mapping *sandbox.PortMapping, next http.Handler) {
 	store := s.productionProjects()
-	if store == nil {
+	// Only the server-side port lookup or the resolved live machine sets
+	// EffectiveInstanceID. Unknown mappings must still prove ownership below.
+	if store == nil || (mapping.EffectiveInstanceID != "" && store.For(mapping.EffectiveInstanceID) == nil) {
 		next.ServeHTTP(w, r)
 		return
 	}
@@ -46,6 +48,10 @@ FROM sandbox_instances WHERE id=$1 AND (tenant_id=$2 OR instance_id=$2)`, mappin
 	}
 	// The browser route exposes the live sidecar, which may have a newer
 	// port than the last persisted config. Check both for the same instance.
+	if store.For(tenant) == nil {
+		next.ServeHTTP(w, r)
+		return
+	}
 	if !interactive && s.sandboxMgr != nil {
 		inst, ok := s.sandboxMgr.GetBySandboxID(mapping.SandboxID)
 		if ok && (sandbox.TenantInstanceScope{TenantID: tenant}).MatchesInstance(inst) {

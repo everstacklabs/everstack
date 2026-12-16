@@ -23,7 +23,7 @@ func (s *Service) beginWrite(ctx context.Context, tenant, id string, publish *pr
 // Keep the DNS and HTTP probes outside transactions. A placement can land
 // during either probe, so authorize again when recording the result.
 func (s *Service) writeOrigin(ctx context.Context, tenant, id string, publish *projects.Publish, write func(sqlx.ExtContext) error) error {
-	if s.Projects == nil {
+	if s.Projects.For(tenant) == nil {
 		return write(s.DB)
 	}
 	tx, err := s.beginWrite(ctx, tenant, id, publish, false)

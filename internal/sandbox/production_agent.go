@@ -17,7 +17,7 @@ type AgentTarget struct {
 // Check both the live handles and cold mappings before provisioning can
 // recover or replace a workspace. Never retain an allow decision across tools.
 func (m *SandboxManager) CheckAgentTarget(ctx context.Context, tenant string, target AgentTarget) error {
-	if !m.ProductionEnabled() {
+	if !m.ProductionEnabled(tenant) {
 		return nil
 	}
 	var ids, sessions []string
@@ -71,16 +71,13 @@ func (m *SandboxManager) CheckAgentTarget(ctx context.Context, tenant string, ta
 // handle. Controllers, stored automations and authorized human actions do
 // not enter through the agent adapter.
 func (m *SandboxManager) checkAgentInstance(ctx context.Context, inst *Instance) error {
-	if !m.ProductionEnabled() || !IsAgentSandbox(ctx) {
+	if m == nil || m.production == nil || !IsAgentSandbox(ctx) {
 		return nil
 	}
 	if inst == nil || inst.ID == "" {
 		return ErrProductionUnavailable
 	}
-	tenant := inst.InstanceID
-	if tenant == "" {
-		tenant = inst.Config.TenantID
-	}
+	tenant := inst.EffectiveTenantID()
 	if tenant == "" {
 		return ErrProductionUnavailable
 	}

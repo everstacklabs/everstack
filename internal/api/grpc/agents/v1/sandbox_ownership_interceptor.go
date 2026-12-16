@@ -52,7 +52,7 @@ func (s *Server) sandboxOwnershipInterceptor() connect.Interceptor {
 // With Hosting enabled these methods perform the same ownership check
 // inside the service, including for in-process callers.
 func (s *Server) checkTransportOwnership(ctx context.Context, msg any) error {
-	if s.productionProjects() != nil {
+	if s.productionRequest(ctx) {
 		switch msg.(type) {
 		case *pb.StopSandboxRequest, *pb.UpdateSandboxAccessRequest, *pb.ComputerUseRequest,
 			*pb.CreateSandboxRequest, *pb.DeleteSandboxVolumeRequest:
@@ -67,7 +67,7 @@ func (s *Server) checkTransportOwnership(ctx context.Context, msg any) error {
 // do not require an ownership decision.
 func (s *Server) checkSandboxOwnership(ctx context.Context, msg any) error {
 	if s.sandboxMgr == nil {
-		if s.productionProjects() != nil && machineRPC(msg) != noMachineWrite {
+		if s.productionRequest(ctx) && machineRPC(msg) != noMachineWrite {
 			return productionError(sandbox.ErrProductionUnavailable)
 		}
 		return nil
@@ -78,7 +78,7 @@ func (s *Server) checkSandboxOwnership(ctx context.Context, msg any) error {
 	}
 	sandboxID := carrier.GetSandboxId()
 
-	guardMachine := s.productionProjects() != nil && machineRPC(msg) != noMachineWrite
+	guardMachine := s.productionRequest(ctx) && machineRPC(msg) != noMachineWrite
 	requestType := fmt.Sprintf("%T", msg)
 	scope, err := s.resolveSandboxTenantInstanceScope(ctx, "")
 	if err != nil {

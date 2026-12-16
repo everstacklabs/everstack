@@ -26,7 +26,7 @@ import (
 func (s *Server) StopSandbox(ctx context.Context, req *connect.Request[agentspb.StopSandboxRequest]) (*connect.Response[agentspb.StopSandboxResponse], error) {
 	// MCP invokes StopSandbox directly. Check and canonicalize the ID here
 	// so all transports and in-process callers share a single lookup.
-	if s.productionProjects() != nil {
+	if s.productionRequest(ctx) {
 		if err := s.checkSandboxOwnership(ctx, req.Msg); err != nil {
 			return nil, err
 		}

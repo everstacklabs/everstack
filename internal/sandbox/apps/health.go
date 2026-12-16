@@ -68,7 +68,7 @@ func (s *Service) nextProbe(ctx context.Context) (func(), error) {
 		if err != nil && ctx.Err() == nil {
 			logError("record probe", err)
 		}
-		if err == nil && !healthy && s.Projects != nil {
+		if err == nil && !healthy && s.Projects.For(tenant) != nil {
 			if n, _ := result.RowsAffected(); n == 1 {
 				s.Projects.HealthFailed(ctx, tenant, label, key, started)
 			}

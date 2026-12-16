@@ -38,7 +38,7 @@ func (s *Server) streamInterval() time.Duration {
 // Keep the verified identity and cookie-origin decision from admission.
 // Never replay a signature or trust a role supplied by the WebSocket client.
 func (s *Server) newStreamReview(r *http.Request, tenant, id, session string, signed bool) *streamReview {
-	store := s.productionProjects()
+	store := s.productionProjects().For(tenant)
 	if store == nil {
 		return nil
 	}

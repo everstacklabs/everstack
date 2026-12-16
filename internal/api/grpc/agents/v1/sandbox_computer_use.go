@@ -228,7 +228,7 @@ func validDisplay(w, h int) bool {
 
 func (s *Server) ComputerUse(ctx context.Context, req *connect.Request[pb.ComputerUseRequest]) (*connect.Response[pb.ComputerUseResponse], error) {
 	m := req.Msg
-	if s.productionProjects() != nil {
+	if s.productionRequest(ctx) {
 		if err := s.checkSandboxOwnership(ctx, m); err != nil {
 			return nil, err
 		}

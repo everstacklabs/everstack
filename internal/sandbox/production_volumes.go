@@ -93,12 +93,9 @@ func ManagedMountIDs(tenant, storedBucket, raw string) []string {
 // Managed mounts must be durable before any guest can see the volume. Both
 // ordinary and persistent agent allocations can carry a copied environment.
 func (m *SandboxManager) persistMounted(ctx context.Context, inst *Instance) (bool, error) {
-	if !m.ProductionEnabled() {
+	tenant := inst.EffectiveTenantID()
+	if !m.ProductionEnabled(tenant) {
 		return false, nil
-	}
-	tenant := inst.InstanceID
-	if tenant == "" {
-		tenant = inst.Config.TenantID
 	}
 	ids := ManagedMounts(tenant, inst.Config.EnvVars)
 	if len(ids) == 0 {

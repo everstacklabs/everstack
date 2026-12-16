@@ -12,6 +12,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/httpcors"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	pb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
+	"github.com/everstacklabs/everstack/pkg/tenant"
 )
 
 func (s *Server) productionProjects() *projects.Store {
@@ -19,6 +20,26 @@ func (s *Server) productionProjects() *projects.Store {
 		return nil
 	}
 	return s.sandboxApps.Projects
+}
+
+// Decide where to run the existing ownership check before resolving a name
+// or session. With no bound ID, keep the checked path until scope resolves.
+func (s *Server) productionRequest(ctx context.Context) bool {
+	store := s.productionProjects()
+	if store == nil {
+		return false
+	}
+	if cfg := tenant.ConfigFromContext(ctx); cfg != nil && cfg.InstanceID != "" {
+		return store.EnabledFor(cfg.InstanceID)
+	}
+	id := contextkeys.ExtractTenantID(ctx)
+	return id == "" || store.EnabledFor(id)
+}
+
+func (s *Server) productionOwnerMismatch(id string, inst *sandbox.Instance) bool {
+	owner := inst.EffectiveTenantID()
+	store := s.productionProjects()
+	return owner != id && (store.EnabledFor(id) || store.EnabledFor(owner))
 }
 
 func productionError(err error) error {
@@ -125,7 +146,7 @@ func machineRPC(msg any) machineAction {
 // without a sandbox_id can address a machine through a different resource.
 func (s *Server) checkMachineRPC(ctx context.Context, msg any, tenant, id, sessionID string) error {
 	store := s.productionProjects()
-	if store == nil {
+	if store == nil || (tenant == "" && !s.productionRequest(ctx)) {
 		return nil
 	}
 	action := machineRPC(msg)
@@ -138,6 +159,9 @@ func (s *Server) checkMachineRPC(ctx context.Context, msg any, tenant, id, sessi
 			return err
 		}
 		tenant = scope.SandboxTenantID()
+	}
+	if store.For(tenant) == nil {
+		return nil
 	}
 	destroy := action == destroyMachine
 	var err error
@@ -204,8 +228,11 @@ func (s *Server) cleanupSessionMachine(ctx context.Context, session, tenant stri
 	if s.sandboxMgr == nil {
 		return nil
 	}
-	store := s.productionProjects()
+	store := s.productionProjects().For(tenant)
 	if store == nil {
+		if inst, ok := s.sandboxMgr.GetInstance(session); ok && s.productionOwnerMismatch(tenant, inst) {
+			return nil
+		}
 		_ = s.sandboxMgr.Destroy(ctx, session)
 		return nil
 	}
@@ -272,7 +299,10 @@ func (s *Server) checkSelectedMachine(ctx context.Context, tenant, id, session s
 }
 
 func (s *Server) checkSelectedMachineTx(ctx context.Context, tx *sql.Tx, tenant, id, session string, destroy bool) error {
-	store := s.productionProjects()
+	store := s.productionProjects().For(tenant)
+	if store == nil {
+		return nil
+	}
 	if session != "" {
 		if current, ok := s.sandboxMgr.GetInstance(session); ok && current != nil {
 			if !(sandbox.TenantInstanceScope{TenantID: tenant}).MatchesInstance(current) {
@@ -292,7 +322,7 @@ func (s *Server) checkSelectedMachineTx(ctx context.Context, tx *sql.Tx, tenant,
 
 func (s *Server) checkHTTPMachine(r *http.Request, tenant, id, session string) error {
 	action, _ := r.Context().Value(machineActionKey{}).(machineAction)
-	if action == noMachineWrite || s.productionProjects() == nil {
+	if action == noMachineWrite || s.productionProjects().For(tenant) == nil {
 		return nil
 	}
 	if action == recoverMachine {

@@ -1352,8 +1352,7 @@ func (m *SandboxManager) cleanupDeferredLegacyShadows() {
 		seen[sandboxID] = struct{}{}
 
 		destroyCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		if m.ProductionEnabled() {
-			inst, _ := m.GetBySandboxID(sandboxID)
+		if inst, _ := m.GetBySandboxID(sandboxID); m.ProductionEnabled(inst.EffectiveTenantID()) {
 			if err := m.checkAgentInstance(WithAgentSandbox(destroyCtx), inst); err != nil {
 				cancel()
 				continue
@@ -1418,7 +1417,7 @@ func (m *SandboxManager) GetLinked(ctx context.Context, linkedSessionID, callerS
 	}
 
 	// Tenant isolation check
-	if inst.Config.TenantID != callerTenantID {
+	if inst.Config.TenantID != callerTenantID || (inst.EffectiveTenantID() != callerTenantID && m.ProductionEnabled(inst.EffectiveTenantID())) {
 		return nil, fmt.Errorf("linked sandbox belongs to a different tenant")
 	}
 
@@ -1654,7 +1653,8 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 		return nil, err
 	}
 	if ctx.Value(agentSandboxKey{}) == true && ctx.Value(storedJobKey{}) == nil {
-		if err := m.CheckAgentTarget(ctx, tenantID, AgentTarget{SessionID: sessionID, AgentID: config.AgentID}); err != nil {
+		owner := (TenantInstanceScope{TenantID: tenantID, InstanceID: instanceID}).SandboxTenantID()
+		if err := m.CheckAgentTarget(ctx, owner, AgentTarget{SessionID: sessionID, AgentID: config.AgentID}); err != nil {
 			return nil, err
 		}
 	}
@@ -1720,11 +1720,7 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 
 	// A recreate can release the old allocation below. Refuse a copied
 	// production mount before that, then check again at persistence.
-	if m.ProductionEnabled() && ok {
-		owner := instanceID
-		if owner == "" {
-			owner = tenantID
-		}
+	if owner := (TenantInstanceScope{TenantID: tenantID, InstanceID: instanceID}).SandboxTenantID(); ok && m.ProductionEnabled(owner) {
 		if ids := ManagedMounts(owner, config.EnvVars); len(ids) > 0 {
 			if err := m.production.CheckVolumeMounts(ctx, nil, owner, inst.ID, ids); err != nil {
 				return nil, err
@@ -4117,7 +4113,7 @@ func preferredSandboxName(inst *Instance) string {
 // For persistent troopers, this stops (sleeps) instead of destroying.
 func (m *SandboxManager) DestroyWithReason(ctx context.Context, sessionID, reason string) error {
 	var checked *Instance
-	if m.ProductionEnabled() && ctx.Value(agentSandboxKey{}) == true {
+	if m.production != nil && ctx.Value(agentSandboxKey{}) == true {
 		checked, _ = m.GetInstance(sessionID)
 		if checked == nil {
 			return nil
@@ -5062,15 +5058,16 @@ func (p InstancePorts) ExposePort(ctx context.Context, port int, protocol string
 	}
 
 	mapping := &PortMapping{
-		SandboxID:     inst.ID,
-		SessionID:     sessionID,
-		TenantID:      inst.Config.TenantID,
-		Port:          port,
-		Protocol:      protocol,
-		Subdomain:     subdomain,
-		HostPort:      hostPort,
-		BackendTarget: backendTarget,
-		Status:        "active",
+		EffectiveInstanceID: inst.EffectiveTenantID(),
+		SandboxID:           inst.ID,
+		SessionID:           sessionID,
+		TenantID:            inst.Config.TenantID,
+		Port:                port,
+		Protocol:            protocol,
+		Subdomain:           subdomain,
+		HostPort:            hostPort,
+		BackendTarget:       backendTarget,
+		Status:              "active",
 	}
 
 	// Persist to DB
@@ -5394,6 +5391,23 @@ func (m *SandboxManager) PortDialer() PortDialer {
 	return dialer
 }
 
+type previewOwnerKey struct{}
+
+// WithPreviewOwner resolves the effective owner in the existing port lookup
+// only for upgrades. A legacy mapping can carry a workspace as its tenant.
+func WithPreviewOwner(ctx context.Context) context.Context {
+	return context.WithValue(ctx, previewOwnerKey{}, true)
+}
+
+func portMappingSelect(ctx context.Context) string {
+	if ctx.Value(previewOwnerKey{}) != true {
+		return `SELECT * FROM sandbox_ports`
+	}
+	return `SELECT p.*,COALESCE((SELECT COALESCE(NULLIF(s.instance_id,''),s.tenant_id)
+ FROM sandbox_instances s WHERE s.id=p.sandbox_id AND (s.tenant_id=p.tenant_id OR s.instance_id=p.tenant_id)), '') AS effective_instance_id
+ FROM sandbox_ports p`
+}
+
 // LookupPortMapping looks up an active port mapping by subdomain.
 // Used by the reverse proxy to route incoming requests.
 func (m *SandboxManager) LookupPortMapping(ctx context.Context, subdomain string) (*PortMapping, error) {
@@ -5403,13 +5417,13 @@ func (m *SandboxManager) LookupPortMapping(ctx context.Context, subdomain string
 
 	var mapping PortMapping
 	subdomain = strings.ToLower(subdomain)
-	const q = `SELECT * FROM sandbox_ports WHERE subdomain = $1 AND status = 'active'`
+	q := portMappingSelect(ctx) + ` WHERE subdomain = $1 AND status = 'active'`
 	err := m.db.GetContext(ctx, &mapping, q, subdomain)
 	if errors.Is(err, sql.ErrNoRows) {
 		// Rows registered before hostnames were lowercased keep the mixed-case
 		// short code until the port is exposed again. Should two codes differ
 		// only by case, the token's sandbox claim check refuses the wrong one.
-		const legacy = `SELECT * FROM sandbox_ports WHERE lower(subdomain) = $1 AND status = 'active' ORDER BY created_at DESC LIMIT 1`
+		legacy := portMappingSelect(ctx) + ` WHERE lower(subdomain) = $1 AND status = 'active' ORDER BY created_at DESC LIMIT 1`
 		err = m.db.GetContext(ctx, &mapping, legacy, subdomain)
 	}
 	if err != nil {
@@ -5446,7 +5460,7 @@ func (m *SandboxManager) LookupPortMappingByPort(ctx context.Context, sandboxID 
 	}
 
 	var mapping PortMapping
-	const q = `SELECT * FROM sandbox_ports WHERE sandbox_id = $1 AND port = $2 AND status = 'active'`
+	q := portMappingSelect(ctx) + ` WHERE sandbox_id = $1 AND port = $2 AND status = 'active'`
 	if err := m.db.GetContext(ctx, &mapping, q, sandboxID, port); err == nil {
 		return &mapping, nil
 	}
@@ -5470,11 +5484,7 @@ func (m *SandboxManager) LookupPortMappingByPort(ctx context.Context, sandboxID 
 	// A preview lookup may be anonymous or backed by an old cookie. It
 	// does not grant write access to a production machine. Bind the write
 	// to the exact ID we checked even if the session has been reassigned.
-	if m.ProductionEnabled() {
-		tenant := inst.InstanceID
-		if tenant == "" {
-			tenant = inst.Config.TenantID
-		}
+	if tenant := inst.EffectiveTenantID(); m.ProductionEnabled(tenant) {
 		if err := m.CheckMachineWrite(ctx, tenant, inst.ID, ""); err != nil {
 			return nil, err
 		}

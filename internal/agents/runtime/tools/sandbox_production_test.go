@@ -15,6 +15,7 @@ type protectedToolTarget struct {
 	id string
 }
 
+func (*protectedToolTarget) EnabledFor(string) bool { return true }
 func (p *protectedToolTarget) CheckWorkload(_ context.Context, _ string, ids, sessions []string, approved string) error {
 	if approved != "" {
 		return sandbox.ErrProductionUnavailable

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	pb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 	"github.com/google/uuid"
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
@@ -142,8 +143,14 @@ func TestProductionMachineTransports(t *testing.T) {
 		t.Run(op.name, func(t *testing.T) {
 			for _, target := range targets {
 				s.sandboxApps.Projects = nil
+				s.sandboxMgr.SetProductionPolicy(nil)
 				legacy := server.call(t, member, op, target, false)
+				outside := &projects.Store{Instances: projects.Instances{other: {}}}
+				s.sandboxApps.Projects = outside
+				s.sandboxMgr.SetProductionPolicy(outside)
+				require.Equal(t, legacy, server.call(t, member, op, target, false), "unlisted instance without a hosting DB")
 				s.sandboxApps.Projects = store
+				s.sandboxMgr.SetProductionPolicy(store)
 				require.NotEqual(t, 403, legacy.connect)
 				for _, actor := range machineCallers {
 					ctx := actor.context(t.Context(), tenant)

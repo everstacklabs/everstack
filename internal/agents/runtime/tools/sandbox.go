@@ -311,7 +311,7 @@ func NewSandboxHandlers(ctx *SandboxSessionContext) []SyntheticToolHandler {
 		handlers = append(handlers, &sandboxGitCloneHandler{ctx: ctx})
 	}
 
-	if ctx.Manager.ProductionEnabled() {
+	if ctx.Manager.ProductionEnabled(ctx.TenantID) {
 		for i, h := range handlers {
 			handlers[i] = checkedSandboxTool{SyntheticToolHandler: h, session: ctx}
 		}

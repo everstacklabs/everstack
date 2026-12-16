@@ -14,6 +14,7 @@ type workloadPolicy struct {
 	failure   error
 }
 
+func (workloadPolicy) EnabledFor(string) bool { return true }
 func (p workloadPolicy) CheckWorkload(_ context.Context, _ string, ids, sessions []string, approved string) error {
 	if p.failure != nil {
 		return p.failure

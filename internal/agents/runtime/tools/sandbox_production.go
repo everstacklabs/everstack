@@ -12,7 +12,7 @@ func (c *SandboxSessionContext) checkTarget(ctx context.Context) error {
 }
 
 func (c *SandboxSessionContext) checkTargetAt(ctx context.Context, sandboxID string) error {
-	if c == nil || !c.Manager.ProductionEnabled() {
+	if c == nil || !c.Manager.ProductionEnabled(c.TenantID) {
 		return nil
 	}
 	linked := c.LinkedSessionID

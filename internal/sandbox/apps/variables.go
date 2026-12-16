@@ -319,7 +319,7 @@ func (s *Service) stageEnvironment(ctx context.Context, tx *sqlx.Tx, tenant, lab
 		}
 	}
 	if len(cfg.VariableChanges) > 0 {
-		if s.Projects != nil {
+		if s.Projects.For(tenant) != nil {
 			changes := variableChanges(previous, env, cfg.VariableChanges)
 			if err := s.Projects.VariablesChanged(ctx, tx, tenant, label, changes); err != nil {
 				return err
