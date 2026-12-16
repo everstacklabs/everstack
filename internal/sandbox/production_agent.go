@@ -7,6 +7,14 @@ import (
 
 var ErrAgentProduction = errors.New("This machine runs a production app. Work in another sandbox, then deploy.")
 
+type unlistedAgentWakeKey struct{}
+
+// WithUnlistedAgentWake keeps the legacy trooper lookup for an unlisted
+// sender. It cannot grant access if that lookup resolves a listed machine.
+func WithUnlistedAgentWake(ctx context.Context) context.Context {
+	return context.WithValue(ctx, unlistedAgentWakeKey{}, true)
+}
+
 // AgentTarget covers the different ways an agent can reach a machine:
 // the current session, a linked session, or its persistent workspace.
 type AgentTarget struct {

@@ -360,6 +360,11 @@ finalize:
 // reconciler to converge the row to running (callers exec into the
 // sandbox immediately after), and returns the live instance.
 func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*Instance, error) {
+	if ctx.Value(unlistedAgentWakeKey{}) == true {
+		if inst, ok := m.GetBySandboxID(sandboxID); ok && m.ProductionEnabled(inst.EffectiveTenantID()) {
+			return nil, ErrSessionOwnedElsewhere
+		}
+	}
 	if m.db == nil {
 		return nil, fmt.Errorf("lifecycle operations require a database connection")
 	}

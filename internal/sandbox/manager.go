@@ -4214,10 +4214,18 @@ func (m *SandboxManager) GetInstanceConfig(ctx context.Context, sandboxID string
 		Image     string `db:"image"`
 		TenantID  string `db:"tenant_id"`
 		SessionID string `db:"session_id"`
+		Owner     string `db:"owner"`
 	}
-	const q = `SELECT config, image, tenant_id, session_id FROM sandbox_instances WHERE id = $1`
+	q := `SELECT config, image, tenant_id, session_id FROM sandbox_instances WHERE id = $1`
+	if ctx.Value(unlistedAgentWakeKey{}) == true {
+		// Check cold or reassigned machines in the existing revival read.
+		q = `SELECT config, image, tenant_id, session_id, COALESCE(NULLIF(instance_id,''),tenant_id) AS owner FROM sandbox_instances WHERE id = $1`
+	}
 	if err := m.db.GetContext(ctx, &row, q, sandboxID); err != nil {
 		return nil, "", fmt.Errorf("sandbox instance not found: %w", err)
+	}
+	if row.Owner != "" && m.ProductionEnabled(row.Owner) {
+		return nil, "", ErrSessionOwnedElsewhere
 	}
 
 	var cfg InstanceConfig
