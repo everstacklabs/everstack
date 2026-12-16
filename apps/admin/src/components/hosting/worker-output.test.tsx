@@ -39,11 +39,23 @@ it('reads once on visibility, renders five safe lines in order and excludes them
   expect(String(url)).toContain('/v1/sandbox/job/logs/history?direction=older&limit=5')
   expect(options).toMatchObject({ credentials: 'include', cache: 'no-store' })
   expect(container.firstElementChild?.hasAttribute('data-ph-block')).toBe(true)
-  expect(container.textContent).toBe('onetwothree[redacted]five')
+  expect(container.textContent).toBe('onetwothreeTOKEN=[redacted]five')
   listeners[0](false)
   listeners[0](true)
   await act(async () => {})
   expect(http).toHaveBeenCalledOnce()
+})
+
+it('keeps structured output and recorder redactions readable one line at a time', async () => {
+  const lines = [
+    'level=info msg="order sent"', '{"level":"info","msg":"ok"}', 'GET https://example.com/orders 200',
+    'token=[REDACTED] status=ok', 'done',
+  ]
+  http.mockResolvedValue(output('job', ['done\nsecond line', ...lines.slice(0, -1).reverse()]))
+  const { container } = render(<WorkerOutput id="job" />)
+  listeners[0](true)
+  await screen.findByText('done')
+  expect(Array.from(container.querySelectorAll('span'), (row) => row.textContent)).toEqual(lines)
 })
 
 it('serializes history scans and skips a queued worker that left the viewport', async () => {
