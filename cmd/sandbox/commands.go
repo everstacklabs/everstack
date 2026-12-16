@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -697,7 +698,7 @@ func newStopCmd() *cobra.Command {
 			resp, err := newClient(cmd).StopSandbox(args[0])
 			if err != nil {
 				if isEndpointMissing(err) {
-					return missingEndpointError("evs sandbox stop", "POST /v1/sandbox/instances/{sandbox_id}/stop")
+					return missingEndpointError("evs sandbox stop", "POST /v1/sandbox/{sandbox_id}/stop")
 				}
 				return err
 			}
@@ -712,24 +713,30 @@ func newStopCmd() *cobra.Command {
 
 func newReviveCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "revive <sandbox-id>",
-		Short: "Start a stopped sandbox again",
-		Args:  cobra.ExactArgs(1),
+		Use:     "revive <sandbox-id-or-name>",
+		Aliases: []string{"start", "wake"},
+		Short:   "Start a stopped or sleeping sandbox (aliases: start, wake)",
+		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := requireScaffoldScope(cmd); err != nil {
 				return err
 			}
-			resp, err := newClient(cmd).ReviveSandbox(args[0])
+			client := newClient(cmd)
+			id, err := client.resolveStartID(args[0])
+			if err != nil {
+				return err
+			}
+			resp, err := client.ReviveSandbox(id)
 			if err != nil {
 				if isEndpointMissing(err) {
-					return missingEndpointError("evs sandbox revive", "POST /v1/sandbox/instances/{sandbox_id}/revive")
+					return missingEndpointError("evs sandbox revive", "POST /v1/sandbox/{sandbox_id}/revive")
 				}
 				return err
 			}
 			if err := writeCommandResult(cmd, resp, "Revive requested"); err != nil {
 				return err
 			}
-			cmdutil.Next(cmd, "sandbox", "wait", args[0])
+			cmdutil.Next(cmd, "sandbox", "wait", id)
 			return nil
 		},
 	}
@@ -747,7 +754,7 @@ func newTerminateCmd() *cobra.Command {
 			resp, err := newClient(cmd).TerminateSandbox(args[0])
 			if err != nil {
 				if isEndpointMissing(err) {
-					return missingEndpointError("evs sandbox terminate", "POST /v1/sandbox/instances/{sandbox_id}/terminate")
+					return missingEndpointError("evs sandbox terminate", "POST /v1/sandbox/{sandbox_id}/terminate")
 				}
 				return err
 			}
@@ -972,6 +979,18 @@ func newSSHInfoCmd() *cobra.Command {
 	return cmd
 }
 
+func checkShellState(cmd *cobra.Command, id, state string) error {
+	switch state {
+	case "connecting", "unspecified", "":
+		return nil // Older gateways may not report state.
+	}
+	if running(state) {
+		return nil
+	}
+	suggestSandbox(cmd, id, state)
+	return fmt.Errorf("sandbox %s is %s", id, state)
+}
+
 func newSSHCmd() *cobra.Command {
 	var (
 		identityFile string
@@ -989,7 +1008,9 @@ Use --direct-ssh to connect via the SSH proxy (requires direct TCP access to por
 
 Authentication uses your SSH key to sign the connection request.
 Keys are discovered automatically from: SSH agent, ~/.ssh/id_ed25519, ~/.ssh/id_ecdsa, ~/.ssh/id_rsa.
-Use --identity-file to specify a key explicitly.`,
+Use --identity-file to specify a key explicitly.
+Press Ctrl+] to disconnect or Ctrl+C to cancel while connecting.
+--timeout bounds connection and reconnection attempts, not active shell time.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !directSSH {
@@ -1028,6 +1049,9 @@ Use --identity-file to specify a key explicitly.`,
 				if info.ID != "" {
 					signID = info.ID
 				}
+				if err := checkShellState(cmd, signID, info.Status); err != nil {
+					return err
+				}
 				auth, err := signShellAuth(signID, identityFile)
 				if err != nil {
 					return fmt.Errorf("shell authentication failed: %w\n\nEnsure your public key is registered:\n  evs sandbox ssh-keys add --name \"my-key\" --file ~/.ssh/<your-key>.pub\n\nOr specify the key explicitly:\n  evs sandbox ssh %s --identity-file ~/.ssh/<your-key>", err, args[0])
@@ -1036,7 +1060,11 @@ Use --identity-file to specify a key explicitly.`,
 				fmt.Fprintf(cmd.ErrOrStderr(), "  %sauth:%s  %s (%s)\n\n", ansiDim, ansiReset, auth.Fingerprint, auth.Algorithm)
 
 				printConnectionBanner(cmd.ErrOrStderr(), *info)
-				return runWebSocketShell(cmd, client.baseURL, args[0], info.SessionID, auth)
+				err = runWebSocketShell(cmd, client.baseURL, signID, info.SessionID, auth, identityFile)
+				if errors.Is(err, errSandboxGone) {
+					cmdutil.Next(cmd, "sandbox", "get", signID)
+				}
+				return err
 			}
 
 			// --direct-ssh: use SSH proxy (legacy path)
@@ -1049,6 +1077,11 @@ Use --identity-file to specify a key explicitly.`,
 				return err
 			}
 
+			if !dryRun {
+				if err := checkShellState(cmd, cmp.Or(stringField(info, "sandbox_id"), args[0]), sandboxStatusValue(info)); err != nil {
+					return err
+				}
+			}
 			connectionString := strings.TrimSpace(stringField(info, "connection_string", "connectionString"))
 			var sshArgs []string
 			if connectionString != "" {
@@ -1091,7 +1124,11 @@ Use --identity-file to specify a key explicitly.`,
 			}
 
 			fmt.Fprintf(cmd.ErrOrStderr(), "Connecting...\n")
-			proc := exec.Command("ssh", sshArgs...)
+			if requestTimeout > 0 {
+				seconds := (requestTimeout-1)/time.Second + 1
+				sshArgs = append([]string{"-o", fmt.Sprintf("ConnectTimeout=%d", seconds)}, sshArgs...)
+			}
+			proc := exec.CommandContext(cmd.Context(), "ssh", sshArgs...)
 			proc.Stdin = os.Stdin
 			proc.Stdout = cmd.OutOrStdout()
 			proc.Stderr = cmd.ErrOrStderr()

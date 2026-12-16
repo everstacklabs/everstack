@@ -4,8 +4,6 @@ description: Create, manage, and connect to Everstack sandbox environments from 
 icon: Container
 ---
 
-import { Callout } from "fumadocs-ui/components/callout";
-
 ## What it does
 
 `evs sandbox` manages isolated execution environments: creating them from images or templates, inspecting their state, streaming logs, executing commands, and connecting via SSH.
@@ -197,6 +195,8 @@ evs sandbox ssh my-sandbox --identity-file ~/.ssh/id_ed25519
 evs sandbox ssh abc123 --direct-ssh --dry-run
 ```
 
+Type `exit` to end the shell or press `Ctrl+]` to disconnect the client. Press `Ctrl+C` to cancel while connecting or retrying. Inside an active shell, `Ctrl+C` goes to the remote process. The WebSocket connection and retries use `--timeout` (default 30 seconds). A connected shell can remain idle.
+
 ### ssh-info
 
 ```bash
@@ -209,17 +209,15 @@ Prints SSH connection details (host, port, username, key fingerprint) without co
 
 `evs sandbox shell` is an alias of `evs sandbox ssh` and accepts the same arguments and flags.
 
-### stop / revive / terminate
+### stop / start / terminate
 
 ```bash
 evs sandbox stop <sandbox-id>
-evs sandbox revive <sandbox-id>
+evs sandbox start <sandbox-id-or-name>
 evs sandbox terminate <sandbox-id>
 ```
 
-<Callout type="warn">
-**Coming soon.** These lifecycle commands are not yet wired to the backend. Use `evs sandbox destroy` to remove a sandbox now.
-</Callout>
+Use `start`, `wake`, or `revive` to resume a stopped sandbox. If several sandboxes share a name, choose the exact ID. Starting a sandbox resumes compute billing. Follow startup with `evs sandbox wait <sandbox-id>`. Termination is permanent.
 
 ### destroy
 

@@ -116,9 +116,17 @@ func createAndWait(cmd *cobra.Command, payload map[string]any, opts startupOptio
 			fmt.Fprintln(cmd.ErrOrStderr(), "Opening shell…")
 			auth, err := signShellAuth(id, opts.identityFile)
 			if err == nil {
-				err = runWebSocketShell(cmd, c.baseURL, id, stringField(resp, "session_id", "sessionId"), auth)
+				err = runWebSocketShell(cmd, c.baseURL, id, stringField(resp, "session_id", "sessionId"), auth, opts.identityFile)
 			}
 			if err != nil {
+				var exit *cmdutil.ExitCodeError
+				if errors.As(err, &exit) {
+					return err
+				}
+				if errors.Is(err, errSandboxGone) {
+					cmdutil.Next(cmd, "sandbox", "get", id)
+					return err
+				}
 				cmdutil.Next(cmd, "sandbox", "ssh", id)
 				return fmt.Errorf("sandbox %s was created, but the shell failed: %w", id, err)
 			}
@@ -146,7 +154,7 @@ func suggestSandbox(cmd *cobra.Command, id, state string) {
 	case running(state):
 		cmdutil.Next(cmd, "sandbox", "ssh", id)
 	case state == "stopped" || state == "sleeping":
-		cmdutil.Next(cmd, "sandbox", "revive", id)
+		cmdutil.Next(cmd, "sandbox", "start", id)
 	case terminal(state):
 		cmdutil.Next(cmd, "sandbox", "events", id)
 	default:
@@ -231,6 +239,10 @@ func (c *Client) pollStartup(ctx context.Context, id string, created bool, progr
 			return state, errors.New("empty sandbox response")
 		}
 		state = startupState(inst)
+		if (state == "sleeping" || state == "stopped") && inst.GetDesiredState() == "running" {
+			// Revive accepts the request before the reconciler starts the VM.
+			state = "starting"
+		}
 		if running(state) || terminal(state) {
 			return state, nil
 		}

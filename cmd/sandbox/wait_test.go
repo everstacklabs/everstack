@@ -32,12 +32,13 @@ import (
 
 type startupHandler struct {
 	agentsconnect.UnimplementedAgentsServiceHandler
-	t             *testing.T
-	creates, gets atomic.Int32
-	initial       string
-	states        []string
-	cancel        context.CancelFunc
-	shell         http.HandlerFunc
+	t                      *testing.T
+	creates, gets, revives atomic.Int32
+	duplicate              bool
+	initial                string
+	states                 []string
+	cancel                 context.CancelFunc
+	shell                  http.HandlerFunc
 }
 
 func (h *startupHandler) CreateSandbox(_ context.Context, req *connect.Request[agentspb.CreateSandboxRequest]) (*connect.Response[agentspb.CreateSandboxResponse], error) {
@@ -338,5 +339,56 @@ func TestCreateWithoutSSHKeyKeepsSandbox(t *testing.T) {
 	out, err := terminalOutput(t, startupCommand(t, h, "create", "--name", "fair-hawk"))
 	if err == nil || !strings.Contains(err.Error(), "no SSH key found") || h.creates.Load() != 1 || !strings.Contains(out, "Next: evs sandbox ssh sbx_123") {
 		t.Fatalf("missing key: %v, %q", err, out)
+	}
+}
+
+func (h *startupHandler) GetSandboxSSHInfo(_ context.Context, req *connect.Request[agentspb.GetSandboxSSHInfoRequest]) (*connect.Response[agentspb.GetSandboxSSHInfoResponse], error) {
+	return connect.NewResponse(&agentspb.GetSandboxSSHInfoResponse{SandboxId: "sbx_123", Status: "stopped"}), nil
+}
+
+func (h *startupHandler) ListSandboxInstances(_ context.Context, req *connect.Request[agentspb.ListSandboxInstancesRequest]) (*connect.Response[agentspb.ListSandboxInstancesResponse], error) {
+	page := &agentspb.ListSandboxInstancesResponse{Instances: []*agentspb.SandboxInstance{{Id: "sbx_123", Name: "fair-hawk"}}, Total: 1}
+	if h.duplicate {
+		page.Total = 2
+		if req.Msg.GetOffset() == 1 {
+			page.Instances[0].Id = "sbx_456"
+		}
+	}
+	return connect.NewResponse(page), nil
+}
+
+func (h *startupHandler) ReviveSandbox(_ context.Context, req *connect.Request[agentspb.ReviveSandboxRequest]) (*connect.Response[agentspb.ReviveSandboxResponse], error) {
+	h.revives.Add(1)
+	if req.Msg.GetSandboxId() != "sbx_123" || req.Msg.GetTenantId() != "tenant-1" {
+		h.t.Error("wrong sandbox or tenant")
+	}
+	return connect.NewResponse(&agentspb.ReviveSandboxResponse{Instance: &agentspb.SandboxInstance{Id: "sbx_123", State: "starting"}}), nil
+}
+
+func TestStartByName(t *testing.T) {
+	for _, verb := range []string{"start", "revive", "wake"} {
+		h := &startupHandler{}
+		cmd := startupCommand(t, h, verb, "fair-hawk")
+		out, err := terminalOutput(t, cmd)
+		if err != nil || h.revives.Load() != 1 || !strings.Contains(out, "evs sandbox wait sbx_123") {
+			t.Fatalf("%s: %q, %v", verb, out, err)
+		}
+	}
+	h := &startupHandler{duplicate: true}
+	cmd := startupCommand(t, h, "start", "fair-hawk")
+	_, err := terminalOutput(t, cmd)
+	if err == nil || !strings.Contains(err.Error(), "sbx_123, sbx_456") || h.revives.Load() != 0 {
+		t.Fatalf("ambiguous start: %v", err)
+	}
+}
+
+func TestSSHStoppedBeforeSigning(t *testing.T) {
+	for _, args := range [][]string{{"ssh", "sbx_123"}, {"shell", "sbx_123", "--direct-ssh"}} {
+		h := &startupHandler{states: []string{"stopped"}}
+		cmd := startupCommand(t, h, args...)
+		out, err := terminalOutput(t, cmd)
+		if err == nil || !strings.Contains(err.Error(), "stopped") || !strings.Contains(out, "evs sandbox start sbx_123") || strings.Contains(out, "Everstack Sandbox") {
+			t.Fatalf("%q, %v", out, err)
+		}
 	}
 }

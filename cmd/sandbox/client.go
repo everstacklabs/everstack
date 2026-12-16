@@ -621,6 +621,42 @@ func (c *Client) StopSandbox(sandboxID string) (map[string]interface{}, error) {
 	return protoMap(resp.Msg)
 }
 
+// A name can identify multiple retained workspaces. Never start a billable
+// instance based on whichever one happens to be cached on the gateway.
+func (c *Client) resolveStartID(ref string) (string, error) {
+	if strings.HasPrefix(ref, "sbx_") {
+		return ref, nil
+	}
+	var matches []string
+	for offset := 0; ; {
+		page, total, err := c.ListSandboxInstances("", 100, offset)
+		if err != nil {
+			return "", err
+		}
+		for _, item := range page {
+			id := stringField(item, "id")
+			if id == ref {
+				return id, nil
+			}
+			if id != "" && stringField(item, "name") == ref {
+				matches = append(matches, id)
+			}
+		}
+		offset += len(page)
+		if offset >= total || len(page) == 0 {
+			break
+		}
+	}
+	switch len(matches) {
+	case 0:
+		return "", fmt.Errorf("sandbox %q not found. Run evs sandbox list", ref)
+	case 1:
+		return matches[0], nil
+	default:
+		return "", fmt.Errorf("multiple sandboxes named %q. Run evs sandbox start with one of these IDs: %s", ref, strings.Join(matches, ", "))
+	}
+}
+
 func (c *Client) ReviveSandbox(sandboxID string) (map[string]interface{}, error) {
 	if err := c.connectReady(); err != nil {
 		return nil, err

@@ -91,11 +91,14 @@ func signWithAgent(message []byte, ts string) (*shellAuthParams, error) {
 		return nil, fmt.Errorf("SSH_AUTH_SOCK not set")
 	}
 
-	conn, err := net.Dial("unix", sock)
+	conn, err := net.DialTimeout("unix", sock, 5*time.Second)
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to SSH agent: %w", err)
 	}
 	defer conn.Close()
+	if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		return nil, err
+	}
 
 	ag := agent.NewClient(conn)
 	keys, err := ag.List()
