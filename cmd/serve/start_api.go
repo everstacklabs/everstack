@@ -812,6 +812,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		// empty policy table in the tenant DB. A nil policy DB fails closed.
 		retentionStore = retentionsettings.NewStore(retentionPolicyDB, initRes.Primary.RW, managedGateway)
 		retention.SetResolver(retentionStore.Resolve, retentionStore.AnyEnabled)
+		go sandboxapps.RunPreviewRetention(ctx, initRes.Primary.RW, retentionStore.Resolve)
 		logger.InstallRetentionLogging()
 	}
 	if router != nil {
