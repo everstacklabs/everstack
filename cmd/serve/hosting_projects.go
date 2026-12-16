@@ -18,6 +18,8 @@ func registerHostingRoutes(register func(string, string, string, *http.Handler),
 	register("/v1/sandbox/instances/{sandbox_id}/app/variables/detach", "POST", "sandboxes.write", app)
 	register("/v1/sandbox/instances/{sandbox_id}/app/releases/{release_id}", "GET", "sandboxes.read", app)
 	register("/v1/sandbox/instances/{sandbox_id}/app/releases/{release_id}/logs", "GET", "sandboxes.read", app)
+	register("/v1/sandbox/instances/{sandbox_id}/app/releases/{release_id}/preview", "GET", "sandboxes.read", app)
+	register("/v1/sandbox/instances/{sandbox_id}/app/releases/{release_id}/icon", "GET", "sandboxes.read", app)
 	register("/v1/sandbox/instances/{sandbox_id}/app", "DELETE", "sandboxes.delete", app)
 }
 

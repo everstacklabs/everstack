@@ -19,6 +19,14 @@ type PreviewBrowser interface {
 	CapturePreview(ctx context.Context, origin, healthPath string, dial func(context.Context) (net.Conn, error)) (screenshot, icon []byte, err error)
 }
 
+// Preview describes only the active release. Neither the public URL nor
+// any guest-provided address is a source of dashboard image requests.
+type Preview struct {
+	ReleaseID string `json:"release_id"`
+	Ready     bool   `json:"ready"`
+	Icon      bool   `json:"icon"`
+}
+
 type previewJob struct {
 	tenant, machine, incarnation, release, label string
 	target, run, healthPath, lease               string
@@ -40,6 +48,50 @@ const previewEligible = publicTargetReady + `
 
 const previewIdentity = `a.tenant_id=$1 AND a.sandbox_id=$2 AND a.incarnation=$3 AND r.id=$4`
 
+const previewRead = previewTargets + ` WHERE ` + previewEligible + `
+ AND a.tenant_id=$1 AND a.sandbox_id=$2 AND r.id=$3`
+
+func (s *Service) canReadPreview(ctx context.Context, tenant string) bool {
+	return s != nil && s.Previews != nil && s.Dialer != nil && s.Domain.TLSEnabled && tenant != "" &&
+		(s.CanaryTenant == "" || s.CanaryTenant == tenant) && releaseLogsAllowed(ctx, tenant)
+}
+
+// PreviewStatus is optional on dashboard reads only. A failed query, an
+// exhausted job or a rolling migration cannot fail a release or its status.
+func (s *Service) PreviewStatus(ctx context.Context, tenant, id string, d Deployment) *Preview {
+	if !s.canReadPreview(ctx, tenant) || !d.Published || d.Worker || d.Active == "" || d.Healthy == nil || !*d.Healthy {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	var info Preview
+	err := s.DB.QueryRowContext(ctx, `SELECT r.id,p.screenshot IS NOT NULL,p.icon IS NOT NULL `+previewRead+`
+ AND (p.screenshot IS NOT NULL OR p.attempts IS NULL OR p.attempts<3 OR
+     EXISTS (SELECT 1 FROM sandbox_app_preview_leases l WHERE l.tenant_id=a.tenant_id AND l.expires_at>now()))
+ LIMIT 1`, tenant, id, d.Active).Scan(&info.ReleaseID, &info.Ready, &info.Icon)
+	if err != nil {
+		return nil
+	}
+	return &info
+}
+
+// PreviewImage rechecks the route and current machine incarnation on
+// every read, including reads racing an unpublish or a new release.
+func (s *Service) PreviewImage(ctx context.Context, tenant, id, release string, icon bool) []byte {
+	if !s.canReadPreview(ctx, tenant) {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	var data []byte
+	err := s.DB.QueryRowContext(ctx, `SELECT CASE WHEN $4 THEN p.icon ELSE p.screenshot END `+previewRead+`
+ AND p.screenshot IS NOT NULL LIMIT 1`, tenant, id, release, icon).Scan(&data)
+	if err != nil {
+		return nil
+	}
+	return data
+}
+
 func (s *Service) claimPreview(ctx context.Context) (previewJob, error) {
 	var j previewJob
 	if s.Previews == nil || s.Dialer == nil || !s.Domain.TLSEnabled {
@@ -52,7 +104,12 @@ func (s *Service) claimPreview(ctx context.Context) (previewJob, error) {
 	defer tx.Rollback()
 
 	// No gateway holds a database connection while waiting on Chromium.
-	// Uniqueness of both slot and tenant arbitrates simultaneous pollers.
+	// Serialize only short admissions so simultaneous pollers can fill both
+	// slots in one pass. Releases never take this lock. Unique constraints
+	// also enforce both limits independently of the poller.
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext('sandbox_app_preview_leases'))`); err != nil {
+		return j, err
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM sandbox_app_preview_leases WHERE expires_at<=now()`); err != nil {
 		return j, err
 	}
@@ -104,8 +161,9 @@ func (s *Service) dialPreview(ctx context.Context, j previewJob) (net.Conn, erro
 	}
 	var ok bool
 	err = s.DB.GetContext(ctx, &ok, `SELECT EXISTS (SELECT 1 `+previewTargets+` WHERE `+previewEligible+`
- AND `+previewIdentity+` AND s.id=$5 AND s.workspace_run_id=$6 AND a.port=$7 AND a.label=$8)`,
-		j.tenant, j.machine, j.incarnation, j.release, j.target, j.run, j.port, j.label)
+ AND `+previewIdentity+` AND s.id=$5 AND s.workspace_run_id=$6 AND a.port=$7 AND a.label=$8
+ AND EXISTS (SELECT 1 FROM sandbox_app_preview_leases WHERE tenant_id=$1 AND lease_id=$9 AND expires_at>clock_timestamp()))`,
+		j.tenant, j.machine, j.incarnation, j.release, j.target, j.run, j.port, j.label, j.lease)
 	if err != nil || !ok {
 		conn.Close()
 		return nil, ErrChanged

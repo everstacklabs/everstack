@@ -97,6 +97,7 @@ type Deployment struct {
 	KeepRunning bool         `db:"keep_running" json:"keep_running"`
 	Published   bool         `json:"published"`
 	Healthy     *bool        `json:"healthy,omitempty"`
+	Preview     *Preview     `json:"preview,omitempty"`
 	Revision    int64        `json:"revision"`
 }
 

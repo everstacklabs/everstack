@@ -40,7 +40,9 @@ GET /v1/sandbox/egress/events manual
 GET /v1/sandbox/egress/policy manual
 GET /v1/sandbox/instances/{sandbox_id}/app sandboxes.read
 GET /v1/sandbox/instances/{sandbox_id}/app/releases/{release_id} sandboxes.read
+GET /v1/sandbox/instances/{sandbox_id}/app/releases/{release_id}/icon sandboxes.read
 GET /v1/sandbox/instances/{sandbox_id}/app/releases/{release_id}/logs sandboxes.read
+GET /v1/sandbox/instances/{sandbox_id}/app/releases/{release_id}/preview sandboxes.read
 GET /v1/sandbox/instances/{sandbox_id}/app/variables sandboxes.read
 GET /v1/sandbox/templates manual
 GET /v1/sandbox/templates/{template_id} manual

@@ -38,9 +38,24 @@ func (s *Server) HandleSandboxApp(w http.ResponseWriter, r *http.Request) {
 	if service != nil && service.CanaryTenant != "" && service.CanaryTenant != tenant {
 		service = nil
 	}
+	release := mux.Vars(r)["release_id"]
+	if release != "" && r.Method == http.MethodGet && (strings.HasSuffix(r.URL.Path, "/preview") || strings.HasSuffix(r.URL.Path, "/icon")) {
+		var image []byte
+		if service != nil && service.Previews != nil && s.sandboxMgr.TenantActive(r.Context(), tenant) {
+			image = service.PreviewImage(r.Context(), tenant, inst.ID, release, strings.HasSuffix(r.URL.Path, "/icon"))
+		}
+		if len(image) == 0 {
+			writeJSONError(w, http.StatusNotFound, "sandbox not found")
+			return
+		}
+		w.Header().Set("Content-Type", "image/png")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cache-Control", "private, no-store")
+		_, _ = w.Write(image)
+		return
+	}
 	// A capability lookup must never trigger a health request against a guest.
 	w.Header().Set("Cache-Control", "no-store")
-	release := mux.Vars(r)["release_id"]
 	if release == "" && r.Method == http.MethodGet && r.URL.Query().Get("capabilities") == "1" {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]bool{
@@ -115,6 +130,7 @@ func (s *Server) HandleSandboxApp(w http.ResponseWriter, r *http.Request) {
 		d, err = service.StatusPage(r.Context(), tenant, inst.ID, page)
 		if err == nil && d.Published && s.sandboxMgr.TenantActive(r.Context(), tenant) {
 			service.CheckHealth(r.Context(), inst.ID, &d)
+			d.Preview = service.PreviewStatus(r.Context(), tenant, inst.ID, d)
 		}
 	case http.MethodDelete:
 		err = service.Unpublish(r.Context(), tenant, inst.ID)
