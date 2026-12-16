@@ -126,6 +126,13 @@ export function getSitesClient() {
   return createClientFor(SitesService)(transport)
 }
 
+// Keep the upload client's two methods bound to the gateway at the start
+// of the upload. Finalizing may happen much later, after the file transfers.
+export const sitesClient = {
+  get publishSite() { return getSitesClient().publishSite },
+  get finalizeSite() { return getSitesClient().finalizeSite },
+}
+
 const SITE_READ_TIMEOUT_MS = 15_000
 
 export type ListSitesParams = {

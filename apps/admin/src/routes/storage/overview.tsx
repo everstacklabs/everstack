@@ -1,3 +1,4 @@
+import { useHostingRedesign } from '@/lib/hosting-redesign'
 import { RowMenu, RowMenuItem } from '@/components/layout/shell/row-menu'
 import { RelativeTime } from '@everstack/admin-core'
 import { ListError } from '@/components/layout/shell/list-error'
@@ -79,6 +80,15 @@ function StorageRowsLoading({ label }: { label: string }) {
 }
 
 function StoragePage() {
+    return useHostingRedesign() ? <LinkedStorage /> : <Storage />
+}
+
+function LinkedStorage() {
+    const hash = useLocation({ select: (location) => location.hash })
+    return <Storage hash={hash} />
+}
+
+function Storage({ hash }: { hash?: string }) {
     const { can } = usePermissions()
     const manage = can('storage:manage')
     const write = can('storage:write')
@@ -103,7 +113,6 @@ function StoragePage() {
     const entries = useMemo(() => storageEntries(files, bucket, path, search), [files, bucket, path, search])
     const groups = useMemo(() => byPurpose(files), [files])
     const buckets = configs.data ?? []
-    const hash = useLocation({ select: (location) => location.hash })
     const selectedBucket = useRef<HTMLDivElement>(null)
     useEffect(() => {
         if (tab === 'buckets' && configs.isSuccess) selectedBucket.current?.scrollIntoView({ block: 'center' })
@@ -284,7 +293,7 @@ function StoragePage() {
                             return (
                                 <div
                                     key={config.id}
-                                    id={`bucket-${config.id}`}
+                                    id={hash === undefined ? undefined : `bucket-${config.id}`}
                                     ref={selected ? selectedBucket : undefined}
                                     aria-current={selected ? 'location' : undefined}
                                     className={row + ' aria-[current=location]:bg-[var(--es-press)]'}
