@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/everstacklabs/everstack/pkg/plans"
 	"github.com/shopspring/decimal"
 )
 
@@ -24,6 +25,17 @@ func (m *SandboxManager) CurrentProfileRates(ctx context.Context, tenant string,
 	terms, err := m.currentComputeTerms(ctx, tenant)
 	if err != nil || !terms.Pricing.Enabled {
 		return nil
+	}
+	// Unknown tiers may be negotiated or newer than this gateway. Only
+	// display their rate if the operator has explicitly configured one.
+	if terms.Pricing.TierMultipliers[terms.Tier] <= 0 {
+		catalog, err := plans.Embedded()
+		if err != nil {
+			return nil
+		}
+		if _, ok := catalog.GetPlan(plans.CanonicalTier(terms.Tier)); !ok {
+			return nil
+		}
 	}
 	month = month.UTC()
 	start := time.Date(month.Year(), month.Month(), 1, 0, 0, 0, 0, time.UTC)

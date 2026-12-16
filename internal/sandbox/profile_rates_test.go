@@ -30,6 +30,16 @@ func TestCurrentProfileRates(t *testing.T) {
 		HourMicros: "20001", MonthMicros: "13920348"})
 	require.Empty(t, m.CurrentProfileRates(t.Context(), "", when))
 	require.Empty(t, m.CurrentProfileRates(t.Context(), "one", time.Time{}))
+	for _, tier := range []string{"starter", "build", "scale", "enterprise", "future_plan"} {
+		m.SetComputeTierResolver(func(context.Context, string) (string, error) { return tier, nil })
+		got := m.CurrentProfileRates(t.Context(), "one", when)
+		if tier == "future_plan" {
+			require.Empty(t, got)
+			m.globalConfig.Pricing.TierMultipliers[tier] = 0.75
+			got = m.CurrentProfileRates(t.Context(), "one", when)
+		}
+		require.Len(t, got, len(ManagedMachineProfiles), tier)
+	}
 	m.SetComputeTierResolver(func(context.Context, string) (string, error) { return "", errors.New("unavailable") })
 	require.Empty(t, m.CurrentProfileRates(t.Context(), "one", when))
 }
