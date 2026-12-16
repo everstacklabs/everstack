@@ -1,7 +1,10 @@
 package v1
 
 import (
+	"bytes"
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -15,6 +18,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -144,8 +148,9 @@ func TestProductionAccessOperations(t *testing.T) {
 	guest.plans, guest.calls = 0, nil
 	foreign := machineCallers[0].context(t.Context(), uuid.NewString())
 	for _, op := range []string{"tailscale/join", "tailscale/status"} {
-		for _, id := range []string{"main", "alias-peer", "missing"} {
-			rpc.access(t, foreign, accessRequest(id, op), codes.NotFound)
+		missing := rpc.missingAccess(t, foreign, accessRequest("missing", op))
+		for _, id := range []string{"main", "alias-peer"} {
+			require.Equal(t, missing, rpc.missingAccess(t, foreign, accessRequest(id, op)))
 		}
 	}
 	require.Empty(t, guest.calls)
@@ -185,4 +190,22 @@ func TestProductionAccessAvailability(t *testing.T) {
 	rpc.access(t, viewer, join, codes.PermissionDenied)
 	require.Equal(t, 16, guest.plans)
 	require.Len(t, guest.calls, 20)
+}
+
+func (r machineRPCServer) missingAccess(t *testing.T, ctx context.Context, m *pb.UpdateSandboxAccessRequest) []string {
+	t.Helper()
+	r.access(t, ctx, m, codes.NotFound)
+	body, err := protojson.Marshal(m)
+	require.NoError(t, err)
+	response := func(h http.Handler, path string) string {
+		req := httptest.NewRequestWithContext(ctx, "POST", path, bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Connect-Protocol-Version", "1")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		require.Equal(t, http.StatusNotFound, w.Code)
+		require.Contains(t, w.Body.String(), "sandbox not found")
+		return w.Body.String()
+	}
+	return []string{response(r.connect, "/"+r.server.AppName()+"/UpdateSandboxAccess"), response(r.gateway, "/v1/sandbox/instances/"+m.SandboxId+"/access")}
 }
