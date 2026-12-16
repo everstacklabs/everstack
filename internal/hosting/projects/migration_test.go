@@ -96,6 +96,11 @@ func TestHostingOverviewMigrationPreservesPlacement(t *testing.T) {
 	for _, direction := range []string{"down", "up"} {
 		schema, err := os.ReadFile("internal/database/migrations/sql/postgres/hosting_overview_20261216081337/" + direction + ".sql")
 		require.NoError(t, err)
+		if direction == "down" {
+			_, err = s.DB.Exec(string(schema))
+			require.ErrorContains(t, err, "refusing to drop nonempty")
+			pgscratch.MustExec(t, s.DB, "DELETE FROM hosting_activity WHERE tenant_id='one'")
+		}
 		pgscratch.MustExec(t, s.DB, string(schema))
 		var current, timeout string
 		require.NoError(t, s.DB.QueryRow("SELECT sandbox_id,current_setting('lock_timeout') FROM hosting_placements WHERE tenant_id='one'").Scan(&current, &timeout))
