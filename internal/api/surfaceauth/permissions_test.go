@@ -162,6 +162,7 @@ func TestSandboxProcedureForLogin(t *testing.T) {
 		// These raw routes authenticate device logins separately. None may
 		// acquire an implicit generated sandbox procedure.
 		{"GET", "/v1/hosting/capabilities", ""},
+		{"GET", "/v1/hosting/prices", ""},
 		{"GET", "/v1/hosting/projects", ""},
 		{"POST", "/v1/hosting/projects", ""},
 		{"PATCH", "/v1/hosting/projects/p", ""},

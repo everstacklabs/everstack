@@ -68,7 +68,9 @@ func (s *Server) HandleHostingProjects(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, 403, "hosting access denied")
 			return
 		}
-		writeHostingJSON(w, s.HostingCapabilities.Compute(ctx, capabilities.Input{Tenant: tenant, Access: access, Enabled: store != nil}))
+		// Keep the original disabled response identical for callers who cannot
+		// read this instance, even when it has registered feature providers.
+		writeHostingJSON(w, s.HostingCapabilities.Compute(ctx, capabilities.Input{Tenant: tenant, Access: access, Enabled: store != nil && access.Read}))
 		return
 	}
 	var allowed bool

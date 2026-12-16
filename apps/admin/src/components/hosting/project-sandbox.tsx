@@ -9,13 +9,14 @@ import { useHostingKey } from '@/components/layout/shell/hosting-scope'
 import { useSandboxInstance, useUpdateSandboxAutoIntervals } from '@/hooks/deployments/use-sandbox'
 import type { SandboxInstance } from '@/server/sandbox'
 import { DetailMessage, DetailTabs, Retry, StateDot } from './detail-parts'
+import { useHostingPrices } from './hosting-prices'
 import type { ProductionSearch } from './hosting-search'
 import { HostingSkeleton } from './hosting-skeleton'
 import { machineMark } from './project-model'
 import { emptyHosting, mapTarget, usePublishDetail, type ProjectService, type serviceProject } from './project-navigation'
 import { ResourceMark } from './resource-cards'
 import { LockedTab, ownerOnly, ReadOnlyBar, ServiceFrame } from './service-frame'
-import { ServiceSettings, sizeRow, webOnlySource } from './service-settings'
+import { CurrentSizeEstimate, ServiceSettings, sizeRow, webOnlySource } from './service-settings'
 import { ServiceShell } from './service-shell'
 import { useHostingAccess } from './use-hosting-access'
 import { useRefreshProduction } from './use-projects'
@@ -66,6 +67,7 @@ function SandboxSettings({ service, machine, edit, remove }: {
   service: ProjectService; machine: SandboxInstance; edit: boolean; remove: boolean
 }) {
   const update = useUpdateSandboxAutoIntervals()
+  const book = useHostingPrices()
   const refresh = useRefreshProduction(service.environment.project.slug)
   const { question, ask, close } = useSandboxQuestion()
   const navigate = useNavigate()
@@ -75,14 +77,14 @@ function SandboxSettings({ service, machine, edit, remove }: {
     <>
       <ServiceSettings sections={[
         { title: 'Size', rows: [
-          sizeRow(machine, edit),
+          sizeRow(machine, edit, book),
           { label: 'Stop when idle', detail: intervalConsequence('stop', stop), rule: !edit ? ownerOnly : undefined,
             field: <><SettingsSelect label="Stop when idle" disabled={!edit || busy || update.isPending}
               value={stop === undefined ? undefined : String(stop)} placeholder="Default"
               options={intervalOptions('stop', stop).map((option) => ({ label: option.label, value: String(option.minutes) }))}
               onChange={(value) => update.mutate({ sandboxId: machine.id, autoStopInterval: Number(value) })} />
               {update.isError && <p role="alert">Couldn’t save the idle time.</p>}</> },
-        ] },
+        ], footer: <CurrentSizeEstimate machine={machine} book={book} /> },
         webOnlySource,
         { title: 'Delete ' + service.item.name, rows: [
           { label: 'Delete sandbox', detail: 'Removes the machine, files and SSH tokens. Recovery points stay until they expire.',

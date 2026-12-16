@@ -13,14 +13,14 @@ import { HostingDatabase } from './hosting-database'
 import { ProductionPage } from './project-overview'
 
 const session = vi.hoisted(() => ({
-  org: 'org', role: 1, base: 'https://gw.example.test', hash: '', project: false, navigate: vi.fn(),
+  org: 'org', user: undefined as string | undefined, role: 1, base: 'https://gw.example.test', hash: '', project: false, navigate: vi.fn(),
 }))
 
 vi.mock('@tanstack/react-router', async (actual) => ({
   ...await actual<typeof import('@tanstack/react-router')>(),
   useLocation: () => session.hash,
   useRouterState: ({ select }: { select: (state: unknown) => unknown }) => select({ location: { state: {
-    hostingProject: session.project ? { id: 'p', slug: 'shop', scope: JSON.stringify([session.base, session.org, undefined]) } : undefined,
+    hostingProject: session.project ? { id: 'p', slug: 'shop', scope: JSON.stringify([session.base, session.org, session.user]) } : undefined,
   } } }),
   useNavigate: () => session.navigate,
   Link: ({ to, children, params, search, ...rest }: {
@@ -32,6 +32,7 @@ vi.mock('@tanstack/react-router', async (actual) => ({
 }))
 vi.mock('@/lib/api-url', () => ({ getApiBaseUrl: () => session.base }))
 vi.mock('@/hooks/auth/use-auth', () => ({
+  useSession: () => ({ data: { user: { user: { id: session.user }, organizations: [{ id: session.org, role: session.role }] } } }),
 }))
 vi.mock('@/hooks/auth', async () => ({
   ...await import('@/hooks/auth/use-auth'),
@@ -81,7 +82,7 @@ function setup() {
   const options = {
     permissions: ['sandboxes.view', 'sandboxes.read', 'sandboxes.write', 'sandboxes.delete'],
     production: true, enabled: true, status: 'SANDBOX_STATUS_RUNNING', name: 'Storefront', app, release,
-    pushes: true,
+    pushes: true, showPrices: false, saved: false, machineConfig: undefined as Record<string, unknown> | undefined,
     push: (_init: RequestInit): Response | Promise<Response> => new Response(null, { status: 404 }),
     databases: [orders], fault: '', code: 503, inspect: false, appLines: true, blocked: '', stalePlacement: false, sandbox: false,
   }
@@ -94,6 +95,7 @@ function setup() {
     if (path === '/v1/hosting/apps/web/push-deploy') return options.push(init)
     if (path === '/api/access/me') return Response.json({ enforced: true, permissions: options.permissions })
     if (path === '/v1/hosting/capabilities') return Response.json({
+      show_prices: options.showPrices,
       hosting_redesign: true, enabled: true, can_write: true, can_delete: options.production,
       can_place: options.production, can_change_production: options.production,
     })
@@ -128,8 +130,13 @@ function setup() {
     if (path.endsWith('/ListSandboxInstances')) return Response.json({ instances: [], total: 0 })
     if (path.endsWith('/TerminateSandbox')) return Response.json({ success: true })
     if (path.endsWith('/GetSandboxInstance')) return Response.json({
-      instance: { id: 'web', name: options.name, status: options.status, backend: 'isolated', sessionId: 'active' },
+      instance: { id: 'web', name: options.name, status: options.status, backend: 'isolated', sessionId: 'active',
+        config: options.machineConfig, ...(options.saved && { resizeRevision: 'revision', continuity: { saveState: 'verified' } }) },
     })
+    if (path.endsWith('/ListSandboxMachines')) return Response.json({ machines: [{ id: 'linux-cpu', sizes: [
+      { id: 'small', cpuLimit: 1, memoryMb: '1024', diskMb: '20480' },
+      { id: 'nano', cpuLimit: 0.5, memoryMb: '512', diskMb: '20480' },
+    ] }] })
     if (path.endsWith('/app-services')) return Response.json(search
       ? { enabled: options.enabled }
       : { services: options.databases, limit: 4, storage_gib: 1, can_provision: true, can_link: true, can_connect: true, can_delete: true })
@@ -160,6 +167,7 @@ function setup() {
 
 beforeEach(() => {
   session.org = 'org'
+  session.user = undefined
   session.role = 1
   session.hash = ''
   session.project = false
@@ -170,6 +178,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   setActiveOrgId(null)
   vi.unstubAllGlobals()
 })
@@ -1141,3 +1150,9 @@ it('explains why a database still in use cannot be deleted', async () => {
   expect(requests.some((url) => /inspect|probe/.test(url))).toBe(false)
   expect(document.body.textContent).not.toMatch(/[€$£]|Monthly estimate/)
 })
+
+
+
+
+
+

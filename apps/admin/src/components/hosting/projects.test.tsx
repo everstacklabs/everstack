@@ -9,6 +9,7 @@ import { HostingScope, useHostingInfo, type ProjectHint } from '@/components/lay
 import { hostingCommands } from '@/components/layout/shell/hosting-targets'
 import { buildProducts } from '@/components/layout/shell/products'
 import { setActiveOrgId } from '@/lib/active-org'
+import { HostingRedesign } from '@/lib/hosting-redesign'
 import { Route } from '@/routes/hosting/index'
 import type { Environment, Project } from '@/server/hosting-projects'
 import { PlaceResources } from './place-resources'
@@ -141,6 +142,7 @@ afterEach(() => {
   cleanup()
   setActiveOrgId(null)
   vi.unstubAllGlobals()
+  vi.useRealTimers()
   vi.restoreAllMocks()
   session.navigate.mockReset()
 })
@@ -867,13 +869,16 @@ it('cancels an instance search when the caller changes and discards late results
 it('does not display price slots in either project view and keeps local favourites specific to the operator', async () => {
   const storage = new Map<string, string>()
   vi.stubGlobal('localStorage', { getItem: (key: string) => storage.get(key), setItem: (key: string, value: string) => storage.set(key, value) })
-  const { rerender, bodies } = setup(<Landing />)
+  const { rerender, bodies, calls } = setup(<HostingRedesign value={true}><Landing /></HostingRedesign>, {
+    capabilities: () => json({ ...caps, show_prices: true }),
+  })
   await screen.findByRole('button', { name: 'Favourite Shop' })
   const money = /[€$£]|This month|Monthly usage|Plan allowance|Total/
   expect(document.body.textContent).not.toMatch(money)
   click('Favourite Shop')
   click('List')
   expect(screen.getByRole('table').textContent).not.toMatch(money)
+  expect(calls.some(({ path }) => path === '/v1/hosting/prices')).toBe(false)
   expect(button('Favourite Shop').getAttribute('aria-pressed')).toBe('true')
   const search = screen.getByRole('textbox', { name: 'Search projects' })
   fireEvent.change(search, { target: { value: 'absent' } })
@@ -1178,4 +1183,20 @@ it('allows project creation but blocks Production setup for a member without pla
   expect(panel.getByText('Empty project').closest('button')!.disabled).toBe(false)
   expect(calls.some(({ path }) => /ListGitHub|ListSandboxTemplates|app-services/.test(path))).toBe(false)
   expect(bodies).toEqual([])
+})
+
+
+
+
+it.each([false, true])('leaves sandbox creation independent of a missing quote (visibility %s)', async (visible) => {
+  const { calls, bodies } = setup(<HostingRedesign value={true}><ProductionPage slug={project.slug} /></HostingRedesign>, {
+    capabilities: () => json({ ...caps, show_prices: visible }),
+    route: (url) => url === '/v1/hosting/prices' ? json({}, 404) : sandboxCatalog(url),
+    responses: [json({ id: 'created' }), json({ component_id: 'sandbox', kind: 'sandbox', revision: 2 })],
+  })
+  await addSandbox()
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(calls.filter(({ path }) => path === '/v1/hosting/prices')).toHaveLength(visible ? 1 : 0)
+  expect(bodies.map(({ path }) => path.split('/').pop())).toEqual(['CreateSandbox', 'placements'])
+  expect(JSON.stringify(bodies)).not.toMatch(/price|tentative|micros|quote/i)
 })

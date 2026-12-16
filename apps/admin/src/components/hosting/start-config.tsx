@@ -9,16 +9,25 @@ import { databasesEnabled, listDatabases } from '@/server/app-services'
 import type { Environment } from '@/server/hosting-projects'
 import { listSandboxCatalog, readSandboxMachines } from '@/server/sandbox'
 import { sandboxAppCapabilities } from '@/server/sandbox-app'
+import { HostingEstimate, legacyDatabaseItem, machineItem, useHostingPrices } from './hosting-prices'
 import { ReviewList } from './project-forms'
 import { isDatabase, kinds, projectMap, validName } from './project-model'
 import { newProgress, reconcileProgress, sourceProblem, startResources, type StartPlan } from './start-create'
 import { DatabaseFields, MachineLine, NameFields, SourceFields, Variables } from './start-fields'
 import { usePastedRepository } from './start-github'
-import { PriceSlot, type StartPage } from './start-options'
+import type { StartPage } from './start-options'
 import { useProjectChange, useUnplaced } from './use-projects'
 
 type ConfigPage = Extract<StartPage, { kind: 'configure' | 'provision' | 'sandbox' }>
 const options = { retry: false, gcTime: 0, staleTime: 30_000, refetchOnWindowFocus: false } as const
+
+export function useStartDatabases(enabled: boolean) {
+  const key = useHostingKey()
+  return useQuery({
+    ...options, queryKey: ['hosting-start-databases', ...key], enabled,
+    queryFn: async ({ signal }) => await databasesEnabled(signal) ? listDatabases(signal) : null,
+  })
+}
 
 function useCatalogs(page: ConfigPage, environment?: Environment) {
   const key = useHostingKey()
@@ -29,10 +38,7 @@ function useCatalogs(page: ConfigPage, environment?: Environment) {
       return { templates: catalog.templates.map(({ id, name, slug }) => ({ id, name, slug })), ...profiles }
     },
   })
-  const databases = useQuery({
-    ...options, queryKey: ['hosting-start-databases', ...key], enabled: page.kind !== 'sandbox',
-    queryFn: async ({ signal }) => await databasesEnabled(signal) ? listDatabases(signal) : null,
-  })
+  const databases = useStartDatabases(page.kind !== 'sandbox')
   const current = environment?.components.find((row) => row.placement === 'placed' && row.sandbox_id)?.sandbox_id
   const inventory = useUnplaced(page.kind === 'configure' && !current)
   const sample = current ?? inventory.data?.resources.find((row) => !isDatabase(row) && row.status === 'running')?.id
@@ -103,6 +109,7 @@ export function StartConfig({ page, environment, onBusy, onClose }: {
   useLayoutEffect(() => { onBusy(busy) }, [busy, onBusy])
   useLayoutEffect(() => () => onBusy(false), [onBusy])
 
+  const prices = useHostingPrices()
   const catalog = databases.data
   const capacity = catalog && databaseCapacityNote(catalog)
   const profiles = machines.data
@@ -126,6 +133,12 @@ export function StartConfig({ page, environment, onBusy, onClose }: {
     } : undefined,
     source: repo && { repo, branch, build: build.trim(), start: start.trim(), port: Number(port), entries: parsed.entries ?? [] },
   }
+  // Quotes are only for the draft. Once provisioning starts, retries
+  // resume the saved plan and may already have created some resources.
+  const book = saved ? null : prices
+  const compute = !engine && machines.isSuccess && machineItem('machine', profiles?.machineClass, size)
+  const store = database && databases.isSuccess && catalog &&
+    legacyDatabaseItem('database', database.kind, catalog.storage_gib, 'id' in database)
   const requiresStore = !!database || !!selection
   const waiting = resolving || (!engine && machines.isPending) || (requiresStore && databases.isPending) || (!!repo && support.isFetching)
   const supportProblem = plan.source && support.data && !support.data.missing ? sourceProblem(support.data, plan.source, !!database) : ''
@@ -213,7 +226,8 @@ export function StartConfig({ page, environment, onBusy, onClose }: {
       <div className="start-summary">
         <fieldset disabled={busy || !!saved} className="min-w-0" onChange={saved ? undefined : clear}>
           <h3>What gets created</h3>
-          {!engine && <MachineLine name={name} template={template} sizes={profiles?.sizes || []} size={size} choose={chooseSize} />}
+          {!engine && <MachineLine name={name} template={template} sizes={profiles?.sizes || []} size={size} choose={chooseSize}
+            book={machines.isSuccess ? book : null} machineClass={profiles?.machineClass} hasTotal={!!store && !store.existing} />}
           {database && <div className="start-summary-line">
             <DatabaseLogo kind={database.kind} className="size-5 shrink-0" />
             <span className="min-w-0 flex-1">
@@ -221,10 +235,14 @@ export function StartConfig({ page, environment, onBusy, onClose }: {
               <span className="start-meta">{'id' in database ? 'Existing ' : ''}{kinds[database.kind]}
                 {catalog?.storage_gib ? ' · ' + catalog.storage_gib + ' GiB storage' : ''}</span>
             </span>
-            <PriceSlot label="Database usage" />
+          </div>}
+          {book && store && <div className="mt-2">
+            <HostingEstimate book={book} items={[store]} variant={compute ? 'compact' : 'detail'} />
+          </div>}
+          {book && compute && store && !store.existing && <div className="mt-3 border-t border-[var(--es-edge)] pt-3" aria-live="polite">
+            <HostingEstimate book={book} title="Total for new resources" items={[compute, store]} />
           </div>}
           {repo && <div className="mt-4">{machineImage}</div>}
-          <PriceSlot label="Total" />
         </fieldset>
         <p className="start-meta">{snapshot ? 'Adding to ' + snapshot.project.name + ' in Production.' : 'Every project starts with Production.'}
           {' '}{repo ? 'The deployed app will have a public address.' : 'Only owners and admins can change Production.'}</p>

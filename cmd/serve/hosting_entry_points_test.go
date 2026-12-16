@@ -33,6 +33,7 @@ GET /v1/agents/{agent_id}/lifecycle/subscribe manual
 GET /v1/gateway/status manual
 GET /v1/hosting/apps/{sandbox_id}/push-deploy sandboxes.read
 GET /v1/hosting/capabilities sandboxes.read
+GET /v1/hosting/prices sandboxes.read
 GET /v1/hosting/projects sandboxes.read
 GET /v1/hosting/projects/{project_slug}/environments/{environment_slug} sandboxes.read
 GET /v1/hosting/unplaced sandboxes.read

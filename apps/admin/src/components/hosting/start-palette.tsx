@@ -9,11 +9,12 @@ import { hostingCommands } from '@/components/layout/shell/hosting-targets'
 import { replayBlock } from '@/lib/replay-privacy'
 import type { ProjectCapabilities } from '@/server/hosting-policy'
 import type { Environment } from '@/server/hosting-projects'
+import { HostingEstimate, legacyDatabaseItem, useHostingPrices } from './hosting-prices'
 import { PlaceResources } from './place-resources'
 import type { FormOrigin } from './project-forms'
 import { kinds, projectMap, serviceNames } from './project-model'
 import { StartChoice } from './start-choice'
-import { StartConfig } from './start-config'
+import { StartConfig, useStartDatabases } from './start-config'
 import { DirectoryChoices } from './start-directory'
 import { ExistingChoices, PlaceChoice } from './start-existing'
 import { GitHubChoices } from './start-github'
@@ -21,11 +22,15 @@ import { engines, pastedStart, startChoices, startContext, startPageView, type S
 import './start-palette.css'
 
 function DatabaseChoices({ term, next, inside }: { term: string; next: Start; inside: boolean }) {
+  const book = useHostingPrices()
+  const catalog = useStartDatabases(!!book)
   const matches = engines.filter((engine) => engine.includes(term))
   return (
     <>
       {matches.map((engine) => <StartChoice key={engine} icon={<DatabaseLogo kind={engine} className="size-5" />}
         title={kinds[engine]} detail={engine === 'postgres' ? 'Relational database' : 'For caches, queues and sessions'}
+        hint={book && catalog.isSuccess && catalog.data?.can_provision ? <HostingEstimate book={book} variant="choice"
+          items={[legacyDatabaseItem('database', engine, catalog.data.storage_gib)]} /> : undefined}
         select={() => next({ kind: 'provision', engine })} />)}
       <p className="start-note">{!matches.length ? 'No matching databases.' : inside
         ? 'You can connect it to apps in this project.' : 'Start with a private database and connect an app later.'}</p>

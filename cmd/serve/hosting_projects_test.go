@@ -27,7 +27,7 @@ func TestHostingRoutePermissions(t *testing.T) {
 			write := wantAccess(c.write, 200)
 			capabilities := h.call(t, ctx, "GET", hostingRoot+"/capabilities", "", read)
 			if c.read {
-				require.JSONEq(t, fmt.Sprintf(`{"hosting_redesign":true,"enabled":true,"can_write":%t,"can_place":%t,"can_change_production":%t,"can_delete":%t}`,
+				require.JSONEq(t, fmt.Sprintf(`{"hosting_redesign":true,"enabled":true,"can_write":%t,"can_place":%t,"can_change_production":%t,"can_delete":%t,"show_prices":false}`,
 					c.write, c.production, c.production, c.remove), capabilities)
 			}
 			list := h.call(t, ctx, "GET", projectRoot, "", read)

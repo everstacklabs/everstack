@@ -8,9 +8,10 @@ import type { SandboxMachineSizeOption } from '@/server/sandbox'
 import { AppMark } from './app-card'
 import { BrandMark } from './brand-mark'
 import { FrameworkLogo, frameworkFor } from './framework-logo'
+import { HostingEstimate, machineItem, type HostingPriceBook } from './hosting-prices'
 import { kinds, type ProjectMap } from './project-model'
 import { useBranches } from './start-github'
-import { PriceSlot, type Repository } from './start-options'
+import type { Repository } from './start-options'
 
 export function ComingSoon({ name }: { name: string }) {
   return <button type="button" className="start-disabled" disabled>{name}<span className="start-meta">Coming soon</span></button>
@@ -176,7 +177,8 @@ export function NameFields({ name, onName, inside, app }: {
   )
 }
 
-export function MachineLine({ name, template, sizes, size, choose }: {
+export function MachineLine({ name, template, sizes, size, choose, book, machineClass, hasTotal }: {
+  book: HostingPriceBook | null; machineClass?: string; hasTotal: boolean
   name: string; template?: { name: string; slug: string }; sizes: SandboxMachineSizeOption[]
   size?: SandboxMachineSizeOption; choose: (id: string) => void
 }) {
@@ -189,15 +191,20 @@ export function MachineLine({ name, template, sizes, size, choose }: {
           template?.slug === 'ubuntu' ? <img src={ubuntu} alt="" width={20} height={20} /> : <BrandMark name="github" size={20} />}
         <span className="flex-1"><span className="truncate">{name || 'Sandbox'}</span>
           <span className="start-meta">{size ? specWords(size, true) : template?.name || 'Gateway defaults'}</span></span>
-        <PriceSlot label="Machine usage" />
         {size && <button type="button" aria-expanded={open} className="start-quiet" onClick={() => setOpen(!open)}>
           Size<ChevronDown size={12} aria-hidden />
         </button>}
       </div>
+      {book && <div className="mt-2" aria-live="polite">
+        <HostingEstimate book={book} items={[machineItem('machine', machineClass, size)]}
+          variant={hasTotal ? 'compact' : 'detail'} />
+      </div>}
       {open && <div className="mt-2 grid gap-1" role="radiogroup" aria-label="Machine size">
         {sizes.map((option) => <label className="start-size" key={option.id}>
           <input type="radio" name="machine-size" checked={option.id === size?.id} onChange={() => choose(option.id)} />
-          <span className="grid min-w-0">{option.id}<span className="start-meta">{specWords(option, true)}</span></span>
+          <span className="grid min-w-0">{option.id}<span className="start-meta">{specWords(option, true)}</span>
+            <HostingEstimate book={book} items={[machineItem('machine', machineClass, option)]} variant="compact" />
+          </span>
         </label>)}
       </div>}
     </>
