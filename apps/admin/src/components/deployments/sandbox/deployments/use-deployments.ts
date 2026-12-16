@@ -5,7 +5,7 @@
  * a deployment is running.
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { queryOptions, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getActiveOrgId } from '@/lib/active-org'
 import { getApiBaseUrl } from '@/lib/api-url'
 import { useCurrentWorkspace, useSession, useWorkspaceMembers } from '@/hooks/auth'
@@ -28,8 +28,8 @@ const appKey = (sandboxId: string) => ['sandbox-app', getApiBaseUrl(), getActive
 const deploymentsKey = (sandboxId: string) => [...appKey(sandboxId), 'deployments'] as const
 
 /** What this gateway and plan can do for the sandbox's deployments. */
-export function useDeployCapabilities(sandboxId: string) {
-  return useQuery({
+export function deployCapabilitiesOptions(sandboxId: string) {
+  return queryOptions({
     queryKey: ['sandbox-app-capability', getApiBaseUrl(), getActiveOrgId(), sandboxId],
     enabled: !!sandboxId,
     queryFn: ({ signal }) => sandboxAppCapabilities(sandboxId, signal),
@@ -38,18 +38,26 @@ export function useDeployCapabilities(sandboxId: string) {
   })
 }
 
-export function useDeployments(sandboxId: string) {
+export function useDeployCapabilities(sandboxId: string, { watch = false } = {}) {
+  return useQuery({
+    ...deployCapabilitiesOptions(sandboxId),
+    ...(watch && { refetchInterval: 30_000 }),
+  })
+}
+
+export function useDeployments(sandboxId: string, { verify = false } = {}) {
   const query = useInfiniteQuery({
     queryKey: deploymentsKey(sandboxId),
     enabled: !!sandboxId,
     queryFn: ({ pageParam, signal }) =>
       sandboxApp(sandboxId, undefined, signal, { cursor: pageParam || undefined, limit: PAGE_SIZE }),
     initialPageParam: '',
+    ...(verify && { refetchOnMount: 'always' as const }),
     getNextPageParam: (last) => last.next_cursor || undefined,
     retry: false,
     refetchInterval: (q) => {
       const first = q.state.data?.pages[0]
-      return first?.pending_release ? 2500 : first?.published ? 15_000 : false
+      return first?.pending_release ? 2500 : first?.published ? 15_000 : verify && first ? 30_000 : false
     },
   })
   const pages = query.data?.pages
@@ -79,12 +87,13 @@ export function useDeployments(sandboxId: string) {
  * says whether this release is the one serving traffic.
  */
 export function useDeployment(sandboxId: string, releaseId: string, { verify = false } = {}) {
-  const deployments = useDeployments(sandboxId)
+  const deployments = useDeployments(sandboxId, { verify })
   const single = useQuery({
     // Under the application's key, so a deploy or a rollback refreshes it.
     queryKey: [...appKey(sandboxId), 'release', releaseId],
     queryFn: ({ signal }) => sandboxRelease(sandboxId, releaseId, signal),
     enabled: !!sandboxId && !!releaseId,
+    ...(verify && { refetchOnMount: 'always' as const }),
     retry: false,
     refetchInterval: (q) => (q.state.data && releaseIsBusy(q.state.data) ? 2500 : verify && q.state.data ? 30_000 : false),
   })

@@ -27,11 +27,11 @@ export function hostingAccess(access: MyAccess | undefined, can: OrgPermissions[
   }
 }
 
-export function useHostingAccess() {
+export function useHostingAccess(watch = false) {
   const permissions = usePermissions()
   const query = useMyAccess()
   const access = hostingAccess(query.isSuccess ? query.data : undefined, permissions.can)
-  const databases = useDatabasesEnabled(access.sandboxes)
+  const databases = useDatabasesEnabled(access.sandboxes, { watch })
   const sites = useHostingCapabilities(access.sites)
   const policy = useQuery({
     queryKey: ['hosting-policy', getApiBaseUrl(), getActiveOrgId()],

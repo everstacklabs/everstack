@@ -1,8 +1,12 @@
-import { useEffect, useState } from 'react'
+import { createContext, useContext, useEffect, useState } from 'react'
 import { sandboxAppVariables, SandboxAppError, type AppVariableInput, type AppVariables } from '@/server/sandbox-app'
 import type { AppDatabase, DatabaseCatalog } from '@/server/app-services'
 import { variablePlan, type VariableEdits, type VariableRow } from './variable-model'
 import { useDatabases } from './use-databases'
+
+// A Hosting page may know that some services are in a protected project.
+// The sandbox editor keeps using its gateway catalog unchanged.
+export const DatabaseAccess = createContext<{ create: boolean; edit: (id: string) => boolean } | undefined>(undefined)
 
 function reference(db: AppDatabase) {
   return { name: db.kind === 'postgres' ? 'DATABASE_URL' : 'REDIS_URL', secret: true, service_id: db.id } as const
@@ -32,7 +36,14 @@ function requestedLink(id: string, saved: AppVariables, databases: ReturnType<ty
 
 /** The version and its edits stay paired for the lifetime of this form. No background rebasing. */
 export function useAppVariables(sandboxId: string, enabled: boolean, servicesEnabled = false, databaseId?: string) {
-  const databases = useDatabases(enabled && servicesEnabled)
+  const access = useContext(DatabaseAccess)
+  const databases = useDatabases(enabled && servicesEnabled, {
+    select: access ? (catalog) => ({
+      ...catalog,
+      can_provision: catalog.can_provision && access.create,
+      services: catalog.services.filter((db) => access.edit(db.id)),
+    }) : undefined,
+  })
   const [saved, setSaved] = useState<AppVariables>()
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
@@ -109,6 +120,8 @@ export function useAppVariables(sandboxId: string, enabled: boolean, servicesEna
   return {
     saved, error, reload, problem, editor, setEditor, stage, undo, servicesEnabled, databases,
     request, verifyLinks,
+    canDetach: (id: string) => !access || (access.edit(id) && databases.isSuccess &&
+      databases.data.can_link && databases.data.services.some((db) => db.id === id)),
     alreadyLinked: !!databaseId && !request && !databaseProblem && linked.some(({ state, variable }) => state === 'saved' && variable.service_id === databaseId),
     dismissRequest: () => setRequestedId(undefined),
     replaceWithDatabase: () => {
