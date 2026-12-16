@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"regexp"
 
 	"github.com/jmoiron/sqlx"
 	"github.com/lib/pq"
@@ -35,13 +34,6 @@ func (c *AutomationConflict) Error() string {
 		return "Review and confirm the linked apps before placing this database in production."
 	}
 	return "Review and confirm the scheduled jobs and webhooks before placing this machine in production."
-}
-
-// A connection URL is sensitive even after the password has been removed.
-var connectionURL = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s"'<>]+`)
-
-func safeHostingText(text string) string {
-	return connectionURL.ReplaceAllString(loghistory.RedactString(text), loghistory.Redacted)
 }
 
 var ErrAutomationLimit = errors.New("Reduce the number or size of scheduled jobs, webhooks or linked apps before placing this resource in production.")
@@ -105,9 +97,9 @@ func confirmAutomations(ctx context.Context, tx *sqlx.Tx, tenant, project, inc s
 		if size > 256<<10 {
 			return ErrAutomationLimit
 		}
-		a.Name = safeHostingText(a.Name)
-		a.Schedule = safeHostingText(a.Schedule)
-		a.Command = safeHostingText(*command)
+		a.Name = loghistory.RedactJobText(a.Name)
+		a.Schedule = loghistory.RedactJobText(a.Schedule)
+		a.Command = loghistory.RedactJobText(*command)
 		review.Automations = append(review.Automations, a)
 		// Changing a redacted argument must also invalidate the confirmation.
 		if err = encoder.Encode(a); err != nil {

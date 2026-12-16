@@ -71,8 +71,17 @@ func TestPlacementAutomationConfirmation(t *testing.T) {
 	changed := conflict(current.Fingerprint)
 	require.Equal(t, current.Automations, changed.Automations)
 	require.NotEqual(t, current.Fingerprint, changed.Fingerprint)
+	// A job may contain another hook's signing key or a tailnet login.
+	signing := strings.Repeat("ab", 32)
+	_, err = db.Exec(`UPDATE sandbox_crons SET command=$1 WHERE id=1`,
+		"sync --key 'DO_NOT_RETURN token' --authkey=tskey-auth-DO_NOT_RETURN "+signing)
+	require.NoError(t, err)
+	redacted := conflict(changed.Fingerprint)
+	require.NotContains(t, redacted.Automations[0]["command"], signing)
+	require.NotContains(t, redacted.Automations[0]["command"], "tskey-")
+	require.Contains(t, redacted.Automations[0]["command"], "sync")
 	place(strings.Repeat("a", 65), 400)
-	require.Contains(t, place(changed.Fingerprint, 200), `"revision":2`)
+	require.Contains(t, place(redacted.Fingerprint, 200), `"revision":2`)
 	duplicate := h.call(t, owner, "POST", path, `{"revision":2,"sandbox_id":"one-main","slug":"other","name":"Other"}`, 409)
 	require.NotContains(t, duplicate, "automation_confirmation_required")
 }

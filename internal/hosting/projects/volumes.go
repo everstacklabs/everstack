@@ -9,6 +9,7 @@ import (
 	"github.com/jmoiron/sqlx"
 	"github.com/lib/pq"
 
+	"github.com/everstacklabs/everstack/internal/sandbox/loghistory"
 	"github.com/everstacklabs/everstack/internal/sandbox/volstore"
 )
 
@@ -54,7 +55,7 @@ func checkSharedVolumes(ctx context.Context, tx *sqlx.Tx, tenant string, pool []
 	if err != nil {
 		return err
 	}
-	return &SharedVolumeError{Sandbox: safeHostingText(other)}
+	return &SharedVolumeError{Sandbox: loghistory.RedactJobText(other)}
 }
 
 const volumeTargets = volumeMounts + `
