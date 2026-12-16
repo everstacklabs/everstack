@@ -17,6 +17,7 @@ import (
 )
 
 type Store struct {
+	Accounts        *sqlx.DB
 	DB              *sqlx.DB
 	Domain          previewurl.Config
 	LiveControlPort func(tenant, id string, port int) (bool, error)

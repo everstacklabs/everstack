@@ -358,6 +358,9 @@ func (s *Service) promote(ctx context.Context, j job, run string) error {
  WHERE lease=$5`, j.Key, storedPort(j.Config.Worker, j.Config.Port), j.Config.Health, run, j.Lease, j.Config.Worker); err != nil {
 		return err
 	}
+	if err = s.Projects.ReleaseServed(ctx, tx, j.Tenant, j.Label, j.Key); err != nil {
+		return err
+	}
 	if err = pruneEnvironments(ctx, tx, j.Tenant, j.Label); err != nil {
 		return err
 	}

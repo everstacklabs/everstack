@@ -67,6 +67,11 @@ func (s *Service) publishRunningPort(ctx context.Context, tenant, id, incarnatio
 	if err != nil {
 		return Deployment{}, err
 	}
+	if probeErr == nil {
+		if err := s.Projects.ReleaseServed(ctx, tx, tenant, d.Label, release); err != nil {
+			return Deployment{}, err
+		}
+	}
 	if err := pruneReleaseHistory(ctx, tx, tenant, id, d.Label); err != nil {
 		return Deployment{}, err
 	}

@@ -13,6 +13,7 @@ import (
 )
 
 type Environment struct {
+	Activity   []Activity  `json:"activity,omitempty"`
 	ID         string      `json:"id"`
 	Slug       string      `json:"slug"`
 	Name       string      `json:"name"`
@@ -155,5 +156,9 @@ func (s *Store) Environment(ctx context.Context, tenant, project, environment st
 	if out.ID == "" {
 		return Environment{}, ErrNotFound
 	}
+	if err := rows.Close(); err != nil {
+		return Environment{}, err
+	}
+	s.overview(ctx, tenant, &out)
 	return out, nil
 }
