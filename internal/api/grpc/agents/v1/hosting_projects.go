@@ -28,7 +28,12 @@ func (s *Server) HandleHostingProjects(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	timeout := 5 * time.Second
+	if r.Method != http.MethodGet {
+		// Leave time for PostgreSQL's five-second lock timeout to reach the caller as ErrBusy.
+		timeout = 8 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 	var store *projects.Store
 	if host := s.sandboxApps; host != nil && (host.CanaryTenant == "" || host.CanaryTenant == tenant) {
