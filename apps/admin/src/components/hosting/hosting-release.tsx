@@ -13,7 +13,7 @@ import { replayBlock } from '@/lib/replay-privacy'
 import type { Release } from '@/server/sandbox-app'
 import { AppCover, AppMark } from './app-card'
 import { releaseNumber, type AppDetail } from './app-detail'
-import { AppLogs } from './app-output'
+import { AppLogs, WorkerReleaseOutput } from './app-output'
 import { Address, DetailHeading, StateDot } from './detail-parts'
 import { excerpt } from './release-summary'
 import './hosting-release.css'
@@ -178,6 +178,7 @@ export function HostingRelease({ detail, release }: Props) {
   const { node, app, capabilities, deploy } = detail
   const current = isCurrent(release, app)
   const worker = isWorkerRelease(release, app)
+  const hasRuntime = current || !!release.live_at
   const reason = excerpt(release.detail)
   const params = { sandboxId: node.id }
   return (
@@ -204,6 +205,7 @@ export function HostingRelease({ detail, release }: Props) {
               <AppCover app={node} />
             </div>
           )}
+          {worker && hasRuntime && <WorkerReleaseOutput detail={detail} release={release} />}
           {reason && <p role="alert" className="hd-retry mb-4 text-danger" {...replayBlock}>{reason}</p>}
           <Steps detail={detail} release={release} />
           {releaseKind(release) !== 'running_port' && (
@@ -211,7 +213,7 @@ export function HostingRelease({ detail, release }: Props) {
               <ReleaseOutput key={release.id} sandboxId={node.id} releaseId={release.id} live={releaseIsBusy(release)} />
             </div>
           )}
-          {(current || release.live_at) && (
+          {!worker && hasRuntime && (
             <section className="hd-section">
               <h2>Runtime output</h2>
               <AppLogs detail={detail} release={release} />

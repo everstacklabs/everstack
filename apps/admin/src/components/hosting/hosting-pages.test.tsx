@@ -255,6 +255,21 @@ it('shows only this release’s runtime output and wraps the full branch', async
   expect(url.searchParams.get('filter')).toContain('release r1')
 })
 
+it.each([true, false])('puts only this worker release’s output above the steps (active %s)', async (current) => {
+  const { options, requests } = setup()
+  options.release = { ...release, worker: true, state: current ? 'live' : 'retired' }
+  options.app = { ...app, worker: true, active_release: current ? 'r1' : 'r2', history: [options.release] }
+  show(<HostingApp sandboxId="web" releaseId="r1" />)
+  const line = await screen.findByText('Serving')
+  const output = screen.getByRole('region', { name: 'Runtime output' })
+  expect(output.contains(line)).toBe(true)
+  expect(line.closest('[data-ph-block]')).toBeTruthy()
+  expect(output.compareDocumentPosition(screen.getByText('Steps')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(screen.queryByText(/shell-other|tenant-other|older release/)).toBeNull()
+  expect(screen.queryByText('Serves')).toBeNull()
+  expect(requests.filter((path) => path.includes('/logs/history'))).toHaveLength(1)
+})
+
 it('searches logs in memory, filters errors and does not expose shell or foreign rows', async () => {
   const { requests } = setup()
   show(<HostingApp sandboxId="web" search={{ tab: 'logs' }} />)

@@ -60,6 +60,33 @@ function EmptyOutput({ output, filtered = false }: { output: Output; filtered?: 
   return <span>{filtered ? 'No matching lines.' : output.sinceRelease ? 'No retained output for this release.' : 'No output in the last 24 hours.'}</span>
 }
 
+function Older({ output }: { output: Output }) {
+  if (!output.hasMore) return null
+  return (
+    <button type="button" className="hd-link" onClick={output.loadOlder}>
+      {output.loadingOlder ? 'Loading…' : output.olderError ? 'Retry older logs' : 'Load older'}
+    </button>
+  )
+}
+
+function WorkerLines({ output, lines }: { output: Output; lines: Output['lines'] }) {
+  return lines.length ? lines.map(({ text, error }, index) => (
+    <span key={index} className={error ? 'text-danger' : undefined}>{text}</span>
+  )) : <EmptyOutput output={output} />
+}
+
+export function WorkerReleaseOutput({ detail, release }: { detail: AppDetail; release: Release }) {
+  const output = useOutput(detail, release)
+  return (
+    <section className="hd-section" {...replayBlock}>
+      <div className="hd-log hd-terminal hd-box hd-scroll hd-worker-release" tabIndex={0} role="region" aria-label="Runtime output">
+        <div><WorkerLines output={output} lines={output.lines} /></div>
+      </div>
+      {output.hasMore && <div className="hd-meta mt-3"><Older output={output} /></div>}
+    </section>
+  )
+}
+
 export function WorkerPanel({ detail, children }: { detail: AppDetail; children: (lines: string[]) => React.ReactNode }) {
   const output = useOutput(detail, detail.current)
   const lines = output.lines.slice(-5)
@@ -71,8 +98,7 @@ export function WorkerPanel({ detail, children }: { detail: AppDetail; children:
             <SquareTerminal aria-hidden size={13} />{output.live && output.enabled ? 'Live log' : 'Recent output'}
           </div>
           <div className="hd-log hd-terminal" {...replayBlock} role="log" aria-label="Worker output">
-            {lines.length ? lines.map(({ text }, index) => <span key={index}>{text}</span>)
-              : <EmptyOutput output={output} />}
+            <WorkerLines output={output} lines={lines} />
           </div>
         </div>
         <aside className="hd-rail">
@@ -120,9 +146,7 @@ export function AppLogs({ detail, release }: { detail: AppDetail; release?: Rele
       </div>
       <div className="hd-meta mt-3 flex flex-wrap items-center gap-4">
         <span>{output.sinceRelease ? 'Retained output for this release' : 'Last 24 hours'}</span>
-        {output.hasMore && <button type="button" className="hd-link" onClick={output.loadOlder}>
-          {output.loadingOlder ? 'Loading…' : output.olderError ? 'Retry older logs' : 'Load older'}
-        </button>}
+        <Older output={output} />
         <Link className="hd-link ml-auto" to="/deployments/sandboxes/$sandboxId/logs" params={{ sandboxId: detail.node.id }}>
           Sandbox logs
         </Link>

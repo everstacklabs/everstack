@@ -17,8 +17,19 @@ html[data-theme="light"] .hd-log { background: var(--color-brand-main-900); }
   padding: 26px 28px;
   font-size: 13px;
 }
-.hd-terminal span:not(:last-child), .hd-line > span:not(:last-child) { color: var(--hosting-meta); }
+.hd-terminal span:not(.text-danger):not(:last-child), .hd-line > span:not(:last-child) { color: var(--hosting-meta); }
 .hd-terminal > span { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+/* Keep newest output at the bottom and preserve chronological reading order. */
+.hd-worker-release {
+  aspect-ratio: 1.9;
+  height: auto;
+  min-height: 0;
+  flex-direction: column-reverse;
+  justify-content: flex-start;
+  line-height: 19px;
+  font-size: 12px;
+}
+.hd-worker-release > div { display: grid; flex: none; gap: 5px; white-space: pre-wrap; }
 .hd-line {
   display: grid;
   grid-template-columns: max(62px, 8ch) 128px minmax(0, 1fr);
