@@ -79,6 +79,9 @@ func (a *serviceAdmission) checkLogin(ctx context.Context, tenant, id string) er
 		return appservices.ErrForbidden
 	}
 	target := entryaccess.Target{InstanceID: tenant, OrganizationID: login.OrganizationID}
+	if a.projects != nil {
+		ctx = entryaccess.ForRecheck(ctx)
+	}
 	decision := entryaccess.Decide(ctx, a.db, login.UserID, target, "openai_bearer")
 	d, policyErr := decision.RequireVerified(ctx, tenant)
 	if errors.Is(policyErr, entryaccess.ErrPolicyUnavailable) && a.projects != nil {
