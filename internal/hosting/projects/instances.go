@@ -32,12 +32,13 @@ func ParseInstances(raw string) (Instances, error) {
 
 func (ids Instances) IDs() []string { return slices.Sorted(maps.Keys(ids)) }
 
+func (ids Instances) Contains(instance string) bool {
+	_, ok := ids[instance]
+	return ok && instance != ""
+}
+
 func (s *Store) EnabledFor(instance string) bool {
-	if s == nil || instance == "" {
-		return false
-	}
-	_, ok := s.Instances[instance]
-	return ok
+	return s != nil && s.Instances.Contains(instance)
 }
 
 func (s *Store) For(instance string) *Store {

@@ -25,6 +25,10 @@ func (f captureFunc) CapturePreview(ctx context.Context, origin, health string, 
 func previewService(t *testing.T) *Service {
 	t.Helper()
 	s, _ := setup(t)
+	enableProjects(t, s)
+	for _, tenant := range []string{"x", "z", "instance"} {
+		s.Projects.Instances[tenant] = struct{}{}
+	}
 	b, err := os.ReadFile(previewMigration + "up.sql")
 	require.NoError(t, err)
 	pgscratch.MustExec(t, s.DB, string(b))

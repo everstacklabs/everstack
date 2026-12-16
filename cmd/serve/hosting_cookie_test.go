@@ -31,7 +31,6 @@ func TestHostingCookieInstance(t *testing.T) {
  VALUES($1,$2,$3,'shop','org',$4,$5)`, instance, org, workspace, "tenant_"+instance.String()[:8], origin)
 	token := platform.LegacySession(t)
 	h := hostingFixture(t)
-	h.store.Instances[instance.String()] = struct{}{}
 	t.Setenv("EVS_HOSTING_PROJECTS_INSTANCES", instance.String())
 	db := func() *sqlx.DB { return platform.DB }
 	router := cookieSessionAuthMiddleware(db, db)(h.Handler)
@@ -50,6 +49,10 @@ func TestHostingCookieInstance(t *testing.T) {
 		}
 		return rec.Body.String()
 	}
+	// A forged X-Tenant-ID pointing at a listed tenant cannot opt in.
+	post(projectRoot, origin, createProject, 404)
+	clear(h.store.Instances)
+	h.store.Instances[instance.String()] = struct{}{}
 	const sibling = "https://guest.example.test"
 	post(projectRoot, sibling, createProject, 403)
 	var p projects.Project

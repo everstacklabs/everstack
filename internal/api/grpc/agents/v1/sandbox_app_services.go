@@ -23,8 +23,17 @@ func (s *Server) HandleAppServices(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	host := s.sandboxApps
+	id := mux.Vars(r)["service_id"]
+	rollout := host != nil && host.Projects.EnabledFor(tenant)
+	catalogRequest := r.Method == http.MethodGet && id == ""
+	if !rollout && ((catalogRequest && r.URL.Query().Get("connections") == "1") ||
+		(id != "" && r.Method == http.MethodPost && (strings.HasSuffix(r.URL.Path, "/probe") || strings.HasSuffix(r.URL.Path, "/inspect"))) ||
+		(id != "" && r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/connect"))) {
+		http.NotFound(w, r)
+		return
+	}
 	enabled := host.VariablesEnabled() && (host.CanaryTenant == "" || tenant == host.CanaryTenant) && host.Databases.Enabled(tenant)
-	if r.Method == http.MethodGet && mux.Vars(r)["service_id"] == "" && r.URL.Query().Get("capabilities") == "1" {
+	if catalogRequest && r.URL.Query().Get("capabilities") == "1" {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]bool{"enabled": enabled && host.Databases.Can(r.Context(), tenant, appservices.View)})
 		return
@@ -34,7 +43,7 @@ func (s *Server) HandleAppServices(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m, ctx := host.Databases, r.Context()
-	id := mux.Vars(r)["service_id"]
+	policy := host.Projects.For(tenant)
 	if id != "" && !toolbox.ValidReleaseID(id) {
 		writeAppServiceError(w, appservices.ErrNotFound)
 		return
@@ -42,15 +51,17 @@ func (s *Server) HandleAppServices(w http.ResponseWriter, r *http.Request) {
 	var body any
 	var err error
 	switch {
-	case r.Method == http.MethodGet && id == "":
+	case catalogRequest:
 		var rows []appservices.Info
 		rows, err = m.List(ctx, tenant)
 		if err != nil {
 			break
 		}
 		catalog := map[string]any{"services": rows, "limit": m.Limit, "storage_gib": m.StorageGiB,
-			"can_connect":   m.Can(ctx, tenant, appservices.Connect),
 			"can_provision": m.Can(ctx, tenant, appservices.Provision), "can_delete": m.Can(ctx, tenant, appservices.Remove), "can_link": m.Can(ctx, tenant, appservices.Use)}
+		if rollout {
+			catalog["can_connect"] = m.Can(ctx, tenant, appservices.Connect)
+		}
 		if len(rows) < m.Limit {
 			if status := m.PoolStatus(ctx, tenant); status != "" {
 				catalog["pool_status"] = status
@@ -73,7 +84,10 @@ func (s *Server) HandleAppServices(w http.ResponseWriter, r *http.Request) {
 		if !decodeServiceRequest(w, r, &req) {
 			return
 		}
-		err = m.Retire(productionHTTPContext(r), tenant, id, req.Confirm, host.Projects)
+		if rollout {
+			ctx = productionHTTPContext(r)
+		}
+		err = m.Retire(ctx, tenant, id, req.Confirm, policy)
 	case r.Method == http.MethodPost && id != "" && strings.HasSuffix(r.URL.Path, "/restore"):
 		err = m.Restore(ctx, tenant, id)
 	case r.Method == http.MethodPost && id != "" && strings.HasSuffix(r.URL.Path, "/probe"):
@@ -81,7 +95,7 @@ func (s *Server) HandleAppServices(w http.ResponseWriter, r *http.Request) {
 			writeAppServiceError(w, dbinspect.ErrInvalid)
 			return
 		}
-		_, err = m.Inspect(productionHTTPContext(r), tenant, id, dbinspect.Request{Action: "probe"}, host.Projects)
+		_, err = m.Inspect(productionHTTPContext(r), tenant, id, dbinspect.Request{Action: "probe"}, policy)
 		body = map[string]bool{"ok": true}
 	case r.Method == http.MethodPost && id != "" && strings.HasSuffix(r.URL.Path, "/inspect"):
 		var req dbinspect.Request
@@ -92,7 +106,7 @@ func (s *Server) HandleAppServices(w http.ResponseWriter, r *http.Request) {
 			writeAppServiceError(w, dbinspect.ErrInvalid)
 			return
 		}
-		body, err = m.Inspect(productionHTTPContext(r), tenant, id, req, host.Projects)
+		body, err = m.Inspect(productionHTTPContext(r), tenant, id, req, policy)
 	case r.Method == http.MethodGet && id != "" && strings.HasSuffix(r.URL.Path, "/connect"):
 		serveDatabaseClient(w, r, m, tenant, id)
 		return

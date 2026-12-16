@@ -33,7 +33,7 @@ type Release struct {
 	State           ReleaseState   `json:"state"`
 	Detail          string         `json:"detail"`
 	Kind            string         `json:"kind"`
-	Worker          bool           `json:"worker"`
+	Worker          bool           `json:"worker,omitempty"`
 	Commit          string         `json:"commit,omitempty"`
 	CommitSHA       string         `db:"commit_sha" json:"commit_sha,omitempty"`
 	CommitAuthor    string         `db:"commit_author" json:"commit_author,omitempty"`

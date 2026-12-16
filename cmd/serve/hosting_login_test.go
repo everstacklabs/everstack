@@ -44,6 +44,11 @@ func TestHostingSignedLogin(t *testing.T) {
 			token, err := tokens.Issue(deviceauth.Identity{UserID: user, OrganizationID: org, InstanceID: "one", ClientID: "evs-cli"})
 			require.NoError(t, err)
 			headers := []string{"Authorization", "Bearer " + token}
+			delete(h.store.Instances, "one")
+			h.call(t, t.Context(), "GET", projectRoot, "", 404, headers...)
+			h.call(t, t.Context(), "GET", "/v1/sandbox/app-services?connections=1", "", 404, headers...)
+			require.JSONEq(t, disabledHosting, h.call(t, t.Context(), "GET", hostingRoot+"/capabilities", "", 200, headers...))
+			h.store.Instances["one"] = struct{}{}
 			h.call(t, t.Context(), "GET", projectRoot, "", 200, headers...)
 			change := role == "owner" || role == "admin"
 			for _, op := range appWrites {

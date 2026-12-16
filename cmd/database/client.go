@@ -167,6 +167,11 @@ func statusError(code int) error {
 func (c *client) request(ctx context.Context, method, suffix string, result *catalog) error {
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
+	// The plain catalog predates the database CLI and stays available to
+	// existing clients even when this instance has no connection tools.
+	if result != nil {
+		suffix += "?connections=1"
+	}
 	req, err := http.NewRequestWithContext(ctx, method, "https://"+c.host+servicesPath+suffix, nil)
 	if err != nil {
 		return errInstance
@@ -189,9 +194,18 @@ func (c *client) request(ctx context.Context, method, suffix string, result *cat
 		return nil
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxCatalog+1))
-	if err != nil || len(data) > maxCatalog || json.Unmarshal(data, result) != nil || result.Services == nil {
+	var response struct {
+		Services   []service `json:"services"`
+		CanConnect *bool     `json:"can_connect"`
+	}
+	if err != nil || len(data) > maxCatalog || json.Unmarshal(data, &response) != nil || response.Services == nil {
 		return errCatalog
 	}
+	if response.CanConnect == nil {
+		// Old gateways ignore the new query parameter.
+		return errPermission
+	}
+	*result = catalog{Services: response.Services, CanConnect: *response.CanConnect}
 	for _, s := range result.Services {
 		id, err := uuid.Parse(s.ID)
 		if err != nil || s.ID != id.String() || !validName.MatchString(s.Name) ||

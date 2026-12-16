@@ -67,31 +67,33 @@ type serviceAdmission struct {
 // A request decision is a snapshot. Never extend a tunnel using only the
 // permission set that was current when the WebSocket was opened.
 func (a *serviceAdmission) checkLogin(ctx context.Context, tenant, id string) error {
+	policy := a.projects.For(tenant)
+	if policy == nil {
+		return appservices.ErrForbidden
+	}
 	login, ok := deviceauth.VerifiedLogin(ctx, tenant)
 	if !ok || login.UserID != contextkeys.GetAuthenticatedUserID(ctx) {
 		return appservices.ErrForbidden
 	}
 	revoked, err := deviceauth.CredentialsRevoked(ctx, a.db, login.UserID, login.IssuedAt)
-	if err != nil && a.projects != nil {
+	if err != nil {
 		return appservices.ErrUnavailable
 	}
-	if err != nil || revoked {
+	if revoked {
 		return appservices.ErrForbidden
 	}
 	target := entryaccess.Target{InstanceID: tenant, OrganizationID: login.OrganizationID}
-	if a.projects != nil {
-		ctx = entryaccess.ForRecheck(ctx)
-	}
+	ctx = entryaccess.ForRecheck(ctx)
 	decision := entryaccess.Decide(ctx, a.db, login.UserID, target, "openai_bearer")
 	d, policyErr := decision.RequireVerified(ctx, tenant)
-	if errors.Is(policyErr, entryaccess.ErrPolicyUnavailable) && a.projects != nil {
+	if errors.Is(policyErr, entryaccess.ErrPolicyUnavailable) {
 		return appservices.ErrUnavailable
 	}
 	if policyErr != nil || d.PlatformUserID != login.UserID || d.OrgID != login.OrganizationID ||
 		!d.Perms.Has("sandboxes.read") || !d.Perms.Has("sandboxes.write") || ctx.Err() != nil {
 		return appservices.ErrForbidden
 	}
-	if err := a.projects.CheckDatabase(entryaccess.WithDecision(ctx, d), tenant, id); err != nil {
+	if err := policy.CheckDatabase(entryaccess.WithDecision(ctx, d), tenant, id); err != nil {
 		if errors.Is(err, projects.ErrForbidden) {
 			return appservices.ErrForbidden
 		}

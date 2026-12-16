@@ -91,7 +91,11 @@ func requirePrivate(t *testing.T, text string) {
 
 func checkRequest(t *testing.T, r *http.Request, method, path string) {
 	t.Helper()
-	if r.TLS == nil || r.Method != method || r.URL.Path != path || r.URL.RawQuery != "" ||
+	query := ""
+	if path == servicesPath && method == http.MethodGet {
+		query = "connections=1"
+	}
+	if r.TLS == nil || r.Method != method || r.URL.Path != path || r.URL.RawQuery != query ||
 		r.Header.Get("Authorization") != "Bearer "+testToken {
 		t.Error("unexpected request method, path, TLS or bearer authentication")
 	}
@@ -149,6 +153,17 @@ func TestRefuseUnscopedCredentials(t *testing.T) {
 			}
 			requirePrivate(t, err.Error())
 		})
+	}
+}
+
+func TestListRequiresConnectionCatalog(t *testing.T) {
+	s := testServer(t, func(w http.ResponseWriter, r *http.Request) {
+		checkRequest(t, r, http.MethodGet, servicesPath)
+		fmt.Fprintf(w, `{"services":[{"id":%q,"name":"orders","kind":"postgres","status":"ready"}]}`, testID)
+	})
+	out, _, err := execute(s.Client().Transport, "list", "--output", "json")
+	if err == nil || strings.Contains(out, "orders") {
+		t.Fatal("listed a legacy catalog without connection permission metadata")
 	}
 }
 

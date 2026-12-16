@@ -91,6 +91,7 @@ func TestWorkerNeedsContinuousActivity(t *testing.T) {
 
 func TestPGWorkerValidationAndMode(t *testing.T) {
 	s, g := setup(t)
+	enableProjects(t, s)
 	ctx := t.Context()
 	s.Dialer = nil // A worker request must never attempt an HTTP probe.
 	deploy := func(req Request, want error) {
@@ -123,6 +124,7 @@ func TestPGWorkerValidationAndMode(t *testing.T) {
 	pgscratch.MustExec(t, s.DB, `UPDATE sandbox_instances SET backend='docker' WHERE id='main'`)
 	deploy(workerRequest(), ErrManagedBackend)
 	pgscratch.MustExec(t, s.DB, `UPDATE sandbox_instances SET backend='firecracker-agent' WHERE id='main'`)
+	s.Projects.Instances["x"] = struct{}{}
 	_, err := s.Deploy(ctx, "x", "main", workerRequest())
 	require.ErrorIs(t, err, ErrUnavailable)
 	// Rejected variables must not leave the sandbox reserved for a worker.
@@ -169,6 +171,7 @@ func TestPGWorkerValidationAndMode(t *testing.T) {
 
 func TestPGWorkerPrivateLifecycle(t *testing.T) {
 	s, g := setup(t)
+	enableProjects(t, s)
 	ctx := t.Context()
 	s.Dialer = nil
 	vm := &workerGuest{guest: g}
@@ -265,6 +268,7 @@ func TestPGWorkerCanceledOrExitedDuringStart(t *testing.T) {
 	for _, action := range []string{"unpublish", "exit", "paused"} {
 		t.Run(action, func(t *testing.T) {
 			s, g := setup(t)
+			enableProjects(t, s)
 			ctx := t.Context()
 			vm := &workerGuest{guest: g}
 			s.Runtime, s.Dialer = vm, nil
@@ -302,6 +306,7 @@ func TestPGWorkerCanceledOrExitedDuringStart(t *testing.T) {
 
 func TestPGWorkerCleanupRetriesWithoutVariables(t *testing.T) {
 	s, g := setup(t)
+	enableProjects(t, s)
 	ctx := t.Context()
 	vm := &cleanupGuest{guest: g, failStop: true}
 	s.Runtime, s.Transport, s.Dialer = vm, vm, nil
@@ -329,6 +334,7 @@ func TestPGWorkerCleanupRetriesWithoutVariables(t *testing.T) {
 
 func TestPGWorkerLinkedRedeployAndRollback(t *testing.T) {
 	s, g, _, pg, rd := withServices(t)
+	enableProjects(t, s)
 	ctx := t.Context()
 	vm := &linkVM{guest: g, links: map[string]ssh.Conn{}}
 	s.Transport, s.Dialer = vm, nil

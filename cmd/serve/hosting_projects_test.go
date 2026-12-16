@@ -27,7 +27,7 @@ func TestHostingRoutePermissions(t *testing.T) {
 			write := wantAccess(c.write, 200)
 			capabilities := h.call(t, ctx, "GET", hostingRoot+"/capabilities", "", read)
 			if c.read {
-				require.JSONEq(t, fmt.Sprintf(`{"enabled":true,"can_write":%t,"can_place":%t,"can_change_production":%t,"can_delete":%t}`,
+				require.JSONEq(t, fmt.Sprintf(`{"hosting_redesign":true,"enabled":true,"can_write":%t,"can_place":%t,"can_change_production":%t,"can_delete":%t}`,
 					c.write, c.production, c.production, c.remove), capabilities)
 			}
 			list := h.call(t, ctx, "GET", projectRoot, "", read)
@@ -134,7 +134,7 @@ func TestHostingInputAndCookieProtection(t *testing.T) {
 			h.apps.CanaryTenant = ""
 			h.apps.Projects = nil
 		}
-		require.JSONEq(t, `{"enabled":false,"can_write":false,"can_place":false,"can_change_production":false,"can_delete":false}`,
+		require.JSONEq(t, disabledHosting,
 			h.call(t, ctx, "GET", hostingRoot+"/capabilities", "", 200))
 		h.call(t, ctx, "GET", projectRoot, "", 404)
 		h.call(t, ctx, "POST", projectRoot, createProject, 404)

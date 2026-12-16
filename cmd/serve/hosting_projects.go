@@ -3,6 +3,7 @@ package serve
 import (
 	"net/http"
 	"os"
+	"strings"
 
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
 )
@@ -12,6 +13,19 @@ func hostingInstancesFromEnv() (projects.Instances, error) {
 		return nil, nil
 	}
 	return projects.ParseInstances(os.Getenv("EVS_HOSTING_PROJECTS_INSTANCES"))
+}
+
+// Classify registered templates, never a caller-supplied URL or tenant header.
+func hostingOnlyRoute(template string) bool {
+	switch template {
+	case "/v1/sandbox/app-services/{service_id}/probe",
+		"/v1/sandbox/app-services/{service_id}/inspect",
+		"/v1/sandbox/app-services/{service_id}/connect",
+		"/v1/sandbox/instances/{sandbox_id}/app/releases/{release_id}/preview",
+		"/v1/sandbox/instances/{sandbox_id}/app/releases/{release_id}/icon":
+		return true
+	}
+	return strings.HasPrefix(template, "/v1/hosting/")
 }
 
 func registerHostingRoutes(register func(string, string, string, *http.Handler), projects, app *http.Handler) {

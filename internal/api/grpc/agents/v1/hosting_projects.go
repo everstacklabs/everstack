@@ -21,10 +21,6 @@ var hostingOrigins = httpcors.PolicyFromEnv()
 
 func (s *Server) HandleHostingProjects(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if status, msg := hostingOrigins.CookieWriteRejection(r, httpcors.WriteGuardOptions{RequireJSON: true}); status != 0 {
-		writeJSONError(w, status, msg)
-		return
-	}
 	tenant, ok := s.requireVerifiedTenantHTTP(w, r)
 	if !ok {
 		return
@@ -38,7 +34,16 @@ func (s *Server) HandleHostingProjects(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	var store *projects.Store
 	if host := s.sandboxApps; host != nil && (host.CanaryTenant == "" || host.CanaryTenant == tenant) {
-		store = host.Projects
+		store = host.Projects.For(tenant)
+	}
+	capabilities := r.Method == http.MethodGet && r.URL.Path == "/v1/hosting/capabilities"
+	if store == nil && !capabilities {
+		http.NotFound(w, r)
+		return
+	}
+	if status, msg := hostingOrigins.CookieWriteRejection(r, httpcors.WriteGuardOptions{RequireJSON: true}); status != 0 {
+		writeJSONError(w, status, msg)
+		return
 	}
 	if len(r.URL.Path) > 2048 || len(r.URL.RawQuery) > 1024 || (r.Method == http.MethodGet && r.ContentLength != 0) {
 		writeHostingError(w, projects.ErrInvalid)
@@ -46,23 +51,19 @@ func (s *Server) HandleHostingProjects(w http.ResponseWriter, r *http.Request) {
 	}
 	access := projects.Access(ctx, tenant)
 	vars := mux.Vars(r)
-	if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/capabilities") && vars["environment_slug"] == "" {
+	if capabilities {
 		if r.URL.RawQuery != "" {
 			writeHostingError(w, projects.ErrInvalid)
 			return
 		}
-		if !access.Read {
+		if !contextkeys.IsDashboardUser(ctx) {
 			writeJSONError(w, 403, "hosting access denied")
 			return
 		}
-		enabled := store != nil
-		writeHostingJSON(w, map[string]bool{"enabled": enabled, "can_write": enabled && access.Write,
+		enabled := store != nil && access.Read
+		writeHostingJSON(w, map[string]bool{"enabled": enabled, "hosting_redesign": enabled, "can_write": enabled && access.Write,
 			"can_place": enabled && access.Production, "can_change_production": enabled && access.Production,
 			"can_delete": enabled && access.Delete})
-		return
-	}
-	if store == nil {
-		writeHostingError(w, projects.ErrNotFound)
 		return
 	}
 	allowed := false

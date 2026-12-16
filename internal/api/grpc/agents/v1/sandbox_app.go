@@ -43,10 +43,11 @@ func (s *Server) HandleSandboxApp(w http.ResponseWriter, r *http.Request) {
 	if service != nil && service.CanaryTenant != "" && service.CanaryTenant != tenant {
 		service = nil
 	}
+	rollout := service != nil && service.Projects.EnabledFor(tenant)
 	release := mux.Vars(r)["release_id"]
 	if release != "" && r.Method == http.MethodGet && (strings.HasSuffix(r.URL.Path, "/preview") || strings.HasSuffix(r.URL.Path, "/icon")) {
 		var image []byte
-		if service != nil && service.Previews != nil && s.sandboxMgr.TenantActive(r.Context(), tenant) {
+		if rollout && service.Previews != nil && s.sandboxMgr.TenantActive(r.Context(), tenant) {
 			image = service.PreviewImage(r.Context(), tenant, inst.ID, release, strings.HasSuffix(r.URL.Path, "/icon"))
 		}
 		if len(image) == 0 {
@@ -63,21 +64,24 @@ func (s *Server) HandleSandboxApp(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if release == "" && r.Method == http.MethodGet && r.URL.Query().Get("capabilities") == "1" {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]bool{
+		capabilities := map[string]bool{
 			"enabled":             service != nil,
 			"variables":           service.CanManageVariables(r.Context(), tenant) && sandbox.SupportsGuestGitCheckout(inst.Backend),
 			"app_services":        service.CanManageVariables(r.Context(), tenant) && sandbox.SupportsGuestGitCheckout(inst.Backend) && service.Databases.Can(r.Context(), tenant, appservices.Use),
 			"managed_releases":    service != nil && inst.Backend != "docker",
-			"workers":             service.AcceptsWorkers() && sandbox.SupportsGuestGitCheckout(inst.Backend),
 			"private_repo_deploy": service != nil && inst.Backend != "docker" && gitplan.Allowed(r.Context()),
-		})
+		}
+		if rollout {
+			capabilities["workers"] = service.AcceptsWorkers(tenant) && sandbox.SupportsGuestGitCheckout(inst.Backend)
+		}
+		_ = json.NewEncoder(w).Encode(capabilities)
 		return
 	}
 	if service == nil {
 		writeJSONError(w, http.StatusServiceUnavailable, "sandbox app hosting is not enabled")
 		return
 	}
-	if service.Projects.For(tenant) != nil && r.Method != http.MethodGet {
+	if rollout && r.Method != http.MethodGet {
 		if status, _ := hostingOrigins.CookieWriteRejection(r, httpcors.WriteGuardOptions{RequireJSON: r.Method == http.MethodPost}); status != 0 {
 			r = r.WithContext(projects.DenyProductionWrite(r.Context()))
 		}
@@ -144,17 +148,19 @@ func (s *Server) HandleSandboxApp(w http.ResponseWriter, r *http.Request) {
 		// for a rollback or redeploy. A missing field or null is ambiguous.
 		var input struct {
 			apps.Request
-			Public      *bool `json:"public"`
-			KeepRunning *bool `json:"keep_running"`
+			Worker      json.RawMessage `json:"worker"`
+			Public      *bool           `json:"public"`
+			KeepRunning *bool           `json:"keep_running"`
 		}
 		// Up to 64 KiB of variables plus JSON escape sequences and settings.
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 448<<10))
 		dec.DisallowUnknownFields()
-		if dec.Decode(&input) != nil || dec.Decode(new(any)) != io.EOF {
+		if dec.Decode(&input) != nil || dec.Decode(new(any)) != io.EOF ||
+			(input.Worker != nil && (!rollout || json.Unmarshal(input.Worker, &input.Request.Worker) != nil)) {
 			writeJSONError(w, 400, "invalid app deployment")
 			return
 		}
-		if input.Worker && (input.Public == nil || (input.KeepRunning != nil && !*input.KeepRunning)) {
+		if input.Request.Worker && (input.Public == nil || (input.KeepRunning != nil && !*input.KeepRunning)) {
 			writeJSONError(w, 400, apps.ErrWorker.Error())
 			return
 		}

@@ -131,7 +131,7 @@ func hostingFixtureWithTokens(t *testing.T, tokens *deviceauth.TokenManager, pol
 	app := withRawDeviceTokenAuth(agents.RequireSandboxOwnership(http.HandlerFunc(agents.HandleSandboxApp)), tokens, policy, policy)
 	router := mux.NewRouter()
 	register := func(pattern, method, permission string, h *http.Handler) {
-		router.Handle(pattern, withRawPermission(policy, pattern, permission, *h)).Methods(method)
+		router.Handle(pattern, withRawInstancePermission(policy, pattern, permission, *h, store.Instances)).Methods(method)
 	}
 	registerHostingRoutes(register, &project, &app)
 	database := withRawDeviceTokenAuth(agents.RequireVerifiedTenant(http.HandlerFunc(agents.HandleAppServices)), tokens, policy, policy)

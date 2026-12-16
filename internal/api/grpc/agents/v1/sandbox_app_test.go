@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/pgscratch"
 	"github.com/everstacklabs/everstack/internal/sandbox"
@@ -221,6 +222,13 @@ func (testReleaseTransport) ReleaseTransportEnabled() bool { return true }
 
 func TestPGSandboxAppWorker(t *testing.T) {
 	db := sandboxAppDatabase(t)
+	for _, m := range []string{"hosting_projects_20261216010000", "hosting_overview_20261216081337"} {
+		sql, err := os.ReadFile("../../../../database/migrations/sql/postgres/" + m + "/up.sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		pgscratch.MustExec(t, db, string(sql))
+	}
 	pgscratch.MustExec(t, db, `INSERT INTO sandbox_instances(id,tenant_id,session_id,backend,image,status) VALUES('sb','one','session','firecracker-agent','test','running')`)
 	mgr := &sandbox.SandboxManager{}
 	mgr.SeedLiveInstancesForTest(map[string]*sandbox.Instance{"sb": {ID: "sb", Backend: "firecracker-agent", LifecycleState: sandbox.LifecycleRunning, Config: sandbox.InstanceConfig{TenantID: "one", SessionID: "session"}}})
@@ -241,6 +249,11 @@ func TestPGSandboxAppWorker(t *testing.T) {
 		return w.Body.String()
 	}
 	const worker = `{"worker":true,"public":false,"keep_running":true,"source":{"start":"node consumer.js"}}`
+	if strings.Contains(call("GET", "/app?capabilities=1", "", 200), `"workers"`) {
+		t.Fatal("workers advertised without the instance rollout")
+	}
+	call("POST", "/app", worker, 400)
+	svc.Projects = &projects.Store{Instances: projects.Instances{"one": {}}, DB: db}
 	if !strings.Contains(call("GET", "/app?capabilities=1", "", 200), `"workers":false`) {
 		t.Fatal("workers advertised without verified runner")
 	}

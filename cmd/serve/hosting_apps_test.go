@@ -105,6 +105,9 @@ func TestHostingExistingAppCompatibility(t *testing.T) {
 				t.Run(fmt.Sprintf("%s/%s/%s", mode, op.name, c.name), func(t *testing.T) {
 					body := h.prepare(t, op)
 					status := op.status
+					if op.name == "worker" && mode == "flag-off" {
+						status = 400
+					}
 					if c.name == "key" {
 						switch op.name {
 						case "variables", "redeploy":

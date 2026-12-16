@@ -166,7 +166,9 @@ func TestHostingDatabaseTunnel(t *testing.T) {
 	require.NoError(t, err)
 	dial(member, 503)
 	admission.projects = nil
-	dial(member, 101).CloseNow()
+	dial(member, 403)
+	h.apps.Projects = nil
+	dial(member, 404)
 }
 
 type inspectDriver struct {
@@ -221,7 +223,7 @@ func TestProductionDatabaseInspection(t *testing.T) {
 	require.NoError(t, err)
 	check(t, owner, 503)
 	h.apps.Projects = nil
-	check(t, member, 200)
+	check(t, member, 404)
 }
 
 func TestDatabaseShadowPolicyOutage(t *testing.T) {

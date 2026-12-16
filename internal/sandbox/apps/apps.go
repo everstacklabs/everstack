@@ -91,7 +91,7 @@ type Deployment struct {
 	Pending     string       `json:"pending_release,omitempty"`
 	Label       string       `json:"-"`
 	URL         string       `json:"url,omitempty"`
-	Worker      bool         `json:"worker"`
+	Worker      bool         `json:"worker,omitempty"`
 	Port        int          `json:"port,omitempty"`
 	HealthPath  string       `db:"health_path" json:"health_path,omitempty"`
 	KeepRunning bool         `db:"keep_running" json:"keep_running"`
@@ -134,7 +134,9 @@ func (s *Service) WorkersEnabled() bool {
 
 // AcceptsWorkers gates new worker releases only. Workers that already run
 // stay supervised, and can be stopped and cleaned up, after it is turned off.
-func (s *Service) AcceptsWorkers() bool { return s.WorkersEnabled() && s.Workers }
+func (s *Service) AcceptsWorkers(tenant string) bool {
+	return s.WorkersEnabled() && s.Workers && s.Projects.EnabledFor(tenant)
+}
 
 // Ingress and offline previews must agree about which guest is allowed
 // to serve a public address, including healthy replicas and running ports.
@@ -275,6 +277,9 @@ func (s *Service) Deploy(ctx context.Context, tenant, id string, req Request) (D
 		return Deployment{}, err
 	}
 	if req.Worker {
+		if !s.Projects.EnabledFor(tenant) {
+			return Deployment{}, ErrInvalid
+		}
 		repeat := req.Redeploy != "" || req.Rollback != ""
 		if req.Public || req.Port != 0 || req.HealthPath != "" || req.Domain != nil ||
 			(!repeat && (req.Source == nil || !req.KeepRunning)) ||
@@ -303,7 +308,7 @@ func (s *Service) Deploy(ctx context.Context, tenant, id string, req Request) (D
 		return Deployment{}, ErrInvalid
 	}
 	if req.Worker {
-		if !s.AcceptsWorkers() {
+		if !s.AcceptsWorkers(tenant) {
 			return Deployment{}, ErrWorkerRunner
 		}
 	} else {
