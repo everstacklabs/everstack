@@ -136,7 +136,6 @@ html[data-theme="light"] :is(.hosting-top, .hosting-frame) {
     flex-direction: row;
     width: 100%;
     height: auto;
-    gap: 2px;
     padding: 0 6px 6px;
     overflow-x: auto;
     overflow-y: hidden;
