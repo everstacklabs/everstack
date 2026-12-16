@@ -159,7 +159,7 @@ func (s *Server) HandleSandboxApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
-	case errors.Is(err, projects.ErrForbidden), errors.Is(err, projects.ErrBusy), errors.Is(err, projects.ErrInvalid):
+	case errors.Is(err, projects.ErrVolume), errors.Is(err, projects.ErrForbidden), errors.Is(err, projects.ErrBusy), errors.Is(err, projects.ErrInvalid):
 		writeHostingError(w, err)
 	case errors.Is(err, apps.ErrLinkCapacity):
 		writeJSONError(w, http.StatusTooManyRequests, apps.ErrLinkCapacity.Error())

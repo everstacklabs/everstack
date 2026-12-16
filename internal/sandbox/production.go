@@ -12,7 +12,7 @@ import (
 // the manager's normal lifecycle methods, never an "anonymous is trusted" rule.
 type ProductionPolicy interface {
 	CheckMachines(context.Context, string, []string, bool) error
-	CheckVolumeMounts(context.Context, *sql.Tx, string, []string) error
+	CheckVolumeMounts(context.Context, *sql.Tx, string, string, []string) error
 	CheckSession(context.Context, string, string, []string, bool) error
 	CheckWorkload(context.Context, string, []string, []string, string) error
 }

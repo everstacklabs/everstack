@@ -324,7 +324,7 @@ func (s *Service) Deploy(ctx context.Context, tenant, id string, req Request) (D
 	}
 	// A DELETE during the first running-port probe must invalidate that probe.
 	if d.Label == "" {
-		err = s.writeOrigin(ctx, tenant, id, func(db sqlx.ExtContext) error {
+		err = s.writeOrigin(ctx, tenant, id, &projects.Publish{Port: d.Port}, func(db sqlx.ExtContext) error {
 			return reserveOrigin(ctx, db, tenant, id, incarnation, run, &d)
 		})
 		if err != nil {

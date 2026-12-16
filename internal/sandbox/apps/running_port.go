@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/everstacklabs/everstack/internal/hosting/projects"
 )
 
 func (s *Service) publishRunningPort(ctx context.Context, tenant, id, incarnation, run string, d Deployment, createdBy string) (Deployment, error) {
@@ -25,7 +27,7 @@ func (s *Service) publishRunningPort(ctx context.Context, tenant, id, incarnatio
 		return Deployment{}, err
 	}
 	release := uuid.NewString()
-	tx, err := s.beginWrite(ctx, tenant, id, nil, false)
+	tx, err := s.beginWrite(ctx, tenant, id, &projects.Publish{Port: d.Port}, false)
 	if err != nil {
 		return Deployment{}, err
 	}

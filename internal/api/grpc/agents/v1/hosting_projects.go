@@ -173,11 +173,6 @@ func writeHostingJSON(w http.ResponseWriter, value any) {
 }
 
 func writeHostingError(w http.ResponseWriter, err error) {
-	var shared *projects.SharedVolumeError
-	if errors.As(err, &shared) {
-		writeJSONError(w, http.StatusConflict, shared.Error())
-		return
-	}
 	var review *projects.AutomationConflict
 	if errors.As(err, &review) {
 		w.Header().Set("Content-Type", "application/json")
@@ -190,7 +185,7 @@ func writeHostingError(w http.ResponseWriter, err error) {
 		public error
 	}{
 		{400, projects.ErrInvalid}, {403, projects.ErrForbidden}, {404, projects.ErrNotFound},
-		{409, projects.ErrChanged}, {409, projects.ErrConflict}, {409, projects.ErrBusy}, {409, projects.ErrTailnet}, {409, projects.ErrLimit}, {409, projects.ErrAutomationLimit},
+		{409, projects.ErrVolume}, {409, projects.ErrChanged}, {409, projects.ErrConflict}, {409, projects.ErrBusy}, {409, projects.ErrTailnet}, {409, projects.ErrLimit}, {409, projects.ErrAutomationLimit},
 	} {
 		if errors.Is(err, e.public) {
 			writeJSONError(w, e.status, e.public.Error())

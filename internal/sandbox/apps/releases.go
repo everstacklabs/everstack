@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/github"
+	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
@@ -156,7 +157,7 @@ func (s *Service) validateSource(ctx context.Context, tenant string, d Deploymen
 func (s *Service) queue(ctx context.Context, tenant, id, inc, run string, d Deployment, req Request) (Deployment, error) {
 	source := *req.Source
 	cfg := spec{Source: source, Worker: d.Worker, Port: d.Port, Health: d.HealthPath, Machines: []machine{{id, inc}}}
-	tx, err := s.beginWrite(ctx, tenant, id, source.Pool, false)
+	tx, err := s.beginWrite(ctx, tenant, id, &projects.Publish{Pool: source.Pool, Port: d.Port}, false)
 	if err != nil {
 		return Deployment{}, err
 	}

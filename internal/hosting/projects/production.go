@@ -50,12 +50,23 @@ const productionMachines = productionPools + `
  JOIN sandbox_instances s ON s.id=peer.id AND s.workspace_incarnation=peer.incarnation
  WHERE COALESCE(NULLIF(s.instance_id,''),s.tenant_id)=$1 AND s.id=ANY($2::text[]) LIMIT 9`
 
+// Publish describes a deployment, including a worker with no public port.
+// Configuration edits do not add machines or expose a new listener.
+type Publish struct {
+	Pool []string
+	Port int
+}
+
 // CheckWrite can reject a request before expensive work, but the check with
 // the write transaction is authoritative. Take locks in a separate statement:
 // a SELECT that waited for placement still has its pre-lock snapshot.
-func (s *Store) CheckWrite(ctx context.Context, tx *sqlx.Tx, tenant, id string, pool []string, unpublish bool) error {
+func (s *Store) CheckWrite(ctx context.Context, tx *sqlx.Tx, tenant, id string, publish *Publish, unpublish bool) error {
 	if s == nil {
 		return nil
+	}
+	var pool []string
+	if publish != nil {
+		pool = publish.Pool
 	}
 	if !validID(tenant) || !validID(id) || len(pool) > 7 {
 		return ErrInvalid
@@ -65,7 +76,8 @@ func (s *Store) CheckWrite(ctx context.Context, tx *sqlx.Tx, tenant, id string, 
 			return ErrInvalid
 		}
 	}
-	ids := pq.Array(append([]string{id}, pool...))
+	machines := append([]string{id}, pool...)
+	ids := pq.Array(machines)
 	var db sqlx.QueryerContext = s.DB
 	if tx != nil {
 		if _, err := tx.ExecContext(ctx, lockDeployment, tenant); err != nil {
@@ -105,6 +117,9 @@ func (s *Store) CheckWrite(ctx context.Context, tx *sqlx.Tx, tenant, id string, 
 		if row.Environment != origin {
 			return ErrBusy
 		}
+	}
+	if publish != nil && tx != nil {
+		return checkProductionVolumes(ctx, tx, tenant, machines)
 	}
 	return nil
 }
