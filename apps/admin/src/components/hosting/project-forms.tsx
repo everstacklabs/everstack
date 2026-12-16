@@ -28,7 +28,8 @@ export function ReviewList({ review, changed, removal }: { review: Review; chang
       {removal && !!review.automations.length && <p>{removal === 'app'
         ? 'After removal, members can open a shell on this app. It can still reach these production databases.'
         : 'After deletion, members can open a shell on these apps. The apps can still reach these production databases.'}</p>}
-      {!!review.automations.length && <ul className="project-scroll">
+      {!!review.automations.length && <ul className="project-scroll" tabIndex={0}
+        aria-label={removal ? 'Production databases' : 'Jobs, webhooks and linked apps'}>
         {review.automations.map((item) => (
           <li key={item.kind + '/' + item.id} className="grid gap-1 p-2.5">
             <span className="text-xs text-brand-main-300">

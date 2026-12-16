@@ -10,6 +10,7 @@ import { useHostingCapabilities } from '@/hooks/sites/use-sites'
 import { replayMask } from '@/lib/replay-privacy'
 import type { ProjectCapabilities } from '@/server/hosting-policy'
 import { ProjectError, type Environment, type Resource } from '@/server/hosting-projects'
+import { BrandMark } from './brand-mark'
 import { DetailMessage } from './detail-parts'
 import { HostingMap } from './hosting-map'
 import { HostingSkeleton } from './hosting-skeleton'
@@ -28,13 +29,19 @@ const { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger, DropdownMenuItem
 function AddOptions({ select }: { select: (kind: Resource['kind']) => void }) {
   const inventory = useUnplaced()
   const marks = useMachineMarks(true)
+  // The inventory only suggests apps with a GitHub source.
+  const fromGitHub = new Set(inventory.data?.suggestions.flatMap((group) => group.sandbox_ids))
   return (Object.keys(kinds) as Resource['kind'][]).map((kind) => {
-    const machines = inventory.data?.resources.filter((item) => item.kind === kind).map((item) => marks?.get(item.id))
-    const first = machines?.[0]
-    const same = machines?.every((item) => kind === 'sandbox' ? item?.ubuntu === first?.ubuntu : item?.framework === first?.framework)
+    const choices = inventory.data?.resources.filter((item) => item.kind === kind) ?? []
+    const gitHub = kind === 'app' && choices.length > 0 && choices.every((item) => fromGitHub.has(item.id))
+    const machines = choices.map((item) => marks?.get(item.id))
+    const first = machines[0]
+    const same = machines.every((item) => kind === 'sandbox' ? item?.ubuntu === first?.ubuntu : item?.framework === first?.framework)
     return (
       <DropdownMenuItem key={kind} onSelect={() => select(kind)}>
-        <ResourceMark kind={kind} mark={same ? first : undefined} className="size-[18px]" />{kinds[kind]}
+        {gitHub ? <BrandMark name="github" size={18} /> :
+          <ResourceMark kind={kind} mark={same ? first : undefined} className="size-[18px]" />}
+        {kinds[kind]}
       </DropdownMenuItem>
     )
   })

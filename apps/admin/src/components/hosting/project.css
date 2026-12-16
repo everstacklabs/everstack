@@ -54,7 +54,7 @@
 }
 
 .project-field option { background: var(--es-raised-bg); }
-.project-form :is(input, select, button):focus-visible { outline: 2px solid var(--es-focus); outline-offset: 2px; }
+.project-form :is(input, select, button, .project-scroll):focus-visible { outline: 2px solid var(--es-focus); outline-offset: 2px; }
 .project-form input[type="checkbox"] { accent-color: var(--color-brand-main-200); }
 .project-form .hosting-control:disabled { color: var(--color-brand-main-400); cursor: default; }
 .project-cancel { padding: 4px 8px; border-radius: 6px; color: var(--color-brand-main-300); }
