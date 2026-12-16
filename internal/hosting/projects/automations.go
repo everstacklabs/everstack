@@ -17,19 +17,23 @@ import (
 type Automation struct {
 	ID        string `json:"id"`
 	Kind      string `json:"kind"`
-	SandboxID string `json:"sandbox_id"`
+	SandboxID string `json:"sandbox_id,omitempty"`
 	Name      string `json:"name"`
 	Schedule  string `json:"schedule,omitempty"`
 	Event     string `json:"event,omitempty"`
-	Command   string `json:"command"`
+	Command   string `json:"command,omitempty"`
 }
 
 type AutomationConflict struct {
 	Automations []Automation
 	Fingerprint string
+	database    bool
 }
 
-func (*AutomationConflict) Error() string {
+func (c *AutomationConflict) Error() string {
+	if c.database {
+		return "Review and confirm the linked apps before placing this database in production."
+	}
 	return "Review and confirm the scheduled jobs and webhooks before placing this machine in production."
 }
 
@@ -40,7 +44,7 @@ func safeHostingText(text string) string {
 	return connectionURL.ReplaceAllString(loghistory.RedactString(text), loghistory.Redacted)
 }
 
-var ErrAutomationLimit = errors.New("Reduce the number or size of scheduled jobs and webhooks before placing this machine in production.")
+var ErrAutomationLimit = errors.New("Reduce the number or size of scheduled jobs, webhooks or linked apps before placing this resource in production.")
 
 // Lock the enabled definitions in this placement transaction. Never select
 // signing keys, callback paths, saved environment variables or run history.
@@ -69,16 +73,21 @@ UNION ALL SELECT 'webhook',id,sandbox_id,name,'','incoming_webhook',command,dige
 ORDER BY kind,id LIMIT 201`
 
 func confirmAutomations(ctx context.Context, tx *sqlx.Tx, tenant, project, inc string, pool []string, in Placement) error {
-	rows, err := tx.QueryContext(ctx, automationSQL, tenant, pq.Array(pool), project, in.SandboxID, inc)
+	query := automationSQL
+	args := []any{tenant, pq.Array(pool), project, in.SandboxID, inc}
+	if in.ServiceID != "" {
+		query = linkedAppsSQL
+		args = []any{tenant, in.ServiceID, project}
+	}
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 
-	review := &AutomationConflict{Automations: make([]Automation, 0)}
+	review := &AutomationConflict{Automations: make([]Automation, 0), database: in.ServiceID != ""}
 	hash := sha256.New()
 	encoder := json.NewEncoder(hash)
-	if err = encoder.Encode([]string{tenant, project, in.SandboxID, inc}); err != nil {
+	if err = encoder.Encode([]string{tenant, project, in.SandboxID, inc, in.ServiceID}); err != nil {
 		return err
 	}
 	var size int

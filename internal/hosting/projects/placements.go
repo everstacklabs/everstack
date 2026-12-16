@@ -72,7 +72,7 @@ func lockResource(ctx context.Context, tx *sqlx.Tx, tenant string, in Placement)
 }
 
 func (in Placement) valid() bool {
-	if in.AutomationFingerprint != "" && (len(in.AutomationFingerprint) != 64 || in.SandboxID == "") {
+	if in.AutomationFingerprint != "" && len(in.AutomationFingerprint) != 64 {
 		return false
 	}
 	if (in.SandboxID == "") == (in.ServiceID == "") || !validID(in.SandboxID+in.ServiceID) {
@@ -133,17 +133,18 @@ func (s *Store) Place(ctx context.Context, tenant, project, environment string, 
 		if err != nil {
 			return err
 		}
+		var pool []string
 		if in.SandboxID != "" {
-			pool, err := placementPool(ctx, tx, tenant, in.SandboxID, inc)
+			pool, err = placementPool(ctx, tx, tenant, in.SandboxID, inc)
 			if err != nil {
 				return err
 			}
 			if err := checkSharedVolumes(ctx, tx, tenant, pool); err != nil {
 				return err
 			}
-			if err := confirmAutomations(ctx, tx, tenant, project, inc, pool, in); err != nil {
-				return err
-			}
+		}
+		if err := confirmAutomations(ctx, tx, tenant, project, inc, pool, in); err != nil {
+			return err
 		}
 		id, saved, err := placementComponent(ctx, tx, tenant, project, in, kind)
 		if err != nil {

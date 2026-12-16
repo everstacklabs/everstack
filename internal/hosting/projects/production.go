@@ -16,7 +16,7 @@ const lockDeployment = `SELECT pg_advisory_xact_lock_shared(hashtextextended('ho
 // Pool membership is bidirectional. A machine that was placed before the
 // operator disabled projects may have joined an unplaced app in the interim.
 // Only current incarnations count. Membership survives loss of serving state.
-const productionMachines = `WITH production AS (
+const productionPools = `WITH production AS (
  SELECT h.sandbox_id,h.incarnation,h.environment_id
  FROM hosting_placements h
  JOIN hosting_environments e ON e.tenant_id=h.tenant_id AND e.project_id=h.project_id
@@ -39,7 +39,9 @@ const productionMachines = `WITH production AS (
      WHERE machine->>'ID'<>a.sandbox_id
  ) m
  WHERE a.tenant_id=$1
-)
+)`
+
+const productionMachines = productionPools + `
  SELECT p.sandbox_id AS id,p.environment_id FROM production p WHERE p.sandbox_id=ANY($2::text[])
  UNION
  SELECT s.id,p.environment_id FROM production p
