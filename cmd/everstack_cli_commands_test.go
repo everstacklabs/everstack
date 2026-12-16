@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"strings"
 	"testing"
@@ -142,5 +143,21 @@ func TestUnknownSubcommandSuggestsNearMatch(t *testing.T) {
 	err := root.Execute()
 	if err == nil || !strings.Contains(err.Error(), "Did you mean this?\n\tdeploy") {
 		t.Fatalf("expected a deploy suggestion, got: %v", err)
+	}
+}
+
+func TestLocalCommandJSON(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("EVS_VERSION", "dev-test")
+	for _, args := range []string{"version", "version --verbose", "config use-context test", "config set workspace example", "config get workspace", "config current-context", "config list", "api describe AgentsService/ListAgents"} {
+		t.Run(args, func(t *testing.T) {
+			root := New(io.Discard, strings.NewReader(""), nil, nil)
+			var out bytes.Buffer
+			root.SetOut(&out)
+			root.SetArgs(append(strings.Fields(args), "--no-update-check", "-o", "json"))
+			if err := root.Execute(); err != nil || !json.Valid(out.Bytes()) {
+				t.Fatalf("output %q, error %v", out.String(), err)
+			}
+		})
 	}
 }
