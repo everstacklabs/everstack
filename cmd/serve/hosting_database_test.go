@@ -1,0 +1,133 @@
+package serve
+
+import (
+	"bufio"
+	"context"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
+	"github.com/everstacklabs/everstack/internal/hosting/projects"
+	"github.com/everstacklabs/everstack/internal/sandbox/appservices"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+)
+
+type tunnelDriver struct{ appservices.Driver }
+
+func (tunnelDriver) Dial(context.Context, appservices.Resource) (net.Conn, error) {
+	client, server := net.Pipe()
+	go func() {
+		defer server.Close()
+		r := bufio.NewReader(server)
+		for range 7 { // AUTH, username and password as a RESP array.
+			if _, err := r.ReadString('\n'); err != nil {
+				return
+			}
+		}
+		if _, err := io.WriteString(server, "+OK\r\n"); err != nil {
+			return
+		}
+		cmd, err := r.ReadString('\n')
+		if err != nil {
+			return
+		}
+		count, reply := 2, "+PONG\r\n"
+		if cmd == "*4\r\n" {
+			count, reply = 8, "*2\r\n$1\r\n0\r\n*0\r\n"
+		}
+		for range count {
+			if _, err := r.ReadString('\n'); err != nil {
+				return
+			}
+		}
+		_, _ = io.WriteString(server, reply)
+	}()
+	return client, nil
+}
+
+func TestHostingDatabaseTunnel(t *testing.T) {
+	policy, org, tokens := hostingPolicy(t)
+	h := hostingFixtureWithTokens(t, tokens, policy)
+	m := h.apps.Databases
+	m.Driver = tunnelDriver{}
+	admission := &serviceAdmission{db: policy, projects: h.store}
+	m.CheckLogin = admission.checkLogin
+	info, err := m.Create(hostingCallers[0].context(t.Context(), "one"), "one", "cache", "redis")
+	require.NoError(t, err)
+	_, err = m.DB.Exec("UPDATE sandbox_app_services SET status='ready',volume_uid='mock' WHERE tenant_id='one' AND id=$1", info.ID)
+	require.NoError(t, err)
+	server := httptest.NewServer(h)
+	defer server.Close()
+	path := "/v1/sandbox/app-services/" + info.ID
+	login := func(role string) string {
+		user := uuid.NewString()
+		_, err := policy.Exec("INSERT INTO everstack.organization_members VALUES($1,$2,$3)", user, org, role)
+		require.NoError(t, err)
+		token, err := tokens.Issue(deviceauth.Identity{UserID: user, OrganizationID: org, InstanceID: "one", ClientID: "evs-cli"})
+		require.NoError(t, err)
+		return "Bearer " + token
+	}
+	dial := func(auth string, status int) *websocket.Conn {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+		defer cancel()
+		ws, res, err := websocket.Dial(ctx, server.URL+path+"/connect", &websocket.DialOptions{
+			HTTPHeader: http.Header{"Authorization": []string{auth}}, Subprotocols: []string{"evs.database.v1.redis"},
+		})
+		require.NotNil(t, res)
+		require.Equal(t, status, res.StatusCode)
+		if status != 101 {
+			require.Error(t, err)
+			return nil
+		}
+		require.NoError(t, err)
+		t.Cleanup(func() { ws.CloseNow() })
+		_, greeting, err := ws.Read(ctx)
+		require.NoError(t, err)
+		require.Equal(t, "+OK\r\n", string(greeting))
+		return ws
+	}
+	member := login("member")
+	ws := dial(member, 101)
+	p := h.create(t, "one")
+	_, err = h.store.Place(t.Context(), "one", p.ID, p.ProductionID, projects.Placement{Revision: 1, Name: "Cache", Slug: "cache", ServiceID: info.ID})
+	require.NoError(t, err)
+	// A browser or API key cannot substitute for a device login, even
+	// if the browser's own role could otherwise change production.
+	for _, caller := range hostingCallers {
+		if caller.name == "cli-admin" || caller.name == "cli-member" {
+			continue
+		}
+		h.call(t, caller.context(t.Context(), "one"), "GET", path+"/connect", "", 403,
+			"Authorization", "Bearer test", "Upgrade", "websocket", "Sec-WebSocket-Protocol", "evs.database.v1.redis")
+	}
+	var foreign string
+	require.NoError(t, h.store.DB.Get(&foreign, `SELECT id FROM sandbox_app_services WHERE tenant_id='two'`))
+	absent := func(id string) string {
+		return h.call(t, t.Context(), "GET", "/v1/sandbox/app-services/"+id+"/connect", "", 404,
+			"Authorization", member, "Upgrade", "websocket", "Sec-WebSocket-Protocol", "evs.database.v1.postgres")
+	}
+	require.Equal(t, absent(uuid.NewString()), absent(foreign))
+	dial(member, 403)
+	dial(login("viewer"), 403)
+	dial(login("owner"), 101).CloseNow()
+	dial(login("admin"), 101).CloseNow()
+	h.call(t, t.Context(), "POST", path+"/inspect", `{"action":"keys"}`, 200, "Authorization", member)
+	// A tunnel established before placement must lose access on refresh.
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	_, _, err = ws.Read(ctx)
+	require.Error(t, err)
+	require.NoError(t, ctx.Err())
+	_, err = m.DB.Exec("ALTER TABLE hosting_placements RENAME TO unavailable_placements")
+	require.NoError(t, err)
+	dial(member, 503)
+	admission.projects = nil
+	dial(member, 101).CloseNow()
+}

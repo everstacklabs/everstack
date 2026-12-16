@@ -21,6 +21,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/api/surfaceauth"
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
 	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
+	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -634,6 +635,24 @@ func (s *CLIServer) StopSandbox(ctx context.Context, req *connect.Request[clipb.
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("sandbox not found"))
 	}
 
+	if s.sandboxMgr.ProductionEnabled() {
+		accessCtx := ctx
+		// An explicit CLI credential is a second principal. A key or an
+		// unverified device login cannot borrow an outer dashboard decision.
+		if req.Header().Get("Authorization") != "" || common.GetHeader(req.Header().Get, common.EverstackApiKey, common.LegacyMFApiKey, common.LegacyEverstackApiKey) != "" {
+			accessCtx = projects.WithLoginDecision(ctx, akCtx.Decision)
+		}
+		instance := inst.InstanceID
+		if instance == "" {
+			instance = inst.Config.TenantID
+		}
+		if err := s.sandboxMgr.CheckMachineWrite(accessCtx, instance, inst.ID, ""); err != nil {
+			if errors.Is(err, sandbox.ErrProductionForbidden) {
+				return nil, connect.NewError(connect.CodePermissionDenied, err)
+			}
+			return nil, connect.NewError(connect.CodeUnavailable, err)
+		}
+	}
 	if err := s.sandboxMgr.StopSandbox(ctx, req.Msg.SandboxId); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to stop sandbox: %w", err))
 	}

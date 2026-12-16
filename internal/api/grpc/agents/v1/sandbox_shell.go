@@ -99,7 +99,7 @@ func (s *Server) HandleSandboxShell(w http.ResponseWriter, r *http.Request) {
 
 	// Authenticate: same-origin (admin UI) or SSH key signature (CLI)
 	if err := s.authenticateShellRequest(r, inst.ID, inst.Config.TenantID); err != nil {
-		writeShellAuthenticationRequired(w)
+		writeShellAuthError(w, err)
 		return
 	}
 
@@ -147,7 +147,7 @@ func (s *Server) HandleSandboxShellByIDOrName(w http.ResponseWriter, r *http.Req
 
 	// Authenticate: same-origin (admin UI) or SSH key signature (CLI)
 	if err := s.authenticateShellRequest(r, inst.ID, inst.Config.TenantID); err != nil {
-		writeShellAuthenticationRequired(w)
+		writeShellAuthError(w, err)
 		return
 	}
 
@@ -160,10 +160,18 @@ func (s *Server) HandleSandboxShellByIDOrName(w http.ResponseWriter, r *http.Req
 	s.openShellWebSocket(w, r, sessionID, inst.ID)
 }
 
+func (s *Server) checkedShellTarget(inst *sandbox.Instance, ok bool) (*sandbox.Instance, bool) {
+	if ok && s.productionProjects() != nil && (!s.sandboxSessionMatchesTenant(inst) ||
+		!(sandbox.TenantInstanceScope{TenantID: inst.Config.TenantID}).MatchesInstance(inst)) {
+		return nil, false
+	}
+	return inst, ok
+}
+
 func (s *Server) lookupShellInstanceBySession(ctx context.Context, sessionID, tenantID string, scoped bool) (*sandbox.Instance, bool) {
 	if inst, ok := s.sandboxMgr.GetInstance(sessionID); ok && inst != nil {
 		if !scoped || inst.Config.TenantID == tenantID {
-			return inst, true
+			return s.checkedShellTarget(inst, true)
 		}
 		return nil, false
 	}
@@ -173,27 +181,27 @@ func (s *Server) lookupShellInstanceBySession(ctx context.Context, sessionID, te
 	if err != nil || inst == nil || (scoped && inst.Config.TenantID != tenantID) {
 		return nil, false
 	}
-	return inst, true
+	return s.checkedShellTarget(inst, true)
 }
 
 func (s *Server) lookupShellInstanceByIDOrName(ctx context.Context, identifier, tenantID string, scoped bool) (*sandbox.Instance, bool) {
 	if scoped {
 		scope := sandbox.TenantInstanceScope{TenantID: tenantID}
 		if inst, ok := s.sandboxMgr.GetBySandboxIDOrNameInScope(identifier, scope); ok && inst != nil {
-			return inst, true
+			return s.checkedShellTarget(inst, true)
 		}
 		dbCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
 		inst, err := s.sandboxMgr.LookupInstanceByIDFromDBInScope(dbCtx, identifier, scope)
-		return inst, err == nil && inst != nil
+		return s.checkedShellTarget(inst, err == nil && inst != nil)
 	}
 	if inst, ok := s.sandboxMgr.GetBySandboxIDOrName(identifier); ok && inst != nil {
-		return inst, true
+		return s.checkedShellTarget(inst, true)
 	}
 	dbCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	inst, err := s.sandboxMgr.LookupInstanceByIDFromDB(dbCtx, identifier)
-	return inst, err == nil && inst != nil
+	return s.checkedShellTarget(inst, err == nil && inst != nil)
 }
 
 // openShellWebSocket upgrades the connection to a WebSocket and bridges it to

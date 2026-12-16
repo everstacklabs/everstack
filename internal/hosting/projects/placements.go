@@ -1,0 +1,165 @@
+package projects
+
+import (
+	"context"
+
+	"github.com/google/uuid"
+	"github.com/jmoiron/sqlx"
+)
+
+type Placement struct {
+	Revision    int64  `json:"revision"`
+	ComponentID string `json:"component_id,omitempty"`
+	Slug        string `json:"slug,omitempty"`
+	Name        string `json:"name,omitempty"`
+	SandboxID   string `json:"sandbox_id,omitempty"`
+	ServiceID   string `json:"service_id,omitempty"`
+}
+
+type Placed struct {
+	ComponentID string `json:"component_id"`
+	Kind        string `json:"kind"`
+	Revision    int64  `json:"revision"`
+}
+
+const ownedMachine = `COALESCE(NULLIF(s.instance_id,''),s.tenant_id)=$1
+ AND s.workspace_incarnation<>'' AND s.destroyed_at IS NULL
+ AND s.desired_state<>'terminated' AND s.lifecycle_state NOT IN ('terminated','terminating')`
+
+const originApp = `a.tenant_id=$1 AND a.sandbox_id=s.id AND a.incarnation=s.workspace_incarnation`
+
+const machineKind = `CASE WHEN a.label LIKE 'worker-%' THEN 'worker'
+ WHEN a.label IS NOT NULL THEN 'app' ELSE 'sandbox' END`
+
+// A replica is part of the origin's component, including while it is on
+// standby. During a build the pool exists only in the pending release spec.
+const replica = `EXISTS (
+ SELECT 1 FROM sandbox_app_targets t
+ JOIN sandbox_apps x ON x.tenant_id=$1 AND x.active_release=t.release_id
+ JOIN sandbox_instances o ON o.id=x.sandbox_id AND o.workspace_incarnation=x.incarnation
+ WHERE t.sandbox_id=s.id AND t.incarnation=s.workspace_incarnation AND t.position>0
+ AND COALESCE(NULLIF(o.instance_id,''),o.tenant_id)=$1
+) OR EXISTS (
+ SELECT 1 FROM sandbox_apps x
+ JOIN sandbox_instances o ON o.id=x.sandbox_id AND o.workspace_incarnation=x.incarnation
+ JOIN sandbox_app_releases r ON r.app_label=x.label AND r.id=x.pending_release
+ WHERE x.tenant_id=$1 AND COALESCE(NULLIF(o.instance_id,''),o.tenant_id)=$1 AND x.sandbox_id<>s.id
+ AND r.spec->'Machines' @> jsonb_build_array(jsonb_build_object('ID',s.id,'Incarnation',s.workspace_incarnation))
+)`
+
+func lockResource(ctx context.Context, tx *sqlx.Tx, tenant string, in Placement) (kind, incarnation string, err error) {
+	if in.ServiceID != "" {
+		err = tx.GetContext(ctx, &kind, `SELECT kind FROM sandbox_app_services
+ WHERE tenant_id=$1 AND id=$2 AND purge_after IS NULL FOR SHARE`, tenant, in.ServiceID)
+		return
+	}
+	err = tx.GetContext(ctx, &incarnation, `SELECT s.workspace_incarnation FROM sandbox_instances s
+ WHERE s.id=$2 AND `+ownedMachine+` FOR UPDATE`, tenant, in.SandboxID)
+	if err != nil {
+		return
+	}
+	// A deploy can have committed while the lock was being acquired. Use a
+	// fresh statement snapshot before accepting the placement.
+	var busy bool
+	err = tx.QueryRowContext(ctx, `SELECT `+machineKind+`, (a.pending_release IS NOT NULL OR `+replica+`)
+ FROM sandbox_instances s LEFT JOIN sandbox_apps a ON `+originApp+`
+ WHERE s.id=$2 AND s.workspace_incarnation=$3 AND `+ownedMachine, tenant, in.SandboxID, incarnation).Scan(&kind, &busy)
+	if err == nil && busy {
+		err = ErrBusy
+	}
+	return
+}
+
+func (in Placement) valid() bool {
+	if (in.SandboxID == "") == (in.ServiceID == "") || !validID(in.SandboxID+in.ServiceID) {
+		return false
+	}
+	if in.ComponentID == "" {
+		return validSlug.MatchString(in.Slug) && validName(in.Name)
+	}
+	return validID(in.ComponentID) && (in.Slug == "" || validSlug.MatchString(in.Slug)) &&
+		(in.Name == "" || validName(in.Name))
+}
+
+func machineComponent(kind string) bool {
+	return kind == "app" || kind == "worker" || kind == "sandbox"
+}
+
+// The FK uses the component's saved kind. Its current machine may have
+// acquired or lost an app since the component was captured.
+func placementComponent(ctx context.Context, tx *sqlx.Tx, tenant, project string, in Placement, kind string) (string, string, error) {
+	if in.ComponentID != "" {
+		var saved, slug, name string
+		err := tx.QueryRowContext(ctx, `SELECT kind,slug,name FROM hosting_components
+ WHERE tenant_id=$1 AND project_id=$2 AND id=$3 FOR UPDATE`, tenant, project, in.ComponentID).Scan(&saved, &slug, &name)
+		if err != nil {
+			return "", "", err
+		}
+		if saved != kind && !(machineComponent(saved) && machineComponent(kind)) {
+			return "", "", ErrInvalid
+		}
+		if (in.Slug != "" && in.Slug != slug) || (in.Name != "" && in.Name != name) {
+			return "", "", ErrConflict
+		}
+		return in.ComponentID, saved, nil
+	}
+	var count int
+	if err := tx.GetContext(ctx, &count, `SELECT count(*) FROM hosting_components WHERE tenant_id=$1 AND project_id=$2`, tenant, project); err != nil {
+		return "", "", err
+	}
+	if count >= componentLimit {
+		return "", "", ErrLimit
+	}
+	id := uuid.NewString()
+	_, err := tx.ExecContext(ctx, `INSERT INTO hosting_components(tenant_id,project_id,id,kind,slug,name)
+ VALUES($1,$2,$3,$4,$5,$6)`, tenant, project, id, kind, in.Slug, in.Name)
+	return id, kind, err
+}
+
+func (s *Store) Place(ctx context.Context, tenant, project, environment string, in Placement) (Placed, error) {
+	if !validID(environment) || !in.valid() {
+		return Placed{}, ErrInvalid
+	}
+	var out Placed
+	p, err := s.edit(ctx, tenant, project, in.Revision, func(tx *sqlx.Tx, p *Project) error {
+		if p.ProductionID != environment {
+			return ErrNotFound
+		}
+		kind, inc, err := lockResource(ctx, tx, tenant, in)
+		if err != nil {
+			return err
+		}
+		id, saved, err := placementComponent(ctx, tx, tenant, project, in, kind)
+		if err != nil {
+			return err
+		}
+		out.ComponentID, out.Kind = id, kind
+		// The environment/component primary key rejects an occupied slot.
+		_, err = tx.ExecContext(ctx, `INSERT INTO hosting_placements(tenant_id,project_id,environment_id,component_id,kind,sandbox_id,incarnation,service_id)
+ VALUES($1,$2,$3,$4,$5,NULLIF($6,''),NULLIF($7,''),NULLIF($8,''))`, tenant, project, environment, id, saved, in.SandboxID, inc, in.ServiceID)
+		return err
+	})
+	if err != nil {
+		return Placed{}, err
+	}
+	out.Revision = p.Revision
+	return out, nil
+}
+
+// Remove drops the grouping, including an orphaned or replaced component.
+// Never follow the old sandbox ID to the replacement machine.
+func (s *Store) Remove(ctx context.Context, tenant, project, environment, component string, revision int64) (Project, error) {
+	if !validID(environment) || !validID(component) {
+		return Project{}, ErrInvalid
+	}
+	return s.edit(ctx, tenant, project, revision, func(tx *sqlx.Tx, p *Project) error {
+		if environment != p.ProductionID {
+			return ErrNotFound
+		}
+		var removed string
+		return tx.GetContext(ctx, &removed, `DELETE FROM hosting_components c
+ WHERE c.tenant_id=$1 AND c.project_id=$2 AND c.id=$3
+ AND NOT EXISTS (SELECT 1 FROM hosting_placements h WHERE h.tenant_id=$1 AND h.project_id=$2
+ AND h.component_id=c.id AND h.environment_id<>$4) RETURNING id`, tenant, project, component, environment)
+	})
+}

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jmoiron/sqlx"
 )
 
 type DNSResolver interface {
@@ -77,17 +78,23 @@ func (s *Service) setDomain(ctx context.Context, tenant, id, host string) (Deplo
 			return Deployment{}, ErrDNS
 		}
 	}
-	result, err := s.DB.ExecContext(ctx, `UPDATE sandbox_apps SET custom_domain=NULLIF($1,''),verified_until=CASE WHEN $1<>'' THEN now()+interval '24 hours' END
- WHERE tenant_id=$2 AND label=$3 AND revision=$4`, host, tenant, d.Label, d.Revision)
+	err = s.writeOrigin(ctx, tenant, id, func(db sqlx.ExtContext) error {
+		result, err := db.ExecContext(ctx, `UPDATE sandbox_apps a SET custom_domain=NULLIF($1,''),verified_until=CASE WHEN $1<>'' THEN now()+interval '24 hours' END
+ FROM sandbox_instances s WHERE a.tenant_id=$2 AND a.label=$3 AND a.revision=$4 AND a.sandbox_id=$5 AND `+sameApp, host, tenant, d.Label, d.Revision, id)
+		if err != nil {
+			return err
+		}
+		if n, _ := result.RowsAffected(); n != 1 {
+			return ErrChanged
+		}
+		return nil
+	})
 	if err != nil {
 		var dbErr *pgconn.PgError
 		if errors.As(err, &dbErr) && dbErr.Code == "23505" {
 			return Deployment{}, ErrDomain
 		}
 		return Deployment{}, err
-	}
-	if n, _ := result.RowsAffected(); n != 1 {
-		return Deployment{}, ErrChanged
 	}
 	return s.Status(ctx, tenant, id)
 }

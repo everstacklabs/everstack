@@ -372,7 +372,7 @@ func (s *Service) DetachServices(ctx context.Context, tenant, id string, patch V
 	if patch.validate() != nil || len(patch.Set) != 0 || len(patch.Remove) == 0 || patch.Version == "" {
 		return ErrVariables
 	}
-	tx, err := s.DB.BeginTxx(ctx, nil)
+	tx, err := s.beginWrite(ctx, tenant, id, nil, false)
 	if err != nil {
 		return err
 	}

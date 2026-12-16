@@ -156,7 +156,7 @@ func (s *Service) validateSource(ctx context.Context, tenant string, d Deploymen
 func (s *Service) queue(ctx context.Context, tenant, id, inc, run string, d Deployment, req Request) (Deployment, error) {
 	source := *req.Source
 	cfg := spec{Source: source, Worker: d.Worker, Port: d.Port, Health: d.HealthPath, Machines: []machine{{id, inc}}}
-	tx, err := s.DB.BeginTxx(ctx, nil)
+	tx, err := s.beginWrite(ctx, tenant, id, source.Pool, false)
 	if err != nil {
 		return Deployment{}, err
 	}

@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/retention"
@@ -487,6 +488,13 @@ func (p *Proxy) handleConnection(ctx context.Context, netConn net.Conn) {
 			continue
 		}
 
+		// A client can keep an authenticated connection idle and open another
+		// session after placement. Recheck at channel admission as well.
+		if !p.allowChannel(ctx, ext) {
+			_ = newChannel.Reject(ssh.Prohibited, "auth failed")
+			continue
+		}
+
 		// Check session limit
 		if !p.acquireSession(sandboxID) {
 			_ = newChannel.Reject(ssh.ResourceShortage, "too many sessions for this sandbox")
@@ -501,9 +509,27 @@ func (p *Proxy) handleConnection(ctx context.Context, netConn net.Conn) {
 
 		go func() {
 			defer p.releaseSession(sandboxID)
-			p.handleSession(ctx, sandboxID, channel, requests)
+			p.handleSession(ctx, ext, channel, requests)
 		}()
 	}
+}
+
+// A connection context carries a shell identity but no entry decision.
+// Only refresh credentials if the machine now requires one. Unplaced
+// channels keep the original handshake grant and pay for one lookup.
+func (p *Proxy) allowChannel(ctx context.Context, ext map[string]string) bool {
+	err := p.config.SandboxManager.CheckMachineWrite(ctx, ext["instance_id"], ext["sandbox_id"], "")
+	if err == nil {
+		return true
+	}
+	if !errors.Is(err, sandbox.ErrProductionForbidden) {
+		return false
+	}
+	path := "ssh_user_key"
+	if ext["token_id"] != "" {
+		path = "ssh_temporary_token"
+	}
+	return p.authorizedShell(ctx, ext["user_id"], ext["instance_id"], ext["sandbox_id"], path)
 }
 
 // publicKeyCallback authenticates the SSH connection.
@@ -694,10 +720,11 @@ func (p *Proxy) authorizePublicKeySandbox(
 
 	return &ssh.Permissions{
 		Extensions: map[string]string{
-			"user_id":    sshKey.UserID,
-			"key_id":     fmt.Sprint(sshKey.ID),
-			"tenant_id":  tenantID,
-			"sandbox_id": sandboxID,
+			"user_id":     sshKey.UserID,
+			"instance_id": entryInstanceID,
+			"key_id":      fmt.Sprint(sshKey.ID),
+			"tenant_id":   tenantID,
+			"sandbox_id":  sandboxID,
 			// The tenant the sandbox row is stored under, which is what
 			// its traffic is read back by.
 			"sandbox_tenant_id": inst.Config.TenantID,
@@ -849,7 +876,7 @@ func (p *Proxy) tokenPermissions(ctx context.Context, connMeta ssh.ConnMetadata,
 			"user_id":           token.CreatedBy,
 			"organization_id":   token.OrganizationID,
 			"tenant_id":         token.TenantID,
-			"instance_id":       token.InstanceID,
+			"instance_id":       entryInstanceID,
 			"sandbox_id":        token.SandboxID,
 			"sandbox_tenant_id": inst.Config.TenantID,
 		},
@@ -937,6 +964,9 @@ func (p *Proxy) authorizedShell(ctx context.Context, user, instance, id, path st
 	if d.CheckPermission(path, "sandboxes.write") != nil {
 		return false
 	}
+	if p.config.SandboxManager.CheckMachineWrite(projects.WithLoginDecision(ctx, d), instance, id, "") != nil {
+		return false
+	}
 	verified, ok := d.AwaitVerified(ctx, instance)
 	return (ok && verified.Perms.Has("sandboxes.write")) ||
 		p.config.SandboxManager.CanAccessMachine(ctx, instance, id)
@@ -954,8 +984,9 @@ func tokenLogPrefix(rawToken string) string {
 }
 
 // handleSession handles an SSH session channel (shell request).
-func (p *Proxy) handleSession(ctx context.Context, sandboxID string, channel ssh.Channel, requests <-chan *ssh.Request) {
+func (p *Proxy) handleSession(ctx context.Context, ext map[string]string, channel ssh.Channel, requests <-chan *ssh.Request) {
 	defer channel.Close()
+	sandboxID := ext["sandbox_id"]
 
 	var shellStarted bool
 	var shellSession *sandbox.ShellSession
@@ -988,7 +1019,9 @@ func (p *Proxy) handleSession(ctx context.Context, sandboxID string, channel ssh
 			}
 
 		case "shell":
-			if shellStarted {
+			// Channel setup (including PTY allocation) can precede a
+			// placement. Recheck before opening the actual guest shell.
+			if shellStarted || !p.allowChannel(ctx, ext) {
 				if req.WantReply {
 					_ = req.Reply(false, nil)
 				}

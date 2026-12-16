@@ -76,6 +76,7 @@ type SandboxManager struct {
 	accessOnly         bool               // see SetAccessOnly
 	db                 *sqlx.DB           // optional; when set, instances are persisted to the DB
 	releaseAccess      func(context.Context, string) bool
+	production         ProductionPolicy
 	retentionResolver  RetentionResolver
 	maxPortsPerSandbox int // max exposed ports per sandbox; 0 = unlimited
 	lazyGitClone       bool

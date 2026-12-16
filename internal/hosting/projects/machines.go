@@ -1,0 +1,99 @@
+package projects
+
+import (
+	"context"
+	"time"
+
+	"github.com/lib/pq"
+)
+
+// Start at the addressed machines. The active pool is indexed by sandbox ID,
+// but during a build only the pending release spec contains the new pool.
+// Include idle replicas and stopped origins: otherwise stop followed by
+// recreate could shed protection before the incarnation changes.
+const machineSQL = `), requested AS MATERIALIZED (
+ SELECT s.id,s.workspace_incarnation AS incarnation
+ FROM targets t JOIN sandbox_instances s ON s.id=t.id
+ WHERE COALESCE(NULLIF(s.instance_id,''),s.tenant_id)=$1
+), origins AS MATERIALIZED (
+ SELECT id FROM requested
+ UNION
+ SELECT a.sandbox_id FROM requested s
+ JOIN sandbox_app_targets t ON t.sandbox_id=s.id AND t.incarnation=s.incarnation
+ JOIN sandbox_app_releases r ON r.id=t.release_id
+ JOIN sandbox_apps a ON a.tenant_id=$1 AND a.label=r.app_label AND a.active_release=r.id
+ UNION
+ SELECT a.sandbox_id FROM requested s
+ JOIN sandbox_app_releases r ON r.state IN ('queued','building')
+   AND r.spec->'Machines' @> jsonb_build_array(jsonb_build_object('ID',s.id,'Incarnation',s.incarnation))
+ JOIN sandbox_apps a ON a.tenant_id=$1 AND a.label=r.app_label AND a.pending_release=r.id
+), members AS MATERIALIZED (
+ SELECT pool.id,pool.incarnation FROM origins
+ JOIN sandbox_apps a ON a.tenant_id=$1 AND a.sandbox_id=origins.id
+ JOIN sandbox_instances o ON o.id=a.sandbox_id AND o.workspace_incarnation=a.incarnation
+   AND COALESCE(NULLIF(o.instance_id,''),o.tenant_id)=$1
+ LEFT JOIN sandbox_app_releases r ON r.app_label=a.label AND r.id=a.pending_release
+   AND r.state IN ('queued','building')
+ CROSS JOIN LATERAL (
+   SELECT a.sandbox_id AS id,a.incarnation
+   UNION ALL SELECT t.sandbox_id,t.incarnation FROM sandbox_app_targets t
+     WHERE t.release_id=a.active_release
+   UNION ALL SELECT m->>'ID',m->>'Incarnation' FROM jsonb_array_elements(r.spec->'Machines') m
+ ) pool
+ WHERE a.published OR r.id IS NOT NULL
+)
+SELECT EXISTS (
+ SELECT 1 FROM members pool
+ JOIN hosting_placements h ON h.tenant_id=$1 AND h.sandbox_id=pool.id AND h.incarnation=pool.incarnation
+ JOIN hosting_environments e ON e.tenant_id=h.tenant_id AND e.project_id=h.project_id
+   AND e.id=h.environment_id AND e.kind='production'
+ WHERE h.incarnation=(SELECT p.workspace_incarnation FROM sandbox_instances p
+   WHERE p.id=pool.id AND COALESCE(NULLIF(p.instance_id,''),p.tenant_id)=$1)
+)`
+
+func (s *Store) checkTargets(ctx context.Context, tenant string, destroy bool, targets string, args ...any) error {
+	if s == nil {
+		return nil
+	}
+	if s.DB == nil {
+		return errAccessUnavailable
+	}
+	if !validID(tenant) {
+		return ErrForbidden
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	var protected bool
+	if err := s.DB.GetContext(ctx, &protected, `WITH targets(id) AS (`+targets+machineSQL, append([]any{tenant}, args...)...); err != nil {
+		return err
+	}
+	if protected {
+		access := Access(ctx, tenant)
+	}
+	return nil
+}
+
+// CheckMachines is for external writes after resolving ownership. In contrast
+// to CheckWrite, a placement alone does not protect a development machine.
+func (s *Store) CheckMachines(ctx context.Context, tenant string, ids []string, destroy bool) error {
+	return s.checkTargets(ctx, tenant, destroy, `SELECT unnest($2::text[])`, pq.Array(ids))
+}
+
+// Recovery retries the stored desired state. A caller with Production
+// alone may retry a non-destructive transition. The other targets need
+// Delete too, using the same snapshot as the placement lookup.
+func (s *Store) CheckRecovery(ctx context.Context, tenant, id string) error {
+	return s.checkTargets(ctx, tenant, true, `SELECT id FROM sandbox_instances
+ WHERE id=$2 AND COALESCE(NULLIF(instance_id,''),tenant_id)=$1
+   AND (NOT $3::boolean OR desired_state NOT IN ('running','sleeping','archived'))`, id, allowRetry)
+}
+
+// Destroy can purge the newest row, even when terminated. Jobs prefer
+// live rows. Include both during handover and keep ties fail-closed.
+func (s *Store) CheckSession(ctx context.Context, tenant, session string, ids []string, destroy bool) error {
+	return s.checkTargets(ctx, tenant, destroy, `SELECT id FROM (
+ SELECT id,destroyed_at,created_at,max(created_at) OVER () AS latest FROM sandbox_instances
+ WHERE session_id=$2 AND COALESCE(NULLIF(instance_id,''),tenant_id)=$1
+ ) s WHERE destroyed_at IS NULL OR created_at=latest
+ UNION SELECT unnest($3::text[])`, session, pq.Array(ids))
+}

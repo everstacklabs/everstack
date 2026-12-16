@@ -17,6 +17,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/enterprise"
+	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/onboarding"
 	"github.com/everstacklabs/everstack/internal/retention"
@@ -83,6 +84,9 @@ func startSSHProxyOnly(parent context.Context, config *validator.Config, embedde
 	// The gateway owns sandbox lifecycle. A restart of this proxy must not
 	// stop, persist or close anything.
 	sandboxMgr.SetAccessOnly()
+	if enabled, _ := envBoolValue("EVS_HOSTING_PROJECTS_ENABLED"); enabled {
+		sandboxMgr.SetProductionPolicy(&projects.Store{DB: db})
+	}
 	if isManagedGateway(sharedMode) {
 		sandboxMgr.SetReleaseAccess(canManageAppVariables)
 	}

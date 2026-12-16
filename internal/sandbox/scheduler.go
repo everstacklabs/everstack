@@ -121,6 +121,14 @@ func (s *CronScheduler) tick() {
 	}
 
 	for _, c := range crons {
+		// A stored command has no live user's decision. Advance past blocked
+		// jobs so that the due query's limit cannot starve other instances.
+		if err := s.manager.CheckMachineWrite(ctx, c.TenantID, c.SandboxID, c.SessionID); err != nil {
+			db.ExecContext(ctx, `UPDATE sandbox_crons SET next_run_at=$1,updated_at=NOW()
+                WHERE id=$2 AND tenant_id=$3`, s.calculateNextRun(c.Schedule), c.ID, c.TenantID)
+			go s.manager.recordCronSkipped(c, "production access not granted")
+			continue
+		}
 		s.executeCron(ctx, c)
 	}
 }
@@ -374,6 +382,9 @@ func (m *SandboxManager) RunCronNow(ctx context.Context, cronID int64, tenantID 
 		return fmt.Errorf("load cron %d: %w", cronID, err)
 	}
 
+	if err := m.CheckMachineWrite(ctx, c.TenantID, c.SandboxID, c.SessionID); err != nil {
+		return err
+	}
 	scheduler := &CronScheduler{
 		manager: m,
 		parser:  cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow),

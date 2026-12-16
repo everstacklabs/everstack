@@ -17,6 +17,7 @@ import (
 	"github.com/jmoiron/sqlx"
 
 	"github.com/everstacklabs/everstack/internal/github"
+	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox/appservices"
 	"github.com/everstacklabs/everstack/internal/sandbox/previewurl"
@@ -45,6 +46,7 @@ type Service struct {
 	Cipher         *encryption.CredentialCipher
 	Transport      sandbox.ReleaseTransport
 	Databases      *appservices.Manager
+	Projects       *projects.Store
 	AllowVariables func(context.Context, string) bool
 	// Workers accepts new worker deployments. Enable it only once every
 	// gateway sharing the database understands them. An older one claims a
@@ -204,7 +206,7 @@ func (s *Service) deploymentStatus(ctx context.Context, tenant, id string) (Depl
 }
 
 func (s *Service) Unpublish(ctx context.Context, tenant, id string) error {
-	tx, err := s.DB.BeginTxx(ctx, nil)
+	tx, err := s.beginWrite(ctx, tenant, id, nil, true)
 	if err != nil {
 		return err
 	}
@@ -249,6 +251,9 @@ func (s *Service) Unpublish(ctx context.Context, tenant, id string) error {
 }
 
 func (s *Service) Deploy(ctx context.Context, tenant, id string, req Request) (Deployment, error) {
+	if err := s.Projects.CheckWrite(ctx, nil, tenant, id, nil, false); err != nil {
+		return Deployment{}, err
+	}
 	if req.Worker {
 		repeat := req.Redeploy != "" || req.Rollback != ""
 		if req.Public || req.Port != 0 || req.HealthPath != "" || req.Domain != nil ||
@@ -318,8 +323,13 @@ func (s *Service) Deploy(ctx context.Context, tenant, id string, req Request) (D
 		return s.queue(ctx, tenant, id, incarnation, run, d, req)
 	}
 	// A DELETE during the first running-port probe must invalidate that probe.
-	if err := reserveOrigin(ctx, s.DB, tenant, id, incarnation, run, &d); err != nil {
-		return Deployment{}, err
+	if d.Label == "" {
+		err = s.writeOrigin(ctx, tenant, id, func(db sqlx.ExtContext) error {
+			return reserveOrigin(ctx, db, tenant, id, incarnation, run, &d)
+		})
+		if err != nil {
+			return Deployment{}, err
+		}
 	}
 	d.URL = previewurl.SubdomainURL(s.Domain, d.Label)
 	return s.publishRunningPort(ctx, tenant, id, incarnation, run, d, req.CreatedBy)
@@ -331,7 +341,7 @@ func reserveOrigin(ctx context.Context, db sqlx.ExtContext, tenant, id, incarnat
 	}
 	// The old origin and its dependent releases must never follow an ID reuse.
 	if _, err := db.ExecContext(ctx, `DELETE FROM sandbox_apps a USING sandbox_instances s
-        WHERE a.sandbox_id=s.id AND s.id=$1 AND s.workspace_incarnation=$2 AND a.incarnation<>$2`, id, incarnation); err != nil {
+        WHERE a.sandbox_id=s.id AND s.id=$1 AND s.workspace_incarnation=$2 AND a.incarnation<>$2 AND `+owner+`=$3`, id, incarnation, tenant); err != nil {
 		return err
 	}
 	prefix := "app-"

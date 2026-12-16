@@ -52,19 +52,23 @@ func (s *Server) sandboxOwnershipInterceptor() connect.Interceptor {
 // sandbox. Requests without a sandbox id and servers without a sandbox manager
 // do not require an ownership decision.
 func (s *Server) checkSandboxOwnership(ctx context.Context, msg any) error {
-	carrier, ok := msg.(sandboxIDCarrier)
-	if !ok {
+	if s.sandboxMgr == nil {
+		if s.productionProjects() != nil && machineRPC(msg) != noMachineWrite {
+			return productionError(sandbox.ErrProductionUnavailable)
+		}
 		return nil
+	}
+	carrier, ok := msg.(sandboxIDCarrier)
+	if !ok || carrier.GetSandboxId() == "" {
+		return s.checkMachineRPC(ctx, msg, "", "")
 	}
 	sandboxID := carrier.GetSandboxId()
-	if sandboxID == "" || s.sandboxMgr == nil {
-		return nil
-	}
 
+	guardMachine := s.productionProjects() != nil && machineRPC(msg) != noMachineWrite
 	requestType := fmt.Sprintf("%T", msg)
 	scope, err := s.resolveSandboxTenantInstanceScope(ctx, "")
 	if err != nil {
-		if s.sandboxOwnershipEnforce {
+		if s.sandboxOwnershipEnforce || guardMachine {
 			return err
 		}
 		logger.WithFields("request_type", requestType, "sandbox_id", sandboxID, "error", err.Error()).
@@ -73,6 +77,12 @@ func (s *Server) checkSandboxOwnership(ctx context.Context, msg any) error {
 	}
 
 	if inst := s.resolveSandboxByScope(ctx, sandboxID, scope); inst != nil {
+		if guardMachine && (!scope.MatchesInstance(inst) || !s.sandboxSessionMatchesTenant(inst)) {
+			return connect.NewError(connect.CodeNotFound, fmt.Errorf("sandbox not found"))
+		}
+		if err := s.checkMachineRPC(ctx, msg, scope.SandboxTenantID(), inst.ID); err != nil {
+			return err
+		}
 		if !s.sandboxMgr.CanAccessMachine(ctx, scope.SandboxTenantID(), inst.ID) {
 			return connect.NewError(connect.CodeNotFound, fmt.Errorf("sandbox not found"))
 		}
@@ -86,9 +96,9 @@ func (s *Server) checkSandboxOwnership(ctx context.Context, msg any) error {
 	if owned, err := s.ownsHistoricalRecoveryRequest(ctx, scope, msg); err != nil {
 		return recoveryError(err)
 	} else if owned {
-		return nil
+		return s.checkMachineRPC(ctx, msg, scope.SandboxTenantID(), sandboxID)
 	}
-	if s.sandboxOwnershipEnforce {
+	if s.sandboxOwnershipEnforce || guardMachine {
 		// Return 404 so the response does not confirm whether a sandbox exists
 		// outside the caller's tenant and instance scope.
 		return connect.NewError(connect.CodeNotFound, fmt.Errorf("sandbox not found"))
