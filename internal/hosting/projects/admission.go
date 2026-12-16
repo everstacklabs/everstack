@@ -28,7 +28,7 @@ SELECT s.id, COALESCE(s.config->>'tailscale_enrolled','')='true'
  OR COALESCE(s.config#>>'{env_vars,SANDBOX_TAILSCALE_AUTH_KEY}','')<>'' AS enrolled
 FROM pool p JOIN sandbox_instances s ON s.id=p.id AND s.workspace_incarnation=p.incarnation
 WHERE COALESCE(NULLIF(s.instance_id,''),s.tenant_id)=$1
-ORDER BY s.id LIMIT 9 FOR UPDATE OF s`, tenant, origin, incarnation)
+ORDER BY s.id LIMIT 9 FOR UPDATE OF s NOWAIT`, tenant, origin, incarnation)
 	if err != nil {
 		return nil, err
 	}

@@ -54,7 +54,7 @@ func TestAccessPlacementDuringPlan(t *testing.T) {
 			_, err = s.UpdateSandboxAccess(member, connect.NewRequest(accessRequest(target.id, "tailscale/ssh/enable")))
 			require.True(t, attempted)
 			switch {
-			case errors.Is(placementErr, context.DeadlineExceeded):
+			case errors.Is(placementErr, projects.ErrBusy):
 				require.NoError(t, err)
 				require.Len(t, guest.calls, 1)
 				require.ErrorIs(t, place(t.Context()), projects.ErrTailnet)

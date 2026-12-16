@@ -55,7 +55,7 @@ func lockResource(ctx context.Context, tx *sqlx.Tx, tenant string, in Placement)
 		return
 	}
 	err = tx.GetContext(ctx, &incarnation, `SELECT s.workspace_incarnation FROM sandbox_instances s
- WHERE s.id=$2 AND `+ownedMachine+` FOR UPDATE`, tenant, in.SandboxID)
+ WHERE s.id=$2 AND `+ownedMachine+` FOR UPDATE NOWAIT`, tenant, in.SandboxID)
 	if err != nil {
 		return
 	}

@@ -63,6 +63,8 @@ func storeError(err error) error {
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return ErrNotFound
+	case errors.As(err, &pg) && pg.Code == "55P03":
+		return ErrBusy
 	case errors.As(err, &pg) && pg.Code == "23505":
 		return ErrConflict
 	}
@@ -74,9 +76,12 @@ func (s *Store) groupingTx(ctx context.Context, tenant string) (*sqlx.Tx, error)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := tx.ExecContext(ctx, lockGrouping, tenant); err != nil {
+	if _, err = tx.ExecContext(ctx, `SET LOCAL lock_timeout = '5s'`); err == nil {
+		_, err = tx.ExecContext(ctx, lockGrouping, tenant)
+	}
+	if err != nil {
 		tx.Rollback()
-		return nil, err
+		return nil, storeError(err)
 	}
 	return tx, nil
 }
