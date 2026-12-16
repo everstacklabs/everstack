@@ -191,8 +191,7 @@ func (s *Service) launch(ctx context.Context, j *job, id string) (failure string
 			command = append([]string{"systemd-cat", "--identifier=" + tag}, command...)
 		}
 		err := s.followReleaseOutput(ctx, *j, id, "build", "SYSLOG_IDENTIFIER="+tag, func() error {
-			_, err := s.guest(ctx, id, 3*time.Minute, command...)
-			return err
+			return s.buildGuest(ctx, *j, id, command)
 		})
 		if err != nil {
 			j.push.reason = commandReason(err, pushBuildFailed)

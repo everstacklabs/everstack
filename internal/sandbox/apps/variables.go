@@ -77,6 +77,10 @@ func (p *VariablePatch) changed() bool {
 }
 
 func (p *VariablePatch) validate() error {
+	return p.validateWith(nil)
+}
+
+func (p *VariablePatch) validateWith(refs *VariableReferences) error {
 	if len(p.Set) > maxVariables || len(p.Remove) > maxVariables {
 		return ErrVariables
 	}
@@ -89,11 +93,11 @@ func (p *VariablePatch) validate() error {
 		return true
 	}
 	for _, v := range p.Set {
-		if !validName(v.Name) || v.Secret == nil {
+		if !validName(v.Name) || v.Secret == nil || v.Kind() == 0 {
 			return ErrVariables
 		}
-		if v.ServiceID != "" {
-			if !toolbox.ValidReleaseID(v.ServiceID) || appservices.Kind(v.Name) == "" || v.Value != nil || !*v.Secret {
+		if ref, id, ok := v.Reference(refs); ok {
+			if ref == nil || ref.Validate(v.Name, id) != nil || !*v.Secret {
 				return ErrVariables
 			}
 			continue
@@ -237,6 +241,27 @@ func (s *Service) stageEnvironment(ctx context.Context, tx *sqlx.Tx, tenant, lab
 }
 
 func (s *Service) stageReleaseEnvironment(ctx context.Context, tx *sqlx.Tx, tenant, label string, p *VariablePatch, cfg *spec, detachOnly bool, proof *pushauth.PushAuthority) error {
+	stage := variableStage{Service: s, cfg: cfg, detachOnly: detachOnly, proof: proof}
+	return stage.applyVariablePatch(ctx, tx, VariableScope{Tenant: tenant, Label: label}, p)
+}
+
+// Keep release-specific capabilities private. They never cross the reference
+// extension boundary or become fields on a request.
+type variableStage struct {
+	*Service
+	cfg        *spec
+	detachOnly bool
+	proof      *pushauth.PushAuthority
+}
+
+func (s variableStage) applyVariablePatch(ctx context.Context, tx *sqlx.Tx, scope VariableScope, p *VariablePatch) error {
+	tenant, label := scope.Tenant, scope.Label
+	cfg, detachOnly, proof := s.cfg, s.detachOnly, s.proof
+	if p != nil {
+		if err := p.validateWith(&s.VariableReferences); err != nil {
+			return err
+		}
+	}
 	var version, ciphertext string
 	err := tx.QueryRowContext(ctx, `SELECT version,ciphertext FROM sandbox_app_environments
  WHERE tenant_id=$1 AND app_label=$2 AND is_current`, tenant, label).Scan(&version, &ciphertext)
@@ -317,27 +342,22 @@ func (s *Service) stageReleaseEnvironment(ctx context.Context, tx *sqlx.Tx, tena
 		}
 	}
 	for _, v := range env {
-		if v.ServiceID == "" {
+		input := VariableInput{Name: v.Name, ServiceID: v.ServiceID}
+		ref, id, ok := input.Reference(&s.VariableReferences)
+		if !ok {
 			continue
 		}
-		ref := appservices.Reference{Tenant: tenant, Label: label, Version: version, Kind: appservices.Kind(v.Name), ID: v.ServiceID}
-		if proof != nil {
-			if !s.Databases.CanPushUse(proof, ref) {
-				return appservices.ErrForbidden
-			}
-			err = s.Databases.BindPush(ctx, tx, ref, s.Projects, proof)
-		} else if detachOnly {
-			// Removing one link from an unpublished app doesn't grant any
-			// access. Other saved references may be temporarily unavailable.
-			var copied bool
-			err = tx.GetContext(ctx, &copied, `INSERT INTO sandbox_app_environment_services (tenant_id,app_label,version,kind,service_id)
- SELECT tenant_id,app_label,$3,kind,service_id FROM sandbox_app_environment_services
- WHERE tenant_id=$1 AND app_label=$2 AND version=$6 AND kind=$4 AND service_id=$5 RETURNING true`,
-				tenant, label, version, ref.Kind, ref.ID, p.Version)
-		} else {
-			err = s.Databases.Bind(ctx, tx, ref, len(cfg.VariableChanges) > 0, s.Projects)
+		if ref == nil || ref.Validate(v.Name, id) != nil || !v.Secret {
+			return ErrVariables
 		}
-		if err != nil {
+		if db, ok := ref.(databaseReference); ok {
+			db.stage, db.name, db.version = &s, v.Name, version
+			if p != nil {
+				db.previous = p.Version
+			}
+			ref = db
+		}
+		if err = ref.CheckTx(ctx, tx, scope, id); err != nil {
 			return err
 		}
 	}
@@ -403,7 +423,7 @@ func (s *Service) DetachServices(ctx context.Context, tenant, id string, patch V
 	if !s.Databases.Can(ctx, tenant, appservices.Use) {
 		return appservices.ErrForbidden
 	}
-	if patch.validate() != nil || len(patch.Set) != 0 || len(patch.Remove) == 0 || patch.Version == "" {
+	if patch.validateWith(&s.VariableReferences) != nil || len(patch.Set) != 0 || len(patch.Remove) == 0 || patch.Version == "" {
 		return ErrVariables
 	}
 	tx, err := s.beginWrite(ctx, tenant, id, nil, false)

@@ -18,6 +18,7 @@ import (
 	"github.com/lib/pq"
 
 	"github.com/everstacklabs/everstack/internal/github"
+	"github.com/everstacklabs/everstack/internal/hosting/consentdigest"
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox/appservices"
@@ -65,9 +66,18 @@ type Service struct {
 	}
 	// History records running app output to the sandbox log history. Nil leaves app logs off.
 	History History
+
+	// Configure these instance-local extensions before Run.
+	SpecKeys           SpecKeys
+	ConsentParts       consentdigest.Parts
+	ReleaseGuards      ReleaseGuards
+	VariableReferences VariableReferences
+	Observers          []ReleaseObserver
+	ScaleOverrides     ScaleOverrides
 }
 
 type Request struct {
+	action         ReleaseAction
 	expectedActive string
 	Variables      *VariablePatch `json:"variables,omitempty"`
 	Redeploy       string         `json:"redeploy,omitempty"`
@@ -244,12 +254,12 @@ func (s *Service) Unpublish(ctx context.Context, tenant, id string) error {
 		return err
 	}
 	defer tx.Rollback()
-	var label string
+	var label, pending string
 	var draining bool
-	err = tx.QueryRowxContext(ctx, `SELECT a.label,EXISTS(SELECT 1 FROM sandbox_app_releases r
+	err = tx.QueryRowxContext(ctx, `SELECT a.label,COALESCE(a.pending_release,''),EXISTS(SELECT 1 FROM sandbox_app_releases r
  WHERE r.app_label=a.label AND r.id=a.pending_release AND r.spec ? 'push')
  FROM sandbox_apps a JOIN sandbox_instances s ON `+sameApp+`
- WHERE a.sandbox_id=$1 AND a.tenant_id=$2 FOR UPDATE OF a`, id, tenant).Scan(&label, &draining)
+ WHERE a.sandbox_id=$1 AND a.tenant_id=$2 FOR UPDATE OF a`, id, tenant).Scan(&label, &pending, &draining)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -283,8 +293,12 @@ func (s *Service) Unpublish(ctx context.Context, tenant, id string) error {
 	if err = pruneEnvironments(ctx, tx, tenant, label); err != nil {
 		return err
 	}
+	s.Projects.AppMembershipTx(ctx, tx, tenant, label, projects.MembershipUnpublished)
 	if err = tx.Commit(); err != nil {
 		return err
+	}
+	if pending != "" && !draining {
+		s.observeFinished(ctx, ReleaseEvent{Tenant: tenant, Label: label, Origin: id, ReleaseID: pending, Action: ActionDeploy}, "canceled")
 	}
 	// Route and database grants are gone even when a guest is unreachable.
 	// Workers also have a required environment file when no variables are set.
@@ -320,7 +334,7 @@ func (s *Service) Deploy(ctx context.Context, tenant, id string, req Request) (D
 		if req.Domain != nil || (req.Source == nil && req.Rollback == "") {
 			return Deployment{}, ErrVariables
 		}
-		if err := req.Variables.validate(); err != nil {
+		if err := req.Variables.validateWith(&s.VariableReferences); err != nil {
 			return Deployment{}, err
 		}
 	}

@@ -1,6 +1,7 @@
 package projects
 
 import (
+	"context"
 	"errors"
 	"reflect"
 	"testing"
@@ -109,6 +110,13 @@ func TestHostingUnlistedStore(t *testing.T) {
 		require.ErrorIs(t, err, sentinel)
 		require.Equal(t, 1, writes)
 	})
+	s.Membership = []MembershipHook{membershipHookFunc(func(context.Context, *sqlx.Tx, time.Time, MembershipChange) error {
+		t.Fatal("unlisted instance ran a membership hook")
+		return nil
+	})}
+	s.MembershipTx(ctx, nil, MembershipChange{Tenant: other, Kind: MembershipPlaced})
+	s.AppMembershipTx(ctx, nil, other, "app", MembershipPromoted)
+	require.False(t, s.CanWriteEnvironment(ctx, other, "production"))
 	require.False(t, s.EnabledFor(other))
 	require.Nil(t, s.For(other))
 	require.Empty(t, s.TrafficPlacement(ctx, other, "machine", "inc", time.Now()))
@@ -120,7 +128,8 @@ func TestHostingUnlistedStore(t *testing.T) {
 	for i := 0; i < r.NumMethod(); i++ {
 		name := r.Method(i).Name
 		switch name {
-		case "EnabledFor", "For", "ReleaseFailed", "HealthFailed", "NewRequestRecorder", "TrafficPlacement":
+		case "EnabledFor", "For", "ReleaseFailed", "HealthFailed", "NewRequestRecorder", "TrafficPlacement",
+			"CanWriteEnvironment", "MembershipTx", "AppMembershipTx":
 			continue
 		}
 		require.True(t, checked[name], "cover %s with no DB", name)

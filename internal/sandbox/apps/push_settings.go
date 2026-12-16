@@ -296,7 +296,7 @@ func (s *Service) approvePush(ctx context.Context, before pushApp, c PushChange,
 	if err != nil {
 		return err
 	}
-	if old.Revision != *c.Revision || (old.ID != "" && !old.matches(a)) {
+	if !old.supportsSettings(a) || old.Revision != *c.Revision || (old.ID != "" && !old.matches(a)) {
 		return ErrPushConflict
 	}
 	fresh, err := s.pushPolicy(ctx, tenant)

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/github"
+	"github.com/everstacklabs/everstack/internal/hosting/consentdigest"
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	"github.com/everstacklabs/everstack/internal/hosting/pushauth"
 	"github.com/everstacklabs/everstack/internal/sandbox"
@@ -41,25 +42,12 @@ type Source struct {
 	Minimum        int      `json:"minimum"`
 	RPM            int      `json:"rpm"`
 }
-type spec struct {
-	Source
-	Push            *pushMarker `json:"push,omitempty"`
-	PushBoot        string      `json:"push_boot,omitempty"`
-	Worker          bool        `json:"worker,omitempty"`
-	HostingActor    string      `json:"hosting_actor,omitempty"`
-	VariableVersion string      `json:"variable_version,omitempty"`
-	Linked          bool        `json:"linked,omitempty"`
-	VariableChanges []string    `json:"variable_changes,omitempty"`
-	Port            int
-	Health          string
-	Machines        []machine
-}
 
 func (c spec) needsEnvironmentFile() bool {
 	return c.Worker || c.VariableVersion != ""
 }
 
-type machine struct{ ID, Incarnation string }
+type machine = consentdigest.Machine
 type Target struct {
 	ID     string `json:"id"`
 	Ready  bool   `json:"ready"`
@@ -85,6 +73,10 @@ func (s *Service) rollback(ctx context.Context, tenant, id string, req Request) 
 	if err = json.Unmarshal(raw, &previous); err != nil {
 		return Deployment{}, err
 	}
+	// Replaying only Source would silently discard required execution steps.
+	if len(previous.Requires) != 0 {
+		return Deployment{}, ErrSpec
+	}
 	if previous.Worker != req.Worker {
 		return Deployment{}, ErrMode
 	}
@@ -92,7 +84,7 @@ func (s *Service) rollback(ctx context.Context, tenant, id string, req Request) 
 	if req.Port == 0 {
 		req.Port = previous.Port
 	}
-	return s.Deploy(ctx, tenant, id, Request{Worker: previous.Worker, Public: req.Public, Port: req.Port, HealthPath: previous.Health, KeepRunning: true, Source: &previous.Source, CreatedBy: req.CreatedBy, Variables: req.Variables})
+	return s.Deploy(ctx, tenant, id, Request{action: ActionRollback, Worker: previous.Worker, Public: req.Public, Port: req.Port, HealthPath: previous.Health, KeepRunning: true, Source: &previous.Source, CreatedBy: req.CreatedBy, Variables: req.Variables})
 }
 
 // Only the current managed source may be replayed by a variables-only edit.
@@ -117,6 +109,10 @@ func (s *Service) redeploy(ctx context.Context, tenant, id string, req Request) 
 	if err = json.Unmarshal(raw, &previous); err != nil {
 		return Deployment{}, err
 	}
+	// Replaying only Source would silently discard required execution steps.
+	if len(previous.Requires) != 0 {
+		return Deployment{}, ErrSpec
+	}
 	if previous.Worker != req.Worker {
 		return Deployment{}, ErrMode
 	}
@@ -126,7 +122,7 @@ func (s *Service) redeploy(ctx context.Context, tenant, id string, req Request) 
 		}
 		previous.Ref = sha
 	}
-	return s.Deploy(ctx, tenant, id, Request{Worker: previous.Worker, Public: req.Public, Port: req.Port, HealthPath: previous.Health, KeepRunning: true, Source: &previous.Source, CreatedBy: req.CreatedBy, Variables: req.Variables, expectedActive: req.Redeploy})
+	return s.Deploy(ctx, tenant, id, Request{action: ActionRedeploy, Worker: previous.Worker, Public: req.Public, Port: req.Port, HealthPath: previous.Health, KeepRunning: true, Source: &previous.Source, CreatedBy: req.CreatedBy, Variables: req.Variables, expectedActive: req.Redeploy})
 }
 
 func (s *Service) validateSource(ctx context.Context, tenant string, d Deployment, source Source) (Source, error) {
@@ -166,16 +162,18 @@ func (s *Service) queue(ctx context.Context, tenant, id, inc, run string, d Depl
 	}
 	defer tx.Rollback()
 	q := releaseSubmission{tenant: tenant, origin: id, incarnation: inc, boot: run, key: uuid.NewString(), actor: publish.ActivityActor, deployment: &d, request: req}
-	if err = s.queueRelease(ctx, tx, q, nil); err != nil {
+	if err = s.queueRelease(ctx, tx, &q, nil); err != nil {
 		return Deployment{}, err
 	}
 	if err = tx.Commit(); err != nil {
 		return Deployment{}, err
 	}
+	s.observeQueued(ctx, q.event)
 	return s.Status(ctx, tenant, id)
 }
 
 type releaseSubmission struct {
+	event                                         ReleaseEvent
 	tenant, origin, incarnation, boot, key, actor string
 	deployment                                    *Deployment
 	request                                       Request
@@ -185,7 +183,7 @@ type releaseSubmission struct {
 
 // Both paths reserve the same slot, ports, bindings and release history.
 // The caller owns the transaction so admission and the run link commit together.
-func (s *Service) queueRelease(ctx context.Context, tx *sqlx.Tx, q releaseSubmission, proof *pushauth.PushAuthority) error {
+func (s *Service) queueRelease(ctx context.Context, tx *sqlx.Tx, q *releaseSubmission, proof *pushauth.PushAuthority) error {
 	tenant, id, inc, run, key, d, req := q.tenant, q.origin, q.incarnation, q.boot, q.key, q.deployment, q.request
 	if (q.push != nil) != (proof != nil) {
 		return projects.ErrForbidden
@@ -194,7 +192,7 @@ func (s *Service) queueRelease(ctx context.Context, tx *sqlx.Tx, q releaseSubmis
 		return projects.ErrForbidden
 	}
 	source := *req.Source
-	cfg := spec{Source: source, Worker: d.Worker, Port: d.Port, Health: d.HealthPath, Machines: []machine{{id, inc}}, Push: q.push, Linked: q.linked}
+	cfg := spec{Source: source, Worker: d.Worker, Port: d.Port, Health: d.HealthPath, Machines: []machine{{ID: id, Incarnation: inc}}, Push: q.push, Linked: q.linked}
 	var err error
 	var backend string
 	if err := tx.GetContext(ctx, &backend, `SELECT s.backend FROM sandbox_instances s WHERE s.id=$1 AND `+owner+`=$2
@@ -233,7 +231,7 @@ func (s *Service) queueRelease(ctx context.Context, tx *sqlx.Tx, q releaseSubmis
 		if proof != nil && !sandbox.CanAccessPushMachine(proof, tenant, peer, identity) {
 			return ErrUnavailable
 		}
-		cfg.Machines = append(cfg.Machines, machine{peer, identity})
+		cfg.Machines = append(cfg.Machines, machine{ID: peer, Incarnation: identity})
 	}
 	// Preserve the live release until the candidate passes readiness. A worker
 	// has no listener to collide with. Consumers must tolerate overlap.
@@ -257,6 +255,9 @@ func (s *Service) queueRelease(ctx context.Context, tx *sqlx.Tx, q releaseSubmis
 		}
 	}
 	cfg.HostingActor = q.actor
+	if err = s.checkRelease(ctx, tx, q, cfg); err != nil {
+		return err
+	}
 	raw, err := json.Marshal(cfg)
 	if err != nil {
 		return err
@@ -308,6 +309,12 @@ func (s *Service) claim(ctx context.Context, busyTenants ...string) (job, error)
 	err := s.DB.QueryRowContext(ctx, `WITH candidate AS (
  SELECT a.label FROM sandbox_apps a JOIN sandbox_instances s ON `+sameApp+`
  WHERE (a.pending_release IS NOT NULL OR a.active_release IS NOT NULL)
+ AND (a.pending_release IS NULL OR EXISTS (
+   SELECT 1 FROM sandbox_app_releases candidate
+   WHERE candidate.app_label=a.label AND candidate.id=a.pending_release
+     AND (NOT (candidate.spec ? 'requires') OR
+       (jsonb_typeof(candidate.spec->'requires')='array'
+        AND candidate.spec->'requires' <@ to_jsonb(COALESCE($5::text[], '{}'))))))
  AND ($2::text='' OR a.tenant_id=$2) AND a.tenant_id <> ALL(COALESCE($3::text[], '{}'))
  AND (a.label NOT LIKE 'worker-%' OR a.tenant_id=ANY($4::text[]))
  AND a.next_check<=now() AND (a.lease_until IS NULL OR a.lease_until<now()) AND s.desired_state='running'
@@ -315,12 +322,25 @@ func (s *Service) claim(ctx context.Context, busyTenants ...string) (job, error)
  ORDER BY a.next_check LIMIT 1 FOR UPDATE OF a SKIP LOCKED)
  UPDATE sandbox_apps a SET lease=$1,lease_until=now()+interval '7 minutes'
  FROM candidate c,sandbox_app_releases r WHERE a.label=c.label AND r.app_label=a.label AND r.id=COALESCE(a.pending_release,a.active_release)
- RETURNING a.label,a.tenant_id,a.sandbox_id,r.id,r.spec,r.commit_sha,a.pending_release IS NOT NULL,r.spec ? 'push'`, j.Lease, s.CanaryTenant, pq.Array(busyTenants), s.hostingInstances()).Scan(&j.Label, &j.Tenant, &j.ID, &j.Key, &raw, &j.Commit, &j.Pending, &marked)
+ RETURNING a.label,a.tenant_id,a.sandbox_id,r.id,
+ CASE WHEN a.pending_release IS NULL THEN r.spec - 'requires' ELSE r.spec END,
+ r.commit_sha,a.pending_release IS NOT NULL,r.spec ? 'push'`,
+		j.Lease, s.CanaryTenant, pq.Array(busyTenants), s.hostingInstances(), pq.Array(s.SpecKeys.names())).Scan(&j.Label, &j.Tenant, &j.ID, &j.Key, &raw, &j.Commit, &j.Pending, &marked)
 	if err == nil {
 		err = json.Unmarshal(raw, &j.Config)
 		// A corrupt marker, including JSON null, can only go to push cleanup.
 		if j.Pending && marked && (err != nil || j.Config.Push == nil) {
 			j.Config, err = spec{Push: &pushMarker{}}, nil
+		}
+		if err == nil && j.Pending && s.SpecKeys.validatePending(j.Config) != nil {
+			// An installed reader rejected the payload. Yield this lease without
+			// running the guest or starving other applications on this gateway.
+			_, err = s.DB.ExecContext(ctx, `UPDATE sandbox_apps SET lease=NULL,lease_until=NULL,next_check=now()+interval '30 seconds'
+ WHERE tenant_id=$1 AND label=$2 AND pending_release=$3 AND lease=$4`, j.Tenant, j.Label, j.Key, j.Lease)
+			if err != nil {
+				return job{}, err
+			}
+			return job{}, ErrSpec
 		}
 	}
 	return j, err
@@ -341,6 +361,7 @@ func (s *Service) finish(ctx context.Context, j job, detail string) error {
 	if err == nil && detail != "" && s.Projects.For(j.Tenant) != nil {
 		if n, _ := result.RowsAffected(); n == 1 {
 			s.Projects.ReleaseFailed(ctx, j.Tenant, j.Label, j.Key, started)
+			s.observeFinished(ctx, j.releaseEvent(), "failed")
 		}
 	}
 	return err
@@ -468,9 +489,11 @@ func (s *Service) promoteRelease(ctx context.Context, j job, run string, head gi
 	if _, err = tx.ExecContext(ctx, `DELETE FROM sandbox_app_link_targets WHERE tenant_id=$1 AND app_label=$2 AND release_id<>$3`, j.Tenant, j.Label, j.Key); err != nil {
 		return err
 	}
+	s.Projects.AppMembershipTx(ctx, tx, j.Tenant, j.Label, projects.MembershipPromoted)
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	s.observeFinished(ctx, j.releaseEvent(), "live")
 	if len(retiredSpec) > 0 {
 		s.stopRetired(ctx, j, old, retiredSpec)
 	}
@@ -483,6 +506,13 @@ const (
 )
 
 func (s *Service) Run(ctx context.Context) {
+	s.SpecKeys.wiring.Freeze()
+	s.ReleaseGuards.wiring.Freeze()
+	s.VariableReferences.wiring.Freeze()
+	s.ConsentParts.Freeze()
+	if s.Projects != nil {
+		s.Projects.Guards.Freeze()
+	}
 	if s.Push != nil && s.Projects != nil && len(s.Projects.Instances) > 0 {
 		go s.runPushReconciler(ctx)
 	}

@@ -188,6 +188,13 @@ func writeHostingJSON(w http.ResponseWriter, value any) {
 }
 
 func writeHostingError(w http.ResponseWriter, err error) {
+	var conflict *projects.Conflict
+	if errors.As(err, &conflict) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		writeHostingJSON(w, map[string]string{"code": conflict.Code, "error": conflict.Message})
+		return
+	}
 	var review *projects.AutomationConflict
 	if errors.As(err, &review) {
 		w.Header().Set("Content-Type", "application/json")

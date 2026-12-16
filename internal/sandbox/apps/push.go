@@ -2,9 +2,7 @@ package apps
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -13,6 +11,7 @@ import (
 
 	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	"github.com/everstacklabs/everstack/internal/github"
+	"github.com/everstacklabs/everstack/internal/hosting/consentdigest"
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	"github.com/everstacklabs/everstack/internal/hosting/pushauth"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
@@ -162,7 +161,7 @@ func loadPushApp(ctx context.Context, q sqlx.QueryerContext, tenant, id string, 
 	}
 	c := &a.Config
 	if json.Unmarshal(a.Raw, c) != nil || c.Worker || len(c.Machines) == 0 || len(c.Machines) != len(c.Pool)+1 ||
-		c.Machines[0] != (machine{id, a.Incarnation}) || !a.KeepRunning || a.Port != c.Port || c.Start == "" ||
+		c.Machines[0] != (machine{ID: id, Incarnation: a.Incarnation}) || !a.KeepRunning || a.Port != c.Port || c.Start == "" ||
 		!commitPattern.MatchString(a.Commit) {
 		return a, projects.ErrNotFound
 	}
@@ -182,16 +181,10 @@ func loadPushApp(ctx context.Context, q sqlx.QueryerContext, tenant, id string, 
 }
 
 func pushDigest(c spec, keep bool, version string, services []string) string {
-	fields := struct {
-		Build, Start, Health, Version string
-		Keep                          bool
-		Machines                      []machine
-		Minimum, RPM                  int
-		Services                      []string
-	}{c.Build, c.Start, c.Health, version, keep, c.Machines, c.Minimum, c.RPM, services}
-	data, _ := json.Marshal(fields)
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:])
+	return consentdigest.V1(consentdigest.V1Fields{
+		Build: c.Build, Start: c.Start, Health: c.Health, Version: version, Keep: keep,
+		Machines: c.Machines, Minimum: c.Minimum, RPM: c.RPM, Services: services,
+	})
 }
 
 type pushSource struct {
@@ -220,6 +213,7 @@ func loadPushSource(ctx context.Context, q sqlx.QueryerContext, tenant, id strin
 }
 
 type pushRule struct {
+	DigestVersion                                                                   sql.NullInt16
 	Tenant, ID, Source, Placement, Project, Environment, Label, Origin, Incarnation string
 	User                                                                            string `db:"user_id"`
 	Membership, Role, Approved, Version, Digest, Desired, Blocked                   string
@@ -241,8 +235,14 @@ func (r pushRule) matches(a pushApp) bool {
 		r.Label == a.Label && r.Origin == a.Origin && r.Incarnation == a.Incarnation
 }
 
+// Only the v1 projection is executable here. Neither an identical digest
+// under a newer profile nor a required extension can inherit this approval.
+func (r pushRule) supportsSettings(a pushApp) bool {
+	return (!r.DigestVersion.Valid || r.DigestVersion.Int16 == 1) && len(a.Config.Requires) == 0
+}
+
 func (r pushRule) matchesSettings(a pushApp) bool {
-	return r.matches(a) && r.Digest == a.Digest && r.Version == a.Version && slices.Equal(r.Services, a.Services) &&
+	return r.supportsSettings(a) && r.matches(a) && r.Digest == a.Digest && r.Version == a.Version && slices.Equal(r.Services, a.Services) &&
 		(a.Port == r.PortA || a.Port == r.PortB)
 }
 
@@ -256,7 +256,7 @@ func (r pushRule) nextPort(active int) int {
 const ruleColumns = `tenant_id AS tenant,rule_id AS id,COALESCE(source_id::text,'') AS source,
  placement_id AS placement,project_id AS project,environment_id AS environment,app_label AS label,
  sandbox_id AS origin,incarnation,enabled,revision,enabled_by AS user_id,membership_id AS membership,
- approved_role AS role,approved_release_id AS approved,variable_version AS version,settings_digest AS digest,
+ approved_role AS role,approved_release_id AS approved,variable_version AS version,settings_digest AS digest,settings_digest_version AS digestversion,
  service_ids AS services,port_a AS porta,port_b AS portb,last_tip AS tip,COALESCE(desired_run_id::text,'') AS desired,
  blocked_reason AS blocked,enabled_at AS enabledat,disabled_at AS disabledat`
 

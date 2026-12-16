@@ -189,6 +189,7 @@ func (s *Store) PlaceTx(ctx context.Context, tx *sqlx.Tx, tenant string, p *Proj
 	if err := placementActivity(ctx, tx, tenant, project, environment, id, "resource_added"); err != nil {
 		return Placed{}, storeError(err)
 	}
+	s.placementMembershipTx(ctx, tx, MembershipChange{Kind: MembershipPlaced, Tenant: tenant, Project: project, Environment: environment, Component: id}, "")
 	return out, nil
 }
 
@@ -241,12 +242,13 @@ func (s *Store) RemoveTx(ctx context.Context, tx *sqlx.Tx, tenant string, p *Pro
  AND h.component_id=c.id AND h.environment_id<>$4) FOR UPDATE`, tenant, project, component, environment); err != nil {
 		return storeError(err)
 	}
-	if err := in.confirm(ctx, tx, tenant, project, component); err != nil {
+	if err := s.checkRemoval(ctx, tx, in, RemovalCheck{Tenant: tenant, Project: project, Environment: environment, Component: removed}); err != nil {
 		return storeError(err)
 	}
 	if err := placementActivity(ctx, tx, tenant, project, environment, removed, "resource_removed"); err != nil {
 		return storeError(err)
 	}
+	s.placementMembershipTx(ctx, tx, MembershipChange{Kind: MembershipRemoved, Tenant: tenant, Project: project, Environment: environment, Component: removed}, "")
 	_, err := tx.ExecContext(ctx, `DELETE FROM hosting_components WHERE tenant_id=$1 AND project_id=$2 AND id=$3`, tenant, project, removed)
 	return storeError(err)
 }

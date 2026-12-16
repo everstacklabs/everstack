@@ -94,7 +94,7 @@ func newPushFixture(t *testing.T) *pushFixture {
 	t.Setenv("EVS_ACCESS_ENTRY_MODE", "enforce")
 	s, g := setup(t)
 	enableProjects(t, s)
-	for _, name := range []string{"hosting_push_deploys_20261216145731", "hosting_push_retention_20261216173454"} {
+	for _, name := range []string{"hosting_push_deploys_20261216145731", "hosting_push_retention_20261216173454", "hosting_operation_receipts_20261217024827"} {
 		schema, err := os.ReadFile("../../database/migrations/sql/postgres/" + name + "/up.sql")
 		require.NoError(t, err)
 		pgscratch.MustExec(t, s.DB, string(schema))
