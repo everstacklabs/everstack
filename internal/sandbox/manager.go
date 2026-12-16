@@ -3934,7 +3934,9 @@ func (m *SandboxManager) persistInstance(inst *Instance) {
 			      'memory_mb', sandbox_instances.config->'memory_mb',
 			      'disk_mb', sandbox_instances.config->'disk_mb',
 			      'metered', sandbox_instances.config->'metered'))
-			    END,
+			    END || CASE WHEN sandbox_instances.lifecycle_state='running'
+			      AND sandbox_instances.config->>'tailscale_enrolled'='true'
+			      THEN '{"tailscale_enrolled":true}'::jsonb ELSE '{}'::jsonb END,
 			labels              = COALESCE($26::jsonb, sandbox_instances.labels),
 			expires_at          = EXCLUDED.expires_at,
 			-- Only forward: a stale in-memory copy must not undo activity
@@ -4538,7 +4540,11 @@ func (m *SandboxManager) PatchInstanceConfig(ctx context.Context, sandboxID stri
 		return fmt.Errorf("failed to marshal patched config: %w", err)
 	}
 	_, err = m.db.ExecContext(ctx,
-		`UPDATE sandbox_instances SET config = $1 WHERE id = $2`,
+		// Manual tailnet membership lives on the guest and is changed
+		// under a row lock, independently of the manager's cached config.
+		`UPDATE sandbox_instances SET config = $1::jsonb || jsonb_strip_nulls(jsonb_build_object(
+ 'tailscale_enrolled',config->'tailscale_enrolled', 'tailscale_auth_key',config->'tailscale_auth_key'))
+ WHERE id = $2`,
 		configJSON, sandboxID)
 	return err
 }

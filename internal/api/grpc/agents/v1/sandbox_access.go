@@ -88,8 +88,17 @@ func (s *Server) UpdateSandboxAccess(ctx context.Context, req *connect.Request[p
 		}
 		if err == nil && m.Op == "tailscale/leave" {
 			// Disconnect also cancels automatic re-enrollment on the next wake.
-			_, err = tx.ExecContext(ctx, `UPDATE sandbox_instances SET config=(config - 'tailscale_auth_key'::text)
+			_, err = tx.ExecContext(ctx, `UPDATE sandbox_instances SET config=(config - 'tailscale_auth_key'::text - 'tailscale_enrolled'::text)
  #- '{env_vars,EVS_SEALED_TAILNET_KEY}' #- '{env_vars,SANDBOX_TAILSCALE_AUTH_KEY}',updated_at=now()
+ WHERE id=$1 AND tenant_id=$2`, inst.ID, owner)
+			if err != nil {
+				return nil, unavailable
+			}
+		} else if err == nil && guard && out.Status == "connected" {
+			// A manual join need not have a saved boot key. Persist only
+			// membership so a later placement can require a disconnect.
+			_, err = tx.ExecContext(ctx, `UPDATE sandbox_instances
+ SET config=config || '{"tailscale_enrolled":true}'::jsonb,updated_at=now()
  WHERE id=$1 AND tenant_id=$2`, inst.ID, owner)
 			if err != nil {
 				return nil, unavailable

@@ -129,6 +129,11 @@ func (s *Store) Place(ctx context.Context, tenant, project, environment string, 
 		if err != nil {
 			return err
 		}
+		if in.SandboxID != "" {
+			if _, err := placementPool(ctx, tx, tenant, in.SandboxID, inc); err != nil {
+				return err
+			}
+		}
 		id, saved, err := placementComponent(ctx, tx, tenant, project, in, kind)
 		if err != nil {
 			return err

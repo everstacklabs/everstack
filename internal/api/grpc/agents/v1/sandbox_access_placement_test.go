@@ -9,6 +9,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	"github.com/everstacklabs/everstack/internal/lib/pgscratch"
+	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 )
@@ -55,6 +56,9 @@ func TestAccessPlacementDuringPlan(t *testing.T) {
 			case errors.Is(placementErr, context.DeadlineExceeded):
 				require.NoError(t, err)
 				require.Len(t, guest.calls, 1)
+				require.ErrorIs(t, place(t.Context()), projects.ErrTailnet)
+				_, err = s.UpdateSandboxAccess(member, connect.NewRequest(accessRequest(target.id, "tailscale/leave")))
+				require.NoError(t, err)
 				require.NoError(t, place(t.Context()))
 			case placementErr == nil:
 				require.Empty(t, guest.calls, "machine was placed before the access change")
@@ -110,4 +114,43 @@ func TestPlacementBeforeAccess(t *testing.T) {
 	}
 	require.Empty(t, guest.calls)
 	require.Zero(t, guest.plans)
+}
+
+func TestPlacementRequiresTailnetDisconnect(t *testing.T) {
+	rpc, tenant, _, _ := productionAccessFixture(t)
+	s := rpc.server
+	store := s.productionProjects()
+	s.sandboxMgr.SetDB(s.db)
+	t.Cleanup(func() { s.sandboxMgr.SetDB(nil) })
+	ctx := machineCallers[0].context(t.Context(), tenant)
+	pgscratch.MustExec(t, s.db, `DELETE FROM hosting_placements; DELETE FROM sandbox_crons; DELETE FROM sandbox_webhooks`)
+	p, err := store.Create(ctx, tenant, "user", "tailnet", "Tailnet")
+	require.NoError(t, err)
+	place := func() error {
+		_, err := store.Place(ctx, tenant, p.ID, p.ProductionID, projects.Placement{Revision: p.Revision, Slug: "web", Name: "Web", SandboxID: "main"})
+		return err
+	}
+	for _, id := range []string{"main", "peer"} {
+		for _, cfg := range []string{
+			`{"tailscale_auth_key":"DO_NOT_RETURN"}`,
+			`{"env_vars":{"EVS_SEALED_TAILNET_KEY":"DO_NOT_RETURN"}}`,
+			`{"env_vars":{"SANDBOX_TAILSCALE_AUTH_KEY":"DO_NOT_RETURN"}}`,
+			`{"tailscale_enrolled":true}`,
+		} {
+			_, err = s.db.Exec(`UPDATE sandbox_instances SET config=$2::jsonb WHERE id=$1`, id, cfg)
+			require.NoError(t, err)
+			require.EqualError(t, place(), "Disconnect Tailscale from this machine first.", id)
+			_, err = s.UpdateSandboxAccess(ctx, connect.NewRequest(accessRequest(id, "tailscale/leave")))
+			require.NoError(t, err)
+		}
+		_, err = s.UpdateSandboxAccess(ctx, connect.NewRequest(accessRequest(id, "tailscale/join")))
+		require.NoError(t, err)
+		require.NoError(t, s.sandboxMgr.PatchInstanceConfig(ctx, id, func(cfg *sandbox.InstanceConfig) { cfg.WorkDir = "/workspace" }))
+		require.EqualError(t, place(), "Disconnect Tailscale from this machine first.")
+		_, err = s.UpdateSandboxAccess(ctx, connect.NewRequest(accessRequest(id, "tailscale/leave")))
+		require.NoError(t, err)
+	}
+	require.NoError(t, place())
+	rpc.access(t, ctx, accessRequest("peer", "tailscale/join"), codes.OK)
+	rpc.access(t, machineCallers[2].context(ctx, tenant), accessRequest("peer", "tailscale/join"), codes.PermissionDenied)
 }
