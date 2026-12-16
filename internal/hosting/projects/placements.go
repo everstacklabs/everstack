@@ -48,23 +48,23 @@ const replica = `EXISTS (
  AND r.spec->'Machines' @> jsonb_build_array(jsonb_build_object('ID',s.id,'Incarnation',s.workspace_incarnation))
 )`
 
-func lockResource(ctx context.Context, tx *sqlx.Tx, tenant string, in Placement) (kind, incarnation string, err error) {
+func lockResource(ctx context.Context, tx *sqlx.Tx, tenant string, in Placement) (kind, incarnation string, port int, err error) {
 	if in.ServiceID != "" {
 		err = tx.GetContext(ctx, &kind, `SELECT kind FROM sandbox_app_services
  WHERE tenant_id=$1 AND id=$2 AND purge_after IS NULL FOR SHARE`, tenant, in.ServiceID)
 		return
 	}
 	err = tx.GetContext(ctx, &incarnation, `SELECT s.workspace_incarnation FROM sandbox_instances s
- WHERE s.id=$2 AND `+ownedMachine+` FOR UPDATE`, tenant, in.SandboxID)
+ WHERE s.id=$2 AND `+ownedMachine+` FOR UPDATE NOWAIT`, tenant, in.SandboxID)
 	if err != nil {
 		return
 	}
 	// A deploy can have committed while the lock was being acquired. Use a
 	// fresh statement snapshot before accepting the placement.
 	var busy bool
-	err = tx.QueryRowContext(ctx, `SELECT `+machineKind+`, (a.pending_release IS NOT NULL OR `+replica+`)
+	err = tx.QueryRowContext(ctx, `SELECT `+machineKind+`, CASE WHEN a.label NOT LIKE 'worker-%' THEN a.port ELSE 0 END, (a.pending_release IS NOT NULL OR `+replica+`)
  FROM sandbox_instances s LEFT JOIN sandbox_apps a ON `+originApp+`
- WHERE s.id=$2 AND s.workspace_incarnation=$3 AND `+ownedMachine, tenant, in.SandboxID, incarnation).Scan(&kind, &busy)
+ WHERE s.id=$2 AND s.workspace_incarnation=$3 AND `+ownedMachine, tenant, in.SandboxID, incarnation).Scan(&kind, &port, &busy)
 	if err == nil && busy {
 		err = ErrBusy
 	}
@@ -129,7 +129,7 @@ func (s *Store) Place(ctx context.Context, tenant, project, environment string, 
 		if p.ProductionID != environment {
 			return ErrNotFound
 		}
-		kind, inc, err := lockResource(ctx, tx, tenant, in)
+		kind, inc, port, err := lockResource(ctx, tx, tenant, in)
 		if err != nil {
 			return err
 		}
@@ -139,7 +139,10 @@ func (s *Store) Place(ctx context.Context, tenant, project, environment string, 
 			if err != nil {
 				return err
 			}
-			if err := checkSharedVolumes(ctx, tx, tenant, pool); err != nil {
+			if err := s.checkControlPort(ctx, tx, tenant, pool, port); err != nil {
+				return err
+			}
+			if err := checkProductionVolumes(ctx, tx, tenant, pool); err != nil {
 				return err
 			}
 		}
@@ -163,20 +166,45 @@ func (s *Store) Place(ctx context.Context, tenant, project, environment string, 
 	return out, nil
 }
 
+type Removal struct {
+	Revision              int64  `json:"revision"`
+	AutomationFingerprint string `json:"automation_fingerprint,omitempty"`
+}
+
+func (in Removal) confirm(ctx context.Context, tx *sqlx.Tx, tenant, project, component string) error {
+	if in.AutomationFingerprint != "" && len(in.AutomationFingerprint) != 64 {
+		return ErrInvalid
+	}
+	q := reviewQuery{
+		sql:     productionDatabasesSQL,
+		args:    []any{tenant, project, component},
+		scope:   []string{"remove", tenant, project, component},
+		message: "Review and confirm the production databases that will remain linked after removal.",
+	}
+	return q.confirm(ctx, tx, in.AutomationFingerprint)
+}
+
 // Remove drops the grouping, including an orphaned or replaced component.
 // Never follow the old sandbox ID to the replacement machine.
-func (s *Store) Remove(ctx context.Context, tenant, project, environment, component string, revision int64) (Project, error) {
+func (s *Store) Remove(ctx context.Context, tenant, project, environment, component string, in Removal) (Project, error) {
 	if !validID(environment) || !validID(component) {
 		return Project{}, ErrInvalid
 	}
-	return s.edit(ctx, tenant, project, revision, func(tx *sqlx.Tx, p *Project) error {
+	return s.edit(ctx, tenant, project, in.Revision, func(tx *sqlx.Tx, p *Project) error {
 		if environment != p.ProductionID {
 			return ErrNotFound
 		}
 		var removed string
-		return tx.GetContext(ctx, &removed, `DELETE FROM hosting_components c
+		if err := tx.GetContext(ctx, &removed, `SELECT c.id FROM hosting_components c
  WHERE c.tenant_id=$1 AND c.project_id=$2 AND c.id=$3
  AND NOT EXISTS (SELECT 1 FROM hosting_placements h WHERE h.tenant_id=$1 AND h.project_id=$2
- AND h.component_id=c.id AND h.environment_id<>$4) RETURNING id`, tenant, project, component, environment)
+ AND h.component_id=c.id AND h.environment_id<>$4) FOR UPDATE`, tenant, project, component, environment); err != nil {
+			return err
+		}
+		if err := in.confirm(ctx, tx, tenant, project, component); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM hosting_components WHERE tenant_id=$1 AND project_id=$2 AND id=$3`, tenant, project, removed)
+		return err
 	})
 }

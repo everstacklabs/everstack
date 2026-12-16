@@ -13,6 +13,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/httpcors"
+	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/gorilla/mux"
 )
 
@@ -28,7 +29,12 @@ func (s *Server) HandleHostingProjects(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	timeout := 5 * time.Second
+	if r.Method != http.MethodGet {
+		// Leave time for PostgreSQL's five-second lock timeout to reach the caller as ErrBusy.
+		timeout = 8 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 	var store *projects.Store
 	if host := s.sandboxApps; host != nil && (host.CanaryTenant == "" || host.CanaryTenant == tenant) {
@@ -153,16 +159,14 @@ func changeHosting(ctx context.Context, store *projects.Store, w http.ResponseWr
 		}
 		return store.Rename(ctx, tenant, project, in.Revision, in.Slug, in.Name)
 	case http.MethodDelete:
-		var in struct {
-			Revision int64 `json:"revision"`
-		}
+		var in projects.Removal
 		if !decode(&in) {
 			return nil, projects.ErrInvalid
 		}
 		if component != "" {
-			return store.Remove(ctx, tenant, project, env, component, in.Revision)
+			return store.Remove(ctx, tenant, project, env, component, in)
 		}
-		return nil, store.Delete(ctx, tenant, project, in.Revision)
+		return nil, store.Delete(ctx, tenant, project, in)
 	}
 	return nil, projects.ErrInvalid
 }
@@ -173,11 +177,6 @@ func writeHostingJSON(w http.ResponseWriter, value any) {
 }
 
 func writeHostingError(w http.ResponseWriter, err error) {
-	var shared *projects.SharedVolumeError
-	if errors.As(err, &shared) {
-		writeJSONError(w, http.StatusConflict, shared.Error())
-		return
-	}
 	var review *projects.AutomationConflict
 	if errors.As(err, &review) {
 		w.Header().Set("Content-Type", "application/json")
@@ -189,8 +188,9 @@ func writeHostingError(w http.ResponseWriter, err error) {
 		status int
 		public error
 	}{
-		{400, projects.ErrInvalid}, {403, projects.ErrForbidden}, {404, projects.ErrNotFound},
-		{409, projects.ErrChanged}, {409, projects.ErrConflict}, {409, projects.ErrBusy}, {409, projects.ErrTailnet}, {409, projects.ErrLimit}, {409, projects.ErrAutomationLimit},
+		{503, sandbox.ErrProductionUnavailable},
+		{400, projects.ErrInvalid}, {403, errStreamSession}, {403, projects.ErrForbidden}, {404, projects.ErrNotFound},
+		{409, projects.ErrControlPort}, {409, projects.ErrVolume}, {409, projects.ErrChanged}, {409, projects.ErrConflict}, {409, projects.ErrBusy}, {409, projects.ErrTailnet}, {409, projects.ErrLimit}, {409, projects.ErrAutomationLimit},
 	} {
 		if errors.Is(err, e.public) {
 			writeJSONError(w, e.status, e.public.Error())

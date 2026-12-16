@@ -54,20 +54,6 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 	}
 	logger.WithFields("sandbox_id", "sbx_"+sessionID).Info("CreateSandbox: resolving tenant")
 	tenantID, tenantErr := s.resolveTenantID(ctx, msg.GetTenantId())
-	if store := s.productionProjects(); store != nil && len(msg.GetMounts()) > 0 {
-		if tenantErr != nil {
-			return nil, tenantErr
-		}
-		var ids []string
-		for _, m := range msg.GetMounts() {
-			if id, managed := sandbox.ManagedVolumeID(tenantID, m.GetType(), m.GetBucket(), m.GetSubpath()); managed {
-				ids = append(ids, id)
-			}
-		}
-		if err := store.CheckVolumeMounts(ctx, nil, tenantID, ids); err != nil {
-			return nil, productionError(err)
-		}
-	}
 	var fingerprint string
 	if msg.GetRequestId() != "" {
 		if tenantErr != nil {
@@ -96,6 +82,20 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 		}
 		if !errors.Is(err, sandboxlc.ErrNotFound) {
 			return nil, connect.NewError(connect.CodeInternal, err)
+		}
+	}
+	if store := s.productionProjects(); store != nil && len(msg.GetMounts()) > 0 {
+		if tenantErr != nil {
+			return nil, tenantErr
+		}
+		var ids []string
+		for _, m := range msg.GetMounts() {
+			if id, managed := sandbox.ManagedVolumeID(tenantID, m.GetType(), m.GetBucket(), m.GetSubpath()); managed {
+				ids = append(ids, id)
+			}
+		}
+		if err := store.CheckVolumeMounts(ctx, nil, tenantID, "sbx_"+sessionID, ids); err != nil {
+			return nil, productionError(err)
 		}
 	}
 	logger.WithFields("tenant_id", tenantID, "session_id", sessionID).Info("CreateSandbox: tenant resolved, building config")
@@ -624,7 +624,7 @@ func (s *Server) createSandboxAsync(
 	var admit func(*sql.Tx) error
 	if store := s.productionProjects(); store != nil {
 		if ids := sandbox.ManagedMounts(tenantID, envVars); len(ids) > 0 {
-			admit = func(tx *sql.Tx) error { return store.CheckVolumeMounts(insCtx, tx, tenantID, ids) }
+			admit = func(tx *sql.Tx) error { return store.CheckVolumeMounts(insCtx, tx, tenantID, row.ID, ids) }
 		}
 	}
 	inserted, err := s.lifecycleRepo.InsertPendingWithAdmission(insCtx, row, concurrentLimit, concurrencyScope, admit)

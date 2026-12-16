@@ -4,92 +4,136 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
+	"slices"
 
 	"github.com/jmoiron/sqlx"
 	"github.com/lib/pq"
 
-	"github.com/everstacklabs/everstack/internal/sandbox/loghistory"
-	"github.com/everstacklabs/everstack/internal/sandbox/volstore"
+	"github.com/everstacklabs/everstack/internal/sandbox"
 )
 
-// Some mounts have an explicit link. The create path persists the rewritten
-// object-store mount instead, including credentials that must stay in SQL.
-// Sleeping machines still own their mounts. A bucket root covers every volume.
-const volumeMounts = `WITH live AS MATERIALIZED (
- SELECT s.id,left(COALESCE(NULLIF(s.name,''),s.id),255) AS name,
-  CASE WHEN jsonb_typeof(s.config->'storage_mounts')='array' THEN s.config->'storage_mounts' ELSE '[]'::jsonb END ||
-  CASE WHEN (s.config#>>'{env_vars,SANDBOX_MOUNTS_JSON}') IS JSON ARRAY
-   THEN (s.config#>>'{env_vars,SANDBOX_MOUNTS_JSON}')::jsonb ELSE '[]'::jsonb END AS mounts
+var ErrVolume = errors.New("Production apps can't use volumes yet. Unmount the volume first.")
+
+// SANDBOX_MOUNTS_JSON is untrusted text, not necessarily valid JSON. Parse
+// it like the guest without depending on PostgreSQL 16's IS JSON predicate.
+// Only fetch candidate machines. Never include the config in an error.
+const volumeMounts = `WITH candidates AS (
+ SELECT s.id,
+   EXISTS (SELECT 1 FROM sandbox_volume_mounts m WHERE m.sandbox_id=s.id AND m.tenant_id=$1
+    AND (m.volume_id=ANY($3::text[]) OR ''=ANY($3::text[]))) AS linked,
+   COALESCE(s.config->>'storage_mounts','') AS mounts,
+   COALESCE(s.config#>>'{env_vars,SANDBOX_MOUNTS_JSON}','') AS raw
  FROM sandbox_instances s WHERE COALESCE(NULLIF(s.instance_id,''),s.tenant_id)=$1
   AND s.destroyed_at IS NULL AND s.lifecycle_state<>'terminated'
-), stored AS (
- SELECT s.id,lower(m->>'type') AS kind,m->>'bucket' AS bucket,trim(both '/' FROM COALESCE(m->>'subpath','')) AS prefix
- FROM live s CROSS JOIN LATERAL jsonb_array_elements(s.mounts) raw(item)
- CROSS JOIN LATERAL (
-   -- Go decodes mount keys case-insensitively. JSONB loses the order of
-   -- duplicate spellings, so treat ambiguous mounts as a whole bucket.
-   SELECT CASE WHEN count(*)<>count(DISTINCT lower(key))
-    THEN jsonb_build_object('type','r2','bucket',$2::text)
-    ELSE jsonb_object_agg(lower(key),value) END AS m
-   FROM jsonb_each(CASE WHEN jsonb_typeof(item)='object' THEN item ELSE '{}'::jsonb END)
-   WHERE lower(key) IN ('type','bucket','subpath')
- ) normalized
-), mounts(sandbox_id,volume_id) AS (
- SELECT s.id,m.volume_id FROM live s JOIN sandbox_volume_mounts m ON m.sandbox_id=s.id AND m.tenant_id=$1
- UNION ALL SELECT id,bucket FROM stored WHERE kind='everstack-volume' AND bucket<>''
- UNION ALL SELECT id,split_part(prefix,'/',2) FROM stored
-  WHERE kind IN ('s3','r2') AND (bucket=$2 OR bucket IN
-   (SELECT bucket_name FROM tenant_volume_buckets WHERE tenant_id=$1))
-   AND (prefix='' OR split_part(prefix,'/',1)='volumes')
-)`
+  AND ($2::text[] IS NULL OR s.id=ANY($2::text[]))
+)
+SELECT id,linked,COALESCE((SELECT bucket_name FROM tenant_volume_buckets WHERE tenant_id=$1),''),
+ CASE WHEN octet_length(mounts)<=1048576 THEN mounts END,
+ CASE WHEN octet_length(raw)<=1048576 THEN raw END
+FROM candidates WHERE linked OR mounts NOT IN ('','[]','null') OR raw NOT IN ('','[]','null')
+LIMIT 1001`
 
-type SharedVolumeError struct{ Sandbox string }
-
-func (e *SharedVolumeError) Error() string {
-	return fmt.Sprintf("A volume is also mounted by sandbox %q. Unmount it there first.", e.Sandbox)
+type mountQueryer interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }
 
-func checkSharedVolumes(ctx context.Context, tx *sqlx.Tx, tenant string, pool []string) error {
-	var other string
-	err := tx.GetContext(ctx, &other, volumeMounts+`
- SELECT s.name FROM mounts outside JOIN live s ON s.id=outside.sandbox_id
- WHERE outside.sandbox_id<>ALL($3::text[]) AND EXISTS (
-  SELECT 1 FROM mounts inside WHERE inside.sandbox_id=ANY($3::text[])
-   AND (inside.volume_id=outside.volume_id OR inside.volume_id='' OR outside.volume_id=''))
- ORDER BY s.id LIMIT 1`, tenant, volstore.BucketName(tenant), pq.Array(pool))
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
+func volumeUsers(ctx context.Context, db mountQueryer, tenant string, pool, volumes []string) ([]string, error) {
+	rows, err := db.QueryContext(ctx, volumeMounts, tenant, pq.Array(pool), pq.Array(volumes))
+	if err != nil {
+		return nil, err
 	}
+	defer rows.Close()
+	var users []string
+	all := slices.Contains(volumes, "")
+	for n := 0; rows.Next(); n++ {
+		var id, bucket string
+		var linked bool
+		var mounts, raw sql.NullString
+		if err := rows.Scan(&id, &linked, &bucket, &mounts, &raw); err != nil {
+			return nil, err
+		}
+		if n >= 1000 || !mounts.Valid || !raw.Valid {
+			return nil, errAccessUnavailable
+		}
+		for _, config := range []string{mounts.String, raw.String} {
+			for _, v := range sandbox.ManagedMountIDs(tenant, bucket, config) {
+				if all || v == "" || slices.Contains(volumes, v) {
+					linked = true
+					break
+				}
+			}
+		}
+		if linked {
+			users = append(users, id)
+		}
+	}
+	return users, rows.Err()
+}
+
+// Placement and purge try the same per-machine advisory locks. In particular
+// a concurrent detach cannot hide a purge, and slow object storage does not
+// hold machine rows or block unrelated grouping changes.
+func fencePurge(ctx context.Context, tx *sqlx.Tx, tenant string, ids []string) error {
+	var acquired bool
+	if err := tx.GetContext(ctx, &acquired, `SELECT bool_and(pg_try_advisory_xact_lock(
+  hashtextextended('hosting-purge/'||$1||'/'||id,0))) FROM unnest($2::text[]) AS u(id)`, tenant, pq.Array(ids)); err != nil {
+		return err
+	}
+	if !acquired {
+		return ErrBusy
+	}
+	return nil
+}
+
+func checkProductionVolumes(ctx context.Context, tx *sqlx.Tx, tenant string, pool []string) error {
+	if err := fencePurge(ctx, tx, tenant, pool); err != nil {
+		return err
+	}
+	ids, err := volumeUsers(ctx, tx, tenant, pool, []string{""})
 	if err != nil {
 		return err
 	}
-	return &SharedVolumeError{Sandbox: loghistory.RedactJobText(other)}
+	// Revisit once the provisioner can issue per-volume credentials.
+	if len(ids) > 0 {
+		return ErrVolume
+	}
+	return nil
 }
 
-const volumeTargets = volumeMounts + `
- SELECT sandbox_id FROM mounts WHERE volume_id=ANY($3::text[]) OR volume_id='' OR ''=ANY($3::text[])`
-
-// Run admission before provisioning credentials. Recheck under the shared
-// grouping lock on the transaction that persists the new machine's mounts.
-func (s *Store) CheckVolumeMounts(ctx context.Context, tx *sql.Tx, tenant string, ids []string) error {
+// Check both the destination and any legacy production users of the volume.
+// Repeat on the transaction that persists the mount, under the grouping lock.
+func (s *Store) CheckVolumeMounts(ctx context.Context, tx *sql.Tx, tenant, target string, ids []string) error {
 	if s == nil || len(ids) == 0 {
 		return nil
 	}
+	if s.DB == nil || !validID(target) {
+		return errAccessUnavailable
+	}
+	var db mountQueryer = s.DB
 	if tx != nil {
 		if _, err := tx.ExecContext(ctx, lockDeployment, tenant); err != nil {
 			return errAccessUnavailable
 		}
+		if _, err := tx.ExecContext(ctx, `SELECT id FROM sandbox_instances WHERE
+ COALESCE(NULLIF(instance_id,''),tenant_id)=$1 AND id=$2 FOR UPDATE`, tenant, target); err != nil {
+			return errAccessUnavailable
+		}
+		db = tx
 	}
-	err := s.checkTargetsTx(ctx, tx, tenant, false, volumeTargets, volstore.BucketName(tenant), pq.Array(ids))
+	err := s.CheckMachinesTx(DenyProductionWrite(ctx), tx, tenant, []string{target}, false)
+	if err == nil {
+		var users []string
+		users, err = volumeUsers(ctx, db, tenant, nil, ids)
+		if err == nil && len(users) > 0 {
+			err = s.CheckMachinesTx(ctx, tx, tenant, users, false)
+		}
+	}
 	if err != nil && !errors.Is(err, ErrForbidden) {
 		return errAccessUnavailable
 	}
 	return err
 }
 
-// A purge may involve many calls to storage. Fence only machines using the
-// volume against placement, never all projects in the instance.
 func (s *Store) LockVolumeDelete(ctx context.Context, tenant, id string) (func(), error) {
 	if s.DB == nil {
 		return nil, errAccessUnavailable
@@ -99,19 +143,18 @@ func (s *Store) LockVolumeDelete(ctx context.Context, tenant, id string) (func()
 		return nil, errAccessUnavailable
 	}
 	release := func() { _ = tx.Rollback() }
-	var machines []string
-	err = tx.SelectContext(ctx, &machines, `SELECT s.id FROM sandbox_instances s
- WHERE COALESCE(NULLIF(s.instance_id,''),s.tenant_id)=$1 AND s.id IN (`+volumeTargets+`)
- ORDER BY s.id LIMIT 1001 FOR KEY SHARE OF s`, tenant, volstore.BucketName(tenant), pq.Array([]string{id}))
-	if err != nil || len(machines) > 1000 {
-		release()
-		return nil, errAccessUnavailable
-	}
-	if len(machines) == 0 {
+	machines, err := volumeUsers(ctx, tx, tenant, nil, []string{id})
+	if err == nil && len(machines) == 0 {
 		release()
 		return func() {}, nil
 	}
-	if err = s.CheckMachinesTx(ctx, tx.Tx, tenant, machines, true); err != nil {
+	if err == nil {
+		err = fencePurge(ctx, tx, tenant, machines)
+	}
+	if err == nil {
+		err = s.CheckMachinesTx(ctx, tx.Tx, tenant, machines, true)
+	}
+	if err != nil {
 		release()
 		if errors.Is(err, ErrForbidden) {
 			return nil, err

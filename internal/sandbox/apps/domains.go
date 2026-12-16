@@ -78,7 +78,7 @@ func (s *Service) setDomain(ctx context.Context, tenant, id, host string) (Deplo
 			return Deployment{}, ErrDNS
 		}
 	}
-	err = s.writeOrigin(ctx, tenant, id, func(db sqlx.ExtContext) error {
+	err = s.writeOrigin(ctx, tenant, id, nil, func(db sqlx.ExtContext) error {
 		result, err := db.ExecContext(ctx, `UPDATE sandbox_apps a SET custom_domain=NULLIF($1,''),verified_until=CASE WHEN $1<>'' THEN now()+interval '24 hours' END
  FROM sandbox_instances s WHERE a.tenant_id=$2 AND a.label=$3 AND a.revision=$4 AND a.sandbox_id=$5 AND `+sameApp, host, tenant, d.Label, d.Revision, id)
 		if err != nil {

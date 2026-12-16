@@ -1726,7 +1726,7 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 			owner = tenantID
 		}
 		if ids := ManagedMounts(owner, config.EnvVars); len(ids) > 0 {
-			if err := m.production.CheckVolumeMounts(ctx, nil, owner, ids); err != nil {
+			if err := m.production.CheckVolumeMounts(ctx, nil, owner, inst.ID, ids); err != nil {
 				return nil, err
 			}
 		}

@@ -146,7 +146,7 @@ type Session struct {
 	ExpiresAt time.Time
 }
 
-// lookupQuery reads the mirror row and its link columns. The link columns
+// lookupProjection reads the mirror row and its link columns. The link columns
 // are read through to_jsonb so the same query works on a self-hosted (CE)
 // database whose everstack.sessions predates them: there they read as NULL,
 // i.e. legacy. To keep that tolerance from failing open on a platform
@@ -156,13 +156,15 @@ type Session struct {
 //
 // The column list starts with "SELECT user_id::text, expires_at" and reads
 // FROM everstack.sessions so existing query matchers keep identifying it.
-const lookupQuery = `SELECT user_id::text, expires_at,
+const lookupProjection = `SELECT user_id::text, expires_at,
 	jsonb_exists(to_jsonb(s), 'identity_provider') AS has_link_columns,
 	to_jsonb(s)->>'identity_provider' AS identity_provider,
 	to_jsonb(s)->>'identity_session_id' AS identity_session_id,
 	to_regclass('identity.session') IS NOT NULL AS has_identity,
 	s.id::text AS id
-FROM everstack.sessions AS s WHERE s.token = $1`
+FROM everstack.sessions AS s`
+
+const lookupQuery = lookupProjection + ` WHERE s.token = $1`
 
 // LookupColumns is the column list lookupQuery returns, for tests that
 // stub it.
@@ -174,10 +176,35 @@ var LookupColumns = []string{"user_id", "expires_at", "has_link_columns", "ident
 // ErrUnavailable-wrapped for anything else. The token is never included in
 // an error.
 func Lookup(ctx context.Context, q Querier, token string) (Session, error) {
+	return lookup(ctx, q, lookupQuery, token)
+}
+
+type verifiedIDKey struct{}
+
+// WithVerifiedID binds a long-lived request to the authenticated session
+// row without retaining its bearer cookie or accepting a client session ID.
+func WithVerifiedID(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, verifiedIDKey{}, id)
+}
+
+// Recheck uses the original session, even if the user has other live ones.
+func Recheck(ctx context.Context, q Querier, user string) error {
+	id, _ := ctx.Value(verifiedIDKey{}).(string)
+	session, err := lookup(ctx, q, lookupProjection+` WHERE s.id = $1`, id)
+	if err != nil {
+		return err
+	}
+	if user == "" || session.UserID != user {
+		return ErrRevoked
+	}
+	return nil
+}
+
+func lookup(ctx context.Context, q Querier, query, key string) (Session, error) {
 	if q == nil {
 		return Session{}, fmt.Errorf("%w: no database", ErrUnavailable)
 	}
-	if token == "" {
+	if key == "" {
 		return Session{}, ErrNotFound
 	}
 	var (
@@ -186,7 +213,7 @@ func Lookup(ctx context.Context, q Querier, token string) (Session, error) {
 		hasIdentity    bool
 		link           Link
 	)
-	err := q.QueryRowContext(ctx, lookupQuery, token).Scan(
+	err := q.QueryRowContext(ctx, query, key).Scan(
 		&s.UserID, &s.ExpiresAt, &hasLinkColumns, &link.Provider, &link.SessionID, &hasIdentity, &s.ID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Session{}, ErrNotFound

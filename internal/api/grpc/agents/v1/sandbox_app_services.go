@@ -73,7 +73,7 @@ func (s *Server) HandleAppServices(w http.ResponseWriter, r *http.Request) {
 		if !decodeServiceRequest(w, r, &req) {
 			return
 		}
-		err = m.Retire(ctx, tenant, id, req.Confirm)
+		err = m.Retire(productionHTTPContext(r), tenant, id, req.Confirm, host.Projects)
 	case r.Method == http.MethodPost && id != "" && strings.HasSuffix(r.URL.Path, "/restore"):
 		err = m.Restore(ctx, tenant, id)
 	case r.Method == http.MethodPost && id != "" && strings.HasSuffix(r.URL.Path, "/probe"):

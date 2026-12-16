@@ -13,6 +13,7 @@ import (
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
 	agenttools "github.com/everstacklabs/everstack/internal/agents/runtime/tools"
 	"github.com/everstacklabs/everstack/internal/cqrs"
+	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/query"
 	agentsquery "github.com/everstacklabs/everstack/internal/query/handlers/agents"
@@ -129,7 +130,7 @@ func TestProductionPlacementDuringAgentSession(t *testing.T) {
 	project := page.Projects[0]
 	var component string
 	require.NoError(t, store.DB.Get(&component, `SELECT id FROM hosting_components WHERE tenant_id=$1 AND project_id=$2`, tenant, project.ID))
-	project, err = store.Remove(ctx, tenant, project.ID, project.ProductionID, component, project.Revision)
+	project, err = store.Remove(ctx, tenant, project.ID, project.ProductionID, component, projects.Removal{Revision: project.Revision})
 	require.NoError(t, err)
 	_, err = mgr.GetLinked(ctx, "sid-peer", "turn", tenant)
 	require.NoError(t, err)

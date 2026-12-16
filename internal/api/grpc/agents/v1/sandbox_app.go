@@ -20,7 +20,12 @@ import (
 	"github.com/everstacklabs/everstack/internal/sandbox/gitplan"
 )
 
-func (s *Server) SetSandboxApps(service *apps.Service) { s.sandboxApps = service }
+func (s *Server) SetSandboxApps(service *apps.Service) {
+	s.sandboxApps = service
+	if service != nil && service.Projects != nil {
+		service.Projects.LiveControlPort = s.sandboxMgr.LiveControlPort
+	}
+}
 
 // HandleSandboxApp is registered behind rawSandboxOwned, just like the process
 // session API. Never accept a tenant, sandbox ID or forwarding target in JSON.
@@ -175,7 +180,7 @@ func (s *Server) HandleSandboxApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
-	case errors.Is(err, projects.ErrForbidden), errors.Is(err, projects.ErrBusy), errors.Is(err, projects.ErrInvalid):
+	case errors.Is(err, projects.ErrControlPort), errors.Is(err, projects.ErrVolume), errors.Is(err, projects.ErrForbidden), errors.Is(err, projects.ErrBusy), errors.Is(err, projects.ErrInvalid):
 		writeHostingError(w, err)
 	case errors.Is(err, apps.ErrLinkCapacity):
 		writeJSONError(w, http.StatusTooManyRequests, apps.ErrLinkCapacity.Error())

@@ -75,7 +75,7 @@ INSERT INTO sandbox_app_targets(sandbox_id,release_id,incarnation,position,wante
 	require.NoError(t, err)
 	_, err = place("pending", 4)
 	require.NoError(t, err)
-	_, err = s.Remove(ctx, "one", p.ID, p.ProductionID, worker.ComponentID, 5)
+	_, err = s.Remove(ctx, "one", p.ID, p.ProductionID, worker.ComponentID, Removal{Revision: 5})
 	require.NoError(t, err)
 	fresh, err := place("worker", 6)
 	require.NoError(t, err)

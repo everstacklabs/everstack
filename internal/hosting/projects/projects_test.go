@@ -67,7 +67,7 @@ INSERT INTO sandbox_app_services(id,tenant_id,name,kind,credential)
 			require.ErrorIs(t, err, ErrNotFound)
 			_, err = s.Rename(ctx, tenant, f.ID, 4, "", "X")
 			require.ErrorIs(t, err, ErrNotFound)
-			require.ErrorIs(t, s.Delete(ctx, tenant, f.ID, 4), ErrNotFound)
+			require.ErrorIs(t, s.Delete(ctx, tenant, f.ID, Removal{Revision: 4}), ErrNotFound)
 			for _, target := range []struct{ project, environment, sb, db string }{
 				{p.ID, p.ProductionID, "sb-" + foreign, ""},
 				{p.ID, p.ProductionID, "", "db-" + foreign},
@@ -76,7 +76,7 @@ INSERT INTO sandbox_app_services(id,tenant_id,name,kind,credential)
 			} {
 				_, err = s.Place(ctx, tenant, target.project, target.environment, Placement{Revision: 4, Name: "Test", Slug: "test", SandboxID: target.sb, ServiceID: target.db})
 				require.ErrorIs(t, err, ErrNotFound)
-				_, err = s.Remove(ctx, tenant, target.project, target.environment, component, 4)
+				_, err = s.Remove(ctx, tenant, target.project, target.environment, component, Removal{Revision: 4})
 				require.ErrorIs(t, err, ErrNotFound)
 			}
 		}
@@ -94,20 +94,20 @@ INSERT INTO sandbox_app_services(id,tenant_id,name,kind,credential)
 		for _, hidden := range []string{"DO_NOT_RETURN", q.ID, q.ProductionID, "sb-" + other, "db-" + other} {
 			require.NotContains(t, string(data), hidden)
 		}
-		_, err = s.Remove(ctx, tenant, p.ID, p.ProductionID, placed[tenant].ComponentID, 3)
+		_, err = s.Remove(ctx, tenant, p.ID, p.ProductionID, placed[tenant].ComponentID, Removal{Revision: 3})
 		require.ErrorIs(t, err, ErrChanged)
-		require.ErrorIs(t, s.Delete(ctx, tenant, p.ID, 3), ErrChanged)
+		require.ErrorIs(t, s.Delete(ctx, tenant, p.ID, Removal{Revision: 3}), ErrChanged)
 		_, err = s.Rename(ctx, tenant, p.ID, 3, "", "Oops")
 		require.ErrorIs(t, err, ErrChanged)
 	}
 	for tenant, p := range ps {
-		p, err := s.Remove(ctx, tenant, p.ID, p.ProductionID, placed[tenant].ComponentID, 4)
+		p, err := s.Remove(ctx, tenant, p.ID, p.ProductionID, placed[tenant].ComponentID, Removal{Revision: 4})
 		require.NoError(t, err)
 		require.EqualValues(t, 5, p.Revision)
 		inv, err := s.Unplaced(ctx, tenant, "")
 		require.NoError(t, err)
 		require.Len(t, inv.Resources, 1)
-		require.NoError(t, s.Delete(ctx, tenant, p.ID, 5))
+		require.NoError(t, s.Delete(ctx, tenant, p.ID, Removal{Revision: 5}))
 		inv, err = s.Unplaced(ctx, tenant, "")
 		require.NoError(t, err)
 		require.Len(t, inv.Resources, 2)

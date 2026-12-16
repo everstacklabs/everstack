@@ -70,6 +70,10 @@ func (op machineRoute) accepted() int {
 
 func TestMachineHTTPProduction(t *testing.T) {
 	h := hostingFixture(t)
+	// This matrix supplies verified platform decisions. Standalone streams
+	// must additionally present their own live local session.
+	policy, _, _ := hostingPolicy(t)
+	h.server.SetEntryAuthorizationDB(policy)
 	h.productionPool(t)
 	router := mux.NewRouter()
 	bind, routes := machineRoutes(t, router)

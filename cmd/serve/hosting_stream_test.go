@@ -191,6 +191,11 @@ func TestOpenProductionWebSockets(t *testing.T) {
 
 func TestProductionPreviewStreams(t *testing.T) {
 	h := hostingFixture(t)
+	policy, org, _ := hostingPolicy(t)
+	h.server.SetEntryAuthorizationDB(policy)
+	owner := uuid.NewString()
+	_, err := policy.Exec(`INSERT INTO everstack.organization_members VALUES($1,$2,'owner')`, owner, org)
+	require.NoError(t, err)
 	h.productionPool(t)
 	sidecar := streamSidecar(t)
 	pgscratch.MustExec(t, h.store.DB, `DELETE FROM hosting_placements WHERE sandbox_id='one-main';
@@ -201,7 +206,7 @@ UPDATE sandbox_instances SET config='{"env_vars":{"SANDBOX_COMPUTER_USE":"1"}}' 
 	peer, ok := h.manager.GetBySandboxID("one-peer")
 	require.True(t, ok)
 	peer.Config.BrowserSidecar = &sandbox.BrowserSidecarConfig{StreamPort: 7090}
-	_, err := h.store.DB.Exec(`INSERT INTO sandbox_ports(sandbox_id,session_id,tenant_id,port,subdomain,host_port,backend_target)
+	_, err = h.store.DB.Exec(`INSERT INTO sandbox_ports(sandbox_id,session_id,tenant_id,port,subdomain,host_port,backend_target)
  SELECT id,session_id,instance_id,p,id||'-'||p,1,$1 FROM sandbox_instances,unnest(ARRAY[6080,7090,9222,3000]) p WHERE instance_id='one'`, sidecar.Listener.Addr().String())
 	require.NoError(t, err)
 	transport, err := gateway.NewTransportPool(gateway.MTLSConfig{})
@@ -212,7 +217,9 @@ UPDATE sandbox_instances SET config='{"env_vars":{"SANDBOX_COMPUTER_USE":"1"}}' 
 	proxy.SetUpgradeGuard(h.server.GuardPreviewStream)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Has("owner") {
-			r = r.WithContext(hostingCallers[0].context(r.Context(), "one"))
+			ctx := contextkeys.WithTenantAuthenticated(contextkeys.WithCloudUserID(contextkeys.WithTenantID(r.Context(), "one"), owner))
+			d := entryaccess.Decide(ctx, policy, owner, entryaccess.Target{InstanceID: "one", OrganizationID: org}, "gateway_cookie")
+			r = r.WithContext(entryaccess.WithDecision(ctx, d))
 		}
 		proxy.ServeSubdomain(w, r, r.URL.Query().Get("mapping"))
 	}))

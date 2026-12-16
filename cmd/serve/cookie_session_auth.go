@@ -163,7 +163,7 @@ func cookieSessionAuthMiddleware(dbFn, policyDBFn func() *sqlx.DB) func(http.Han
 			// request for a downstream cookie branch to re-authenticate.
 			// sessionlive.Lookup also rejects a mirror row whose Better
 			// Auth session is gone (sign-out, revocation, user deletion).
-			var userID string
+			var userID, sessionID string
 			var storeUnavailable bool
 			for _, token := range tokens {
 				session, err := sessionlive.Lookup(lookupCtx, db, token)
@@ -174,7 +174,7 @@ func cookieSessionAuthMiddleware(dbFn, policyDBFn func() *sqlx.DB) func(http.Han
 					}
 					continue
 				}
-				userID = session.UserID
+				userID, sessionID = session.UserID, session.ID
 				break
 			}
 			if userID == "" {
@@ -354,6 +354,7 @@ func cookieSessionAuthMiddleware(dbFn, policyDBFn func() *sqlx.DB) func(http.Han
 			if requestInstance.InstanceID != "" {
 				ctx = contextkeys.WithRequestInstanceScope(ctx, requestInstance)
 			}
+			ctx = sessionlive.WithVerifiedID(ctx, sessionID)
 			ctx = contextkeys.WithCloudUserID(ctx, userID)
 			ctx = contextkeys.WithTenantAuthenticated(ctx)
 			if requestInstance.InstanceID != "" {

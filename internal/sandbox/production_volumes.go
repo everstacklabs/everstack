@@ -21,28 +21,49 @@ func ManagedVolumeID(tenant, kind, bucket, prefix string) (string, bool) {
 		return "", false
 	}
 	prefix = strings.Trim(path.Clean("/"+strings.TrimSpace(prefix)), "/")
-	if prefix == "" || prefix == "volumes" {
-		return "", true
-	}
 	if !strings.HasPrefix(prefix, "volumes/") {
-		return "", false
+		// The credential grants bucket-wide access regardless of prefix.
+		return "", true
 	}
 	id, _, _ := strings.Cut(strings.TrimPrefix(prefix, "volumes/"), "/")
 	return id, true
 }
 
 func ManagedMounts(tenant string, env map[string]string) []string {
-	raw := env["SANDBOX_MOUNTS_JSON"]
+	return ManagedMountIDs(tenant, "", env["SANDBOX_MOUNTS_JSON"])
+}
+
+// ManagedMountIDs also recognizes the bucket recorded by the provisioner.
+// Never decode or return credential fields from the stored mount.
+func ManagedMountIDs(tenant, storedBucket, raw string) []string {
 	if raw == "" {
 		return nil
 	}
-	var mounts []struct{ Type, Bucket, Subpath string }
+	var mounts []map[string]json.RawMessage
 	if json.Unmarshal([]byte(raw), &mounts) != nil {
 		return nil
 	}
 	var ids []string
 	for _, m := range mounts {
-		if id, ok := ManagedVolumeID(tenant, m.Type, m.Bucket, m.Subpath); ok {
+		fields := make(map[string]string, 3)
+		for key, data := range m {
+			key = strings.ToLower(key)
+			if key != "type" && key != "bucket" && key != "subpath" {
+				continue
+			}
+			// JSONB loses the order of differently cased keys. An ambiguous
+			// mount could refer to any volume in the tenant's bucket.
+			var value string
+			if _, seen := fields[key]; seen || json.Unmarshal(data, &value) != nil {
+				return []string{""}
+			}
+			fields[key] = value
+		}
+		kind, bucket, prefix := fields["type"], fields["bucket"], fields["subpath"]
+		if storedBucket != "" && strings.TrimSpace(bucket) == storedBucket && !strings.EqualFold(strings.TrimSpace(kind), "everstack-volume") {
+			bucket = volstore.BucketName(tenant)
+		}
+		if id, ok := ManagedVolumeID(tenant, kind, bucket, prefix); ok {
 			ids = append(ids, id)
 		}
 	}
@@ -71,7 +92,7 @@ func (m *SandboxManager) persistMounted(ctx context.Context, inst *Instance) (bo
 		return false, ErrProductionUnavailable
 	}
 	defer tx.Rollback()
-	if err = m.production.CheckVolumeMounts(ctx, tx.Tx, tenant, ids); err != nil {
+	if err = m.production.CheckVolumeMounts(ctx, tx.Tx, tenant, inst.ID, ids); err != nil {
 		return false, err
 	}
 	res, err := m.writeInstance(inst, tx)
