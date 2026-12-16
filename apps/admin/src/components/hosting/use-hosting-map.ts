@@ -91,6 +91,14 @@ export function useHostingMap(page: number, detail?: { appId?: string; project?:
   }))
   const visibleCatalog = showDatabases && catalog.isSuccess ? catalog.data : undefined
   const visibleSites = showSites ? siteList.data : undefined
+  // New links must stay in Production. Keep existing links available
+  // for disconnection even if their database is outside this project.
+  const appId = detail?.appId
+  const controls = project && appId ? {
+    ...scope, access: { ...access, create: false },
+    editDatabase: (id: string) => scope.editDatabase(id) && (project.stores.some((db) => db.id === id) ||
+      !!visibleCatalog?.services.some((db) => db.id === id && db.linked_apps.includes(appId))),
+  } : scope
   const map = buildMap(reads, visibleCatalog?.services ?? [], visibleSites ?? [], agents, buckets)
   // A mixed Docker and microVM inventory can have different variable and
   // link capabilities. Only check eligible apps on this page, never probe
@@ -118,7 +126,7 @@ export function useHostingMap(page: number, detail?: { appId?: string; project?:
     access.sites && (sites.isError || (showSites && siteList.isError)) && 'sites',
   ].filter(Boolean)
   return {
-    ...extra, map, appTools, access, appsEnabled, showDatabases, showSites, scope,
+    ...extra, map, appTools, access: controls.access, appsEnabled, showDatabases, showSites, scope: controls,
     databaseError: databases.isError || (showDatabases && catalog.isError),
     inventoryError: list && inventory.isError,
     targets: appsEnabled && access.deploy

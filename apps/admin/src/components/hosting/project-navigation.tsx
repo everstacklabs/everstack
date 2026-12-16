@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Link, useLocation } from '@tanstack/react-router'
+import { Link, useRouterState } from '@tanstack/react-router'
 import { Check, ChevronsUpDown, Folder, Plus } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import { useHostingKey, usePublishHosting, type HostingInfo } from '@/components/layout/shell/hosting-scope'
@@ -21,7 +21,7 @@ function ProjectSwitcher({ project, caps }: { project: Project; caps: ProjectCap
   const list = useProjects(open)
   return (
     <>
-      <DropdownMenu open={open} onOpenChange={setOpen}>
+      <DropdownMenu modal={false} open={open} onOpenChange={setOpen}>
         <DropdownMenuTrigger asChild>
           <button ref={trigger} type="button" className="hosting-project-switch" {...replayMask}>
             <span className="sr-only">Switch project, </span>
@@ -87,7 +87,12 @@ export const emptyHosting: HostingInfo = {
 // A resource URL has no project slug. Verify the navigation hint against
 // one environment, including after refresh or a move in another tab.
 export function useDetailProject(kind: 'app' | 'database', id: string) {
-  const hint = useLocation({ select: (location) => location.state.hostingProject })
+  // The URL changes before a lazy outlet unmounts. Keep that outlet on
+  // its own project so leaving a database cannot start instance probes.
+  const hint = useRouterState({
+    select: ({ isLoading, location, resolvedLocation }) =>
+      (isLoading ? resolvedLocation ?? location : location).state.hostingProject,
+  })
   const key = useHostingKey()
   const scope = JSON.stringify(key)
   const slug = hint && hint.scope === scope ? hint.slug : ''
@@ -104,7 +109,7 @@ export function useDetailProject(kind: 'app' | 'database', id: string) {
 export function usePublishDetail(info: HostingInfo, project: HostingInfo | undefined, appId?: string) {
   const history = info.releases?.filter((item) => item.id === appId)
   usePublishHosting(project?.project ? {
-    ...project, active: info.active, crumb: info.crumb, parent: info.parent,
+    ...project, active: info.active, crumb: info.crumb, parent: info.parent, sites: info.sites,
     releases: history?.length ? [...history, ...(project.releases ?? []).filter((item) => item.id !== appId)]
       : project.releases,
   } : project ?? info)

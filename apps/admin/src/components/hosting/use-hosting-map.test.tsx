@@ -239,6 +239,20 @@ it.each(['app', 'database'])('keeps unrelated app probes out of project %s pages
   expect(http.mock.calls.some(([url]) => url.endsWith('/ListSandboxInstances'))).toBe(kind === 'database')
 })
 
+it('only offers databases in the project or already linked to the open app', async () => {
+  serve()
+  const project = {
+    name: 'Project', sites: false, databases: true, stores: [{ id: 'inside', name: 'Orders' }],
+    jobs: [], variables: [], domains: [], deployments: [{ id: '0', name: 'Web' }],
+  }
+  const { result } = show(client(), { project, appId: '0' })
+  await waitFor(() => expect(result.current.refreshing).toBe(false))
+  expect(result.current.access.create).toBe(false)
+  expect(result.current.scope.editDatabase('inside')).toBe(true)
+  expect(result.current.scope.editDatabase('db')).toBe(true)
+  expect(result.current.scope.editDatabase('outside')).toBe(false)
+})
+
 it('shows a Sites shortcut for existing sites, and hides partial DNS counts in the shell', async () => {
   serve({ total: 50 })
   context.sites.mockResolvedValueOnce([])

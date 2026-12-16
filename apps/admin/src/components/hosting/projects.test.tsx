@@ -15,6 +15,7 @@ import { ProductionPage } from './project-overview'
 
 const session = vi.hoisted(() => ({
   org: 'org', user: 'person', base: 'https://gateway.example.test', navigate: vi.fn(), hint: undefined as ProjectHint | undefined,
+  leaving: false,
 }))
 vi.mock('@/lib/api-url', () => ({ getApiBaseUrl: () => session.base }))
 vi.mock('@/hooks/auth/use-auth', () => ({
@@ -23,7 +24,12 @@ vi.mock('@/hooks/auth/use-auth', () => ({
 vi.mock('@/components/hosting/hosting-overview', () => ({ HostingOverview: () => <h1>Instance overview</h1> }))
 vi.mock('@tanstack/react-router', async (load) => ({
   ...await load<typeof import('@tanstack/react-router')>(),
-  useLocation: () => session.hint, useNavigate: () => session.navigate,
+  useRouterState: ({ select }: { select: (state: unknown) => unknown }) => select({
+    isLoading: session.leaving,
+    resolvedLocation: { state: { hostingProject: session.hint } },
+    location: { state: { hostingProject: session.leaving ? undefined : session.hint } },
+  }),
+  useNavigate: () => session.navigate,
   Link: ({ children, to, params, state, hash, ...rest }: {
     to: string; children: ReactNode; params?: Record<string, string>; state?: unknown; hash?: string
   }) => <a {...rest} href={to.replace(/\$(\w+)/g, (_, key) => params?.[key] ?? '') + (hash ? '#' + hash : '')}
@@ -109,6 +115,7 @@ beforeEach(() => {
   session.base = 'https://gateway.example.test'
   setActiveOrgId(session.org)
   session.hint = undefined
+  session.leaving = false
   vi.spyOn(Route, 'useSearch').mockReturnValue({})
   vi.spyOn(Route, 'useNavigate').mockReturnValue(session.navigate)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
@@ -434,6 +441,17 @@ function Detail({ id }: { id: string }) {
   usePublishDetail({ ...emptyHosting, name: 'Instance', deployments: [{ id: 'other', name: 'Unrelated' }] }, project, id)
   return null
 }
+
+it('keeps the displayed resource scoped while the next lazy route loads', async () => {
+  session.hint = { scope: JSON.stringify([session.base, session.org, session.user]), slug: project.slug, id: project.id }
+  const { rerender } = setup(<Detail id="box" />)
+  const context = screen.getByLabelText('Context')
+  await waitFor(() => expect(context.textContent).toContain('Shop'))
+  session.leaving = true
+  rerender()
+  expect(context.textContent).toContain('Shop')
+  expect(context.textContent).not.toContain('Unrelated')
+})
 
 it.each(['direct', 'matches', 'wrong-resource', 'other-user'])('resolves the project from a verified hint only (%s)', async (mode) => {
   const scope = JSON.stringify([session.base, session.org, mode === 'other-user' ? 'other' : session.user])

@@ -13,6 +13,9 @@
   max-height: min(420px, var(--radix-dropdown-menu-content-available-height));
 }
 
+/* A dialog can close and return focus before the menu has finished exiting. */
+.project-menu[data-state="closed"] { animation: none; }
+
 .project-menu [role="menuitem"] {
   gap: 10px;
   height: 34px;
@@ -84,7 +87,7 @@ html[data-theme="light"] .projects-heading .hosting-control {
 
 @media (max-width: 860px) {
   .project-grid { grid-template-columns: minmax(0, 1fr); gap: 14px; }
-  .project-overview .hosting-summary { grid-auto-rows: minmax(86px, auto); }
+  .project-overview .hosting-summary { grid-template-rows: auto; grid-auto-rows: minmax(87px, auto); }
 }
 
 @media (max-width: 480px) {

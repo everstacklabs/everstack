@@ -5,6 +5,8 @@ import { Ellipsis, FolderMinus, Pencil, Plus, Trash2, TriangleAlert } from 'luci
 import { ui } from '@everstack/ui'
 import { HostingPicker } from '@/components/layout/shell/hosting-picker'
 import { useHostingKey, usePublishHosting } from '@/components/layout/shell/hosting-scope'
+import { useMyAccess } from '@/hooks/auth/use-my-access'
+import { useHostingCapabilities } from '@/hooks/sites/use-sites'
 import { replayMask } from '@/lib/replay-privacy'
 import type { ProjectCapabilities } from '@/server/hosting-policy'
 import { ProjectError, type Environment, type Resource } from '@/server/hosting-projects'
@@ -15,13 +17,28 @@ import { NeedsAttention, SummaryCells } from './hosting-summary'
 import { domainsFor, mainApp } from './map-facts'
 import { PlaceResources } from './place-resources'
 import { EditProject, type Edit } from './project-forms'
-import { ResourceMark } from './project-list'
 import { kinds, projectMap, type ProjectMap } from './project-model'
 import { projectInfo } from './project-navigation'
+import { ResourceMark } from './resource-cards'
 import { ResourceLink } from './resource-link'
-import { productionQuery, useMachineMarks, useProjectCapabilities } from './use-projects'
+import { productionQuery, useMachineMarks, useProjectCapabilities, useUnplaced } from './use-projects'
 
 const { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger, DropdownMenuItem } = ui
+
+function AddOptions({ select }: { select: (kind: Resource['kind']) => void }) {
+  const inventory = useUnplaced()
+  const marks = useMachineMarks(true)
+  return (Object.keys(kinds) as Resource['kind'][]).map((kind) => {
+    const machines = inventory.data?.resources.filter((item) => item.kind === kind).map((item) => marks?.get(item.id))
+    const first = machines?.[0]
+    const same = machines?.every((item) => kind === 'sandbox' ? item?.ubuntu === first?.ubuntu : item?.framework === first?.framework)
+    return (
+      <DropdownMenuItem key={kind} onSelect={() => select(kind)}>
+        <ResourceMark kind={kind} mark={same ? first : undefined} className="size-[18px]" />{kinds[kind]}
+      </DropdownMenuItem>
+    )
+  })
+}
 
 function ProjectActions({ caps, environment }: { caps: ProjectCapabilities; environment: Environment }) {
   const [kind, setKind] = useState<Resource['kind']>()
@@ -32,7 +49,7 @@ function ProjectActions({ caps, environment }: { caps: ProjectCapabilities; envi
   return (
     <>
       {(caps.write || caps.remove) && (
-        <DropdownMenu>
+        <DropdownMenu modal={false}>
           <DropdownMenuTrigger asChild>
             <button ref={settings} className="hosting-control" type="button" aria-label="Project settings"><Ellipsis aria-hidden /></button>
           </DropdownMenuTrigger>
@@ -47,17 +64,13 @@ function ProjectActions({ caps, environment }: { caps: ProjectCapabilities; envi
         </DropdownMenu>
       )}
       {caps.place && (
-        <DropdownMenu>
+        <DropdownMenu modal={false}>
           <DropdownMenuTrigger asChild>
             <button ref={add} className="hosting-control" type="button"><Plus aria-hidden size={15} />Add</button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" sideOffset={6} className="project-menu"
             onCloseAutoFocus={(event) => { if (kind) event.preventDefault() }}>
-            {(Object.keys(kinds) as Resource['kind'][]).map((key) => (
-              <DropdownMenuItem key={key} onSelect={() => setKind(key)}>
-                <ResourceMark kind={key} className="size-[18px]" />{kinds[key]}
-              </DropdownMenuItem>
-            ))}
+            <AddOptions select={setKind} />
           </DropdownMenuContent>
         </DropdownMenu>
       )}
@@ -90,7 +103,14 @@ function ProjectOverview({ environment, caps }: { environment: Environment; caps
   const { map, sandboxes, missing, outside } = model
   const { project, truncated } = environment
   const main = mainApp(map.apps)
-  usePublishHosting(projectInfo(environment, model, caps, JSON.stringify(key)))
+  const access = useMyAccess()
+  const canReadSites = access.isSuccess && !access.data.unavailable &&
+    (!access.data.enforced || ['sites.view', 'sites.read'].every((permission) => access.data.permissions.includes(permission)))
+  const sites = useHostingCapabilities(canReadSites)
+  usePublishHosting({
+    ...projectInfo(environment, model, caps, JSON.stringify(key)),
+    sites: canReadSites && sites.isSuccess && sites.data.hostingEnabled,
+  })
   return (
     <div className="hosting-page project-overview" {...replayMask}>
       <header className="hosting-heading">
