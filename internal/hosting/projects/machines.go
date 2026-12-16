@@ -108,8 +108,11 @@ func (s *Store) CheckWorkload(ctx context.Context, tenant string, ids, sessions 
 		return s.CheckMachines(ctx, tenant, ids, false)
 	}
 	return s.checkTargets(ctx, tenant, false, `SELECT id FROM (
- SELECT id FROM sandbox_instances WHERE session_id=ANY($2::text[])
-   AND COALESCE(NULLIF(instance_id,''),tenant_id)=$1 AND destroyed_at IS NULL
+ SELECT id FROM (
+   SELECT id,destroyed_at,created_at,max(created_at) OVER (PARTITION BY session_id) AS latest
+   FROM sandbox_instances WHERE session_id=ANY($2::text[])
+     AND COALESCE(NULLIF(instance_id,''),tenant_id)=$1
+ ) s WHERE destroyed_at IS NULL OR ($4='' AND created_at=latest)
  UNION SELECT unnest($3::text[])
  ) candidates WHERE id<>$4`, pq.Array(sessions), pq.Array(ids), approved)
 }

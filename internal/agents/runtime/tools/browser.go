@@ -530,6 +530,10 @@ type tracedBrowserHandler struct {
 }
 
 func (t *tracedBrowserHandler) Execute(ctx context.Context, args map[string]interface{}) (string, error) {
+	if err := t.bctx.SandboxCtx.checkTarget(ctx); err != nil {
+		return "", err
+	}
+	ctx = sandbox.WithAgentSandbox(ctx)
 	action := strings.TrimPrefix(t.Name(), "browser_")
 	ctx, span := telemetry.StartBrowserSpan(ctx, action)
 	defer span.End()

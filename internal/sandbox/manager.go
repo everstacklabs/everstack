@@ -767,6 +767,9 @@ func (m *SandboxManager) IsBrowserHeadedEnabled(tenantID string) bool {
 // GetOrCreateTrooper returns the persistent trooper for an agent, creating
 // or reviving it as needed. Multiple sessions share the same trooper.
 func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessionID, tenantID string, config SandboxConfig) (*Instance, error) {
+	if err := m.CheckAgentTarget(ctx, tenantID, AgentTarget{AgentID: agentID, SessionID: sessionID}); err != nil {
+		return nil, err
+	}
 	if err := ValidateUserSandboxIdentity(sessionID, config.Name); err != nil {
 		return nil, err
 	}
@@ -1376,6 +1379,9 @@ func (m *SandboxManager) cleanupDeferredLegacyShadows() {
 // Only when *all three* misses do we fail — that means the linked sandbox
 // truly does not exist.
 func (m *SandboxManager) GetLinked(ctx context.Context, linkedSessionID, callerSessionID, callerTenantID string) (*Instance, error) {
+	if err := m.CheckAgentTarget(ctx, callerTenantID, AgentTarget{LinkedSessionID: linkedSessionID, SessionID: callerSessionID}); err != nil {
+		return nil, err
+	}
 	m.mu.RLock()
 	inst, ok := m.instances[linkedSessionID]
 	m.mu.RUnlock()
@@ -1422,6 +1428,9 @@ func (m *SandboxManager) rehydrateLinkedSandbox(ctx context.Context, linkedSessi
 			if entry.TenantID != "" && entry.TenantID != callerTenantID {
 				return nil, fmt.Errorf("linked sandbox belongs to a different tenant")
 			}
+			if err := m.CheckAgentTarget(ctx, callerTenantID, AgentTarget{SandboxID: entry.SandboxID}); err != nil {
+				return nil, err
+			}
 			if inst, ok := m.adoptFromBackend(ctx, entry.SandboxID, linkedSessionID, entry); ok {
 				return inst, nil
 			}
@@ -1437,6 +1446,9 @@ func (m *SandboxManager) rehydrateLinkedSandbox(ctx context.Context, linkedSessi
 		if err == nil && row != nil {
 			if row.TenantID != "" && row.TenantID != callerTenantID {
 				return nil, fmt.Errorf("linked sandbox belongs to a different tenant")
+			}
+			if err := m.CheckAgentTarget(ctx, callerTenantID, AgentTarget{SandboxID: row.SandboxID}); err != nil {
+				return nil, err
 			}
 			if inst, ok := m.adoptFromBackend(ctx, row.SandboxID, linkedSessionID, row); ok {
 				return inst, nil
@@ -1618,6 +1630,11 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 	if err := m.RequireSandboxBilling(tenantID); err != nil {
 		return nil, err
 	}
+	if ctx.Value(agentSandboxKey{}) == true && ctx.Value(storedJobKey{}) == nil {
+		if err := m.CheckAgentTarget(ctx, tenantID, AgentTarget{SessionID: sessionID, AgentID: config.AgentID}); err != nil {
+			return nil, err
+		}
+	}
 	requestedSandboxID := fmt.Sprintf("sbx_%s", sessionID)
 	m.mu.RLock()
 	inst, ok := m.instances[sessionID]
@@ -1649,6 +1666,11 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 		return nil, ErrSessionOwnedElsewhere
 	}
 
+	if ok && ctx.Value(storedJobKey{}) != nil {
+		if err := m.checkJobMachine(ctx, tenantID, inst); err != nil {
+			return nil, err
+		}
+	}
 	if ok && inst.Status == StatusRunning {
 		// If config now requires a git repo but the running sandbox lacks one,
 		// tear down the old sandbox so we can recreate with the repo mounted.
@@ -2112,6 +2134,9 @@ func (m *SandboxManager) EnsureRepoReady(ctx context.Context, sessionID string) 
 	if !ok {
 		return nil, nil, fmt.Errorf("no sandbox for session %s", sessionID)
 	}
+	if err := m.checkAgentInstance(ctx, inst); err != nil {
+		return nil, nil, err
+	}
 	if strings.TrimSpace(inst.Config.GitRepoURL) == "" || SupportsGuestGitCheckout(m.BackendName()) {
 		return inst, nil, nil
 	}
@@ -2277,6 +2302,9 @@ func (m *SandboxManager) Exec(ctx context.Context, sessionID string, req ExecReq
 	if !ok {
 		return nil, fmt.Errorf("no sandbox for session %s: %w", sessionID, ErrSandboxNotRunning)
 	}
+	if err := m.checkAgentInstance(ctx, inst); err != nil {
+		return nil, err
+	}
 	if req.HistorySource == loghistory.SourceAutomation &&
 		(!instanceBelongsToTenant(inst, req.automationTenant) ||
 			!m.AutomationAllowed(ctx, inst.ID) ||
@@ -2374,6 +2402,9 @@ func (m *SandboxManager) WriteFile(ctx context.Context, sessionID, path string, 
 		return fmt.Errorf("no sandbox for session %s", sessionID)
 	}
 
+	if err := m.checkAgentInstance(ctx, inst); err != nil {
+		return err
+	}
 	defer m.touchLastUsed(sessionID)
 	ctx, span := telemetry.StartSandboxFSSpan(ctx, "write", inst.ID)
 	defer span.End()
@@ -2404,6 +2435,9 @@ func (m *SandboxManager) ReadFile(ctx context.Context, sessionID, path string) (
 		return nil, fmt.Errorf("no sandbox for session %s", sessionID)
 	}
 
+	if err := m.checkAgentInstance(ctx, inst); err != nil {
+		return nil, err
+	}
 	defer m.touchLastUsed(sessionID)
 	ctx, span := telemetry.StartSandboxFSSpan(ctx, "read", inst.ID)
 	defer span.End()
@@ -2432,6 +2466,9 @@ func (m *SandboxManager) ListFiles(ctx context.Context, sessionID, path string) 
 		return nil, fmt.Errorf("no sandbox for session %s", sessionID)
 	}
 
+	if err := m.checkAgentInstance(ctx, inst); err != nil {
+		return nil, err
+	}
 	defer m.touchLastUsed(sessionID)
 	ctx, span := telemetry.StartSandboxFSSpan(ctx, "list", inst.ID)
 	defer span.End()
@@ -2581,6 +2618,10 @@ func (m *SandboxManager) DestroyBySessionPrefix(ctx context.Context, prefix stri
 			continue
 		}
 		if _, ok := destroyed[inst.ID]; ok {
+			continue
+		}
+		if err := m.checkAgentInstance(ctx, inst); err != nil {
+			errs = append(errs, err)
 			continue
 		}
 
@@ -4023,8 +4064,22 @@ func preferredSandboxName(inst *Instance) string {
 // DestroyWithReason tears down the sandbox and records the destroy reason.
 // For persistent troopers, this stops (sleeps) instead of destroying.
 func (m *SandboxManager) DestroyWithReason(ctx context.Context, sessionID, reason string) error {
+	var checked *Instance
+	if m.ProductionEnabled() && ctx.Value(agentSandboxKey{}) == true {
+		checked, _ = m.GetInstance(sessionID)
+		if checked == nil {
+			return nil
+		}
+		if err := m.checkAgentInstance(ctx, checked); err != nil {
+			return err
+		}
+	}
 	m.mu.Lock()
 	inst, ok := m.instances[sessionID]
+	if checked != nil && checked != inst {
+		m.mu.Unlock()
+		return ErrSessionOwnedElsewhere
+	}
 	if !ok {
 		m.mu.Unlock()
 		return nil
@@ -4889,6 +4944,9 @@ func (p InstancePorts) ExposePort(ctx context.Context, port int, protocol string
 		return nil, fmt.Errorf("no sandbox for session %s", sessionID)
 	}
 
+	if err := m.checkAgentInstance(ctx, inst); err != nil {
+		return nil, err
+	}
 	if inst.Config.NetworkMode == NetworkDeny {
 		return nil, fmt.Errorf("port exposure requires network_mode 'allow' or 'whitelist', got 'deny'")
 	}
@@ -4985,6 +5043,9 @@ func (p InstancePorts) UnexposePort(ctx context.Context, port int) error {
 		return fmt.Errorf("no sandbox for session %s", sessionID)
 	}
 
+	if err := m.checkAgentInstance(ctx, inst); err != nil {
+		return err
+	}
 	if !CapabilitiesForBackend(m.backend).Features.PortExposure {
 		return fmt.Errorf("backend %s does not support port exposure", m.backend.Name())
 	}

@@ -200,6 +200,7 @@ func recoverSandbox(ctx context.Context, sctx *SandboxSessionContext) (*sandbox.
 // the same behaviour exec/file/port handlers already had inline, now
 // shared so every tool reacts to a dead guest uniformly.
 func (c *SandboxSessionContext) ExecWithRecovery(ctx context.Context, req sandbox.ExecRequest) (*sandbox.ExecResult, error) {
+	ctx = sandbox.WithAgentSandbox(ctx)
 	res, err := c.Manager.Exec(ctx, c.SessionID, req)
 	if err == nil || !isDeadGuestToolError(err) {
 		return res, err
@@ -212,6 +213,7 @@ func (c *SandboxSessionContext) ExecWithRecovery(ctx context.Context, req sandbo
 
 // ReadFileWithRecovery is ReadFile with the same dead-guest revive-and-retry.
 func (c *SandboxSessionContext) ReadFileWithRecovery(ctx context.Context, path string) ([]byte, error) {
+	ctx = sandbox.WithAgentSandbox(ctx)
 	data, err := c.Manager.ReadFile(ctx, c.SessionID, path)
 	if err == nil || !isDeadGuestToolError(err) {
 		return data, err
@@ -224,6 +226,7 @@ func (c *SandboxSessionContext) ReadFileWithRecovery(ctx context.Context, path s
 
 // WriteFileWithRecovery is WriteFile with the same dead-guest revive-and-retry.
 func (c *SandboxSessionContext) WriteFileWithRecovery(ctx context.Context, path string, content []byte) error {
+	ctx = sandbox.WithAgentSandbox(ctx)
 	err := c.Manager.WriteFile(ctx, c.SessionID, path, content)
 	if err == nil || !isDeadGuestToolError(err) {
 		return err
@@ -317,6 +320,11 @@ func NewSandboxHandlers(ctx *SandboxSessionContext) []SyntheticToolHandler {
 		ThreadRef:       ctx.ThreadRef,
 	})
 
+	if ctx.Manager.ProductionEnabled() {
+		for i, h := range handlers {
+			handlers[i] = checkedSandboxTool{SyntheticToolHandler: h, session: ctx}
+		}
+	}
 	// Filter by configured tools if specified
 	if len(ctx.Config.Tools) > 0 {
 		allowed := make(map[string]bool, len(ctx.Config.Tools))
@@ -340,6 +348,9 @@ func NewSandboxHandlers(ctx *SandboxSessionContext) []SyntheticToolHandler {
 // GetOrCreateTrooper which shares a single sandbox across sessions.
 func ensureSandbox(ctx context.Context, sctx *SandboxSessionContext) (*sandbox.Instance, error) {
 	ctx = sandbox.WithAgentSandbox(ctx)
+	if err := sctx.checkTarget(ctx); err != nil {
+		return nil, err
+	}
 	var inst *sandbox.Instance
 	var err error
 

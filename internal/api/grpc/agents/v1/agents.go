@@ -483,6 +483,9 @@ func (s *Server) CreateAgent(ctx context.Context, req *connect.Request[agentspb.
 	}
 
 	sc := req.Msg.GetSandboxConfig()
+	if err := s.validateAgentLink(ctx, tenantID, req.Msg.GetConfig(), sc.GetLinkedSessionId()); err != nil {
+		return nil, err
+	}
 	if err := s.validateAgentGitInstallation(ctx, tenantID, sc.GetGitRepoUrl(), sc.GetGitBranch(), sc.GetGitInstallationId()); err != nil {
 		return nil, err
 	}
@@ -935,6 +938,9 @@ func (s *Server) UpdateAgent(ctx context.Context, req *connect.Request[agentspb.
 		return nil, err
 	}
 
+	if err := s.validateAgentLink(ctx, tenantID, req.Msg.GetConfig(), req.Msg.GetSandboxConfig().GetLinkedSessionId()); err != nil {
+		return nil, err
+	}
 	cmd := agentscmd.NewUpdateAgentCommand(req.Msg.GetId(), tenantID, userID, "")
 
 	if req.Msg.Name != nil {
@@ -2441,6 +2447,9 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 
 	logger.WithFields("agent_id", agent.ID, "agent_name", agent.Name).Debug("agents: agent loaded")
 
+	if err := s.checkAgentWorkspace(ctx, tenantID, swt.Session.ID, agent); err != nil {
+		return err
+	}
 	// Check session-level max turns BEFORE auto-wake to avoid waking a sandbox
 	// only to immediately reject the turn.
 	nextStreamTurnNumber := swt.LastTurnNumber() + 1

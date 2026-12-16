@@ -2,6 +2,8 @@ package tools
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -119,6 +121,9 @@ func (h *SandboxCronHandler) createCron(ctx context.Context, args map[string]int
 		return "", err
 	}
 
+	if err := h.Ctx.Manager.CheckAgentTarget(ctx, h.Ctx.TenantID, sandbox.AgentTarget{SandboxID: sandboxID}); err != nil {
+		return "", err
+	}
 	nextRun := cronSchedule.Next(time.Now())
 
 	// Use channel context from the handler (populated for channel sessions)
@@ -169,9 +174,9 @@ func (h *SandboxCronHandler) listCrons(ctx context.Context) (string, error) {
 	err := db.SelectContext(ctx, &crons,
 		`SELECT id, name, schedule, command, enabled, last_run_at, next_run_at, run_count, error_count
 		 FROM sandbox_crons
-		 WHERE session_id = $1
-		 ORDER BY created_at DESC`,
-		h.Ctx.SessionID,
+		 WHERE session_id = $1 AND tenant_id=$2
+		 ORDER BY created_at DESC LIMIT 100`,
+		h.Ctx.SessionID, h.Ctx.TenantID,
 	)
 	if err != nil {
 		return "", fmt.Errorf("list crons: %w", err)
@@ -210,9 +215,22 @@ func (h *SandboxCronHandler) deleteCron(ctx context.Context, args map[string]int
 		return "", fmt.Errorf("database not available")
 	}
 
+	var storedID string
+	if h.Ctx.Manager.ProductionEnabled() {
+		err := db.GetContext(ctx, &storedID, `SELECT sandbox_id FROM sandbox_crons WHERE id=$1 AND session_id=$2 AND tenant_id=$3`, int64(cronID), h.Ctx.SessionID, h.Ctx.TenantID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "No cron job found with that ID in this session.", nil
+		}
+		if err != nil {
+			return "", sandbox.ErrProductionUnavailable
+		}
+		if err := h.Ctx.Manager.CheckAgentTarget(ctx, h.Ctx.TenantID, sandbox.AgentTarget{SandboxID: storedID}); err != nil {
+			return "", err
+		}
+	}
 	result, err := db.ExecContext(ctx,
-		`DELETE FROM sandbox_crons WHERE id = $1 AND session_id = $2`,
-		int64(cronID), h.Ctx.SessionID,
+		`DELETE FROM sandbox_crons WHERE id = $1 AND session_id = $2 AND tenant_id=$3 AND ($4='' OR sandbox_id=$4)`,
+		int64(cronID), h.Ctx.SessionID, h.Ctx.TenantID, storedID,
 	)
 	if err != nil {
 		return "", fmt.Errorf("delete cron: %w", err)
@@ -230,7 +248,7 @@ func (h *SandboxCronHandler) resolveSandboxID(ctx context.Context) (string, erro
 	// Try to get sandbox ID from the manager's active instances
 	instances := h.Ctx.Manager.ListInstances()
 	for _, inst := range instances {
-		if inst.Config.SessionID == h.Ctx.SessionID {
+		if inst.Config.SessionID == h.Ctx.SessionID && (sandbox.TenantInstanceScope{TenantID: h.Ctx.TenantID}).MatchesInstance(inst) {
 			return inst.ID, nil
 		}
 	}
