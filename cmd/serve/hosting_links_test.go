@@ -142,7 +142,11 @@ func TestDatabasePlacementConfirmation(t *testing.T) {
 	}
 	place := func(fingerprint string, want int) review {
 		t.Helper()
-		body := fmt.Sprintf(`{"revision":1,"name":"Store","slug":"db","service_id":%q,"automation_fingerprint":%q}`, service, fingerprint)
+		body := fmt.Sprintf(`{"revision":1,"name":"Store","slug":"db","service_id":%q`, service)
+		if fingerprint != "" {
+			body += fmt.Sprintf(`,"automation_fingerprint":%q`, fingerprint)
+		}
+		body += "}"
 		var r review
 		raw := h.call(t, ctx, "POST", path, body, want)
 		require.NoError(t, json.Unmarshal([]byte(raw), &r))
