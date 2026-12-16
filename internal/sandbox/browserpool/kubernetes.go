@@ -25,6 +25,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
+	"k8s.io/utils/ptr"
 )
 
 type kubernetesRuntime struct {
@@ -135,7 +136,7 @@ func (r *kubernetesRuntime) provision(ctx context.Context, tenantID, sessionID s
 		<-heartbeatDone
 	}()
 
-	readyPod, err := r.waitForPodReady(ctx, managed.name, 3*time.Minute)
+	readyPod, err := r.waitForPodReady(ctx, r.cfg.Namespace, managed.name, 3*time.Minute)
 	if err != nil {
 		return managed, err
 	}
@@ -198,7 +199,8 @@ func (r *kubernetesRuntime) browserPod(name, tenantID, sessionID string, setting
 			},
 		},
 		Spec: corev1.PodSpec{
-			RestartPolicy: corev1.RestartPolicyAlways,
+			AutomountServiceAccountToken: ptr.To(false),
+			RestartPolicy:                corev1.RestartPolicyAlways,
 			Containers: []corev1.Container{{
 				Name:            "browser",
 				Image:           r.cfg.Image,
@@ -283,11 +285,11 @@ func browserImagePullPolicy(image string) corev1.PullPolicy {
 	}
 }
 
-func (r *kubernetesRuntime) waitForPodReady(ctx context.Context, name string, timeout time.Duration) (*corev1.Pod, error) {
+func (r *kubernetesRuntime) waitForPodReady(ctx context.Context, namespace, name string, timeout time.Duration) (*corev1.Pod, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	pod, err := r.client.CoreV1().Pods(r.cfg.Namespace).Get(ctx, name, metav1.GetOptions{})
+	pod, err := r.client.CoreV1().Pods(namespace).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("browserpool: get pod %s before readiness watch: %w", name, err)
 	}
@@ -298,7 +300,7 @@ func (r *kubernetesRuntime) waitForPodReady(ctx context.Context, name string, ti
 		return nil, fmt.Errorf("browserpool: pod %s entered Failed phase", name)
 	}
 
-	watcher, err := r.client.CoreV1().Pods(r.cfg.Namespace).Watch(ctx, metav1.ListOptions{
+	watcher, err := r.client.CoreV1().Pods(namespace).Watch(ctx, metav1.ListOptions{
 		FieldSelector:   "metadata.name=" + name,
 		ResourceVersion: pod.ResourceVersion,
 	})

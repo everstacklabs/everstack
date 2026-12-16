@@ -6,13 +6,14 @@
  */
 import { SearchX, Sparkles } from 'lucide-react'
 import { ListEmpty } from './list-empty'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ui } from '@everstack/ui'
 import { cn } from '@everstack/utils/functions/cn'
 import { toast } from '@everstack/ui/components'
 import { useSession } from '@/hooks/auth/use-auth'
+import { useMyAccess } from '@/hooks/auth/use-my-access'
 import { useAgents } from '@/hooks/deployments/use-agents'
 import {
   getOrCreatePlatformAgent,
@@ -20,8 +21,12 @@ import {
 } from '@/server/platform-agent'
 import { createSession } from '@/server/agents'
 import { useAgentSessionStore } from '@/stores/agent-session-store'
-import { replayMask } from '@/lib/replay-privacy'
+import { replayBlock, replayMask } from '@/lib/replay-privacy'
+import { useHostingInfo, type HostingInfo } from './hosting-scope'
+import { hostingCommands } from './hosting-targets'
 import type { Product } from './products'
+
+const CommandInventory = lazy(() => import('@/components/hosting/command-inventory'))
 
 const {
   Dialog,
@@ -54,9 +59,15 @@ const HINT = 'shrink-0 font-normal text-brand-main-400'
 const ASK_VALUE = '__ask__'
 const ASK_SCORE = 0.3
 function askFirst(value: string, search: string, keywords?: string[]) {
-  return value === ASK_VALUE
-    ? ASK_SCORE
-    : commandDefaultFilter(value, search, keywords)
+  if (value === ASK_VALUE) return ASK_SCORE
+  return commandDefaultFilter(value, search, keywords)
+}
+
+function hostingFilter(value: string, search: string, keywords?: string[]) {
+  if (value.startsWith('hosting-') && keywords?.length) {
+    return commandDefaultFilter(keywords[0], search, keywords.slice(1))
+  }
+  return askFirst(value, search, keywords)
 }
 
 function AskRow({
@@ -201,26 +212,67 @@ export function useAskAssistant(active: boolean) {
   return { ask, status }
 }
 
+type HostingCommand = ReturnType<typeof hostingCommands>[number]
+
+// cmdk caches keywords by item value. Give each logical target an opaque,
+// stable value as probes resolve, without writing customer text to data-value.
+function HostingResult({ row, exact, prefer, onSelect }: {
+  row: HostingCommand
+  exact: boolean
+  prefer: (value: string) => void
+  onSelect: () => void
+}) {
+  const value = 'hosting-' + useId()
+  useEffect(() => {
+    if (exact) prefer(value)
+  }, [exact, prefer, value])
+  return (
+    <CommandItem value={value} keywords={row.keywords} className={ITEM} onSelect={onSelect}>
+      <span className="min-w-0 truncate">{row.name}</span>
+      <span className={HINT}>{row.label}</span>
+    </CommandItem>
+  )
+}
+
 export function AskPalette({
   open,
+  findHosting: requested = false,
   onOpenChange,
   products,
   settings,
 }: {
   open: boolean
+  findHosting?: boolean
   onOpenChange: (open: boolean) => void
   products: Product[]
   settings: Product
 }) {
   const [query, setQuery] = useState('')
+  const [selection, setSelection] = useState('')
+  const moved = useRef(false)
+  const prefer = useCallback((value: string) => {
+    // A delayed exact match should take precedence over the default Ask
+    // row, but must never displace a deliberate keyboard or pointer choice.
+    if (!moved.current) setSelection(value)
+  }, [])
   const navigate = useNavigate()
-  const { ask, status } = useAskAssistant(open)
-  // No `enabled` here: on useAgents it filters by agent status, and the
-  // palette lists every agent.
-  const { data: agents } = useAgents()
+  const hasHosting = products.some((p) => p.id === 'hosting')
+  const info = useHostingInfo()
+  const hosting = hasHosting ? info : undefined
+  const findHosting = hasHosting && requested
+  const { ask, status } = useAskAssistant(open && !findHosting)
+  const { data: access } = useMyAccess()
+  const canRead = !!access && !access.unavailable && (!access.enforced ||
+    (access.permissions.includes('agents.view') && access.permissions.includes('agents.read')))
+  const allAgents = useAgents({}, !hasHosting || (open && !findHosting && canRead))
+  const agents = !hasHosting || canRead ? allAgents.data : undefined
 
   useEffect(() => {
-    if (!open) setQuery('')
+    if (!open) {
+      setQuery('')
+      setSelection('')
+      moved.current = false
+    }
   }, [open])
 
   // cmdk sorts rows inside a group but leaves groups in render order, so
@@ -229,11 +281,9 @@ export function AskPalette({
   const pagesFirst = useMemo(() => {
     const text = query.trim()
     if (!text) return false
-    const values = [
-      ...[...products, settings].flatMap((p) =>
-        p.pages.map((page) => `${p.label} ${page.label}`),
-      ),
-          ]
+    const values = [...products, settings].flatMap((p) =>
+      p.pages.map((page) => `${p.label} ${page.label}`),
+    )
     return (
       values.some((v) => commandDefaultFilter(v, text) >= ASK_SCORE) ||
       (agents ?? [])
@@ -245,6 +295,20 @@ export function AskPalette({
   const go = (to: string) => {
     onOpenChange(false)
     navigate({ to: to as never })
+  }
+
+  const resources = (info: HostingInfo) => {
+    const rows = hostingCommands(info)
+    const term = query.trim().toLowerCase()
+    const exact = rows.find((row) => row.name.toLowerCase() === term)
+    return (
+      <CommandGroup heading={info.project ? info.name : info.projects ? 'Projects' : 'Hosting'} className={GROUP} {...replayBlock}>
+        {rows.map((row) => (
+          <HostingResult key={JSON.stringify([row.target, row.keywords])} row={row} exact={row === exact} prefer={prefer}
+            onSelect={() => { onOpenChange(false); void navigate(row.target) }} />
+        ))}
+      </CommandGroup>
+    )
   }
 
   const assistantGroup = (
@@ -269,23 +333,36 @@ export function AskPalette({
         // unlayered, so the palette's own frame needs !important.
         className="es-floating top-[14vh] translate-y-0 gap-0! overflow-hidden rounded-2xl! border-0 p-0! sm:max-w-[640px]"
       >
-        <DialogTitle className="sr-only">Ask or go to</DialogTitle>
+        <DialogTitle className="sr-only">{findHosting ? 'Find in ' + (hosting?.project ? hosting.name : 'Hosting') : 'Ask or go to'}</DialogTitle>
         <DialogDescription className="sr-only">
-          Ask the assistant, or jump to a page or an agent.
+          {findHosting ? hosting?.projects ? 'Search projects.' : 'Search apps, releases and databases.' : 'Ask the assistant, or jump to a page or an agent.'}
         </DialogDescription>
-        <Command filter={askFirst} className="rounded-none bg-transparent text-brand-main-50 [&_[data-slot=command-input-wrapper]]:h-13 [&_[data-slot=command-input-wrapper]]:border-0 [&_[data-slot=command-input-wrapper]]:px-4.5 [&_[data-slot=command-input-wrapper]>svg]:hidden">
+        <Command filter={hasHosting ? hostingFilter : askFirst} value={hasHosting ? selection : undefined}
+          onValueChange={hasHosting ? setSelection : undefined}
+          onKeyDownCapture={(event) => {
+            if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) moved.current = true
+          }}
+          onPointerMove={(event) => {
+            if (event.target instanceof Element && event.target.closest('[cmdk-item]')) moved.current = true
+          }}
+          className="rounded-none bg-transparent text-brand-main-50 [&_[data-slot=command-input-wrapper]]:h-13 [&_[data-slot=command-input-wrapper]]:border-0 [&_[data-slot=command-input-wrapper]]:px-4.5 [&_[data-slot=command-input-wrapper]>svg]:hidden">
           <CommandInput
             value={query}
-            onValueChange={setQuery}
-            placeholder="Ask the assistant, or go to a page or agent…"
+            onValueChange={(text) => { moved.current = false; setQuery(text) }}
+            placeholder={findHosting ? hosting?.projects ? 'Find a project…' : hosting?.project ? 'Find in ' + hosting.name + '…'
+              : 'Find an app, release or database…' : 'Ask the assistant, or go to a page or agent…'}
             className="h-13 py-0 text-[15px] placeholder:text-brand-main-400"
           />
           <CommandList className="max-h-[min(440px,60vh)] scroll-py-1.5 px-1.5 pb-1.5">
             <CommandEmpty className="py-0">
               <ListEmpty compact icon={SearchX} title="No matches">
-                Try another page or agent name.
+                {findHosting ? 'Try a different resource name.' : 'Try another page or agent name.'}
               </ListEmpty>
             </CommandEmpty>
+            {hosting ? (findHosting || query.trim() ? resources(hosting) : null) : open && !findHosting && query.trim() && hasHosting ? (
+              <Suspense fallback={null}><CommandInventory>{resources}</CommandInventory></Suspense>
+            ) : null}
+            {!findHosting && <>
             {!pagesFirst && assistantGroup}
             <CommandGroup heading="Pages" className={GROUP}>
               {[...products, settings].flatMap((p) =>
@@ -336,6 +413,7 @@ export function AskPalette({
               </CommandGroup>
             )}
             {pagesFirst && assistantGroup}
+            </>}
           </CommandList>
         </Command>
       </DialogContent>

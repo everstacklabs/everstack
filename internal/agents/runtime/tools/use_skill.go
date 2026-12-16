@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -9,6 +10,7 @@ import (
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/sandbox"
 )
 
 // UseSkillHandler is a synthetic tool that lets the agent dynamically load a
@@ -112,7 +114,12 @@ func (h *UseSkillHandler) Execute(ctx context.Context, args map[string]interface
 	if h.SandboxCtx != nil && h.SandboxCtx.Manager != nil {
 		var err error
 		content, err = h.readSkillFromSandbox(ctx, skillPath)
-		if err != nil {
+		switch {
+		case errors.Is(err, sandbox.ErrAgentProduction):
+			return "", sandbox.ErrAgentProduction
+		case errors.Is(err, sandbox.ErrProductionUnavailable):
+			return "", sandbox.ErrProductionUnavailable
+		case err != nil:
 			// Fallback: use the in-memory content from the skill entry
 			logger.WithFields(
 				"skill_name", skillName,
@@ -168,7 +175,7 @@ func (h *UseSkillHandler) readSkillFromSandbox(ctx context.Context, path string)
 		return "", fmt.Errorf("failed to ensure sandbox: %w", err)
 	}
 
-	data, err := h.SandboxCtx.Manager.ReadFile(ctx, h.SandboxCtx.SessionID, path)
+	data, err := h.SandboxCtx.Manager.ReadFile(sandbox.WithAgentSandbox(ctx), h.SandboxCtx.SessionID, path)
 	if err != nil {
 		return "", fmt.Errorf("failed to read %s: %w", path, err)
 	}

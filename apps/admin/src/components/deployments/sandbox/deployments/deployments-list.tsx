@@ -4,6 +4,7 @@
  * long it took. The release serving traffic is marked Current. The
  * sentence underneath says what the application is doing right now.
  */
+import { useHostingRedesign } from '@/lib/hosting-redesign'
 import { Rocket, Search } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { RelativeTime } from '@everstack/admin-core'
@@ -25,6 +26,8 @@ import {
   commitUrl,
   durationWords,
   isCurrent,
+  isWorkerApp,
+  isWorkerRelease,
   kindLabel,
   refWords,
   releaseDuration,
@@ -41,12 +44,13 @@ import { INFO_BADGE, Status, type StatusName } from './status'
 import { useActors, useDeployCapabilities, useDeployments, useNow, type Actor } from './use-deployments'
 
 /** What was deployed, on one line: the commit and its message, or the kind of source. */
-function SourceCell({ release, status }: { release: Release; status: StatusName }) {
+function SourceCell({ release, status, worker }: { release: Release; status: StatusName; worker: boolean }) {
   const kind = releaseKind(release)
   const sha = shortSha(release)
   const title = commitTitle(release)
   return (
     <div className="flex min-w-0 items-center gap-2.5">
+      {worker && <span className={INFO_BADGE}>Worker</span>}
       {kind === 'github' ? (
         <>
           {sha && <span className="shrink-0 font-mono text-sm font-medium text-brand-main-50">{sha}</span>}
@@ -95,9 +99,10 @@ export function ActorName({ actor }: { actor: Actor | undefined }) {
 }
 
 /** The application's state as the sentence under the list says it. */
-export function appStatusName(app: AppStatus): { name: StatusName; label?: string } {
+export function appStatusName(app: AppStatus, worker = isWorkerApp(app)): { name: StatusName; label?: string } {
   if (app.published) return app.healthy === false || app.status === 'unhealthy' ? { name: 'unhealthy' } : { name: 'live' }
   if (app.pending_release) return app.status === 'queued' ? { name: 'queued' } : { name: 'building' }
+  return { name: 'stale', label: worker ? 'Inactive' : 'Not published' }
 }
 
 function DeploymentsFooter({
@@ -117,7 +122,8 @@ function DeploymentsFooter({
   onLoadOlder: () => void
   onVariables?: () => void
 }) {
-  const state = appStatusName(app)
+  const worker = useHostingRedesign() && isWorkerApp(app)
+  const state = appStatusName(app, worker)
   const targets = app.targets ?? []
   const ready = targets.filter((target) => target.ready).length
   let host = ''
@@ -129,7 +135,13 @@ function DeploymentsFooter({
   return (
     <StatusLine label="Application status">
       <Status name={state.name}>{state.label}</Status>
-      {app.published && app.url && (
+      {worker && (
+        <>
+          <Sep />
+          <span>Private worker</span>
+        </>
+      )}
+      {!worker && app.published && app.url && (
         <>
           <Sep />
           <a href={app.url} target="_blank" rel="noopener noreferrer" className={PHRASE} {...replayBlock}>
@@ -137,7 +149,7 @@ function DeploymentsFooter({
           </a>
         </>
       )}
-      {app.published && !!app.port && (
+      {!worker && app.published && !!app.port && (
         <>
           <Sep />
           <span>
@@ -147,7 +159,7 @@ function DeploymentsFooter({
           <span>{app.keep_running ? 'always running' : 'sleeps when idle'}</span>
         </>
       )}
-      {targets.length > 0 && (
+      {!worker && targets.length > 0 && (
         <>
           <Sep />
           <span>
@@ -155,7 +167,7 @@ function DeploymentsFooter({
           </span>
         </>
       )}
-      {app.domain && (
+      {!worker && app.domain && (
         <>
           <Sep />
           <span>
@@ -223,6 +235,7 @@ export function DeploymentsList({
   /** The empty list's one action: New deployment. */
   newAction?: ReactNode
 }) {
+  const redesign = useHostingRedesign()
   const capabilities = useDeployCapabilities(sandboxId)
   const { app, releases, isLoading, error, refetch, isFetching, hasOlder, loadOlder, isLoadingOlder } = useDeployments(sandboxId)
   const actorOf = useActors()
@@ -252,14 +265,27 @@ export function DeploymentsList({
   if (releases.length === 0) {
     return (
       <ListEmpty icon={Rocket} title="No deployments yet" action={newAction}>
-        Deploy a GitHub repository, a command in this sandbox's workspace, or a port that is already listening. Every
-        deployment is kept here, with the release that is serving traffic marked.
+        {!redesign ? (
+          <>
+            Deploy a GitHub repository, a command in this sandbox's workspace, or a port that is already listening. Every
+            deployment is kept here, with the release that is serving traffic marked.
+          </>
+        ) : (
+          <>
+            {isWorkerApp(app)
+              ? 'Deploy a private worker from GitHub or the workspace.'
+              : capabilities.data?.workers
+                ? 'Deploy a web service or private worker from GitHub or the workspace, or publish a running port.'
+                : 'Deploy a GitHub repository, a command in this sandbox’s workspace, or a port that is already listening.'}
+            {' '}Every deployment is kept here, with the active release marked.
+          </>
+        )}
       </ListEmpty>
     )
   }
 
   const rows = releases.filter(
-    (release) => releaseMatches(release, query) && (!show || releaseFilter(releaseStatus(release, app)) === show),
+    (release) => releaseMatches(release, query, redesign ? app : undefined) && (!show || releaseFilter(releaseStatus(release, app)) === show),
   )
 
   const columns: ColumnConfig<Release>[] = [
@@ -280,7 +306,7 @@ export function DeploymentsList({
       header: 'Deployment',
       sizing: 'fluid',
       minWidth: 260,
-      render: (release) => <SourceCell release={release} status={releaseStatus(release, app)} />,
+      render: (release) => <SourceCell release={release} status={releaseStatus(release, app)} worker={redesign && isWorkerRelease(release, app)} />,
     },
     {
       id: 'branch',

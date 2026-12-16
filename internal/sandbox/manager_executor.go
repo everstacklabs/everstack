@@ -307,7 +307,7 @@ func (m *SandboxManager) ExecuteAssignedRevive(ctx context.Context, sandboxID, s
 }
 
 func (m *SandboxManager) executeRevive(ctx context.Context, sandboxID, snapshotRef, archiveRef, runner, allocationID string) (*Instance, error) {
-	savedConfig, sessionID, err := m.GetInstanceConfig(ctx, sandboxID)
+	savedConfig, owner, err := m.instanceConfigAndOwner(ctx, sandboxID)
 	if err != nil {
 		if runner != "" {
 			return nil, fmt.Errorf("%w: load saved config: %v", ErrCreateOutcomeUnknown, err)
@@ -323,6 +323,8 @@ func (m *SandboxManager) executeRevive(ctx context.Context, sandboxID, snapshotR
 		return nil, err
 	}
 	savedConfig.CPULimit, savedConfig.MemoryMB = inst.Config.CPULimit, inst.Config.MemoryMB
+	sessionID := savedConfig.SessionID
+	m.restoreProductionOwner(inst, owner)
 	// Preserve trooper metadata across revive.
 	if prevInst != nil {
 		inst.Persistent = prevInst.Persistent

@@ -2,6 +2,7 @@
  * The application's custom domain, as a page: the hostname, the two DNS
  * records that prove it is yours, and Verify. Disconnecting asks first.
  */
+import { useHostingRedesign } from '@/lib/hosting-redesign'
 import { Globe, Lock } from 'lucide-react'
 import { useState } from 'react'
 import { ui } from '@everstack/ui'
@@ -16,6 +17,7 @@ import type { AppStatus } from '@/server/sandbox-app'
 import { ConsoleConfirm } from '../console-panel'
 import { SETTINGS_LINK } from '../settings-rows'
 import { Field, FIELD, FormFooter, Frame, META, Section } from './page-parts'
+import { isWorkerApp } from './release-model'
 import { Status } from './status'
 import { useDeploymentAction, useDeployments } from './use-deployments'
 
@@ -54,6 +56,7 @@ function DnsRecord({ type, name, value }: { type: 'CNAME' | 'TXT'; name: string;
 }
 
 export function DeploymentDomain({ sandboxId, onDone }: { sandboxId: string; onDone: () => void }) {
+  const redesign = useHostingRedesign()
   const { app, error, refetch, isFetching } = useDeployments(sandboxId)
   const canEdit = usePermissions().can('resource:edit')
 
@@ -63,6 +66,13 @@ export function DeploymentDomain({ sandboxId, onDone }: { sandboxId: string; onD
     return (
       <ListEmpty icon={Lock} title="Your role can't change the domain">
         Changing the custom domain needs a role that can edit resources. Ask an admin of this workspace.
+      </ListEmpty>
+    )
+  }
+  if (redesign && isWorkerApp(app)) {
+    return (
+      <ListEmpty icon={Lock} title="This worker is private" action={<Button variant="outline" onClick={onDone}>All deployments</Button>}>
+        Only web services can have a custom domain.
       </ListEmpty>
     )
   }
@@ -76,7 +86,7 @@ export function DeploymentDomain({ sandboxId, onDone }: { sandboxId: string; onD
   return <DomainForm key={app.domain ?? ''} sandboxId={sandboxId} app={app} target={hostOf(app.url)} onDone={onDone} />
 }
 
-function DomainForm({ sandboxId, app, target, onDone }: { sandboxId: string; app: AppStatus; target: string; onDone: () => void }) {
+export function DomainForm({ sandboxId, app, target, onDone }: { sandboxId: string; app: AppStatus; target: string; onDone: () => void }) {
   const [host, setHost] = useState(app.domain ?? '')
   const [asking, setAsking] = useState(false)
   const save = useDeploymentAction(sandboxId)

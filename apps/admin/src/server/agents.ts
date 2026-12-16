@@ -1,4 +1,4 @@
-import { createServerTransport } from '@/server'
+import { instanceTransport } from './instance-transport'
 import { Code, ConnectError, createClientFor, create } from '@everstack/client'
 import { getApiBaseUrl } from '@/lib/api-url'
 import { AgentsService } from '@everstack/proto/everstack/agents/v1/agents_service_pb'
@@ -97,20 +97,7 @@ import {
 type JsonObject = { [k: string]: JsonValue }
 type JsonValue = number | string | boolean | null | JsonObject | JsonValue[]
 
-const env = (
-    (typeof import.meta !== 'undefined'
-        ? (import.meta as unknown as { env?: Record<string, string | undefined> }).env
-        : undefined) ?? {}
-) as Record<string, string | undefined>
-
-const baseUrl = getApiBaseUrl()
-const connectBase = (env.VITE_CONNECT_BASE_PATH as string | undefined) ?? ''
-
-const transport = createServerTransport(undefined, {
-    baseUrl: `${baseUrl}${connectBase}`,
-    interceptors: [],
-})
-const agentsClient = createClientFor(AgentsService)(transport)
+const agentsClient = createClientFor(AgentsService)(instanceTransport())
 
 // ─── Agent CRUD ──────────────────────────────────────────────────────
 
@@ -242,7 +229,7 @@ export type ListAgentsParams = {
     lifecycleMode?: 'ephemeral' | 'persistent'
 }
 
-export async function listAgents(params: ListAgentsParams = {}): Promise<ListAgentsResponse> {
+export async function listAgents(params: ListAgentsParams = {}, signal?: AbortSignal): Promise<ListAgentsResponse> {
     const { tenantId, enabled, limit, offset, includeHidden, mode, lifecycleMode } = params
     const req: ListAgentsRequest = create(ListAgentsRequestSchema, {
         tenantId: tenantId ?? '',
@@ -255,7 +242,7 @@ export async function listAgents(params: ListAgentsParams = {}): Promise<ListAge
         ...(lifecycleMode === 'ephemeral' ? { lifecycleMode: 1 } :
             lifecycleMode === 'persistent' ? { lifecycleMode: 2 } : {}),
     })
-    return agentsClient.listAgents(req)
+    return createClientFor(AgentsService)(instanceTransport()).listAgents(req, { signal })
 }
 
 export type AgentIdentityParams = {
@@ -594,7 +581,7 @@ export interface AgentCapabilities {
 }
 
 export async function getAgentCapabilities(): Promise<AgentCapabilities> {
-    const response = await fetch(`${baseUrl}/v1/agents/capabilities`)
+    const response = await fetch(`${getApiBaseUrl()}/v1/agents/capabilities`)
     if (!response.ok) {
         return { web_search_available: false }
     }

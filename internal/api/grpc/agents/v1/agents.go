@@ -23,6 +23,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/enterprise"
+	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	"github.com/everstacklabs/everstack/internal/inferenceusage"
 	"github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
@@ -483,6 +484,9 @@ func (s *Server) CreateAgent(ctx context.Context, req *connect.Request[agentspb.
 	}
 
 	sc := req.Msg.GetSandboxConfig()
+	if err := s.validateAgentLink(ctx, tenantID, req.Msg.GetConfig(), sc.GetLinkedSessionId()); err != nil {
+		return nil, err
+	}
 	if err := s.validateAgentGitInstallation(ctx, tenantID, sc.GetGitRepoUrl(), sc.GetGitBranch(), sc.GetGitInstallationId()); err != nil {
 		return nil, err
 	}
@@ -935,6 +939,9 @@ func (s *Server) UpdateAgent(ctx context.Context, req *connect.Request[agentspb.
 		return nil, err
 	}
 
+	if err := s.validateAgentLink(ctx, tenantID, req.Msg.GetConfig(), req.Msg.GetSandboxConfig().GetLinkedSessionId()); err != nil {
+		return nil, err
+	}
 	cmd := agentscmd.NewUpdateAgentCommand(req.Msg.GetId(), tenantID, userID, "")
 
 	if req.Msg.Name != nil {
@@ -1161,12 +1168,24 @@ func (s *Server) UpdateAgent(ctx context.Context, req *connect.Request[agentspb.
 		cmd.Icon = normalizedOptionalString(req.Msg.Icon)
 	}
 
+	// An authorized metadata edit (including unlinking) can still be
+	// saved. Do not let a failed backend probe clear a protected workspace
+	// and schedule a replacement as a side effect.
+	canProvision := s.trooperMgr != nil && s.sandboxMgr != nil && rm != nil
+	if canProvision {
+		if err := s.checkAgentWorkspace(ctx, tenantID, "", rm); err != nil {
+			if !errors.Is(err, sandbox.ErrAgentProduction) && !errors.Is(err, sandbox.ErrSessionOwnedElsewhere) {
+				return nil, err
+			}
+			canProvision = false
+		}
+	}
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
 		return nil, agentSaveError(err, req.Msg.GetName())
 	}
 
 	// Persistent agent reprovision check
-	if s.trooperMgr != nil && s.sandboxMgr != nil && rm != nil {
+	if canProvision {
 		isPersistent := strings.ToLower(rm.LifecycleMode) == "persistent"
 		// Check if lifecycle_mode is being changed to persistent in this update
 		if cmd.LifecycleMode != nil && strings.ToLower(*cmd.LifecycleMode) == "persistent" {
@@ -2174,8 +2193,8 @@ func (s *Server) CancelSession(ctx context.Context, req *connect.Request[agentsp
 	}
 
 	// Clean up sandbox if session was in waiting_for_input state (no active runner)
-	if s.sandboxMgr != nil {
-		_ = s.sandboxMgr.Destroy(ctx, req.Msg.GetSessionId())
+	if err := s.cleanupSessionMachine(ctx, req.Msg.GetSessionId(), tenantID); err != nil {
+		return nil, err
 	}
 
 	return connect.NewResponse(&agentspb.CancelSessionResponse{
@@ -2223,8 +2242,8 @@ func (s *Server) CompleteSession(ctx context.Context, req *connect.Request[agent
 	}
 
 	// Clean up sandbox if session was in waiting_for_input state (no active runner)
-	if s.sandboxMgr != nil {
-		_ = s.sandboxMgr.Destroy(ctx, req.Msg.GetSessionId())
+	if err := s.cleanupSessionMachine(ctx, req.Msg.GetSessionId(), tenantID); err != nil {
+		return nil, err
 	}
 
 	return connect.NewResponse(&agentspb.CompleteSessionResponse{
@@ -2441,6 +2460,9 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 
 	logger.WithFields("agent_id", agent.ID, "agent_name", agent.Name).Debug("agents: agent loaded")
 
+	if err := s.checkAgentWorkspace(ctx, tenantID, swt.Session.ID, agent); err != nil {
+		return err
+	}
 	// Check session-level max turns BEFORE auto-wake to avoid waking a sandbox
 	// only to immediately reject the turn.
 	nextStreamTurnNumber := swt.LastTurnNumber() + 1
@@ -4974,16 +4996,11 @@ func (s *Server) GetSandboxInstance(ctx context.Context, req *connect.Request[ag
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("sandbox instance not found"))
 	}
 
-	id := req.Msg.GetSandboxId()
-
-	inst, ok := s.sandboxMgr.GetBySandboxIDOrNameInScope(id, scope)
 	dbCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	if !ok {
-		inst, err = s.sandboxMgr.LookupInstanceByIDFromDBInScope(dbCtx, id, scope)
-		if err != nil || inst == nil {
-			return nil, connect.NewError(connect.CodeNotFound, errors.New("sandbox instance not found"))
-		}
+	inst := s.resolveSandboxByScope(dbCtx, req.Msg.GetSandboxId(), scope)
+	if inst == nil {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("sandbox instance not found"))
 	}
 	pb := sandboxInstanceToProto(inst)
 	fromRepo := false
@@ -5320,6 +5337,13 @@ func (s *Server) DetectListeningPorts(ctx context.Context, req *connect.Request[
 // Crons
 // ============================================================================
 
+func automationError(op string, err error) error {
+	if errors.Is(err, projects.ErrForbidden) || errors.Is(err, sandbox.ErrProductionUnavailable) {
+		return productionError(err)
+	}
+	return connect.NewError(connect.CodeInternal, fmt.Errorf("failed to %s: %w", op, err))
+}
+
 func (s *Server) CreateCron(ctx context.Context, req *connect.Request[agentspb.CreateCronRequest]) (*connect.Response[agentspb.CreateCronResponse], error) {
 	if s.sandboxMgr == nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox feature is not enabled"))
@@ -5371,12 +5395,16 @@ func (s *Server) CreateCron(ctx context.Context, req *connect.Request[agentspb.C
 		ID        int64  `db:"id"`
 		CreatedAt string `db:"created_at"`
 	}
-	if err := db.GetContext(ctx, &row, q,
-		tenantID, sandboxID, req.Msg.GetSessionId(),
-		req.Msg.GetName(), req.Msg.GetSchedule(), req.Msg.GetCommand(),
-		workDir, timeoutSecs, req.Msg.GetAutoRecreate(), sandboxConfig,
-	); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to create cron: %w", err))
+	target := projects.AutomationTarget{SandboxID: sandboxID, SessionID: req.Msg.GetSessionId()}
+	err = s.productionProjects().WriteAutomation(ctx, db, tenantID, target, func(writer sqlx.ExtContext) error {
+		return sqlx.GetContext(ctx, writer, &row, q,
+			tenantID, sandboxID, req.Msg.GetSessionId(),
+			req.Msg.GetName(), req.Msg.GetSchedule(), req.Msg.GetCommand(),
+			workDir, timeoutSecs, req.Msg.GetAutoRecreate(), sandboxConfig,
+		)
+	})
+	if err != nil {
+		return nil, automationError("create cron", err)
 	}
 
 	return connect.NewResponse(&agentspb.CreateCronResponse{
@@ -5488,11 +5516,15 @@ func (s *Server) UpdateCron(ctx context.Context, req *connect.Request[agentspb.U
 	queryStr := fmt.Sprintf("UPDATE sandbox_crons SET %s WHERE id = $1 AND tenant_id = $%d RETURNING *", strings.Join(sets, ", "), argIdx)
 	args = append(args, tenantID)
 	var c agentsquery.SandboxCronReadModel
-	if err := db.GetContext(ctx, &c, queryStr, args...); err != nil {
+	target := projects.AutomationTarget{ID: req.Msg.GetId()}
+	err = s.productionProjects().WriteAutomation(ctx, db, tenantID, target, func(writer sqlx.ExtContext) error {
+		return sqlx.GetContext(ctx, writer, &c, queryStr, args...)
+	})
+	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, connect.NewError(connect.CodeNotFound, errors.New("cron not found"))
 		}
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update cron: %w", err))
+		return nil, automationError("update cron", err)
 	}
 
 	return connect.NewResponse(&agentspb.UpdateCronResponse{
@@ -5515,9 +5547,15 @@ func (s *Server) DeleteCron(ctx context.Context, req *connect.Request[agentspb.D
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("database not available"))
 	}
 
-	result, err := db.ExecContext(ctx, `DELETE FROM sandbox_crons WHERE id = $1 AND tenant_id = $2`, req.Msg.GetId(), tenantID)
+	var result sql.Result
+	target := projects.AutomationTarget{ID: req.Msg.GetId(), Remove: true}
+	err = s.productionProjects().WriteAutomation(ctx, db, tenantID, target, func(writer sqlx.ExtContext) error {
+		var err error
+		result, err = writer.ExecContext(ctx, `DELETE FROM sandbox_crons WHERE id = $1 AND tenant_id = $2`, req.Msg.GetId(), tenantID)
+		return err
+	})
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to delete cron: %w", err))
+		return nil, automationError("delete cron", err)
 	}
 	if rows, err := result.RowsAffected(); err != nil || rows == 0 {
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("cron not found"))
@@ -5653,12 +5691,16 @@ func (s *Server) CreateWebhook(ctx context.Context, req *connect.Request[agentsp
 		ID        int64  `db:"id"`
 		CreatedAt string `db:"created_at"`
 	}
-	if err := db.GetContext(ctx, &row, q,
-		tenantID, sandboxID, req.Msg.GetSessionId(),
-		req.Msg.GetName(), path, secret, req.Msg.GetCommand(),
-		workDir, timeoutSecs, rateLimitRPM, req.Msg.GetAutoRecreate(), sandboxConfig,
-	); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to create webhook: %w", err))
+	target := projects.AutomationTarget{SandboxID: sandboxID, SessionID: req.Msg.GetSessionId()}
+	err = s.productionProjects().WriteAutomation(ctx, db, tenantID, target, func(writer sqlx.ExtContext) error {
+		return sqlx.GetContext(ctx, writer, &row, q,
+			tenantID, sandboxID, req.Msg.GetSessionId(),
+			req.Msg.GetName(), path, secret, req.Msg.GetCommand(),
+			workDir, timeoutSecs, rateLimitRPM, req.Msg.GetAutoRecreate(), sandboxConfig,
+		)
+	})
+	if err != nil {
+		return nil, automationError("create webhook", err)
 	}
 
 	return connect.NewResponse(&agentspb.CreateWebhookResponse{
@@ -5696,9 +5738,15 @@ func (s *Server) DeleteWebhook(ctx context.Context, req *connect.Request[agentsp
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("database not available"))
 	}
 
-	result, err := db.ExecContext(ctx, `DELETE FROM sandbox_webhooks WHERE id = $1 AND tenant_id = $2`, req.Msg.GetId(), tenantID)
+	var result sql.Result
+	target := projects.AutomationTarget{ID: req.Msg.GetId(), Remove: true, Webhook: true}
+	err = s.productionProjects().WriteAutomation(ctx, db, tenantID, target, func(writer sqlx.ExtContext) error {
+		var err error
+		result, err = writer.ExecContext(ctx, `DELETE FROM sandbox_webhooks WHERE id = $1 AND tenant_id = $2`, req.Msg.GetId(), tenantID)
+		return err
+	})
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to delete webhook: %w", err))
+		return nil, automationError("delete webhook", err)
 	}
 	if rows, err := result.RowsAffected(); err != nil || rows == 0 {
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("webhook not found"))

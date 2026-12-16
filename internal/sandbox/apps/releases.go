@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/github"
+	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
@@ -41,6 +42,8 @@ type Source struct {
 }
 type spec struct {
 	Source
+	Worker          bool     `json:"worker,omitempty"`
+	HostingActor    string   `json:"hosting_actor,omitempty"`
 	VariableVersion string   `json:"variable_version,omitempty"`
 	Linked          bool     `json:"linked,omitempty"`
 	VariableChanges []string `json:"variable_changes,omitempty"`
@@ -48,6 +51,11 @@ type spec struct {
 	Health          string
 	Machines        []machine
 }
+
+func (c spec) needsEnvironmentFile() bool {
+	return c.Worker || c.VariableVersion != ""
+}
+
 type machine struct{ ID, Incarnation string }
 type Target struct {
 	ID     string `json:"id"`
@@ -62,7 +70,7 @@ var commitPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
 func (s *Service) rollback(ctx context.Context, tenant, id string, req Request) (Deployment, error) {
 	var raw []byte
 	var sha string
-	if !req.Public || req.Source != nil || req.Variables.changed() {
+	if req.Public == req.Worker || req.Source != nil || req.Variables.changed() {
 		return Deployment{}, ErrInvalid
 	}
 	err := s.DB.QueryRowContext(ctx, `SELECT r.spec,r.commit_sha FROM sandbox_app_releases r JOIN sandbox_apps a ON a.label=r.app_label
@@ -74,17 +82,20 @@ func (s *Service) rollback(ctx context.Context, tenant, id string, req Request) 
 	if err = json.Unmarshal(raw, &previous); err != nil {
 		return Deployment{}, err
 	}
+	if previous.Worker != req.Worker {
+		return Deployment{}, ErrMode
+	}
 	previous.Ref = sha
 	if req.Port == 0 {
 		req.Port = previous.Port
 	}
-	return s.Deploy(ctx, tenant, id, Request{Public: true, Port: req.Port, HealthPath: previous.Health, KeepRunning: true, Source: &previous.Source, CreatedBy: req.CreatedBy, Variables: req.Variables})
+	return s.Deploy(ctx, tenant, id, Request{Worker: previous.Worker, Public: req.Public, Port: req.Port, HealthPath: previous.Health, KeepRunning: true, Source: &previous.Source, CreatedBy: req.CreatedBy, Variables: req.Variables})
 }
 
 // Only the current managed source may be replayed by a variables-only edit.
 // Pin its resolved commit and re-run all source, plan and replica checks.
 func (s *Service) redeploy(ctx context.Context, tenant, id string, req Request) (Deployment, error) {
-	if !req.Public || req.Source != nil || req.Rollback != "" || req.Domain != nil || !req.Variables.changed() {
+	if req.Public == req.Worker || req.Source != nil || req.Rollback != "" || req.Domain != nil || (!req.Worker && !req.Variables.changed()) {
 		return Deployment{}, ErrInvalid
 	}
 	var raw []byte
@@ -103,13 +114,16 @@ func (s *Service) redeploy(ctx context.Context, tenant, id string, req Request) 
 	if err = json.Unmarshal(raw, &previous); err != nil {
 		return Deployment{}, err
 	}
+	if previous.Worker != req.Worker {
+		return Deployment{}, ErrMode
+	}
 	if previous.Repo != "" {
 		if !commitPattern.MatchString(sha) {
 			return Deployment{}, ErrUnavailable
 		}
 		previous.Ref = sha
 	}
-	return s.Deploy(ctx, tenant, id, Request{Public: true, Port: req.Port, HealthPath: previous.Health, KeepRunning: true, Source: &previous.Source, CreatedBy: req.CreatedBy, Variables: req.Variables, expectedActive: req.Redeploy})
+	return s.Deploy(ctx, tenant, id, Request{Worker: previous.Worker, Public: req.Public, Port: req.Port, HealthPath: previous.Health, KeepRunning: true, Source: &previous.Source, CreatedBy: req.CreatedBy, Variables: req.Variables, expectedActive: req.Redeploy})
 }
 
 func (s *Service) validateSource(ctx context.Context, tenant string, d Deployment, source Source) (Source, error) {
@@ -119,12 +133,15 @@ func (s *Service) validateSource(ctx context.Context, tenant string, d Deploymen
 	if source.Minimum == 0 {
 		source.Minimum = 1
 	}
-	if source.RPM == 0 {
+	if d.Worker && (len(source.Pool) != 0 || source.Minimum != 1 || source.RPM != 0) {
+		return Source{}, ErrWorker
+	}
+	if !d.Worker && source.RPM == 0 {
 		source.RPM = 600
 	}
 	if !d.KeepRunning || strings.TrimSpace(source.Start) == "" || len(source.Start) > 512 || len(source.Build) > 1024 || len(source.Repo) > 512 ||
 		strings.ContainsAny(source.Start+source.Build, "\x00\r\n") || len(source.Pool) > 7 || source.Minimum < 1 || source.Minimum > len(source.Pool)+1 ||
-		source.RPM < 1 || source.RPM > 1000000 || !gitRef.MatchString(source.Ref) || strings.Contains(source.Ref, "..") ||
+		(!d.Worker && (source.RPM < 1 || source.RPM > 1000000)) || !gitRef.MatchString(source.Ref) || strings.Contains(source.Ref, "..") ||
 		source.InstallationID < 0 || (source.Repo == "" && (len(source.Pool) > 0 || source.InstallationID != 0)) {
 		return Source{}, fmt.Errorf("%w: use a start command, keep-running and a valid GitHub source for replicas", ErrSpec)
 	}
@@ -138,10 +155,11 @@ func (s *Service) validateSource(ctx context.Context, tenant string, d Deploymen
 	return source, err
 }
 
-func (s *Service) queue(ctx context.Context, tenant, id, inc string, d Deployment, req Request) (Deployment, error) {
+func (s *Service) queue(ctx context.Context, tenant, id, inc, run string, d Deployment, req Request) (Deployment, error) {
 	source := *req.Source
-	cfg := spec{Source: source, Port: d.Port, Health: d.HealthPath, Machines: []machine{{id, inc}}}
-	tx, err := s.DB.BeginTxx(ctx, nil)
+	cfg := spec{Source: source, Worker: d.Worker, Port: d.Port, Health: d.HealthPath, Machines: []machine{{id, inc}}}
+	publish := &projects.Publish{Pool: source.Pool, Port: d.Port}
+	tx, err := s.beginWrite(ctx, tenant, id, publish, false)
 	if err != nil {
 		return Deployment{}, err
 	}
@@ -153,6 +171,11 @@ func (s *Service) queue(ctx context.Context, tenant, id, inc string, d Deploymen
 	}
 	if !sandbox.SupportsGuestGitCheckout(backend) {
 		return Deployment{}, ErrManagedBackend
+	}
+	// A rejected initial release must not permanently assign the sandbox
+	// a deployment type. Reserve the label in the queue transaction.
+	if err := reserveOrigin(ctx, tx, tenant, id, inc, run, &d); err != nil {
+		return Deployment{}, err
 	}
 	seen := map[string]bool{id: true}
 	for _, peer := range source.Pool {
@@ -178,6 +201,13 @@ func (s *Service) queue(ctx context.Context, tenant, id, inc string, d Deploymen
 		cfg.Machines = append(cfg.Machines, machine{peer, identity})
 	}
 	key := uuid.NewString()
+	// Preserve the live release until the candidate passes readiness. A worker
+	// has no listener to collide with. Consumers must tolerate overlap.
+	res, err := tx.ExecContext(ctx, `UPDATE sandbox_apps SET pending_release=$1,next_check=now(),revision=revision+1,updated_at=now()
+ WHERE label=$2 AND tenant_id=$3 AND revision=$4 AND pending_release IS NULL AND ($8 OR NOT published OR port<>$5)
+ AND ($7::text='' OR active_release=$7)
+ AND NOT EXISTS (SELECT 1 FROM sandbox_app_targets t JOIN sandbox_apps other ON other.active_release=t.release_id
+ WHERE t.sandbox_id=$6 AND other.label<>$2)`, key, d.Label, tenant, d.Revision, d.Port, id, req.expectedActive, d.Worker)
 	if err != nil {
 		return Deployment{}, err
 	}
@@ -192,6 +222,7 @@ func (s *Service) queue(ctx context.Context, tenant, id, inc string, d Deploymen
 			return Deployment{}, err
 		}
 	}
+	cfg.HostingActor = publish.ActivityActor
 	raw, err := json.Marshal(cfg)
 	if err != nil {
 		return Deployment{}, err
@@ -245,12 +276,13 @@ func (s *Service) claim(ctx context.Context, busyTenants ...string) (job, error)
  SELECT a.label FROM sandbox_apps a JOIN sandbox_instances s ON `+sameApp+`
  WHERE (a.pending_release IS NOT NULL OR a.active_release IS NOT NULL)
  AND ($2::text='' OR a.tenant_id=$2) AND a.tenant_id <> ALL(COALESCE($3::text[], '{}'))
+ AND (a.label NOT LIKE 'worker-%' OR a.tenant_id=ANY($4::text[]))
  AND a.next_check<=now() AND (a.lease_until IS NULL OR a.lease_until<now()) AND s.desired_state='running'
  AND COALESCE(s.config->>'network_mode','') IN ('','allow','whitelist')
  ORDER BY a.next_check LIMIT 1 FOR UPDATE OF a SKIP LOCKED)
  UPDATE sandbox_apps a SET lease=$1,lease_until=now()+interval '7 minutes'
  FROM candidate c,sandbox_app_releases r WHERE a.label=c.label AND r.id=COALESCE(a.pending_release,a.active_release)
- RETURNING a.label,a.tenant_id,a.sandbox_id,r.id,r.spec,r.commit_sha,a.pending_release IS NOT NULL`, j.Lease, s.CanaryTenant, pq.Array(busyTenants)).Scan(&j.Label, &j.Tenant, &j.ID, &j.Key, &raw, &j.Commit, &j.Pending)
+ RETURNING a.label,a.tenant_id,a.sandbox_id,r.id,r.spec,r.commit_sha,a.pending_release IS NOT NULL`, j.Lease, s.CanaryTenant, pq.Array(busyTenants), s.hostingInstances()).Scan(&j.Label, &j.Tenant, &j.ID, &j.Key, &raw, &j.Commit, &j.Pending)
 	if err == nil {
 		err = json.Unmarshal(raw, &j.Config)
 	}
@@ -258,13 +290,19 @@ func (s *Service) claim(ctx context.Context, busyTenants ...string) (job, error)
 }
 
 func (s *Service) finish(ctx context.Context, j job, detail string) error {
-	_, err := s.DB.ExecContext(ctx, `WITH done AS (
+	started := time.Now()
+	result, err := s.DB.ExecContext(ctx, `WITH done AS (
  UPDATE sandbox_apps SET lease=NULL,lease_until=NULL,next_check=now()+interval '10 seconds',
  pending_release=CASE WHEN pending_release=$2 AND $3<>'' THEN NULL ELSE pending_release END
  WHERE lease=$1 RETURNING label,active_release), revoked AS (
  DELETE FROM sandbox_app_link_targets WHERE lease=$1 AND release_id=$2 AND $3<>'' AND app_label IN (SELECT label FROM done WHERE active_release IS DISTINCT FROM $2))
  UPDATE sandbox_app_releases SET state='failed',detail=$3,finished_at=now() WHERE id=$2 AND app_label IN (SELECT label FROM done)
  AND $3<>'' AND state IN ('building','queued')`, j.Lease, j.Key, detail)
+	if err == nil && detail != "" && s.Projects.For(j.Tenant) != nil {
+		if n, _ := result.RowsAffected(); n == 1 {
+			s.Projects.ReleaseFailed(ctx, j.Tenant, j.Label, j.Key, started)
+		}
+	}
 	return err
 }
 
@@ -325,7 +363,12 @@ func (s *Service) promote(ctx context.Context, j job, run string) error {
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, `UPDATE sandbox_apps SET active_release=$1,pending_release=NULL,port_release=NULL,port=$2,health_path=$3,keep_running=true,
- run_id=$4,published=true,updated_at=now(),last_scale=now() WHERE lease=$5`, j.Key, j.Config.Port, j.Config.Health, run, j.Lease); err != nil {
+ run_id=$4,published=true,updated_at=now(),last_scale=now(),
+ custom_domain=CASE WHEN $6 THEN NULL ELSE custom_domain END,verified_until=CASE WHEN $6 THEN NULL ELSE verified_until END
+ WHERE lease=$5`, j.Key, storedPort(j.Config.Worker, j.Config.Port), j.Config.Health, run, j.Lease, j.Config.Worker); err != nil {
+		return err
+	}
+	if err = s.Projects.ReleaseServed(ctx, tx, j.Tenant, j.Label, j.Key, j.Config.HostingActor); err != nil {
 		return err
 	}
 	if err = pruneEnvironments(ctx, tx, j.Tenant, j.Label); err != nil {
@@ -349,7 +392,12 @@ const (
 )
 
 func (s *Service) Run(ctx context.Context) {
-	if s.VariablesEnabled() {
+	if s.Previews != nil && s.Projects != nil && len(s.Projects.Instances) > 0 {
+		for range 2 {
+			go s.runPreviews(ctx)
+		}
+	}
+	if s.VariablesEnabled() || s.WorkersEnabled() {
 		go s.runUnitCleanup(ctx)
 	}
 	if s.Databases != nil {

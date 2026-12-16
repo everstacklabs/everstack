@@ -159,6 +159,22 @@ func TestSandboxProcedureForLogin(t *testing.T) {
 		{"GET", "/v1/sandbox/sbx_1/events", "ListSandboxEvents"},
 		{"GET", "/v1/sandbox/egress/events", ""},
 		{"GET", "/v1/sandbox/traffic", ""},
+		// These raw routes authenticate device logins separately. None may
+		// acquire an implicit generated sandbox procedure.
+		{"GET", "/v1/hosting/capabilities", ""},
+		{"GET", "/v1/hosting/projects", ""},
+		{"POST", "/v1/hosting/projects", ""},
+		{"PATCH", "/v1/hosting/projects/p", ""},
+		{"DELETE", "/v1/hosting/projects/p", ""},
+		{"GET", "/v1/hosting/projects/shop/environments/production", ""},
+		{"POST", "/v1/hosting/projects/p/environments/e/placements", ""},
+		{"DELETE", "/v1/hosting/projects/p/environments/e/placements/c", ""},
+		{"GET", "/v1/hosting/unplaced", ""},
+		{"GET", "/v1/sandbox/instances/sbx_1/app/releases/release/preview", ""},
+		{"GET", "/v1/sandbox/instances/sbx_1/app/releases/release/icon", ""},
+		{"POST", "/v1/sandbox/app-services/db/probe", ""},
+		{"POST", "/v1/sandbox/app-services/db/inspect", ""},
+		{"GET", "/v1/sandbox/app-services/db/connect", ""},
 		{"POST", "/v1/sandbox/instances/sbx_1/computer/unknown", ""},
 		{"GET", "/v1/sandbox/instances/events", ""},
 		{"GET", "/v1/settings/ssh-keys", "ListSSHKeys"},
@@ -180,5 +196,25 @@ func TestSandboxProcedureForLogin(t *testing.T) {
 				t.Errorf("got %q, %v, want %s", proc, ok, tc.want)
 			}
 		})
+	}
+}
+
+// The shared door needs write, because only the handler can tell a status
+// query from a change. TestProductionAccessOperations covers the handler.
+func TestSandboxAccessRouteNeedsWrite(t *testing.T) {
+	const proc = "/everstack.agents.v1.AgentsService/UpdateSandboxAccess"
+	const path = "/v1/sandbox/instances/box/access"
+	if grant, ok := AccessFor(proc); !ok || grant != "sandboxes.write" {
+		t.Fatal("access changes must need the sandbox write grant")
+	}
+	for _, scope := range []string{"sandboxes.read", "sandboxes.write", "agents.read"} {
+		caps, err := apikey.PermissionCapabilities("restricted", []string{scope})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := scope == "sandboxes.write"
+		if Procedure(caps, proc) != want || HTTP(caps, "POST", proc) != want || HTTP(caps, "POST", path) != want {
+			t.Errorf("unexpected access route decision for %s", scope)
+		}
 	}
 }

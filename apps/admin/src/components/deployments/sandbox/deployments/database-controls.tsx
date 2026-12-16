@@ -1,7 +1,10 @@
 import { Database, Layers3 } from 'lucide-react'
+import { useHostingRedesign } from '@/lib/hosting-redesign'
 import { useId, useState } from 'react'
 import { ui } from '@everstack/ui'
 import { Button } from '@everstack/ui/components'
+import postgres from '@/assets/logos/postgres.svg'
+import redis from '@/assets/logos/redis.svg'
 import { cn } from '@/lib/utils'
 import type { AppDatabase, DatabaseCatalog, DatabaseKind } from '@/server/app-services'
 import { SETTINGS_LINK } from '../settings-rows'
@@ -10,8 +13,8 @@ import { useDatabaseChange } from './use-databases'
 
 const { Input } = ui
 const engines = {
-  postgres: { name: 'Postgres', icon: Database, variable: 'DATABASE_URL' },
-  redis: { name: 'Redis', icon: Layers3, variable: 'REDIS_URL' },
+  postgres: { name: 'Postgres', icon: Database, logo: postgres, variable: 'DATABASE_URL' },
+  redis: { name: 'Redis', icon: Layers3, logo: redis, variable: 'REDIS_URL' },
 } as const
 export const databaseVariable = (kind: DatabaseKind) => engines[kind].variable
 
@@ -22,12 +25,21 @@ export function databaseCapacityNote(catalog: DatabaseCatalog) {
   return ''
 }
 
-export function Engine({ kind }: { kind: DatabaseKind }) {
-  const { name, icon: Icon } = engines[kind]
-  return <span className="inline-flex items-center gap-1.5"><Icon aria-hidden className="size-3.5" />{name}</span>
+export function DatabaseLogo({ kind, className }: { kind: DatabaseKind; className: string }) {
+  return <img alt="" src={engines[kind].logo} className={className} />
 }
 
-const statusText: Record<AppDatabase['status'], string> = {
+export function Engine({ kind }: { kind: DatabaseKind }) {
+  const { name, icon: Icon } = engines[kind]
+  const redesign = useHostingRedesign()
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      {redesign ? <DatabaseLogo kind={kind} className="size-4" /> : <Icon aria-hidden className="size-3.5" />}{name}
+    </span>
+  )
+}
+
+export const databaseStatusText: Record<AppDatabase['status'], string> = {
   provisioning: 'Provisioning',
   ready: 'Ready',
   suspending: 'Pausing',
@@ -43,7 +55,7 @@ export function DatabaseStatus({ status }: { status: AppDatabase['status'] }) {
   return (
     <span className={cn('inline-flex items-center gap-1.5 text-xs', status === 'error' || status === 'storage_error' ? 'text-danger' : 'text-brand-main-300')}>
       <span aria-hidden className={cn('size-1.5 rounded-full', status === 'ready' ? 'bg-emerald-500' : 'bg-current')} />
-      {statusText[status]}
+      {databaseStatusText[status]}
     </span>
   )
 }

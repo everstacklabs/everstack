@@ -66,7 +66,7 @@ func (s *Server) HandleListSandboxShellSessions(w http.ResponseWriter, r *http.R
 	// SSH key. Keeps the admin UI's cookie-auth working while still
 	// allowing the CLI to inspect sessions over signed requests.
 	if err := s.authenticateShellRequest(r, inst.ID, inst.TenantID); err != nil {
-		writeShellAuthenticationRequired(w)
+		writeShellAuthError(w, err)
 		return
 	}
 
@@ -172,7 +172,7 @@ func (s *Server) HandleKillSandboxShellSession(w http.ResponseWriter, r *http.Re
 	}
 
 	if err := s.authenticateShellRequest(r, inst.ID, inst.TenantID); err != nil {
-		writeShellAuthenticationRequired(w)
+		writeShellAuthError(w, err)
 		return
 	}
 

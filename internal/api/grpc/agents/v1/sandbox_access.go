@@ -16,66 +16,61 @@ import (
 // Keep an access change bound to the current managed guest. Never wake a
 // machine, replace a workspace, or trust an opt-in from the process cache.
 func (s *Server) UpdateSandboxAccess(ctx context.Context, req *connect.Request[pb.UpdateSandboxAccessRequest]) (*connect.Response[pb.UpdateSandboxAccessResponse], error) {
-	if s.sandboxMgr == nil || s.lifecycleRepo == nil || s.db == nil || !s.sandboxMgr.SupportsMachineClass(sandbox.LinuxCPUClass) {
+	m := req.Msg
+	managed := s.sandboxMgr != nil && s.lifecycleRepo != nil && s.db != nil && s.sandboxMgr.SupportsMachineClass(sandbox.LinuxCPUClass)
+	guard := managed && s.productionRequest(ctx) && machineRPC(m) != noMachineWrite
+	if !guard && s.productionRequest(ctx) {
+		if err := s.checkSandboxOwnership(ctx, m); err != nil {
+			return nil, err
+		}
+	}
+	if !managed {
 		return nil, connect.NewError(connect.CodeUnimplemented, errors.New("access settings require a managed Linux sandbox"))
 	}
 	scope, err := s.resolveSandboxTenantInstanceScope(ctx, "")
 	if err != nil {
 		return nil, err
 	}
-	if err = s.sandboxControlPermission(ctx, "sandbox_access"); err != nil {
-		return nil, err
-	}
-	m := req.Msg
-	key := strings.TrimSpace(m.TailscaleAuthKey)
-	invalid := connect.NewError(connect.CodeInvalidArgument, errors.New("invalid access operation or Tailscale auth key"))
-	switch m.Op {
-	case "desktop/enable", "desktop/disable", "tailscale/status", "tailscale/leave", "tailscale/ssh/enable", "tailscale/ssh/disable":
-		if key != "" {
-			return nil, invalid
-		}
-	case "tailscale/join":
-		if !sandbox.ValidTailnetKey(key) {
-			return nil, invalid
-		}
-	default:
-		return nil, invalid
-	}
 	owner := scope.SandboxTenantID()
 	inst := s.resolveSandboxByScope(ctx, m.SandboxId, scope)
 	if owner == "" || m.SandboxId == "" || !scope.MatchesInstance(inst) {
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("sandbox not found"))
 	}
-	if m.Op == "tailscale/join" || m.Op == "tailscale/ssh/enable" {
-		if err = s.checkTailnetPlan(ctx, owner); err != nil {
+	// The shared procedure requires write. The fixed status observation
+	// does not require Production or a lock across guest I/O.
+	if machineRPC(m) == noMachineWrite {
+		err = s.sandboxPermissions(ctx, "sandbox_access", "sandboxes.read")
+	} else {
+		err = s.sandboxControlPermission(ctx, "sandbox_access")
+	}
+	if err != nil {
+		return nil, err
+	}
+	key := strings.TrimSpace(m.TailscaleAuthKey)
+	if !guard {
+		if err := s.validateSandboxAccess(ctx, owner, m.Op, key); err != nil {
 			return nil, err
 		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 55*time.Second)
 	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
 	unavailable := connect.NewError(connect.CodeUnavailable, errors.New("could not update sandbox access"))
-	if err != nil {
-		return nil, unavailable
+	var tx *sql.Tx
+	if machineRPC(m) != noMachineWrite {
+		tx, err = s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return nil, unavailable
+		}
+		defer tx.Rollback()
 	}
-	defer tx.Rollback()
-	var state string
-	var internet bool
-	// A row lock fences stop/revive and serializes lease revocation against
-	// desktop input. Do not queue a stale second click behind another action.
-	err = tx.QueryRowContext(ctx, `SELECT lifecycle_state,
- COALESCE(config->>'network_mode','') IN ('','allow','cloud-internet')
- AND COALESCE(config->>'network_block_all','false') <> 'true'
- AND COALESCE(config->'env_vars'->>'SANDBOX_NETWORK_BLOCK_ALL','') <> '1'
- FROM sandbox_instances WHERE id=$1 AND tenant_id=$2 AND COALESCE(NULLIF(instance_id,''),tenant_id)=$2
- AND destroyed_at IS NULL AND desired_state=lifecycle_state
- AND ((lifecycle_state='running' AND status='running' AND NULLIF(workspace_run_id,'') IS NOT NULL)
- OR lifecycle_state IN ('sleeping','archived')) FOR UPDATE NOWAIT`, inst.ID, owner).Scan(&state, &internet)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("wait for the sandbox to finish changing state"))
-	}
+	state, internet, err := s.accessTarget(ctx, tx, owner, inst, guard)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeAborted, errors.New("sandbox busy. Try again"))
+		return nil, err
+	}
+	if guard {
+		if err := s.validateSandboxAccess(ctx, owner, m.Op, key); err != nil {
+			return nil, err
+		}
 	}
 	var out *pb.UpdateSandboxAccessResponse
 	if strings.HasPrefix(m.Op, "desktop/") {
@@ -93,8 +88,17 @@ func (s *Server) UpdateSandboxAccess(ctx context.Context, req *connect.Request[p
 		}
 		if err == nil && m.Op == "tailscale/leave" {
 			// Disconnect also cancels automatic re-enrollment on the next wake.
-			_, err = tx.ExecContext(ctx, `UPDATE sandbox_instances SET config=(config - 'tailscale_auth_key'::text)
+			_, err = tx.ExecContext(ctx, `UPDATE sandbox_instances SET config=(config - 'tailscale_auth_key'::text - 'tailscale_enrolled'::text)
  #- '{env_vars,EVS_SEALED_TAILNET_KEY}' #- '{env_vars,SANDBOX_TAILSCALE_AUTH_KEY}',updated_at=now()
+ WHERE id=$1 AND tenant_id=$2`, inst.ID, owner)
+			if err != nil {
+				return nil, unavailable
+			}
+		} else if err == nil && guard && out.Status == "connected" {
+			// A manual join need not have a saved boot key. Persist only
+			// membership so a later placement can require a disconnect.
+			_, err = tx.ExecContext(ctx, `UPDATE sandbox_instances
+ SET config=config || '{"tailscale_enrolled":true}'::jsonb,updated_at=now()
  WHERE id=$1 AND tenant_id=$2`, inst.ID, owner)
 			if err != nil {
 				return nil, unavailable
@@ -104,8 +108,10 @@ func (s *Server) UpdateSandboxAccess(ctx context.Context, req *connect.Request[p
 	if err != nil {
 		return nil, err
 	}
-	if err = tx.Commit(); err != nil {
-		return nil, unavailable
+	if tx != nil {
+		if err = tx.Commit(); err != nil {
+			return nil, unavailable
+		}
 	}
 	res := connect.NewResponse(out)
 	res.Header().Set("Cache-Control", "private, no-store")
@@ -136,6 +142,26 @@ func (s *Server) changeDesktop(ctx context.Context, tx *sql.Tx, owner, id string
 		return nil, desktopUnavailable()
 	}
 	return &pb.UpdateSandboxAccessResponse{Status: "disabled"}, nil
+}
+
+func (s *Server) validateSandboxAccess(ctx context.Context, owner, op, key string) error {
+	invalid := connect.NewError(connect.CodeInvalidArgument, errors.New("invalid access operation or Tailscale auth key"))
+	switch op {
+	case "desktop/enable", "desktop/disable", "tailscale/status", "tailscale/leave", "tailscale/ssh/enable", "tailscale/ssh/disable":
+		if key != "" {
+			return invalid
+		}
+	case "tailscale/join":
+		if !sandbox.ValidTailnetKey(key) {
+			return invalid
+		}
+	default:
+		return invalid
+	}
+	if op == "tailscale/join" || op == "tailscale/ssh/enable" {
+		return s.checkTailnetPlan(ctx, owner)
+	}
+	return nil
 }
 
 func (s *Server) checkTailnetPlan(ctx context.Context, owner string) error {

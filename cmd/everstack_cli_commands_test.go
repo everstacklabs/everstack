@@ -10,6 +10,9 @@ func TestUserFacingCommandsAcceptGlobalFlags(t *testing.T) {
 	commands := [][]string{
 		{"agents"},
 		{"sandbox"},
+		{"database", "list"},
+		{"database", "connect"},
+		{"database", "proxy"},
 		{"memory"},
 		{"auth"},
 		{"instances", "list"},
@@ -106,7 +109,7 @@ func TestAgentsGroupRegistersWorkflowCommands(t *testing.T) {
 // A command group must reject a subcommand it does not have instead of
 // printing help and exiting 0.
 func TestCommandGroupsRejectUnknownSubcommands(t *testing.T) {
-	for _, group := range []string{"agents", "sandbox", "memory", "auth", "config"} {
+	for _, group := range []string{"agents", "sandbox", "database", "memory", "auth", "config"} {
 		t.Run(group, func(t *testing.T) {
 			root := New(io.Discard, strings.NewReader(""), nil, nil)
 			root.SetOut(io.Discard)

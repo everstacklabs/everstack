@@ -2,6 +2,8 @@ package trooper
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -154,7 +156,10 @@ func (m *Manager) SyncIdentityFiles(ctx context.Context, sessionID string, ident
 
 	var errs []string
 	for path, content := range files {
-		if err := m.sandboxMgr.WriteFile(ctx, sessionID, path, []byte(content)); err != nil {
+		if err := m.sandboxMgr.WriteFile(sandbox.WithAgentSandbox(ctx), sessionID, path, []byte(content)); err != nil {
+			if errors.Is(err, sandbox.ErrAgentProduction) || errors.Is(err, sandbox.ErrProductionUnavailable) {
+				return err
+			}
 			errs = append(errs, fmt.Sprintf("%s: %v", path, err))
 		}
 	}
@@ -182,7 +187,7 @@ func (m *Manager) InitDatabases(ctx context.Context, sessionID string, dbCfg Dat
 		if idx := strings.LastIndex(p, "/"); idx > 0 {
 			dir = p[:idx]
 		}
-		_, err := m.sandboxMgr.Exec(ctx, sessionID, sandbox.ExecRequest{
+		_, err := m.sandboxMgr.Exec(sandbox.WithAgentSandbox(ctx), sessionID, sandbox.ExecRequest{
 			Command: []string{"mkdir", "-p", dir},
 		})
 		if err != nil {
@@ -247,6 +252,36 @@ func (m *Manager) Wake(ctx context.Context, trooperID string) error {
 		return fmt.Errorf("trooper %s has no provisioned sandbox", trooperID)
 	}
 
+	return m.wakeSandbox(ctx, trooperID, sandboxID)
+}
+
+// WakeForAgent is the autonomous wake path. A message must never exercise
+// the sender's authority to revive a production machine.
+func (m *Manager) WakeForAgent(ctx context.Context, trooperID, tenant string) error {
+	if !m.sandboxMgr.ProductionEnabled(tenant) {
+		if m.sandboxMgr.HasProductionPolicy() {
+			ctx = sandbox.WithUnlistedAgentWake(ctx)
+		}
+		return m.Wake(ctx, trooperID)
+	}
+	if m.db == nil {
+		return sandbox.ErrProductionUnavailable
+	}
+	var id string
+	err := m.db.GetContext(ctx, &id, `SELECT sandbox_id FROM troopers WHERE id=$1 AND tenant_id=$2 AND deleted_at IS NULL`, trooperID, tenant)
+	if errors.Is(err, sql.ErrNoRows) {
+		return sandbox.ErrSessionOwnedElsewhere
+	}
+	if err != nil || id == "" {
+		return sandbox.ErrProductionUnavailable
+	}
+	if err := m.sandboxMgr.CheckAgentTarget(ctx, tenant, sandbox.AgentTarget{AgentID: trooperID, SandboxID: id}); err != nil {
+		return err
+	}
+	return m.wakeSandbox(ctx, trooperID, id)
+}
+
+func (m *Manager) wakeSandbox(ctx context.Context, trooperID, sandboxID string) error {
 	_, err := m.sandboxMgr.ReviveSandbox(ctx, sandboxID)
 	if err != nil {
 		return fmt.Errorf("failed to revive trooper sandbox: %w", err)

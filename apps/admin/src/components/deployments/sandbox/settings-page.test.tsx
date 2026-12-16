@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { HostingRedesign } from '@/lib/hosting-redesign'
 import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -77,6 +78,21 @@ describe('SandboxSettingsPage', () => {
         expect(document.body.textContent).toContain('Stops after 15 min idle')
         expect(screen.getByRole('combobox', { name: 'Stop when idle' }).textContent).toContain('After 15 min idle')
         expect(screen.getByRole('combobox', { name: 'Delete when unused' }).textContent).toContain('Never')
+    })
+
+    it('keeps the original recovery panel when Hosting is off', () => {
+        render(<HostingRedesign value={false}><SandboxSettingsPage /></HostingRedesign>)
+        expect(screen.getByLabelText('Recovery and compute')).toBeTruthy()
+        expect(screen.queryByRole('link', { name: 'Instance volumes' })).toBeNull()
+        expect(document.getElementById('storage')).toBeNull()
+    })
+
+    it('provides a storage destination for a blocked production placement', () => {
+        render(<HostingRedesign value={true}><SandboxSettingsPage /></HostingRedesign>)
+        const storage = screen.getByRole('region', { name: 'Storage and recovery' })
+        expect(storage.id).toBe('storage')
+        expect(storage.textContent).toContain('You can’t detach a volume in the console.')
+        expect(screen.getByRole('link', { name: 'Instance volumes' })).toBeTruthy()
     })
 
     it('keeps a non-preset interval as Custom instead of changing it', () => {

@@ -21,6 +21,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"time"
 
@@ -295,6 +296,23 @@ func (s *Server) DeleteSandboxVolume(
 	scope, err := s.resolveSandboxTenantInstanceScope(ctx, "")
 	if err != nil {
 		return nil, err
+	}
+	svc := sandboxcp.NewVolumeService(volumeControlPlaneRepo{repo: &volumeRepo{db: s.db}, meter: s.volumeUsageMeter}, s.volumeStore)
+	if store := s.productionProjects().For(scope.SandboxTenantID()); store != nil {
+		svc.LockDelete = store.LockVolumeDelete
+	}
+	if err := svc.DeleteVolume(ctx, scope, req.Msg.GetVolumeId()); err != nil {
+		if errors.Is(err, sandbox.ErrProductionForbidden) || errors.Is(err, sandbox.ErrProductionUnavailable) {
+			return nil, productionError(err)
+		}
+		if err == sandboxcp.ErrVolumeIDRequired {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		}
+		if err == sandboxcp.ErrVolumeNotFound {
+			return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("volume not found"))
+		}
+		logger.WithFields("volume_id", req.Msg.GetVolumeId(), "error_type", fmt.Sprintf("%T", err)).Warn("volume deletion failed")
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("could not delete volume"))
 	}
 	return connect.NewResponse(&agentspb.DeleteSandboxVolumeResponse{}), nil
 }
