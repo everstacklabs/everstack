@@ -98,6 +98,22 @@ func TestHostingDatabaseTunnel(t *testing.T) {
 	p := h.create(t, "one")
 	_, err = h.store.Place(t.Context(), "one", p.ID, p.ProductionID, projects.Placement{Revision: 1, Name: "Cache", Slug: "cache", ServiceID: info.ID})
 	require.NoError(t, err)
+	// A browser or API key cannot substitute for a device login, even
+	// if the browser's own role could otherwise change production.
+	for _, caller := range hostingCallers {
+		if caller.name == "cli-admin" || caller.name == "cli-member" {
+			continue
+		}
+		h.call(t, caller.context(t.Context(), "one"), "GET", path+"/connect", "", 403,
+			"Authorization", "Bearer test", "Upgrade", "websocket", "Sec-WebSocket-Protocol", "evs.database.v1.redis")
+	}
+	var foreign string
+	require.NoError(t, h.store.DB.Get(&foreign, `SELECT id FROM sandbox_app_services WHERE tenant_id='two'`))
+	absent := func(id string) string {
+		return h.call(t, t.Context(), "GET", "/v1/sandbox/app-services/"+id+"/connect", "", 404,
+			"Authorization", member, "Upgrade", "websocket", "Sec-WebSocket-Protocol", "evs.database.v1.postgres")
+	}
+	require.Equal(t, absent(uuid.NewString()), absent(foreign))
 	dial(member, 403)
 	dial(login("viewer"), 403)
 	dial(login("owner"), 101).CloseNow()
