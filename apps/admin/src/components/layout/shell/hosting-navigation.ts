@@ -21,10 +21,10 @@ type Destination = {
 const sandboxes = '/deployments/sandboxes'
 const soon = (label: string, Icon: LucideIcon): Destination => ({ label, Icon, href: '', disabled: 'Coming soon' })
 
-// Only verified project pages replace the standard product links. Shortcuts
+// Pending projects get the same rows without any actions. Shortcuts
 // to instance tools keep their original product access and destinations.
 export function hostingGroups(products: Product[], info?: HostingInfo) {
-  if (!info?.project) return []
+  if (!info?.project && !info?.pendingProject) return []
   const allowed = new Set(products.flatMap((product) => product.pages
     .filter((page) => !page.badge).map((page) => page.href)))
   const groups: Array<{ name: string; links: Destination[] }> = [
@@ -67,6 +67,7 @@ export function hostingGroups(products: Product[], info?: HostingInfo) {
   return groups.map(({ name, links }) => ({
     name,
     links: links.filter(({ href }) => !href || allowed.has(href)).map((link) => {
+      if (info.pendingProject) return { ...link, disabled: link.disabled === 'Coming soon' ? link.disabled : undefined }
       if (!link.href || link.href === '/hosting') return link
       if (!link.picker) return { ...link, instance: true }
       // An empty picker must never fall through to all instance resources.

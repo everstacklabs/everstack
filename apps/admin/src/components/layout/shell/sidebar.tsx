@@ -667,12 +667,13 @@ function ProductRow({
 /* ── Expanded sidebar ───────────────────────────────────────────────────── */
 
 /** One box for asking the assistant and jumping to a page (⌘K). */
-function AskBox({ onAsk, project }: { onAsk: () => void; project?: string }) {
+function AskBox({ onAsk, project, disabled }: { onAsk: () => void; project?: string; disabled?: boolean }) {
   const Icon = project ? Search : Sparkles
   return (
     <button
       type="button"
       onClick={onAsk}
+      disabled={disabled}
       aria-keyshortcuts={project ? '/ Meta+K Control+K' : 'Meta+K'}
       className="es-control mb-1.5 flex h-8 w-full shrink-0 items-center gap-2.5 rounded-md px-2 text-sm text-brand-main-400 outline-none transition-colors hover:text-brand-main-200 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] max-md:h-10 max-md:text-base"
     >
@@ -702,18 +703,18 @@ export function ExpandedSidebar({
 }) {
   const info = useHostingInfo()
   const run = useContext(NavigationAction)
-  const find = info?.search ?? info?.start ?? onAsk
+  const find = info?.start ?? onAsk
   return (
     <nav aria-label="Main"
       className="flex h-full min-h-0 w-[var(--es-sidebar-drag-w,var(--es-sidebar-w,15rem))] flex-col px-2.5 pb-2.5 pt-0.5 max-md:w-full"
     >
-      {info?.project ? (
+      {info?.project || info?.pendingProject ? (
         <>
           <RowLink to="/hosting" className="shrink-0" onNavigate={onNavigate}>
             <RowIcon Icon={ArrowLeft} />
             <span className="min-w-0 flex-1 truncate">All projects</span>
           </RowLink>
-          <AskBox project={info.name} onAsk={() => run(find)} />
+          <AskBox project={info.name} disabled={info.pendingProject} onAsk={() => run(find)} />
           <ProjectLinks nav={nav} onNavigate={onNavigate} />
         </>
       ) : (
@@ -782,12 +783,12 @@ function ProjectLinks({ nav, rail = false, onNavigate }: {
   const info = useHostingInfo()
   const run = useContext(NavigationAction)
   const [closed, setClosed] = useState<Record<string, boolean>>({})
-  if (!info?.project) return null
+  if (!info?.project && !info?.pendingProject) return null
   const groups = hostingGroups([...nav.products, nav.settings], info)
   const project = info.project
   const section = info.active ?? 'overview'
   return (
-    <div className={rail ? 'flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto scrollbar-hide' : LINK_LIST}>
+    <div aria-busy={info.pendingProject} className={rail ? 'flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto scrollbar-hide' : LINK_LIST}>
       {groups.map(({ name, links }) => (
         <section key={name} aria-label={name || undefined}>
           {name && (rail
@@ -812,8 +813,8 @@ function ProjectLinks({ nav, rail = false, onNavigate }: {
                 </>
               )
               const className = rail ? cn(RAIL_BTN, on && ROW_ON) : rowClass(on, !!disabled)
-              const item = disabled || action ? (
-                <button type="button" disabled={!!disabled} className={className} onClick={() => run(action)}>
+              const item = !project || disabled || action ? (
+                <button type="button" disabled={!project || !!disabled} className={className} onClick={() => run(action)}>
                   {content}
                 </button>
               ) : picker ? (
@@ -984,7 +985,7 @@ export function RailSidebar({
   onAsk: () => void
 }) {
   const info = useHostingInfo()
-  const project = info?.project
+  const project = info?.project || info?.pendingProject
   const find = project ? 'Find in ' + info.name : 'Ask or go to'
   return (
     <nav
@@ -1010,7 +1011,8 @@ export function RailSidebar({
       >
         <button
           type="button"
-          onClick={project ? info.search ?? info.start ?? onAsk : onAsk}
+          disabled={info?.pendingProject}
+          onClick={project ? info.start ?? onAsk : onAsk}
           aria-keyshortcuts={project ? '/ Meta+K Control+K' : 'Meta+K'}
           className={cn(RAIL_BTN, 'es-control')}
         >

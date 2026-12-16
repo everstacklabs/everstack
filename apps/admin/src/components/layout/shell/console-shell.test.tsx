@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, createRootRoute, createRouter, RouterContextProvider } from '@tanstack/react-router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { SIDEBAR_WIDTH, useSidebarStore } from '@/stores/sidebar-store'
+import { ProductionPage } from '@/components/hosting/project-overview'
 import { ConsoleShell } from './console-shell'
 import { BarSwitcher } from './bar-menu'
 import { usePublishHosting, type HostingInfo } from './hosting-scope'
@@ -22,7 +24,10 @@ vi.mock('./signals', () => ({
   useAssistantItems: () => ({ shown: [], total: 0 }),
   useStack: () => ({ items: [{ kind: 'agent', id: 'agent', name: 'Support' }], setup: [] }),
 }))
-vi.mock('@/hooks/use-hosting-capabilities', () => ({ useHostingIdentity: () => ['gateway', 'org', 'user'] }))
+vi.mock('@/hooks/use-hosting-capabilities', async (load) => ({
+  ...await load<typeof import('@/hooks/use-hosting-capabilities')>(),
+  useHostingIdentity: () => ['gateway', 'org', 'user'],
+}))
 vi.mock('@/hooks/auth', () => ({ useSession: () => ({ data: { user: { organizations: [{ name: 'Acme' }] } } }) }))
 vi.mock('@/hooks/license/use-license-status', () => ({ useLicenseStatus: () => ({}) }))
 vi.mock('@/hooks/license/use-trial-status', () => ({ useTrialStatus: () => ({}) }))
@@ -38,7 +43,7 @@ vi.mock('./ask-palette', () => ({
 vi.mock('@iconify/react', () => ({ Icon: ({ icon }: { icon: string }) => <svg data-icon={icon} /> }))
 
 const home: HostingInfo = {
-  name: 'Acme', projects: [{ id: 'p', name: 'Shop', slug: 'shop' }],
+  name: 'Acme', start: vi.fn(), projects: [{ id: 'p', name: 'Shop', slug: 'shop' }],
   databases: false, stores: [], sites: false, deployments: [], variables: [], jobs: [], domains: [],
 }
 const project: HostingInfo = {
@@ -63,6 +68,7 @@ function visit(path: string, info = home) {
 }
 
 beforeEach(() => {
+  vi.clearAllMocks()
   state.desktop = true
   state.enabled = true
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
@@ -131,6 +137,46 @@ it('uses the Agents shell on home and standalone pages, and its exact row and la
   expect(start).toHaveBeenCalledOnce()
 })
 
+it.each(['/hosting', '/hosting/apps/web', '/hosting/databases/orders'])('keeps Ask shortcuts on %s even with a start action', (path) => {
+  visit(path, home)
+  expect(fireEvent.keyDown(document, { key: '/' })).toBe(true)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  fireEvent.keyDown(document, { key: 'k', metaKey: true })
+  expect(screen.getByRole('dialog').textContent).toBe('Ask the assistant')
+  fireEvent.keyDown(document, { key: 'k', ctrlKey: true })
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(home.start).not.toHaveBeenCalled()
+})
+
+it('keeps project shortcuts local and leaves slash alone in a text field', () => {
+  const start = vi.fn()
+  visit('/hosting/shop/production', { ...project, start })
+  fireEvent.keyDown(document, { key: 'k', metaKey: true })
+  fireEvent.keyDown(document, { key: '/' })
+  const input = document.createElement('input')
+  document.body.append(input)
+  fireEvent.keyDown(input, { key: '/' })
+  input.remove()
+  expect(start).toHaveBeenCalledTimes(2)
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it.each([false, true])('preserves the project navigation while its data loads (collapsed %s)', (collapsed) => {
+  useSidebarStore.setState({ collapsed })
+  visit('/hosting/reports/production', {
+    ...home, name: 'reports', projects: undefined, start: undefined, pendingProject: true,
+    switcher: <BarSwitcher disabled>reports</BarSwitcher>, environmentSwitcher: <BarSwitcher disabled>Production</BarSwitcher>,
+  })
+  const nav = mainNavigation()
+  expect(nav.getByRole('link', { name: 'All projects' })).toBeTruthy()
+  expect(nav.queryByText('Your stack')).toBeNull()
+  expect(nav.queryByText('Ask or go to…')).toBeNull()
+  for (const name of [/Find in reports/, /Overview/, /Deployments/, /Settings/]) {
+    expect(nav.getByRole<HTMLButtonElement>('button', { name }).disabled).toBe(true)
+  }
+  expect(within(screen.getByRole('banner')).getByText('reports')).toBeTruthy()
+})
+
 it.each([false, true])('uses the saved width, rail and reset on Hosting (project %s)', (scoped) => {
   useSidebarStore.setState({ width: 308 })
   visit(scoped ? '/hosting/shop/production' : '/hosting', scoped ? project : home)
@@ -159,6 +205,55 @@ it.each([false, true])('opens the shared phone drawer and dismisses it for a sea
   expect(screen.queryByRole('dialog', { name: 'Navigation' })).toBeNull()
   await waitFor(() => expect(start).toHaveBeenCalledTimes(scoped ? 1 : 0))
   if (!scoped) expect(screen.getByText('Ask the assistant')).toBeTruthy()
+})
+
+// New project loses its switcher with the drawer, so focus falls back to the
+// drawer's opener. Settings anchors its menu on the page's own button.
+it.each([
+  ['New project', 'Open navigation'],
+  ['Settings', 'Project settings'],
+  ['Rename project', 'Project settings'],
+])('restores focus after %s from the drawer to %s', async (action, target) => {
+  state.desktop = false
+  state.path = '/hosting/shop/production'
+  const router = createRouter({ routeTree: createRootRoute(), history: createMemoryHistory({ initialEntries: [state.path] }) })
+  const client = new QueryClient()
+  const key = ['gateway', 'org', 'user']
+  const shop = { name: 'Shop', slug: 'shop', id: 'p', revision: 1, production_id: 'prod' }
+  client.setQueryData(['hosting-capabilities', ...key], { redesign: true, enabled: true, write: true, place: false })
+  client.setQueryData(['hosting-projects', ...key], [shop])
+  client.setQueryData(['hosting-production', ...key, 'shop'], {
+    project: shop, id: 'prod', kind: 'production', slug: 'production', components: [], links: [],
+  })
+  render(<QueryClientProvider client={client}>
+    <RouterContextProvider router={router}>
+      <ConsoleShell><ProductionPage slug="shop" /></ConsoleShell>
+    </RouterContextProvider>
+  </QueryClientProvider>)
+  const opener = screen.getByRole('button', { name: 'Open navigation' })
+  opener.focus()
+  fireEvent.click(opener)
+  const drawer = await screen.findByRole('dialog', { name: 'Navigation' })
+  if (action === 'New project') {
+    const trigger = within(drawer).getByRole('button', { name: 'Switch project, Shop' })
+    fireEvent.keyDown(trigger, { key: 'Enter' })
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'New project' }))
+    const panel = await screen.findByRole('dialog', { name: 'New project' })
+    expect(trigger.isConnected).toBe(false)
+    fireEvent.click(within(panel).getByRole('button', { name: 'Close' }))
+  } else {
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Settings' }))
+    const rename = await screen.findByRole('menuitem', { name: 'Rename project' })
+    if (action === 'Settings') fireEvent.keyDown(rename, { key: 'Escape' })
+    else {
+      fireEvent.click(rename)
+      const dialog = within(await screen.findByRole('dialog', { name: 'Rename project' }))
+      fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }))
+    }
+  }
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: target })))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(screen.queryByRole('menu')).toBeNull()
 })
 
 it('releases the phone drawer after choosing a project deployment', async () => {

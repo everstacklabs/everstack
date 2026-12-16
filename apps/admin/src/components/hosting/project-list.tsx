@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useRouterState } from '@tanstack/react-router'
 import { useQueries } from '@tanstack/react-query'
 import { Check, ChevronDown, Folder, LayoutGrid, List, Plus, Search, Star } from 'lucide-react'
@@ -170,7 +170,6 @@ export function ProjectList({ caps, page, onPage }: {
   const [grid, setGrid] = useState(true)
   const [term, setTerm] = useState('')
   const [sort, setSort] = useState('Recent activity')
-  const search = useRef<HTMLInputElement>(null)
   const { favourite, toggle } = useFavourites()
   const projects = list.isSuccess ? list.data : []
   const palette = useStartPalette(caps)
@@ -194,10 +193,7 @@ export function ProjectList({ caps, page, onPage }: {
   const time = (entry: Entry) => Date.parse(entry.environment?.activity?.[0]?.occurred_at ?? '') || 0
   if (selected === 'Recent activity') entries.sort((a, b) => time(b) - time(a))
   usePublishHosting({
-    ...emptyHosting, start: palette.toggle, search: () => {
-      if (search.current?.offsetWidth) search.current.focus()
-      else palette.toggle()
-    },
+    ...emptyHosting, start: palette.toggle,
     projects: projects.map(({ id, name, slug }) => ({ id, name, slug })),
   })
   return (
@@ -207,9 +203,8 @@ export function ProjectList({ caps, page, onPage }: {
           <h1 className="flex-1 text-xl leading-[26px] font-semibold tracking-[-0.012em] text-brand-main-50">Projects</h1>
           {!!projects.length && <label className="project-search">
             <Search size={14} aria-hidden />
-            <input ref={search} className="project-field" aria-label="Search projects" placeholder="Search projects"
+            <input className="project-field" aria-label="Search projects" placeholder="Search projects"
               value={term} onChange={(event) => { setTerm(event.target.value); if (page) onPage(0) }} />
-            <span className="hosting-keys" aria-hidden><kbd>/</kbd></span>
           </label>}
           {caps.write && <button type="button" className="hosting-control" onClick={palette.toggle}>
             <Plus aria-hidden size={15} />New project

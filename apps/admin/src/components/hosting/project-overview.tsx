@@ -3,7 +3,7 @@ import { Link, useRouterState } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { Ellipsis, FolderMinus, Pencil, Plus, Trash2, TriangleAlert } from 'lucide-react'
 import { ui } from '@everstack/ui'
-import { useHostingKey } from '@/components/layout/shell/hosting-scope'
+import { useHostingKey, usePublishHosting } from '@/components/layout/shell/hosting-scope'
 import { replayMask } from '@/lib/replay-privacy'
 import type { ProjectCapabilities } from '@/server/hosting-policy'
 import { ProjectError, type Environment } from '@/server/hosting-projects'
@@ -20,7 +20,7 @@ import { ProductionActivity } from './push-activity'
 import { PriceSlot } from './start-options'
 import { useStartPalette } from './start-palette'
 import { projectMap } from './project-model'
-import { projectInfo, serviceProject, usePublishProject } from './project-navigation'
+import { pendingProject, projectInfo, serviceProject, usePublishProject } from './project-navigation'
 import { ProjectSandbox } from './project-sandbox'
 import { productionQuery, useMachineMarks, useProjectCapabilities, useProjectRelease } from './use-projects'
 
@@ -134,6 +134,11 @@ function ProjectOverview({ environment, caps }: { environment: Environment; caps
   )
 }
 
+function ProjectLoading({ slug }: { slug: string }) {
+  usePublishHosting(pendingProject(slug))
+  return <div className="hosting-page"><HostingSkeleton /></div>
+}
+
 export function ProductionPage({ slug, search }: { slug: string; search?: ProductionSearch }) {
   const key = useHostingKey()
   const caps = useProjectCapabilities()
@@ -150,7 +155,7 @@ export function ProductionPage({ slug, search }: { slug: string; search?: Produc
     const missing = result.error instanceof ProjectError && result.error.reason === 'missing'
     return <DetailMessage title={missing ? 'Project not found' : 'Couldn’t load Production'} retry={missing ? undefined : result.refetch} />
   }
-  if (!caps.data || !result.isSuccess) return <div className="hosting-page"><HostingSkeleton /></div>
+  if (!caps.data || !result.isSuccess) return <ProjectLoading slug={slug} />
   if (search?.sandbox) {
     const box = result.data.components.find((item) =>
       item.kind === 'sandbox' && item.placement === 'placed' && item.sandbox_id === search.sandbox)

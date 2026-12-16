@@ -43,7 +43,7 @@ import { UserMenu } from '../sidebar/user-menu'
 import { HelpMenu } from '../sidebar/help-menu'
 import { ExpandedSidebar, RailSidebar } from './sidebar'
 import { HostingScope, useHostingInfo } from './hosting-scope'
-import { BAR_TRIGGER, BarSwitcher, MENU_ITEM, NavigationAction } from './bar-menu'
+import { BAR_TRIGGER, BarSwitcher, MENU_ITEM, NavigationAction, NavigationOpener } from './bar-menu'
 import { AskPalette } from './ask-palette'
 import { SidebarResizer } from './sidebar-resizer'
 import { useConsoleNav, type ConsoleNav } from './use-console-nav'
@@ -292,7 +292,7 @@ function WhereYouAre({ nav }: { nav: ConsoleNav }) {
  * switchers available in the navigation drawer at that size. */
 function ProjectCrumbs({ drawer = false }: { drawer?: boolean }) {
   const info = useHostingInfo()
-  if (!info?.project) return null
+  if (!info?.project && !info?.pendingProject) return null
   return (
     <div className={cn('flex min-w-0 items-center gap-2', drawer ? 'flex-wrap px-2.5 pb-1 md:hidden' : 'ml-2 max-md:hidden')} {...replayMask}>
       {!drawer && <Slash />}
@@ -316,10 +316,12 @@ function TopBar({
   nav,
   collapsed,
   switcherRef,
+  openerRef,
 }: {
   nav: ConsoleNav
   collapsed: boolean
   switcherRef: (node: HTMLElement | null) => void
+  openerRef?: RefObject<HTMLButtonElement | null>
 }) {
   const { isDesktop } = useMediaQuery()
   const isMobile = !isDesktop
@@ -336,6 +338,7 @@ function TopBar({
         {isMobile && (
           <ui.SheetTrigger asChild>
             <button
+              ref={openerRef}
               type="button"
               aria-label="Open navigation"
               className="grid size-9 shrink-0 place-items-center rounded-md text-brand-main-400 outline-none transition-colors hover:bg-[var(--es-hover)] hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]"
@@ -556,11 +559,10 @@ export function ConsoleShell({ children }: PropsWithChildren) {
   const sidebarWidth = useSidebarStore((s) => s.width)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const drawerAction = useRef<(() => void) | undefined>(undefined)
+  const opener = useRef<HTMLButtonElement>(null)
   const [askOpen, setAskOpen] = useState(false)
-  const [findHosting, setFindHosting] = useState(false)
   const openAsk = () => {
     setDrawerOpen(false)
-    setFindHosting(false)
     setAskOpen(true)
   }
   // Studio canvases collapse on their own. Expanding one there lasts until
@@ -578,17 +580,9 @@ export function ConsoleShell({ children }: PropsWithChildren) {
     const onKey = (e: KeyboardEvent) => {
       if (hosting && e.defaultPrevented) return
       if (e.target instanceof Element && e.target.closest('.xterm')) return
-      if (hosting && e.key === '/' && !e.defaultPrevented && !e.metaKey && !e.ctrlKey && !e.altKey &&
-        !(e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable], [role="dialog"], [role="menu"]'))) {
-        e.preventDefault()
-        setFindHosting(true)
-        setAskOpen(true)
-        return
-      }
       if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return
       if (e.key === 'k' || e.key === 'K') {
         e.preventDefault()
-        setFindHosting(false)
         setAskOpen((o) => !o)
       } else if (e.key === '\\') {
         e.preventDefault()
@@ -615,7 +609,7 @@ export function ConsoleShell({ children }: PropsWithChildren) {
   const shell = (
     <div ref={setFrame} className="relative flex h-dvh flex-col overflow-hidden bg-brand-main-950 light:bg-brand-main-900">
       <ui.Sheet open={drawerOpen && isMobile} onOpenChange={setDrawerOpen}>
-        <TopBar nav={nav} switcherRef={setSwitcherTarget} collapsed={collapsed} />
+        <TopBar nav={nav} switcherRef={setSwitcherTarget} collapsed={collapsed} openerRef={opener} />
         {isMobile && (
           <ui.SheetContent
             side="left"
@@ -694,7 +688,9 @@ export function ConsoleShell({ children }: PropsWithChildren) {
               )}
               <PageToolbarProvider value={toolbar.slot}>
                 <PageTabsTrailingProvider value={tabsTrailing.slot}>
-                  <SandboxSwitcherTarget.Provider value={switcherTarget}>{children}</SandboxSwitcherTarget.Provider>
+                  <SandboxSwitcherTarget.Provider value={switcherTarget}>
+                    <NavigationOpener.Provider value={opener}>{children}</NavigationOpener.Provider>
+                  </SandboxSwitcherTarget.Provider>
                 </PageTabsTrailingProvider>
               </PageToolbarProvider>
             </PanelFrame.Provider>
@@ -704,7 +700,6 @@ export function ConsoleShell({ children }: PropsWithChildren) {
 
       <AskPalette
         open={askOpen}
-        findHosting={hosting && findHosting}
         onOpenChange={setAskOpen}
         products={nav.products}
         settings={nav.settings}

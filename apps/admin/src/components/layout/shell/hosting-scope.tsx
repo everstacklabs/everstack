@@ -19,11 +19,11 @@ export type HostingSection = 'overview' | 'deployments' | 'variables' | 'domains
 export type HostingInfo = {
   name: string
   project?: ProjectHint
+  pendingProject?: boolean
   switcher?: ReactNode
   createProject?: (trigger: HTMLButtonElement | null) => void
   environmentSwitcher?: ReactNode
   start?: () => void
-  search?: () => void
   settings?: () => void
   projects?: Array<{ id: string; name: string; slug: string }>
   databases: boolean
@@ -62,7 +62,8 @@ export function HostingScope({ children }: PropsWithChildren) {
 function ScopeState({ children }: PropsWithChildren) {
   const [info, setInfo] = useState<HostingInfo>()
   useEffect(() => {
-    if (!info?.start) return
+    if (!info?.project || !info.start) return
+    const start = info.start
     // Handle these before the window-level console shortcuts. Leaving the
     // project also hands the shortcuts back to the normal console palette.
     const onKey = (event: KeyboardEvent) => {
@@ -71,11 +72,11 @@ function ScopeState({ children }: PropsWithChildren) {
       if (target?.closest('.xterm, [role="menu"], [role="dialog"]:not([data-hosting-start])')) return
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault()
-        info.start?.()
+        start()
       } else if (event.key === '/' && !event.metaKey && !event.ctrlKey &&
         !target?.closest('input, textarea, select, [contenteditable], [role="dialog"]')) {
         event.preventDefault()
-        ;(info.search ?? info.start)?.()
+        start()
       }
     }
     document.addEventListener('keydown', onKey)

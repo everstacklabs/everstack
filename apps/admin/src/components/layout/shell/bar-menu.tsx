@@ -1,9 +1,13 @@
-import { createContext, type ComponentProps, type ReactNode } from 'react'
+import { createContext, type ComponentProps, type ReactNode, type RefObject } from 'react'
 import { Iconify } from '@everstack/ui/icons'
 import { cn } from '@/lib/utils'
 
 /** A menu or dialog opened from the drawer must receive focus after it closes. */
 export const NavigationAction = createContext<(action?: () => void) => void>((action) => action?.())
+
+/** The phone drawer's opener. Focus returns here when a dialog started from
+ * the drawer closes after its own trigger unmounted with the drawer. */
+export const NavigationOpener = createContext<RefObject<HTMLButtonElement | null> | undefined>(undefined)
 
 /** A trigger in the top bar: quiet until hovered or open. Same as cloud's. */
 export const BAR_TRIGGER =

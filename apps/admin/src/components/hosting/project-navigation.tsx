@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router'
 import { Check, Folder, Plus } from 'lucide-react'
 import { ui } from '@everstack/ui'
-import { BarSwitcher, MENU_ITEM, NavigationAction } from '@/components/layout/shell/bar-menu'
+import { BarSwitcher, MENU_ITEM, NavigationAction, NavigationOpener } from '@/components/layout/shell/bar-menu'
 import { useHostingInfo, useHostingKey, usePublishHosting, type HostingInfo } from '@/components/layout/shell/hosting-scope'
 import { replayMask } from '@/lib/replay-privacy'
 import type { ProjectCapabilities } from '@/server/hosting-policy'
@@ -114,6 +114,17 @@ export const emptyHosting: HostingInfo = {
   name: '', deployments: [], variables: [], stores: [], sites: false, jobs: [], databases: false, domains: [],
 }
 
+// Keep navigation in place without granting a project identity or reusing
+// resources from the previous environment while this slug is being verified.
+export function pendingProject(slug: string): HostingInfo {
+  return {
+    ...emptyHosting, name: slug, pendingProject: true,
+    switcher: <BarSwitcher disabled aria-label={'Switch project, ' + slug}
+      mark={<Folder aria-hidden className="size-4 shrink-0" />}>{slug}</BarSwitcher>,
+    environmentSwitcher: <BarSwitcher disabled aria-label="Switch environment, Production">Production</BarSwitcher>,
+  }
+}
+
 export type ProjectService = {
   environment: Environment
   caps: ProjectCapabilities
@@ -160,7 +171,7 @@ export function useDetailProject(kind: 'app' | 'database', id: string): DetailPr
   const available = caps?.redesign && caps.enabled
   const production = useQuery({ ...productionQuery(key, available ? slug : ''), refetchInterval: 30_000 })
   const environment = production.isSuccess ? production.data : undefined
-  if (slug && (isPending || (available && production.isPending))) return { info: emptyHosting }
+  if (slug && (isPending || (available && production.isPending))) return { info: pendingProject(slug) }
   if (environment && available && environment.project.id === hint?.id) {
     const item = environment.components.find((component) => component.kind !== 'sandbox' &&
       (kind === 'database') === isDatabase(component) && componentResource(component) === id)
@@ -169,10 +180,12 @@ export function useDetailProject(kind: 'app' | 'database', id: string): DetailPr
 }
 
 // Keep the creation dialog on the page. A switcher in the phone drawer
-// unmounts as soon as its menu item is selected.
+// unmounts as soon as its menu item is selected, so focus then returns to
+// the button that opens the drawer.
 export function usePublishProject(info: HostingInfo, caps?: ProjectCapabilities) {
   const [creating, setCreating] = useState(false)
   const trigger = useRef<HTMLButtonElement | null>(null)
+  const opener = useContext(NavigationOpener)
   usePublishHosting({
     ...info,
     createProject: caps?.write ? (button) => {
@@ -182,7 +195,7 @@ export function usePublishProject(info: HostingInfo, caps?: ProjectCapabilities)
   })
   return creating && caps?.write && <StartPalette caps={caps} onClose={() => {
     setCreating(false)
-    trigger.current?.focus()
+    ;(trigger.current?.isConnected ? trigger.current : opener?.current)?.focus()
   }} />
 }
 
