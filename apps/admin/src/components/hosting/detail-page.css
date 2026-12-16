@@ -122,13 +122,8 @@
 .hd-setting { flex-wrap: wrap; }
 .hd-setting > :last-child > code {
   display: block;
-  width: 210px;
-  max-width: 100%;
-  padding: 6px 10px;
-  border-radius: 7px;
+  overflow-wrap: anywhere;
   font-size: 12px;
-  background: var(--es-control-bg);
-  box-shadow: var(--hd-outline);
 }
 .hd-setting > :first-child { min-width: min(180px, 100%); }
 .hd-setting > :last-child:not(:only-child) { max-width: min(100%, 64ch); }
