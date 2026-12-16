@@ -63,28 +63,34 @@ func (s *Service) finishPush(parent context.Context, j job, reason pushReason) e
 	retry := state == "in_flight"
 	// Only the owner of an unexpired pending pointer can stop an unserved
 	// unit. A reclaimed worker cannot stop even the same release's next try.
-	if j.push.boot != "" {
-		var owned bool
-		err = tx.GetContext(ctx, &owned, `SELECT EXISTS(SELECT 1 FROM sandbox_apps a
- JOIN sandbox_instances s ON `+sameApp+`
+	var protected bool
+	if e.Incarnation != "" {
+		err = tx.GetContext(ctx, &protected, `SELECT COALESCE(r.spec->>'variable_version','')<>''
+ FROM sandbox_apps a JOIN sandbox_instances s ON `+sameApp+`
  JOIN sandbox_app_releases r ON r.app_label=a.label AND r.id=a.pending_release
  WHERE a.tenant_id=$1 AND a.label=$2 AND a.sandbox_id=$3 AND a.pending_release=$4 AND a.lease=$5
- AND s.workspace_run_id=$6 AND a.lease_until>clock_timestamp() AND r.readiness_at IS NOT NULL AND `+live+`)`,
-			j.Tenant, j.Label, j.ID, j.Key, j.Lease, j.push.boot)
-		if err != nil {
+ AND a.lease_until>clock_timestamp() AND a.incarnation=$6 AND r.commit_sha=$7 AND r.readiness_at IS NOT NULL
+ AND s.workspace_run_id<>'' AND s.workspace_run_id=r.spec->>'push_boot' AND `+live+` FOR SHARE OF s`,
+			j.Tenant, j.Label, j.ID, j.Key, j.Lease, e.Incarnation, e.SHA)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		if owned {
-			if j.Config.needsEnvironmentFile() {
-				s.cancelUnit(ctx, j, j.ID)
-			} else {
-				s.stopUnit(ctx, j.ID, j.Key)
+		if err == nil && protected {
+			// A crashed attempt may have recorded its previous lease. The app
+			// lock above proves this worker now owns the same pending release.
+			_, err = tx.ExecContext(ctx, `UPDATE sandbox_app_runtime_units SET cleanup=true,next_check=now()
+ WHERE tenant_id=$1 AND app_label=$2 AND sandbox_id=$3 AND release_id=$4 AND incarnation=$5`,
+				j.Tenant, j.Label, j.ID, j.Key, e.Incarnation)
+			if err != nil {
+				return err
 			}
+		} else if err == nil {
+			s.stopUnit(ctx, j.ID, j.Key)
 		}
 	}
 	if _, err = tx.ExecContext(ctx, `DELETE FROM sandbox_app_link_targets
- WHERE tenant_id=$1 AND app_label=$2 AND sandbox_id=$3 AND release_id=$4 AND lease=$5`,
-		j.Tenant, j.Label, j.ID, j.Key, j.Lease); err != nil {
+ WHERE tenant_id=$1 AND app_label=$2 AND sandbox_id=$3 AND release_id=$4`,
+		j.Tenant, j.Label, j.ID, j.Key); err != nil {
 		return err
 	}
 	if run.ID != "" && run.State == "in_flight" && (run.Release == j.Key || run.Release == "") {
@@ -119,6 +125,9 @@ func (s *Service) finishPush(parent context.Context, j job, reason pushReason) e
 	}
 	if err = tx.Commit(); err != nil {
 		return err
+	}
+	if protected {
+		s.reapUnits(ctx, j.Label, j.Key)
 	}
 	switch reason {
 	case pushCheckoutFailed, pushSHAMismatch, pushBuildFailed, pushStartFailed, pushUnhealthy, pushExhausted:

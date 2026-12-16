@@ -197,9 +197,9 @@ func (s *Service) preparePushCheckout(parent context.Context, j *job) error {
 	}
 	// Only a prior attempt which finished checkout and began readiness can
 	// have left an adoptable service. A unit name alone is not sufficient.
-	if err = tx.GetContext(ctx, &j.push.canAdopt, `SELECT r.commit_sha=$4 AND r.readiness_at IS NOT NULL
+	if err = tx.GetContext(ctx, &j.push.canAdopt, `SELECT r.commit_sha=$4 AND r.readiness_at IS NOT NULL AND COALESCE(r.spec->>'push_boot','')=$6
  FROM sandbox_apps a JOIN sandbox_app_releases r ON r.app_label=a.label AND r.id=a.pending_release
- WHERE a.tenant_id=$1 AND a.label=$2 AND r.id=$3 AND a.lease=$5`, j.Tenant, j.Label, j.Key, m.SHA, j.Lease); err != nil {
+ WHERE a.tenant_id=$1 AND a.label=$2 AND r.id=$3 AND a.lease=$5`, j.Tenant, j.Label, j.Key, m.SHA, j.Lease, w.boot); err != nil {
 		return err
 	}
 	if err = tx.Commit(); err != nil {
@@ -208,6 +208,29 @@ func (s *Service) preparePushCheckout(parent context.Context, j *job) error {
 	// A newer tip may already be waiting. This lease still owns exactly
 	// its pinned candidate. Only promotion compares it with the desired tip.
 	j.Commit, j.push.boot = m.SHA, w.boot
+	return nil
+}
+
+// Persist the boot before starting a candidate. An interrupted worker may
+// leave no run row, so the cleanup fence must survive independently of it.
+func (s *Service) recordReadiness(ctx context.Context, j *job) error {
+	if !j.Pending || j.Config.Push == nil {
+		return s.recordPhase(ctx, *j, "readiness")
+	}
+	res, err := s.DB.ExecContext(ctx, `UPDATE sandbox_app_releases r SET
+ readiness_at=COALESCE(r.readiness_at,now()),spec=jsonb_set(r.spec,'{push_boot}',to_jsonb($6::text))
+ FROM sandbox_apps a JOIN sandbox_instances s ON `+sameApp+`
+ WHERE a.tenant_id=$1 AND a.label=$2 AND a.sandbox_id=$3 AND a.pending_release=$4 AND a.lease=$5
+ AND a.lease_until>clock_timestamp() AND s.workspace_run_id=$6 AND `+live+`
+ AND r.app_label=a.label AND r.id=a.pending_release AND r.state='building'
+ AND r.spec ? 'push' AND r.commit_sha=$7`, j.Tenant, j.Label, j.ID, j.Key, j.Lease, j.push.boot, j.Config.Push.SHA)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return ErrChanged
+	}
+	j.Config.PushBoot = j.push.boot
 	return nil
 }
 

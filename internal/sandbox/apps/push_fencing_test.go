@@ -201,3 +201,41 @@ func TestPGPushPolicyOffBlocksAndRecovers(t *testing.T) {
 	require.Equal(t, j.Commit, f.remote.requests[len(f.remote.requests)-1].ServingCommit)
 	require.ErrorIs(t, f.promoteRelease(t.Context(), j, "", github.PushHead{}), pushDisabled)
 }
+func TestPGPushReclaimAfterCrash(t *testing.T) {
+	for _, scenario := range []string{"orphan", "replacement boot", "orphan on replacement boot"} {
+		t.Run(scenario, func(t *testing.T) {
+			f := newPushFixture(t)
+			g := f.runtime()
+			saved := f.enable(t)
+			key := f.admit(t, strings.Repeat("d", 40))
+			ctx := t.Context()
+			j := f.claimPush(t)
+			require.NoError(t, f.beginPushAttempt(ctx, &j))
+			require.NoError(t, f.recordPhase(ctx, j, "start"))
+			require.NoError(t, f.preparePushCheckout(ctx, &j))
+			require.Empty(t, f.launch(ctx, &j, j.ID))
+			unit := f.id + "/evs-release-" + key + ".service"
+			require.True(t, g.units[unit])
+			// Simulate a controller dying without finalizing its ready candidate.
+			_, err := f.DB.Exec(`UPDATE sandbox_apps SET lease_until=now()-interval '1 second'
+ WHERE tenant_id=$1 AND sandbox_id=$2 AND lease=$3`, f.tenant, f.id, j.Lease)
+			require.NoError(t, err)
+			if strings.Contains(scenario, "orphan") {
+				_, err = f.DB.Exec("DELETE FROM hosting_push_runs WHERE tenant_id=$1 AND release_id=$2", f.tenant, key)
+				require.NoError(t, err)
+			}
+			if strings.Contains(scenario, "replacement") {
+				// Simulate an unrelated unit with the same name on a fresh boot.
+				_, err = f.DB.Exec("UPDATE sandbox_instances SET workspace_run_id='replacement' WHERE instance_id=$1 AND id=$2", f.tenant, f.id)
+				require.NoError(t, err)
+			}
+			f.process(ctx, f.claimPush(t))
+			require.Equal(t, saved.Active, f.status(t).Active)
+			require.Empty(t, f.status(t).Pending)
+			require.Equal(t, "failed", f.releaseState(t, key))
+			require.Equal(t, strings.Contains(scenario, "replacement"), g.units[unit])
+			require.True(t, g.units[f.id+"/evs-release-"+saved.Active+".service"])
+			require.Len(t, g.fetched, 1)
+		})
+	}
+}

@@ -44,6 +44,7 @@ type Source struct {
 type spec struct {
 	Source
 	Push            *pushMarker `json:"push,omitempty"`
+	PushBoot        string      `json:"push_boot,omitempty"`
 	Worker          bool        `json:"worker,omitempty"`
 	HostingActor    string      `json:"hosting_actor,omitempty"`
 	VariableVersion string      `json:"variable_version,omitempty"`
@@ -375,7 +376,7 @@ func (s *Service) promoteRelease(ctx context.Context, j job, run string, head gi
 		if head.Missing || head.SHA != m.SHA {
 			return pushSuperseded
 		}
-		if w.boot != run || j.Commit != m.SHA || w.run.Attempts != j.push.attempt || j.push.attempt == 0 {
+		if w.boot != run || j.Config.PushBoot != run || j.Commit != m.SHA || w.run.Attempts != j.push.attempt || j.push.attempt == 0 {
 			return pushRunMissing
 		}
 	}

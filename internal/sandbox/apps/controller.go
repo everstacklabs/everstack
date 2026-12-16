@@ -89,6 +89,9 @@ func (s *Service) currentRun(ctx context.Context, j job, m machine) (string, err
  WHERE s.id=$1 AND s.workspace_incarnation=$2 AND `+owner+`=$3 AND `+live+`
  AND EXISTS(SELECT 1 FROM sandbox_apps WHERE tenant_id=$3 AND label=$4 AND lease=$5 AND (active_release=$6 OR pending_release=$6)
  AND (sandbox_id=s.id OR (s.agent_id IS NULL AND NOT s.persistent)))`, m.ID, m.Incarnation, j.Tenant, j.Label, j.Lease, j.Key)
+	if err == nil && j.Pending && j.Config.Push != nil && (run == "" || run != j.push.boot) {
+		return "", ErrChanged
+	}
 	return run, err
 }
 
@@ -124,6 +127,17 @@ func (s *Service) launch(ctx context.Context, j *job, id string) (failure string
 		if m.ID == id {
 			selected = m
 			break
+		}
+	}
+	if j.Pending && cfg.Push != nil {
+		if !j.validPush() || j.push.attempt == 0 || j.push.head == nil || j.push.head.Ref != cfg.Push.Ref ||
+			!s.PushEnabled(j.Tenant) || id != j.ID {
+			j.push.reason = pushRunMissing
+			return "Could not verify the approved release."
+		}
+		if _, err := s.currentRun(ctx, *j, selected); err != nil {
+			j.push.reason = pushPolicyUnavailable
+			return "Deployment canceled."
 		}
 	}
 	env, err := s.releaseEnvironment(ctx, j.Tenant, j.Label, cfg.VariableVersion, j.Key)
@@ -196,7 +210,7 @@ func (s *Service) launch(ctx context.Context, j *job, id string) (failure string
 		j.push.reason = pushPortBusy
 		return "Port unavailable. Choose an unused port."
 	}
-	if err := s.recordPhase(ctx, *j, "readiness"); err != nil {
+	if err := s.recordReadiness(ctx, j); err != nil {
 		return "Could not record readiness."
 	}
 	start := []string{"systemd-run", "--unit=" + unit, "--collect", "--uid=sandbox", "--property=Type=exec",
