@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import type { ComponentType, ReactNode } from 'react'
+import { useState, type ComponentType, type ReactNode } from 'react'
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
+import { NavigationAction } from '@/components/layout/shell/bar-menu'
 import { hostingGroups } from '@/components/layout/shell/hosting-navigation'
 import { HostingScope, useHostingInfo, type ProjectHint } from '@/components/layout/shell/hosting-scope'
 import { hostingCommands } from '@/components/layout/shell/hosting-targets'
@@ -212,6 +213,27 @@ it('renders a single environment, shows partial and external links and never ope
   expect(menu.queryByText('New project')).toBeNull()
   expect(calls.filter((call) => call.path.includes('/environments/'))).toHaveLength(1)
   expect(calls.some((call) => call.path.endsWith('/app') || call.path.includes('ListSandbox'))).toBe(false)
+})
+
+it('keeps New project open after the project switcher dismisses the phone drawer', async () => {
+  function Drawer() {
+    const [open, setOpen] = useState(true)
+    const info = useHostingInfo()
+    return open && <NavigationAction.Provider value={(action) => { setOpen(false); action?.() }}>
+      <nav aria-label="Drawer">{info?.switcher}</nav>
+    </NavigationAction.Provider>
+  }
+  const { bodies } = setup(<><Drawer /><ProductionPage slug={project.slug} /></>)
+  const drawer = within(screen.getByRole('navigation', { name: 'Drawer' }))
+  const trigger = await drawer.findByRole('button', { name: 'Switch project, Shop' })
+  fireEvent.keyDown(trigger, { key: 'Enter' })
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'New project' }))
+  await waitFor(() => expect(trigger.isConnected).toBe(false))
+  const dialog = within(await screen.findByRole('dialog', { name: 'New project' }))
+  expect(dialog.getByText('Empty project')).toBeTruthy()
+  fireEvent.click(dialog.getByRole('button', { name: 'Close' }))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(bodies).toHaveLength(0)
 })
 
 it('opens the database app picker with the project context for an unused database', async () => {

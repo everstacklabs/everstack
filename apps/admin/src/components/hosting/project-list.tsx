@@ -193,15 +193,12 @@ export function ProjectList({ caps, page, onPage }: {
   })
   const time = (entry: Entry) => Date.parse(entry.environment?.activity?.[0]?.occurred_at ?? '') || 0
   if (selected === 'Recent activity') entries.sort((a, b) => time(b) - time(a))
-  const covers = new Map(entries.map(({ project, model }) => [project.id, model]))
   usePublishHosting({
     ...emptyHosting, start: palette.toggle, search: () => {
       if (search.current?.offsetWidth) search.current.focus()
       else palette.toggle()
     },
-    projects: projects.map(({ id, name, slug }) => ({
-      id, name, slug, mark: <CoverMark model={covers.get(id)} size="size-[18px]" />,
-    })),
+    projects: projects.map(({ id, name, slug }) => ({ id, name, slug })),
   })
   return (
     <>

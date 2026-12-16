@@ -79,8 +79,8 @@ html[data-theme="light"] .start-overlay:not([data-empty="true"]) { background: c
 .start-confirm .start-meta { text-align: center; }
 .start-panel [role="alert"] { overflow-wrap: anywhere; }
 @media (max-width: 860px) {
-  .start-overlay { position: fixed; padding: 48px 0 0; place-items: end stretch; }
-  .start-panel, .start-panel[data-wide="true"] { width: 100%; max-height: calc(100dvh - 48px); border-radius: 12px 12px 0 0; }
+  .start-overlay { position: fixed; padding: var(--es-shell-topbar-height) 0 0; place-items: end stretch; }
+  .start-panel, .start-panel[data-wide="true"] { width: 100%; max-height: calc(100dvh - var(--es-shell-topbar-height)); border-radius: 12px 12px 0 0; }
   .start-foot span:last-child { display: none; }
   .start-config { display: block; overflow: auto; scroll-padding-bottom: 80px; }
   .start-summary { display: contents; }

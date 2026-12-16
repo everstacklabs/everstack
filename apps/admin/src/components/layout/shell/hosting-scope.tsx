@@ -20,11 +20,12 @@ export type HostingInfo = {
   name: string
   project?: ProjectHint
   switcher?: ReactNode
+  createProject?: (trigger: HTMLButtonElement | null) => void
   environmentSwitcher?: ReactNode
   start?: () => void
   search?: () => void
   settings?: () => void
-  projects?: Array<{ id: string; name: string; slug: string; mark: ReactNode }>
+  projects?: Array<{ id: string; name: string; slug: string }>
   databases: boolean
   stores: HostingChoice[]
   machines?: HostingChoice[]

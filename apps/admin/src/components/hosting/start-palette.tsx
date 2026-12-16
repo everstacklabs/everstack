@@ -128,7 +128,7 @@ export function StartPalette({ caps, environment, page: initial, onClose }: Prop
   }
   const close = () => { if (!busy) onClose() }
   const term = query.trim().toLowerCase()
-  const container = document.querySelector<HTMLElement>('.hosting-frame > aside + div > .es-raised')
+  const container = document.querySelector<HTMLElement>('[data-hosting-content]')
   useLayoutEffect(() => {
     const target = search.current ?? panel.current?.querySelector<HTMLInputElement>('input:not(:disabled)')
     target?.focus()

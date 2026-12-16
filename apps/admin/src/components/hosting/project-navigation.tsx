@@ -1,9 +1,10 @@
-import { useRef, useState } from 'react'
+import { useContext, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router'
-import { Check, ChevronsUpDown, Folder, Plus } from 'lucide-react'
+import { Check, Folder, Plus } from 'lucide-react'
 import { ui } from '@everstack/ui'
-import { useHostingKey, usePublishHosting, type HostingInfo } from '@/components/layout/shell/hosting-scope'
+import { BarSwitcher, MENU_ITEM, NavigationAction } from '@/components/layout/shell/bar-menu'
+import { useHostingInfo, useHostingKey, usePublishHosting, type HostingInfo } from '@/components/layout/shell/hosting-scope'
 import { replayMask } from '@/lib/replay-privacy'
 import type { ProjectCapabilities } from '@/server/hosting-policy'
 import type { Component, Environment, Project } from '@/server/hosting-projects'
@@ -16,69 +17,71 @@ import { productionQuery, useProjectCapabilities, useProjects } from './use-proj
 
 const { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } = ui
 
-function ProjectSwitcher({ project, caps, app }: { project: Project; caps: ProjectCapabilities; app?: AppNode }) {
+function ProjectSwitcher({ project, app }: { project: Project; app?: AppNode }) {
   const [open, setOpen] = useState(false)
-  const [creating, setCreating] = useState(false)
+  const run = useContext(NavigationAction)
+  const createProject = useHostingInfo()?.createProject
   const trigger = useRef<HTMLButtonElement>(null)
+  const creating = useRef(false)
   const list = useProjects(open)
   return (
-    <>
-      <DropdownMenu modal={false} open={open} onOpenChange={setOpen}>
-        <DropdownMenuTrigger asChild>
-          <button ref={trigger} type="button" className="hosting-project-switch" {...replayMask}>
-            <span className="sr-only">Switch project, </span>
-            <span aria-hidden className="grid shrink-0">{app ? <AppMark app={app} className="size-4" /> : <Folder size={15} />}</span>
-            <span className="truncate">{project.name}</span><ChevronsUpDown size={14} aria-hidden />
-          </button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent className="project-menu" align="start" sideOffset={6} collisionPadding={8} {...replayMask}
-          onCloseAutoFocus={(event) => { if (creating) event.preventDefault() }}>
-          {list.isPending && <p role="status" className="p-2">Loading projects…</p>}
-          {list.isError && <DropdownMenuItem onSelect={(event) => {
-            event.preventDefault()
-            void list.refetch()
-          }}>Couldn’t load projects. Try again</DropdownMenuItem>}
-          {list.data?.map((item) => (
-            <DropdownMenuItem key={item.id} asChild textValue={item.name}>
-              <Link to="/hosting/$project/production" params={{ project: item.slug }}
-                aria-current={item.id === project.id ? 'page' : undefined}>
-                <Folder aria-hidden className="size-[15px]" />
-                <span className="min-w-0 flex-1 truncate">{item.name}</span>
-                {item.id === project.id && <Check aria-hidden size={15} />}
-              </Link>
+    <DropdownMenu modal={false} open={open} onOpenChange={setOpen}>
+      <DropdownMenuTrigger asChild>
+        <BarSwitcher ref={trigger} aria-label={'Switch project, ' + project.name} {...replayMask}
+          mark={app ? <AppMark app={app} className="size-4 shrink-0" /> : <Folder aria-hidden className="size-4 shrink-0" />}>
+          {project.name}
+        </BarSwitcher>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent className="w-64 p-1.5" align="start" sideOffset={6} collisionPadding={8} {...replayMask}
+        onCloseAutoFocus={(event) => {
+          if (!creating.current) return
+          creating.current = false
+          event.preventDefault()
+          run(() => createProject?.(trigger.current))
+        }}>
+        {list.isPending && <p role="status" className="p-2">Loading projects…</p>}
+        {list.isError && <DropdownMenuItem className={MENU_ITEM} onSelect={(event) => {
+          event.preventDefault()
+          void list.refetch()
+        }}>Couldn’t load projects. Try again</DropdownMenuItem>}
+        {list.data?.map((item) => (
+          <DropdownMenuItem className={MENU_ITEM} key={item.id} asChild textValue={item.name}>
+            <Link to="/hosting/$project/production" params={{ project: item.slug }} onClick={() => run()}
+              aria-current={item.id === project.id ? 'page' : undefined}>
+              <Folder aria-hidden className="size-4 text-brand-main-400" />
+              <span className="min-w-0 flex-1 truncate">{item.name}</span>
+              {item.id === project.id && <Check aria-hidden size={15} />}
+            </Link>
+          </DropdownMenuItem>
+        ))}
+        {createProject && (
+          <>
+            <DropdownMenuSeparator className="my-1 bg-[var(--es-edge)]" />
+            <DropdownMenuItem className={MENU_ITEM} onSelect={() => { creating.current = true }}>
+              <Plus aria-hidden size={15} />New project
             </DropdownMenuItem>
-          ))}
-          {caps.write && (
-            <>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => setCreating(true)}><Plus aria-hidden size={15} />New project</DropdownMenuItem>
-            </>
-          )}
-        </DropdownMenuContent>
-      </DropdownMenu>
-      {creating && caps.write && <StartPalette caps={caps} onClose={() => {
-        setCreating(false)
-        trigger.current?.focus()
-      }} />}
-    </>
+          </>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 
-function EnvironmentSwitcher({ slug }: { slug: string }) {
+function EnvironmentSwitcher({ slug, service }: { slug: string; service?: ProjectService }) {
+  const run = useContext(NavigationAction)
   return (
-    <DropdownMenu>
+    <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
-        <button type="button" className="hosting-project-switch" aria-label="Switch environment, Production">
-          Production <ChevronsUpDown size={14} aria-hidden />
-        </button>
+        <BarSwitcher aria-label="Switch environment, Production">Production</BarSwitcher>
       </DropdownMenuTrigger>
-      <DropdownMenuContent className="project-menu" align="start" sideOffset={6}>
-        <DropdownMenuItem asChild>
-          <Link to="/hosting/$project/production" params={{ project: slug }} aria-current="page">
+      <DropdownMenuContent className="w-64 p-1.5" align="start" sideOffset={6}>
+        <DropdownMenuItem className={MENU_ITEM} asChild>
+          <Link to="/hosting/$project/production" params={{ project: slug }} onClick={() => run()}
+            state={service && mapTarget(service).state} aria-current="page">
             <span className="flex-1">Production</span><Check aria-hidden size={15} />
           </Link>
         </DropdownMenuItem>
-        <DropdownMenuItem disabled>Preview <span className="ml-auto text-xs">Coming soon</span></DropdownMenuItem>
+        <DropdownMenuItem className={MENU_ITEM} disabled>Preview <span className="ml-auto text-xs text-brand-main-400">Coming soon</span></DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   )
@@ -91,7 +94,7 @@ export function projectInfo(environment: Environment, { map, sandboxes }: Projec
   return {
     name: project.name,
     project: { slug: project.slug, id: project.id, scope },
-    switcher: <ProjectSwitcher key={project.id} project={project} caps={caps} app={map.apps[0]} />,
+    switcher: <ProjectSwitcher key={project.id} project={project} app={map.apps[0]} />,
     environmentSwitcher: <EnvironmentSwitcher slug={project.slug} />,
     databases: !!map.databases.length,
     stores: map.databases.map(({ id, name }) => ({ id, name })),
@@ -165,13 +168,31 @@ export function useDetailProject(kind: 'app' | 'database', id: string): DetailPr
   }
 }
 
+// Keep the creation dialog on the page. A switcher in the phone drawer
+// unmounts as soon as its menu item is selected.
+export function usePublishProject(info: HostingInfo, caps?: ProjectCapabilities) {
+  const [creating, setCreating] = useState(false)
+  const trigger = useRef<HTMLButtonElement | null>(null)
+  usePublishHosting({
+    ...info,
+    createProject: caps?.write ? (button) => {
+      trigger.current = button
+      setCreating(true)
+    } : undefined,
+  })
+  return creating && caps?.write && <StartPalette caps={caps} onClose={() => {
+    setCreating(false)
+    trigger.current?.focus()
+  }} />
+}
+
 export function usePublishDetail(info: HostingInfo, detail: DetailProject | undefined, appId?: string) {
   const [open, setOpen] = useState(false)
   const navigate = useNavigate()
   const project = detail?.info
   const service = detail?.service
   const history = info.releases?.filter((item) => item.id === appId)
-  usePublishHosting(project?.project && service ? {
+  const creation = usePublishProject(project?.project && service ? {
     ...project, active: 'overview', crumb: info.parent ? info.crumb : service.item.name,
     crumbMark: info.crumbMark, parent: info.parent, sites: info.sites,
     start: () => setOpen((value) => !value),
@@ -179,9 +200,9 @@ export function usePublishDetail(info: HostingInfo, detail: DetailProject | unde
       to: '/hosting/$project/production', params: { project: service.environment.project.slug },
       state: { hostingSettings: project.project },
     }) : undefined,
-    environmentSwitcher: <Link {...mapTarget(service)} className="hosting-project-switch">Production</Link>,
+    environmentSwitcher: <EnvironmentSwitcher slug={service.environment.project.slug} service={service} />,
     releases: history?.length ? [...history, ...(project.releases ?? []).filter((item) => item.id !== appId)]
       : project.releases,
-  } : project ?? info)
-  return open && service && <StartPalette caps={service.caps} environment={service.environment} onClose={() => setOpen(false)} />
+  } : project ?? info, service?.caps)
+  return creation || (open && service && <StartPalette caps={service.caps} environment={service.environment} onClose={() => setOpen(false)} />)
 }
