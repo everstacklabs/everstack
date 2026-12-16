@@ -1,5 +1,10 @@
 import { activeOrgHeaders } from '@/lib/active-org'
 import { getApiBaseUrl } from '@/lib/api-url'
+import { hostingFeatureKeys, type ProjectCapabilities as ParsedCapabilities } from '@/lib/hosting-capabilities'
+
+// Existing navigation snapshots can still carry the original six fields.
+// Fresh API reads always supply the typed feature lookup.
+export type ProjectCapabilities = Omit<ParsedCapabilities, 'feature'> & { feature?: ParsedCapabilities['feature'] }
 
 // The first projects API only creates Production. A member can still edit
 // unplaced resources. Match both kind and id (service and machine ids can
@@ -18,7 +23,7 @@ export function hostingRequest(scope: AbortSignal, timeout = 15_000) {
   return { signal, credentials: 'include', headers: activeOrgHeaders(), cache: 'no-store', redirect: 'error' } as const
 }
 
-export async function projectCapabilities(signal: AbortSignal, previouslyListed = false) {
+export async function projectCapabilities(signal: AbortSignal, previouslyListed = false): Promise<ParsedCapabilities> {
   const options = hostingRequest(signal)
   const response = await fetch(getApiBaseUrl() + '/v1/hosting/capabilities', options)
   // Gateways predating projects have no production placements.
@@ -32,6 +37,9 @@ export async function projectCapabilities(signal: AbortSignal, previouslyListed 
   const enabled = caps.enabled === true
   const write = enabled && caps.can_write === true
   const production = write && caps.can_change_production === true
+  // Keep only known, explicitly enabled flags. Never retain the response body
+  // (which may also contain unrelated or malformed fields) in the query cache.
+  const features = new Set(hostingFeatureKeys.filter((key) => enabled && caps[key] === true))
   return {
     redesign: caps.hosting_redesign === true,
     enabled,
@@ -39,10 +47,9 @@ export async function projectCapabilities(signal: AbortSignal, previouslyListed 
     production,
     place: production && caps.can_place === true,
     remove: enabled && caps.can_delete === true,
+    feature: (key) => features.has(key),
   }
 }
-
-export type ProjectCapabilities = Awaited<ReturnType<typeof projectCapabilities>>
 
 export async function hostingPolicy(signal: AbortSignal, known?: ProjectCapabilities): Promise<HostingPolicy> {
   const caps = known ?? await projectCapabilities(signal)

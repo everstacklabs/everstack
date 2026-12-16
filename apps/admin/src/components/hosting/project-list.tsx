@@ -27,10 +27,11 @@ import './project-home.css'
 const { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } = ui
 const pageSize = 9
 
-function FirstProject({ start, caps: { write, place } }: { start: Start; caps: ProjectCapabilities }) {
+function FirstProject({ start, caps }: { start: Start; caps: ProjectCapabilities }) {
+  const { write, place } = caps
   const [link, setLink] = useState('')
   const [problem, setProblem] = useState(false)
-  const options = starts(false)
+  const options = starts(false, caps)
 }
 
 function CoverMark({ model, size }: { model?: ProjectMap; size: string }) {

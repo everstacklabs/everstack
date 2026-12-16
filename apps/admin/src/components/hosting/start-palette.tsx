@@ -9,7 +9,6 @@ import { hostingCommands } from '@/components/layout/shell/hosting-targets'
 import { replayBlock } from '@/lib/replay-privacy'
 import type { ProjectCapabilities } from '@/server/hosting-policy'
 import type { Environment } from '@/server/hosting-projects'
-import { BrandMark } from './brand-mark'
 import { PlaceResources } from './place-resources'
 import type { FormOrigin } from './project-forms'
 import { kinds, projectMap, serviceNames } from './project-model'
@@ -18,10 +17,8 @@ import { StartConfig } from './start-config'
 import { DirectoryChoices } from './start-directory'
 import { ExistingChoices, PlaceChoice } from './start-existing'
 import { GitHubChoices } from './start-github'
-import { githubLink, starts, type Start, type StartPage } from './start-options'
+import { engines, pastedStart, startChoices, startContext, startPageView, type Start, type StartPage } from './start-registry'
 import './start-palette.css'
-
-const engines = ['postgres', 'redis'] as const
 
 function DatabaseChoices({ term, next, inside }: { term: string; next: Start; inside: boolean }) {
   const matches = engines.filter((engine) => engine.includes(term))
@@ -42,20 +39,18 @@ function RootChoices({ query, environment, caps, next, close }: {
   const info = useHostingInfo()
   const inside = !!environment
   const navigate = useNavigate()
-  const fullName = githubLink(query)
+  const context = startContext(inside, caps)
   const term = query.trim().toLowerCase()
-  const rows = starts(inside)
-  const restricted = caps.place ? undefined : 'Owner or admin required'
-  if (fullName) return (
-    <>
-      <div className="start-note">From the link</div>
-      <StartChoice icon={<BrandMark name="github" size={18} />} title={'Deploy ' + fullName}
-        detail="Choose a branch and review your settings" hint={<kbd>↵</kbd>} disabled={restricted}
-        select={() => next({ kind: 'configure', repo: { fullName } })} />
-    </>
-  )
-  if (/^(?:(?:ghcr\.io|docker\.io|quay\.io)\/|[\w-]+(?:\/[\w.-]+)?:[\w.-]+$)/i.test(term)) {
-    return <StartChoice icon={rows[1].icon} title="Docker image" detail="Run an image from a registry" />
+  const pasted = pastedStart(query, context)
+  if (pasted) {
+    const { title, detail, icon, page, disabled, heading } = pasted
+    return (
+      <>
+        {heading && <div className="start-note">{heading}</div>}
+        <StartChoice icon={icon} title={title} detail={detail} hint={heading ? <kbd>↵</kbd> : undefined}
+          disabled={disabled} select={page && (() => next(page))} />
+      </>
+    )
   }
   const map = term && environment ? projectMap(environment).map : undefined
   const hits = term && info && !!info.project === inside ? hostingCommands(info).flatMap((row) => {
@@ -67,10 +62,7 @@ function RootChoices({ query, environment, caps, next, close }: {
     return [...row.keywords, detail].some((word) => word.toLowerCase().includes(term))
       ? [{ ...row, detail, engine: store?.kind }] : []
   }).slice(0, 10) : []
-  const choices = term ? [...rows, ...engines.map((engine) => ({
-    title: kinds[engine], detail: 'Database', icon: <DatabaseLogo kind={engine} className="size-5" />,
-    page: { kind: 'provision', engine } as const,
-  }))].filter(({ title, detail }) => (title + ' ' + detail).toLowerCase().includes(term)) : rows
+  const choices = startChoices(context, term)
   return (
     <>
       {!!hits.length && <p className="start-note">{inside ? 'In this project' : 'Projects'}</p>}
@@ -78,11 +70,11 @@ function RootChoices({ query, environment, caps, next, close }: {
         icon={row.engine ? <DatabaseLogo kind={row.engine} className="size-5" /> : <ArrowUpRight size={16} />}
         hint={<span className="start-meta">Go to</span>} select={() => { close(); void navigate(row.target) }} />)}
       {!!term && !!choices.length && <p className="start-note">Add</p>}
-      {choices.map(({ title, detail, icon, page }) => (
-        <Fragment key={title}>
-          {!term && title === 'Function' && <p className="start-note">More</p>}
+      {choices.map(({ id, group, title, detail, icon, page, disabled }, index) => (
+        <Fragment key={id + '/' + title}>
+          {!term && group === 'more' && choices[index - 1]?.group !== group && <p className="start-note">More</p>}
           <StartChoice title={title} detail={detail} icon={icon} select={page && (() => next(page))}
-            disabled={page && (page.kind === 'empty' ? caps.write ? undefined : 'Read only' : restricted)} />
+            disabled={disabled} />
         </Fragment>
       ))}
       {!!term && (choices.length || hits.length ? (
@@ -98,7 +90,7 @@ function RootChoices({ query, environment, caps, next, close }: {
   )
 }
 
-const titles = {
+const titles: Partial<Record<StartPage['kind'], string>> = {
   directory: 'Search across Hosting',
   root: 'Describe what you want to run, or paste a repo or image link', github: 'Search repositories',
   existing: 'Search what exists', database: 'Choose a database', empty: 'Empty project', group: 'Start from a repository',
@@ -127,11 +119,12 @@ export function StartPalette({ caps, environment, page: initial, trigger, onClos
     ((page.kind === 'empty' || page.kind === 'group') && !inside ? caps.write : caps.place)
   const heading = page.kind === 'configure' ? 'Deploy ' + page.repo.fullName :
     page.kind === 'provision' ? 'New ' + kinds[page.engine] :
-    page.kind === 'place' && !inside ? (moving ? 'Move ' : 'Start with ') + page.resource.name : titles[page.kind]
+    page.kind === 'place' && !inside ? (moving ? 'Move ' : 'Start with ') + page.resource.name : titles[page.kind] ?? title
   const next: Start = (value) => {
     setHistory([...history, value])
     if (value.kind !== 'directory') setQuery('')
   }
+  const view = startPageView(page, next)
   const back = () => {
     if (!busy && history.length > 1) {
       setHistory(history.slice(0, -1))
@@ -217,7 +210,7 @@ export function StartPalette({ caps, environment, page: initial, trigger, onClos
               </button>
             </div>
             {!allowed ? <p className="start-note" role="alert">Your access changed. Ask an owner or admin to continue.</p> :
-              picker ? <>
+              view ?? (picker ? <>
                 <div className="start-body" key={page.kind} onMouseMove={(event) => {
                   const target = event.target instanceof Element && event.target.closest('.start-choice:enabled')
                   if (target) highlight(target)
@@ -236,8 +229,8 @@ export function StartPalette({ caps, environment, page: initial, trigger, onClos
               </> : wide ? <StartConfig page={page} environment={environment} onBusy={setBusy} onClose={onClose} />
                 : page.kind === 'place' ? <PlaceChoice resource={page.resource} move={page.move} environment={environment}
                   busy={busy} onBusy={setBusy} onClose={onClose} />
-                : <PlaceResources canPlace={caps.place} repository={page.kind === 'group' ? page.repository : undefined}
-                  embedded={{ empty: page.kind === 'empty', onBusy: setBusy }} onClose={onClose} />}
+                : page.kind === 'empty' || page.kind === 'group' ? <PlaceResources canPlace={caps.place} repository={page.kind === 'group' ? page.repository : undefined}
+                  embedded={{ empty: page.kind === 'empty', onBusy: setBusy }} onClose={onClose} /> : null)}
           </Dialog.Content>
         </Dialog.Overlay>
       </Dialog.Portal>

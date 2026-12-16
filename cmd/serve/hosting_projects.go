@@ -5,6 +5,8 @@ import (
 	"os"
 	"strings"
 
+	agents "github.com/everstacklabs/everstack/internal/api/grpc/agents/v1"
+	"github.com/everstacklabs/everstack/internal/hosting/capabilities"
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
 )
 
@@ -42,27 +44,58 @@ func hostingOnlyRoute(template string) bool {
 	return strings.HasPrefix(template, "/v1/hosting/")
 }
 
-func registerHostingRoutes(register func(string, string, string, *http.Handler), projects, app, push *http.Handler) {
-	register("/v1/hosting/apps/{sandbox_id}/push-deploy", "GET", "sandboxes.read", push)
-	register("/v1/hosting/apps/{sandbox_id}/push-deploy", "PUT", "sandboxes.write", push)
-	register("/v1/hosting/capabilities", "GET", "sandboxes.read", projects)
-	register("/v1/hosting/projects", "GET", "sandboxes.read", projects)
-	register("/v1/hosting/projects", "POST", "sandboxes.write", projects)
-	register("/v1/hosting/projects/{project_id}", "PATCH", "sandboxes.write", projects)
-	register("/v1/hosting/projects/{project_id}", "DELETE", "sandboxes.delete", projects)
-	register("/v1/hosting/projects/{project_slug}/environments/{environment_slug}", "GET", "sandboxes.read", projects)
-	register("/v1/hosting/projects/{project_id}/environments/{environment_id}/placements", "POST", "sandboxes.write", projects)
-	register("/v1/hosting/projects/{project_id}/environments/{environment_id}/placements/{component_id}", "DELETE", "sandboxes.write", projects)
-	register("/v1/hosting/unplaced", "GET", "sandboxes.read", projects)
-	register("/v1/sandbox/instances/{sandbox_id}/app", "POST", "sandboxes.write", app)
-	register("/v1/sandbox/instances/{sandbox_id}/app", "GET", "sandboxes.read", app)
-	register("/v1/sandbox/instances/{sandbox_id}/app/variables", "GET", "sandboxes.read", app)
-	register("/v1/sandbox/instances/{sandbox_id}/app/variables/detach", "POST", "sandboxes.write", app)
-	register("/v1/sandbox/instances/{sandbox_id}/app/releases/{release_id}", "GET", "sandboxes.read", app)
-	register("/v1/sandbox/instances/{sandbox_id}/app/releases/{release_id}/logs", "GET", "sandboxes.read", app)
-	register("/v1/sandbox/instances/{sandbox_id}/app/releases/{release_id}/preview", "GET", "sandboxes.read", app)
-	register("/v1/sandbox/instances/{sandbox_id}/app/releases/{release_id}/icon", "GET", "sandboxes.read", app)
-	register("/v1/sandbox/instances/{sandbox_id}/app", "DELETE", "sandboxes.delete", app)
+func hostingRouteInstances(allowed, push projects.Instances) map[string]projects.Instances {
+	return map[string]projects.Instances{
+		"projects": allowed,
+		"push":     push,
+	}
+}
+
+// Wire providers here before serving. Only registered keys are emitted.
+// Providers still check their own rollout, readiness and caller permissions.
+func registerHostingCapabilities(r *capabilities.Registry) {
+	for _, feature := range []string{"docker_images", "plans", "private_network", "address", "previews"} {
+		r.Requires(feature, "build_settings")
+	}
+	r.Freeze()
+}
+
+// The raw mux must claim these exact paths before the /v1 prefix is mounted.
+// Bind only after the agents server and its authentication wrappers exist.
+func registerHostingRoutes(
+	table *agents.HostingRoutes,
+	sets map[string]projects.Instances,
+	register func(string, string, string, *http.Handler, projects.Instances),
+) func(*agents.Server, func(http.HandlerFunc) http.Handler, func(http.HandlerFunc) http.Handler) {
+	// A feature can narrow the main allowlist but cannot expand it.
+	for name, set := range sets {
+		for tenant := range set {
+			if !sets["projects"].Contains(tenant) {
+				panic("Hosting instance set exceeds projects: " + name)
+			}
+		}
+	}
+	routes := table.Freeze()
+	handlers := make([]http.Handler, len(routes))
+	for i, route := range routes {
+		instances, ok := sets[route.Instances]
+		if !ok {
+			panic("unknown Hosting instance set: " + route.Instances)
+		}
+		register(route.Template, route.Method, route.Permission, &handlers[i], instances)
+	}
+	return func(server *agents.Server, rawTenantVerified, rawSandboxOwned func(http.HandlerFunc) http.Handler) {
+		registerHostingCapabilities(&server.HostingCapabilities)
+		for i, route := range routes {
+			wrap := rawTenantVerified
+			if route.Auth == agents.AuthSandboxOwned {
+				wrap = rawSandboxOwned
+			}
+			handlers[i] = wrap(func(w http.ResponseWriter, r *http.Request) {
+				route.Handle(server, w, r)
+			})
+		}
+	}
 }
 
 func registerDatabaseRoutes(register func(string, string, string, *http.Handler), services *http.Handler) {

@@ -127,16 +127,23 @@ func hostingFixtureWithTokens(t *testing.T, tokens *deviceauth.TokenManager, pol
 	agents := agentsv1.CreateServer()
 	agents.SetSandboxManager(mgr)
 	agents.SetSandboxApps(svc)
-	project := withRawDeviceTokenAuth(agents.RequireVerifiedTenant(http.HandlerFunc(agents.HandleHostingProjects)), tokens, policy, policy)
-	app := withRawDeviceTokenAuth(agents.RequireSandboxOwnership(http.HandlerFunc(agents.HandleSandboxApp)), tokens, policy, policy)
-	push := withRawDeviceTokenAuth(agents.RequireSandboxOwnership(http.HandlerFunc(agents.HandlePushDeploy)), tokens, policy, policy)
-	router := mux.NewRouter()
-	register := func(pattern, method, permission string, h *http.Handler) {
-		router.Handle(pattern, withRawInstancePermission(policy, pattern, permission, *h, store.Instances)).Methods(method)
+	rawTenantVerified := func(h http.HandlerFunc) http.Handler {
+		return withRawDeviceTokenAuth(agents.RequireVerifiedTenant(h), tokens, policy, policy)
 	}
-	registerHostingRoutes(register, &project, &app, &push)
-	database := withRawDeviceTokenAuth(agents.RequireVerifiedTenant(http.HandlerFunc(agents.HandleAppServices)), tokens, policy, policy)
-	registerDatabaseRoutes(register, &database)
+	rawSandboxOwned := func(h http.HandlerFunc) http.Handler {
+		return withRawDeviceTokenAuth(agents.RequireSandboxOwnership(h), tokens, policy, policy)
+	}
+	router := mux.NewRouter()
+	register := func(pattern, method, permission string, h *http.Handler, instances projects.Instances) {
+		next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { (*h).ServeHTTP(w, r) })
+		router.Handle(pattern, withRawInstancePermission(policy, pattern, permission, next, instances)).Methods(method)
+	}
+	bindHosting := registerHostingRoutes(agentsv1.NewHostingRoutes(), hostingRouteInstances(store.Instances, store.Instances), register)
+	bindHosting(agents, rawTenantVerified, rawSandboxOwned)
+	database := rawTenantVerified(agents.HandleAppServices)
+	registerDatabaseRoutes(func(pattern, method, permission string, h *http.Handler) {
+		register(pattern, method, permission, h, store.Instances)
+	}, &database)
 	return &hostingHTTP{Handler: router, store: store, apps: svc, server: agents, manager: mgr}
 }
 

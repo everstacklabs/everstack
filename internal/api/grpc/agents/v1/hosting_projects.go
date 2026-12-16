@@ -7,9 +7,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"strings"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/hosting/capabilities"
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/httpcors"
@@ -36,8 +36,16 @@ func (s *Server) HandleHostingProjects(w http.ResponseWriter, r *http.Request) {
 	if host := s.sandboxApps; host != nil && (host.CanaryTenant == "" || host.CanaryTenant == tenant) {
 		store = host.Projects.For(tenant)
 	}
-	capabilities := r.Method == http.MethodGet && r.URL.Path == "/v1/hosting/capabilities"
-	if store == nil && !capabilities {
+	// Use the matched template, never a suffix or a set of path variables.
+	// A new POST under an environment must never be treated as a placement.
+	route := mux.CurrentRoute(r)
+	if route == nil {
+		http.NotFound(w, r)
+		return
+	}
+	template, err := route.GetPathTemplate()
+	describe := r.Method == http.MethodGet && template == capabilitiesPath
+	if err != nil || (store == nil && !describe) {
 		http.NotFound(w, r)
 		return
 	}
@@ -51,7 +59,7 @@ func (s *Server) HandleHostingProjects(w http.ResponseWriter, r *http.Request) {
 	}
 	access := projects.Access(ctx, tenant)
 	vars := mux.Vars(r)
-	if capabilities {
+	if describe {
 		if r.URL.RawQuery != "" {
 			writeHostingError(w, projects.ErrInvalid)
 			return
@@ -60,27 +68,22 @@ func (s *Server) HandleHostingProjects(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, 403, "hosting access denied")
 			return
 		}
-		enabled := store != nil && access.Read
-		writeHostingJSON(w, map[string]bool{"enabled": enabled, "hosting_redesign": enabled, "can_write": enabled && access.Write,
-			"can_place": enabled && access.Production, "can_change_production": enabled && access.Production,
-			"can_delete": enabled && access.Delete})
+		writeHostingJSON(w, s.HostingCapabilities.Compute(ctx, capabilities.Input{Tenant: tenant, Access: access, Enabled: store != nil}))
 		return
 	}
-	allowed := false
-	switch r.Method {
-	case http.MethodGet:
+	var allowed bool
+	switch r.Method + " " + template {
+	case "GET " + projectsPath, "GET " + unplacedPath, "GET " + environmentPath:
 		allowed = access.Read
-	case http.MethodPost, http.MethodPatch:
+	case "POST " + projectsPath, "PATCH " + projectPath:
 		allowed = access.Write
-		if vars["environment_id"] != "" {
-			allowed = access.Production
-		}
-	case http.MethodDelete:
-		if vars["component_id"] != "" {
-			allowed = access.Production
-		} else {
-			allowed = access.Delete
-		}
+	case "POST " + placementsPath, "DELETE " + placementPath:
+		allowed = access.Production
+	case "DELETE " + projectPath:
+		allowed = access.Delete
+	default:
+		http.NotFound(w, r)
+		return
 	}
 	if !allowed {
 		writeJSONError(w, 403, "hosting access denied")
@@ -88,11 +91,10 @@ func (s *Server) HandleHostingProjects(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var result any
-	var err error
 	if r.Method == http.MethodGet {
-		result, err = readHosting(ctx, store, r, tenant, vars)
+		result, err = readHosting(ctx, store, r, tenant, template, vars)
 	} else {
-		result, err = changeHosting(ctx, store, w, r, tenant, vars)
+		result, err = changeHosting(ctx, store, w, r, tenant, template, vars)
 	}
 	if err != nil {
 		writeHostingError(w, err)
@@ -105,8 +107,8 @@ func (s *Server) HandleHostingProjects(w http.ResponseWriter, r *http.Request) {
 	writeHostingJSON(w, result)
 }
 
-func readHosting(ctx context.Context, store *projects.Store, r *http.Request, tenant string, vars map[string]string) (any, error) {
-	if vars["environment_slug"] != "" {
+func readHosting(ctx context.Context, store *projects.Store, r *http.Request, tenant, template string, vars map[string]string) (any, error) {
+	if template == environmentPath {
 		if r.URL.RawQuery != "" {
 			return nil, projects.ErrInvalid
 		}
@@ -118,19 +120,19 @@ func readHosting(ctx context.Context, store *projects.Store, r *http.Request, te
 	}
 	after := q.Get("after")
 	q.Del("after")
-	if r.URL.Path == "/v1/hosting/projects" && len(q) == 1 && len(q["view"]) == 1 && q.Get("view") == "services" {
+	if template == projectsPath && len(q) == 1 && len(q["view"]) == 1 && q.Get("view") == "services" {
 		return store.Directory(ctx, tenant, after)
 	}
 	if len(q) != 0 {
 		return nil, projects.ErrInvalid
 	}
-	if strings.HasSuffix(r.URL.Path, "/unplaced") {
+	if template == unplacedPath {
 		return store.Unplaced(ctx, tenant, after)
 	}
 	return store.List(ctx, tenant, after)
 }
 
-func changeHosting(ctx context.Context, store *projects.Store, w http.ResponseWriter, r *http.Request, tenant string, vars map[string]string) (any, error) {
+func changeHosting(ctx context.Context, store *projects.Store, w http.ResponseWriter, r *http.Request, tenant, template string, vars map[string]string) (any, error) {
 	if r.URL.RawQuery != "" {
 		return nil, projects.ErrInvalid
 	}
@@ -142,7 +144,7 @@ func changeHosting(ctx context.Context, store *projects.Store, w http.ResponseWr
 	project, env, component := vars["project_id"], vars["environment_id"], vars["component_id"]
 	switch r.Method {
 	case http.MethodPost:
-		if env != "" {
+		if template == placementsPath {
 			var in projects.Placement
 			if !decode(&in) {
 				return nil, projects.ErrInvalid
@@ -172,7 +174,7 @@ func changeHosting(ctx context.Context, store *projects.Store, w http.ResponseWr
 		if !decode(&in) {
 			return nil, projects.ErrInvalid
 		}
-		if component != "" {
+		if template == placementPath {
 			return store.Remove(ctx, tenant, project, env, component, in)
 		}
 		return nil, store.Delete(ctx, tenant, project, in)
