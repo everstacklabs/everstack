@@ -43,6 +43,19 @@ type Project struct {
 	Name         string `json:"name" db:"project_name"`
 	Revision     int64  `json:"revision"`
 	ProductionID string `json:"production_id" db:"production_id"`
+	write        *projectWrite
+}
+
+// Only CreateTx and EditTx authorize child edits against this transaction's
+// locked IDs. A project from a read or a different tenant must not suffice.
+type projectWrite struct {
+	tx                          *sqlx.Tx
+	tenant, project, production string
+}
+
+func (p *Project) writable(tx *sqlx.Tx, tenant, environment string) bool {
+	return p != nil && p.write != nil && p.ProductionID == environment &&
+		*p.write == (projectWrite{tx, tenant, p.ID, environment})
 }
 
 type Page struct {
@@ -82,28 +95,69 @@ func (s *Store) groupingTx(ctx context.Context, tenant string) (*sqlx.Tx, error)
 	if err != nil {
 		return nil, err
 	}
-	if _, err = tx.ExecContext(ctx, `SET LOCAL lock_timeout = '5s'`); err == nil {
-		_, err = tx.ExecContext(ctx, lockGrouping, tenant)
-	}
-	if err != nil {
+	if err := LockGroupingTx(ctx, tx, tenant); err != nil {
 		tx.Rollback()
-		return nil, storeError(err)
+		return nil, err
 	}
 	return tx, nil
 }
 
-func (s *Store) Create(ctx context.Context, tenant, actor, slug, name string) (Project, error) {
+// BeginReservationTx opens a transaction for combined project, machine and
+// database writes. Counts after an advisory lock wait must see the previous
+// holder's commit, even if the caller already read a receipt or project.
+func BeginReservationTx(ctx context.Context, db *sqlx.DB) (*sqlx.Tx, error) {
+	return db.BeginTxx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+}
+
+// LockGroupingTx takes the exclusive tenant grouping lock before any project,
+// capacity or machine locks. The timeout applies until the caller ends tx.
+func LockGroupingTx(ctx context.Context, tx *sqlx.Tx, tenant string) error {
+	if tx == nil || !validID(tenant) {
+		return ErrInvalid
+	}
+	if _, err := tx.ExecContext(ctx, `SET LOCAL lock_timeout = '5s'`); err != nil {
+		return storeError(err)
+	}
+	_, err := tx.ExecContext(ctx, lockGrouping, tenant)
+	return storeError(err)
+}
+
+func (s *Store) checkCreate(tenant, actor, slug, name string) error {
 	if s.For(tenant) == nil {
-		return Project{}, ErrNotFound
+		return ErrNotFound
 	}
 	if !validID(tenant) || !validID(actor) || (slug != "" && !validProjectSlug(slug)) || !validName(name) {
-		return Project{}, ErrInvalid
+		return ErrInvalid
+	}
+	return nil
+}
+
+func (s *Store) Create(ctx context.Context, tenant, actor, slug, name string) (Project, error) {
+	if err := s.checkCreate(tenant, actor, slug, name); err != nil {
+		return Project{}, err
 	}
 	tx, err := s.groupingTx(ctx, tenant)
 	if err != nil {
 		return Project{}, err
 	}
 	defer tx.Rollback()
+	p, err := s.CreateTx(ctx, tx, tenant, actor, slug, name)
+	if err != nil {
+		return Project{}, err
+	}
+	p.write = nil
+	return p, tx.Commit()
+}
+
+// CreateTx requires LockGroupingTx and an authorized caller. Place initial
+// resources with the returned project in this transaction at revision 1.
+func (s *Store) CreateTx(ctx context.Context, tx *sqlx.Tx, tenant, actor, slug, name string) (Project, error) {
+	if err := s.checkCreate(tenant, actor, slug, name); err != nil {
+		return Project{}, err
+	}
+	if tx == nil {
+		return Project{}, ErrInvalid
+	}
 	slugs, err := projectSlugs(ctx, tx, tenant)
 	if err != nil {
 		return Project{}, err
@@ -124,7 +178,8 @@ func (s *Store) Create(ctx context.Context, tenant, actor, slug, name string) (P
 	if err != nil {
 		return Project{}, storeError(err)
 	}
-	return p, tx.Commit()
+	p.write = &projectWrite{tx, tenant, p.ID, p.ProductionID}
+	return p, nil
 }
 
 const projectSQL = `SELECT p.id AS project_id,p.name AS project_name,p.slug AS project_slug,p.revision,e.id AS production_id
@@ -160,21 +215,39 @@ func (s *Store) edit(ctx context.Context, tenant, id string, revision int64, cha
 		return Project{}, err
 	}
 	defer tx.Rollback()
+	p, err := s.EditTx(ctx, tx, tenant, id, revision)
+	if err != nil {
+		return Project{}, err
+	}
+	if err = change(tx, &p); err != nil {
+		return Project{}, storeError(err)
+	}
+	p.write = nil
+	return p, tx.Commit()
+}
+
+// EditTx requires LockGroupingTx and an authorized caller. Lock and advance
+// the project once for all child edits. Roll back tx if any edit fails.
+func (s *Store) EditTx(ctx context.Context, tx *sqlx.Tx, tenant, id string, revision int64) (Project, error) {
+	if s.For(tenant) == nil {
+		return Project{}, ErrNotFound
+	}
+	if tx == nil || !validID(tenant) || !validID(id) || revision < 1 {
+		return Project{}, ErrInvalid
+	}
 	var p Project
-	if err = tx.GetContext(ctx, &p, projectSQL+` AND p.id=$2 FOR UPDATE OF p`, tenant, id); err != nil {
+	if err := tx.GetContext(ctx, &p, projectSQL+` AND p.id=$2 FOR UPDATE OF p`, tenant, id); err != nil {
 		return Project{}, storeError(err)
 	}
 	if p.Revision != revision {
 		return Project{}, ErrChanged
 	}
-	if err = tx.GetContext(ctx, &p.Revision, `UPDATE hosting_projects SET revision=revision+1
+	if err := tx.GetContext(ctx, &p.Revision, `UPDATE hosting_projects SET revision=revision+1
  WHERE tenant_id=$1 AND id=$2 RETURNING revision`, tenant, id); err != nil {
 		return Project{}, storeError(err)
 	}
-	if err = change(tx, &p); err != nil {
-		return Project{}, storeError(err)
-	}
-	return p, tx.Commit()
+	p.write = &projectWrite{tx, tenant, p.ID, p.ProductionID}
+	return p, nil
 }
 
 func (s *Store) Rename(ctx context.Context, tenant, id string, revision int64, slug, name string) (Project, error) {

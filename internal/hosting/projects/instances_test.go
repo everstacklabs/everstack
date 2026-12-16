@@ -53,6 +53,13 @@ func TestHostingUnlistedStore(t *testing.T) {
 		return e
 	}, ErrNotFound)
 	check("Remove", func() error { _, e := s.Remove(ctx, other, "id", "env", "comp", Removal{Revision: 1}); return e }, ErrNotFound)
+	check("CreateTx", func() error { _, e := s.CreateTx(ctx, nil, other, "user", "slug", "Name"); return e }, ErrNotFound)
+	check("EditTx", func() error { _, e := s.EditTx(ctx, nil, other, "id", 1); return e }, ErrNotFound)
+	check("PlaceTx", func() error {
+		_, e := s.PlaceTx(ctx, nil, other, nil, "env", Placement{Name: "Site", SandboxID: "machine", Slug: "site"})
+		return e
+	}, ErrNotFound)
+	check("RemoveTx", func() error { return s.RemoveTx(ctx, nil, other, nil, "env", "comp", Removal{}) }, ErrNotFound)
 	check("Unplaced", func() error { _, e := s.Unplaced(ctx, other, ""); return e }, ErrNotFound)
 	check("Environment", func() error { _, e := s.Environment(ctx, other, "shop", "production"); return e }, ErrNotFound)
 	check("CheckMachines", func() error { return s.CheckMachines(ctx, other, ids, true) }, nil)
