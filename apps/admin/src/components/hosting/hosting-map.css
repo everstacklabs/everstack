@@ -23,7 +23,7 @@
 
 .hosting-lines {
   display: none;
-  color: oklch(0.62 0.014 272);
+  color: var(--hosting-wire);
   z-index: 1;
   position: absolute;
   inset: 0;
@@ -33,7 +33,6 @@
   pointer-events: none;
 }
 
-html[data-theme="light"] .hosting-lines { color: rgb(141 134 152); }
 .hosting-lines circle { fill: var(--es-raised-bg); }
 .hosting-lines .is-active { color: var(--color-brand-main-50); }
 .hosting-lines .is-active circle { fill: currentColor; }

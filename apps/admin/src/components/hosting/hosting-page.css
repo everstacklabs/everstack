@@ -1,9 +1,19 @@
 .hosting-page {
+  --hosting-wire: var(--es-text-meta);
+  --hosting-chart: rgb(143 121 240);
+  --hosting-live: oklch(0.82 0.095 156);
+  --hosting-scrim: 10 11 16;
   width: 100%;
   min-width: 0;
   padding: 22px 24px 40px;
   font-size: 13px;
   line-height: 20px;
+}
+
+html[data-theme="light"] .hosting-page {
+  --hosting-wire: rgb(141 134 152);
+  --hosting-chart: rgb(109 85 216);
+  --hosting-live: var(--es-ok);
 }
 
 .hosting-heading {

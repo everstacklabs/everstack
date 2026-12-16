@@ -1,6 +1,4 @@
 .hosting-card {
-  --hosting-meta: var(--es-text-meta);
-  --hosting-live: oklch(0.82 0.095 156);
   position: relative;
   display: block;
   min-width: 0;
@@ -8,11 +6,6 @@
   background: var(--es-raised-bg);
   box-shadow: var(--es-lip), 0 0 0 0.5px var(--es-edge-strong), 0 1px 2px -1px var(--es-drop);
   outline: none;
-}
-
-html[data-theme="light"] .hosting-card {
-  --hosting-meta: var(--color-brand-main-400);
-  --hosting-live: var(--es-ok);
 }
 
 .hosting-card:hover {
@@ -90,9 +83,9 @@ html[data-theme="light"] .hosting-cover {
   place-items: center;
   grid-template-columns: minmax(0, 1fr);
   padding: 0 12px;
-  background: rgb(10 11 16 / 34%);
+  background: rgb(var(--hosting-scrim) / 34%);
 }
 
 .hosting-connect:hover {
-  background: rgb(10 11 16 / 55%);
+  background: rgb(var(--hosting-scrim) / 55%);
 }

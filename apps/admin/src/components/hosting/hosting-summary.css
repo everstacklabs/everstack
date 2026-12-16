@@ -57,10 +57,8 @@
   right: 16px;
   width: 42%;
   height: 100%;
-  color: rgb(143 121 240);
+  color: var(--hosting-chart);
 }
-
-html[data-theme="light"] .hosting-chart { color: rgb(109 85 216); }
 
 @media (min-width: 861px) {
   .hosting-stat { min-height: 86px; }
