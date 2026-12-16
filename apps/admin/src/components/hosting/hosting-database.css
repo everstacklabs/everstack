@@ -54,13 +54,9 @@
 .hd-command button { display: inline-flex; flex: none; align-items: center; gap: 6px; color: var(--hosting-idle); font-size: 13px; }
 .hd-command button:hover { color: var(--color-brand-main-50); }
 @container (max-width: 340px) {
-  .hd-command button span {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
+  .hd-command { gap: 4px; padding-inline: 9px 8px; }
+  .hd-command code { letter-spacing: -0.02em; }
+  .hd-command button { gap: 4px; font-size: 12px; }
 }
 @media (max-width: 600px) {
   .hd-redis { grid-template-columns: minmax(0, 1fr); min-height: 0; }

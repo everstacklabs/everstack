@@ -172,6 +172,9 @@
   .hd-heading > :first-child { min-width: min(270px, 100%); }
   .hd-columns { grid-template-columns: minmax(0, 1fr); gap: 24px; }
 }
+@media (max-width: 400px) {
+  .hd-tabs:has(> :nth-child(6)) { gap: 18px; }
+}
 @media (prefers-reduced-motion: reduce) {
   .hd-page *, .hd-dialog * { animation: none !important; transition: none !important; }
 }

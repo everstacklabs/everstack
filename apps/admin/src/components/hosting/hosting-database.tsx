@@ -28,7 +28,7 @@ function CopyCommand({ command }: { command: string }) {
   return (
     <div className="hd-command">
       <code>{command}</code>
-      <button type="button" aria-label={state + (command.includes(' proxy ') ? ' proxy command' : ' connect command')} onClick={async () => {
+      <button type="button" aria-label={command.includes(' proxy ') ? 'Copy proxy command' : 'Copy connect command'} onClick={async () => {
         try {
           await navigator.clipboard.writeText(command)
           setState('Copied')
