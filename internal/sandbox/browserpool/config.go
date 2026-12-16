@@ -46,6 +46,12 @@ type Config struct {
 	MaxIdlePerTenant int
 	MaxPodsTotal     int
 	LabelPrefix      string
+
+	// Populated only for opt-in, one-use hosting previews. The namespace
+	// has separate quota and a deny-all policy, including loopback defenses
+	// in the browser image. It must never be the agent namespace.
+	PreviewNamespace      string
+	PreviewSeccompProfile string
 }
 
 type Lease struct {
