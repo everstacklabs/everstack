@@ -197,6 +197,10 @@ func TestProductionPreviewStreams(t *testing.T) {
 DELETE FROM sandbox_crons; DELETE FROM sandbox_webhooks;
 UPDATE sandbox_instances SET config='{"browser_sidecar":{"stream_port":7090}}' WHERE id='one-main';
 UPDATE sandbox_instances SET config='{"env_vars":{"SANDBOX_COMPUTER_USE":"1"}}' WHERE id='one-peer';`)
+	// The browser route can expose a live sidecar before its config is saved.
+	peer, ok := h.manager.GetBySandboxID("one-peer")
+	require.True(t, ok)
+	peer.Config.BrowserSidecar = &sandbox.BrowserSidecarConfig{StreamPort: 7090}
 	_, err := h.store.DB.Exec(`INSERT INTO sandbox_ports(sandbox_id,session_id,tenant_id,port,subdomain,host_port,backend_target)
  SELECT id,session_id,instance_id,p,id||'-'||p,1,$1 FROM sandbox_instances,unnest(ARRAY[6080,7090,9222,3000]) p WHERE instance_id='one'`, sidecar.Listener.Addr().String())
 	require.NoError(t, err)
@@ -228,7 +232,7 @@ UPDATE sandbox_instances SET config='{"env_vars":{"SANDBOX_COMPUTER_USE":"1"}}' 
 		t.Cleanup(func() { ws.CloseNow() })
 		return ws
 	}
-	conns := []*websocket.Conn{dial("one-main-7090", 101), dial("one-main-9222", 101), dial("one-peer-6080", 101)}
+	conns := []*websocket.Conn{dial("one-main-7090", 101), dial("one-main-9222", 101), dial("one-peer-6080", 101), dial("one-peer-7090", 101)}
 	ordinary := dial("one-main-3000", 101)
 	p, err := h.store.Create(ctx, "one", "user", "streams", "Streams")
 	require.NoError(t, err)
@@ -243,6 +247,7 @@ UPDATE sandbox_instances SET config='{"env_vars":{"SANDBOX_COMPUTER_USE":"1"}}' 
 	}
 	dial("one-main-7090", 403)
 	dial("one-peer-6080", 403)
+	dial("one-peer-7090", 403)
 	dial("one-main-9222&owner", 101)
 	dial("one-spare-6080", 101)
 	require.NoError(t, ordinary.Write(ctx, websocket.MessageText, []byte("hello")))

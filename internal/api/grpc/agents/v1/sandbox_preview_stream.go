@@ -1,6 +1,7 @@
 package v1
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -42,6 +43,16 @@ FROM sandbox_instances WHERE id=$1 AND (tenant_id=$2 OR instance_id=$2)`, mappin
 	}
 	if productionHTTPDenied(w, err) {
 		return
+	}
+	// The browser route exposes the live sidecar, which may have a newer
+	// port than the last persisted config. Check both for the same instance.
+	if !interactive && s.sandboxMgr != nil {
+		inst, ok := s.sandboxMgr.GetBySandboxID(mapping.SandboxID)
+		if ok && (sandbox.TenantInstanceScope{TenantID: tenant}).MatchesInstance(inst) {
+			if b := inst.Config.BrowserSidecar; b != nil {
+				interactive = mapping.Port == cmp.Or(b.StreamPort, 6080) || mapping.Port == cmp.Or(b.CDPPort, 9222)
+			}
+		}
 	}
 	if !interactive {
 		next.ServeHTTP(w, r)
