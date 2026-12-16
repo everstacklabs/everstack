@@ -70,6 +70,7 @@ function ProjectOverview({ environment, caps }: { environment: Environment; caps
   const build = useProjectBuild(environment)
   const { map, primary, missing, outside } = model
   const { project, truncated } = environment
+  const hint = { id: project.id, slug: project.slug, scope: JSON.stringify(key) }
   const domains = domainsFor(map.apps)
   const source = useProjectRelease(primary)?.source ?? build?.source
   const github = source?.repo && source.ref ? source.repo + ', ' + source.ref : undefined
@@ -127,13 +128,12 @@ function ProjectOverview({ environment, caps }: { environment: Environment; caps
             </ul>
           </div>
         )}
-        <ProjectSummary environment={environment} domains={domains}
-          project={{ id: project.id, slug: project.slug, scope: JSON.stringify(key) }} />
+        <ProjectSummary environment={environment} domains={domains} project={hint} />
         <ProjectStacks model={model} project={project} truncated={truncated}
           start={caps.place ? palette.open : undefined} emptyOpen={!environment.components.length && !!palette.dialog} build={build} />
         {!caps.place && !environment.components.length && <p className="start-meta">An owner or admin can add the first resource.</p>}
         {environment.activity?.some((event) => event.action.startsWith('push_')) &&
-          <ProductionActivity events={environment.activity} />}
+          <ProductionActivity events={environment.activity} project={hint} components={environment.components} />}
       </div>
       {build && <BuildDock key={build.id} build={build} />}
       {palette.dialog}

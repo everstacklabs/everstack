@@ -72,7 +72,7 @@ export function usePastedRepository(repo?: Repository) {
   return { repo: match ? asRepo(match, id) : repo, resolving: pasted && (pending || (!!id && candidates.isPending)) }
 }
 
-export function useBranches(repo?: Repository) {
+export function useBranches(repo?: { fullName: string; installationId?: number | string }) {
   const key = useHostingKey()
   const [owner, name] = repo?.fullName.split('/') ?? []
   const id = repo?.installationId

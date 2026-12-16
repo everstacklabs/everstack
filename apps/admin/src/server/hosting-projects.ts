@@ -34,7 +34,7 @@ const environment = z.object({
   issues: z.object({ open_count: reading.int().safe() }).optional().catch(undefined),
   components: z.array(component),
   activity: z.array(z.object({
-    id, occurred_at: z.string(), actor_name: z.string(), action: z.string(), component_name: z.string(),
+    id, occurred_at: z.string(), actor_name: z.string(), action: z.string(), component_name: z.string(), component_id: id.optional(),
     sandbox_id: id.optional(), release_id: id.optional(), branch: z.string().optional(), sha: z.string().optional(),
     reason: z.string().optional(), attempt: z.number().int().optional(),
   })).max(5).optional().catch(undefined),

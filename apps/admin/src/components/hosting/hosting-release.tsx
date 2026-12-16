@@ -14,6 +14,8 @@ import { AppCover, AppMark } from './app-card'
 import { releaseNumber, type AppDetail } from './app-detail'
 import { AppLogs, WorkerReleaseOutput } from './app-output'
 import { Address, DetailHeading, StateDot } from './detail-parts'
+import type { ProjectService } from './project-navigation'
+import { PushOutcomes } from './push-activity'
 import { excerpt, releaseAge } from './release-summary'
 import './hosting-release.css'
 
@@ -69,7 +71,9 @@ function ReleaseSteps({ detail, release }: Props) {
   )
 }
 
-export function ReleaseList({ detail, workerLines, expandable }: { detail: AppDetail; workerLines?: string[]; expandable?: boolean }) {
+export function ReleaseList({ detail, workerLines, expandable, service }: {
+  detail: AppDetail; workerLines?: string[]; expandable?: boolean; service?: ProjectService
+}) {
   const { history, node, app } = detail
   const selected = expandable ? history.release : undefined
   const [expanded, setExpanded] = useState(selected?.id)
@@ -87,6 +91,7 @@ export function ReleaseList({ detail, workerLines, expandable }: { detail: AppDe
   return (
     <section id="releases" ref={list} className="hd-releases mt-9" aria-label="Releases">
       {!expandable && <h2 className="hd-title">Releases</h2>}
+      {detail.capabilities.pushDeploys && <PushOutcomes detail={detail} service={service} />}
       {releases.length ? releases.map((item) => {
         const release = selected?.id === item.id ? selected : item
         const params = { sandboxId: node.id, releaseId: release.id }

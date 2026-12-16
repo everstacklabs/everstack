@@ -236,7 +236,7 @@ function AppTabs({ detail, search, service }: { detail: AppDetail; search: AppSe
         <div className="hd-empty" role="status">
           {data.access.deploy && data.scope.policy.isPending ? 'Checking access…' : 'This section is unavailable for this app.'}
         </div>
-      ) : active.tab === 'releases' ? <ReleaseList detail={detail} expandable />
+      ) : active.tab === 'releases' ? <ReleaseList detail={detail} service={service} expandable />
         : active.tab === 'logs' ? <AppLogs detail={detail} />
         : active.tab === 'load' ? <><Load detail={detail} />
           {service && <button type="button" className="hosting-control mt-4" disabled>Restarts <span className="hd-meta">Coming soon</span></button>}</>

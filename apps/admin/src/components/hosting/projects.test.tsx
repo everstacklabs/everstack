@@ -170,12 +170,27 @@ it('includes the scoped projects and unplaced entry for a reader, with no write 
 it('links a push outcome from the Production feed to the exact release', async () => {
   setup(<ProductionPage slug={project.slug} />, { environment: { ...production, activity: [{
     id: 'event', occurred_at: '2026-12-16T00:00:00Z', actor_name: 'GitHub', action: 'push_served', component_name: 'Web',
-    sandbox_id: 'box', release_id: '14', sha: 'aaaaaaaa', branch: 'main', attempt: 2,
+    component_id: 'web', sandbox_id: 'box', release_id: '14', sha: 'aaaaaaaa', branch: 'main', attempt: 2,
   }] } })
   const activity = await screen.findByRole('region', { name: 'Production activity' })
   expect(activity.textContent).toContain('Web · Live · Attempt 2')
   expect(activity.textContent).toContain('GitHub · main · aaaaaaaa')
-  expect(activity.querySelector('a')?.getAttribute('href')).toBe('/hosting/apps/box/releases/14')
+  const link = within(activity).getByRole('link', { name: 'Details' })
+  expect(link.getAttribute('href')).toBe('/hosting/apps/box/releases/14')
+  expect(JSON.parse(link.getAttribute('data-state-hint')!)).toEqual({
+    hostingProject: { id: project.id, slug: project.slug, scope: JSON.stringify([session.base, session.org, session.user]) },
+  })
+})
+
+it('keeps historical push activity visible without linking a replaced or moved machine', async () => {
+  const event = { id: 'one', occurred_at: '2026-12-16T00:00:00Z', actor_name: 'GitHub', action: 'push_failed',
+    component_name: 'Old', component_id: 'old', sandbox_id: 'reused', release_id: 'old-release', reason: 'checkout_failed' }
+  setup(<ProductionPage slug={project.slug} />, { environment: { ...production, activity: [
+    event, { ...event, id: 'two', component_id: 'moved', sandbox_id: 'box' },
+  ] } })
+  const activity = await screen.findByRole('region', { name: 'Production activity' })
+  expect(activity.textContent).toContain('Deployment failed · Checkout failed')
+  expect(within(activity).queryByRole('link')).toBeNull()
 })
 
 it('renders a single environment, shows partial and external links and never opens a replacement', async () => {

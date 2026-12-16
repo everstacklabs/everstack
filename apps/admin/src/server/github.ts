@@ -154,7 +154,7 @@ export async function listGitHubRepositories(
 
 export async function listGitHubBranches(
     tenantId: string,
-    installationId: number,
+    installationId: number | string,
     owner: string,
     repo: string,
     opts?: { page?: number; perPage?: number },
