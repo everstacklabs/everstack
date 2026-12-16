@@ -393,6 +393,9 @@ const (
 )
 
 func (s *Service) Run(ctx context.Context) {
+	if s.Push != nil && s.Projects != nil && len(s.Projects.Instances) > 0 {
+		go s.runPushReconciler(ctx)
+	}
 	if s.Previews != nil && s.Projects != nil && len(s.Projects.Instances) > 0 {
 		for range 2 {
 			go s.runPreviews(ctx)
