@@ -3,7 +3,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { AppStatus, Release } from '@/server/sandbox-app'
-import { DeploymentVariables } from './deployment-variables'
+import { DeploymentVariables, VariablesForm } from './deployment-variables'
+import { DatabaseAccess } from './use-app-variables'
 import { databaseKey } from './use-databases'
 import type { AppDatabase, DatabaseCatalog } from '@/server/app-services'
 
@@ -51,6 +52,7 @@ function open(options: {
   supported?: boolean
   workers?: boolean
   databaseId?: string
+  hosting?: { disconnect?: string; allow?: boolean }
   cachedCatalog?: DatabaseCatalog
   readCatalog?: () => Response | Promise<Response>
   read?: () => Response | Promise<Response>
@@ -90,7 +92,15 @@ function open(options: {
   if (options.cachedCatalog) client.setQueryData(databaseKey(), options.cachedCatalog)
   render(
     <QueryClientProvider client={client}>
-      <DeploymentVariables sandboxId="primary" databaseId={options.databaseId} onDone={onDone} onCancel={() => {}} onNew={onNew} />
+      {options.hosting ? (
+        <DatabaseAccess.Provider value={{ create: false, edit: () => options.hosting?.allow !== false }}>
+          <VariablesForm sandboxId="primary" databaseId={options.databaseId} disconnectId={options.hosting.disconnect}
+            app={app} current={live} appLabel="Storefront" worker={false} running servicesEnabled
+            onDone={onDone} onCancel={() => {}} />
+        </DatabaseAccess.Provider>
+      ) : (
+        <DeploymentVariables sandboxId="primary" databaseId={options.databaseId} onDone={onDone} onCancel={() => {}} onNew={onNew} />
+      )}
     </QueryClientProvider>,
   )
   return { app, requests, posts, onDone, onNew, client }
@@ -519,5 +529,51 @@ it('lets the user retry a failed catalog read without exposing its error or stag
   expect(screen.queryByText('REDIS_URL')).toBeNull()
   fireEvent.click(button('Check again'))
   await screen.findByText('REDIS_URL')
+  expect(posts).toEqual([])
+})
+
+it('keeps Hosting values outside query state and requires a staged disconnect and deployment', async () => {
+  const { client, posts } = open({
+    catalog: databases(postgres), hosting: { disconnect: postgres.id },
+    read: () => Response.json({ ...linked, variables: [...linked.variables, ...saved.variables] }),
+  })
+  const stage = await screen.findByRole('button', { name: 'Stage disconnect' })
+  expect(screen.getByText('Hidden')).toBeTruthy()
+  expect(screen.getByText('dev')).toBeTruthy()
+  expect(screen.getByText('orders')).toBeTruthy()
+  expect(screen.getByRole('table').closest('[data-ph-block]')).toBeTruthy()
+  expect(document.body.innerHTML).not.toContain('must-never')
+  expect(JSON.stringify(client.getQueryCache().getAll().map((query) => query.state))).not.toContain('must-never')
+  expect(screen.queryByRole('button', { name: 'Deploy changes' })).toBeNull()
+  fireEvent.click(stage)
+  expect(posts).toEqual([])
+  fireEvent.click(button('Undo changes to DATABASE_URL'))
+  expect(posts).toEqual([])
+  fireEvent.click(button('Stage disconnect'))
+  fireEvent.click(button('Deploy changes'))
+  await waitFor(() => expect(posts).toEqual([{
+    public: true, port: 3002, redeploy: live.id, variables: { version: linked.version, remove: ['DATABASE_URL'] },
+  }]))
+})
+
+it('does not detach another saved database if the link changed before navigation', async () => {
+  const { posts } = open({
+    catalog: databases(postgres, redis), hosting: { disconnect: redis.id }, read: () => Response.json(linked),
+  })
+  await screen.findByText(/No matching saved link/)
+  expect(screen.queryByRole('button', { name: 'Stage disconnect' })).toBeNull()
+  expect(posts).toEqual([])
+})
+
+it('never offers protected database links for detachment, creation or connecting by URL', async () => {
+  const { posts } = open({
+    catalog: databases(postgres), hosting: { disconnect: postgres.id, allow: false }, read: () => Response.json(linked),
+  })
+  await screen.findByText(/Couldn’t verify access to this link/)
+  expect(screen.queryByRole('button', { name: /Stage disconnect|Detach/ })).toBeNull()
+  fireEvent.click(button('Link database'))
+  await screen.findByText('No databases available to link.')
+  expect(screen.queryByRole('button', { name: 'New database' })).toBeNull()
+  expect(screen.queryByText('orders')).toBeNull()
   expect(posts).toEqual([])
 })

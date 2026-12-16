@@ -45,7 +45,8 @@ export function Check({ checked, onChange, disabled, label, children }: { checke
 }
 
 /** The page's frame: a title, a line about it, the form, and Deploy kept in reach. */
-export function Frame({ title, sub, children }: { title: string; sub: ReactNode; children: ReactNode }) {
+export function Frame({ title, sub, children, inline }: { title: string; sub: ReactNode; children: ReactNode; inline?: boolean }) {
+  if (inline) return <>{sub && <p className={cn('mb-2 text-[13px]', META)}>{sub}</p>}{children}</>
   return (
     <div className="min-h-0 flex-1 overflow-auto">
       <div className="flex min-h-full max-w-[46rem] flex-col px-4 pt-6 md:px-6">
