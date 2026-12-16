@@ -34,9 +34,9 @@ func TestHostingCookieInstance(t *testing.T) {
 	t.Setenv("EVS_HOSTING_PROJECTS_INSTANCES", instance.String())
 	db := func() *sqlx.DB { return platform.DB }
 	router := cookieSessionAuthMiddleware(db, db)(h.Handler)
-	post := func(path, source, body string, status int) string {
+	request := func(method, path, source, body string, status int) string {
 		t.Helper()
-		req := httptest.NewRequest("POST", origin+path, strings.NewReader(body))
+		req := httptest.NewRequest(method, origin+path, strings.NewReader(body))
 		req.AddCookie(&http.Cookie{Name: "everstack_session", Value: token})
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Origin", source)
@@ -49,10 +49,23 @@ func TestHostingCookieInstance(t *testing.T) {
 		}
 		return rec.Body.String()
 	}
+	post := func(path, source, body string, status int) string {
+		t.Helper()
+		return request("POST", path, source, body, status)
+	}
+	caps := func() string {
+		t.Helper()
+		return request("GET", hostingRoot+"/capabilities", origin, "", 200)
+	}
 	// A forged X-Tenant-ID pointing at a listed tenant cannot opt in.
+	require.JSONEq(t, disabledHosting, caps())
 	post(projectRoot, origin, createProject, 404)
 	clear(h.store.Instances)
 	h.store.Instances[instance.String()] = struct{}{}
+	require.Contains(t, caps(), `"hosting_redesign":true`)
+	t.Setenv("EVS_ACCESS_ENTRY_MODE", "off")
+	require.JSONEq(t, disabledHosting, caps())
+	t.Setenv("EVS_ACCESS_ENTRY_MODE", "enforce")
 	const sibling = "https://guest.example.test"
 	post(projectRoot, sibling, createProject, 403)
 	var p projects.Project
