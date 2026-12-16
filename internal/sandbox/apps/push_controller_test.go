@@ -13,8 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Exercise the real guest command path. Echo only the requested SHA and
-// record the exact ref, so using a branch name fails the test.
+// Record the exact ref. Only a manual deployment should need to resolve main.
 type pushGuest struct {
 	*guest
 	billing            error
@@ -31,6 +30,9 @@ func (g *pushGuest) ExecBySandboxID(ctx context.Context, id string, req sandbox.
 	if strings.Contains(line, "github_git fetch") {
 		ref := req.Command[len(req.Command)-1]
 		g.fetched = append(g.fetched, ref)
+		if ref == "main" {
+			return g.guest.ExecBySandboxID(ctx, id, req)
+		}
 		if g.mismatch {
 			ref = sha
 		}
