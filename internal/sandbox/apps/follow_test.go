@@ -12,6 +12,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/pgscratch"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox/loghistory"
+	"github.com/google/uuid"
 )
 
 func journalLine(cursor string, us int64, priority, message string) string {
@@ -218,6 +219,7 @@ func TestRecordUnitTail(t *testing.T) {
 		return &sandbox.ExecResult{Stdout: journalOutput(journalLine("s=1;i=1", now.UnixMicro(), "3", `"Error: Cannot find module 'express'"`)+"\n", "")}, nil
 	}}
 	s := &Service{History: h}
+	s.recordUnitTail(context.Background(), job{Tenant: "tenant", Key: uuid.NewString()}, "sbx_1")
 	if len(h.lines) != 1 || len(h.lines[0].Lines) != 1 || h.lines[0].Lines[0].Stream != loghistory.StreamStderr || h.lines[0].Source != loghistory.SourceApp {
 		t.Fatalf("lines = %+v", h.lines)
 	}

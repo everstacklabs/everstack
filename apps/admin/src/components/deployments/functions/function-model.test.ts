@@ -217,6 +217,9 @@ describe('words', () => {
 
   it('masks secrets, showing a tail only for long values', () => {
     expect(maskSecret('short')).toBe('••••••••')
+    const longValue = 'fixture-' + 'x'.repeat(20) + '4f2a'
+    expect(maskSecret(longValue)).toBe('••••••••4f2a')
+    expect(maskHeader(`Bearer ${longValue}`)).toBe('Bearer ••••••••4f2a')
     expect(maskHeader('Bearer abc')).toBe('Bearer ••••••••')
   })
 })

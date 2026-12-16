@@ -6,6 +6,9 @@ import (
 )
 
 func TestReadOrganizationClaims(t *testing.T) {
+	fixture := func(payload string) string {
+		return "header." + base64.RawURLEncoding.EncodeToString([]byte(payload)) + ".unsigned-fixture"
+	}
 	for _, tc := range []struct {
 		name    string
 		token   string
@@ -14,11 +17,13 @@ func TestReadOrganizationClaims(t *testing.T) {
 	}{
 		{
 			name:  "reads payload without a signature check",
-			token: "header." + base64.RawURLEncoding.EncodeToString([]byte(`{"organization_id":"org-id","organization_slug":"example"}`)) + ".unsigned-fixture",
+			token: fixture(`{"organization_id":"org-id","organization_slug":"example"}`),
 			want:  organizationClaims{ID: "org-id", Slug: "example"},
 		},
 		{name: "invalid structure", token: "fixture", wantErr: true},
 		{name: "invalid base64", token: "header.%.fixture", wantErr: true},
+		{name: "invalid JSON", token: fixture("not json"), wantErr: true},
+		{name: "missing organization ID", token: fixture("{}"), wantErr: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := readOrganizationClaims(tc.token)

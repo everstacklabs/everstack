@@ -85,12 +85,17 @@ func TestPGChangeSandboxAccess(t *testing.T) {
 		t.Fatal("unauthorized guest access")
 	}
 	pgscratch.MustExec(t, s.db, `UPDATE sandbox_instances SET config=jsonb_set(config || '{"network_mode":"allow"}','{env_vars,EVS_SEALED_TAILNET_KEY}','"sealed"')`)
+	b.tailnet = "connected 100.64.0.1 private"
+	if c := call(ctx, "tailscale/join", key, 0); c.TailscaleIp != "100.64.0.1" || c.TailscaleSsh {
+		t.Fatal("bad join result")
+	}
 	cmd := b.calls[len(b.calls)-1]
 	if !cmd.SilentLog || strings.Contains(strings.Join(cmd.Command, " "), key) || cmd.Env[sandbox.TailscaleKeyEnv] != key {
 		t.Fatal("unsafe key handling")
 	}
 	b.tailnet = "connected 127.0.0.1 ssh"
 	call(ctx, "tailscale/status", "", connect.CodeFailedPrecondition)
+	b.tailnet = "connected 100.64.0.1 ssh"
 	if !call(ctx, "tailscale/ssh/enable", "", 0).TailscaleSsh {
 		t.Fatal("SSH off")
 	}
