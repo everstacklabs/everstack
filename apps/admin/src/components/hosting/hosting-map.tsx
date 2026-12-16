@@ -102,7 +102,8 @@ export function HostingMap({ data, connect, selected, eligible }: MapProps) {
       {(resources > 0 || databasesPending || bucketsPending || sitesPending) && (
         <div data-resources className="hosting-grid">
           {databases.map((database) => (
-            <DatabaseCard key={database.id} database={database} apps={apps} connect={connect} />
+            <DatabaseCard key={database.id} database={database} apps={apps}
+              connect={connect && data.scope.editDatabase(database.id) ? connect : undefined} />
           ))}
           {databasesPending && <ResourceSkeleton label="Loading databases" />}
           {buckets.map((bucket) => <BucketCard key={bucket.id} bucket={bucket} />)}

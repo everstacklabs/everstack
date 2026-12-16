@@ -8,6 +8,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { activeOrgHeaders, getActiveOrgId } from '@/lib/active-org'
 import { getApiBaseUrl } from '@/lib/api-url'
 import type { HistoryRow } from '@/components/deployments/sandbox/log-rows'
 import type { SandboxLogFilter } from '@/utils/esql/sandbox-logs'
@@ -68,7 +69,7 @@ export async function fetchSandboxLogHistory(sandboxId: string, params: PagePara
     const url = `${getApiBaseUrl()}/v1/sandbox/${encodeURIComponent(sandboxId)}/logs/history?${q}`
 
     for (let attempt = 0; ; attempt++) {
-        const res = await fetch(url, { credentials: 'include', cache: 'no-store', signal })
+        const res = await fetch(url, { credentials: 'include', headers: activeOrgHeaders(), cache: 'no-store', signal })
         if (res.status === 429 && attempt === 0 && params.retryBusy !== false) {
             const after = Number(res.headers.get('Retry-After'))
             await sleep((Number.isFinite(after) && after > 0 ? Math.min(after, 5) : 1) * 1000, signal)
@@ -89,7 +90,7 @@ export async function fetchSandboxLogHistory(sandboxId: string, params: PagePara
 
 export type HistoryInfo = { enabled: boolean; retentionDays: number }
 
-const infoKey = (sandboxId: string | undefined) => ['sandbox-log-history-info', sandboxId] as const
+const infoKey = (sandboxId: string | undefined) => ['sandbox-log-history-info', sandboxId, getApiBaseUrl(), getActiveOrgId()] as const
 
 /**
  * Whether history is on for this instance and the plan's window, read once

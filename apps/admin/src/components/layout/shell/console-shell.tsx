@@ -302,9 +302,20 @@ function HostingCrumbs() {
   return (
     <div className="hosting-crumbs">
       <Slash className="max-[860px]:hidden" />
-      <span className="px-[5px] text-brand-main-300 max-[860px]:hidden">Hosting</span>
+      <Link to="/hosting" className="px-[5px] text-brand-main-300 max-[860px]:hidden">Hosting</Link>
       <Slash />
-      <span className="truncate px-[5px] font-medium text-brand-main-50" {...replayMask}>{info?.name}</span>
+      {info?.crumb ? (
+        <>
+          <Link to="/hosting" className="min-w-8 truncate px-[5px] text-brand-main-300" {...replayMask}>{info.name}</Link>
+          <Slash />
+          <span className="truncate px-[5px] font-medium text-brand-main-50" {...replayMask}>
+            {info.parent && (
+              <Link to="/hosting/apps/$sandboxId" params={{ sandboxId: info.parent.id }}>{info.parent.name} </Link>
+            )}
+            {info.crumb}
+          </span>
+        </>
+      ) : <span className="truncate px-[5px] font-medium text-brand-main-50" {...replayMask}>{info?.name}</span>}
     </div>
   )
 }
@@ -556,6 +567,11 @@ export function ConsoleShell({ children }: PropsWithChildren) {
   const sidebarWidth = hosting && savedWidth === SIDEBAR_WIDTH.default ? 232 : savedWidth
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [askOpen, setAskOpen] = useState(false)
+  const [findHosting, setFindHosting] = useState(false)
+  const openFinder = () => {
+    setFindHosting(hosting)
+    setAskOpen(true)
+  }
   // Studio canvases collapse on their own. Expanding one there lasts until
   // you leave the page, and never changes the saved choice.
   const [studioExpanded, setStudioExpanded] = useState(false)
@@ -573,12 +589,13 @@ export function ConsoleShell({ children }: PropsWithChildren) {
       if (hosting && e.key === '/' && !e.defaultPrevented && !e.metaKey && !e.ctrlKey && !e.altKey &&
         !(e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable], [role="dialog"], [role="menu"]'))) {
         e.preventDefault()
-        setAskOpen(true)
+        openFinder()
         return
       }
       if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return
       if (e.key === 'k' || e.key === 'K') {
         e.preventDefault()
+        setFindHosting(false)
         setAskOpen((o) => !o)
       } else if (e.key === '\\') {
         e.preventDefault()
@@ -647,9 +664,9 @@ export function ConsoleShell({ children }: PropsWithChildren) {
             style={{ '--es-sidebar-w': `${sidebarWidth}px` } as CSSProperties}
           >
             {collapsed ? (
-              <RailSidebar nav={nav} onAsk={() => setAskOpen(true)} />
+              <RailSidebar nav={nav} onAsk={openFinder} />
             ) : (
-              <ExpandedSidebar nav={nav} onAsk={() => setAskOpen(true)} />
+              <ExpandedSidebar nav={nav} onAsk={openFinder} />
             )}
             {!horizontal && <SidebarResizer collapsed={collapsed} displayedWidth={sidebarWidth} onCollapsedChange={setCollapsed} />}
           </aside>
@@ -686,6 +703,7 @@ export function ConsoleShell({ children }: PropsWithChildren) {
 
       <AskPalette
         open={askOpen}
+        findHosting={hosting && findHosting}
         onOpenChange={setAskOpen}
         products={nav.products}
         settings={nav.settings}

@@ -1,3 +1,4 @@
+import { isWorkerApp } from '@/components/deployments/sandbox/deployments/release-model'
 import { publicAddress } from '@/lib/hosting-address'
 import { phaseIsRunning, sandboxPhase } from '@/components/deployments/sandbox/lifecycle'
 import { phaseLabel, sandboxTitle } from '@/components/deployments/sandbox/sandbox-model'
@@ -7,6 +8,7 @@ import type { AppStatus } from '@/server/sandbox-app'
 import type { Site } from '@/server/sites'
 import type { AgentNode, BucketNode } from './inventory'
 import { customDomain, releaseSummary } from './release-summary'
+import { resourceId } from './hosting-search'
 
 export function appSnapshot(app: AppStatus) {
   const latest = app.history?.[0]
@@ -15,6 +17,8 @@ export function appSnapshot(app: AppStatus) {
   const preview = app.preview
   // Keep launch commands, variables and raw failure details out of the map cache.
   return {
+    worker: isWorkerApp(app),
+    releaseId: latest?.id && resourceId(latest.id) ? latest.id : undefined,
     published: app.published === true,
     preview: app.published === true && app.healthy === true && !app.worker && app.status === 'live' &&
       typeof active === 'string' && active && preview?.release_id === active
@@ -46,7 +50,8 @@ function appState(sandbox: SandboxInstance, app: AppSnapshot, worker: boolean) {
   if (app?.state === 'unhealthy' || (app?.published && app.healthy === false)) return 'Unhealthy'
   if (app?.building) return 'Building'
   if (app?.state === 'failed') return 'Failed'
-  if (worker && !app?.published) return phaseIsRunning(phase) ? 'Running' : 'Unknown'
+  // Only a legacy label-only worker takes its status from the machine.
+  if (worker && !app) return phaseIsRunning(phase) ? 'Running' : 'Unknown'
   if (!app?.published) return 'Unpublished'
   if (app.healthy === true && (!app.state || app.state === 'live')) return 'Live'
   return 'Published'
@@ -59,6 +64,7 @@ export type AppNode = {
   framework?: string
   status: string
   preview?: NonNullable<AppSnapshot>['preview']
+  releaseId?: string
   release?: ReturnType<typeof releaseSummary>
   domain?: string
   verified?: boolean
@@ -78,9 +84,9 @@ export function buildMap(
   for (const read of reads) {
     const { sandbox, app } = read
     const { id, labels } = sandbox
-    // Workers are explicitly labelled sandboxes. No deployment is also
-    // a normal sandbox, and an absent URL alone does not imply a worker.
-    const worker = labels?.kind === 'worker'
+    // A private release is authoritative. Keep the explicit worker label
+    // for legacy machines without a managed release.
+    const worker = app?.worker || labels?.kind === 'worker'
     if (read.pending || read.failed || (!worker && !app)) {
       sandboxes.push(read)
       if (read.pending || read.failed) cards.push(read)
@@ -97,7 +103,7 @@ export function buildMap(
       preview: !worker && (status === 'Live' || status === 'Building') && app?.preview?.ready
         ? app.preview : undefined,
       host: worker ? undefined : app?.host,
-      release: app?.release, domain: app?.domain, verified: app?.verified,
+      releaseId: app?.releaseId, release: app?.release, domain: app?.domain, verified: app?.verified,
       databases: databases.filter((db) => db.linked_apps.includes(id)),
     })
   }
@@ -110,7 +116,7 @@ export type HostingMap = ReturnType<typeof buildMap>
 export function needsAttention(map: HostingMap) {
   return [
     ...map.apps.flatMap((app) => app.attention
-      ? [{ kind: app.worker ? 'sandbox' as const : 'app' as const, id: app.id, name: app.name, reason: app.attention }]
+      ? [{ kind: 'app' as const, id: app.id, name: app.name, reason: app.attention }]
       : []),
     ...map.agents.flatMap((agent) => agent.attention
       ? [{ kind: 'agent' as const, id: agent.id, name: agent.name, reason: agent.attention }]

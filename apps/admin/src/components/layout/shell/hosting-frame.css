@@ -32,7 +32,11 @@ html[data-theme="light"] :is(.hosting-top, .hosting-frame) {
 .hosting-home { display: grid; place-items: center; margin: 0 2px 0 8px; }
 .hosting-top .select-none { margin: 0 4px; color: var(--hosting-faint); }
 .hosting-top button[aria-haspopup="menu"]:not([aria-label]) { height: 24px; padding: 2px 5px; }
+.hosting-top > :first-child { flex-shrink: 0; max-width: min(36vw, 260px); }
 .hosting-crumbs { display: flex; min-width: 0; gap: 8px; align-items: center; }
+.hosting-crumbs > a { flex-shrink: 0; max-width: min(20vw, 220px); }
+.hosting-crumbs a:hover { color: var(--color-brand-main-50); }
+.hosting-crumbs a:focus-visible { outline: 2px solid var(--es-focus); border-radius: 4px; }
 .hosting-top [aria-label="Account menu"] > :is(span, img) { width: 26px; height: 26px; }
 .hosting-top [aria-label="Account menu"] > span {
   background: var(--es-press);
@@ -127,7 +131,7 @@ html[data-theme="light"] :is(.hosting-top, .hosting-frame) {
 }
 
 @media (min-width: 861px) {
-  .hosting-group-name[aria-expanded="false"] ~ .hosting-row { display: none; }
+  .hosting-group-name[aria-expanded="false"] ~ .hosting-row:not([aria-current="page"]) { display: none; }
 }
 
 @media (max-width: 860px) {

@@ -17,7 +17,7 @@ vi.mock('@tanstack/react-router', () => ({
 vi.mock('@/hooks/auth/use-permissions', () => ({ usePermissions: () => ({ can: () => true }) }))
 
 const options: Parameters<typeof useHostingActions>[0] = {
-  access: { create: true, deploy: true, publish: true, sandboxes: true, sites: true, agents: true, storage: true, workspace: true, issues: true },
+  access: { create: true, deploy: true, remove: true, publish: true, sandboxes: true, sites: true, agents: true, storage: true, workspace: true, issues: true },
   targets: [{
     id: 'web', name: 'Website', tenantId: 'org', sessionId: '', status: 'running',
     backend: 'docker', createdAt: '', expiresAt: '', containerId: '', image: '',

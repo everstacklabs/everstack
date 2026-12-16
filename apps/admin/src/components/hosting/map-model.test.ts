@@ -79,6 +79,15 @@ describe('hosting map', () => {
     expect(map.sandboxes[0].sandbox.id).toBe('b')
   })
 
+  it('does not label a deactivated managed worker as running just because the sandbox is up', () => {
+    const inactive = appSnapshot({
+      published: false, worker: true, revision: 2, keep_running: false,
+      history: [{ id: 'previous', state: 'retired', worker: true, port: 0, detail: '', created_at: '' }],
+    })
+    const map = buildMap([{ sandbox: box('jobs'), app: inactive }], [], [])
+    expect(map.apps[0]).toMatchObject({ worker: true, status: 'Unpublished' })
+  })
+
   it.each<[string, Partial<AppStatus>, string]>([
     ['started', { healthy: false }, 'Unhealthy'],
     ['started', { healthy: undefined }, 'Published'],

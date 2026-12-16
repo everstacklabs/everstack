@@ -84,7 +84,7 @@ export function DeploymentDomain({ sandboxId, onDone }: { sandboxId: string; onD
   return <DomainForm key={app.domain ?? ''} sandboxId={sandboxId} app={app} target={hostOf(app.url)} onDone={onDone} />
 }
 
-function DomainForm({ sandboxId, app, target, onDone }: { sandboxId: string; app: AppStatus; target: string; onDone: () => void }) {
+export function DomainForm({ sandboxId, app, target, onDone }: { sandboxId: string; app: AppStatus; target: string; onDone: () => void }) {
   const [host, setHost] = useState(app.domain ?? '')
   const [asking, setAsking] = useState(false)
   const save = useDeploymentAction(sandboxId)

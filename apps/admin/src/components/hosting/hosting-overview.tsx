@@ -49,12 +49,13 @@ function Resources({ data, actions }: { data: Overview; actions: HostingActions 
     return <EmptyHosting actions={actions} />
   }
 
-  const eligible = new Set(map.apps.filter((app) => !app.worker && app.release?.linkable &&
+  const eligible = new Set(map.apps.filter((app) => app.release?.linkable && data.appTools.get(app.id)?.appServices &&
+    (!app.worker || data.appTools.get(app.id)?.workers) &&
     data.targets.some((target) => target.id === app.id)).map((app) => app.id))
   const connect = access.deploy && data.catalog?.can_link && eligible.size
     ? (id: string, trigger: HTMLButtonElement) => setChoice({ id, trigger }) : undefined
   const selected = connect && map.databases.find((db) =>
-    db.id === choice?.id && !db.linked_apps.length && db.status === 'ready' && !db.purge_after)
+    db.id === choice?.id && data.scope.editDatabase(db.id) && !db.linked_apps.length && db.status === 'ready' && !db.purge_after)
   const cancel = () => {
     setChoice(undefined)
     choice?.trigger.focus()

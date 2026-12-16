@@ -20,7 +20,7 @@ function maskAssignment(match: string, prefix: string, value: string) {
 
 // Log history is already scrubbed by the recorder. Mask recognizable values
 // before clipping so a credential crossing the display limit cannot leak.
-export function excerpt(value: unknown) {
+export function excerpt(value: unknown, limit = 160) {
   if (typeof value !== 'string') return
   const text = value.split(/[\r\n\u2028\u2029]/, 1)[0].trim()
   if (!text || /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/.test(text)) return
@@ -31,7 +31,7 @@ export function excerpt(value: unknown) {
     .replace(assignment, maskAssignment)
     .replace(providerKey, '[redacted]')
     .replace(jwt, '[redacted]')
-    .slice(0, 160)
+    .slice(0, limit)
 }
 
 export function releaseSummary(app: AppStatus) {

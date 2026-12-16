@@ -18,7 +18,7 @@ function show(overrides: object, page = 0) {
   const onPage = vi.fn()
   const retryFailed = vi.fn()
   read.mockReturnValue({
-    access, map: empty, targets: [], problems: [], total: 0, running: 0,
+    access, appTools: new Map([[sandbox.id, { appServices: true }]]), scope: { editApp: () => true, editDatabase: () => true }, map: empty, targets: [], problems: [], total: 0, running: 0,
     instanceName: 'Inventory', retryFailed, ...overrides,
   })
   render(<HostingOverview page={page} onPage={onPage} />)
@@ -181,7 +181,7 @@ it('offers a link only to a managed app and returns focus when cancelled', () =>
   fireEvent.click(trigger)
   expect(screen.getByText('Which app should use ledger?')).toBeTruthy()
   const choice = screen.getByRole('link', { name: /Use ledger here/ })
-  expect(choice.getAttribute('href')).toBe('/deployments/sandboxes/$sandboxId/deployments/variables')
+  expect(choice.getAttribute('href')).toBe('/hosting/apps/$sandboxId')
   fireEvent.keyDown(choice, { key: 'Escape' })
   expect(document.activeElement).toBe(trigger)
   expect(screen.queryByText('Use ledger here')).toBeNull()
@@ -190,10 +190,11 @@ it('offers a link only to a managed app and returns focus when cancelled', () =>
 it.each([
   { access: { ...access, deploy: false } },
   { targets: [] },
+  { appTools: new Map([[sandbox.id, { appServices: false }]]) },
   { catalog: { can_link: false } },
   { map: { ...connectable.map, databases: [{ ...db, status: 'provisioning' }] } },
   { map: { ...connectable.map, apps: [{ ...live, release: { linkable: false } }] } },
-  { map: { ...connectable.map, apps: [{ ...live, worker: true }] } },
+  { scope: { editApp: () => true, editDatabase: () => false } },
 ])('does not offer a link when required access, a ready database or a managed target is missing (%#)', (overrides) => {
   show({ ...connectable, ...overrides })
   expect(screen.queryByRole('button', { name: 'Connect ledger' })).toBeNull()
@@ -241,7 +242,7 @@ it('opens the first live HTTP app internally and displays its repository and ref
   const worker = { ...app, worker: true, name: 'Worker', id: 'other' }
   show({ map: { ...empty, apps: [worker, app], cards: [app] } })
   expect(screen.getByText('team/site, stable')).toBeTruthy()
-  expect(screen.getByRole('link', { name: 'Open Web' }).getAttribute('href')).toBe('/deployments/sandboxes/$sandboxId/deployments')
+  expect(screen.getByRole('link', { name: 'Open Web' }).getAttribute('href')).toBe('/hosting/apps/$sandboxId')
 })
 
 it('moves through additional inventories independently', () => {

@@ -7,6 +7,8 @@ const sectionResources: Record<string, string> = {
   'deployments/memory': 'memory',
   'deployments/models': 'models',
   'deployments/sandboxes': 'sandboxes',
+  'hosting/apps': 'sandboxes',
+  'hosting/databases': 'sandboxes',
   'deployments/studio': 'workflows',
   // Redirects kept for old bookmarks take their destination's resource.
   'deployments/troopers': 'agents',

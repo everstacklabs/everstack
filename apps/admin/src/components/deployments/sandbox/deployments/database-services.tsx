@@ -15,10 +15,12 @@ import { useDatabaseChange, useDatabases } from './use-databases'
 const { Input } = ui
 const BUTTON = 'h-7 gap-1.5 px-2 text-xs'
 
-function DatabaseItem({ database, catalog, selected }: {
+export function DatabaseItem({ database, catalog, selected, renderLink, renderActions }: {
   database: AppDatabase
   catalog: DatabaseCatalog
   selected: boolean
+  renderLink?: (id: string) => React.ReactNode
+  renderActions?: (actions: React.ReactNode) => React.ReactNode
 }) {
   const [confirm, setConfirm] = useState<string>()
   const change = useDatabaseChange()
@@ -30,35 +32,42 @@ function DatabaseItem({ database, catalog, selected }: {
   }, [selected])
   const canRestore = purge && status !== 'purging' && Date.parse(purge) > Date.now() && catalog.can_provision
   const canDelete = !purge && !linked.length && catalog.can_delete
+  const actions = (
+    <>
+      {canRestore && (
+        <Button type="button" variant="outline" className={BUTTON} disabled={change.isPending}
+          onClick={() => change.mutate({ action: 'restore', id })}>
+          <RotateCcw aria-hidden className="size-3.5" />Restore<span className="sr-only"> {name}</span>
+        </Button>
+      )}
+      {canDelete && confirm === undefined && (
+        <button type="button" className={renderActions ? 'hosting-control' : SETTINGS_LINK} onClick={() => { change.reset(); setConfirm('') }}>
+          {renderActions ? 'Delete database' : <>Delete<span className="sr-only"> {name}</span></>}
+        </button>
+      )}
+    </>
+  )
   return (
     <div ref={row} id={`database-${id}`} aria-current={selected ? 'location' : undefined}
       className="border-t border-[var(--es-edge)] aria-[current=location]:bg-[var(--es-press)]">
-      <SettingsRow
-        label={<span className="flex flex-wrap items-center gap-x-3 gap-y-1"><strong className="font-medium">{name}</strong><DatabaseStatus status={status} /></span>}
-        detail={(
-          <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <Engine kind={kind} />
-            <span>{catalog.storage_gib} GiB</span>
-            <code>{databaseVariable(kind)}</code>
-          </span>
-        )}
-      >
-        {canRestore && (
-          <Button type="button" variant="outline" className={BUTTON} disabled={change.isPending}
-            onClick={() => change.mutate({ action: 'restore', id })}>
-            <RotateCcw aria-hidden className="size-3.5" />Restore<span className="sr-only"> {name}</span>
-          </Button>
-        )}
-        {canDelete && confirm === undefined && (
-          <button type="button" className={SETTINGS_LINK} onClick={() => { change.reset(); setConfirm('') }}>
-            Delete<span className="sr-only"> {name}</span>
-          </button>
-        )}
-      </SettingsRow>
+      {renderActions ? renderActions(canRestore || canDelete ? actions : null) : (
+        <SettingsRow
+          label={<span className="flex flex-wrap items-center gap-x-3 gap-y-1"><strong className="font-medium">{name}</strong><DatabaseStatus status={status} /></span>}
+          detail={(
+            <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <Engine kind={kind} />
+              <span>{catalog.storage_gib} GiB</span>
+              <code>{databaseVariable(kind)}</code>
+            </span>
+          )}
+        >
+          {actions}
+        </SettingsRow>
+      )}
       {linked.length > 0 && (
         <div className={cn('flex flex-wrap items-center gap-x-2 gap-y-1 pb-3 text-xs', META)}>
           <span>Linked to</span>
-          {linked.map((sandboxId) => catalog.can_link
+          {linked.map((sandboxId) => renderLink ? renderLink(sandboxId) : catalog.can_link
             ? <Link key={sandboxId} to="/deployments/sandboxes/$sandboxId/deployments/variables" params={{ sandboxId }} className={SETTINGS_LINK}>{sandboxId}</Link>
             : <span key={sandboxId}>{sandboxId}</span>)}
           {catalog.can_delete && <span className="basis-full">Detach all saved and live links before deleting this database.</span>}

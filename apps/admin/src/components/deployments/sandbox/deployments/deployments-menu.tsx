@@ -15,7 +15,6 @@ export function DeploymentsMenu({ sandboxId, onDomain, onVariables }: { sandboxI
   const { app } = useDeployments(sandboxId)
   const { can } = usePermissions()
   const [asking, setAsking] = useState(false)
-  const unpublish = useDeploymentAction(sandboxId)
   if (!app) return null
 
   const worker = isWorkerApp(app)
@@ -33,28 +32,37 @@ export function DeploymentsMenu({ sandboxId, onDomain, onVariables }: { sandboxI
   return (
     <>
       <OverflowMenu label="More deployment actions" actions={actions} />
-      <ConsoleConfirm
-        open={asking}
-        title={worker ? 'Deactivate this worker?' : 'Unpublish this application?'}
-        description={worker
-          ? 'The active worker release is retired and any pending deployment is cancelled. The sandbox stays running and running compute is still billed.'
-          : 'Its public address stops answering, the custom domain is disconnected and a deployment in progress is cancelled. The sandboxes and their processes keep running, and running compute is still billed.'}
-        confirmLabel={worker ? 'Deactivate worker' : 'Unpublish'}
-        pending={unpublish.isPending}
-        onCancel={() => setAsking(false)}
-        onConfirm={() =>
-          unpublish.mutate('unpublish', {
-            onSuccess: () => {
-              setAsking(false)
-              toast.success(worker ? 'Worker deactivated' : 'Application unpublished')
-            },
-            onError: (error) => {
-              setAsking(false)
-              toast.error(error.message)
-            },
-          })
-        }
-      />
+      <UnpublishConfirmation sandboxId={sandboxId} worker={worker} open={asking} onClose={() => setAsking(false)} />
     </>
+  )
+}
+
+export function UnpublishConfirmation({ sandboxId, worker, open, onClose }: {
+  sandboxId: string; worker: boolean; open: boolean; onClose: () => void
+}) {
+  const unpublish = useDeploymentAction(sandboxId)
+  return (
+    <ConsoleConfirm
+      open={open}
+      title={worker ? 'Deactivate this worker?' : 'Unpublish this application?'}
+      description={worker
+        ? 'The active worker release is retired and any pending deployment is cancelled. The sandbox stays running and running compute is still billed.'
+        : 'Its public address stops answering, the custom domain is disconnected and a deployment in progress is cancelled. The sandboxes and their processes keep running, and running compute is still billed.'}
+      confirmLabel={worker ? 'Deactivate worker' : 'Unpublish'}
+      pending={unpublish.isPending}
+      onCancel={onClose}
+      onConfirm={() =>
+        unpublish.mutate('unpublish', {
+          onSuccess: () => {
+            onClose()
+            toast.success(worker ? 'Worker deactivated' : 'Application unpublished')
+          },
+          onError: (error) => {
+            onClose()
+            toast.error(error.message)
+          },
+        })
+      }
+    />
   )
 }
