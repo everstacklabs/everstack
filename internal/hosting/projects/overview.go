@@ -13,6 +13,19 @@ import (
 // Environment uses one snapshot for the map, placement intervals and
 // aggregates. Internal map-only reads never acquire access to the panels.
 func (s *Store) Environment(ctx context.Context, tenant, project, environment string) (Environment, error) {
+	return s.environment(ctx, tenant, project, environment, "")
+}
+
+// EnvironmentWithBuckets is an opt-in read for the dashboard. The ordinary
+// Environment method retains its closed set of kinds for existing clients.
+func (s *Store) EnvironmentWithBuckets(ctx context.Context, tenant, project, environment, cell string) (Environment, error) {
+	if err := s.checkBucketView(ctx, tenant, cell); err != nil {
+		return Environment{}, err
+	}
+	return s.environment(ctx, tenant, project, environment, cell)
+}
+
+func (s *Store) environment(ctx context.Context, tenant, project, environment, cell string) (Environment, error) {
 	if s.For(tenant) == nil {
 		return Environment{}, ErrNotFound
 	}
@@ -26,7 +39,7 @@ func (s *Store) Environment(ctx context.Context, tenant, project, environment st
 		ok = false
 	}
 	if !ok || !d.Perms.Has("sandboxes.read") {
-		return s.environmentMap(ctx, s.DB, tenant, project, environment)
+		return s.environmentMap(ctx, s.DB, tenant, project, environment, "")
 	}
 	keep := !retention.Enabled(contextkeys.WithTenantID(ctx, tenant))
 	tx, err := s.DB.BeginTxx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
@@ -35,9 +48,15 @@ func (s *Store) Environment(ctx context.Context, tenant, project, environment st
 	}
 	defer tx.Rollback()
 	now := time.Now().UTC()
-	env, err := s.environmentMap(ctx, tx, tenant, project, environment)
+	env, err := s.environmentMap(ctx, tx, tenant, project, environment, cell)
 	if err != nil {
 		return Environment{}, err
+	}
+
+	if cell != "" {
+		if err := loadBucketUsage(ctx, tx, tenant, cell, &env); err != nil {
+			return Environment{}, err
+		}
 	}
 
 	// A missing or slow observation store must not take the map down.
@@ -45,7 +64,7 @@ func (s *Store) Environment(ctx context.Context, tenant, project, environment st
 	defer cancel()
 	var activity []activityRow
 	if keep {
-		activity = recentActivity(panels, tx, tenant, &env, d.Perms.Has("sandboxes.write"))
+		activity = recentActivity(panels, tx, tenant, &env, d.Perms.Has("sandboxes.write"), cell != "")
 		if s.PushEnabled != nil && s.PushEnabled(tenant) {
 			activity = withPushActivity(panels, tx, tenant, &env, activity)
 		}

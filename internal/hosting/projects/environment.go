@@ -28,15 +28,19 @@ type Environment struct {
 }
 
 type Component struct {
-	ID             string `json:"id"`
-	Slug           string `json:"slug"`
-	Name           string `json:"name"`
-	Kind           string `json:"kind"`
-	Placement      string `json:"placement"`
-	SandboxID      string `json:"sandbox_id,omitempty" db:"sandbox_id"`
-	ServiceID      string `json:"service_id,omitempty" db:"service_id"`
-	DatabaseStatus string `json:"database_status,omitempty" db:"database_status"`
-	App            *App   `json:"app,omitempty" db:"-"`
+	ID             string       `json:"id"`
+	Slug           string       `json:"slug"`
+	Name           string       `json:"name"`
+	Kind           string       `json:"kind"`
+	Placement      string       `json:"placement"`
+	BucketID       string       `json:"bucket_id,omitempty" db:"bucket_id"`
+	PlacementID    string       `json:"placement_id,omitempty" db:"placement_id"`
+	State          string       `json:"state,omitempty" db:"-"`
+	Usage          *BucketUsage `json:"usage,omitempty" db:"-"`
+	SandboxID      string       `json:"sandbox_id,omitempty" db:"sandbox_id"`
+	ServiceID      string       `json:"service_id,omitempty" db:"service_id"`
+	DatabaseStatus string       `json:"database_status,omitempty" db:"database_status"`
+	App            *App         `json:"app,omitempty" db:"-"`
 }
 
 type App struct {
@@ -62,7 +66,12 @@ type Link struct {
 const componentLimit = 200
 
 //go:embed environment.sql
-var environmentSQL string
+var environmentTemplate string
+
+var (
+	environmentSQL       = strings.Replace(environmentTemplate, "{{definitions}}", legacyDefinitions, 1)
+	bucketEnvironmentSQL = strings.Replace(environmentTemplate, "{{definitions}}", visibleDefinitions, 1)
+)
 
 type environmentRow struct {
 	Project         `json:"-"`
@@ -105,9 +114,15 @@ func publicURL(config previewurl.Config, label string) string {
 
 // Limit components before expanding saved and serving references so no
 // component is split at the cap.
-func (s *Store) environmentMap(ctx context.Context, db sqlx.QueryerContext, tenant, project, environment string) (Environment, error) {
+func (s *Store) environmentMap(ctx context.Context, db sqlx.QueryerContext, tenant, project, environment, cell string) (Environment, error) {
 	out := Environment{Slug: environment, Kind: "production", Components: []Component{}, Links: []Link{}}
-	rows, err := db.QueryxContext(ctx, environmentSQL, tenant, project, environment, componentLimit+1)
+	query := environmentSQL
+	args := []any{tenant, project, environment, componentLimit + 1}
+	if cell != "" {
+		query = bucketEnvironmentSQL
+		args = append(args, cell)
+	}
+	rows, err := db.QueryxContext(ctx, query, args...)
 	if err != nil {
 		return Environment{}, err
 	}
