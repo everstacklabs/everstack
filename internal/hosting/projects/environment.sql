@@ -35,6 +35,7 @@ LEFT JOIN sandbox_instances s ON s.id=h.sandbox_id AND s.workspace_incarnation=h
     AND s.destroyed_at IS NULL AND s.desired_state<>'terminated'
     AND s.lifecycle_state NOT IN ('terminated','terminating')
 LEFT JOIN sandbox_app_services d ON d.tenant_id=$1 AND d.id=h.service_id AND d.kind=c.kind
+-- Publication determines which release serves, never whether the app exists.
 LEFT JOIN sandbox_apps a ON a.tenant_id=$1 AND a.sandbox_id=s.id AND a.incarnation=s.workspace_incarnation
 LEFT JOIN sandbox_app_releases live ON live.app_label=a.label AND live.id=COALESCE(a.active_release,a.port_release)
     AND live.state='live' AND a.published AND s.desired_state='running'

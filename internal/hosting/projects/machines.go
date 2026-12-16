@@ -10,8 +10,8 @@ import (
 
 // Start at the addressed machines. The active pool is indexed by sandbox ID,
 // but during a build only the pending release spec contains the new pool.
-// Include idle replicas and stopped origins: otherwise stop followed by
-// recreate could shed protection before the incarnation changes.
+// A placed app remains protected after unpublish or a failed first
+// release. The release identifies its current peers, never the origin.
 const machineOriginsSQL = `), requested AS MATERIALIZED (
  SELECT s.id,s.workspace_incarnation AS incarnation
  FROM targets t JOIN sandbox_instances s ON s.id=t.id
@@ -52,7 +52,6 @@ const machineSQL = machineOriginsSQL + `, members AS MATERIALIZED (
      WHERE t.release_id=a.active_release
    UNION ALL SELECT m->>'ID',m->>'Incarnation' FROM jsonb_array_elements(r.spec->'Machines') m
  ) pool
- WHERE a.published OR r.id IS NOT NULL
 )
 SELECT EXISTS (
  SELECT 1 FROM members pool
