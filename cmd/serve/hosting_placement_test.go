@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/everstacklabs/everstack/internal/lib/pgscratch"
+	"github.com/everstacklabs/everstack/internal/sandbox/volstore"
 	"github.com/stretchr/testify/require"
 )
 
@@ -104,6 +105,12 @@ func TestPlacementRequiresExclusiveVolume(t *testing.T) {
 		t.Helper()
 		return h.call(t, owner, "POST", path, `{"sandbox_id":"one-main","name":"Web","slug":"web","revision":1}`, want)
 	}
+	require.Contains(t, place(409), "alias-one-spare")
+	// Guest JSON decoding accepts field names independent of case.
+	_, err = db.Exec(`UPDATE sandbox_instances SET config=jsonb_build_object('env_vars',jsonb_build_object(
+ 'SANDBOX_MOUNTS_JSON', jsonb_build_array(jsonb_build_object('Type','r2','Bucket',$1::text,'SubPath','volumes/shared/data'))::text))
+ WHERE id='one-spare'`, volstore.BucketName("one"))
+	require.NoError(t, err)
 	require.Contains(t, place(409), "alias-one-spare")
 	pgscratch.MustExec(t, db, `UPDATE sandbox_instances SET config='{}' WHERE id='one-spare';
  INSERT INTO sandbox_volume_mounts(tenant_id,volume_id,sandbox_id,mount_path) VALUES ('one','shared','one-spare','/data')`)

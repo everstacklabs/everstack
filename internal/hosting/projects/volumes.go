@@ -25,7 +25,16 @@ const volumeMounts = `WITH live AS MATERIALIZED (
   AND s.destroyed_at IS NULL AND s.lifecycle_state<>'terminated'
 ), stored AS (
  SELECT s.id,lower(m->>'type') AS kind,m->>'bucket' AS bucket,trim(both '/' FROM COALESCE(m->>'subpath','')) AS prefix
- FROM live s CROSS JOIN LATERAL jsonb_array_elements(s.mounts) m
+ FROM live s CROSS JOIN LATERAL jsonb_array_elements(s.mounts) raw(item)
+ CROSS JOIN LATERAL (
+   -- Go decodes mount keys case-insensitively. JSONB loses the order of
+   -- duplicate spellings, so treat ambiguous mounts as a whole bucket.
+   SELECT CASE WHEN count(*)<>count(DISTINCT lower(key))
+    THEN jsonb_build_object('type','r2','bucket',$2::text)
+    ELSE jsonb_object_agg(lower(key),value) END AS m
+   FROM jsonb_each(CASE WHEN jsonb_typeof(item)='object' THEN item ELSE '{}'::jsonb END)
+   WHERE lower(key) IN ('type','bucket','subpath')
+ ) normalized
 ), mounts(sandbox_id,volume_id) AS (
  SELECT s.id,m.volume_id FROM live s JOIN sandbox_volume_mounts m ON m.sandbox_id=s.id AND m.tenant_id=$1
  UNION ALL SELECT id,bucket FROM stored WHERE kind='everstack-volume' AND bucket<>''
