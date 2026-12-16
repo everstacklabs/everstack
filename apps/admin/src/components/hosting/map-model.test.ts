@@ -52,7 +52,9 @@ describe('hosting map', () => {
     expect(card({ preview: { ...current.preview, ready: false } }).preview).toBeUndefined()
     expect(card({ published: false }).preview).toBeUndefined()
     expect(card({ healthy: false }).preview).toBeUndefined()
-    expect(card({ worker: true })).toMatchObject({ worker: true, preview: undefined, host: undefined })
+    // Even a worker without a machine label must ignore a stale preview.
+    expect(card({ worker: true }).preview).toBeUndefined()
+    expect(card({ worker: true })).toEqual(card({ worker: true, preview: undefined }))
     expect(card({}, 'running', { kind: 'worker' }).preview).toBeUndefined()
     expect(card({}, 'stopped').preview).toBeUndefined()
   })

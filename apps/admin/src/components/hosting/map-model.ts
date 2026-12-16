@@ -16,7 +16,6 @@ export function appSnapshot(app: AppStatus) {
   // Keep launch commands, variables and raw failure details out of the map cache.
   return {
     published: app.published === true,
-    worker: app.worker === true,
     preview: app.published === true && app.healthy === true && !app.worker && app.status === 'live' &&
       typeof active === 'string' && active && preview?.release_id === active
       ? { releaseId: active, ready: preview.ready === true, icon: preview.icon === true }
@@ -79,9 +78,9 @@ export function buildMap(
   for (const read of reads) {
     const { sandbox, app } = read
     const { id, labels } = sandbox
-    // The deployment also identifies managed workers, including machines
-    // that have no label. An absent URL alone does not imply a worker.
-    const worker = app?.worker === true || labels?.kind === 'worker'
+    // Workers are explicitly labelled sandboxes. No deployment is also
+    // a normal sandbox, and an absent URL alone does not imply a worker.
+    const worker = labels?.kind === 'worker'
     if (read.pending || read.failed || (!worker && !app)) {
       sandboxes.push(read)
       if (read.pending || read.failed) cards.push(read)
