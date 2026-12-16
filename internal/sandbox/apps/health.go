@@ -47,9 +47,10 @@ func (s *Service) nextProbe(ctx context.Context) (func(), error) {
  JOIN sandbox_instances origin ON origin.id=a.sandbox_id AND origin.workspace_incarnation=a.incarnation AND origin.desired_state='running'
  WHERE a.tenant_id=`+owner+` AND `+live+` AND `+eligibleTarget+` AND t.wanted AND t.ready_until IS NOT NULL
  AND ($1::text='' OR a.tenant_id=$1) AND t.ready_until<now()+interval '45 seconds' AND t.next_probe<=now()
+ AND (a.label NOT LIKE 'worker-%' OR a.tenant_id=ANY($2::text[]))
  ORDER BY t.next_probe LIMIT 1 FOR UPDATE OF t SKIP LOCKED)
  UPDATE sandbox_app_targets t SET next_probe=now()+interval '10 seconds'
- FROM due WHERE t.sandbox_id=due.sandbox_id RETURNING t.sandbox_id,t.release_id,t.run_id,due.tenant_id,due.label,due.port,due.health_path`, s.CanaryTenant).Scan(&id, &key, &run, &tenant, &label, &d.Port, &d.HealthPath)
+ FROM due WHERE t.sandbox_id=due.sandbox_id RETURNING t.sandbox_id,t.release_id,t.run_id,due.tenant_id,due.label,due.port,due.health_path`, s.CanaryTenant, s.hostingInstances()).Scan(&id, &key, &run, &tenant, &label, &d.Port, &d.HealthPath)
 	if err != nil {
 		return nil, err
 	}

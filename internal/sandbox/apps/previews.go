@@ -52,7 +52,7 @@ const previewRead = previewTargets + ` WHERE ` + previewEligible + `
  AND a.tenant_id=$1 AND a.sandbox_id=$2 AND r.id=$3`
 
 func (s *Service) canReadPreview(ctx context.Context, tenant string) bool {
-	return s != nil && s.Previews != nil && s.Dialer != nil && s.Domain.TLSEnabled && tenant != "" &&
+	return s != nil && s.Previews != nil && s.Dialer != nil && s.Domain.TLSEnabled && s.Projects.EnabledFor(tenant) &&
 		(s.CanaryTenant == "" || s.CanaryTenant == tenant) && releaseLogsAllowed(ctx, tenant)
 }
 
@@ -94,7 +94,7 @@ func (s *Service) PreviewImage(ctx context.Context, tenant, id, release string, 
 
 func (s *Service) claimPreview(ctx context.Context) (previewJob, error) {
 	var j previewJob
-	if s.Previews == nil || s.Dialer == nil || !s.Domain.TLSEnabled {
+	if s.Previews == nil || s.Dialer == nil || !s.Domain.TLSEnabled || s.Projects == nil || len(s.Projects.Instances) == 0 {
 		return j, sql.ErrNoRows
 	}
 	tx, err := s.DB.BeginTxx(ctx, nil)
@@ -123,12 +123,12 @@ func (s *Service) claimPreview(ctx context.Context) (previewJob, error) {
 	// latest claim, failed or not, before comparing job ages.
 	err = tx.QueryRowContext(ctx, `SELECT a.tenant_id,a.sandbox_id,a.incarnation,r.id,a.label,
  s.id,s.workspace_run_id,a.port,a.health_path`+previewTargets+`
- WHERE `+previewEligible+` AND ($1::text='' OR a.tenant_id=$1)
+ WHERE `+previewEligible+` AND ($1::text='' OR a.tenant_id=$1) AND a.tenant_id=ANY($2::text[])
  AND p.screenshot IS NULL AND (p.attempts IS NULL OR (p.attempts<3 AND p.retry_at<=now()))
  AND NOT EXISTS (SELECT 1 FROM sandbox_app_preview_leases b WHERE b.tenant_id=a.tenant_id)
  ORDER BY (SELECT claimed_at FROM sandbox_app_preview_turns h WHERE h.tenant_id=a.tenant_id) NULLS FIRST,
           COALESCE(p.retry_at,r.live_at),r.id,t.position LIMIT 1
- FOR SHARE OF a,origin,r SKIP LOCKED`, s.CanaryTenant).Scan(&j.tenant, &j.machine, &j.incarnation, &j.release,
+ FOR SHARE OF a,origin,r SKIP LOCKED`, s.CanaryTenant, s.hostingInstances()).Scan(&j.tenant, &j.machine, &j.incarnation, &j.release,
 		&j.label, &j.target, &j.run, &j.port, &j.healthPath)
 	if err != nil {
 		return j, err
@@ -162,6 +162,9 @@ func (s *Service) claimPreview(ctx context.Context) (previewJob, error) {
 // A reused machine id, a changed run or a replacement must never receive a
 // request for its predecessor. No DNS resolution or host-port fallback.
 func (s *Service) dialPreview(ctx context.Context, j previewJob) (net.Conn, error) {
+	if !s.Projects.EnabledFor(j.tenant) {
+		return nil, ErrChanged
+	}
 	conn, err := s.Dialer.DialPort(ctx, j.target, j.port)
 	if err != nil {
 		return nil, err
@@ -179,6 +182,9 @@ func (s *Service) dialPreview(ctx context.Context, j previewJob) (net.Conn, erro
 }
 
 func (s *Service) finishPreview(ctx context.Context, j previewJob, screenshot, icon []byte) error {
+	if !s.Projects.EnabledFor(j.tenant) {
+		return ErrChanged
+	}
 	if len(screenshot) > 0 && !releaseLogsAllowed(ctx, j.tenant) {
 		screenshot, icon = nil, nil
 	}
@@ -221,6 +227,9 @@ func (s *Service) finishPreview(ctx context.Context, j previewJob, screenshot, i
 }
 
 func (s *Service) capturePreview(ctx context.Context, j previewJob) ([]byte, []byte, error) {
+	if !s.Projects.EnabledFor(j.tenant) || !LabelPattern.MatchString(j.label) || !releaseLogsAllowed(ctx, j.tenant) || s.Runtime.RequireSandboxBilling(j.tenant) != nil {
+		return nil, nil, ErrUnavailable
+	}
 	origin := previewurl.SubdomainURL(s.Domain, j.label)
 	return s.Previews.CapturePreview(ctx, origin, j.healthPath, func(ctx context.Context) (net.Conn, error) {
 		return s.dialPreview(ctx, j)

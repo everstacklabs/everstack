@@ -17,6 +17,9 @@ import (
 
 func logError(op string, err error) { slog.Warn("sandbox apps", "operation", op, "error", err) }
 func (s *Service) process(parent context.Context, j job) {
+	if j.Config.Worker && !s.Projects.EnabledFor(j.Tenant) {
+		return
+	}
 	ctx, cancel := context.WithTimeout(parent, 6*time.Minute)
 	defer cancel()
 	detail := ""

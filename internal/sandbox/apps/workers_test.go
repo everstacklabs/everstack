@@ -354,6 +354,11 @@ func TestPGWorkerLinkedRedeployAndRollback(t *testing.T) {
 	require.Equal(t, ReleaseLive, first.State, first.History[0].Detail)
 	require.Equal(t, "github", first.History[0].Kind)
 	require.Equal(t, sha, first.History[0].CommitSHA)
+	var grants []linkGrant
+	require.NoError(t, s.DB.SelectContext(ctx, &grants, supervisedLinks, "t", false, maxLinks, nil))
+	require.Empty(t, grants)
+	require.NoError(t, s.DB.SelectContext(ctx, &grants, supervisedLinks, "t", false, maxLinks, s.hostingInstances()))
+	require.Len(t, grants, 1)
 	pgStream := openDatabase(t, vm.link("main", first.Active), appservices.Postgres)
 	redisStream := openDatabase(t, vm.link("main", first.Active), appservices.Redis)
 	vars, err := s.Variables(ctx, "t", "main")

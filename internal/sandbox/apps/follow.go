@@ -337,7 +337,8 @@ func (s *Service) followTargets(ctx context.Context, after string) ([]followTarg
  JOIN sandbox_instances s ON s.id=t.sandbox_id AND s.workspace_incarnation=t.incarnation AND s.workspace_run_id=t.run_id
  WHERE a.tenant_id=`+owner+` AND `+live+` AND `+eligibleTarget+` AND t.wanted AND t.run_id<>''
  AND ($1::text='' OR a.tenant_id=$1) AND t.sandbox_id>$2
- ORDER BY t.sandbox_id LIMIT $3`, s.CanaryTenant, after, journalPageSize)
+ AND (a.label NOT LIKE 'worker-%' OR a.tenant_id=ANY($4::text[]))
+ ORDER BY t.sandbox_id LIMIT $3`, s.CanaryTenant, after, journalPageSize, s.hostingInstances())
 	return targets, err
 }
 

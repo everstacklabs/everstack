@@ -391,9 +391,9 @@ func TestPGServiceLinksIsolateManagedInstances(t *testing.T) {
 	var grants []linkGrant
 	require.NoError(t, s.DB.SelectContext(ctx, &grants, authorizedLinks, ""))
 	require.Empty(t, grants)
-	require.NoError(t, s.DB.SelectContext(ctx, &grants, supervisedLinks, "", false, maxLinks))
+	require.NoError(t, s.DB.SelectContext(ctx, &grants, supervisedLinks, "", false, maxLinks, s.hostingInstances()))
 	require.Empty(t, grants, "an empty canary is not a wildcard")
-	require.NoError(t, s.DB.SelectContext(ctx, &grants, supervisedLinks, "x", false, maxLinks))
+	require.NoError(t, s.DB.SelectContext(ctx, &grants, supervisedLinks, "x", false, maxLinks, s.hostingInstances()))
 	require.Len(t, grants, 1)
 	require.Equal(t, "x", grants[0].Tenant)
 	require.Equal(t, "t", grants[0].BackendTenant)

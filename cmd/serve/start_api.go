@@ -1916,7 +1916,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			Namespace: getEnvOrDefault("EVS_BROWSER_POOL_NAMESPACE", ""),
 			Image:     getEnvOrDefault("EVS_BROWSER_POOL_IMAGE", ""),
 		}
-		if enabled, _ := envBoolValue("EVS_SANDBOX_APP_PREVIEWS_ENABLED"); enabled {
+		if enabled, _ := envBoolValue("EVS_SANDBOX_APP_PREVIEWS_ENABLED"); projectsEnabled && enabled {
 			poolCfg.PreviewNamespace = os.Getenv("EVS_SANDBOX_APP_PREVIEW_NAMESPACE")
 			poolCfg.PreviewSeccompProfile = os.Getenv("EVS_SANDBOX_APP_PREVIEW_SECCOMP_PROFILE")
 		}

@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
+	"github.com/lib/pq"
 
 	"github.com/everstacklabs/everstack/internal/github"
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
@@ -138,6 +139,15 @@ func (s *Service) AcceptsWorkers(tenant string) bool {
 	return s.WorkersEnabled() && s.Workers && s.Projects.EnabledFor(tenant)
 }
 
+// Background controllers select across tenants. Apply the same instance
+// list in the claim, before a hidden job can take a slot or a lease.
+func (s *Service) hostingInstances() pq.StringArray {
+	if s.Projects == nil {
+		return nil
+	}
+	return s.Projects.Instances.IDs()
+}
+
 // Ingress and offline previews must agree about which guest is allowed
 // to serve a public address, including healthy replicas and running ports.
 const publicTargets = `
@@ -214,6 +224,9 @@ func (s *Service) deploymentStatus(ctx context.Context, tenant, id string) (Depl
 	}
 	d.Worker = strings.HasPrefix(d.Label, workerPrefix)
 	if d.Worker {
+		if !s.Projects.EnabledFor(tenant) {
+			return Deployment{}, sql.ErrNoRows
+		}
 		d.Port, d.HealthPath, d.Domain, d.Verified = 0, "", "", false
 		d.Published = d.Published && d.Active != "" && d.PortRelease == ""
 	} else {

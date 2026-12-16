@@ -67,6 +67,12 @@ func TestHostingPreviewReads(t *testing.T) {
  VALUES ('one','one-main','inc-one-main',$1,1,now(),$2,$3)`, release, shot.Bytes(), icon.Bytes())
 	require.NoError(t, err)
 	require.Equal(t, &apps.Preview{ReleaseID: release, Ready: true, Icon: true}, info())
+	delete(h.store.Instances, "one")
+	require.Nil(t, info())
+	for _, part := range []string{"/preview", "/icon"} {
+		require.Equal(t, http.StatusNotFound, get(viewer, base+part).Code)
+	}
+	h.store.Instances["one"] = struct{}{}
 	denied := entryaccess.WithDecision(viewer, entryaccess.Decision{
 		UserID: "user", InstanceID: "one", OrgID: "org", Role: "viewer", Mode: entryaccess.Enforce,
 		Known: true, Allowed: true, Perms: access.Set{"sandboxes.view": {}},

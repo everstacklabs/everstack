@@ -276,12 +276,13 @@ func (s *Service) claim(ctx context.Context, busyTenants ...string) (job, error)
  SELECT a.label FROM sandbox_apps a JOIN sandbox_instances s ON `+sameApp+`
  WHERE (a.pending_release IS NOT NULL OR a.active_release IS NOT NULL)
  AND ($2::text='' OR a.tenant_id=$2) AND a.tenant_id <> ALL(COALESCE($3::text[], '{}'))
+ AND (a.label NOT LIKE 'worker-%' OR a.tenant_id=ANY($4::text[]))
  AND a.next_check<=now() AND (a.lease_until IS NULL OR a.lease_until<now()) AND s.desired_state='running'
  AND COALESCE(s.config->>'network_mode','') IN ('','allow','whitelist')
  ORDER BY a.next_check LIMIT 1 FOR UPDATE OF a SKIP LOCKED)
  UPDATE sandbox_apps a SET lease=$1,lease_until=now()+interval '7 minutes'
  FROM candidate c,sandbox_app_releases r WHERE a.label=c.label AND r.id=COALESCE(a.pending_release,a.active_release)
- RETURNING a.label,a.tenant_id,a.sandbox_id,r.id,r.spec,r.commit_sha,a.pending_release IS NOT NULL`, j.Lease, s.CanaryTenant, pq.Array(busyTenants)).Scan(&j.Label, &j.Tenant, &j.ID, &j.Key, &raw, &j.Commit, &j.Pending)
+ RETURNING a.label,a.tenant_id,a.sandbox_id,r.id,r.spec,r.commit_sha,a.pending_release IS NOT NULL`, j.Lease, s.CanaryTenant, pq.Array(busyTenants), s.hostingInstances()).Scan(&j.Label, &j.Tenant, &j.ID, &j.Key, &raw, &j.Commit, &j.Pending)
 	if err == nil {
 		err = json.Unmarshal(raw, &j.Config)
 	}
@@ -391,7 +392,7 @@ const (
 )
 
 func (s *Service) Run(ctx context.Context) {
-	if s.Previews != nil {
+	if s.Previews != nil && s.Projects != nil && len(s.Projects.Instances) > 0 {
 		for range 2 {
 			go s.runPreviews(ctx)
 		}

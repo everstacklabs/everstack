@@ -134,6 +134,7 @@ func (sup *linkSupervisor) checkAccess(parent context.Context, tenants map[strin
 // Only the elected supervisor can enumerate multiple instances. Requiring
 // the explicit flag keeps an empty canary from selecting every grant.
 const supervisedLinks = eligibleLinks + ` AND (g.tenant_id=$1 OR ($2 AND $1::text=''))
+ AND (a.label NOT LIKE 'worker-%' OR a.tenant_id=ANY($4::text[]))
  ORDER BY row_number() OVER (PARTITION BY g.tenant_id ORDER BY
  (a.active_release=g.release_id) DESC NULLS LAST,g.release_id,g.sandbox_id),g.tenant_id LIMIT $3`
 
@@ -143,7 +144,7 @@ func (sup *linkSupervisor) refresh(parent context.Context, lead *sqlx.Conn) bool
 	var grants []linkGrant
 	m := sup.s.Databases
 	// Fetch membership from the same physical connection holding the lock.
-	if err := lead.SelectContext(ctx, &grants, supervisedLinks, m.Tenant, m.AllInstances, maxLinks); err != nil || ctx.Err() != nil {
+	if err := lead.SelectContext(ctx, &grants, supervisedLinks, m.Tenant, m.AllInstances, maxLinks, sup.s.hostingInstances()); err != nil || ctx.Err() != nil {
 		return false
 	}
 	wanted := make(map[linkGrant]bool, len(grants))
