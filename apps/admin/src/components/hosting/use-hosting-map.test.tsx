@@ -65,6 +65,7 @@ function serve(
   http.mockImplementation(async (url, options) => {
     const origin = context.base
     if (beforeRead) await beforeRead(url)
+    if (url.endsWith('/hosting/capabilities')) return Response.json({ enabled: false })
     if (url === '/api/access/me') return Response.json({ enforced: false, permissions: [] })
     if (url.endsWith('/ListSandboxInstances')) {
       const { offset, limit } = JSON.parse(String(options.body))
@@ -159,6 +160,7 @@ it('only offers running, deployable sandboxes with a successful status check', a
       ],
       total: 5,
     })
+    if (url.endsWith('/hosting/capabilities')) return Response.json({ enabled: false })
     if (url.includes('capabilities=1')) return Response.json({ enabled: url.includes('/instances/') })
     if (url.includes('/failed/')) return Response.json({}, { status: 503 })
     return Response.json({ published: false, pending_release: url.includes('/busy/') ? 'pending' : undefined })

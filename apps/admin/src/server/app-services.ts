@@ -18,6 +18,7 @@ export type DatabaseCatalog = {
   can_provision: boolean
   can_delete: boolean
   can_link: boolean
+  can_connect?: boolean
   pool_status?: 'full' | 'unavailable'
 }
 export type DatabaseChange =
@@ -63,6 +64,7 @@ export async function listDatabases(signal: AbortSignal): Promise<DatabaseCatalo
     can_provision: data.can_provision === true,
     can_delete: data.can_delete === true,
     can_link: data.can_link === true,
+    can_connect: data.can_connect === true,
     ...(data.pool_status === 'full' || data.pool_status === 'unavailable' ? { pool_status: data.pool_status } : {}),
   }
 }
@@ -94,4 +96,43 @@ export async function detachDatabase(id: string, version: string, name: string):
   })
   if (response.status === 409) throw new Error('The deployment or its variables changed. Reload and try again.')
   if (!response.ok) throw new Error('Couldn’t detach this database. Try again.')
+}
+
+export type DatabaseInspection =
+  | { action: 'tables' }
+  | { action: 'rows'; schema: string; table: string }
+  | { action: 'keys'; cursor?: string }
+  | { action: 'value'; key: string }
+
+export type DatabaseSample = {
+  columns: string[]
+  rows: (string | null)[][]
+  next_cursor?: string
+  truncated: boolean
+}
+
+// Inspection results may contain customer data. Keep both the selection
+// and the response in the mounted inspector, never in React Query or URLs.
+export async function inspectDatabase(id: string, selection: DatabaseInspection, signal: AbortSignal): Promise<DatabaseSample> {
+  const response = await fetch(base() + '/' + encodeURIComponent(id) + '/inspect', {
+    ...request, method: 'POST', redirect: 'error', signal,
+    headers: { ...activeOrgHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify(selection),
+  })
+  const result = response.ok ? await response.json().catch(() => null) : null
+  if (!Array.isArray(result?.columns) || result.columns.some((col: unknown) => typeof col !== 'string') ||
+      !Array.isArray(result.rows) || result.rows.some((row: unknown) => !Array.isArray(row) ||
+        row.length !== result.columns.length || row.some((cell) => cell !== null && typeof cell !== 'string')) ||
+      (result.next_cursor !== undefined && typeof result.next_cursor !== 'string')) throw invalid()
+  const { columns, rows, next_cursor } = result
+  if ((selection.action === 'keys' || selection.action === 'tables') &&
+      (columns.length !== 2 || rows.some((row: (string | null)[]) => !row[0] || !row[1]))) throw invalid()
+  return { columns, rows, next_cursor, truncated: result.truncated === true }
+}
+
+export async function probeDatabase(id: string, signal: AbortSignal): Promise<void> {
+  const response = await fetch(base() + '/' + encodeURIComponent(id) + '/probe', {
+    ...request, method: 'POST', headers: activeOrgHeaders(), redirect: 'error', signal,
+  })
+  if (!response.ok || (await response.json().catch(() => null))?.ok !== true) throw invalid()
 }

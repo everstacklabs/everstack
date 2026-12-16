@@ -1,3 +1,7 @@
+import { useQuery } from '@tanstack/react-query'
+import { getActiveOrgId } from '@/lib/active-org'
+import { getApiBaseUrl } from '@/lib/api-url'
+import { allows, hostingPolicy } from '@/server/hosting-policy'
 import { useDatabasesEnabled } from '@/components/deployments/sandbox/deployments/use-databases'
 import { useMyAccess, type MyAccess } from '@/hooks/auth/use-my-access'
 import { usePermissions, type OrgPermissions } from '@/hooks/auth/use-permissions'
@@ -17,6 +21,7 @@ export function hostingAccess(access: MyAccess | undefined, can: OrgPermissions[
     issues: readable && allowed('issues.view') && allowed('issues.read'),
     workspace: readable && allowed('members.read'),
     create: write && can('resource:create'),
+    remove: sandboxes && allowed('sandboxes.delete') && can('resource:delete'),
     deploy: write && can('resource:edit'),
     publish: sites && allowed('sites.write') && can('resource:edit'),
   }
@@ -28,8 +33,20 @@ export function useHostingAccess() {
   const access = hostingAccess(query.isSuccess ? query.data : undefined, permissions.can)
   const databases = useDatabasesEnabled(access.sandboxes)
   const sites = useHostingCapabilities(access.sites)
+  const policy = useQuery({
+    queryKey: ['hosting-policy', getApiBaseUrl(), getActiveOrgId()],
+    queryFn: ({ signal }) => hostingPolicy(signal),
+    enabled: access.deploy,
+    retry: false,
+    gcTime: 0,
+    refetchInterval: 30_000,
+  })
+  const grants = access.deploy && policy.isSuccess ? policy.data : undefined
   return {
-    query, access, databases, sites,
+    query, access, databases, sites, policy,
+    editApp: (id: string) => allows(grants, 'machine', id),
+    editDatabase: (id: string) => allows(grants, 'database', id),
+    remove: access.remove && grants?.remove === true,
     showDatabases: access.sandboxes && databases.isSuccess && databases.data,
     showSites: access.sites && sites.isSuccess && sites.data.hostingEnabled,
   }
