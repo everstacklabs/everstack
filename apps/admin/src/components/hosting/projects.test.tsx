@@ -211,6 +211,21 @@ it('creates once with an editable selection and resumes a partial result at the 
   ])
 })
 
+it('opens the resource picker at Add and allows Escape without placing anything', async () => {
+  const { bodies } = setup(<ProductionPage slug={project.slug} />)
+  const add = await screen.findByRole('button', { name: 'Add' })
+  fireEvent.keyDown(add, { key: 'Enter' })
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Worker' }))
+  const picker = await screen.findByRole('dialog', { name: 'Worker' })
+  expect(picker.getAttribute('data-slot')).toBe('popover-content')
+  expect(picker.hasAttribute('data-ph-block')).toBe(true)
+  const select = await within(picker).findByRole('combobox')
+  expect((select as HTMLSelectElement).value).toBe('jobs')
+  fireEvent.keyDown(select, { key: 'Escape' })
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(bodies).toEqual([])
+})
+
 it('keeps the reviewed machine when a background refresh changes the available list', async () => {
   const { client, bodies } = setup(<PlaceResources environment={production} kind="app" onClose={() => {}} />, {
     responses: [placed(2)],

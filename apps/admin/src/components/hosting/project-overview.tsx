@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { Ellipsis, FolderMinus, Pencil, Plus, Trash2, TriangleAlert } from 'lucide-react'
@@ -24,9 +24,10 @@ import { ResourceMark } from './resource-cards'
 import { ResourceLink } from './resource-link'
 import { productionQuery, useMachineMarks, useProjectCapabilities, useUnplaced } from './use-projects'
 
-const { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger, DropdownMenuItem } = ui
+const { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger, DropdownMenuItem, Popover, PopoverAnchor } = ui
+type Addition = { kind: Resource['kind']; mark: ReactNode }
 
-function AddOptions({ select }: { select: (kind: Resource['kind']) => void }) {
+function AddOptions({ select }: { select: (item: Addition) => void }) {
   const inventory = useUnplaced()
   const marks = useMachineMarks(true)
   // The inventory only suggests apps with a GitHub source.
@@ -37,18 +38,18 @@ function AddOptions({ select }: { select: (kind: Resource['kind']) => void }) {
     const machines = choices.map((item) => marks?.get(item.id))
     const first = machines[0]
     const same = machines.every((item) => kind === 'sandbox' ? item?.ubuntu === first?.ubuntu : item?.framework === first?.framework)
+    const mark = gitHub ? <BrandMark name="github" size={18} /> :
+      <ResourceMark kind={kind} mark={same ? first : undefined} className="size-[18px]" />
     return (
-      <DropdownMenuItem key={kind} onSelect={() => select(kind)}>
-        {gitHub ? <BrandMark name="github" size={18} /> :
-          <ResourceMark kind={kind} mark={same ? first : undefined} className="size-[18px]" />}
-        {kinds[kind]}
+      <DropdownMenuItem key={kind} onSelect={() => select({ kind, mark })}>
+        {mark}{kinds[kind]}
       </DropdownMenuItem>
     )
   })
 }
 
 function ProjectActions({ caps, environment }: { caps: ProjectCapabilities; environment: Environment }) {
-  const [kind, setKind] = useState<Resource['kind']>()
+  const [adding, setAdding] = useState<Addition>()
   const [edit, setEdit] = useState<Edit>()
   const settings = useRef<HTMLButtonElement>(null)
   const add = useRef<HTMLButtonElement>(null)
@@ -71,17 +72,21 @@ function ProjectActions({ caps, environment }: { caps: ProjectCapabilities; envi
         </DropdownMenu>
       )}
       {caps.place && (
-        <DropdownMenu modal={false}>
-          <DropdownMenuTrigger asChild>
-            <button ref={add} className="hosting-control" type="button"><Plus aria-hidden size={15} />Add</button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" sideOffset={6} className="project-menu"
-            onCloseAutoFocus={(event) => { if (kind) event.preventDefault() }}>
-            <AddOptions select={setKind} />
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <Popover modal open={!!adding}>
+          <DropdownMenu modal={false}>
+            <PopoverAnchor asChild>
+              <DropdownMenuTrigger asChild>
+                <button ref={add} className="hosting-control" type="button"><Plus aria-hidden size={15} />Add</button>
+              </DropdownMenuTrigger>
+            </PopoverAnchor>
+            <DropdownMenuContent align="end" sideOffset={6} className="project-menu project-add-menu"
+              onCloseAutoFocus={(event) => { if (adding) event.preventDefault() }}>
+              <AddOptions select={setAdding} />
+            </DropdownMenuContent>
+          </DropdownMenu>
+          {adding && <PlaceResources environment={environment} {...adding} trigger={add} onClose={() => setAdding(undefined)} />}
+        </Popover>
       )}
-      {kind && caps.place && <PlaceResources environment={environment} kind={kind} trigger={add} onClose={() => setKind(undefined)} />}
       {edit && (edit === 'Delete project' ? caps.remove : edit === 'Remove resource' ? canRemove : caps.write) &&
         <EditProject environment={environment} action={edit} trigger={settings} onClose={() => setEdit(undefined)} />}
     </>

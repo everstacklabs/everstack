@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { Check } from 'lucide-react'
 import {
@@ -41,12 +41,12 @@ function Suggestions({ inventory, repository, onChoose, selected, onToggle }: {
   )
 }
 
-type Props = FormOrigin & (
+type Props = FormOrigin & { mark?: ReactNode } & (
   | { environment: Environment; kind: Resource['kind']; canPlace?: never; repository?: never }
   | { environment?: never; kind?: never; canPlace: boolean; repository?: string }
 )
 
-export function PlaceResources({ environment, kind, canPlace, repository: initial, trigger, onClose }: Props) {
+export function PlaceResources({ environment, kind, mark, canPlace, repository: initial, trigger, onClose }: Props) {
   const navigate = useNavigate()
   const change = useProjectChange()
   const [snapshot] = useState(environment)
@@ -133,7 +133,7 @@ export function PlaceResources({ environment, kind, canPlace, repository: initia
     : batch ? !current ? 'Done' : error ? 'Retry' : 'Add to production'
       : environment ? choice ? 'Add to production' : undefined : 'Create project'
   return (
-    <ProjectForm title={environment ? 'Add ' + kinds[kind] : batch ? 'Project created' : 'New project'}
+    <ProjectForm title={environment ? kinds[kind] : batch ? 'Project created' : 'New project'} mark={mark}
       description={snapshot ? 'Choose an existing resource for ' + snapshot.project.name + '.'
         : batch ? '/hosting/' + batch.project.slug + '/production' : 'Every project starts with Production.'}
       busy={busy} error={error} trigger={trigger} onClose={close} onSubmit={submit} submit={failedCreate ? undefined : button}
@@ -147,7 +147,7 @@ export function PlaceResources({ environment, kind, canPlace, repository: initia
             onClick={() => void inventory.refetch()}>Try again</button></p> :
             environment ? choice ? (
               <label className="grid gap-1.5">
-                {kinds[kind]}
+                <span className={mark ? 'sr-only' : undefined}>{kinds[kind]}</span>
                 <select autoFocus className="project-field" value={choice.id} onChange={(event) => setResourceId(event.target.value)}>
                   {choices.map((item) => <option key={item.id} value={item.id}>{item.name} ({item.status})</option>)}
                 </select>

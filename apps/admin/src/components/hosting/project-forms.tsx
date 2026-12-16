@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { ui } from '@everstack/ui'
 import { replayBlock } from '@/lib/replay-privacy'
@@ -9,7 +9,7 @@ import { kinds, validName } from './project-model'
 import { useProjectChange } from './use-projects'
 import './project.css'
 
-const { Dialog, DialogContent, DialogTitle, DialogDescription } = ui
+const { Dialog, DialogContent, DialogTitle, DialogDescription, PopoverContent } = ui
 
 export type FormOrigin = { trigger?: RefObject<HTMLButtonElement | null>; onClose: () => void }
 
@@ -48,8 +48,9 @@ export function ReviewList({ review, changed, removal }: { review: Review; chang
   )
 }
 
-export function ProjectForm({ title, description, children, busy, error, trigger, onClose, onSubmit, submit, disabled, danger, machineId }: FormOrigin & {
+export function ProjectForm({ title, mark, description, children, busy, error, trigger, onClose, onSubmit, submit, disabled, danger, machineId }: FormOrigin & {
   title: string
+  mark?: ReactNode
   description: ReactNode
   children: ReactNode
   busy: boolean
@@ -60,40 +61,59 @@ export function ProjectForm({ title, description, children, busy, error, trigger
   danger?: boolean
   machineId?: string
 }) {
+  const heading = useId()
+  const dismiss = (event: Event) => {
+    event.preventDefault()
+    if (!busy) onClose()
+  }
+  const restore = (event: Event) => {
+    if (!trigger?.current?.isConnected) return
+    event.preventDefault()
+    trigger.current.focus()
+  }
+  const cancel = <button type="button" className="project-cancel" onClick={onClose}>Cancel</button>
+  const form = (
+    <form onSubmit={(event) => {
+      event.preventDefault()
+      if (!busy && submit && !disabled && !error?.review) onSubmit()
+    }}>
+      <fieldset disabled={busy} aria-busy={busy} className="grid min-w-0 gap-3">
+        {children}
+        {error && !error.review && <p role="alert" className="text-danger">
+          {error.message}
+          {machineId && error.reason === 'volume' && <> <Link to="/deployments/sandboxes/$sandboxId/settings"
+            params={{ sandboxId: machineId }} hash="storage" target="_blank" rel="noreferrer" className="underline">
+            Machine storage settings<span className="sr-only"> (opens in a new tab)</span>
+          </Link></>}
+        </p>}
+        <div className={mark ? 'flex flex-wrap items-center gap-2' : 'mt-1 flex flex-wrap items-center justify-end gap-2'}>
+          {!mark && cancel}
+          {busy ? <span role="status">Saving…</span> : submit && (
+            <button className="hosting-control" disabled={disabled} data-danger={danger || undefined}
+              type={error?.review ? 'button' : 'submit'} onClick={error?.review ? onSubmit : undefined}>
+              {submit}
+            </button>
+          )}
+          {mark && cancel}
+        </div>
+      </fieldset>
+    </form>
+  )
+  if (mark) return (
+    <PopoverContent align="end" sideOffset={6} collisionPadding={12} className="project-form project-placement"
+      aria-labelledby={heading} onPointerDownOutside={dismiss} onEscapeKeyDown={dismiss} onCloseAutoFocus={restore} {...replayBlock}>
+      <h2 id={heading} className="flex items-center gap-2 font-medium">{mark}{title}</h2>
+      <p className="sr-only">{description}</p>
+      {form}
+    </PopoverContent>
+  )
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose() }}>
       <DialogContent showCloseButton={false} className="project-form sm:max-w-[420px]" {...replayBlock}
-        onCloseAutoFocus={(event) => {
-          if (!trigger?.current?.isConnected) return
-          event.preventDefault()
-          trigger.current.focus()
-        }}>
+        onCloseAutoFocus={restore}>
         <DialogTitle>{title}</DialogTitle>
         <DialogDescription className="text-[13px] leading-5 text-brand-main-300">{description}</DialogDescription>
-        <form onSubmit={(event) => {
-          event.preventDefault()
-          if (!busy && submit && !disabled && !error?.review) onSubmit()
-        }}>
-          <fieldset disabled={busy} aria-busy={busy} className="grid min-w-0 gap-3">
-            {children}
-            {error && !error.review && <p role="alert" className="text-danger">
-              {error.message}
-              {machineId && error.reason === 'volume' && <> <Link to="/deployments/sandboxes/$sandboxId/settings"
-                params={{ sandboxId: machineId }} hash="storage" target="_blank" rel="noreferrer" className="underline">
-                Machine storage settings<span className="sr-only"> (opens in a new tab)</span>
-              </Link></>}
-            </p>}
-            <div className="mt-1 flex flex-wrap items-center justify-end gap-2">
-              <button type="button" className="project-cancel" onClick={onClose}>Cancel</button>
-              {busy ? <span role="status">Saving…</span> : submit && (
-                <button className="hosting-control" disabled={disabled} data-danger={danger || undefined}
-                  type={error?.review ? 'button' : 'submit'} onClick={error?.review ? onSubmit : undefined}>
-                  {submit}
-                </button>
-              )}
-            </div>
-          </fieldset>
-        </form>
+        {form}
       </DialogContent>
     </Dialog>
   )
