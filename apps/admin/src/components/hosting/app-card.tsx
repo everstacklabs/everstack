@@ -140,6 +140,9 @@ function Caption({ item, detail, children }: { item: AppNode | AgentNode; detail
 }
 
 function activePreview(app: AppNode) {
+  // The environment snapshot identifies the serving release but has no
+  // capture metadata. The two protected image endpoints may return 404.
+  if (!app.worker && app.imageRelease) return { releaseId: app.imageRelease, icon: true }
   return !app.worker && (app.status === 'Live' || app.status === 'Building') && app.preview?.ready
     ? app.preview : undefined
 }

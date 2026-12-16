@@ -64,6 +64,7 @@ export type AppNode = {
   framework?: string
   status: string
   preview?: NonNullable<AppSnapshot>['preview']
+  imageRelease?: string
   releaseId?: string
   release?: ReturnType<typeof releaseSummary>
   domain?: string
