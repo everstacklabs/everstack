@@ -34,6 +34,23 @@ func productionError(err error) error {
 	return connect.NewError(connect.CodeUnavailable, errors.New("production access check unavailable"))
 }
 
+// WithProductionCookiePolicy preserves the browser origin decision through
+// REST and Connect decoding. Only the production check on the resolved
+// target consumes it, so reads and unprotected machines are unaffected.
+func WithProductionCookiePolicy(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if rejectedProductionOrigin(r) {
+			r = r.WithContext(projects.DenyProductionWrite(r.Context()))
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func rejectedProductionOrigin(r *http.Request) bool {
+	status, _ := hostingOrigins.CookieWriteRejection(r, httpcors.WriteGuardOptions{})
+	return status != 0
+}
+
 func productionHTTPContext(r *http.Request) context.Context {
 	ctx := r.Context()
 	// Shell and browser WebSockets use GET, but accept input. Apply the
@@ -43,7 +60,7 @@ func productionHTTPContext(r *http.Request) context.Context {
 		upgrade.Method = http.MethodPost
 		r = &upgrade
 	}
-	if status, _ := hostingOrigins.CookieWriteRejection(r, httpcors.WriteGuardOptions{}); status != 0 {
+	if rejectedProductionOrigin(r) {
 		return projects.DenyProductionWrite(ctx)
 	}
 	return ctx
