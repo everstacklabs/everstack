@@ -2591,7 +2591,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					}
 				}
 				if projectsEnabled {
-					appService.Projects = &projects.Store{DB: agentsDB, Domain: appService.Domain}
+					appService.Projects = &projects.Store{DB: agentsDB, Accounts: cookieSessionAuthDB, Domain: appService.Domain}
+					if evalClickHouseConn != nil {
+						appService.Projects.IssueTracer = telemetry.GetGlobalTracerProvider().Tracer("everstack-hosting")
+					}
 				}
 				if err := configureAppServices(appService, cookieSessionAuthDB, appServiceBilling); err != nil {
 					return nil, err
@@ -2619,15 +2622,21 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				if pausedTenants != nil {
 					gw.SetTenantActiveFn(pausedTenants.ActiveFn())
 				}
-				globalSandboxProxyShutdown = gw.Shutdown
+				var requests *projects.RequestRecorder
+				if appService != nil && appService.Projects != nil {
+					requests = appService.Projects.NewRequestRecorder()
+					gw.Proxy().SetAppTrafficRecorder(requests.RecordRequest)
+				}
+				var traffic *sandbox.TrafficRecorder
 				if db := sandboxMgr.DB(); db != nil {
-					traffic := sandbox.NewTrafficRecorder(db)
+					traffic = sandbox.NewTrafficRecorder(db)
 					gw.Proxy().SetTrafficRecorder(traffic)
-					globalSandboxProxyShutdown = func(ctx context.Context) error {
-						err := gw.Shutdown(ctx)
-						traffic.Stop()
-						return err
-					}
+				}
+				globalSandboxProxyShutdown = func(ctx context.Context) error {
+					err := gw.Shutdown(ctx)
+					requests.Stop()
+					traffic.Stop()
+					return err
 				}
 
 				// Extract port from listen address for URL construction

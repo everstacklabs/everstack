@@ -12,11 +12,14 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jmoiron/sqlx"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/everstacklabs/everstack/internal/sandbox/previewurl"
 )
 
 type Store struct {
+	IssueTracer     trace.Tracer
+	Accounts        *sqlx.DB
 	DB              *sqlx.DB
 	Domain          previewurl.Config
 	LiveControlPort func(tenant, id string, port int) (bool, error)

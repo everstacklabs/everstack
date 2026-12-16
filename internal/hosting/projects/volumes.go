@@ -35,6 +35,7 @@ LIMIT 1001`
 
 type mountQueryer interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
 func volumeUsers(ctx context.Context, db mountQueryer, tenant string, pool, volumes []string) ([]string, error) {
@@ -100,6 +101,17 @@ func checkProductionVolumes(ctx context.Context, tx *sqlx.Tx, tenant string, poo
 	return nil
 }
 
+// A purge takes the exclusive volume lock even before a first mount. A
+// bucket-wide or ambiguous mount must conflict with every purge in its own
+// tenant. Use a separate shared key for that case so unrelated purges can run.
+const mountFence = `SELECT bool_and(CASE WHEN id='' THEN
+ pg_try_advisory_xact_lock(hashtextextended('hosting-bucket/'||$1,0))
+ ELSE pg_try_advisory_xact_lock_shared(hashtextextended('hosting-volume/'||$1||'/'||id,0)) END)
+ FROM unnest($2::text[]) AS v(id)`
+
+const purgeFence = `SELECT pg_try_advisory_xact_lock_shared(hashtextextended('hosting-bucket/'||$1,0))
+ AND pg_try_advisory_xact_lock(hashtextextended('hosting-volume/'||$1||'/'||$2,0))`
+
 // Check both the destination and any legacy production users of the volume.
 // Repeat on the transaction that persists the mount, under the grouping lock.
 func (s *Store) CheckVolumeMounts(ctx context.Context, tx *sql.Tx, tenant, target string, ids []string) error {
@@ -119,6 +131,10 @@ func (s *Store) CheckVolumeMounts(ctx context.Context, tx *sql.Tx, tenant, targe
 			return errAccessUnavailable
 		}
 		db = tx
+	}
+	var allowed bool
+	if err := db.QueryRowContext(ctx, mountFence, tenant, pq.Array(ids)).Scan(&allowed); err != nil || !allowed {
+		return errAccessUnavailable
 	}
 	err := s.CheckMachinesTx(DenyProductionWrite(ctx), tx, tenant, []string{target}, false)
 	if err == nil {
@@ -143,16 +159,16 @@ func (s *Store) LockVolumeDelete(ctx context.Context, tenant, id string) (func()
 		return nil, errAccessUnavailable
 	}
 	release := func() { _ = tx.Rollback() }
-	machines, err := volumeUsers(ctx, tx, tenant, nil, []string{id})
-	if err == nil && len(machines) == 0 {
+	var allowed bool
+	if err := tx.GetContext(ctx, &allowed, purgeFence, tenant, id); err != nil || !allowed {
 		release()
-		return func() {}, nil
+		return nil, errAccessUnavailable
 	}
-	if err == nil {
-		err = fencePurge(ctx, tx, tenant, machines)
-	}
-	if err == nil {
-		err = s.CheckMachinesTx(ctx, tx.Tx, tenant, machines, true)
+	machines, err := volumeUsers(ctx, tx, tenant, nil, []string{id})
+	if err == nil && len(machines) > 0 {
+		if err = fencePurge(ctx, tx, tenant, machines); err == nil {
+			err = s.CheckMachinesTx(ctx, tx.Tx, tenant, machines, true)
+		}
 	}
 	if err != nil {
 		release()

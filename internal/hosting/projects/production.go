@@ -55,6 +55,9 @@ const productionMachines = productionPools + `
 type Publish struct {
 	Pool []string
 	Port int
+	// Filled under the production write lock for a release whose local
+	// creator and platform actor have different identities.
+	ActivityActor string
 }
 
 // CheckWrite can reject a request before expensive work, but the check with
@@ -123,7 +126,10 @@ func (s *Store) CheckWrite(ctx context.Context, tx *sqlx.Tx, tenant, id string, 
 			return err
 		}
 		if tx != nil {
-			return checkProductionVolumes(ctx, tx, tenant, machines)
+			if err := checkProductionVolumes(ctx, tx, tenant, machines); err != nil {
+				return err
+			}
+			publish.ActivityActor = releaseActor(ctx, tenant)
 		}
 	}
 	return nil

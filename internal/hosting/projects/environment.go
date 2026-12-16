@@ -10,9 +10,13 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/sandbox/previewurl"
+	"github.com/jmoiron/sqlx"
 )
 
 type Environment struct {
+	Issues     *Issues     `json:"issues,omitempty"`
+	Traffic    *Traffic    `json:"traffic,omitempty"`
+	Activity   []Activity  `json:"activity,omitempty"`
 	ID         string      `json:"id"`
 	Slug       string      `json:"slug"`
 	Name       string      `json:"name"`
@@ -99,14 +103,11 @@ func publicURL(config previewurl.Config, label string) string {
 	return previewurl.SubdomainURL(config, label)
 }
 
-// Environment reads a single statement snapshot. Limit components before
-// expanding saved and serving references so no component is split at the cap.
-func (s *Store) Environment(ctx context.Context, tenant, project, environment string) (Environment, error) {
-	if !validID(tenant) || !validSlug.MatchString(project) || environment != "production" {
-		return Environment{}, ErrNotFound
-	}
+// Limit components before expanding saved and serving references so no
+// component is split at the cap.
+func (s *Store) environmentMap(ctx context.Context, db sqlx.QueryerContext, tenant, project, environment string) (Environment, error) {
 	out := Environment{Slug: environment, Kind: "production", Components: []Component{}, Links: []Link{}}
-	rows, err := s.DB.QueryxContext(ctx, environmentSQL, tenant, project, environment, componentLimit+1)
+	rows, err := db.QueryxContext(ctx, environmentSQL, tenant, project, environment, componentLimit+1)
 	if err != nil {
 		return Environment{}, err
 	}

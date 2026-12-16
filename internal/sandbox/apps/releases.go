@@ -43,6 +43,7 @@ type Source struct {
 type spec struct {
 	Source
 	Worker          bool     `json:"worker,omitempty"`
+	HostingActor    string   `json:"hosting_actor,omitempty"`
 	VariableVersion string   `json:"variable_version,omitempty"`
 	Linked          bool     `json:"linked,omitempty"`
 	VariableChanges []string `json:"variable_changes,omitempty"`
@@ -157,7 +158,8 @@ func (s *Service) validateSource(ctx context.Context, tenant string, d Deploymen
 func (s *Service) queue(ctx context.Context, tenant, id, inc, run string, d Deployment, req Request) (Deployment, error) {
 	source := *req.Source
 	cfg := spec{Source: source, Worker: d.Worker, Port: d.Port, Health: d.HealthPath, Machines: []machine{{id, inc}}}
-	tx, err := s.beginWrite(ctx, tenant, id, &projects.Publish{Pool: source.Pool, Port: d.Port}, false)
+	publish := &projects.Publish{Pool: source.Pool, Port: d.Port}
+	tx, err := s.beginWrite(ctx, tenant, id, publish, false)
 	if err != nil {
 		return Deployment{}, err
 	}
@@ -220,6 +222,7 @@ func (s *Service) queue(ctx context.Context, tenant, id, inc, run string, d Depl
 			return Deployment{}, err
 		}
 	}
+	cfg.HostingActor = publish.ActivityActor
 	raw, err := json.Marshal(cfg)
 	if err != nil {
 		return Deployment{}, err
@@ -286,13 +289,19 @@ func (s *Service) claim(ctx context.Context, busyTenants ...string) (job, error)
 }
 
 func (s *Service) finish(ctx context.Context, j job, detail string) error {
-	_, err := s.DB.ExecContext(ctx, `WITH done AS (
+	started := time.Now()
+	result, err := s.DB.ExecContext(ctx, `WITH done AS (
  UPDATE sandbox_apps SET lease=NULL,lease_until=NULL,next_check=now()+interval '10 seconds',
  pending_release=CASE WHEN pending_release=$2 AND $3<>'' THEN NULL ELSE pending_release END
  WHERE lease=$1 RETURNING label,active_release), revoked AS (
  DELETE FROM sandbox_app_link_targets WHERE lease=$1 AND release_id=$2 AND $3<>'' AND app_label IN (SELECT label FROM done WHERE active_release IS DISTINCT FROM $2))
  UPDATE sandbox_app_releases SET state='failed',detail=$3,finished_at=now() WHERE id=$2 AND app_label IN (SELECT label FROM done)
  AND $3<>'' AND state IN ('building','queued')`, j.Lease, j.Key, detail)
+	if err == nil && detail != "" && s.Projects != nil {
+		if n, _ := result.RowsAffected(); n == 1 {
+			s.Projects.ReleaseFailed(ctx, j.Tenant, j.Label, j.Key, started)
+		}
+	}
 	return err
 }
 
@@ -356,6 +365,9 @@ func (s *Service) promote(ctx context.Context, j job, run string) error {
  run_id=$4,published=true,updated_at=now(),last_scale=now(),
  custom_domain=CASE WHEN $6 THEN NULL ELSE custom_domain END,verified_until=CASE WHEN $6 THEN NULL ELSE verified_until END
  WHERE lease=$5`, j.Key, storedPort(j.Config.Worker, j.Config.Port), j.Config.Health, run, j.Lease, j.Config.Worker); err != nil {
+		return err
+	}
+	if err = s.Projects.ReleaseServed(ctx, tx, j.Tenant, j.Label, j.Key, j.Config.HostingActor); err != nil {
 		return err
 	}
 	if err = pruneEnvironments(ctx, tx, j.Tenant, j.Label); err != nil {

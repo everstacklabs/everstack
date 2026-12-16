@@ -143,3 +143,39 @@ func TestProductionVolumeWriters(t *testing.T) {
 	_, err = s.DeleteSandboxVolume(member, connect.NewRequest(&pb.DeleteSandboxVolumeRequest{VolumeId: "attached"}))
 	require.Equal(t, connect.CodeUnavailable, connect.CodeOf(err))
 }
+
+func TestPurgeDuringSandboxCreation(t *testing.T) {
+	rpc, tenant, _, guest := productionAccessFixture(t)
+	s := rpc.server
+	mgr := sandbox.NewManager(guest, sandbox.DefaultGlobalSandboxConfig())
+	mgr.SetProductionPolicy(s.productionProjects())
+	mgr.SetDBForTest(s.db)
+	mgr.SetTenantTierResolver(func(string) string { return "enterprise" })
+	s.SetSandboxManager(mgr)
+	t.Cleanup(func() { mgr.SetDBForTest(nil); mgr.SeedSessionsForTest(nil); _ = mgr.DestroyAll(context.Background()) })
+	pgscratch.MustExec(t, s.db, `INSERT INTO sandbox_volumes(id,tenant_id,name) SELECT 'empty',tenant_id,'Empty' FROM sandbox_instances WHERE id='peer'`)
+	member := machineCallers[2].context(t.Context(), tenant)
+	release, err := s.productionProjects().LockVolumeDelete(member, tenant, "empty")
+	require.NoError(t, err)
+	defer release()
+	create := machineMethod{name: "CreateSandbox", method: "POST", path: "/v1/sandbox"}
+	msg := &pb.CreateSandboxRequest{TemplateId: "stop-before-guest", Mounts: []*pb.StorageMount{{Type: "everstack-volume", Bucket: "empty", MountPath: "/mnt/data"}}}
+	require.Equal(t, create.blocked(codes.Unavailable), rpc.callRequest(t, member, create, msg, create.path))
+
+	cfg := sandbox.DefaultSandboxConfig()
+	mounts, err := json.Marshal([]sandbox.StorageMountConfig{{Type: "r2", Bucket: volstore.BucketName(tenant), SubPath: "volumes/empty", MountPath: "/mnt/data"}})
+	require.NoError(t, err)
+	cfg.EnvVars = map[string]string{"SANDBOX_MOUNTS_JSON": string(mounts)}
+	_, err = s.createSandboxAsync(member, trace.SpanFromContext(member), "queued", tenant, cfg, "", "")
+	require.Equal(t, connect.CodeUnavailable, connect.CodeOf(err))
+	_, err = mgr.GetOrCreate(member, "direct", tenant, cfg)
+	require.ErrorIs(t, err, sandbox.ErrProductionUnavailable)
+	_, err = mgr.GetOrCreateAsync(member, "async", tenant, cfg)
+	require.ErrorIs(t, err, sandbox.ErrProductionUnavailable)
+	var count int
+	require.NoError(t, s.db.Get(&count, `SELECT count(*) FROM sandbox_instances WHERE session_id IN ('queued','direct','async')`))
+	require.Zero(t, count)
+	release()
+	_, err = s.createSandboxAsync(member, trace.SpanFromContext(member), "queued", tenant, cfg, "", "")
+	require.NoError(t, err)
+}

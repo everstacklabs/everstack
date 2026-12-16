@@ -157,7 +157,10 @@ func (s *Store) Place(ctx context.Context, tenant, project, environment string, 
 		// The environment/component primary key rejects an occupied slot.
 		_, err = tx.ExecContext(ctx, `INSERT INTO hosting_placements(tenant_id,project_id,environment_id,component_id,kind,sandbox_id,incarnation,service_id)
  VALUES($1,$2,$3,$4,$5,NULLIF($6,''),NULLIF($7,''),NULLIF($8,''))`, tenant, project, environment, id, saved, in.SandboxID, inc, in.ServiceID)
-		return err
+		if err != nil {
+			return err
+		}
+		return placementActivity(ctx, tx, tenant, project, environment, id, "resource_added")
 	})
 	if err != nil {
 		return Placed{}, err
@@ -202,6 +205,9 @@ func (s *Store) Remove(ctx context.Context, tenant, project, environment, compon
 			return err
 		}
 		if err := in.confirm(ctx, tx, tenant, project, component); err != nil {
+			return err
+		}
+		if err := placementActivity(ctx, tx, tenant, project, environment, removed, "resource_removed"); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `DELETE FROM hosting_components WHERE tenant_id=$1 AND project_id=$2 AND id=$3`, tenant, project, removed)
