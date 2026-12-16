@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import type { PropsWithChildren } from 'react'
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import type { PropsWithChildren, ReactNode } from 'react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterContextProvider, RouterProvider } from '@tanstack/react-router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { useProjectChange } from '@/components/hosting/use-projects'
 import { PageAccess } from '@/components/auth/page-access'
 import { myAccessKey } from '@/hooks/auth/use-my-access'
 import { getActiveOrgId, setActiveOrgId } from '@/lib/active-org'
@@ -40,14 +41,15 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   client.clear()
   request.mockReset()
   vi.unstubAllGlobals()
   setActiveOrgId(null)
 })
 
-function visit(path: string) {
-  const page = vi.fn(() => <div>Page content</div>)
+function visit(path: string, content: ReactNode = <div>Page content</div>) {
+  const page = vi.fn(() => content)
   client.setQueryData([...myAccessKey, scope.gateway, getActiveOrgId()], { enforced: false, permissions: [] })
   const root = createRootRoute({ component: () => (
     <MainLayout>
@@ -141,7 +143,7 @@ it('waits for the organization header and renders the existing page while rollou
   await screen.findByText('Hosting')
 })
 
-it('requires a fresh decision, supports projects being off and discards a cached success on a failed refresh', async () => {
+it('requires a fresh decision and supports projects being off independently of Hosting', async () => {
   client.setQueryData(key(), { redesign: true })
   let resolve!: (result: Response) => void
   request.mockReturnValueOnce(new Promise((finish) => { resolve = finish }))
@@ -152,11 +154,64 @@ it('requires a fresh decision, supports projects being off and discards a cached
   resolve(Response.json({ hosting_redesign: true, enabled: false }))
   await screen.findByText('Hosting')
   expect(screen.getByText('Page content')).toBeTruthy()
-  request.mockResolvedValueOnce(new Response(null, { status: 403 }))
+})
+
+it('fails closed on the first request even with a cached positive rollout from an earlier mount', async () => {
+  client.setQueryData(key(), { redesign: true, enabled: true })
+  request.mockRejectedValueOnce(new Error('offline'))
+  const page = visit('/hosting')
+  await waitFor(() => expect(client.getQueryState(key())?.status).toBe('error'))
+  expect(screen.getByText('Not Found')).toBeTruthy()
+  expect(page).not.toHaveBeenCalled()
+})
+
+it.each([
+  ['an explicit false', () => answer(false)],
+  ['a missing route', () => new Response(null, { status: 404 })],
+] as const)('keeps the confirmed rollout through incomplete refreshes until %s', async (_, revoke) => {
+  request.mockResolvedValueOnce(answer(true))
+  visit('/hosting')
+  const page = await screen.findByText('Page content')
+  for (const response of [new Response(null, { status: 403 }), new Response(null, { status: 503 }),
+    Response.json({ enabled: true }), answer('true'), new Response('not JSON')]) {
+    request.mockResolvedValueOnce(response)
+    await act(async () => { await client.invalidateQueries({ queryKey: key() }) })
+    expect(screen.getByText('Page content')).toBe(page)
+  }
+  request.mockResolvedValueOnce(revoke())
   await act(async () => { await client.invalidateQueries({ queryKey: key() }) })
   await screen.findByText('Not Found')
   expect(screen.queryByText('Hosting')).toBeNull()
   expect(screen.queryByText('Page content')).toBeNull()
+})
+
+it('pauses polling during overlapping project writes and keeps the page mounted on a failed refetch', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  const pending: Array<{ signal: AbortSignal; finish: () => void }> = []
+  function Write({ name }: { name: string }) {
+    const { busy, run } = useProjectChange()
+    return <button type="button" disabled={busy} onClick={() => void run((signal) =>
+      new Promise<void>((finish) => { pending.push({ signal, finish }) }))}>{name}</button>
+  }
+  request.mockImplementation(async () => answer(true))
+  visit('/hosting', <><Write name="Create sandbox" /><Write name="Create project" /></>)
+  const sandbox = await screen.findByText('Create sandbox')
+  fireEvent.click(sandbox)
+  fireEvent.click(screen.getByText('Create project'))
+  await act(async () => { await vi.advanceTimersByTimeAsync(30_001) })
+  expect(request).toHaveBeenCalledTimes(1)
+  request.mockRejectedValueOnce(new Error('offline'))
+  await act(async () => { await client.invalidateQueries({ queryKey: key() }) })
+  expect(request).toHaveBeenCalledTimes(2)
+  expect(screen.getByText('Create sandbox')).toBe(sandbox)
+  expect(pending.every(({ signal }) => !signal.aborted)).toBe(true)
+  await act(async () => pending[0].finish())
+  await act(async () => { await vi.advanceTimersByTimeAsync(30_001) })
+  expect(request).toHaveBeenCalledTimes(2)
+  await act(async () => pending[1].finish())
+  await act(async () => { await vi.advanceTimersByTimeAsync(30_001) })
+  expect(request).toHaveBeenCalledTimes(3)
+  expect(screen.getByText('Create sandbox')).toBe(sandbox)
 })
 
 it('cancels late decisions and removes the old navigation on scope changes', async () => {

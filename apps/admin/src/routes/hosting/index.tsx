@@ -22,7 +22,7 @@ function HostingPage() {
   const caps = useProjectCapabilities(canRead)
   const onPage = (next: number) => void navigate({ search: { page: next ? next + 1 : undefined } })
   if (access.isPending || (canRead && caps.isPending)) return <div className="hosting-page"><HostingSkeleton /></div>
-  if (canRead && caps.isError) return <div className="hosting-page"><Retry onRetry={caps.refetch}>Couldn’t check project access.</Retry></div>
-  if (canRead && caps.isSuccess && caps.data.redesign && caps.data.enabled) return <ProjectList caps={caps.data} page={page - 1} onPage={onPage} />
+  if (canRead && caps.isLoadingError) return <div className="hosting-page"><Retry onRetry={caps.refetch}>Couldn’t check project access.</Retry></div>
+  if (canRead && caps.data?.redesign && caps.data.enabled) return <ProjectList caps={caps.data} page={page - 1} onPage={onPage} />
   return <HostingOverview key={getApiBaseUrl()} page={page - 1} onPage={onPage} />
 }

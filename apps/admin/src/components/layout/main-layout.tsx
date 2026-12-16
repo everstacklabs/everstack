@@ -1,9 +1,9 @@
-import { type PropsWithChildren } from 'react'
+import { useState, type PropsWithChildren } from 'react'
 import { AuthLoadingScreen } from './auth-layout'
 import { ConsoleShell } from './shell/console-shell'
 import { useOnboardingSync } from '@/hooks/use-onboarding-sync'
 import { useRouterState } from '@tanstack/react-router'
-import { useHostingIdentity, useHostingRollout } from '@/hooks/use-hosting-capabilities'
+import { HostingWrites, useHostingIdentity, useHostingRollout } from '@/hooks/use-hosting-capabilities'
 import { HostingRedesign } from '@/lib/hosting-redesign'
 import { isReplayReadableRoute, replayMask } from '@/lib/replay-privacy'
 
@@ -17,7 +17,8 @@ export function MainLayout({ children }: MainLayoutProps) {
     // Session replay masks page content by default; see replay-privacy.ts.
     const pathname = useRouterState({ select: (s) => s.location.pathname })
     const identity = useHostingIdentity()
-    const hosting = useHostingRollout(identity)
+    const [writes, setWrites] = useState(0)
+    const hosting = useHostingRollout(identity, writes > 0)
     // Keep the session screen only for the org handoff. Mounting pages
     // before the transport switches would issue reads under the old org.
     if (!identity) return <AuthLoadingScreen />
@@ -25,11 +26,13 @@ export function MainLayout({ children }: MainLayoutProps) {
 
     return (
         <HostingRedesign value={hosting}>
-            <ConsoleShell>
-                <main {...mask} className="flex-1 min-h-0 flex flex-col overflow-y-auto scrollbar-macos">
-                    {children}
-                </main>
-            </ConsoleShell>
+            <HostingWrites value={setWrites}>
+                <ConsoleShell>
+                    <main {...mask} className="flex-1 min-h-0 flex flex-col overflow-y-auto scrollbar-macos">
+                        {children}
+                    </main>
+                </ConsoleShell>
+            </HostingWrites>
         </HostingRedesign>
     )
 }

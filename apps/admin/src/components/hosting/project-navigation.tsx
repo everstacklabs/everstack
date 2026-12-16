@@ -154,15 +154,15 @@ export function useDetailProject(kind: 'app' | 'database', id: string): DetailPr
   const key = useHostingKey()
   const scope = JSON.stringify(key)
   const slug = hint && hint.scope === scope ? hint.slug : ''
-  const caps = useProjectCapabilities(!!slug)
-  const available = caps.isSuccess && caps.data.redesign && caps.data.enabled
+  const { data: caps, isPending } = useProjectCapabilities(!!slug)
+  const available = caps?.redesign && caps.enabled
   const production = useQuery({ ...productionQuery(key, available ? slug : ''), refetchInterval: 30_000 })
   const environment = production.isSuccess ? production.data : undefined
-  if (slug && (caps.isPending || (available && production.isPending))) return { info: emptyHosting }
+  if (slug && (isPending || (available && production.isPending))) return { info: emptyHosting }
   if (environment && available && environment.project.id === hint?.id) {
     const item = environment.components.find((component) => component.kind !== 'sandbox' &&
       (kind === 'database') === isDatabase(component) && componentResource(component) === id)
-    if (item) return serviceProject(environment, item, caps.data, scope, state.hostingColumn)
+    if (item) return serviceProject(environment, item, caps, scope, state.hostingColumn)
   }
 }
 

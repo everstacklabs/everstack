@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { queryOptions, useQuery, useQueryClient } from '@tanstack/react-query'
 import { commitTitle } from '@/components/deployments/sandbox/deployments/release-model'
 import { useHostingKey } from '@/components/layout/shell/hosting-scope'
-import { hostingCapabilitiesQuery } from '@/hooks/use-hosting-capabilities'
+import { hostingCapabilitiesQuery, useTrackHostingWrite } from '@/hooks/use-hosting-capabilities'
 import { getActiveOrgId, subscribeActiveOrg } from '@/lib/active-org'
 import { getApiBaseUrl } from '@/lib/api-url'
 import { listProjects, ProjectError, readProduction, unplacedResources } from '@/server/hosting-projects'
@@ -97,6 +97,7 @@ export function useProjectChange() {
   const active = useRef<AbortController | null>(null)
   const [error, setError] = useState<ProjectError>()
   const [busy, setBusy] = useState(false)
+  useTrackHostingWrite(busy)
   useLayoutEffect(() => () => active.current?.abort(), [])
 
   function refresh(slug?: string) {

@@ -806,6 +806,42 @@ it('only announces success once the same serving release is healthy', async () =
   expect(button('Toggle logs').getAttribute('aria-expanded')).toBe('false')
 })
 
+function sandboxCatalog(url: string) {
+  if (url.endsWith('ListSandboxTemplates')) return json({ templates: [{ id: 'ubuntu', name: 'Ubuntu', slug: 'ubuntu' }] })
+  if (url.endsWith('ListSandboxMachines')) return json({ machines: [{ id: 'linux-cpu',
+    sizes: [{ id: 'small', cpuLimit: 1, memoryMb: '1024', diskMb: '20480' }] }] })
+  if (url.endsWith('GetSandboxInstance')) return json({ instance: { id: 'created', status: 'SANDBOX_STATUS_RUNNING' } })
+}
+
+it.each(['home', 'project'])('keeps a sandbox create mounted through a failed capabilities refresh on %s', async (where) => {
+  let finish!: (response: Response) => void
+  const pending = new Promise<Response>((resolve) => { finish = resolve })
+  let online = true
+  const { client, calls, bodies } = setup(where === 'home' ? <Landing /> : <ProductionPage slug={project.slug} />, {
+    capabilities: () => online ? json(caps) : json({}, 503), route: sandboxCatalog,
+    responses: [...(where === 'home' ? [json(project)] : []), pending, json({ component_id: 'sandbox', kind: 'sandbox', revision: 2 })],
+  })
+  if (where === 'home') fireEvent.click(await screen.findByRole('button', { name: 'New project' }))
+  else {
+    await screen.findByRole('heading', { name: 'Shop' })
+    fireEvent.keyDown(document, { key: 'k', metaKey: true })
+  }
+  fireEvent.click(within(await screen.findByRole('dialog')).getByText('Sandbox'))
+  await waitFor(() => expect((button('Create sandbox') as HTMLButtonElement).disabled).toBe(false))
+  click('Create sandbox')
+  const message = await screen.findByText('Starting the sandbox…')
+  const request = calls.find(({ path }) => path.endsWith('/CreateSandbox'))!
+  online = false
+  await act(async () => { await client.invalidateQueries({ queryKey: ['hosting-capabilities'] }) })
+  await waitFor(() => expect(client.getQueryState(['hosting-capabilities', session.base, session.org, session.user])?.status).toBe('error'))
+  expect(request.signal.aborted).toBe(false)
+  expect(screen.getByText('Starting the sandbox…')).toBe(message)
+  await act(async () => finish(json({ id: 'created' })))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(bodies.filter(({ path }) => path.endsWith('/CreateSandbox'))).toHaveLength(1)
+  expect(bodies.filter(({ path }) => path === writes)).toHaveLength(1)
+})
+
 it('offers scoped repository and branch choices, keeps private variables out of caches and blocks unsupported settings', async () => {
   const { client, bodies } = setup(<Landing />, {
     permissions: ['sandboxes.view', 'sandboxes.read', 'agents.read'],

@@ -144,20 +144,20 @@ function ProjectOverview({ environment, caps }: { environment: Environment; caps
 export function ProductionPage({ slug, search }: { slug: string; search?: ProductionSearch }) {
   const key = useHostingKey()
   const caps = useProjectCapabilities()
-  const available = caps.isSuccess && caps.data.redesign && caps.data.enabled
+  const available = caps.data?.redesign && caps.data.enabled
   const result = useQuery({
     ...productionQuery(key, available ? slug : ''),
     refetchInterval: ({ state }) => state.data?.components.some(({ app, database_status }) =>
       app?.pending_release || (app?.serving_release && app.healthy === undefined) || database_status === 'provisioning')
       ? 2500 : 30_000,
   })
-  if (caps.isError) return <DetailMessage title="Couldn’t check project access" retry={caps.refetch} />
-  if (caps.isSuccess && !available) return <DetailMessage title="Projects are off for this instance" />
+  if (caps.isLoadingError) return <DetailMessage title="Couldn’t check project access" retry={caps.refetch} />
+  if (caps.data && !available) return <DetailMessage title="Projects are off for this instance" />
   if (result.isError) {
     const missing = result.error instanceof ProjectError && result.error.reason === 'missing'
     return <DetailMessage title={missing ? 'Project not found' : 'Couldn’t load Production'} retry={missing ? undefined : result.refetch} />
   }
-  if (!caps.isSuccess || !result.isSuccess) return <div className="hosting-page"><HostingSkeleton /></div>
+  if (!caps.data || !result.isSuccess) return <div className="hosting-page"><HostingSkeleton /></div>
   if (search?.sandbox) {
     const box = result.data.components.find((item) =>
       item.kind === 'sandbox' && item.placement === 'placed' && item.sandbox_id === search.sandbox)
