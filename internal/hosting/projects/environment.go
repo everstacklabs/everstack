@@ -13,6 +13,7 @@ import (
 )
 
 type Environment struct {
+	Traffic    *Traffic    `json:"traffic,omitempty"`
 	Activity   []Activity  `json:"activity,omitempty"`
 	ID         string      `json:"id"`
 	Slug       string      `json:"slug"`

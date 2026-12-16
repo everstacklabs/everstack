@@ -48,6 +48,7 @@ type ProxyHandler struct {
 	tenantActiveFn atomic.Pointer[func(ctx context.Context, tenantID string) bool]
 	// traffic, when set, counts every request proxied to a sandbox port.
 	traffic      TrafficRecorder
+	appTraffic   func(tenant, placement string, started time.Time, elapsed time.Duration, status int)
 	recordAccess bool
 }
 
@@ -60,6 +61,11 @@ type TrafficRecorder interface {
 // gateway serves traffic.
 func (h *ProxyHandler) SetTrafficRecorder(rec TrafficRecorder) {
 	h.traffic = rec
+}
+
+// SetAppTrafficRecorder installs the production app observer before serving.
+func (h *ProxyHandler) SetAppTrafficRecorder(record func(tenant, placement string, started time.Time, elapsed time.Duration, status int)) {
+	h.appTraffic = record
 }
 
 // EnableAccessLog sends per-request metadata through the operational log exporter.

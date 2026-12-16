@@ -10,6 +10,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
 
 	"github.com/everstacklabs/everstack/internal/sandbox"
 )
@@ -88,4 +91,67 @@ func TestAppIngress(t *testing.T) {
 	if body := send("GET", appLabel, "/", 502); strings.Contains(body, mapping.SandboxID) {
 		t.Fatal("internal details returned")
 	}
+}
+
+func TestHostingOverviewAppIngress(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/error" {
+			w.WriteHeader(503)
+			return
+		}
+		w.WriteHeader(204)
+	}))
+	defer upstream.Close()
+	mapping := testPreviewMapping(upstream.URL)
+	g, err := New(Config{PublicPreviewOnly: true, BaseDomain: "preview.test", PreviewSigner: newTestPreviewSigner(t)}, NewSimpleLookup(func(context.Context, string) (*sandbox.PortMapping, error) { return mapping, nil }, nil), nil, nil)
+	require.NoError(t, err)
+	g.config.AppLookup = func(_ context.Context, label string) (*sandbox.PortMapping, error) {
+		m := *mapping
+		m.Subdomain = label
+		m.HostingPlacementID = "site"
+		switch label {
+		case appLabel:
+			m.SandboxID = "main"
+		case "shop.example.com":
+			m.SandboxID = "peer"
+		case "unplaced.example.com":
+			m.HostingPlacementID = ""
+		default:
+			return nil, sql.ErrNoRows
+		}
+		return &m, nil
+	}
+	var targets []string
+	g.Proxy().SetPortDialer(testPortDialer(func(ctx context.Context, id string, _ int) (net.Conn, error) {
+		targets = append(targets, id)
+		return (&net.Dialer{}).DialContext(ctx, "tcp", upstream.Listener.Addr().String())
+	}))
+	handler := g.buildMiddlewareChain()
+	call := func(host, path string, want int) {
+		t.Helper()
+		req := httptest.NewRequest("GET", "https://"+host+path, nil)
+		req.Header.Set("X-Tenant-ID", "other")
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, req)
+		require.Equal(t, want, res.Code)
+	}
+	normal := &fakeTraffic{}
+	g.Proxy().SetTrafficRecorder(normal)
+	var statuses []int
+	g.Proxy().SetAppTrafficRecorder(func(tenant, placement string, started time.Time, duration time.Duration, status int) {
+		require.Equal(t, mapping.TenantID, tenant)
+		require.Equal(t, "site", placement)
+		require.False(t, started.IsZero())
+		require.Positive(t, duration)
+		statuses = append(statuses, status)
+	})
+	call(appLabel+".preview.test", "/", 204)
+	call("shop.example.com", "/error", 503)
+	require.Equal(t, []string{"main", "peer"}, targets)
+	call("unknown.example.com", "/", 404)
+	call("unplaced.example.com", "/", 204)
+	g.Proxy().SetPortDialer(testPortDialer(func(context.Context, string, int) (net.Conn, error) { return nil, context.DeadlineExceeded }))
+	call(appLabel+".preview.test", "/", 502)
+	require.Equal(t, []int{204, 503, 504}, statuses)
+	require.Equal(t, []int{204, 503, 204, 502}, normal.statuses())
 }

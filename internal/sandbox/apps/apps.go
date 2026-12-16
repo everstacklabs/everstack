@@ -139,9 +139,18 @@ func (s *Service) Resolve(ctx context.Context, label string) (*sandbox.PortMappi
 	if !LabelPattern.MatchString(label) && !s.customHost(label) {
 		return nil, sql.ErrNoRows
 	}
+	// Bind the observation to the origin in the same snapshot that picks
+	// one serving machine, including when the request uses a custom domain.
+	var projection string
+	if s.Projects != nil {
+		projection = `, COALESCE((SELECT h.placement_id::text FROM hosting_placements h
+          JOIN hosting_environments e ON e.tenant_id=h.tenant_id AND e.project_id=h.project_id AND e.id=h.environment_id
+          WHERE h.tenant_id=a.tenant_id AND h.sandbox_id=a.sandbox_id AND h.incarnation=a.incarnation
+            AND e.kind='production'),'') AS hosting_placement_id`
+	}
 	var m sandbox.PortMapping
 	err := s.DB.GetContext(ctx, &m, `
-        SELECT a.tenant_id,s.id AS sandbox_id,a.port,$1::text AS subdomain
+        SELECT a.tenant_id,s.id AS sandbox_id,a.port,$1::text AS subdomain`+projection+`
         FROM sandbox_apps a
         JOIN sandbox_instances origin ON origin.id=a.sandbox_id AND origin.workspace_incarnation=a.incarnation
              AND COALESCE(NULLIF(origin.instance_id,''),origin.tenant_id)=a.tenant_id

@@ -22,6 +22,7 @@ func (s *Store) overview(ctx context.Context, tenant string, env *Environment) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
+	env.Traffic = s.traffic(ctx, tenant, env, time.Now().UTC().Truncate(time.Minute))
 	if !retention.Enabled(contextkeys.WithTenantID(ctx, tenant)) {
 		env.Activity = s.recentActivity(ctx, tenant, d.OrgID, env, d.Perms.Has("sandboxes.write"))
 	}
