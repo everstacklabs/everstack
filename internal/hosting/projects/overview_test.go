@@ -129,7 +129,7 @@ func TestHostingOverviewTraffic(t *testing.T) {
 	require.NoError(t, s.saveRequests(ctx, []requestSample{{Tenant: "one", Placement: ids["site"], Started: last, Duration: 883}}))
 	require.Nil(t, traffic(), "a late flush cannot repopulate a replaced placement")
 	pgscratch.MustExec(t, s.DB, `UPDATE hosting_request_minutes SET minute=now()-interval '3 hours'`)
-	s.expireRequests()
+	s.expireObservations()
 	require.NoError(t, s.DB.Get(&count, "SELECT count(*) FROM hosting_request_minutes"))
 	require.Zero(t, count)
 }

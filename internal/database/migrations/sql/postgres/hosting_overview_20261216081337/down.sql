@@ -1,5 +1,7 @@
 SET LOCAL lock_timeout = '5s';
 
+-- Rollback after activation needs manual deletion of the overview data.
+-- Stop all writers first. See docs/runbooks/hosting-rollout.md.
 DO $$
 BEGIN
     LOCK TABLE hosting_placements, hosting_request_minutes, hosting_issue_occurrences, hosting_activity IN ACCESS EXCLUSIVE MODE;

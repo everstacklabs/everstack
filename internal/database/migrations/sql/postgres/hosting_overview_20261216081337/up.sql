@@ -55,4 +55,5 @@ CREATE TABLE hosting_activity (
     FOREIGN KEY (tenant_id, project_id, environment_id)
         REFERENCES hosting_environments (tenant_id, project_id, id) ON DELETE CASCADE
 );
-CREATE INDEX hosting_recent_activity ON hosting_activity (tenant_id, project_id, environment_id, occurred_at DESC, id DESC);
+-- The retention floor is per project, even across environments.
+CREATE INDEX hosting_recent_activity ON hosting_activity (tenant_id, project_id, occurred_at DESC, id DESC);

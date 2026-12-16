@@ -102,7 +102,7 @@ func (r *RequestRecorder) run() {
 			flush()
 		case <-clean.C:
 			report()
-			r.store.expireRequests()
+			r.store.expireObservations()
 		case <-r.stop:
 			for range len(r.queue) {
 				add(<-r.queue)
@@ -111,15 +111,6 @@ func (r *RequestRecorder) run() {
 			return
 		}
 	}
-}
-
-func (s *Store) expireRequests() {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	// System maintenance only. Bound the sweep even on a shared gateway.
-	_, _ = s.DB.ExecContext(ctx, `DELETE FROM hosting_request_minutes WHERE ctid IN (
- SELECT ctid FROM hosting_request_minutes WHERE minute<now()-interval '2 hours'
- ORDER BY minute LIMIT 32768)`)
 }
 
 func (s *Store) saveRequests(ctx context.Context, batch []requestSample) error {
