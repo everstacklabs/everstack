@@ -49,6 +49,15 @@ type SpecView struct {
 	Machines                  []string
 }
 
+// A v1 approval or flat replay cannot account for even an optional recipe.
+// Older readers may recover a live unit using its flat fields, but may not
+// authorize a successor which would silently discard the extra settings.
+func (c spec) flatSettings() bool {
+	return len(c.Requires) == 0 && len(c.BuildSettings) == 0 && len(c.HostingPlan) == 0 &&
+		len(c.Preview) == 0 && len(c.Artifact) == 0 && len(c.Ship) == 0 &&
+		len(c.PrivateNetwork) == 0 && len(c.BucketLinks) == 0
+}
+
 type SpecKey struct {
 	Owner    string
 	Validate func(raw json.RawMessage, flat SpecView) error

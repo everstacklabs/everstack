@@ -69,18 +69,38 @@ func TestPGPushConsentVersionFence(t *testing.T) {
 }
 
 func TestPGPushConsentRequiresReviewedCandidate(t *testing.T) {
+	for _, marker := range []string{`{"requires":["build_settings"],"build_settings":{}}`, `{"build_settings":{}}`, `{"build_settings":null}`} {
+		t.Run(marker, func(t *testing.T) {
+			checkPendingPushConsent(t, marker)
+		})
+	}
+}
+
+func TestPGPushConsentRejectsOptionalLiveSettings(t *testing.T) {
+	f := newPushFixture(t)
+	before, err := f.GetPushSettings(f.ctx, f.tenant, f.id)
+	require.NoError(t, err)
+	_, err = f.DB.Exec(`UPDATE sandbox_app_releases SET spec=spec||'{"build_settings":{}}'::jsonb WHERE id=$1`, before.Active)
+	require.NoError(t, err)
+	_, err = f.PutPushSettings(f.ctx, f.tenant, f.id, pushChange(before))
+	require.ErrorIs(t, err, ErrPushConflict)
+}
+
+func checkPendingPushConsent(t *testing.T, marker string) {
 	f := newPushFixture(t)
 	g := f.runtime()
 	saved := f.enable(t)
 	key := f.admit(t, strings.Repeat("d", 40))
 	// A newer gateway can read the object. The existing v1 consent still
 	// covers only the flat projection, so it cannot authorize this change.
-	_, err := f.DB.Exec(`UPDATE sandbox_app_releases r SET spec=spec||'{"requires":["build_settings"],"build_settings":{}}'::jsonb
- FROM sandbox_apps a WHERE a.tenant_id=$1 AND a.label=r.app_label AND a.pending_release=r.id AND r.id=$2`, f.tenant, key)
+	_, err := f.DB.Exec(`UPDATE sandbox_app_releases r SET spec=spec||$3::jsonb
+ FROM sandbox_apps a WHERE a.tenant_id=$1 AND a.label=r.app_label AND a.pending_release=r.id AND r.id=$2`, f.tenant, key, marker)
 	require.NoError(t, err)
 	reader := *f.Service
 	reader.SpecKeys = SpecKeys{}
-	reader.SpecKeys.Register("build_settings", SpecKey{Owner: "settings", Validate: func(json.RawMessage, SpecView) error { return nil }})
+	if strings.Contains(marker, "requires") {
+		reader.SpecKeys.Register("build_settings", SpecKey{Owner: "settings", Validate: func(json.RawMessage, SpecView) error { return nil }})
+	}
 	f.Service = &reader
 	before := len(g.calls)
 	f.process(t.Context(), f.claimPush(t))

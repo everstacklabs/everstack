@@ -130,7 +130,7 @@ func (s *Service) lockPushPhase(ctx context.Context, tx *sqlx.Tx, m pushMarker, 
 	if !r.matchesSettings(a) || !r.matchesSource(a, src) || run.Active != a.Active {
 		return w, pushDrift
 	}
-	if phase != pushauth.Admission && (len(cfg.Requires) != 0 || cfg.Port != r.nextPort(a.Port) || cfg.VariableVersion != a.Config.VariableVersion ||
+	if phase != pushauth.Admission && (!cfg.flatSettings() || cfg.Port != r.nextPort(a.Port) || cfg.VariableVersion != a.Config.VariableVersion ||
 		cfg.Linked != a.Config.Linked || cfg.InstallationID != src.Installation ||
 		pushDigest(cfg, true, a.Version, a.Services) != r.Digest) {
 		return w, pushDrift

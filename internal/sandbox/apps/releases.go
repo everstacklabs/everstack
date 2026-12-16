@@ -74,7 +74,7 @@ func (s *Service) rollback(ctx context.Context, tenant, id string, req Request) 
 		return Deployment{}, err
 	}
 	// Replaying only Source would silently discard required execution steps.
-	if len(previous.Requires) != 0 {
+	if !previous.flatSettings() {
 		return Deployment{}, ErrSpec
 	}
 	if previous.Worker != req.Worker {
@@ -110,7 +110,7 @@ func (s *Service) redeploy(ctx context.Context, tenant, id string, req Request) 
 		return Deployment{}, err
 	}
 	// Replaying only Source would silently discard required execution steps.
-	if len(previous.Requires) != 0 {
+	if !previous.flatSettings() {
 		return Deployment{}, ErrSpec
 	}
 	if previous.Worker != req.Worker {
@@ -306,25 +306,31 @@ func (s *Service) claim(ctx context.Context, busyTenants ...string) (job, error)
 	var raw []byte
 	j.Lease = uuid.NewString()
 	var marked bool
+	// Prefer a compatible candidate. An older gateway can still recover the
+	// serving release on a new boot and reconcile its pool every ten seconds.
+	// Leave that interval open for a gateway that can handle the candidate.
 	err := s.DB.QueryRowContext(ctx, `WITH candidate AS (
- SELECT a.label FROM sandbox_apps a JOIN sandbox_instances s ON `+sameApp+`
- WHERE (a.pending_release IS NOT NULL OR a.active_release IS NOT NULL)
- AND (a.pending_release IS NULL OR EXISTS (
-   SELECT 1 FROM sandbox_app_releases candidate
-   WHERE candidate.app_label=a.label AND candidate.id=a.pending_release
-     AND (NOT (candidate.spec ? 'requires') OR
-       (jsonb_typeof(candidate.spec->'requires')='array'
-        AND candidate.spec->'requires' <@ to_jsonb(COALESCE($5::text[], '{}'))))))
+ SELECT a.label,r.id,r.id IS NOT DISTINCT FROM a.pending_release AS pending
+ FROM sandbox_apps a JOIN sandbox_instances s ON `+sameApp+`
+ JOIN sandbox_app_releases r ON r.app_label=a.label AND r.id IN (a.pending_release,a.active_release)
+ WHERE jsonb_typeof(r.spec)='object'
+ AND ((r.id=a.pending_release AND (NOT (r.spec ? 'requires') OR
+       (jsonb_typeof(r.spec->'requires')='array'
+        AND r.spec->'requires' <@ to_jsonb(COALESCE($5::text[], '{}')))))
+   OR (r.id=a.active_release AND r.id IS DISTINCT FROM a.pending_release AND r.state='live'
+       AND (a.pending_release IS NULL OR a.next_check<=now()-interval '10 seconds' OR EXISTS (
+         SELECT 1 FROM sandbox_app_targets t WHERE t.release_id=r.id AND t.sandbox_id=s.id
+           AND t.incarnation=s.workspace_incarnation AND t.run_id<>'' AND t.run_id<>s.workspace_run_id))))
  AND ($2::text='' OR a.tenant_id=$2) AND a.tenant_id <> ALL(COALESCE($3::text[], '{}'))
  AND (a.label NOT LIKE 'worker-%' OR a.tenant_id=ANY($4::text[]))
  AND a.next_check<=now() AND (a.lease_until IS NULL OR a.lease_until<now()) AND s.desired_state='running'
  AND COALESCE(s.config->>'network_mode','') IN ('','allow','whitelist')
- ORDER BY a.next_check LIMIT 1 FOR UPDATE OF a SKIP LOCKED)
+ ORDER BY a.next_check,pending DESC,a.label LIMIT 1 FOR UPDATE OF a SKIP LOCKED)
  UPDATE sandbox_apps a SET lease=$1,lease_until=now()+interval '7 minutes'
- FROM candidate c,sandbox_app_releases r WHERE a.label=c.label AND r.app_label=a.label AND r.id=COALESCE(a.pending_release,a.active_release)
+ FROM candidate c,sandbox_app_releases r WHERE a.label=c.label AND r.app_label=a.label AND r.id=c.id
  RETURNING a.label,a.tenant_id,a.sandbox_id,r.id,
- CASE WHEN a.pending_release IS NULL THEN r.spec - 'requires' ELSE r.spec END,
- r.commit_sha,a.pending_release IS NOT NULL,r.spec ? 'push'`,
+ CASE WHEN c.pending THEN r.spec ELSE r.spec - 'requires' END,
+ r.commit_sha,c.pending,r.spec ? 'push'`,
 		j.Lease, s.CanaryTenant, pq.Array(busyTenants), s.hostingInstances(), pq.Array(s.SpecKeys.names())).Scan(&j.Label, &j.Tenant, &j.ID, &j.Key, &raw, &j.Commit, &j.Pending, &marked)
 	if err == nil {
 		err = json.Unmarshal(raw, &j.Config)
@@ -332,11 +338,11 @@ func (s *Service) claim(ctx context.Context, busyTenants ...string) (job, error)
 		if j.Pending && marked && (err != nil || j.Config.Push == nil) {
 			j.Config, err = spec{Push: &pushMarker{}}, nil
 		}
-		if err == nil && j.Pending && s.SpecKeys.validatePending(j.Config) != nil {
-			// An installed reader rejected the payload. Yield this lease without
-			// running the guest or starving other applications on this gateway.
+		if err != nil || (j.Pending && s.SpecKeys.validatePending(j.Config) != nil) {
+			// Quarantine malformed objects without holding the lease or exposing
+			// decoder errors (which can contain private settings).
 			_, err = s.DB.ExecContext(ctx, `UPDATE sandbox_apps SET lease=NULL,lease_until=NULL,next_check=now()+interval '30 seconds'
- WHERE tenant_id=$1 AND label=$2 AND pending_release=$3 AND lease=$4`, j.Tenant, j.Label, j.Key, j.Lease)
+ WHERE tenant_id=$1 AND label=$2 AND $3 IN (pending_release,active_release) AND lease=$4`, j.Tenant, j.Label, j.Key, j.Lease)
 			if err != nil {
 				return job{}, err
 			}
@@ -352,7 +358,8 @@ func (s *Service) finish(ctx context.Context, j job, detail string) error {
 	}
 	started := time.Now()
 	result, err := s.DB.ExecContext(ctx, `WITH done AS (
- UPDATE sandbox_apps SET lease=NULL,lease_until=NULL,next_check=now()+interval '10 seconds',
+ UPDATE sandbox_apps SET lease=NULL,lease_until=NULL,
+ next_check=CASE WHEN active_release=$2 AND pending_release IS NOT NULL THEN now() ELSE now()+interval '10 seconds' END,
  pending_release=CASE WHEN pending_release=$2 AND $3<>'' THEN NULL ELSE pending_release END
  WHERE lease=$1 RETURNING label,active_release), revoked AS (
  DELETE FROM sandbox_app_link_targets WHERE lease=$1 AND release_id=$2 AND $3<>'' AND app_label IN (SELECT label FROM done WHERE active_release IS DISTINCT FROM $2))

@@ -238,7 +238,7 @@ func (r pushRule) matches(a pushApp) bool {
 // Only the v1 projection is executable here. Neither an identical digest
 // under a newer profile nor a required extension can inherit this approval.
 func (r pushRule) supportsSettings(a pushApp) bool {
-	return (!r.DigestVersion.Valid || r.DigestVersion.Int16 == 1) && len(a.Config.Requires) == 0
+	return (!r.DigestVersion.Valid || r.DigestVersion.Int16 == 1) && a.Config.flatSettings()
 }
 
 func (r pushRule) matchesSettings(a pushApp) bool {

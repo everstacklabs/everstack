@@ -142,6 +142,83 @@ func TestPGRequiredSpecReaders(t *testing.T) {
 	require.ErrorIs(t, err, ErrSpec)
 }
 
+func TestPGIncompatiblePendingAllowsLiveRecovery(t *testing.T) {
+	s, g := setup(t)
+	ctx := t.Context()
+	_, err := s.Deploy(ctx, "t", "main", deployment())
+	require.NoError(t, err)
+	live := cycle(t, s)
+	req := deployment()
+	req.Port = 3001
+	d, err := s.Deploy(ctx, "t", "main", req)
+	require.NoError(t, err)
+	_, err = s.DB.Exec(`UPDATE sandbox_app_releases SET spec=spec||'{"requires":["build_settings"],"build_settings":{}}'::jsonb WHERE id=$1`, d.Pending)
+	require.NoError(t, err)
+	clear(g.units)
+	g.commands = nil
+	pgscratch.MustExec(t, s.DB, `UPDATE sandbox_instances SET workspace_run_id='new-boot' WHERE id='main'`)
+	j, err := s.claim(ctx)
+	require.NoError(t, err)
+	require.False(t, j.Pending)
+	require.Equal(t, live.Active, j.Key)
+	s.process(ctx, j)
+	got, err := s.Status(ctx, "t", "main")
+	require.NoError(t, err)
+	require.Equal(t, live.Active, got.Active)
+	require.Equal(t, d.Pending, got.Pending)
+	require.True(t, got.Targets[0].Ready)
+	require.Contains(t, strings.Join(g.commands, " "), sha)
+	var untouched bool
+	require.NoError(t, s.DB.Get(&untouched, `SELECT state='queued' AND commit_sha='' FROM sandbox_app_releases WHERE id=$1`, d.Pending))
+	require.True(t, untouched)
+	// Give an upgraded reader the next turn without waiting for a probe.
+	_, err = s.claim(ctx)
+	require.ErrorIs(t, err, sql.ErrNoRows)
+	next := *s
+	next.SpecKeys = SpecKeys{}
+	next.SpecKeys.Register("build_settings", SpecKey{Owner: "settings", Validate: func(json.RawMessage, SpecView) error { return nil }})
+	j, err = next.claim(ctx)
+	require.NoError(t, err)
+	require.True(t, j.Pending)
+	require.Equal(t, d.Pending, j.Key)
+}
+
+func TestPGMalformedLiveDoesNotStarveOtherInstances(t *testing.T) {
+	s, _ := setup(t)
+	ctx := t.Context()
+	_, err := s.Deploy(ctx, "t", "main", deployment())
+	require.NoError(t, err)
+	live := cycle(t, s)
+	other, err := s.Deploy(ctx, "x", "other", deployment())
+	require.NoError(t, err)
+	pgscratch.MustExec(t, s.DB, `UPDATE sandbox_apps SET next_check=now()-interval '1 hour' WHERE tenant_id='t'`)
+	for _, raw := range []string{`null`, `"bad"`, `42`, `[]`} {
+		_, err = s.DB.Exec(`UPDATE sandbox_app_releases SET spec=$2::jsonb WHERE id=$1`, live.Active, raw)
+		require.NoError(t, err)
+		j, err := s.claim(ctx)
+		require.NoError(t, err)
+		require.Equal(t, "x", j.Tenant)
+		require.Equal(t, other.Pending, j.Key)
+		pgscratch.MustExec(t, s.DB, `UPDATE sandbox_apps SET lease=NULL,lease_until=NULL WHERE tenant_id='x'`)
+	}
+}
+
+func TestPGIncompleteCandidateFailsBeforeGuestWork(t *testing.T) {
+	s, g := setup(t)
+	ctx := t.Context()
+	d, err := s.Deploy(ctx, "t", "main", deployment())
+	require.NoError(t, err)
+	_, err = s.DB.Exec(`UPDATE sandbox_app_releases SET spec='{}'::jsonb WHERE id=$1`, d.Pending)
+	require.NoError(t, err)
+	j, err := s.claim(ctx)
+	require.NoError(t, err)
+	require.NotPanics(t, func() { s.process(ctx, j) })
+	require.Empty(t, g.commands)
+	var failed bool
+	require.NoError(t, s.DB.Get(&failed, `SELECT state='failed' FROM sandbox_app_releases WHERE id=$1`, d.Pending))
+	require.True(t, failed)
+}
+
 type minimumHook func(context.Context, *sqlx.Tx, string, string) (int, bool, error)
 
 func (f minimumHook) MinimumOverride(ctx context.Context, tx *sqlx.Tx, tenant, label string) (int, bool, error) {

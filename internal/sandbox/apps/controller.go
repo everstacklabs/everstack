@@ -41,9 +41,15 @@ func (s *Service) process(parent context.Context, j job) {
 	}
 	// Recheck the persisted spec before adopting, recovering or starting a
 	// unit. A worker cannot inherit an HTTP origin or a replica assignment.
+	if len(j.Config.Machines) == 0 || j.Config.Machines[0].ID != j.ID || j.Config.Machines[0].Incarnation == "" ||
+		j.Config.Minimum < 1 || j.Config.Minimum > len(j.Config.Machines) || strings.TrimSpace(j.Config.Start) == "" ||
+		(!j.Config.Worker && (j.Config.RPM < 1 || !validPushPort(j.Config.Port))) {
+		detail = "Invalid release settings."
+		return
+	}
 	if j.Config.Worker != strings.HasPrefix(j.Label, workerPrefix) ||
 		(j.Config.Worker && (j.Config.Port != 0 || j.Config.Health != "" || len(j.Config.Machines) != 1 ||
-			j.Config.Machines[0].ID != j.ID || j.Config.Minimum != 1 || j.Config.RPM != 0 || len(j.Config.Pool) != 0)) {
+			j.Config.Minimum != 1 || j.Config.RPM != 0 || len(j.Config.Pool) != 0)) {
 		detail = "Invalid deployment type or worker settings."
 		return
 	}
