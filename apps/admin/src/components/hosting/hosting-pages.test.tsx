@@ -333,6 +333,23 @@ it.each([3, 4])('keeps production domains read-only for role %i', async (role) =
   expect(requests.some((path) => path.endsWith('/variables'))).toBe(false)
 })
 
+it('moves focus to Used by when entering the database through Connect', async () => {
+  session.hash = 'connect'
+  const scroll = vi.fn()
+  const original = HTMLElement.prototype.scrollIntoView
+  HTMLElement.prototype.scrollIntoView = scroll
+  try {
+    setup()
+    show(<HostingDatabase databaseId="db1" />)
+    const heading = await screen.findByRole('heading', { name: 'Used by' })
+    expect(heading.id).toBe('connect')
+    expect(document.activeElement).toBe(heading)
+    expect(scroll).toHaveBeenCalledWith({ block: 'start' })
+  } finally {
+    HTMLElement.prototype.scrollIntoView = original
+  }
+})
+
 it.each([3, 4])('does not connect or inspect a protected database as role %i', async (role) => {
   session.role = role
   const { options, requests } = setup()

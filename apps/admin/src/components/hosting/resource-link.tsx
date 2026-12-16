@@ -2,7 +2,8 @@ import { Link } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
 import { useHostingInfo } from '@/components/layout/shell/hosting-scope'
 
-type Resource = { kind: 'app' | 'sandbox' | 'site' | 'database' | 'agent' | 'bucket'; id: string }
+type Resource = { kind: 'app' | 'sandbox' | 'site' | 'agent' | 'bucket'; id: string }
+  | { kind: 'database'; id: string; hash?: 'connect' }
   | { kind: 'connect'; id: string; database: string }
 
 export function ResourceLink({ resource, className, children }: {
@@ -23,7 +24,7 @@ export function ResourceLink({ resource, className, children }: {
     case 'sandbox':
       return <Link to="/deployments/sandboxes/$sandboxId" params={{ sandboxId: id }} {...props} />
     case 'database':
-      return <Link to="/hosting/databases/$databaseId" params={{ databaseId: id }} state={state} {...props} />
+      return <Link to="/hosting/databases/$databaseId" params={{ databaseId: id }} hash={resource.hash} state={state} {...props} />
     case 'agent':
       return <Link to="/deployments/agents/$agentId/overview" params={{ agentId: id }} {...props} />
     case 'bucket':

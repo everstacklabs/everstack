@@ -178,6 +178,38 @@ it('renders a single environment, shows partial and external links and never ope
   expect(calls.some((call) => call.path.endsWith('/app') || call.path.includes('ListSandbox'))).toBe(false)
 })
 
+it('opens the database app picker with the project context for an unused database', async () => {
+  const { calls, bodies } = setup(<ProductionPage slug={project.slug} />)
+  await screen.findByText('Postgres, unused')
+  const connect = await screen.findByRole('link', { name: 'Connect Orders' })
+  expect(connect.getAttribute('href')).toBe('/hosting/databases/orders#connect')
+  expect(JSON.parse(connect.getAttribute('data-state-hint')!)).toEqual({
+    hostingProject: { scope: JSON.stringify([session.base, session.org, session.user]), id: project.id, slug: project.slug },
+  })
+  expect(screen.getByRole('link', { name: /Orders Postgres/ }).getAttribute('href')).toBe('/hosting/databases/orders')
+  expect(calls.some(({ path }) => path.includes('app-services'))).toBe(false)
+  expect(bodies).toHaveLength(0)
+})
+
+it.each<{ reason: string; permissions?: Partial<typeof caps>; changes?: Partial<Environment>; caption: string }>([
+  { reason: 'a read-only member', permissions: { enabled: true }, caption: 'Postgres, unused' },
+  { reason: 'a member who cannot change production', permissions: { ...caps, can_change_production: false }, caption: 'Postgres, unused' },
+  { reason: 'an incomplete snapshot', changes: { truncated: true }, caption: 'Links not loaded' },
+  { reason: 'an existing link', caption: 'Postgres, used by Web',
+    changes: { links: [{ component_id: 'web', service_id: 'orders', state: 'both' }] } },
+  { reason: 'a database in error', caption: 'Postgres, Retrying',
+    changes: { components: production.components.map((item) => item.id === 'db' ? { ...item, database_status: 'error' } : item) } },
+])('hides Connect for $reason', async ({ changes, permissions = caps, caption }) => {
+  const environment = { ...production, ...changes }
+  setup(<ProductionPage slug={project.slug} />, { capabilities: () => json(permissions), environment })
+  await screen.findByText(caption)
+  expect(screen.queryByText('Connect')).toBeNull()
+  if (environment.truncated) {
+    expect(screen.getByText(/Only part of Production/)).toBeTruthy()
+    expect(screen.queryByText(/unused/)).toBeNull()
+  }
+})
+
 const github = { id: '14', state: 'live', kind: 'github', repo: 'https://github.com/acme/shop.git', ref: 'main' }
 
 it('shows the primary release source without probing every app or caching release commands', async () => {

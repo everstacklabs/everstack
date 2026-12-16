@@ -5,7 +5,7 @@ import { connections } from './connections'
 import { AppSkeleton, ResourceSkeleton } from './hosting-skeleton'
 import type { HostingMap as MapData } from './map-model'
 import type { useHostingMap } from './use-hosting-map'
-import { BucketCard, DatabaseCard, SandboxCard, SandboxTile, SiteCard } from './resource-cards'
+import { BucketCard, DatabaseCard, SandboxCard, SandboxTile, SiteCard, type ConnectDatabase } from './resource-cards'
 import type { ProjectMap } from './project-model'
 import './hosting-map.css'
 
@@ -76,12 +76,13 @@ type MapProps = {
   data: Pick<ReturnType<typeof useHostingMap>, 'map'> & Partial<Pick<ReturnType<typeof useHostingMap>,
     'agentsPending' | 'bucketsPending' | 'databasesPending' | 'sitesPending' | 'scope'>>
   sandboxes?: ProjectMap['sandboxes']
-  connect?: (id: string, trigger: HTMLButtonElement) => void
+  connect?: ConnectDatabase
+  truncated?: boolean
   selected?: AppDatabase
   eligible?: Set<string>
 }
 
-export function HostingMap({ data, connect, selected, eligible, sandboxes }: MapProps) {
+export function HostingMap({ data, connect, selected, eligible, sandboxes, truncated }: MapProps) {
   const { map, agentsPending, bucketsPending, databasesPending, sitesPending } = data
   const { cards, apps, agents, buckets, databases, sites } = map
   const boxes = map.sandboxes.filter((read) => !read.pending && !read.failed)
@@ -105,8 +106,8 @@ export function HostingMap({ data, connect, selected, eligible, sandboxes }: Map
       {(resources > 0 || databasesPending || bucketsPending || sitesPending) && (
         <div data-resources className="hosting-grid">
           {databases.map((database) => (
-            <DatabaseCard key={database.id} database={database} apps={apps} scoped={!!sandboxes}
-              connect={connect && data.scope?.editDatabase(database.id) ? connect : undefined} />
+            <DatabaseCard key={database.id} database={database} apps={apps} truncated={truncated}
+              connect={connect === 'database' || (connect && data.scope?.editDatabase(database.id)) ? connect : undefined} />
           ))}
           {databasesPending && <ResourceSkeleton label="Loading databases" />}
           {buckets.map((bucket) => <BucketCard key={bucket.id} bucket={bucket} />)}

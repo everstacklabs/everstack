@@ -1,8 +1,8 @@
-import { Link, useNavigate } from '@tanstack/react-router'
+import { Link, useLocation, useNavigate } from '@tanstack/react-router'
 import { SkelBlock } from '@everstack/ui/rows'
 import { ui } from '@everstack/ui'
 import { Plus, Unplug } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   DatabaseCreator, DatabaseLogo, databaseCapacityNote, databaseStatusText, databaseVariable,
 } from '@/components/deployments/sandbox/deployments/database-controls'
@@ -101,6 +101,13 @@ export function Uses({ detail }: { detail: AppDetail }) {
 
 export function UsedBy({ data, db }: { data: Overview; db: AppDatabase }) {
   const { map, scope, catalog } = data
+  const heading = useRef<HTMLHeadingElement>(null)
+  const hash = useLocation({ select: (location) => location.hash })
+  useEffect(() => {
+    if (hash !== 'connect') return
+    heading.current?.focus({ preventScroll: true })
+    heading.current?.scrollIntoView({ block: 'start' })
+  }, [hash])
   const link = catalog?.can_link && scope.editDatabase(db.id)
   const eligible = (app: typeof map.apps[number]) => {
     const caps = data.appTools.get(app.id)
@@ -111,7 +118,7 @@ export function UsedBy({ data, db }: { data: Overview; db: AppDatabase }) {
   const missing = [...new Set(db.linked_apps)].filter((id) => !apps.some((item) => item.id === id))
   return (
     <section>
-      <h2>Used by</h2>
+      <h2 ref={heading} id="connect" tabIndex={-1} className="scroll-mt-4">Used by</h2>
       {apps.map((app) => (
         <Connection key={app.id} inverse sandboxId={app.id} db={db} name={app.name}
           icon={<AppMark app={app} className="size-[22px]" />}

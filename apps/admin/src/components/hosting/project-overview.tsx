@@ -167,7 +167,9 @@ function ProjectOverview({ environment, caps }: { environment: Environment; caps
       {environment.components.length ? (
         <>
           <ProjectSummary {...model} domains={domains} />
-          <div className="mt-[22px]"><HostingMap data={{ map }} sandboxes={sandboxes} /></div>
+          <div className="mt-[22px]">
+            <HostingMap data={{ map }} sandboxes={sandboxes} truncated={truncated} connect={caps.production ? 'database' : undefined} />
+          </div>
           <NeedsAttention map={map} />
         </>
       ) : (
