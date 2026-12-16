@@ -77,7 +77,7 @@ pkg/grpc/everstack/agents/v1/agentsconnect/agents_service.connect.go:NewAgentsSe
 
 # Fresh sessions only. The manager also checks persistent agent workspace reuse.
 internal/api/grpc/agents/v1/agents_sandbox_connect.go:Server.CreateSandbox manager.GetOrCreate,manager.StoreTailnetKey
-internal/api/grpc/agents/v1/agents_sandbox_connect.go:Server.createSandboxAsync repo.InsertPendingWithLimit,repo.InsertPendingWithLimit
+internal/api/grpc/agents/v1/agents_sandbox_connect.go:Server.createSandboxAsync repo.InsertPendingWithAdmission,repo.InsertPendingWithAdmission
 internal/api/grpc/agents/v1/agents_troopers.go:Server.CreateTrooper trooper.Provision
 internal/api/grpc/agents/v1/agents_troopers.go:Server.ProvisionTrooper trooper.Provision
 
