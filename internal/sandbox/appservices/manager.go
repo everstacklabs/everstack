@@ -196,69 +196,109 @@ func (m *Manager) open(tenant, id, kind, sealed string) (Resource, error) {
 	return Resource{ID: id, Tenant: tenant, Kind: kind, Password: c.Password}, nil
 }
 
-func (m *Manager) Create(ctx context.Context, tenant, name, kind string) (Info, error) {
+// ReserveRequest describes a new service in the caller's instance.
+type ReserveRequest struct {
+	Name, Kind string
+}
+
+func (in ReserveRequest) valid() bool {
+	return validName.MatchString(in.Name) && (in.Kind == Postgres || in.Kind == Redis)
+}
+
+// CheckReserve runs the external authorization and account checks. Call it
+// with the same tenant and request before opening the reservation transaction.
+func (m *Manager) CheckReserve(ctx context.Context, tenant string, in ReserveRequest) error {
 	if !m.Can(ctx, tenant, Provision) {
-		return Info{}, ErrForbidden
+		return ErrForbidden
 	}
-	if !validName.MatchString(name) || (kind != Postgres && kind != Redis) {
-		return Info{}, ErrInvalid
+	if !in.valid() {
+		return ErrInvalid
 	}
 	if !m.Active(ctx, tenant) {
-		return Info{}, ErrUnavailable
+		return ErrUnavailable
+	}
+	return nil
+}
+
+func (m *Manager) Create(ctx context.Context, tenant, name, kind string) (Info, error) {
+	in := ReserveRequest{Name: name, Kind: kind}
+	if err := m.CheckReserve(ctx, tenant, in); err != nil {
+		return Info{}, err
 	}
 	tx, err := m.DB.BeginTxx(ctx, nil)
 	if err != nil {
 		return Info{}, err
 	}
 	defer tx.Rollback()
+	info, existing, err := m.ReserveTx(ctx, tx, tenant, in)
+	if err != nil || existing {
+		return info, err
+	}
+	return info, tx.Commit()
+}
+
+// ReserveTx requires a successful CheckReserve before taking locks. Reserve
+// after project locks and before sandbox concurrency locks. A matching name
+// and kind returns existing=true without writing. Callers that require a new
+// service must reject that result. Only committed rows reach the reconciler.
+func (m *Manager) ReserveTx(ctx context.Context, tx *sqlx.Tx, tenant string, in ReserveRequest) (Info, bool, error) {
+	if !m.Enabled(tenant) {
+		return Info{}, false, ErrForbidden
+	}
+	if !in.valid() {
+		return Info{}, false, ErrInvalid
+	}
+	if tx == nil {
+		return Info{}, false, ErrUnavailable
+	}
 	// Serialize across instances and replicas. Keep the instance lock as
 	// well during a rolling upgrade from a single-instance controller.
 	if m.AllInstances {
-		if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('app-services-pool',0))`); err != nil {
-			return Info{}, err
+		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('app-services-pool',0))`); err != nil {
+			return Info{}, false, err
 		}
 	}
-	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('app-services/'||$1,0))`, tenant); err != nil {
-		return Info{}, err
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('app-services/'||$1,0))`, tenant); err != nil {
+		return Info{}, false, err
 	}
 	var info Info
-	err = tx.GetContext(ctx, &info, projection+` AND d.name=$2`, tenant, name)
+	err := tx.GetContext(ctx, &info, projection+` AND d.name=$2`, tenant, in.Name)
 	if err == nil {
-		if info.Kind != kind || info.PurgeAfter != nil {
-			return Info{}, ErrConflict
+		if info.Kind != in.Kind || info.PurgeAfter != nil {
+			return Info{}, false, ErrConflict
 		}
-		return info, nil
+		return info, true, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
-		return Info{}, err
+		return Info{}, false, err
 	}
 	var count int
 	if err = tx.GetContext(ctx, &count, `SELECT count(*) FROM sandbox_app_services WHERE tenant_id=$1`, tenant); err != nil {
-		return Info{}, err
+		return Info{}, false, err
 	}
 	if count >= m.Limit {
-		return Info{}, ErrCapacity
+		return Info{}, false, ErrCapacity
 	}
 	full, err := m.poolFull(ctx, tx)
 	if err != nil {
-		return Info{}, ErrUnavailable
+		return Info{}, false, ErrUnavailable
 	}
 	if full {
-		return Info{}, ErrPoolFull
+		return Info{}, false, ErrPoolFull
 	}
 	id := uuid.NewString()
-	sealed, err := m.seal(tenant, id, kind)
+	sealed, err := m.seal(tenant, id, in.Kind)
 	if err != nil {
-		return Info{}, ErrUnavailable
+		return Info{}, false, ErrUnavailable
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO sandbox_app_services(id,tenant_id,name,kind,credential)
- VALUES ($1,$2,$3,$4,$5)`, id, tenant, name, kind, sealed); err != nil {
-		return Info{}, err
+ VALUES ($1,$2,$3,$4,$5)`, id, tenant, in.Name, in.Kind, sealed); err != nil {
+		return Info{}, false, err
 	}
 	if err = tx.GetContext(ctx, &info, projection+` AND d.id=$2`, tenant, id); err != nil {
-		return Info{}, err
+		return Info{}, false, err
 	}
-	return info, tx.Commit()
+	return info, false, nil
 }
 
 func (m *Manager) Retire(ctx context.Context, tenant, id, confirm string, policy *projects.Store) error {

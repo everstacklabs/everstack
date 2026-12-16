@@ -24,6 +24,7 @@ import (
 
 	runtimesandbox "github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox/recovery"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jmoiron/sqlx"
 	"github.com/lib/pq"
 )
@@ -238,118 +239,187 @@ func (r *Repository) InsertPendingWithLimit(
 // production placement in the same transaction as the pending machine.
 func (r *Repository) InsertPendingWithAdmission(ctx context.Context, row Row, limit int, scope runtimesandbox.TenantScope, admit func(*sql.Tx) error) (Row, error) {
 	scope = scopeIncluding(scope, row.TenantID)
-	unlimited := limit == runtimesandbox.UnlimitedSandboxLimit
-	if unlimited && admit == nil {
+	if limit == runtimesandbox.UnlimitedSandboxLimit && admit == nil {
 		return r.InsertPending(ctx, row)
 	}
-	if !unlimited && limit <= 0 {
-		return Row{}, fmt.Errorf("%w: no sandbox slots are available", runtimesandbox.ErrConcurrentSandboxLimit)
+	if err := preparePending(&row, limit); err != nil {
+		return Row{}, err
+	}
+	for attempt := 0; attempt < 5; attempt++ {
+		tx, err := r.db.BeginTxx(ctx, nil)
+		if err != nil {
+			return Row{}, fmt.Errorf("InsertPendingWithLimit: begin: %w", err)
+		}
+		result, existing, err := insertPendingAttempt(ctx, tx, row, limit, scope, admit)
+		if err != nil {
+			_ = tx.Rollback()
+			if !errors.Is(err, errPendingShortCode) {
+				return result, err
+			}
+			if err := regeneratePendingCode(&row); err != nil {
+				return Row{}, err
+			}
+			continue
+		}
+		if err := tx.Commit(); err != nil {
+			if existing {
+				return Row{}, fmt.Errorf("InsertPendingWithLimit: commit idempotent read: %w", err)
+			}
+			return Row{}, fmt.Errorf("InsertPendingWithLimit: commit: %w", err)
+		}
+		return result, nil
+	}
+	return Row{}, fmt.Errorf("InsertPendingWithLimit: could not allocate a unique short code")
+}
+
+// InsertPendingTx takes the organization concurrency lock after the caller's
+// admission checks and any project and database pool locks. Use a validated
+// row and a server-assigned ID. A matching ID, tenant and fingerprint replays
+// the existing row before counting slots. Roll back tx on error. Even on an
+// unlimited plan the new row and its notification wait for the caller's commit.
+func (r *Repository) InsertPendingTx(ctx context.Context, tx *sqlx.Tx, row Row, limit int, scope runtimesandbox.TenantScope) (Row, error) {
+	if tx == nil || row.ID == "" || row.TenantID == "" || row.SessionID == "" ||
+		row.Status != StatePending || row.LifecycleState != StatePending || row.DesiredState != DesireRunning {
+		return Row{}, errors.New("invalid pending sandbox reservation")
+	}
+	if err := preparePending(&row, limit); err != nil {
+		return Row{}, err
+	}
+	scope = scopeIncluding(scope, row.TenantID)
+	for attempt := 0; attempt < 5; attempt++ {
+		// A unique violation aborts the current subtransaction. Preserve
+		// everything the caller reserved before this attempt.
+		if _, err := tx.ExecContext(ctx, "SAVEPOINT evs_pending_short_code"); err != nil {
+			return Row{}, err
+		}
+		result, _, err := insertPendingAttempt(ctx, tx, row, limit, scope, nil)
+		if err != nil {
+			if !errors.Is(err, errPendingShortCode) && !pgxShortCodeCollision(err) {
+				return result, err
+			}
+			if _, err := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT evs_pending_short_code"); err != nil {
+				return Row{}, err
+			}
+		}
+		if _, releaseErr := tx.ExecContext(ctx, "RELEASE SAVEPOINT evs_pending_short_code"); releaseErr != nil {
+			return Row{}, releaseErr
+		}
+		if err == nil {
+			return result, nil
+		}
+		if err := regeneratePendingCode(&row); err != nil {
+			return Row{}, err
+		}
+	}
+	return Row{}, fmt.Errorf("InsertPendingWithLimit: could not allocate a unique short code")
+}
+
+var errPendingShortCode = errors.New("sandbox short code already in use")
+
+// Hosting supplies a pgx transaction. Recognize its constraint error here
+// without changing which failures retry the standalone admission callback.
+func pgxShortCodeCollision(err error) bool {
+	var pg *pgconn.PgError
+	return errors.As(err, &pg) && pg.Code == "23505" && pg.ConstraintName == "sandbox_instances_short_code_unique_idx"
+}
+
+func regeneratePendingCode(row *Row) error {
+	code, err := GenerateShortCode()
+	if err != nil {
+		return fmt.Errorf("InsertPendingWithLimit: regenerate short_code: %w", err)
+	}
+	row.ShortCode = sql.NullString{String: code, Valid: true}
+	return nil
+}
+
+func preparePending(row *Row, limit int) error {
+	if limit != runtimesandbox.UnlimitedSandboxLimit && limit <= 0 {
+		return fmt.Errorf("%w: no sandbox slots are available", runtimesandbox.ErrConcurrentSandboxLimit)
 	}
 	if !row.ShortCode.Valid || row.ShortCode.String == "" {
 		code, err := GenerateShortCode()
 		if err != nil {
-			return Row{}, fmt.Errorf("InsertPendingWithLimit: generate short_code: %w", err)
+			return fmt.Errorf("InsertPendingWithLimit: generate short_code: %w", err)
 		}
 		row.ShortCode = sql.NullString{String: code, Valid: true}
 	}
 	if len(row.Labels) == 0 {
 		row.Labels = []byte("{}")
 	}
+	return nil
+}
 
-	for attempt := 0; attempt < 5; attempt++ {
-		tx, err := r.db.BeginTxx(ctx, nil)
-		if err != nil {
-			return Row{}, fmt.Errorf("InsertPendingWithLimit: begin: %w", err)
+// insertPendingAttempt reports an idempotent read separately from an insert.
+// Only a collision on the pending insert may retry, never an admission error.
+func insertPendingAttempt(ctx context.Context, tx *sqlx.Tx, row Row, limit int, scope runtimesandbox.TenantScope, admit func(*sql.Tx) error) (Row, bool, error) {
+	if admit != nil {
+		if err := admit(tx.Tx); err != nil {
+			return Row{}, false, err
 		}
-		rollback := func() { _ = tx.Rollback() }
-		if admit != nil {
-			if err := admit(tx.Tx); err != nil {
-				rollback()
-				return Row{}, err
-			}
-		}
-		if _, err := tx.ExecContext(
-			ctx,
-			`SELECT pg_advisory_xact_lock(hashtext($1))`,
-			scope.LockName(),
-		); err != nil {
-			rollback()
-			return Row{}, fmt.Errorf("InsertPendingWithLimit: lock tenant: %w", err)
-		}
-
-		var existing Row
-		err = tx.GetContext(ctx, &existing, selectColumns+` WHERE id = $1`, row.ID)
-		switch {
-		case err == nil:
-			if existing.TenantID != row.TenantID || existing.CreateFingerprint != row.CreateFingerprint {
-				rollback()
-				return Row{}, ErrIdentityConflict
-			}
-			if IsTerminal(existing.LifecycleState) {
-				rollback()
-				return existing, ErrTerminalRow
-			}
-			if err := tx.Commit(); err != nil {
-				return Row{}, fmt.Errorf("InsertPendingWithLimit: commit idempotent read: %w", err)
-			}
-			return existing, nil
-		case !errors.Is(err, sql.ErrNoRows):
-			rollback()
-			return Row{}, fmt.Errorf("InsertPendingWithLimit: read existing: %w", err)
-		}
-
-		if !unlimited {
-			var used int
-			if err := tx.GetContext(ctx, &used, `
-			SELECT COUNT(*)
-			FROM sandbox_instances
-			WHERE tenant_id = ANY($1::text[])
-			  AND `+runtimesandbox.ConcurrentReservationSQL, scope.AliasArray()); err != nil {
-				rollback()
-				return Row{}, fmt.Errorf("InsertPendingWithLimit: count slots: %w", err)
-			}
-			if used >= limit {
-				rollback()
-				return Row{}, fmt.Errorf(
-					"%w: %d of %d slots are allocated; stop or sleep a sandbox before starting another",
-					runtimesandbox.ErrConcurrentSandboxLimit,
-					used,
-					limit,
-				)
-			}
-
-		}
-		var insertedID string
-		err = tx.QueryRowxContext(ctx, insertPendingQuery,
-			row.ID, row.SessionID, row.TenantID, row.Backend, row.Image,
-			row.Status, row.Config, row.LifecycleState, row.DesiredState,
-			row.Name, row.Persistent, row.ShortCode, row.Labels,
-			row.AutoArchiveAfterDays, row.AutoDeleteAfterDays,
-			row.AutoStopMinutes, row.AutoArchiveMinutes, row.AutoDeleteMinutes, row.CreateFingerprint,
-		).Scan(&insertedID)
-		if isShortCodeCollision(err) {
-			rollback()
-			code, genErr := GenerateShortCode()
-			if genErr != nil {
-				return Row{}, fmt.Errorf("InsertPendingWithLimit: regenerate short_code: %w", genErr)
-			}
-			row.ShortCode = sql.NullString{String: code, Valid: true}
-			continue
-		}
-		if err != nil {
-			rollback()
-			return Row{}, fmt.Errorf("InsertPendingWithLimit: insert: %w", err)
-		}
-		if err := tx.GetContext(ctx, &existing, selectColumns+` WHERE id = $1`, insertedID); err != nil {
-			rollback()
-			return Row{}, fmt.Errorf("InsertPendingWithLimit: read inserted: %w", err)
-		}
-		if err := tx.Commit(); err != nil {
-			return Row{}, fmt.Errorf("InsertPendingWithLimit: commit: %w", err)
-		}
-		return existing, nil
 	}
-	return Row{}, fmt.Errorf("InsertPendingWithLimit: could not allocate a unique short code")
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, scope.LockName()); err != nil {
+		return Row{}, false, fmt.Errorf("InsertPendingWithLimit: lock tenant: %w", err)
+	}
+	var existing Row
+	err := tx.GetContext(ctx, &existing, selectColumns+` WHERE id = $1`, row.ID)
+	switch {
+	case err == nil:
+		if existing.TenantID != row.TenantID || existing.CreateFingerprint != row.CreateFingerprint {
+			return Row{}, false, ErrIdentityConflict
+		}
+		if IsTerminal(existing.LifecycleState) {
+			return existing, true, ErrTerminalRow
+		}
+		return existing, true, nil
+	case !errors.Is(err, sql.ErrNoRows):
+		return Row{}, false, fmt.Errorf("InsertPendingWithLimit: read existing: %w", err)
+	}
+
+	if err := checkPendingLimitTx(ctx, tx, scope, limit); err != nil {
+		return Row{}, false, err
+	}
+	var insertedID string
+	err = tx.QueryRowxContext(ctx, insertPendingQuery,
+		row.ID, row.SessionID, row.TenantID, row.Backend, row.Image,
+		row.Status, row.Config, row.LifecycleState, row.DesiredState,
+		row.Name, row.Persistent, row.ShortCode, row.Labels,
+		row.AutoArchiveAfterDays, row.AutoDeleteAfterDays,
+		row.AutoStopMinutes, row.AutoArchiveMinutes, row.AutoDeleteMinutes, row.CreateFingerprint,
+	).Scan(&insertedID)
+	if isShortCodeCollision(err) {
+		return Row{}, false, errPendingShortCode
+	}
+	if err != nil {
+		return Row{}, false, fmt.Errorf("InsertPendingWithLimit: insert: %w", err)
+	}
+	if err := tx.GetContext(ctx, &existing, selectColumns+` WHERE id = $1 AND tenant_id = $2`, insertedID, row.TenantID); err != nil {
+		return Row{}, false, fmt.Errorf("InsertPendingWithLimit: read inserted: %w", err)
+	}
+	return existing, false, nil
+}
+
+// Count under the scope lock, after checking for an idempotent replay.
+func checkPendingLimitTx(ctx context.Context, tx *sqlx.Tx, scope runtimesandbox.TenantScope, limit int) error {
+	if limit == runtimesandbox.UnlimitedSandboxLimit {
+		return nil
+	}
+	var used int
+	if err := tx.GetContext(ctx, &used, `
+		SELECT COUNT(*)
+		FROM sandbox_instances
+		WHERE tenant_id = ANY($1::text[])
+		  AND `+runtimesandbox.ConcurrentReservationSQL, scope.AliasArray()); err != nil {
+		return fmt.Errorf("InsertPendingWithLimit: count slots: %w", err)
+	}
+	if used >= limit {
+		return fmt.Errorf(
+			"%w: %d of %d slots are allocated; stop or sleep a sandbox before starting another",
+			runtimesandbox.ErrConcurrentSandboxLimit,
+			used,
+			limit,
+		)
+	}
+	return nil
 }
 
 // GetByID returns a row by id, or ErrNotFound.

@@ -18,6 +18,8 @@ type Placement struct {
 }
 
 type Placed struct {
+	// Internal identity for follow-up writes. Empty before the overview migration.
+	PlacementID string `json:"-"`
 	ComponentID string `json:"component_id"`
 	Kind        string `json:"kind"`
 	Revision    int64  `json:"revision"`
@@ -128,47 +130,65 @@ func (s *Store) Place(ctx context.Context, tenant, project, environment string, 
 		return Placed{}, ErrInvalid
 	}
 	var out Placed
-	p, err := s.edit(ctx, tenant, project, in.Revision, func(tx *sqlx.Tx, p *Project) error {
-		if p.ProductionID != environment {
-			return ErrNotFound
-		}
-		kind, inc, port, err := lockResource(ctx, tx, tenant, in)
-		if err != nil {
-			return err
-		}
-		var pool []string
-		if in.SandboxID != "" {
-			pool, err = placementPool(ctx, tx, tenant, in.SandboxID, inc)
-			if err != nil {
-				return err
-			}
-			if err := s.checkControlPort(ctx, tx, tenant, pool, port); err != nil {
-				return err
-			}
-			if err := checkProductionVolumes(ctx, tx, tenant, pool); err != nil {
-				return err
-			}
-		}
-		if err := confirmAutomations(ctx, tx, tenant, project, inc, pool, in); err != nil {
-			return err
-		}
-		id, saved, err := placementComponent(ctx, tx, tenant, project, in, kind)
-		if err != nil {
-			return err
-		}
-		out.ComponentID, out.Kind = id, kind
-		// The environment/component primary key rejects an occupied slot.
-		_, err = tx.ExecContext(ctx, `INSERT INTO hosting_placements(tenant_id,project_id,environment_id,component_id,kind,sandbox_id,incarnation,service_id)
- VALUES($1,$2,$3,$4,$5,NULLIF($6,''),NULLIF($7,''),NULLIF($8,''))`, tenant, project, environment, id, saved, in.SandboxID, inc, in.ServiceID)
-		if err != nil {
-			return err
-		}
-		return placementActivity(ctx, tx, tenant, project, environment, id, "resource_added")
+	_, err := s.edit(ctx, tenant, project, in.Revision, func(tx *sqlx.Tx, p *Project) error {
+		var err error
+		out, err = s.PlaceTx(ctx, tx, tenant, p, environment, in)
+		return err
 	})
 	if err != nil {
 		return Placed{}, err
 	}
-	out.Revision = p.Revision
+	return out, nil
+}
+
+// PlaceTx records a placement and its activity using the project returned by
+// CreateTx or EditTx in tx. The project already carries the resulting revision.
+// Reserve capacity first, then place machines before services. Roll back on error.
+func (s *Store) PlaceTx(ctx context.Context, tx *sqlx.Tx, tenant string, p *Project, environment string, in Placement) (Placed, error) {
+	if s.For(tenant) == nil || !p.writable(tx, tenant, environment) {
+		return Placed{}, ErrNotFound
+	}
+	if !validID(environment) || !in.valid() {
+		return Placed{}, ErrInvalid
+	}
+	project := p.ID
+	kind, inc, port, err := lockResource(ctx, tx, tenant, in)
+	if err != nil {
+		return Placed{}, storeError(err)
+	}
+	var pool []string
+	if in.SandboxID != "" {
+		pool, err = placementPool(ctx, tx, tenant, in.SandboxID, inc)
+		if err != nil {
+			return Placed{}, storeError(err)
+		}
+		if err := s.checkControlPort(ctx, tx, tenant, pool, port); err != nil {
+			return Placed{}, storeError(err)
+		}
+		if err := checkProductionVolumes(ctx, tx, tenant, pool); err != nil {
+			return Placed{}, storeError(err)
+		}
+	}
+	if err := confirmAutomations(ctx, tx, tenant, project, inc, pool, in); err != nil {
+		return Placed{}, storeError(err)
+	}
+	id, saved, err := placementComponent(ctx, tx, tenant, project, in, kind)
+	if err != nil {
+		return Placed{}, storeError(err)
+	}
+	out := Placed{ComponentID: id, Kind: kind, Revision: p.Revision}
+	// The environment/component primary key rejects an occupied slot.
+	// Read the optional column from the returned record so placement still
+	// works on a gateway that has yet to apply the overview migration.
+	err = tx.GetContext(ctx, &out.PlacementID, `INSERT INTO hosting_placements(tenant_id,project_id,environment_id,component_id,kind,sandbox_id,incarnation,service_id)
+ VALUES($1,$2,$3,$4,$5,NULLIF($6,''),NULLIF($7,''),NULLIF($8,''))
+ RETURNING COALESCE(to_jsonb(hosting_placements)->>'placement_id','')`, tenant, project, environment, id, saved, in.SandboxID, inc, in.ServiceID)
+	if err != nil {
+		return Placed{}, storeError(err)
+	}
+	if err := placementActivity(ctx, tx, tenant, project, environment, id, "resource_added"); err != nil {
+		return Placed{}, storeError(err)
+	}
 	return out, nil
 }
 
@@ -200,23 +220,33 @@ func (s *Store) Remove(ctx context.Context, tenant, project, environment, compon
 		return Project{}, ErrInvalid
 	}
 	return s.edit(ctx, tenant, project, in.Revision, func(tx *sqlx.Tx, p *Project) error {
-		if environment != p.ProductionID {
-			return ErrNotFound
-		}
-		var removed string
-		if err := tx.GetContext(ctx, &removed, `SELECT c.id FROM hosting_components c
+		return s.RemoveTx(ctx, tx, tenant, p, environment, component, in)
+	})
+}
+
+// RemoveTx requires the project returned by EditTx in tx. Only remove the
+// grouping, after locking the component and confirming any linked databases.
+func (s *Store) RemoveTx(ctx context.Context, tx *sqlx.Tx, tenant string, p *Project, environment, component string, in Removal) error {
+	if s.For(tenant) == nil || !p.writable(tx, tenant, environment) {
+		return ErrNotFound
+	}
+	if !validID(environment) || !validID(component) {
+		return ErrInvalid
+	}
+	project := p.ID
+	var removed string
+	if err := tx.GetContext(ctx, &removed, `SELECT c.id FROM hosting_components c
  WHERE c.tenant_id=$1 AND c.project_id=$2 AND c.id=$3
  AND NOT EXISTS (SELECT 1 FROM hosting_placements h WHERE h.tenant_id=$1 AND h.project_id=$2
  AND h.component_id=c.id AND h.environment_id<>$4) FOR UPDATE`, tenant, project, component, environment); err != nil {
-			return err
-		}
-		if err := in.confirm(ctx, tx, tenant, project, component); err != nil {
-			return err
-		}
-		if err := placementActivity(ctx, tx, tenant, project, environment, removed, "resource_removed"); err != nil {
-			return err
-		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM hosting_components WHERE tenant_id=$1 AND project_id=$2 AND id=$3`, tenant, project, removed)
-		return err
-	})
+		return storeError(err)
+	}
+	if err := in.confirm(ctx, tx, tenant, project, component); err != nil {
+		return storeError(err)
+	}
+	if err := placementActivity(ctx, tx, tenant, project, environment, removed, "resource_removed"); err != nil {
+		return storeError(err)
+	}
+	_, err := tx.ExecContext(ctx, `DELETE FROM hosting_components WHERE tenant_id=$1 AND project_id=$2 AND id=$3`, tenant, project, removed)
+	return storeError(err)
 }
