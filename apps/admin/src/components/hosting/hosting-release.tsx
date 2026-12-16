@@ -77,7 +77,7 @@ export function ReleaseList({ detail, workerLines }: { detail: AppDetail; worker
         const mark = <AppMark app={node} className="size-6" />
         return (
           <div key={release.id} className="hd-release-row">
-            <Link className="hd-release-source" to="/hosting/apps/$sandboxId/releases/$releaseId" params={params}>
+            <Link className="hd-release-source" to="/hosting/apps/$sandboxId/releases/$releaseId" state params={params}>
               <span className="hd-thumbnail">
                 {current && !node.worker ? <AppCover app={node} fallback={mark} /> :
                   current && workerLines?.length ? (
@@ -98,7 +98,7 @@ export function ReleaseList({ detail, workerLines }: { detail: AppDetail; worker
             <span className="hd-meta hd-release-time">{when(release)}</span>
             <div className="hd-release-actions">
               {releaseStatus(release, app) !== 'retired' && <ReleaseState detail={detail} release={release} />}
-              <Link className="hosting-control ml-auto" to="/hosting/apps/$sandboxId/releases/$releaseId" params={params}>
+              <Link className="hosting-control ml-auto" to="/hosting/apps/$sandboxId/releases/$releaseId" state params={params}>
                 Details<span className="sr-only"> for release {releaseNumber(release.id)}</span>
               </Link>
               <Rollback detail={detail} release={release} />
@@ -191,12 +191,12 @@ export function HostingRelease({ detail, release }: Props) {
               <button type="button" className="hosting-control" onClick={() => deploy({ fromId: release.id })}>Deploy again</button>
             )}
             <Rollback detail={detail} release={release} />
-            <Link className="hosting-control" to="/hosting/apps/$sandboxId" params={params}>
+            <Link className="hosting-control" to="/hosting/apps/$sandboxId" state params={params}>
               <span className="max-w-56 truncate">Open {node.name}</span>
             </Link>
           </>
         )}>
-        <Link to="/hosting/apps/$sandboxId" params={params} className="hd-link">{node.name}, release {releaseNumber(release.id)}</Link>
+        <Link to="/hosting/apps/$sandboxId" state params={params} className="hd-link">{node.name}, release {releaseNumber(release.id)}</Link>
       </DetailHeading>
       <div className="hd-columns">
         <div>

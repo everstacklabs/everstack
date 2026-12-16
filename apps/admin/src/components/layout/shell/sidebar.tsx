@@ -9,8 +9,8 @@ import { useRef, useState, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import { Iconify } from '@everstack/ui/icons'
 import {
-  ArrowLeft, Bell, Bot, Box, Bug, ChevronDown, ChevronRight, CircleDashed, Clock, Gauge, KeyRound, Lock, Plug, Plus, Search,
-  Send, Sparkles, TriangleAlert, type LucideIcon,
+  Activity, ArrowLeft, Bell, BookOpen, Bot, Box, Braces, Bug, ChevronDown, ChevronRight, CircleDashed, Clock, Gauge,
+  KeyRound, Lock, Plug, Plus, Search, Send, Sparkles, TriangleAlert, Workflow, type LucideIcon,
 } from 'lucide-react'
 import { Button } from '@everstack/ui/components'
 import { cn } from '@/lib/utils'
@@ -698,6 +698,7 @@ export function ExpandedSidebar({
   onNavigate?: () => void
 }) {
   const hosting = nav.current?.id === 'hosting'
+  const info = useHostingInfo()
   const hostingNav = useRef<HTMLElement>(null)
   useActiveTabVisible(hostingNav, nav.pathname)
   return (
@@ -706,18 +707,51 @@ export function ExpandedSidebar({
       className={cn('flex h-full min-h-0 w-[var(--es-sidebar-drag-w,var(--es-sidebar-w,15rem))] flex-col px-2.5 pb-2.5 pt-0.5 max-md:w-full',
         hosting && 'hosting-navigation scrollbar-hide')}
     >
-      {hosting ? (
+      {hosting && info?.projects ? <ProjectsSidebar nav={nav} projects={info.projects} /> : hosting ? (
         <>
-          <RowLink to="/" onNavigate={onNavigate} className="hosting-row hosting-back">
-            <ArrowLeft aria-hidden size={15} />All products
+          <RowLink to={info?.project ? '/hosting' : '/'} onNavigate={onNavigate} className="hosting-row hosting-back">
+            <ArrowLeft aria-hidden size={15} />{info?.project ? 'All projects' : 'All products'}
           </RowLink>
           <HostingFinder onAsk={onAsk} />
         </>
       ) : <AskBox onAsk={onAsk} />}
-      {hosting
+      {hosting && info?.projects ? null : hosting
         ? <HostingLinks nav={nav} onNavigate={onNavigate} />
         : <MainLinks nav={nav} touch={touch} onNavigate={onNavigate} />}
     </nav>
+  )
+}
+
+const hostingIcons: Partial<Record<Product['id'], LucideIcon>> = {
+  observability: Activity, gateway: Workflow, agents: Sparkles, functions: Braces, memory: BookOpen,
+}
+
+function ProjectsSidebar({ projects, nav }: {
+  projects: Array<{ id: string; name: string; slug: string; mark: ReactNode }>
+  nav: ConsoleNav
+}) {
+  return (
+    <>
+      {!!projects.length && <span className="hosting-group-name">Projects</span>}
+      {projects.map((project) => (
+        <Link key={project.id} to="/hosting/$project/production" params={{ project: project.slug }}
+          className="hosting-row" {...replayMask}>
+          <span className="-mx-0.5 grid size-5 shrink-0 place-items-center">{project.mark}</span>
+          <span className="truncate">{project.name}</span>
+        </Link>
+      ))}
+      <span className="hosting-group-name">Products</span>
+      {nav.products.map(({ id, label, pages, Icon: Default }) => {
+        const Icon = hostingIcons[id] ?? Default
+        const page = pages.find((item) => !item.badge)
+        return id !== 'sandboxes' && page && (
+          <Link key={id} to={page.href as never} className="hosting-row" aria-current={id === 'hosting' ? 'page' : undefined}
+            data-tab-on={id === 'hosting' ? '' : undefined}>
+            <Icon size={16} aria-hidden />{label}
+          </Link>
+        )
+      })}
+    </>
   )
 }
 
@@ -815,7 +849,9 @@ function HostingLinks({ nav, rail = false, onNavigate }: {
               </HostingPicker>
             )
             if (href === '/hosting') return (
-              <Link key={label} to="/hosting" activeOptions={{ exact: true }} aria-current={on ? 'page' : undefined}
+              <Link key={label} {...(info?.project
+                ? { to: '/hosting/$project/production' as const, params: { project: info.project.slug } }
+                : { to: '/hosting' as const })} activeOptions={{ exact: true }} aria-current={on ? 'page' : undefined}
                 data-tab-on={on ? '' : undefined} className={className} onClick={onNavigate}>
                 {content}
               </Link>
@@ -982,15 +1018,16 @@ export function RailSidebar({
   onAsk: () => void
 }) {
   const hosting = nav.current?.id === 'hosting'
+  const info = useHostingInfo()
   return (
     <nav
       aria-label="Main"
       className="flex h-full min-h-0 w-[var(--es-sidebar-drag-w,3.5rem)] flex-col items-center gap-1 pb-2.5 pt-0.5"
     >
       {hosting && (
-        <HoverPanel panel="All products" sideOffset={8}>
-          <Link to="/" className={RAIL_BTN}>
-            <span className="sr-only">All products</span>
+        <HoverPanel panel={info?.project ? 'All projects' : 'All products'} sideOffset={8}>
+          <Link to={info?.project ? '/hosting' : '/'} className={RAIL_BTN}>
+            <span className="sr-only">{info?.project ? 'All projects' : 'All products'}</span>
             <ArrowLeft aria-hidden className="size-4.5" />
           </Link>
         </HoverPanel>
@@ -1014,7 +1051,7 @@ export function RailSidebar({
           {hosting ? <Search aria-hidden size={16} /> : <Sparkles aria-hidden className="size-4.5" />}
         </button>
       </HoverPanel>
-      {hosting ? <HostingLinks nav={nav} rail /> : <MainRailLinks nav={nav} />}
+      {hosting && !info?.projects ? <HostingLinks nav={nav} rail /> : <MainRailLinks nav={nav} />}
     </nav>
   )
 }

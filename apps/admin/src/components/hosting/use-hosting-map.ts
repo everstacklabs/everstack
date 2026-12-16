@@ -6,8 +6,7 @@ import { useDatabases } from '@/components/deployments/sandbox/deployments/use-d
 import { deployCapabilitiesOptions, useDeployCapabilities } from '@/components/deployments/sandbox/deployments/use-deployments'
 import { useSandboxInstances } from '@/hooks/deployments/use-sandbox'
 import { useSites } from '@/hooks/sites/use-sites'
-import { getActiveOrgId } from '@/lib/active-org'
-import { getApiBaseUrl } from '@/lib/api-url'
+import { useHostingKey } from '@/components/layout/shell/hosting-scope'
 import { sandboxApp } from '@/server/sandbox-app'
 import { appSnapshot, buildMap } from './map-model'
 import { PAGE_SIZE } from './inventory'
@@ -63,10 +62,10 @@ export function useHostingMap(page: number, detail?: { appId?: string }) {
   const capabilities = alternateId ? alternate : first
   const appsEnabled = !!boxes.length && capabilities.isSuccess && capabilities.data.enabled
   const [read] = useState(createAppReader)
-  const instance = getApiBaseUrl()
+  const key = useHostingKey()
   const apps = useQueries({
     queries: appsEnabled ? boxes.map(({ id }) => queryOptions({
-      queryKey: ['hosting-app', instance, getActiveOrgId(), id],
+      queryKey: ['hosting-app', ...key, id],
       queryFn: ({ signal }: { signal: AbortSignal }) => read(id, signal),
       retry: false,
       gcTime: 0,

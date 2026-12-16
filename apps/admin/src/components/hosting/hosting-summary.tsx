@@ -97,7 +97,10 @@ function figures({ data, traffic, speedMs }: Props) {
 }
 
 export function SummaryStrip(props: Props) {
-  const cells = figures(props)
+  return <SummaryCells cells={figures(props)} />
+}
+
+export function SummaryCells({ cells }: { cells: Figure[] }) {
   if (!cells.length) return null
   return (
     <dl aria-label="Hosting summary" className="hosting-summary">

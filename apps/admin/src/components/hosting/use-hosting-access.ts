@@ -1,6 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { getActiveOrgId } from '@/lib/active-org'
-import { getApiBaseUrl } from '@/lib/api-url'
+import { useHostingKey } from '@/components/layout/shell/hosting-scope'
 import { allows, hostingPolicy } from '@/server/hosting-policy'
 import { useDatabasesEnabled } from '@/components/deployments/sandbox/deployments/use-databases'
 import { useMyAccess, type MyAccess } from '@/hooks/auth/use-my-access'
@@ -33,8 +32,9 @@ export function useHostingAccess(watch = false) {
   const access = hostingAccess(query.isSuccess ? query.data : undefined, permissions.can)
   const databases = useDatabasesEnabled(access.sandboxes, { watch })
   const sites = useHostingCapabilities(access.sites)
+  const key = useHostingKey()
   const policy = useQuery({
-    queryKey: ['hosting-policy', getApiBaseUrl(), getActiveOrgId()],
+    queryKey: ['hosting-policy', ...key],
     queryFn: ({ signal }) => hostingPolicy(signal),
     enabled: access.deploy,
     retry: false,

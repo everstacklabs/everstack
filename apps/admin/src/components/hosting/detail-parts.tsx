@@ -81,7 +81,7 @@ export function DetailMessage({ title, children, retry, appId }: {
         <div className="mt-2 flex flex-wrap justify-center gap-3">
           {retry && <button type="button" className="hosting-control" onClick={retry}>Try again</button>}
           {appId
-            ? <Link className="hosting-control" to="/hosting/apps/$sandboxId" params={{ sandboxId: appId }}>Back to app</Link>
+            ? <Link className="hosting-control" to="/hosting/apps/$sandboxId" state params={{ sandboxId: appId }}>Back to app</Link>
             : <Link className="hosting-control" to="/hosting">Back to overview</Link>}
         </div>
       </div>

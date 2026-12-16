@@ -26,10 +26,17 @@ export function hostingSection(tab?: string, hash?: string, release?: string): H
 export function hostingCommands(info: HostingInfo) {
   const choices = (kind: Target, label: string, rows: HostingChoice[]) =>
     rows.map((choice) => ({
-      label, name: choice.name, target: hostingTarget(kind, choice),
+      label, name: choice.name, target: {
+        ...hostingTarget(kind, choice),
+        ...(info.project && { state: { hostingProject: info.project } }),
+      },
       keywords: [choice.name, label, choice.domain ?? '', choice.releaseId ?? ''],
     }))
   return [
+    ...(info.projects ?? []).map(({ name, slug }) => ({
+      label: 'Project', name, keywords: [name, slug, 'Project'],
+      target: { to: '/hosting/$project/production', params: { project: slug } } as const,
+    })),
     ...choices('app', 'App', info.deployments),
     ...choices('stores', 'Database', info.stores),
     ...choices('release', 'Release', info.releases ?? []),

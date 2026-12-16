@@ -37,6 +37,21 @@ html[data-theme="light"] :is(.hosting-top, .hosting-frame) {
 .hosting-crumbs > a { flex-shrink: 0; max-width: min(20vw, 220px); }
 .hosting-crumbs a:hover { color: var(--color-brand-main-50); }
 .hosting-crumbs a:focus-visible { outline: 2px solid var(--es-focus); border-radius: 4px; }
+.hosting-project-switch {
+  display: flex;
+  min-width: 0;
+  max-width: min(28vw, 300px);
+  align-items: center;
+  gap: 5px;
+  padding: 2px 5px;
+  border-radius: 5px;
+  font-weight: 500;
+  color: var(--color-brand-main-50);
+}
+.hosting-project-switch svg { flex-shrink: 0; color: var(--hosting-meta); }
+.hosting-project-switch:hover { background: var(--es-hover); }
+.hosting-project-switch[aria-expanded="true"] { background: var(--es-press); }
+.hosting-project-switch:focus-visible { outline: 2px solid var(--es-focus); }
 .hosting-top [aria-label="Account menu"] > :is(span, img) { width: 26px; height: 26px; }
 .hosting-top [aria-label="Account menu"] > span {
   background: var(--es-press);
@@ -135,6 +150,11 @@ html[data-theme="light"] :is(.hosting-top, .hosting-frame) {
 }
 
 @media (max-width: 860px) {
+  .hosting-top:has(.hosting-project-crumbs) { gap: 3px; padding-inline: 4px 7px; font-size: 13px; }
+  .hosting-top:has(.hosting-project-crumbs) > :first-child { gap: 3px; max-width: 24vw; }
+  .hosting-top:has(.hosting-project-crumbs) .select-none { margin: 0; }
+  .hosting-project-crumbs { gap: 3px; }
+  .hosting-project-crumbs > * { padding-inline: 2px; }
   .hosting-frame { flex-direction: column; padding: 0 6px 6px; }
   .hosting-navigation {
     flex-direction: row;

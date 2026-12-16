@@ -1,0 +1,154 @@
+import { useState } from 'react'
+import { Link } from '@tanstack/react-router'
+import { useQuery } from '@tanstack/react-query'
+import { Ellipsis, FolderMinus, Pencil, Plus, Trash2, TriangleAlert } from 'lucide-react'
+import { ui } from '@everstack/ui'
+import { HostingPicker } from '@/components/layout/shell/hosting-picker'
+import { useHostingKey, usePublishHosting } from '@/components/layout/shell/hosting-scope'
+import { replayMask } from '@/lib/replay-privacy'
+import type { ProjectCapabilities } from '@/server/hosting-policy'
+import { ProjectError, type Environment, type Resource } from '@/server/hosting-projects'
+import { DetailMessage } from './detail-parts'
+import { HostingMap } from './hosting-map'
+import { HostingSkeleton } from './hosting-skeleton'
+import { NeedsAttention, SummaryCells } from './hosting-summary'
+import { domainsFor, mainApp } from './map-facts'
+import { PlaceResources } from './place-resources'
+import { EditProject, type Edit } from './project-forms'
+import { ResourceMark } from './project-list'
+import { kinds, projectMap, type ProjectMap } from './project-model'
+import { projectInfo } from './project-navigation'
+import { ResourceLink } from './resource-link'
+import { productionQuery, useProjectCapabilities } from './use-projects'
+
+const { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger, DropdownMenuItem } = ui
+
+function ProjectActions({ caps, environment }: { caps: ProjectCapabilities; environment: Environment }) {
+  const [kind, setKind] = useState<Resource['kind']>()
+  const [edit, setEdit] = useState<Edit>()
+  const canRemove = caps.place && environment.components.length > 0
+  return (
+    <>
+      {caps.place && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button className="hosting-control" type="button"><Plus aria-hidden size={15} />Add</button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" sideOffset={6} className="project-menu"
+            onCloseAutoFocus={(event) => { if (kind) event.preventDefault() }}>
+            {(Object.keys(kinds) as Resource['kind'][]).map((key) => (
+              <DropdownMenuItem key={key} onSelect={() => setKind(key)}>
+                <ResourceMark kind={key} className="size-[18px]" />{kinds[key]}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+      {(caps.write || caps.remove) && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button className="hosting-control" type="button" aria-label="Project settings"><Ellipsis aria-hidden /></button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" sideOffset={6} className="project-menu"
+            onCloseAutoFocus={(event) => { if (edit) event.preventDefault() }}>
+            {caps.write && <DropdownMenuItem onSelect={() => setEdit('Rename project')}><Pencil aria-hidden />Rename project</DropdownMenuItem>}
+            {canRemove && <DropdownMenuItem onSelect={() => setEdit('Remove resource')}><FolderMinus aria-hidden />Remove resource</DropdownMenuItem>}
+            {caps.remove && <DropdownMenuItem variant="destructive" onSelect={() => setEdit('Delete project')}>
+              <Trash2 aria-hidden />Delete project
+            </DropdownMenuItem>}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+      {kind && caps.place && <PlaceResources environment={environment} kind={kind} onClose={() => setKind(undefined)} />}
+      {edit && (edit === 'Delete project' ? caps.remove : edit === 'Remove resource' ? canRemove : caps.write) &&
+        <EditProject environment={environment} action={edit} onClose={() => setEdit(undefined)} />}
+    </>
+  )
+}
+
+function ProjectSummary({ map, sandboxes }: ProjectMap) {
+  const live = map.apps.filter((app) => app.status === 'Live').length
+  const linked = map.databases.filter((item) => item.linked_apps.length).length
+  const domains = domainsFor(map.apps)
+  return (
+    <SummaryCells cells={[
+      { name: 'Apps', value: map.apps.length, detail: live + ' live' },
+      { name: 'Databases', value: map.databases.length, detail: linked + ' linked',
+        label: map.databases.length ? <HostingPicker picker="stores" choices={map.databases}
+          className="hover:underline">Databases</HostingPicker> : undefined },
+      { name: 'Sandboxes', value: sandboxes.length },
+      { name: 'Domains', value: domains.host ?? 'None', note: domains.detail },
+    ]} />
+  )
+}
+
+function ProjectOverview({ environment, caps }: { environment: Environment; caps: ProjectCapabilities }) {
+  const key = useHostingKey()
+  const model = projectMap(environment)
+  const { map, sandboxes, missing, outside } = model
+  const { project, truncated } = environment
+  const main = mainApp(map.apps)
+  usePublishHosting(projectInfo(environment, model, caps, JSON.stringify(key)))
+  return (
+    <div className="hosting-page" {...replayMask}>
+      <header className="hosting-heading">
+        <div className="min-w-0 flex-1">
+          <h1 className="truncate text-xl leading-[26px] font-semibold tracking-[-0.012em] text-brand-main-50">{project.name}</h1>
+          <p className="truncate text-xs leading-[17px] text-[var(--hosting-meta)]">/hosting/{project.slug}/production</p>
+        </div>
+        <ProjectActions environment={environment} caps={caps} />
+        {main && <ResourceLink className="hosting-control" resource={{ kind: 'app', id: main.id }}>
+          <span className="truncate">Open {main.name}</span>
+        </ResourceLink>}
+      </header>
+      {(truncated || !!missing.length || !!outside.length) && (
+        <div role="alert" className="mb-5 flex items-start gap-3 rounded-lg border border-[var(--es-edge)] px-3.5 py-3">
+          <TriangleAlert aria-hidden size={16} className="mt-0.5 shrink-0 text-warning" />
+          <ul className="grid min-w-0 gap-1.5 break-words text-brand-main-200">
+            {truncated && <li>Only part of Production is shown. Counts and connections may be incomplete.</li>}
+            {missing.map((item) => (
+              <li key={item.id}>{item.name} · {item.placement === 'machine_replaced' ? 'Machine replaced' :
+                item.kind === 'postgres' || item.kind === 'redis' ? 'Database missing' : 'Machine missing'}.
+                {caps.place && ' Remove the old entry in Project settings.'}</li>
+            ))}
+            {outside.map((link) => (
+              <li key={link.component_id + '/' + link.service_id}>{link.name} has a {link.state === 'both' ? 'saved and live'
+                : link.state === 'serving' ? 'live' : 'saved'} link to a database outside Production.{' '}
+                <Link className="underline" to="/hosting/databases/$databaseId" params={{ databaseId: link.service_id }}>
+                  {link.service_id}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {environment.components.length ? (
+        <>
+          <ProjectSummary {...model} />
+          <div className="mt-[22px]"><HostingMap data={{ map }} sandboxes={sandboxes} /></div>
+          <NeedsAttention map={map} />
+        </>
+      ) : (
+        <div className="hd-empty hd-box min-h-60">
+          <h2 className="text-sm font-medium text-brand-main-50">No resources in Production</h2>
+          <p>{caps.place ? 'Use Add to bring in an existing app, worker, database or sandbox.'
+            : 'An owner or admin can add the first resource.'}</p>
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function ProductionPage({ slug }: { slug: string }) {
+  const key = useHostingKey()
+  const caps = useProjectCapabilities()
+  const result = useQuery(productionQuery(key, caps.isSuccess && caps.data.enabled ? slug : ''))
+  if (caps.isError) return <DetailMessage title="Couldn’t check project access" retry={caps.refetch} />
+  if (caps.isSuccess && !caps.data.enabled) return <DetailMessage title="Projects are off for this instance" />
+  if (result.isError) {
+    const missing = result.error instanceof ProjectError && result.error.reason === 'missing'
+    return <DetailMessage title={missing ? 'Project not found' : 'Couldn’t load Production'} retry={missing ? undefined : result.refetch} />
+  }
+  if (!caps.isSuccess || !result.isSuccess) return <div className="hosting-page"><HostingSkeleton /></div>
+  return <ProjectOverview key={result.data.project.id} environment={result.data} caps={caps.data} />
+}

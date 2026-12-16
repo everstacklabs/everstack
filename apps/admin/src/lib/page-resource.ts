@@ -60,6 +60,7 @@ export function pageResource(pathname: string): string | null {
   if (section === 'chat') return 'inference'
   if (section === 'sites') return 'sites'
   if (section === 'hosting' && !page) return 'hosting'
+  if (section === 'hosting' && child === 'production') return 'sandboxes'
   if (!page) {
     if (section === 'evaluations') return 'evals'
     if (section === 'observability') return 'observability'

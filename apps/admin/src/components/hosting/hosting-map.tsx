@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { Box } from 'lucide-react'
 import type { AppDatabase } from '@/server/app-services'
 import { AgentCard, AppCard } from './app-card'
 import { connections } from './connections'
@@ -6,6 +7,7 @@ import { AppSkeleton, ResourceSkeleton } from './hosting-skeleton'
 import type { HostingMap as MapData } from './map-model'
 import type { useHostingMap } from './use-hosting-map'
 import { BucketCard, DatabaseCard, SandboxCard, SiteCard } from './resource-cards'
+import { ResourceLink } from './resource-link'
 import './hosting-map.css'
 
 function Connections({ map }: { map: MapData }) {
@@ -72,17 +74,19 @@ function Connections({ map }: { map: MapData }) {
 }
 
 type MapProps = {
-  data: ReturnType<typeof useHostingMap>
+  data: Pick<ReturnType<typeof useHostingMap>, 'map'> & Partial<Pick<ReturnType<typeof useHostingMap>,
+    'agentsPending' | 'bucketsPending' | 'databasesPending' | 'sitesPending' | 'scope'>>
+  sandboxes?: { id: string; name: string }[]
   connect?: (id: string, trigger: HTMLButtonElement) => void
   selected?: AppDatabase
-  eligible: Set<string>
+  eligible?: Set<string>
 }
 
-export function HostingMap({ data, connect, selected, eligible }: MapProps) {
+export function HostingMap({ data, connect, selected, eligible, sandboxes = [] }: MapProps) {
   const { map, agentsPending, bucketsPending, databasesPending, sitesPending } = data
   const { cards, apps, agents, buckets, databases, sites } = map
   const boxes = map.sandboxes.filter((read) => !read.pending && !read.failed)
-  const resources = databases.length + buckets.length + sites.length + boxes.length
+  const resources = databases.length + buckets.length + sites.length + boxes.length + sandboxes.length
   const top = cards.length + agents.length
   const columns = Math.min(4, Math.max(2, top, resources))
   const linked = apps.some((app) => app.databases.length > 0)
@@ -93,7 +97,7 @@ export function HostingMap({ data, connect, selected, eligible }: MapProps) {
         <div data-apps className="hosting-grid">
           {cards.map((card) => 'sandbox' in card
             ? <SandboxCard key={card.sandbox.id} read={card} />
-            : <AppCard key={card.id} app={card} connect={eligible.has(card.id) ? selected : undefined} />)}
+            : <AppCard key={card.id} app={card} connect={eligible?.has(card.id) ? selected : undefined} />)}
           {agents.map((agent) => <AgentCard key={agent.id} agent={agent} />)}
           {agentsPending && <div role="status" aria-label="Loading agents"><AppSkeleton /></div>}
         </div>
@@ -103,7 +107,7 @@ export function HostingMap({ data, connect, selected, eligible }: MapProps) {
         <div data-resources className="hosting-grid">
           {databases.map((database) => (
             <DatabaseCard key={database.id} database={database} apps={apps}
-              connect={connect && data.scope.editDatabase(database.id) ? connect : undefined} />
+              connect={connect && data.scope?.editDatabase(database.id) ? connect : undefined} />
           ))}
           {databasesPending && <ResourceSkeleton label="Loading databases" />}
           {buckets.map((bucket) => <BucketCard key={bucket.id} bucket={bucket} />)}
@@ -111,6 +115,15 @@ export function HostingMap({ data, connect, selected, eligible }: MapProps) {
           {sites.map((site) => <SiteCard key={site.id} site={site} />)}
           {sitesPending && <ResourceSkeleton label="Loading sites" />}
           {boxes.map((read) => <SandboxCard key={read.sandbox.id} read={read} />)}
+          {sandboxes.map(({ id, name }) => (
+            <ResourceLink key={'sandbox/' + id} className="hosting-card hosting-data" resource={{ id, kind: 'sandbox' }}>
+              <Box size={26} aria-hidden className="shrink-0" />
+              <span className="grid min-w-0">
+                <span className="truncate text-sm leading-[19px] font-medium text-brand-main-50">{name}</span>
+                <span className="text-xs leading-[17px] text-brand-main-400">Sandbox</span>
+              </span>
+            </ResourceLink>
+          ))}
         </div>
       )}
     </section>
