@@ -97,3 +97,19 @@ func (s *Store) CheckSession(ctx context.Context, tenant, session string, ids []
  ) s WHERE destroyed_at IS NULL OR created_at=latest
  UNION SELECT unnest($3::text[])`, session, pq.Array(ids))
 }
+
+// CheckWorkload never inherits a user's production permission. The only
+// approved ID is the machine saved on a scheduled job or signed webhook.
+// Agent runs have no such grant. Include cold session mappings before a
+// manager can adopt, revive or replace a guest.
+func (s *Store) CheckWorkload(ctx context.Context, tenant string, ids, sessions []string, approved string) error {
+	ctx = DenyProductionWrite(ctx)
+	if len(sessions) == 0 {
+		return s.CheckMachines(ctx, tenant, ids, false)
+	}
+	return s.checkTargets(ctx, tenant, false, `SELECT id FROM (
+ SELECT id FROM sandbox_instances WHERE session_id=ANY($2::text[])
+   AND COALESCE(NULLIF(instance_id,''),tenant_id)=$1 AND destroyed_at IS NULL
+ UNION SELECT unnest($3::text[])
+ ) candidates WHERE id<>$4`, pq.Array(sessions), pq.Array(ids), approved)
+}

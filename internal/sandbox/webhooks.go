@@ -150,21 +150,10 @@ func (wr *WebhookRouter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// This is an HMAC trigger. It cannot borrow a browser login attached
-	// to the incoming request, even when a browser sent the webhook.
-	if wr.manager.ProductionEnabled() {
-		check, stop := context.WithTimeout(context.Background(), 3*time.Second)
-		err := wr.manager.CheckMachineWrite(check, webhook.TenantID, webhook.SandboxID, webhook.SessionID)
-		stop()
-		if err != nil {
-			w.Header().Set("Cache-Control", "no-store")
-			status := http.StatusServiceUnavailable
-			if errors.Is(err, ErrProductionForbidden) {
-				status = http.StatusForbidden
-			}
-			http.Error(w, `{"error":"production access not granted"}`, status)
-			return
-		}
+	ctx, err = wr.manager.storedJob(ctx, webhook.TenantID, webhook.SandboxID, webhook.SessionID)
+	if err != nil {
+		writeJobRefusal(w, err)
+		return
 	}
 
 	// Rate limit check
@@ -214,6 +203,10 @@ func (wr *WebhookRouter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Env:     map[string]string{"WEBHOOK_BODY": string(body), "WEBHOOK_METHOD": r.Method},
 	}, webhook.TenantID, "webhook", webhook.Name))
 
+	if errors.Is(execErr, errJobMoved) || errors.Is(execErr, ErrProductionUnavailable) {
+		writeJobRefusal(w, execErr)
+		return
+	}
 	durationMs := time.Since(start).Milliseconds()
 	status := "completed"
 	errStr := ""
@@ -325,4 +318,15 @@ func (wr *WebhookRouter) recordTrigger(ctx context.Context, webhook SandboxWebho
 
 	logger.WithFields("webhook_id", webhook.ID, "status", status).
 		Info("webhook_router: trigger recorded")
+}
+
+func writeJobRefusal(w http.ResponseWriter, err error) {
+	w.Header().Set("Cache-Control", "no-store")
+	status := http.StatusServiceUnavailable
+	if errors.Is(err, errJobMoved) {
+		status = http.StatusForbidden
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
 }

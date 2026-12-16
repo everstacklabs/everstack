@@ -49,23 +49,56 @@ func TestProductionSnapshotSource(t *testing.T) {
 	h.call(t, member, "POST", "/v1/snapshots", `{"name":"test","from_sandbox_id":"one-main"}`, 201)
 }
 
+type jobGuest struct {
+	sandbox.Backend
+	ran chan string
+}
+
+func (*jobGuest) Name() string { return "test" }
+func (b *jobGuest) Exec(_ context.Context, id string, req sandbox.ExecRequest) (*sandbox.ExecResult, error) {
+	b.ran <- id
+	return &sandbox.ExecResult{}, nil
+}
+
 func TestProductionAutomation(t *testing.T) {
 	h := hostingFixture(t)
+	db := h.store.DB
+	// A preexisting job on the origin is accepted when the owner places it.
+	pgscratch.MustExec(t, db, `UPDATE sandbox_instances SET tenant_id=instance_id,session_id='session-'||id;
+ INSERT INTO sandbox_crons(tenant_id,sandbox_id,session_id,name,schedule,command)
+ VALUES('one','one-main','session-one-main','before','* * * * *','true');
+ INSERT INTO sandbox_webhooks(tenant_id,sandbox_id,session_id,name,path,secret,command)
+ VALUES('one','one-main','session-one-main','before','one-main','test','true')`)
 	h.productionPool(t)
-	// Leave the guests offline. Jobs admitted by policy record an attempt.
-	mgr := &sandbox.SandboxManager{}
-	mgr.SetDBForTest(h.store.DB)
+	guest := &jobGuest{ran: make(chan string, 40)}
+	mgr := sandbox.NewManager(guest, sandbox.GlobalSandboxConfig{})
+	t.Cleanup(func() { mgr.SeedSessionsForTest(nil); _ = mgr.DestroyAll(context.Background()) })
+	mgr.SetDBForTest(db)
 	mgr.SetProductionPolicy(h.store)
+	live := map[string]*sandbox.Instance{}
+	for _, id := range []string{"one-main", "one-peer", "one-spare"} {
+		inst, ok := h.manager.GetBySandboxID(id)
+		require.True(t, ok)
+		live[id] = inst
+	}
+	mgr.SeedLiveInstancesForTest(live)
 	h.server.SetSandboxManager(mgr)
 	gw := runtime.NewServeMux()
 	require.NoError(t, h.server.RegisterGateway(t.Context(), gw, "", nil))
 	h.Handler = gw
-	pgscratch.MustExec(t, h.store.DB, `
-INSERT INTO sandbox_crons(id,tenant_id,sandbox_id,session_id,name,schedule,command)
- SELECT row_number() OVER(ORDER BY id),instance_id,id,session_id,id,'* * * * *','true'
- FROM sandbox_instances WHERE instance_id='one';
-INSERT INTO sandbox_webhooks(tenant_id,sandbox_id,session_id,name,path,secret,command)
- SELECT instance_id,id,session_id,id,id,'test','true' FROM sandbox_instances WHERE instance_id='one';`)
+	owner := hostingCallers[0].context(t.Context(), "one")
+	member := hostingCallers[2].context(t.Context(), "one")
+	create := func(ctx context.Context, id string, want int) {
+		t.Helper()
+		data := `{"name":"after-` + id + `","command":"true","session_id":"session-` + id + `","sandbox_id":"` + id + `"`
+		h.call(t, ctx, "POST", "/v1/sandbox/crons", data+`,"schedule":"* * * * *"}`, want)
+		h.call(t, ctx, "POST", "/v1/sandbox/webhooks", data+"}", want)
+	}
+	create(member, "one-peer", 403)
+	create(owner, "one-peer", 200)
+	create(member, "one-spare", 200)
+	h.call(t, member, "PATCH", "/v1/sandbox/crons/1", `{"command":"false"}`, 403)
+	pgscratch.MustExec(t, db, `UPDATE sandbox_webhooks SET path=sandbox_id,secret='test'`)
 	for i := 1; i <= 2; i++ {
 		path := "/v1/agents/crons/" + strconv.Itoa(i) + "/run"
 		for _, actor := range hostingCallers {
@@ -73,20 +106,26 @@ INSERT INTO sandbox_webhooks(tenant_id,sandbox_id,session_id,name,path,secret,co
 		}
 		h.call(t, hostingCallers[0].context(t.Context(), "two"), "POST", path, "", 404)
 	}
-	member := hostingCallers[2].context(t.Context(), "one")
 	h.call(t, member, "POST", "/v1/agents/crons/3/run", "", 200)
-	pgscratch.MustExec(t, h.store.DB, `UPDATE sandbox_crons SET last_run_at=NULL,next_run_at=NOW()-interval '1 minute'`)
-	func() {
+	for len(guest.ran) > 0 {
+		<-guest.ran
+	}
+	run := func() {
+		t.Helper()
+		pgscratch.MustExec(t, db, `UPDATE sandbox_crons SET last_run_at=NULL,next_run_at=NOW()-interval '1 minute'`)
 		scheduler := sandbox.NewCronScheduler(mgr, 25*time.Millisecond)
 		defer scheduler.Stop()
 		require.Eventually(t, func() bool {
 			var n int
-			return h.store.DB.Get(&n, `SELECT count(*) FROM sandbox_crons WHERE next_run_at>now()`) == nil && n == 3
-		}, 4*time.Second, 20*time.Millisecond)
-	}()
+			return db.Get(&n, `SELECT count(*) FROM sandbox_crons WHERE next_run_at>now()`) == nil && n == 3
+		}, 5*time.Second, 20*time.Millisecond)
+	}
+	run()
 	var ran []string
-	require.NoError(t, h.store.DB.Select(&ran, `SELECT sandbox_id FROM sandbox_crons WHERE last_run_at IS NOT NULL`))
-	require.Equal(t, []string{"one-spare"}, ran)
+	for len(guest.ran) > 0 {
+		ran = append(ran, <-guest.ran)
+	}
+	require.ElementsMatch(t, []string{"one-main", "one-peer", "one-spare"}, ran)
 	hook := gateway.NewWebhookHandler(sandbox.NewWebhookRouter(mgr))
 	invoke := func(ctx context.Context, id string, want int) {
 		t.Helper()
@@ -98,14 +137,26 @@ INSERT INTO sandbox_webhooks(tenant_id,sandbox_id,session_id,name,path,secret,co
 		hook.ServeHTTP(w, r, id)
 		require.Equal(t, want, w.Code, w.Body.String())
 	}
-	for _, id := range []string{"one-main", "one-peer"} {
-		invoke(t.Context(), id, 403)
-		invoke(hostingCallers[0].context(t.Context(), "one"), id, 403)
+	for _, id := range []string{"one-main", "one-peer", "one-spare"} {
+		invoke(t.Context(), id, 200)
+		require.Len(t, guest.ran, 1)
+		require.Equal(t, id, <-guest.ran)
 	}
-	invoke(t.Context(), "one-spare", 503)
+	mgr.SeedSessionsForTest(map[string]*sandbox.Instance{"session-one-main": live["one-peer"], "session-one-peer": live["one-peer"], "session-one-spare": live["one-main"]})
+	run()
+	var reason string
+	require.NoError(t, db.Get(&reason, `SELECT last_error FROM sandbox_crons WHERE id=1 AND last_run_at IS NULL`))
+	require.Contains(t, reason, "different machine running a production app")
+	require.Len(t, guest.ran, 1)
+	require.Equal(t, "one-peer", <-guest.ran)
+	invoke(t.Context(), "one-main", 403)
+	invoke(owner, "one-main", 403)
+	invoke(t.Context(), "one-spare", 403)
+	require.Empty(t, guest.ran)
 	pgscratch.MustExec(t, h.store.DB, `ALTER TABLE hosting_placements RENAME TO unavailable_placements`)
 	invoke(t.Context(), "one-main", 503)
 	h.call(t, member, "POST", "/v1/agents/crons/1/run", "", 503)
 	mgr.SetProductionPolicy(nil)
 	h.call(t, member, "POST", "/v1/agents/crons/1/run", "", 200)
 }
+func (*jobGuest) List(context.Context) ([]*sandbox.Instance, error) { return nil, nil }

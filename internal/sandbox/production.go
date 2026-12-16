@@ -11,6 +11,7 @@ import (
 type ProductionPolicy interface {
 	CheckMachines(context.Context, string, []string, bool) error
 	CheckSession(context.Context, string, string, []string, bool) error
+	CheckWorkload(context.Context, string, []string, []string, string) error
 }
 
 var (

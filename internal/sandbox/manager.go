@@ -2284,6 +2284,12 @@ func (m *SandboxManager) Exec(ctx context.Context, sessionID string, req ExecReq
 		return nil, ErrSessionOwnedElsewhere
 	}
 
+	// The session can move after admission or between interpreter retries.
+	if req.HistorySource == loghistory.SourceAutomation {
+		if err := m.checkJobMachine(ctx, req.automationTenant, inst); err != nil {
+			return nil, err
+		}
+	}
 	cmdStr := m.execTelemetryCommand(req.Command)
 	if req.HistorySource == loghistory.SourceAutomation {
 		cmdStr = loghistory.RedactString(loghistory.EnvironmentRedactor(inst.Config.EnvVars, req.Env)(cmdStr))

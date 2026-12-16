@@ -121,14 +121,6 @@ func (s *CronScheduler) tick() {
 	}
 
 	for _, c := range crons {
-		// A stored command has no live user's decision. Advance past blocked
-		// jobs so that the due query's limit cannot starve other instances.
-		if err := s.manager.CheckMachineWrite(ctx, c.TenantID, c.SandboxID, c.SessionID); err != nil {
-			db.ExecContext(ctx, `UPDATE sandbox_crons SET next_run_at=$1,updated_at=NOW()
-                WHERE id=$2 AND tenant_id=$3`, s.calculateNextRun(c.Schedule), c.ID, c.TenantID)
-			go s.manager.recordCronSkipped(c, "production access not granted")
-			continue
-		}
 		s.executeCron(ctx, c)
 	}
 }
@@ -161,6 +153,14 @@ func (s *CronScheduler) executeCron(ctx context.Context, c SandboxCron) {
 		return
 	}
 
+	jobCtx, policyErr := s.manager.storedJob(ctx, c.TenantID, c.SandboxID, c.SessionID)
+	if policyErr != nil {
+		db.ExecContext(ctx, `UPDATE sandbox_crons SET next_run_at=$1,last_error=$2,updated_at=NOW()
+   WHERE id=$3 AND tenant_id=$4`, s.calculateNextRun(c.Schedule), policyErr.Error(), c.ID, c.TenantID)
+		go s.manager.recordCronSkipped(c, policyErr.Error())
+		return
+	}
+	ctx = jobCtx
 	logger.WithFields("cron_id", c.ID).
 		Info("cron_scheduler: executing cron job")
 
@@ -204,7 +204,9 @@ func (s *CronScheduler) executeCron(ctx context.Context, c SandboxCron) {
 		durationMs = time.Since(start).Milliseconds()
 		if execError != nil {
 			execErr = execError.Error()
-			if errors.Is(execError, ErrSandboxNotRunning) {
+			if errors.Is(execError, errJobMoved) || errors.Is(execError, ErrProductionUnavailable) {
+				skipReason = execError.Error()
+			} else if errors.Is(execError, ErrSandboxNotRunning) {
 				skipReason = "sandbox stopped before execution"
 			} else if errors.Is(execError, ErrSessionOwnedElsewhere) {
 				skipReason = "sandbox session is unavailable"
