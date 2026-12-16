@@ -1,15 +1,17 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { z } from 'zod'
+import { useHostingRedesign } from '@/lib/hosting-redesign'
+import { deploymentSelection } from '@/components/deployments/sandbox/deployments/deployment-search'
 import { DeploymentVariables } from '@/components/deployments/sandbox/deployments/deployment-variables'
 
 export const Route = createFileRoute('/deployments/sandboxes/$sandboxId/deployments/variables')({
-  validateSearch: z.object({ database: z.string().uuid().toLowerCase().optional().catch(undefined) }),
+  validateSearch: z.object({ database: z.string().optional().catch(undefined) }),
   component: VariablesRoute,
 })
 
 function VariablesRoute() {
   const { sandboxId } = Route.useParams()
-  const { database } = Route.useSearch()
+  const { database } = deploymentSelection(Route.useSearch(), useHostingRedesign())
   const navigate = Route.useNavigate()
   const toList = () => void navigate({ to: '/deployments/sandboxes/$sandboxId/deployments', params: { sandboxId } })
   return (

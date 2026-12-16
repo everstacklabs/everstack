@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { HostingRedesign } from '@/lib/hosting-redesign'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -32,7 +33,7 @@ function release(over: Partial<Release>): Release {
   return { id: 'r', state: 'retired', detail: '', kind: 'github', repo: 'https://github.com/acme/site', ref: 'main', port: 3000, created_at: at(1), ...over }
 }
 
-function show(app: Partial<AppStatus>, capabilities: object = { enabled: true, managed_releases: true, private_repo_deploy: true }, props: Partial<Parameters<typeof DeploymentsList>[0]> = {}) {
+function show(app: Partial<AppStatus>, capabilities: object = { enabled: true, managed_releases: true, private_repo_deploy: true }, props: Partial<Parameters<typeof DeploymentsList>[0]> = {}, redesign = true) {
   const calls: string[] = []
   vi.stubGlobal(
     'fetch',
@@ -44,7 +45,9 @@ function show(app: Partial<AppStatus>, capabilities: object = { enabled: true, m
   )
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <DeploymentsList sandboxId="sb1" query="" show={undefined} onClear={() => {}} {...props} />
+      <HostingRedesign value={redesign}>
+        <DeploymentsList sandboxId="sb1" query="" show={undefined} onClear={() => {}} {...props} />
+      </HostingRedesign>
     </QueryClientProvider>,
   )
   return calls
@@ -166,4 +169,21 @@ it.each(['status', 'release'])('identifies a worker marked only on the %s in his
   expect(footer.textContent).not.toMatch(/3030|replica|unused\.example\.test/)
   expect(footer.querySelector('a')).toBeNull()
   expect(screen.getByRole('button', { name: 'Variables' })).toBeTruthy()
+})
+
+it('keeps the application address and HTTP summary when Hosting is off', async () => {
+  show({
+    published: true, active_release: 'r', worker: true, healthy: true,
+    url: 'https://shop.example.test', port: 3030, history: [release({ state: 'live', worker: true })],
+  }, { enabled: true, workers: true }, {}, false)
+  const footer = await screen.findByLabelText('Application status')
+  expect(footer.textContent).toContain('shop.example.test')
+  expect(footer.textContent).toContain('3030')
+  expect(document.body.textContent).not.toMatch(/worker/i)
+})
+
+it('keeps the original empty deployment instructions with worker support on the server', async () => {
+  show({ worker: true, history: [] }, { enabled: true, workers: true }, {}, false)
+  expect(await screen.findByText(/with the release that is serving traffic marked/)).toBeTruthy()
+  expect(document.body.textContent).not.toMatch(/worker/i)
 })

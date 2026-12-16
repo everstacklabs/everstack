@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { HostingRedesign } from '@/lib/hosting-redesign'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -29,7 +30,7 @@ const client = () => new QueryClient({ defaultOptions: { queries: { retry: false
 function show(cache = client(), detail?: Parameters<typeof useHostingMap>[1]) {
   return renderHook((page: number) => useHostingMap(page, detail), {
     initialProps: 0,
-    wrapper: ({ children }) => <QueryClientProvider client={cache}>{children}</QueryClientProvider>,
+    wrapper: ({ children }) => <QueryClientProvider client={cache}><HostingRedesign value={true}>{children}</HostingRedesign></QueryClientProvider>,
   })
 }
 

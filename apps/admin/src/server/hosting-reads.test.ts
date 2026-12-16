@@ -59,3 +59,13 @@ it('distinguishes a failed capability check from a disabled feature', async () =
     expect(typeof result === 'boolean' ? result : result.enabled).toBe(false)
   }
 })
+
+it.each([new Response(null, { status: 503 }), Response.json({ enabled: 'unknown' })])(
+  'retains the original disabled app and database states for a non-listed instance on an unreadable response',
+  async (response) => {
+    const signal = new AbortController().signal
+    vi.stubGlobal('fetch', async () => response.clone())
+    expect((await sandboxAppCapabilities('box', signal, false)).enabled).toBe(false)
+    expect(await databasesEnabled(signal, false)).toBe(false)
+  },
+)

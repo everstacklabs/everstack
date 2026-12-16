@@ -163,6 +163,7 @@ function appUrl(id: string) {
 export async function sandboxAppCapabilities(
   id: string,
   signal: AbortSignal,
+  strict = true,
 ): Promise<AppCapabilities> {
   const off = { enabled: false, managedReleases: false, workers: false, privateRepoDeploy: false, variables: false, appServices: false }
   const res = await fetch(appUrl(id) + '?capabilities=1', {
@@ -175,6 +176,7 @@ export async function sandboxAppCapabilities(
   if (res.status === 404) return { ...off, missing: true }
   if (res.status === 403) return off
   const data = res.ok ? await res.json().catch(() => null) : null
+  if (!strict && data?.enabled !== true) return off
   if (typeof data?.enabled !== 'boolean') throw new Error('Couldn’t check application hosting.')
   if (!data.enabled) return off
   return {

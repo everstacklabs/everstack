@@ -4,6 +4,7 @@
  * traffic) the application's health. Redeploy and Roll back sit in the
  * page's header.
  */
+import { useHostingRedesign } from '@/lib/hosting-redesign'
 import { Search } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { RelativeTime } from '@everstack/admin-core'
@@ -113,10 +114,10 @@ function targetStatus(target: AppTarget): { name: StatusName; label?: string } {
   return target.detail ? { name: 'unhealthy' } : { name: 'starting' }
 }
 
-function HealthCard({ app, release, status }: { app: AppStatus; release: Release; status: StatusName }) {
+function HealthCard({ app, release, status, worker }: { app: AppStatus; release: Release; status: StatusName; worker: boolean }) {
   const { instances } = useSandboxContext()
   const current = isCurrent(release, app)
-  if (isWorkerRelease(release, app)) {
+  if (worker) {
     const state = appStatusName(app)
     return (
       <SettingsCard id="deployment-health" title="Health">
@@ -149,7 +150,7 @@ function HealthCard({ app, release, status }: { app: AppStatus; release: Release
       </SettingsCard>
     )
   }
-  const state = appStatusName(app)
+  const state = appStatusName(app, worker)
   const targets = app.targets ?? []
   return (
     <SettingsCard id="deployment-health" title="Health">
@@ -212,6 +213,7 @@ export function DeploymentDetail({
 }) {
   const { app, release, searching, error, refetch, isFetching } = useDeployment(sandboxId, releaseId)
   const { instances } = useSandboxContext()
+  const redesign = useHostingRedesign()
   const actorOf = useActors()
   const canEdit = usePermissions().can('resource:edit')
   const now = useNow(!!release && releaseIsBusy(release))
@@ -228,7 +230,7 @@ export function DeploymentDetail({
 
   const status = releaseStatus(release, app)
   const current = isCurrent(release, app)
-  const worker = isWorkerRelease(release, app)
+  const worker = redesign && isWorkerRelease(release, app)
   const kind = releaseKind(release)
   const sha = shortSha(release)
   const url = commitUrl(release)
@@ -237,7 +239,7 @@ export function DeploymentDetail({
   const title = commitTitle(release) || (kind === 'github' ? repoName(release.repo) : kind === 'workspace' ? 'Workspace deployment' : `Port ${release.port}`)
   const ref = refWords(release)
   const took = releaseDuration(release, now)
-  const steps = releaseSteps(release, app)
+  const steps = releaseSteps(release, app, worker)
   const failed = status === 'failed' || status === 'unhealthy'
   // Where the release was put: this sandbox and the replicas chosen with it.
   const placed = release.machines?.length ? release.machines : release.pool?.length ? [sandboxId, ...release.pool.filter((id) => id !== sandboxId)] : []
@@ -453,7 +455,7 @@ export function DeploymentDetail({
           </dl>
         </SettingsCard>
 
-        <HealthCard app={app} release={release} status={status} />
+        <HealthCard app={app} release={release} status={status} worker={worker} />
       </div>
     </div>
   )

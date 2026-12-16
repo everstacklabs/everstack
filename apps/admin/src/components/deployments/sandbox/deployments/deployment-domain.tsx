@@ -2,6 +2,7 @@
  * The application's custom domain, as a page: the hostname, the two DNS
  * records that prove it is yours, and Verify. Disconnecting asks first.
  */
+import { useHostingRedesign } from '@/lib/hosting-redesign'
 import { Globe, Lock } from 'lucide-react'
 import { useState } from 'react'
 import { ui } from '@everstack/ui'
@@ -55,6 +56,7 @@ function DnsRecord({ type, name, value }: { type: 'CNAME' | 'TXT'; name: string;
 }
 
 export function DeploymentDomain({ sandboxId, onDone }: { sandboxId: string; onDone: () => void }) {
+  const redesign = useHostingRedesign()
   const { app, error, refetch, isFetching } = useDeployments(sandboxId)
   const canEdit = usePermissions().can('resource:edit')
 
@@ -67,7 +69,7 @@ export function DeploymentDomain({ sandboxId, onDone }: { sandboxId: string; onD
       </ListEmpty>
     )
   }
-  if (isWorkerApp(app)) {
+  if (redesign && isWorkerApp(app)) {
     return (
       <ListEmpty icon={Lock} title="This worker is private" action={<Button variant="outline" onClick={onDone}>All deployments</Button>}>
         Only web services can have a custom domain.

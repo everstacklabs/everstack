@@ -44,10 +44,11 @@ function database(input: unknown): AppDatabase {
   }
 }
 
-export async function databasesEnabled(signal: AbortSignal): Promise<boolean> {
+export async function databasesEnabled(signal: AbortSignal, strict = true): Promise<boolean> {
   const response = await fetch(base() + '?capabilities=1', { ...request, headers: activeOrgHeaders(), signal })
   if (response.status === 403 || response.status === 404) return false
   const data = response.ok ? await response.json().catch(() => null) : null
+  if (!strict) return data?.enabled === true
   if (typeof data?.enabled !== 'boolean') throw invalid()
   return data.enabled
 }

@@ -1,3 +1,4 @@
+import { useHostingRedesign } from '@/lib/hosting-redesign'
 import { Link, useLocation } from '@tanstack/react-router'
 import { Plus, RotateCcw } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
@@ -18,7 +19,7 @@ const BUTTON = 'h-7 gap-1.5 px-2 text-xs'
 export function DatabaseItem({ database, catalog, selected, renderLink, renderActions }: {
   database: AppDatabase
   catalog: DatabaseCatalog
-  selected: boolean
+  selected?: boolean
   renderLink?: (id: string) => React.ReactNode
   renderActions?: (actions: React.ReactNode) => React.ReactNode
 }) {
@@ -48,7 +49,7 @@ export function DatabaseItem({ database, catalog, selected, renderLink, renderAc
     </>
   )
   return (
-    <div ref={row} id={`database-${id}`} aria-current={selected ? 'location' : undefined}
+    <div ref={row} id={selected === undefined ? undefined : `database-${id}`} aria-current={selected ? 'location' : undefined}
       className="border-t border-[var(--es-edge)] aria-[current=location]:bg-[var(--es-press)]">
       {renderActions ? renderActions(canRestore || canDelete ? actions : null) : (
         <SettingsRow
@@ -104,8 +105,16 @@ export function DatabaseItem({ database, catalog, selected, renderLink, renderAc
 
 /** The catalog belongs to the instance, including when no sandbox remains. */
 export function DatabaseServices() {
-  const query = useDatabases()
+  return useHostingRedesign() ? <LinkedDatabases /> : <DatabaseList />
+}
+
+function LinkedDatabases() {
   const hash = useLocation({ select: (location) => location.hash })
+  return <DatabaseList hash={hash} />
+}
+
+function DatabaseList({ hash }: { hash?: string }) {
+  const query = useDatabases()
   const [creating, setCreating] = useState(false)
   if (query.error) {
     return <ListError title="Couldn’t load databases" error={query.error} onRetry={query.refetch} retrying={query.isFetching} />
@@ -133,7 +142,7 @@ export function DatabaseServices() {
             <SettingsNote>{catalog.can_provision ? 'Create your first database to get started.' : 'An instance admin can create a database here.'}</SettingsNote>
           )}
           {catalog.services.map((database) => (
-            <DatabaseItem key={database.id} database={database} catalog={catalog} selected={hash === `database-${database.id}`} />
+            <DatabaseItem key={database.id} database={database} catalog={catalog} selected={hash === undefined ? undefined : hash === `database-${database.id}`} />
           ))}
           {capacityNote && <SettingsNote>{capacityNote}</SettingsNote>}
         </SettingsCard>

@@ -8,9 +8,11 @@ import type { StatusName } from './status'
 
 type AppRefs = Pick<AppStatus, 'active_release' | 'pending_release' | 'worker'>
 
-export function blockedReason(app: AppStatus, running: boolean): string {
+export function blockedReason(app: AppStatus, running: boolean, redesign = true): string {
   if (!running) return 'Start the sandbox to deploy.'
-  if (app.pending_release) return 'A deployment is in progress. Wait for it to finish before deploying again.'
+  if (app.pending_release) return redesign
+    ? 'A deployment is in progress. Wait for it to finish before deploying again.'
+    : 'A deployment is in progress. Wait for it to finish, or unpublish to cancel it.'
   return ''
 }
 
@@ -188,7 +190,7 @@ export function releaseFilter(status: StatusName): ReleaseFilter {
 export function releaseMatches(release: Release, query: string, app?: AppStatus): boolean {
   const term = query.trim().toLowerCase()
   if (!term) return true
-  const worker = app ? isWorkerRelease(release, app) : release.worker
+  const worker = app && isWorkerRelease(release, app)
   return [releaseSha(release), release.commit_message, release.commit_author, release.ref, repoName(release.repo), release.id, kindLabel(releaseKind(release)), worker ? 'Private worker' : '']
     .some((value) => (value ?? '').toLowerCase().includes(term))
 }
@@ -220,7 +222,7 @@ const STEP_LABEL: Record<StepName, string> = {
  * no build command) is skipped; the step a failed deployment stopped in is
  * the failed one, and the ones after it never started.
  */
-export function releaseSteps(release: Release, app: AppRefs): ReleaseStep[] {
+export function releaseSteps(release: Release, app: AppRefs, worker = release.worker || app.worker): ReleaseStep[] {
   const kind = releaseKind(release)
   const status = releaseStatus(release, app)
   const ended = release.finished_at ?? release.live_at
@@ -249,7 +251,7 @@ export function releaseSteps(release: Release, app: AppRefs): ReleaseStep[] {
   }
   return order.map((name) => {
     const at = times[name]
-    const label = name === 'readiness' && (release.worker || app.worker) ? 'Process check' : STEP_LABEL[name]
+    const label = name === 'readiness' && worker ? 'Process check' : STEP_LABEL[name]
     const step: ReleaseStep = { name, label, applies: applies[name], status: 'pending', at }
     if (!applies[name]) return { ...step, status: 'skipped' }
     // A step with no time: not reached yet, never reached, or (a release from

@@ -1,3 +1,4 @@
+import { useHostingRedesign } from '@/lib/hosting-redesign'
 import { Lock, Variable } from 'lucide-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
@@ -31,7 +32,9 @@ type VariablesProps = {
   onNew?: (databaseId?: string) => void
 }
 
-export function DeploymentVariables({ sandboxId, databaseId, onDone, onCancel, onNew }: VariablesProps) {
+export function DeploymentVariables({ sandboxId, databaseId: requested, onDone, onCancel, onNew }: VariablesProps) {
+  const redesign = useHostingRedesign()
+  const databaseId = redesign ? requested : undefined
   const capabilities = useDeployCapabilities(sandboxId)
   const { app, releases, error, refetch, isFetching } = useDeployments(sandboxId)
   const permissions = usePermissions()
@@ -87,7 +90,7 @@ export function DeploymentVariables({ sandboxId, databaseId, onDone, onCancel, o
       </ListEmpty>
     )
   }
-  const worker = isWorkerRelease(current, app)
+  const worker = redesign && isWorkerRelease(current, app)
   if (worker && !capabilities.data.workers) {
     return (
       <ListEmpty icon={Lock} title="Workers are unavailable here" action={<Button variant="outline" onClick={onCancel}>All deployments</Button>}>
@@ -97,7 +100,7 @@ export function DeploymentVariables({ sandboxId, databaseId, onDone, onCancel, o
   }
   return (
     <VariablesForm
-      key={JSON.stringify([sandboxId, databaseId])}
+      key={JSON.stringify([sandboxId, databaseId, worker])}
       sandboxId={sandboxId}
       databaseId={databaseId}
       worker={worker}
@@ -164,6 +167,7 @@ export function VariablesForm({ sandboxId, databaseId, app, current, worker, run
   running: boolean
   session?: string
 }) {
+  const redesign = useHostingRedesign()
   const variables = useAppVariables(sandboxId, true, servicesEnabled, databaseId)
   const deploy = useReleaseSubmit(sandboxId, onDone, variables.verifyLinks)
   const reviewing = !appLabel || variables.count > 0 || deploy.conflict
@@ -173,7 +177,7 @@ export function VariablesForm({ sandboxId, databaseId, app, current, worker, run
   const activePort = app.port ?? current.port
   const port = worker ? '' : chosenPort ?? suggestPort(activePort, listeners)
   const changed = baseId !== current.id
-  const problem = blockedReason(app, running) ||
+  const problem = blockedReason(app, running, redesign) ||
     (changed && 'The active deployment changed. Reload before deploying.') ||
     (deploy.conflict && 'Review the latest variables.') ||
     variables.problem ||

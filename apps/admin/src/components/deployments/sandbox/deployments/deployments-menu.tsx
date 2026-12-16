@@ -2,6 +2,7 @@
  * The Deployments tab's rarer actions, behind its "..." menu: the
  * application's variables, custom domain, and Unpublish, which asks first.
  */
+import { useHostingRedesign } from '@/lib/hosting-redesign'
 import { useState } from 'react'
 import { CloudOff, Globe, Variable } from 'lucide-react'
 import { toast } from '@everstack/ui/components'
@@ -14,10 +15,11 @@ import { useDeploymentAction, useDeployments } from './use-deployments'
 export function DeploymentsMenu({ sandboxId, onDomain, onVariables }: { sandboxId: string; onDomain: () => void; onVariables?: () => void }) {
   const { app } = useDeployments(sandboxId)
   const { can } = usePermissions()
+  const redesign = useHostingRedesign()
   const [asking, setAsking] = useState(false)
   if (!app) return null
 
-  const worker = isWorkerApp(app)
+  const worker = redesign && isWorkerApp(app)
   const actions: OverflowAction[] = []
   if (can('resource:edit') && onVariables) {
     actions.push({ key: 'variables', label: 'Variables', icon: <Variable aria-hidden />, onSelect: onVariables })

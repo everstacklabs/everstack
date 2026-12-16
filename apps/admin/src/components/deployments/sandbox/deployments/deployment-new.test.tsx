@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { HostingRedesign } from '@/lib/hosting-redesign'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -64,6 +65,7 @@ function open(
   capabilities: object = { enabled: true, managed_releases: true, private_repo_deploy: true },
   props: Partial<Parameters<typeof DeploymentNew>[0]> = {},
   variables: AppVariables = { version: '', variables: [] },
+  redesign = true,
 ) {
   const posts: Record<string, unknown>[] = []
   const state: Partial<AppStatus> = { published: false, revision: 1, keep_running: false, ...app }
@@ -92,12 +94,15 @@ function open(
   const onDone = vi.fn()
   const onCancel = vi.fn()
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(
+  const form = (enabled: boolean) => (
     <QueryClientProvider client={client}>
-      <DeploymentNew sandboxId="primary" onDone={onDone} onCancel={onCancel} {...props} />
-    </QueryClientProvider>,
+      <HostingRedesign value={enabled}>
+        <DeploymentNew sandboxId="primary" onDone={onDone} onCancel={onCancel} {...props} />
+      </HostingRedesign>
+    </QueryClientProvider>
   )
-  return { posts, onDone, onCancel, client }
+  const { rerender } = render(form(redesign))
+  return { posts, onDone, onCancel, client, setRedesign: (enabled: boolean) => rerender(form(enabled)) }
 }
 
 const deployButton = (name = 'Deploy') => screen.getByRole('button', { name }) as HTMLButtonElement
@@ -472,4 +477,33 @@ it('requires explicit replacement on the first managed deployment and sends the 
     public: true, port: 4000, health_path: '/', keep_running: true, source: { build: '', start: 'npm start' },
     variables: { version: 'v9', set: [databaseLink] },
   }]))
+})
+
+it('keeps the public form and payload when Hosting is off, even with worker and database search parameters', async () => {
+  const { posts } = open({}, workerSupport, { worker: true, databaseId }, undefined, false)
+  const port = await screen.findByRole('radio', { name: /Running port/ })
+  expect(port.tagName).toBe('BUTTON')
+  expect(port.getAttribute('aria-checked')).toBe('false')
+  expect(screen.queryByText('Service type')).toBeNull()
+  expect(screen.queryByText('Fill in npm commands')).toBeNull()
+  expect(screen.queryByText('orders')).toBeNull()
+  fireEvent.click(port)
+  fireEvent.click(screen.getByRole('button', { name: /Node/ }))
+  confirm()
+  fireEvent.click(deployButton())
+  await waitFor(() => expect(posts).toEqual([{ public: true, port: 3030, health_path: '/', keep_running: false }]))
+})
+
+it('drops a private worker draft when the rollout switches back to the public form', async () => {
+  const { posts, setRedesign } = open({}, workerSupport, {}, undefined, false)
+  await screen.findByRole('radio', { name: /Running port/ })
+  setRedesign(true)
+  fireEvent.click(await screen.findByRole('radio', { name: /Worker/ }))
+  fireEvent.change(screen.getByLabelText(/^Start command/), { target: { value: 'node queue.js' } })
+  setRedesign(false)
+  await screen.findByRole('radio', { name: /Running port/ })
+  expect(screen.queryByText('Service type')).toBeNull()
+  expect((screen.getByLabelText(/^Start command/) as HTMLInputElement).value).toBe('npm start')
+  expect(deployButton().disabled).toBe(true)
+  expect(posts).toEqual([])
 })

@@ -1,3 +1,4 @@
+import { useHostingRedesign } from '@/lib/hosting-redesign'
 import { createContext, useContext, useEffect, useState } from 'react'
 import { sandboxAppVariables, SandboxAppError, type AppVariableInput, type AppVariables } from '@/server/sandbox-app'
 import type { AppDatabase, DatabaseCatalog } from '@/server/app-services'
@@ -36,6 +37,7 @@ function requestedLink(id: string, saved: AppVariables, databases: ReturnType<ty
 
 /** The version and its edits stay paired for the lifetime of this form. No background rebasing. */
 export function useAppVariables(sandboxId: string, enabled: boolean, servicesEnabled = false, databaseId?: string) {
+  const redesign = useHostingRedesign()
   const access = useContext(DatabaseAccess)
   const databases = useDatabases(enabled && servicesEnabled, {
     select: access ? (catalog) => ({
@@ -112,7 +114,7 @@ export function useAppVariables(sandboxId: string, enabled: boolean, servicesEna
     requestProblem || (editor && 'Stage or cancel the variable edit first.') || plan?.problem || databaseProblem || ''
 
   // A database can be paused, deleted or lose access while the review is open.
-  const verifyLinks = enabled && linked.length ? async () => {
+  const verifyLinks = redesign && enabled && linked.length ? async () => {
     const latest = await databases.refetch()
     return !latest.error && !checkLinks(linked, latest.data)
   } : undefined

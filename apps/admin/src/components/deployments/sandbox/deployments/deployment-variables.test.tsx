@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { HostingRedesign } from '@/lib/hosting-redesign'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -51,6 +52,7 @@ function open(options: {
   app?: Partial<AppStatus>
   supported?: boolean
   workers?: boolean
+  redesign?: boolean
   databaseId?: string
   hosting?: { disconnect?: string; allow?: boolean }
   cachedCatalog?: DatabaseCatalog
@@ -92,15 +94,17 @@ function open(options: {
   if (options.cachedCatalog) client.setQueryData(databaseKey(), options.cachedCatalog)
   render(
     <QueryClientProvider client={client}>
-      {options.hosting ? (
-        <DatabaseAccess.Provider value={{ create: false, edit: () => options.hosting?.allow !== false }}>
-          <VariablesForm sandboxId="primary" databaseId={options.databaseId} disconnectId={options.hosting.disconnect}
-            app={app} current={live} appLabel="Storefront" worker={false} running servicesEnabled
-            onDone={onDone} onCancel={() => {}} />
-        </DatabaseAccess.Provider>
-      ) : (
-        <DeploymentVariables sandboxId="primary" databaseId={options.databaseId} onDone={onDone} onCancel={() => {}} onNew={onNew} />
-      )}
+      <HostingRedesign value={options.redesign ?? true}>
+        {options.hosting ? (
+          <DatabaseAccess.Provider value={{ create: false, edit: () => options.hosting?.allow !== false }}>
+            <VariablesForm sandboxId="primary" databaseId={options.databaseId} disconnectId={options.hosting.disconnect}
+              app={app} current={live} appLabel="Storefront" worker={false} running servicesEnabled
+              onDone={onDone} onCancel={() => {}} />
+          </DatabaseAccess.Provider>
+        ) : (
+          <DeploymentVariables sandboxId="primary" databaseId={options.databaseId} onDone={onDone} onCancel={() => {}} onNew={onNew} />
+        )}
+      </HostingRedesign>
     </QueryClientProvider>,
   )
   return { app, requests, posts, onDone, onNew, client }
@@ -575,5 +579,18 @@ it('never offers protected database links for detachment, creation or connecting
   await screen.findByText('No databases available to link.')
   expect(screen.queryByRole('button', { name: 'New database' })).toBeNull()
   expect(screen.queryByText('orders')).toBeNull()
+  expect(posts).toEqual([])
+})
+
+it('keeps the public variable editor without staging a database from the URL when Hosting is off', async () => {
+  const { posts } = open({
+    redesign: false, workers: true, databaseId: redis.id, catalog: databases(redis),
+    app: { worker: true, history: [{ ...live, worker: true }] },
+  })
+  await screen.findByText('Secret set')
+  expect(screen.getByLabelText(/^Unused port/)).toBeTruthy()
+  expect(screen.queryByText('REDIS_URL')).toBeNull()
+  expect(screen.queryByText(/change staged/)).toBeNull()
+  expect(button('Deploy changes').disabled).toBe(true)
   expect(posts).toEqual([])
 })

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { HostingRedesign } from '@/lib/hosting-redesign'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -23,7 +24,7 @@ const base = '/v1/sandbox/app-services'
 const service: AppDatabase = { id: 'first', kind: 'postgres', name: 'orders', linked_apps: [], status: 'ready' }
 const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement
 
-function open(options: Partial<DatabaseCatalog> = {}) {
+function open(options: Partial<DatabaseCatalog> = {}, redesign = true) {
   const catalog: DatabaseCatalog = { services: [], limit: 2, storage_gib: 5, can_provision: true, can_link: true, can_delete: true, ...options }
   const changes: unknown[] = []
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -52,7 +53,7 @@ function open(options: Partial<DatabaseCatalog> = {}) {
     expect(url).toBe(base)
     return Response.json({ ...catalog, secret: 'hidden-secret' })
   }))
-  render(<QueryClientProvider client={client}><DatabaseServices /></QueryClientProvider>)
+  render(<QueryClientProvider client={client}><HostingRedesign value={redesign}><DatabaseServices /></HostingRedesign></QueryClientProvider>)
   return { client, changes, catalog }
 }
 
@@ -163,5 +164,19 @@ it('scrolls to the database selected on the map after the catalog arrives', asyn
   } finally {
     window.location.hash = ''
     HTMLElement.prototype.scrollIntoView = previous
+  }
+})
+
+it('keeps the original database list and icons without map selection or inspector actions when Hosting is off', async () => {
+  window.location.hash = '#database-first'
+  try {
+    open({ services: [service, { ...service, id: 'second', name: 'cache', kind: 'redis' }], limit: 3, can_connect: true }, false)
+    expect((await screen.findByText('Postgres')).querySelector('svg')).toBeTruthy()
+    expect(screen.getByText('Redis').querySelector('svg')).toBeTruthy()
+    expect(document.getElementById('database-first')).toBeNull()
+    expect(screen.getByRole('button', { name: 'New database' })).toBeTruthy()
+    expect(screen.queryByText(/Test connection|Inspector/)).toBeNull()
+  } finally {
+    window.location.hash = ''
   }
 })

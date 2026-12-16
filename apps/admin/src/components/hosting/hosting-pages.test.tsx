@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { HostingScope, useHostingInfo } from '@/components/layout/shell/hosting-scope'
+import { HostingRedesign } from '@/lib/hosting-redesign'
 import { setActiveOrgId } from '@/lib/active-org'
 import type { AppStatus, Release } from '@/server/sandbox-app'
 import type { AppDatabase } from '@/server/app-services'
@@ -45,7 +46,11 @@ function Active() {
 
 function show(page: ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const wrap = () => <QueryClientProvider client={client}><HostingScope><Active />{page}</HostingScope></QueryClientProvider>
+  const wrap = () => (
+    <QueryClientProvider client={client}>
+      <HostingRedesign value={true}><HostingScope><Active />{page}</HostingScope></HostingRedesign>
+    </QueryClientProvider>
+  )
   const rendered = render(wrap())
   return {
     client,
@@ -80,7 +85,7 @@ function setup() {
     if (options.fault && path.endsWith(options.fault)) return Response.json({ error: 'private failure' }, { status: options.code })
     if (path === '/api/access/me') return Response.json({ enforced: true, permissions: options.permissions })
     if (path === '/v1/hosting/capabilities') return Response.json({
-      enabled: true, can_write: true, can_delete: true, can_change_production: options.production,
+      hosting_redesign: true, enabled: true, can_write: true, can_delete: true, can_change_production: options.production,
     })
     if (path.endsWith('/unplaced')) return Response.json({ resources: [] })
     if (path.endsWith('/ListSandboxInstances')) return Response.json({ instances: [], total: 0 })

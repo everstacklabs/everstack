@@ -1,3 +1,5 @@
+import { Database, Layers3 } from 'lucide-react'
+import { useHostingRedesign } from '@/lib/hosting-redesign'
 import { useId, useState } from 'react'
 import { ui } from '@everstack/ui'
 import { Button } from '@everstack/ui/components'
@@ -11,8 +13,8 @@ import { useDatabaseChange } from './use-databases'
 
 const { Input } = ui
 const engines = {
-  postgres: { name: 'Postgres', logo: postgres, variable: 'DATABASE_URL' },
-  redis: { name: 'Redis', logo: redis, variable: 'REDIS_URL' },
+  postgres: { name: 'Postgres', icon: Database, logo: postgres, variable: 'DATABASE_URL' },
+  redis: { name: 'Redis', icon: Layers3, logo: redis, variable: 'REDIS_URL' },
 } as const
 export const databaseVariable = (kind: DatabaseKind) => engines[kind].variable
 
@@ -28,9 +30,11 @@ export function DatabaseLogo({ kind, className }: { kind: DatabaseKind; classNam
 }
 
 export function Engine({ kind }: { kind: DatabaseKind }) {
+  const { name, icon: Icon } = engines[kind]
+  const redesign = useHostingRedesign()
   return (
     <span className="inline-flex items-center gap-1.5">
-      <DatabaseLogo kind={kind} className="size-4" />{engines[kind].name}
+      {redesign ? <DatabaseLogo kind={kind} className="size-4" /> : <Icon aria-hidden className="size-3.5" />}{name}
     </span>
   )
 }

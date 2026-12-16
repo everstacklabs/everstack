@@ -5,6 +5,7 @@
  *
  * Nothing is sent until Deploy.
  */
+import { useHostingRedesign } from '@/lib/hosting-redesign'
 import { Lock, Rocket, Search } from 'lucide-react'
 import { useId, useMemo, useState } from 'react'
 import { ui } from '@everstack/ui'
@@ -17,7 +18,7 @@ import { ListError } from '@/components/layout/shell/list-error'
 import { usePermissions } from '@/hooks/auth/use-permissions'
 import { getCloudBillingUrl, isCloudManaged } from '@/lib/cloud-mode'
 import { cloneInstallationId, privateRepoPlanName } from '@/lib/private-repo-plan'
-import { replayMask } from '@/lib/replay-privacy'
+import { replayBlock, replayMask } from '@/lib/replay-privacy'
 import { cn } from '@/lib/utils'
 import type { AppStatus, Release } from '@/server/sandbox-app'
 import { isSandboxRunning } from '../lifecycle'
@@ -45,34 +46,45 @@ const SERVICES = [
   { id: 'worker', title: 'Worker', line: 'Run a private background process.', icon: 'lucide:terminal' },
 ] as const
 
-function ChoiceGroup<T extends string>({ label, choices, value, onChange }: {
-  label: string
+function ChoiceGroup<T extends string>({ service, choices, value, onChange }: {
+  service?: boolean
   choices: readonly { id: T; title: string; line: string; icon: string }[]
   value: T
   onChange: (id: T) => void
 }) {
   const group = useId()
+  const redesign = useHostingRedesign()
   return (
-    <div role="radiogroup" aria-label={label} className={cn('grid gap-2', choices.length === 3 ? 'sm:grid-cols-3' : choices.length === 2 ? 'sm:grid-cols-2' : '')}>
+    <div role="radiogroup" aria-label={service ? 'Service type' : 'Source'} className={cn('grid gap-2', choices.length === 3 ? 'sm:grid-cols-3' : choices.length === 2 ? 'sm:grid-cols-2' : '')}>
       {choices.map((choice) => {
         const on = value === choice.id
-        return (
-          <label
-            key={choice.id}
-            className={cn(
-              'flex min-w-0 cursor-pointer flex-col gap-1 rounded-md px-3 py-2.5 text-left transition-colors focus-within:ring-2 focus-within:ring-[var(--es-focus)]',
-              on
-                ? 'bg-[var(--es-press)] text-brand-main-50 shadow-[inset_0_0_0_0.5px_var(--es-edge-strong)]'
-                : 'text-brand-main-300 shadow-[inset_0_0_0_0.5px_var(--es-edge)] hover:bg-[var(--es-hover)] hover:text-brand-main-50',
-            )}
-          >
-            <input type="radio" name={group} className="sr-only" checked={on} onChange={() => onChange(choice.id)} />
+        const className = cn(
+          'flex min-w-0 flex-col gap-1 rounded-md px-3 py-2.5 text-left transition-colors',
+          redesign
+            ? 'cursor-pointer focus-within:ring-2 focus-within:ring-[var(--es-focus)]'
+            : 'outline-none focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]',
+          on
+            ? 'bg-[var(--es-press)] text-brand-main-50 shadow-[inset_0_0_0_0.5px_var(--es-edge-strong)]'
+            : 'text-brand-main-300 shadow-[inset_0_0_0_0.5px_var(--es-edge)] hover:bg-[var(--es-hover)] hover:text-brand-main-50',
+        )
+        const content = (
+          <>
             <span className="flex items-center gap-2 text-[13px] font-medium">
               <Iconify.Icon aria-hidden icon={choice.icon} className="size-3.5 shrink-0" />
               {choice.title}
             </span>
             <span className={cn('text-xs', META)}>{choice.line}</span>
+          </>
+        )
+        return redesign ? (
+          <label key={choice.id} className={className}>
+            <input type="radio" name={group} className="sr-only" checked={on} onChange={() => onChange(choice.id)} />
+            {content}
           </label>
+        ) : (
+          <button key={choice.id} type="button" role="radio" aria-checked={on} onClick={() => onChange(choice.id)} className={className}>
+            {content}
+          </button>
         )
       })}
     </div>
@@ -83,8 +95,8 @@ export function DeploymentNew({
   sandboxId,
   fromId,
   rollbackId,
-  worker,
-  databaseId,
+  worker: requestedWorker,
+  databaseId: requestedDatabase,
   onDone,
   onCancel,
 }: {
@@ -99,6 +111,9 @@ export function DeploymentNew({
   onDone: (releaseId: string | undefined) => void
   onCancel: () => void
 }) {
+  const redesign = useHostingRedesign()
+  const worker = redesign ? requestedWorker : undefined
+  const databaseId = redesign ? requestedDatabase : undefined
   const capabilities = useDeployCapabilities(sandboxId)
   const wanted = rollbackId ?? fromId
   // A deployment named in the address is read on its own: it may be far back in history.
@@ -144,7 +159,7 @@ export function DeploymentNew({
   const current = named.releases.find((release) => isCurrent(release, app))
   // A service keeps its type even when it is unpublished. A new sandbox
   // has no deployment revision, URL or history yet.
-  const existingWorker = isWorkerApp(app)
+  const existingWorker = redesign && isWorkerApp(app)
   const hasService = existingWorker || !!app.url || !!app.active_release || !!app.pending_release ||
     app.published || named.releases.length > 0 || (app.worker !== undefined && app.revision > 0)
   if (!wanted && hasService && worker !== undefined && worker !== existingWorker) {
@@ -154,7 +169,7 @@ export function DeploymentNew({
       </ListEmpty>
     )
   }
-  const initialWorker = named.release ? isWorkerRelease(named.release, app) : worker ?? existingWorker
+  const initialWorker = redesign && (named.release ? isWorkerRelease(named.release, app) : worker ?? existingWorker)
   if (initialWorker && !capabilities.data.workers) {
     return (
       <ListEmpty icon={Lock} title="Workers are unavailable here" action={<Button variant="outline" onClick={onCancel}>All deployments</Button>}>
@@ -183,7 +198,7 @@ export function DeploymentNew({
     return (
       <RepeatForm
         {...common}
-        key={JSON.stringify([sandboxId, wanted, rollbackId, databaseId])}
+        key={JSON.stringify([sandboxId, wanted, rollbackId, databaseId, initialWorker])}
         release={named.release}
         worker={initialWorker}
         rollback={!!rollbackId}
@@ -194,13 +209,13 @@ export function DeploymentNew({
   return (
     <DeployForm
       {...common}
-      key={JSON.stringify([sandboxId, fromId, initialWorker, databaseId])}
+      key={JSON.stringify([sandboxId, fromId, initialWorker, databaseId, redesign])}
       // Redeploy starts from the named deployment; a new one from what is live.
       seed={named.release ?? current}
       redeploy={!!fromId}
       current={current}
       initialWorker={initialWorker}
-      chooseService={capabilities.data.workers && !wanted && !hasService && worker === undefined}
+      chooseService={redesign && capabilities.data.workers && !wanted && !hasService && worker === undefined}
       databaseId={databaseId}
       managedReleases={capabilities.data.managedReleases}
       privateRepos={capabilities.data.privateRepoDeploy}
@@ -246,8 +261,10 @@ function DeployForm({
   managedReleases: boolean
   privateRepos: boolean
 }) {
+  const redesign = useHostingRedesign()
   const seedKind = seed ? releaseKind(seed) : undefined
-  const [worker, setWorker] = useState(initialWorker)
+  const [selectedWorker, setWorker] = useState(initialWorker)
+  const worker = redesign && selectedWorker
   // Only managed sources receive runtime variables. A port cannot replace a managed release.
   const managedActive = current && releaseKind(current) !== 'running_port'
   const portAllowed = !worker && !databaseId && !managedActive
@@ -297,7 +314,7 @@ function DeployForm({
     if (next === 'port') variables.setEditor(null)
   }
 
-  const blocked = blockedReason(app, running)
+  const blocked = blockedReason(app, running, redesign)
   const problem =
     (git && !repo.trim() && 'Choose a repository.') ||
     (managed && !start.trim() && 'Give a start command.') ||
@@ -370,14 +387,14 @@ function DeployForm({
         <fieldset disabled={busy} className="mt-6 min-w-0 space-y-7">
           {chooseService && (
             <Section title="Service type">
-              <ChoiceGroup label="Service type" choices={SERVICES} value={worker ? 'worker' : 'web'} onChange={(type) => {
+              <ChoiceGroup service choices={SERVICES} value={worker ? 'worker' : 'web'} onChange={(type) => {
                 setWorker(type === 'worker')
                 pick(type === 'worker' && source === 'port' ? 'git' : source)
               }} />
             </Section>
           )}
           <Section title="Source">
-            <ChoiceGroup label="Source" choices={choices} value={source} onChange={pick} />
+            <ChoiceGroup choices={choices} value={source} onChange={pick} />
             {!managedReleases && (
               <p className={cn('text-xs', META)}>
                 Deploying from a repository or the workspace needs a Firecracker sandbox. This one can publish a port that is already listening.
@@ -457,21 +474,21 @@ function DeployForm({
 
           {managed && (
             <Section title="Build and start">
-              <div className="flex flex-wrap items-center gap-2 text-xs text-brand-main-300">
+              {redesign && <div className="flex flex-wrap items-center gap-2 text-xs text-brand-main-300">
                 <span>Fill in npm commands</span>
                 {['JavaScript', 'TypeScript'].map((language) => {
                   const compiled = language === 'TypeScript'
                   const install = compiled ? 'npm ci && npm run build' : 'npm ci'
                   const command = `node ${compiled ? 'dist/' : ''}${worker ? 'worker' : 'server'}.js`
                   return (
-                    <Button key={language} type="button" variant="outline" className="h-7 px-2 text-xs"
+                    <Button key={language} {...replayBlock} type="button" variant="outline" className="h-7 px-2 text-xs"
                       title={`${install} · ${command}`}
                       onClick={() => { setBuild(install); setStart(command) }}>
                       {language}
                     </Button>
                   )
                 })}
-              </div>
+              </div>}
               <Field label="Build command (optional)">
                 <Input {...replayMask} value={build} onChange={(event) => setBuild(event.target.value)} maxLength={1024} placeholder="npm ci && npm run build" spellCheck={false} className={cn(FIELD, 'font-mono')} />
               </Field>
@@ -580,12 +597,13 @@ function RepeatForm({ sandboxId, app, running, release, worker, rollback, databa
   rollback: boolean
   databaseId?: string
 }) {
+  const redesign = useHostingRedesign()
   const [port, setPort] = useState(release.port && release.port !== app.port ? String(release.port) : '')
   const [confirmed, setConfirmed] = useState(false)
   const variables = useAppVariables(sandboxId, variablesEnabled, servicesEnabled, databaseId)
   const deploy = useReleaseSubmit(sandboxId, onDone, variables.verifyLinks)
   const conflict = variablesEnabled && deploy.conflict
-  const blocked = blockedReason(app, running)
+  const blocked = blockedReason(app, running, redesign)
   const problem = variables.problem || (conflict && 'Review the latest variables.') ||
     (!worker && portProblem(port, true, app)) || (!worker && !confirmed && 'Confirm that the address is public.') || ''
   const title = commitTitle(release)
@@ -614,8 +632,8 @@ function RepeatForm({ sandboxId, app, running, release, worker, rollback, databa
         <fieldset disabled={deploy.isPending} className="mt-6 min-w-0 space-y-7">
           <Section title="Release">
             <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-              <Status name={releaseStatus(release, app)} />
-              <span className="font-mono text-sm font-medium text-brand-main-50">{shortSha(release) || 'Workspace'}</span>
+              <Status name={redesign ? releaseStatus(release, app) : 'retired'} />
+              <span className="font-mono text-sm font-medium text-brand-main-50">{shortSha(release) || (redesign && 'Workspace')}</span>
               <span className="min-w-0 truncate text-sm text-brand-main-200" {...replayMask}>{title || repoName(release.repo)}</span>
             </div>
             <p className={cn('text-xs', META)}>
