@@ -1,6 +1,7 @@
 package apps
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 
@@ -10,6 +11,8 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/pgscratch"
 	"github.com/everstacklabs/everstack/internal/sandbox/appservices"
 	"github.com/stretchr/testify/require"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
 
 func TestPGHostingOverviewChanges(t *testing.T) {
@@ -83,4 +86,71 @@ func TestPGHostingOverviewChanges(t *testing.T) {
 	}
 	pgscratch.MustExec(t, s.DB, `UPDATE sandbox_instances SET workspace_incarnation='next' WHERE id='main'`)
 	require.Empty(t, activity())
+}
+
+func TestPGHostingOverviewWorkerIssues(t *testing.T) {
+	s, g := setup(t)
+	p := enableProjects(t, s)
+	ctx := projectUser(t.Context(), "owner")
+	require.NoError(t, placeMachine(ctx, s, p, "main"))
+	vm := &workerGuest{guest: g, exitEarly: true}
+	s.Runtime, s.Dialer = vm, nil
+	spans := tracetest.NewSpanRecorder()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans))
+	defer provider.Shutdown(context.Background())
+	s.Projects.IssueTracer = provider.Tracer("test")
+	_, err := s.Deploy(ctx, "t", "main", workerRequest())
+	require.NoError(t, err)
+	require.Empty(t, cycle(t, s).Active)
+	require.Len(t, spans.Ended(), 1)
+	require.Equal(t, "Hosting worker release failed", spans.Ended()[0].Status().Description)
+	vm.exitEarly = false
+	_, err = s.Deploy(ctx, "t", "main", workerRequest())
+	require.NoError(t, err)
+	live := cycle(t, s)
+	require.NotEmpty(t, live.Active)
+	env, err := s.Projects.Environment(ctx, "t", "shop", "production")
+	require.NoError(t, err)
+	require.Len(t, env.Activity, 2)
+	require.Equal(t, "worker", env.Activity[0].ResourceKind)
+	require.Equal(t, "release_served", env.Activity[0].Action)
+	require.Equal(t, live.Active, env.Activity[0].ReleaseID)
+	clear(g.units)
+	pgscratch.MustExec(t, s.DB, `UPDATE sandbox_app_targets SET next_probe=now(),ready_until=now()+interval '30 seconds'`)
+	run, err := s.nextProbe(ctx)
+	require.NoError(t, err)
+	run()
+	run()
+	require.Len(t, spans.Ended(), 2, "a stale probe should not emit a second issue")
+	require.Equal(t, "Hosting worker health check failed", spans.Ended()[1].Status().Description)
+	var signatures []string
+	require.NoError(t, s.DB.Select(&signatures, "SELECT signature FROM hosting_issue_occurrences WHERE tenant_id='t'"))
+	require.ElementsMatch(t, []string{"hosting worker release failed", "hosting worker health check failed"}, signatures)
+}
+
+func TestPGHostingOverviewRunningPort(t *testing.T) {
+	s, g := setup(t)
+	p := enableProjects(t, s)
+	ctx := projectUser(t.Context(), "admin")
+	spans := tracetest.NewSpanRecorder()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans))
+	defer provider.Shutdown(context.Background())
+	s.Projects.IssueTracer = provider.Tracer("test")
+	// An existing release does not become new activity when it is placed.
+	_, err := s.Deploy(ctx, "t", "main", Request{Public: true, Port: 3000, CreatedBy: "before"})
+	require.NoError(t, err)
+	require.NoError(t, placeMachine(ctx, s, p, "main"))
+	live, err := s.Deploy(ctx, "t", "main", Request{Public: true, Port: 3001, CreatedBy: "user"})
+	require.NoError(t, err)
+	g.broken["main"] = true
+	_, err = s.Deploy(ctx, "t", "main", Request{Public: true, Port: 3002})
+	require.ErrorIs(t, err, ErrUnhealthy)
+	require.Len(t, spans.Ended(), 1)
+	require.Equal(t, "Hosting app release failed", spans.Ended()[0].Status().Description)
+	env, err := s.Projects.Environment(ctx, "t", "shop", "production")
+	require.NoError(t, err)
+	require.Len(t, env.Activity, 2)
+	require.Equal(t, "release_served", env.Activity[0].Action)
+	require.Equal(t, live.Active, env.Activity[0].ReleaseID)
+	require.Equal(t, "resource_added", env.Activity[1].Action)
 }

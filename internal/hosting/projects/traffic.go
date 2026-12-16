@@ -16,7 +16,7 @@ type requestSample struct {
 	Placement string    `json:"placement"`
 	Started   time.Time `json:"started"`
 	Duration  int64     `json:"duration"`
-	Failed    bool      `json:"failed"`
+	Failure   string    `json:"failure"`
 }
 
 // RequestRecorder never waits for the observation store on the public path.
@@ -40,7 +40,13 @@ func (r *RequestRecorder) RecordRequest(tenant, placement string, started time.T
 	if tenant == "" || placement == "" || elapsed < 0 {
 		return
 	}
-	sample := requestSample{Tenant: tenant, Placement: placement, Started: started.UTC(), Duration: elapsed.Microseconds(), Failed: status >= 500 && status < 600}
+	sample := requestSample{Tenant: tenant, Placement: placement, Started: started.UTC(), Duration: elapsed.Microseconds()}
+	switch {
+	case status == 504:
+		sample.Failure = "Hosting app gateway timeout"
+	case status >= 500 && status < 600:
+		sample.Failure = "Hosting app server error"
+	}
 	select {
 	case r.queue <- sample:
 	default:
@@ -119,16 +125,27 @@ func (s *Store) saveRequests(ctx context.Context, batch []requestSample) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.DB.ExecContext(ctx, `INSERT INTO hosting_request_minutes(tenant_id,placement_id,minute,response_us,failed_requests)
- SELECT h.tenant_id,h.placement_id,date_trunc('minute',x.started,'UTC'),array_agg(x.duration),count(*) FILTER (WHERE x.failed)
- FROM jsonb_to_recordset($1::jsonb) AS x(tenant text,placement uuid,started timestamptz,duration bigint,failed bool)
+	var failures []occurrence
+	err = s.DB.SelectContext(ctx, &failures, `WITH scoped AS MATERIALIZED (
+ SELECT x.*
+ FROM jsonb_to_recordset($1::jsonb) AS x(tenant text,placement uuid,started timestamptz,duration bigint,failure text)
  JOIN hosting_placements h ON h.tenant_id=x.tenant AND h.placement_id=x.placement AND h.placed_at<=x.started
  JOIN hosting_environments e ON e.tenant_id=h.tenant_id AND e.project_id=h.project_id AND e.id=h.environment_id AND e.kind='production'
  JOIN sandbox_instances s ON s.id=h.sandbox_id AND s.workspace_incarnation=h.incarnation
    AND COALESCE(NULLIF(s.instance_id,''),s.tenant_id)=h.tenant_id
  JOIN sandbox_apps a ON a.tenant_id=h.tenant_id AND a.sandbox_id=s.id AND a.incarnation=h.incarnation AND a.label LIKE 'app-%'
  WHERE x.started>=now()-interval '2 hours'
- GROUP BY 1,2,3`, string(data))
+ FOR KEY SHARE OF h
+ ), stored AS (
+ INSERT INTO hosting_request_minutes(tenant_id,placement_id,minute,response_us,failed_requests)
+ SELECT tenant,placement,date_trunc('minute',started,'UTC'),array_agg(duration),count(*) FILTER (WHERE failure<>'')
+ FROM scoped GROUP BY 1,2,3
+ )
+ SELECT tenant,placement::text,failure AS signature,max(started+duration*interval '1 microsecond') AS seen
+ FROM scoped WHERE $2 AND failure<>'' GROUP BY 1,2,3`, string(data), s.IssueTracer != nil)
+	if err == nil {
+		s.recordOccurrences(ctx, failures)
+	}
 	return err
 }
 

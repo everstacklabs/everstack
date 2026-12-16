@@ -2583,6 +2583,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				}
 				if projectsEnabled {
 					appService.Projects = &projects.Store{DB: agentsDB, Accounts: cookieSessionAuthDB, Domain: appService.Domain}
+					if evalClickHouseConn != nil {
+						appService.Projects.IssueTracer = telemetry.GetGlobalTracerProvider().Tracer("everstack-hosting")
+					}
 				}
 				if err := configureAppServices(appService, cookieSessionAuthDB, appServiceBilling); err != nil {
 					return nil, err

@@ -286,13 +286,19 @@ func (s *Service) claim(ctx context.Context, busyTenants ...string) (job, error)
 }
 
 func (s *Service) finish(ctx context.Context, j job, detail string) error {
-	_, err := s.DB.ExecContext(ctx, `WITH done AS (
+	started := time.Now()
+	result, err := s.DB.ExecContext(ctx, `WITH done AS (
  UPDATE sandbox_apps SET lease=NULL,lease_until=NULL,next_check=now()+interval '10 seconds',
  pending_release=CASE WHEN pending_release=$2 AND $3<>'' THEN NULL ELSE pending_release END
  WHERE lease=$1 RETURNING label,active_release), revoked AS (
  DELETE FROM sandbox_app_link_targets WHERE lease=$1 AND release_id=$2 AND $3<>'' AND app_label IN (SELECT label FROM done WHERE active_release IS DISTINCT FROM $2))
  UPDATE sandbox_app_releases SET state='failed',detail=$3,finished_at=now() WHERE id=$2 AND app_label IN (SELECT label FROM done)
  AND $3<>'' AND state IN ('building','queued')`, j.Lease, j.Key, detail)
+	if err == nil && detail != "" && s.Projects != nil {
+		if n, _ := result.RowsAffected(); n == 1 {
+			s.Projects.ReleaseFailed(ctx, j.Tenant, j.Label, j.Key, started)
+		}
+	}
 	return err
 }
 

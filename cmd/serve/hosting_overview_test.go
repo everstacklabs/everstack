@@ -7,8 +7,10 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	"github.com/everstacklabs/everstack/internal/lib/pgscratch"
 	"github.com/google/uuid"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 
 	"github.com/stretchr/testify/require"
 )
@@ -107,6 +109,9 @@ func TestHostingOverviewPoolTraffic(t *testing.T) {
  UPDATE hosting_placements SET placed_at=now()-interval '1 hour';`)
 	var label, placement string
 	require.NoError(t, db.QueryRow(`SELECT a.label,h.placement_id FROM sandbox_apps a JOIN hosting_placements h ON h.sandbox_id=a.sandbox_id WHERE a.sandbox_id='one-main'`).Scan(&label, &placement))
+	provider := sdktrace.NewTracerProvider()
+	defer provider.Shutdown(context.Background())
+	h.store.IssueTracer = provider.Tracer("test")
 	r := h.store.NewRequestRecorder()
 	defer r.Stop()
 	for i, id := range []string{"one-main", "one-peer"} {
@@ -145,6 +150,13 @@ func TestHostingOverviewPoolTraffic(t *testing.T) {
 	require.Equal(t, 2, count)
 	require.Equal(t, 1, failed)
 	require.NotContains(t, body, placement)
+	require.NotContains(t, body, `"issues"`)
+	decision, ok := entryaccess.RequestDecision(owner)
+	require.True(t, ok)
+	decision.Perms["issues.read"] = struct{}{}
+	body = h.call(t, entryaccess.WithDecision(owner, decision), "GET", path, "", 200)
+	require.Contains(t, body, `"issues":{"as_of":`)
+	require.Contains(t, body, `"open_count":1`)
 
 	h.apps.Projects = nil
 	pgscratch.MustExec(t, db, "ALTER TABLE hosting_placements RENAME TO disabled_placements")
