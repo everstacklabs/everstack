@@ -39,18 +39,22 @@ function Caption({ name, detail, warn }: { name: string; detail: string; warn?: 
   )
 }
 
-export function DatabaseCard({ database, apps, connect, scoped }: {
+export type ConnectDatabase = 'database' | ((id: string, trigger: HTMLButtonElement) => void)
+
+export function DatabaseCard({ database, apps, connect, truncated }: {
   database: AppDatabase
   apps: AppNode[]
-  connect?: (id: string, trigger: HTMLButtonElement) => void
-  scoped?: boolean
+  connect?: ConnectDatabase
+  truncated?: boolean
 }) {
   const { id, name, kind, status, linked_apps } = database
   const count = new Set(linked_apps).size
   const user = count === 1 && apps.find((app) => app.id === linked_apps[0])
-  const usage = !count ? scoped ? 'no links shown' : 'unused' : `used by ${user ? user.name : count === 1 ? '1 app' : count + ' apps'}`
+  const usage = !count ? 'unused' : `used by ${user ? user.name : count === 1 ? '1 app' : count + ' apps'}`
   const engine = kind === 'postgres' ? 'Postgres' : 'Redis'
-  const detail = `${engine}, ${status === 'ready' ? usage : databaseStatusText[status]}`
+  const detail = truncated && status === 'ready' && !count ? 'Links not loaded'
+    : `${engine}, ${status === 'ready' ? usage : databaseStatusText[status]}`
+  const action = <>Connect<span className="sr-only"> {name}</span></>
   return (
     <article className={node}>
       <ResourceLink resource={{ kind: 'database', id }}
@@ -58,10 +62,10 @@ export function DatabaseCard({ database, apps, connect, scoped }: {
         <DatabaseLogo kind={kind} className={icon} />
         <Caption name={name} detail={detail} warn={status === 'error' || status === 'storage_error'} />
       </ResourceLink>
-      {connect && !count && status === 'ready' && !database.purge_after && (
-        <button type="button" className="hosting-control relative" onClick={(event) => connect(id, event.currentTarget)}>
-          Connect<span className="sr-only"> {name}</span>
-        </button>
+      {connect && !truncated && !count && status === 'ready' && !database.purge_after && (
+        connect === 'database'
+          ? <ResourceLink className="hosting-control relative" resource={{ kind: 'database', id, hash: 'connect' }}>{action}</ResourceLink>
+          : <button type="button" className="hosting-control relative" onClick={(event) => connect(id, event.currentTarget)}>{action}</button>
       )}
     </article>
   )
