@@ -93,7 +93,6 @@ export function projectInfo(environment: Environment, { map, sandboxes }: Projec
     project: { slug: project.slug, id: project.id, scope },
     switcher: <ProjectSwitcher key={project.id} project={project} caps={caps} app={map.apps[0]} />,
     environmentSwitcher: <EnvironmentSwitcher slug={project.slug} />,
-    issues: environment.issues?.open_count ? String(environment.issues.open_count) : undefined,
     databases: !!map.databases.length,
     stores: map.databases.map(({ id, name }) => ({ id, name })),
     machines,

@@ -3,8 +3,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ComponentType, ReactNode } from 'react'
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
+import { hostingGroups } from '@/components/layout/shell/hosting-navigation'
 import { HostingScope, useHostingInfo, type ProjectHint } from '@/components/layout/shell/hosting-scope'
 import { hostingCommands } from '@/components/layout/shell/hosting-targets'
+import { buildProducts } from '@/components/layout/shell/products'
 import { setActiveOrgId } from '@/lib/active-org'
 import { Route } from '@/routes/hosting/index'
 import type { Environment, Project } from '@/server/hosting-projects'
@@ -244,6 +246,26 @@ it.each<{ reason: string; permissions?: Partial<typeof caps>; changes?: Partial<
 })
 
 const github = { id: '14', state: 'live', kind: 'github', repo: 'https://github.com/acme/shop.git', ref: 'main' }
+
+it('keeps the project issue count on Overview and off the instance-wide Issues shortcut', async () => {
+  const { products } = buildProducts({
+    hostingRedesign: true, guardrails: false, catalog: false, customDomain: false, canManageBilling: false, badges: {},
+  })
+  function IssuesShortcut() {
+    const info = useHostingInfo()
+    const item = info?.project && hostingGroups(products, info).flatMap((group) => group.links).find((link) => link.label === 'Issues')
+    return item && <a href={item.href}>{item.label} {item.count}</a>
+  }
+  setup(<><IssuesShortcut /><ProductionPage slug={project.slug} /></>, {
+    environment: { ...production, issues: { open_count: 7 }, traffic: { partial: false, minutes: [{ requests: 12 }] } },
+  })
+  const shortcut = await screen.findByRole('link', { name: /^Issues/ })
+  expect(shortcut.getAttribute('href')).toBe('/observability/issues')
+  expect(shortcut.textContent?.trim()).toBe('Issues')
+  const summary = within(screen.getByLabelText('Hosting summary'))
+  expect(summary.getByText('Issues')).toBeTruthy()
+  expect(summary.getByText('7')).toBeTruthy()
+})
 
 it('shows the primary release source without probing every app or caching release commands', async () => {
   const { client, calls } = setup(<ProductionPage slug={project.slug} />, {
