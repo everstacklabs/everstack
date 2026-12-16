@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
 import { setActiveOrgId } from '@/lib/active-org'
-import { AgentCard, AppCard } from './app-card'
+import { AgentCard, AppAssets, AppCard, AppCover, AppMark } from './app-card'
 import type { AppNode } from './map-model'
 
 vi.mock('@tanstack/react-router', () => ({
@@ -185,4 +185,28 @@ it('uses a bundled model provider mark with only the agent list fields', () => {
   expect(screen.getByText('anthropic/claude')).toBeTruthy()
   expect(container.querySelector('svg')?.getAttribute('width')).toBe('24')
   expect(container.querySelector('[src]')).toBeNull()
+})
+
+it('fetches one icon and one active screenshot for a whole page and drops a revoked URL on tab changes', async () => {
+  const node = { ...app, preview: { ...preview, icon: true } }
+  const tree = (show: boolean) => (
+    <AppAssets app={node} showPreview={show}>
+      {Array.from({ length: 20 }, (_, i) => <AppMark key={i} app={node} />)}
+      {show && <><AppCover app={node} /><AppCover app={node} /></>}
+    </AppAssets>
+  )
+  const { rerender, unmount } = render(tree(true))
+  expect(await screen.findAllByAltText('App icon')).toHaveLength(20)
+  const screens = await screen.findAllByAltText('Active release screenshot')
+  const src = screens[0].getAttribute('src')
+  expect(screens[1].getAttribute('src')).toBe(src)
+  expect(http).toHaveBeenCalledTimes(2)
+  rerender(tree(false))
+  expect(revoke).toHaveBeenCalledWith(src)
+  rerender(tree(true))
+  expect(screen.queryByAltText('Active release screenshot')).toBeNull()
+  expect((await screen.findAllByAltText('Active release screenshot'))[0].getAttribute('src')).not.toBe(src)
+  expect(http).toHaveBeenCalledTimes(3)
+  unmount()
+  expect(revoke).toHaveBeenCalledTimes(3)
 })

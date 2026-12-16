@@ -1,0 +1,24 @@
+import { expect, it } from 'vitest'
+import { appSearch, databaseSearch, resourceId } from './hosting-search'
+
+const id = '12345678-abcd-4111-8111-aaaaaaaaaaaa'
+
+it.each(['logs', 'load', 'variables', 'domains', 'settings'])('restores the %s tab from the URL', (tab) => {
+  expect(appSearch.parse({ tab })).toEqual({ tab })
+})
+
+it('accepts only one database choice on the variables tab and discards unrelated input', () => {
+  expect(appSearch.parse({ tab: 'variables', database: id.toUpperCase() })).toEqual({ tab: 'variables', database: id })
+  expect(appSearch.parse({ tab: 'variables', disconnect: id })).toEqual({ tab: 'variables', disconnect: id })
+  expect(appSearch.parse({ tab: 'variables', database: id, disconnect: id })).toEqual({ tab: 'variables' })
+  expect(appSearch.parse({ tab: 'variables', database: 'https://example.com', value: 'secret' })).toEqual({ tab: 'variables' })
+  expect(appSearch.parse({ tab: 'logs', database: id })).toEqual({ tab: 'logs' })
+  expect(appSearch.parse({ tab: 'invalid', disconnect: id })).toEqual({})
+  expect(databaseSearch.parse({ tab: 'settings' })).toEqual({ tab: 'settings' })
+  expect(databaseSearch.parse({ tab: 'query', sql: 'anything' })).toEqual({})
+})
+
+it('rejects a partial or encoded path and accepts opaque identifiers', () => {
+  for (const key of ['', '.', '..', '%2e%2e', 'a/b', 'a?b', 'a#b', ' id', 'a'.repeat(257)]) expect(resourceId(key)).toBe(false)
+  for (const key of ['sbx-abc_0', '14', id]) expect(resourceId(key)).toBe(true)
+})
