@@ -157,6 +157,17 @@ it('includes the scoped projects and unplaced entry for a reader, with no write 
   expect(marks?.get('box')).toEqual({ framework: 'python', ubuntu: true, spec: '' })
 })
 
+it('links a push outcome from the Production feed to the exact release', async () => {
+  setup(<ProductionPage slug={project.slug} />, { environment: { ...production, activity: [{
+    id: 'event', occurred_at: '2026-12-16T00:00:00Z', actor_name: 'GitHub', action: 'push_served', component_name: 'Web',
+    sandbox_id: 'box', release_id: '14', sha: 'aaaaaaaa', branch: 'main', attempt: 2,
+  }] } })
+  const activity = await screen.findByRole('region', { name: 'Production activity' })
+  expect(activity.textContent).toContain('Web · Live · Attempt 2')
+  expect(activity.textContent).toContain('GitHub · main · aaaaaaaa')
+  expect(activity.querySelector('a')?.getAttribute('href')).toBe('/hosting/apps/box/releases/14')
+})
+
 it('renders a single environment, shows partial and external links and never opens a replacement', async () => {
   const { calls } = setup(<ProductionPage slug={project.slug} />, {
     capabilities: () => json({ enabled: true }), environment: { ...production, truncated: true },

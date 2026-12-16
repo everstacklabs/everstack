@@ -3,6 +3,7 @@ package projects
 import (
 	"context"
 
+	"github.com/everstacklabs/everstack/internal/hosting/pushauth"
 	"github.com/jmoiron/sqlx"
 )
 
@@ -15,7 +16,14 @@ func (s *Store) CheckDatabase(ctx context.Context, tenant, id string) error {
 // The deployment takes lockDeployment before locking the app or service.
 // Read the placement on that transaction, including for an unchanged link.
 func (s *Store) CheckDatabaseTx(ctx context.Context, tx *sqlx.Tx, tenant, id string) error {
-	return s.checkDatabase(ctx, tx, tenant, id, false)
+	return s.checkDatabase(ctx, tx, tenant, id, false, nil, "", "")
+}
+
+func (s *Store) CheckPushDatabaseTx(ctx context.Context, tx *sqlx.Tx, tenant, label, version, id string, proof *pushauth.PushAuthority) error {
+	if tx == nil || s.For(tenant) == nil || !proof.Database(tenant, label, version, id) {
+		return ErrForbidden
+	}
+	return s.checkDatabase(ctx, tx, tenant, id, false, proof, label, version)
 }
 
 // Serialize retirement with placement before taking the service row lock.
@@ -27,10 +35,10 @@ func (s *Store) CheckRetirement(ctx context.Context, tx *sqlx.Tx, tenant, id str
 	if _, err := tx.ExecContext(ctx, lockDeployment, tenant); err != nil {
 		return err
 	}
-	return s.checkDatabase(ctx, tx, tenant, id, true)
+	return s.checkDatabase(ctx, tx, tenant, id, true, nil, "", "")
 }
 
-func (s *Store) checkDatabase(ctx context.Context, tx *sqlx.Tx, tenant, id string, retire bool) error {
+func (s *Store) checkDatabase(ctx context.Context, tx *sqlx.Tx, tenant, id string, retire bool, proof *pushauth.PushAuthority, label, version string) error {
 	if s.For(tenant) == nil {
 		return nil
 	}
@@ -50,7 +58,12 @@ func (s *Store) checkDatabase(ctx context.Context, tx *sqlx.Tx, tenant, id strin
 		return err
 	}
 	if placed {
-		access := Access(ctx, tenant)
+		var access Permissions
+		if proof != nil {
+			access.Production = proof.Database(tenant, label, version, id)
+		} else {
+			access = Access(ctx, tenant)
+		}
 		if !access.Production || (retire && !access.Delete) || ctx.Value(denyProductionKey{}) == true {
 			return ErrForbidden
 		}

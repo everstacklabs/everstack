@@ -14,6 +14,7 @@ import { AppCover, AppMark } from './app-card'
 import { releaseNumber, type AppDetail } from './app-detail'
 import { AppLogs, WorkerReleaseOutput } from './app-output'
 import { Address, DetailHeading, StateDot } from './detail-parts'
+import { PushDeploys } from './push-deploys'
 import { excerpt, releaseAge } from './release-summary'
 import './hosting-release.css'
 
@@ -54,7 +55,8 @@ function Rollback({ detail, release }: Props) {
 
 export function ReleaseList({ detail, workerLines }: { detail: AppDetail; workerLines?: string[] }) {
   const { history, node, app } = detail
-  const actor = useActors(detail.data.access.workspace && history.releases.some((item) => !!item.created_by && !item.commit_author))
+  const actor = useActors(detail.data.access.workspace && (detail.capabilities.pushDeploys ||
+    history.releases.some((item) => !!item.created_by && !item.commit_author)))
   const hash = useLocation({ select: (location) => location.hash })
   const list = useRef<HTMLElement>(null)
   useEffect(() => {
@@ -64,6 +66,8 @@ export function ReleaseList({ detail, workerLines }: { detail: AppDetail; worker
   return (
     <section id="releases" ref={list} className="hd-releases mt-9" aria-label="Releases">
       <h2 className="hd-title">Releases</h2>
+      {detail.capabilities.pushDeploys && !node.worker && app.published && app.active_release && (!detail.current || detail.current.repo) &&
+        <PushDeploys key={node.id + '/' + app.active_release} detail={detail} actor={actor} />}
       {history.releases.length ? history.releases.map((release) => {
         const params = { sandboxId: node.id, releaseId: release.id }
         const current = isCurrent(release, app)

@@ -73,6 +73,7 @@ const orders: AppDatabase = { id: 'db1', kind: 'postgres', name: 'orders', statu
 
 function setup() {
   const options = {
+    pushes: false,
     permissions: ['sandboxes.view', 'sandboxes.read', 'sandboxes.write', 'sandboxes.delete'],
     production: true, enabled: true, status: 'SANDBOX_STATUS_RUNNING', name: 'Storefront', app, release,
     databases: [orders], fault: '', code: 503, inspect: false, appLines: true, blocked: '',
@@ -102,6 +103,15 @@ function setup() {
     }
     if (path.endsWith('/variables')) return Response.json({ version: 'v1', variables: [] })
     if (path.endsWith('/probe')) return Response.json({ ok: true })
+    if (path.endsWith('/app')) return Response.json(search.includes('capabilities')
+      ? { enabled: options.enabled, managed_releases: true, variables: true, app_services: true, workers: true, push_deploys: options.pushes } : options.app)
+    if (path === '/v1/hosting/apps/web/push-deploy') return Response.json({
+      enabled: true, revision: 1, can_edit: true, instance_id: 'i', project_id: 'p', project_name: 'Orders', app_name: 'Storefront',
+      environment_id: 'prod', placement_id: 'place', active_release_id: 'r1', settings_digest: 'a'.repeat(64),
+      full_name: 'acme/shop', branch: 'main', port: 3000, other_port: 3001, build: 'npm ci', start: 'npm start',
+      events: [{ at: release.created_at, run_id: 'run', transition: 'retry', reason: 'checkout_busy', attempt: 2, branch: 'main',
+        sha: 'f'.repeat(40), release_id: 'r1' }],
+    })
     if (path.endsWith('/logs/history')) return Response.json({
       enabled: options.appLines, retention_days: 7, rows: options.appLines ? [
         { sandbox_id: 'web', source: 'app', command: 'release r1', stream: 'stdout', line: 'Serving', ts: release.live_at },
@@ -181,6 +191,24 @@ it.each([
   show(page)
   await screen.findByText(title)
   expect(requests).toEqual(['/api/access/me'])
+})
+
+it('makes no push request without the instance capability', async () => {
+  const { requests } = setup()
+  show(<HostingApp sandboxId="web" />)
+  await screen.findByRole('heading', { name: 'Releases' })
+  expect(requests.some((path) => path.includes('push-deploy'))).toBe(false)
+  expect(screen.queryByText(/Deploy again on every push/)).toBeNull()
+})
+
+it('shows a pending push, retry reason, details and the serving release together', async () => {
+  const { options } = setup()
+  options.pushes = true
+  show(<HostingApp sandboxId="web" />)
+  expect(await screen.findByText(/Waiting to retry · Attempt 2 · Waiting for a checkout slot/)).toBeTruthy()
+  expect(screen.getByText(/Serving release r1/)).toBeTruthy()
+  expect(screen.getByText('main · ffffffff')).toBeTruthy()
+  expect(screen.getByRole('link', { name: 'Details and logs' }).getAttribute('href')).toContain('/hosting/apps/web/releases/r1')
 })
 
 it('routes a plain sandbox back to its machine and shows a real empty history for an app', async () => {

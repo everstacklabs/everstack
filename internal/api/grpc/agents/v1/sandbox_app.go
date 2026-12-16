@@ -73,6 +73,9 @@ func (s *Server) HandleSandboxApp(w http.ResponseWriter, r *http.Request) {
 		}
 		if rollout {
 			capabilities["workers"] = service.AcceptsWorkers(tenant) && sandbox.SupportsGuestGitCheckout(inst.Backend)
+			if service.PushEnabled(tenant) && sandbox.SupportsGuestGitCheckout(inst.Backend) {
+				capabilities["push_deploys"] = true
+			}
 		}
 		_ = json.NewEncoder(w).Encode(capabilities)
 		return

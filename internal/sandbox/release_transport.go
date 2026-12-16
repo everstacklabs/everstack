@@ -6,6 +6,7 @@ import (
 	"net"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/hosting/pushauth"
 	"github.com/everstacklabs/everstack/internal/sandbox/toolbox"
 	"github.com/jmoiron/sqlx"
 )
@@ -38,6 +39,16 @@ func (m *SandboxManager) CanAccessMachine(ctx context.Context, tenant, id string
 // grant. An old job must not inherit access when a VM acquires credentials.
 func (m *SandboxManager) AutomationAllowed(ctx context.Context, id string) bool {
 	return m.releaseAccess == nil || UnrestrictedMachine(ctx, m.db, id)
+}
+
+// A push release verifies its human grant again for this exact boot.
+// Neither helper is available to ordinary automation or shell requests.
+func CanAccessPushMachine(proof *pushauth.PushAuthority, tenant, id, incarnation string) bool {
+	return proof.Machine(tenant, id, incarnation)
+}
+
+func PushAutomationAllowed(proof *pushauth.PushAuthority, tenant, rule string, revision int64, run string, phase pushauth.Phase, id, incarnation string) bool {
+	return proof.Matches(tenant, rule, revision, run, phase) && proof.Machine(tenant, id, incarnation)
 }
 
 // ReleaseTarget identifies a single boot at the runner. TenantID is the

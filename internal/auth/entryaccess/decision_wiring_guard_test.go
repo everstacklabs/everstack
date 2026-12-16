@@ -21,6 +21,9 @@ const entryaccessImportPath = "github.com/everstacklabs/everstack/internal/auth/
 // it cannot. Everything else that calls Decide* must also call WithDecision.
 // An entry that is no longer needed fails the test, so the list cannot rot.
 var decisionNotAttached = map[string]string{
+	// A push worker has no login. Its fresh decision belongs only to a
+	// single release phase and must never appear on a request context.
+	"internal/hosting/pushauth/authority.go": "standing approval is scoped to the release job",
 	// Background recovery of a durable run. There is no request and so no
 	// context a handler will read; recovery keeps its role matrix (design 3.8).
 	"internal/agents/openaiapi/recovery_auth.go": "background recovery has no request context",

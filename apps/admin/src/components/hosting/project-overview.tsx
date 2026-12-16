@@ -22,6 +22,7 @@ import { kinds, projectMap, type ProjectMap } from './project-model'
 import { projectInfo } from './project-navigation'
 import { ResourceMark } from './resource-cards'
 import { ResourceLink } from './resource-link'
+import { ProductionActivity } from './push-activity'
 import { productionQuery, useMachineMarks, useProjectCapabilities, useProjectRelease, useUnplaced } from './use-projects'
 
 const { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger, DropdownMenuItem, Popover, PopoverAnchor } = ui
@@ -169,6 +170,8 @@ function ProjectOverview({ environment, caps }: { environment: Environment; caps
             <HostingMap data={{ map }} sandboxes={sandboxes} truncated={truncated} connect={caps.production ? 'database' : undefined} />
           </div>
           <NeedsAttention map={map} />
+          {environment.activity?.some((event) => event.action.startsWith('push_')) &&
+            <ProductionActivity events={environment.activity} />}
         </>
       ) : (
         <div className="hd-empty hd-box min-h-60">

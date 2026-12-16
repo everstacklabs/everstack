@@ -15,6 +15,20 @@ func hostingInstancesFromEnv() (projects.Instances, error) {
 	return projects.ParseInstances(os.Getenv("EVS_HOSTING_PROJECTS_INSTANCES"))
 }
 
+// Upgrade every controller before enabling this switch in a later deploy.
+func pushInstancesFromEnv(instances projects.Instances) projects.Instances {
+	if enabled, _ := envBoolValue("EVS_HOSTING_PUSH_DEPLOYS_ENABLED"); !enabled {
+		return nil
+	}
+	if canary := strings.TrimSpace(os.Getenv("EVS_SANDBOX_APPS_CANARY_TENANT")); canary != "" {
+		if !instances.Contains(canary) {
+			return nil
+		}
+		return projects.Instances{canary: {}}
+	}
+	return instances
+}
+
 // Classify registered templates, never a caller-supplied URL or tenant header.
 func hostingOnlyRoute(template string) bool {
 	switch template {
@@ -28,7 +42,9 @@ func hostingOnlyRoute(template string) bool {
 	return strings.HasPrefix(template, "/v1/hosting/")
 }
 
-func registerHostingRoutes(register func(string, string, string, *http.Handler), projects, app *http.Handler) {
+func registerHostingRoutes(register func(string, string, string, *http.Handler), projects, app, push *http.Handler) {
+	register("/v1/hosting/apps/{sandbox_id}/push-deploy", "GET", "sandboxes.read", push)
+	register("/v1/hosting/apps/{sandbox_id}/push-deploy", "PUT", "sandboxes.write", push)
 	register("/v1/hosting/capabilities", "GET", "sandboxes.read", projects)
 	register("/v1/hosting/projects", "GET", "sandboxes.read", projects)
 	register("/v1/hosting/projects", "POST", "sandboxes.write", projects)

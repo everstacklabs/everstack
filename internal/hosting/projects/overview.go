@@ -46,6 +46,9 @@ func (s *Store) Environment(ctx context.Context, tenant, project, environment st
 	var activity []activityRow
 	if keep {
 		activity = recentActivity(panels, tx, tenant, &env, d.Perms.Has("sandboxes.write"))
+		if s.PushEnabled != nil && s.PushEnabled(tenant) {
+			activity = withPushActivity(panels, tx, tenant, &env, activity)
+		}
 		if d.Perms.Has("issues.read") && s.IssueTracer != nil {
 			env.Issues = openIssues(panels, tx, tenant, &env, now)
 		}
