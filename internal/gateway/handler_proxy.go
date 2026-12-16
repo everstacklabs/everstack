@@ -36,6 +36,7 @@ type ProxyHandler struct {
 	transport        *TransportPool
 	previewTransport *http.Transport
 	portDialer       sandbox.PortDialer
+	guardUpgrade     func(http.ResponseWriter, *http.Request, *sandbox.PortMapping, http.Handler)
 	// requirePreviewToken makes signed preview tokens mandatory for subdomain
 	// access. Path/direct local routing remains available through ServeByID.
 	requirePreviewToken bool
@@ -78,6 +79,11 @@ func NewProxyHandler(lookup PortMappingLookup, transport *TransportPool) *ProxyH
 // SetPortDialer enables a backend's optional tunnel for signed subdomains.
 func (h *ProxyHandler) SetPortDialer(dialer sandbox.PortDialer) {
 	h.portDialer = dialer
+}
+
+// SetUpgradeGuard covers subdomain, path, header and fallback previews.
+func (h *ProxyHandler) SetUpgradeGuard(guard func(http.ResponseWriter, *http.Request, *sandbox.PortMapping, http.Handler)) {
+	h.guardUpgrade = guard
 }
 
 // SetPreviewSigner configures the HMAC signer used to validate signed preview
@@ -433,6 +439,10 @@ func (h *ProxyHandler) proxyToBackend(w http.ResponseWriter, r *http.Request, ma
 		})
 	}
 
+	if h.guardUpgrade != nil && r.Header.Get("Upgrade") != "" {
+		h.guardUpgrade(w, r, mapping, proxy)
+		return
+	}
 	proxy.ServeHTTP(w, r)
 }
 

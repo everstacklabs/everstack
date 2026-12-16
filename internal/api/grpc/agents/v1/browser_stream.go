@@ -152,23 +152,7 @@ func (s *Server) openBrowserStreamWebSocket(w http.ResponseWriter, r *http.Reque
 	logger.WithFields("session_id", sessionID, "sidecar_url", streamerWSURL).
 		Info("browser_stream: relay started, sidecar connected")
 
-	if review != nil {
-		go func() {
-			ticker := time.NewTicker(s.streamInterval())
-			defer ticker.Stop()
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-ticker.C:
-					if !review.keep(clientConn) {
-						cancel()
-						return
-					}
-				}
-			}
-		}()
-	}
+	s.watchStream(ctx, cancel, review, clientConn)
 	done := make(chan struct{})
 
 	// Goroutine: sidecar → client (binary JPEG frames)

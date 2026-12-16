@@ -105,10 +105,33 @@ func (r *streamReview) keep(conn *websocket.Conn) bool {
 	if r.state.Keep(err, sandbox.ErrProductionUnavailable) {
 		return true
 	}
+	if conn == nil { // The preview proxy owns both ends of its raw upgrade.
+		return false
+	}
 	if errors.Is(err, sandbox.ErrProductionUnavailable) {
 		_ = conn.Close(websocket.StatusInternalError, "Could not verify production access.")
 	} else {
 		_ = conn.Close(websocket.StatusPolicyViolation, "Production access required.")
 	}
 	return false
+}
+
+func (s *Server) watchStream(ctx context.Context, cancel context.CancelFunc, review *streamReview, clientConn *websocket.Conn) {
+	if review != nil {
+		go func() {
+			ticker := time.NewTicker(s.streamInterval())
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					if !review.keep(clientConn) {
+						cancel()
+						return
+					}
+				}
+			}
+		}()
+	}
 }

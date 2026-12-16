@@ -2597,6 +2597,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				logger.WithError(err).Error("gateway: failed to create")
 			} else {
 				gw.Proxy().SetPortDialer(sandboxMgr.PortDialer())
+				if projectsEnabled {
+					gw.Proxy().SetUpgradeGuard(agentsServer.GuardPreviewStream)
+				}
 				if managedGateway && (sandboxMgr.BackendName() == "firecracker" || sandboxMgr.BackendName() == "firecracker-agent") {
 					gw.Proxy().EnableAccessLog()
 				}

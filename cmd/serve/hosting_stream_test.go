@@ -23,6 +23,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/agents/openaiapi"
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
 	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
+	"github.com/everstacklabs/everstack/internal/gateway"
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/pgscratch"
@@ -47,17 +48,7 @@ func (*streamGuest) Shell(context.Context, string, []string) (*sandbox.ShellSess
 	return &sandbox.ShellSession{Conn: client}, nil
 }
 
-func TestOpenProductionWebSockets(t *testing.T) {
-	policy, org, tokens := hostingPolicy(t)
-	h := hostingFixtureWithTokens(t, tokens, policy)
-	h.productionPool(t)
-	pgscratch.MustExec(t, h.store.DB, `DELETE FROM hosting_placements WHERE sandbox_id='one-main';
- DELETE FROM sandbox_crons; DELETE FROM sandbox_webhooks;
- CREATE TABLE IF NOT EXISTS everstack.users (LIKE users)`)
-	keys := sshproxy.NewKeyStore(h.store.DB)
-	h.server.SetSSHKeyStore(keys)
-	h.server.SetEntryAuthorizationDB(policy)
-	h.server.ProductionRecheckInterval = 40 * time.Millisecond
+func streamSidecar(t *testing.T) *httptest.Server {
 	sidecar := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/health" {
 			w.WriteHeader(200)
@@ -76,6 +67,21 @@ func TestOpenProductionWebSockets(t *testing.T) {
 		}
 	}))
 	t.Cleanup(sidecar.Close)
+	return sidecar
+}
+
+func TestOpenProductionWebSockets(t *testing.T) {
+	policy, org, tokens := hostingPolicy(t)
+	h := hostingFixtureWithTokens(t, tokens, policy)
+	h.productionPool(t)
+	pgscratch.MustExec(t, h.store.DB, `DELETE FROM hosting_placements WHERE sandbox_id='one-main';
+ DELETE FROM sandbox_crons; DELETE FROM sandbox_webhooks;
+ CREATE TABLE IF NOT EXISTS everstack.users (LIKE users)`)
+	keys := sshproxy.NewKeyStore(h.store.DB)
+	h.server.SetSSHKeyStore(keys)
+	h.server.SetEntryAuthorizationDB(policy)
+	h.server.ProductionRecheckInterval = 40 * time.Millisecond
+	sidecar := streamSidecar(t)
 	mgr := sandbox.NewManager(&streamGuest{port: sidecar.Listener.Addr().(*net.TCPAddr).Port}, sandbox.DefaultGlobalSandboxConfig())
 	mgr.SetProductionPolicy(h.store)
 	live := map[string]*sandbox.Instance{}
@@ -181,4 +187,66 @@ func TestOpenProductionWebSockets(t *testing.T) {
 		stop()
 		require.Equal(t, websocket.StatusInternalError, websocket.CloseStatus(err), "%v", err)
 	}
+}
+
+func TestProductionPreviewStreams(t *testing.T) {
+	h := hostingFixture(t)
+	h.productionPool(t)
+	sidecar := streamSidecar(t)
+	pgscratch.MustExec(t, h.store.DB, `DELETE FROM hosting_placements WHERE sandbox_id='one-main';
+DELETE FROM sandbox_crons; DELETE FROM sandbox_webhooks;
+UPDATE sandbox_instances SET config='{"browser_sidecar":{"stream_port":7090}}' WHERE id='one-main';
+UPDATE sandbox_instances SET config='{"env_vars":{"SANDBOX_COMPUTER_USE":"1"}}' WHERE id='one-peer';`)
+	_, err := h.store.DB.Exec(`INSERT INTO sandbox_ports(sandbox_id,session_id,tenant_id,port,subdomain,host_port,backend_target)
+ SELECT id,session_id,instance_id,p,id||'-'||p,1,$1 FROM sandbox_instances,unnest(ARRAY[6080,7090,9222,3000]) p WHERE instance_id='one'`, sidecar.Listener.Addr().String())
+	require.NoError(t, err)
+	transport, err := gateway.NewTransportPool(gateway.MTLSConfig{})
+	require.NoError(t, err)
+	t.Cleanup(transport.Close)
+	proxy := gateway.NewProxyHandler(gateway.NewSimpleLookup(h.manager.LookupPortMapping, h.manager.LookupPortMappingByPort), transport)
+	h.server.ProductionRecheckInterval = 40 * time.Millisecond
+	proxy.SetUpgradeGuard(h.server.GuardPreviewStream)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Has("owner") {
+			r = r.WithContext(hostingCallers[0].context(r.Context(), "one"))
+		}
+		proxy.ServeSubdomain(w, r, r.URL.Query().Get("mapping"))
+	}))
+	t.Cleanup(server.Close)
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	defer cancel()
+	dial := func(mapping string, status int) *websocket.Conn {
+		t.Helper()
+		ws, res, err := websocket.Dial(ctx, server.URL+"/ws?mapping="+mapping, nil)
+		require.NotNil(t, res)
+		require.Equal(t, status, res.StatusCode)
+		if status != 101 {
+			require.Error(t, err)
+			return nil
+		}
+		require.NoError(t, err)
+		t.Cleanup(func() { ws.CloseNow() })
+		return ws
+	}
+	conns := []*websocket.Conn{dial("one-main-7090", 101), dial("one-main-9222", 101), dial("one-peer-6080", 101)}
+	ordinary := dial("one-main-3000", 101)
+	p, err := h.store.Create(ctx, "one", "user", "streams", "Streams")
+	require.NoError(t, err)
+	_, err = h.store.Place(ctx, "one", p.ID, p.ProductionID, projects.Placement{Revision: 1, Name: "Web", Slug: "web", SandboxID: "one-main"})
+	require.NoError(t, err)
+	for _, ws := range conns {
+		read, stop := context.WithTimeout(ctx, 2*time.Second)
+		_, _, err := ws.Read(read)
+		require.NoError(t, read.Err())
+		stop()
+		require.Error(t, err)
+	}
+	dial("one-main-7090", 403)
+	dial("one-peer-6080", 403)
+	dial("one-main-9222&owner", 101)
+	dial("one-spare-6080", 101)
+	require.NoError(t, ordinary.Write(ctx, websocket.MessageText, []byte("hello")))
+	_, data, err := ordinary.Read(ctx)
+	require.NoError(t, err)
+	require.Equal(t, "hello", string(data))
 }
