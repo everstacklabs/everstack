@@ -209,10 +209,11 @@ it.each([false, true])('opens the shared phone drawer and dismisses it for a sea
   if (!scoped) expect(screen.getByText('Ask the assistant')).toBeTruthy()
 })
 
-// New project loses its switcher with the drawer, so focus falls back to the
-// drawer's opener. Settings anchors its menu on the page's own button.
+// Drawer actions lose their triggers when the drawer closes. Settings still
+// has a permanent trigger on the page.
 it.each([
   ['New project', 'Open navigation'],
+  ['Find in Shop', 'Open navigation'],
   ['Settings', 'Project settings'],
   ['Rename project', 'Project settings'],
 ])('restores focus after %s from the drawer to %s', async (action, target) => {
@@ -236,13 +237,20 @@ it.each([
   opener.focus()
   fireEvent.click(opener)
   const drawer = await screen.findByRole('dialog', { name: 'Navigation' })
-  if (action === 'New project') {
-    const trigger = within(drawer).getByRole('button', { name: 'Switch project, Shop' })
-    fireEvent.keyDown(trigger, { key: 'Enter' })
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'New project' }))
-    const panel = await screen.findByRole('dialog', { name: 'New project' })
+  if (action === 'New project' || action === 'Find in Shop') {
+    const creating = action === 'New project'
+    const trigger = within(drawer).getByRole('button', { name: creating ? 'Switch project, Shop' : /Find in Shop/ })
+    if (creating) {
+      fireEvent.keyDown(trigger, { key: 'Enter' })
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'New project' }))
+    } else fireEvent.click(trigger)
+    const panel = await screen.findByRole('dialog', { name: creating ? 'New project' : 'Add to Shop' })
     expect(trigger.isConnected).toBe(false)
-    fireEvent.click(within(panel).getByRole('button', { name: 'Close' }))
+    const close = within(panel).getByRole('button', { name: 'Close' })
+    // A pointer press focuses Close before click. fireEvent.click alone skips
+    // this step and can hide an attempted focus return while the trap is live.
+    close.focus()
+    fireEvent.click(close)
   } else {
     fireEvent.click(within(drawer).getByRole('button', { name: 'Settings' }))
     const rename = await screen.findByRole('menuitem', { name: 'Rename project' })
