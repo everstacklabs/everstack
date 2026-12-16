@@ -4,8 +4,6 @@ import { useQuery } from '@tanstack/react-query'
 import { Ellipsis, FolderMinus, Pencil, Plus, Trash2, TriangleAlert } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import { useHostingKey, usePublishHosting } from '@/components/layout/shell/hosting-scope'
-import { useMyAccess } from '@/hooks/auth/use-my-access'
-import { useHostingCapabilities } from '@/hooks/sites/use-sites'
 import { replayMask } from '@/lib/replay-privacy'
 import type { ProjectCapabilities } from '@/server/hosting-policy'
 import { ProjectError, type Environment } from '@/server/hosting-projects'
@@ -22,7 +20,7 @@ import { ProductionActivity } from './push-activity'
 import { PriceSlot } from './start-options'
 import { useStartPalette } from './start-palette'
 import { projectMap } from './project-model'
-import { projectInfo, serviceProject } from './project-navigation'
+import { pendingProject, projectInfo, serviceProject, usePublishProject } from './project-navigation'
 import { ProjectSandbox } from './project-sandbox'
 import { productionQuery, useMachineMarks, useProjectCapabilities, useProjectRelease } from './use-projects'
 
@@ -77,16 +75,11 @@ function ProjectOverview({ environment, caps }: { environment: Environment; caps
   const count = environment.components.length
   const services = count ? count + (count === 1 ? ' service' : ' services') : 'No services yet'
   const caption = github ?? domains.host ?? (!truncated && !missing.length ? services : undefined)
-  const access = useMyAccess()
-  const canReadSites = access.isSuccess && !access.data.unavailable &&
-    (!access.data.enforced || ['sites.view', 'sites.read'].every((permission) => access.data.permissions.includes(permission)))
-  const sites = useHostingCapabilities(canReadSites)
-  usePublishHosting({
+  const creation = usePublishProject({
     ...projectInfo(environment, model, caps, JSON.stringify(key)),
     start: palette.toggle,
     settings: caps.write || caps.remove ? () => setSettings(true) : undefined,
-    sites: canReadSites && sites.isSuccess && sites.data.hostingEnabled,
-  })
+  }, caps)
   return (
     <div className="hosting-page project-overview" {...replayMask}>
       <header className="project-heading">
@@ -136,9 +129,14 @@ function ProjectOverview({ environment, caps }: { environment: Environment; caps
           <ProductionActivity events={environment.activity} project={hint} components={environment.components} />}
       </div>
       {build && <BuildDock key={build.id} build={build} />}
-      {palette.dialog}
+      {creation || palette.dialog}
     </div>
   )
+}
+
+function ProjectLoading({ slug }: { slug: string }) {
+  usePublishHosting(pendingProject(slug))
+  return <div className="hosting-page"><HostingSkeleton /></div>
 }
 
 export function ProductionPage({ slug, search }: { slug: string; search?: ProductionSearch }) {
@@ -157,7 +155,7 @@ export function ProductionPage({ slug, search }: { slug: string; search?: Produc
     const missing = result.error instanceof ProjectError && result.error.reason === 'missing'
     return <DetailMessage title={missing ? 'Project not found' : 'Couldn’t load Production'} retry={missing ? undefined : result.refetch} />
   }
-  if (!caps.data || !result.isSuccess) return <div className="hosting-page"><HostingSkeleton /></div>
+  if (!caps.data || !result.isSuccess) return <ProjectLoading slug={slug} />
   if (search?.sandbox) {
     const box = result.data.components.find((item) =>
       item.kind === 'sandbox' && item.placement === 'placed' && item.sandbox_id === search.sandbox)

@@ -5,12 +5,12 @@
  * items become a 56px rail with the same panels. On a phone it is a drawer,
  * where a tap opens the detail in place.
  */
-import { useRef, useState, type ReactNode } from 'react'
+import { Fragment, useContext, useState, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import { Iconify } from '@everstack/ui/icons'
 import {
-  Activity, ArrowLeft, Bell, BookOpen, Bot, Box, Braces, Bug, ChevronDown, ChevronRight, CircleDashed, Clock, Gauge,
-  KeyRound, Lock, Plug, Plus, Search, Send, Sparkles, TriangleAlert, Workflow, type LucideIcon,
+  ArrowLeft, Bell, Bot, Box, Bug, ChevronDown, ChevronRight, CircleDashed, Clock, Gauge,
+  KeyRound, Lock, Plug, Plus, Search, Send, Sparkles, TriangleAlert, type LucideIcon,
 } from 'lucide-react'
 import { Button } from '@everstack/ui/components'
 import { cn } from '@/lib/utils'
@@ -32,7 +32,7 @@ import {
   type StackItem,
   type Tone,
 } from './signals'
-import { useActiveTabVisible } from './use-active-tab-visible'
+import { NavigationAction } from './bar-menu'
 import { HostingPicker } from './hosting-picker'
 import { useHostingInfo } from './hosting-scope'
 import { hostingGroups } from './hosting-navigation'
@@ -49,6 +49,14 @@ export const LABEL =
   'flex h-[26px] items-center gap-2 px-2 pt-1.5 text-xs text-brand-main-400'
 export const RAIL_BTN =
   'relative grid size-9 shrink-0 place-items-center rounded-md text-brand-main-400 outline-none transition-colors duration-150 hover:bg-[var(--es-hover)] hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]'
+
+function rowClass(on?: boolean, disabled = false) {
+  return cn(ROW, disabled ? 'cursor-default text-brand-main-400' : on ? ROW_ON : ROW_IDLE)
+}
+
+function RowIcon({ Icon, on }: { Icon: LucideIcon; on?: boolean }) {
+  return <Icon aria-hidden className={cn('size-4 shrink-0', on ? 'text-brand-main-50' : 'text-brand-main-400')} />
+}
 
 export function Chip({ children }: { children: ReactNode }) {
   return (
@@ -95,7 +103,7 @@ export function RowLink({
   children: ReactNode
   onNavigate?: () => void
 }) {
-  const cls = cn(ROW, on ? ROW_ON : ROW_IDLE, className)
+  const cls = cn(rowClass(on), className)
   if (to) {
     return (
       <Link
@@ -607,15 +615,7 @@ function ProductRow({
 }) {
   const on = nav.current?.id === product.id && !dim
   const [open, setOpen] = useState(on)
-  const icon = (
-    <product.Icon
-      aria-hidden
-      className={cn(
-        'size-4 shrink-0',
-        on ? 'text-brand-main-50' : 'text-brand-main-400',
-      )}
-    />
-  )
+  const icon = <RowIcon Icon={product.Icon} on={on} />
   if (touch && product.pages.length > 1) {
     return (
       <div>
@@ -667,24 +667,28 @@ function ProductRow({
 /* ── Expanded sidebar ───────────────────────────────────────────────────── */
 
 /** One box for asking the assistant and jumping to a page (⌘K). */
-function AskBox({ onAsk }: { onAsk: () => void }) {
+function AskBox({ onAsk, project, disabled }: { onAsk: () => void; project?: string; disabled?: boolean }) {
+  const Icon = project ? Search : Sparkles
   return (
     <button
       type="button"
       onClick={onAsk}
-      aria-keyshortcuts="Meta+K"
+      disabled={disabled}
+      aria-keyshortcuts={project ? '/ Meta+K Control+K' : 'Meta+K'}
       className="es-control mb-1.5 flex h-8 w-full shrink-0 items-center gap-2.5 rounded-md px-2 text-sm text-brand-main-400 outline-none transition-colors hover:text-brand-main-200 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] max-md:h-10 max-md:text-base"
     >
-      <Sparkles aria-hidden
-        className="size-4 shrink-0 text-brand-main-300"
-      />
-      <span className="min-w-0 flex-1 truncate text-left">Ask or go to…</span>
+      <Icon aria-hidden className="size-4 shrink-0 text-brand-main-300" />
+      <span className="min-w-0 flex-1 truncate text-left" {...(project && replayMask)}>
+        {project ? 'Find in ' + project : 'Ask or go to…'}
+      </span>
       <kbd className="hidden font-mono text-[11px] text-brand-main-400 md:inline">
-        ⌘K
+        {project ? '/' : '⌘K'}
       </kbd>
     </button>
   )
 }
+
+const LINK_LIST = '-mx-2.5 flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-2.5 pb-4 scrollbar-hide [mask-image:linear-gradient(to_bottom,black_calc(100%-1.5rem),transparent)]'
 
 export function ExpandedSidebar({
   nav,
@@ -697,61 +701,29 @@ export function ExpandedSidebar({
   touch?: boolean
   onNavigate?: () => void
 }) {
-  const hosting = nav.current?.id === 'hosting'
   const info = useHostingInfo()
-  const hostingNav = useRef<HTMLElement>(null)
-  useActiveTabVisible(hostingNav, nav.pathname)
+  const run = useContext(NavigationAction)
+  const find = info?.start ?? onAsk
   return (
-    <nav ref={hosting ? hostingNav : undefined}
-      aria-label="Main"
-      className={cn('flex h-full min-h-0 w-[var(--es-sidebar-drag-w,var(--es-sidebar-w,15rem))] flex-col px-2.5 pb-2.5 pt-0.5 max-md:w-full',
-        hosting && 'hosting-navigation scrollbar-hide')}
+    <nav aria-label="Main"
+      className="flex h-full min-h-0 w-[var(--es-sidebar-drag-w,var(--es-sidebar-w,15rem))] flex-col px-2.5 pb-2.5 pt-0.5 max-md:w-full"
     >
-      {hosting && info?.projects ? <ProjectsSidebar nav={nav} projects={info.projects} /> : hosting ? (
+      {info?.project || info?.pendingProject ? (
         <>
-          <Link to={info?.project ? '/hosting' : '/'} activeOptions={{ exact: true }}
-            onClick={onNavigate} className="hosting-row hosting-back">
-            <ArrowLeft aria-hidden size={15} />{info?.project ? 'All projects' : 'All products'}
-          </Link>
-          <HostingFinder onAsk={onAsk} />
+          <RowLink to="/hosting" className="shrink-0" onNavigate={onNavigate}>
+            <RowIcon Icon={ArrowLeft} />
+            <span className="min-w-0 flex-1 truncate">All projects</span>
+          </RowLink>
+          <AskBox project={info.name} disabled={info.pendingProject} onAsk={() => run(find)} />
+          <ProjectLinks nav={nav} onNavigate={onNavigate} />
         </>
-      ) : <AskBox onAsk={onAsk} />}
-      {hosting && info?.projects ? null : hosting
-        ? <HostingLinks nav={nav} onNavigate={onNavigate} />
-        : <MainLinks nav={nav} touch={touch} onNavigate={onNavigate} />}
+      ) : (
+        <>
+          <AskBox onAsk={onAsk} />
+          <MainLinks nav={nav} touch={touch} onNavigate={onNavigate} />
+        </>
+      )}
     </nav>
-  )
-}
-
-const hostingIcons: Partial<Record<Product['id'], LucideIcon>> = {
-  observability: Activity, gateway: Workflow, agents: Sparkles, functions: Braces, memory: BookOpen,
-}
-
-function ProjectsSidebar({ projects, nav }: {
-  projects: Array<{ id: string; name: string; slug: string; mark: ReactNode }>
-  nav: ConsoleNav
-}) {
-  return (
-    <>
-      {!!projects.length && <span className="hosting-group-name">Projects</span>}
-      {projects.map((project) => (
-        <Link key={project.id} to="/hosting/$project/production" params={{ project: project.slug }}
-          className="hosting-row" {...replayMask}>
-          <span className="-mx-0.5 grid size-5 shrink-0 place-items-center">{project.mark}</span>
-          <span className="truncate">{project.name}</span>
-        </Link>
-      ))}
-      <span className="hosting-group-name">Products</span>
-      {nav.products.map(({ id, label, pages, Icon: Default }) => {
-        const Icon = hostingIcons[id] ?? Default
-        const page = pages.find((item) => !item.badge)
-        return id !== 'sandboxes' && page && (
-          <Link key={id} to={page.href as never} className="hosting-row" aria-current={id === 'hosting' ? 'page' : undefined}>
-            <Icon size={16} aria-hidden />{label}
-          </Link>
-        )
-      })}
-    </>
   )
 }
 
@@ -768,7 +740,7 @@ function MainLinks({ nav, touch, onNavigate }: {
     items.some((i) => i.kind === 'agent' && i.id === nav.agentId)
   return (
     <>
-      <div className="-mx-2.5 flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-2.5 pb-4 scrollbar-hide [mask-image:linear-gradient(to_bottom,black_calc(100%-1.5rem),transparent)]">
+      <div className={LINK_LIST}>
         <AssistantSection touch={touch} onNavigate={onNavigate} />
         {nav.inChat ? (
           <section aria-label="Chats" {...replayMask}>
@@ -803,84 +775,71 @@ function MainLinks({ nav, touch, onNavigate }: {
   )
 }
 
-function HostingFinder({ onAsk }: { onAsk: () => void }) {
-  const info = useHostingInfo()
-  return (
-    <button type="button" className="hosting-find" onClick={info?.start ?? onAsk} aria-keyshortcuts="/ Meta+K Control+K">
-      <Search size={15} aria-hidden />
-      <span className="min-w-0 flex-1 truncate" {...replayMask}>Find in {info?.name || 'Hosting'}</span>
-      <kbd aria-hidden>/</kbd>
-    </button>
-  )
-}
-
-function HostingLinks({ nav, rail = false, onNavigate }: {
+function ProjectLinks({ nav, rail = false, onNavigate }: {
   nav: ConsoleNav
   rail?: boolean
   onNavigate?: () => void
 }) {
   const info = useHostingInfo()
-  const groups = hostingGroups([...nav.products, nav.settings], info)
+  const run = useContext(NavigationAction)
   const [closed, setClosed] = useState<Record<string, boolean>>({})
+  if (!info?.project && !info?.pendingProject) return null
+  const groups = hostingGroups([...nav.products, nav.settings], info)
+  const project = info.project
+  const section = info.active ?? 'overview'
   return (
-    <div className={rail ? 'min-h-0 flex-1 overflow-y-auto px-1 scrollbar-hide' : 'hosting-groups'}>
+    <div aria-busy={info.pendingProject} className={rail ? 'flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto scrollbar-hide' : LINK_LIST}>
       {groups.map(({ name, links }) => (
-        <div key={name} className={rail ? 'flex flex-col gap-px' : 'hosting-group'}>
+        <section key={name} aria-label={name || undefined}>
           {name && (rail
-            ? <hr className="my-1 w-6 self-center border-[var(--es-edge)]" />
-            : <button type="button" className="hosting-group-name" aria-expanded={!closed[name]}
-                onClick={() => setClosed({ ...closed, [name]: !closed[name] })}>
-                {name}{closed[name] && <ChevronRight size={13} aria-hidden />}
-              </button>)}
-          {links.map(({ Icon, label, href, search, picker, count, disabled, instance, action }) => {
-            const section = info?.active ?? 'overview'
-            const on = section === 'overview' ? href === '/hosting' : picker === section || (section === 'stores' && !!search)
-            const content = (
-              <>
-                <Icon aria-hidden size={16} />
-                <span className={rail ? 'sr-only' : 'min-w-0 flex-1 truncate'}>{label}</span>
-                {!rail && !!count && <span className="hosting-count">{count}</span>}
-                {disabled && <span className={rail ? 'sr-only' : 'text-xs'}>{disabled}</span>}
-                {instance && <span className="sr-only"> (instance)</span>}
-              </>
-            )
-            const className = rail ? cn(RAIL_BTN, on && ROW_ON) : 'hosting-row'
-            if (disabled || action) return (
-              <button key={label} type="button" disabled={!!disabled} className={className} onClick={action}>
-                {content}
-              </button>
-            )
-            if (instance) return (
-              <Link key={label} to={href as never} className={className} onClick={onNavigate}
-                title={label + ' for this instance'}>{content}</Link>
-            )
-            if (picker && info?.[picker]) return (
-              <HostingPicker key={label} picker={picker} choices={info[picker]} className={className} active={on}>
-                {content}
-              </HostingPicker>
-            )
-            if (href === '/hosting') return (
-              <Link key={label} {...(info?.project
-                ? { to: '/hosting/$project/production' as const, params: { project: info.project.slug } }
-                : { to: '/hosting' as const })} activeOptions={{ exact: true }} aria-current={on ? 'page' : undefined}
-                data-tab-on={on ? '' : undefined} className={className} onClick={onNavigate}>
-                {content}
-              </Link>
-            )
-            if (rail) return (
-              <HoverPanel key={label} panel={label} sideOffset={8}>
-                <Link to={href as never} search={search as never} aria-current={on ? 'page' : undefined} className={className}>
+            ? <hr className="mx-auto mb-1 w-6 border-0 border-t border-[var(--es-edge)]" />
+            : <Label>
+                <button type="button" className="flex w-full items-center gap-1 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]" aria-expanded={!closed[name]}
+                  onClick={() => setClosed({ ...closed, [name]: !closed[name] })}>
+                  {name}{closed[name] && <ChevronRight aria-hidden className="size-3.5" />}
+                </button>
+              </Label>)}
+          <div className={rail ? 'flex flex-col gap-1' : 'flex flex-col gap-px'}>
+            {links.map(({ Icon, label, href, picker, count, disabled, instance, action }) => {
+              const on = section === 'overview' ? href === '/hosting' : picker === section
+              if (!rail && closed[name] && !on) return null
+              const content = (
+                <>
+                  {rail ? <Icon aria-hidden className="size-4.5" /> : <RowIcon Icon={Icon} on={on} />}
+                  <span className={rail ? 'sr-only' : 'min-w-0 flex-1 truncate'}>{label}</span>
+                  {!rail && !!count && <span className="text-xs tabular-nums text-brand-main-400">{count}</span>}
+                  {disabled && <span className={rail ? 'sr-only' : 'shrink-0 text-xs text-brand-main-400'}>{disabled}</span>}
+                  {instance && <span className="sr-only"> (instance)</span>}
+                </>
+              )
+              const inactive = !project || !!disabled
+              const className = rail
+                ? cn(RAIL_BTN, inactive ? 'cursor-default hover:bg-transparent hover:text-brand-main-400' : on && ROW_ON)
+                : rowClass(on, inactive)
+              const item = inactive || action ? (
+                <button type="button" disabled={inactive} className={className} onClick={() => run(action)}>
+                  {content}
+                </button>
+              ) : picker ? (
+                <HostingPicker picker={picker} choices={info[picker] ?? []} className={className} active={on} onNavigate={onNavigate}>
+                  {content}
+                </HostingPicker>
+              ) : instance ? (
+                <Link to={href as never} className={className} onClick={onNavigate} title={label + ' for this instance'}>
                   {content}
                 </Link>
-              </HoverPanel>
-            )
-            return (
-              <RowLink key={label} to={href} search={search} on={on} onNavigate={onNavigate} className={className}>
-                {content}
-              </RowLink>
-            )
-          })}
-        </div>
+              ) : (
+                <Link to="/hosting/$project/production" params={{ project: project.slug }} activeOptions={{ exact: true }}
+                  aria-current={on ? 'page' : undefined} className={className} onClick={onNavigate}>
+                  {content}
+                </Link>
+              )
+              return rail
+                ? <HoverPanel key={label} panel={disabled ? label + ' · ' + disabled : label} sideOffset={8}>{item}</HoverPanel>
+                : <Fragment key={label}>{item}</Fragment>
+            })}
+          </div>
+        </section>
       ))}
     </div>
   )
@@ -1028,17 +987,18 @@ export function RailSidebar({
   nav: ConsoleNav
   onAsk: () => void
 }) {
-  const hosting = nav.current?.id === 'hosting'
   const info = useHostingInfo()
+  const project = info?.project || info?.pendingProject
+  const find = project ? 'Find in ' + info.name : 'Ask or go to'
   return (
     <nav
       aria-label="Main"
       className="flex h-full min-h-0 w-[var(--es-sidebar-drag-w,3.5rem)] flex-col items-center gap-1 pb-2.5 pt-0.5"
     >
-      {hosting && (
-        <HoverPanel panel={info?.project ? 'All projects' : 'All products'} sideOffset={8}>
-          <Link to={info?.project ? '/hosting' : '/'} className={RAIL_BTN}>
-            <span className="sr-only">{info?.project ? 'All projects' : 'All products'}</span>
+      {project && (
+        <HoverPanel panel="All projects" sideOffset={8}>
+          <Link to="/hosting" className={RAIL_BTN}>
+            <span className="sr-only">All projects</span>
             <ArrowLeft aria-hidden className="size-4.5" />
           </Link>
         </HoverPanel>
@@ -1046,7 +1006,7 @@ export function RailSidebar({
       <HoverPanel
         panel={
           <span className="font-head text-base font-semibold text-brand-main-50">
-            Ask or go to{' '}
+            <span {...(project && replayMask)}>{find}</span>{' '}
             <kbd className="font-mono text-xs text-brand-main-400">⌘K</kbd>
           </span>
         }
@@ -1054,15 +1014,16 @@ export function RailSidebar({
       >
         <button
           type="button"
-          onClick={info?.start ?? onAsk}
-          aria-keyshortcuts="Meta+K"
+          disabled={info?.pendingProject}
+          onClick={project ? info.start ?? onAsk : onAsk}
+          aria-keyshortcuts={project ? '/ Meta+K Control+K' : 'Meta+K'}
           className={cn(RAIL_BTN, 'es-control')}
         >
-          <span className="sr-only">{hosting ? 'Find in Hosting' : 'Ask or go to'}</span>
-          {hosting ? <Search aria-hidden size={16} /> : <Sparkles aria-hidden className="size-4.5" />}
+          <span className="sr-only" {...(project && replayMask)}>{find}</span>
+          {project ? <Search aria-hidden className="size-4.5" /> : <Sparkles aria-hidden className="size-4.5" />}
         </button>
       </HoverPanel>
-      {hosting && !info?.projects ? <HostingLinks nav={nav} rail /> : <MainRailLinks nav={nav} />}
+      {project ? <ProjectLinks nav={nav} rail /> : <MainRailLinks nav={nav} />}
     </nav>
   )
 }

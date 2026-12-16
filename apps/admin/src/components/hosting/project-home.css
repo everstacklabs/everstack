@@ -5,8 +5,7 @@
 .project-home .projects-heading h1 { font-size: 20px; }
 .project-search { position: relative; width: 260px; font-size: 13px; }
 .project-search > svg { position: absolute; top: 8px; left: 10px; color: var(--hosting-meta); }
-.project-search .project-field { height: 30px; padding-inline: 32px 44px; }
-.project-search .hosting-keys { position: absolute; top: 6px; right: 7px; pointer-events: none; }
+.project-search .project-field { height: 30px; padding-inline: 32px 10px; }
 .project-toolbar { display: flex; align-items: center; gap: 10px; margin: -4px 0 16px; font-size: 13px; color: var(--hosting-meta); }
 .project-toolbar > span::after { content: ""; height: 14px; width: 0.5px; margin-left: 6px; background: var(--es-edge-strong); }
 .project-toolbar .start-quiet { color: var(--hosting-idle); }
@@ -84,8 +83,6 @@
   .projects-heading h1 { grid-column: 1 / -1; }
   .project-home .projects-heading:has(.project-search) { display: grid; grid-template-columns: auto minmax(0, 1fr); }
   .project-search { width: min(100%, 220px); order: 1; justify-self: end; grid-column: 2; }
-  .project-search .hosting-keys { display: none; }
-  .project-search .project-field { padding-right: 10px; }
   .project-table th:nth-child(3) { width: 36%; }
   .project-table :is(th, td) { padding-inline: 6px; }
   .project-toolbar { gap: 4px; flex-wrap: wrap; }

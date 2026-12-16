@@ -17,7 +17,7 @@ import { replayMask } from '@/lib/replay-privacy'
 import { shortAge } from '@/lib/short-age'
 import { cn } from '@/lib/utils'
 import { Label, ROW, ROW_IDLE, ROW_ON } from '../shell/sidebar'
-import { MENU_ITEM } from '../shell/console-shell'
+import { MENU_ITEM } from '../shell/bar-menu'
 
 const { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } = ui
 

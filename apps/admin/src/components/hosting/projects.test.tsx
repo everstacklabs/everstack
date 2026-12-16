@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import type { ComponentType, ReactNode } from 'react'
+import { useState, type ComponentType, type ReactNode } from 'react'
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
+import { NavigationAction } from '@/components/layout/shell/bar-menu'
 import { hostingGroups } from '@/components/layout/shell/hosting-navigation'
 import { HostingScope, useHostingInfo, type ProjectHint } from '@/components/layout/shell/hosting-scope'
 import { hostingCommands } from '@/components/layout/shell/hosting-targets'
@@ -212,6 +213,27 @@ it('renders a single environment, shows partial and external links and never ope
   expect(menu.queryByText('New project')).toBeNull()
   expect(calls.filter((call) => call.path.includes('/environments/'))).toHaveLength(1)
   expect(calls.some((call) => call.path.endsWith('/app') || call.path.includes('ListSandbox'))).toBe(false)
+})
+
+it('keeps New project open after the project switcher dismisses the phone drawer', async () => {
+  function Drawer() {
+    const [open, setOpen] = useState(true)
+    const info = useHostingInfo()
+    return open && <NavigationAction.Provider value={(action) => { setOpen(false); action?.() }}>
+      <nav aria-label="Drawer">{info?.switcher}</nav>
+    </NavigationAction.Provider>
+  }
+  const { bodies } = setup(<><Drawer /><ProductionPage slug={project.slug} /></>)
+  const drawer = within(screen.getByRole('navigation', { name: 'Drawer' }))
+  const trigger = await drawer.findByRole('button', { name: 'Switch project, Shop' })
+  fireEvent.keyDown(trigger, { key: 'Enter' })
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'New project' }))
+  await waitFor(() => expect(trigger.isConnected).toBe(false))
+  const dialog = within(await screen.findByRole('dialog', { name: 'New project' }))
+  expect(dialog.getByText('Empty project')).toBeTruthy()
+  fireEvent.click(dialog.getByRole('button', { name: 'Close' }))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(bodies).toHaveLength(0)
 })
 
 it('opens the database app picker with the project context for an unused database', async () => {
@@ -655,6 +677,43 @@ function Detail({ id }: { id: string }) {
   return null
 }
 
+it('publishes only the route slug on cold entry and replaces the previous project during a switch', async () => {
+  function Switch() {
+    const [slug, setSlug] = useState(project.slug)
+    return <><button onClick={() => setSlug('reports')}>Switch to reports</button><ProductionPage slug={slug} /></>
+  }
+  let finish!: (response: Response) => void
+  const pending = new Promise<Response>((resolve) => { finish = resolve })
+  const { calls } = setup(<Switch />, {
+    route: (url) => url === path.replace('shop-2', 'reports') ? pending : undefined,
+  })
+  const context = screen.getByLabelText('Context')
+  expect(context.textContent?.trim()).toBe('shop-2')
+  expect((button('Switch project, shop-2') as HTMLButtonElement).disabled).toBe(true)
+  await waitFor(() => expect(context.textContent).toContain('Orders'))
+  click('Switch to reports')
+  await waitFor(() => expect(calls.some((call) => call.path.includes('/reports/environments/'))).toBe(true))
+  expect(context.textContent?.trim()).toBe('reports')
+  expect((button('Switch project, reports') as HTMLButtonElement).disabled).toBe(true)
+  await act(async () => finish(json({ ...production, project: { ...project, id: 'reports-id', slug: 'reports', name: 'Reports' } })))
+  await screen.findByRole('heading', { name: 'Reports' })
+  expect((button('Switch project, Reports') as HTMLButtonElement).disabled).toBe(false)
+})
+
+it('keeps the project layout while verifying a scoped service hint, then discards a mismatch', async () => {
+  session.hint = { scope: JSON.stringify([session.base, session.org, session.user]), slug: project.slug, id: 'previous-id' }
+  let finish!: (response: Response) => void
+  const pending = new Promise<Response>((resolve) => { finish = resolve })
+  const { calls } = setup(<Detail id="box" />, { route: (url) => url === path ? pending : undefined })
+  await waitFor(() => expect(calls.some((call) => call.path === path)).toBe(true))
+  const context = screen.getByLabelText('Context')
+  expect(context.textContent?.trim()).toBe('shop-2')
+  expect((button('Switch project, shop-2') as HTMLButtonElement).disabled).toBe(true)
+  await act(async () => finish(json(production)))
+  await waitFor(() => expect(context.textContent).toContain('Instance'))
+  expect(screen.queryByRole('button', { name: /Switch project/ })).toBeNull()
+})
+
 it('keeps the displayed resource scoped while the next lazy route loads', async () => {
   session.hint = { scope: JSON.stringify([session.base, session.org, session.user]), slug: project.slug, id: project.id }
   const { rerender } = setup(<Detail id="box" />)
@@ -676,10 +735,10 @@ it.each(['direct', 'matches', 'wrong-resource', 'other-user'])('resolves the pro
   expect(calls.filter((entry) => entry.path.includes('/environments/'))).toHaveLength(['matches', 'wrong-resource'].includes(mode) ? 1 : 0)
 })
 
-it('opens just one palette with Cmd+K, skips unavailable choices on Enter and goes back in the panel', async () => {
+it('opens just one palette with New project, skips unavailable choices on Enter and goes back in the panel', async () => {
   const { bodies } = setup(<Landing />)
   await screen.findByRole('link', { name: /Shop/ })
-  fireEvent.keyDown(document, { key: 'k', metaKey: true })
+  fireEvent.click(screen.getByRole('button', { name: 'New project' }))
   const panel = await screen.findByRole('dialog', { name: 'New project' })
   const search = within(panel).getByRole('textbox')
   for (const title of ['Docker image', 'Kubernetes or compose import', 'Template', 'File storage', 'Website', 'Agent', 'Function']) {

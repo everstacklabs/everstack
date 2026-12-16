@@ -13,7 +13,11 @@ vi.mock('@tanstack/react-router', () => ({ Link: ({ children }: { children: Reac
 
 function show(state = 'running') {
   const client = new QueryClient()
-  const instance = { id: 'alpha', lifecycleState: state, config: { network_mode: 'allow' } } as SandboxInstance
+  const instance: SandboxInstance = {
+    id: 'alpha', sessionId: 'session', tenantId: 'tenant', backend: 'firecracker-agent',
+    containerId: 'vm', image: 'test', status: state, lifecycleState: state,
+    config: { network_mode: 'allow' }, createdAt: '2026-01-01T00:00:00Z', expiresAt: '',
+  }
   render(<QueryClientProvider client={client}><AccessSettings instance={instance} /></QueryClientProvider>)
   return client
 }
