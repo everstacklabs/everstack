@@ -114,6 +114,7 @@ func newRunCmd() *cobra.Command {
 					return err
 				}
 				fmt.Fprintln(cmd.OutOrStdout(), run.GetId())
+				cmdutil.Next(cmd, "evals", "get", run.GetId())
 				return nil
 			}
 			if waitTimeout <= 0 {
@@ -121,8 +122,11 @@ func newRunCmd() *cobra.Command {
 			}
 			waitContext, cancel := context.WithTimeout(cmd.Context(), waitTimeout)
 			defer cancel()
-			completed, summary, err := waitForRun(waitContext, factory, session.TenantID, run.GetId())
+			progress := cmdutil.StartProgress(cmd, "Waiting for evaluation results")
+			completed, summary, err := waitForRun(waitContext, factory, session.TenantID, run.GetId(), progress)
+			progress.Stop()
 			if err != nil {
+				cmdutil.Next(cmd, "evals", "get", run.GetId())
 				return fmt.Errorf("evaluation run %s: %w", run.GetId(), err)
 			}
 			out := makeEvalView(completed)
@@ -235,7 +239,7 @@ func newGetCmd() *cobra.Command {
 	}
 }
 
-func waitForRun(ctx context.Context, factory *client.Factory, tenantID, id string) (*datasetsv1.EvalRun, map[string]any, error) {
+func waitForRun(ctx context.Context, factory *client.Factory, tenantID, id string, progress *cmdutil.Progress) (*datasetsv1.EvalRun, map[string]any, error) {
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	retries := 0
@@ -259,7 +263,13 @@ func waitForRun(ctx context.Context, factory *client.Factory, tenantID, id strin
 			if run == nil {
 				return nil, nil, fmt.Errorf("server returned an empty evaluation run")
 			}
+			if run.GetStatus() == "pending" {
+				progress.Update("Evaluation pending")
+			} else if run.GetStatus() == "running" {
+				progress.Update(fmt.Sprintf("Evaluating (%d of %d completed, %d failed)", run.GetCompletedItems(), run.GetTotalItems(), run.GetFailedItems()))
+			}
 			if terminalStatus(run.GetStatus()) {
+				progress.Update("Loading evaluation results")
 				summaryResp, err := getRunSummaryWithRetry(ctx, factory, tenantID, id)
 				if err != nil {
 					return nil, nil, err

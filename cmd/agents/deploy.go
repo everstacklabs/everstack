@@ -70,7 +70,7 @@ func runDeploy(cmd *cobra.Command, dir string, force bool, options connectionOpt
 	} else if err := preflightDeployModel(ctx, f, cmd.ErrOrStderr(), p.Config.Model); err != nil {
 		return err
 	}
-	if err := deployGraph(ctx, f, out, p, force); err != nil {
+	if err := deployGraph(cmd, f, p, force); err != nil {
 		return err
 	}
 

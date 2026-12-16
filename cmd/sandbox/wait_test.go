@@ -1,0 +1,202 @@
+package sandbox_test
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect"
+	"github.com/creack/pty"
+	"github.com/everstacklabs/everstack/cmd/sandbox"
+	"github.com/everstacklabs/everstack/internal/cli/cmdutil"
+	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1/agentsconnect"
+	"github.com/spf13/cobra"
+)
+
+type startupHandler struct {
+	agentsconnect.UnimplementedAgentsServiceHandler
+	t             *testing.T
+	creates, gets atomic.Int32
+	initial       string
+	states        []string
+	cancel        context.CancelFunc
+}
+
+func (h *startupHandler) CreateSandbox(_ context.Context, req *connect.Request[agentspb.CreateSandboxRequest]) (*connect.Response[agentspb.CreateSandboxResponse], error) {
+	h.creates.Add(1)
+	if req.Msg.GetName() != "fair-hawk" || req.Msg.GetTenantId() != "tenant-1" {
+		h.t.Error("missing name or tenant")
+	}
+	return connect.NewResponse(&agentspb.CreateSandboxResponse{Id: "sbx_123", SessionId: "session-1", Status: h.initial, Backend: "isolated", Name: "fair-hawk"}), nil
+}
+
+func (h *startupHandler) GetSandboxInstance(ctx context.Context, req *connect.Request[agentspb.GetSandboxInstanceRequest]) (*connect.Response[agentspb.GetSandboxInstanceResponse], error) {
+	i := int(h.gets.Add(1)) - 1
+	if req.Msg.GetSandboxId() != "sbx_123" || req.Msg.GetTenantId() != "tenant-1" || req.Header().Get("x-evs-api-key") != "test-key" {
+		h.t.Error("poll did not preserve sandbox ID, tenant and auth")
+	}
+	if i >= len(h.states) {
+		return nil, connect.NewError(connect.CodeInternal, errors.New("unexpected poll"))
+	}
+	state := h.states[i]
+	switch state {
+	case "missing":
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("not visible yet"))
+	case "denied":
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("denied"))
+	case "cancel":
+		h.cancel()
+		<-ctx.Done()
+		return nil, ctx.Err()
+	case "slow":
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	// A transitional public state must override the compatibility enum.
+	return connect.NewResponse(&agentspb.GetSandboxInstanceResponse{Instance: &agentspb.SandboxInstance{
+		Id: "sbx_123", Status: agentspb.SandboxStatus_SANDBOX_STATUS_RUNNING, State: state,
+	}}), nil
+}
+
+func startupCommand(t *testing.T, h *startupHandler, args ...string) *cobra.Command {
+	t.Helper()
+	h.t = t
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("EVS_API_KEY", "test-key")
+	t.Setenv("EVS_TENANT_ID", "tenant-1")
+	t.Setenv("EVS_OUTPUT", "")
+	t.Setenv("CI", "")
+	t.Setenv("TERM", "xterm")
+	t.Setenv("EVS_NO_PROGRESS", "")
+	_, handler := agentsconnect.NewAgentsServiceHandler(h)
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	t.Setenv("EVS_API_URL", server.URL)
+	root := &cobra.Command{Use: "evs", SilenceUsage: true, SilenceErrors: true}
+	cmdutil.AddGlobalFlags(root)
+	root.AddCommand(sandbox.New())
+	root.SetArgs(append([]string{"sandbox"}, args...))
+	return root
+}
+
+func TestCreateInTerminalFollowsPublicState(t *testing.T) {
+	h := &startupHandler{initial: "pending", states: []string{"starting", "started"}}
+	cmd := startupCommand(t, h, "create", "--name", "fair-hawk", "--no-color")
+	out, err := terminalOutput(t, cmd)
+	if err != nil || h.creates.Load() != 1 || h.gets.Load() != 2 {
+		t.Fatalf("unexpected requests or error %v: %q", err, out)
+	}
+	for _, text := range []string{"Sandbox created: sbx_123", "Ctrl+C", "⠋ Starting sandbox", "⠙ Starting sandbox", "Sandbox is running (", "Next: evs sandbox ssh sbx_123"} {
+		if !strings.Contains(out, text) {
+			t.Errorf("missing %q in %q", text, out)
+		}
+	}
+	if strings.Contains(out, "\033[36m") || strings.Contains(out, "test-key") {
+		t.Errorf("unexpected color or credential in %q", out)
+	}
+}
+
+func terminalOutput(t *testing.T, cmd *cobra.Command) (string, error) {
+	t.Helper()
+	master, slave, err := pty.Open()
+	if err != nil {
+		t.Skipf("no pseudo-terminal: %v", err)
+	}
+	defer master.Close()
+	defer slave.Close()
+	cmd.SetOut(slave)
+	cmd.SetErr(slave)
+	err = cmd.Execute()
+	// Read through a sentinel before closing the slave. macOS discards
+	// unread PTY output on close.
+	if _, writeErr := slave.Write([]byte{0}); writeErr != nil {
+		t.Fatal(writeErr)
+	}
+	data, readErr := bufio.NewReader(master).ReadString(0)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	return strings.TrimSuffix(data, "\x00"), err
+}
+
+func TestCreateTerminalOutputModes(t *testing.T) {
+	for _, tt := range []struct{ arg, want string }{
+		{"--wait=false", "Next: evs sandbox wait sbx_123"},
+		{"--json", `"pending"`},
+		{"--output=yaml", "status: pending"},
+	} {
+		t.Run(tt.arg, func(t *testing.T) {
+			h := &startupHandler{initial: "pending"}
+			out, err := terminalOutput(t, startupCommand(t, h, "create", "--name", "fair-hawk", tt.arg))
+			if err != nil || h.gets.Load() != 0 || !strings.Contains(out, tt.want) || strings.Contains(out, "\033") || (tt.arg != "--wait=false" && strings.Contains(out, "Next:")) {
+				t.Fatalf("unexpected terminal output %q, %v", out, err)
+			}
+		})
+	}
+}
+
+func TestSandboxStartup(t *testing.T) {
+	for _, tt := range []struct {
+		name, args, initial string
+		states              []string
+		wantCreates         int32
+		wantErr             string
+	}{
+		{"pipe", "create --name fair-hawk", "pending", nil, 1, ""},
+		{"immediate", "create --name fair-hawk --wait", "running", nil, 1, ""},
+		{"legacy", "create --name fair-hawk --wait --json", "pending", []string{"missing", ""}, 1, ""},
+		{"failure", "create --name fair-hawk --wait", "pending", []string{"error"}, 1, "state error"},
+		{"invalid", "create --name fair-hawk --wait-timeout=0", "pending", nil, 0, "positive"},
+		{"permission", "wait sbx_123", "", []string{"denied"}, 0, "denied"},
+		{"stopped", "wait sbx_123", "", []string{"stopped"}, 0, "state stopped"},
+		{"timeout", "create --name fair-hawk --wait --wait-timeout=250ms", "pending", []string{"slow"}, 1, "timed out"},
+		{"resume", "wait sbx_123 --json", "", []string{"started"}, 0, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := &startupHandler{initial: tt.initial, states: tt.states}
+			cmd := startupCommand(t, h, strings.Fields(tt.args)...)
+			var out, stderr bytes.Buffer
+			cmd.SetOut(&out)
+			cmd.SetErr(&stderr)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			err := cmd.ExecuteContext(ctx)
+			if (err == nil) != (tt.wantErr == "") || err != nil && !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("got %v, want %q", err, tt.wantErr)
+			}
+			if h.creates.Load() != tt.wantCreates || int(h.gets.Load()) != len(tt.states) || stderr.Len() != 0 {
+				t.Fatalf("creates %d, gets %d, stderr %q", h.creates.Load(), h.gets.Load(), stderr.String())
+			}
+			if tt.name == "pipe" && out.String() != "Sandbox created: sbx_123\nSession ID: session-1\nStatus: pending\nBackend: isolated\n" {
+				t.Fatalf("pipe output changed: %q", out.String())
+			}
+			if strings.Contains(tt.args, "--json") {
+				var obj map[string]any
+				if json.Unmarshal(out.Bytes(), &obj) != nil || obj["id"] != "sbx_123" || obj["status"] != "running" {
+					t.Fatalf("unexpected JSON: %s", out.String())
+				}
+			}
+		})
+	}
+}
+
+func TestInterruptStopsOnlyTheWait(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	h := &startupHandler{initial: "pending", states: []string{"cancel"}, cancel: cancel}
+	cmd := startupCommand(t, h, "create", "--name", "fair-hawk")
+	cmd.SetContext(ctx)
+	out, err := terminalOutput(t, cmd)
+	var exit *cmdutil.ExitCodeError
+	if !errors.As(err, &exit) || exit.Code != 130 || h.creates.Load() != 1 || h.gets.Load() != 1 || !strings.Contains(out, "Next: evs sandbox wait sbx_123") || strings.Contains(out, "sandbox ssh") {
+		t.Fatalf("unexpected interrupt %v: %q", err, out)
+	}
+}

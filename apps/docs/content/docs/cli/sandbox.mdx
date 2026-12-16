@@ -30,11 +30,17 @@ evs sandbox list --api-key <key> --api-url https://api.your-domain.com
 evs sandbox create [flags]
 ```
 
-Creates a new sandbox instance.
+Creates a sandbox and prints its ID immediately. In an interactive terminal the CLI then follows startup for up to two minutes. Once the gateway reports that the sandbox is running, the CLI prints an SSH command with the exact ID.
+
+Press `Ctrl+C` to stop waiting. The sandbox continues starting. Use `evs sandbox wait <sandbox-id>` to resume watching it.
+
+In CI, with redirected output, or with JSON or YAML output, creation returns immediately by default. Add `--wait` to wait in a script. A failed startup or an expired wait returns a nonzero exit code. Check the original ID before retrying creation.
 
 | Flag | Description |
 |---|---|
 | `--name` | Friendly sandbox name |
+| `--wait` | Wait for startup. Use `--wait=false` to return immediately in a terminal. |
+| `--wait-timeout` | Maximum startup wait, such as `30s` or `5m`. Defaults to `2m`. |
 | `--template` | Template ID or slug |
 | `--image` | Container image |
 | `--from-github` | GitHub repo (`owner/repo`) to clone into the sandbox |
@@ -55,6 +61,14 @@ evs sandbox create --template node-22 --name my-sandbox
 evs sandbox create --image ubuntu:24.04 --memory-mb 2048
 evs sandbox create --from-github myorg/myrepo --git-branch main
 ```
+
+### wait
+
+```bash
+evs sandbox wait <sandbox-id> --wait-timeout 5m
+```
+
+Checks an existing sandbox until it is running. This command never creates, starts, or stops a sandbox. Use `evs sandbox get <sandbox-id>` to inspect its current status or `evs sandbox events <sandbox-id>` to investigate a failure.
 
 ### list
 

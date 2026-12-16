@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -49,6 +50,8 @@ func newMachinesCmd() *cobra.Command {
 
 func newCreateCmd() *cobra.Command {
 	var (
+		wait              bool
+		waitTimeout       time.Duration
 		requestID         string
 		machineClass      string
 		sessionID         string
@@ -132,23 +135,12 @@ func newCreateCmd() *cobra.Command {
 				payload["ssh_enabled"] = sshEnabled
 			}
 
-			resp, err := newClient(cmd).CreateSandbox(payload)
-			if err != nil {
-				return err
-			}
-
-			if handled, err := cmdutil.PrintStructured(cmd, resp); handled || err != nil {
-				return err
-			}
-
-			fmt.Fprintf(cmd.OutOrStdout(), "Sandbox created: %s\n", stringField(resp, "id"))
-			fmt.Fprintf(cmd.OutOrStdout(), "Session ID: %s\n", stringField(resp, "session_id", "sessionId"))
-			fmt.Fprintf(cmd.OutOrStdout(), "Status: %s\n", stringField(resp, "status"))
-			fmt.Fprintf(cmd.OutOrStdout(), "Backend: %s\n", stringField(resp, "backend"))
-			return nil
+			return createAndWait(cmd, payload, wait, waitTimeout)
 		},
 	}
 
+	cmd.Flags().BoolVar(&wait, "wait", false, "wait for startup (automatic in interactive terminals, --wait=false to detach)")
+	cmd.Flags().DurationVar(&waitTimeout, "wait-timeout", defaultWaitTimeout, "maximum time to wait for startup")
 	cmd.Flags().StringVar(&requestID, "request-id", "", "UUID to retry a create on a reconciled gateway")
 	cmd.Flags().StringVar(&machineClass, "machine-class", "", "machine class from sandbox machines")
 	cmd.Flags().StringVar(&sessionID, "session-id", "", "session ID (auto-generated when omitted)")
@@ -242,6 +234,7 @@ func newGetCmd() *cobra.Command {
 			fmt.Fprintf(cmd.OutOrStdout(), "Name: %s\n", stringField(inst, "name"))
 			fmt.Fprintf(cmd.OutOrStdout(), "Created: %s\n", stringField(inst, "created_at", "createdAt"))
 			fmt.Fprintf(cmd.OutOrStdout(), "Expires: %s\n", stringField(inst, "expires_at", "expiresAt"))
+			suggestSandbox(cmd, stringField(inst, "id"), cmp.Or(stringField(inst, "state"), stringField(inst, "runtime_state"), sandboxStatusValue(inst)))
 			return nil
 		},
 	}
@@ -656,10 +649,13 @@ func newDestroyCmd() *cobra.Command {
 			if !cmdutil.Confirm(cmd, fmt.Sprintf("Destroy sandbox %q and delete its data?", args[0])) {
 				return fmt.Errorf("sandbox destroy cancelled; pass --yes to confirm")
 			}
+			progress := cmdutil.StartProgress(cmd, "Destroying sandbox")
+			defer progress.Stop()
 			resp, err := client.DestroySandboxBySession(resolvedSession)
 			if err != nil && strings.Contains(err.Error(), "requires terminated state") {
 				// A running sandbox has to be terminated before it can be
 				// destroyed. Do that, then retry while termination settles.
+				progress.Update("Terminating sandbox before deletion")
 				if _, termErr := client.TerminateSandbox(args[0]); termErr != nil {
 					return fmt.Errorf("terminate sandbox before destroying it: %w", termErr)
 				}
@@ -671,6 +667,7 @@ func newDestroyCmd() *cobra.Command {
 					time.Sleep(destroyRetryDelay)
 				}
 			}
+			progress.Stop()
 			if err != nil {
 				return err
 			}
@@ -701,7 +698,11 @@ func newStopCmd() *cobra.Command {
 				}
 				return err
 			}
-			return writeCommandResult(cmd, resp, "Stop requested")
+			if err := writeCommandResult(cmd, resp, "Stop requested"); err != nil {
+				return err
+			}
+			cmdutil.Next(cmd, "sandbox", "get", args[0])
+			return nil
 		},
 	}
 }
@@ -722,7 +723,11 @@ func newReviveCmd() *cobra.Command {
 				}
 				return err
 			}
-			return writeCommandResult(cmd, resp, "Revive requested")
+			if err := writeCommandResult(cmd, resp, "Revive requested"); err != nil {
+				return err
+			}
+			cmdutil.Next(cmd, "sandbox", "wait", args[0])
+			return nil
 		},
 	}
 }
@@ -759,7 +764,11 @@ func newRecreateCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return writeCommandResult(cmd, resp, "Sandbox recreated")
+			if err := writeCommandResult(cmd, resp, "Sandbox recreated"); err != nil {
+				return err
+			}
+			suggestSandbox(cmd, stringField(resp, "id"), sandboxStatusValue(resp))
+			return nil
 		},
 	}
 	cmd.Flags().StringVar(&sessionID, "session-id", "", "new session ID override")

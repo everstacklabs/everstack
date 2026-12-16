@@ -186,6 +186,7 @@ func newCollectionsCreateCmd() *cobra.Command {
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Created collection %q (model=%s, dimension=%d, metric=%s)\n",
 				coll.Name, coll.EmbeddingModel, coll.EmbeddingDimension, coll.DistanceMetric)
+			cmdutil.Next(cmd, "memory", "collections", "get", coll.Name)
 			return nil
 		},
 	}

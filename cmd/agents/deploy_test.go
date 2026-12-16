@@ -27,6 +27,14 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 )
 
+func testDeployCommand(out *bytes.Buffer) *cobra.Command {
+	cmd := &cobra.Command{}
+	cmd.SetContext(context.Background())
+	cmd.SetOut(out)
+	cmd.SetErr(out)
+	return cmd
+}
+
 type deployGatewayHandler struct {
 	gatewayconnect.UnimplementedGatewayServiceHandler
 	models []string
@@ -533,13 +541,7 @@ func TestDeployGraphUsesGeneratedClientsAndStampsManagedState(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	err := deployGraph(
-		context.Background(),
-		factory,
-		&out,
-		project,
-		false,
-	)
+	err := deployGraph(testDeployCommand(&out), factory, project, false)
 	if err != nil {
 		t.Fatalf("deployGraph() error = %v", err)
 	}
@@ -1090,7 +1092,7 @@ func TestDeployGraphPreflightsEveryProjectBeforeMutation(t *testing.T) {
 		}},
 	}
 
-	err := deployGraph(context.Background(), factory, &bytes.Buffer{}, project, false)
+	err := deployGraph(testDeployCommand(&bytes.Buffer{}), factory, project, false)
 	if err == nil || !strings.Contains(err.Error(), "child") {
 		t.Fatalf("deployGraph() error = %v, want child preflight conflict", err)
 	}
@@ -1124,7 +1126,7 @@ func TestDeployGraphValidatesEveryProjectConfigBeforeMutation(t *testing.T) {
 		}},
 	}
 
-	err := deployGraph(context.Background(), factory, &bytes.Buffer{}, project, true)
+	err := deployGraph(testDeployCommand(&bytes.Buffer{}), factory, project, true)
 	if err == nil || !strings.Contains(err.Error(), "child") || !strings.Contains(err.Error(), "network_mode") {
 		t.Fatalf("deployGraph() error = %v, want child network mode validation error", err)
 	}
@@ -1147,7 +1149,7 @@ func TestDeployGraphDoesNotStampPartialTriggerFailure(t *testing.T) {
 		Instructions: "help",
 	}
 
-	err := deployGraph(context.Background(), factory, &bytes.Buffer{}, project, false)
+	err := deployGraph(testDeployCommand(&bytes.Buffer{}), factory, project, false)
 	if err == nil {
 		t.Fatal("deployGraph() succeeded despite trigger failure")
 	}

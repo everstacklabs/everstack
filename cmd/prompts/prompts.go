@@ -210,6 +210,7 @@ func newPushCmd() *cobra.Command {
 					return printErr
 				}
 				fmt.Fprintf(cmd.OutOrStdout(), "Created prompt %q (%s) with version 1.\n", created.GetName(), created.GetId())
+				cmdutil.Next(cmd, "prompts", "get", created.GetId())
 				return nil
 			}
 			if len(messages) == 1 {
@@ -234,6 +235,7 @@ func newPushCmd() *cobra.Command {
 				return printErr
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Pushed version %d of prompt %q.\n", resp.Msg.GetVersion().GetVersion(), existing.GetName())
+			cmdutil.Next(cmd, "prompts", "versions", existing.GetId())
 			return nil
 		},
 	}

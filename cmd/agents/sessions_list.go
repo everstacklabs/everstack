@@ -37,7 +37,9 @@ latest with ` + "`evs agents run <name> --continue`" + `.`,
 			if limit < 1 || limit > 200 {
 				return fmt.Errorf("--limit must be between 1 and 200")
 			}
-			factory, err := requireFactory(*options)
+			connection := *options
+			connection.command = cmd
+			factory, err := requireFactory(connection)
 			if err != nil {
 				return err
 			}

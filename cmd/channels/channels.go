@@ -225,6 +225,7 @@ func newCreateCmd() *cobra.Command {
 				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Created channel %q (%s).\n", out.Name, out.ID)
+			cmdutil.Next(cmd, "channels", "get", out.ID)
 			return nil
 		},
 	}

@@ -60,9 +60,15 @@ These flags are available on every command:
 | `--help` / `-h` | Help for any command |
 | `--version` / `-v` | Print version and exit |
 
+## Terminal feedback
+
+Longer requests show an animated status line and elapsed time on standard error. Some commands also suggest a follow-up command using the resource you just created. For example, a site deployment suggests `evs sites get` and a running sandbox suggests `evs sandbox ssh`.
+
+Set `EVS_NO_PROGRESS=1` to hide the animation while keeping interactive waits and suggestions. Use `--no-color` to keep the animation without color. Progress and suggestions are omitted in CI, with redirected output, and with JSON or YAML output.
+
 ## Authentication
 
-Run `evs login --api-url <instance-url>` once. The `sandbox` and `memory` commands then use the endpoint and credential saved for the active context automatically.
+Run `evs login` to sign in to Everstack Cloud, or `evs login --api-url <instance-url>` for a specific server. The `sandbox` and `memory` commands then use the endpoint and credential saved for the active context automatically.
 
 The `sandbox` and `memory` commands also accept per-command connection overrides:
 

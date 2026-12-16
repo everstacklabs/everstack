@@ -179,6 +179,8 @@ func newDeployCmd() *cobra.Command {
 			if noIndex {
 				access = hostingv1.SiteAccess_SITE_ACCESS_NOINDEX
 			}
+			progress := cmdutil.StartProgress(cmd, "Preparing site deployment")
+			defer progress.Stop()
 			started, err := factory.Sites().PublishSite(cmd.Context(), connect.NewRequest(&hostingv1.PublishSiteRequest{Slug: targetName, Files: manifest, SpaFallback: spaFallback, Access: access}))
 			if err != nil {
 				if linkedName && linkedSiteUnavailable(err) {
@@ -189,13 +191,16 @@ func newDeployCmd() *cobra.Command {
 				}
 				return cmdutil.MapError(err)
 			}
+			progress.Update(fmt.Sprintf("Uploading site (%d files)", len(files)))
 			if err := uploadSite(cmd.Context(), started.Msg.GetUploads(), byPath); err != nil {
 				return publishFailure(err, started.Msg.GetVersion())
 			}
+			progress.Update("Publishing site")
 			finished, err := factory.Sites().FinalizeSite(cmd.Context(), connect.NewRequest(&hostingv1.FinalizeSiteRequest{Slug: started.Msg.GetSlug(), Version: started.Msg.GetVersion(), FinalizeToken: started.Msg.GetFinalizeToken()}))
 			if err != nil {
 				return publishFailure(cmdutil.MapError(err), started.Msg.GetVersion())
 			}
+			progress.Stop()
 			out := publishView{Name: finished.Msg.GetSlug(), Version: finished.Msg.GetVersion(), URL: finished.Msg.GetUrl(), Files: len(files)}
 			// The site is live at this point. A link that cannot be written is
 			// a warning, never a failure: a CI job on a read-only checkout must
@@ -205,6 +210,7 @@ func newDeployCmd() *cobra.Command {
 				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Deployed %d files to %s\n", len(files), out.URL)
+			cmdutil.Next(cmd, "sites", "get", out.Name)
 			return nil
 		},
 	}
