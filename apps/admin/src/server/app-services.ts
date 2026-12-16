@@ -1,3 +1,4 @@
+import { activeOrgHeaders } from '@/lib/active-org'
 import { getApiBaseUrl } from '@/lib/api-url'
 
 export type DatabaseKind = 'postgres' | 'redis'
@@ -43,7 +44,7 @@ function database(input: unknown): AppDatabase {
 }
 
 export async function databasesEnabled(signal: AbortSignal): Promise<boolean> {
-  const response = await fetch(base() + '?capabilities=1', { ...request, signal })
+  const response = await fetch(base() + '?capabilities=1', { ...request, headers: activeOrgHeaders(), signal })
   if (response.status === 403 || response.status === 404) return false
   const data = response.ok ? await response.json().catch(() => null) : null
   if (typeof data?.enabled !== 'boolean') throw invalid()
@@ -51,7 +52,7 @@ export async function databasesEnabled(signal: AbortSignal): Promise<boolean> {
 }
 
 export async function listDatabases(signal: AbortSignal): Promise<DatabaseCatalog> {
-  const response = await fetch(base(), { ...request, signal })
+  const response = await fetch(base(), { ...request, headers: activeOrgHeaders(), signal })
   if (response.status === 403 || response.status === 404) throw new Error('Databases are unavailable in this instance.')
   const data = response.ok ? await response.json().catch(() => null) : null
   if (!Array.isArray(data?.services) || !Number.isInteger(data.limit) || !Number.isInteger(data.storage_gib)) throw invalid()
@@ -72,7 +73,8 @@ export async function changeDatabase(change: DatabaseChange): Promise<AppDatabas
     : change.action === 'retire' ? { confirm_name: change.confirm_name } : undefined
   const response = await fetch(base() + suffix, {
     ...request, method: change.action === 'retire' ? 'DELETE' : 'POST',
-    ...(body && { body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } }),
+    headers: { ...activeOrgHeaders(), ...(body && { 'Content-Type': 'application/json' }) },
+    body: body && JSON.stringify(body),
   })
   if (response.status === 403) throw new Error('You don’t have permission to manage databases.')
   if (response.status === 507 && change.action === 'create') throw new Error('This region has no free database slots. Try again later.')
@@ -87,7 +89,7 @@ export async function changeDatabase(change: DatabaseChange): Promise<AppDatabas
 
 export async function detachDatabase(id: string, version: string, name: string): Promise<void> {
   const response = await fetch(getApiBaseUrl() + '/v1/sandbox/instances/' + encodeURIComponent(id) + '/app/variables/detach', {
-    ...request, method: 'POST', headers: { 'Content-Type': 'application/json' },
+    ...request, method: 'POST', headers: { ...activeOrgHeaders(), 'Content-Type': 'application/json' },
     body: JSON.stringify({ version, remove: [name] }),
   })
   if (response.status === 409) throw new Error('The deployment or its variables changed. Reload and try again.')

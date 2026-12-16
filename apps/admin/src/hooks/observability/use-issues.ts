@@ -5,6 +5,7 @@ import {
   useQueryClient,
   type UseQueryResult,
 } from '@tanstack/react-query'
+import { getActiveOrgId } from '@/lib/active-org'
 import { getApiBaseUrl } from '@/lib/api-url'
 import { toast } from '@everstack/ui/components'
 import { ConnectError } from '@everstack/client'
@@ -69,7 +70,7 @@ export function useIssues(
     windowKey?: string
   } = {},
 ): UseQueryResult<ListIssuesResponse, Error> {
-  const filterKey = JSON.stringify([getApiBaseUrl(), listFilterKey(params), options.windowKey ?? ''])
+  const filterKey = JSON.stringify([getApiBaseUrl(), getActiveOrgId(), listFilterKey(params), options.windowKey ?? ''])
   return useQuery({
     queryKey: [
       ...ISSUES_KEY,

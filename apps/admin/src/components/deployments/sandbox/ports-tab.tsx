@@ -11,6 +11,7 @@ import { usePermissions } from '@/hooks/auth/use-permissions'
 import { toast } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
 import { ui } from '@everstack/ui'
+import { activeOrgHeaders, getActiveOrgId } from '@/lib/active-org'
 import { getApiBaseUrl } from '@/lib/api-url'
 import { getSandboxPreviewUrl } from '@/server/sandbox'
 
@@ -48,7 +49,7 @@ async function fetchPorts(sessionId: string): Promise<SandboxPort[]> {
 }
 
 async function fetchDetectedPorts(sessionId: string): Promise<DetectedPort[]> {
-    const res = await fetch(`${baseUrl}/v1/sandbox/${sessionId}/ports/detect`, { credentials: 'include' })
+    const res = await fetch(`${getApiBaseUrl()}/v1/sandbox/${encodeURIComponent(sessionId)}/ports/detect`, { credentials: 'include', headers: activeOrgHeaders() })
     if (!res.ok) return [] // non-fatal — detection may not be supported
     const data = await res.json()
     return data.ports ?? []
@@ -124,7 +125,7 @@ export const canSuggestPreviewPort = (port: number) => port > 0 && port < 32768
 
 export function useDetectedPorts(sessionId: string | undefined) {
     return useQuery({
-        queryKey: [...DETECTED_PORTS_KEY, sessionId],
+        queryKey: [...DETECTED_PORTS_KEY, sessionId, getApiBaseUrl(), getActiveOrgId()],
         queryFn: () => fetchDetectedPorts(sessionId!),
         enabled: !!sessionId,
         refetchInterval: 5000,

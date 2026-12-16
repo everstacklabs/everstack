@@ -1,3 +1,4 @@
+import { activeOrgHeaders } from '@/lib/active-org'
 import { getApiBaseUrl } from '@/lib/api-url'
 
 const env = ((typeof import.meta !== 'undefined'
@@ -500,7 +501,7 @@ export async function listSandboxInstances(
   const resp = await connectRPC<
     { tenantId?: string; status?: string; limit?: number; offset?: number },
     { instances?: SandboxInstance[]; total?: number }
-  >('ListSandboxInstances', { tenantId, ...opts }, undefined, signal)
+  >('ListSandboxInstances', { tenantId, ...opts }, activeOrgHeaders(), signal)
   // Normalize status from proto enum format
   const instances = (resp.instances ?? []).map((inst) => ({
     ...withAutoStopInterval(inst),
@@ -515,11 +516,12 @@ export async function listSandboxInstances(
 export async function getSandboxInstance(
   tenantId: string,
   sandboxId: string,
+  signal?: AbortSignal,
 ): Promise<SandboxInstance> {
   const resp = await connectRPC<
     { tenantId?: string; sandboxId?: string },
     { instance: SandboxInstance }
-  >('GetSandboxInstance', { tenantId, sandboxId })
+  >('GetSandboxInstance', { tenantId, sandboxId }, activeOrgHeaders(), signal)
   return { ...withAutoStopInterval(resp.instance), status: normalizeStatus(resp.instance.status) }
 }
 

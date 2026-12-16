@@ -5,6 +5,7 @@ import {
     type UseMutationResult,
     type UseQueryResult,
 } from '@tanstack/react-query'
+import { getActiveOrgId } from '@/lib/active-org'
 import { getApiBaseUrl } from '@/lib/api-url'
 import {
     deleteSite,
@@ -21,7 +22,7 @@ import {
 // needed; the client authenticates via the session cookie and the
 // server scopes by the authenticated tenant.
 
-export const sitesKey = () => ['sites', getApiBaseUrl()] as const
+export const sitesKey = () => ['sites', getApiBaseUrl(), getActiveOrgId()] as const
 
 /**
  * Whether this deployment has hosting configured at all. Answers even when

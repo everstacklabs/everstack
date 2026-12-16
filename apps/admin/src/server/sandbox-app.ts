@@ -3,6 +3,7 @@
  * serves them at /v1/sandbox/instances/{id}/app (internal/sandbox/apps).
  * The shapes follow the Go JSON tags.
  */
+import { activeOrgHeaders } from '@/lib/active-org'
 import { getApiBaseUrl } from '@/lib/api-url'
 import { gatewayImageAddress } from '@/lib/hosting-address'
 
@@ -167,6 +168,7 @@ export async function sandboxAppCapabilities(
   const res = await fetch(appUrl(id) + '?capabilities=1', {
     method: 'GET',
     credentials: 'include',
+    headers: activeOrgHeaders(),
     cache: 'no-store',
     signal,
   })
@@ -190,6 +192,7 @@ export async function sandboxAppCapabilities(
 export async function sandboxAppVariables(id: string, signal: AbortSignal): Promise<AppVariables> {
   const response = await fetch(appUrl(id) + '/variables', {
     credentials: 'include',
+    headers: activeOrgHeaders(),
     cache: 'no-store',
     signal,
   })
@@ -228,15 +231,11 @@ export async function sandboxApp(
   if (method === 'GET' && page?.limit) query.set('limit', String(page.limit))
   const result = await fetch(appUrl(id) + (query.size ? '?' + query : ''), {
     credentials: 'include',
+    headers: { ...activeOrgHeaders(), ...(method === 'POST' && { 'Content-Type': 'application/json' }) },
     method,
     signal,
     cache: 'no-store',
-    ...(method === 'POST'
-      ? {
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(action),
-        }
-      : {}),
+    body: method === 'POST' ? JSON.stringify(action) : undefined,
   })
   // A proxy or gateway might reflect part of a submitted value in its error.
   // Never parse or surface the body of a failed variable write.
@@ -290,6 +289,7 @@ export async function sandboxRelease(
 ): Promise<Release | null> {
   const result = await fetch(releaseUrl(id, releaseId), {
     credentials: 'include',
+    headers: activeOrgHeaders(),
     cache: 'no-store',
     signal,
   })
@@ -316,6 +316,7 @@ export async function sandboxReleaseLogs(
   const query = after ? '?after=' + encodeURIComponent(after) : ''
   const result = await fetch(releaseUrl(id, releaseId) + '/logs' + query, {
     credentials: 'include',
+    headers: activeOrgHeaders(),
     cache: 'no-store',
     signal,
   })

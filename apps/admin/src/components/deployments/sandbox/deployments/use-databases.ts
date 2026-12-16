@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { getActiveOrgId } from '@/lib/active-org'
 import { getApiBaseUrl } from '@/lib/api-url'
 import { changeDatabase, databasesEnabled, listDatabases } from '@/server/app-services'
 
-export const databaseKey = () => ['app-databases', getApiBaseUrl()] as const
+export const databaseKey = () => ['app-databases', getApiBaseUrl(), getActiveOrgId()] as const
 
 export function useDatabasesEnabled(enabled = true) {
   return useQuery({
