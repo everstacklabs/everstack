@@ -161,6 +161,9 @@ func (s *Service) lockPushPhase(ctx context.Context, tx *sqlx.Tx, m pushMarker, 
 	if phase == pushauth.Promotion && (r.Desired != m.Run || r.Tip.String != m.SHA) {
 		return w, pushSuperseded
 	}
+	if run.Expired {
+		return w, pushExhausted
+	}
 	publish := &projects.Publish{Pool: cfg.Pool, Port: r.nextPort(a.Port)}
 	if err = s.Projects.CheckPushWrite(ctx, tx, m.Tenant, m.Origin, m.Placement, publish, proof); err != nil {
 		return w, err
@@ -302,7 +305,7 @@ func (s *Service) admitPush(ctx context.Context, db pushSession, src pushSource,
 	if err != nil {
 		return err
 	}
-	if w.run.Expired || w.run.Attempts >= maxPushAttempts {
+	if w.run.Attempts >= maxPushAttempts {
 		return pushExhausted
 	}
 	if before.Active != w.app.Active || before.Commit != w.app.Commit {
@@ -353,6 +356,9 @@ func (s *Service) admitPush(ctx context.Context, db pushSession, src pushSource,
 // An unadmitted failure has no release row. Preserve a single retry budget
 // when the same run later reaches the controller.
 func (s *Service) deferPushAdmission(ctx context.Context, db pushSession, m pushMarker, reason pushReason) error {
+	if !s.pushRetention(ctx, m.Tenant) {
+		return ErrPushUnavailable
+	}
 	tx, err := db.BeginTxx(ctx, nil)
 	if err != nil {
 		return err

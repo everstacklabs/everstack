@@ -1,9 +1,11 @@
 package apps
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/everstacklabs/everstack/internal/github"
@@ -258,4 +260,34 @@ func TestPGPushReclaimAfterCrash(t *testing.T) {
 			require.Len(t, g.fetched, 1)
 		})
 	}
+}
+
+func TestPGPushRetentionDuringBuild(t *testing.T) {
+	f := newPushFixture(t)
+	g := f.runtime()
+	saved := f.enable(t)
+	key := f.admit(t, strings.Repeat("b", 40))
+	var hold atomic.Bool
+	f.Push.Retention = func(context.Context) (bool, error) { return hold.Load(), nil }
+	g.onBuild = func() { hold.Store(true) }
+	f.process(t.Context(), f.claimPush(t))
+	require.Equal(t, saved.Active, f.status(t).Active)
+	require.Equal(t, key, f.status(t).Pending)
+	require.Equal(t, "attempt", f.lastEvent(t, key).Transition)
+	require.False(t, g.units[f.id+"/evs-release-"+key+".service"])
+	for _, command := range g.commands {
+		require.NotContains(t, command, "systemd-run --unit=evs-release-"+key+".service")
+	}
+	require.Equal(t, 1, f.count(t, countInFlight+" AND attempts=1"))
+	events, requests, calls := f.count(t, countEvents), len(f.remote.requests), len(g.calls)
+	f.process(t.Context(), f.claimPush(t))
+	require.Equal(t, events, f.count(t, countEvents))
+	require.Len(t, f.remote.requests, requests)
+	require.Len(t, g.calls, calls)
+	require.Equal(t, 1, f.count(t, "SELECT count(*) FROM sandbox_apps WHERE tenant_id=$1 AND lease IS NULL AND next_check>now()"))
+	g.onBuild = nil
+	hold.Store(false)
+	f.process(t.Context(), f.claimPush(t))
+	require.Equal(t, key, f.status(t).Active)
+	require.Equal(t, 2, f.lastEvent(t, key).Attempt)
 }

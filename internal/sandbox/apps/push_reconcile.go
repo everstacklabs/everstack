@@ -222,22 +222,34 @@ func (s *Service) runPushReconciler(ctx context.Context) {
 			if !s.PushEnabled(tenant) {
 				continue
 			}
-			work, cancel := context.WithTimeout(ctx, 20*time.Second)
-			check, err := s.duePush(work, lead, tenant)
-			if err == nil {
-				err = s.checkPush(work, lead, check)
-			}
-			cancel()
+			err := s.sweepPushSources(ctx, lead, tenant)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) && ctx.Err() == nil {
 				// Never log remote diagnostics, installation identifiers or credentials.
 				logError("push reconciliation", reasonFor(err))
 			}
-			work, cancel = context.WithTimeout(ctx, 20*time.Second)
+			work, cancel := context.WithTimeout(ctx, 20*time.Second)
 			err = s.admitNextPush(work, lead, tenant)
 			cancel()
 			if err != nil && !errors.Is(err, sql.ErrNoRows) && ctx.Err() == nil {
 				logError("push admission", reasonFor(err))
 			}
+		}
+	}
+}
+
+// Drain due sources without sleeping a second between them. Give other
+// instances and admissions a turn after one tick, even with a backlog.
+func (s *Service) sweepPushSources(ctx context.Context, lead pushSession, tenant string) error {
+	until := time.Now().Add(time.Second)
+	for {
+		work, cancel := context.WithTimeout(ctx, 20*time.Second)
+		check, err := s.duePush(work, lead, tenant)
+		if err == nil {
+			err = s.checkPush(work, lead, check)
+		}
+		cancel()
+		if err != nil || time.Now().After(until) {
+			return err
 		}
 	}
 }

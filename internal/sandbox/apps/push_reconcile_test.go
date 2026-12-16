@@ -1,9 +1,11 @@
 package apps
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -130,4 +132,39 @@ func TestPGPushSweepRechecksPolicy(t *testing.T) {
 	require.Equal(t, 1, f.count(t, countEvents+" AND transition='revoked'"))
 	_, err := f.duePush(t.Context(), f.DB, f.tenant)
 	require.True(t, errors.Is(err, sql.ErrNoRows))
+}
+
+func TestPGPushElectedSweep(t *testing.T) {
+	f := newPushFixture(t)
+	f.enable(t)
+	tip := strings.Repeat("e", 40)
+	f.remote.setTip(tip)
+	before := len(f.remote.requests)
+	// No webhook. Start two real loops at the same due time with independent
+	// advisory lock sessions. One leader must find and admit the new tip.
+	_, err := f.DB.Exec("UPDATE hosting_push_sources SET next_check_at=now() WHERE tenant_id=$1", f.tenant)
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(t.Context())
+	var replicas sync.WaitGroup
+	defer func() { cancel(); replicas.Wait() }()
+	for range 2 {
+		replicas.Go(func() { f.runPushReconciler(ctx) })
+	}
+	require.Eventually(t, func() bool {
+		var pending bool
+		return f.DB.Get(&pending, "SELECT pending_release IS NOT NULL FROM sandbox_apps WHERE tenant_id=$1 AND sandbox_id=$2", f.tenant, f.id) == nil && pending
+	}, 15*time.Second, 50*time.Millisecond)
+	cancel()
+	replicas.Wait()
+	require.Equal(t, 1, f.count(t, countInFlight+" AND sha=repeat('e',40)"))
+	require.Equal(t, 1, f.count(t, countEvents+" AND transition='waiting' AND trigger_kind='timer'"))
+	require.Equal(t, 1, f.count(t, countEvents+" AND transition='admitted'"))
+	require.Equal(t, 1, f.count(t, `SELECT count(*) FROM hosting_push_sources WHERE tenant_id=$1
+ AND next_check_at-last_check_at BETWEEN interval '59 seconds' AND interval '61 seconds'`))
+	require.Len(t, f.remote.requests, before+2)
+	// Both supervisors must relinquish the advisory lock on shutdown.
+	lead := f.keepLead(t.Context(), nil, pushLeaderLock)
+	require.NotNil(t, lead)
+	defer releaseLead(lead, pushLeaderLock)
+	require.Nil(t, f.keepLead(t.Context(), nil, pushLeaderLock))
 }

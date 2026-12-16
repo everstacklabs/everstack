@@ -25,6 +25,7 @@ func (s *Service) finishPush(parent context.Context, j job, reason pushReason) e
 	started := time.Now()
 	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
+	hold := s.PushEnabled(j.Tenant) && !s.pushRetention(ctx, j.Tenant)
 	tx, err := s.DB.BeginTxx(ctx, nil)
 	if err != nil {
 		return err
@@ -92,6 +93,14 @@ func (s *Service) finishPush(parent context.Context, j job, reason pushReason) e
  WHERE tenant_id=$1 AND app_label=$2 AND sandbox_id=$3 AND release_id=$4`,
 		j.Tenant, j.Label, j.ID, j.Key); err != nil {
 		return err
+	}
+	// A retention change during the build still requires cleanup. Yield
+	// only the lease. Never write a new outcome or advance this run.
+	if hold {
+		if err = yieldPushLease(ctx, tx, j); err != nil {
+			return err
+		}
+		return tx.Commit()
 	}
 	if run.ID != "" && run.State == "in_flight" && (run.Release == j.Key || run.Release == "") {
 		if _, err = tx.ExecContext(ctx, `UPDATE hosting_push_runs SET state=$3, reason=$4,

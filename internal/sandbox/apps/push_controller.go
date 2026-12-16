@@ -26,8 +26,7 @@ func (s *Service) processPush(parent context.Context, j job) {
 	defer cancel()
 	if s.PushEnabled(j.Tenant) && !s.pushRetention(ctx, j.Tenant) {
 		// No new persisted push data or guest work while retention is unknown.
-		_, _ = s.DB.ExecContext(ctx, `UPDATE sandbox_apps SET lease=NULL,lease_until=NULL,next_check=now()+interval '1 minute'
- WHERE tenant_id=$1 AND label=$2 AND pending_release=$3 AND lease=$4 AND lease_until>clock_timestamp()`, j.Tenant, j.Label, j.Key, j.Lease)
+		_ = yieldPushLease(ctx, s.DB, j)
 		return
 	}
 	err := s.runPushAttempt(ctx, &j)
@@ -47,6 +46,19 @@ func (s *Service) processPush(parent context.Context, j job) {
 	if reason == pushSuperseded && j.validPush() {
 		s.WakePush(parent, j.Config.Push.Ref, "")
 	}
+}
+
+func yieldPushLease(ctx context.Context, db sqlx.ExecerContext, j job) error {
+	result, err := db.ExecContext(ctx, `UPDATE sandbox_apps SET lease=NULL,lease_until=NULL,next_check=now()+interval '1 minute'
+ WHERE tenant_id=$1 AND label=$2 AND pending_release=$3 AND lease=$4 AND lease_until>clock_timestamp()
+ AND sandbox_id=$5 AND active_release IS DISTINCT FROM $3`, j.Tenant, j.Label, j.Key, j.Lease, j.ID)
+	if err != nil {
+		return err
+	}
+	if n, _ := result.RowsAffected(); n != 1 {
+		return ErrChanged
+	}
+	return nil
 }
 
 func (s *Service) runPushAttempt(ctx context.Context, j *job) error {

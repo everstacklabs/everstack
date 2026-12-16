@@ -199,6 +199,10 @@ func (s *Service) launch(ctx context.Context, j *job, id string) (failure string
 		j.push.reason = reasonFor(err)
 		return "Compute unavailable."
 	}
+	if j.Pending && cfg.Push != nil && !s.pushRetention(ctx, j.Tenant) {
+		j.push.reason = pushPolicyUnavailable
+		return "Could not verify deployment access."
+	}
 	j.push.reason = pushStartFailed
 	run, err := s.currentRun(ctx, *j, selected)
 	if err != nil {

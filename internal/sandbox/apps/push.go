@@ -298,7 +298,11 @@ func (s *Service) openPush(ctx context.Context, src pushSource, commit string) (
 		return github.PushHead{}, ErrPushUnavailable
 	}
 	q.Ref, q.ServingCommit = src.ref(), commit
-	head, err := s.Push.GitHub.OpenPushRepository(ctx, q)
+	// Leave time in the reconciler's deadline to record a failed observation
+	// or spend a retry. A GitHub timeout must not reset the run's budget.
+	read, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	head, err := s.Push.GitHub.OpenPushRepository(read, q)
 	if err != nil {
 		return github.PushHead{}, err
 	}
