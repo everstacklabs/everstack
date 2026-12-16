@@ -1,6 +1,11 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { z } from 'zod'
 import { HostingOverview } from '@/components/hosting/hosting-overview'
+import { ProjectList } from '@/components/hosting/project-list'
+import { useProjectCapabilities } from '@/components/hosting/use-projects'
+import { HostingSkeleton } from '@/components/hosting/hosting-skeleton'
+import { Retry } from '@/components/hosting/detail-parts'
+import { useMyAccess } from '@/hooks/auth/use-my-access'
 import { getApiBaseUrl } from '@/lib/api-url'
 
 export const Route = createFileRoute('/hosting/')({
@@ -11,11 +16,13 @@ export const Route = createFileRoute('/hosting/')({
 function HostingPage() {
   const { page = 1 } = Route.useSearch()
   const navigate = Route.useNavigate()
-  return (
-    <HostingOverview
-      key={getApiBaseUrl()}
-      page={page - 1}
-      onPage={(next) => void navigate({ search: { page: next ? next + 1 : undefined } })}
-    />
-  )
+  const access = useMyAccess()
+  const canRead = access.isSuccess && !access.data.unavailable &&
+    (!access.data.enforced || access.data.permissions.includes('sandboxes.read'))
+  const caps = useProjectCapabilities(canRead)
+  const onPage = (next: number) => void navigate({ search: { page: next ? next + 1 : undefined } })
+  if (access.isPending || (canRead && caps.isPending)) return <div className="hosting-page"><HostingSkeleton /></div>
+  if (canRead && caps.isError) return <div className="hosting-page"><Retry onRetry={caps.refetch}>Couldn’t check project access.</Retry></div>
+  if (canRead && caps.isSuccess && caps.data.enabled) return <ProjectList caps={caps.data} page={page - 1} onPage={onPage} />
+  return <HostingOverview key={getApiBaseUrl()} page={page - 1} onPage={onPage} />
 }

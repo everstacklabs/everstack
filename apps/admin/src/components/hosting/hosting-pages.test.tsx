@@ -15,6 +15,7 @@ const session = vi.hoisted(() => ({ org: 'org', role: 1, base: 'https://gw.examp
 vi.mock('@tanstack/react-router', async (actual) => ({
   ...await actual<typeof import('@tanstack/react-router')>(),
   useLocation: () => session.hash,
+  useRouterState: () => undefined,
   useNavigate: () => vi.fn(),
   Link: ({ to, children, params, search, ...rest }: {
     to: string; children: ReactNode; params?: Record<string, string>; search?: Record<string, string>; 'aria-current'?: 'page'

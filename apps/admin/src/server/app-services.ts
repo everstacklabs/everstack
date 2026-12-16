@@ -2,12 +2,12 @@ import { activeOrgHeaders } from '@/lib/active-org'
 import { getApiBaseUrl } from '@/lib/api-url'
 
 export type DatabaseKind = 'postgres' | 'redis'
-const states = ['provisioning', 'ready', 'suspending', 'suspended', 'retiring', 'retained', 'purging', 'error', 'storage_error'] as const
+export const databaseStates = ['provisioning', 'ready', 'suspending', 'suspended', 'retiring', 'retained', 'purging', 'error', 'storage_error'] as const
 export type AppDatabase = {
   id: string
   name: string
   kind: DatabaseKind
-  status: (typeof states)[number]
+  status: (typeof databaseStates)[number]
   linked_apps: string[]
   purge_after?: string
 }
@@ -35,7 +35,7 @@ const invalid = () => new Error('Couldn’t load database details. Try again.')
 function database(input: unknown): AppDatabase {
   const row = input as Partial<AppDatabase> | null
   if (!row || typeof row.id !== 'string' || typeof row.name !== 'string' ||
-    (row.kind !== 'postgres' && row.kind !== 'redis') || !row.status || !states.includes(row.status) ||
+    (row.kind !== 'postgres' && row.kind !== 'redis') || !row.status || !databaseStates.includes(row.status) ||
     !Array.isArray(row.linked_apps) || row.linked_apps.some((id) => typeof id !== 'string') ||
     (row.purge_after !== undefined && (typeof row.purge_after !== 'string' || isNaN(Date.parse(row.purge_after))))) throw invalid()
   return {

@@ -1,0 +1,98 @@
+import { useLayoutEffect, useRef, useState } from 'react'
+import { queryOptions, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useHostingKey } from '@/components/layout/shell/hosting-scope'
+import { projectCapabilities } from '@/server/hosting-policy'
+import { listProjects, ProjectError, readProduction, unplacedResources } from '@/server/hosting-projects'
+import { listSandboxInstances } from '@/server/sandbox'
+import { machineMark } from './project-model'
+
+const options = { retry: false, gcTime: 0, staleTime: 15_000 } as const
+type Key = ReturnType<typeof useHostingKey>
+
+export function useProjectCapabilities(enabled = true) {
+  const key = useHostingKey()
+  return useQuery({
+    ...options, enabled, queryKey: ['hosting-capabilities', ...key],
+    queryFn: ({ signal }) => projectCapabilities(signal),
+    refetchInterval: 30_000,
+  })
+}
+
+export function useProjects(enabled = true) {
+  const key = useHostingKey()
+  return useQuery({
+    ...options, enabled, queryKey: ['hosting-projects', ...key],
+    queryFn: ({ signal }) => listProjects(signal),
+  })
+}
+
+export function useUnplaced(enabled = true) {
+  const key = useHostingKey()
+  return useQuery({
+    ...options, enabled, queryKey: ['hosting-unplaced', ...key],
+    queryFn: ({ signal }) => unplacedResources(signal),
+  })
+}
+
+// The index can decorate cards from one bounded inventory page. Overview
+// only reuses those marks, never using a machine lookup to infer membership.
+export function useMachineMarks(load = false) {
+  const key = useHostingKey()
+  return useQuery({
+    ...options, enabled: load, queryKey: ['hosting-marks', ...key], gcTime: 30_000,
+    queryFn: async ({ signal }) => {
+      const limit = 100
+      const page = await listSandboxInstances(key[1] ?? '', { limit }, signal)
+      return new Map(page.instances.slice(0, limit).map((machine) => [machine.id, machineMark(machine)]))
+    },
+  }).data
+}
+
+export function productionQuery(key: Key, slug: string) {
+  return queryOptions({
+    ...options, enabled: !!slug, queryKey: ['hosting-production', ...key, slug],
+    queryFn: ({ signal }) => readProduction(slug, signal),
+  })
+}
+
+// Keep confirmations (including job commands) in the open form only. A
+// scope change unmounts the form and cancels the whole sequential operation.
+export function useProjectChange() {
+  const client = useQueryClient()
+  const key = useHostingKey()
+  const active = useRef<AbortController | null>(null)
+  const [error, setError] = useState<ProjectError>()
+  const [busy, setBusy] = useState(false)
+  useLayoutEffect(() => () => active.current?.abort(), [])
+
+  function refresh(slug?: string) {
+    for (const prefix of ['hosting-projects', 'hosting-unplaced', 'hosting-policy']) {
+      void client.invalidateQueries({ queryKey: [prefix, ...key] })
+    }
+    if (slug) void client.invalidateQueries({ queryKey: productionQuery(key, slug).queryKey })
+  }
+
+  async function run(action: (signal: AbortSignal) => Promise<void>) {
+    if (active.current) return
+    const request = new AbortController()
+    active.current = request
+    setBusy(true)
+    setError(undefined)
+    try {
+      await action(request.signal)
+    } catch (failure) {
+      if (request.signal.aborted) return
+      const problem = failure instanceof ProjectError ? failure
+        : new ProjectError('Couldn’t confirm the change. Check the project before trying again.', 'unknown')
+      setError(problem)
+      if (problem.reason === 'denied') {
+        refresh()
+        void client.invalidateQueries({ queryKey: ['hosting-capabilities', ...key] })
+      }
+    } finally {
+      active.current = null
+      if (!request.signal.aborted) setBusy(false)
+    }
+  }
+  return { run, busy, error, clear: () => setError(undefined), refresh }
+}

@@ -20,7 +20,7 @@ const Bug = createLucideIcon('Bug', [
   ['path', { d: 'M9 7.13V6a3 3 0 1 1 6 0v1.13', key: 'head' }],
 ])
 
-export type Picker = 'deployments' | 'variables' | 'jobs' | 'domains' | 'stores'
+export type Picker = 'deployments' | 'variables' | 'jobs' | 'domains' | 'stores' | 'machines'
 type Destination = {
   label: string
   href: string
@@ -40,7 +40,7 @@ export function hostingGroups(products: Product[], info?: HostingInfo) {
     { name: '', links: [
       { label: 'Overview', href: '/hosting', Icon: LayoutGrid },
       { label: 'Deployments', href: sandboxes, Icon: Rocket, picker: 'deployments' },
-      { label: 'Variables', href: sandboxes, Icon: KeyRound, picker: 'variables' },
+      { label: info?.project ? 'App variables' : 'Variables', href: sandboxes, Icon: KeyRound, picker: 'variables' },
     ] },
     { name: 'Run', links: [
       { label: 'Databases', href: sandboxes, search: { view: 'databases' }, Icon: Database,
@@ -48,7 +48,7 @@ export function hostingGroups(products: Product[], info?: HostingInfo) {
       { label: 'Storage', href: '/storage/overview', Icon: FolderOpen },
       { label: 'Functions', href: '/deployments/functions', Icon: Braces },
       { label: 'Jobs', href: sandboxes, Icon: Clock, picker: 'jobs' },
-      { label: 'Sandboxes', href: sandboxes, Icon: Box },
+      { label: 'Sandboxes', href: sandboxes, Icon: Box, picker: info?.project ? 'machines' : undefined },
       { label: 'Sites', href: '/sites', Icon: Globe },
     ] },
     { name: 'Watch', links: [
@@ -70,10 +70,17 @@ export function hostingGroups(products: Product[], info?: HostingInfo) {
       { label: 'Settings', href: '/settings/general', Icon: Settings },
     ] },
   ]
-  return groups.map(({ name, links }) => ({
+  // Keep instance destinations available without implying their data is
+  // filtered to the open project.
+  const visible = groups.map(({ name, links }) => ({
     name,
     links: links.filter(({ href, search, picker }) =>
       allowed.has(href) && (href !== '/sites' || info?.sites) && (!search || info?.databases) &&
-      (!picker || info?.[picker].length)),
+      (!picker || info?.[picker]?.length)),
   })).filter((group) => group.links.length)
+  if (!info?.project) return visible
+  const scoped = (link: Destination) => link.href === '/hosting' || !!link.picker
+  const shortcuts = visible.flatMap(({ links }) => links.filter((link) => !scoped(link)))
+  const local = visible.map(({ name, links }) => ({ name, links: links.filter(scoped) })).filter(({ links }) => links.length)
+  return shortcuts.length ? [...local, { name: 'Instance', links: shortcuts }] : local
 }

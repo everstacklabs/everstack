@@ -9,7 +9,6 @@ import { useDeployCapabilities, useDeployment } from '@/components/deployments/s
 import { isSandboxRunning, sandboxPhase } from '@/components/deployments/sandbox/lifecycle'
 import { SandboxProvider } from '@/components/deployments/sandbox/sandbox-context'
 import { networkRule, sandboxNetworkMode } from '@/components/deployments/sandbox/sandbox-model'
-import { usePublishHosting } from '@/components/layout/shell/hosting-scope'
 import { hostingSection } from '@/components/layout/shell/hosting-targets'
 import { useSandboxInstance } from '@/hooks/deployments/use-sandbox'
 import { replayBlock, replayMask } from '@/lib/replay-privacy'
@@ -22,6 +21,7 @@ import { AppLogs, Load } from './app-output'
 import { DetailHeading, DetailLoading, DetailMessage, DetailTabs, Retry, StateDot } from './detail-parts'
 import { resourceId, type AppSearch } from './hosting-search'
 import { HostingRelease } from './hosting-release'
+import { useDetailProject, usePublishDetail } from './project-navigation'
 import { hostingInfo } from './map-facts'
 import { appSnapshot, buildMap } from './map-model'
 import { useHostingMap } from './use-hosting-map'
@@ -32,7 +32,8 @@ const { Dialog, DialogTitle, DialogContent, DialogDescription, DropdownMenu, Dro
 type Props = { sandboxId: string; releaseId?: string; search?: AppSearch }
 
 export function HostingApp({ sandboxId, releaseId, search = {} }: Props) {
-  const data = useHostingMap(0, { appId: sandboxId })
+  const project = useDetailProject('app', sandboxId)
+  const data = useHostingMap(0, { appId: sandboxId, project })
   const { scope, access } = data
   const valid = resourceId(sandboxId) && (releaseId === undefined || resourceId(releaseId))
   const id = valid && access.sandboxes ? sandboxId : ''
@@ -53,7 +54,7 @@ export function HostingApp({ sandboxId, releaseId, search = {} }: Props) {
   if (node && scope.editApp(id) && capability.data?.variables && (!node.worker || capability.data.workers)) {
     info.variables.unshift({ id, name: node.name })
   }
-  usePublishHosting({
+  usePublishDetail({
     ...info, active,
     crumb: releaseId && release && node ? 'release ' + releaseNumber(release.id) : node?.name,
     parent: releaseId && release && node ? { id, name: node.name } : undefined,
@@ -63,13 +64,13 @@ export function HostingApp({ sandboxId, releaseId, search = {} }: Props) {
       })),
       ...(info.releases?.filter((item) => item.id !== id) ?? []),
     ] : info.releases,
-  })
+  }, project, sandboxId)
   const navigate = useNavigate()
   const [change, setChange] = useState<Change>()
   const done = (next?: string) => {
     setChange(undefined)
-    if (next) void navigate({ to: '/hosting/apps/$sandboxId/releases/$releaseId', params: { sandboxId, releaseId: next } })
-    else void navigate({ to: '/hosting/apps/$sandboxId', params: { sandboxId } })
+    if (next) void navigate({ to: '/hosting/apps/$sandboxId/releases/$releaseId', state: true, params: { sandboxId, releaseId: next } })
+    else void navigate({ to: '/hosting/apps/$sandboxId', state: true, params: { sandboxId } })
   }
   const loading = <DetailLoading kind={releaseId ? 'Release' : 'App'} tab={search.tab} />
   if (scope.query.isPending) return loading
@@ -141,7 +142,7 @@ function AppMenu({ detail }: { detail: AppDetail }) {
         {deploy && capabilities.managedReleases && current && canRedeploy(current) && (
           <DropdownMenuItem onSelect={() => deploy({ fromId: current.id })}>Deploy again</DropdownMenuItem>
         )}
-        <DropdownMenuItem asChild><Link to="/hosting/apps/$sandboxId" params={params} hash="releases">Releases</Link></DropdownMenuItem>
+        <DropdownMenuItem asChild><Link to="/hosting/apps/$sandboxId" state params={params} hash="releases">Releases</Link></DropdownMenuItem>
         <DropdownMenuItem asChild><Link to="/deployments/sandboxes/$sandboxId" params={params}>Open sandbox</Link></DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -166,12 +167,12 @@ function AppTabs({ detail, search }: { detail: AppDetail; search: AppSearch }) {
       <DetailHeading name={node.name} mark={<AppMark app={node} className="size-7" />}
         status={<StateDot label={status} positive={status === 'Live' || status === 'Running'} negative={!!node.attention && status !== 'Live'} />}
         actions={<AppMenu detail={detail} />}>
-        {selected && <Link className="hd-link" to="/hosting/apps/$sandboxId/releases/$releaseId"
+        {selected && <Link className="hd-link" to="/hosting/apps/$sandboxId/releases/$releaseId" state
           params={{ sandboxId: id, releaseId: selected }}>Release {releaseNumber(selected)}{serving && ' stays live'}</Link>}
       </DetailHeading>
       <DetailTabs active={active?.tab ?? 'app'}>
         {tabs.map(({ tab, title }) => (
-          <Link key={title} to="/hosting/apps/$sandboxId" params={{ sandboxId: id }} search={{ tab }}
+          <Link key={title} to="/hosting/apps/$sandboxId" state params={{ sandboxId: id }} search={{ tab }}
             activeOptions={{ exact: true, explicitUndefined: true }}
             aria-current={active?.tab === tab ? 'page' : undefined} data-tab-on={active?.tab === tab ? '' : undefined}>
             {title}
@@ -181,7 +182,7 @@ function AppTabs({ detail, search }: { detail: AppDetail; search: AppSearch }) {
       {!search.tab && latest?.state === 'failed' && latest.id !== selected && (
         <div className="hd-retry mb-4" role="status">
           <span className="flex-1">Release {releaseNumber(latest.id)} failed.</span>
-          <Link className="hosting-control" to="/hosting/apps/$sandboxId/releases/$releaseId"
+          <Link className="hosting-control" to="/hosting/apps/$sandboxId/releases/$releaseId" state
             params={{ sandboxId: id, releaseId: latest.id }}>View failure</Link>
         </div>
       )}

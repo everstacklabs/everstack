@@ -1,13 +1,15 @@
-import { Box, FolderOpen, Globe, TriangleAlert } from 'lucide-react'
+import { Box, Cog, FolderOpen, Globe, TriangleAlert } from 'lucide-react'
 import ubuntu from '@/assets/logos/ubuntu.svg'
 import { DatabaseLogo, databaseStatusText } from '@/components/deployments/sandbox/deployments/database-controls'
 import {
   imageWords, phaseLabel, sandboxPhase, sandboxSpec, sandboxTitle, specWords,
 } from '@/components/deployments/sandbox/sandbox-model'
 import type { AppDatabase } from '@/server/app-services'
+import type { Resource } from '@/server/hosting-projects'
 import type { Site } from '@/server/sites'
 import { cn } from '@/lib/utils'
 import { publicAddress } from '@/lib/hosting-address'
+import { frameworkFor, FrameworkLogo } from './framework-logo'
 import { AppSkeleton } from './hosting-skeleton'
 import type { BucketNode } from './inventory'
 import type { AppNode, AppRead } from './map-model'
@@ -15,6 +17,18 @@ import { ResourceLink } from './resource-link'
 
 const node = 'hosting-card hosting-data'
 const icon = 'size-[26px] shrink-0 text-brand-main-200'
+
+export function ResourceMark({ kind, mark, className }: {
+  kind: Resource['kind']; mark?: { ubuntu: boolean; framework?: string }; className: string
+}) {
+  if (kind === 'postgres' || kind === 'redis') return <DatabaseLogo kind={kind} className={className} />
+  if (kind === 'sandbox') return mark?.ubuntu
+    ? <img alt="" src={ubuntu} className={className} /> : <Box aria-hidden className={className} />
+  const framework = frameworkFor(mark?.framework)
+  if (framework) return <FrameworkLogo framework={framework} className={className} />
+  const Icon = kind === 'worker' ? Cog : Globe
+  return <Icon aria-hidden className={className} />
+}
 
 function Caption({ name, detail, warn }: { name: string; detail: string; warn?: boolean }) {
   return (
@@ -25,15 +39,16 @@ function Caption({ name, detail, warn }: { name: string; detail: string; warn?: 
   )
 }
 
-export function DatabaseCard({ database, apps, connect }: {
+export function DatabaseCard({ database, apps, connect, scoped }: {
   database: AppDatabase
   apps: AppNode[]
   connect?: (id: string, trigger: HTMLButtonElement) => void
+  scoped?: boolean
 }) {
   const { id, name, kind, status, linked_apps } = database
   const count = new Set(linked_apps).size
   const user = count === 1 && apps.find((app) => app.id === linked_apps[0])
-  const usage = !count ? 'unused' : `used by ${user ? user.name : count === 1 ? '1 app' : count + ' apps'}`
+  const usage = !count ? scoped ? 'no links shown' : 'unused' : `used by ${user ? user.name : count === 1 ? '1 app' : count + ' apps'}`
   const engine = kind === 'postgres' ? 'Postgres' : 'Redis'
   const detail = `${engine}, ${status === 'ready' ? usage : databaseStatusText[status]}`
   return (
@@ -70,11 +85,17 @@ export function SandboxCard({ read }: { read: AppRead }) {
   }
   const spec = specWords(sandboxSpec(sandbox))
   const detail = ['Sandbox', phase === 'started' ? '' : phaseLabel(phase), spec].filter(Boolean).join(', ')
+  return <SandboxTile id={sandbox.id} name={name} detail={detail} warn={phase === 'error'}
+    isUbuntu={/^ubuntu(?: |$)/i.test(imageWords(sandbox.image).name)} />
+}
+
+export function SandboxTile({ id, name, detail, warn, isUbuntu }: {
+  id: string; name: string; detail: string; warn?: boolean; isUbuntu?: boolean
+}) {
   return (
-    <ResourceLink resource={resource} className={node}>
-      {/^ubuntu(?: |$)/i.test(imageWords(sandbox.image).name)
-        ? <img alt="" src={ubuntu} className={icon} /> : <Box aria-hidden className={icon} />}
-      <Caption name={name} detail={detail} warn={phase === 'error'} />
+    <ResourceLink resource={{ id, kind: 'sandbox' }} className={node}>
+      {isUbuntu ? <img alt="" src={ubuntu} className={icon} /> : <Box aria-hidden className={icon} />}
+      <Caption name={name} detail={detail} warn={warn} />
     </ResourceLink>
   )
 }

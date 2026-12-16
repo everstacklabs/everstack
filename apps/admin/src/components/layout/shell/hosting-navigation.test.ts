@@ -92,3 +92,19 @@ it('selects the section for the visible tab or release, even with a stale fragme
   expect(hostingSection(undefined, 'releases')).toBe('deployments')
   expect(hostingSection(undefined, undefined, '14')).toBe('deployments')
 })
+
+it('keeps project pickers separate from instance shortcuts, including standalone sandboxes', () => {
+  const project = { id: 'p', slug: 'portal', scope: 'org' }
+  const data = { ...info, project, deployments: [{ id: 'web', name: 'Web' }], machines: [{ id: 'box', name: 'Dev' }],
+    stores: [{ id: 'pg', name: 'Orders' }] }
+  const groups = hostingGroups([...products, settings], data)
+  const instance = groups.find((group) => group.name === 'Instance')
+  expect(instance?.links.map(({ label }) => label)).toEqual(expect.arrayContaining(['Storage', 'Functions', 'Agents', 'Sites']))
+  const links = groups.filter((group) => group !== instance).flatMap(({ links }) => links)
+  expect(links.map(({ label }) => label)).toEqual(['Overview', 'Deployments', 'Databases', 'Sandboxes'])
+  const commands = hostingCommands(data)
+  expect(commands.find((row) => row.label === 'Sandbox')?.target).toEqual({
+    to: '/deployments/sandboxes/$sandboxId', params: { sandboxId: 'box' },
+  })
+  expect(commands.find((row) => row.label === 'App')?.target).toMatchObject({ state: { hostingProject: project } })
+})

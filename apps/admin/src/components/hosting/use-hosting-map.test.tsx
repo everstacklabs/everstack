@@ -26,8 +26,8 @@ vi.mock('@/server/organizations', () => ({ listWorkspaces: context.workspaces })
 const http = vi.fn<(url: string, options: RequestInit) => Promise<Response>>()
 const client = () => new QueryClient({ defaultOptions: { queries: { retry: false } } })
 
-function show(cache = client()) {
-  return renderHook((page: number) => useHostingMap(page), {
+function show(cache = client(), detail?: Parameters<typeof useHostingMap>[1]) {
+  return renderHook((page: number) => useHostingMap(page, detail), {
     initialProps: 0,
     wrapper: ({ children }) => <QueryClientProvider client={cache}>{children}</QueryClientProvider>,
   })
@@ -224,6 +224,33 @@ it('keeps the database catalog and Sites available without any sandboxes', async
   expect(result.current.map.databases).toHaveLength(1)
   expect(result.current.map.sites).toHaveLength(1)
   expect(http.mock.calls.some(([url]) => url.includes('/instances/'))).toBe(false)
+})
+
+it.each(['app', 'database'])('keeps unrelated app probes out of project %s pages', async (kind) => {
+  const metrics = serve({ total: 5 })
+  const project = {
+    name: 'Project', sites: false, databases: false, stores: [], jobs: [], variables: [], domains: [],
+    deployments: [{ id: '2', name: 'Web' }],
+  }
+  const { result } = show(client(), { project, appId: kind === 'app' ? '2' : undefined })
+  await waitFor(() => expect(result.current.refreshing).toBe(false))
+  expect(result.current.loading).toBe(false)
+  expect(metrics.ids).toEqual(kind === 'app' ? [] : ['2'])
+  expect(http.mock.calls.some(([url]) => url.endsWith('/ListSandboxInstances'))).toBe(kind === 'database')
+})
+
+it('only offers databases in the project or already linked to the open app', async () => {
+  serve()
+  const project = {
+    name: 'Project', sites: false, databases: true, stores: [{ id: 'inside', name: 'Orders' }],
+    jobs: [], variables: [], domains: [], deployments: [{ id: '0', name: 'Web' }],
+  }
+  const { result } = show(client(), { project, appId: '0' })
+  await waitFor(() => expect(result.current.refreshing).toBe(false))
+  expect(result.current.access.create).toBe(false)
+  expect(result.current.scope.editDatabase('inside')).toBe(true)
+  expect(result.current.scope.editDatabase('db')).toBe(true)
+  expect(result.current.scope.editDatabase('outside')).toBe(false)
 })
 
 it('shows a Sites shortcut for existing sites, and hides partial DNS counts in the shell', async () => {

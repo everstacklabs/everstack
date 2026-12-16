@@ -38,7 +38,7 @@ function Connection({ sandboxId, db, name, icon, change, inverse = false }: {
       {linked && <StateDot label={ready ? 'Connected' : databaseStatusText[db.status]} positive={ready} />}
       {change && (linked || ready) && (
         <Link className={linked ? 'hd-icon -mx-1.5' : 'hosting-control'}
-          to="/hosting/apps/$sandboxId" params={{ sandboxId }}
+          to="/hosting/apps/$sandboxId" state params={{ sandboxId }}
           search={linked ? { tab: 'variables', disconnect: db.id } : { tab: 'variables', database: db.id }}>
           {linked ? <><Unplug size={15} aria-hidden /><span className="sr-only">Disconnect {name}</span></>
             : <>Connect<span className="sr-only"> {name}</span></>}
@@ -88,7 +88,7 @@ export function Uses({ detail }: { detail: AppDetail }) {
                 existing={node.databases.map((db) => databaseVariable(db.kind))}
                 onLink={({ id }) => {
                   setCreating(false)
-                  void navigate({ to: '/hosting/apps/$sandboxId', params: { sandboxId: node.id },
+                  void navigate({ to: '/hosting/apps/$sandboxId', state: true, params: { sandboxId: node.id },
                     search: { tab: 'variables', database: id } })
                 }} />
             </DialogContent>

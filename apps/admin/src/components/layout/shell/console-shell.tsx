@@ -299,6 +299,31 @@ function WhereYouAre({ nav }: { nav: ConsoleNav }) {
 
 function HostingCrumbs() {
   const info = useHostingInfo()
+  if (info?.projects) return (
+    <div className="hosting-crumbs">
+      <Slash />
+      <span className="px-[5px] font-medium text-brand-main-50">Hosting</span>
+    </div>
+  )
+  if (info?.project) return (
+    <div className="hosting-crumbs hosting-project-crumbs" {...replayMask}>
+      <Slash />
+      <Link to="/hosting" className="px-[5px] text-brand-main-300">Hosting</Link>
+      <Slash />
+      {info.switcher}
+      <Slash />
+      <span className="shrink-0 px-[5px] font-medium text-brand-main-50">Production</span>
+      {info.crumb && (
+        <>
+          <Slash className="max-[860px]:hidden" />
+          <span className="truncate px-[5px] font-medium text-brand-main-50 max-[860px]:hidden">
+            {info.parent && <Link to="/hosting/apps/$sandboxId" state params={{ sandboxId: info.parent.id }}>{info.parent.name} </Link>}
+            {info.crumb}
+          </span>
+        </>
+      )}
+    </div>
+  )
   return (
     <div className="hosting-crumbs">
       <Slash className="max-[860px]:hidden" />

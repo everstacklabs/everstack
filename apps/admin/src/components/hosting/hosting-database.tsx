@@ -4,7 +4,6 @@ import { SkelBlock } from '@everstack/ui/rows'
 import { Check, Copy, RefreshCw } from 'lucide-react'
 import { DatabaseLogo, databaseStatusText } from '@/components/deployments/sandbox/deployments/database-controls'
 import { DatabaseItem } from '@/components/deployments/sandbox/deployments/database-services'
-import { usePublishHosting } from '@/components/layout/shell/hosting-scope'
 import { replayBlock, replayMask } from '@/lib/replay-privacy'
 import { probeDatabase, type AppDatabase, type DatabaseCatalog } from '@/server/app-services'
 import type { Overview } from './app-detail'
@@ -14,6 +13,7 @@ import { DetailHeading, DetailLoading, DetailMessage, DetailTabs, Retry, Setting
 import { InventoryPages } from './hosting-header'
 import { PAGE_SIZE } from './inventory'
 import { resourceId } from './hosting-search'
+import { useDetailProject, usePublishDetail } from './project-navigation'
 import { hostingInfo } from './map-facts'
 import { useHostingMap } from './use-hosting-map'
 import './hosting-database.css'
@@ -111,7 +111,7 @@ function Settings({ db, catalog, data, connect }: {
             </div>
           )}
           renderLink={(id) => resourceId(id) && (
-            <Link key={id} className="hd-link" to="/hosting/apps/$sandboxId" params={{ sandboxId: id }}>
+            <Link key={id} className="hd-link" to="/hosting/apps/$sandboxId" state params={{ sandboxId: id }}>
               {data.map.apps.find((app) => app.id === id)?.name || id}
             </Link>
           )} />
@@ -122,11 +122,12 @@ function Settings({ db, catalog, data, connect }: {
 
 export function HostingDatabase({ databaseId, tab }: { databaseId: string; tab?: 'settings' }) {
   const [appPage, setAppPage] = useState(0)
-  const data = useHostingMap(appPage, {})
+  const project = useDetailProject('database', databaseId)
+  const data = useHostingMap(appPage, { project })
   const { scope, access, catalog } = data
   const db = catalog?.services.find((item) => item.id === databaseId)
   const [refresh, setRefresh] = useState(0)
-  usePublishHosting({ ...hostingInfo(data), active: 'stores', crumb: db?.name, sites: data.showSites })
+  usePublishDetail({ ...hostingInfo(data), active: 'stores', crumb: db?.name, sites: data.showSites }, project)
   if (scope.query.isPending || data.databasesPending) return <DetailLoading kind="Database" tab={tab} />
   if (data.accessError) return <DetailMessage title="Couldn’t check your access" retry={data.retryAccess} />
   if (!access.sandboxes) return <DetailMessage title="You don’t have access to this database" />
@@ -152,7 +153,7 @@ export function HostingDatabase({ databaseId, tab }: { databaseId: string; tab?:
       </DetailHeading>
       <DetailTabs active={tab ?? 'data'}>
         {([undefined, 'settings'] as const).map((key) => (
-          <Link key={key ?? 'data'} to="/hosting/databases/$databaseId" params={{ databaseId }} search={{ tab: key }}
+          <Link key={key ?? 'data'} to="/hosting/databases/$databaseId" state params={{ databaseId }} search={{ tab: key }}
             activeOptions={{ exact: true, explicitUndefined: true }} aria-current={tab === key ? 'page' : undefined}
             data-tab-on={tab === key ? '' : undefined}>
             {key ? 'Settings' : 'Data'}
@@ -166,7 +167,7 @@ export function HostingDatabase({ databaseId, tab }: { databaseId: string; tab?:
             <div className="hd-empty hd-box min-h-60">
               {ready ? 'You need connection access to view data.' :
                 db.purge_after ? 'This database is awaiting deletion.' : 'Data is available when the database is ready.'}
-              {db.purge_after && <Link className="hd-link" to="/hosting/databases/$databaseId"
+              {db.purge_after && <Link className="hd-link" to="/hosting/databases/$databaseId" state
                 params={{ databaseId }} search={{ tab: 'settings' }}>View retention details</Link>}
             </div>
           )}

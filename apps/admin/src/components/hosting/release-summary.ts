@@ -1,7 +1,14 @@
 import {
   canRedeploy, commitTitle, isCurrent, kindLabel, refWords, releaseKind, repoName,
 } from '@/components/deployments/sandbox/deployments/release-model'
+import { timeAgo } from '@/components/deployments/sandbox/sandbox-model'
 import type { AppStatus } from '@/server/sandbox-app'
+
+export function releaseAge(created?: string) {
+  const words = timeAgo(created)
+  if (words === '1 day ago') return 'Yesterday'
+  return words.replace(/ hours? /, 'h ').replace(/ minutes? /, 'm ')
+}
 
 const providerKey = /\b(?:sk-[\w-]{6,}|gh[pousr]_[a-zA-Z0-9]{20,}|github_pat_\w{20,}|AKIA[A-Z0-9]{16})/g
 const jwt = /\beyJ[\w-]+\.[\w-]+\.[\w-]+/g
