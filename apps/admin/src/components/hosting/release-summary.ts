@@ -9,7 +9,8 @@ export function excerpt(value: unknown) {
   if (typeof value !== 'string') return
   const text = value.split(/[\r\n]/, 1)[0].trim()
   if (!text || /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(text)) return
-  if (/:\/\/|=|^\$ |\b(bearer|authorization|cookie|password|token|secret|api[-_ ]?key)\b|BEGIN .*KEY/i.test(text)) return
+  if (/:\/\/|=|^\$ |BEGIN .*KEY|["'][\w.-]+["']\s*:|\b[A-Z]+(?:_[A-Z0-9]+)+\s*:/.test(text)) return
+  if (/(?:^|[^a-z0-9])(?:basic|bearer|authorization|cookie|password|token|secret|api[-_ ]?key)(?:$|[^a-z0-9])/i.test(text)) return
   if (/(?:sk-|gh[pousr]_|github_pat_|AKIA|eyJ)[\w.-]{6,}|[\w+/-]{32,}/.test(text)) return
   return text.slice(0, 160)
 }
