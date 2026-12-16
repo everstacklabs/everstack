@@ -1,6 +1,7 @@
 package ssh
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"testing"
@@ -24,7 +25,21 @@ func productionSigner(t *testing.T) ssh.Signer {
 	return signer
 }
 
-func TestProductionSSH(t *testing.T) {
+type productionShellBackend struct {
+	sandbox.Backend
+	shells chan *fakeShell
+}
+
+func (*productionShellBackend) Name() string                                      { return "local" }
+func (*productionShellBackend) List(context.Context) ([]*sandbox.Instance, error) { return nil, nil }
+func (b *productionShellBackend) Shell(context.Context, string, []string) (*sandbox.ShellSession, error) {
+	sh := newFakeShell()
+	b.shells <- sh
+	return &sandbox.ShellSession{Conn: sh}, nil
+}
+
+func productionSSHFixture(t *testing.T, interval time.Duration) (*Proxy, *projects.Store, func(string) (string, ssh.Signer), <-chan *fakeShell) {
+	t.Helper()
 	t.Setenv("EVS_ACCESS_ENTRY_MODE", "enforce")
 	db := migratedpg.New(t, "ssh_production")
 	policy := pgscratch.New(t, "ssh_platform")
@@ -47,7 +62,9 @@ INSERT INTO sandbox_app_releases(id,app_label,spec,state) SELECT 'active',label,
 INSERT INTO sandbox_app_targets(sandbox_id,release_id,incarnation,run_id,position,wanted)
  SELECT id,'active',workspace_incarnation,workspace_run_id,row_number() OVER(ORDER BY id)-1,true FROM sandbox_instances WHERE id<>'dev';`)
 	keys := NewKeyStore(db)
-	mgr := &sandbox.SandboxManager{}
+	backend := &productionShellBackend{shells: make(chan *fakeShell, 8)}
+	mgr := sandbox.NewManager(backend, sandbox.DefaultGlobalSandboxConfig())
+	t.Cleanup(func() { mgr.SeedSessionsForTest(nil); _ = mgr.DestroyAll(context.Background()) })
 	mgr.SetDBForTest(db)
 	store := &projects.Store{DB: db}
 	mgr.SetProductionPolicy(store)
@@ -57,7 +74,7 @@ INSERT INTO sandbox_app_targets(sandbox_id,release_id,incarnation,run_id,positio
 		instances[id].InstanceID = "instance"
 	}
 	mgr.SeedLiveInstancesForTest(instances)
-	p := NewProxy(ProxyConfig{ListenAddr: "127.0.0.1:0", HostKeySigner: productionSigner(t), SandboxManager: mgr, KeyStore: keys, AuthorizationDB: policy})
+	p := NewProxy(ProxyConfig{ProductionRecheckInterval: interval, ListenAddr: "127.0.0.1:0", HostKeySigner: productionSigner(t), SandboxManager: mgr, KeyStore: keys, AuthorizationDB: policy})
 	require.NoError(t, p.Start())
 	t.Cleanup(p.Stop)
 	credential := func(role string) (string, ssh.Signer) {
@@ -77,6 +94,12 @@ INSERT INTO sandbox_app_targets(sandbox_id,release_id,incarnation,run_id,positio
 		}
 		return user, signer
 	}
+	return p, store, credential, backend.shells
+}
+
+func TestProductionSSH(t *testing.T) {
+	p, store, credential, _ := productionSSHFixture(t, 0)
+	db, mgr, keys := store.DB, p.config.SandboxManager, p.config.KeyStore
 	_, member := credential("member")
 	client, err := ssh.Dial("tcp", p.listener.Addr().String(), &ssh.ClientConfig{User: "name-peer", Auth: []ssh.AuthMethod{ssh.PublicKeys(member)}, HostKeyCallback: ssh.FixedHostKey(p.config.HostKeySigner.PublicKey()), Timeout: 5 * time.Second})
 	require.NoError(t, err)
@@ -117,4 +140,54 @@ INSERT INTO sandbox_app_targets(sandbox_id,release_id,incarnation,run_id,positio
 	mgr.SetProductionPolicy(nil)
 	_, err = p.publicKeyCallback(fakeConnMeta{user: "main"}, member.PublicKey())
 	require.NoError(t, err)
+}
+
+func TestOpenProductionSSH(t *testing.T) {
+	p, store, credential, shells := productionSSHFixture(t, 40*time.Millisecond)
+	dial := func(auth ssh.AuthMethod) *ssh.Client {
+		t.Helper()
+		client, err := ssh.Dial("tcp", p.listener.Addr().String(), &ssh.ClientConfig{User: "name-peer", Auth: []ssh.AuthMethod{auth}, HostKeyCallback: ssh.FixedHostKey(p.config.HostKeySigner.PublicKey()), Timeout: 5 * time.Second})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = client.Close() })
+		return client
+	}
+	shell := func(client *ssh.Client) *fakeShell {
+		t.Helper()
+		session, err := client.NewSession()
+		require.NoError(t, err)
+		input, err := session.StdinPipe()
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = input.Close() })
+		require.NoError(t, session.Shell())
+		return <-shells
+	}
+	uid, member := credential("member")
+	_, owner := credential("owner")
+	client := dial(ssh.PublicKeys(member))
+	_, _, err := client.OpenChannel("direct-tcpip", nil)
+	require.Error(t, err)
+	first, second := shell(client), shell(client)
+	allowed := shell(dial(ssh.PublicKeys(owner)))
+	scope := SandboxSSHTokenScope{TenantID: "instance", InstanceID: "instance", SandboxID: "peer"}
+	_, token, err := p.config.KeyStore.CreateSandboxSSHToken(t.Context(), scope, uid, 5)
+	require.NoError(t, err)
+	idle := dial(ssh.KeyboardInteractive(func(string, string, []string, []bool) ([]string, error) { return []string{token}, nil }))
+	done := make(chan struct{})
+	go func() { _ = idle.Wait(); close(done) }()
+	require.False(t, first.closed.Load())
+	require.False(t, second.closed.Load())
+	require.False(t, allowed.closed.Load())
+	project, err := store.Create(t.Context(), "instance", "user", "protected", "Protected")
+	require.NoError(t, err)
+	_, err = store.Place(t.Context(), "instance", project.ID, project.ProductionID, projects.Placement{Revision: 1, Name: "Web", Slug: "web", SandboxID: "main"})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return first.closed.Load() && second.closed.Load() }, 2*time.Second, 10*time.Millisecond, "both open SSH channels must end")
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("idle token connection remained open")
+	}
+	require.False(t, allowed.closed.Load())
+	pgscratch.MustExec(t, store.DB, `ALTER TABLE hosting_placements RENAME TO unavailable_placements`)
+	require.Eventually(t, allowed.closed.Load, 2*time.Second, 10*time.Millisecond)
 }

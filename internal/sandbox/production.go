@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
 )
 
 // External actors that reach the manager without the Agents ownership
@@ -53,4 +54,22 @@ func (m *SandboxManager) CheckMachineWrite(ctx context.Context, tenant, id, sess
 		return ErrProductionUnavailable
 	}
 	return err
+}
+
+const ProductionRecheckInterval = 20 * time.Second
+
+// ConnectionReview belongs to one already authenticated connection. Never
+// use the transient failure allowance for initial admission or a new channel.
+type ConnectionReview struct{ failures int }
+
+func (r *ConnectionReview) Keep(err, unavailable error) bool {
+	if err == nil {
+		r.failures = 0
+		return true
+	}
+	if !errors.Is(err, unavailable) {
+		return false
+	}
+	r.failures++
+	return r.failures < 3
 }
