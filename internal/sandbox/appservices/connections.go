@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
+	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox/dbinspect"
 	"github.com/everstacklabs/everstack/internal/sandbox/dbwire"
@@ -122,7 +123,7 @@ func (m *Manager) clientDial(ctx context.Context, tenant, id, expected string) (
 	return r, conn, nil
 }
 
-func (m *Manager) Inspect(ctx context.Context, tenant, id string, req dbinspect.Request) (dbinspect.Result, error) {
+func (m *Manager) Inspect(ctx context.Context, tenant, id string, req dbinspect.Request, policy *projects.Store) (dbinspect.Result, error) {
 	if !m.Can(ctx, tenant, Connect) {
 		return dbinspect.Result{}, ErrForbidden
 	}
@@ -133,6 +134,12 @@ func (m *Manager) Inspect(ctx context.Context, tenant, id string, req dbinspect.
 	defer release()
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	if err := policy.CheckDatabase(ctx, tenant, id); err != nil {
+		if errors.Is(err, projects.ErrForbidden) {
+			return dbinspect.Result{}, ErrForbidden
+		}
+		return dbinspect.Result{}, ErrUnavailable
+	}
 	r, conn, err := m.clientDial(ctx, tenant, id, "")
 	if err != nil {
 		return dbinspect.Result{}, err

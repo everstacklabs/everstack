@@ -14,6 +14,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
+	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox/appservices"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -136,7 +137,9 @@ func TestHostingDatabaseTunnel(t *testing.T) {
 	dial(login("viewer"), 403)
 	dial(login("owner"), 101).CloseNow()
 	dial(login("admin"), 101).CloseNow()
-	h.call(t, t.Context(), "POST", path+"/inspect", `{"action":"keys"}`, 200, "Authorization", member)
+	h.call(t, t.Context(), "POST", path+"/inspect", `{"action":"keys"}`, 403, "Authorization", member)
+	h.call(t, t.Context(), "POST", path+"/probe", "", 403, "Authorization", member)
+	h.call(t, t.Context(), "POST", path+"/inspect", `{"action":"keys"}`, 200, "Authorization", login("owner"))
 	// A tunnel established before placement must lose access on refresh.
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -156,4 +159,59 @@ func TestHostingDatabaseTunnel(t *testing.T) {
 	dial(member, 503)
 	admission.projects = nil
 	dial(member, 101).CloseNow()
+}
+
+type inspectDriver struct {
+	tunnelDriver
+	dials atomic.Int32
+}
+
+func (d *inspectDriver) Dial(ctx context.Context, resource appservices.Resource) (net.Conn, error) {
+	d.dials.Add(1)
+	return d.tunnelDriver.Dial(ctx, resource)
+}
+
+func TestProductionDatabaseInspection(t *testing.T) {
+	h := hostingFixture(t)
+	driver := &inspectDriver{}
+	h.apps.Databases.Driver = driver
+	owner, member := hostingCallers[0].context(t.Context(), "one"), hostingCallers[2].context(t.Context(), "one")
+	info, err := h.apps.Databases.Create(owner, "one", "cache", "redis")
+	require.NoError(t, err)
+	_, err = h.store.DB.Exec("UPDATE sandbox_app_services SET status='ready',volume_uid='mock' WHERE tenant_id='one' AND id=$1", info.ID)
+	require.NoError(t, err)
+	const root = "/v1/sandbox/app-services"
+	check := func(t *testing.T, ctx context.Context, want int, headers ...string) {
+		t.Helper()
+		before := driver.dials.Load()
+		h.call(t, ctx, "POST", root+"/"+info.ID+"/inspect", `{"action":"keys"}`, want, headers...)
+		h.call(t, ctx, "POST", root+"/"+info.ID+"/probe", "", want, headers...)
+		if want == 200 {
+			before += 2
+		}
+		require.Equal(t, before, driver.dials.Load())
+	}
+	check(t, member, 200)
+	p := h.create(t, "one")
+	_, err = h.store.Place(owner, "one", p.ID, p.ProductionID, projects.Placement{Revision: 1, Name: "Cache", Slug: "cache", ServiceID: info.ID})
+	require.NoError(t, err)
+	for _, actor := range hostingCallers {
+		t.Run(actor.name, func(t *testing.T) {
+			check(t, actor.context(t.Context(), "one"), wantAccess(actor.production, 200))
+		})
+	}
+	check(t, sandbox.WithAgentSandbox(owner), 403)
+	check(t, owner, 403, "Cookie", "evs_session=test", "Sec-Fetch-Site", "cross-site", "Origin", "https://other.test")
+	h.call(t, member, "GET", root, "", 200)
+	var foreign string
+	require.NoError(t, h.store.DB.Get(&foreign, `SELECT id FROM sandbox_app_services WHERE tenant_id='two'`))
+	absent := func(id string) string {
+		return h.call(t, member, "POST", root+"/"+id+"/inspect", `{"action":"keys"}`, 404)
+	}
+	require.Equal(t, absent(uuid.NewString()), absent(foreign))
+	_, err = h.store.DB.Exec("ALTER TABLE hosting_placements RENAME TO unavailable_placements")
+	require.NoError(t, err)
+	check(t, owner, 503)
+	h.apps.Projects = nil
+	check(t, member, 200)
 }
