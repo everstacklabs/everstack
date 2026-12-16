@@ -50,8 +50,7 @@ func newMachinesCmd() *cobra.Command {
 
 func newCreateCmd() *cobra.Command {
 	var (
-		wait              bool
-		waitTimeout       time.Duration
+		startup           startupOptions
 		requestID         string
 		machineClass      string
 		sessionID         string
@@ -74,7 +73,7 @@ func newCreateCmd() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "create",
-		Short: "Create a sandbox instance",
+		Short: "Create a sandbox and open its shell in an interactive terminal",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			payload := map[string]interface{}{}
 			if requestID != "" {
@@ -131,16 +130,20 @@ func newCreateCmd() *cobra.Command {
 			if gitInstallationID > 0 {
 				payload["git_installation_id"] = gitInstallationID
 			}
+			opts := startup
 			if cmd.Flags().Changed("ssh-enabled") {
 				payload["ssh_enabled"] = sshEnabled
+				opts.noSSH = opts.noSSH || !sshEnabled
 			}
 
-			return createAndWait(cmd, payload, wait, waitTimeout)
+			return createAndWait(cmd, payload, opts)
 		},
 	}
 
-	cmd.Flags().BoolVar(&wait, "wait", false, "wait for startup (automatic in interactive terminals, --wait=false to detach)")
-	cmd.Flags().DurationVar(&waitTimeout, "wait-timeout", defaultWaitTimeout, "maximum time to wait for startup")
+	cmd.Flags().BoolVar(&startup.wait, "wait", false, "wait for startup (automatic in interactive terminals, --wait=false to detach)")
+	cmd.Flags().DurationVar(&startup.timeout, "wait-timeout", defaultWaitTimeout, "maximum time to wait for startup")
+	cmd.Flags().BoolVar(&startup.noSSH, "no-ssh", false, "wait for startup without opening a shell")
+	cmd.Flags().StringVar(&startup.identityFile, "identity-file", "", "SSH private key for the automatic shell")
 	cmd.Flags().StringVar(&requestID, "request-id", "", "UUID to retry a create on a reconciled gateway")
 	cmd.Flags().StringVar(&machineClass, "machine-class", "", "machine class from sandbox machines")
 	cmd.Flags().StringVar(&sessionID, "session-id", "", "session ID (auto-generated when omitted)")
@@ -158,7 +161,7 @@ func newCreateCmd() *cobra.Command {
 	cmd.Flags().StringVar(&gitRepoURL, "git-repo-url", "", "Git repository URL")
 	cmd.Flags().StringVar(&gitBranch, "git-branch", "", "Git branch to clone")
 	cmd.Flags().Int64Var(&gitInstallationID, "git-installation-id", 0, "GitHub App installation ID")
-	cmd.Flags().BoolVar(&sshEnabled, "ssh-enabled", false, "request SSH for sandbox (scaffold for phase 4)")
+	cmd.Flags().BoolVar(&sshEnabled, "ssh-enabled", false, "request server-side SSH access for the sandbox")
 	return cmd
 }
 
@@ -1032,7 +1035,8 @@ Use --identity-file to specify a key explicitly.`,
 
 				fmt.Fprintf(cmd.ErrOrStderr(), "  %sauth:%s  %s (%s)\n\n", ansiDim, ansiReset, auth.Fingerprint, auth.Algorithm)
 
-				return runWebSocketShell(cmd.Context(), client.baseURL, args[0], info, auth)
+				printConnectionBanner(cmd.ErrOrStderr(), *info)
+				return runWebSocketShell(cmd, client.baseURL, args[0], info.SessionID, auth)
 			}
 
 			// --direct-ssh: use SSH proxy (legacy path)

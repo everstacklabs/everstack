@@ -14,6 +14,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/cli/output"
 	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 )
 
 const defaultWaitTimeout = 2 * time.Minute
@@ -44,8 +45,15 @@ func newWaitCmd() *cobra.Command {
 	return cmd
 }
 
-func createAndWait(cmd *cobra.Command, payload map[string]any, wait bool, timeout time.Duration) error {
-	if timeout <= 0 {
+type startupOptions struct {
+	wait         bool
+	timeout      time.Duration
+	noSSH        bool
+	identityFile string
+}
+
+func createAndWait(cmd *cobra.Command, payload map[string]any, opts startupOptions) error {
+	if opts.timeout <= 0 {
 		return fmt.Errorf("--wait-timeout must be positive")
 	}
 	printer, err := cmdutil.Printer(cmd)
@@ -54,7 +62,7 @@ func createAndWait(cmd *cobra.Command, payload map[string]any, wait bool, timeou
 	}
 	interactive := cmdutil.Interactive(cmd)
 	if !cmd.Flags().Changed("wait") {
-		wait = interactive
+		opts.wait = interactive
 	}
 	started := time.Now()
 	c := newClient(cmd)
@@ -71,20 +79,20 @@ func createAndWait(cmd *cobra.Command, payload map[string]any, wait bool, timeou
 			fmt.Fprintf(out, "Name: %q\n", name)
 		}
 		fmt.Fprintf(out, "Session ID: %s\n", stringField(resp, "session_id", "sessionId"))
-		if !interactive || (!wait && !running(status)) {
+		if !interactive || (!opts.wait && !running(status)) {
 			fmt.Fprintf(out, "Status: %s\n", stringField(resp, "status"))
 		}
 		fmt.Fprintf(out, "Backend: %s\n", stringField(resp, "backend"))
 	}
-	if wait && !running(status) {
-		if id == "" {
-			return errors.New("create returned no sandbox ID to check")
-		}
+	if opts.wait && id == "" {
+		return errors.New("create returned no sandbox ID to check")
+	}
+	if opts.wait && !running(status) {
 		if terminal(status) {
 			suggestSandbox(cmd, id, status)
 			return fmt.Errorf("sandbox %s ended startup in state %s", id, status)
 		}
-		if err := waitForSandbox(cmd, c, id, timeout, true); err != nil {
+		if err := waitForSandbox(cmd, c, id, opts.timeout, true); err != nil {
 			return err
 		}
 		status = "running"
@@ -101,6 +109,21 @@ func createAndWait(cmd *cobra.Command, payload map[string]any, wait bool, timeou
 	}
 	if interactive && running(status) {
 		fmt.Fprintf(cmd.OutOrStdout(), "✓ Sandbox is running (%.1fs)\n", time.Since(started).Seconds())
+		// Never consume a pipe or attach after an explicit detach, even
+		// when the create response was already running.
+		stdin, ok := cmd.InOrStdin().(*os.File)
+		if opts.wait && !opts.noSSH && ok && term.IsTerminal(int(stdin.Fd())) {
+			fmt.Fprintln(cmd.ErrOrStderr(), "Opening shell…")
+			auth, err := signShellAuth(id, opts.identityFile)
+			if err == nil {
+				err = runWebSocketShell(cmd, c.baseURL, id, stringField(resp, "session_id", "sessionId"), auth)
+			}
+			if err != nil {
+				cmdutil.Next(cmd, "sandbox", "ssh", id)
+				return fmt.Errorf("sandbox %s was created, but the shell failed: %w", id, err)
+			}
+			return nil
+		}
 	}
 	suggestSandbox(cmd, id, status)
 	return nil

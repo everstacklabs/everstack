@@ -4,21 +4,30 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
+	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/coder/websocket"
 	"github.com/creack/pty"
 	"github.com/everstacklabs/everstack/cmd/sandbox"
 	"github.com/everstacklabs/everstack/internal/cli/cmdutil"
 	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1/agentsconnect"
 	"github.com/spf13/cobra"
+	"golang.org/x/crypto/ssh"
 )
 
 type startupHandler struct {
@@ -28,6 +37,7 @@ type startupHandler struct {
 	initial       string
 	states        []string
 	cancel        context.CancelFunc
+	shell         http.HandlerFunc
 }
 
 func (h *startupHandler) CreateSandbox(_ context.Context, req *connect.Request[agentspb.CreateSandboxRequest]) (*connect.Response[agentspb.CreateSandboxResponse], error) {
@@ -71,13 +81,19 @@ func startupCommand(t *testing.T, h *startupHandler, args ...string) *cobra.Comm
 	h.t = t
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("EVS_API_KEY", "test-key")
+	t.Setenv("SSH_AUTH_SOCK", "")
 	t.Setenv("EVS_TENANT_ID", "tenant-1")
 	t.Setenv("EVS_OUTPUT", "")
 	t.Setenv("CI", "")
 	t.Setenv("TERM", "xterm")
 	t.Setenv("EVS_NO_PROGRESS", "")
-	_, handler := agentsconnect.NewAgentsServiceHandler(h)
-	server := httptest.NewServer(handler)
+	path, handler := agentsconnect.NewAgentsServiceHandler(h)
+	mux := http.NewServeMux()
+	mux.Handle(path, handler)
+	if h.shell != nil {
+		mux.HandleFunc("/v1/sandbox/session-1/shell", h.shell)
+	}
+	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
 	t.Setenv("EVS_API_URL", server.URL)
 	root := &cobra.Command{Use: "evs", SilenceUsage: true, SilenceErrors: true}
@@ -89,7 +105,7 @@ func startupCommand(t *testing.T, h *startupHandler, args ...string) *cobra.Comm
 
 func TestCreateInTerminalFollowsPublicState(t *testing.T) {
 	h := &startupHandler{initial: "pending", states: []string{"starting", "started"}}
-	cmd := startupCommand(t, h, "create", "--name", "fair-hawk", "--no-color")
+	cmd := startupCommand(t, h, "create", "--name", "fair-hawk", "--no-color", "--no-ssh")
 	out, err := terminalOutput(t, cmd)
 	if err != nil || h.creates.Load() != 1 || h.gets.Load() != 2 {
 		t.Fatalf("unexpected requests or error %v: %q", err, out)
@@ -112,6 +128,9 @@ func terminalOutput(t *testing.T, cmd *cobra.Command) (string, error) {
 	}
 	defer master.Close()
 	defer slave.Close()
+	if cmd.InOrStdin() == os.Stdin {
+		cmd.SetIn(slave)
+	}
 	cmd.SetOut(slave)
 	cmd.SetErr(slave)
 	err = cmd.Execute()
@@ -198,5 +217,126 @@ func TestInterruptStopsOnlyTheWait(t *testing.T) {
 	var exit *cmdutil.ExitCodeError
 	if !errors.As(err, &exit) || exit.Code != 130 || h.creates.Load() != 1 || h.gets.Load() != 1 || !strings.Contains(out, "Next: evs sandbox wait sbx_123") || strings.Contains(out, "sandbox ssh") {
 		t.Fatalf("unexpected interrupt %v: %q", err, out)
+	}
+}
+
+func TestCreateAutomaticallyOpensShell(t *testing.T) {
+	for _, tc := range []struct {
+		name                           string
+		immediate, explicitKey, reject bool
+	}{
+		{name: "wait for startup"},
+		{name: "already running", immediate: true, explicitKey: true},
+		{name: "rejected key", immediate: true, reject: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			public, private, err := ed25519.GenerateKey(rand.Reader)
+			if err != nil {
+				t.Fatal(err)
+			}
+			key, err := ssh.NewPublicKey(public)
+			if err != nil {
+				t.Fatal(err)
+			}
+			block, err := ssh.MarshalPrivateKey(private, "test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var attempts atomic.Int32
+			h := &startupHandler{initial: "pending", states: []string{"started"}}
+			if tc.immediate {
+				h.initial = "running"
+				h.states = nil
+			}
+			h.shell = func(w http.ResponseWriter, r *http.Request) {
+				attempts.Add(1)
+				q := r.URL.Query()
+				raw, err := base64.StdEncoding.DecodeString(q.Get("sig"))
+				var signature ssh.Signature
+				if err != nil || ssh.Unmarshal(raw, &signature) != nil || key.Verify([]byte(q.Get("ts")+":sbx_123"), &signature) != nil || q.Get("fp") != ssh.FingerprintSHA256(key) {
+					t.Error("shell signature did not match the created sandbox ID and key")
+					w.WriteHeader(http.StatusForbidden)
+					return
+				}
+				if h.gets.Load() != int32(len(h.states)) {
+					t.Error("attached before readiness")
+				}
+				if tc.reject {
+					w.WriteHeader(http.StatusForbidden)
+					return
+				}
+				conn, err := websocket.Accept(w, r, nil)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				defer conn.CloseNow()
+				if err := conn.Write(r.Context(), websocket.MessageBinary, []byte("shell-connected\n")); err != nil {
+					t.Error(err)
+				}
+				conn.Close(websocket.StatusNormalClosure, "")
+			}
+			args := []string{"create", "--name", "fair-hawk"}
+			keyPath := filepath.Join(t.TempDir(), "identity")
+			if tc.explicitKey {
+				args = append(args, "--identity-file", keyPath)
+			}
+			cmd := startupCommand(t, h, args...)
+			if !tc.explicitKey {
+				keyPath = filepath.Join(os.Getenv("HOME"), ".ssh", "id_ed25519")
+			}
+			if err := os.MkdirAll(filepath.Dir(keyPath), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(keyPath, pem.EncodeToMemory(block), 0600); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			cmd.SetContext(ctx)
+			out, err := terminalOutput(t, cmd)
+			if attempts.Load() != 1 || h.creates.Load() != 1 || ctx.Err() != nil {
+				t.Fatalf("creates=%d connections=%d err=%v output=%q", h.creates.Load(), attempts.Load(), err, out)
+			}
+			if tc.reject {
+				if err == nil || !strings.Contains(err.Error(), "authentication rejected") || !strings.Contains(out, "Next: evs sandbox ssh sbx_123") || strings.Contains(err.Error(), "sig=") {
+					t.Fatalf("unexpected rejection: %v, %q", err, out)
+				}
+				return
+			}
+			if err != nil || !strings.Contains(out, "shell-connected") || strings.Contains(out, "Next:") {
+				t.Fatalf("automatic attach: %v, %q", err, out)
+			}
+		})
+	}
+}
+
+func TestCreateSkipsAutomaticShell(t *testing.T) {
+	for _, mode := range []string{"--wait=false", "--no-ssh", "--ssh-enabled=false", "pipe", "--json", "--output=yaml", "ci"} {
+		t.Run(mode, func(t *testing.T) {
+			args := []string{"create", "--name", "fair-hawk"}
+			if strings.HasPrefix(mode, "--") {
+				args = append(args, mode)
+			}
+			cmd := startupCommand(t, &startupHandler{initial: "running"}, args...)
+			if mode == "pipe" {
+				cmd.SetIn(strings.NewReader("piped input"))
+			}
+			if mode == "ci" {
+				t.Setenv("CI", "true")
+			}
+			out, err := terminalOutput(t, cmd)
+			if err != nil || strings.Contains(out, "Opening shell") {
+				t.Fatalf("unexpected shell: %v, %q", err, out)
+			}
+		})
+	}
+}
+
+func TestCreateWithoutSSHKeyKeepsSandbox(t *testing.T) {
+	h := &startupHandler{initial: "running"}
+	out, err := terminalOutput(t, startupCommand(t, h, "create", "--name", "fair-hawk"))
+	if err == nil || !strings.Contains(err.Error(), "no SSH key found") || h.creates.Load() != 1 || !strings.Contains(out, "Next: evs sandbox ssh sbx_123") {
+		t.Fatalf("missing key: %v, %q", err, out)
 	}
 }

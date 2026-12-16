@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/spf13/cobra"
 	"golang.org/x/term"
 )
 
@@ -80,19 +81,17 @@ func printConnectionBanner(w io.Writer, info sandboxInfo) {
 // banner on stderr; xterm-style screen state stays as it was because
 // we keep stdout untouched. A SESSION_GONE signal from the server
 // aborts the loop with a clear message.
-func runWebSocketShell(ctx context.Context, apiBaseURL, sandboxIDOrName string, info *sandboxInfo, auth *shellAuthParams) error {
-	// Print connection banner before entering raw mode
-	if info != nil {
-		printConnectionBanner(os.Stderr, *info)
+func runWebSocketShell(cmd *cobra.Command, apiBaseURL, sandboxIDOrName, sessionID string, auth *shellAuthParams) error {
+	ctx := cmd.Context()
+	stdin, ok := cmd.InOrStdin().(*os.File)
+	if !ok || !term.IsTerminal(int(stdin.Fd())) {
+		return fmt.Errorf("WebSocket shell requires an interactive terminal")
 	}
 
 	// Put terminal into raw mode once for the entire session — the
 	// reconnect loop reuses the same raw mode so we don't get a brief
 	// cooked-mode flash between attempts.
-	fd := int(os.Stdin.Fd())
-	if !term.IsTerminal(fd) {
-		return fmt.Errorf("stdin is not a terminal; WebSocket shell requires an interactive terminal")
-	}
+	fd := int(stdin.Fd())
 	oldState, err := term.MakeRaw(fd)
 	if err != nil {
 		return fmt.Errorf("failed to set terminal raw mode: %w", err)
@@ -114,10 +113,10 @@ func runWebSocketShell(ctx context.Context, apiBaseURL, sandboxIDOrName string, 
 		}
 
 		if !firstAttempt {
-			fmt.Fprintf(os.Stderr, "\r\n%s%s↻ Reconnecting…%s\r\n", ansiBold, ansiCyan, ansiReset)
+			fmt.Fprintf(cmd.ErrOrStderr(), "\r\n%s%s↻ Reconnecting…%s\r\n", ansiBold, ansiCyan, ansiReset)
 		}
 
-		assignedID, sessionGone, err := runOneShellSession(ctx, apiBaseURL, sandboxIDOrName, info, auth, persistentShellSessionID, fd)
+		assignedID, sessionGone, err := runOneShellSession(ctx, apiBaseURL, sandboxIDOrName, sessionID, auth, persistentShellSessionID, stdin, cmd.OutOrStdout())
 		if assignedID != "" {
 			persistentShellSessionID = assignedID
 		}
@@ -126,7 +125,7 @@ func runWebSocketShell(ctx context.Context, apiBaseURL, sandboxIDOrName string, 
 			// The persistent session is gone server-side. Don't
 			// retry-attach to the same ID — surface the message and
 			// exit. The user can rerun the CLI to start fresh.
-			fmt.Fprintf(os.Stderr, "\r\n%s%s× shell session ended%s\r\n", ansiBold, ansiCyan, ansiReset)
+			fmt.Fprintf(cmd.ErrOrStderr(), "\r\n%s%s× shell session ended%s\r\n", ansiBold, ansiCyan, ansiReset)
 			return nil
 		}
 
@@ -135,8 +134,14 @@ func runWebSocketShell(ctx context.Context, apiBaseURL, sandboxIDOrName string, 
 			return nil
 		}
 
+		// Only reconnect a session the server actually assigned. A rejected
+		// first handshake must return control to the terminal.
+		if persistentShellSessionID == "" {
+			return err
+		}
+
 		// Network error. Back off and retry.
-		fmt.Fprintf(os.Stderr, "\r\n%s%s! connection dropped: %v — retrying in %s%s\r\n", ansiBold, ansiCyan, err, delay, ansiReset)
+		fmt.Fprintf(cmd.ErrOrStderr(), "\r\n%s%s! connection dropped: %v — retrying in %s%s\r\n", ansiBold, ansiCyan, err, delay, ansiReset)
 
 		select {
 		case <-ctx.Done():
@@ -155,14 +160,15 @@ func runWebSocketShell(ctx context.Context, apiBaseURL, sandboxIDOrName string, 
 // assigned persistent shell session ID, whether the server reported
 // the session as gone, and an error if the connection failed in a way
 // that warrants reconnect.
-func runOneShellSession(ctx context.Context, apiBaseURL, sandboxIDOrName string, info *sandboxInfo, auth *shellAuthParams, knownShellSessionID string, fd int) (string, bool, error) {
+func runOneShellSession(ctx context.Context, apiBaseURL, sandboxIDOrName, sessionID string, auth *shellAuthParams, knownShellSessionID string, stdin *os.File, stdout io.Writer) (string, bool, error) {
+	fd := int(stdin.Fd())
 	// Determine WebSocket URL based on available info
 	wsBase := httpToWS(apiBaseURL)
 	var wsURL string
-	if info != nil && info.SessionID != "" {
-		wsURL = wsBase + "/v1/sandbox/" + info.SessionID + "/shell"
+	if sessionID != "" {
+		wsURL = wsBase + "/v1/sandbox/" + url.PathEscape(sessionID) + "/shell"
 	} else {
-		wsURL = wsBase + "/v1/sandbox/instances/" + sandboxIDOrName + "/shell"
+		wsURL = wsBase + "/v1/sandbox/instances/" + url.PathEscape(sandboxIDOrName) + "/shell"
 	}
 
 	params := url.Values{}
@@ -179,11 +185,18 @@ func runOneShellSession(ctx context.Context, apiBaseURL, sandboxIDOrName string,
 		wsURL += "?" + encoded
 	}
 
-	conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{
-		HTTPHeader: http.Header{},
-	})
+	dialCtx, stopDial := context.WithTimeout(ctx, 15*time.Second)
+	conn, resp, err := websocket.Dial(dialCtx, wsURL, nil)
+	stopDial()
 	if err != nil {
-		return "", false, fmt.Errorf("dial: %w", err)
+		// The URL carries the signature. Keep it out of diagnostics.
+		if resp != nil {
+			if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+				return "", false, errors.New("SSH authentication rejected. Check evs sandbox ssh-keys list or specify --identity-file")
+			}
+			return "", false, fmt.Errorf("shell connection failed (HTTP %d)", resp.StatusCode)
+		}
+		return "", false, errors.New("could not connect to the sandbox shell")
 	}
 	defer conn.CloseNow()
 
@@ -243,7 +256,7 @@ func runOneShellSession(ctx context.Context, apiBaseURL, sandboxIDOrName string,
 					continue
 				}
 			}
-			if _, wErr := os.Stdout.Write(data); wErr != nil {
+			if _, wErr := stdout.Write(data); wErr != nil {
 				readErr = wErr
 				return
 			}
@@ -256,7 +269,7 @@ func runOneShellSession(ctx context.Context, apiBaseURL, sandboxIDOrName string,
 		defer close(stdinDone)
 		buf := make([]byte, 1024)
 		for {
-			n, err := os.Stdin.Read(buf)
+			n, err := stdin.Read(buf)
 			if n > 0 {
 				msg := wsShellMessage{Type: "input", Data: string(buf[:n])}
 				payload, _ := json.Marshal(msg)
@@ -270,11 +283,9 @@ func runOneShellSession(ctx context.Context, apiBaseURL, sandboxIDOrName string,
 		}
 	}()
 
-	// Wait for either side to finish.
-	select {
-	case <-readDone:
-	case <-sessCtx.Done():
-	}
+	// Read observes cancellation. Join it before consuming the session
+	// metadata or restoring the terminal.
+	<-readDone
 
 	conn.Close(websocket.StatusNormalClosure, "")
 

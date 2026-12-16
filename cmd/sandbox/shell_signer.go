@@ -68,7 +68,7 @@ func signShellAuth(sandboxID, keyPath string) (*shellAuthParams, error) {
 		return signMessage(signer, message, ts)
 	}
 
-	return nil, fmt.Errorf("no SSH key found. Add an SSH key with `mf ssh-key add` or specify `--identity-file`")
+	return nil, fmt.Errorf("no SSH key found. Load a key into your SSH agent or pass --identity-file to evs sandbox ssh")
 }
 
 // loadSignerFromFile reads a private key file and returns an ssh.Signer.

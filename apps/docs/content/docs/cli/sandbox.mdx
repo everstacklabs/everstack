@@ -30,11 +30,13 @@ evs sandbox list --api-key <key> --api-url https://api.your-domain.com
 evs sandbox create [flags]
 ```
 
-Creates a sandbox and prints its ID immediately. In an interactive terminal the CLI then follows startup for up to two minutes. Once the gateway reports that the sandbox is running, the CLI prints an SSH command with the exact ID.
+Creates a sandbox and prints its ID immediately. In an interactive terminal the CLI then follows startup for up to two minutes. Once the gateway reports that the sandbox is running, the CLI automatically opens a shell using the same SSH key discovery and WebSocket connection as `evs sandbox ssh`. Type `exit` to leave the shell.
+
+Use `--no-ssh` to wait for the sandbox without connecting, or `--wait=false` to return immediately. If the connection fails, the sandbox still exists. Reconnect with `evs sandbox ssh <sandbox-id>` after checking your SSH key.
 
 Press `Ctrl+C` to stop waiting. The sandbox continues starting. Use `evs sandbox wait <sandbox-id>` to resume watching it.
 
-In CI, with redirected output, or with JSON or YAML output, creation returns immediately by default. Add `--wait` to wait in a script. A failed startup or an expired wait returns a nonzero exit code. Check the original ID before retrying creation.
+In CI, with redirected output, or with JSON or YAML output, creation returns immediately by default. Add `--wait` to wait in a script. The CLI skips automatic SSH in these modes and when standard input is redirected. A failed startup or an expired wait returns a nonzero exit code. Check the original ID before retrying creation.
 
 | Flag | Description |
 |---|---|
@@ -54,7 +56,9 @@ In CI, with redirected output, or with JSON or YAML output, creation returns imm
 | `--timeout-seconds` | Execution timeout |
 | `--idle-retention-seconds` | Idle retention (0 = plan default) |
 | `--session-id` | Custom session ID (auto-generated when omitted) |
-| `--ssh-enabled` | Request SSH access |
+| `--no-ssh` | Skip the automatic shell after startup |
+| `--identity-file` | Private key path for the automatic shell |
+| `--ssh-enabled` | Request server-side SSH access. An explicit `--ssh-enabled=false` also skips the automatic shell. |
 
 ```bash
 evs sandbox create --template node-22 --name my-sandbox
