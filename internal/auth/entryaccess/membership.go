@@ -20,6 +20,10 @@ func DecideMembership(ctx context.Context, db *sqlx.DB, userID string, target Ta
 	defer cancel()
 	ctx = context.WithValue(ctx, membershipLookup{}, true)
 	d := Decide(ctx, db, userID, target, "hosting_push")
+	return currentMembership(ctx, userID, start, d)
+}
+
+func currentMembership(ctx context.Context, userID string, start time.Time, d Decision) Decision {
 	if d.Mode == Off || d.Unavailable {
 		return d
 	}
@@ -30,7 +34,7 @@ func DecideMembership(ctx context.Context, db *sqlx.DB, userID string, target Ta
 			return unavailable
 		case <-p.done:
 			r := p.value
-			if !r.loaded || !time.Now().Before(r.expires) {
+			if !r.loaded || r.unavailable || !time.Now().Before(r.expires) {
 				return unavailable
 			}
 			d = (outcome{result: r, mode: Shadow, known: true, admit: true}).decision(userID)
