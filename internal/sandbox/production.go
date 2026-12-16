@@ -73,3 +73,21 @@ func (r *ConnectionReview) Keep(err, unavailable error) bool {
 	r.failures++
 	return r.failures < 3
 }
+
+// LiveControlPort checks a newer sidecar config than the persisted snapshot.
+// A placement may already hold database locks needed by a manager writer.
+func (m *SandboxManager) LiveControlPort(tenant, id string, port int) (bool, error) {
+	if m == nil {
+		return false, nil
+	}
+	if !m.mu.TryRLock() {
+		return false, ErrProductionUnavailable
+	}
+	defer m.mu.RUnlock()
+	inst := m.instancesBySandbox[id]
+	if inst == nil || !(TenantInstanceScope{TenantID: tenant}).MatchesInstance(inst) {
+		return false, nil
+	}
+	b := inst.Config.BrowserSidecar
+	return b != nil && (port == b.CDPPort || port == b.StreamPort), nil
+}

@@ -251,7 +251,11 @@ func (s *Service) Unpublish(ctx context.Context, tenant, id string) error {
 }
 
 func (s *Service) Deploy(ctx context.Context, tenant, id string, req Request) (Deployment, error) {
-	if err := s.Projects.CheckWrite(ctx, nil, tenant, id, nil, false); err != nil {
+	var publish *projects.Publish
+	if req.Domain == nil && req.Rollback == "" && req.Redeploy == "" && req.Port > 0 {
+		publish = &projects.Publish{Port: req.Port}
+	}
+	if err := s.Projects.CheckWrite(ctx, nil, tenant, id, publish, false); err != nil {
 		return Deployment{}, err
 	}
 	if req.Worker {

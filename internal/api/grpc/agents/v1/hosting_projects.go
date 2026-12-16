@@ -185,7 +185,7 @@ func writeHostingError(w http.ResponseWriter, err error) {
 		public error
 	}{
 		{400, projects.ErrInvalid}, {403, projects.ErrForbidden}, {404, projects.ErrNotFound},
-		{409, projects.ErrVolume}, {409, projects.ErrChanged}, {409, projects.ErrConflict}, {409, projects.ErrBusy}, {409, projects.ErrTailnet}, {409, projects.ErrLimit}, {409, projects.ErrAutomationLimit},
+		{409, projects.ErrControlPort}, {409, projects.ErrVolume}, {409, projects.ErrChanged}, {409, projects.ErrConflict}, {409, projects.ErrBusy}, {409, projects.ErrTailnet}, {409, projects.ErrLimit}, {409, projects.ErrAutomationLimit},
 	} {
 		if errors.Is(err, e.public) {
 			writeJSONError(w, e.status, e.public.Error())

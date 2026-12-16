@@ -48,7 +48,7 @@ const replica = `EXISTS (
  AND r.spec->'Machines' @> jsonb_build_array(jsonb_build_object('ID',s.id,'Incarnation',s.workspace_incarnation))
 )`
 
-func lockResource(ctx context.Context, tx *sqlx.Tx, tenant string, in Placement) (kind, incarnation string, err error) {
+func lockResource(ctx context.Context, tx *sqlx.Tx, tenant string, in Placement) (kind, incarnation string, port int, err error) {
 	if in.ServiceID != "" {
 		err = tx.GetContext(ctx, &kind, `SELECT kind FROM sandbox_app_services
  WHERE tenant_id=$1 AND id=$2 AND purge_after IS NULL FOR SHARE`, tenant, in.ServiceID)
@@ -62,9 +62,9 @@ func lockResource(ctx context.Context, tx *sqlx.Tx, tenant string, in Placement)
 	// A deploy can have committed while the lock was being acquired. Use a
 	// fresh statement snapshot before accepting the placement.
 	var busy bool
-	err = tx.QueryRowContext(ctx, `SELECT `+machineKind+`, (a.pending_release IS NOT NULL OR `+replica+`)
+	err = tx.QueryRowContext(ctx, `SELECT `+machineKind+`, CASE WHEN a.label NOT LIKE 'worker-%' THEN a.port ELSE 0 END, (a.pending_release IS NOT NULL OR `+replica+`)
  FROM sandbox_instances s LEFT JOIN sandbox_apps a ON `+originApp+`
- WHERE s.id=$2 AND s.workspace_incarnation=$3 AND `+ownedMachine, tenant, in.SandboxID, incarnation).Scan(&kind, &busy)
+ WHERE s.id=$2 AND s.workspace_incarnation=$3 AND `+ownedMachine, tenant, in.SandboxID, incarnation).Scan(&kind, &port, &busy)
 	if err == nil && busy {
 		err = ErrBusy
 	}
@@ -129,7 +129,7 @@ func (s *Store) Place(ctx context.Context, tenant, project, environment string, 
 		if p.ProductionID != environment {
 			return ErrNotFound
 		}
-		kind, inc, err := lockResource(ctx, tx, tenant, in)
+		kind, inc, port, err := lockResource(ctx, tx, tenant, in)
 		if err != nil {
 			return err
 		}
@@ -137,6 +137,9 @@ func (s *Store) Place(ctx context.Context, tenant, project, environment string, 
 		if in.SandboxID != "" {
 			pool, err = placementPool(ctx, tx, tenant, in.SandboxID, inc)
 			if err != nil {
+				return err
+			}
+			if err := s.checkControlPort(ctx, tx, tenant, pool, port); err != nil {
 				return err
 			}
 			if err := checkProductionVolumes(ctx, tx, tenant, pool); err != nil {

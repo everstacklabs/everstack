@@ -118,8 +118,13 @@ func (s *Store) CheckWrite(ctx context.Context, tx *sqlx.Tx, tenant, id string, 
 			return ErrBusy
 		}
 	}
-	if publish != nil && tx != nil {
-		return checkProductionVolumes(ctx, tx, tenant, machines)
+	if publish != nil {
+		if err := s.checkControlPort(ctx, db, tenant, machines, publish.Port); err != nil {
+			return err
+		}
+		if tx != nil {
+			return checkProductionVolumes(ctx, tx, tenant, machines)
+		}
 	}
 	return nil
 }
