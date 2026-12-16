@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { ui } from '@everstack/ui'
 import { replayBlock } from '@/lib/replay-privacy'
@@ -9,7 +9,7 @@ import { kinds, validName } from './project-model'
 import { useProjectChange } from './use-projects'
 import './project.css'
 
-const { Dialog, DialogContent, DialogTitle, DialogDescription, PopoverContent } = ui
+const { Dialog, DialogContent, DialogTitle, DialogDescription } = ui
 
 export type FormOrigin = { trigger?: RefObject<HTMLButtonElement | null>; onClose: () => void }
 
@@ -38,6 +38,7 @@ export function ReviewList({ review, changed, removal }: { review: Review; chang
             </span>
             <bdi className="font-medium">{item.name}</bdi>
             {item.schedule && <code>{item.schedule}</code>}
+            {item.event && <code>{item.event}</code>}
             {item.command && <pre className="whitespace-pre-wrap text-xs leading-5">{item.command}</pre>}
           </li>
         ))}
@@ -48,9 +49,8 @@ export function ReviewList({ review, changed, removal }: { review: Review; chang
   )
 }
 
-export function ProjectForm({ title, mark, description, children, busy, error, trigger, onClose, onSubmit, submit, disabled, danger, machineId }: FormOrigin & {
+export function ProjectForm({ title, description, children, busy, error, trigger, onClose, onSubmit, submit, disabled, danger, machineId, embedded }: FormOrigin & {
   title: string
-  mark?: ReactNode
   description: ReactNode
   children: ReactNode
   busy: boolean
@@ -60,12 +60,8 @@ export function ProjectForm({ title, mark, description, children, busy, error, t
   disabled?: boolean
   danger?: boolean
   machineId?: string
+  embedded?: boolean
 }) {
-  const heading = useId()
-  const dismiss = (event: Event) => {
-    event.preventDefault()
-    if (!busy) onClose()
-  }
   const restore = (event: Event) => {
     if (!trigger?.current?.isConnected) return
     event.preventDefault()
@@ -86,26 +82,23 @@ export function ProjectForm({ title, mark, description, children, busy, error, t
             Machine storage settings<span className="sr-only"> (opens in a new tab)</span>
           </Link></>}
         </p>}
-        <div className={mark ? 'flex flex-wrap items-center gap-2' : 'mt-1 flex flex-wrap items-center justify-end gap-2'}>
-          {!mark && cancel}
+        <div className="mt-1 flex flex-wrap items-center justify-end gap-2">
+          {cancel}
           {busy ? <span role="status">Saving…</span> : submit && (
             <button className="hosting-control" disabled={disabled} data-danger={danger || undefined}
               type={error?.review ? 'button' : 'submit'} onClick={error?.review ? onSubmit : undefined}>
               {submit}
             </button>
           )}
-          {mark && cancel}
         </div>
       </fieldset>
     </form>
   )
-  if (mark) return (
-    <PopoverContent align="end" sideOffset={6} collisionPadding={12} className="project-form project-placement"
-      aria-labelledby={heading} onPointerDownOutside={dismiss} onEscapeKeyDown={dismiss} onCloseAutoFocus={restore} {...replayBlock}>
-      <h2 id={heading} className="flex items-center gap-2 font-medium">{mark}{title}</h2>
-      <p className="sr-only">{description}</p>
+  if (embedded) return (
+    <div className="start-embedded" {...replayBlock}>
+      <p className="start-meta">{description}</p>
       {form}
-    </PopoverContent>
+    </div>
   )
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose() }}>
@@ -136,8 +129,8 @@ export function ProjectName({ name, onName, label = 'Project name' }: {
 
 export type Edit = 'Rename project' | 'Remove resource' | 'Delete project'
 
-export function EditProject({ environment, action, trigger, onClose }: FormOrigin & {
-  environment: Environment; action: Edit
+export function EditProject({ environment, action, trigger, onClose, only }: FormOrigin & {
+  environment: Environment; action: Edit; only?: string
 }) {
   const navigate = useNavigate()
   // Confirm against the revision shown when the dialog opened, even if
@@ -146,12 +139,13 @@ export function EditProject({ environment, action, trigger, onClose }: FormOrigi
   const rename = action === 'Rename project'
   const remove = action === 'Remove resource'
   const [text, setText] = useState(rename ? project.name : '')
-  const [component, setComponent] = useState(components[0]?.id)
+  const [component, setComponent] = useState(only ?? components[0]?.id)
+  const selected = components.find((item) => item.id === component)
   const [confirmed, setConfirmed] = useState(false)
   const change = useProjectChange()
   const review = change.error?.review
   const reload = change.error && ['changed', 'missing', 'unknown', 'denied'].includes(change.error.reason ?? '')
-  const invalid = rename ? !validName(text) : remove ? !component : text !== project.name
+  const invalid = rename ? !validName(text) : remove ? !selected : text !== project.name
   const save = () => {
     if (reload) {
       change.refresh(project.slug)
@@ -169,6 +163,7 @@ export function EditProject({ environment, action, trigger, onClose }: FormOrigi
       change.refresh(rename || remove ? project.slug : undefined)
       onClose()
       if (!rename && !remove) void navigate({ to: '/hosting' })
+      else if (remove && only) void navigate({ to: '/hosting/$project/production', params: { project: project.slug }, replace: true })
       else if (updated && updated.slug !== project.slug) {
         void navigate({ to: '/hosting/$project/production', params: { project: updated.slug }, replace: true })
       }
@@ -181,7 +176,7 @@ export function EditProject({ environment, action, trigger, onClose }: FormOrigi
       error={change.error} busy={change.busy} trigger={trigger} onClose={onClose} onSubmit={save} danger={!rename && !reload}
       submit={reload ? 'Reload project' : review ? remove ? 'Confirm and remove' : 'Confirm and delete' : action}
       disabled={!reload && invalid}>
-      {remove ? (
+      {remove && only ? <p>Remove <strong>{selected?.name}</strong> from {project.name}?</p> : remove ? (
         <label className="grid gap-1.5">
           Resource in {project.name}
           <select className="project-field" value={component} onChange={(event) => { change.clear(); setComponent(event.target.value) }}>

@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
+	"github.com/everstacklabs/everstack/internal/hosting/pushauth"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 )
@@ -44,6 +45,12 @@ func Access(ctx context.Context, tenant string) Permissions {
 }
 
 type denyProductionKey struct{}
+
+// PushAccess grants only the Production publish check. It never confers
+// dashboard, resource management or deletion permissions.
+func PushAccess(proof *pushauth.PushAuthority, tenant, id, incarnation string) Permissions {
+	return Permissions{Production: proof.Machine(tenant, id, incarnation)}
+}
 
 // DenyProductionWrite preserves existing unplaced app behavior while carrying
 // a failed browser origin check through a concurrent placement.

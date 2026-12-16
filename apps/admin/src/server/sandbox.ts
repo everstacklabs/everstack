@@ -325,6 +325,12 @@ export function snakeToCamel<T>(obj: unknown): T {
 
 export { connectRPC as sandboxRPC }
 
+export class SandboxRPCError extends Error {
+  constructor(readonly status: number, text: string) {
+    super(`RPC error ${status}: ${text}`)
+  }
+}
+
 async function connectRPC<TReq, TResp>(
   method: string,
   body: TReq,
@@ -341,7 +347,7 @@ async function connectRPC<TReq, TResp>(
   })
   if (!res.ok) {
     const text = await res.text()
-    throw new Error(`RPC error ${res.status}: ${text}`)
+    throw new SandboxRPCError(res.status, text)
   }
   return res.json()
 }
@@ -644,10 +650,13 @@ export interface CreateSandboxResponse {
 
 export async function createSandbox(
   params: CreateSandboxParams,
+  signal?: AbortSignal,
 ): Promise<CreateSandboxResponse> {
   return connectRPC<CreateSandboxParams, CreateSandboxResponse>(
     'CreateSandbox',
     params,
+    signal && activeOrgHeaders(),
+    signal,
   )
 }
 
@@ -680,7 +689,7 @@ export interface SandboxMachineSizeOption {
 export function resizeSandbox(sandboxId: string, expectedRevision: string, size: SandboxMachineSizeOption) {
   return connectRPC<unknown, { sandboxId: string; effectiveAt: string }>('ResizeSandbox', {
     sandboxId, expectedRevision, cpuMillicores: Math.round(size.cpu * 1000), memoryMb: size.memoryMb,
-  })
+  }, activeOrgHeaders())
 }
 
 export interface SandboxMachineCatalog {
@@ -697,10 +706,14 @@ export interface SandboxMachineCatalog {
  * (Docker, self-hosted) answers with no machines: that is an empty catalog,
  * not an error. A failed call rejects, so callers can tell the two apart.
  */
-export async function listSandboxMachines(): Promise<SandboxMachineCatalog> {
+export function listSandboxMachines() {
+  return readSandboxMachines()
+}
+
+export async function readSandboxMachines(signal?: AbortSignal): Promise<SandboxMachineCatalog> {
   type WireSize = { id?: string; cpuLimit?: number; memoryMb?: number | string; diskMb?: number | string }
   type WireClass = { id?: string; sizes?: WireSize[]; customSizes?: boolean }
-  const resp = await connectRPC<Record<string, never>, { machines?: WireClass[] }>('ListSandboxMachines', {})
+  const resp = await connectRPC<Record<string, never>, { machines?: WireClass[] }>('ListSandboxMachines', {}, signal && activeOrgHeaders(), signal)
   const machine = resp.machines?.find((item) => (item.sizes?.length ?? 0) > 0) ?? resp.machines?.[0]
   return {
     machineClass: machine?.id ?? '',
@@ -726,11 +739,11 @@ export interface SandboxCatalog {
   codingAgents: SandboxCodingAgent[]
 }
 
-export async function listSandboxCatalog(): Promise<SandboxCatalog> {
+export async function listSandboxCatalog(signal?: AbortSignal): Promise<SandboxCatalog> {
   const resp = await connectRPC<
     Record<string, never>,
     { templates?: SandboxTemplate[]; codingAgents?: SandboxCodingAgent[] }
-  >('ListSandboxTemplates', {})
+  >('ListSandboxTemplates', {}, signal && activeOrgHeaders(), signal)
   return {
     templates: resp.templates ?? [],
     codingAgents: (resp.codingAgents ?? []).filter((agent) => agent.id && agent.name),
@@ -1271,7 +1284,7 @@ export async function terminateSandbox(
   await connectRPC<
     { tenantId: string; sandboxId: string },
     { success: boolean }
-  >('TerminateSandbox', { tenantId, sandboxId })
+  >('TerminateSandbox', { tenantId, sandboxId }, activeOrgHeaders())
 }
 
 // recoverSandbox re-enters convergence for a sandbox in the
@@ -1326,7 +1339,7 @@ export async function updateSandboxAutoIntervals(
       autoDeleteInterval?: number
     },
     { instance: SandboxInstance }
-  >('UpdateSandboxAutoIntervals', { tenantId, sandboxId, ...intervals })
+  >('UpdateSandboxAutoIntervals', { tenantId, sandboxId, ...intervals }, activeOrgHeaders())
   return withAutoStopInterval(resp.instance)
 }
 

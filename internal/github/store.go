@@ -70,6 +70,7 @@ type Store struct {
 	// any of them could claim it by its (sequential) installation id.
 	sharedGateway   bool
 	repositoryCache repositorySearchCache
+	pushPublic      pushPublicCache
 }
 
 var (

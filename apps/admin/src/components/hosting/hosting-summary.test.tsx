@@ -3,7 +3,7 @@ import { cleanup, render, screen } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { buildMap } from './map-model'
-import { SummaryStrip } from './hosting-summary'
+import { ProjectSummary, SummaryStrip } from './hosting-summary'
 import { domainsFor, mainApp } from './map-facts'
 
 vi.mock('@tanstack/react-router', () => ({
@@ -22,6 +22,49 @@ const data = {
   issuesPending: false, sitesPending: false, databasesPending: false, appsPending: false,
 }
 const labels = () => Array.from(document.querySelectorAll('dt'), (item) => item.textContent)
+const project = { id: 'shop', slug: 'shop', scope: 'org' }
+const traffic = { partial: false, minutes: [3, 8, null, 4, 12].map((requests) => ({ requests })) }
+
+it('hides the project strip without public apps, traffic or recorded requests', () => {
+  const environment = { truncated: false, issues: { open_count: 4 }, traffic }
+  const inputs = [
+    { environment, domains: domainsFor([]) },
+    { environment, domains: domainsFor([{ ...main, worker: true }]) },
+    { environment: { ...environment, traffic: undefined }, domains: domainsFor([main]) },
+    { environment: { ...environment, traffic: { ...traffic, minutes: [{ requests: null }, { requests: 0 }] } }, domains: domainsFor([main]) },
+  ]
+  for (const props of inputs) {
+    const { container, unmount } = render(<ProjectSummary project={project} {...props} />)
+    expect(container.childElementCount).toBe(0)
+    unmount()
+  }
+})
+
+it('omits unavailable project measurements and keeps gaps between recorded minutes', () => {
+  const domains = domainsFor([main])
+  const { rerender } = render(<ProjectSummary project={project} domains={domains} environment={{ truncated: false, traffic }} />)
+  expect(labels()).toEqual(['Traffic', 'Domains'])
+  expect(document.querySelectorAll('polyline')).toHaveLength(2)
+  expect(screen.getByText('12')).toBeTruthy()
+  expect(screen.queryByText(/requests fail/)).toBeNull()
+  rerender(<ProjectSummary project={project} domains={domains} environment={{
+    truncated: true, traffic: { ...traffic, partial: true, p50_response_ms: 11.48878, failure_fraction: 0 },
+    issues: { open_count: 0 },
+  }} />)
+  expect(labels()).toEqual(['Traffic', 'Speed', 'Issues', 'Domains'])
+  expect(screen.getByText('11.5 ms')).toBeTruthy()
+  expect(screen.getByText('0% of requests fail')).toBeTruthy()
+  expect(screen.getByText('Partial data')).toBeTruthy()
+  expect(screen.getByText('Partial list')).toBeTruthy()
+})
+
+it('uses an explicit hour total when the most recent minute was not recorded', () => {
+  render(<ProjectSummary project={project} domains={domainsFor([main])}
+    environment={{ truncated: false, traffic: { ...traffic, minutes: [...traffic.minutes, { requests: null }] } }} />)
+  expect(screen.getByText('27')).toBeTruthy()
+  expect(screen.getByText('requests last hour')).toBeTruthy()
+  expect(screen.queryByText('requests a minute')).toBeNull()
+})
 
 it('prefers a verified live domain and counts distinct records still waiting for DNS', () => {
   const worker = { ...live, worker: true, domain: 'ignore.invalid' }

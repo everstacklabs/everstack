@@ -10,11 +10,21 @@ import (
 	"github.com/everstacklabs/everstack/internal/database/migrations/migratedpg"
 	"github.com/everstacklabs/everstack/internal/lib/pgscratch"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jmoiron/sqlx"
 	"github.com/stretchr/testify/require"
 )
 
+// Push rules reference the placement ID introduced by the overview.
+func dropPushSchema(t *testing.T, db *sqlx.DB) {
+	t.Helper()
+	schema, err := os.ReadFile("internal/database/migrations/sql/postgres/hosting_push_deploys_20261216145731/down.sql")
+	require.NoError(t, err)
+	pgscratch.MustExec(t, db, string(schema))
+}
+
 func TestProjectsDownMigration(t *testing.T) {
 	db := migratedpg.New(t, "hosting_down")
+	dropPushSchema(t, db)
 	overview, err := os.ReadFile("internal/database/migrations/sql/postgres/hosting_overview_20261216081337/down.sql")
 	require.NoError(t, err)
 	pgscratch.MustExec(t, db, string(overview))
@@ -37,6 +47,7 @@ func TestProjectsDownMigration(t *testing.T) {
 // An UPDATE takes a row lock and conflicts with creation of the placement FK.
 func TestHostingMigrationLockRetry(t *testing.T) {
 	db := migratedpg.New(t, "hosting_retry")
+	dropPushSchema(t, db)
 	db.SetMaxOpenConns(2)
 	db.SetMaxIdleConns(1)
 	overview, err := os.ReadFile("internal/database/migrations/sql/postgres/hosting_overview_20261216081337/down.sql")
@@ -90,6 +101,7 @@ func TestHostingMigrationLockRetry(t *testing.T) {
 
 func TestHostingOverviewMigrationPreservesPlacement(t *testing.T) {
 	s, p, in := groupingFixture(t)
+	dropPushSchema(t, s.DB)
 	_, err := s.Place(t.Context(), "one", p.ID, p.ProductionID, in)
 	require.NoError(t, err)
 	s.DB.SetMaxOpenConns(1)
@@ -114,4 +126,53 @@ func TestHostingOverviewMigrationPreservesPlacement(t *testing.T) {
 	require.NoError(t, s.DB.Get(&fresh, "SELECT placement_id FROM hosting_placements WHERE tenant_id='one' AND placed_at<=now()"))
 	require.NotEmpty(t, fresh)
 	require.NotEqual(t, old, fresh)
+}
+func TestHostingPushMigrationRoundTrip(t *testing.T) {
+	db := migratedpg.New(t, "hosting_push")
+	db.SetMaxOpenConns(1)
+	const history = "internal/database/migrations/sql/postgres/hosting_push_retention_20261216173454/"
+	indexes, err := os.ReadFile(history + "up.sql")
+	require.NoError(t, err)
+	dropIndexes, err := os.ReadFile(history + "down.sql")
+	require.NoError(t, err)
+	checkIndexes := func(want int) {
+		t.Helper()
+		var n int
+		require.NoError(t, db.Get(&n, `SELECT count(*) FROM unnest(ARRAY['hosting_push_finished_by_age',
+ 'hosting_push_events_by_age','hosting_push_events_by_run']) i WHERE to_regclass(i) IS NOT NULL`))
+		require.Equal(t, want, n)
+	}
+	const root = "internal/database/migrations/sql/postgres/hosting_push_deploys_20261216145731/"
+	up, err := os.ReadFile(root + "up.sql")
+	require.NoError(t, err)
+	down, err := os.ReadFile(root + "down.sql")
+	require.NoError(t, err)
+	pgscratch.MustExec(t, db, "SET lock_timeout='19s'")
+	checkIndexes(3)
+	pgscratch.MustExec(t, db, string(dropIndexes))
+	checkIndexes(0)
+	dropPushSchema(t, db)
+	pgscratch.MustExec(t, db, string(up), string(indexes))
+	checkIndexes(3)
+	const insert = `INSERT INTO hosting_push_sources(tenant_id,organization_id,github_tenant_key,app_id,installation_id,repository_id,full_name,branch)
+ VALUES ($1,'org','org',10,$2,30,'example/web','main')`
+	_, err = db.Exec(insert, "one", 20)
+	require.NoError(t, err)
+	_, err = db.Exec(insert, "two", 21)
+	var pg *pgconn.PgError
+	require.ErrorAs(t, err, &pg)
+	require.Equal(t, "23505", pg.Code)
+	_, err = db.Exec(string(down))
+	require.ErrorContains(t, err, "refusing to drop nonempty")
+	var count int
+	require.NoError(t, db.Get(&count, "SELECT count(*) FROM hosting_push_sources WHERE tenant_id='one'"))
+	require.Equal(t, 1, count)
+	pgscratch.MustExec(t, db, "DELETE FROM hosting_push_sources WHERE tenant_id='one'", string(dropIndexes), string(down), string(up), string(indexes))
+	checkIndexes(3)
+	require.NoError(t, db.Get(&count, `SELECT count(*) FROM unnest(ARRAY['hosting_push_sources','hosting_push_rules',
+ 'hosting_push_runs','hosting_push_events']) t WHERE to_regclass(t) IS NOT NULL`))
+	require.Equal(t, 4, count)
+	var timeout string
+	require.NoError(t, db.Get(&timeout, "SHOW lock_timeout"))
+	require.Equal(t, "19s", timeout)
 }

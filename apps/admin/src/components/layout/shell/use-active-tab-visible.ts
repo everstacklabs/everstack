@@ -1,7 +1,7 @@
 import { useLayoutEffect, type RefObject } from 'react'
 
 /** Keep the active tab in view as routes change and inline controls take space. */
-export function useActiveTabVisible(ref: RefObject<HTMLElement | null>, watch: string) {
+export function useActiveTabVisible(ref: RefObject<HTMLElement | null>, watch: string, center = false) {
   useLayoutEffect(() => {
     const nav = ref.current
     if (!nav) return
@@ -19,7 +19,8 @@ export function useActiveTabVisible(ref: RefObject<HTMLElement | null>, watch: s
       nav.style.setProperty('--active-tab-width', `${box.width}px`)
       const view = nav.getBoundingClientRect()
       // Scroll only the nav, leaving the page's own scroll position alone.
-      if (box.left < view.left) nav.scrollLeft += box.left - view.left
+      if (center) nav.scrollLeft += (box.left + box.right - view.left - view.right) / 2
+      else if (box.left < view.left) nav.scrollLeft += box.left - view.left
       else if (box.right > view.right) nav.scrollLeft += box.right - view.right
     }
     // Portaled controls can arrive after mount or grow when search opens.
@@ -33,5 +34,5 @@ export function useActiveTabVisible(ref: RefObject<HTMLElement | null>, watch: s
       changes.disconnect()
       nav.style.removeProperty('--active-tab-width')
     }
-  }, [ref, watch])
+  }, [ref, watch, center])
 }

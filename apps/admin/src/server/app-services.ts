@@ -22,7 +22,7 @@ export type DatabaseCatalog = {
   pool_status?: 'full' | 'unavailable'
 }
 export type DatabaseChange =
-  | { action: 'create'; name: string; kind: DatabaseKind }
+  | { action: 'create'; name: string; kind: DatabaseKind; signal?: AbortSignal }
   | { action: 'retire'; id: string; confirm_name: string }
   | { action: 'restore'; id: string }
 
@@ -70,21 +70,28 @@ export async function listDatabases(signal: AbortSignal): Promise<DatabaseCatalo
   }
 }
 
+// A definite rejection is safe to distinguish from a lost create response.
+export class DatabaseRejected extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message)
+  }
+}
+
 export async function changeDatabase(change: DatabaseChange): Promise<AppDatabase | undefined> {
   const suffix = change.action === 'create' ? '' : '/' + encodeURIComponent(change.id) + (change.action === 'restore' ? '/restore' : '')
   const body = change.action === 'create' ? { kind: change.kind, name: change.name }
     : change.action === 'retire' ? { confirm_name: change.confirm_name } : undefined
   const response = await fetch(base() + suffix, {
-    ...request, method: change.action === 'retire' ? 'DELETE' : 'POST',
+    ...request, signal: change.action === 'create' ? change.signal : undefined, method: change.action === 'retire' ? 'DELETE' : 'POST',
     headers: { ...activeOrgHeaders(), ...(body && { 'Content-Type': 'application/json' }) },
     body: body && JSON.stringify(body),
   })
-  if (response.status === 403) throw new Error('You don’t have permission to manage databases.')
-  if (response.status === 507 && change.action === 'create') throw new Error('This region has no free database slots. Try again later.')
+  if (response.status === 403) throw new DatabaseRejected('You don’t have permission to manage databases.', response.status)
+  if (response.status === 507 && change.action === 'create') throw new DatabaseRejected('This region has no free database slots. Try again later.', response.status)
   if (response.status === 409) {
     if (change.action === 'retire') throw new Error('Detach this database from every saved and live deployment first.')
     if (change.action === 'restore') throw new Error('This database can no longer be restored.')
-    throw new Error('Check the name and available capacity, including databases awaiting deletion.')
+    throw new DatabaseRejected('Check the name and available capacity, including databases awaiting deletion.', response.status)
   }
   if (!response.ok) throw new Error('Couldn’t save the database change. Try again.')
   return change.action === 'create' ? database(await response.json().catch(() => null)) : undefined

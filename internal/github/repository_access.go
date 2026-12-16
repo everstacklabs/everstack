@@ -41,9 +41,10 @@ func (a *App) PublicRepository(ctx context.Context, owner, name string) (*Reposi
 // RepositoryAccess is a short-lived read credential for a single repository.
 // It is issued separately from the cache of installation-wide tokens.
 type RepositoryAccess struct {
-	app   *App
-	token string
-	repo  Repository
+	app      *App
+	token    string
+	repo     Repository
+	pinnedID int64
 }
 
 func (a *App) OpenRepository(ctx context.Context, installationID int64, owner, name string) (*RepositoryAccess, error) {
@@ -95,7 +96,7 @@ func (r *RepositoryAccess) Repository(ctx context.Context) (*Repository, error) 
 	if err := r.app.repositoryRequest(ctx, http.MethodGet, "/repos/"+r.repo.FullName, r.token, nil, http.StatusOK, &repo); err != nil {
 		return nil, err
 	}
-	if !strings.EqualFold(repo.FullName, r.repo.FullName) || repo.Size < 0 {
+	if !strings.EqualFold(repo.FullName, r.repo.FullName) || repo.Size < 0 || (r.pinnedID != 0 && repo.ID != r.pinnedID) {
 		return nil, ErrRepositoryAccess
 	}
 	return &repo, nil

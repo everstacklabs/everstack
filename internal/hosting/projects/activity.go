@@ -26,6 +26,10 @@ type Activity struct {
 	ServiceID     string    `json:"service_id,omitempty" db:"service_id"`
 	ReleaseID     string    `json:"release_id,omitempty" db:"release_id"`
 	VariableName  string    `json:"variable_name,omitempty" db:"variable_name"`
+	Branch        string    `json:"branch,omitempty"`
+	SHA           string    `json:"sha,omitempty"`
+	Reason        string    `json:"reason,omitempty"`
+	Attempt       int       `json:"attempt,omitempty"`
 }
 
 func activityActor(ctx context.Context, tenant string) string {
@@ -154,6 +158,14 @@ func (s *Store) nameActors(ctx context.Context, org string, rows []activityRow) 
 	for _, r := range rows {
 		r.ComponentName = loghistory.RedactJobText(r.ComponentName)
 		r.ActorName = names[r.Actor]
+		if strings.HasPrefix(r.Action, "push_") {
+			switch r.Actor {
+			case "github_push":
+				r.ActorName = "GitHub"
+			case "policy", "manual":
+				r.ActorName = "Hosting"
+			}
+		}
 		if r.ActorName == "" {
 			r.ActorName = "Unknown"
 		}

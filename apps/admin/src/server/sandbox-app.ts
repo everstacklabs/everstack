@@ -152,6 +152,7 @@ export type AppCapabilities = {
   /** This gateway supports editing runtime variables on managed deployments. */
   variables: boolean
   appServices: boolean
+  pushDeploys?: boolean
 }
 
 function appUrl(id: string) {
@@ -187,6 +188,7 @@ export async function sandboxAppCapabilities(
     privateRepoDeploy: data.private_repo_deploy === true,
     variables: data.variables === true && data.managed_releases !== false,
     appServices: data.app_services === true && data.variables === true && data.managed_releases !== false,
+    ...(data.push_deploys === true && data.managed_releases === true ? { pushDeploys: true } : {}),
   }
 }
 

@@ -8,19 +8,21 @@ import { useHostingInfo, type HostingChoice } from './hosting-scope'
 
 const { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel } = ui
 
-export function HostingPicker({ picker, choices, children, className, active }: {
+export function HostingPicker({ picker, choices, children, className, active, onNavigate }: {
   picker: Picker
   choices: HostingChoice[]
   children: ReactNode
   className: string
   active?: boolean
+  onNavigate?: () => void
 }) {
   const project = useHostingInfo()?.project
   return (
-    <DropdownMenu>
+    // A modal menu inside the modal navigation drawer can leave the page
+    // locked when the selection dismisses both layers at once.
+    <DropdownMenu modal={!onNavigate}>
       <DropdownMenuTrigger asChild>
-        <button type="button" className={className} aria-current={active ? 'page' : undefined}
-          data-tab-on={active ? '' : undefined}>{children}</button>
+        <button type="button" className={className} aria-current={active ? 'page' : undefined}>{children}</button>
       </DropdownMenuTrigger>
       <DropdownMenuContent side="bottom" align="start" sideOffset={4} className="min-w-52 max-w-72 p-1">
         <DropdownMenuLabel className="text-xs font-normal text-brand-main-400">
@@ -28,18 +30,13 @@ export function HostingPicker({ picker, choices, children, className, active }: 
         </DropdownMenuLabel>
         {choices.map(({ id, name, domain }) => (
           <DropdownMenuItem asChild key={id}>
-            <Link {...hostingTarget(picker, { id, name })} state={project && picker !== 'jobs' && picker !== 'machines' ? { hostingProject: project } : undefined}
-              className="grid gap-0.5" {...replayMask}>
+            <Link {...hostingTarget(picker, { id, name }, project)} state={project && picker !== 'jobs' && picker !== 'machines' ? { hostingProject: project } : undefined}
+              className="grid gap-0.5" onClick={onNavigate} {...replayMask}>
               <span className="truncate">{name}</span>
               {domain && <span className="truncate text-xs text-brand-main-400">{domain}</span>}
             </Link>
           </DropdownMenuItem>
         ))}
-        {picker === 'stores' && !project && (
-          <DropdownMenuItem asChild>
-            <Link to="/deployments/sandboxes" search={{ view: 'databases' }}>Manage databases</Link>
-          </DropdownMenuItem>
-        )}
       </DropdownMenuContent>
     </DropdownMenu>
   )

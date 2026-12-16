@@ -6,6 +6,7 @@ import (
 	"net/url"
 
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
+	"github.com/everstacklabs/everstack/internal/hosting/pushauth"
 	"github.com/jmoiron/sqlx"
 )
 
@@ -33,13 +34,32 @@ func Kind(name string) string {
 // changes and scale changes. A row lock serializes with concurrent retirement.
 // The foreign keys also assert the tenant, environment version and kind.
 func (m *Manager) Bind(ctx context.Context, tx *sqlx.Tx, ref Reference, create bool, policy *projects.Store) error {
-	tenant, label, version, kind, id := ref.Tenant, ref.Label, ref.Version, ref.Kind, ref.ID
-	if !m.Can(ctx, tenant, Use) {
+	if !m.Can(ctx, ref.Tenant, Use) {
 		return ErrForbidden
 	}
-	if err := policy.CheckDatabaseTx(ctx, tx, tenant, id); err != nil {
+	if err := policy.CheckDatabaseTx(ctx, tx, ref.Tenant, ref.ID); err != nil {
 		return err
 	}
+	return m.bind(ctx, tx, ref, create)
+}
+
+func (m *Manager) CanPushUse(proof *pushauth.PushAuthority, ref Reference) bool {
+	return m.Enabled(ref.Tenant) && proof.Database(ref.Tenant, ref.Label, ref.Version, ref.ID)
+}
+
+// BindPush may only reuse an existing, ready reference.
+func (m *Manager) BindPush(ctx context.Context, tx *sqlx.Tx, ref Reference, policy *projects.Store, proof *pushauth.PushAuthority) error {
+	if !m.CanPushUse(proof, ref) {
+		return ErrForbidden
+	}
+	if err := policy.CheckPushDatabaseTx(ctx, tx, ref.Tenant, ref.Label, ref.Version, ref.ID, proof); err != nil {
+		return err
+	}
+	return m.bind(ctx, tx, ref, false)
+}
+
+func (m *Manager) bind(ctx context.Context, tx *sqlx.Tx, ref Reference, create bool) error {
+	tenant, label, version, kind, id := ref.Tenant, ref.Label, ref.Version, ref.Kind, ref.ID
 	var ready bool
 	err := tx.GetContext(ctx, &ready, `SELECT true FROM sandbox_app_services WHERE tenant_id=$1 AND id=$2 AND kind=$3
  AND status='ready' AND purge_after IS NULL FOR SHARE`, tenant, id, kind)

@@ -22,47 +22,52 @@ const info = {
   deployments: [], variables: [], jobs: [], domains: [],
 }
 
-it('gives the Hosting tree to Hosting and keeps existing destinations in their products', () => {
+it('uses the product navigation until a verified project owns the sidebar', () => {
   expect(productForPath(products, '/hosting/')?.id).toBe('hosting')
   expect(productForPath(products, '/hosting/')?.Icon).toBe(Server)
-  const groups = hostingGroups(products, info)
-  expect(groups.map(({ name }) => name)).toEqual(['', 'Run', 'Watch', 'AI'])
+  expect(hostingGroups(products)).toEqual([])
+  expect(hostingGroups(products, info)).toEqual([])
+  expect(hostingGroups(products, { ...info, projects: [] })).toEqual([])
+  expect(hostingGroups(products, { ...info, crumb: 'Storefront' })).toEqual([])
+})
+
+const projectInfo = { ...info, project: { id: 'p', slug: 'portal', scope: 'org' } }
+
+it('only shows authorized project destinations, preserving the shortcuts to their original products', () => {
+  const visible = products.filter((p) => p.id === 'hosting' || p.id === 'sandboxes')
+  const groups = hostingGroups(visible, projectInfo)
   const links = groups.flatMap(({ links }) => links)
   expect(links.map(({ label }) => label)).toEqual([
-    'Overview', 'Databases', 'Storage', 'Functions', 'Sandboxes', 'Sites',
-    'Logs', 'Traces', 'Issues', 'Alerts', 'Agents', 'Models',
+    'Overview', 'Deployments', 'Environments', 'Variables', 'Databases', 'Storage', 'Jobs', 'Sandboxes',
+    'Flags', 'Traffic', 'Domains', 'Firewall', 'Usage', 'Settings',
   ])
-  expect(links[1]).toMatchObject({ href: '/deployments/sandboxes', search: { view: 'databases' } })
-  for (const { href } of links.slice(1)) {
+  expect(links.find((link) => link.label === 'Databases')).toMatchObject({ picker: 'stores', disabled: 'None' })
+  expect(links.find((link) => link.label === 'Settings')?.disabled).toBe('Read only')
+  for (const { href } of links.filter((link) => link.instance)) {
     expect(productForPath(products, href)?.id).not.toBe('hosting')
   }
 })
 
-it('hides unavailable resources, inaccessible pages and groups left empty', () => {
-  const visible = products.filter((p) => p.id === 'hosting' || p.id === 'sandboxes')
-  const grouped = hostingGroups(visible)
-  expect(grouped.map(({ name }) => name)).toEqual(['', 'Run'])
-  expect(grouped[1].links.map(({ label }) => label)).toEqual(['Storage', 'Sandboxes'])
-})
-
-it('only adds scoped pickers with eligible destinations and reports known counts', () => {
+it('shows the project groups and real resource counts without counting instance destinations', () => {
   const targets = [{ id: 'one', name: 'App' }]
   const all = [...products, settings]
-  const groups = hostingGroups(all, { ...info, deployments: targets, variables: targets,
+  const groups = hostingGroups(all, { ...projectInfo, deployments: targets, variables: targets,
     jobs: targets, domains: targets, issues: '17+', waiting: 2 })
+  expect(groups.map(({ name }) => name)).toEqual(['', 'Run', 'Watch', 'AI', 'Network', 'Project'])
   const links = groups.flatMap((group) => group.links)
-  expect(links.filter((link) => link.picker).map((link) => link.label)).toEqual(['Deployments', 'Variables', 'Jobs', 'Domains'])
-  expect(links.find((link) => link.label === 'Issues')?.count).toBe('17+')
-  expect(links.find((link) => link.label === 'Domains')?.count).toBe(2)
-  expect(links.find((link) => link.label === 'Deployments')?.count).toBeUndefined()
+  expect(links.filter((link) => link.picker && !link.disabled).map((link) => link.label))
+    .toEqual(['Deployments', 'Variables', 'Jobs', 'Domains'])
+  expect(links.find((link) => link.label === 'Issues')?.count).toBeUndefined()
+  expect(links.find((link) => link.label === 'Domains')?.count).toBe(1)
+  expect(links.find((link) => link.label === 'Deployments')?.count).toBe(1)
   expect(groups.at(-1)?.links.map(({ label }) => label)).toEqual(['Integrations', 'Usage', 'Activity', 'Settings'])
-  expect(hostingGroups(all.filter((p) => p.id !== 'sandboxes'), { ...info, domains: targets })
+  expect(hostingGroups(all.filter((p) => p.id !== 'sandboxes'), { ...projectInfo, domains: targets })
     .flatMap((group) => group.links).some((link) => link.picker)).toBe(false)
 })
 
 it.each([
   '/hosting/apps/box', '/hosting/apps/box/releases/release', '/hosting/databases/orders',
-])('keeps the Hosting sidebar and requires sandbox page access for %s', (path) => {
+])('keeps Hosting selected and requires sandbox page access for %s', (path) => {
   expect(productForPath(products, path)?.id).toBe('hosting')
   expect(pageResource(path)).toBe('sandboxes')
   expect(canViewPath({ enforced: true, permissions: ['sites.view'] }, path)).toBe(false)
@@ -88,7 +93,7 @@ it('uses the same app, release and database destinations in pickers and search',
   expect(commands[4].target).toMatchObject({ to: '/hosting/apps/$sandboxId', search: { tab: 'variables' } })
   expect(commands[5].target).toMatchObject({ to: '/hosting/apps/$sandboxId', search: { tab: 'domains' } })
   expect(commands[5].keywords).toContain('shop.example')
-  expect(hostingGroups(products, data).flatMap((group) => group.links).find((link) => link.label === 'Databases')?.picker).toBe('stores')
+  expect(hostingGroups(products, { ...data, project: projectInfo.project }).flatMap((group) => group.links).find((link) => link.label === 'Databases')?.picker).toBe('stores')
   expect(hostingTarget('jobs', app).to).toBe('/deployments/sandboxes/$sandboxId/automations')
 })
 
@@ -108,12 +113,17 @@ it('keeps project pickers separate from instance shortcuts, including standalone
   const data = { ...info, project, deployments: [{ id: 'web', name: 'Web' }], machines: [{ id: 'box', name: 'Dev' }],
     stores: [{ id: 'pg', name: 'Orders' }] }
   const groups = hostingGroups([...products, settings], data)
-  const instance = groups.find((group) => group.name === 'Instance')
-  expect(instance?.links.map(({ label }) => label)).toEqual(expect.arrayContaining(['Storage', 'Functions', 'Agents', 'Sites']))
-  const links = groups.filter((group) => group !== instance).flatMap(({ links }) => links)
+  const all = groups.flatMap(({ links }) => links)
+  const instance = all.filter((link) => link.instance)
+  expect(instance.map(({ label }) => label)).toEqual(expect.arrayContaining(['Storage', 'Functions', 'Agents']))
+  expect(all.find((link) => link.label === 'Usage')?.disabled).toBe('Coming soon')
+  const links = all.filter((link) => !link.instance && !link.disabled)
   expect(links.map(({ label }) => label)).toEqual(['Overview', 'Deployments', 'Databases', 'Sandboxes'])
   const commands = hostingCommands(data)
   expect(commands.find((row) => row.label === 'Sandbox')?.target).toEqual({
+    to: '/hosting/$project/production', params: { project: 'portal' }, search: { sandbox: 'box' },
+  })
+  expect(hostingTarget('machines', { id: 'box', name: 'Dev' })).toEqual({
     to: '/deployments/sandboxes/$sandboxId', params: { sandboxId: 'box' },
   })
   expect(commands.find((row) => row.label === 'App')?.target).toMatchObject({ state: { hostingProject: project } })

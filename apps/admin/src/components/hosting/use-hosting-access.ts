@@ -38,14 +38,14 @@ export function useHostingAccess(watch = false) {
   const policy = useQuery({
     queryKey: ['hosting-policy', ...key, caps.data],
     queryFn: ({ signal }) => hostingPolicy(signal, caps.data),
-    enabled: access.deploy && caps.isSuccess,
+    enabled: access.deploy && !!caps.data,
     retry: false,
     gcTime: 0,
     refetchInterval: 30_000,
   })
-  const grants = access.deploy && caps.isSuccess && policy.isSuccess ? policy.data : undefined
+  const grants = access.deploy && caps.data && policy.isSuccess ? policy.data : undefined
   return {
-    query, access, databases, sites, policy: caps.isSuccess ? policy : caps,
+    query, access, databases, sites, policy: caps.data ? policy : caps,
     editApp: (id: string) => allows(grants, 'machine', id),
     editDatabase: (id: string) => allows(grants, 'database', id),
     remove: access.remove && grants?.remove === true,

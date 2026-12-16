@@ -1,6 +1,7 @@
 import type { AppDatabase } from '@/server/app-services'
 import type { SandboxInstance } from '@/server/sandbox'
 import { imageWords, sandboxSpec, specWords } from '@/components/deployments/sandbox/sandbox-model'
+import { sandboxPhase } from '@/components/deployments/sandbox/lifecycle'
 import type { Component, Environment, Inventory, Placement, Resource } from '@/server/hosting-projects'
 import { publicAddress } from '@/lib/hosting-address'
 import { mainApp } from './map-facts'
@@ -10,6 +11,8 @@ import { customDomain } from './release-summary'
 export const kinds = {
   app: 'App', worker: 'Worker', postgres: 'Postgres', redis: 'Redis', sandbox: 'Sandbox',
 }
+
+export const serviceNames = new Intl.ListFormat('en-GB')
 
 export function isDatabase(item: Pick<Resource, 'kind'>) {
   return item.kind === 'postgres' || item.kind === 'redis'
@@ -68,10 +71,13 @@ function appNode(item: Component, id: string, databases: AppDatabase[]): AppNode
 }
 
 export function machineMark(machine: SandboxInstance) {
+  const phase = sandboxPhase(machine)
   return {
     framework: machine.labels?.framework,
     ubuntu: /^ubuntu(?: |$)/i.test(imageWords(machine.image).name),
     spec: specWords(sandboxSpec(machine)),
+    ...(phase !== 'unknown' && { phase }),
+    since: machine.archivedAt || machine.stoppedAt || undefined,
   }
 }
 
@@ -91,7 +97,7 @@ export function projectMap(environment: Environment, marks?: MachineMarks) {
   })
   const apps = placed.flatMap((item) => item.sandbox_id && (item.kind === 'app' || item.kind === 'worker')
     ? [{ ...appNode(item, item.sandbox_id, databases), framework: marks?.get(item.sandbox_id)?.framework }] : []
-  ).sort((a, b) => Number(a.worker) - Number(b.worker))
+  )
   const sandboxes = placed.flatMap((item) => item.sandbox_id && item.kind === 'sandbox'
     ? [{ id: item.sandbox_id, name: item.name, mark: marks?.get(item.sandbox_id) }] : [])
   const missing = components.filter((item) => !componentResource(item))
