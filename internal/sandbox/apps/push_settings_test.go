@@ -2,6 +2,7 @@ package apps
 
 import (
 	"context"
+	"database/sql"
 	"os"
 	"strings"
 	"sync"
@@ -14,6 +15,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/access"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/pgscratch"
+	"github.com/everstacklabs/everstack/internal/retention"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 )
@@ -180,6 +182,97 @@ func TestPGPushSettings(t *testing.T) {
 	require.EqualValues(t, 2, res.Revision)
 	require.NoError(t, f.DB.Get(&count, "SELECT count(*) FROM hosting_push_sources WHERE tenant_id=$1", f.tenant))
 	require.Zero(t, count)
+}
+
+func TestPGPushDisableWithInterruptedPolicy(t *testing.T) {
+	for _, tc := range []struct{ name, role string }{{"Off", "owner"}, {"Unavailable", "admin"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newPushFixture(t)
+			saved := f.enable(t)
+			f.observe(t, strings.Repeat("b", 40))
+			require.Equal(t, 1, f.count(t, countWaiting))
+			before := len(f.remote.requests)
+			// The incoming dashboard request has already been verified. Only
+			// the subsequent standing-approval lookup is off or unavailable.
+			login, ok := entryaccess.RequestDecision(f.ctx)
+			require.True(t, ok)
+			login.Role = tc.role
+			if tc.role == "admin" {
+				// Another eligible operator can withdraw the owner's approval.
+				login.UserID = uuid.NewString()
+				login.PlatformUserID = login.UserID
+			}
+			ctx := contextkeys.WithUserID(f.ctx, login.UserID)
+			ctx = retention.WithPolicy(entryaccess.WithDecision(ctx, login), false)
+			if tc.name == "Off" {
+				t.Setenv("EVS_ACCESS_ENTRY_MODE", "off")
+			} else {
+				// The isolated gateway database has no platform schema.
+				f.Projects.Accounts = f.DB
+			}
+			target := entryaccess.Target{OrganizationID: f.org, InstanceID: f.tenant}
+			fresh := entryaccess.DecideMembership(ctx, f.Projects.Accounts, login.PlatformUserID, target)
+			if tc.name == "Off" {
+				require.Equal(t, entryaccess.Off, fresh.Mode)
+			} else {
+				require.True(t, fresh.Unavailable)
+			}
+			off := false
+			change := PushChange{Enabled: &off, Revision: &saved.Revision}
+			out, err := f.PutPushSettings(ctx, f.tenant, f.id, change)
+			require.NoError(t, err)
+			require.False(t, out.Enabled)
+			require.Equal(t, saved.Revision+1, out.Revision)
+			require.Equal(t, "disabled", out.Events[0].Transition)
+			require.Zero(t, f.count(t, countWaiting))
+			require.Equal(t, 1, f.count(t, countRuns+" AND state='superseded'"))
+			var actor string
+			require.NoError(t, f.DB.Get(&actor, `SELECT r.disabled_by FROM hosting_push_rules r
+ JOIN hosting_push_events e ON e.tenant_id=$1 AND e.rule_id=r.rule_id AND e.transition='disabled'
+ AND e.actor_id=r.disabled_by AND e.approver_id=r.enabled_by
+ WHERE r.tenant_id=$1 AND NOT r.enabled AND r.disabled_at IS NOT NULL AND r.source_id IS NULL AND r.desired_run_id IS NULL`, f.tenant))
+			require.Equal(t, login.PlatformUserID, actor)
+			_, err = f.PutPushSettings(ctx, f.tenant, f.id, change)
+			require.ErrorIs(t, err, ErrPushConflict)
+
+			f.Projects.Accounts = f.platform.DB
+			t.Setenv("EVS_ACCESS_ENTRY_MODE", "enforce")
+			require.ErrorIs(t, f.sweepPushSources(ctx, f.DB, f.tenant), sql.ErrNoRows)
+			require.ErrorIs(t, f.admitNextPush(ctx, f.DB, f.tenant), sql.ErrNoRows)
+			after, err := f.GetPushSettings(ctx, f.tenant, f.id)
+			require.NoError(t, err)
+			require.False(t, after.Enabled)
+			require.Equal(t, out.Revision, after.Revision)
+			require.Equal(t, 1, f.count(t, countEvents+" AND transition='disabled'"))
+			require.Len(t, f.remote.requests, before)
+		})
+	}
+}
+
+func TestPGPushDisableRequiresVerifiedRequest(t *testing.T) {
+	f := newPushFixture(t)
+	saved := f.enable(t)
+	off := false
+	change := PushChange{Enabled: &off, Revision: &saved.Revision}
+	for _, mutate := range []func(*entryaccess.Decision){
+		func(d *entryaccess.Decision) { d.Known = false },
+		func(d *entryaccess.Decision) { d.Mode = entryaccess.Off },
+		func(d *entryaccess.Decision) { d.Unavailable = true },
+		func(d *entryaccess.Decision) { d.Role = "member" },
+		func(d *entryaccess.Decision) { d.Perms = access.Set{"sandboxes.read": {}} },
+		func(d *entryaccess.Decision) { d.InstanceID = uuid.NewString() },
+		func(d *entryaccess.Decision) { d.OrgID = uuid.NewString() },
+	} {
+		login, ok := entryaccess.RequestDecision(f.ctx)
+		require.True(t, ok)
+		mutate(&login)
+		_, err := f.PutPushSettings(entryaccess.WithDecision(f.ctx, login), f.tenant, f.id, change)
+		require.Error(t, err)
+	}
+	_, err := f.PutPushSettings(retention.WithPolicy(f.ctx, true), f.tenant, f.id, change)
+	require.ErrorIs(t, err, ErrPushUnavailable)
+	require.Equal(t, 1, f.count(t, "SELECT count(*) FROM hosting_push_rules WHERE tenant_id=$1 AND enabled AND revision=1"))
+	require.Zero(t, f.count(t, countEvents+" AND transition='disabled'"))
 }
 
 func TestPGPushSettingsRace(t *testing.T) {

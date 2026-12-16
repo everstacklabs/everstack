@@ -59,7 +59,8 @@ func TestHostingPushRoutes(t *testing.T) {
 	} {
 		h.call(t, owner, "PUT", path, body, 400)
 	}
-	h.call(t, owner, "PUT", path, `{"enabled":false,"expected_revision":1}`, 503)
+	// Disabling needs no platform recheck. This machine has no app yet.
+	h.call(t, owner, "PUT", path, `{"enabled":false,"expected_revision":1}`, 404)
 	h.call(t, owner, "GET", path, "", 404)
 	h.place(t, "one", h.create(t, "one"))
 	pgscratch.MustExec(t, h.store.DB, `INSERT INTO sandbox_apps(sandbox_id,tenant_id,incarnation,run_id,label,port,health_path,keep_running,published,revision,active_release)

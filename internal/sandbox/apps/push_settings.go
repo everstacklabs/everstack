@@ -8,9 +8,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	"github.com/everstacklabs/everstack/internal/github"
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	"github.com/everstacklabs/everstack/internal/hosting/pushauth"
+	"github.com/everstacklabs/everstack/internal/retention"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
@@ -191,20 +193,24 @@ func (s *Service) PutPushSettings(ctx context.Context, tenant, id string, c Push
 	if c.Enabled == nil || c.Revision == nil || *c.Revision < 0 {
 		return PushSettings{}, ErrPushInvalid
 	}
-	var ref github.PushRef
-	if *c.Enabled {
-		if ref, err = c.source(); err != nil {
-			return PushSettings{}, err
+	if !*c.Enabled {
+		// Withdrawing consent uses the verified request and its retention
+		// decision. It must not depend on GitHub, billing or a second
+		// platform membership lookup.
+		if retention.Enabled(ctx) {
+			return PushSettings{}, ErrPushUnavailable
 		}
+		return s.turnOffPush(ctx, tenant, id, *c.Revision, login)
+	}
+	ref, err := c.source()
+	if err != nil {
+		return PushSettings{}, err
 	}
 	q, err := s.pushPolicy(ctx, tenant)
 	if err != nil || login.OrgID != q.Organization {
 		return PushSettings{}, ErrPushUnavailable
 	}
 	approval := pushauth.Approval{Instance: tenant, Organization: q.Organization, User: login.PlatformUserID}
-	if !*c.Enabled {
-		return s.turnOffPush(ctx, tenant, id, *c.Revision, approval)
-	}
 	q.Ref = ref
 	before, err := loadPushApp(ctx, s.DB, tenant, id, false)
 	if err != nil {
@@ -378,7 +384,7 @@ func claimPushSource(ctx context.Context, tx *sqlx.Tx, tenant, org string, head 
 	return src, err
 }
 
-func (s *Service) turnOffPush(ctx context.Context, tenant, id string, revision int64, a pushauth.Approval) (PushSettings, error) {
+func (s *Service) turnOffPush(ctx context.Context, tenant, id string, revision int64, login entryaccess.Decision) (PushSettings, error) {
 	tx, err := s.beginWrite(ctx, tenant, id, nil, false)
 	if err != nil {
 		return PushSettings{}, err
@@ -393,14 +399,14 @@ func (s *Service) turnOffPush(ctx context.Context, tenant, id string, revision i
 	if err != nil {
 		return PushSettings{}, err
 	}
+	if r.Enabled && src.Organization != login.OrgID {
+		return PushSettings{}, projects.ErrNotFound
+	}
 	if r.Revision != revision {
 		return PushSettings{}, ErrPushConflict
 	}
-	if _, _, err = s.confirmPush(ctx, a); err != nil {
-		return PushSettings{}, err
-	}
 	if r.Enabled {
-		if err = disablePush(ctx, tx, r, src, a.User, pushDisabled); err != nil {
+		if err = disablePush(ctx, tx, r, src, login.PlatformUserID, pushDisabled); err != nil {
 			return PushSettings{}, err
 		}
 		revision++
