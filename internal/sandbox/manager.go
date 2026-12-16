@@ -1450,10 +1450,7 @@ func (m *SandboxManager) rehydrateLinkedSandbox(ctx context.Context, linkedSessi
 		entry, err := m.registry.GetBySessionID(regCtx, linkedSessionID)
 		cancel()
 		if err == nil && entry != nil {
-			if entry.TenantID != "" && entry.TenantID != callerTenantID {
-				return nil, fmt.Errorf("linked sandbox belongs to a different tenant")
-			}
-			if err := m.CheckAgentTarget(ctx, callerTenantID, AgentTarget{SandboxID: entry.SandboxID}); err != nil {
+			if err := m.checkLinkedTarget(ctx, callerTenantID, entry, ""); err != nil {
 				return nil, err
 			}
 			if inst, ok := m.adoptFromBackend(ctx, entry.SandboxID, linkedSessionID, entry); ok {
@@ -1467,12 +1464,9 @@ func (m *SandboxManager) rehydrateLinkedSandbox(ctx context.Context, linkedSessi
 
 	// Layer 3: Postgres.
 	if m.db != nil {
-		row, err := m.loadInstanceRowBySessionID(ctx, linkedSessionID)
+		row, owner, err := m.loadInstanceRowBySessionID(ctx, linkedSessionID)
 		if err == nil && row != nil {
-			if row.TenantID != "" && row.TenantID != callerTenantID {
-				return nil, fmt.Errorf("linked sandbox belongs to a different tenant")
-			}
-			if err := m.CheckAgentTarget(ctx, callerTenantID, AgentTarget{SandboxID: row.SandboxID}); err != nil {
+			if err := m.checkLinkedTarget(ctx, callerTenantID, row, owner); err != nil {
 				return nil, err
 			}
 			if inst, ok := m.adoptFromBackend(ctx, row.SandboxID, linkedSessionID, row); ok {
@@ -1562,21 +1556,25 @@ func (m *SandboxManager) adoptFromBackend(parent context.Context, sandboxID, lin
 // most recent live sandbox_instances row for the given session. Returns
 // nil with no error when no row matches. Returns a RegistryEntry-shaped
 // struct so adoptFromBackend can treat registry and DB results uniformly.
-func (m *SandboxManager) loadInstanceRowBySessionID(ctx context.Context, sessionID string) (*RegistryEntry, error) {
+func (m *SandboxManager) loadInstanceRowBySessionID(ctx context.Context, sessionID string) (*RegistryEntry, string, error) {
 	if m.db == nil {
-		return nil, nil
+		return nil, "", nil
 	}
 	type row struct {
 		ID          string         `db:"id"`
 		TenantID    string         `db:"tenant_id"`
+		Owner       string         `db:"owner"`
 		AgentID     sql.NullString `db:"agent_id"`
 		Backend     string         `db:"backend"`
 		AgentTarget sql.NullString `db:"agent_target"`
 		Image       sql.NullString `db:"image"`
 		Status      string         `db:"status"`
 	}
-	const q = `
-		SELECT id, tenant_id, agent_id, backend, agent_target, image, COALESCE(status, '') AS status
+	columns := `SELECT id, tenant_id, agent_id, backend, agent_target, image, COALESCE(status, '') AS status`
+	if m.production != nil {
+		columns += `, COALESCE(NULLIF(instance_id,''),tenant_id) AS owner`
+	}
+	q := columns + `
 		FROM sandbox_instances
 		WHERE session_id = $1
 		  AND COALESCE(lifecycle_state, '') NOT IN ('terminated', 'failed')
@@ -1587,9 +1585,9 @@ func (m *SandboxManager) loadInstanceRowBySessionID(ctx context.Context, session
 	var r row
 	if err := m.db.GetContext(qCtx, &r, q, sessionID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, nil
+			return nil, "", nil
 		}
-		return nil, err
+		return nil, "", err
 	}
 	entry := &RegistryEntry{
 		SandboxID:   r.ID,
@@ -1607,7 +1605,7 @@ func (m *SandboxManager) loadInstanceRowBySessionID(ctx context.Context, session
 	if r.Image.Valid {
 		entry.Image = r.Image.String
 	}
-	return entry, nil
+	return entry, r.Owner, nil
 }
 
 // GetOrCreate returns an existing sandbox for the session, or creates a new
