@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -89,6 +90,15 @@ func ValidPushBranch(branch string) bool {
 	return true
 }
 
+// A missing binding needs review. A failed lookup must block this attempt
+// without describing it as a transfer or disclosing a database diagnostic.
+func pushLookupError(err error) error {
+	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, ErrInstallationNotFound) || errors.Is(err, ErrGitHubAppNotFound) {
+		return ErrPushBinding
+	}
+	return ErrRepositoryAccess
+}
+
 // OpenPushRepository accepts only a managed App. At enable, the server resolves
 // the installation key within this instance and its verified organization.
 // Every later call requires that exact pair, including after app replacement.
@@ -103,23 +113,29 @@ func (s *Store) OpenPushRepository(ctx context.Context, q PushLookup) (PushHead,
 		err := s.db.QueryRowxContext(ctx, `SELECT tenant_id, app_id FROM github_app_installations
  WHERE installation_id=$1 AND tenant_id IN ($2,$3) AND status='active'`, ref.InstallationID, q.Instance, q.Organization).Scan(&ref.TenantKey, &ref.AppID)
 		if err != nil {
-			return PushHead{}, ErrPushBinding
+			return PushHead{}, pushLookupError(err)
 		}
 	}
 	if ref.AppID <= 0 || (ref.TenantKey != q.Instance && ref.TenantKey != q.Organization) {
 		return PushHead{}, ErrPushBinding
 	}
 	installation, err := s.GetInstallationForTenant(ctx, ref.TenantKey, ref.InstallationID)
-	if err != nil || installation.AppID != ref.AppID {
+	if err != nil {
+		return PushHead{}, pushLookupError(err)
+	}
+	if installation.AppID != ref.AppID {
 		return PushHead{}, ErrPushBinding
 	}
 	rec, err := s.GetAppForTenantAppID(ctx, ref.TenantKey, ref.AppID)
-	if err != nil || rec.WebhookKey == "" {
+	if err != nil {
+		return PushHead{}, pushLookupError(err)
+	}
+	if rec.WebhookKey == "" {
 		return PushHead{}, ErrPushBinding
 	}
 	app, err := s.BuildAppClient(rec)
 	if err != nil {
-		return PushHead{}, ErrPushBinding
+		return PushHead{}, ErrRepositoryAccess
 	}
 	q.Ref = ref
 	return app.pushHead(ctx, q)
@@ -177,8 +193,14 @@ func (a *App) pushHead(ctx context.Context, q PushLookup) (PushHead, error) {
 		owner, name, _ := strings.Cut(meta.RepositoryName(), "/")
 		meta.Close(ctx)
 		public, err := a.PublicRepository(ctx, owner, name)
-		if err != nil || public.ID != q.Ref.RepositoryID {
+		if errors.Is(err, ErrRepositoryNotPublic) {
 			return PushHead{}, ErrPushPrivate
+		}
+		if err != nil {
+			return PushHead{}, ErrRepositoryAccess
+		}
+		if public.ID != q.Ref.RepositoryID {
+			return PushHead{}, ErrPushBinding
 		}
 	}
 	access, err := a.pushToken(ctx, q.Ref, true)

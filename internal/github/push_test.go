@@ -113,6 +113,14 @@ func TestPushRepositoryIdentity_Postgres(t *testing.T) {
 				w.WriteHeader(404)
 				return
 			}
+			if mode.Load() == "outage" {
+				http.Error(w, "private error text", 503)
+				return
+			}
+			if mode.Load() == "replacement" {
+				write(map[string]any{"id": 31, "full_name": "acme/renamed", "private": false})
+				return
+			}
 			write(repo)
 		case "/graphql":
 			read.Add(1)
@@ -157,6 +165,13 @@ func TestPushRepositoryIdentity_Postgres(t *testing.T) {
 	mode.Store("private")
 	_, err = store.OpenPushRepository(t.Context(), q)
 	require.ErrorIs(t, err, github.ErrPushPrivate)
+	mode.Store("outage")
+	_, err = store.OpenPushRepository(t.Context(), q)
+	require.ErrorIs(t, err, github.ErrRepositoryAccess)
+	require.NotContains(t, err.Error(), "private error text")
+	mode.Store("replacement")
+	_, err = store.OpenPushRepository(t.Context(), q)
+	require.ErrorIs(t, err, github.ErrPushBinding)
 	require.EqualValues(t, 1, read.Load())
 	q.PrivateAllowed = true
 	mode.Store("deleted")
