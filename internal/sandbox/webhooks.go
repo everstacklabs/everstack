@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -147,6 +148,23 @@ func (wr *WebhookRouter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Info("webhook_router: refusing trigger; instance is paused")
 		WriteInstancePaused(w)
 		return
+	}
+
+	// This is an HMAC trigger. It cannot borrow a browser login attached
+	// to the incoming request, even when a browser sent the webhook.
+	if wr.manager.ProductionEnabled() {
+		check, stop := context.WithTimeout(context.Background(), 3*time.Second)
+		err := wr.manager.CheckMachineWrite(check, webhook.TenantID, webhook.SandboxID, webhook.SessionID)
+		stop()
+		if err != nil {
+			w.Header().Set("Cache-Control", "no-store")
+			status := http.StatusServiceUnavailable
+			if errors.Is(err, ErrProductionForbidden) {
+				status = http.StatusForbidden
+			}
+			http.Error(w, `{"error":"production access not granted"}`, status)
+			return
+		}
 	}
 
 	// Rate limit check
