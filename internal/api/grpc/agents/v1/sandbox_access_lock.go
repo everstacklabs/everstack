@@ -14,7 +14,7 @@ import (
 // Fence stop, revive and desktop input. For a write also lock the origin
 // against placement, then decide production access on a fresh snapshot.
 // Holding the tenant grouping lock across guest calls would block unrelated apps.
-func (s *Server) lockAccessTarget(ctx context.Context, tx *sql.Tx, owner string, inst *sandbox.Instance, guard bool) (string, bool, error) {
+func (s *Server) accessTarget(ctx context.Context, tx *sql.Tx, owner string, inst *sandbox.Instance, guard bool) (string, bool, error) {
 	const target = `SELECT lifecycle_state,
  COALESCE(config->>'network_mode','') IN ('','allow','cloud-internet')
  AND COALESCE(config->>'network_block_all','false') <> 'true'
@@ -24,13 +24,18 @@ func (s *Server) lockAccessTarget(ctx context.Context, tx *sql.Tx, owner string,
  AND ((lifecycle_state='running' AND status='running' AND NULLIF(workspace_run_id,'') IS NOT NULL)
  OR lifecycle_state IN ('sleeping','archived'))`
 	const lock = ` FOR UPDATE NOWAIT`
-	query := target + lock
-	if guard {
-		query = target + ` AND $2 = ANY(` + projects.AccessTargetIDs + `)` + lock
+	query := target
+	row := s.db.QueryRowContext
+	if tx != nil {
+		row = tx.QueryRowContext
+		if guard {
+			query += ` AND $2 = ANY(` + projects.AccessTargetIDs + `)`
+		}
+		query += lock
 	}
 	var state string
 	var internet bool
-	err := tx.QueryRowContext(ctx, query, owner, inst.ID).Scan(&state, &internet)
+	err := row(ctx, query, owner, inst.ID).Scan(&state, &internet)
 	busy := err != nil && !errors.Is(err, sql.ErrNoRows)
 	if guard {
 		if busy {

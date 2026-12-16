@@ -16,6 +16,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	pb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -24,14 +25,18 @@ import (
 
 type accessGuest struct {
 	namedCatalogBackend
-	plans int
-	calls []string
-	frame string
+	plans   int
+	calls   []string
+	frame   string
+	observe func(string, string)
 }
 
 func (g *accessGuest) Exec(_ context.Context, id string, req sandbox.ExecRequest) (*sandbox.ExecResult, error) {
 	op := req.Command[4]
 	g.calls = append(g.calls, id+"/"+op)
+	if g.observe != nil {
+		g.observe(id, op)
+	}
 	switch op {
 	case "capture":
 		return &sandbox.ExecResult{Stdout: g.frame}, nil
@@ -155,6 +160,27 @@ func TestProductionAccessOperations(t *testing.T) {
 	}
 	require.Empty(t, guest.calls)
 	require.Zero(t, guest.plans)
+}
+
+func TestStatusReleasesMachineBeforeGuest(t *testing.T) {
+	rpc, tenant, _, guest := productionAccessFixture(t)
+	ctx := machineCallers[0].context(t.Context(), tenant)
+	guest.observe = func(id, op string) {
+		var locked string
+		err := rpc.server.db.GetContext(ctx, &locked, `SELECT id FROM sandbox_instances WHERE id=$1 AND tenant_id=$2 FOR UPDATE NOWAIT`, id, tenant)
+		if op == "tailscale/status" {
+			require.NoError(t, err, "status must release the row before guest I/O")
+			require.Equal(t, id, locked)
+			return
+		}
+		var pg *pgconn.PgError
+		require.ErrorAs(t, err, &pg)
+		require.Equal(t, "55P03", pg.Code)
+	}
+	for _, op := range []string{"tailscale/status", "tailscale/ssh/disable"} {
+		rpc.access(t, ctx, accessRequest("peer", op), codes.OK)
+	}
+	require.Len(t, guest.calls, 8)
 }
 
 func TestProductionAccessAvailability(t *testing.T) {

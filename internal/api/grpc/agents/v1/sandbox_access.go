@@ -36,8 +36,8 @@ func (s *Server) UpdateSandboxAccess(ctx context.Context, req *connect.Request[p
 	if owner == "" || m.SandboxId == "" || !scope.MatchesInstance(inst) {
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("sandbox not found"))
 	}
-	// The common procedure admits reads. Require both grants on every
-	// operation except the fixed status query, even when Hosting is off.
+	// The shared procedure requires write. The fixed status observation
+	// does not require Production or a lock across guest I/O.
 	if machineRPC(m) == noMachineWrite {
 		err = s.sandboxPermissions(ctx, "sandbox_access", "sandboxes.read")
 	} else {
@@ -54,13 +54,16 @@ func (s *Server) UpdateSandboxAccess(ctx context.Context, req *connect.Request[p
 	}
 	ctx, cancel := context.WithTimeout(ctx, 55*time.Second)
 	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
 	unavailable := connect.NewError(connect.CodeUnavailable, errors.New("could not update sandbox access"))
-	if err != nil {
-		return nil, unavailable
+	var tx *sql.Tx
+	if machineRPC(m) != noMachineWrite {
+		tx, err = s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return nil, unavailable
+		}
+		defer tx.Rollback()
 	}
-	defer tx.Rollback()
-	state, internet, err := s.lockAccessTarget(ctx, tx, owner, inst, guard)
+	state, internet, err := s.accessTarget(ctx, tx, owner, inst, guard)
 	if err != nil {
 		return nil, err
 	}
@@ -96,8 +99,10 @@ func (s *Server) UpdateSandboxAccess(ctx context.Context, req *connect.Request[p
 	if err != nil {
 		return nil, err
 	}
-	if err = tx.Commit(); err != nil {
-		return nil, unavailable
+	if tx != nil {
+		if err = tx.Commit(); err != nil {
+			return nil, unavailable
+		}
 	}
 	res := connect.NewResponse(out)
 	res.Header().Set("Cache-Control", "private, no-store")
