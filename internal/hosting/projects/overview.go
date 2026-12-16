@@ -13,6 +13,9 @@ import (
 // Environment uses one snapshot for the map, placement intervals and
 // aggregates. Internal map-only reads never acquire access to the panels.
 func (s *Store) Environment(ctx context.Context, tenant, project, environment string) (Environment, error) {
+	if s.For(tenant) == nil {
+		return Environment{}, ErrNotFound
+	}
 	if !validID(tenant) || !validSlug.MatchString(project) || environment != "production" {
 		return Environment{}, ErrNotFound
 	}

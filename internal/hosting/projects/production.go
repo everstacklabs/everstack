@@ -64,7 +64,7 @@ type Publish struct {
 // the write transaction is authoritative. Take locks in a separate statement:
 // a SELECT that waited for placement still has its pre-lock snapshot.
 func (s *Store) CheckWrite(ctx context.Context, tx *sqlx.Tx, tenant, id string, publish *Publish, unpublish bool) error {
-	if s == nil {
+	if s.For(tenant) == nil {
 		return nil
 	}
 	var pool []string

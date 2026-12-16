@@ -31,6 +31,8 @@ func TestHostingCookieInstance(t *testing.T) {
  VALUES($1,$2,$3,'shop','org',$4,$5)`, instance, org, workspace, "tenant_"+instance.String()[:8], origin)
 	token := platform.LegacySession(t)
 	h := hostingFixture(t)
+	h.store.Instances[instance.String()] = struct{}{}
+	t.Setenv("EVS_HOSTING_PROJECTS_INSTANCES", instance.String())
 	db := func() *sqlx.DB { return platform.DB }
 	router := cookieSessionAuthMiddleware(db, db)(h.Handler)
 	post := func(path, source, body string, status int) string {

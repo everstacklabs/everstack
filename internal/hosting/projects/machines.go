@@ -71,7 +71,7 @@ func (s *Store) checkTargets(ctx context.Context, tenant string, destroy bool, t
 }
 
 func (s *Store) checkTargetsTx(ctx context.Context, tx *sql.Tx, tenant string, destroy bool, targets string, args ...any) error {
-	if s == nil {
+	if s.For(tenant) == nil {
 		return nil
 	}
 	if s.DB == nil {
@@ -112,6 +112,9 @@ func (s *Store) CheckMachinesTx(ctx context.Context, tx *sql.Tx, tenant string, 
 // alone may retry a non-destructive transition. The other targets need
 // Delete too, using the same snapshot as the placement lookup.
 func (s *Store) CheckRecovery(ctx context.Context, tenant, id string) error {
+	if s.For(tenant) == nil {
+		return nil
+	}
 	return s.checkTargets(ctx, tenant, true, `SELECT id FROM sandbox_instances
  WHERE id=$2 AND COALESCE(NULLIF(instance_id,''),tenant_id)=$1
    AND (NOT $3::boolean OR desired_state NOT IN ('running','sleeping','archived'))`, id, allowRetry)

@@ -20,10 +20,18 @@ Everstack can be deployed anywhere — from a single Docker container to a Kuber
 
 ## Self-hosted Hosting projects
 
-Hosting projects are off by default. Enable sandbox app hosting first, then set
-`EVS_HOSTING_PROJECTS_ENABLED=true` on every gateway, including the SSH proxy.
-The bare-metal Helm chart uses `sandbox.hostingProjects: true`. Upgrade all
-gateways before enabling the flag so each one enforces the same production rules.
+Hosting projects are off by default. Enable sandbox app hosting and apply the
+gateway migrations first. Upgrade every gateway and SSH proxy before setting
+`EVS_HOSTING_PROJECTS_ENABLED=true` and `EVS_HOSTING_PROJECTS_INSTANCES` to the
+same comma-separated list of effective instance IDs on all of them. The
+bare-metal chart takes `sandbox.hostingProjects: true` and a YAML list of IDs
+in `sandbox.hostingProjectInstances`. Startup refuses an empty list when enabled.
+The list also limits database inspection and connections, workers and release
+previews. Their existing prerequisites still apply.
+
+Removing an instance from the list disables production checks without removing
+its placements. Unpublish workers and review access before removing placements
+and opting out.
 
 Production machines require a verified owner or admin with `sandboxes.write`.
 With `EVS_ACCESS_ENTRY_MODE=off`, the gateway refuses every production shell,

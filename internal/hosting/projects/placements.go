@@ -121,6 +121,9 @@ func placementComponent(ctx context.Context, tx *sqlx.Tx, tenant, project string
 }
 
 func (s *Store) Place(ctx context.Context, tenant, project, environment string, in Placement) (Placed, error) {
+	if s.For(tenant) == nil {
+		return Placed{}, ErrNotFound
+	}
 	if !validID(environment) || !in.valid() {
 		return Placed{}, ErrInvalid
 	}
@@ -190,6 +193,9 @@ func (in Removal) confirm(ctx context.Context, tx *sqlx.Tx, tenant, project, com
 // Remove drops the grouping, including an orphaned or replaced component.
 // Never follow the old sandbox ID to the replacement machine.
 func (s *Store) Remove(ctx context.Context, tenant, project, environment, component string, in Removal) (Project, error) {
+	if s.For(tenant) == nil {
+		return Project{}, ErrNotFound
+	}
 	if !validID(environment) || !validID(component) {
 		return Project{}, ErrInvalid
 	}

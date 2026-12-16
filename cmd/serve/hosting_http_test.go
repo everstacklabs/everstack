@@ -98,7 +98,7 @@ func hostingFixtureWithTokens(t *testing.T, tokens *deviceauth.TokenManager, pol
 	db := migratedpg.New(t, "hosting_http")
 	guest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }))
 	t.Cleanup(guest.Close)
-	store := &projects.Store{DB: db, Domain: previewurl.Config{BaseDomain: "preview.test", TLSEnabled: true}}
+	store := &projects.Store{Instances: projects.Instances{"one": {}, "two": {}}, DB: db, Domain: previewurl.Config{BaseDomain: "preview.test", TLSEnabled: true}}
 	cipher, err := encryption.NewCredentialCipher("test", map[string]string{"test": strings.Repeat("x", 32)}, "", false)
 	require.NoError(t, err)
 	svc := &apps.Service{DB: db, Domain: store.Domain, Projects: store, Transport: hostingTransport{}, Cipher: cipher,

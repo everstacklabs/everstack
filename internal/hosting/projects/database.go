@@ -21,7 +21,7 @@ func (s *Store) CheckDatabaseTx(ctx context.Context, tx *sqlx.Tx, tenant, id str
 // Serialize retirement with placement before taking the service row lock.
 // A placement that follows retirement cannot place a row with purge_after.
 func (s *Store) CheckRetirement(ctx context.Context, tx *sqlx.Tx, tenant, id string) error {
-	if s == nil {
+	if s.For(tenant) == nil {
 		return nil
 	}
 	if _, err := tx.ExecContext(ctx, lockDeployment, tenant); err != nil {
@@ -31,7 +31,7 @@ func (s *Store) CheckRetirement(ctx context.Context, tx *sqlx.Tx, tenant, id str
 }
 
 func (s *Store) checkDatabase(ctx context.Context, tx *sqlx.Tx, tenant, id string, retire bool) error {
-	if s == nil {
+	if s.For(tenant) == nil {
 		return nil
 	}
 	if s.DB == nil {

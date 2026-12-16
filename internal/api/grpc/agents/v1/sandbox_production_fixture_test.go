@@ -64,7 +64,7 @@ func productionRPCFixture(t *testing.T) (*Server, string, []machineTarget) {
 	t.Helper()
 	db := migratedpg.New(t, "machine_rpc")
 	owner := uuid.NewString()
-	store := &projects.Store{DB: db}
+	store := &projects.Store{Instances: projects.Instances{owner: {}}, DB: db}
 	mgr := &sandbox.SandboxManager{}
 	mgr.SetProductionPolicy(store)
 	// After admission the separate private-machine gate blocks guest access.

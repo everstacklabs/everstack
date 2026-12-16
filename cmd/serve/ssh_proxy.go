@@ -44,6 +44,10 @@ func newSSHProxyCommand(embeddedDefaults *EmbeddedDefaults) *cobra.Command {
 }
 
 func startSSHProxyOnly(parent context.Context, config *validator.Config, embeddedDefaults *EmbeddedDefaults) error {
+	projectInstances, err := hostingInstancesFromEnv()
+	if err != nil {
+		return err
+	}
 	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -84,8 +88,8 @@ func startSSHProxyOnly(parent context.Context, config *validator.Config, embedde
 	// The gateway owns sandbox lifecycle. A restart of this proxy must not
 	// stop, persist or close anything.
 	sandboxMgr.SetAccessOnly()
-	if enabled, _ := envBoolValue("EVS_HOSTING_PROJECTS_ENABLED"); enabled {
-		sandboxMgr.SetProductionPolicy(&projects.Store{DB: db})
+	if len(projectInstances) > 0 {
+		sandboxMgr.SetProductionPolicy(&projects.Store{Instances: projectInstances, DB: db})
 	}
 	if isManagedGateway(sharedMode) {
 		sandboxMgr.SetReleaseAccess(canManageAppVariables)

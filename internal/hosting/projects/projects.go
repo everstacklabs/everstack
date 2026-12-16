@@ -18,6 +18,7 @@ import (
 )
 
 type Store struct {
+	Instances       Instances
 	IssueTracer     trace.Tracer
 	Accounts        *sqlx.DB
 	DB              *sqlx.DB
@@ -91,6 +92,9 @@ func (s *Store) groupingTx(ctx context.Context, tenant string) (*sqlx.Tx, error)
 }
 
 func (s *Store) Create(ctx context.Context, tenant, actor, slug, name string) (Project, error) {
+	if s.For(tenant) == nil {
+		return Project{}, ErrNotFound
+	}
 	if !validID(tenant) || !validID(actor) || (slug != "" && !validProjectSlug(slug)) || !validName(name) {
 		return Project{}, ErrInvalid
 	}
@@ -127,6 +131,9 @@ const projectSQL = `SELECT p.id AS project_id,p.name AS project_name,p.slug AS p
  WHERE p.tenant_id=$1`
 
 func (s *Store) List(ctx context.Context, tenant, after string) (Page, error) {
+	if s.For(tenant) == nil {
+		return Page{}, ErrNotFound
+	}
 	if !validID(tenant) || (after != "" && !validSlug.MatchString(after)) {
 		return Page{}, ErrInvalid
 	}
@@ -170,6 +177,9 @@ func (s *Store) edit(ctx context.Context, tenant, id string, revision int64, cha
 }
 
 func (s *Store) Rename(ctx context.Context, tenant, id string, revision int64, slug, name string) (Project, error) {
+	if s.For(tenant) == nil {
+		return Project{}, ErrNotFound
+	}
 	if !validName(name) || (slug != "" && !validProjectSlug(slug)) {
 		return Project{}, ErrInvalid
 	}
@@ -190,6 +200,9 @@ func (s *Store) Rename(ctx context.Context, tenant, id string, revision int64, s
 }
 
 func (s *Store) Delete(ctx context.Context, tenant, id string, in Removal) error {
+	if s.For(tenant) == nil {
+		return ErrNotFound
+	}
 	_, err := s.edit(ctx, tenant, id, in.Revision, func(tx *sqlx.Tx, _ *Project) error {
 		if err := in.confirm(ctx, tx, tenant, id, ""); err != nil {
 			return err

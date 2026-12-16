@@ -19,7 +19,7 @@ var (
 // TrafficPlacement is optional. The serving query must work throughout a
 // rolling migration, even before the overview columns exist.
 func (s *Store) TrafficPlacement(ctx context.Context, tenant, origin, incarnation string, started time.Time) string {
-	if s == nil {
+	if s.For(tenant) == nil {
 		return ""
 	}
 	ctx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)

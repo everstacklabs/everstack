@@ -9,6 +9,9 @@ import (
 // Bound each sweep. The project index locates the hundredth entry without
 // sorting or scanning all the activity retained for a busy project.
 func (s *Store) expireObservations() {
+	if s == nil || s.DB == nil || len(s.Instances) == 0 {
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	if _, err := s.DB.ExecContext(ctx, `DELETE FROM hosting_request_minutes WHERE ctid IN (

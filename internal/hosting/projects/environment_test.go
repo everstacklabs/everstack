@@ -12,7 +12,7 @@ import (
 
 func newStore(t *testing.T) *Store {
 	t.Helper()
-	return &Store{DB: migratedpg.New(t, "hosting"), Domain: previewurl.Config{BaseDomain: "preview.example.com", TLSEnabled: true}}
+	return &Store{Instances: Instances{"one": {}, "two": {}, "a": {}, "old": {}, "new": {}}, DB: migratedpg.New(t, "hosting"), Domain: previewurl.Config{BaseDomain: "preview.example.com", TLSEnabled: true}}
 }
 
 func TestEnvironmentOrigins(t *testing.T) {

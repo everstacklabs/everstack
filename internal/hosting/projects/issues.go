@@ -31,12 +31,15 @@ type occurrence struct {
 // Record only gateway-observed errors. SDK environment names, trace
 // attributes supplied by a guest and release output are not proof of origin.
 func (s *Store) recordOccurrences(ctx context.Context, events []occurrence) {
-	if s.IssueTracer == nil || len(events) == 0 {
+	if s == nil || s.IssueTracer == nil || len(events) == 0 {
 		return
 	}
 	policy := make(map[string]bool)
 	recorded := events[:0]
 	for _, x := range events {
+		if s.For(x.Tenant) == nil {
+			continue
+		}
 		tenant := contextkeys.WithTenantID(ctx, x.Tenant)
 		disabled, ok := policy[x.Tenant]
 		if !ok {
@@ -84,7 +87,7 @@ func (s *Store) HealthFailed(ctx context.Context, tenant, label, release string,
 	s.controllerFailure(ctx, tenant, label, release, started, "health check failed")
 }
 func (s *Store) controllerFailure(ctx context.Context, tenant, label, release string, started time.Time, kind string) {
-	if s == nil || s.IssueTracer == nil {
+	if s.For(tenant) == nil || s.IssueTracer == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Second)

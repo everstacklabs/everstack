@@ -227,7 +227,7 @@ func TestProductionDatabaseInspection(t *testing.T) {
 func TestDatabaseShadowPolicyOutage(t *testing.T) {
 	policy, org, _ := hostingPolicy(t)
 	t.Setenv("EVS_ACCESS_ENTRY_MODE", "shadow")
-	admission := serviceAdmission{db: policy, projects: &projects.Store{DB: policy}}
+	admission := serviceAdmission{db: policy, projects: &projects.Store{Instances: projects.Instances{"one": {}}, DB: policy}}
 	check := func() error {
 		user := uuid.NewString()
 		ctx := contextkeys.WithTenantAuthenticated(contextkeys.WithUserID(contextkeys.WithTenantID(t.Context(), "one"), user))

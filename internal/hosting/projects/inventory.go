@@ -49,6 +49,9 @@ const inventorySQL = `SELECT * FROM (
 // Suggestions are derived only from the apps on this page. Never return a
 // raw checkout URL, or create a durable repository binding from its name.
 func (s *Store) Unplaced(ctx context.Context, tenant, after string) (Inventory, error) {
+	if s.For(tenant) == nil {
+		return Inventory{}, ErrNotFound
+	}
 	if !validID(tenant) || (after != "" && !validCursor(after)) {
 		return Inventory{}, ErrInvalid
 	}

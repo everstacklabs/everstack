@@ -115,7 +115,7 @@ const purgeFence = `SELECT pg_try_advisory_xact_lock_shared(hashtextextended('ho
 // Check both the destination and any legacy production users of the volume.
 // Repeat on the transaction that persists the mount, under the grouping lock.
 func (s *Store) CheckVolumeMounts(ctx context.Context, tx *sql.Tx, tenant, target string, ids []string) error {
-	if s == nil || len(ids) == 0 {
+	if s.For(tenant) == nil || len(ids) == 0 {
 		return nil
 	}
 	if s.DB == nil || !validID(target) {
@@ -151,6 +151,9 @@ func (s *Store) CheckVolumeMounts(ctx context.Context, tx *sql.Tx, tenant, targe
 }
 
 func (s *Store) LockVolumeDelete(ctx context.Context, tenant, id string) (func(), error) {
+	if s.For(tenant) == nil {
+		return func() {}, nil
+	}
 	if s.DB == nil {
 		return nil, errAccessUnavailable
 	}

@@ -74,7 +74,7 @@ func releaseActor(ctx context.Context, tenant string) string {
 // Promotion on a controller has no user session. Carry a verified platform
 // identity across the queue only when the release creator is a local alias.
 func (s *Store) ReleaseServed(ctx context.Context, tx *sqlx.Tx, tenant, label, release, actor string) error {
-	if s == nil || retention.Enabled(contextkeys.WithTenantID(ctx, tenant)) {
+	if s.For(tenant) == nil || retention.Enabled(contextkeys.WithTenantID(ctx, tenant)) {
 		return nil
 	}
 	return writeActivity(ctx, tx, insertActivity+`'release_served',COALESCE(NULLIF($4,''),r.created_by,''),NULL,r.id,NULL`+placementScope+`
@@ -91,7 +91,7 @@ type VariableChange struct {
 }
 
 func (s *Store) VariablesChanged(ctx context.Context, tx *sqlx.Tx, tenant, label string, changes []VariableChange) error {
-	if s == nil || len(changes) == 0 || retention.Enabled(contextkeys.WithTenantID(ctx, tenant)) {
+	if s.For(tenant) == nil || len(changes) == 0 || retention.Enabled(contextkeys.WithTenantID(ctx, tenant)) {
 		return nil
 	}
 	data, err := json.Marshal(changes)

@@ -28,7 +28,7 @@ func enableProjects(t *testing.T, s *Service) projects.Project {
 		require.NoError(t, err)
 		pgscratch.MustExec(t, s.DB, string(schema))
 	}
-	s.Projects = &projects.Store{DB: s.DB, Domain: s.Domain}
+	s.Projects = &projects.Store{Instances: projects.Instances{"t": {}}, DB: s.DB, Domain: s.Domain}
 	p, err := s.Projects.Create(t.Context(), "t", "owner", "shop", "Shop")
 	require.NoError(t, err)
 	return p

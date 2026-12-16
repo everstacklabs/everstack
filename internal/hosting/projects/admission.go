@@ -51,7 +51,7 @@ ORDER BY s.id LIMIT 9 FOR UPDATE OF s NOWAIT`, tenant, origin, incarnation)
 // App routes bypass the interactive gateway. Reserve the standard listeners
 // even if a desktop or browser will only be enabled after publication.
 func (s *Store) checkControlPort(ctx context.Context, db sqlx.QueryerContext, tenant string, pool []string, port int) error {
-	if port == 0 {
+	if s.For(tenant) == nil || port == 0 {
 		return nil
 	}
 	if port == 6080 || port == 9222 {

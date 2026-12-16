@@ -21,7 +21,7 @@ func TestPGProductionDatabaseKeepsServingLinks(t *testing.T) {
 	schema, err = os.ReadFile("../../database/migrations/sql/postgres/hosting_overview_20261216081337/up.sql")
 	require.NoError(t, err)
 	pgscratch.MustExec(t, s.DB, string(schema))
-	s.Projects = &projects.Store{DB: s.DB}
+	s.Projects = &projects.Store{Instances: projects.Instances{"t": {}}, DB: s.DB}
 	vm := &linkVM{guest: g, links: map[string]ssh.Conn{}}
 	s.Transport = vm
 	startSupervisor(t, s)

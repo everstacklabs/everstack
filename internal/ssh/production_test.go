@@ -66,7 +66,7 @@ INSERT INTO sandbox_app_targets(sandbox_id,release_id,incarnation,run_id,positio
 	mgr := sandbox.NewManager(backend, sandbox.DefaultGlobalSandboxConfig())
 	t.Cleanup(func() { mgr.SeedSessionsForTest(nil); _ = mgr.DestroyAll(context.Background()) })
 	mgr.SetDBForTest(db)
-	store := &projects.Store{DB: db}
+	store := &projects.Store{Instances: projects.Instances{"instance": {}}, DB: db}
 	mgr.SetProductionPolicy(store)
 	instances := map[string]*sandbox.Instance{}
 	for _, id := range []string{"main", "peer", "dev"} {

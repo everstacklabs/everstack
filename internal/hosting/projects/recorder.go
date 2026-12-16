@@ -40,13 +40,16 @@ type RequestRecorder struct {
 }
 
 func (s *Store) NewRequestRecorder() *RequestRecorder {
+	if s == nil || len(s.Instances) == 0 {
+		return nil
+	}
 	r := &RequestRecorder{store: s, replica: uuid.NewString(), minutes: make(map[minuteKey]*requestMinute), stop: make(chan struct{}), done: make(chan struct{})}
 	go r.run()
 	return r
 }
 
 func (r *RequestRecorder) RecordRequest(tenant, placement string, started time.Time, elapsed time.Duration, status int) {
-	if tenant == "" || placement == "" || elapsed < 0 {
+	if r == nil || r.store.For(tenant) == nil || placement == "" || elapsed < 0 {
 		return
 	}
 	now := time.Now()

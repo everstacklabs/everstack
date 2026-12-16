@@ -536,6 +536,11 @@ func authModeStartupError(mode string, injectedProvider, primaryDB bool) error {
 }
 
 func startAPI(ctx context.Context, config *validator.Config, configPath string, embeddedDefaults *EmbeddedDefaults, router *mux.Router, runtime *GatewayAPIRuntime) (*api.API, error) {
+	projectInstances, rolloutErr := hostingInstancesFromEnv()
+	if rolloutErr != nil {
+		return nil, rolloutErr
+	}
+	projectsEnabled := len(projectInstances) > 0
 	emailSender := email.NewSenderFromEnv()
 	// Refuse an auth mode that cannot authenticate before anything starts.
 	if config != nil && config.Auth != nil {
@@ -1851,6 +1856,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		sandboxCfg = &config.Features.Sandbox
 	}
 	sandboxMgr := initSandboxManager(sandboxCfg, managedGateway)
+	if projectsEnabled && sandboxMgr == nil {
+		return nil, errors.New("hosting projects require a sandbox manager")
+	}
 	var appServiceBilling func(context.Context, string) (bool, error)
 	if gwServer.UsesSandboxIsolationBackend() {
 		toolLoopMgr := gwServer.GetToolLoopManager()
@@ -2024,9 +2032,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		if managedGateway {
 			sandboxMgr.SetReleaseAccess(canManageAppVariables)
 		}
-		projectsEnabled, _ := envBoolValue("EVS_HOSTING_PROJECTS_ENABLED")
 		if projectsEnabled && agentsDB != nil {
-			sandboxMgr.SetProductionPolicy(&projects.Store{DB: agentsDB})
+			sandboxMgr.SetProductionPolicy(&projects.Store{Instances: projectInstances, DB: agentsDB})
 		}
 		managedFirecracker := managedGateway && (sandboxMgr.BackendName() == "firecracker" || sandboxMgr.BackendName() == "firecracker-agent")
 		sandboxMgr.SetCloudAuditMetadata(managedFirecracker)
@@ -2572,7 +2579,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					DB:           agentsDB, Dialer: sandboxMgr.PortDialer(), Runtime: sandboxMgr, GitHub: sandboxMgr, History: sandboxMgr,
 					Domain: previewurl.Config{BaseDomain: gatewayCfg.BaseDomain, TLSEnabled: true, ListenPort: publicPort},
 				}
-				if browserPool.PreviewsEnabled() && appService.Dialer != nil {
+				if projectsEnabled && browserPool.PreviewsEnabled() && appService.Dialer != nil {
 					appService.Previews = browserPool
 				}
 				if managedGateway {
@@ -2584,14 +2591,14 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 						return nil, errors.New("app variables require a credential cipher and a local or mutual TLS Firecracker runner")
 					}
 				}
-				if enabled, _ := envBoolValue("EVS_SANDBOX_APP_WORKERS_ENABLED"); enabled {
+				if enabled, _ := envBoolValue("EVS_SANDBOX_APP_WORKERS_ENABLED"); projectsEnabled && enabled {
 					appService.Workers = true
 					if !appService.WorkersEnabled() {
 						return nil, errors.New("app workers require EVS_SANDBOX_APP_VARIABLES_ENABLED and its Firecracker runner")
 					}
 				}
 				if projectsEnabled {
-					appService.Projects = &projects.Store{DB: agentsDB, Accounts: cookieSessionAuthDB, Domain: appService.Domain}
+					appService.Projects = &projects.Store{Instances: projectInstances, DB: agentsDB, Accounts: cookieSessionAuthDB, Domain: appService.Domain}
 					if evalClickHouseConn != nil {
 						appService.Projects.IssueTracer = telemetry.GetGlobalTracerProvider().Tracer("everstack-hosting")
 					}

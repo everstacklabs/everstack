@@ -19,7 +19,7 @@ type AutomationTarget struct {
 // write with confirmation, then check the committed placement on a fresh
 // snapshot. Run counts and last-run timestamps do not change the definition.
 func (s *Store) WriteAutomation(ctx context.Context, db *sqlx.DB, tenant string, target AutomationTarget, write func(sqlx.ExtContext) error) error {
-	if s == nil {
+	if s.For(tenant) == nil {
 		return write(db)
 	}
 	tx, err := db.BeginTxx(ctx, nil)

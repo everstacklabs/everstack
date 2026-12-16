@@ -1,6 +1,18 @@
 package serve
 
-import "net/http"
+import (
+	"net/http"
+	"os"
+
+	"github.com/everstacklabs/everstack/internal/hosting/projects"
+)
+
+func hostingInstancesFromEnv() (projects.Instances, error) {
+	if enabled, _ := envBoolValue("EVS_HOSTING_PROJECTS_ENABLED"); !enabled {
+		return nil, nil
+	}
+	return projects.ParseInstances(os.Getenv("EVS_HOSTING_PROJECTS_INSTANCES"))
+}
 
 func registerHostingRoutes(register func(string, string, string, *http.Handler), projects, app *http.Handler) {
 	register("/v1/hosting/capabilities", "GET", "sandboxes.read", projects)
