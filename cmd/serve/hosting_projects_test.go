@@ -31,10 +31,12 @@ func TestHostingRoutePermissions(t *testing.T) {
 					c.write, c.production, c.production, c.remove), capabilities)
 			}
 			list := h.call(t, ctx, "GET", projectRoot, "", read)
+			directory := h.call(t, ctx, "GET", projectRoot+"?view=services", "", read)
 			inventory := h.call(t, ctx, "GET", hostingRoot+"/unplaced", "", read)
 			env := h.call(t, ctx, "GET", projectRoot+"/shop-one/environments/production", "", read)
 			if c.read {
 				require.Contains(t, list, p.ID)
+				require.JSONEq(t, `{"services":[]}`, directory)
 				require.Contains(t, inventory, "one-main")
 				require.Contains(t, env, p.ProductionID)
 			}
@@ -76,6 +78,12 @@ func TestHostingTenantBoundaries(t *testing.T) {
 		ctx := hostingCallers[0].context(t.Context(), tenant)
 		own, foreign := p[tenant], p[other]
 		list := h.call(t, ctx, "GET", projectRoot, "", 200)
+		directory := h.call(t, ctx, "GET", projectRoot+"?view=services", "", 200)
+		require.Contains(t, directory, own.ID)
+		require.Contains(t, directory, tenant+"-main")
+		require.NotContains(t, directory, foreign.ID)
+		require.NotContains(t, directory, other+"-main")
+		require.NotContains(t, directory, tenant+"-spare")
 		inventory := h.call(t, ctx, "GET", hostingRoot+"/unplaced", "", 200)
 		require.NotContains(t, list, foreign.ID)
 		require.NotContains(t, inventory, other+"-spare")
@@ -119,9 +127,12 @@ func TestHostingInputAndCookieProtection(t *testing.T) {
 		`{"name":"` + strings.Repeat("x", 97) + `","slug":"app"}`, `{"slug":"web/../app","name":"Web"}`, `null`} {
 		h.call(t, ctx, "POST", projectRoot, body, 400)
 	}
-	for _, query := range []string{"?tenant_id=two", "?after=aa&after=bb", "?after=" + strings.Repeat("a", 1025)} {
+	for _, query := range []string{"?tenant_id=two", "?after=aa&after=bb", "?after=" + strings.Repeat("a", 1025),
+		"?view=", "?view=services&tenant_id=two", "?view=services&after=aa", "?view=services&view=services",
+		"?view=services&after=aa/bb&after=cc/dd", "?view=services&term=web"} {
 		h.call(t, ctx, "GET", projectRoot+query, "", 400)
 	}
+	h.call(t, ctx, "GET", hostingRoot+"/unplaced?view=services", "", 400)
 	for _, headers := range [][]string{{"Origin", "https://other.example.com"}, {"Sec-Fetch-Site", "cross-site"}, {"Sec-Fetch-Site", "same-site"}} {
 		h.call(t, ctx, "POST", projectRoot, createProject, 403, append(headers, "Cookie", "session=test")...)
 	}
@@ -137,6 +148,7 @@ func TestHostingInputAndCookieProtection(t *testing.T) {
 		require.JSONEq(t, disabledHosting,
 			h.call(t, ctx, "GET", hostingRoot+"/capabilities", "", 200))
 		h.call(t, ctx, "GET", projectRoot, "", 404)
+		h.call(t, ctx, "GET", projectRoot+"?view=services", "", 404)
 		h.call(t, ctx, "POST", projectRoot, createProject, 404)
 	}
 }

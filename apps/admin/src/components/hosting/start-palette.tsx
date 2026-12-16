@@ -15,6 +15,7 @@ import type { FormOrigin } from './project-forms'
 import { kinds, projectMap, serviceNames } from './project-model'
 import { StartChoice } from './start-choice'
 import { StartConfig } from './start-config'
+import { DirectoryChoices } from './start-directory'
 import { ExistingChoices, PlaceChoice } from './start-existing'
 import { GitHubChoices } from './start-github'
 import { githubLink, starts, type Start, type StartPage } from './start-options'
@@ -84,15 +85,21 @@ function RootChoices({ query, environment, caps, next, close }: {
             disabled={page && (page.kind === 'empty' ? caps.write ? undefined : 'Read only' : restricted)} />
         </Fragment>
       ))}
-      {!!term && !choices.length && !hits.length && <>
-        <StartChoice title="Search across Hosting" detail="No matching services or actions here" icon={<Search size={16} />} />
+      {!!term && (choices.length || hits.length ? (
+        <button type="button" className="start-quiet mt-2" onClick={() => next({ kind: 'directory' })}>
+          <Search size={15} aria-hidden /> Search across Hosting
+        </button>
+      ) : <>
+        <StartChoice title="Search across Hosting" detail="Find projects and services in this instance" icon={<Search size={16} />}
+          select={() => next({ kind: 'directory' })} />
         <StartChoice title="Set it up for me" detail="Describe what you need to an agent" icon={<Sparkles size={16} />} />
-      </>}
+      </>)}
     </>
   )
 }
 
 const titles = {
+  directory: 'Search across Hosting',
   root: 'Describe what you want to run, or paste a repo or image link', github: 'Search repositories',
   existing: 'Search what exists', database: 'Choose a database', empty: 'Empty project', group: 'Start from a repository',
   place: 'Add an existing one', configure: 'Deploy a GitHub repository', sandbox: 'New sandbox', provision: 'New database',
@@ -112,21 +119,23 @@ export function StartPalette({ caps, environment, page: initial, trigger, onClos
   const opener = useContext(NavigationOpener)
   const inside = !!environment
   const moving = (page.kind === 'place' || page.kind === 'existing') && page.move
-  const title = environment ? 'Add to ' + environment.project.name : moving ? 'Move to project' : 'New project'
+  const title = page.kind === 'directory' ? titles.directory : environment ? 'Add to ' + environment.project.name :
+    moving ? 'Move to project' : 'New project'
   const wide = page.kind === 'configure' || page.kind === 'provision' || page.kind === 'sandbox'
-  const picker = ['root', 'github', 'existing', 'database'].includes(page.kind)
-  const allowed = page.kind === 'root' || ((page.kind === 'empty' || page.kind === 'group') && !inside ? caps.write : caps.place)
+  const picker = ['root', 'directory', 'github', 'existing', 'database'].includes(page.kind)
+  const allowed = page.kind === 'root' || page.kind === 'directory' ||
+    ((page.kind === 'empty' || page.kind === 'group') && !inside ? caps.write : caps.place)
   const heading = page.kind === 'configure' ? 'Deploy ' + page.repo.fullName :
     page.kind === 'provision' ? 'New ' + kinds[page.engine] :
     page.kind === 'place' && !inside ? (moving ? 'Move ' : 'Start with ') + page.resource.name : titles[page.kind]
   const next: Start = (value) => {
     setHistory([...history, value])
-    setQuery('')
+    if (value.kind !== 'directory') setQuery('')
   }
   const back = () => {
     if (!busy && history.length > 1) {
       setHistory(history.slice(0, -1))
-      setQuery('')
+      if (page.kind !== 'directory') setQuery('')
     }
   }
   const close = () => { if (!busy) onClose() }
@@ -214,6 +223,7 @@ export function StartPalette({ caps, environment, page: initial, trigger, onClos
                   if (target) highlight(target)
                 }}>
                   {page.kind === 'root' && <RootChoices query={query} environment={environment} caps={caps} next={next} close={close} />}
+                  {page.kind === 'directory' && <DirectoryChoices term={term} close={close} />}
                   {page.kind === 'database' && <DatabaseChoices term={term} inside={inside} next={next} />}
                   {page.kind === 'github' && <GitHubChoices query={query} database={page.database} next={next} focus={() => search.current?.focus()} />}
                   {page.kind === 'existing' && <ExistingChoices term={term} inside={inside} copies={page.copies} move={page.move} next={next} />}

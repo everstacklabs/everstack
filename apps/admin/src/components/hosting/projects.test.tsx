@@ -83,13 +83,17 @@ function setup(node: ReactNode, options: {
   inventory?: typeof inventory; projects?: Project[]
   permissions?: string[]
   route?: (path: string, init: RequestInit) => Response | Promise<Response> | undefined
+  directory?: (query: string, signal: AbortSignal) => Response | Promise<Response>
   release?: () => Response | Promise<Response>
 } = {}) {
   const calls: { path: string; signal: AbortSignal }[] = []
   const bodies: { path: string; method: string; body: unknown }[] = []
   const respond = vi.fn(async (url: string, init: RequestInit) => {
-    const p = new URL(url, session.base).pathname
+    const { pathname: p, search, searchParams } = new URL(url, session.base)
     calls.push({ path: p, signal: init.signal! })
+    if (p === '/v1/hosting/projects' && searchParams.get('view') === 'services' && options.directory) {
+      return options.directory(search, init.signal!)
+    }
     const custom = options.route?.(p, init)
     if (custom) return custom
     if (p === '/api/access/me') return json({ enforced: true, permissions: options.permissions ?? ['sandboxes.view', 'sandboxes.read'] })
@@ -775,6 +779,89 @@ it('opens just one palette with New project, skips unavailable choices on Enter 
   fireEvent.keyDown(within(panel).getByRole('textbox'), { key: 'k', ctrlKey: true })
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(bodies).toHaveLength(0)
+})
+
+const directoryService = {
+  project_id: project.id, project_slug: project.slug, slug: 'invoices', name: 'Invoice queue',
+  kind: 'worker', target_id: 'machine-33',
+}
+
+async function searchHosting(value: string) {
+  fireEvent.click(await screen.findByRole('button', { name: 'New project' }))
+  const panel = await screen.findByRole('dialog', { name: 'New project' })
+  const search = within(panel).getByRole('textbox')
+  fireEvent.change(search, { target: { value } })
+  fireEvent.click(within(panel).getByRole('button', { name: /Search across Hosting/ }))
+  return within(panel).getByRole('textbox', { name: 'Search across Hosting' })
+}
+
+it('searches across Hosting on demand without sending the input or loading every environment', async () => {
+  const directory = vi.fn((query: string) => query.includes('after=')
+    ? json({ services: [directoryService] })
+    : json({ services: [{ ...directoryService, project_id: 'old', name: 'Invoice from a reused slug' }], next: 'shop-2/first' }))
+  const { calls, bodies, client } = setup(<Landing />, { directory })
+  await screen.findByRole('link', { name: /Shop/ })
+  // The existing home card loads its own overview before the dialog opens.
+  const overviews = () => calls.filter(({ path }) => path.includes('/environments/')).map(({ path }) => path)
+  await waitFor(() => expect(overviews()).toEqual([path]))
+  expect(directory).not.toHaveBeenCalled()
+  const input = await searchHosting('invoice queue')
+  expect((input as HTMLInputElement).value).toBe('invoice queue')
+  await screen.findByText('Invoice queue')
+  expect(screen.queryByText('Invoice from a reused slug')).toBeNull()
+  fireEvent.change(input, { target: { value: 'shop WORKER invoice' } })
+  expect(screen.getByText('Invoice queue')).toBeTruthy()
+  expect(directory.mock.calls.map(([q]) => q)).toEqual(['?view=services', '?view=services&after=shop-2%2Ffirst'])
+  expect(overviews()).toEqual([path])
+  expect(JSON.stringify(client.getQueryCache().getAll().map((query) => query.queryKey))).not.toContain('invoice')
+  fireEvent.keyDown(input, { key: 'Enter' })
+  await waitFor(() => expect(session.navigate).toHaveBeenCalledWith(expect.objectContaining({
+    to: '/hosting/apps/$sandboxId', params: { sandboxId: 'machine-33' },
+    state: { hostingProject: { id: project.id, slug: project.slug, scope: JSON.stringify([session.base, session.org, session.user]) } },
+  })))
+  expect(bodies).toHaveLength(0)
+})
+
+it('offers instance search even with local hits and opens an unplaced database without a project hint', async () => {
+  const { bodies } = setup(<Landing />, { directory: () => json({ services: [] }) })
+  const input = await searchHosting('shop')
+  await screen.findByText('Project · shop-2')
+  fireEvent.change(input, { target: { value: 'no-such-name' } })
+  expect(screen.getByText('No matching projects or services.')).toBeTruthy()
+  fireEvent.change(input, { target: { value: 'cache' } })
+  fireEvent.click(screen.getByRole('button', { name: /Cache Not in a project/ }))
+  expect(session.navigate).toHaveBeenCalledWith({ to: '/hosting/databases/$databaseId', params: { databaseId: 'cache' } })
+  expect(bodies).toHaveLength(0)
+})
+
+it('fails closed on an invalid directory, then retries and preserves the input on Back', async () => {
+  const directory = vi.fn().mockResolvedValueOnce(json({ services: [{ ...directoryService, target_id: '../invalid' }] }))
+    .mockResolvedValueOnce(json({ services: [directoryService] }))
+  setup(<Landing />, { directory })
+  await searchHosting('invoice')
+  await screen.findByText('Couldn’t search Hosting.')
+  expect(screen.queryByText('Invoice queue')).toBeNull()
+  click('Try again')
+  await screen.findByText('Invoice queue')
+  click('Back')
+  expect((within(screen.getByRole('dialog')).getByRole('textbox') as HTMLInputElement).value).toBe('invoice')
+  expect(screen.queryByText('Invoice queue')).toBeNull()
+})
+
+it('cancels an instance search when the caller changes and discards late results', async () => {
+  let finish!: (response: Response) => void
+  const pending = new Promise<Response>((done) => { finish = done })
+  const directory = vi.fn((_query: string, _signal: AbortSignal) => pending)
+  const { rerender } = setup(<Landing />, { directory })
+  await searchHosting('invoice')
+  await waitFor(() => expect(directory).toHaveBeenCalledOnce())
+  session.org = 'new'
+  act(() => setActiveOrgId(session.org))
+  rerender()
+  await waitFor(() => expect(directory.mock.calls[0][1].aborted).toBe(true))
+  await act(async () => { finish(json({ services: [directoryService] })) })
+  expect(screen.queryByText('Invoice queue')).toBeNull()
+  expect(screen.queryByRole('dialog')).toBeNull()
 })
 
 it('does not display price slots in either project view and keeps local favourites specific to the operator', async () => {

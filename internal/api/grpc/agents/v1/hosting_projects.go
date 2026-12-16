@@ -113,13 +113,21 @@ func readHosting(ctx context.Context, store *projects.Store, r *http.Request, te
 		return store.Environment(ctx, tenant, vars["project_slug"], vars["environment_slug"])
 	}
 	q, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil || len(q) > 1 || (len(q) == 1 && len(q["after"]) != 1) {
+	if err != nil || len(q["after"]) > 1 {
+		return nil, projects.ErrInvalid
+	}
+	after := q.Get("after")
+	q.Del("after")
+	if r.URL.Path == "/v1/hosting/projects" && len(q) == 1 && len(q["view"]) == 1 && q.Get("view") == "services" {
+		return store.Directory(ctx, tenant, after)
+	}
+	if len(q) != 0 {
 		return nil, projects.ErrInvalid
 	}
 	if strings.HasSuffix(r.URL.Path, "/unplaced") {
-		return store.Unplaced(ctx, tenant, q.Get("after"))
+		return store.Unplaced(ctx, tenant, after)
 	}
-	return store.List(ctx, tenant, q.Get("after"))
+	return store.List(ctx, tenant, after)
 }
 
 func changeHosting(ctx context.Context, store *projects.Store, w http.ResponseWriter, r *http.Request, tenant string, vars map[string]string) (any, error) {
