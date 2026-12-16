@@ -7,19 +7,21 @@ ALTER TABLE hosting_placements
     ADD COLUMN placed_at timestamptz NOT NULL DEFAULT statement_timestamp(),
     ADD UNIQUE (tenant_id, placement_id);
 
--- One compact batch of durations per placement and minute per flush. No
--- request bodies, URLs, headers or client IDs. Keep individual durations
--- because medians over machines or minutes cannot be combined.
+-- Each gateway writes one bounded histogram per placement and minute.
+-- No request bodies, URLs, headers or client identifiers.
 CREATE TABLE hosting_request_minutes (
     tenant_id       text NOT NULL,
     placement_id    uuid NOT NULL,
     minute          timestamptz NOT NULL,
-    response_us     bigint[] NOT NULL CHECK (cardinality(response_us) BETWEEN 1 AND 4096),
-    failed_requests integer NOT NULL CHECK (failed_requests BETWEEN 0 AND cardinality(response_us)),
+    replica_id      uuid NOT NULL,
+    requests        bigint NOT NULL CHECK (requests >= 0),
+    failed_requests bigint NOT NULL CHECK (failed_requests BETWEEN 0 AND requests),
+    histogram       jsonb NOT NULL CHECK (jsonb_typeof(histogram) = 'object'),
+    partial         boolean NOT NULL DEFAULT false,
+    PRIMARY KEY (tenant_id, placement_id, minute, replica_id),
     FOREIGN KEY (tenant_id, placement_id)
         REFERENCES hosting_placements (tenant_id, placement_id) ON DELETE CASCADE
 );
-CREATE INDEX hosting_request_scope ON hosting_request_minutes (tenant_id, placement_id, minute);
 CREATE INDEX hosting_request_expiry ON hosting_request_minutes (minute);
 
 CREATE TABLE hosting_issue_occurrences (

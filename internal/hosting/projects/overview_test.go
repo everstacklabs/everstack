@@ -76,7 +76,12 @@ func TestHostingOverviewTraffic(t *testing.T) {
 		{"one", "worker", last, 400, 502}, {"one", "qa", last, 400, 502},
 		{"one", "other", last, 400, 502}, {"two", "foreign", last, 400, 502}, {"two", "web", last, 400, 502},
 	} {
-		rec.RecordRequest(x.tenant, ids[x.id], x.at, time.Duration(x.ms)*time.Millisecond, x.status)
+		placement := ids[x.id]
+		if x.id == "site" {
+			placement = s.TrafficPlacement(ctx, x.tenant, x.id, "inc-"+x.id, x.at)
+			require.Equal(t, x.at.After(last), placement != "")
+		}
+		rec.RecordRequest(x.tenant, placement, x.at, time.Duration(x.ms)*time.Millisecond, x.status)
 	}
 	rec.Stop()
 	got := traffic()
@@ -126,9 +131,11 @@ func TestHostingOverviewTraffic(t *testing.T) {
 	pgscratch.MustExec(t, s.DB, `DELETE FROM hosting_placements WHERE sandbox_id='site';
  INSERT INTO hosting_placements(tenant_id,project_id,environment_id,component_id,kind,sandbox_id,incarnation,placed_at)
  VALUES('one','p','p','site','app','site','inc-site',now()-interval '2 hours')`)
-	require.NoError(t, s.saveRequests(ctx, []requestSample{{Tenant: "one", Placement: ids["site"], Started: last, Duration: 883}}))
+	late := s.NewRequestRecorder()
+	late.RecordRequest("one", ids["site"], last, 883*time.Microsecond, 200)
+	late.Stop()
 	require.Nil(t, traffic(), "a late flush cannot repopulate a replaced placement")
-	pgscratch.MustExec(t, s.DB, `UPDATE hosting_request_minutes SET minute=now()-interval '3 hours'`)
+	pgscratch.MustExec(t, s.DB, `UPDATE hosting_request_minutes SET minute=minute-interval '3 hours'`)
 	s.expireObservations()
 	require.NoError(t, s.DB.Get(&count, "SELECT count(*) FROM hosting_request_minutes"))
 	require.Zero(t, count)
@@ -157,8 +164,8 @@ func TestHostingOverviewSnapshot(t *testing.T) {
  AND NOT granted AND pid<>pg_backend_pid())`)
 		return err == nil && blocked
 	}, time.Second, 10*time.Millisecond)
-	_, err = tx.Exec(`INSERT INTO hosting_request_minutes(tenant_id,placement_id,minute,response_us,failed_requests)
- SELECT tenant_id,placement_id,date_trunc('minute',now())-interval '2 minutes',ARRAY[111],0
+	_, err = tx.Exec(`INSERT INTO hosting_request_minutes(tenant_id,placement_id,minute,replica_id,requests,histogram,failed_requests)
+ SELECT tenant_id,placement_id,date_trunc('minute',now())-interval '2 minutes',gen_random_uuid(),1,'{"1":1}',0
  FROM hosting_placements WHERE tenant_id='one' AND sandbox_id='site'`)
 	require.NoError(t, err)
 	require.NoError(t, placementActivity(reader, tx, "one", "p", "p", "site", "resource_added"))
@@ -171,4 +178,34 @@ func TestHostingOverviewSnapshot(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, next.Traffic)
 	require.Len(t, next.Activity, 1)
+}
+func TestHostingOverviewMinuteBound(t *testing.T) {
+	s, ids, now := overviewFixture(t)
+	at := now.Add(-time.Minute)
+	const events = 50000
+	hot := s.NewRequestRecorder()
+	other := s.NewRequestRecorder()
+	defer hot.Stop()
+	defer other.Stop()
+	for i := 0; i < events; i++ {
+		status := 200
+		if i%5 == 0 {
+			status = 503
+		}
+		hot.RecordRequest("one", ids["web"], at, 17*time.Millisecond, status)
+	}
+	hot.RecordRequest("two", ids["foreign"], at, 3*time.Millisecond, 499)
+	other.RecordRequest("one", ids["web"], at, 2*time.Second, 502)
+	hot.Stop()
+	other.Stop()
+	var n int
+	require.NoError(t, s.DB.Get(&n, "SELECT count(*) FROM hosting_request_minutes WHERE placement_id=$1", ids["web"]))
+	require.Equal(t, 2, n, "each replica stores one row per minute regardless of request count")
+	require.NoError(t, s.DB.Get(&n, "SELECT count(*) FROM hosting_request_minutes WHERE placement_id=$1", ids["foreign"]))
+	require.Equal(t, 1, n)
+	traffic := environmentTraffic(t.Context(), s.DB, "one", &Environment{ID: "p", Project: Project{ID: "p"}}, now)
+	require.NotNil(t, traffic)
+	require.EqualValues(t, events+1, *traffic.Minutes[59].Requests)
+	require.EqualValues(t, events/5+1, *traffic.Minutes[59].FailedRequests)
+	require.Equal(t, 17.0, traffic.P50ResponseMS, "the median is weighted across replicas")
 }
