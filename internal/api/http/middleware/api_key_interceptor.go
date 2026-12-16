@@ -790,8 +790,8 @@ func (i *APIKeyInterceptor) resolveSession(ctx context.Context, token string) (a
 			i.sessionCache.Store(cacheKey, sessionAuth{expiresAt: time.Now().Add(sessionCacheTTL)})
 			return sessionAuth{}
 		}
-		auth := sessionAuth{valid: true, userID: userID, tenantID: hostScope.InstanceID, role: role,
-			expiresAt: validUntil}
+		auth := sessionAuth{valid: true, sessionID: session.ID, userID: userID,
+			tenantID: hostScope.InstanceID, role: role, expiresAt: validUntil}
 		i.sessionCache.Store(cacheKey, auth)
 		return auth
 	}

@@ -90,11 +90,19 @@ func TestProductionLocalSessionRevocation(t *testing.T) {
 	bind, _ := machineRoutes(t, router)
 	bind(h.server, func(fn http.HandlerFunc) http.Handler { return h.server.RequireSandboxOwnership(fn) })
 	auth := middleware.NewAPIKeyInterceptorWithSessionDB(false, db)
-	server := httptest.NewServer(auth.WithAPIKeyValidation(router))
+	handler := auth.WithAPIKeyValidation(router)
+	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
+	var org string
+	require.NoError(t, db.Get(&org, `SELECT organization_id FROM everstack.organization_members WHERE user_id=$1`, user))
+	scoped := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		scope := contextkeys.RequestInstanceScope{InstanceID: "one", OrganizationID: org}
+		handler.ServeHTTP(w, r.WithContext(contextkeys.WithRequestInstanceScope(r.Context(), scope)))
+	}))
+	t.Cleanup(scoped.Close)
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
-	dial := func(id string) *websocket.Conn {
+	dial := func(server *httptest.Server, id string) *websocket.Conn {
 		t.Helper()
 		token := uuid.NewString()
 		_, err := db.Exec(`INSERT INTO everstack.sessions(id,user_id,token,expires_at) VALUES($1,$2,$3,now()+interval '10 minutes')`, id, user, token)
@@ -111,7 +119,7 @@ func TestProductionLocalSessionRevocation(t *testing.T) {
 		return ws
 	}
 	revokedID := uuid.NewString()
-	revoked, live := dial(revokedID), dial(uuid.NewString())
+	revoked, live := dial(server, revokedID), dial(scoped, uuid.NewString())
 	_, err = db.Exec(`DELETE FROM everstack.sessions WHERE id=$1`, revokedID)
 	require.NoError(t, err)
 	read, stop := context.WithTimeout(ctx, 2*time.Second)
