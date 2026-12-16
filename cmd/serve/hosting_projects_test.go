@@ -140,3 +140,33 @@ func TestHostingInputAndCookieProtection(t *testing.T) {
 		h.call(t, ctx, "POST", projectRoot, createProject, 404)
 	}
 }
+
+func TestHostingProjectPageSlugs(t *testing.T) {
+	h := hostingFixture(t)
+	ctx := hostingCallers[2].context(t.Context(), "one")
+	create := func(name, want string) projects.Project {
+		t.Helper()
+		var p projects.Project
+		require.NoError(t, json.Unmarshal([]byte(h.call(t, ctx, "POST", projectRoot, fmt.Sprintf(`{"name":%q}`, name), 200)), &p))
+		require.Equal(t, want, p.Slug)
+		return p
+	}
+	for _, slug := range []string{"apps", "databases"} {
+		h.call(t, ctx, "POST", projectRoot, fmt.Sprintf(`{"name":"Other","slug":%q}`, slug), 400)
+		p := create(strings.ToUpper(slug), slug+"-2")
+		create(slug, slug+"-3")
+		path := projectRoot + "/" + p.ID
+		h.call(t, ctx, "PATCH", path, fmt.Sprintf(`{"name":"Other","revision":1,"slug":%q}`, slug), 400)
+		// A legacy project that already collides is repaired on rename.
+		_, err := h.store.DB.Exec(`UPDATE hosting_projects SET slug=$1 WHERE tenant_id='one' AND id=$2`, slug, p.ID)
+		require.NoError(t, err)
+		raw := h.call(t, ctx, "PATCH", path, fmt.Sprintf(`{"name":%q,"revision":1}`, slug), 200)
+		require.NoError(t, json.Unmarshal([]byte(raw), &p))
+		require.Equal(t, slug+"-2", p.Slug)
+	}
+	p := create("My shop", "my-shop")
+	create("My Shop", "my-shop-2")
+	raw := h.call(t, ctx, "PATCH", projectRoot+"/"+p.ID, `{"name":"Apps","revision":1}`, 200)
+	require.NoError(t, json.Unmarshal([]byte(raw), &p))
+	require.Equal(t, "my-shop", p.Slug)
+}
