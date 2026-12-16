@@ -79,6 +79,9 @@ Use notify_message to set a custom notification message. If not set, the command
 }
 
 func (h *SandboxCronHandler) Execute(ctx context.Context, args map[string]interface{}) (string, error) {
+	if err := h.Ctx.checkTarget(ctx); err != nil {
+		return "", err
+	}
 	action, _ := args["action"].(string)
 
 	switch action {

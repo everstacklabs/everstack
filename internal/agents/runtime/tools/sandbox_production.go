@@ -8,6 +8,10 @@ import (
 )
 
 func (c *SandboxSessionContext) checkTarget(ctx context.Context) error {
+	return c.checkTargetAt(ctx, "")
+}
+
+func (c *SandboxSessionContext) checkTargetAt(ctx context.Context, sandboxID string) error {
 	if c == nil || !c.Manager.ProductionEnabled() {
 		return nil
 	}
@@ -16,12 +20,12 @@ func (c *SandboxSessionContext) checkTarget(ctx context.Context) error {
 		linked = c.Config.LinkedSessionID
 	}
 	return c.Manager.CheckAgentTarget(ctx, c.TenantID, sandbox.AgentTarget{
-		SessionID: c.SessionID, AgentID: c.AgentID, LinkedSessionID: linked,
+		SandboxID: sandboxID, SessionID: c.SessionID, AgentID: c.AgentID, LinkedSessionID: linked,
 	})
 }
 
 // Some tools work on an existing session without calling ensureSandbox,
-// including template changes, Git and cron. Check every invocation so a
+// including template changes and Git. Check every invocation so a
 // long-running turn cannot retain access granted before placement.
 type checkedSandboxTool struct {
 	SyntheticToolHandler
@@ -34,5 +38,7 @@ func (t checkedSandboxTool) Execute(ctx context.Context, args map[string]interfa
 	}
 	return t.SyntheticToolHandler.Execute(sandbox.WithAgentSandbox(ctx), args)
 }
+
+func (t checkedSandboxTool) GetPortURLs() []string { return t.session.GetPortURLs() }
 
 func (t checkedSandboxTool) wireEmitter(emitter *agentrt.Emitter) { t.session.Emitter = emitter }

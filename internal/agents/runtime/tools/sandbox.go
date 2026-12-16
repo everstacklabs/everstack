@@ -311,8 +311,14 @@ func NewSandboxHandlers(ctx *SandboxSessionContext) []SyntheticToolHandler {
 		handlers = append(handlers, &sandboxGitCloneHandler{ctx: ctx})
 	}
 
-	// Cron scheduling — always available when sandbox is enabled.
-	// Channel info is passed through so crons can notify the originating channel.
+	if ctx.Manager.ProductionEnabled() {
+		for i, h := range handlers {
+			handlers[i] = checkedSandboxTool{SyntheticToolHandler: h, session: ctx}
+		}
+	}
+
+	// Channel sessions bind notification details to the concrete cron handler.
+	// Its Execute method performs the same per-invocation check.
 	handlers = append(handlers, &SandboxCronHandler{
 		Ctx:             ctx,
 		ChannelConfigID: ctx.ChannelConfigID,
@@ -320,11 +326,6 @@ func NewSandboxHandlers(ctx *SandboxSessionContext) []SyntheticToolHandler {
 		ThreadRef:       ctx.ThreadRef,
 	})
 
-	if ctx.Manager.ProductionEnabled() {
-		for i, h := range handlers {
-			handlers[i] = checkedSandboxTool{SyntheticToolHandler: h, session: ctx}
-		}
-	}
 	// Filter by configured tools if specified
 	if len(ctx.Config.Tools) > 0 {
 		allowed := make(map[string]bool, len(ctx.Config.Tools))
