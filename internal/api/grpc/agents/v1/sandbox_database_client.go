@@ -2,6 +2,7 @@ package v1
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -43,7 +44,12 @@ func serveDatabaseClient(w http.ResponseWriter, r *http.Request, m *appservices.
 		if err != nil {
 			return
 		}
-		downstream := websocket.NetConn(ctx, ws, websocket.MessageBinary)
+		// Send the policy reason before cancellation tears down the socket.
+		stream := ctx
+		if m.ProductionRecheckInterval > 0 {
+			stream = context.WithoutCancel(ctx)
+		}
+		downstream := websocket.NetConn(stream, ws, websocket.MessageBinary)
 		ws.SetReadLimit(1 << 20) // NetConn resets the default. Bound each message.
 		done := make(chan struct{}, 2)
 		copyStream := func(dst, src net.Conn) {
@@ -52,10 +58,23 @@ func serveDatabaseClient(w http.ResponseWriter, r *http.Request, m *appservices.
 		}
 		go copyStream(upstream, downstream)
 		go copyStream(downstream, upstream)
-		<-done
+		remaining := 2
+		select {
+		case <-ctx.Done():
+		case <-done:
+			remaining--
+		}
+		switch cause := context.Cause(ctx); {
+		case errors.Is(cause, appservices.ErrForbidden):
+			_ = ws.Close(websocket.StatusPolicyViolation, "Database access is no longer allowed.")
+		case errors.Is(cause, appservices.ErrUnavailable):
+			_ = ws.Close(websocket.StatusInternalError, "Could not verify database access.")
+		}
 		_ = ws.CloseNow()
 		_ = upstream.Close()
-		<-done
+		for range remaining {
+			<-done
+		}
 		_ = downstream.Close()
 	})
 	if err != nil {

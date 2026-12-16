@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
+	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox/dbinspect"
 	"github.com/everstacklabs/everstack/internal/sandbox/dbwire"
 )
@@ -180,12 +181,22 @@ func (m *Manager) WithClient(ctx context.Context, tenant, id, kind string, relay
 		if err := m.CheckLogin(refresh, tenant, id); err != nil {
 			return err
 		}
-		if !m.Active(refresh, tenant) {
+		if !m.Enabled(tenant) {
+			return ErrForbidden
+		}
+		active, err := m.CheckAccess(refresh, tenant)
+		if m.ProductionRecheckInterval > 0 && (err != nil || refresh.Err() != nil) {
+			return ErrUnavailable
+		}
+		if err != nil || !active || refresh.Err() != nil {
 			return ErrForbidden
 		}
 		var valid bool
-		err := m.DB.GetContext(refresh, &valid, `SELECT true FROM sandbox_app_services WHERE tenant_id=$1
+		err = m.DB.GetContext(refresh, &valid, `SELECT true FROM sandbox_app_services WHERE tenant_id=$1
    AND id=$2 AND kind=$3 AND volume_uid=$4 AND status='ready' AND purge_after IS NULL`, tenant, id, kind, r.VolumeUID)
+		if m.ProductionRecheckInterval > 0 && err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return ErrUnavailable
+		}
 		if err != nil || !valid || refresh.Err() != nil {
 			return ErrForbidden
 		}
@@ -194,9 +205,27 @@ func (m *Manager) WithClient(ctx context.Context, tenant, id, kind string, relay
 	if err := check(); err != nil {
 		return err
 	}
+	interval, ttl := 5*time.Second, 12*time.Second
+	renew := func() bool { return check() == nil }
+	if m.ProductionRecheckInterval > 0 {
+		interval = m.ProductionRecheckInterval
+		ttl = interval + 7*time.Second
+		var revoke context.CancelCauseFunc
+		ctx, revoke = context.WithCancelCause(ctx)
+		defer revoke(nil)
+		var review sandbox.ConnectionReview
+		renew = func() bool {
+			err := check()
+			if review.Keep(err, ErrUnavailable) {
+				return true
+			}
+			revoke(err)
+			return false
+		}
+	}
 	closeOnCancel := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer closeOnCancel()
-	go superviseClient(ctx, cancel, func() bool { return check() == nil }, 5*time.Second, 12*time.Second)
+	go superviseClient(ctx, cancel, renew, interval, ttl)
 	idle := time.AfterFunc(tunnelIdle, cancel)
 	defer idle.Stop()
 	relay(ctx, welcome, idleConn{conn, idle, tunnelIdle})

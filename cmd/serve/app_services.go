@@ -15,6 +15,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/tenantlive"
+	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox/apps"
 	"github.com/everstacklabs/everstack/internal/sandbox/appservices"
 	"github.com/everstacklabs/everstack/internal/sandbox/appservices/kube"
@@ -253,6 +254,9 @@ func configureAppServices(s *apps.Service, platform *sqlx.DB, billing func(conte
 	manager := &appservices.Manager{Tenant: tenant, AllInstances: all, PoolLimit: slots,
 		DB: s.DB, Cipher: s.Cipher, Driver: driver, Limit: limit, StorageGiB: size,
 		Authorize: appServicePermission, CheckAccess: admission.check, CheckLogin: admission.checkLogin}
+	if s.Projects != nil {
+		manager.ProductionRecheckInterval = sandbox.ProductionRecheckInterval
+	}
 	if all {
 		manager.HasStorage, err = driver.StaticPool(env("VOLUME_PREFIX"), slots)
 		if err != nil {

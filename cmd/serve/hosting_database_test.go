@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -56,8 +57,21 @@ func TestHostingDatabaseTunnel(t *testing.T) {
 	h := hostingFixtureWithTokens(t, tokens, policy)
 	m := h.apps.Databases
 	m.Driver = tunnelDriver{}
+	m.ProductionRecheckInterval = 40 * time.Millisecond
 	admission := &serviceAdmission{db: policy, projects: h.store}
-	m.CheckLogin = admission.checkLogin
+	observed := uuid.NewString()
+	var calls atomic.Int32
+	m.CheckLogin = func(ctx context.Context, tenant, id string) error {
+		if login, ok := deviceauth.VerifiedLogin(ctx, tenant); ok && login.UserID == observed {
+			// Two setup calls, two failed refreshes, one success, then
+			// three consecutive failures while the tunnel stays open.
+			n := calls.Add(1)
+			if n > 2 && n != 5 {
+				return appservices.ErrUnavailable
+			}
+		}
+		return admission.checkLogin(ctx, tenant, id)
+	}
 	info, err := m.Create(hostingCallers[0].context(t.Context(), "one"), "one", "cache", "redis")
 	require.NoError(t, err)
 	_, err = m.DB.Exec("UPDATE sandbox_app_services SET status='ready',volume_uid='mock' WHERE tenant_id='one' AND id=$1", info.ID)
@@ -67,6 +81,10 @@ func TestHostingDatabaseTunnel(t *testing.T) {
 	path := "/v1/sandbox/app-services/" + info.ID
 	login := func(role string) string {
 		user := uuid.NewString()
+		if role == "observed" {
+			user = observed
+			role = "owner"
+		}
 		_, err := policy.Exec("INSERT INTO everstack.organization_members VALUES($1,$2,$3)", user, org, role)
 		require.NoError(t, err)
 		token, err := tokens.Issue(deviceauth.Identity{UserID: user, OrganizationID: org, InstanceID: "one", ClientID: "evs-cli"})
@@ -125,6 +143,14 @@ func TestHostingDatabaseTunnel(t *testing.T) {
 	_, _, err = ws.Read(ctx)
 	require.Error(t, err)
 	require.NoError(t, ctx.Err())
+	require.Equal(t, websocket.StatusPolicyViolation, websocket.CloseStatus(err))
+	tracked := dial(login("observed"), 101)
+	wait, stop := context.WithTimeout(t.Context(), 8*time.Second)
+	defer stop()
+	_, _, err = tracked.Read(wait)
+	require.NoError(t, wait.Err())
+	require.Equal(t, int32(8), calls.Load())
+	require.Equal(t, websocket.StatusInternalError, websocket.CloseStatus(err))
 	_, err = m.DB.Exec("ALTER TABLE hosting_placements RENAME TO unavailable_placements")
 	require.NoError(t, err)
 	dial(member, 503)
