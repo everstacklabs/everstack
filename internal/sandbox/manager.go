@@ -2553,7 +2553,7 @@ func (m *SandboxManager) SearchFiles(ctx context.Context, sessionID, rootPath, q
 
 	result, err := m.backend.Exec(ctx, inst.ID, ExecRequest{
 		Command: []string{
-			"find", rootPath,
+			"find", FindRoot(rootPath),
 			"-not", "-path", "*/node_modules/*",
 			"-not", "-path", "*/.git/*",
 			"-not", "-path", "*/__pycache__/*",
@@ -5640,7 +5640,7 @@ func (m *SandboxManager) GetFileInfo(ctx context.Context, sessionID string, path
 
 	// stat --printf outputs: size\ntype\nmtime\nctime\nowner\ngroup\nmode\npath\n---\n
 	// We use --- as a record separator for multiple paths.
-	args := []string{"stat", "--printf", "%s\\n%F\\n%Y\\n%W\\n%U\\n%G\\n%a\\n%n\\n---\\n"}
+	args := []string{"stat", "--printf", "%s\\n%F\\n%Y\\n%W\\n%U\\n%G\\n%a\\n%n\\n---\\n", "--"}
 	args = append(args, paths...)
 	result, err := m.backend.Exec(ctx, inst.ID, ExecRequest{
 		Command:   args,

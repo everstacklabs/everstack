@@ -96,7 +96,7 @@ func machineRPC(msg any) machineAction {
 	case *pb.StopSandboxRequest, *pb.ReviveSandboxRequest, *pb.UpdateSandboxAutoIntervalsRequest,
 		*pb.ResizeSandboxRequest, *pb.ExposePortRequest, *pb.UnexposePortRequest,
 		*pb.ForkSandboxRequest, *pb.CaptureSandboxCheckpointRequest, *pb.RestoreSandboxCheckpointRequest,
-		*pb.UpdateSandboxBackupPolicyRequest, *pb.GlobalReplaceRequest, *pb.SandboxLSPRequest,
+		*pb.UpdateSandboxBackupPolicyRequest, *pb.ContentSearchRequest, *pb.GlobalReplaceRequest, *pb.SandboxLSPRequest,
 		*pb.GrantSandboxSSHAccessRequest, *pb.CreateSandboxSSHTokenRequest,
 		*pb.CreateCronRequest, *pb.UpdateCronRequest, *pb.CreateWebhookRequest,
 		*pb.StartSandboxCodingTaskRequest, *pb.ControlSandboxCodingTaskRequest,

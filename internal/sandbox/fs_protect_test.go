@@ -244,3 +244,26 @@ func TestGuardFallsBackToPlainRealpath(t *testing.T) {
 		t.Fatalf("BusyBox symlink escape: got %v, want ErrProtectedPath", err)
 	}
 }
+
+// find reads a leading "-", "(" or "!" as part of its expression, so a search
+// or listing rooted at "-delete" used to remove files.
+func TestFindRootIsNeverAnExpression(t *testing.T) {
+	for in, want := range map[string]string{
+		"-delete": "./-delete", "(": "./(", "!": "./!", "src": "./src", "": "./",
+		".": ".", "./src": "./src", "../src": "./../src", "/": "/", "/workspace/-delete": "/workspace/-delete",
+	} {
+		if got := FindRoot(in); got != want {
+			t.Errorf("FindRoot(%q) = %q, want %q", in, got, want)
+		}
+	}
+
+	b := &silentRecordingBackend{}
+	inst := &Instance{ID: "sbx_1", Config: InstanceConfig{SessionID: "sess-1"}}
+	m := &SandboxManager{backend: b, instances: map[string]*Instance{"sess-1": inst}, instancesBySandbox: map[string]*Instance{"sbx_1": inst}}
+	if _, err := m.SearchFiles(context.Background(), "sess-1", "-delete", "x", 10); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.reqs[0].Command[:2]; got[0] != "find" || got[1] != "./-delete" {
+		t.Fatalf("search command = %q", got)
+	}
+}

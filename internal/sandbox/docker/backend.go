@@ -688,6 +688,7 @@ func (b *DockerBackend) ReadFile(ctx context.Context, id string, path string) ([
 
 // ListFiles lists directory contents inside the container.
 func (b *DockerBackend) ListFiles(ctx context.Context, id string, path string) ([]sandbox.FileInfo, error) {
+	path = sandbox.FindRoot(path)
 	// Use exec to run ls -la
 	result, err := b.Exec(ctx, id, sandbox.ExecRequest{
 		Command: []string{"find", path, "-maxdepth", "1", "-printf", "%y %s %p\\n"},
