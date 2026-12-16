@@ -1,8 +1,10 @@
 package sandbox
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -49,6 +51,7 @@ func newMachinesCmd() *cobra.Command {
 
 func newCreateCmd() *cobra.Command {
 	var (
+		startup           startupOptions
 		requestID         string
 		machineClass      string
 		sessionID         string
@@ -71,7 +74,7 @@ func newCreateCmd() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "create",
-		Short: "Create a sandbox instance",
+		Short: "Create a sandbox and open its shell in an interactive terminal",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			payload := map[string]interface{}{}
 			if requestID != "" {
@@ -128,27 +131,20 @@ func newCreateCmd() *cobra.Command {
 			if gitInstallationID > 0 {
 				payload["git_installation_id"] = gitInstallationID
 			}
+			opts := startup
 			if cmd.Flags().Changed("ssh-enabled") {
 				payload["ssh_enabled"] = sshEnabled
+				opts.noSSH = opts.noSSH || !sshEnabled
 			}
 
-			resp, err := newClient(cmd).CreateSandbox(payload)
-			if err != nil {
-				return err
-			}
-
-			if handled, err := cmdutil.PrintStructured(cmd, resp); handled || err != nil {
-				return err
-			}
-
-			fmt.Fprintf(cmd.OutOrStdout(), "Sandbox created: %s\n", stringField(resp, "id"))
-			fmt.Fprintf(cmd.OutOrStdout(), "Session ID: %s\n", stringField(resp, "session_id", "sessionId"))
-			fmt.Fprintf(cmd.OutOrStdout(), "Status: %s\n", stringField(resp, "status"))
-			fmt.Fprintf(cmd.OutOrStdout(), "Backend: %s\n", stringField(resp, "backend"))
-			return nil
+			return createAndWait(cmd, payload, opts)
 		},
 	}
 
+	cmd.Flags().BoolVar(&startup.wait, "wait", false, "wait for startup (automatic in interactive terminals, --wait=false to detach)")
+	cmd.Flags().DurationVar(&startup.timeout, "wait-timeout", defaultWaitTimeout, "maximum time to wait for startup")
+	cmd.Flags().BoolVar(&startup.noSSH, "no-ssh", false, "wait for startup without opening a shell")
+	cmd.Flags().StringVar(&startup.identityFile, "identity-file", "", "SSH private key for the automatic shell")
 	cmd.Flags().StringVar(&requestID, "request-id", "", "UUID to retry a create on a reconciled gateway")
 	cmd.Flags().StringVar(&machineClass, "machine-class", "", "machine class from sandbox machines")
 	cmd.Flags().StringVar(&sessionID, "session-id", "", "session ID (auto-generated when omitted)")
@@ -166,7 +162,7 @@ func newCreateCmd() *cobra.Command {
 	cmd.Flags().StringVar(&gitRepoURL, "git-repo-url", "", "Git repository URL")
 	cmd.Flags().StringVar(&gitBranch, "git-branch", "", "Git branch to clone")
 	cmd.Flags().Int64Var(&gitInstallationID, "git-installation-id", 0, "GitHub App installation ID")
-	cmd.Flags().BoolVar(&sshEnabled, "ssh-enabled", false, "request SSH for sandbox (scaffold for phase 4)")
+	cmd.Flags().BoolVar(&sshEnabled, "ssh-enabled", false, "request server-side SSH access for the sandbox")
 	return cmd
 }
 
@@ -242,6 +238,7 @@ func newGetCmd() *cobra.Command {
 			fmt.Fprintf(cmd.OutOrStdout(), "Name: %s\n", stringField(inst, "name"))
 			fmt.Fprintf(cmd.OutOrStdout(), "Created: %s\n", stringField(inst, "created_at", "createdAt"))
 			fmt.Fprintf(cmd.OutOrStdout(), "Expires: %s\n", stringField(inst, "expires_at", "expiresAt"))
+			suggestSandbox(cmd, stringField(inst, "id"), cmp.Or(stringField(inst, "state"), stringField(inst, "runtime_state"), sandboxStatusValue(inst)))
 			return nil
 		},
 	}
@@ -656,10 +653,13 @@ func newDestroyCmd() *cobra.Command {
 			if !cmdutil.Confirm(cmd, fmt.Sprintf("Destroy sandbox %q and delete its data?", args[0])) {
 				return fmt.Errorf("sandbox destroy cancelled; pass --yes to confirm")
 			}
+			progress := cmdutil.StartProgress(cmd, "Destroying sandbox")
+			defer progress.Stop()
 			resp, err := client.DestroySandboxBySession(resolvedSession)
 			if err != nil && strings.Contains(err.Error(), "requires terminated state") {
 				// A running sandbox has to be terminated before it can be
 				// destroyed. Do that, then retry while termination settles.
+				progress.Update("Terminating sandbox before deletion")
 				if _, termErr := client.TerminateSandbox(args[0]); termErr != nil {
 					return fmt.Errorf("terminate sandbox before destroying it: %w", termErr)
 				}
@@ -671,6 +671,7 @@ func newDestroyCmd() *cobra.Command {
 					time.Sleep(destroyRetryDelay)
 				}
 			}
+			progress.Stop()
 			if err != nil {
 				return err
 			}
@@ -697,32 +698,46 @@ func newStopCmd() *cobra.Command {
 			resp, err := newClient(cmd).StopSandbox(args[0])
 			if err != nil {
 				if isEndpointMissing(err) {
-					return missingEndpointError("evs sandbox stop", "POST /v1/sandbox/instances/{sandbox_id}/stop")
+					return missingEndpointError("evs sandbox stop", "POST /v1/sandbox/{sandbox_id}/stop")
 				}
 				return err
 			}
-			return writeCommandResult(cmd, resp, "Stop requested")
+			if err := writeCommandResult(cmd, resp, "Stop requested"); err != nil {
+				return err
+			}
+			cmdutil.Next(cmd, "sandbox", "get", args[0])
+			return nil
 		},
 	}
 }
 
 func newReviveCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "revive <sandbox-id>",
-		Short: "Start a stopped sandbox again",
-		Args:  cobra.ExactArgs(1),
+		Use:     "revive <sandbox-id-or-name>",
+		Aliases: []string{"start", "wake"},
+		Short:   "Start a stopped or sleeping sandbox (aliases: start, wake)",
+		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := requireScaffoldScope(cmd); err != nil {
 				return err
 			}
-			resp, err := newClient(cmd).ReviveSandbox(args[0])
+			client := newClient(cmd)
+			id, err := client.resolveStartID(args[0])
+			if err != nil {
+				return err
+			}
+			resp, err := client.ReviveSandbox(id)
 			if err != nil {
 				if isEndpointMissing(err) {
-					return missingEndpointError("evs sandbox revive", "POST /v1/sandbox/instances/{sandbox_id}/revive")
+					return missingEndpointError("evs sandbox revive", "POST /v1/sandbox/{sandbox_id}/revive")
 				}
 				return err
 			}
-			return writeCommandResult(cmd, resp, "Revive requested")
+			if err := writeCommandResult(cmd, resp, "Revive requested"); err != nil {
+				return err
+			}
+			cmdutil.Next(cmd, "sandbox", "wait", id)
+			return nil
 		},
 	}
 }
@@ -739,7 +754,7 @@ func newTerminateCmd() *cobra.Command {
 			resp, err := newClient(cmd).TerminateSandbox(args[0])
 			if err != nil {
 				if isEndpointMissing(err) {
-					return missingEndpointError("evs sandbox terminate", "POST /v1/sandbox/instances/{sandbox_id}/terminate")
+					return missingEndpointError("evs sandbox terminate", "POST /v1/sandbox/{sandbox_id}/terminate")
 				}
 				return err
 			}
@@ -759,7 +774,11 @@ func newRecreateCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return writeCommandResult(cmd, resp, "Sandbox recreated")
+			if err := writeCommandResult(cmd, resp, "Sandbox recreated"); err != nil {
+				return err
+			}
+			suggestSandbox(cmd, stringField(resp, "id"), sandboxStatusValue(resp))
+			return nil
 		},
 	}
 	cmd.Flags().StringVar(&sessionID, "session-id", "", "new session ID override")
@@ -960,6 +979,18 @@ func newSSHInfoCmd() *cobra.Command {
 	return cmd
 }
 
+func checkShellState(cmd *cobra.Command, id, state string) error {
+	switch state {
+	case "connecting", "unspecified", "":
+		return nil // Older gateways may not report state.
+	}
+	if running(state) {
+		return nil
+	}
+	suggestSandbox(cmd, id, state)
+	return fmt.Errorf("sandbox %s is %s", id, state)
+}
+
 func newSSHCmd() *cobra.Command {
 	var (
 		identityFile string
@@ -977,7 +1008,9 @@ Use --direct-ssh to connect via the SSH proxy (requires direct TCP access to por
 
 Authentication uses your SSH key to sign the connection request.
 Keys are discovered automatically from: SSH agent, ~/.ssh/id_ed25519, ~/.ssh/id_ecdsa, ~/.ssh/id_rsa.
-Use --identity-file to specify a key explicitly.`,
+Use --identity-file to specify a key explicitly.
+Press Ctrl+] to disconnect or Ctrl+C to cancel while connecting.
+--timeout bounds connection and reconnection attempts, not active shell time.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !directSSH {
@@ -1016,6 +1049,9 @@ Use --identity-file to specify a key explicitly.`,
 				if info.ID != "" {
 					signID = info.ID
 				}
+				if err := checkShellState(cmd, signID, info.Status); err != nil {
+					return err
+				}
 				auth, err := signShellAuth(signID, identityFile)
 				if err != nil {
 					return fmt.Errorf("shell authentication failed: %w\n\nEnsure your public key is registered:\n  evs sandbox ssh-keys add --name \"my-key\" --file ~/.ssh/<your-key>.pub\n\nOr specify the key explicitly:\n  evs sandbox ssh %s --identity-file ~/.ssh/<your-key>", err, args[0])
@@ -1023,7 +1059,12 @@ Use --identity-file to specify a key explicitly.`,
 
 				fmt.Fprintf(cmd.ErrOrStderr(), "  %sauth:%s  %s (%s)\n\n", ansiDim, ansiReset, auth.Fingerprint, auth.Algorithm)
 
-				return runWebSocketShell(cmd.Context(), client.baseURL, args[0], info, auth)
+				printConnectionBanner(cmd.ErrOrStderr(), *info)
+				err = runWebSocketShell(cmd, client.baseURL, signID, info.SessionID, auth, identityFile)
+				if errors.Is(err, errSandboxGone) {
+					cmdutil.Next(cmd, "sandbox", "get", signID)
+				}
+				return err
 			}
 
 			// --direct-ssh: use SSH proxy (legacy path)
@@ -1036,6 +1077,11 @@ Use --identity-file to specify a key explicitly.`,
 				return err
 			}
 
+			if !dryRun {
+				if err := checkShellState(cmd, cmp.Or(stringField(info, "sandbox_id"), args[0]), sandboxStatusValue(info)); err != nil {
+					return err
+				}
+			}
 			connectionString := strings.TrimSpace(stringField(info, "connection_string", "connectionString"))
 			var sshArgs []string
 			if connectionString != "" {
@@ -1078,7 +1124,11 @@ Use --identity-file to specify a key explicitly.`,
 			}
 
 			fmt.Fprintf(cmd.ErrOrStderr(), "Connecting...\n")
-			proc := exec.Command("ssh", sshArgs...)
+			if requestTimeout > 0 {
+				seconds := (requestTimeout-1)/time.Second + 1
+				sshArgs = append([]string{"-o", fmt.Sprintf("ConnectTimeout=%d", seconds)}, sshArgs...)
+			}
+			proc := exec.CommandContext(cmd.Context(), "ssh", sshArgs...)
 			proc.Stdin = os.Stdin
 			proc.Stdout = cmd.OutOrStdout()
 			proc.Stderr = cmd.ErrOrStderr()

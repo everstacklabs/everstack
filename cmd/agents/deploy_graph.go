@@ -16,6 +16,7 @@ import (
 	agentrevision "github.com/everstacklabs/everstack/internal/agents/revision"
 	"github.com/everstacklabs/everstack/internal/cli/agentproject"
 	"github.com/everstacklabs/everstack/internal/cli/client"
+	"github.com/everstacklabs/everstack/internal/cli/cmdutil"
 	agentsv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 	"github.com/spf13/cobra"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -51,7 +52,8 @@ type graphDeployPlan struct {
 // immutable source revisions, triggers, and subagent links, then stamps
 // subagents followed by the root. A failed partial deployment therefore cannot
 // claim success.
-func deployGraph(ctx context.Context, f *client.Factory, out io.Writer, root *agentproject.Project, force bool) error {
+func deployGraph(cmd *cobra.Command, f *client.Factory, root *agentproject.Project, force bool) error {
+	ctx, out := cmd.Context(), cmd.OutOrStdout()
 	projects := append([]*agentproject.Project{root}, root.Subagents...)
 	compiledConfigs := make(map[*agentproject.Project]*structpb.Struct, len(projects))
 	for _, project := range projects {
@@ -69,7 +71,9 @@ func deployGraph(ctx context.Context, f *client.Factory, out io.Writer, root *ag
 		}
 		compiledConfigs[project] = config
 	}
+	preflight := cmdutil.StartProgress(cmd, "Checking agent deployment")
 	plan, err := preflightDeployGraph(ctx, f, root, force)
+	preflight.Stop()
 	if err != nil {
 		return err
 	}
@@ -122,7 +126,9 @@ func deployGraph(ctx context.Context, f *client.Factory, out io.Writer, root *ag
 			if id == "" {
 				return fmt.Errorf("create %s %s returned an empty agent ID", label, project.project.Config.Name)
 			}
+			progress := cmdutil.StartProgress(cmd, "Waiting for "+label+" changes")
 			project.agent, err = waitForAgentState(ctx, f, id, project.project, project.mode, false)
+			progress.Stop()
 			if err != nil {
 				return fmt.Errorf("create %s %s: %w", label, project.project.Config.Name, err)
 			}
@@ -133,7 +139,9 @@ func deployGraph(ctx context.Context, f *client.Factory, out io.Writer, root *ag
 			if err != nil {
 				return fmt.Errorf("update %s %s: %w", label, project.project.Config.Name, client.MapError(err))
 			}
+			progress := cmdutil.StartProgress(cmd, "Waiting for "+label+" changes")
 			project.agent, err = waitForAgentState(ctx, f, id, project.project, project.mode, false)
+			progress.Stop()
 			if err != nil {
 				return fmt.Errorf("update %s %s: %w", label, project.project.Config.Name, err)
 			}
@@ -178,10 +186,13 @@ func deployGraph(ctx context.Context, f *client.Factory, out io.Writer, root *ag
 			return err
 		}
 	}
+	progress := cmdutil.StartProgress(cmd, "Verifying agent deployment")
+	defer progress.Stop()
 	if err := verifyGraphResources(ctx, f, plan); err != nil {
 		return err
 	}
 
+	progress.Update("Finalizing agent deployment")
 	// Stamp children first. The root hash includes child hashes, so the root
 	// must be the final success marker for the complete graph.
 	for i := len(plan.projects) - 1; i >= 0; i-- {

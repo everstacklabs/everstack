@@ -38,6 +38,8 @@ const defaultTimeout = 30 * time.Second
 
 // Options configure the client factory.
 type Options struct {
+	// UnaryInterceptor optionally wraps individual calls for CLI feedback.
+	UnaryInterceptor connect.UnaryInterceptorFunc
 	// APIURL is the base URL of the Everstack API (e.g. https://auth.everstack.ai).
 	APIURL string
 	// AccessToken is a Bearer JWT from device-auth.
@@ -157,9 +159,11 @@ func (t *authTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 
 // connectOptions returns the standard set of Connect client options for this factory.
 func (f *Factory) connectOptions() []connect.ClientOption {
-	return []connect.ClientOption{
-		connect.WithInterceptors(f.authInterceptor()),
+	interceptors := []connect.Interceptor{f.authInterceptor()}
+	if f.opts.UnaryInterceptor != nil {
+		interceptors = append(interceptors, f.opts.UnaryInterceptor)
 	}
+	return []connect.ClientOption{connect.WithInterceptors(interceptors...)}
 }
 
 // authInterceptor injects authentication headers on every outbound call,

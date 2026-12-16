@@ -101,7 +101,9 @@ func newUseCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			progress := cmdutil.StartProgress(cmd, "Checking instance access")
 			who, err := catalog.Whoami(cmd.Context(), instance)
+			progress.Stop()
 			if err != nil {
 				return err
 			}
@@ -122,6 +124,7 @@ func newUseCmd() *cobra.Command {
 				return printer.YAML(item)
 			}
 			printer.Line(fmt.Sprintf("Switched to %s (%s)", item.Slug, item.URL))
+			cmdutil.Next(cmd, "status")
 			return nil
 		},
 	}
@@ -145,6 +148,8 @@ func loadCatalog(cmd *cobra.Command) (*clicfg.Config, *cloudinstances.Catalog, e
 	if token.CloudURL == "" {
 		return nil, nil, errors.New("This context is not signed in through Everstack Cloud. Run evs auth login without --api-url first.")
 	}
+	progress := cmdutil.StartProgress(cmd, "Loading cloud instances")
+	defer progress.Stop()
 	catalog, err := cloudinstances.List(cmd.Context(), token.CloudURL, token.AccessToken)
 	return cfg, catalog, err
 }

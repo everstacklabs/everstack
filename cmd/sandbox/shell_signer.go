@@ -68,7 +68,7 @@ func signShellAuth(sandboxID, keyPath string) (*shellAuthParams, error) {
 		return signMessage(signer, message, ts)
 	}
 
-	return nil, fmt.Errorf("no SSH key found. Add an SSH key with `mf ssh-key add` or specify `--identity-file`")
+	return nil, fmt.Errorf("no SSH key found. Load a key into your SSH agent or pass --identity-file to evs sandbox ssh")
 }
 
 // loadSignerFromFile reads a private key file and returns an ssh.Signer.
@@ -91,11 +91,14 @@ func signWithAgent(message []byte, ts string) (*shellAuthParams, error) {
 		return nil, fmt.Errorf("SSH_AUTH_SOCK not set")
 	}
 
-	conn, err := net.Dial("unix", sock)
+	conn, err := net.DialTimeout("unix", sock, 5*time.Second)
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to SSH agent: %w", err)
 	}
 	defer conn.Close()
+	if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		return nil, err
+	}
 
 	ag := agent.NewClient(conn)
 	keys, err := ag.List()

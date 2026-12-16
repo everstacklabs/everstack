@@ -237,6 +237,7 @@ func newAddCmd() *cobra.Command {
 				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Configured provider %q with %d model(s).\n", out.Provider.Name, len(out.Provider.EnabledModels))
+			cmdutil.Next(cmd, "models", "list")
 			return nil
 		},
 	}

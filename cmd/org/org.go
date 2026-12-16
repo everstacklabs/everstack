@@ -207,7 +207,7 @@ func findListedOrganization(ctx context.Context, factory *client.Factory, slug s
 			return organization, nil
 		}
 	}
-	return nil, fmt.Errorf("organization %q is not available to the logged-in user", slug)
+	return nil, fmt.Errorf("organization %q was not returned by evs org list. Check evs whoami and sign in to the intended organization with evs login", slug)
 }
 
 func selectedOrganizationSlug() (string, error) {
@@ -217,7 +217,7 @@ func selectedOrganizationSlug() (string, error) {
 	}
 	resolved := clicfg.Resolve(cfg, "", "", "", "", "")
 	if resolved.OrgSlug == "" {
-		return "", fmt.Errorf("no organization is selected; run `evs org switch <slug>`")
+		return "", fmt.Errorf("no organization is selected. Run `evs login` to select an organization")
 	}
 	return resolved.OrgSlug, nil
 }

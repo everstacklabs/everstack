@@ -15,6 +15,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/cli/client"
 	"github.com/everstacklabs/everstack/internal/cli/cloudinstances"
+	"github.com/everstacklabs/everstack/internal/cli/cmdutil"
 	clicfg "github.com/everstacklabs/everstack/internal/cli/config"
 	"github.com/everstacklabs/everstack/internal/cli/credentials"
 	"github.com/everstacklabs/everstack/internal/cli/oauthflow"
@@ -44,6 +45,7 @@ instance. Pass --instance <slug|host> to choose a Cloud instance directly.
 Use --api-url to sign in to a specific server. The CLI uses browser OAuth
 where available and falls back to device authorization. Pass --device to
 start with device authorization or --api-key to authenticate with an API key.`,
+		PostRun: func(cmd *cobra.Command, args []string) { cmdutil.Next(cmd, "status") },
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := clicfg.Load()
 			if err != nil {
@@ -79,7 +81,7 @@ start with device authorization or --api-key to authenticate with an API key.`,
 				return loginWithAPIKey(cmd.Context(), cfg, apiURL, apiKey)
 			}
 			if !forceDevice && browserAuthAvailable() {
-				err := loginWithBrowserPKCE(cmd.Context(), cfg, apiURL)
+				err := loginWithBrowserPKCE(cmd, cfg, apiURL)
 				if err == nil {
 					return nil
 				}
@@ -88,7 +90,7 @@ start with device authorization or --api-key to authenticate with an API key.`,
 				}
 				fmt.Fprintln(os.Stderr, "Browser login is unavailable on this server; using device authorization.")
 			}
-			return loginWithDeviceAuth(cmd.Context(), cfg, apiURL)
+			return loginWithDeviceAuth(cmd, cfg, apiURL)
 		},
 	}
 
@@ -124,14 +126,18 @@ func loginWithAPIKey(ctx context.Context, cfg *clicfg.Config, apiURL, apiKey str
 	return nil
 }
 
-func loginWithBrowserPKCE(ctx context.Context, cfg *clicfg.Config, apiURL string) error {
+func loginWithBrowserPKCE(cmd *cobra.Command, cfg *clicfg.Config, apiURL string) error {
+	ctx := cmd.Context()
+	var progress *cmdutil.Progress
 	tokens, err := oauthflow.Login(ctx, oauthflow.Options{
 		APIURL: apiURL,
 		OpenBrowser: func(target string) error {
 			fmt.Fprintln(os.Stdout, "Opening Everstack in your browser...")
+			progress = cmdutil.StartProgress(cmd, "Waiting for browser approval")
 			return openBrowser(target)
 		},
 	})
+	progress.Stop()
 	if err != nil {
 		return fmt.Errorf("browser login: %w", err)
 	}
@@ -164,11 +170,13 @@ func loginWithBrowserPKCE(ctx context.Context, cfg *clicfg.Config, apiURL string
 func loginWithCloud(cmd *cobra.Command, cfg *clicfg.Config, selector string) error {
 	ctx := cmd.Context()
 	cloudURL := clicfg.CloudURL()
-	accessToken, err := requestDeviceAccessToken(ctx, cloudURL, cmd.OutOrStdout(), browserAuthAvailable())
+	accessToken, err := requestDeviceAccessToken(cmd, cloudURL, cmd.OutOrStdout(), browserAuthAvailable())
 	if err != nil {
 		return err
 	}
+	progress := cmdutil.StartProgress(cmd, "Loading cloud instances")
 	catalog, err := cloudinstances.List(ctx, cloudURL, accessToken)
+	progress.Stop()
 	if err != nil {
 		return err
 	}
@@ -176,7 +184,9 @@ func loginWithCloud(cmd *cobra.Command, cfg *clicfg.Config, selector string) err
 	if err != nil {
 		return err
 	}
+	progress = cmdutil.StartProgress(cmd, "Checking instance access")
 	identity, err := catalog.Whoami(ctx, instance)
+	progress.Stop()
 	if err != nil {
 		return err
 	}
@@ -187,8 +197,9 @@ func loginWithCloud(cmd *cobra.Command, cfg *clicfg.Config, selector string) err
 	return nil
 }
 
-func loginWithDeviceAuth(ctx context.Context, cfg *clicfg.Config, apiURL string) error {
-	accessToken, err := requestDeviceAccessToken(ctx, apiURL, os.Stdout, true)
+func loginWithDeviceAuth(cmd *cobra.Command, cfg *clicfg.Config, apiURL string) error {
+	ctx := cmd.Context()
+	accessToken, err := requestDeviceAccessToken(cmd, apiURL, os.Stdout, true)
 	if err != nil {
 		return err
 	}
@@ -223,7 +234,8 @@ func saveDeviceLogin(cfg *clicfg.Config, apiURL, cloudURL, accessToken string, i
 	return nil
 }
 
-func requestDeviceAccessToken(ctx context.Context, apiURL string, out io.Writer, openVerificationPage bool) (string, error) {
+func requestDeviceAccessToken(cmd *cobra.Command, apiURL string, out io.Writer, openVerificationPage bool) (string, error) {
+	ctx := cmd.Context()
 	// Use an unauthenticated factory just to reach the auth service.
 	f := client.New(client.Options{APIURL: apiURL})
 	authClient := f.Auth()
@@ -256,7 +268,12 @@ func requestDeviceAccessToken(ctx context.Context, apiURL string, out io.Writer,
 		interval = 5
 	}
 
-	fmt.Fprintf(out, "\nOpen this URL in your browser:\n\n  %s\n\nAuthorization code: %s\n\nWaiting for authorization...\n", verificationURL, userCode)
+	fmt.Fprintf(out, "\nOpen this URL in your browser:\n\n  %s\n\nAuthorization code: %s\n\n", verificationURL, userCode)
+	progress := cmdutil.StartProgress(cmd, "Waiting for browser approval")
+	defer progress.Stop()
+	if progress == nil {
+		fmt.Fprintln(out, "Waiting for authorization...")
+	}
 	if openVerificationPage {
 		openBrowser(verificationURL)
 	}
