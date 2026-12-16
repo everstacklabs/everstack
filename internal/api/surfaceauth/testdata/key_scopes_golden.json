@@ -126,7 +126,7 @@
   "/everstack.agents.v1.AgentsService/UpdateAgentTrigger": "agents.write",
   "/everstack.agents.v1.AgentsService/UpdateCron": "agents.write",
   "/everstack.agents.v1.AgentsService/UpdateDeployment": "agents.write",
-  "/everstack.agents.v1.AgentsService/UpdateSandboxAccess": "sandboxes.write",
+  "/everstack.agents.v1.AgentsService/UpdateSandboxAccess": "sandboxes.read",
   "/everstack.agents.v1.AgentsService/UpdateSandboxAutoIntervals": "sandboxes.write",
   "/everstack.agents.v1.AgentsService/UpdateTrooper": "agents.write",
   "/everstack.agents.v1.AgentsService/WakeAgent": "agents.write",

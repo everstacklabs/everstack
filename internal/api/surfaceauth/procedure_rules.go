@@ -101,7 +101,7 @@ var procedureRules = map[string]rule{
 	"/everstack.agents.v1.AgentsService/GetSandboxPreviewUrl":       {Access: "sandboxes.write", Key: "sandboxes.write"},
 	"/everstack.agents.v1.AgentsService/ResizeSandbox":              {Access: "sandboxes.write", Key: "sandboxes.write"},
 	// tailscale/status shares this method with mutations. The handler checks write for all other operations.
-	"/everstack.agents.v1.AgentsService/UpdateSandboxAccess": {Access: "sandboxes.read", Key: "sandboxes.write"},
+	"/everstack.agents.v1.AgentsService/UpdateSandboxAccess": {Access: "sandboxes.read", Key: "sandboxes.read"},
 	// Executes a sandbox command, so classify upward despite the search semantics.
 	"/everstack.agents.v1.AgentsService/ContentSearch":              {Access: "sandboxes.write", Key: "sandboxes.write"},
 	"/everstack.agents.v1.AgentsService/GlobalReplace":              {Access: "sandboxes.write", Key: "sandboxes.write"},
