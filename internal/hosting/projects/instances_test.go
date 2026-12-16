@@ -60,6 +60,15 @@ func TestHostingUnlistedStore(t *testing.T) {
 	check("CheckSession", func() error { return s.CheckSession(ctx, other, "session", ids, true) }, nil)
 	check("CheckWorkload", func() error { return s.CheckWorkload(ctx, other, ids, ids, "") }, nil)
 	check("CheckWrite", func() error { return s.CheckWrite(ctx, nil, other, "id", &Publish{Port: 6080}, true) }, nil)
+	// Push-only entry points must refuse the job before using even a supplied
+	// transaction. A legacy caller still has the unchanged behavior above.
+	check("LockPushPool", func() error { return s.LockPushPool(ctx, &sqlx.Tx{}, other, ids) }, ErrForbidden)
+	check("CheckPushWrite", func() error {
+		return s.CheckPushWrite(ctx, &sqlx.Tx{}, other, "id", "placement", &Publish{Port: 3000}, nil)
+	}, ErrForbidden)
+	check("CheckPushDatabaseTx", func() error {
+		return s.CheckPushDatabaseTx(ctx, &sqlx.Tx{}, other, "app", "version", "db", nil)
+	}, ErrForbidden)
 	check("CheckAgent", func() error { return s.CheckAgent(ctx, other, "20000000-0000-0000-0000-000000000001", true) }, nil)
 	check("CheckDatabase", func() error { return s.CheckDatabase(ctx, other, "db") }, nil)
 	check("CheckDatabaseTx", func() error { return s.CheckDatabaseTx(ctx, nil, other, "db") }, nil)
