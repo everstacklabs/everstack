@@ -5,7 +5,7 @@
  * items become a 56px rail with the same panels. On a phone it is a drawer,
  * where a tap opens the detail in place.
  */
-import { useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import { Iconify } from '@everstack/ui/icons'
 import {
@@ -32,6 +32,7 @@ import {
   type StackItem,
   type Tone,
 } from './signals'
+import { useActiveTabVisible } from './use-active-tab-visible'
 import { HostingPicker } from './hosting-picker'
 import { useHostingInfo } from './hosting-scope'
 import { hostingGroups } from './hosting-navigation'
@@ -697,8 +698,10 @@ export function ExpandedSidebar({
   onNavigate?: () => void
 }) {
   const hosting = nav.current?.id === 'hosting'
+  const hostingNav = useRef<HTMLElement>(null)
+  useActiveTabVisible(hostingNav, nav.pathname)
   return (
-    <nav
+    <nav ref={hosting ? hostingNav : undefined}
       aria-label="Main"
       className={cn('flex h-full min-h-0 w-[var(--es-sidebar-drag-w,var(--es-sidebar-w,15rem))] flex-col px-2.5 pb-2.5 pt-0.5 max-md:w-full',
         hosting && 'hosting-navigation scrollbar-hide')}
@@ -796,7 +799,8 @@ function HostingLinks({ nav, rail = false, onNavigate }: {
                 {name}{closed[name] && <ChevronRight size={13} aria-hidden />}
               </button>)}
           {links.map(({ Icon, label, href, search, picker, count }) => {
-            const on = href === '/hosting'
+            const section = info?.active ?? 'overview'
+            const on = section === 'overview' ? href === '/hosting' : picker === section || (section === 'stores' && !!search)
             const content = (
               <>
                 <Icon aria-hidden size={16} />
@@ -806,9 +810,15 @@ function HostingLinks({ nav, rail = false, onNavigate }: {
             )
             const className = rail ? cn(RAIL_BTN, on && ROW_ON) : 'hosting-row'
             if (picker && info) return (
-              <HostingPicker key={label} picker={picker} choices={info[picker]} className={className}>
+              <HostingPicker key={label} picker={picker} choices={info[picker]} className={className} active={on}>
                 {content}
               </HostingPicker>
+            )
+            if (href === '/hosting') return (
+              <Link key={label} to="/hosting" activeOptions={{ exact: true }} aria-current={on ? 'page' : undefined}
+                data-tab-on={on ? '' : undefined} className={className} onClick={onNavigate}>
+                {content}
+              </Link>
             )
             if (rail) return (
               <HoverPanel key={label} panel={label} sideOffset={8}>

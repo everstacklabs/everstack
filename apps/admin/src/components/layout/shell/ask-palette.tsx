@@ -6,7 +6,7 @@
  */
 import { SearchX, Sparkles } from 'lucide-react'
 import { ListEmpty } from './list-empty'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ui } from '@everstack/ui'
@@ -21,8 +21,12 @@ import {
 } from '@/server/platform-agent'
 import { createSession } from '@/server/agents'
 import { useAgentSessionStore } from '@/stores/agent-session-store'
-import { replayMask } from '@/lib/replay-privacy'
+import { replayBlock, replayMask } from '@/lib/replay-privacy'
+import { useHostingInfo, type HostingInfo } from './hosting-scope'
+import { hostingCommands } from './hosting-targets'
 import type { Product } from './products'
+
+const CommandInventory = lazy(() => import('@/components/hosting/command-inventory'))
 
 const {
   Dialog,
@@ -204,23 +208,26 @@ export function useAskAssistant(active: boolean) {
 
 export function AskPalette({
   open,
+  findHosting = false,
   onOpenChange,
   products,
   settings,
 }: {
   open: boolean
+  findHosting?: boolean
   onOpenChange: (open: boolean) => void
   products: Product[]
   settings: Product
 }) {
   const [query, setQuery] = useState('')
   const navigate = useNavigate()
-  const { ask, status } = useAskAssistant(open)
+  const hosting = useHostingInfo()
+  const { ask, status } = useAskAssistant(open && !findHosting)
   const { data: access } = useMyAccess()
   const canRead = !!access && !access.unavailable && (!access.enforced ||
     (access.permissions.includes('agents.view') && access.permissions.includes('agents.read')))
   // Opening the palette is the only reason to request its unfiltered list.
-  const allAgents = useAgents({}, open && canRead)
+  const allAgents = useAgents({}, open && !findHosting && canRead)
   const agents = canRead ? allAgents.data : undefined
 
   useEffect(() => {
@@ -233,11 +240,9 @@ export function AskPalette({
   const pagesFirst = useMemo(() => {
     const text = query.trim()
     if (!text) return false
-    const values = [
-      ...[...products, settings].flatMap((p) =>
-        p.pages.map((page) => `${p.label} ${page.label}`),
-      ),
-          ]
+    const values = [...products, settings].flatMap((p) =>
+      p.pages.map((page) => `${p.label} ${page.label}`),
+    )
     return (
       values.some((v) => commandDefaultFilter(v, text) >= ASK_SCORE) ||
       (agents ?? [])
@@ -250,6 +255,18 @@ export function AskPalette({
     onOpenChange(false)
     navigate({ to: to as never })
   }
+
+  const resources = (info: HostingInfo) => (
+    <CommandGroup heading="Hosting" className={GROUP} {...replayBlock}>
+      {hostingCommands(info).map(({ name, label, target, keywords }, index) => (
+        <CommandItem key={index} value={'hosting-' + index} keywords={keywords} className={ITEM}
+          onSelect={() => { onOpenChange(false); void navigate(target) }}>
+          <span className="min-w-0 truncate">{name}</span>
+          <span className={HINT}>{label}</span>
+        </CommandItem>
+      ))}
+    </CommandGroup>
+  )
 
   const assistantGroup = (
     <CommandGroup heading="Assistant" className={GROUP}>
@@ -273,23 +290,27 @@ export function AskPalette({
         // unlayered, so the palette's own frame needs !important.
         className="es-floating top-[14vh] translate-y-0 gap-0! overflow-hidden rounded-2xl! border-0 p-0! sm:max-w-[640px]"
       >
-        <DialogTitle className="sr-only">Ask or go to</DialogTitle>
+        <DialogTitle className="sr-only">{findHosting ? 'Find in Hosting' : 'Ask or go to'}</DialogTitle>
         <DialogDescription className="sr-only">
-          Ask the assistant, or jump to a page or an agent.
+          {findHosting ? 'Search apps, releases and databases.' : 'Ask the assistant, or jump to a page or an agent.'}
         </DialogDescription>
         <Command filter={askFirst} className="rounded-none bg-transparent text-brand-main-50 [&_[data-slot=command-input-wrapper]]:h-13 [&_[data-slot=command-input-wrapper]]:border-0 [&_[data-slot=command-input-wrapper]]:px-4.5 [&_[data-slot=command-input-wrapper]>svg]:hidden">
           <CommandInput
             value={query}
             onValueChange={setQuery}
-            placeholder="Ask the assistant, or go to a page or agent…"
+            placeholder={findHosting ? 'Find an app, release or database…' : 'Ask the assistant, or go to a page or agent…'}
             className="h-13 py-0 text-[15px] placeholder:text-brand-main-400"
           />
           <CommandList className="max-h-[min(440px,60vh)] scroll-py-1.5 px-1.5 pb-1.5">
             <CommandEmpty className="py-0">
               <ListEmpty compact icon={SearchX} title="No matches">
-                Try another page or agent name.
+                {findHosting ? 'Try a different resource name.' : 'Try another page or agent name.'}
               </ListEmpty>
             </CommandEmpty>
+            {hosting ? (findHosting || query.trim() ? resources(hosting) : null) : open && !findHosting && query.trim() && products.some((p) => p.id === 'hosting') ? (
+              <Suspense fallback={null}><CommandInventory>{resources}</CommandInventory></Suspense>
+            ) : null}
+            {!findHosting && <>
             {!pagesFirst && assistantGroup}
             <CommandGroup heading="Pages" className={GROUP}>
               {[...products, settings].flatMap((p) =>
@@ -340,6 +361,7 @@ export function AskPalette({
               </CommandGroup>
             )}
             {pagesFirst && assistantGroup}
+            </>}
           </CommandList>
         </Command>
       </DialogContent>

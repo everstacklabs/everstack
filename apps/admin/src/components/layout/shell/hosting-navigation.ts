@@ -20,7 +20,7 @@ const Bug = createLucideIcon('Bug', [
   ['path', { d: 'M9 7.13V6a3 3 0 1 1 6 0v1.13', key: 'head' }],
 ])
 
-export type Picker = 'deployments' | 'variables' | 'jobs' | 'domains'
+export type Picker = 'deployments' | 'variables' | 'jobs' | 'domains' | 'stores'
 type Destination = {
   label: string
   href: string
@@ -43,7 +43,8 @@ export function hostingGroups(products: Product[], info?: HostingInfo) {
       { label: 'Variables', href: sandboxes, Icon: KeyRound, picker: 'variables' },
     ] },
     { name: 'Run', links: [
-      { label: 'Databases', href: sandboxes, search: { view: 'databases' }, Icon: Database },
+      { label: 'Databases', href: sandboxes, search: { view: 'databases' }, Icon: Database,
+        picker: info?.stores.length ? 'stores' : undefined },
       { label: 'Storage', href: '/storage/overview', Icon: FolderOpen },
       { label: 'Functions', href: '/deployments/functions', Icon: Braces },
       { label: 'Jobs', href: sandboxes, Icon: Clock, picker: 'jobs' },
