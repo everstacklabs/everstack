@@ -15,7 +15,7 @@ import { useDetectedPorts } from '../ports-tab'
 import { useActiveInstance } from '../sandbox-context'
 import { SETTINGS_LINK, SettingsCard, SettingsNote, SettingsRow } from '../settings-rows'
 import { Field, FIELD, FormFooter, Frame, Section } from './page-parts'
-import { blockedReason, canRedeploy, isCurrent, portProblem, releaseKind, shortSha, suggestPort } from './release-model'
+import { blockedReason, canRedeploy, isCurrent, isWorkerRelease, portProblem, releaseKind, repeatEndpoint, shortSha, suggestPort } from './release-model'
 import { useAppVariables } from './use-app-variables'
 import { databaseKey } from './use-databases'
 import { useDeployCapabilities, useDeployments, useReleaseSubmit } from './use-deployments'
@@ -25,12 +25,13 @@ const { Input } = ui
 
 type VariablesProps = {
   sandboxId: string
+  databaseId?: string
   onDone: (releaseId: string | undefined) => void
   onCancel: () => void
-  onNew: () => void
+  onNew?: (databaseId?: string) => void
 }
 
-export function DeploymentVariables({ sandboxId, onDone, onCancel, onNew }: VariablesProps) {
+export function DeploymentVariables({ sandboxId, databaseId, onDone, onCancel, onNew }: VariablesProps) {
   const capabilities = useDeployCapabilities(sandboxId)
   const { app, releases, error, refetch, isFetching } = useDeployments(sandboxId)
   const permissions = usePermissions()
@@ -59,28 +60,47 @@ export function DeploymentVariables({ sandboxId, onDone, onCancel, onNew }: Vari
   }
 
   const current = releases.find((release) => isCurrent(release, app))
+  if (databaseId && !capabilities.data.appServices) {
+    return (
+      <ListEmpty icon={Lock} title="Database links are unavailable here" action={<Button variant="outline" onClick={onCancel}>All deployments</Button>}>
+        This instance needs support for database links to review this connection.
+      </ListEmpty>
+    )
+  }
   if (capabilities.data.appServices && !app.published && !app.active_release && !app.pending_release) {
-    return <SavedLinks key={sandboxId} sandboxId={sandboxId} onNew={onNew} onCancel={onCancel} />
+    return <SavedLinks key={sandboxId} sandboxId={sandboxId} databaseId={databaseId} onNew={onNew} onCancel={onCancel} />
   }
   if (!current || !canRedeploy(current)) {
     return (
       <ListEmpty
         icon={Variable}
         title={app.pending_release ? 'A deployment is in progress' : 'Add variables to a new deployment'}
-        action={app.pending_release
+        action={app.pending_release || !onNew
           ? <Button variant="outline" onClick={onCancel}>All deployments</Button>
-          : <Button onClick={onNew}>New deployment</Button>}
+          : <Button onClick={() => onNew(databaseId)}>New deployment</Button>}
       >
         {app.pending_release
           ? 'Wait for the first managed release to finish before changing its variables.'
-          : 'Choose a GitHub repository or the workspace to set variables before the app starts. Publishing a running port leaves its environment unchanged.'}
+          : databaseId
+            ? 'Start a new deployment from GitHub or the workspace to review this database connection.'
+            : 'Choose a GitHub repository or the workspace to set variables before the app starts. Publishing a running port leaves its environment unchanged.'}
+      </ListEmpty>
+    )
+  }
+  const worker = isWorkerRelease(current, app)
+  if (worker && !capabilities.data.workers) {
+    return (
+      <ListEmpty icon={Lock} title="Workers are unavailable here" action={<Button variant="outline" onClick={onCancel}>All deployments</Button>}>
+        This sandbox needs a gateway that supports private workers.
       </ListEmpty>
     )
   }
   return (
     <VariablesForm
-      key={sandboxId}
+      key={JSON.stringify([sandboxId, databaseId])}
       sandboxId={sandboxId}
+      databaseId={databaseId}
+      worker={worker}
       app={app}
       current={current}
       servicesEnabled={capabilities.data.appServices}
@@ -92,7 +112,7 @@ export function DeploymentVariables({ sandboxId, onDone, onCancel, onNew }: Vari
   )
 }
 
-function SavedLinks({ sandboxId, onNew, onCancel }: Omit<VariablesProps, 'onDone'>) {
+function SavedLinks({ sandboxId, databaseId, onNew, onCancel }: Omit<VariablesProps, 'onDone'>) {
   const form = useAppVariables(sandboxId, true, true)
   const cache = useQueryClient()
   const detach = useMutation({
@@ -105,7 +125,9 @@ function SavedLinks({ sandboxId, onNew, onCancel }: Omit<VariablesProps, 'onDone
   })
   const links = form.saved?.variables.filter((variable) => variable.service_id)
   return (
-    <Frame title="Variables" sub="This app is unpublished. Start a new deployment to edit runtime variables or link another database.">
+    <Frame title="Variables" sub={databaseId
+      ? 'This app is unpublished. Start a new deployment to review the selected database connection. Nothing has changed yet.'
+      : 'This app is unpublished. Start a new deployment to edit runtime variables or link another database.'}>
       <div className="mt-6 space-y-5">
         <SettingsCard id="saved-links" title="Saved database links">
           {form.error ? <SettingsNote tone="bad">{form.error}</SettingsNote>
@@ -113,10 +135,10 @@ function SavedLinks({ sandboxId, onNew, onCancel }: Omit<VariablesProps, 'onDone
               : links.length ? links.map(({ name, service_id }) => (
                 <SettingsRow key={name} label={form.databases.data?.services.find(({ id }) => id === service_id)?.name ?? 'Linked database'}
                   detail={<code>{name}</code>}>
-                  <button type="button" className={SETTINGS_LINK} disabled={detach.isPending}
+                  {service_id && form.canDetach(service_id) && <button type="button" className={SETTINGS_LINK} disabled={detach.isPending}
                     onClick={() => form.saved && detach.mutate({ name, version: form.saved.version })}>
                     Detach<span className="sr-only"> {name}</span>
-                  </button>
+                  </button>}
                 </SettingsRow>
               )) : <SettingsNote>No databases linked.</SettingsNote>}
           {!!links?.length && <SettingsNote>Detaching removes the saved reference immediately. The database and its data stay in your instance.</SettingsNote>}
@@ -124,7 +146,7 @@ function SavedLinks({ sandboxId, onNew, onCancel }: Omit<VariablesProps, 'onDone
           {(form.error || detach.error) && <ReloadVariables form={form} onReload={detach.reset} />}
         </SettingsCard>
         <div className="flex flex-wrap items-center gap-3">
-          <Button type="button" disabled={detach.isPending} onClick={onNew}>New deployment</Button>
+          {onNew && <Button type="button" disabled={detach.isPending} onClick={() => onNew(databaseId)}>New deployment</Button>}
           <Button type="button" variant="transparent" onClick={onCancel}>All deployments</Button>
         </div>
       </div>
@@ -132,28 +154,32 @@ function SavedLinks({ sandboxId, onNew, onCancel }: Omit<VariablesProps, 'onDone
   )
 }
 
-function VariablesForm({ sandboxId, app, current, running, session, onDone, onCancel, servicesEnabled }: Omit<VariablesProps, 'onNew'> & {
+export function VariablesForm({ sandboxId, databaseId, app, current, worker, running, session, onDone, onCancel, servicesEnabled, appLabel, disconnectId }: Omit<VariablesProps, 'onNew'> & {
   app: AppStatus
+  appLabel?: React.ReactNode
+  disconnectId?: string
   current: Release
+  worker: boolean
   servicesEnabled: boolean
   running: boolean
   session?: string
 }) {
-  const variables = useAppVariables(sandboxId, true, servicesEnabled)
-  const deploy = useReleaseSubmit(sandboxId, onDone)
-  const { data: listeners = [] } = useDetectedPorts(running ? session : undefined)
+  const variables = useAppVariables(sandboxId, true, servicesEnabled, databaseId)
+  const deploy = useReleaseSubmit(sandboxId, onDone, variables.verifyLinks)
+  const reviewing = !appLabel || variables.count > 0 || deploy.conflict
+  const { data: listeners = [] } = useDetectedPorts(!worker && running ? session : undefined)
   const [baseId, setBaseId] = useState(current.id)
   const [chosenPort, setChosenPort] = useState<string>()
   const activePort = app.port ?? current.port
-  const port = chosenPort ?? suggestPort(activePort, listeners)
+  const port = worker ? '' : chosenPort ?? suggestPort(activePort, listeners)
   const changed = baseId !== current.id
   const problem = blockedReason(app, running) ||
     (changed && 'The active deployment changed. Reload before deploying.') ||
     (deploy.conflict && 'Review the latest variables.') ||
     variables.problem ||
     (!variables.count && 'Stage a change to deploy.') ||
-    portProblem(port, true, { ...app, port: activePort }) ||
-    (listeners.some((item) => item.port === Number(port)) && 'That port is already in use. Choose another.')
+    (!worker && portProblem(port, true, { ...app, port: activePort })) ||
+    (!worker && listeners.some((item) => item.port === Number(port)) && 'That port is already in use. Choose another.')
   const source = releaseKind(current) === 'github' ? `the pinned commit ${shortSha(current)}`.trimEnd() : 'the current files in /workspace'
 
   return (
@@ -163,29 +189,34 @@ function VariablesForm({ sandboxId, app, current, running, session, onDone, onCa
       onSubmit={(event) => {
         event.preventDefault()
         if (problem || !variables.patch) return
-        void deploy.submit({ public: true, redeploy: baseId, port: Number(port), variables: variables.patch })
+        void deploy.submit({ ...repeatEndpoint(worker, port), redeploy: baseId, variables: variables.patch })
       }}
     >
       <Frame
         title="Variables"
-        sub={`You’re editing the latest saved variables. Deploying rebuilds ${source} with the same commands and replicas. The running app keeps its environment until the new release is ready.`}
+        inline={!!appLabel}
+        sub={!reviewing ? null : worker
+          ? `Deploying these variables rebuilds the private worker from ${source} with the same commands. The old and new processes can run briefly at the same time.`
+          : `You’re editing the latest saved variables. Deploying rebuilds ${source} with the same commands and replicas. The running app keeps its environment until the new release is ready.`}
       >
-        <fieldset disabled={deploy.isPending} className="mt-6 min-w-0 space-y-7">
-          <VariableEditor form={variables} title="Runtime variables" />
-          <Section title="Deployment">
-            <Field label="Unused port" className="max-w-sm" hint="The new release starts beside the current one. Its public address stays the same.">
-              <Input type="number" inputMode="numeric" min={1024} max={65535} value={port} onChange={(event) => setChosenPort(event.target.value)} className={cn(FIELD, 'max-w-44 font-mono tabular-nums')} />
-            </Field>
-          </Section>
+        <fieldset disabled={deploy.isPending} className={cn('min-w-0 space-y-7', !appLabel && 'mt-6')}>
+          <VariableEditor form={variables} title="Runtime variables" worker={worker} appLabel={appLabel} disconnectId={disconnectId} />
+          {!worker && reviewing && (
+            <Section title="Deployment">
+              <Field label="Unused port" className="max-w-sm" hint="The new release starts beside the current one. Its public address stays the same.">
+                <Input type="number" inputMode="numeric" min={1024} max={65535} value={port} onChange={(event) => setChosenPort(event.target.value)} className={cn(FIELD, 'max-w-44 font-mono tabular-nums')} />
+              </Field>
+            </Section>
+          )}
         </fieldset>
-        <FormFooter
+        {reviewing && <FormFooter
           label="Deploy changes"
           busyLabel="Deploying"
           busy={deploy.isPending}
           disabled={!!problem}
           error={deploy.error}
           onCancel={onCancel}
-          note={problem || 'Creates a new public deployment. Running compute is billed.'}
+          note={problem || (worker ? 'Deploys a private worker. Running compute is billed.' : 'Creates a new public deployment. Running compute is billed.')}
         >
           {(changed || deploy.conflict) && !deploy.isPending && (
             <ReloadVariables form={variables} onReload={() => {
@@ -194,7 +225,7 @@ function VariablesForm({ sandboxId, app, current, running, session, onDone, onCa
               deploy.reset()
             }} />
           )}
-        </FormFooter>
+        </FormFooter>}
       </Frame>
     </form>
   )

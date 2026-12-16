@@ -4,12 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	"github.com/everstacklabs/everstack/internal/database"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/jmoiron/sqlx"
@@ -133,6 +133,10 @@ func WithDeviceTokenAuth(next http.Handler, tokens *deviceauth.TokenManager, db,
 		requestCtx = contextkeys.WithUserRole(requestCtx, member.Role)
 		requestCtx = contextkeys.WithTenantID(requestCtx, tenantID)
 		requestCtx = contextkeys.WithTenantAuthenticated(requestCtx)
+		requestCtx = deviceauth.WithVerifiedLogin(requestCtx, deviceauth.Login{
+			UserID: member.UserID, InstanceID: tenantID, OrganizationID: identity.OrganizationID,
+			IssuedAt: identity.IssuedAt, ExpiresAt: identity.ExpiresAt,
+		})
 		requestCtx = database.WithTenantSchema(requestCtx, tenantID)
 		next.ServeHTTP(w, r.WithContext(requestCtx))
 	})

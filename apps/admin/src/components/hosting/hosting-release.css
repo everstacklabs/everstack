@@ -1,0 +1,91 @@
+.hd-releases { scroll-margin-top: 20px; }
+.hd-releases h2 { margin-bottom: 12px; }
+.hd-release-row, .hd-release-source, .hd-release-actions, .hd-author {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.hd-release-row {
+  gap: 14px;
+  padding: 8px 2px;
+  border-top: var(--hd-line);
+}
+.hd-release-row:last-of-type { border-bottom: var(--hd-line); }
+.hd-release-source { flex: 1; gap: 14px; }
+.hd-release-source:hover > :last-child > :first-child { text-decoration: underline; text-underline-offset: 3px; }
+.hd-thumbnail {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 92px;
+  height: 58px;
+  border-radius: 6px;
+  overflow: hidden;
+  box-shadow: var(--hd-outline);
+  background: var(--color-brand-main-950);
+}
+.hd-thumbnail-output {
+  display: grid;
+  width: 100%;
+  padding: 0 9px;
+  font: 6px/9px var(--hd-mono);
+  color: var(--hosting-meta);
+}
+.hd-release-author { width: 74px; }
+.hd-release-time { width: 84px; }
+.hd-author {
+  gap: 6px;
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--color-brand-main-200);
+}
+.hd-author > :first-child {
+  flex: none;
+  width: 20px;
+  font-size: 10px;
+  font-weight: 500;
+  background: var(--es-press);
+  border-radius: 50%;
+  text-align: center;
+}
+.hd-release-actions { width: 204px; gap: 10px; flex-wrap: wrap; }
+.hd-origin {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 16px;
+}
+.hd-origin dt { font-size: 12px; color: var(--hosting-meta); }
+.hd-origin dd {
+  display: flex;
+  min-width: 0;
+  min-height: 32px;
+  text-align: right;
+  align-items: center;
+  justify-content: flex-end;
+}
+.hd-origin code { font-size: 12px; }
+.hd-step { border-top: var(--hd-line); }
+.hd-step:last-child { border-bottom: var(--hd-line); }
+.hd-step summary {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 40px;
+  cursor: pointer;
+}
+.hd-step summary::-webkit-details-marker { display: none; }
+.hd-step[open] summary svg:last-child { transform: rotate(90deg); }
+@media (max-width: 1000px) {
+  .hd-release-row { flex-wrap: wrap; gap: 10px 12px; }
+  .hd-release-source { flex-basis: 100%; }
+  .hd-release-author { width: auto; max-width: 100px; }
+  .hd-release-time { width: auto; }
+  .hd-release-actions { width: auto; margin-left: auto; }
+  .hd-thumbnail { width: 76px; height: 48px; }
+}
+@media (max-width: 480px) {
+  .hd-release-row { padding: 12px 0; }
+  .hd-release-actions { width: 100%; }
+}

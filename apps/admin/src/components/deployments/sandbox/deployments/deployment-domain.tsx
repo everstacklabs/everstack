@@ -16,6 +16,7 @@ import type { AppStatus } from '@/server/sandbox-app'
 import { ConsoleConfirm } from '../console-panel'
 import { SETTINGS_LINK } from '../settings-rows'
 import { Field, FIELD, FormFooter, Frame, META, Section } from './page-parts'
+import { isWorkerApp } from './release-model'
 import { Status } from './status'
 import { useDeploymentAction, useDeployments } from './use-deployments'
 
@@ -66,6 +67,13 @@ export function DeploymentDomain({ sandboxId, onDone }: { sandboxId: string; onD
       </ListEmpty>
     )
   }
+  if (isWorkerApp(app)) {
+    return (
+      <ListEmpty icon={Lock} title="This worker is private" action={<Button variant="outline" onClick={onDone}>All deployments</Button>}>
+        Only web services can have a custom domain.
+      </ListEmpty>
+    )
+  }
   if (!app.published || !hostOf(app.url)) {
     return (
       <ListEmpty icon={Globe} title="Deploy first, then add a domain" action={<Button variant="outline" onClick={onDone}>All deployments</Button>}>
@@ -76,7 +84,7 @@ export function DeploymentDomain({ sandboxId, onDone }: { sandboxId: string; onD
   return <DomainForm key={app.domain ?? ''} sandboxId={sandboxId} app={app} target={hostOf(app.url)} onDone={onDone} />
 }
 
-function DomainForm({ sandboxId, app, target, onDone }: { sandboxId: string; app: AppStatus; target: string; onDone: () => void }) {
+export function DomainForm({ sandboxId, app, target, onDone }: { sandboxId: string; app: AppStatus; target: string; onDone: () => void }) {
   const [host, setHost] = useState(app.domain ?? '')
   const [asking, setAsking] = useState(false)
   const save = useDeploymentAction(sandboxId)

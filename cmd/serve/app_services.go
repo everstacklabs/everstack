@@ -10,9 +10,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
 	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
+	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/tenantlive"
+	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox/apps"
 	"github.com/everstacklabs/everstack/internal/sandbox/appservices"
 	"github.com/everstacklabs/everstack/internal/sandbox/appservices/kube"
@@ -43,6 +46,8 @@ func appServicePermission(ctx context.Context, tenant string, action appservices
 		return d.Perms.Has("sandboxes.read")
 	case appservices.Use:
 		return d.Perms.Has("sandboxes.write")
+	case appservices.Connect:
+		return d.Perms.Has("sandboxes.read") && d.Perms.Has("sandboxes.write")
 	case appservices.Provision:
 		return admin && d.Perms.Has("sandboxes.write")
 	case appservices.Remove:
@@ -52,10 +57,44 @@ func appServicePermission(ctx context.Context, tenant string, action appservices
 }
 
 type serviceAdmission struct {
-	db      *sqlx.DB
-	billing func(context.Context, string) (bool, error)
-	mu      sync.Mutex
-	checks  map[string]*billingCheck
+	projects *projects.Store
+	db       *sqlx.DB
+	billing  func(context.Context, string) (bool, error)
+	mu       sync.Mutex
+	checks   map[string]*billingCheck
+}
+
+// A request decision is a snapshot. Never extend a tunnel using only the
+// permission set that was current when the WebSocket was opened.
+func (a *serviceAdmission) checkLogin(ctx context.Context, tenant, id string) error {
+	login, ok := deviceauth.VerifiedLogin(ctx, tenant)
+	if !ok || login.UserID != contextkeys.GetAuthenticatedUserID(ctx) {
+		return appservices.ErrForbidden
+	}
+	revoked, err := deviceauth.CredentialsRevoked(ctx, a.db, login.UserID, login.IssuedAt)
+	if err != nil && a.projects != nil {
+		return appservices.ErrUnavailable
+	}
+	if err != nil || revoked {
+		return appservices.ErrForbidden
+	}
+	target := entryaccess.Target{InstanceID: tenant, OrganizationID: login.OrganizationID}
+	decision := entryaccess.Decide(ctx, a.db, login.UserID, target, "openai_bearer")
+	d, policyErr := decision.RequireVerified(ctx, tenant)
+	if errors.Is(policyErr, entryaccess.ErrPolicyUnavailable) && a.projects != nil {
+		return appservices.ErrUnavailable
+	}
+	if policyErr != nil || d.PlatformUserID != login.UserID || d.OrgID != login.OrganizationID ||
+		!d.Perms.Has("sandboxes.read") || !d.Perms.Has("sandboxes.write") || ctx.Err() != nil {
+		return appservices.ErrForbidden
+	}
+	if err := a.projects.CheckDatabase(entryaccess.WithDecision(ctx, d), tenant, id); err != nil {
+		if errors.Is(err, projects.ErrForbidden) {
+			return appservices.ErrForbidden
+		}
+		return appservices.ErrUnavailable
+	}
+	return nil
 }
 
 type billingCheck struct {
@@ -211,9 +250,13 @@ func configureAppServices(s *apps.Service, platform *sqlx.DB, billing func(conte
 	if err != nil {
 		return err
 	}
+	admission := &serviceAdmission{db: platform, billing: billing, projects: s.Projects}
 	manager := &appservices.Manager{Tenant: tenant, AllInstances: all, PoolLimit: slots,
 		DB: s.DB, Cipher: s.Cipher, Driver: driver, Limit: limit, StorageGiB: size,
-		Authorize: appServicePermission, CheckAccess: admission.check}
+		Authorize: appServicePermission, CheckAccess: admission.check, CheckLogin: admission.checkLogin}
+	if s.Projects != nil {
+		manager.ProductionRecheckInterval = sandbox.ProductionRecheckInterval
+	}
 	if all {
 		manager.HasStorage, err = driver.StaticPool(env("VOLUME_PREFIX"), slots)
 		if err != nil {

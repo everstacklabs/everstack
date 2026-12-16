@@ -3,7 +3,9 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { AppStatus, Release } from '@/server/sandbox-app'
-import { DeploymentVariables } from './deployment-variables'
+import { DeploymentVariables, VariablesForm } from './deployment-variables'
+import { DatabaseAccess } from './use-app-variables'
+import { databaseKey } from './use-databases'
 import type { AppDatabase, DatabaseCatalog } from '@/server/app-services'
 
 vi.mock('@iconify/react', () => ({ Icon: () => null }))
@@ -48,6 +50,11 @@ const saved = {
 function open(options: {
   app?: Partial<AppStatus>
   supported?: boolean
+  workers?: boolean
+  databaseId?: string
+  hosting?: { disconnect?: string; allow?: boolean }
+  cachedCatalog?: DatabaseCatalog
+  readCatalog?: () => Response | Promise<Response>
   read?: () => Response | Promise<Response>
   post?: () => Response | Promise<Response>
   catalog?: DatabaseCatalog
@@ -61,14 +68,14 @@ function open(options: {
   }
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     requests.push(url)
-    if (url.endsWith('?capabilities=1')) return Response.json({ enabled: true, managed_releases: true, variables: options.supported ?? true, app_services: !!options.catalog })
+    if (url.endsWith('?capabilities=1')) return Response.json({ enabled: true, managed_releases: true, variables: options.supported ?? true, workers: options.workers, app_services: !!options.catalog })
     if (url.endsWith('/app-services') && options.catalog) {
       if (init?.method === 'POST') {
         const db = { ...JSON.parse(String(init.body)), id: 'new-id', status: 'provisioning', linked_apps: [], credential: 'do-not-copy' }
         options.catalog.services.push(db)
         return Response.json(db)
       }
-      return Response.json(options.catalog)
+      return options.readCatalog?.() ?? Response.json(options.catalog)
     }
     if (url.endsWith('/app/variables/detach') && options.detach) return options.detach(JSON.parse(String(init?.body)))
     if (url.endsWith('/app/variables')) return options.read ? options.read() : Response.json(saved)
@@ -82,9 +89,18 @@ function open(options: {
   const onDone = vi.fn()
   const onNew = vi.fn()
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  if (options.cachedCatalog) client.setQueryData(databaseKey(), options.cachedCatalog)
   render(
     <QueryClientProvider client={client}>
-      <DeploymentVariables sandboxId="primary" onDone={onDone} onCancel={() => {}} onNew={onNew} />
+      {options.hosting ? (
+        <DatabaseAccess.Provider value={{ create: false, edit: () => options.hosting?.allow !== false }}>
+          <VariablesForm sandboxId="primary" databaseId={options.databaseId} disconnectId={options.hosting.disconnect}
+            app={app} current={live} appLabel="Storefront" worker={false} running servicesEnabled
+            onDone={onDone} onCancel={() => {}} />
+        </DatabaseAccess.Provider>
+      ) : (
+        <DeploymentVariables sandboxId="primary" databaseId={options.databaseId} onDone={onDone} onCancel={() => {}} onNew={onNew} />
+      )}
     </QueryClientProvider>,
   )
   return { app, requests, posts, onDone, onNew, client }
@@ -349,4 +365,215 @@ it('withholds database actions and requests when only variables are enabled', as
   await screen.findByText('Secret set')
   expect(screen.queryByRole('button', { name: 'Link database' })).toBeNull()
   expect(requests.some((url) => url.includes('app-services'))).toBe(false)
+})
+
+const redis: AppDatabase = { ...postgres, id: 'cda5a202-72f8-4778-9710-ac5d78614544', name: 'sessions', kind: 'redis' }
+const redisLink = { name: 'REDIS_URL', secret: true, service_id: redis.id }
+
+it('reviews the selected Redis service on a worker and submits a private pinned redeploy only on click', async () => {
+  const { posts, requests } = open({
+    workers: true, app: { worker: true, history: [{ ...live, worker: true, port: 0 }] },
+    databaseId: redis.id, catalog: databases(redis),
+  })
+  await screen.findByText('sessions')
+  expect(screen.getByText('REDIS_URL')).toBeTruthy()
+  expect(screen.getByText(/1 change staged/)).toBeTruthy()
+  expect(screen.queryByLabelText(/^Unused port/)).toBeNull()
+  expect(document.body.textContent).not.toMatch(/public address|public deployment|replicas/i)
+  expect(posts).toEqual([])
+  fireEvent.click(button('Deploy changes'))
+  await waitFor(() => expect(posts).toEqual([{
+    public: false, worker: true, redeploy: live.id, variables: { version: saved.version, set: [redisLink] },
+  }]))
+  expect(requests.some((request) => request.includes(redis.id))).toBe(false)
+})
+
+it('never switches a worker to public deploy on a gateway without worker support', async () => {
+  const { requests, posts } = open({ app: { history: [{ ...live, worker: true }] } })
+  await screen.findByText('Workers are unavailable here')
+  expect(requests.some((url) => url.endsWith('/app/variables'))).toBe(false)
+  expect(posts).toHaveLength(0)
+})
+
+it('keeps an undone automatic connection undone through refreshes and other edits', async () => {
+  const { posts, client } = open({ databaseId: redis.id, catalog: databases(redis) })
+  fireEvent.click(await screen.findByRole('button', { name: 'Undo changes to REDIS_URL' }))
+  await client.invalidateQueries()
+  expect(screen.queryByText('sessions')).toBeNull()
+  expect(button('Deploy changes').disabled).toBe(true)
+  fireEvent.click(button('Remove OLD'))
+  fireEvent.click(button('Deploy changes'))
+  await waitFor(() => expect(posts).toEqual([{
+    public: true, port: 3002, redeploy: live.id, variables: { version: saved.version, remove: ['OLD'] },
+  }]))
+})
+
+it.each([
+  { name: 'REDIS_URL', secret: true },
+  { name: 'REDIS_URL', secret: false, value: 'configured' },
+  { name: 'REDIS_URL', secret: true, service_id: 'previous-id' },
+])('asks before replacing an occupied name (%j) and restores the exact previous entry on undo', async (existing) => {
+  const catalog = databases(redis, { ...redis, id: 'previous-id', name: 'previous' })
+  const { posts } = open({ databaseId: redis.id, catalog, read: () => Response.json({ version: 'v4', variables: [existing] }) })
+  const replace = await screen.findByRole('button', { name: 'Replace REDIS_URL with sessions' })
+  expect(screen.queryByText('Updated')).toBeNull()
+  expect(button('Deploy changes').disabled).toBe(true)
+  fireEvent.click(replace)
+  expect(screen.getByText('Updated')).toBeTruthy()
+  expect(button('Deploy changes').disabled).toBe(false)
+  fireEvent.click(button('Undo changes to REDIS_URL'))
+  expect(screen.queryByText('sessions')).toBeNull()
+  expect(screen.getByText('service_id' in existing ? 'previous' : existing.secret ? 'Secret set' : 'configured')).toBeTruthy()
+  expect(button('Deploy changes').disabled).toBe(true)
+  expect(posts).toEqual([])
+})
+
+it('permits keeping an occupied variable and treats an identical saved reference as unchanged', async () => {
+  const catalog = databases(redis)
+  const { posts } = open({ databaseId: redis.id, catalog, read: () => Response.json({ version: 'v2', variables: [{ name: 'REDIS_URL', secret: true }] }) })
+  fireEvent.click(await screen.findByRole('button', { name: 'Keep existing' }))
+  expect(screen.getByText('Secret set')).toBeTruthy()
+  expect(button('Deploy changes').disabled).toBe(true)
+  expect(posts).toEqual([])
+  cleanup()
+  open({ databaseId: redis.id, catalog, read: () => Response.json({ version: 'v3', variables: [redisLink] }) })
+  await screen.findByText('The selected database is already linked.')
+  expect(screen.queryByRole('button', { name: /Replace REDIS_URL/ })).toBeNull()
+  expect(button('Deploy changes').disabled).toBe(true)
+})
+
+it.each([
+  [databases(), 'unavailable in this instance'],
+  [databases({ ...redis, purge_after: '2026-12-20T13:00:00Z' }), 'unavailable in this instance'],
+  [databases({ ...redis, status: 'suspended' }), 'must be ready'],
+  [{ ...databases(redis), can_link: false }, 'need permission'],
+] as const)('refuses to prefill from a missing, retired, paused or unauthorized service (%s)', async (catalog, reason) => {
+  const { posts } = open({ catalog, databaseId: redis.id })
+  expect((await screen.findByRole('alert')).textContent).toContain(reason)
+  expect(screen.queryByText('REDIS_URL')).toBeNull()
+  expect(screen.queryByText('sessions')).toBeNull()
+  expect(button('Deploy changes').disabled).toBe(true)
+  expect(posts).toEqual([])
+})
+
+it('waits for the fresh tenant catalog even when React Query already holds a matching service', async () => {
+  let resolve!: (response: Response) => void
+  const catalogRead = new Promise<Response>((done) => { resolve = done })
+  const { posts } = open({ databaseId: redis.id, catalog: databases(), cachedCatalog: databases(redis), readCatalog: () => catalogRead })
+  await screen.findByText('Secret set')
+  expect(screen.queryByText('REDIS_URL')).toBeNull()
+  expect(button('Deploy changes').disabled).toBe(true)
+  resolve(Response.json(databases()))
+  expect((await screen.findByRole('alert')).textContent).toContain('unavailable in this instance')
+  expect(screen.queryByText('REDIS_URL')).toBeNull()
+  expect(posts).toEqual([])
+})
+
+it('checks the catalog again on submit, preventing a write if readiness or access changed', async () => {
+  const catalog = databases(redis)
+  const { posts, client } = open({ databaseId: redis.id, catalog })
+  await screen.findByText('sessions')
+  catalog.services = [{ ...redis, status: 'suspended' }]
+  fireEvent.click(button('Deploy changes'))
+  expect((await screen.findByRole('alert')).textContent).toContain('must be ready')
+  expect(posts).toEqual([])
+  catalog.services = [redis]
+  await client.invalidateQueries()
+  await waitFor(() => expect(button('Deploy changes').disabled).toBe(false))
+  catalog.can_link = false
+  fireEvent.click(button('Deploy changes'))
+  expect((await screen.findByRole('alert')).textContent).toContain('verify access')
+  expect(posts).toEqual([])
+})
+
+it('preserves the selected id through an unpublished app without writing or detaching the saved link', async () => {
+  const detach = vi.fn()
+  const { posts, onNew } = open({
+    app: { published: false, active_release: undefined, history: [] },
+    databaseId: redis.id, catalog: databases(postgres, redis), read: () => Response.json(linked), detach,
+  })
+  await screen.findByText('orders')
+  fireEvent.click(button('New deployment'))
+  expect(onNew).toHaveBeenCalledWith(redis.id)
+  expect(detach).not.toHaveBeenCalled()
+  expect(posts).toEqual([])
+})
+
+it('does not look up a requested database or saved variables without edit permission', async () => {
+  can.mockReturnValue(false)
+  const { requests } = open({ databaseId: redis.id, catalog: databases(redis) })
+  await screen.findByText('Your role can’t edit variables')
+  expect(requests.some((url) => url.endsWith('/app-services') || url.endsWith('/app/variables'))).toBe(false)
+})
+
+it('keeps a dismissed connection out of subsequent catalog refreshes', async () => {
+  const catalog = databases({ ...redis, status: 'provisioning' })
+  const { client, posts } = open({ databaseId: redis.id, catalog })
+  fireEvent.click(await screen.findByRole('button', { name: 'Dismiss connection' }))
+  catalog.services = [redis]
+  await client.invalidateQueries()
+  expect(screen.queryByText('REDIS_URL')).toBeNull()
+  expect(button('Deploy changes').disabled).toBe(true)
+  expect(posts).toEqual([])
+})
+
+it('lets the user retry a failed catalog read without exposing its error or staging early', async () => {
+  const catalog = databases(redis)
+  const { posts } = open({
+    databaseId: redis.id, catalog,
+    readCatalog: vi.fn().mockImplementationOnce(() => Response.json({ error: 'do-not-display' }, { status: 503 }))
+      .mockImplementation(() => Response.json(catalog)),
+  })
+  await screen.findByRole('alert')
+  expect(document.body.innerHTML).not.toContain('do-not-display')
+  expect(screen.queryByText('REDIS_URL')).toBeNull()
+  fireEvent.click(button('Check again'))
+  await screen.findByText('REDIS_URL')
+  expect(posts).toEqual([])
+})
+
+it('keeps Hosting values outside query state and requires a staged disconnect and deployment', async () => {
+  const { client, posts } = open({
+    catalog: databases(postgres), hosting: { disconnect: postgres.id },
+    read: () => Response.json({ ...linked, variables: [...linked.variables, ...saved.variables] }),
+  })
+  const stage = await screen.findByRole('button', { name: 'Stage disconnect' })
+  expect(screen.getByText('Hidden')).toBeTruthy()
+  expect(screen.getByText('dev')).toBeTruthy()
+  expect(screen.getByText('orders')).toBeTruthy()
+  expect(screen.getByRole('table').closest('[data-ph-block]')).toBeTruthy()
+  expect(document.body.innerHTML).not.toContain('must-never')
+  expect(JSON.stringify(client.getQueryCache().getAll().map((query) => query.state))).not.toContain('must-never')
+  expect(screen.queryByRole('button', { name: 'Deploy changes' })).toBeNull()
+  fireEvent.click(stage)
+  expect(posts).toEqual([])
+  fireEvent.click(button('Undo changes to DATABASE_URL'))
+  expect(posts).toEqual([])
+  fireEvent.click(button('Stage disconnect'))
+  fireEvent.click(button('Deploy changes'))
+  await waitFor(() => expect(posts).toEqual([{
+    public: true, port: 3002, redeploy: live.id, variables: { version: linked.version, remove: ['DATABASE_URL'] },
+  }]))
+})
+
+it('does not detach another saved database if the link changed before navigation', async () => {
+  const { posts } = open({
+    catalog: databases(postgres, redis), hosting: { disconnect: redis.id }, read: () => Response.json(linked),
+  })
+  await screen.findByText(/No matching saved link/)
+  expect(screen.queryByRole('button', { name: 'Stage disconnect' })).toBeNull()
+  expect(posts).toEqual([])
+})
+
+it('never offers protected database links for detachment, creation or connecting by URL', async () => {
+  const { posts } = open({
+    catalog: databases(postgres), hosting: { disconnect: postgres.id, allow: false }, read: () => Response.json(linked),
+  })
+  await screen.findByText(/Couldn’t verify access to this link/)
+  expect(screen.queryByRole('button', { name: /Stage disconnect|Detach/ })).toBeNull()
+  fireEvent.click(button('Link database'))
+  await screen.findByText('No databases available to link.')
+  expect(screen.queryByRole('button', { name: 'New database' })).toBeNull()
+  expect(screen.queryByText('orders')).toBeNull()
+  expect(posts).toEqual([])
 })

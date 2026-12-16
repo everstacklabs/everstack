@@ -60,6 +60,9 @@ type rawPermission struct{ identifier, permission string }
 
 func withRawPermission(db *sqlx.DB, template, permission string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(template, "/v1/hosting/") {
+			w.Header().Set("Cache-Control", "no-store")
+		}
 		method := r.Method
 		switch method {
 		case http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodHead, http.MethodOptions:

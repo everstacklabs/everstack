@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/sandbox"
@@ -52,10 +53,13 @@ func (s *Service) nextProbe(ctx context.Context) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	d.URL = previewurl.SubdomainURL(s.Domain, label)
+	d.Worker = strings.HasPrefix(label, workerPrefix)
+	if !d.Worker {
+		d.URL = previewurl.SubdomainURL(s.Domain, label)
+	}
 	return func() {
 		healthy := s.Runtime.RequireSandboxBilling(tenant) == nil &&
-			s.probe(ctx, id, d) == nil && s.unitActive(ctx, tenant, id, key)
+			(d.Worker || s.probe(ctx, id, d) == nil) && s.unitActive(ctx, tenant, id, key)
 		_, err := s.DB.ExecContext(ctx, `UPDATE sandbox_app_targets SET
     ready_until=CASE WHEN $1 THEN now()+interval '60 seconds' END,
     detail=CASE WHEN $1 THEN 'Healthy' ELSE 'Health check failed' END
@@ -75,5 +79,29 @@ func (s *Service) unitActive(ctx context.Context, tenant, id, key string) bool {
 }
 
 func (s *Service) releaseHealthy(ctx context.Context, j job, id string) bool {
-	return s.ready(ctx, j, id) && s.unitActive(ctx, j.Tenant, id, j.Key)
+	return (j.Config.Worker || s.ready(ctx, j, id)) && s.unitActive(ctx, j.Tenant, id, j.Key)
+}
+
+const releaseRestartDelay = 3 * time.Second
+
+// Type=exec only confirms execve succeeded. Require a worker to stay active
+// across a settling period before promotion or adoption. Fail closed if a
+// slow observation leaves enough time to miss a complete restart.
+func (s *Service) workerReady(ctx context.Context, tenant, id, key string) bool {
+	var previous time.Time
+	for i := 0; i < 3; i++ {
+		if i > 0 {
+			select {
+			case <-ctx.Done():
+				return false
+			case <-time.After(time.Second):
+			}
+		}
+		started := time.Now()
+		if !s.unitActive(ctx, tenant, id, key) || (!previous.IsZero() && time.Since(previous) >= releaseRestartDelay) {
+			return false
+		}
+		previous = started
+	}
+	return true
 }

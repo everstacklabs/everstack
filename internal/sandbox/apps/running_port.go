@@ -8,9 +8,14 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/everstacklabs/everstack/internal/hosting/projects"
 )
 
 func (s *Service) publishRunningPort(ctx context.Context, tenant, id, incarnation, run string, d Deployment, createdBy string) (Deployment, error) {
+	if d.Worker || !LabelPattern.MatchString(d.Label) {
+		return Deployment{}, ErrMode
+	}
 	started := time.Now()
 	probeErr := s.probe(ctx, id, d)
 	detail := ""
@@ -22,7 +27,7 @@ func (s *Service) publishRunningPort(ctx context.Context, tenant, id, incarnatio
 		return Deployment{}, err
 	}
 	release := uuid.NewString()
-	tx, err := s.DB.BeginTxx(ctx, nil)
+	tx, err := s.beginWrite(ctx, tenant, id, &projects.Publish{Port: d.Port}, false)
 	if err != nil {
 		return Deployment{}, err
 	}

@@ -5,12 +5,12 @@
  * items become a 56px rail with the same panels. On a phone it is a drawer,
  * where a tap opens the detail in place.
  */
-import { useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import { Iconify } from '@everstack/ui/icons'
 import {
-  Bell, Bot, Box, Bug, ChevronDown, CircleDashed, Clock, Gauge, KeyRound, Lock, Plug, Plus,
-  Send, Sparkles, TriangleAlert, type LucideIcon,
+  Activity, ArrowLeft, Bell, BookOpen, Bot, Box, Braces, Bug, ChevronDown, ChevronRight, CircleDashed, Clock, Gauge,
+  KeyRound, Lock, Plug, Plus, Search, Send, Sparkles, TriangleAlert, Workflow, type LucideIcon,
 } from 'lucide-react'
 import { Button } from '@everstack/ui/components'
 import { cn } from '@/lib/utils'
@@ -32,6 +32,10 @@ import {
   type StackItem,
   type Tone,
 } from './signals'
+import { useActiveTabVisible } from './use-active-tab-visible'
+import { HostingPicker } from './hosting-picker'
+import { useHostingInfo } from './hosting-scope'
+import { hostingGroups } from './hosting-navigation'
 import type { ConsoleNav } from './use-console-nav'
 
 /* ── Pieces ─────────────────────────────────────────────────────────────── */
@@ -693,6 +697,70 @@ export function ExpandedSidebar({
   touch?: boolean
   onNavigate?: () => void
 }) {
+  const hosting = nav.current?.id === 'hosting'
+  const info = useHostingInfo()
+  const hostingNav = useRef<HTMLElement>(null)
+  useActiveTabVisible(hostingNav, nav.pathname)
+  return (
+    <nav ref={hosting ? hostingNav : undefined}
+      aria-label="Main"
+      className={cn('flex h-full min-h-0 w-[var(--es-sidebar-drag-w,var(--es-sidebar-w,15rem))] flex-col px-2.5 pb-2.5 pt-0.5 max-md:w-full',
+        hosting && 'hosting-navigation scrollbar-hide')}
+    >
+      {hosting && info?.projects ? <ProjectsSidebar nav={nav} projects={info.projects} /> : hosting ? (
+        <>
+          <Link to={info?.project ? '/hosting' : '/'} activeOptions={{ exact: true }}
+            onClick={onNavigate} className="hosting-row hosting-back">
+            <ArrowLeft aria-hidden size={15} />{info?.project ? 'All projects' : 'All products'}
+          </Link>
+          <HostingFinder onAsk={onAsk} />
+        </>
+      ) : <AskBox onAsk={onAsk} />}
+      {hosting && info?.projects ? null : hosting
+        ? <HostingLinks nav={nav} onNavigate={onNavigate} />
+        : <MainLinks nav={nav} touch={touch} onNavigate={onNavigate} />}
+    </nav>
+  )
+}
+
+const hostingIcons: Partial<Record<Product['id'], LucideIcon>> = {
+  observability: Activity, gateway: Workflow, agents: Sparkles, functions: Braces, memory: BookOpen,
+}
+
+function ProjectsSidebar({ projects, nav }: {
+  projects: Array<{ id: string; name: string; slug: string; mark: ReactNode }>
+  nav: ConsoleNav
+}) {
+  return (
+    <>
+      {!!projects.length && <span className="hosting-group-name">Projects</span>}
+      {projects.map((project) => (
+        <Link key={project.id} to="/hosting/$project/production" params={{ project: project.slug }}
+          className="hosting-row" {...replayMask}>
+          <span className="-mx-0.5 grid size-5 shrink-0 place-items-center">{project.mark}</span>
+          <span className="truncate">{project.name}</span>
+        </Link>
+      ))}
+      <span className="hosting-group-name">Products</span>
+      {nav.products.map(({ id, label, pages, Icon: Default }) => {
+        const Icon = hostingIcons[id] ?? Default
+        const page = pages.find((item) => !item.badge)
+        return id !== 'sandboxes' && page && (
+          <Link key={id} to={page.href as never} className="hosting-row" aria-current={id === 'hosting' ? 'page' : undefined}
+            data-tab-on={id === 'hosting' ? '' : undefined}>
+            <Icon size={16} aria-hidden />{label}
+          </Link>
+        )
+      })}
+    </>
+  )
+}
+
+function MainLinks({ nav, touch, onNavigate }: {
+  nav: ConsoleNav
+  touch: boolean
+  onNavigate?: () => void
+}) {
   // An agent in Your stack carries the selection itself, like an instance
   // in cloud; the Agents product only lights up when the agent isn't listed.
   const { items } = useStack()
@@ -700,11 +768,7 @@ export function ExpandedSidebar({
     !!nav.agentId &&
     items.some((i) => i.kind === 'agent' && i.id === nav.agentId)
   return (
-    <nav
-      aria-label="Main"
-      className="flex h-full min-h-0 w-[var(--es-sidebar-drag-w,var(--es-sidebar-w,15rem))] flex-col px-2.5 pb-2.5 pt-0.5 max-md:w-full"
-    >
-      <AskBox onAsk={onAsk} />
+    <>
       <div className="-mx-2.5 flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-2.5 pb-4 scrollbar-hide [mask-image:linear-gradient(to_bottom,black_calc(100%-1.5rem),transparent)]">
         <AssistantSection touch={touch} onNavigate={onNavigate} />
         {nav.inChat ? (
@@ -736,7 +800,79 @@ export function ExpandedSidebar({
         touch={touch}
         onNavigate={onNavigate}
       />
-    </nav>
+    </>
+  )
+}
+
+function HostingFinder({ onAsk }: { onAsk: () => void }) {
+  const info = useHostingInfo()
+  return (
+    <button type="button" className="hosting-find" onClick={onAsk} aria-keyshortcuts="/ Meta+K Control+K">
+      <Search size={15} aria-hidden />
+      <span className="min-w-0 flex-1 truncate" {...replayMask}>Find in {info?.name || 'Hosting'}</span>
+      <kbd aria-hidden>/</kbd>
+    </button>
+  )
+}
+
+function HostingLinks({ nav, rail = false, onNavigate }: {
+  nav: ConsoleNav
+  rail?: boolean
+  onNavigate?: () => void
+}) {
+  const info = useHostingInfo()
+  const groups = hostingGroups([...nav.products, nav.settings], info)
+  const [closed, setClosed] = useState<Record<string, boolean>>({})
+  return (
+    <div className={rail ? 'min-h-0 flex-1 overflow-y-auto px-1 scrollbar-hide' : 'hosting-groups'}>
+      {groups.map(({ name, links }) => (
+        <div key={name} className={rail ? 'flex flex-col gap-px' : 'hosting-group'}>
+          {name && (rail
+            ? <hr className="my-1 w-6 self-center border-[var(--es-edge)]" />
+            : <button type="button" className="hosting-group-name" aria-expanded={!closed[name]}
+                onClick={() => setClosed({ ...closed, [name]: !closed[name] })}>
+                {name}{closed[name] && <ChevronRight size={13} aria-hidden />}
+              </button>)}
+          {links.map(({ Icon, label, href, search, picker, count }) => {
+            const section = info?.active ?? 'overview'
+            const on = section === 'overview' ? href === '/hosting' : picker === section || (section === 'stores' && !!search)
+            const content = (
+              <>
+                <Icon aria-hidden size={16} />
+                <span className={rail ? 'sr-only' : 'min-w-0 flex-1 truncate'}>{label}</span>
+                {!rail && !!count && <span className="hosting-count">{count}</span>}
+              </>
+            )
+            const className = rail ? cn(RAIL_BTN, on && ROW_ON) : 'hosting-row'
+            if (picker && info?.[picker]) return (
+              <HostingPicker key={label} picker={picker} choices={info[picker]} className={className} active={on}>
+                {content}
+              </HostingPicker>
+            )
+            if (href === '/hosting') return (
+              <Link key={label} {...(info?.project
+                ? { to: '/hosting/$project/production' as const, params: { project: info.project.slug } }
+                : { to: '/hosting' as const })} activeOptions={{ exact: true }} aria-current={on ? 'page' : undefined}
+                data-tab-on={on ? '' : undefined} className={className} onClick={onNavigate}>
+                {content}
+              </Link>
+            )
+            if (rail) return (
+              <HoverPanel key={label} panel={label} sideOffset={8}>
+                <Link to={href as never} search={search as never} aria-current={on ? 'page' : undefined} className={className}>
+                  {content}
+                </Link>
+              </HoverPanel>
+            )
+            return (
+              <RowLink key={label} to={href} search={search} on={on} onNavigate={onNavigate} className={className}>
+                {content}
+              </RowLink>
+            )
+          })}
+        </div>
+      ))}
+    </div>
   )
 }
 
@@ -882,15 +1018,21 @@ export function RailSidebar({
   nav: ConsoleNav
   onAsk: () => void
 }) {
-  const { items } = useStack()
-  const agentListed =
-    !!nav.agentId &&
-    items.some((i) => i.kind === 'agent' && i.id === nav.agentId)
+  const hosting = nav.current?.id === 'hosting'
+  const info = useHostingInfo()
   return (
     <nav
       aria-label="Main"
       className="flex h-full min-h-0 w-[var(--es-sidebar-drag-w,3.5rem)] flex-col items-center gap-1 pb-2.5 pt-0.5"
     >
+      {hosting && (
+        <HoverPanel panel={info?.project ? 'All projects' : 'All products'} sideOffset={8}>
+          <Link to={info?.project ? '/hosting' : '/'} className={RAIL_BTN}>
+            <span className="sr-only">{info?.project ? 'All projects' : 'All products'}</span>
+            <ArrowLeft aria-hidden className="size-4.5" />
+          </Link>
+        </HoverPanel>
+      )}
       <HoverPanel
         panel={
           <span className="font-head text-base font-semibold text-brand-main-50">
@@ -906,10 +1048,22 @@ export function RailSidebar({
           aria-keyshortcuts="Meta+K"
           className={cn(RAIL_BTN, 'es-control')}
         >
-          <span className="sr-only">Ask or go to</span>
-          <Sparkles aria-hidden className="size-4.5" />
+          <span className="sr-only">{hosting ? 'Find in Hosting' : 'Ask or go to'}</span>
+          {hosting ? <Search aria-hidden size={16} /> : <Sparkles aria-hidden className="size-4.5" />}
         </button>
       </HoverPanel>
+      {hosting && !info?.projects ? <HostingLinks nav={nav} rail /> : <MainRailLinks nav={nav} />}
+    </nav>
+  )
+}
+
+function MainRailLinks({ nav }: { nav: ConsoleNav }) {
+  const { items } = useStack()
+  const agentListed =
+    !!nav.agentId &&
+    items.some((i) => i.kind === 'agent' && i.id === nav.agentId)
+  return (
+    <>
       <RailAssistant />
       <hr className="my-1 w-6 border-0 border-t border-[var(--es-edge)]" />
       <div className="flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto scrollbar-hide">
@@ -924,6 +1078,6 @@ export function RailSidebar({
         ))}
       </div>
       <RailProduct product={nav.settings} nav={nav} />
-    </nav>
+    </>
   )
 }

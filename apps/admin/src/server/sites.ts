@@ -113,16 +113,18 @@ export function normalizeSite(raw: SiteSource): Site {
   }
 }
 
-const baseUrl = getApiBaseUrl()
 const env = ((typeof import.meta !== 'undefined'
   ? (import.meta as unknown as { env?: Record<string, string | undefined> }).env
   : undefined) ?? {}) as Record<string, string | undefined>
 const connectBase = env.VITE_CONNECT_BASE_PATH ?? ''
-const transport = createServerTransport(undefined, {
-  baseUrl: `${baseUrl}${connectBase}`,
-  interceptors: [],
-})
-export const sitesClient = createClientFor(SitesService)(transport)
+// Resolve the instance when a request starts, including after a switch.
+export function getSitesClient() {
+  const transport = createServerTransport(undefined, {
+    baseUrl: `${getApiBaseUrl()}${connectBase}`,
+    interceptors: [],
+  })
+  return createClientFor(SitesService)(transport)
+}
 
 const SITE_READ_TIMEOUT_MS = 15_000
 
@@ -145,7 +147,7 @@ export interface HostingCapabilities {
 }
 
 export async function getHostingCapabilities(signal?: AbortSignal): Promise<HostingCapabilities> {
-  const response = await sitesClient.getHostingCapabilities(
+  const response = await getSitesClient().getHostingCapabilities(
     create(HostingCapabilitiesRequestSchema, {}),
     { signal, timeoutMs: 6_000 },
   )
@@ -162,7 +164,7 @@ export async function listSites(
   signal?: AbortSignal,
   timeoutMs = SITE_READ_TIMEOUT_MS,
 ): Promise<{ sites: Site[]; nextPageToken: string }> {
-  const response = await sitesClient.listSites(
+  const response = await getSitesClient().listSites(
     create(ListSitesRequestSchema, {
       pageSize: params?.pageSize ?? 0,
       pageToken: params?.pageToken ?? '',
@@ -198,7 +200,7 @@ export async function listAllSites(signal?: AbortSignal): Promise<Site[]> {
 }
 
 export async function getSite(slug: string, signal?: AbortSignal): Promise<Site> {
-  const response = await sitesClient.getSite(
+  const response = await getSitesClient().getSite(
     create(GetSiteRequestSchema, { slug }),
     { signal, timeoutMs: SITE_READ_TIMEOUT_MS },
   )
@@ -212,7 +214,7 @@ export type UpdateSiteParams = {
 }
 
 export async function updateSite(params: UpdateSiteParams): Promise<Site> {
-  const response = await sitesClient.updateSite(
+  const response = await getSitesClient().updateSite(
     create(UpdateSiteRequestSchema, {
       slug: params.slug,
       spaFallback: params.spaFallback,
@@ -226,11 +228,11 @@ export async function updateSite(params: UpdateSiteParams): Promise<Site> {
 }
 
 export async function deleteSite(slug: string): Promise<void> {
-  await sitesClient.deleteSite(create(DeleteSiteRequestSchema, { slug }))
+  await getSitesClient().deleteSite(create(DeleteSiteRequestSchema, { slug }))
 }
 
 export async function listSiteVersions(slug: string, beforeVersion: number, signal?: AbortSignal) {
-  const page = await sitesClient.listSiteVersions(
+  const page = await getSitesClient().listSiteVersions(
     create(ListSiteVersionsRequestSchema, { slug, beforeVersion }),
     { signal, timeoutMs: SITE_READ_TIMEOUT_MS },
   )
@@ -252,7 +254,7 @@ export async function restoreSiteVersion(
   version: number,
   expectedCurrentVersion: number,
 ) {
-  const response = await sitesClient.rollbackSite(
+  const response = await getSitesClient().rollbackSite(
     create(RollbackSiteRequestSchema, {
       slug,
       version,
@@ -267,7 +269,7 @@ export async function restoreSiteVersion(
 }
 
 export async function deleteSiteVersion(slug: string, version: number) {
-  await sitesClient.deleteSiteVersion(
+  await getSitesClient().deleteSiteVersion(
     create(DeleteSiteVersionRequestSchema, { slug, version }),
   )
 }

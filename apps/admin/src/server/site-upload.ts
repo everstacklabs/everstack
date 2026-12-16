@@ -4,7 +4,7 @@ import {
   FinalizeSiteRequestSchema,
   SiteAccess,
 } from '@everstack/proto/everstack/hosting/v1/hosting_pb'
-import { sitesClient } from './sites'
+import { getSitesClient } from './sites'
 
 export type Asset = { file: File; path: string }
 export type UploadOptions = {
@@ -75,6 +75,7 @@ export async function uploadSite(
       contentType: file.type || '',
     })
   }
+  const sitesClient = getSitesClient()
   const { slug, version, uploads, finalizeToken } =
     await sitesClient.publishSite(
       create(PublishSiteRequestSchema, {

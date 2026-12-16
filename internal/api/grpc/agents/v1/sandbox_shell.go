@@ -98,12 +98,13 @@ func (s *Server) HandleSandboxShell(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Authenticate: same-origin (admin UI) or SSH key signature (CLI)
-	if err := s.authenticateShellRequest(r, inst.ID, inst.Config.TenantID); err != nil {
-		writeShellAuthenticationRequired(w)
+	review, err := s.authenticateShellSession(r, inst.ID, inst.Config.TenantID, inst.Config.SessionID)
+	if err != nil {
+		writeShellAuthError(w, err)
 		return
 	}
 
-	s.openShellWebSocket(w, r, sessionID, inst.ID)
+	s.openShellWebSocket(w, r, sessionID, inst.ID, review)
 }
 
 // shellSessionFromRequest reads the optional persistent shell session
@@ -146,8 +147,9 @@ func (s *Server) HandleSandboxShellByIDOrName(w http.ResponseWriter, r *http.Req
 	}
 
 	// Authenticate: same-origin (admin UI) or SSH key signature (CLI)
-	if err := s.authenticateShellRequest(r, inst.ID, inst.Config.TenantID); err != nil {
-		writeShellAuthenticationRequired(w)
+	review, err := s.authenticateShellSession(r, inst.ID, inst.Config.TenantID, inst.Config.SessionID)
+	if err != nil {
+		writeShellAuthError(w, err)
 		return
 	}
 
@@ -157,13 +159,20 @@ func (s *Server) HandleSandboxShellByIDOrName(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	s.openShellWebSocket(w, r, sessionID, inst.ID)
+	s.openShellWebSocket(w, r, sessionID, inst.ID, review)
+}
+
+func (s *Server) checkedShellTarget(inst *sandbox.Instance, ok bool) (*sandbox.Instance, bool) {
+	if ok && s.productionProjects() != nil && !(sandbox.TenantInstanceScope{TenantID: inst.Config.TenantID}).MatchesInstance(inst) {
+		return nil, false
+	}
+	return inst, ok
 }
 
 func (s *Server) lookupShellInstanceBySession(ctx context.Context, sessionID, tenantID string, scoped bool) (*sandbox.Instance, bool) {
 	if inst, ok := s.sandboxMgr.GetInstance(sessionID); ok && inst != nil {
 		if !scoped || inst.Config.TenantID == tenantID {
-			return inst, true
+			return s.checkedShellTarget(inst, true)
 		}
 		return nil, false
 	}
@@ -173,27 +182,27 @@ func (s *Server) lookupShellInstanceBySession(ctx context.Context, sessionID, te
 	if err != nil || inst == nil || (scoped && inst.Config.TenantID != tenantID) {
 		return nil, false
 	}
-	return inst, true
+	return s.checkedShellTarget(inst, true)
 }
 
 func (s *Server) lookupShellInstanceByIDOrName(ctx context.Context, identifier, tenantID string, scoped bool) (*sandbox.Instance, bool) {
 	if scoped {
 		scope := sandbox.TenantInstanceScope{TenantID: tenantID}
 		if inst, ok := s.sandboxMgr.GetBySandboxIDOrNameInScope(identifier, scope); ok && inst != nil {
-			return inst, true
+			return s.checkedShellTarget(inst, true)
 		}
 		dbCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
 		inst, err := s.sandboxMgr.LookupInstanceByIDFromDBInScope(dbCtx, identifier, scope)
-		return inst, err == nil && inst != nil
+		return s.checkedShellTarget(inst, err == nil && inst != nil)
 	}
 	if inst, ok := s.sandboxMgr.GetBySandboxIDOrName(identifier); ok && inst != nil {
-		return inst, true
+		return s.checkedShellTarget(inst, true)
 	}
 	dbCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	inst, err := s.sandboxMgr.LookupInstanceByIDFromDB(dbCtx, identifier)
-	return inst, err == nil && inst != nil
+	return s.checkedShellTarget(inst, err == nil && inst != nil)
 }
 
 // openShellWebSocket upgrades the connection to a WebSocket and bridges it to
@@ -201,7 +210,7 @@ func (s *Server) lookupShellInstanceByIDOrName(ctx context.Context, identifier, 
 // the resolved lifecycle-row id, used to classify a "VM gone" condition as
 // recoverable (auto-restoring) vs terminal so the client knows whether to
 // keep reconnecting.
-func (s *Server) openShellWebSocket(w http.ResponseWriter, r *http.Request, sessionID, sandboxID string) {
+func (s *Server) openShellWebSocket(w http.ResponseWriter, r *http.Request, sessionID, sandboxID string, review *streamReview) {
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 		InsecureSkipVerify: true, // Allow any origin for development
 	})
@@ -315,13 +324,17 @@ func (s *Server) openShellWebSocket(w http.ResponseWriter, r *http.Request, sess
 	// Detects half-open connections (NAT timeout, mobile sleep, network
 	// hairpin) within 25s instead of waiting for a TCP timeout (30-120s).
 	go func() {
-		ticker := time.NewTicker(20 * time.Second)
+		ticker := time.NewTicker(s.streamInterval())
 		defer ticker.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+				if !review.keep(conn) {
+					cancel()
+					return
+				}
 				pingCtx, pingCancel := context.WithTimeout(ctx, 5*time.Second)
 				err := conn.Ping(pingCtx)
 				pingCancel()

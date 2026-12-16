@@ -10,6 +10,7 @@ import (
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/sandbox"
+	pb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 	"github.com/everstacklabs/everstack/pkg/tenant"
 )
 
@@ -40,7 +41,7 @@ type sandboxIDCarrier interface {
 func (s *Server) sandboxOwnershipInterceptor() connect.Interceptor {
 	return connect.UnaryInterceptorFunc(func(next connect.UnaryFunc) connect.UnaryFunc {
 		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
-			if err := s.checkSandboxOwnership(ctx, req.Any()); err != nil {
+			if err := s.checkTransportOwnership(ctx, req.Any()); err != nil {
 				return nil, err
 			}
 			return next(ctx, req)
@@ -48,23 +49,40 @@ func (s *Server) sandboxOwnershipInterceptor() connect.Interceptor {
 	})
 }
 
+// With Hosting enabled these methods perform the same ownership check
+// inside the service, including for in-process callers.
+func (s *Server) checkTransportOwnership(ctx context.Context, msg any) error {
+	if s.productionProjects() != nil {
+		switch msg.(type) {
+		case *pb.StopSandboxRequest, *pb.UpdateSandboxAccessRequest, *pb.ComputerUseRequest,
+			*pb.CreateSandboxRequest, *pb.DeleteSandboxVolumeRequest:
+			return nil
+		}
+	}
+	return s.checkSandboxOwnership(ctx, msg)
+}
+
 // checkSandboxOwnership verifies ownership for any request that addresses a
 // sandbox. Requests without a sandbox id and servers without a sandbox manager
 // do not require an ownership decision.
 func (s *Server) checkSandboxOwnership(ctx context.Context, msg any) error {
-	carrier, ok := msg.(sandboxIDCarrier)
-	if !ok {
+	if s.sandboxMgr == nil {
+		if s.productionProjects() != nil && machineRPC(msg) != noMachineWrite {
+			return productionError(sandbox.ErrProductionUnavailable)
+		}
 		return nil
+	}
+	carrier, ok := msg.(sandboxIDCarrier)
+	if !ok || carrier.GetSandboxId() == "" {
+		return s.checkMachineRPC(ctx, msg, "", "", "")
 	}
 	sandboxID := carrier.GetSandboxId()
-	if sandboxID == "" || s.sandboxMgr == nil {
-		return nil
-	}
 
+	guardMachine := s.productionProjects() != nil && machineRPC(msg) != noMachineWrite
 	requestType := fmt.Sprintf("%T", msg)
 	scope, err := s.resolveSandboxTenantInstanceScope(ctx, "")
 	if err != nil {
-		if s.sandboxOwnershipEnforce {
+		if s.sandboxOwnershipEnforce || guardMachine {
 			return err
 		}
 		logger.WithFields("request_type", requestType, "sandbox_id", sandboxID, "error", err.Error()).
@@ -73,6 +91,12 @@ func (s *Server) checkSandboxOwnership(ctx context.Context, msg any) error {
 	}
 
 	if inst := s.resolveSandboxByScope(ctx, sandboxID, scope); inst != nil {
+		if guardMachine && !scope.MatchesInstance(inst) {
+			return connect.NewError(connect.CodeNotFound, fmt.Errorf("sandbox not found"))
+		}
+		if err := s.checkMachineRPC(ctx, msg, scope.SandboxTenantID(), inst.ID, inst.Config.SessionID); err != nil {
+			return err
+		}
 		if !s.sandboxMgr.CanAccessMachine(ctx, scope.SandboxTenantID(), inst.ID) {
 			return connect.NewError(connect.CodeNotFound, fmt.Errorf("sandbox not found"))
 		}
@@ -86,9 +110,9 @@ func (s *Server) checkSandboxOwnership(ctx context.Context, msg any) error {
 	if owned, err := s.ownsHistoricalRecoveryRequest(ctx, scope, msg); err != nil {
 		return recoveryError(err)
 	} else if owned {
-		return nil
+		return s.checkMachineRPC(ctx, msg, scope.SandboxTenantID(), sandboxID, "")
 	}
-	if s.sandboxOwnershipEnforce {
+	if s.sandboxOwnershipEnforce || guardMachine {
 		// Return 404 so the response does not confirm whether a sandbox exists
 		// outside the caller's tenant and instance scope.
 		return connect.NewError(connect.CodeNotFound, fmt.Errorf("sandbox not found"))

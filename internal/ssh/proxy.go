@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
+	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/retention"
@@ -23,13 +25,14 @@ import (
 
 // ProxyConfig holds configuration for the SSH proxy server.
 type ProxyConfig struct {
-	ListenAddr            string
-	HostKeySigner         ssh.Signer
-	KeyStore              *KeyStore
-	SandboxManager        *sandbox.SandboxManager
-	AuthorizationDB       *sqlx.DB // nil on standalone self-hosted
-	MaxSessionsPerSandbox int
-	ConnRatePerIP         int // connections per minute per IP
+	ListenAddr                string
+	HostKeySigner             ssh.Signer
+	KeyStore                  *KeyStore
+	SandboxManager            *sandbox.SandboxManager
+	AuthorizationDB           *sqlx.DB // nil on standalone self-hosted
+	MaxSessionsPerSandbox     int
+	ProductionRecheckInterval time.Duration
+	ConnRatePerIP             int // connections per minute per IP
 	// Traffic counts authenticated connections on the sandbox's Network
 	// page. Nil disables counting.
 	Traffic *sandbox.TrafficRecorder
@@ -158,6 +161,9 @@ const (
 
 // NewProxy creates a new SSH proxy.
 func NewProxy(config ProxyConfig) *Proxy {
+	if config.ProductionRecheckInterval <= 0 {
+		config.ProductionRecheckInterval = sandbox.ProductionRecheckInterval
+	}
 	if config.MaxSessionsPerSandbox == 0 {
 		config.MaxSessionsPerSandbox = 5
 	}
@@ -481,9 +487,24 @@ func (p *Proxy) handleConnection(ctx context.Context, netConn net.Conn) {
 	ctx = sandbox.WithShellCaller(ctx, sandbox.ShellCaller{Transport: "ssh", UserID: ext["user_id"], CredentialID: credential, PeerIP: host})
 	p.config.Traffic.RecordSSH(serverConn.Permissions.Extensions["sandbox_tenant_id"], sandboxID)
 
+	var active *sync.Map
+	if p.config.SandboxManager.ProductionEnabled() {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		active = &sync.Map{}
+		go p.reviewConnection(ctx, serverConn, ext, active)
+	}
 	for newChannel := range chans {
 		if newChannel.ChannelType() != "session" {
 			_ = newChannel.Reject(ssh.UnknownChannelType, "only session channels are supported")
+			continue
+		}
+
+		// A client can keep an authenticated connection idle and open another
+		// session after placement. Recheck at channel admission as well.
+		if p.checkChannel(ctx, ext) != nil {
+			_ = newChannel.Reject(ssh.Prohibited, "auth failed")
 			continue
 		}
 
@@ -499,11 +520,32 @@ func (p *Proxy) handleConnection(ctx context.Context, netConn net.Conn) {
 			continue
 		}
 
+		if active != nil {
+			active.Store(channel, struct{}{})
+		}
 		go func() {
 			defer p.releaseSession(sandboxID)
-			p.handleSession(ctx, sandboxID, channel, requests)
+			if active != nil {
+				defer active.Delete(channel)
+			}
+			p.handleSession(ctx, ext, channel, requests)
 		}()
 	}
+}
+
+// A connection context carries a shell identity but no entry decision.
+// Only refresh credentials if the machine now requires one. Unplaced
+// channels keep the original handshake grant and pay for one lookup.
+func (p *Proxy) checkChannel(ctx context.Context, ext map[string]string) error {
+	err := p.config.SandboxManager.CheckMachineWrite(projects.DenyProductionWrite(ctx), ext["instance_id"], ext["sandbox_id"], "")
+	if !errors.Is(err, sandbox.ErrProductionForbidden) {
+		return err
+	}
+	path := "ssh_user_key"
+	if ext["token_id"] != "" {
+		path = "ssh_temporary_token"
+	}
+	return p.checkShell(ctx, ext["user_id"], ext["instance_id"], ext["sandbox_id"], path, true)
 }
 
 // publicKeyCallback authenticates the SSH connection.
@@ -694,10 +736,11 @@ func (p *Proxy) authorizePublicKeySandbox(
 
 	return &ssh.Permissions{
 		Extensions: map[string]string{
-			"user_id":    sshKey.UserID,
-			"key_id":     fmt.Sprint(sshKey.ID),
-			"tenant_id":  tenantID,
-			"sandbox_id": sandboxID,
+			"user_id":     sshKey.UserID,
+			"instance_id": entryInstanceID,
+			"key_id":      fmt.Sprint(sshKey.ID),
+			"tenant_id":   tenantID,
+			"sandbox_id":  sandboxID,
 			// The tenant the sandbox row is stored under, which is what
 			// its traffic is read back by.
 			"sandbox_tenant_id": inst.Config.TenantID,
@@ -849,7 +892,7 @@ func (p *Proxy) tokenPermissions(ctx context.Context, connMeta ssh.ConnMetadata,
 			"user_id":           token.CreatedBy,
 			"organization_id":   token.OrganizationID,
 			"tenant_id":         token.TenantID,
-			"instance_id":       token.InstanceID,
+			"instance_id":       entryInstanceID,
 			"sandbox_id":        token.SandboxID,
 			"sandbox_tenant_id": inst.Config.TenantID,
 		},
@@ -933,13 +976,48 @@ func (p *Proxy) lookupSandboxByNameInScope(ctx context.Context, name string, sco
 // Require an affirmative write decision even in shadow mode. The ordinary
 // entry policy still applies to every other machine.
 func (p *Proxy) authorizedShell(ctx context.Context, user, instance, id, path string) bool {
-	d := p.config.KeyStore.EntryDecision(ctx, p.config.AuthorizationDB, user, instance, path)
-	if d.CheckPermission(path, "sandboxes.write") != nil {
-		return false
+	return p.checkShell(ctx, user, instance, id, path, false) == nil
+}
+
+func (p *Proxy) checkShell(ctx context.Context, user, instance, id, path string, protected bool) error {
+	db := p.config.AuthorizationDB
+	if protected && db == nil {
+		// An SSH key authenticates the user, but only a live local policy
+		// decision can authorize the production session on a standalone host.
+		if entryaccess.Managed(ctx) || p.config.KeyStore == nil || p.config.KeyStore.db == nil {
+			return sandbox.ErrProductionUnavailable
+		}
+		db = p.config.KeyStore.db
+		ctx = entryaccess.ForRecheck(ctx)
+	}
+	d := p.config.KeyStore.EntryDecision(ctx, db, user, instance, path)
+	if protected {
+		verified, err := d.RequireVerified(ctx, instance)
+		if errors.Is(err, entryaccess.ErrPolicyUnavailable) {
+			return sandbox.ErrProductionUnavailable
+		}
+		if err != nil {
+			return sandbox.ErrProductionForbidden
+		}
+		d = verified
+	}
+	if err := d.CheckPermission(path, "sandboxes.write"); err != nil {
+		if errors.Is(err, entryaccess.ErrPolicyUnavailable) {
+			return sandbox.ErrProductionUnavailable
+		}
+		return sandbox.ErrProductionForbidden
+	}
+	if err := p.config.SandboxManager.CheckMachineWrite(projects.WithLoginDecision(ctx, d), instance, id, ""); err != nil {
+		if !protected && db == nil && errors.Is(err, sandbox.ErrProductionForbidden) {
+			return p.checkShell(ctx, user, instance, id, path, true)
+		}
+		return err
 	}
 	verified, ok := d.AwaitVerified(ctx, instance)
-	return (ok && verified.Perms.Has("sandboxes.write")) ||
-		p.config.SandboxManager.CanAccessMachine(ctx, instance, id)
+	if (ok && verified.Perms.Has("sandboxes.write")) || p.config.SandboxManager.CanAccessMachine(ctx, instance, id) {
+		return nil
+	}
+	return sandbox.ErrProductionForbidden
 }
 
 func (p *Proxy) logSSHAudit(event string, fields ...interface{}) *logger.Entry {
@@ -954,8 +1032,9 @@ func tokenLogPrefix(rawToken string) string {
 }
 
 // handleSession handles an SSH session channel (shell request).
-func (p *Proxy) handleSession(ctx context.Context, sandboxID string, channel ssh.Channel, requests <-chan *ssh.Request) {
+func (p *Proxy) handleSession(ctx context.Context, ext map[string]string, channel ssh.Channel, requests <-chan *ssh.Request) {
 	defer channel.Close()
+	sandboxID := ext["sandbox_id"]
 
 	var shellStarted bool
 	var shellSession *sandbox.ShellSession
@@ -988,7 +1067,9 @@ func (p *Proxy) handleSession(ctx context.Context, sandboxID string, channel ssh
 			}
 
 		case "shell":
-			if shellStarted {
+			// Channel setup (including PTY allocation) can precede a
+			// placement. Recheck before opening the actual guest shell.
+			if shellStarted || p.checkChannel(ctx, ext) != nil {
 				if req.WantReply {
 					_ = req.Reply(false, nil)
 				}
@@ -1255,5 +1336,38 @@ func (p *Proxy) releaseSession(sandboxID string) {
 		delete(p.sessionCounts, sandboxID)
 	} else {
 		p.sessionCounts[sandboxID] = count - 1
+	}
+}
+
+// Supervise the transport, including authenticated clients between channels.
+// A peer with a full SSH output window must not delay revocation.
+func (p *Proxy) reviewConnection(ctx context.Context, conn *ssh.ServerConn, ext map[string]string, active *sync.Map) {
+	ticker := time.NewTicker(p.config.ProductionRecheckInterval)
+	defer ticker.Stop()
+	var review sandbox.ConnectionReview
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			refresh, cancel := context.WithTimeout(ctx, 5*time.Second)
+			err := p.checkChannel(refresh, ext)
+			cancel()
+			if review.Keep(err, sandbox.ErrProductionUnavailable) {
+				continue
+			}
+			reason := "Production access required."
+			if errors.Is(err, sandbox.ErrProductionUnavailable) {
+				reason = "Could not verify production access."
+			}
+			deadline := time.AfterFunc(250*time.Millisecond, func() { _ = conn.Close() })
+			active.Range(func(c, _ any) bool {
+				_, _ = io.WriteString(c.(ssh.Channel).Stderr(), "\r\n"+reason+"\r\n")
+				return true
+			})
+			deadline.Stop()
+			_ = conn.Close()
+			return
+		}
 	}
 }

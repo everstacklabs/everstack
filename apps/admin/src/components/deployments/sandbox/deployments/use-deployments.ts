@@ -5,7 +5,9 @@
  * a deployment is running.
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { queryOptions, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { getActiveOrgId } from '@/lib/active-org'
+import { getApiBaseUrl } from '@/lib/api-url'
 import { useCurrentWorkspace, useSession, useWorkspaceMembers } from '@/hooks/auth'
 import {
   sandboxApp,
@@ -22,30 +24,40 @@ import { databaseKey } from './use-databases'
 
 const PAGE_SIZE = 25
 
-const appKey = (sandboxId: string) => ['sandbox-app', sandboxId] as const
+const appKey = (sandboxId: string) => ['sandbox-app', getApiBaseUrl(), getActiveOrgId(), sandboxId] as const
 const deploymentsKey = (sandboxId: string) => [...appKey(sandboxId), 'deployments'] as const
 
 /** What this gateway and plan can do for the sandbox's deployments. */
-export function useDeployCapabilities(sandboxId: string) {
-  return useQuery({
-    queryKey: ['sandbox-app-capability', sandboxId],
+export function deployCapabilitiesOptions(sandboxId: string) {
+  return queryOptions({
+    queryKey: ['sandbox-app-capability', getApiBaseUrl(), getActiveOrgId(), sandboxId],
+    enabled: !!sandboxId,
     queryFn: ({ signal }) => sandboxAppCapabilities(sandboxId, signal),
     staleTime: 60_000,
     retry: false,
   })
 }
 
-export function useDeployments(sandboxId: string) {
+export function useDeployCapabilities(sandboxId: string, { watch = false } = {}) {
+  return useQuery({
+    ...deployCapabilitiesOptions(sandboxId),
+    ...(watch && { refetchInterval: 30_000 }),
+  })
+}
+
+export function useDeployments(sandboxId: string, { verify = false } = {}) {
   const query = useInfiniteQuery({
     queryKey: deploymentsKey(sandboxId),
+    enabled: !!sandboxId,
     queryFn: ({ pageParam, signal }) =>
       sandboxApp(sandboxId, undefined, signal, { cursor: pageParam || undefined, limit: PAGE_SIZE }),
     initialPageParam: '',
+    ...(verify && { refetchOnMount: 'always' as const }),
     getNextPageParam: (last) => last.next_cursor || undefined,
     retry: false,
     refetchInterval: (q) => {
       const first = q.state.data?.pages[0]
-      return first?.pending_release ? 2500 : first?.published ? 15_000 : false
+      return first?.pending_release ? 2500 : first?.published ? 15_000 : verify && first ? 30_000 : false
     },
   })
   const pages = query.data?.pages
@@ -74,28 +86,31 @@ export function useDeployments(sandboxId: string) {
  * history. The application comes from the first page of history, which also
  * says whether this release is the one serving traffic.
  */
-export function useDeployment(sandboxId: string, releaseId: string) {
-  const deployments = useDeployments(sandboxId)
+export function useDeployment(sandboxId: string, releaseId: string, { verify = false } = {}) {
+  const deployments = useDeployments(sandboxId, { verify })
   const single = useQuery({
     // Under the application's key, so a deploy or a rollback refreshes it.
     queryKey: [...appKey(sandboxId), 'release', releaseId],
     queryFn: ({ signal }) => sandboxRelease(sandboxId, releaseId, signal),
-    enabled: !!releaseId,
+    enabled: !!sandboxId && !!releaseId,
+    ...(verify && { refetchOnMount: 'always' as const }),
     retry: false,
-    refetchInterval: (q) => (q.state.data && releaseIsBusy(q.state.data) ? 2500 : false),
+    refetchInterval: (q) => (q.state.data && releaseIsBusy(q.state.data) ? 2500 : verify && q.state.data ? 30_000 : false),
   })
   const listed = releaseId ? deployments.releases.find((item) => item.id === releaseId) : undefined
   // The history's row for the current release carries the health the gateway just probed.
   const current = !!listed && deployments.app?.active_release === releaseId
-  const release = (current ? listed : single.data) ?? listed
-  const error = deployments.error ?? (release ? null : single.error)
+  const missing = verify && single.isSuccess && single.data === null
+  const release = missing ? undefined : (current ? listed : single.data) ?? listed
+  const error = deployments.error ?? (release && !verify ? null : single.error)
   return {
     ...deployments,
     release,
+    verified: deployments.isFresh && (!releaseId || single.isFetchedAfterMount),
     error,
     refetch: () => {
       deployments.refetch()
-      void single.refetch()
+      if (releaseId) void single.refetch()
     },
     isFetching: deployments.isFetching || single.isFetching,
     /** Still looking: the release or the application has not been read yet. */
@@ -132,7 +147,7 @@ export function useReleaseLogs(sandboxId: string, releaseId: string, { enabled, 
   const [attempt, setAttempt] = useState(0)
   const liveRef = useRef(live)
   liveRef.current = live
-  const key = `${sandboxId}/${releaseId}`
+  const key = JSON.stringify([getApiBaseUrl(), getActiveOrgId(), sandboxId, releaseId])
 
   useEffect(() => {
     if (!enabled || !releaseId) return
@@ -198,7 +213,7 @@ export function useDeploymentAction(sandboxId: string) {
 }
 
 /** A release can carry credentials. Keep its payload out of React Query, including on failure. */
-export function useReleaseSubmit(sandboxId: string, onDone: (releaseId: string | undefined) => void) {
+export function useReleaseSubmit(sandboxId: string, onDone: (releaseId: string | undefined) => void, verifyLinks?: () => Promise<boolean>) {
   const cache = useQueryClient()
   const [isPending, setPending] = useState(false)
   const [error, setError] = useState<Error | null>(null)
@@ -215,6 +230,10 @@ export function useReleaseSubmit(sandboxId: string, onDone: (releaseId: string |
     setPending(true)
     setError(null)
     try {
+      if (verifyLinks) {
+        const valid = await verifyLinks()
+        if (!valid || !mounted.current) return
+      }
       const data = await sandboxApp(sandboxId, action)
       void cache.invalidateQueries({ queryKey: databaseKey(), exact: true })
       void cache.invalidateQueries({ queryKey: appKey(sandboxId) })
@@ -249,11 +268,12 @@ export type Actor = { name: string; you: boolean; known: boolean }
  * workspace's members can be named; any other id (an API key's, a removed
  * member's) is shown as the id it is.
  */
-export function useActors(): (userId: string | undefined) => Actor | undefined {
+export function useActors(enabled = true): (userId: string | undefined) => Actor | undefined {
   const session = useSession()
-  const members = useWorkspaceMembers(workspace.data?.id)
+  const workspace = useCurrentWorkspace(enabled)
+  const members = useWorkspaceMembers(enabled ? workspace.data?.id : undefined)
   const me = session.data?.user?.user
-  const list = members.data
+  const list = enabled ? members.data : undefined
   return useMemo(
     () => (userId) => {
       if (!userId) return undefined

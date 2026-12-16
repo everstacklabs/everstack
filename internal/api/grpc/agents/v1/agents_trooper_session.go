@@ -1052,12 +1052,15 @@ func (s *Server) ensureTrooperReadyForMessage(ctx context.Context, sys *cqrs.Sys
 	if err != nil {
 		return nil, err
 	}
+	if err := s.checkAgentTarget(ctx, tenantID, sandbox.AgentTarget{AgentID: trooperID, SandboxID: ws.SandboxID.String}); err != nil {
+		return nil, err
+	}
 	if ws.Status == "running" {
 		return ws, nil
 	}
 
 	if ws.Status == "sleeping" && s.trooperMgr != nil {
-		if wakeErr := s.trooperMgr.Wake(ctx, trooperID); wakeErr != nil {
+		if wakeErr := s.trooperMgr.WakeForAgent(ctx, trooperID, tenantID); wakeErr != nil {
 			logger.WithFields("trooper_id", trooperID, "error", wakeErr.Error()).
 				Warn("trooper session: auto-wake failed")
 		}

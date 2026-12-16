@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { ui } from '@everstack/ui'
 import { SkelLine } from '@everstack/ui/rows'
+import { sitesKey } from '@/hooks/sites/use-sites'
 import { usePermissions } from '@/hooks/auth/use-permissions'
 import {
   listSiteVersions,
@@ -66,8 +67,9 @@ function VersionHistory({ site }: { site: Site }) {
   const cache = useQueryClient()
   const [choice, choose] = useState<Change>()
   const [message, report] = useState('')
+  const key = sitesKey()
   const history = useInfiniteQuery({
-    queryKey: ['sites', 'versions', site.slug],
+    queryKey: [...key, 'versions', site.slug],
     initialPageParam: 0,
     queryFn: ({ pageParam, signal }) =>
       listSiteVersions(site.slug, pageParam, signal),
@@ -87,14 +89,14 @@ function VersionHistory({ site }: { site: Site }) {
       await deleteSiteVersion(site.slug, version)
     },
     onSuccess: async (restored, { version }) => {
-      if (restored) cache.setQueryData(['sites', 'detail', site.slug], restored)
+      if (restored) cache.setQueryData([...key, 'detail', site.slug], restored)
       report(
         restored
           ? 'Version ' + version + ' is live.'
           : 'Version ' + version + ' is queued for deletion.',
       )
       choose(undefined)
-      await cache.invalidateQueries({ queryKey: ['sites'] })
+      await cache.invalidateQueries({ queryKey: key })
     },
     onError: () => {
       void history.refetch()

@@ -1,8 +1,8 @@
 import { RowMenu, RowMenuItem } from '@/components/layout/shell/row-menu'
 import { RelativeTime } from '@everstack/admin-core'
 import { ListError } from '@/components/layout/shell/list-error'
-import { useMemo, useRef, useState } from 'react'
-import { createFileRoute } from '@tanstack/react-router'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { createFileRoute, useLocation } from '@tanstack/react-router'
 import { ChevronRight, RefreshCw, Upload, Database, FolderOpen, Files as FilesIcon } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import { Button, toast } from '@everstack/ui/components'
@@ -103,6 +103,11 @@ function StoragePage() {
     const entries = useMemo(() => storageEntries(files, bucket, path, search), [files, bucket, path, search])
     const groups = useMemo(() => byPurpose(files), [files])
     const buckets = configs.data ?? []
+    const hash = useLocation({ select: (location) => location.hash })
+    const selectedBucket = useRef<HTMLDivElement>(null)
+    useEffect(() => {
+        if (tab === 'buckets' && configs.isSuccess) selectedBucket.current?.scrollIntoView({ block: 'center' })
+    }, [hash, tab, configs.isSuccess])
     const bucketName = (id: string) => buckets.find((c) => c.id === id)?.bucket || 'Unknown bucket'
     const browse = (id = '', filter?: number) => {
         setBucket(id)
@@ -275,8 +280,15 @@ function StoragePage() {
                         )}
                         {buckets.map((config) => {
                             const policy = storageConfigActionPolicy(config.systemManaged)
+                            const selected = hash === `bucket-${config.id}`
                             return (
-                                <div className={row} key={config.id}>
+                                <div
+                                    key={config.id}
+                                    id={`bucket-${config.id}`}
+                                    ref={selected ? selectedBucket : undefined}
+                                    aria-current={selected ? 'location' : undefined}
+                                    className={row + ' aria-[current=location]:bg-[var(--es-press)]'}
+                                >
                                     <RuleIcon icon="lucide:database" />
                                     <button className="min-w-0 flex-1 text-left" onClick={() => browse(config.id)}>
                                         <span className="block truncate font-medium">

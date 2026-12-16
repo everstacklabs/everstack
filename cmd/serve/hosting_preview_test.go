@@ -1,0 +1,85 @@
+package serve
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/everstacklabs/everstack/internal/gateway"
+	"github.com/everstacklabs/everstack/internal/lib/pgscratch"
+	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/stretchr/testify/require"
+)
+
+type previewGuest struct {
+	jobGuest
+	exposed []string
+}
+
+func (g *previewGuest) ExposePort(_ context.Context, id string, _ int, _ string) (int, error) {
+	g.exposed = append(g.exposed, id)
+	return 0, errors.New("recorded")
+}
+func (*previewGuest) UnexposePort(context.Context, string, int) error { return nil }
+
+func TestProductionPreviewAutoExpose(t *testing.T) {
+	h := hostingFixture(t)
+	h.productionPool(t)
+	guest := &previewGuest{}
+	mgr := sandbox.NewManager(guest, sandbox.GlobalSandboxConfig{})
+	t.Cleanup(func() { mgr.SeedSessionsForTest(nil); _ = mgr.DestroyAll(context.Background()) })
+	mgr.SetDBForTest(h.store.DB)
+	mgr.SetProductionPolicy(h.store)
+	live := map[string]*sandbox.Instance{}
+	for _, id := range []string{"one-main", "one-peer", "one-spare"} {
+		inst, ok := h.manager.GetBySandboxID(id)
+		require.True(t, ok)
+		live[id] = inst
+	}
+	mgr.SeedLiveInstancesForTest(live)
+	transport, err := gateway.NewTransportPool(gateway.MTLSConfig{})
+	require.NoError(t, err)
+	t.Cleanup(transport.Close)
+	proxy := gateway.NewProxyHandler(gateway.NewSimpleLookup(mgr.LookupPortMapping, mgr.LookupPortMappingByPort), transport)
+	request := func(ctx context.Context, id string, want int) {
+		t.Helper()
+		r := httptest.NewRequestWithContext(ctx, "GET", "/", nil)
+		r.Header.Set("Referer", "https://preview.test/_sandbox/"+id+"/port/3000/")
+		r.AddCookie(&http.Cookie{Name: "_sbx_route", Value: id + ":3000"})
+		w := httptest.NewRecorder()
+		proxy.ServeByID(w, r, id, "3000", "/")
+		require.Equal(t, want, w.Code)
+		for _, fallback := range []func(http.ResponseWriter, *http.Request) bool{proxy.ServeRefererFallback, proxy.ServeCookieFallback} {
+			w = httptest.NewRecorder()
+			handled := fallback(w, r)
+			require.Equal(t, want == 503, handled)
+			if handled {
+				require.Equal(t, want, w.Code)
+			}
+		}
+	}
+	for _, id := range []string{"one-main", "one-peer"} {
+		request(t.Context(), id, 404)
+		require.Empty(t, guest.exposed)
+		for _, actor := range hostingCallers {
+			request(actor.context(t.Context(), "one"), id, 404)
+			if actor.production {
+				require.Equal(t, []string{id, id, id}, guest.exposed)
+			} else {
+				require.Empty(t, guest.exposed)
+			}
+			guest.exposed = nil
+		}
+	}
+	request(t.Context(), "one-spare", 404)
+	require.Len(t, guest.exposed, 3)
+	guest.exposed = nil
+	pgscratch.MustExec(t, h.store.DB, `ALTER TABLE hosting_placements RENAME TO unavailable_placements`)
+	request(t.Context(), "one-peer", 503)
+	require.Empty(t, guest.exposed)
+	mgr.SetProductionPolicy(nil)
+	request(t.Context(), "one-peer", 404)
+	require.Len(t, guest.exposed, 3)
+}

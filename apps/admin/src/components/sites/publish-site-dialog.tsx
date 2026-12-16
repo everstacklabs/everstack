@@ -5,6 +5,7 @@ import { ui } from '@everstack/ui'
 import { usePermissions } from '@/hooks/auth/use-permissions'
 import { inventory, uploadSite, type Asset, type UploadResult } from '@/server/site-upload'
 import { type Site } from '@/server/sites'
+import { publicAddress } from '@/lib/hosting-address'
 import { replayBlock } from '@/lib/replay-privacy'
 import { formatBytes } from '@/utils/trace-formatters'
 
@@ -173,12 +174,12 @@ export function PublishSiteDialog({
           </DialogHeader>
           {live ? (
             <>
-              <a {...replayBlock} href={live.url} target="_blank" rel="noopener noreferrer"
+              {publicAddress(live.url) && <a {...replayBlock} href={live.url} target="_blank" rel="noopener noreferrer"
                 className="flex min-w-0 items-center gap-2 break-all text-sm text-brand-main-50 hover:underline">
                 <Check aria-hidden className="size-4 shrink-0 text-success" />
                 {live.url}
                 <ArrowUpRight aria-hidden className="size-4 shrink-0 text-brand-main-300" />
-              </a>
+              </a>}
               <DialogFooter><Button onClick={() => show(false)}>Done</Button></DialogFooter>
             </>
           ) : (

@@ -58,6 +58,14 @@ func modeFromEnv() Mode {
 // When OrganizationID is empty it is resolved from the instance's own row.
 type Target struct{ OrganizationID, OrganizationSlug, InstanceID string }
 
+type recheckKey struct{}
+
+// ForRecheck requires a new authorization lookup for an open connection.
+// Concurrent refreshes still share a single in-flight read and its budget.
+func ForRecheck(ctx context.Context) context.Context {
+	return context.WithValue(ctx, recheckKey{}, true)
+}
+
 type authorizationDBKey struct{}
 
 // WithAuthorizationDB installs the server-opened platform pool, including nil
@@ -391,7 +399,7 @@ func (c *checker) evaluate(ctx context.Context, db *sqlx.DB, userID string, targ
 			break
 		}
 		r, ok := c.entries[key]
-		if ok && c.now().Before(r.expires) {
+		if ok && c.now().Before(r.expires) && ctx.Value(recheckKey{}) != true {
 			c.mu.Unlock()
 			o := settled(r)
 			if mode == Enforce && o.admit && ctx.Err() != nil {

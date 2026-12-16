@@ -69,8 +69,22 @@ func (s *Server) RequireSandboxOwnership(next http.Handler) http.Handler {
 		}
 
 		vars := mux.Vars(r)
-		inst, ok := s.resolveOwnedSandbox(r.Context(), vars, tenantID)
-		if !ok {
+		inst, ok := s.lookupOwnedSandbox(r.Context(), vars, tenantID)
+		if ok && s.productionProjects() != nil && !(sandbox.TenantInstanceScope{TenantID: tenantID}).MatchesInstance(inst) {
+			ok = false
+		}
+		if ok && inst != nil && productionHTTPDenied(w, s.checkHTTPMachine(r, tenantID, inst.ID, "")) {
+			return
+		}
+		if ok && inst != nil && !s.sandboxMgr.CanAccessMachine(r.Context(), tenantID, inst.ID) {
+			if s.privateProductionWrite(r, tenantID, inst.ID) {
+				w.Header().Set("Cache-Control", "no-store")
+				writeJSONError(w, http.StatusForbidden, "production access denied")
+				return
+			}
+			ok = false
+		}
+		if !ok || inst == nil {
 			// Do not distinguish "does not exist" from "not yours".
 			writeJSONError(w, http.StatusNotFound, "sandbox not found")
 			return

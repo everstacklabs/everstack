@@ -1,0 +1,61 @@
+.hd-log {
+  min-height: 320px;
+  max-height: 65vh;
+  padding: 18px 20px;
+  font: 12px/21px var(--hd-mono);
+  background: var(--color-brand-main-950);
+  color: var(--color-brand-main-200);
+}
+html[data-theme="light"] .hd-log { background: var(--color-brand-main-900); }
+.hd-terminal {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 5px;
+  height: 390px;
+  max-height: none;
+  padding: 26px 28px;
+  font-size: 13px;
+}
+.hd-terminal span:not(.text-danger):not(:last-child), .hd-line > span:not(:last-child) { color: var(--hosting-meta); }
+.hd-terminal > span { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+/* Keep newest output at the bottom and preserve chronological reading order. */
+.hd-worker-release {
+  aspect-ratio: 1.9;
+  height: auto;
+  min-height: 0;
+  flex-direction: column-reverse;
+  justify-content: flex-start;
+  line-height: 19px;
+  font-size: 12px;
+}
+.hd-worker-release > div { display: grid; flex: none; gap: 5px; white-space: pre-wrap; }
+.hd-line {
+  display: grid;
+  grid-template-columns: max(62px, 8ch) 128px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+}
+.hd-line > :first-child { white-space: nowrap; }
+.hd-filter {
+  width: 280px;
+  min-width: 0;
+  max-width: 100%;
+  height: 30px;
+  border-radius: 7px;
+  font: inherit;
+  padding: 0 10px;
+  background: var(--es-control-bg);
+  box-shadow: var(--hd-outline);
+}
+.hd-filter::placeholder { color: var(--hosting-meta); }
+.hd-filter + [aria-pressed="true"] { background: var(--es-press); box-shadow: inset var(--hd-outline); }
+.hd-readings { display: flex; flex-wrap: wrap; gap: 16px 50px; margin-bottom: 24px; }
+.hd-readings dt, .hd-readings dd span { color: var(--hosting-meta); font-size: 12px; line-height: 18px; font-weight: 400; }
+.hd-readings dd { font-size: 20px; line-height: 27px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.hd-series { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; }
+.hd-series .hosting-chart { position: static; width: 100%; height: 120px; border-bottom: var(--hd-line); }
+@media (max-width: 700px) {
+  .hd-line { grid-template-columns: max(58px, 8ch) 14px minmax(0, 1fr); }
+  .hd-readings { gap: 16px 26px; }
+}
