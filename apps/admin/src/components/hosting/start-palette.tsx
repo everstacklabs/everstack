@@ -124,7 +124,7 @@ export function StartPalette({ caps, environment, page: initial, trigger, onClos
     setHistory([...history, value])
     if (value.kind !== 'directory') setQuery('')
   }
-  const view = startPageView(page, next)
+  const view = startPageView(page, next, startContext(inside, caps))
   const back = () => {
     if (!busy && history.length > 1) {
       setHistory(history.slice(0, -1))
@@ -209,7 +209,7 @@ export function StartPalette({ caps, environment, page: initial, trigger, onClos
                 <kbd>esc</kbd>
               </button>
             </div>
-            {!allowed ? <p className="start-note" role="alert">Your access changed. Ask an owner or admin to continue.</p> :
+            {!allowed || view === null ? <p className="start-note" role="alert">Your access changed. Ask an owner or admin to continue.</p> :
               view ?? (picker ? <>
                 <div className="start-body" key={page.kind} onMouseMove={(event) => {
                   const target = event.target instanceof Element && event.target.closest('.start-choice:enabled')

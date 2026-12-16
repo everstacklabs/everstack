@@ -76,13 +76,17 @@ declare module './start-registry' {
 
 it('dispatches a feature page with its own typed payload and no palette change', () => {
   const close = vi.fn()
-  startPageViews.sample = ({ page, next }) => (
-    <button onClick={() => next({ kind: 'sample', label: 'Next step' })}>{page.label}</button>
-  )
+  const allowed = (c: StartContext) => c.caps.feature('workers')
+  startPageViews.sample = {
+    allowed,
+    view: ({ page, next }) => (
+      <button onClick={() => next({ kind: 'sample', label: 'Next step' })}>{page.label}</button>
+    ),
+  }
   startEntries.push({
     id: 'sample', owner: 'test', order: 1, group: 'main', title: () => 'Sample', detail: () => 'Test',
     icon: <span />, page: () => ({ kind: 'sample', label: 'Example' }),
-    disabled: (c) => c.caps.feature('workers') ? undefined : 'Unavailable',
+    disabled: (c) => allowed(c) ? undefined : 'Unavailable',
   })
   try {
     const legacy = { ...context.caps, feature: undefined }
@@ -94,6 +98,11 @@ it('dispatches a feature page with its own typed payload and no palette change',
     rerender(<StartPalette caps={enabled} onClose={close} />)
     fireEvent.click(screen.getByText('Sample'))
     fireEvent.click(screen.getByRole('button', { name: 'Example' }))
+    expect(screen.getByRole('button', { name: 'Next step' })).toBeTruthy()
+    rerender(<StartPalette caps={{ ...enabled, feature: () => false }} onClose={close} />)
+    expect(screen.queryByRole('button', { name: 'Next step' })).toBeNull()
+    expect(screen.getByRole('alert').textContent).toContain('Your access changed')
+    rerender(<StartPalette caps={enabled} onClose={close} />)
     expect(screen.getByRole('button', { name: 'Next step' })).toBeTruthy()
     rerender(<StartPalette caps={{ ...enabled, place: false }} onClose={close} />)
     expect(screen.getByRole('alert').textContent).toContain('Your access changed')

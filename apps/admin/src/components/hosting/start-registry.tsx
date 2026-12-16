@@ -54,12 +54,18 @@ export type StartEntry = {
 }
 
 export const startPageViews: {
-  [K in keyof StartPages]?: ComponentType<{ page: Page<K>; next: Start }>
+  [K in keyof StartPages]?: {
+    allowed: (c: StartContext, page: Page<K>) => boolean
+    view: ComponentType<{ page: Page<K>; next: Start; context: StartContext }>
+  }
 } = {}
 
-export function startPageView<K extends keyof StartPages>(page: Page<K>, next: Start) {
-  const View = startPageViews[page.kind]
-  return View && createElement(View, { page, next })
+// Check every render, including subpages and pages opened without the list.
+export function startPageView<K extends keyof StartPages>(page: Page<K>, next: Start, context: StartContext) {
+  const entry = startPageViews[page.kind]
+  if (!entry) return
+  if (!entry.allowed(context, page)) return null
+  return createElement(entry.view, { page, next, context })
 }
 
 export function githubLink(input: string) {
