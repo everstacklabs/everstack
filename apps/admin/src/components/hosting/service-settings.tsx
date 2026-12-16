@@ -74,8 +74,9 @@ export function CurrentSizeEstimate({ machine, book }: { machine: SandboxInstanc
   if (!book) return null
   const machineClass = machine.config?.machine_class ?? machine.config?.machineClass
   return <div className="pt-2">
-    <HostingEstimate book={book} title="Current size, per copy"
+    <HostingEstimate book={book} title="New run at this size, per copy"
       items={[machineItem(machine.id, machineClass, sandboxSpec(machine))]} />
+    <p className="hd-meta">Running machines keep the rate they started with.</p>
   </div>
 }
 

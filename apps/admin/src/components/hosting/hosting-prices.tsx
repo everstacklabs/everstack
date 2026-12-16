@@ -1,4 +1,4 @@
-import { queryOptions, useQueries } from '@tanstack/react-query'
+import { queryOptions, useQueries, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useHostingKey } from '@/components/layout/shell/hosting-scope'
 import { useMyAccess } from '@/hooks/auth/use-my-access'
 import { getActiveOrgId } from '@/lib/active-org'
@@ -11,9 +11,30 @@ import { useProjectCapabilities } from './use-projects'
 
 export { quoteHosting, type HostingPriceBook, type HostingQuoteItem }
 
+// Gateways can reload a published revision a minute apart. A brief error,
+// remount or stale replica must not take a visitor back to an older quote.
+// Keep only the publication identity, never any of the caller's terms.
+type Pin = Pick<HostingPriceBook, 'version' | 'sha256'>
+const observed = new WeakMap<QueryClient, { month: string; pins: Map<string, Pin> }>()
+
+function currentRevision(client: QueryClient, scope: string, book: HostingPriceBook | null) {
+  if (!book || book.month !== utcMonth()) return null
+  let history = observed.get(client)
+  if (!history || history.month !== book.month) {
+    history = { month: book.month, pins: new Map() }
+    observed.set(client, history)
+  }
+  const previous = history.pins.get(scope)
+  const { version, sha256 } = book
+  if (previous && (version < previous.version || (version === previous.version && sha256 !== previous.sha256))) return null
+  history.pins.set(scope, { version, sha256 })
+  return book
+}
+
 // Observe the decision the Hosting shell already refreshes. A failed
 // capability refresh can leave the old data in the cache, but revokes money.
 export function useHostingPrices(): HostingPriceBook | null {
+  const client = useQueryClient()
   const key = useHostingKey()
   const [base, org, user] = key
   const redesign = useHostingRedesign()
@@ -31,7 +52,11 @@ export function useHostingPrices(): HostingPriceBook | null {
   // request. Merely disabling a query would let it finish and cache data.
   const queries = allowed ? [queryOptions({
     queryKey: ['hosting-prices', ...key, month],
-    queryFn: ({ signal }) => readHostingPrices(signal, base, org, month),
+    queryFn: async ({ signal }) => {
+      const book = await readHostingPrices(signal, base, org, month)
+      signal.throwIfAborted()
+      return currentRevision(client, JSON.stringify(key), book)
+    },
     retry: false,
     gcTime: 0,
     refetchOnMount: 'always',
