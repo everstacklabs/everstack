@@ -4,6 +4,7 @@
  * The shapes follow the Go JSON tags.
  */
 import { getApiBaseUrl } from '@/lib/api-url'
+import { gatewayImageAddress } from '@/lib/hosting-address'
 
 export type ReleaseState = 'queued' | 'building' | 'live' | 'failed' | 'retired' | 'unhealthy'
 /** What was deployed: a GitHub checkout, a command in /workspace, or a port already listening. */
@@ -83,6 +84,7 @@ export type AppStatus = {
   keep_running: boolean
   health_path?: string
   active_release?: string
+  preview?: { release_id: string; ready: boolean; icon: boolean }
   pending_release?: string
   /** One page, newest first. The first page also carries the current release wherever it sits. */
   history?: Release[]
@@ -271,6 +273,13 @@ export class SandboxAppError extends Error {
 
 function releaseUrl(id: string, releaseId: string) {
   return appUrl(id) + '/releases/' + encodeURIComponent(releaseId)
+}
+
+// Only a gateway-issued release id can select these two fixed resources.
+// Never use the app's public URL or an image address from its metadata.
+export function releaseImageUrl(id: string, releaseId: string, kind: 'preview' | 'icon') {
+  if (!id || id === '..' || id === '.' || !/^[a-z0-9_-]{1,128}$/i.test(releaseId)) return
+  return gatewayImageAddress(releaseUrl(id, releaseId) + '/' + kind, getApiBaseUrl())
 }
 
 /** One release by id, or null when this sandbox has no such release. */

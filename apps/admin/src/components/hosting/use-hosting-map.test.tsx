@@ -50,6 +50,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.clearAllMocks()
 })
@@ -57,6 +58,7 @@ afterEach(() => {
 function serve(
   { total = 1, enabled = true, databases = true, fail = '', wait = 0, lost = 0 } = {},
   beforeRead?: (url: string) => Promise<void> | undefined,
+  status?: (id: string) => unknown,
 ) {
   let active = 0
   const metrics = { peak: 0, ids: [] as string[] }
@@ -87,10 +89,34 @@ function serve(
     if (wait) await new Promise((done) => setTimeout(done, wait))
     active--
     if (id === fail) return Response.json({ error: 'private response' }, { status: 500 })
+    if (status) return Response.json(status(id))
     return Response.json({ published: true, healthy: true, url: origin, revision: 1, keep_running: true })
   })
   return metrics
 }
+
+it('refreshes pending previews only, stopping on success or after a bounded wait', async () => {
+  vi.useFakeTimers()
+  let ready = false
+  const metrics = serve({ total: 3 }, undefined, (id) => ({
+    published: true, healthy: true, status: 'live', active_release: 'active',
+    preview: id === '0' ? undefined : { release_id: 'active', ready: id === '1' && ready, icon: false },
+  }))
+  const { result } = show()
+  const tick = async (ms: number) => {
+    await act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+  }
+  for (let i = 0; i < 10 && !result.current.map.apps.length; i++) await tick(100)
+  expect(metrics.ids).toEqual(['0', '1', '2'])
+  expect(result.current.map.apps.every((app) => !app.preview)).toBe(true)
+  ready = true
+  await tick(5_100)
+  expect(result.current.map.apps[1].preview).toEqual({ releaseId: 'active', ready: true, icon: false })
+  expect(metrics.ids).toEqual(['0', '1', '2', '1', '2'])
+  await tick(600_000)
+  expect(metrics.ids.filter((id) => id === '2')).toHaveLength(11)
+  expect(metrics.ids.filter((id) => id !== '2')).toEqual(['0', '1', '1'])
+})
 
 it('bounds a 50-sandbox instance, isolates one failure and requests only the next page', async () => {
   const metrics = serve({ total: 50, wait: 10, fail: '2' })

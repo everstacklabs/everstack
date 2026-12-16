@@ -1,8 +1,8 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { CirclePause, Cog, GitBranch, Hammer, MonitorOff, TriangleAlert } from 'lucide-react'
 import { timeAgo } from '@/components/deployments/sandbox/sandbox-model'
-import { getApiBaseUrl } from '@/lib/api-url'
-import { gatewayImageAddress } from '@/lib/hosting-address'
+import { getActiveOrgId } from '@/lib/active-org'
+import { releaseImageUrl } from '@/server/sandbox-app'
 import { replayBlock } from '@/lib/replay-privacy'
 import { cn } from '@/lib/utils'
 import { AgentMark } from './brand-mark'
@@ -27,15 +27,51 @@ function StatusCover({ app }: { app: AppNode }) {
   )
 }
 
+// Keyed by the complete gateway path. A previous release's blob cannot
+// survive even the first render after switching releases or instances.
+function ReleaseImage({ url, org, icon = false, children }: {
+  url: string; org: string | null; icon?: boolean; children: ReactNode
+}) {
+  const [src, setSrc] = useState<string>()
+  const [loaded, setLoaded] = useState(false)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    if (failed) return
+    const controller = new AbortController()
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)])
+    let objectUrl: string | undefined
+    async function load() {
+      const res = await fetch(url, {
+        method: 'GET', credentials: 'include', cache: 'no-store', redirect: 'error',
+        headers: org ? { 'x-org-id': org } : undefined,
+        referrerPolicy: 'no-referrer', signal,
+      })
+      if (!res.ok || res.headers.get('Content-Type') !== 'image/png') return
+      const blob = await res.blob()
+      if (signal.aborted || !blob.size || blob.size > (icon ? 65_536 : 1_048_576)) return
+      objectUrl = URL.createObjectURL(blob)
+      setSrc(objectUrl)
+    }
+    void load().catch(() => { /* Keep the ordinary card on abort or network failure. */ })
+    return () => {
+      controller.abort()
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
+    }
+  }, [url, org, icon, failed])
+
+  if (failed || !src) return children
+  return (
+    <>
+      {!loaded && children}
+      <img {...replayBlock} src={src} alt={icon ? 'App icon' : 'Active release screenshot'}
+        loading="lazy" decoding="async" referrerPolicy="no-referrer"
+        className={cn('absolute inset-0 size-full', icon ? 'object-contain' : 'object-cover object-top', !loaded && 'invisible')}
+        onLoad={() => setLoaded(true)} onError={() => setFailed(true)} />
+    </>
+  )
+}
+
 function ReleaseCover({ app }: { app: AppNode }) {
-  const [failedImage, setFailedImage] = useState<string>()
-  const image = gatewayImageAddress(app.previewImage, getApiBaseUrl())
-  if (image && image !== failedImage) {
-    return (
-      <img {...replayBlock} src={image} alt="" loading="lazy" referrerPolicy="no-referrer"
-        className="absolute inset-0 size-full object-cover object-top" onError={() => setFailedImage(image)} />
-    )
-  }
   const release = app.release
   const byline = [release?.author, timeAgo(release?.when)].filter(Boolean).join(', ')
   return (
@@ -78,14 +114,23 @@ function Caption({ item, detail, children }: { item: AppNode | AgentNode; detail
 }
 
 export function AppCard({ app, connect }: { app: AppNode; connect?: AppDatabase }) {
+  const org = getActiveOrgId()
   const framework = frameworkFor(app.framework)
   const active = app.status === 'Live' || app.status === 'Running'
+  const preview = !app.worker && (app.status === 'Live' || app.status === 'Building') && app.preview?.ready
+    ? app.preview : undefined
+  const image = preview && releaseImageUrl(app.id, preview.releaseId, 'preview')
+  const icon = preview?.icon && releaseImageUrl(app.id, preview.releaseId, 'icon')
+  const cover = !active ? <StatusCover app={app} /> : app.worker
+    ? <WorkerOutput id={app.id} /> : <ReleaseCover app={app} />
+  const mark = framework ? <FrameworkLogo framework={framework} className="size-6 shrink-0" />
+    : app.worker ? <Cog aria-hidden className="size-6 shrink-0" />
+      : <span aria-hidden className="grid size-6 shrink-0 place-items-center rounded-md bg-[var(--es-press)] text-sm font-medium">{app.name.slice(0, 1).toUpperCase()}</span>
   return (
     <ResourceLink resource={connect ? { kind: 'connect', id: app.id, database: connect.id }
       : { kind: app.worker ? 'sandbox' : 'app', id: app.id }} className="hosting-card">
       <div className="hosting-cover relative aspect-[1.7]">
-        {!active ? <StatusCover app={app} /> : app.worker
-          ? <WorkerOutput id={app.id} /> : <ReleaseCover app={app} />}
+        {image ? <ReleaseImage key={`${org}:${image}`} url={image} org={org}>{cover}</ReleaseImage> : cover}
         {connect && (
           <span className="hosting-connect">
             <span className="max-w-full truncate rounded-lg bg-brand-main-50 px-3.5 text-sm leading-8 font-medium text-brand-main-950">
@@ -95,10 +140,11 @@ export function AppCard({ app, connect }: { app: AppNode; connect?: AppDatabase 
         )}
       </div>
       <Caption item={app} detail={app.worker ? 'Worker' : app.host || framework?.name || 'HTTP app'}>
-        {framework
-          ? <FrameworkLogo framework={framework} className="size-6 shrink-0" />
-          : app.worker ? <Cog aria-hidden className="size-6 shrink-0" />
-            : <span aria-hidden className="grid size-6 shrink-0 place-items-center rounded-md bg-[var(--es-press)] text-sm font-medium">{app.name.slice(0, 1).toUpperCase()}</span>}
+        {icon ? (
+          <span className="relative size-6 shrink-0">
+            <ReleaseImage key={`${org}:${icon}`} url={icon} org={org} icon>{mark}</ReleaseImage>
+          </span>
+        ) : mark}
       </Caption>
     </ResourceLink>
   )
