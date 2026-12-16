@@ -219,6 +219,36 @@ export async function sandboxAppVariables(id: string, signal: AbortSignal): Prom
   return { version: data.version, variables }
 }
 
+// Release and history reads are shared through the query cache. Project
+// the public response here so extra fields from a different gateway version
+// (in particular variables and connection credentials) cannot enter it.
+function fields<T extends object, K extends keyof T>(row: T, keys: K[]): Pick<T, K> {
+  const result = {} as Pick<T, K>
+  for (const key of keys) if (Object.hasOwn(row, key)) result[key] = row[key]
+  return result
+}
+
+function releaseFields(row: Release): Release {
+  return fields(row, [
+    'id', 'state', 'detail', 'kind', 'commit_sha', 'commit', 'commit_author', 'commit_message', 'repo',
+    'ref', 'installation_id', 'build', 'start', 'worker', 'port', 'health_path', 'minimum', 'rpm',
+    'pool', 'machines', 'created_by', 'created_at', 'queued_at', 'started_at', 'checkout_at', 'build_at',
+    'readiness_at', 'live_at', 'finished_at', 'duration_ms', 'variable_changes',
+  ])
+}
+
+function appFields(row: AppStatus): AppStatus {
+  return {
+    ...fields(row, [
+      'status', 'url', 'worker', 'published', 'healthy', 'revision', 'port', 'keep_running', 'health_path',
+      'active_release', 'pending_release', 'next_cursor', 'domain', 'domain_verified',
+    ]),
+    ...(row.preview && { preview: fields(row.preview, ['release_id', 'ready', 'icon']) }),
+    ...(row.history && { history: row.history.map(releaseFields) }),
+    ...(row.targets && { targets: row.targets.map((target) => fields(target, ['id', 'ready', 'wanted', 'detail'])) }),
+  }
+}
+
 export async function sandboxApp(
   id: string,
   action?: AppAction,
@@ -256,11 +286,11 @@ export async function sandboxApp(
   }
   if (!result.ok || typeof data?.published !== 'boolean')
     throw new SandboxAppError(
-      data?.error ||
+      (action && data?.error) ||
         'Unable to load application hosting (HTTP ' + result.status + ').',
       result.status,
     )
-  return data
+  return appFields(data)
 }
 
 /** A failed request, with the HTTP status that came back. */
@@ -297,10 +327,10 @@ export async function sandboxRelease(
   const data = await result.json().catch(() => null)
   if (!result.ok || typeof data?.id !== 'string')
     throw new SandboxAppError(
-      data?.error || 'Unable to load this deployment (HTTP ' + result.status + ').',
+      'Unable to load this deployment (HTTP ' + result.status + ').',
       result.status,
     )
-  return data
+  return releaseFields(data)
 }
 
 /**

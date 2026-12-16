@@ -1278,10 +1278,9 @@ export function useSandboxStatsStream(sessionId: string | undefined) {
             }
           }
         }
-      } catch (err) {
-        if ((err as Error).name !== 'AbortError') {
-          console.error('Sandbox stats stream error:', err)
-        }
+      } catch {
+        // The consumer displays an interrupted stream. Fetch errors can
+        // contain gateway addresses and do not belong in the console.
       } finally {
         // A stop() + start() pair can let this stream finish after the
         // next one began; only reset state that still belongs to it.
