@@ -11,11 +11,17 @@ import (
 // Start at the addressed machines. The active pool is indexed by sandbox ID,
 // but during a build only the pending release spec contains the new pool.
 // A placed app remains protected after unpublish or a failed first
-// release. The release identifies its current peers, never the origin.
+// release. Read only this instance's pending specs by release ID so we
+// don't need a JSON index over the entire live release history.
 const machineOriginsSQL = `), requested AS MATERIALIZED (
  SELECT s.id,s.workspace_incarnation AS incarnation
  FROM targets t JOIN sandbox_instances s ON s.id=t.id
  WHERE COALESCE(NULLIF(s.instance_id,''),s.tenant_id)=$1
+), pending AS MATERIALIZED (
+ SELECT a.sandbox_id,r.spec->'Machines' AS machines
+ FROM sandbox_apps a
+ JOIN sandbox_app_releases r ON r.id=a.pending_release AND r.app_label=a.label
+ WHERE a.tenant_id=$1 AND a.pending_release IS NOT NULL AND r.state IN ('queued','building')
 ), origins AS MATERIALIZED (
  SELECT id FROM requested
  UNION
@@ -25,9 +31,7 @@ const machineOriginsSQL = `), requested AS MATERIALIZED (
  JOIN sandbox_apps a ON a.tenant_id=$1 AND a.label=r.app_label AND a.active_release=r.id
  UNION
  SELECT a.sandbox_id FROM requested s
- JOIN sandbox_app_releases r ON r.state IN ('queued','building')
-   AND r.spec->'Machines' @> jsonb_build_array(jsonb_build_object('ID',s.id,'Incarnation',s.incarnation))
- JOIN sandbox_apps a ON a.tenant_id=$1 AND a.label=r.app_label AND a.pending_release=r.id
+ JOIN pending a ON a.machines @> jsonb_build_array(jsonb_build_object('ID',s.id,'Incarnation',s.incarnation))
 )`
 
 // AccessTargetIDs locks just the addressed machine and its current pool

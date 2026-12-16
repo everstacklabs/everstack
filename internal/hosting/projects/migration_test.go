@@ -51,7 +51,9 @@ func TestHostingMigrationLockRetry(t *testing.T) {
 	lock, err := db.Beginx()
 	require.NoError(t, err)
 	defer lock.Rollback()
-	_, err = lock.Exec("UPDATE sandbox_instances SET image='updated' WHERE id='web'")
+	// Keep an ordinary release writer open across both migration attempts.
+	_, err = lock.Exec(`LOCK TABLE sandbox_app_releases IN ROW EXCLUSIVE MODE;
+	SAVEPOINT machine_change; UPDATE sandbox_instances SET image='updated' WHERE id='web'`)
 	require.NoError(t, err)
 
 	pgscratch.MustExec(t, db, "SET lock_timeout='23s'")
@@ -68,7 +70,7 @@ func TestHostingMigrationLockRetry(t *testing.T) {
  'hosting_components','hosting_placements']) t WHERE to_regclass(t) IS NOT NULL`))
 		require.Equal(t, tables, n)
 		require.NoError(t, db.Get(&n, "SELECT count(*) WHERE to_regclass('hosting_pending_machines') IS NOT NULL"))
-		require.Equal(t, records, n)
+		require.Zero(t, n, "the migration must not build an index on the live release history")
 		require.NoError(t, db.Get(&n, "SELECT count(*) FROM everstack.schema_migrations WHERE dialect='postgres' AND version=20261216010000"))
 		require.Equal(t, records, n)
 	}
@@ -80,7 +82,8 @@ func TestHostingMigrationLockRetry(t *testing.T) {
 	require.Equal(t, "55P03", pg.Code)
 	require.Contains(t, pg.Message, "lock timeout")
 	check(0, 0)
-	require.NoError(t, lock.Rollback())
+	_, err = lock.Exec("ROLLBACK TO SAVEPOINT machine_change")
+	require.NoError(t, err)
 	require.NoError(t, migrations.MigrateUp(ctx, db, "postgres"))
 	check(4, 1)
 }
