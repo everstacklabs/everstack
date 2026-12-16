@@ -1,5 +1,6 @@
 import { getCloudBillingUrl, isCloudManaged } from '@/lib/cloud-mode'
 import { useEffect, useMemo } from 'react'
+import { useHostingRedesign } from '@/lib/hosting-redesign'
 import { useDisplayedPathname } from './use-displayed-pathname'
 import { useQueryClient } from '@tanstack/react-query'
 import { useFeatureSet } from '@/hooks/use-features'
@@ -101,9 +102,11 @@ export function useConsoleNav() {
   const canManageBilling = can('org:manage_billing')
 
   const { data: access } = useMyAccess()
+  const hostingRedesign = useHostingRedesign()
   const { products, settings } = useMemo(
     () =>
       hideUnviewable(access, buildProducts({
+        hostingRedesign,
         guardrails: !!featureSet?.has(FeatureKey.GUARDRAILS),
         customDomain: !!featureSet?.has(FeatureKey.CUSTOM_DOMAIN),
         catalog: !!featureSet?.has(FeatureKey.AI_GATEWAY_SETTINGS),

@@ -133,6 +133,18 @@ func (r *Redactor) redactPEM(s string) string {
 	return s
 }
 
+var (
+	jobKeyFlag    = regexp.MustCompile(`(?i)(?:^|[\s;|&(])--?(?:(?:signing|auth|private)[-_]?)?key(?:=|[ \t]+)`)
+	jobCredential = regexp.MustCompile(`(?i)tskey-[a-z0-9_-]+|[a-f0-9]{64,}|[a-z][a-z0-9+.-]*://[^\s"'<>]+`)
+)
+
+// RedactJobText also hides tailnet keys, webhook signing keys (32 bytes
+// encoded as hex), and entire connection URLs in stored job definitions.
+func RedactJobText(s string) string {
+	text := redactSecretValues(RedactString(s), jobKeyFlag, false)
+	return jobCredential.ReplaceAllString(text, Redacted)
+}
+
 // RedactString redacts a command or lifecycle message, including multiline PEM.
 func RedactString(s string) string {
 	red := &Redactor{}

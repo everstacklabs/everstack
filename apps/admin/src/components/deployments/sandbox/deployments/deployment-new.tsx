@@ -1,14 +1,13 @@
 /**
  * New deployment, as a page: where the code comes from, how it is built and
- * started, the port it listens on and, for a repository, the sandboxes it
- * may scale across. The same page redeploys an earlier deployment (its
- * source and settings filled in) and rolls back to one (its commit pinned,
- * only the port to choose).
+ * started, and, for web services, the endpoint and scaling settings.
+ * Named deployments keep their recorded service type.
  *
  * Nothing is sent until Deploy.
  */
+import { useHostingRedesign } from '@/lib/hosting-redesign'
 import { Lock, Rocket, Search } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import { ui } from '@everstack/ui'
 import { Button } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
@@ -19,17 +18,17 @@ import { ListError } from '@/components/layout/shell/list-error'
 import { usePermissions } from '@/hooks/auth/use-permissions'
 import { getCloudBillingUrl, isCloudManaged } from '@/lib/cloud-mode'
 import { cloneInstallationId, privateRepoPlanName } from '@/lib/private-repo-plan'
-import { replayMask } from '@/lib/replay-privacy'
+import { replayBlock, replayMask } from '@/lib/replay-privacy'
 import { cn } from '@/lib/utils'
 import type { AppStatus, Release } from '@/server/sandbox-app'
 import { isSandboxRunning } from '../lifecycle'
 import { useDetectedPorts } from '../ports-tab'
 import { useActiveInstance, useSandboxContext } from '../sandbox-context'
-import { blockedReason, commitTitle, isCurrent, portProblem, refWords, releaseKind, repoName, shortSha } from './release-model'
+import { blockedReason, commitTitle, isCurrent, isWorkerApp, isWorkerRelease, portProblem, refWords, releaseKind, releaseStatus, repeatEndpoint, repoName, shortSha } from './release-model'
 import { Check, Field, FIELD, FormFooter, Frame, META, Section } from './page-parts'
 import { Status } from './status'
 import { useAppVariables } from './use-app-variables'
-import { useDeployCapabilities, useDeployment, useDeployments, useReleaseSubmit } from './use-deployments'
+import { useDeployCapabilities, useDeployment, useReleaseSubmit } from './use-deployments'
 import { ReloadVariables, VariableEditor } from './variable-editor'
 
 const { Input } = ui
@@ -42,10 +41,62 @@ const SOURCES: { id: SourceKind; title: string; line: string; icon: string }[] =
   { id: 'port', title: 'Running port', line: 'Publish a server that is already listening.', icon: 'lucide:waypoints' },
 ]
 
+const SERVICES = [
+  { id: 'web', title: 'Web service', line: 'Serve HTTP requests at a public address.', icon: 'lucide:globe' },
+  { id: 'worker', title: 'Worker', line: 'Run a private background process.', icon: 'lucide:terminal' },
+] as const
+
+function ChoiceGroup<T extends string>({ service, choices, value, onChange }: {
+  service?: boolean
+  choices: readonly { id: T; title: string; line: string; icon: string }[]
+  value: T
+  onChange: (id: T) => void
+}) {
+  const group = useId()
+  const redesign = useHostingRedesign()
+  return (
+    <div role="radiogroup" aria-label={service ? 'Service type' : 'Source'} className={cn('grid gap-2', choices.length === 3 ? 'sm:grid-cols-3' : choices.length === 2 ? 'sm:grid-cols-2' : '')}>
+      {choices.map((choice) => {
+        const on = value === choice.id
+        const className = cn(
+          'flex min-w-0 flex-col gap-1 rounded-md px-3 py-2.5 text-left transition-colors',
+          redesign
+            ? 'cursor-pointer focus-within:ring-2 focus-within:ring-[var(--es-focus)]'
+            : 'outline-none focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]',
+          on
+            ? 'bg-[var(--es-press)] text-brand-main-50 shadow-[inset_0_0_0_0.5px_var(--es-edge-strong)]'
+            : 'text-brand-main-300 shadow-[inset_0_0_0_0.5px_var(--es-edge)] hover:bg-[var(--es-hover)] hover:text-brand-main-50',
+        )
+        const content = (
+          <>
+            <span className="flex items-center gap-2 text-[13px] font-medium">
+              <Iconify.Icon aria-hidden icon={choice.icon} className="size-3.5 shrink-0" />
+              {choice.title}
+            </span>
+            <span className={cn('text-xs', META)}>{choice.line}</span>
+          </>
+        )
+        return redesign ? (
+          <label key={choice.id} className={className}>
+            <input type="radio" name={group} className="sr-only" checked={on} onChange={() => onChange(choice.id)} />
+            {content}
+          </label>
+        ) : (
+          <button key={choice.id} type="button" role="radio" aria-checked={on} onClick={() => onChange(choice.id)} className={className}>
+            {content}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
 export function DeploymentNew({
   sandboxId,
   fromId,
   rollbackId,
+  worker: requestedWorker,
+  databaseId: requestedDatabase,
   onDone,
   onCancel,
 }: {
@@ -54,12 +105,16 @@ export function DeploymentNew({
   fromId?: string
   /** Roll back: rebuild this release's commit. */
   rollbackId?: string
+  worker?: boolean
+  databaseId?: string
   /** After Deploy: the new deployment's id, when the gateway names one. */
   onDone: (releaseId: string | undefined) => void
   onCancel: () => void
 }) {
+  const redesign = useHostingRedesign()
+  const worker = redesign ? requestedWorker : undefined
+  const databaseId = redesign ? requestedDatabase : undefined
   const capabilities = useDeployCapabilities(sandboxId)
-  const deployments = useDeployments(sandboxId)
   const wanted = rollbackId ?? fromId
   // A deployment named in the address is read on its own: it may be far back in history.
   const named = useDeployment(sandboxId, wanted ?? '')
@@ -76,13 +131,13 @@ export function DeploymentNew({
       </ListEmpty>
     )
   }
-  if (deployments.error && !deployments.app) {
-    return <ListError title="Couldn't load deployments" error={deployments.error} onRetry={deployments.refetch} retrying={deployments.isFetching} />
+  if (named.error && !named.app) {
+    return <ListError title="Couldn't load deployments" error={named.error} onRetry={named.refetch} retrying={named.isFetching} />
   }
   if (wanted && named.error && !named.release) {
     return <ListError title="Couldn't load that deployment" error={named.error} onRetry={named.refetch} retrying={named.isFetching} />
   }
-  if (!deployments.app || !capabilities.data || instanceLoading || permissions.isLoading || (wanted && named.searching)) {
+  if (!named.app || !capabilities.data || instanceLoading || permissions.isLoading || (wanted && named.searching)) {
     return <SkelRows count={4} label="Loading" lines={1} meta flush className="es-rule-b" />
   }
   if (!permissions.can('resource:edit')) {
@@ -100,8 +155,35 @@ export function DeploymentNew({
     )
   }
 
-  const app = deployments.app
-  const current = deployments.releases.find((release) => isCurrent(release, app))
+  const app = named.app
+  const current = named.releases.find((release) => isCurrent(release, app))
+  // A service keeps its type even when it is unpublished. A new sandbox
+  // has no deployment revision, URL or history yet.
+  const existingWorker = redesign && isWorkerApp(app)
+  const hasService = existingWorker || !!app.url || !!app.active_release || !!app.pending_release ||
+    app.published || named.releases.length > 0 || (app.worker !== undefined && app.revision > 0)
+  if (!wanted && hasService && worker !== undefined && worker !== existingWorker) {
+    return (
+      <ListEmpty icon={Lock} title="This sandbox already has a service" action={<Button variant="outline" onClick={onCancel}>All deployments</Button>}>
+        {existingWorker ? 'This sandbox is reserved for a private worker.' : 'This sandbox is reserved for a web service.'} Choose another sandbox to deploy a different service type.
+      </ListEmpty>
+    )
+  }
+  const initialWorker = redesign && (named.release ? isWorkerRelease(named.release, app) : worker ?? existingWorker)
+  if (initialWorker && !capabilities.data.workers) {
+    return (
+      <ListEmpty icon={Lock} title="Workers are unavailable here" action={<Button variant="outline" onClick={onCancel}>All deployments</Button>}>
+        This sandbox needs a gateway that supports private workers.
+      </ListEmpty>
+    )
+  }
+  if (databaseId && (!capabilities.data.appServices || rollbackId)) {
+    return (
+      <ListEmpty icon={Lock} title="This deployment can’t add a database link" action={<Button variant="outline" onClick={onCancel}>All deployments</Button>}>
+        {rollbackId ? 'Rollback uses the latest saved variables. Link a database from Variables instead.' : 'Database links are unavailable in this instance.'}
+      </ListEmpty>
+    )
+  }
   const common = {
     sandboxId,
     app,
@@ -112,15 +194,29 @@ export function DeploymentNew({
     onDone,
     onCancel,
   }
-  if (rollbackId && named.release) return <RollbackForm key={sandboxId} {...common} release={named.release} />
+  if (named.release && (rollbackId || (initialWorker && isCurrent(named.release, app)))) {
+    return (
+      <RepeatForm
+        {...common}
+        key={JSON.stringify([sandboxId, wanted, rollbackId, databaseId, initialWorker])}
+        release={named.release}
+        worker={initialWorker}
+        rollback={!!rollbackId}
+        databaseId={databaseId}
+      />
+    )
+  }
   return (
     <DeployForm
       {...common}
-      key={`${sandboxId}/${fromId ?? 'new'}`}
+      key={JSON.stringify([sandboxId, fromId, initialWorker, databaseId, redesign])}
       // Redeploy starts from the named deployment; a new one from what is live.
       seed={named.release ?? current}
       redeploy={!!fromId}
       current={current}
+      initialWorker={initialWorker}
+      chooseService={redesign && capabilities.data.workers && !wanted && !hasService && worker === undefined}
+      databaseId={databaseId}
       managedReleases={capabilities.data.managedReleases}
       privateRepos={capabilities.data.privateRepoDeploy}
     />
@@ -146,6 +242,9 @@ function DeployForm({
   seed,
   redeploy,
   current,
+  initialWorker,
+  chooseService,
+  databaseId,
   managedReleases,
   privateRepos,
   variablesEnabled,
@@ -156,12 +255,19 @@ function DeployForm({
   seed: Release | undefined
   redeploy: boolean
   current: Release | undefined
+  initialWorker: boolean
+  chooseService: boolean
+  databaseId?: string
   managedReleases: boolean
   privateRepos: boolean
 }) {
+  const redesign = useHostingRedesign()
   const seedKind = seed ? releaseKind(seed) : undefined
-  // A managed release owns the route; a port can only be published while none does.
-  const portAllowed = !current || releaseKind(current) === 'running_port'
+  const [selectedWorker, setWorker] = useState(initialWorker)
+  const worker = redesign && selectedWorker
+  // Only managed sources receive runtime variables. A port cannot replace a managed release.
+  const managedActive = current && releaseKind(current) !== 'running_port'
+  const portAllowed = !worker && !databaseId && !managedActive
   const choices = SOURCES.filter((source) => (source.id === 'port' ? portAllowed : managedReleases))
   // Start from the kind of the deployment being repeated; otherwise from a
   // repository, which is what a deployment usually is.
@@ -189,12 +295,11 @@ function DeployForm({
   const [confirmed, setConfirmed] = useState(false)
   const { instances } = useSandboxContext()
   const ports = useDetectedPorts(source === 'port' ? session : undefined)
-  const deploy = useReleaseSubmit(sandboxId, onDone)
-
   const managed = source !== 'port'
   const git = source === 'git'
   const showVariables = managed && variablesEnabled
-  const variables = useAppVariables(sandboxId, showVariables, servicesEnabled)
+  const variables = useAppVariables(sandboxId, showVariables, servicesEnabled, databaseId)
+  const deploy = useReleaseSubmit(sandboxId, onDone, variables.verifyLinks)
   const conflict = showVariables && deploy.conflict
   // Dedicated sandboxes that can serve as replicas: not an agent's, not persistent, up or asleep.
   const peers = useMemo(
@@ -209,20 +314,33 @@ function DeployForm({
     if (next === 'port') variables.setEditor(null)
   }
 
-  const blocked = blockedReason(app, running)
+  const blocked = blockedReason(app, running, redesign)
   const problem =
     (git && !repo.trim() && 'Choose a repository.') ||
     (managed && !start.trim() && 'Give a start command.') ||
     variables.problem ||
     (conflict && 'Review the latest variables.') ||
-    portProblem(port, managed, app) ||
-    (!health.startsWith('/') && 'The health check path starts with /.') ||
-    (!confirmed && 'Confirm that the address is public.') ||
+    (worker && !managed && 'Choose a GitHub repository or the workspace.') ||
+    (!worker && portProblem(port, managed, app)) ||
+    (!worker && !health.startsWith('/') && 'The health check path starts with /.') ||
+    (!worker && !confirmed && 'Confirm that the address is public.') ||
     ''
 
   const submit = (event: { preventDefault: () => void }) => {
     event.preventDefault()
     if (blocked || problem) return
+    const commands = {
+      build: build.trim(),
+      start: start.trim(),
+      ...(git && {
+        repo: repo.trim(),
+        ref: ref.trim() || 'HEAD',
+        ...(installationId > 0 && { installation_id: installationId }),
+      }),
+    }
+    if (worker) {
+      return void deploy.submit({ worker: true, public: false, keep_running: true, source: commands, variables: variables.patch })
+    }
     const endpoint = {
       public: true as const,
       port: Number(port),
@@ -234,68 +352,55 @@ function DeployForm({
       ...endpoint,
       variables: variables.patch,
       source: {
-        build: build.trim(),
-        start: start.trim(),
-        ...(git
-          ? {
-              repo: repo.trim(),
-              ref: ref.trim() || 'HEAD',
-              ...(installationId > 0 ? { installation_id: installationId } : {}),
-              pool,
-              // Never more than there are machines: this sandbox and its replicas.
-              minimum: Math.min(Math.max(1, Math.floor(Number(minimum)) || 1), pool.length + 1),
-              rpm: Number(rpm) || 600,
-            }
-          : {}),
+        ...commands,
+        ...(git && {
+          pool,
+          // Never more than there are machines: this sandbox and its replicas.
+          minimum: Math.min(Math.max(1, Math.floor(Number(minimum)) || 1), pool.length + 1),
+          rpm: Number(rpm) || 600,
+        }),
       },
     })
   }
 
   const busy = deploy.isPending
+  const workerDescription = redeploy && seedKind === 'github'
+    ? 'Check out the selected Git ref again and start this private worker.'
+    : 'Run a private background worker in this sandbox. Use a start command that keeps running.'
+  const deployNote = worker
+    ? 'The private worker stays running. Running compute is billed.'
+    : git && pool.length > 0
+      ? `Deploys to this sandbox and ${pool.length} ${pool.length === 1 ? 'replica' : 'replicas'}.`
+      : 'Ready to deploy.'
   return (
     <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col" noValidate>
       <Frame
         title={redeploy ? 'Redeploy' : 'New deployment'}
         sub={
-          redeploy && seed
-            ? `The source and settings of ${shortSha(seed) || 'that deployment'}, ready to deploy again. The branch is checked out fresh, so it builds the newest commit.`
-            : 'Build and start an application in this sandbox and publish it at a public address.'
+          worker
+            ? workerDescription + (app.published ? ' The old and new processes can run briefly at the same time.' : '')
+            : redeploy && seed
+              ? `The source and settings of ${shortSha(seed) || 'that deployment'}, ready to deploy again. The branch is checked out fresh, so it builds the newest commit.`
+              : 'Build and start an application in this sandbox and publish it at a public address.'
         }
       >
         <fieldset disabled={busy} className="mt-6 min-w-0 space-y-7">
+          {chooseService && (
+            <Section title="Service type">
+              <ChoiceGroup service choices={SERVICES} value={worker ? 'worker' : 'web'} onChange={(type) => {
+                setWorker(type === 'worker')
+                pick(type === 'worker' && source === 'port' ? 'git' : source)
+              }} />
+            </Section>
+          )}
           <Section title="Source">
-            <div role="radiogroup" aria-label="Source" className={cn('grid gap-2', choices.length === 3 ? 'sm:grid-cols-3' : choices.length === 2 ? 'sm:grid-cols-2' : '')}>
-              {choices.map((choice) => {
-                const on = source === choice.id
-                return (
-                  <button
-                    key={choice.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={on}
-                    onClick={() => pick(choice.id)}
-                    className={cn(
-                      'flex min-w-0 flex-col gap-1 rounded-md px-3 py-2.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]',
-                      on
-                        ? 'bg-[var(--es-press)] text-brand-main-50 shadow-[inset_0_0_0_0.5px_var(--es-edge-strong)]'
-                        : 'text-brand-main-300 shadow-[inset_0_0_0_0.5px_var(--es-edge)] hover:bg-[var(--es-hover)] hover:text-brand-main-50',
-                    )}
-                  >
-                    <span className="flex items-center gap-2 text-[13px] font-medium">
-                      <Iconify.Icon aria-hidden icon={choice.icon} className="size-3.5 shrink-0" />
-                      {choice.title}
-                    </span>
-                    <span className={cn('text-xs', META)}>{choice.line}</span>
-                  </button>
-                )
-              })}
-            </div>
+            <ChoiceGroup choices={choices} value={source} onChange={pick} />
             {!managedReleases && (
               <p className={cn('text-xs', META)}>
                 Deploying from a repository or the workspace needs a Firecracker sandbox. This one can publish a port that is already listening.
               </p>
             )}
-            {managedReleases && !portAllowed && (
+            {managedReleases && managedActive && !worker && (
               <p className={cn('text-xs', META)}>A built release is serving this application, so a running port cannot take its place. Unpublish first to publish a port.</p>
             )}
 
@@ -369,41 +474,58 @@ function DeployForm({
 
           {managed && (
             <Section title="Build and start">
+              {redesign && <div className="flex flex-wrap items-center gap-2 text-xs text-brand-main-300">
+                <span>Fill in npm commands</span>
+                {['JavaScript', 'TypeScript'].map((language) => {
+                  const compiled = language === 'TypeScript'
+                  const install = compiled ? 'npm ci && npm run build' : 'npm ci'
+                  const command = `node ${compiled ? 'dist/' : ''}${worker ? 'worker' : 'server'}.js`
+                  return (
+                    <Button key={language} {...replayBlock} type="button" variant="outline" className="h-7 px-2 text-xs"
+                      title={`${install} · ${command}`}
+                      onClick={() => { setBuild(install); setStart(command) }}>
+                      {language}
+                    </Button>
+                  )
+                })}
+              </div>}
               <Field label="Build command (optional)">
                 <Input {...replayMask} value={build} onChange={(event) => setBuild(event.target.value)} maxLength={1024} placeholder="npm ci && npm run build" spellCheck={false} className={cn(FIELD, 'font-mono')} />
               </Field>
-              <Field label="Start command" hint="Your app listens on PORT. Commands are saved with the release, so keep secrets out of them.">
+              <Field label="Start command" hint={`${worker ? '' : 'Your app listens on PORT. '}Commands are saved with the release, so keep secrets out of them.`}>
                 <Input {...replayMask} value={start} onChange={(event) => setStart(event.target.value)} maxLength={512} spellCheck={false} className={cn(FIELD, 'font-mono')} />
               </Field>
             </Section>
           )}
 
-          {showVariables && <VariableEditor form={variables} />}
+          {showVariables && <VariableEditor form={variables} worker={worker} />}
 
-          <Section title="Endpoint">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field label={managed ? 'Unused port' : 'HTTP port'}>
-                <Input
-                  type="number"
-                  inputMode="numeric"
-                  min={1024}
-                  max={65535}
-                  value={port}
-                  onChange={(event) => setPort(event.target.value)}
-                  placeholder={app.port === 3000 ? '3001' : '3000'}
-                  className={cn(FIELD, 'font-mono tabular-nums')}
-                />
-              </Field>
-              <Field label="Health check path">
-                <Input value={health} onChange={(event) => setHealth(event.target.value)} spellCheck={false} className={cn(FIELD, 'font-mono')} />
-              </Field>
-            </div>
-            <Check checked={managed || keep} disabled={managed} onChange={setKeep} label="Keep running between visits">
-              Keep running between visits. <span className={META}>Running compute is billed.{managed ? ' A built release always keeps running.' : ''}</span>
-            </Check>
-          </Section>
+          {!worker && (
+            <Section title="Endpoint">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label={managed ? 'Unused port' : 'HTTP port'}>
+                  <Input
+                    type="number"
+                    inputMode="numeric"
+                    min={1024}
+                    max={65535}
+                    value={port}
+                    onChange={(event) => setPort(event.target.value)}
+                    placeholder={app.port === 3000 ? '3001' : '3000'}
+                    className={cn(FIELD, 'font-mono tabular-nums')}
+                  />
+                </Field>
+                <Field label="Health check path">
+                  <Input value={health} onChange={(event) => setHealth(event.target.value)} spellCheck={false} className={cn(FIELD, 'font-mono')} />
+                </Field>
+              </div>
+              <Check checked={managed || keep} disabled={managed} onChange={setKeep} label="Keep running between visits">
+                Keep running between visits. <span className={META}>Running compute is billed.{managed ? ' A built release always keeps running.' : ''}</span>
+              </Check>
+            </Section>
+          )}
 
-          {git && (
+          {!worker && git && (
             <Section title="Scaling">
               <p className={cn('text-xs', META)}>
                 Add dedicated sandboxes as replicas. Everstack runs your code on them, and wakes and sleeps them with traffic. Every running replica is billed.
@@ -446,9 +568,11 @@ function DeployForm({
             </Section>
           )}
 
-          <Check checked={confirmed} onChange={setConfirmed} label="Anyone with the URL can reach this app">
-            Anyone with the URL can reach this app.
-          </Check>
+          {!worker && (
+            <Check checked={confirmed} onChange={setConfirmed} label="Anyone with the URL can reach this app">
+              Anyone with the URL can reach this app.
+            </Check>
+          )}
         </fieldset>
         <FormFooter
           label="Deploy"
@@ -457,7 +581,7 @@ function DeployForm({
           disabled={!!blocked || !!problem}
           error={deploy.error}
           onCancel={onCancel}
-          note={blocked || (problem || (git && pool.length > 0 ? `Deploys to this sandbox and ${pool.length} ${pool.length === 1 ? 'replica' : 'replicas'}.` : 'Ready to deploy.'))}
+          note={blocked || problem || deployNote}
         >
           {conflict && <ReloadVariables form={variables} onReload={() => { setConfirmed(false); deploy.reset() }} />}
         </FormFooter>
@@ -466,17 +590,25 @@ function DeployForm({
   )
 }
 
-/** Roll back: the release's commit, commands and replicas are fixed; only the port is chosen. */
-function RollbackForm({ sandboxId, app, running, release, variablesEnabled, servicesEnabled, onDone, onCancel }: FormCommon & { release: Release }) {
+/** Rollback and redeploying the active worker both reuse the recorded source. */
+function RepeatForm({ sandboxId, app, running, release, worker, rollback, databaseId, variablesEnabled, servicesEnabled, onDone, onCancel }: FormCommon & {
+  release: Release
+  worker: boolean
+  rollback: boolean
+  databaseId?: string
+}) {
+  const redesign = useHostingRedesign()
   const [port, setPort] = useState(release.port && release.port !== app.port ? String(release.port) : '')
   const [confirmed, setConfirmed] = useState(false)
-  const deploy = useReleaseSubmit(sandboxId, onDone)
-  const variables = useAppVariables(sandboxId, variablesEnabled, servicesEnabled)
+  const variables = useAppVariables(sandboxId, variablesEnabled, servicesEnabled, databaseId)
+  const deploy = useReleaseSubmit(sandboxId, onDone, variables.verifyLinks)
   const conflict = variablesEnabled && deploy.conflict
-  const blocked = blockedReason(app, running)
+  const blocked = blockedReason(app, running, redesign)
   const problem = variables.problem || (conflict && 'Review the latest variables.') ||
-    portProblem(port, true, app) || (!confirmed && 'Confirm that the address is public.') || ''
+    (!worker && portProblem(port, true, app)) || (!worker && !confirmed && 'Confirm that the address is public.') || ''
   const title = commitTitle(release)
+  const source = releaseKind(release) === 'workspace' ? 'the current files in /workspace' : `the pinned commit ${shortSha(release)}`
+  const label = rollback ? 'Roll back' : 'Redeploy'
   return (
     <form
       noValidate
@@ -484,20 +616,24 @@ function RollbackForm({ sandboxId, app, running, release, variablesEnabled, serv
       onSubmit={(event) => {
         event.preventDefault()
         if (blocked || problem) return
+        if (!rollback) {
+          return void deploy.submit({ worker: true, public: false, redeploy: release.id, variables: variables.patch })
+        }
         void deploy.submit({
           rollback: release.id,
-          public: true,
-          port: Number(port),
+          ...repeatEndpoint(worker, port),
           variables: variables.patch && { version: variables.patch.version },
         })
       }}
     >
-      <Frame title="Roll back" sub="Rebuild an earlier release from its pinned commit, with the commands and replicas it had. The current release keeps serving until this one is ready.">
+      <Frame title={label} sub={worker
+        ? `Rebuild this private worker from ${source} with the original commands. The old and new processes can run briefly at the same time. Running compute is billed.`
+        : 'Rebuild an earlier release from its pinned commit, with the commands and replicas it had. The current release keeps serving until this one is ready.'}>
         <fieldset disabled={deploy.isPending} className="mt-6 min-w-0 space-y-7">
           <Section title="Release">
             <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-              <Status name="retired" />
-              <span className="font-mono text-sm font-medium text-brand-main-50">{shortSha(release)}</span>
+              <Status name={redesign ? releaseStatus(release, app) : 'retired'} />
+              <span className="font-mono text-sm font-medium text-brand-main-50">{shortSha(release) || (redesign && 'Workspace')}</span>
               <span className="min-w-0 truncate text-sm text-brand-main-200" {...replayMask}>{title || repoName(release.repo)}</span>
             </div>
             <p className={cn('text-xs', META)}>
@@ -510,17 +646,30 @@ function RollbackForm({ sandboxId, app, running, release, variablesEnabled, serv
               )}
             </p>
           </Section>
-          {variablesEnabled && <VariableEditor form={variables} readOnly />}
-          <Section title="Endpoint">
-            <Field label="Unused port" className="max-w-56" hint="The rebuilt release starts beside the current one, so it needs a port of its own.">
-              <Input type="number" inputMode="numeric" min={1024} max={65535} value={port} onChange={(event) => setPort(event.target.value)} placeholder={app.port === 3000 ? '3001' : '3000'} className={cn(FIELD, 'font-mono tabular-nums')} />
-            </Field>
-          </Section>
-          <Check checked={confirmed} onChange={setConfirmed} label="Anyone with the URL can reach this app">
-            Anyone with the URL can reach this app. <span className={META}>Running compute is billed.</span>
-          </Check>
+          {variablesEnabled && <VariableEditor form={variables} worker={worker} readOnly={rollback} />}
+          {!worker && (
+            <>
+              <Section title="Endpoint">
+                <Field label="Unused port" className="max-w-56" hint="The rebuilt release starts beside the current one, so it needs a port of its own.">
+                  <Input type="number" inputMode="numeric" min={1024} max={65535} value={port} onChange={(event) => setPort(event.target.value)} placeholder={app.port === 3000 ? '3001' : '3000'} className={cn(FIELD, 'font-mono tabular-nums')} />
+                </Field>
+              </Section>
+              <Check checked={confirmed} onChange={setConfirmed} label="Anyone with the URL can reach this app">
+                Anyone with the URL can reach this app. <span className={META}>Running compute is billed.</span>
+              </Check>
+            </>
+          )}
         </fieldset>
-        <FormFooter label="Roll back" busyLabel="Rolling back" icon="lucide:undo-2" busy={deploy.isPending} disabled={!!blocked || !!problem} error={deploy.error} onCancel={onCancel} note={blocked || (problem || `Rebuilds ${shortSha(release)}.`)}>
+        <FormFooter
+          label={rollback ? label : 'Deploy'}
+          busyLabel={rollback ? 'Rolling back' : 'Deploying'}
+          icon={rollback ? 'lucide:undo-2' : 'lucide:rotate-cw'}
+          busy={deploy.isPending}
+          disabled={!!blocked || !!problem}
+          error={deploy.error}
+          onCancel={onCancel}
+          note={blocked || problem || (worker ? 'Deploys a private worker.' : `Rebuilds ${shortSha(release)}.`)}
+        >
           {conflict && <ReloadVariables form={variables} onReload={() => { setConfirmed(false); deploy.reset() }} />}
         </FormFooter>
       </Frame>

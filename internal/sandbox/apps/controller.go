@@ -17,6 +17,9 @@ import (
 
 func logError(op string, err error) { slog.Warn("sandbox apps", "operation", op, "error", err) }
 func (s *Service) process(parent context.Context, j job) {
+	if j.Config.Worker && !s.Projects.EnabledFor(j.Tenant) {
+		return
+	}
 	ctx, cancel := context.WithTimeout(parent, 6*time.Minute)
 	defer cancel()
 	detail := ""
@@ -30,6 +33,14 @@ func (s *Service) process(parent context.Context, j job) {
 	}()
 	if err := s.Runtime.RequireSandboxBilling(j.Tenant); err != nil {
 		detail = "Compute is paused or unavailable."
+		return
+	}
+	// Recheck the persisted spec before adopting, recovering or starting a
+	// unit. A worker cannot inherit an HTTP origin or a replica assignment.
+	if j.Config.Worker != strings.HasPrefix(j.Label, workerPrefix) ||
+		(j.Config.Worker && (j.Config.Port != 0 || j.Config.Health != "" || len(j.Config.Machines) != 1 ||
+			j.Config.Machines[0].ID != j.ID || j.Config.Minimum != 1 || j.Config.RPM != 0 || len(j.Config.Pool) != 0)) {
+		detail = "Invalid deployment type or worker settings."
 		return
 	}
 	if !j.Pending {
@@ -51,7 +62,7 @@ func (s *Service) process(parent context.Context, j job) {
 	if err = s.promote(ctx, j, run); err != nil {
 		detail = "The sandbox or release changed during deployment."
 		logError("promote", err)
-		if j.Config.VariableVersion != "" {
+		if j.Config.needsEnvironmentFile() {
 			s.cancelUnit(parent, j, j.ID)
 			return
 		}
@@ -86,13 +97,16 @@ func (s *Service) guest(ctx context.Context, id string, timeout time.Duration, a
 }
 
 func (s *Service) ready(ctx context.Context, j job, id string) bool {
+	if j.Config.Worker {
+		return s.workerReady(ctx, j.Tenant, id, j.Key)
+	}
 	return s.probe(ctx, id, Deployment{URL: previewurl.SubdomainURL(s.Domain, j.Label), Port: j.Config.Port, HealthPath: j.Config.Health}) == nil
 }
 
 // The build and start commands run as the guest sandbox user.
 func (s *Service) launch(ctx context.Context, j *job, id string) (failure string) {
 	cfg := j.Config
-	if cfg.VariableVersion != "" {
+	if cfg.needsEnvironmentFile() {
 		defer func() {
 			if failure != "" {
 				s.cancelUnit(ctx, *j, id)
@@ -115,7 +129,7 @@ func (s *Service) launch(ctx context.Context, j *job, id string) (failure string
 	if s.unitActive(ctx, j.Tenant, id, j.Key) {
 		// A worker may have lost its lease between starting a unit and
 		// recording readiness. Reauthorize the exact boot before adoption.
-		if len(env) > 0 {
+		if cfg.needsEnvironmentFile() {
 			run, err := s.currentRun(ctx, *j, selected)
 			if err != nil {
 				return "Deployment canceled."
@@ -164,21 +178,30 @@ func (s *Service) launch(ctx context.Context, j *job, id string) (failure string
 	}
 	// The unit name identifies the release. Never adopt an arbitrary listener
 	// that happens to have come up on the requested port.
-	port := strconv.Itoa(cfg.Port)
-	if _, err := s.guest(ctx, id, 5*time.Second, "python3", "-c", `import socket,sys
+	if !cfg.Worker {
+		if _, err := s.guest(ctx, id, 5*time.Second, "python3", "-c", `import socket,sys
 s=socket.socket()
-s.bind(("0.0.0.0",int(sys.argv[1])))`, port); err != nil {
-		return "Port unavailable. Choose an unused port."
+s.bind(("0.0.0.0",int(sys.argv[1])))`, strconv.Itoa(cfg.Port)); err != nil {
+			return "Port unavailable. Choose an unused port."
+		}
 	}
 	if err := s.recordPhase(ctx, *j, "readiness"); err != nil {
 		return "Could not record readiness."
 	}
-	start := []string{"systemd-run", "--unit=" + unit, "--collect", "--uid=sandbox", "--property=Type=exec", "--property=Restart=always", "--property=RestartSec=3s", "--property=TimeoutStopSec=8s", "--property=StandardOutput=journal", "--property=StandardError=journal", "--working-directory=" + dir, "--setenv=PORT=" + port}
-	if len(env) != 0 {
+	start := []string{"systemd-run", "--unit=" + unit, "--collect", "--uid=sandbox", "--property=Type=exec",
+		"--property=Restart=always", "--property=RestartSec=" + releaseRestartDelay.String(), "--property=TimeoutStopSec=8s",
+		"--property=StandardOutput=journal", "--property=StandardError=journal", "--working-directory=" + dir}
+	if !cfg.Worker {
+		start = append(start, "--setenv=PORT="+strconv.Itoa(cfg.Port))
+	}
+	if cfg.needsEnvironmentFile() {
 		path, err := s.installEnvironment(ctx, *j, selected, run, env)
 		if err != nil {
 			if env.linked() {
 				return "Could not establish the private database link."
+			}
+			if cfg.Worker && len(env) == 0 {
+				return "Could not verify the worker's sandbox boot."
 			}
 			return "Could not install release variables."
 		}
@@ -195,6 +218,12 @@ s.bind(("0.0.0.0",int(sys.argv[1])))`, port); err != nil {
 		return "Could not start the guest service."
 	}
 	err = s.followReleaseOutput(ctx, *j, id, "start", "_SYSTEMD_UNIT="+unit, func() error {
+		if cfg.Worker {
+			if s.workerReady(ctx, j.Tenant, id, j.Key) {
+				return nil
+			}
+			return ErrUnhealthy
+		}
 		for attempt := 0; attempt < 20; attempt++ {
 			if s.releaseHealthy(ctx, *j, id) {
 				return nil
@@ -214,7 +243,10 @@ s.bind(("0.0.0.0",int(sys.argv[1])))`, port); err != nil {
 		return "Readiness timed out."
 	}
 	s.recordUnitTail(ctx, *j, id)
-	if len(env) == 0 {
+	if cfg.Worker {
+		return "Worker did not stay running. Check the start command and logs."
+	}
+	if !cfg.needsEnvironmentFile() {
 		s.stopUnit(ctx, id, j.Key)
 	}
 	return "Readiness failed. Check the port and health path."
@@ -238,7 +270,7 @@ func (s *Service) reconcile(ctx context.Context, j job) {
 		return
 	}
 	n := previous
-	if len(j.Config.Machines) > 1 {
+	if !j.Config.Worker && len(j.Config.Machines) > 1 {
 		var requests int
 		err = s.DB.GetContext(ctx, &requests, `SELECT COALESCE(sum(h.count),0) FROM sandbox_network_activity h JOIN sandbox_app_targets t ON h.sandbox_id=t.sandbox_id
    WHERE h.tenant_id=$1 AND t.release_id=$2 AND h.direction='in' AND h.target=$3
@@ -254,12 +286,15 @@ func (s *Service) reconcile(ctx context.Context, j job) {
 			return
 		}
 		var state, goal, priorRun string
-		err := s.DB.QueryRowContext(ctx, `SELECT s.lifecycle_state,s.desired_state,t.run_id FROM sandbox_app_targets t
+		// A worker recovering from an unhealthy probe must pass the settling
+		// period again, even when systemd restarted it on the same boot.
+		err := s.DB.QueryRowContext(ctx, `SELECT s.lifecycle_state,s.desired_state,
+   CASE WHEN NOT $5 OR t.ready_until>now() THEN t.run_id ELSE '' END FROM sandbox_app_targets t
    JOIN sandbox_instances s ON s.id=t.sandbox_id AND s.workspace_incarnation=t.incarnation
    JOIN sandbox_apps a ON a.active_release=t.release_id AND a.lease=$1
    WHERE t.sandbox_id=$2 AND t.release_id=$3 AND `+owner+`=$4
    AND `+eligibleTarget+`
-   AND COALESCE(s.config->>'network_mode','') IN ('','allow','whitelist')`, j.Lease, m.ID, j.Key, j.Tenant).Scan(&state, &goal, &priorRun)
+   AND COALESCE(s.config->>'network_mode','') IN ('','allow','whitelist')`, j.Lease, m.ID, j.Key, j.Tenant, j.Config.Worker).Scan(&state, &goal, &priorRun)
 		if err != nil {
 			continue
 		}
@@ -322,7 +357,7 @@ func (s *Service) stopRetired(ctx context.Context, j job, old string, raw []byte
 	if json.Unmarshal(raw, &cfg) != nil {
 		return
 	}
-	if cfg.VariableVersion != "" {
+	if cfg.needsEnvironmentFile() {
 		cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 		defer stop()
 		s.reapUnits(cleanup, j.Label, old)

@@ -75,8 +75,9 @@ export async function uploadSite(
       contentType: file.type || '',
     })
   }
+  const { publishSite, finalizeSite } = sitesClient
   const { slug, version, uploads, finalizeToken } =
-    await sitesClient.publishSite(
+    await publishSite(
       create(PublishSiteRequestSchema, {
         slug: options.slug,
         createOnly: options.createOnly,
@@ -141,7 +142,7 @@ export async function uploadSite(
   }
   signal.throwIfAborted()
   progress('Verifying deployment…')
-  const result = await sitesClient.finalizeSite(
+  const result = await finalizeSite(
     create(FinalizeSiteRequestSchema, { slug, version, finalizeToken }),
     { signal },
   )

@@ -53,8 +53,10 @@ func (b *ManagerBackend) VerifyOwnership(ctx context.Context, owner Ownership, s
 	if b == nil || b.manager == nil {
 		return errors.New("sandbox manager is not configured")
 	}
-	_, err := b.manager.LookupOpenAIExecutorSandbox(ctx, sandboxID, owner.InstanceID, owner.InstanceID)
-	return err
+	if _, err := b.manager.LookupOpenAIExecutorSandbox(ctx, sandboxID, owner.InstanceID, owner.InstanceID); err != nil {
+		return err
+	}
+	return b.manager.CheckAgentTarget(ctx, owner.InstanceID, sandbox.AgentTarget{SandboxID: sandboxID})
 }
 
 func (b *ManagerBackend) Exec(ctx context.Context, owner Ownership, sandboxID string, cmd Command) (*sandbox.ExecResult, error) {
@@ -102,7 +104,10 @@ func (b *ManagerBackend) Destroy(ctx context.Context, owner Ownership, sandboxID
 	if !inst.DestroyedAt.IsZero() || inst.LifecycleState == sandbox.LifecycleTerminated {
 		return nil
 	}
-	return b.manager.DestroyWithReason(ctx, sessionKey, "openai_agents_api_environment_cleanup")
+	if err := b.manager.CheckAgentTarget(ctx, owner.InstanceID, sandbox.AgentTarget{SandboxID: sandboxID, SessionID: sessionKey}); err != nil {
+		return err
+	}
+	return b.manager.DestroyWithReason(sandbox.WithAgentSandbox(ctx), sessionKey, "openai_agents_api_environment_cleanup")
 }
 
 func (b *ManagerBackend) resolveGuestPath(ctx context.Context, owner Ownership, sandboxID, name string) (string, error) {

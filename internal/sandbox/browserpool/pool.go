@@ -53,8 +53,9 @@ type releaseCall struct {
 }
 
 type Pool struct {
-	cfg     Config
-	runtime browserRuntime
+	cfg      Config
+	runtime  browserRuntime
+	previews previewRuntime
 
 	mu             sync.Mutex
 	pods           map[string]*managedPod
@@ -91,7 +92,15 @@ func New(cfg Config) (*Pool, error) {
 	if err != nil {
 		return nil, fmt.Errorf("browserpool: create Kubernetes client: %w", err)
 	}
-	return newPool(normalized, newKubernetesRuntime(normalized, client, restConfig, outOfCluster)), nil
+	var previews previewRuntime
+	if normalized.validPreviewConfig() {
+		// A separate API rate limiter keeps preview watches and cleanups
+		// out of the request budget used to grant and heartbeat agent leases.
+		if c, err := kubernetes.NewForConfig(restConfig); err == nil {
+			previews = newKubernetesRuntime(normalized, c, restConfig, outOfCluster)
+		}
+	}
+	return newPool(normalized, newKubernetesRuntime(normalized, client, restConfig, outOfCluster), previews), nil
 }
 
 func newPoolWithRuntime(cfg Config, runtime browserRuntime) *Pool {
@@ -99,14 +108,15 @@ func newPoolWithRuntime(cfg Config, runtime browserRuntime) *Pool {
 	if err != nil {
 		panic(err)
 	}
-	return newPool(normalized, runtime)
+	return newPool(normalized, runtime, nil)
 }
 
-func newPool(cfg Config, runtime browserRuntime) *Pool {
+func newPool(cfg Config, runtime browserRuntime, previews previewRuntime) *Pool {
 	lifetimeCtx, cancel := context.WithCancel(context.Background())
 	p := &Pool{
 		cfg:         cfg,
 		runtime:     runtime,
+		previews:    previews,
 		pods:        make(map[string]*managedPod),
 		leases:      make(map[string]*Lease),
 		deadlines:   make(map[string]time.Time),
@@ -621,6 +631,9 @@ func (p *Pool) reap(now time.Time) {
 	}
 
 	p.reapClusterOrphans(now, ownedPodNames)
+	if p.PreviewsEnabled() {
+		p.previews.reapPreviews(p.lifetimeCtx, now)
+	}
 }
 
 func (p *Pool) reapClusterOrphans(now time.Time, ownedPodNames map[string]struct{}) {

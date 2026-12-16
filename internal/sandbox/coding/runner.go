@@ -62,6 +62,9 @@ func OfflineRunner(m *sandbox.SandboxManager, owner, instance string) Runner {
 		if err != nil || vm == nil {
 			return
 		}
+		// A fresh task has no access to an existing machine. Recheck before
+		// executing and cleaning up if the guest acquires a production app.
+		ctx = sandbox.WithAgentSandbox(ctx)
 		out.ComputeStatus = "pending"
 		defer func() {
 			cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 40*time.Second)

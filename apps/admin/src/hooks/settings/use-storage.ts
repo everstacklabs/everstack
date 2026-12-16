@@ -27,15 +27,15 @@ function useOrganizationId(): string {
     return session?.user?.organizations?.[0]?.id ?? ''
 }
 
-export function useStorageConfigs(): UseQueryResult<StorageConfig[], Error> {
+export function useStorageConfigs(enabled = true): UseQueryResult<StorageConfig[], Error> {
     const orgId = useOrganizationId()
     return useQuery({
-        queryKey: [...STORAGE_CONFIGS_KEY, orgId],
-        queryFn: async () => {
-            const response = await listStorageConfigs({ tenantId: orgId })
+        queryKey: [...STORAGE_CONFIGS_KEY, orgId, getApiBaseUrl()],
+        queryFn: async ({ signal }) => {
+            const response = await listStorageConfigs({ tenantId: orgId }, signal)
             return response.configs ?? []
         },
-        enabled: !!orgId,
+        enabled: enabled && !!orgId,
     })
 }
 

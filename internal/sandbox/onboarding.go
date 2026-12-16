@@ -4,9 +4,14 @@ import "context"
 
 type agentSandboxKey struct{}
 
-// WithAgentSandbox identifies an agent tool's provisioning request for onboarding.
+// WithAgentSandbox marks agent-initiated provisioning and guest operations.
 func WithAgentSandbox(ctx context.Context) context.Context {
 	return context.WithValue(ctx, agentSandboxKey{}, true)
+}
+
+// IsAgentSandbox reports work that must not inherit the initiating user's privileges.
+func IsAgentSandbox(ctx context.Context) bool {
+	return ctx.Value(agentSandboxKey{}) == true
 }
 
 func isUserSandbox(inst *Instance) bool {

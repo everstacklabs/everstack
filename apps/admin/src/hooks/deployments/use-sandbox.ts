@@ -79,6 +79,7 @@ import {
 import { isSandboxIntermediate, isSandboxRunning, sandboxPhase } from '@/components/deployments/sandbox/lifecycle'
 import { useSession } from '@/hooks/auth/use-auth'
 import { useState, useCallback, useRef, useEffect, useSyncExternalStore } from 'react'
+import { activeOrgHeaders } from '@/lib/active-org'
 import { getApiBaseUrl } from '@/lib/api-url'
 
 const SANDBOX_OVERVIEW_KEY = ['sandbox-overview']
@@ -111,7 +112,7 @@ export function useSandboxInstances(opts?: {
   status?: string
   limit?: number
   offset?: number
-}): UseQueryResult<{ instances: SandboxInstance[]; total: number }, Error> {
+}, { enabled = true, live = true } = {}): UseQueryResult<{ instances: SandboxInstance[]; total: number }, Error> {
   const orgId = useOrganizationId()
   const queryClient = useQueryClient()
   const status = opts?.status
@@ -124,7 +125,7 @@ export function useSandboxInstances(opts?: {
   // available, polling drops to a 30s safety-net; if it returns 503
   // we fall back to the legacy 1.5–5s interval. See
   // docs/design/sandbox-reconciler.md.
-  const sseAvailable = useSandboxLifecycleEventsStream(orgId, queryClient)
+  const sseAvailable = useSandboxLifecycleEventsStream(enabled && live ? orgId : '', queryClient)
 
   return useQuery({
     queryKey: [
@@ -133,9 +134,12 @@ export function useSandboxInstances(opts?: {
       status ?? null,
       limit ?? null,
       offset ?? null,
+      getApiBaseUrl(),
     ],
-    queryFn: () => listSandboxInstances(orgId, opts),
-    refetchInterval: (query) => {
+    enabled,
+    queryFn: ({ signal }) => listSandboxInstances(orgId, opts, signal),
+    ...(!live && { retry: false, gcTime: 0, refetchOnWindowFocus: false }),
+    refetchInterval: !live ? false : (query) => {
       const rows = query.state.data?.instances ?? []
       if (rows.some(isSandboxIntermediate)) return 1500
       // Agent turns can start or end without a sandbox lifecycle event.
@@ -150,13 +154,15 @@ export function useSandboxInstances(opts?: {
 // form can pre-fill resource and network fields from the source.
 export function useSandboxInstance(
   sandboxId: string | undefined,
+  { fresh = false } = {},
 ): UseQueryResult<SandboxInstance, Error> {
   const orgId = useOrganizationId()
   return useQuery({
-    queryKey: ['sandbox-instance', orgId, sandboxId ?? null],
-    queryFn: () => getSandboxInstance(orgId, sandboxId!),
+    queryKey: ['sandbox-instance', orgId, sandboxId ?? null, getApiBaseUrl()],
+    queryFn: ({ signal }) => getSandboxInstance(orgId, sandboxId!, signal),
     enabled: !!sandboxId,
-    staleTime: 30_000,
+    staleTime: fresh ? 0 : 30_000,
+    ...(fresh && { retry: false }),
     refetchInterval: ({ state }) => state.data && isSandboxIntermediate(state.data) ? 1500 : 30_000,
   })
 }
@@ -227,7 +233,7 @@ function useSandboxLifecycleEventsStream(
         if (!evt.id || typeof evt.lifecycle_state !== 'string' || typeof evt.status !== 'string') return
         if (evt.updated_at && evt.updated_at < (seen.get(evt.id) ?? 0)) return
         if (evt.updated_at) seen.set(evt.id, evt.updated_at)
-        applyLifecycleEventToCache(queryClient, orgId, evt)
+        applyLifecycleEventToCache(queryClient, orgId, evt, baseUrl)
       } catch {
         // Malformed payload — ignore; the safety-net poll catches drift.
       }
@@ -269,9 +275,12 @@ export function applyLifecycleEventToCache(
   queryClient: ReturnType<typeof useQueryClient>,
   orgId: string,
   evt: SandboxLifecycleEvent,
+  baseUrl = getApiBaseUrl(),
 ) {
   const listKey = [...SANDBOX_INSTANCES_KEY, orgId]
   const detailKey = ['sandbox-instance', orgId, evt.id]
+  const inInstance = ({ queryKey }: { queryKey: readonly unknown[] }) =>
+    queryKey.length <= (queryKey[0] === 'sandbox-instance' ? 3 : 5) || queryKey.at(-1) === baseUrl
   let refresh = false
   const patch = (prev: SandboxInstance): SandboxInstance => {
     const next = {
@@ -300,9 +309,9 @@ export function applyLifecycleEventToCache(
     if (!isSandboxIntermediate(next)) refresh = true
     return next
   }
-  queryClient.setQueryData<SandboxInstance>(detailKey, prev => prev && patch(prev))
+  queryClient.setQueriesData<SandboxInstance>({ queryKey: detailKey, predicate: inInstance }, prev => prev && patch(prev))
   queryClient.setQueriesData<{ instances: SandboxInstance[]; total: number }>(
-    { queryKey: listKey },
+    { queryKey: listKey, predicate: inInstance },
     prev => {
       if (!prev) return prev
       const index = prev.instances.findIndex(inst => inst.id === evt.id)
@@ -318,8 +327,8 @@ export function applyLifecycleEventToCache(
   // Read settled transitions back, including the binding and interval. Never
   // synthesize a new row or invalidate another organization's inventory.
   if (refresh) {
-    void queryClient.invalidateQueries({ queryKey: listKey })
-    void queryClient.invalidateQueries({ queryKey: detailKey })
+    void queryClient.invalidateQueries({ queryKey: listKey, predicate: inInstance })
+    void queryClient.invalidateQueries({ queryKey: detailKey, predicate: inInstance })
   }
 }
 
@@ -1211,13 +1220,14 @@ export function useSandboxStatsStream(sessionId: string | undefined) {
     setIsStreaming(true)
     setStats([])
     const baseUrl = getApiBaseUrl()
-    const url = `${baseUrl}/v1/sandbox/${sessionId}/stats/stream`
+    const url = `${baseUrl}/v1/sandbox/${encodeURIComponent(sessionId)}/stats/stream`
     const controller = new AbortController()
     abortRef.current = controller
     ;(async () => {
       try {
         const response = await fetch(url, {
           signal: controller.signal,
+          headers: activeOrgHeaders(),
           credentials: 'include',
         })
         if (!response.ok || !response.body) {
@@ -1268,10 +1278,9 @@ export function useSandboxStatsStream(sessionId: string | undefined) {
             }
           }
         }
-      } catch (err) {
-        if ((err as Error).name !== 'AbortError') {
-          console.error('Sandbox stats stream error:', err)
-        }
+      } catch {
+        // The consumer displays an interrupted stream. Fetch errors can
+        // contain gateway addresses and do not belong in the console.
       } finally {
         // A stop() + start() pair can let this stream finish after the
         // next one began; only reset state that still belongs to it.

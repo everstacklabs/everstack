@@ -2,6 +2,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { HostingRedesign } from '@/lib/hosting-redesign'
 import { PublishSiteDialog } from './publish-site-dialog'
 import type { Site } from '@/server/sites'
 
@@ -25,10 +26,10 @@ afterEach(() => {
   submit.mockReset()
 })
 
-function choose(site?: Site) {
+function choose(site?: Site, redesign = false) {
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <PublishSiteDialog site={site} />
+      <HostingRedesign value={redesign}><PublishSiteDialog site={site} /></HostingRedesign>
     </QueryClientProvider>,
   )
   fireEvent.click(
@@ -152,4 +153,29 @@ it('aborts a pending upload without losing the selected folder and permits retry
   await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Upload canceled.'))
   expect(screen.getByText('dist')).toBeTruthy()
   expect((screen.getByRole('button', { name: 'Publish site' }) as HTMLButtonElement).disabled).toBe(false)
+})
+
+it.each([false, true])('keeps an unsafe address out of the publish result with Hosting %s', async (redesign) => {
+  submit.mockResolvedValue({ url: 'javascript:alert(1)', slug: 'demo', version: 2 })
+  choose(undefined, redesign)
+  fireEvent.click(screen.getByRole('button', { name: 'Publish site' }))
+  expect(await screen.findByText('Site published')).toBeTruthy()
+  expect(screen.queryByRole('link')).toBeNull()
+  expect(document.body.innerHTML).not.toContain('javascript:')
+})
+
+it('keeps the original published site link on a self-hosted instance outside the rollout', async () => {
+  submit.mockResolvedValue({ url: 'http://localhost:8089/sites/demo', slug: 'demo', version: 1 })
+  choose(undefined, false)
+  fireEvent.click(screen.getByRole('button', { name: 'Publish site' }))
+  expect((await screen.findByRole('link')).getAttribute('href')).toBe('http://localhost:8089/sites/demo')
+})
+
+it.each(['https://person:secret@example.test/', 'https://example.test/?token=private'])('keeps credentials out of self-hosted links (%s)', async (url) => {
+  submit.mockResolvedValue({ url, slug: 'demo', version: 1 })
+  choose(undefined, false)
+  fireEvent.click(screen.getByRole('button', { name: 'Publish site' }))
+  await screen.findByText('Site published')
+  expect(screen.queryByRole('link')).toBeNull()
+  expect(document.body.innerHTML).not.toContain(url)
 })

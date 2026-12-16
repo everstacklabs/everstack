@@ -149,7 +149,7 @@ func setup(t *testing.T) (*Service, *guest) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "ok") }))
 	t.Cleanup(server.Close)
 	g := &guest{address: server.Listener.Addr().String(), broken: map[string]bool{}, units: map[string]bool{}}
-	return &Service{DB: db, Runtime: g, Dialer: g, Transport: g, Domain: previewurl.Config{BaseDomain: "preview.test", TLSEnabled: true}}, g
+	return &Service{DB: db, Runtime: g, Dialer: g, Transport: g, Workers: true, Domain: previewurl.Config{BaseDomain: "preview.test", TLSEnabled: true}}, g
 }
 func cycle(t *testing.T, s *Service) Deployment {
 	t.Helper()

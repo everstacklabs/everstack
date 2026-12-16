@@ -94,7 +94,14 @@ func TestLookup_Platform(t *testing.T) {
 	})
 	t.Run("signed out", func(t *testing.T) {
 		id, token := e.LinkedSession(t, time.Hour)
+		s, err := sessionlive.Lookup(ctx, e.DB, token)
+		if err != nil {
+			t.Fatal(err)
+		}
 		e.RevokeIdentitySession(t, id)
+		if err := sessionlive.Recheck(sessionlive.WithVerifiedID(ctx, s.ID), e.DB, s.UserID); !errors.Is(err, sessionlive.ErrRevoked) {
+			t.Fatalf("revoked session: %v", err)
+		}
 		if _, err := sessionlive.Lookup(ctx, e.DB, token); !errors.Is(err, sessionlive.ErrRevoked) {
 			t.Fatalf("err = %v, want ErrRevoked", err)
 		}
@@ -176,5 +183,34 @@ func TestLookup_InconsistentPlatformFailsClosed(t *testing.T) {
 	e.Exec(t, `CREATE TABLE identity.session (id text PRIMARY KEY, "expiresAt" timestamptz NOT NULL)`)
 	if _, err := sessionlive.Lookup(context.Background(), e.DB, token); !errors.Is(err, sessionlive.ErrUnavailable) {
 		t.Fatalf("err = %v, want ErrUnavailable", err)
+	}
+}
+
+func TestRecheckBoundSession(t *testing.T) {
+	e := sessionlivetest.NewCE(t)
+	token := e.LegacySession(t)
+	s, err := sessionlive.Lookup(t.Context(), e.DB, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sessionlive.Recheck(t.Context(), e.DB, s.UserID); !errors.Is(err, sessionlive.ErrNotFound) {
+		t.Fatalf("missing binding: %v", err)
+	}
+	ctx := sessionlive.WithVerifiedID(t.Context(), s.ID)
+	if err := sessionlive.Recheck(ctx, e.DB, s.UserID); err != nil {
+		t.Fatal(err)
+	}
+	if err := sessionlive.Recheck(ctx, e.DB, uuid.NewString()); !errors.Is(err, sessionlive.ErrRevoked) {
+		t.Fatalf("different principal: %v", err)
+	}
+	e.Exec(t, `ALTER TABLE everstack.sessions RENAME TO unavailable`)
+	err = sessionlive.Recheck(ctx, e.DB, s.UserID)
+	e.Exec(t, `ALTER TABLE everstack.unavailable RENAME TO sessions`)
+	if !errors.Is(err, sessionlive.ErrUnavailable) {
+		t.Fatalf("identity store outage: %v", err)
+	}
+	e.Exec(t, `DELETE FROM everstack.sessions WHERE id=$1`, s.ID)
+	if err := sessionlive.Recheck(ctx, e.DB, s.UserID); !errors.Is(err, sessionlive.ErrNotFound) {
+		t.Fatalf("deleted session: %v", err)
 	}
 }

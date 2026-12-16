@@ -101,10 +101,24 @@ func TestAgentsGroupRegistersWorkflowCommands(t *testing.T) {
 	}
 }
 
+func TestDatabaseGroupRegistersConnectionCommands(t *testing.T) {
+	root := New(io.Discard, strings.NewReader(""), nil, nil)
+	for _, name := range []string{"list", "connect", "proxy"} {
+		command, _, err := root.Find([]string{"database", name})
+		if err != nil {
+			t.Errorf("Find(database %s): %v", name, err)
+			continue
+		}
+		if command.CommandPath() != "evs database "+name || !command.Runnable() {
+			t.Errorf("expected runnable evs database %s, got %q", name, command.CommandPath())
+		}
+	}
+}
+
 // A command group must reject a subcommand it does not have instead of
 // printing help and exiting 0.
 func TestCommandGroupsRejectUnknownSubcommands(t *testing.T) {
-	for _, group := range []string{"agents", "sandbox", "memory", "auth", "config"} {
+	for _, group := range []string{"agents", "sandbox", "database", "memory", "auth", "config"} {
 		t.Run(group, func(t *testing.T) {
 			root := New(io.Discard, strings.NewReader(""), nil, nil)
 			root.SetOut(io.Discard)

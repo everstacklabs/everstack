@@ -11,6 +11,7 @@ import (
 	openaiapi "github.com/everstacklabs/everstack/internal/agents/openaiapi"
 	"github.com/everstacklabs/everstack/internal/api/common"
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
+	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 )
@@ -34,9 +35,9 @@ func withRawDeviceTokenAuth(next http.Handler, tokens *deviceauth.TokenManager, 
 		// same declaration as a cookie authenticated before router dispatch.
 		rule, ok := r.Context().Value(rawPermissionKey{}).(rawPermission)
 		if !ok {
-			rule = rawPermission{"unclassified raw route", "unclassified"}
+			rule = rawPermission{identifier: "unclassified raw route", permission: "unclassified"}
 		}
-		if entryaccess.PermitHTTP(w, r, policyDB, rule.identifier, rule.permission) {
+		if rule.permit(w, r, policyDB) {
 			next.ServeHTTP(w, r)
 		}
 	}), tokens, db, policyDB)
@@ -56,18 +57,50 @@ func withRawDeviceTokenAuth(next http.Handler, tokens *deviceauth.TokenManager, 
 }
 
 type rawPermissionKey struct{}
-type rawPermission struct{ identifier, permission string }
+type rawPermission struct {
+	identifier, permission    string
+	hostingOnly, capabilities bool
+	instances                 projects.Instances
+}
+
+// Apply the same rollout boundary to credentials verified before dispatch
+// and to device logins authenticated inside a raw handler.
+func (rule rawPermission) permit(w http.ResponseWriter, r *http.Request, db *sqlx.DB) bool {
+	ctx := r.Context()
+	if rule.hostingOnly && contextkeys.HasVerifiedTenantPrincipal(ctx) && !rule.instances.Contains(contextkeys.GetTenantID(ctx)) {
+		w.Header().Set("Cache-Control", "no-store")
+		http.NotFound(w, r)
+		return false
+	}
+	if rule.capabilities && contextkeys.IsDashboardUser(ctx) {
+		// This endpoint projects the verified permission itself. A missing
+		// read decision produces an entirely disabled capabilities object.
+		return true
+	}
+	return entryaccess.PermitHTTP(w, r, db, rule.identifier, rule.permission)
+}
 
 func withRawPermission(db *sqlx.DB, template, permission string, next http.Handler) http.Handler {
+	return withRawInstancePermission(db, template, permission, next, nil)
+}
+
+func withRawInstancePermission(db *sqlx.DB, template, permission string, next http.Handler, instances projects.Instances) http.Handler {
+	const capabilities = "/v1/hosting/capabilities"
+	hostingOnly := hostingOnlyRoute(template) && template != capabilities
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(template, "/v1/hosting/") {
+			w.Header().Set("Cache-Control", "no-store")
+		}
 		method := r.Method
 		switch method {
 		case http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodHead, http.MethodOptions:
 		default:
 			method = "other"
 		}
-		rule := rawPermission{method + " " + template, permission}
-		if entryaccess.PermitHTTP(w, r, db, rule.identifier, permission) {
+		rule := rawPermission{identifier: method + " " + template, permission: permission, instances: instances,
+			hostingOnly:  hostingOnly || (template == "/v1/sandbox/app-services" && method == "GET" && r.URL.Query().Get("connections") == "1"),
+			capabilities: template == capabilities && method == "GET"}
+		if rule.permit(w, r, db) {
 			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), rawPermissionKey{}, rule)))
 		}
 	})

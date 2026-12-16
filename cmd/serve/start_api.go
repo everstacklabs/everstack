@@ -100,6 +100,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/functions/isolation/sandboxenv"
 	ingressgw "github.com/everstacklabs/everstack/internal/gateway"
 	ghpkg "github.com/everstacklabs/everstack/internal/github"
+	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	"github.com/everstacklabs/everstack/internal/interop"
 	issuepkg "github.com/everstacklabs/everstack/internal/issues"
 	issuealertspkg "github.com/everstacklabs/everstack/internal/issues/issuealerts"
@@ -535,6 +536,11 @@ func authModeStartupError(mode string, injectedProvider, primaryDB bool) error {
 }
 
 func startAPI(ctx context.Context, config *validator.Config, configPath string, embeddedDefaults *EmbeddedDefaults, router *mux.Router, runtime *GatewayAPIRuntime) (*api.API, error) {
+	projectInstances, rolloutErr := hostingInstancesFromEnv()
+	if rolloutErr != nil {
+		return nil, rolloutErr
+	}
+	projectsEnabled := len(projectInstances) > 0
 	emailSender := email.NewSenderFromEnv()
 	// Refuse an auth mode that cannot authenticate before anything starts.
 	if config != nil && config.Auth != nil {
@@ -811,6 +817,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		// empty policy table in the tenant DB. A nil policy DB fails closed.
 		retentionStore = retentionsettings.NewStore(retentionPolicyDB, initRes.Primary.RW, managedGateway)
 		retention.SetResolver(retentionStore.Resolve, retentionStore.AnyEnabled)
+		go sandboxapps.RunPreviewRetention(ctx, initRes.Primary.RW, retentionStore.Resolve)
 		logger.InstallRetentionLogging()
 	}
 	if router != nil {
@@ -1134,8 +1141,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// and SSE streams from the admin UI don't include API key headers.
 	// Gorilla mux matches routes in registration order, so these specific routes
 	// take priority over the generic /v1 prefix handler.
-	var sandboxShellHandler, sandboxShellByIDHandler, sandboxLogsHandler, sandboxStatsHandler, sandboxEventsHandler, sandboxFilesHandler, sandboxFileSearchHandler, sandboxSSHInfoHandler http.Handler
-	var sandboxLogHistoryHandler http.Handler
 	var openAIAgentsHandler http.Handler
 	var openAIAgentsService *openaiapi.Service
 	var openAIExecutorManager *openaiapiexe.Manager
@@ -1146,12 +1151,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 		openAIAgentsHandler.ServeHTTP(w, r)
 	})
-	var sandboxShellSessionsHandler, sandboxKillShellSessionHandler, sandboxRestoreHandler, sandboxRecoverHandler http.Handler
-	var sandboxStartVerbHandler, sandboxStopVerbHandler, sandboxArchiveVerbHandler, sandboxDeleteVerbHandler http.Handler
-	var sandboxFSListHandler, sandboxFSUploadHandler, sandboxFSDownloadHandler, sandboxFSMkdirHandler, sandboxFSDeleteHandler, sandboxFSMoveHandler, sandboxFSPermissionsHandler http.Handler
 	var sandboxAppHandler http.Handler
 	var appServicesHandler http.Handler
-	var sandboxProcessSessionsHandler, sandboxProcessSessionHandler, sandboxProcessExecHandler, sandboxProcessCommandHandler, sandboxProcessLogsHandler http.Handler
+	var hostingProjectsHandler http.Handler
 	// Snapshot handlers (POR-75: named sandbox snapshots)
 	var snapshotListHandler, snapshotCreateHandler, snapshotGetHandler, snapshotDeleteHandler http.Handler
 	// Lifecycle webhook handlers (POR-78: customer-facing outgoing webhooks)
@@ -1160,7 +1162,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Image build endpoint (POR-86)
 	router.HandleFunc("/api/access/me", myAccess()).Methods(http.MethodGet)
 	registerRaw := func(template, permission string, h http.HandlerFunc) *mux.Route {
-		return router.Handle(template, withRawPermission(retentionPolicyDB, template, permission, h))
+		return router.Handle(template, withRawInstancePermission(retentionPolicyDB, template, permission, h, projectInstances))
 	}
 	registerRaw("/v1/images/build", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
 		if h := imageBuildHandler; h != nil {
@@ -1199,16 +1201,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Tenant-wide sandbox lifecycle SSE — distinct from the per-sandbox
 	// events stream above. Wired only when the reconciler flag is on.
 	var sandboxLifecycleEventsHandler http.Handler
-	var sandboxCommandHandler, sandboxExecuteCodeHandler, sandboxMetricsWatchHandler http.Handler
-	var sandboxPingHandler, sandboxCommandInterruptHandler, sandboxCommandStatusHandler, sandboxCommandLogsHandler http.Handler
-	var sandboxCreateCodeCtxHandler, sandboxListCodeCtxHandler, sandboxGetCodeCtxHandler, sandboxDeleteCodeCtxHandler, sandboxDeleteCodeCtxByLangHandler http.Handler
-	var sandboxInterruptCodeHandler http.Handler
-	var sandboxFileInfoHandler, sandboxDeleteFilesHandler, sandboxFilePermissionsHandler, sandboxMoveFilesHandler http.Handler
-	var sandboxSearchFilesExecdHandler, sandboxReplaceFileHandler, sandboxUploadFileHandler, sandboxDownloadFileHandler http.Handler
-	var sandboxBulkUploadHandler http.Handler
-	var sandboxCreateDirsHandler, sandboxDeleteDirsHandler http.Handler
-	var sandboxMetricsHandler, sandboxRenewExpirationHandler http.Handler
-	var browserStreamHandler, browserStreamByIDHandler http.Handler
 	var userInputHandler, stopTurnHandler, agentCapabilitiesHandler http.Handler
 	var deployInvokeHandler, deployStreamHandler http.Handler
 	var deployInvoker *agentdeploy.Invoker
@@ -1216,44 +1208,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	sandboxNotReady := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, `{"error":"sandbox not available"}`, http.StatusServiceUnavailable)
 	})
+	bindMachines := registerMachineRoutes(registerRaw)
 	// Computer Use (POR-91-94) is served by the gRPC Gateway via the ComputerUse /
 	// ComputerUseInfo RPCs (POST /v1/sandbox/instances/{sandbox_id}/computer/{op=**},
 	// GET .../computer), behind the AgentsService interceptor chain.
-	registerRaw("/v1/sandbox/{session_id}/shell", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxShellHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	})
-	registerRaw("/v1/sandbox/{session_id}/logs/stream", "sandboxes.read", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxLogsHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	})
-	registerRaw("/v1/sandbox/{sandbox_id}/logs/history", "sandboxes.read", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxLogHistoryHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods(http.MethodGet)
-	registerRaw("/v1/sandbox/{session_id}/stats/stream", "sandboxes.read", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxStatsHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	})
-	registerRaw("/v1/sandbox/{sandbox_id}/events/stream", "sandboxes.read", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxEventsHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	})
 	// Tenant-wide lifecycle SSE — replaces 1.5–5s polling on the
 	// admin sandboxes page with NOTIFY-driven push updates.
 	registerRaw("/v1/sandboxes/events", "sandboxes.read", func(w http.ResponseWriter, r *http.Request) {
@@ -1263,50 +1221,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			http.Error(w, `{"error":"sandbox lifecycle events not configured"}`, http.StatusServiceUnavailable)
 		}
 	}).Methods("GET")
-	registerRaw("/v1/sandbox/{session_id}/files/search", "sandboxes.read", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxFileSearchHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("GET")
-	registerRaw("/v1/sandbox/{session_id}/files", "sandboxes.read", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxFilesHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("GET")
-
-	registerRaw("/v1/sandbox/{session_id}/shell-sessions", "sandboxes.view", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxShellSessionsHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("GET")
-	registerRaw("/v1/sandbox/{session_id}/shell-sessions/{shell_session_id}", "sandboxes.delete", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxKillShellSessionHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("DELETE")
-
-	registerRaw("/v1/sandbox/instances/{sandbox_id}/shell-sessions", "sandboxes.view", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxShellSessionsHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("GET")
-	registerRaw("/v1/sandbox/instances/{sandbox_id}/shell-sessions/{shell_session_id}", "sandboxes.delete", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxKillShellSessionHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("DELETE")
 
 	// Customer-facing outgoing lifecycle webhooks.
 	registerRaw("/v1/sandbox-webhooks", "sandboxes.view", func(w http.ResponseWriter, r *http.Request) {
@@ -1335,78 +1249,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 	}).Methods("POST")
 
-	registerRaw("/v1/sandbox/instances/{sandbox_id}/ssh-info", "sandboxes.read", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxSSHInfoHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("GET")
-
-	// Named sandbox snapshots.
-	registerRaw("/v1/snapshots", "sandboxes.view", func(w http.ResponseWriter, r *http.Request) {
-		if h := snapshotListHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("GET")
-	registerRaw("/v1/snapshots", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
-		if h := snapshotCreateHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("POST")
-	// Restore a sandbox from archive (archived→running).
-	registerRaw("/v1/sandbox/instances/{sandbox_id}/restore", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxRestoreHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("POST")
-	// Recover a sandbox from the error state (re-enter convergence
-	// toward its desired state; Daytona's recover()).
-	registerRaw("/v1/sandbox/instances/{sandbox_id}/recover", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxRecoverHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("POST")
-	// Daytona-style lifecycle verbs (aliases over desired-state):
-	// start, stop, archive, and DELETE on the instance itself.
-	registerRaw("/v1/sandbox/instances/{sandbox_id}/start", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxStartVerbHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("POST")
-	registerRaw("/v1/sandbox/instances/{sandbox_id}/stop", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxStopVerbHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("POST")
-	registerRaw("/v1/sandbox/instances/{sandbox_id}/archive", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxArchiveVerbHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("POST")
-	registerRaw("/v1/sandbox/instances/{sandbox_id}", "sandboxes.delete", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxDeleteVerbHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("DELETE")
-	// File system API (Daytona parity): list/upload/download/mkdir/
-	// delete/move/permissions inside the sandbox.
 	registerOptionalRoute := func(pattern, method, permission string, h *http.Handler) {
 		registerRaw(pattern, permission, func(w http.ResponseWriter, r *http.Request) {
 			if handler := *h; handler != nil {
@@ -1416,275 +1258,14 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			}
 		}).Methods(method)
 	}
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/app", "POST", "sandboxes.write", &sandboxAppHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/app", "GET", "sandboxes.read", &sandboxAppHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/app/variables", "GET", "sandboxes.read", &sandboxAppHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/app/variables/detach", "POST", "sandboxes.write", &sandboxAppHandler)
-	registerOptionalRoute("/v1/sandbox/app-services", "GET", "sandboxes.read", &appServicesHandler)
-	registerOptionalRoute("/v1/sandbox/app-services", "POST", "sandboxes.write", &appServicesHandler)
-	registerOptionalRoute("/v1/sandbox/app-services/{service_id}", "DELETE", "sandboxes.delete", &appServicesHandler)
-	registerOptionalRoute("/v1/sandbox/app-services/{service_id}/restore", "POST", "sandboxes.write", &appServicesHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/app/releases/{release_id}", "GET", "sandboxes.read", &sandboxAppHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/app/releases/{release_id}/logs", "GET", "sandboxes.read", &sandboxAppHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/app", "DELETE", "sandboxes.delete", &sandboxAppHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/fs/list", "GET", "sandboxes.view", &sandboxFSListHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/fs/upload", "POST", "sandboxes.write", &sandboxFSUploadHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/fs/download", "GET", "sandboxes.read", &sandboxFSDownloadHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/fs/mkdir", "POST", "sandboxes.write", &sandboxFSMkdirHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/fs/delete", "POST", "sandboxes.delete", &sandboxFSDeleteHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/fs/move", "POST", "sandboxes.write", &sandboxFSMoveHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/fs/permissions", "POST", "sandboxes.write", &sandboxFSPermissionsHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/process/sessions", "POST", "sandboxes.write", &sandboxProcessSessionsHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/process/sessions", "GET", "sandboxes.view", &sandboxProcessSessionsHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/process/sessions/{exec_session_id}", "DELETE", "sandboxes.delete", &sandboxProcessSessionHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/process/sessions/{exec_session_id}/exec", "POST", "sandboxes.write", &sandboxProcessExecHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/process/sessions/{exec_session_id}/commands/{command_id}", "GET", "sandboxes.read", &sandboxProcessCommandHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/process/sessions/{exec_session_id}/commands/{command_id}/logs", "GET", "sandboxes.read", &sandboxProcessLogsHandler)
-	registerRaw("/v1/snapshots/{snapshot_id}", "sandboxes.read", func(w http.ResponseWriter, r *http.Request) {
-		if h := snapshotGetHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("GET")
-	registerRaw("/v1/snapshots/{snapshot_id}", "sandboxes.delete", func(w http.ResponseWriter, r *http.Request) {
-		if h := snapshotDeleteHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("DELETE")
+	registerHostingRoutes(registerOptionalRoute, &hostingProjectsHandler, &sandboxAppHandler)
+	registerDatabaseRoutes(registerOptionalRoute, &appServicesHandler)
+	registerSnapshotRoutes(registerOptionalRoute, &snapshotListHandler, &snapshotCreateHandler, &snapshotGetHandler, &snapshotDeleteHandler)
 
 	// NOTE: POST /v1/sandbox/instances/{sandbox_id}/preview-url is served by the
 	// gRPC Gateway via GetSandboxPreviewUrl RPC (google.api.http annotation in
 	// agents_service.proto). No manual route registration needed.
 
-	// Sandbox shell by sandbox ID or name — allows CLI WebSocket shell access
-	// without needing to resolve a session ID first.
-	registerRaw("/v1/sandbox/instances/{sandbox_id}/shell", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxShellByIDHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	})
-
-	// Browser stream — WebSocket relay to the browser-streamer sidecar for live viewport streaming.
-	registerRaw("/v1/sandbox/{session_id}/browser/stream", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
-		if h := browserStreamHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	})
-	registerRaw("/v1/sandbox/instances/{sandbox_id}/browser/stream", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
-		if h := browserStreamByIDHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	})
-
-	// Sandbox Execution API — SSE streaming routes (pre-middleware, same pattern as stats/logs).
-	registerRaw("/v1/sandbox/{sandbox_id}/command", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxCommandHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("POST")
-	registerRaw("/v1/sandbox/{sandbox_id}/code", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxExecuteCodeHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("POST")
-	registerRaw("/v1/sandbox/{sandbox_id}/metrics/watch", "sandboxes.read", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxMetricsWatchHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("GET")
-
-	// Sandbox Execution API — JSON routes (pre-middleware for simplicity; they use sandbox-id-based auth).
-	registerRaw("/v1/sandbox/{sandbox_id}/ping", "sandboxes.read", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxPingHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("GET")
-	registerRaw("/v1/sandbox/{sandbox_id}/command", "sandboxes.delete", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxCommandInterruptHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("DELETE")
-	registerRaw("/v1/sandbox/{sandbox_id}/command/status/{cmd_id}", "sandboxes.read", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxCommandStatusHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("GET")
-	registerRaw("/v1/sandbox/{sandbox_id}/command/{cmd_id}/logs", "sandboxes.read", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxCommandLogsHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("GET")
-	registerRaw("/v1/sandbox/{sandbox_id}/code/context", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxCreateCodeCtxHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("POST")
-	registerRaw("/v1/sandbox/{sandbox_id}/code/contexts", "sandboxes.view", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxListCodeCtxHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("GET")
-	registerRaw("/v1/sandbox/{sandbox_id}/code/contexts/{context_id}", "sandboxes.read", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxGetCodeCtxHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("GET")
-	registerRaw("/v1/sandbox/{sandbox_id}/code/contexts/{context_id}", "sandboxes.delete", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxDeleteCodeCtxHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("DELETE")
-	registerRaw("/v1/sandbox/{sandbox_id}/code/contexts", "sandboxes.delete", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxDeleteCodeCtxByLangHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("DELETE")
-	registerRaw("/v1/sandbox/{sandbox_id}/code", "sandboxes.delete", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxInterruptCodeHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("DELETE")
-	registerRaw("/v1/sandbox/{sandbox_id}/files/info", "sandboxes.read", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxFileInfoHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("GET")
-	registerRaw("/v1/sandbox/{sandbox_id}/files", "sandboxes.delete", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxDeleteFilesHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("DELETE")
-	registerRaw("/v1/sandbox/{sandbox_id}/files/permissions", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxFilePermissionsHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("POST")
-	registerRaw("/v1/sandbox/{sandbox_id}/files/mv", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxMoveFilesHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("POST")
-	// LSP endpoints (POR-84/85) are served by the gRPC Gateway via the
-	// SandboxLSP / SandboxLSPInfo RPCs (POST /v1/sandbox/instances/{sandbox_id}/lsp/{lang}/{op},
-	// GET .../lsp), behind the AgentsService interceptor chain.
-
-	registerRaw("/v1/sandbox/{sandbox_id}/files/search", "sandboxes.read", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxSearchFilesExecdHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("GET")
-	// content-search and global-replace are served by the gRPC Gateway via the
-	// ContentSearch / GlobalReplace RPCs (POST /v1/sandbox/instances/{sandbox_id}/files/...,
-	// agents_service.proto) — auth + ownership via the AgentsService interceptor.
-	// Bulk upload stays a raw handler (multipart, not expressible as ConnectRPC).
-	registerRaw("/v1/sandbox/{sandbox_id}/files/bulk-upload", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxBulkUploadHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("POST")
-	registerRaw("/v1/sandbox/{sandbox_id}/files/replace", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxReplaceFileHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("POST")
-	registerRaw("/v1/sandbox/{sandbox_id}/files/upload", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxUploadFileHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("POST")
-	registerRaw("/v1/sandbox/{sandbox_id}/files/download", "sandboxes.read", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxDownloadFileHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("GET")
-	registerRaw("/v1/sandbox/{sandbox_id}/directories", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxCreateDirsHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("POST")
-	registerRaw("/v1/sandbox/{sandbox_id}/directories", "sandboxes.delete", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxDeleteDirsHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("DELETE")
-	registerRaw("/v1/sandbox/{sandbox_id}/metrics", "sandboxes.read", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxMetricsHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("GET")
-	// metrics/history and metrics/batch are served by the gRPC Gateway via the
-	// SandboxMetricsHistory / SandboxMetricsBatch RPCs (agents_service.proto),
-	// behind the AgentsService interceptor chain. The point-in-time /metrics and
-	// the SSE /metrics/watch stream stay raw (streaming).
-	registerRaw("/v1/sandbox/{sandbox_id}/renew-expiration", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxRenewExpirationHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("POST")
-
-	// User input (ask_user) endpoint — registered directly on the gorilla mux
-	// to bypass API key validation (admin UI doesn't send API key headers).
 	registerRaw("/v1/agents/sessions/{session_id}/user-input", "agents.write", func(w http.ResponseWriter, r *http.Request) {
 		if h := userInputHandler; h != nil {
 			h.ServeHTTP(w, r)
@@ -2275,6 +1856,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		sandboxCfg = &config.Features.Sandbox
 	}
 	sandboxMgr := initSandboxManager(sandboxCfg, managedGateway)
+	if projectsEnabled && sandboxMgr == nil {
+		return nil, errors.New("hosting projects require a sandbox manager")
+	}
 	var appServiceBilling func(context.Context, string) (bool, error)
 	if gwServer.UsesSandboxIsolationBackend() {
 		toolLoopMgr := gwServer.GetToolLoopManager()
@@ -2331,6 +1915,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		poolCfg := browserpool.Config{
 			Namespace: getEnvOrDefault("EVS_BROWSER_POOL_NAMESPACE", ""),
 			Image:     getEnvOrDefault("EVS_BROWSER_POOL_IMAGE", ""),
+		}
+		if enabled, _ := envBoolValue("EVS_SANDBOX_APP_PREVIEWS_ENABLED"); projectsEnabled && enabled {
+			poolCfg.PreviewNamespace = os.Getenv("EVS_SANDBOX_APP_PREVIEW_NAMESPACE")
+			poolCfg.PreviewSeccompProfile = os.Getenv("EVS_SANDBOX_APP_PREVIEW_SECCOMP_PROFILE")
 		}
 		if v, err := strconv.Atoi(os.Getenv("EVS_BROWSER_POOL_MAX_PODS")); err == nil && v > 0 {
 			poolCfg.MaxPodsTotal = v
@@ -2443,6 +2031,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 		if managedGateway {
 			sandboxMgr.SetReleaseAccess(canManageAppVariables)
+		}
+		if projectsEnabled && agentsDB != nil {
+			sandboxMgr.SetProductionPolicy(&projects.Store{Instances: projectInstances, DB: agentsDB})
 		}
 		managedFirecracker := managedGateway && (sandboxMgr.BackendName() == "firecracker" || sandboxMgr.BackendName() == "firecracker-agent")
 		sandboxMgr.SetCloudAuditMetadata(managedFirecracker)
@@ -2643,6 +2234,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			}
 			appsEnabled = true
 		}
+		if projectsEnabled && !appsEnabled {
+			return nil, errors.New("hosting projects require sandbox app hosting")
+		}
 		if appsEnabled && (!reconcilerEnabled() || agentsDB == nil || sandboxMgr.PortDialer() == nil) {
 			return nil, errors.New("sandbox apps require the lifecycle reconciler, database and guest tunnel")
 		}
@@ -2835,45 +2429,16 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		rawTenantVerified := func(h http.HandlerFunc) http.Handler {
 			return withRawDeviceTokenAuth(agentsServer.RequireVerifiedTenant(h), cliDeviceTokens, rawAuthDB, retentionPolicyDB)
 		}
-		sandboxShellHandler = http.HandlerFunc(agentsServer.HandleSandboxShell)
-		sandboxShellByIDHandler = http.HandlerFunc(agentsServer.HandleSandboxShellByIDOrName)
+		bindMachines(agentsServer, rawSandboxOwned)
 		sandboxLifecycleEventsHandler = rawTenantVerified(agentsServer.HandleSandboxEvents)
-		sandboxLogsHandler = rawSandboxOwned(agentsServer.HandleSandboxLogsHTTP)
-		sandboxLogHistoryHandler = rawSandboxOwned(agentsServer.HandleSandboxLogHistoryHTTP)
-		sandboxStatsHandler = rawSandboxOwned(agentsServer.HandleSandboxStatsHTTP)
-		sandboxEventsHandler = rawSandboxOwned(agentsServer.HandleSandboxEventsHTTP)
-		sandboxFilesHandler = rawSandboxOwned(agentsServer.HandleSandboxFilesHTTP)
-		sandboxFileSearchHandler = rawSandboxOwned(agentsServer.HandleSearchSandboxFilesHTTP)
-		sandboxSSHInfoHandler = rawSandboxOwned(agentsServer.HandleSandboxSSHInfoHTTP)
-		sandboxShellSessionsHandler = http.HandlerFunc(agentsServer.HandleListSandboxShellSessions)
-		sandboxKillShellSessionHandler = http.HandlerFunc(agentsServer.HandleKillSandboxShellSession)
-		sandboxRestoreHandler = rawSandboxOwned(agentsServer.HandleRestoreFromArchive)
-		sandboxRecoverHandler = rawSandboxOwned(agentsServer.HandleRecoverSandbox)
-		sandboxStartVerbHandler = rawSandboxOwned(agentsServer.HandleStartSandbox)
-		sandboxStopVerbHandler = rawSandboxOwned(agentsServer.HandleStopSandboxVerb)
-		sandboxArchiveVerbHandler = rawSandboxOwned(agentsServer.HandleArchiveSandbox)
-		sandboxDeleteVerbHandler = rawSandboxOwned(agentsServer.HandleDeleteSandboxVerb)
-		sandboxFSListHandler = rawSandboxOwned(agentsServer.HandleSandboxFSList)
-		sandboxFSUploadHandler = rawSandboxOwned(agentsServer.HandleSandboxFSUpload)
-		sandboxFSDownloadHandler = rawSandboxOwned(agentsServer.HandleSandboxFSDownload)
-		sandboxFSMkdirHandler = rawSandboxOwned(agentsServer.HandleSandboxFSMkdir)
-		sandboxFSDeleteHandler = rawSandboxOwned(agentsServer.HandleSandboxFSDelete)
-		sandboxFSMoveHandler = rawSandboxOwned(agentsServer.HandleSandboxFSMove)
-		sandboxFSPermissionsHandler = rawSandboxOwned(agentsServer.HandleSandboxFSPermissions)
 		sandboxAppHandler = rawSandboxOwned(agentsServer.HandleSandboxApp)
 		appServicesHandler = rawTenantVerified(agentsServer.HandleAppServices)
-		sandboxProcessSessionsHandler = rawSandboxOwned(agentsServer.HandleProcessSessions)
-		sandboxProcessSessionHandler = rawSandboxOwned(agentsServer.HandleProcessSessionDelete)
-		sandboxProcessExecHandler = rawSandboxOwned(agentsServer.HandleProcessSessionExec)
-		sandboxProcessCommandHandler = rawSandboxOwned(agentsServer.HandleProcessCommandStatus)
-		sandboxProcessLogsHandler = rawSandboxOwned(agentsServer.HandleProcessCommandLogs)
 		imageBuildHandler = rawTenantVerified(agentsServer.HandleBuildImage)
 		otlpGetHandler = rawTenantVerified(agentsServer.HandleGetOTLPConfig)
 		otlpUpsertHandler = rawTenantVerified(agentsServer.HandleUpsertOTLPConfig)
 		otlpTestHandler = rawTenantVerified(agentsServer.HandleTestOTLPConfig)
 		mcpConfigHandler = http.HandlerFunc(agentsServer.HandleMCPConfig)
 		// Volumes (POR-77) migrated to ConnectRPC — no raw handler wiring.
-		browserStreamHandler = http.HandlerFunc(agentsServer.HandleBrowserStream)
 
 		// Lifecycle webhooks (POR-78)
 		if agentsDB != nil {
@@ -2894,39 +2459,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			snapshotGetHandler = rawTenantVerified(agentsServer.HandleGetSnapshot)
 			snapshotDeleteHandler = rawTenantVerified(agentsServer.HandleDeleteSnapshot)
 		}
-		browserStreamByIDHandler = http.HandlerFunc(agentsServer.HandleBrowserStreamByIDOrName)
-
-		// Wire sandbox execution API handlers. These run commands and read and
-		// write files inside a sandbox, so every one goes through
-		// rawSandboxOwned. The instance a cookie session resolves to is now
-		// selected by the request host (cookie_session_auth.go), which is what
-		// the earlier decision to leave these unwired was waiting on.
-		sandboxCommandHandler = rawSandboxOwned(agentsServer.HandleSandboxCommand)
-		sandboxExecuteCodeHandler = rawSandboxOwned(agentsServer.HandleExecuteCode)
-		sandboxMetricsWatchHandler = rawSandboxOwned(agentsServer.HandleSandboxMetricsStream)
-		sandboxPingHandler = rawSandboxOwned(agentsServer.HandleSandboxPing)
-		sandboxCommandInterruptHandler = rawSandboxOwned(agentsServer.HandleSandboxCommandInterrupt)
-		sandboxCommandStatusHandler = rawSandboxOwned(agentsServer.HandleSandboxCommandStatus)
-		sandboxCommandLogsHandler = rawSandboxOwned(agentsServer.HandleSandboxCommandLogs)
-		sandboxCreateCodeCtxHandler = rawSandboxOwned(agentsServer.HandleCreateCodeContext)
-		sandboxListCodeCtxHandler = rawSandboxOwned(agentsServer.HandleListCodeContexts)
-		sandboxGetCodeCtxHandler = rawSandboxOwned(agentsServer.HandleGetCodeContext)
-		sandboxDeleteCodeCtxHandler = rawSandboxOwned(agentsServer.HandleDeleteCodeContext)
-		sandboxDeleteCodeCtxByLangHandler = rawSandboxOwned(agentsServer.HandleDeleteCodeContextsByLang)
-		sandboxInterruptCodeHandler = rawSandboxOwned(agentsServer.HandleInterruptCode)
-		sandboxFileInfoHandler = rawSandboxOwned(agentsServer.HandleFileInfo)
-		sandboxDeleteFilesHandler = rawSandboxOwned(agentsServer.HandleDeleteFiles)
-		sandboxFilePermissionsHandler = rawSandboxOwned(agentsServer.HandleFilePermissions)
-		sandboxMoveFilesHandler = rawSandboxOwned(agentsServer.HandleMoveFiles)
-		sandboxSearchFilesExecdHandler = rawSandboxOwned(agentsServer.HandleSearchFilesExecd)
-		sandboxBulkUploadHandler = rawSandboxOwned(agentsServer.HandleBulkUpload)
-		sandboxReplaceFileHandler = rawSandboxOwned(agentsServer.HandleReplaceFileContent)
-		sandboxUploadFileHandler = rawSandboxOwned(agentsServer.HandleUploadFile)
-		sandboxDownloadFileHandler = rawSandboxOwned(agentsServer.HandleDownloadFile)
-		sandboxCreateDirsHandler = rawSandboxOwned(agentsServer.HandleCreateDirectories)
-		sandboxDeleteDirsHandler = rawSandboxOwned(agentsServer.HandleDeleteDirectories)
-		sandboxMetricsHandler = rawSandboxOwned(agentsServer.HandleSandboxMetrics)
-		sandboxRenewExpirationHandler = rawSandboxOwned(agentsServer.HandleRenewExpiration)
 
 		// Metrics history (POR-81)
 		if agentsDB != nil {
@@ -3047,6 +2579,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					DB:           agentsDB, Dialer: sandboxMgr.PortDialer(), Runtime: sandboxMgr, GitHub: sandboxMgr, History: sandboxMgr,
 					Domain: previewurl.Config{BaseDomain: gatewayCfg.BaseDomain, TLSEnabled: true, ListenPort: publicPort},
 				}
+				if projectsEnabled && browserPool.PreviewsEnabled() && appService.Dialer != nil {
+					appService.Previews = browserPool
+				}
 				if managedGateway {
 					appService.AllowVariables = canManageAppVariables
 				}
@@ -3054,6 +2589,18 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					appService.Transport, _ = sandboxMgr.Backend().(sandbox.ReleaseTransport)
 					if !appService.VariablesEnabled() {
 						return nil, errors.New("app variables require a credential cipher and a local or mutual TLS Firecracker runner")
+					}
+				}
+				if enabled, _ := envBoolValue("EVS_SANDBOX_APP_WORKERS_ENABLED"); projectsEnabled && enabled {
+					appService.Workers = true
+					if !appService.WorkersEnabled() {
+						return nil, errors.New("app workers require EVS_SANDBOX_APP_VARIABLES_ENABLED and its Firecracker runner")
+					}
+				}
+				if projectsEnabled {
+					appService.Projects = &projects.Store{Instances: projectInstances, DB: agentsDB, Accounts: cookieSessionAuthDB, Domain: appService.Domain}
+					if evalClickHouseConn != nil {
+						appService.Projects.IssueTracer = telemetry.GetGlobalTracerProvider().Tracer("everstack-hosting")
 					}
 				}
 				if err := configureAppServices(appService, cookieSessionAuthDB, appServiceBilling); err != nil {
@@ -3069,6 +2616,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				logger.WithError(err).Error("gateway: failed to create")
 			} else {
 				gw.Proxy().SetPortDialer(sandboxMgr.PortDialer())
+				if projectsEnabled {
+					gw.Proxy().SetUpgradeGuard(agentsServer.GuardPreviewStream)
+				}
 				if managedGateway && (sandboxMgr.BackendName() == "firecracker" || sandboxMgr.BackendName() == "firecracker-agent") {
 					gw.Proxy().EnableAccessLog()
 				}
@@ -3079,15 +2629,21 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				if pausedTenants != nil {
 					gw.SetTenantActiveFn(pausedTenants.ActiveFn())
 				}
-				globalSandboxProxyShutdown = gw.Shutdown
+				var requests *projects.RequestRecorder
+				if appService != nil && appService.Projects != nil {
+					requests = appService.Projects.NewRequestRecorder()
+					gw.Proxy().SetAppTrafficRecorder(requests.RecordRequest)
+				}
+				var traffic *sandbox.TrafficRecorder
 				if db := sandboxMgr.DB(); db != nil {
-					traffic := sandbox.NewTrafficRecorder(db)
+					traffic = sandbox.NewTrafficRecorder(db)
 					gw.Proxy().SetTrafficRecorder(traffic)
-					globalSandboxProxyShutdown = func(ctx context.Context) error {
-						err := gw.Shutdown(ctx)
-						traffic.Stop()
-						return err
-					}
+				}
+				globalSandboxProxyShutdown = func(ctx context.Context) error {
+					err := gw.Shutdown(ctx)
+					requests.Stop()
+					traffic.Stop()
+					return err
 				}
 
 				// Extract port from listen address for URL construction
@@ -5669,4 +5225,157 @@ func sandboxPricingConfigPresent(src validator.SandboxPricingConfig) bool {
 		src.DiskGBPerHourUSD != 0 ||
 		src.PlatformFeePerHourUSD != 0 ||
 		len(src.TierMultipliers) > 0
+}
+
+// Direct sandbox routes must be installed before the gateway prefix, but
+// handlers cannot be bound until the manager and authentication are ready.
+func registerMachineRoutes(registerRaw func(string, string, http.HandlerFunc) *mux.Route) func(*agents.Server, func(http.HandlerFunc) http.Handler) {
+	var sandboxShellHandler, sandboxShellByIDHandler, sandboxLogsHandler, sandboxStatsHandler, sandboxEventsHandler, sandboxFilesHandler, sandboxFileSearchHandler, sandboxSSHInfoHandler http.Handler
+	var sandboxLogHistoryHandler http.Handler
+	var sandboxShellSessionsHandler, sandboxKillShellSessionHandler, sandboxRestoreHandler, sandboxRecoverHandler http.Handler
+	var sandboxStartVerbHandler, sandboxStopVerbHandler, sandboxArchiveVerbHandler, sandboxDeleteVerbHandler http.Handler
+	var sandboxFSListHandler, sandboxFSUploadHandler, sandboxFSDownloadHandler, sandboxFSMkdirHandler, sandboxFSDeleteHandler, sandboxFSMoveHandler, sandboxFSPermissionsHandler http.Handler
+	var sandboxProcessSessionsHandler, sandboxProcessSessionHandler, sandboxProcessExecHandler, sandboxProcessCommandHandler, sandboxProcessLogsHandler http.Handler
+	var sandboxCommandHandler, sandboxExecuteCodeHandler, sandboxMetricsWatchHandler http.Handler
+	var sandboxPingHandler, sandboxCommandInterruptHandler, sandboxCommandStatusHandler, sandboxCommandLogsHandler http.Handler
+	var sandboxCreateCodeCtxHandler, sandboxListCodeCtxHandler, sandboxGetCodeCtxHandler, sandboxDeleteCodeCtxHandler, sandboxDeleteCodeCtxByLangHandler http.Handler
+	var sandboxInterruptCodeHandler http.Handler
+	var sandboxFileInfoHandler, sandboxDeleteFilesHandler, sandboxFilePermissionsHandler, sandboxMoveFilesHandler http.Handler
+	var sandboxSearchFilesExecdHandler, sandboxReplaceFileHandler, sandboxUploadFileHandler, sandboxDownloadFileHandler http.Handler
+	var sandboxBulkUploadHandler http.Handler
+	var sandboxCreateDirsHandler, sandboxDeleteDirsHandler http.Handler
+	var sandboxMetricsHandler, sandboxRenewExpirationHandler http.Handler
+	var browserStreamHandler, browserStreamByIDHandler http.Handler
+	register := func(path, method, permission string, h *http.Handler) {
+		route := registerRaw(path, permission, func(w http.ResponseWriter, r *http.Request) {
+			if *h == nil {
+				http.Error(w, `{"error":"sandbox not available"}`, http.StatusServiceUnavailable)
+				return
+			}
+			(*h).ServeHTTP(w, agents.WithMachinePermission(r, path, permission))
+		})
+		if method != "" {
+			route.Methods(method)
+		}
+	}
+	register("/v1/sandbox/{session_id}/shell", "", "sandboxes.write", &sandboxShellHandler)
+	register("/v1/sandbox/{session_id}/logs/stream", "", "sandboxes.read", &sandboxLogsHandler)
+	register("/v1/sandbox/{sandbox_id}/logs/history", "GET", "sandboxes.read", &sandboxLogHistoryHandler)
+	register("/v1/sandbox/{session_id}/stats/stream", "", "sandboxes.read", &sandboxStatsHandler)
+	register("/v1/sandbox/{sandbox_id}/events/stream", "", "sandboxes.read", &sandboxEventsHandler)
+	register("/v1/sandbox/{session_id}/files/search", "GET", "sandboxes.read", &sandboxFileSearchHandler)
+	register("/v1/sandbox/{session_id}/files", "GET", "sandboxes.read", &sandboxFilesHandler)
+	register("/v1/sandbox/{session_id}/shell-sessions", "GET", "sandboxes.view", &sandboxShellSessionsHandler)
+	register("/v1/sandbox/{session_id}/shell-sessions/{shell_session_id}", "DELETE", "sandboxes.delete", &sandboxKillShellSessionHandler)
+	register("/v1/sandbox/instances/{sandbox_id}/shell-sessions", "GET", "sandboxes.view", &sandboxShellSessionsHandler)
+	register("/v1/sandbox/instances/{sandbox_id}/shell-sessions/{shell_session_id}", "DELETE", "sandboxes.delete", &sandboxKillShellSessionHandler)
+	register("/v1/sandbox/instances/{sandbox_id}/ssh-info", "GET", "sandboxes.read", &sandboxSSHInfoHandler)
+	register("/v1/sandbox/instances/{sandbox_id}/restore", "POST", "sandboxes.write", &sandboxRestoreHandler)
+	register("/v1/sandbox/instances/{sandbox_id}/recover", "POST", "sandboxes.write", &sandboxRecoverHandler)
+	register("/v1/sandbox/instances/{sandbox_id}/start", "POST", "sandboxes.write", &sandboxStartVerbHandler)
+	register("/v1/sandbox/instances/{sandbox_id}/stop", "POST", "sandboxes.write", &sandboxStopVerbHandler)
+	register("/v1/sandbox/instances/{sandbox_id}/archive", "POST", "sandboxes.write", &sandboxArchiveVerbHandler)
+	register("/v1/sandbox/instances/{sandbox_id}", "DELETE", "sandboxes.delete", &sandboxDeleteVerbHandler)
+	register("/v1/sandbox/instances/{sandbox_id}/shell", "", "sandboxes.write", &sandboxShellByIDHandler)
+	register("/v1/sandbox/{session_id}/browser/stream", "", "sandboxes.write", &browserStreamHandler)
+	register("/v1/sandbox/instances/{sandbox_id}/browser/stream", "", "sandboxes.write", &browserStreamByIDHandler)
+	register("/v1/sandbox/{sandbox_id}/command", "POST", "sandboxes.write", &sandboxCommandHandler)
+	register("/v1/sandbox/{sandbox_id}/code", "POST", "sandboxes.write", &sandboxExecuteCodeHandler)
+	register("/v1/sandbox/{sandbox_id}/metrics/watch", "GET", "sandboxes.read", &sandboxMetricsWatchHandler)
+	register("/v1/sandbox/{sandbox_id}/ping", "GET", "sandboxes.read", &sandboxPingHandler)
+	register("/v1/sandbox/{sandbox_id}/command", "DELETE", "sandboxes.delete", &sandboxCommandInterruptHandler)
+	register("/v1/sandbox/{sandbox_id}/command/status/{cmd_id}", "GET", "sandboxes.read", &sandboxCommandStatusHandler)
+	register("/v1/sandbox/{sandbox_id}/command/{cmd_id}/logs", "GET", "sandboxes.read", &sandboxCommandLogsHandler)
+	register("/v1/sandbox/{sandbox_id}/code/context", "POST", "sandboxes.write", &sandboxCreateCodeCtxHandler)
+	register("/v1/sandbox/{sandbox_id}/code/contexts", "GET", "sandboxes.view", &sandboxListCodeCtxHandler)
+	register("/v1/sandbox/{sandbox_id}/code/contexts/{context_id}", "GET", "sandboxes.read", &sandboxGetCodeCtxHandler)
+	register("/v1/sandbox/{sandbox_id}/code/contexts/{context_id}", "DELETE", "sandboxes.delete", &sandboxDeleteCodeCtxHandler)
+	register("/v1/sandbox/{sandbox_id}/code/contexts", "DELETE", "sandboxes.delete", &sandboxDeleteCodeCtxByLangHandler)
+	register("/v1/sandbox/{sandbox_id}/code", "DELETE", "sandboxes.delete", &sandboxInterruptCodeHandler)
+	register("/v1/sandbox/{sandbox_id}/files/info", "GET", "sandboxes.read", &sandboxFileInfoHandler)
+	register("/v1/sandbox/{sandbox_id}/files", "DELETE", "sandboxes.delete", &sandboxDeleteFilesHandler)
+	register("/v1/sandbox/{sandbox_id}/files/permissions", "POST", "sandboxes.write", &sandboxFilePermissionsHandler)
+	register("/v1/sandbox/{sandbox_id}/files/mv", "POST", "sandboxes.write", &sandboxMoveFilesHandler)
+	register("/v1/sandbox/{sandbox_id}/files/search", "GET", "sandboxes.read", &sandboxSearchFilesExecdHandler)
+	register("/v1/sandbox/{sandbox_id}/files/bulk-upload", "POST", "sandboxes.write", &sandboxBulkUploadHandler)
+	register("/v1/sandbox/{sandbox_id}/files/replace", "POST", "sandboxes.write", &sandboxReplaceFileHandler)
+	register("/v1/sandbox/{sandbox_id}/files/upload", "POST", "sandboxes.write", &sandboxUploadFileHandler)
+	register("/v1/sandbox/{sandbox_id}/files/download", "GET", "sandboxes.read", &sandboxDownloadFileHandler)
+	register("/v1/sandbox/{sandbox_id}/directories", "POST", "sandboxes.write", &sandboxCreateDirsHandler)
+	register("/v1/sandbox/{sandbox_id}/directories", "DELETE", "sandboxes.delete", &sandboxDeleteDirsHandler)
+	register("/v1/sandbox/{sandbox_id}/metrics", "GET", "sandboxes.read", &sandboxMetricsHandler)
+	register("/v1/sandbox/{sandbox_id}/renew-expiration", "POST", "sandboxes.write", &sandboxRenewExpirationHandler)
+	register("/v1/sandbox/instances/{sandbox_id}/fs/list", "GET", "sandboxes.view", &sandboxFSListHandler)
+	register("/v1/sandbox/instances/{sandbox_id}/fs/upload", "POST", "sandboxes.write", &sandboxFSUploadHandler)
+	register("/v1/sandbox/instances/{sandbox_id}/fs/download", "GET", "sandboxes.read", &sandboxFSDownloadHandler)
+	register("/v1/sandbox/instances/{sandbox_id}/fs/mkdir", "POST", "sandboxes.write", &sandboxFSMkdirHandler)
+	register("/v1/sandbox/instances/{sandbox_id}/fs/delete", "POST", "sandboxes.delete", &sandboxFSDeleteHandler)
+	register("/v1/sandbox/instances/{sandbox_id}/fs/move", "POST", "sandboxes.write", &sandboxFSMoveHandler)
+	register("/v1/sandbox/instances/{sandbox_id}/fs/permissions", "POST", "sandboxes.write", &sandboxFSPermissionsHandler)
+	register("/v1/sandbox/instances/{sandbox_id}/process/sessions", "POST", "sandboxes.write", &sandboxProcessSessionsHandler)
+	register("/v1/sandbox/instances/{sandbox_id}/process/sessions", "GET", "sandboxes.view", &sandboxProcessSessionsHandler)
+	register("/v1/sandbox/instances/{sandbox_id}/process/sessions/{exec_session_id}", "DELETE", "sandboxes.delete", &sandboxProcessSessionHandler)
+	register("/v1/sandbox/instances/{sandbox_id}/process/sessions/{exec_session_id}/exec", "POST", "sandboxes.write", &sandboxProcessExecHandler)
+	register("/v1/sandbox/instances/{sandbox_id}/process/sessions/{exec_session_id}/commands/{command_id}", "GET", "sandboxes.read", &sandboxProcessCommandHandler)
+	register("/v1/sandbox/instances/{sandbox_id}/process/sessions/{exec_session_id}/commands/{command_id}/logs", "GET", "sandboxes.read", &sandboxProcessLogsHandler)
+
+	return func(agentsServer *agents.Server, rawSandboxOwned func(http.HandlerFunc) http.Handler) {
+		sandboxShellHandler = http.HandlerFunc(agentsServer.HandleSandboxShell)
+		sandboxShellByIDHandler = http.HandlerFunc(agentsServer.HandleSandboxShellByIDOrName)
+		sandboxLogsHandler = rawSandboxOwned(agentsServer.HandleSandboxLogsHTTP)
+		sandboxLogHistoryHandler = rawSandboxOwned(agentsServer.HandleSandboxLogHistoryHTTP)
+		sandboxStatsHandler = rawSandboxOwned(agentsServer.HandleSandboxStatsHTTP)
+		sandboxEventsHandler = rawSandboxOwned(agentsServer.HandleSandboxEventsHTTP)
+		sandboxFilesHandler = rawSandboxOwned(agentsServer.HandleSandboxFilesHTTP)
+		sandboxFileSearchHandler = rawSandboxOwned(agentsServer.HandleSearchSandboxFilesHTTP)
+		sandboxSSHInfoHandler = rawSandboxOwned(agentsServer.HandleSandboxSSHInfoHTTP)
+		sandboxShellSessionsHandler = http.HandlerFunc(agentsServer.HandleListSandboxShellSessions)
+		sandboxKillShellSessionHandler = http.HandlerFunc(agentsServer.HandleKillSandboxShellSession)
+		sandboxRestoreHandler = rawSandboxOwned(agentsServer.HandleRestoreFromArchive)
+		sandboxRecoverHandler = rawSandboxOwned(agentsServer.HandleRecoverSandbox)
+		sandboxStartVerbHandler = rawSandboxOwned(agentsServer.HandleStartSandbox)
+		sandboxStopVerbHandler = rawSandboxOwned(agentsServer.HandleStopSandboxVerb)
+		sandboxArchiveVerbHandler = rawSandboxOwned(agentsServer.HandleArchiveSandbox)
+		sandboxDeleteVerbHandler = rawSandboxOwned(agentsServer.HandleDeleteSandboxVerb)
+		sandboxFSListHandler = rawSandboxOwned(agentsServer.HandleSandboxFSList)
+		sandboxFSUploadHandler = rawSandboxOwned(agentsServer.HandleSandboxFSUpload)
+		sandboxFSDownloadHandler = rawSandboxOwned(agentsServer.HandleSandboxFSDownload)
+		sandboxFSMkdirHandler = rawSandboxOwned(agentsServer.HandleSandboxFSMkdir)
+		sandboxFSDeleteHandler = rawSandboxOwned(agentsServer.HandleSandboxFSDelete)
+		sandboxFSMoveHandler = rawSandboxOwned(agentsServer.HandleSandboxFSMove)
+		sandboxFSPermissionsHandler = rawSandboxOwned(agentsServer.HandleSandboxFSPermissions)
+		sandboxProcessSessionsHandler = rawSandboxOwned(agentsServer.HandleProcessSessions)
+		sandboxProcessSessionHandler = rawSandboxOwned(agentsServer.HandleProcessSessionDelete)
+		sandboxProcessExecHandler = rawSandboxOwned(agentsServer.HandleProcessSessionExec)
+		sandboxProcessCommandHandler = rawSandboxOwned(agentsServer.HandleProcessCommandStatus)
+		sandboxProcessLogsHandler = rawSandboxOwned(agentsServer.HandleProcessCommandLogs)
+		browserStreamHandler = http.HandlerFunc(agentsServer.HandleBrowserStream)
+		browserStreamByIDHandler = http.HandlerFunc(agentsServer.HandleBrowserStreamByIDOrName)
+		sandboxCommandHandler = rawSandboxOwned(agentsServer.HandleSandboxCommand)
+		sandboxExecuteCodeHandler = rawSandboxOwned(agentsServer.HandleExecuteCode)
+		sandboxMetricsWatchHandler = rawSandboxOwned(agentsServer.HandleSandboxMetricsStream)
+		sandboxPingHandler = rawSandboxOwned(agentsServer.HandleSandboxPing)
+		sandboxCommandInterruptHandler = rawSandboxOwned(agentsServer.HandleSandboxCommandInterrupt)
+		sandboxCommandStatusHandler = rawSandboxOwned(agentsServer.HandleSandboxCommandStatus)
+		sandboxCommandLogsHandler = rawSandboxOwned(agentsServer.HandleSandboxCommandLogs)
+		sandboxCreateCodeCtxHandler = rawSandboxOwned(agentsServer.HandleCreateCodeContext)
+		sandboxListCodeCtxHandler = rawSandboxOwned(agentsServer.HandleListCodeContexts)
+		sandboxGetCodeCtxHandler = rawSandboxOwned(agentsServer.HandleGetCodeContext)
+		sandboxDeleteCodeCtxHandler = rawSandboxOwned(agentsServer.HandleDeleteCodeContext)
+		sandboxDeleteCodeCtxByLangHandler = rawSandboxOwned(agentsServer.HandleDeleteCodeContextsByLang)
+		sandboxInterruptCodeHandler = rawSandboxOwned(agentsServer.HandleInterruptCode)
+		sandboxFileInfoHandler = rawSandboxOwned(agentsServer.HandleFileInfo)
+		sandboxDeleteFilesHandler = rawSandboxOwned(agentsServer.HandleDeleteFiles)
+		sandboxFilePermissionsHandler = rawSandboxOwned(agentsServer.HandleFilePermissions)
+		sandboxMoveFilesHandler = rawSandboxOwned(agentsServer.HandleMoveFiles)
+		sandboxSearchFilesExecdHandler = rawSandboxOwned(agentsServer.HandleSearchFilesExecd)
+		sandboxBulkUploadHandler = rawSandboxOwned(agentsServer.HandleBulkUpload)
+		sandboxReplaceFileHandler = rawSandboxOwned(agentsServer.HandleReplaceFileContent)
+		sandboxUploadFileHandler = rawSandboxOwned(agentsServer.HandleUploadFile)
+		sandboxDownloadFileHandler = rawSandboxOwned(agentsServer.HandleDownloadFile)
+		sandboxCreateDirsHandler = rawSandboxOwned(agentsServer.HandleCreateDirectories)
+		sandboxDeleteDirsHandler = rawSandboxOwned(agentsServer.HandleDeleteDirectories)
+		sandboxMetricsHandler = rawSandboxOwned(agentsServer.HandleSandboxMetrics)
+		sandboxRenewExpirationHandler = rawSandboxOwned(agentsServer.HandleRenewExpiration)
+	}
 }

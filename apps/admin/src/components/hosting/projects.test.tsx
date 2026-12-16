@@ -1,0 +1,584 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import type { ComponentType, ReactNode } from 'react'
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
+import { HostingScope, useHostingInfo, type ProjectHint } from '@/components/layout/shell/hosting-scope'
+import { hostingCommands } from '@/components/layout/shell/hosting-targets'
+import { setActiveOrgId } from '@/lib/active-org'
+import { Route } from '@/routes/hosting/index'
+import type { Environment, Project } from '@/server/hosting-projects'
+import { PlaceResources } from './place-resources'
+import { EditProject } from './project-forms'
+import { emptyHosting, useDetailProject, usePublishDetail } from './project-navigation'
+import { ProductionPage } from './project-overview'
+
+const session = vi.hoisted(() => ({
+  org: 'org', user: 'person', base: 'https://gateway.example.test', navigate: vi.fn(), hint: undefined as ProjectHint | undefined,
+  leaving: false,
+}))
+vi.mock('@/lib/api-url', () => ({ getApiBaseUrl: () => session.base }))
+vi.mock('@/hooks/auth/use-auth', () => ({
+  useSession: () => ({ data: { user: { organizations: [{ id: session.org }], user: { id: session.user } } } }),
+}))
+vi.mock('@/components/hosting/hosting-overview', () => ({ HostingOverview: () => <h1>Instance overview</h1> }))
+vi.mock('@tanstack/react-router', async (load) => ({
+  ...await load<typeof import('@tanstack/react-router')>(),
+  useRouterState: ({ select }: { select: (state: unknown) => unknown }) => select({
+    isLoading: session.leaving,
+    resolvedLocation: { state: { hostingProject: session.hint } },
+    location: { state: { hostingProject: session.leaving ? undefined : session.hint } },
+  }),
+  useNavigate: () => session.navigate,
+  Link: ({ children, to, params, state, hash, ...rest }: {
+    to: string; children: ReactNode; params?: Record<string, string>; state?: unknown; hash?: string
+  }) => <a {...rest} href={to.replace(/\$(\w+)/g, (_, key) => params?.[key] ?? '') + (hash ? '#' + hash : '')}
+    data-state-hint={JSON.stringify(state)}>{children}</a>,
+}))
+
+const project: Project = { id: 'shop-id', name: 'Shop', revision: 1, slug: 'shop-2', production_id: 'prod-id' }
+const production: Environment = {
+  id: 'prod-id', slug: 'production', kind: 'production', project, truncated: false,
+  components: [
+    { id: 'web', name: 'Web', slug: 'web', sandbox_id: 'box', kind: 'app', placement: 'placed',
+      app: { serving_release: '14', url: 'https://shop.example.test', targets: 1, ready: 1, healthy: true } },
+    { id: 'old', name: 'Old', slug: 'old', sandbox_id: 'reused', kind: 'worker', placement: 'machine_replaced' },
+    { id: 'gone', name: 'Gone', slug: 'gone', kind: 'sandbox', placement: 'missing' },
+    { id: 'db', name: 'Orders', slug: 'orders', service_id: 'orders', kind: 'postgres', placement: 'placed', database_status: 'ready' },
+  ],
+  links: [{ component_id: 'web', service_id: 'outside', state: 'saved', outside_environment: true }],
+}
+const inventory = {
+  resources: [
+    { id: 'box', kind: 'app', name: 'Web', status: 'running' },
+    { id: 'jobs', kind: 'worker', name: 'Jobs', status: 'running' },
+    { id: 'skip', kind: 'app', name: 'Extra', status: 'running' },
+    { id: 'cache', kind: 'redis', name: 'Cache', status: 'ready' },
+  ],
+  suggestions: [{ repository: 'org/site', sandbox_ids: ['box', 'jobs', 'skip'] }],
+}
+const caps = { enabled: true, can_write: true, can_place: true, can_change_production: true, can_delete: true }
+const json = (value: unknown, status = 200) => Response.json(value, { status })
+const review = (fingerprint: string, automations: unknown[]) =>
+  json({ code: 'automation_confirmation_required', fingerprint, automations }, 409)
+const placed = (revision: number) => json({ component_id: 'item', revision, kind: 'app' })
+const path = '/v1/hosting/projects/shop-2/environments/production'
+const writes = '/v1/hosting/projects/shop-id/environments/prod-id/placements'
+
+function Shell() {
+  const info = useHostingInfo()
+  return (
+    <>
+      <output aria-label="Context">{info?.name} {info && hostingCommands(info).map((item) => item.name).join(', ')}</output>
+      {info?.switcher}
+    </>
+  )
+}
+
+function setup(node: ReactNode, options: {
+  capabilities?: () => Response; environment?: Environment; responses?: Array<Response | Promise<Response>>
+  release?: () => Response | Promise<Response>
+} = {}) {
+  const calls: { path: string; signal: AbortSignal }[] = []
+  const bodies: { path: string; method: string; body: unknown }[] = []
+  const respond = vi.fn(async (url: string, init: RequestInit) => {
+    const p = new URL(url, session.base).pathname
+    calls.push({ path: p, signal: init.signal! })
+    if (p === '/v1/hosting/capabilities') return options.capabilities?.() ?? json(caps)
+    if (p === '/v1/hosting/unplaced') return json(inventory)
+    if (p.endsWith('ListSandboxInstances')) return json({ instances: [
+      { id: 'box', labels: { framework: 'python', note: 'private' }, image: 'ubuntu:24.04' },
+    ] })
+    if (p === '/v1/sandbox/instances/box/app/releases/14') return options.release?.() ?? json({}, 404)
+    if (init.method !== 'GET') {
+      bodies.push({ path: p, method: init.method!, body: JSON.parse(String(init.body)) })
+      const response = options.responses?.shift()
+      if (!response) throw new Error('Unexpected write')
+      return response
+    }
+    if (p === '/v1/hosting/projects') return json({ projects: [project] })
+    if (p === path) return json(options.environment ?? production)
+    return json({}, 404)
+  })
+  vi.stubGlobal('fetch', respond)
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const tree = () => <QueryClientProvider client={client}><HostingScope><Shell />{node}</HostingScope></QueryClientProvider>
+  const view = render(tree())
+  return { client, calls, bodies, rerender: () => view.rerender(tree()) }
+}
+
+const Landing = Route.options.component as ComponentType & { preload?: () => Promise<unknown> }
+beforeAll(async () => { await Landing.preload?.() })
+const button = (name: string) => screen.getByRole('button', { name })
+const click = (name: string) => fireEvent.click(button(name))
+beforeEach(() => {
+  session.user = 'person'
+  session.org = 'org'
+  session.base = 'https://gateway.example.test'
+  setActiveOrgId(session.org)
+  session.hint = undefined
+  session.leaving = false
+  vi.spyOn(Route, 'useSearch').mockReturnValue({})
+  vi.spyOn(Route, 'useNavigate').mockReturnValue(session.navigate)
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+})
+afterEach(() => {
+  cleanup()
+  setActiveOrgId(null)
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+  session.navigate.mockReset()
+})
+
+it.each([() => json({}, 404), () => json({ enabled: false })])('leaves the instance Overview in place with projects off', async (capabilities) => {
+  const { calls } = setup(<Landing />, { capabilities })
+  await screen.findByText('Instance overview')
+  expect(calls.map((call) => call.path)).toEqual(['/api/access/me', '/v1/hosting/capabilities'])
+  expect(screen.queryByText('New project')).toBeNull()
+})
+
+it.each([() => json({}, 503), () => json({ enabled: 'yes', can_write: true })])('hides changes when access is unknown', async (capabilities) => {
+  const { calls } = setup(<Landing />, { capabilities })
+  await screen.findByText('Couldn’t check project access.')
+  expect(screen.queryByText('New project')).toBeNull()
+  expect(calls).toHaveLength(2)
+})
+
+it('includes the scoped projects and unplaced entry for a reader, with no write actions', async () => {
+  const { client, calls } = setup(<Landing />, { capabilities: () => json({ enabled: true }) })
+  expect((await screen.findByRole('link', { name: /Shop/ })).getAttribute('href')).toBe('/hosting/shop-2/production')
+  expect(screen.getByText('Not in a project')).toBeTruthy()
+  expect(screen.queryByText('New project')).toBeNull()
+  const keys = client.getQueryCache().getAll().map((q) => q.queryKey).filter(([prefix]) => String(prefix).startsWith('hosting-'))
+  expect(keys.length).toBeGreaterThanOrEqual(4)
+  expect(keys.every((key) => key.slice(1, 4).join('/') === [session.base, session.org, session.user].join('/'))).toBe(true)
+  expect(calls.filter((call) => call.path.endsWith('ListSandboxInstances'))).toHaveLength(1)
+  const marks = client.getQueryData<Map<string, object>>(['hosting-marks', session.base, session.org, session.user])
+  expect(marks?.get('box')).toEqual({ framework: 'python', ubuntu: true, spec: '' })
+})
+
+it('renders a single environment, shows partial and external links and never opens a replacement', async () => {
+  const { calls } = setup(<ProductionPage slug={project.slug} />, {
+    capabilities: () => json({ enabled: true }), environment: { ...production, truncated: true },
+  })
+  await screen.findByLabelText('Hosting map')
+  expect(screen.getByText(/Only part of Production/)).toBeTruthy()
+  expect(screen.getByText(/Old · Machine replaced/)).toBeTruthy()
+  expect(screen.getByText(/Gone · Machine missing/)).toBeTruthy()
+  expect(screen.getByRole('link', { name: 'outside' }).getAttribute('href')).toBe('/hosting/databases/outside')
+  expect(document.querySelector('a[href*="reused"]')).toBeNull()
+  expect(screen.queryByText('Add')).toBeNull()
+  expect(screen.queryByLabelText('Project settings')).toBeNull()
+  const chooser = screen.getByRole('button', { name: 'Switch project, Shop' })
+  fireEvent.keyDown(chooser, { key: 'Enter' })
+  const menu = within(await screen.findByRole('menu'))
+  expect((await menu.findByRole('menuitem', { name: 'Shop' })).getAttribute('aria-current')).toBe('page')
+  expect(menu.queryByText('New project')).toBeNull()
+  expect(calls.filter((call) => call.path.includes('/environments/'))).toHaveLength(1)
+  expect(calls.some((call) => call.path.endsWith('/app') || call.path.includes('ListSandbox'))).toBe(false)
+})
+
+it('opens the database app picker with the project context for an unused database', async () => {
+  const { calls, bodies } = setup(<ProductionPage slug={project.slug} />)
+  await screen.findByText('Postgres, unused')
+  const connect = await screen.findByRole('link', { name: 'Connect Orders' })
+  expect(connect.getAttribute('href')).toBe('/hosting/databases/orders#connect')
+  expect(JSON.parse(connect.getAttribute('data-state-hint')!)).toEqual({
+    hostingProject: { scope: JSON.stringify([session.base, session.org, session.user]), id: project.id, slug: project.slug },
+  })
+  expect(screen.getByRole('link', { name: /Orders Postgres/ }).getAttribute('href')).toBe('/hosting/databases/orders')
+  expect(calls.some(({ path }) => path.includes('app-services'))).toBe(false)
+  expect(bodies).toHaveLength(0)
+})
+
+it.each<{ reason: string; permissions?: Partial<typeof caps>; changes?: Partial<Environment>; caption: string }>([
+  { reason: 'a read-only member', permissions: { enabled: true }, caption: 'Postgres, unused' },
+  { reason: 'a member who cannot change production', permissions: { ...caps, can_change_production: false }, caption: 'Postgres, unused' },
+  { reason: 'an incomplete snapshot', changes: { truncated: true }, caption: 'Links not loaded' },
+  { reason: 'an existing link', caption: 'Postgres, used by Web',
+    changes: { links: [{ component_id: 'web', service_id: 'orders', state: 'both' }] } },
+  { reason: 'a database in error', caption: 'Postgres, Retrying',
+    changes: { components: production.components.map((item) => item.id === 'db' ? { ...item, database_status: 'error' } : item) } },
+])('hides Connect for $reason', async ({ changes, permissions = caps, caption }) => {
+  const environment = { ...production, ...changes }
+  setup(<ProductionPage slug={project.slug} />, { capabilities: () => json(permissions), environment })
+  await screen.findByText(caption)
+  expect(screen.queryByText('Connect')).toBeNull()
+  if (environment.truncated) {
+    expect(screen.getByText(/Only part of Production/)).toBeTruthy()
+    expect(screen.queryByText(/unused/)).toBeNull()
+  }
+})
+
+const github = { id: '14', state: 'live', kind: 'github', repo: 'https://github.com/acme/shop.git', ref: 'main' }
+
+it('shows the primary release source without probing every app or caching release commands', async () => {
+  const { client, calls } = setup(<ProductionPage slug={project.slug} />, {
+    release: () => json({ ...github, build: 'private command', start: 'private command' }),
+    environment: { ...production, components: [...production.components, {
+      id: 'second', name: 'Other', slug: 'other', sandbox_id: 'other', kind: 'app', placement: 'placed',
+      app: { serving_release: '20', url: 'https://other.example.test', targets: 1, ready: 1, healthy: true },
+    }] },
+  })
+  const source = await screen.findByText('acme/shop, main')
+  expect(source.closest('header')?.querySelector('svg[width="13"]')).toBeTruthy()
+  expect(screen.queryByText('/hosting/shop-2/production')).toBeNull()
+  expect(calls.filter((call) => /\/app\/releases\/[^/]+$/.test(call.path)).map((call) => call.path))
+    .toEqual(['/v1/sandbox/instances/box/app/releases/14'])
+  const cached = client.getQueryData(['hosting-caption', session.base, session.org, session.user, 'box', '14'])
+  expect(cached).toMatchObject({ source: { repo: 'acme/shop', ref: 'main' } })
+  expect(JSON.stringify(cached)).not.toContain('private command')
+})
+
+it.each([
+  { ...github, id: 'other' }, { ...github, state: 'failed' }, { ...github, kind: 'workspace' },
+  { ...github, ref: '' }, { ...github, ref: 'main?secret=test' }, { ...github, repo: 'https://private@github.com/acme/shop' }, null,
+])('falls back to the verified primary domain without a usable release source (%j)', async (release) => {
+  const first = production.components[0]
+  const { client } = setup(<ProductionPage slug={project.slug} />, {
+    release: () => release ? json(release) : json({}, 404),
+    environment: { ...production, components: [{ ...first, app: { ...first.app!, verified_domain: 'store.example.test' } }] },
+  })
+  const title = await screen.findByRole('heading', { name: 'Shop' })
+  await waitFor(() => expect(client.isFetching()).toBe(0))
+  expect(title.nextElementSibling?.textContent).toBe('store.example.test')
+})
+
+it('shows a worker’s serving repository before its first health check', async () => {
+  const { calls } = setup(<ProductionPage slug={project.slug} />, {
+    release: () => json({ ...github, worker: true }),
+    environment: { ...production, links: [], components: [{
+      ...production.components[0], kind: 'worker', app: { serving_release: '14', pending_release: '15', targets: 1, ready: 0 },
+    }] },
+  })
+  await screen.findByText('acme/shop, main')
+  expect(calls.some(({ path }) => path.endsWith('/releases/15'))).toBe(false)
+})
+
+it('cancels an old release read and ignores a late source after switching user', async () => {
+  let resolve!: (response: Response) => void
+  const pending = new Promise<Response>((done) => { resolve = done })
+  const { calls, rerender } = setup(<ProductionPage slug={project.slug} />, {
+    release: () => session.user === 'person' ? pending : json({}, 404),
+  })
+  const releases = () => calls.filter((call) => call.path.endsWith('/releases/14'))
+  await waitFor(() => expect(releases()).toHaveLength(1))
+  session.user = 'new'
+  rerender()
+  await waitFor(() => expect(releases()).toHaveLength(2))
+  expect(releases()[0].signal.aborted).toBe(true)
+  await act(async () => { resolve(json(github)) })
+  expect(screen.queryByText('acme/shop, main')).toBeNull()
+  expect(screen.getByRole('heading', { name: 'Shop' }).nextElementSibling?.textContent).toBe('shop.example.test')
+})
+
+it('omits a source line and release request when the project has no app', async () => {
+  const { calls } = setup(<ProductionPage slug={project.slug} />, {
+    environment: { ...production, components: [], links: [] },
+  })
+  const title = await screen.findByRole('heading', { name: 'Shop' })
+  expect(title.parentElement?.children).toHaveLength(1)
+  expect(calls.some((call) => call.path.includes('/releases/'))).toBe(false)
+})
+
+it('allows a writer to rename and create, without offering placement or deletion', async () => {
+  setup(<ProductionPage slug={project.slug} />, { capabilities: () => json({ enabled: true, can_write: true }) })
+  await screen.findByRole('heading', { name: 'Shop' })
+  expect(screen.queryByText('Add')).toBeNull()
+  fireEvent.keyDown(button('Project settings'), { key: 'Enter' })
+  const menu = within(await screen.findByRole('menu'))
+  expect(menu.getByText('Rename project')).toBeTruthy()
+  expect(menu.queryByText('Remove resource')).toBeNull()
+  expect(menu.queryByText('Delete project')).toBeNull()
+})
+
+it('creates once with an editable selection and resumes a partial result at the next revision', async () => {
+  const { bodies } = setup(<PlaceResources canPlace onClose={() => {}} />, {
+    responses: [json(project), placed(4), json({ error: 'a deployment or replica is using this machine' }, 409), placed(5)],
+  })
+  const extra = await screen.findByRole('checkbox', { name: /Extra/ })
+  expect((extra as HTMLInputElement).checked).toBe(true)
+  fireEvent.click(extra)
+  fireEvent.change(screen.getByLabelText('Project name'), { target: { value: 'Shop' } })
+  expect(screen.getByText(/only owners and admins/)).toBeTruthy()
+  click('Create project')
+  await screen.findByText(/machine is busy/)
+  expect(screen.getByText('/hosting/shop-2/production')).toBeTruthy()
+  expect(screen.getByText(/Added Web/)).toBeTruthy()
+  expect(screen.getByText(/Still waiting to add Jobs/)).toBeTruthy()
+  expect(bodies).toHaveLength(3)
+  click('Retry')
+  await waitFor(() => expect(session.navigate).toHaveBeenCalledWith({ to: '/hosting/$project/production', params: { project: 'shop-2' } }))
+  expect(bodies.map((entry) => entry.body)).toEqual([
+    { name: 'Shop' }, { sandbox_id: 'box', slug: 'web', name: 'Web', revision: 1 },
+    { sandbox_id: 'jobs', slug: 'jobs', name: 'Jobs', revision: 4 },
+    { sandbox_id: 'jobs', slug: 'jobs', name: 'Jobs', revision: 4 },
+  ])
+})
+
+it('opens the resource picker at Add and allows Escape without placing anything', async () => {
+  const { bodies } = setup(<ProductionPage slug={project.slug} />)
+  const add = await screen.findByRole('button', { name: 'Add' })
+  fireEvent.keyDown(add, { key: 'Enter' })
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Worker' }))
+  const picker = await screen.findByRole('dialog', { name: 'Worker' })
+  expect(picker.getAttribute('data-slot')).toBe('popover-content')
+  expect(picker.hasAttribute('data-ph-block')).toBe(true)
+  const select = await within(picker).findByRole('combobox')
+  expect((select as HTMLSelectElement).value).toBe('jobs')
+  fireEvent.keyDown(select, { key: 'Escape' })
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(bodies).toEqual([])
+})
+
+it('keeps the reviewed machine when a background refresh changes the available list', async () => {
+  const { client, bodies } = setup(<PlaceResources environment={production} kind="app" onClose={() => {}} />, {
+    responses: [placed(2)],
+  })
+  await screen.findByRole('combobox')
+  await act(async () => {
+    client.setQueryData(['hosting-unplaced', session.base, session.org, session.user], {
+      ...inventory, resources: inventory.resources.slice(1),
+    })
+  })
+  expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe('box')
+  click('Add to production')
+  await waitFor(() => expect(bodies[0].body).toMatchObject({ sandbox_id: 'box' }))
+})
+
+it('uses the revision shown when the form opened after a background refresh', async () => {
+  const { client, bodies } = setup(<ProductionPage slug={project.slug} />, {
+    responses: [json({ error: 'project changed, reload before editing' }, 409)],
+  })
+  await screen.findByRole('heading', { name: 'Shop' })
+  fireEvent.keyDown(button('Project settings'), { key: 'Enter' })
+  fireEvent.click(within(await screen.findByRole('menu')).getByText('Rename project'))
+  fireEvent.change(await screen.findByRole('textbox'), { target: { value: 'Updated' } })
+  await act(async () => {
+    client.setQueryData(['hosting-production', session.base, session.org, session.user, project.slug], {
+      ...production, project: { ...project, name: 'Changed', revision: 12 },
+    })
+  })
+  await screen.findByRole('heading', { name: 'Changed', hidden: true })
+  click('Rename project')
+  await screen.findByText(/changed elsewhere/)
+  expect(bodies[0].body).toEqual({ name: 'Updated', revision: 1 })
+})
+
+it('stops a partial creation when placement permission is lost during the first request', async () => {
+  let canPlace = true
+  let resolve!: (response: Response) => void
+  const later = new Promise<Response>((done) => { resolve = done })
+  const { client, bodies } = setup(<Landing />, {
+    responses: [json(project), later], capabilities: () => json({ ...caps, can_place: canPlace }),
+  })
+  fireEvent.click(await screen.findByRole('button', { name: 'New project' }))
+  await screen.findByRole('checkbox', { name: /Web/ })
+  fireEvent.change(screen.getByLabelText('Project name'), { target: { value: 'Shop' } })
+  click('Create project')
+  await waitFor(() => expect(bodies).toHaveLength(2))
+  canPlace = false
+  await act(async () => { await client.invalidateQueries({ queryKey: ['hosting-capabilities'] }) })
+  await waitFor(() => expect(screen.queryByText('org/site · 3 apps')).toBeNull())
+  await act(async () => { resolve(placed(2)) })
+  await screen.findByText(/Added Web/)
+  expect(screen.getByText(/Still waiting to add Jobs, Extra/)).toBeTruthy()
+  expect(screen.getByText(/Ask an owner or admin/)).toBeTruthy()
+  expect(screen.queryByText('Retry')).toBeNull()
+  expect(bodies).toHaveLength(2)
+})
+
+it('reconciles a lost placement response before deciding whether to retry', async () => {
+  const { bodies } = setup(<PlaceResources environment={production} kind="app" onClose={() => {}} />, {
+    responses: [json({}, 503)],
+  })
+  fireEvent.click(await screen.findByRole('button', { name: 'Add to production' }))
+  await screen.findByText(/Couldn’t confirm/)
+  click('Reload project')
+  await screen.findByText(/Added Web/)
+  click('Done')
+  expect(bodies).toHaveLength(1)
+})
+
+it('never replays a previous confirmation and blocks private job data from replay and the query cache', async () => {
+  const closed = vi.fn()
+  const cron = { id: '1', kind: 'cron', name: '<script>private</script>', command: '<img src=x>', schedule: '0 2 * * *', sandbox_id: 'box' }
+  const webhook = { id: '1', kind: 'webhook', name: 'Incoming', command: 'refresh', sandbox_id: 'peer' }
+  const { bodies, client } = setup(<PlaceResources environment={production} kind="app" onClose={closed} />, {
+    responses: [review('a'.repeat(64), [cron, webhook]), review('b'.repeat(64), []), placed(2)],
+  })
+  fireEvent.click(await screen.findByRole('button', { name: 'Add to production' }))
+  await screen.findByText(cron.command)
+  expect(screen.getByText(cron.name).closest('[data-ph-block]')).toBeTruthy()
+  expect(screen.getByText(webhook.command).closest('[data-ph-block]')).toBeTruthy()
+  expect(document.querySelector('img[src="x"],script')).toBeNull()
+  expect(JSON.stringify(client.getQueriesData({}))).not.toContain('private')
+  expect(bodies).toHaveLength(1)
+  click('Confirm and add')
+  await screen.findByText(/The list changed/)
+  expect(screen.getByText(/no remaining jobs/)).toBeTruthy()
+  expect(screen.queryByText(cron.command)).toBeNull()
+  expect(bodies).toHaveLength(2)
+  click('Confirm and add')
+  await waitFor(() => expect(closed).toHaveBeenCalledOnce())
+  const body = { revision: 1, name: 'Web', slug: 'web-2', sandbox_id: 'box' }
+  expect(bodies).toEqual([body, { ...body, automation_fingerprint: 'a'.repeat(64) },
+    { ...body, automation_fingerprint: 'b'.repeat(64) }].map((body) => ({ path: writes, method: 'POST', body })))
+})
+
+it('reviews linked apps on a database and discards the confirmation when cancelled', async () => {
+  const close = vi.fn()
+  const { bodies } = setup(<PlaceResources environment={production} kind="redis" onClose={close} />, {
+    responses: [review('a'.repeat(64), [{ kind: 'linked_app', name: 'Mailer', id: 'mailer' }])],
+  })
+  fireEvent.click(await screen.findByRole('button', { name: 'Add to production' }))
+  expect((await screen.findByText('Mailer')).closest('[data-ph-block]')).toBeTruthy()
+  click('Cancel')
+  expect(close).toHaveBeenCalledOnce()
+  expect(bodies).toEqual([{ path: writes, method: 'POST', body: { service_id: 'cache', revision: 1, name: 'Cache', slug: 'cache' } }])
+})
+
+it('reloads a changed revision and asks again before placing', async () => {
+  const { bodies } = setup(<PlaceResources environment={production} kind="redis" onClose={() => {}} />, {
+    environment: { ...production, project: { ...project, revision: 12 } },
+    responses: [json({ error: 'project changed, reload before editing' }, 409), placed(13)],
+  })
+  fireEvent.click(await screen.findByRole('button', { name: 'Add to production' }))
+  await screen.findByText(/changed elsewhere/)
+  click('Reload project')
+  await screen.findByRole('button', { name: 'Add to production' })
+  expect(bodies).toHaveLength(1)
+  click('Add to production')
+  await waitFor(() => expect(bodies[1].body).toMatchObject({ revision: 12 }))
+})
+
+it.each([
+  ['Disconnect Tailscale from this machine first.', /Disconnect Tailscale/],
+  ['A volume is also mounted by sandbox "other". Unmount it there first.', /Unmount it there first/],
+  ['a deployment or replica is using this machine', /Wait for the deployment/],
+  ['project or component limit reached', /Remove an unused project or resource/],
+  ['name or resource already in use', /Choose another name/],
+  ['Reduce the number or size of scheduled jobs, webhooks or linked apps before placing this resource in production.', /Reduce the number/],
+] as const)('keeps the action open with a next step for %s', async (error, message) => {
+  const { bodies } = setup(<PlaceResources environment={production} kind="worker" onClose={() => {}} />, {
+    responses: [json({ error }, 409)],
+  })
+  fireEvent.click(await screen.findByRole('button', { name: 'Add to production' }))
+  expect((await screen.findByRole('alert')).textContent).toMatch(message)
+  expect(button('Retry')).toBeTruthy()
+  expect(bodies).toHaveLength(1)
+})
+
+it('links volume conflicts to the affected machine and keeps the shell note with the access change', async () => {
+  const error = "Production apps can't use volumes yet. Unmount the volume first."
+  setup(<PlaceResources environment={production} kind="worker" onClose={() => {}} />, {
+    responses: [json({ error }, 409)],
+  })
+  const note = await screen.findByText(/only owners and admins/)
+  expect(note.textContent).toMatch(/prior shell access.*way back in.*recreating the machine.*clean start/)
+  click('Add to production')
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).toContain(error)
+  const settings = within(alert).getByRole('link', { name: /Machine storage/ })
+  expect(settings.getAttribute('href')).toBe('/deployments/sandboxes/jobs/settings#storage')
+  expect(settings.getAttribute('target')).toBe('_blank')
+})
+
+const linkedDatabase = { kind: 'production_database', name: '<b>Orders</b>', id: 'db-id' }
+it.each(['Remove resource', 'Delete project'] as const)('reviews production databases again on %s', async (action) => {
+  const remove = action === 'Remove resource'
+  const close = vi.fn()
+  const { bodies, client } = setup(<EditProject environment={production} action={action} onClose={close} />, {
+    responses: [
+      review('a'.repeat(64), [linkedDatabase]), review('b'.repeat(64), [{ ...linkedDatabase, name: 'Sessions' }]),
+      review('c'.repeat(64), []), remove ? json({ ...project, revision: 2 }) : new Response(null, { status: 204 }),
+    ],
+  })
+  if (!remove) {
+    expect((button(action) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: project.name } })
+  }
+  click(action)
+  await screen.findByText(/members can open a shell.*can still reach/)
+  expect(screen.getByText(linkedDatabase.name).closest('[data-ph-block]')).toBeTruthy()
+  expect(document.querySelector('dialog b, [role="dialog"] b')).toBeNull()
+  expect(JSON.stringify(client.getQueryCache().getAll())).not.toContain(linkedDatabase.name)
+  const confirm = remove ? 'Confirm and remove' : 'Confirm and delete'
+  fireEvent.submit(button(confirm).closest('form')!)
+  expect(bodies).toHaveLength(1)
+  click(confirm)
+  await screen.findByText(/The list changed/)
+  expect(screen.getByText('Sessions')).toBeTruthy()
+  expect(screen.queryByText(linkedDatabase.name)).toBeNull()
+  click(confirm)
+  await screen.findByText(/no remaining production databases/)
+  expect(bodies).toHaveLength(3)
+  click(confirm)
+  await waitFor(() => expect(close).toHaveBeenCalledOnce())
+  const path = remove ? writes + '/web' : '/v1/hosting/projects/shop-id'
+  expect(bodies).toEqual([undefined, 'a', 'b', 'c'].map((letter) => ({
+    method: 'DELETE', path, body: { revision: 1, ...(letter && { automation_fingerprint: letter.repeat(64) }) },
+  })))
+})
+
+it('discards the confirmation when the resource changes', async () => {
+  const close = vi.fn()
+  const { bodies } = setup(<EditProject environment={production} action="Remove resource" onClose={close} />, {
+    responses: [review('f'.repeat(64), [linkedDatabase]), json({ ...project, revision: 2 })],
+  })
+  click('Remove resource')
+  await screen.findByText(linkedDatabase.name)
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'old' } })
+  expect(screen.queryByText(linkedDatabase.name)).toBeNull()
+  click('Remove resource')
+  await waitFor(() => expect(close).toHaveBeenCalledOnce())
+  expect(bodies[1]).toEqual({ method: 'DELETE', path: writes + '/old', body: { revision: 1 } })
+})
+
+it.each(['org', 'base', 'user'] as const)('aborts an in-flight batch and ignores a late result after changing %s', async (field) => {
+  let resolve!: (response: Response) => void
+  const later = new Promise<Response>((done) => { resolve = done })
+  const { calls, rerender, bodies } = setup(<PlaceResources canPlace onClose={() => {}} />, {
+    responses: [json(project), later],
+  })
+  await screen.findByRole('checkbox', { name: /Web/ })
+  fireEvent.change(screen.getByLabelText('Project name'), { target: { value: 'Private' } })
+  click('Create project')
+  await waitFor(() => expect(bodies).toHaveLength(2))
+  const pending = calls.find((call) => call.path === writes)!
+  session[field] = field === 'base' ? 'https://next.example.test' : 'next'
+  rerender()
+  if (field === 'org') act(() => setActiveOrgId(session.org))
+  expect(pending.signal.aborted).toBe(true)
+  await act(async () => { resolve(placed(2)) })
+  expect(bodies).toHaveLength(2)
+  expect(session.navigate).not.toHaveBeenCalled()
+  expect(screen.queryByDisplayValue('Private')).toBeNull()
+})
+
+function Detail({ id }: { id: string }) {
+  const project = useDetailProject('app', id)
+  usePublishDetail({ ...emptyHosting, name: 'Instance', deployments: [{ id: 'other', name: 'Unrelated' }] }, project, id)
+  return null
+}
+
+it('keeps the displayed resource scoped while the next lazy route loads', async () => {
+  session.hint = { scope: JSON.stringify([session.base, session.org, session.user]), slug: project.slug, id: project.id }
+  const { rerender } = setup(<Detail id="box" />)
+  const context = screen.getByLabelText('Context')
+  await waitFor(() => expect(context.textContent).toContain('Shop'))
+  session.leaving = true
+  rerender()
+  expect(context.textContent).toContain('Shop')
+  expect(context.textContent).not.toContain('Unrelated')
+})
+
+it.each(['direct', 'matches', 'wrong-resource', 'other-user'])('resolves the project from a verified hint only (%s)', async (mode) => {
+  const scope = JSON.stringify([session.base, session.org, mode === 'other-user' ? 'other' : session.user])
+  if (mode !== 'direct') session.hint = { scope, slug: project.slug, id: project.id }
+  const { calls } = setup(<Detail id={mode === 'wrong-resource' ? 'other' : 'box'} />)
+  const context = screen.getByLabelText('Context')
+  await waitFor(() => expect(context.textContent).toContain(mode === 'matches' ? 'Shop' : 'Instance'))
+  expect(context.textContent?.includes('Unrelated')).toBe(mode !== 'matches')
+  expect(calls.filter((entry) => entry.path.includes('/environments/'))).toHaveLength(['matches', 'wrong-resource'].includes(mode) ? 1 : 0)
+})

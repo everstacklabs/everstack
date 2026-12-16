@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/url"
 
+	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	"github.com/jmoiron/sqlx"
 )
 
@@ -31,10 +32,13 @@ func Kind(name string) string {
 // Bind checks every reference, including unchanged ones on rollback, source
 // changes and scale changes. A row lock serializes with concurrent retirement.
 // The foreign keys also assert the tenant, environment version and kind.
-func (m *Manager) Bind(ctx context.Context, tx *sqlx.Tx, ref Reference, create bool) error {
+func (m *Manager) Bind(ctx context.Context, tx *sqlx.Tx, ref Reference, create bool, policy *projects.Store) error {
 	tenant, label, version, kind, id := ref.Tenant, ref.Label, ref.Version, ref.Kind, ref.ID
 	if !m.Can(ctx, tenant, Use) {
 		return ErrForbidden
+	}
+	if err := policy.CheckDatabaseTx(ctx, tx, tenant, id); err != nil {
+		return err
 	}
 	var ready bool
 	err := tx.GetContext(ctx, &ready, `SELECT true FROM sandbox_app_services WHERE tenant_id=$1 AND id=$2 AND kind=$3

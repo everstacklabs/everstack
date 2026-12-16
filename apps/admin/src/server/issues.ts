@@ -1,6 +1,5 @@
-import { createServerTransport } from '@/server'
+import { instanceTransport } from './instance-transport'
 import { createClientFor, create } from '@everstack/client'
-import { getApiBaseUrl } from '@/lib/api-url'
 import { IssuesService } from '@everstack/proto/everstack/issues/v1/issues_service_pb'
 import type {
   ListIssuesResponse,
@@ -39,10 +38,6 @@ import {
   ExplainIssueRequestSchema,
 } from '@everstack/proto/everstack/issues/v1/issues_pb'
 
-const env = ((typeof import.meta !== 'undefined'
-  ? (import.meta as unknown as { env?: Record<string, string | undefined> }).env
-  : undefined) ?? {}) as Record<string, string | undefined>
-
 function timestampFromDate(date: Date) {
   const ms = date.getTime()
   return {
@@ -51,14 +46,7 @@ function timestampFromDate(date: Date) {
   }
 }
 
-const baseUrl = getApiBaseUrl()
-const connectBase = (env.VITE_CONNECT_BASE_PATH as string | undefined) ?? ''
-
-const transport = createServerTransport(undefined, {
-  baseUrl: `${baseUrl}${connectBase}`,
-  interceptors: [],
-})
-const issuesClient = createClientFor(IssuesService)(transport)
+const issuesClient = createClientFor(IssuesService)(instanceTransport())
 
 export interface ListIssuesParams {
   from?: Date
@@ -81,7 +69,7 @@ export interface ListIssuesParams {
   labels?: string[]
 }
 
-export async function listIssues(params: ListIssuesParams = {}): Promise<ListIssuesResponse> {
+export async function listIssues(params: ListIssuesParams = {}, signal?: AbortSignal): Promise<ListIssuesResponse> {
   const req = create(ListIssuesRequestSchema, {
     from: params.from ? timestampFromDate(params.from) : undefined,
     to: params.to ? timestampFromDate(params.to) : undefined,
@@ -99,7 +87,7 @@ export async function listIssues(params: ListIssuesParams = {}): Promise<ListIss
     sdkOnly: params.sdkOnly ?? false,
     labels: params.labels ?? [],
   })
-  return issuesClient.listIssues(req)
+  return createClientFor(IssuesService)(instanceTransport()).listIssues(req, { signal })
 }
 
 /** Leave `interval` empty to let the server pick the trend bucket for the window. */

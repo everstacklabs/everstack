@@ -40,6 +40,11 @@ func (g *Gateway) appLabel(r *http.Request) string {
 }
 
 func (g *Gateway) serveApp(w http.ResponseWriter, r *http.Request, label string) {
+	h := g.proxy
+	var started time.Time
+	if h.appTraffic != nil {
+		started = time.Now()
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	mapping, err := g.config.AppLookup(ctx, label)
 	cancel()
@@ -47,7 +52,24 @@ func (g *Gateway) serveApp(w http.ResponseWriter, r *http.Request, label string)
 		http.NotFound(w, r)
 		return
 	}
-	h := g.proxy
+	var record func(int)
+	if err == nil && mapping != nil && mapping.Subdomain == label && mapping.HostingPlacementID != "" && h.appTraffic != nil {
+		sw := &statusWriter{ResponseWriter: w}
+		w = sw
+		record = func(status int) {
+			// A disconnected visitor can cause the reverse proxy to report a 502.
+			if r.Context().Err() != nil {
+				status = 499
+			}
+			h.appTraffic(mapping.TenantID, mapping.HostingPlacementID, started, time.Since(started), status)
+			record = nil
+		}
+		defer func() {
+			if record != nil {
+				record(sw.status)
+			}
+		}()
+	}
 	if err != nil || mapping == nil || mapping.Subdomain != label || mapping.TenantID == "" || mapping.SandboxID == "" || h.portDialer == nil {
 		http.Error(w, "Application unavailable", http.StatusServiceUnavailable)
 		return
@@ -80,6 +102,10 @@ func (g *Gateway) serveApp(w http.ResponseWriter, r *http.Request, label string)
 			}
 		},
 		ModifyResponse: func(resp *http.Response) error {
+			// Measure an upgrade at the handshake, not at socket close.
+			if resp.StatusCode == http.StatusSwitchingProtocols && record != nil {
+				record(resp.StatusCode)
+			}
 			// Never allow an app to set a cookie for a sibling sandbox.
 			cookies := resp.Header.Values("Set-Cookie")
 			resp.Header.Del("Set-Cookie")
@@ -91,7 +117,11 @@ func (g *Gateway) serveApp(w http.ResponseWriter, r *http.Request, label string)
 			}
 			return nil
 		},
-		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
+		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+			var timeout net.Error
+			if record != nil && errors.As(err, &timeout) && timeout.Timeout() {
+				record(http.StatusGatewayTimeout)
+			}
 			http.Error(w, "Application unavailable", http.StatusBadGateway)
 		},
 	}

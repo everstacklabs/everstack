@@ -36,6 +36,7 @@ type ProxyHandler struct {
 	transport        *TransportPool
 	previewTransport *http.Transport
 	portDialer       sandbox.PortDialer
+	guardUpgrade     func(http.ResponseWriter, *http.Request, *sandbox.PortMapping, http.Handler)
 	// requirePreviewToken makes signed preview tokens mandatory for subdomain
 	// access. Path/direct local routing remains available through ServeByID.
 	requirePreviewToken bool
@@ -47,6 +48,7 @@ type ProxyHandler struct {
 	tenantActiveFn atomic.Pointer[func(ctx context.Context, tenantID string) bool]
 	// traffic, when set, counts every request proxied to a sandbox port.
 	traffic      TrafficRecorder
+	appTraffic   func(tenant, placement string, started time.Time, elapsed time.Duration, status int)
 	recordAccess bool
 }
 
@@ -59,6 +61,11 @@ type TrafficRecorder interface {
 // gateway serves traffic.
 func (h *ProxyHandler) SetTrafficRecorder(rec TrafficRecorder) {
 	h.traffic = rec
+}
+
+// SetAppTrafficRecorder installs the production app observer before serving.
+func (h *ProxyHandler) SetAppTrafficRecorder(record func(tenant, placement string, started time.Time, elapsed time.Duration, status int)) {
+	h.appTraffic = record
 }
 
 // EnableAccessLog sends per-request metadata through the operational log exporter.
@@ -78,6 +85,11 @@ func NewProxyHandler(lookup PortMappingLookup, transport *TransportPool) *ProxyH
 // SetPortDialer enables a backend's optional tunnel for signed subdomains.
 func (h *ProxyHandler) SetPortDialer(dialer sandbox.PortDialer) {
 	h.portDialer = dialer
+}
+
+// SetUpgradeGuard covers subdomain, path, header and fallback previews.
+func (h *ProxyHandler) SetUpgradeGuard(guard func(http.ResponseWriter, *http.Request, *sandbox.PortMapping, http.Handler)) {
+	h.guardUpgrade = guard
 }
 
 // SetPreviewSigner configures the HMAC signer used to validate signed preview
@@ -307,15 +319,24 @@ func (h *ProxyHandler) ServeByID(w http.ResponseWriter, r *http.Request, sandbox
 	defer cancel()
 
 	mapping, err := h.lookup.LookupPortMappingByID(ctx, sandboxID, port)
+	if productionLookupFailed(w, err) {
+		return
+	}
 	if err != nil {
 		logger.WithFields("sandbox_id", sandboxID, "port", port, "error", err.Error()).
 			Debug("gateway: port mapping not found")
 		http.Error(w, `{"error":"port mapping not found"}`, http.StatusNotFound)
 		return
 	}
-	if rewritePath != "" && h.signer != nil && !isLocalPreviewHost(r.Host) && !h.routeCookieMatchesMapping(r, mapping) {
-		http.Error(w, `{"error":"path preview route requires signed route cookie"}`, http.StatusForbidden)
-		return
+	if rewritePath != "" && h.signer != nil && !isLocalPreviewHost(r.Host) {
+		ok, err := h.routeCookieMatchesMapping(r, mapping)
+		if productionLookupFailed(w, err) {
+			return
+		}
+		if !ok {
+			http.Error(w, `{"error":"path preview route requires signed route cookie"}`, http.StatusForbidden)
+			return
+		}
 	}
 
 	// Rewrite path for path-based routing — strip the /_sandbox/{id}/port/{port} prefix.
@@ -424,6 +445,10 @@ func (h *ProxyHandler) proxyToBackend(w http.ResponseWriter, r *http.Request, ma
 		})
 	}
 
+	if h.guardUpgrade != nil && r.Header.Get("Upgrade") != "" {
+		h.guardUpgrade(w, r, mapping, proxy)
+		return
+	}
 	proxy.ServeHTTP(w, r)
 }
 
@@ -435,8 +460,11 @@ func (h *ProxyHandler) ServeCookieFallback(w http.ResponseWriter, r *http.Reques
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
-	mapping, ok := h.lookupRouteCookieMapping(ctx, r)
-	if !ok {
+	mapping, err := h.lookupRouteCookieMapping(ctx, r)
+	if productionLookupFailed(w, err) {
+		return true
+	}
+	if mapping == nil {
 		return false
 	}
 
@@ -476,10 +504,13 @@ func (h *ProxyHandler) ServeRefererFallback(w http.ResponseWriter, r *http.Reque
 
 	mapping, err := h.lookup.LookupPortMappingByID(ctx, result.SandboxID, port)
 	if err != nil {
-		return false
+		return productionLookupFailed(w, err)
 	}
-	if h.signer != nil && !h.routeCookieMatchesMapping(r, mapping) {
-		return false
+	if h.signer != nil {
+		ok, err := h.routeCookieMatchesMapping(r, mapping)
+		if !ok {
+			return productionLookupFailed(w, err)
+		}
 	}
 
 	h.proxyToBackend(w, r, mapping, h.transport.Transport())
@@ -513,47 +544,52 @@ func (h *ProxyHandler) setRouteCookie(w http.ResponseWriter, r *http.Request, ma
 	})
 }
 
-func (h *ProxyHandler) lookupRouteCookieMapping(ctx context.Context, r *http.Request) (*sandbox.PortMapping, bool) {
+// Denied previews retain the existing missing-mapping response. A failed
+// authorization check must stop fallbacks instead of trying another route.
+func productionLookupFailed(w http.ResponseWriter, err error) bool {
+	if !errors.Is(err, sandbox.ErrProductionUnavailable) {
+		return false
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	http.Error(w, `{"error":"production access check unavailable"}`, http.StatusServiceUnavailable)
+	return true
+}
+
+func (h *ProxyHandler) lookupRouteCookieMapping(ctx context.Context, r *http.Request) (*sandbox.PortMapping, error) {
 	cookie, err := r.Cookie(routeCookieName)
 	if err != nil || cookie.Value == "" {
-		return nil, false
+		return nil, nil
 	}
-
 	if h.signer != nil {
 		claims, err := h.signer.Verify(cookie.Value)
 		if err != nil {
-			return nil, false
+			return nil, nil
 		}
 		mapping, err := h.lookup.LookupPortMappingByID(ctx, claims.SandboxID, claims.Port)
 		if err != nil {
-			return nil, false
+			return nil, err
 		}
 		if err := validatePreviewClaimsAgainstMapping(claims, claims.Subdomain, mapping); err != nil {
-			return nil, false
+			return nil, nil
 		}
-		return mapping, true
+		return mapping, nil
 	}
-
 	parts := strings.SplitN(cookie.Value, ":", 2)
 	if len(parts) != 2 {
-		return nil, false
+		return nil, nil
 	}
 	port, err := strconv.Atoi(parts[1])
 	if err != nil {
-		return nil, false
+		return nil, nil
 	}
-	mapping, err := h.lookup.LookupPortMappingByID(ctx, parts[0], port)
-	if err != nil {
-		return nil, false
-	}
-	return mapping, true
+	return h.lookup.LookupPortMappingByID(ctx, parts[0], port)
 }
 
-func (h *ProxyHandler) routeCookieMatchesMapping(r *http.Request, mapping *sandbox.PortMapping) bool {
+func (h *ProxyHandler) routeCookieMatchesMapping(r *http.Request, mapping *sandbox.PortMapping) (bool, error) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	cookieMapping, ok := h.lookupRouteCookieMapping(ctx, r)
-	return ok && cookieMapping.SandboxID == mapping.SandboxID && cookieMapping.Port == mapping.Port
+	candidate, err := h.lookupRouteCookieMapping(ctx, r)
+	return candidate != nil && candidate.SandboxID == mapping.SandboxID && candidate.Port == mapping.Port, err
 }
 
 func isLocalPreviewHost(hostport string) bool {

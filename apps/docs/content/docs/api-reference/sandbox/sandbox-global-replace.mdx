@@ -5,7 +5,7 @@ description: Find-and-replace across all files under a path inside a sandbox.
 
 # Global Replace
 
-Replace a pattern across all files under a path. Supports `dry_run` mode to preview changes.
+Replace a pattern across all files under a path. Use `dry_run` to preview changes. The request times out after 60 seconds.
 
 `POST /v1/sandbox/{sandboxId}/files/global-replace`
 
@@ -44,6 +44,18 @@ Replace a pattern across all files under a path. Supports `dry_run` mode to prev
 
 Set `"dry_run": true` to see which lines would be affected without modifying any files. Returns the matching lines in `output`.
 
-## Implementation
+## Replacement syntax
 
-Uses `perl -pi -e 's/pattern/replacement/g'` via `find | xargs`. Supports regex with capture groups. 60 second timeout.
+The replacement is text with a small set of substitutions. Full Perl `s///`
+expressions and code are unsupported.
+
+| Syntax | Result |
+| --- | --- |
+| `$N` or `${N}` | Capture group number N |
+| `\N` | Capture group 1 through 9 |
+| `$&` | The entire match |
+| `\n`, `\r`, `\t` | Newline, carriage return, tab |
+
+An unmatched group expands to empty text. Escape backslashes in the JSON
+request. For example, `"replacement": "$2\\t$1"` swaps two captures and
+separates them with a tab.

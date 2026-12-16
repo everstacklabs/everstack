@@ -228,6 +228,11 @@ func validDisplay(w, h int) bool {
 
 func (s *Server) ComputerUse(ctx context.Context, req *connect.Request[pb.ComputerUseRequest]) (*connect.Response[pb.ComputerUseResponse], error) {
 	m := req.Msg
+	if s.productionRequest(ctx) {
+		if err := s.checkSandboxOwnership(ctx, m); err != nil {
+			return nil, err
+		}
+	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	target, err := s.desktopTarget(ctx, m.SandboxId)
