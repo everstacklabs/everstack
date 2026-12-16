@@ -13,8 +13,8 @@ import (
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
 	agenttools "github.com/everstacklabs/everstack/internal/agents/runtime/tools"
 	"github.com/everstacklabs/everstack/internal/cqrs"
+	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
-	"github.com/everstacklabs/everstack/internal/lib/pgscratch"
 	"github.com/everstacklabs/everstack/internal/query"
 	agentsquery "github.com/everstacklabs/everstack/internal/query/handlers/agents"
 	"github.com/everstacklabs/everstack/internal/sandbox"
@@ -98,7 +98,17 @@ func TestProductionAgentLinkAndTurn(t *testing.T) {
 	ctx := cqrs.WithSystem(machineCallers[0].context(t.Context(), tenant), &cqrs.System{CommandBus: commands, QueryBus: linkedAgentBus{agent}})
 	err = s.runTurnStreamInternal(ctx, connect.NewRequest(&pb.RunTurnStreamRequest{SessionId: "turn"}), nil)
 	require.ErrorIs(t, err, sandbox.ErrAgentProduction)
-	pgscratch.MustExec(t, s.db, `ALTER TABLE hosting_placements RENAME TO unavailable_placements`)
+	// A missing backend during an authorized edit must not cause the
+	// production workspace to be marked terminated or replaced.
+	s.SetTrooperManager(waker)
+	name := "updated"
+	_, err = s.UpdateAgent(ctx, connect.NewRequest(&pb.UpdateAgentRequest{Id: agent.ID, Name: &name}))
+	require.NoError(t, err)
+	var state string
+	require.NoError(t, s.db.Get(&state, `SELECT lifecycle_state FROM sandbox_instances WHERE id='peer'`))
+	require.Equal(t, "running", state)
+	_, err = s.db.Exec(`ALTER TABLE hosting_placements RENAME TO unavailable_placements`)
+	require.NoError(t, err)
 	_, err = mgr.GetLinked(ctx, "sid-peer", "cold", tenant)
 	require.ErrorIs(t, err, sandbox.ErrProductionUnavailable)
 }
@@ -114,15 +124,23 @@ func TestProductionPlacementDuringAgentSession(t *testing.T) {
 	require.True(t, ok)
 	mgr.SeedLiveInstancesForTest(map[string]*sandbox.Instance{"peer": inst})
 	ctx := machineCallers[0].context(t.Context(), tenant)
-	pgscratch.MustExec(t, store.DB, `UPDATE sandbox_apps SET published=false`)
-	_, err := mgr.GetLinked(ctx, "sid-peer", "turn", tenant)
+	page, err := store.List(ctx, tenant, "")
+	require.NoError(t, err)
+	require.Len(t, page.Projects, 1)
+	project := page.Projects[0]
+	var component string
+	require.NoError(t, store.DB.Get(&component, `SELECT id FROM hosting_components WHERE tenant_id=$1 AND project_id=$2`, tenant, project.ID))
+	project, err = store.Remove(ctx, tenant, project.ID, project.ProductionID, component, project.Revision)
+	require.NoError(t, err)
+	_, err = mgr.GetLinked(ctx, "sid-peer", "turn", tenant)
 	require.NoError(t, err)
 	session := &agenttools.SandboxSessionContext{Manager: mgr, TenantID: tenant, SessionID: "turn", LinkedSessionID: "sid-peer"}
 	handlers := agenttools.NewSandboxHandlers(session)
 	_, err = session.ExecWithRecovery(ctx, sandbox.ExecRequest{Command: []string{"before"}})
 	require.NoError(t, err)
 	require.Equal(t, []string{"before"}, backend.request.Command)
-	pgscratch.MustExec(t, store.DB, `UPDATE sandbox_apps SET published=true`)
+	_, err = store.Place(ctx, tenant, project.ID, project.ProductionID, projects.Placement{Revision: project.Revision, Name: "Web", Slug: "web", SandboxID: "main"})
+	require.NoError(t, err)
 	for _, h := range handlers {
 		_, err = h.Execute(ctx, map[string]any{"command": "after"})
 		require.ErrorIs(t, err, sandbox.ErrAgentProduction, h.Name())

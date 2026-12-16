@@ -578,7 +578,12 @@ func (m *SandboxManager) warmKeepAliveSandboxes() {
 			recreateCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer cancel()
 
-			inst, err := m.GetOrRecreate(recreateCtx, r.SessionID, r.TenantID, r.Config)
+			jobCtx, err := m.storedJob(recreateCtx, r.TenantID, r.ID, r.SessionID)
+			if err != nil {
+				logger.WithFields("sandbox_id", r.ID, "error", err.Error()).Warn("sandbox_manager: warm-on-boot skipped")
+				return
+			}
+			inst, err := m.GetOrRecreate(jobCtx, r.SessionID, r.TenantID, r.Config)
 			if err != nil {
 				logger.WithFields("sandbox_id", r.ID, "session_id", r.SessionID, "error", err.Error()).
 					Warn("sandbox_manager: warm-on-boot failed to recreate sandbox")
@@ -1340,6 +1345,13 @@ func (m *SandboxManager) cleanupDeferredLegacyShadows() {
 		seen[sandboxID] = struct{}{}
 
 		destroyCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		if m.ProductionEnabled() {
+			inst, _ := m.GetBySandboxID(sandboxID)
+			if err := m.checkAgentInstance(WithAgentSandbox(destroyCtx), inst); err != nil {
+				cancel()
+				continue
+			}
+		}
 		err := m.BackendDestroy(destroyCtx, sandboxID)
 		cancel()
 		if err != nil {

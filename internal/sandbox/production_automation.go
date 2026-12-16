@@ -9,8 +9,8 @@ var errJobMoved = errors.New("job skipped: the session now points to a different
 
 type storedJobKey struct{}
 
-// Only the scheduler and the authenticated webhook handler supply this
-// binding, from the saved row. Manual execution still checks the caller.
+// The scheduler, authenticated webhook handler and boot-time warmup bind
+// to the saved machine ID. Manual execution still checks the caller.
 func (m *SandboxManager) storedJob(ctx context.Context, tenant, id, session string) (context.Context, error) {
 	if !m.ProductionEnabled() {
 		return ctx, nil

@@ -1480,7 +1480,8 @@ freshProvision:
 	s.db.ExecContext(context.Background(), `
 		UPDATE sandbox_instances SET lifecycle_state = 'terminated', status = 'terminated', updated_at = NOW()
 		WHERE agent_id = $1 AND tenant_id = $2 AND lifecycle_state NOT IN ('terminated')
-	`, agentID, tenantID)
+		  AND (NOT $3 OR (id IN ($4,$5) AND COALESCE(NULLIF(instance_id,''),tenant_id)=$2))
+	`, agentID, tenantID, s.productionProjects() != nil, legacySandboxID, rm.SandboxID.String)
 	// Brief wait for the backend to fully release resources
 	time.Sleep(2 * time.Second)
 

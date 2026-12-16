@@ -1167,12 +1167,24 @@ func (s *Server) UpdateAgent(ctx context.Context, req *connect.Request[agentspb.
 		cmd.Icon = normalizedOptionalString(req.Msg.Icon)
 	}
 
+	// An authorized metadata edit (including unlinking) can still be
+	// saved. Do not let a failed backend probe clear a protected workspace
+	// and schedule a replacement as a side effect.
+	canProvision := s.trooperMgr != nil && s.sandboxMgr != nil && rm != nil
+	if canProvision {
+		if err := s.checkAgentWorkspace(ctx, tenantID, "", rm); err != nil {
+			if !errors.Is(err, sandbox.ErrAgentProduction) && !errors.Is(err, sandbox.ErrSessionOwnedElsewhere) {
+				return nil, err
+			}
+			canProvision = false
+		}
+	}
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
 		return nil, agentSaveError(err, req.Msg.GetName())
 	}
 
 	// Persistent agent reprovision check
-	if s.trooperMgr != nil && s.sandboxMgr != nil && rm != nil {
+	if canProvision {
 		isPersistent := strings.ToLower(rm.LifecycleMode) == "persistent"
 		// Check if lifecycle_mode is being changed to persistent in this update
 		if cmd.LifecycleMode != nil && strings.ToLower(*cmd.LifecycleMode) == "persistent" {
