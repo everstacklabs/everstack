@@ -5405,6 +5405,19 @@ func (m *SandboxManager) LookupPortMappingByPort(ctx context.Context, sandboxID 
 	logger.WithFields("sandbox_id", sandboxID, "port", port).
 		Info("sandbox_manager: auto-exposing port on gateway lookup miss")
 
+	// A preview lookup may be anonymous or backed by an old cookie. It
+	// does not grant write access to a production machine. Bind the write
+	// to the exact ID we checked even if the session has been reassigned.
+	if m.ProductionEnabled() {
+		tenant := inst.InstanceID
+		if tenant == "" {
+			tenant = inst.Config.TenantID
+		}
+		if err := m.CheckMachineWrite(ctx, tenant, inst.ID, ""); err != nil {
+			return nil, err
+		}
+		return m.PortsForInstance(sessionID, inst).ExposePort(ctx, port, "tcp")
+	}
 	autoMapping, err := m.ExposePort(ctx, sessionID, port, "tcp")
 	if err != nil {
 		return nil, fmt.Errorf("port mapping not found for sandbox %s port %d (auto-expose failed: %w)", sandboxID, port, err)
