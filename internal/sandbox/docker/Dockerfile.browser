@@ -15,6 +15,8 @@
 FROM golang:1.25-bookworm AS builder
 
 WORKDIR /build
+COPY internal/sandbox/docker/browser/capture.c ./
+RUN gcc -O2 -Wall -Wextra -Werror -o /capture-chromium capture.c
 COPY go.mod go.sum ./
 COPY build/run-with-retry.sh ./build/run-with-retry.sh
 RUN ./build/run-with-retry.sh go mod download
@@ -50,6 +52,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Copy the browser-streamer binary
 COPY --from=builder /browser-streamer /usr/local/bin/browser-streamer
+COPY --from=builder /capture-chromium /usr/local/bin/capture-chromium
 
 COPY internal/sandbox/docker/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
