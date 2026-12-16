@@ -2,6 +2,7 @@ package trooper
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -154,7 +155,10 @@ func (m *Manager) SyncIdentityFiles(ctx context.Context, sessionID string, ident
 
 	var errs []string
 	for path, content := range files {
-		if err := m.sandboxMgr.WriteFile(ctx, sessionID, path, []byte(content)); err != nil {
+		if err := m.sandboxMgr.WriteFile(sandbox.WithAgentSandbox(ctx), sessionID, path, []byte(content)); err != nil {
+			if errors.Is(err, sandbox.ErrAgentProduction) || errors.Is(err, sandbox.ErrProductionUnavailable) {
+				return err
+			}
 			errs = append(errs, fmt.Sprintf("%s: %v", path, err))
 		}
 	}
@@ -182,7 +186,7 @@ func (m *Manager) InitDatabases(ctx context.Context, sessionID string, dbCfg Dat
 		if idx := strings.LastIndex(p, "/"); idx > 0 {
 			dir = p[:idx]
 		}
-		_, err := m.sandboxMgr.Exec(ctx, sessionID, sandbox.ExecRequest{
+		_, err := m.sandboxMgr.Exec(sandbox.WithAgentSandbox(ctx), sessionID, sandbox.ExecRequest{
 			Command: []string{"mkdir", "-p", dir},
 		})
 		if err != nil {
