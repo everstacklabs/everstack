@@ -154,4 +154,11 @@ func TestHostingOverviewAppIngress(t *testing.T) {
 	call(appLabel+".preview.test", "/", 502)
 	require.Equal(t, []int{204, 503, 504}, statuses)
 	require.Equal(t, []int{204, 503, 204, 502}, normal.statuses())
+
+	// The client disconnected before the proxy could deliver a response.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequestWithContext(ctx, "GET", "https://"+appLabel+".preview.test/", nil)
+	handler.ServeHTTP(httptest.NewRecorder(), req)
+	require.Equal(t, []int{204, 503, 504, 499}, statuses)
 }

@@ -57,6 +57,10 @@ func (g *Gateway) serveApp(w http.ResponseWriter, r *http.Request, label string)
 		sw := &statusWriter{ResponseWriter: w}
 		w = sw
 		record = func(status int) {
+			// A disconnected visitor can cause the reverse proxy to report a 502.
+			if r.Context().Err() != nil {
+				status = 499
+			}
 			h.appTraffic(mapping.TenantID, mapping.HostingPlacementID, started, time.Since(started), status)
 			record = nil
 		}
