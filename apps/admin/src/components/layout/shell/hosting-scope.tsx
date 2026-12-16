@@ -1,7 +1,7 @@
-import { createContext, useContext, useLayoutEffect, useState, useSyncExternalStore, type PropsWithChildren, type ReactNode } from 'react'
-import { getActiveOrgId, subscribeActiveOrg } from '@/lib/active-org'
+import { createContext, useContext, useLayoutEffect, useState, type PropsWithChildren, type ReactNode } from 'react'
+import { getActiveOrgId } from '@/lib/active-org'
 import { getApiBaseUrl } from '@/lib/api-url'
-import { useSession } from '@/hooks/auth/use-auth'
+import { useHostingIdentity } from '@/hooks/use-hosting-capabilities'
 
 export type HostingChoice = { id: string; name: string; domain?: string; releaseId?: string }
 export type ProjectHint = { slug: string; id: string; scope: string }
@@ -44,12 +44,8 @@ export function useHostingKey() {
 // The page owns the bounded reads. Only its navigation labels and targets
 // travel back to the shared shell, never release or log content.
 export function HostingScope({ children }: PropsWithChildren) {
-  const { data } = useSession()
-  const org = useSyncExternalStore(subscribeActiveOrg, getActiveOrgId)
-  // The session can change a render before its transport interceptor. Drop
-  // the old tree immediately, including portal forms and uncached output.
-  if ((data?.user?.organizations?.[0]?.id ?? null) !== org) return null
-  const key = [getApiBaseUrl(), org, data?.user?.user?.id] as const
+  const key = useHostingIdentity()
+  if (!key) return null
   return <Identity.Provider value={key}><ScopeState key={JSON.stringify(key)}>{children}</ScopeState></Identity.Provider>
 }
 

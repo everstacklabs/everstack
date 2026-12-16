@@ -60,10 +60,14 @@ const ASK_VALUE = '__ask__'
 const ASK_SCORE = 0.3
 function askFirst(value: string, search: string, keywords?: string[]) {
   if (value === ASK_VALUE) return ASK_SCORE
+  return commandDefaultFilter(value, search, keywords)
+}
+
+function hostingFilter(value: string, search: string, keywords?: string[]) {
   if (value.startsWith('hosting-') && keywords?.length) {
     return commandDefaultFilter(keywords[0], search, keywords.slice(1))
   }
-  return commandDefaultFilter(value, search, keywords)
+  return askFirst(value, search, keywords)
 }
 
 function AskRow({
@@ -232,7 +236,7 @@ function HostingResult({ row, exact, prefer, onSelect }: {
 
 export function AskPalette({
   open,
-  findHosting = false,
+  findHosting: requested = false,
   onOpenChange,
   products,
   settings,
@@ -252,14 +256,16 @@ export function AskPalette({
     if (!moved.current) setSelection(value)
   }, [])
   const navigate = useNavigate()
-  const hosting = useHostingInfo()
+  const hasHosting = products.some((p) => p.id === 'hosting')
+  const info = useHostingInfo()
+  const hosting = hasHosting ? info : undefined
+  const findHosting = hasHosting && requested
   const { ask, status } = useAskAssistant(open && !findHosting)
   const { data: access } = useMyAccess()
   const canRead = !!access && !access.unavailable && (!access.enforced ||
     (access.permissions.includes('agents.view') && access.permissions.includes('agents.read')))
-  // Opening the palette is the only reason to request its unfiltered list.
-  const allAgents = useAgents({}, open && !findHosting && canRead)
-  const agents = canRead ? allAgents.data : undefined
+  const allAgents = useAgents({}, !hasHosting || (open && !findHosting && canRead))
+  const agents = !hasHosting || canRead ? allAgents.data : undefined
 
   useEffect(() => {
     if (!open) {
@@ -331,7 +337,8 @@ export function AskPalette({
         <DialogDescription className="sr-only">
           {findHosting ? hosting?.projects ? 'Search projects.' : 'Search apps, releases and databases.' : 'Ask the assistant, or jump to a page or an agent.'}
         </DialogDescription>
-        <Command filter={askFirst} value={selection} onValueChange={setSelection}
+        <Command filter={hasHosting ? hostingFilter : askFirst} value={hasHosting ? selection : undefined}
+          onValueChange={hasHosting ? setSelection : undefined}
           onKeyDownCapture={(event) => {
             if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) moved.current = true
           }}
@@ -352,7 +359,7 @@ export function AskPalette({
                 {findHosting ? 'Try a different resource name.' : 'Try another page or agent name.'}
               </ListEmpty>
             </CommandEmpty>
-            {hosting ? (findHosting || query.trim() ? resources(hosting) : null) : open && !findHosting && query.trim() && products.some((p) => p.id === 'hosting') ? (
+            {hosting ? (findHosting || query.trim() ? resources(hosting) : null) : open && !findHosting && query.trim() && hasHosting ? (
               <Suspense fallback={null}><CommandInventory>{resources}</CommandInventory></Suspense>
             ) : null}
             {!findHosting && <>

@@ -18,7 +18,7 @@ import {
 import { Link } from '@tanstack/react-router'
 import { ui, useMediaQuery } from '@everstack/ui'
 import { useSlidingEdges, SLIDING_MARK } from '@everstack/ui/hooks'
-import { ChevronsUpDown, Menu, X } from 'lucide-react'
+import { Menu, X } from 'lucide-react'
 import { Iconify } from '@everstack/ui/icons'
 import { cn } from '@/lib/utils'
 import { EverstackLogo } from '@/components/brand/everstack-logo'
@@ -117,7 +117,7 @@ function OrgMenu({ nav }: { nav: ConsoleNav }) {
       <DropdownMenuTrigger asChild>
         <button type="button" className={BAR_TRIGGER} {...replayMask}>
           <span className="max-w-48 truncate">{name}</span>
-          {nav.current?.id !== 'hosting' && <ChevronsUpDown aria-hidden className="size-3.5 shrink-0 text-brand-main-400" />}
+          {nav.current?.id !== 'hosting' && <Iconify.Icon icon="lucide:chevrons-up-down" className="size-3.5 shrink-0 text-brand-main-400" />}
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" sideOffset={6} className="w-64 p-1.5">
@@ -224,7 +224,7 @@ function AgentSwitcher({ nav, agentId }: { nav: ConsoleNav; agentId: string }) {
             )}
           />
           <span className="max-w-48 truncate">{agent?.name || 'Agent'}</span>
-          <ChevronsUpDown aria-hidden className="size-3.5 shrink-0 text-brand-main-400" />
+          <Iconify.Icon icon="lucide:chevrons-up-down" className="size-3.5 shrink-0 text-brand-main-400" />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" sideOffset={6} className="w-64 p-1.5">

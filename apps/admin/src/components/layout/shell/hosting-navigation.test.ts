@@ -6,6 +6,16 @@ import { hostingGroups } from './hosting-navigation'
 import { hostingCommands, hostingSection, hostingTarget } from './hosting-targets'
 import { buildProducts, productForPath } from './products'
 
+const flags = { guardrails: false, catalog: false, customDomain: false, canManageBilling: false, badges: {} }
+const { products, settings } = buildProducts({ ...flags, hostingRedesign: true })
+
+it.each([undefined, false])('keeps the original navigation when hostingRedesign is %s', (hostingRedesign) => {
+  const original = buildProducts({ ...flags, hostingRedesign }).products
+  expect(original).toEqual(products.filter(({ id }) => id !== 'hosting'))
+  expect(productForPath(original, '/hosting/shop/production')).toBeNull()
+  expect(productForPath(original, '/sites')?.id).toBe('sandboxes')
+  expect(productForPath(original, '/deployments/sandboxes/box/deployments')?.id).toBe('sandboxes')
+})
 
 const info = {
   name: 'Sample', databases: true, stores: [], sites: true,

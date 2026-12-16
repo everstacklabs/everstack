@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { queryOptions, useQuery, useQueryClient } from '@tanstack/react-query'
 import { commitTitle } from '@/components/deployments/sandbox/deployments/release-model'
 import { useHostingKey } from '@/components/layout/shell/hosting-scope'
-import { projectCapabilities } from '@/server/hosting-policy'
+import { hostingCapabilitiesQuery } from '@/hooks/use-hosting-capabilities'
 import { listProjects, ProjectError, readProduction, unplacedResources } from '@/server/hosting-projects'
 import { listSandboxInstances } from '@/server/sandbox'
 import { sandboxRelease } from '@/server/sandbox-app'
@@ -14,12 +14,7 @@ const options = { retry: false, gcTime: 0, staleTime: 15_000 } as const
 type Key = ReturnType<typeof useHostingKey>
 
 export function useProjectCapabilities(enabled = true) {
-  const key = useHostingKey()
-  return useQuery({
-    ...options, enabled, queryKey: ['hosting-capabilities', ...key],
-    queryFn: ({ signal }) => projectCapabilities(signal),
-    refetchInterval: 30_000,
-  })
+  return useQuery({ ...hostingCapabilitiesQuery(useHostingKey()), enabled })
 }
 
 export function useProjects(enabled = true) {
