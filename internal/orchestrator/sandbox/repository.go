@@ -250,7 +250,7 @@ func (r *Repository) InsertPendingWithAdmission(ctx context.Context, row Row, li
 		if err != nil {
 			return Row{}, fmt.Errorf("InsertPendingWithLimit: begin: %w", err)
 		}
-		result, existing, err := insertPendingAttempt(ctx, tx, row, limit, scope, admit)
+		result, existing, err := insertPendingAttempt(ctx, tx, row, limit, scope, pendingAdmission{beforeLock: admit})
 		if err != nil {
 			_ = tx.Rollback()
 			if !errors.Is(err, errPendingShortCode) {
@@ -273,9 +273,10 @@ func (r *Repository) InsertPendingWithAdmission(ctx context.Context, row Row, li
 }
 
 // InsertPendingTx takes the organization concurrency lock after the caller's
-// admission checks and any project and database pool locks. Use a validated
-// row and a server-assigned ID. A matching ID, tenant and fingerprint replays
-// the existing row before counting slots. Roll back tx on error. Even on an
+// admission checks and any project and database pool locks. Use a READ COMMITTED
+// transaction, a validated row and a server-assigned ID. A matching ID, raw
+// tenant, effective instance and fingerprint replay the existing row before
+// counting slots. Roll back tx on error. Even on an
 // unlimited plan the new row and its notification wait for the caller's commit.
 func (r *Repository) InsertPendingTx(ctx context.Context, tx *sqlx.Tx, row Row, limit int, scope runtimesandbox.TenantScope) (Row, error) {
 	if tx == nil || row.ID == "" || row.TenantID == "" || row.SessionID == "" ||
@@ -292,7 +293,7 @@ func (r *Repository) InsertPendingTx(ctx context.Context, tx *sqlx.Tx, row Row, 
 		if _, err := tx.ExecContext(ctx, "SAVEPOINT evs_pending_short_code"); err != nil {
 			return Row{}, err
 		}
-		result, _, err := insertPendingAttempt(ctx, tx, row, limit, scope, nil)
+		result, _, err := insertPendingAttempt(ctx, tx, row, limit, scope, pendingAdmission{hosting: true})
 		if err != nil {
 			if !errors.Is(err, errPendingShortCode) && !pgxShortCodeCollision(err) {
 				return result, err
@@ -349,22 +350,39 @@ func preparePending(row *Row, limit int) error {
 	return nil
 }
 
+type pendingAdmission struct {
+	beforeLock func(*sql.Tx) error
+	hosting    bool
+}
+
 // insertPendingAttempt reports an idempotent read separately from an insert.
 // Only a collision on the pending insert may retry, never an admission error.
-func insertPendingAttempt(ctx context.Context, tx *sqlx.Tx, row Row, limit int, scope runtimesandbox.TenantScope, admit func(*sql.Tx) error) (Row, bool, error) {
-	if admit != nil {
-		if err := admit(tx.Tx); err != nil {
+func insertPendingAttempt(ctx context.Context, tx *sqlx.Tx, row Row, limit int, scope runtimesandbox.TenantScope, admission pendingAdmission) (Row, bool, error) {
+	if admission.beforeLock != nil {
+		if err := admission.beforeLock(tx.Tx); err != nil {
 			return Row{}, false, err
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, scope.LockName()); err != nil {
 		return Row{}, false, fmt.Errorf("InsertPendingWithLimit: lock tenant: %w", err)
 	}
-	var existing Row
-	err := tx.GetContext(ctx, &existing, selectColumns+` WHERE id = $1`, row.ID)
+	// A legacy machine can carry an organization in tenant_id and a distinct
+	// owner in instance_id. A Hosting reservation identifies the instance.
+	// Check both in the same statement, including for terminal replays.
+	var hit struct {
+		Row
+		EffectiveOwner string `db:"effective_owner"`
+	}
+	query := selectColumns
+	if admission.hosting {
+		query = selectRowFields + `, COALESCE(NULLIF(instance_id,''),tenant_id) AS effective_owner FROM sandbox_instances`
+	}
+	err := tx.GetContext(ctx, &hit, query+` WHERE id = $1`, row.ID)
+	existing := hit.Row
 	switch {
 	case err == nil:
-		if existing.TenantID != row.TenantID || existing.CreateFingerprint != row.CreateFingerprint {
+		if existing.TenantID != row.TenantID || existing.CreateFingerprint != row.CreateFingerprint ||
+			(admission.hosting && hit.EffectiveOwner != row.TenantID) {
 			return Row{}, false, ErrIdentityConflict
 		}
 		if IsTerminal(existing.LifecycleState) {
@@ -1289,7 +1307,9 @@ func nextBackoffAt(attempts int) time.Time {
 
 // selectColumns is the canonical projection for Row scans. Kept as a
 // const so every read query stays in lockstep with the struct.
-const selectColumns = `
+const selectColumns = selectRowFields + ` FROM sandbox_instances`
+
+const selectRowFields = `
 	SELECT id, tenant_id, session_id, status, lifecycle_state,
 	       COALESCE(desired_state, 'running') AS desired_state,
 	       COALESCE(reconcile_after, NOW())   AS reconcile_after,
@@ -1309,8 +1329,7 @@ const selectColumns = `
 	       workspace_snapshot_ref, workspace_archive_ref, sleep_reason, workspace_verified_at,
 	       error_reason, error_at,
 	       COALESCE(recovery_attempts, 0) AS recovery_attempts,
-	       auto_stop_minutes, auto_archive_minutes, auto_delete_minutes
-	FROM sandbox_instances`
+	       auto_stop_minutes, auto_archive_minutes, auto_delete_minutes`
 
 // scopeIncluding returns scope, or the tenant alone when scope is empty or
 // shadow only (the pre-existing per-tenant gate), and

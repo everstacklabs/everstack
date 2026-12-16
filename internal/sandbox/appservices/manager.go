@@ -237,8 +237,9 @@ func (m *Manager) Create(ctx context.Context, tenant, name, kind string) (Info, 
 	return info, tx.Commit()
 }
 
-// ReserveTx requires a successful CheckReserve before taking locks. Reserve
-// after project locks and before sandbox concurrency locks. A matching name
+// ReserveTx requires a READ COMMITTED transaction and a successful CheckReserve
+// before taking locks. Reserve after project locks and before sandbox
+// concurrency locks. A matching name
 // and kind returns existing=true without writing. Callers that require a new
 // service must reject that result. Only committed rows reach the reconciler.
 func (m *Manager) ReserveTx(ctx context.Context, tx *sqlx.Tx, tenant string, in ReserveRequest) (Info, bool, error) {

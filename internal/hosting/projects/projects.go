@@ -102,6 +102,13 @@ func (s *Store) groupingTx(ctx context.Context, tenant string) (*sqlx.Tx, error)
 	return tx, nil
 }
 
+// BeginReservationTx opens a transaction for combined project, machine and
+// database writes. Counts after an advisory lock wait must see the previous
+// holder's commit, even if the caller already read a receipt or project.
+func BeginReservationTx(ctx context.Context, db *sqlx.DB) (*sqlx.Tx, error) {
+	return db.BeginTxx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+}
+
 // LockGroupingTx takes the exclusive tenant grouping lock before any project,
 // capacity or machine locks. The timeout applies until the caller ends tx.
 func LockGroupingTx(ctx context.Context, tx *sqlx.Tx, tenant string) error {

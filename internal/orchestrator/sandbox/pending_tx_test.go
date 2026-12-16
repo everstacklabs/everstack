@@ -84,6 +84,31 @@ func TestPGInsertPendingTxAdmissionAndCollisions(t *testing.T) {
 	require.Equal(t, got.Incarnation, terminal.Incarnation)
 }
 
+func TestPGInsertPendingTxChecksEffectiveOwnerOnReplay(t *testing.T) {
+	db := pgscratch.New(t, "pending_owner")
+	pgscratch.MustExec(t, db, sandboxInstancesDDL)
+	repo := NewRepository(db)
+	ctx := t.Context()
+	row := pendingRow("reserved", sbxInstA)
+	row.CreateFingerprint = "same-review"
+	created, err := repo.InsertPendingWithLimit(ctx, row, 1, sbxScopeA)
+	require.NoError(t, err)
+
+	for _, state := range []string{"running", "terminated"} {
+		_, err := db.Exec(`UPDATE sandbox_instances SET instance_id=$1, lifecycle_state=$2 WHERE id=$3`, sbxOrgB, state, row.ID)
+		require.NoError(t, err)
+		tx := db.MustBegin()
+		got, err := repo.InsertPendingTx(ctx, tx, row, 1, sbxScopeA)
+		require.NoError(t, tx.Rollback())
+		require.ErrorIs(t, err, ErrIdentityConflict)
+		require.Empty(t, got)
+	}
+	// Legacy callers still use raw tenant identity.
+	got, err := repo.InsertPendingWithLimit(ctx, row, 1, sbxScopeA)
+	require.ErrorIs(t, err, ErrTerminalRow)
+	require.Equal(t, created.Incarnation, got.Incarnation)
+}
+
 func TestPGInsertPendingTxSharesOrganizationSlot(t *testing.T) {
 	db := pgscratch.New(t, "pending_slot_tx")
 	pgscratch.MustExec(t, db, sandboxInstancesDDL)

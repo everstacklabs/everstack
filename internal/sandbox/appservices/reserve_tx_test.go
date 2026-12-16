@@ -74,7 +74,8 @@ func TestPGHostingReservationTx(t *testing.T) {
 	req := ReserveRequest{Name: "store", Kind: Postgres}
 	for _, commit := range []bool{false, true} {
 		require.NoError(t, m.CheckReserve(ctx, "one", req))
-		tx := db.MustBegin()
+		tx, err := projects.BeginReservationTx(ctx, db)
+		require.NoError(t, err)
 		defer tx.Rollback()
 		require.NoError(t, projects.LockGroupingTx(ctx, tx, "one"))
 		p, err := store.CreateTx(ctx, tx, "one", "owner", "", "Shop")
@@ -204,8 +205,13 @@ func TestPGReserveTxSharesLastPoolSlotWithCreate(t *testing.T) {
 	ctx := t.Context()
 	req := ReserveRequest{Name: "store", Kind: Postgres}
 	require.NoError(t, m.CheckReserve(ctx, "one", req))
-	tx := m.DB.MustBegin()
+	tx, err := projects.BeginReservationTx(ctx, m.DB)
+	require.NoError(t, err)
 	defer tx.Rollback()
+	// Combined operations can already have read a receipt before contention.
+	var count int
+	require.NoError(t, tx.Get(&count, "SELECT count(*) FROM sandbox_app_services"))
+	require.Zero(t, count)
 	start := make(chan struct{})
 	results := make(chan error, 2)
 	go func() {
@@ -225,4 +231,72 @@ func TestPGReserveTxSharesLastPoolSlotWithCreate(t *testing.T) {
 	}()
 	close(start)
 	require.ElementsMatch(t, []error{nil, ErrPoolFull}, []error{<-results, <-results})
+}
+
+func TestPGReserveTxSeesCommittedCapacityAfterEarlierRead(t *testing.T) {
+	m, _ := fixture(t)
+	m.AllInstances, m.Tenant, m.PoolLimit, m.Limit = true, "", 1, 1
+	m.HasStorage = func(context.Context, map[string]string) (bool, error) { return true, nil }
+	ctx := t.Context()
+	req := ReserveRequest{Name: "store", Kind: Postgres}
+	require.NoError(t, m.CheckReserve(ctx, "one", req))
+
+	// Make sure the reservation helper overrides a stricter session default.
+	m.DB.SetMaxOpenConns(1)
+	_, err := m.DB.ExecContext(ctx, "SET default_transaction_isolation = 'repeatable read'")
+	require.NoError(t, err)
+	tx, err := projects.BeginReservationTx(ctx, m.DB)
+	require.NoError(t, err)
+	defer tx.Rollback()
+	m.DB.SetMaxOpenConns(3)
+	var isolation string
+	require.NoError(t, tx.Get(&isolation, "SHOW transaction_isolation"))
+	require.Equal(t, "read committed", isolation)
+	var count int
+	require.NoError(t, tx.Get(&count, "SELECT count(*) FROM sandbox_app_services"))
+	require.Zero(t, count)
+	_, err = m.Create(ctx, "two", "other", Postgres)
+	require.NoError(t, err)
+	_, _, err = m.ReserveTx(ctx, tx, "one", req)
+	require.ErrorIs(t, err, ErrPoolFull)
+	require.NoError(t, tx.Rollback())
+	require.NoError(t, m.DB.Get(&count, "SELECT count(*) FROM sandbox_app_services"))
+	require.Equal(t, 1, count)
+}
+
+func TestPGReserveTxLocksPoolBeforeInstance(t *testing.T) {
+	m, _ := fixture(t)
+	m.AllInstances, m.Tenant, m.PoolLimit = true, "", 2
+	m.HasStorage = func(context.Context, map[string]string) (bool, error) { return true, nil }
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	req := ReserveRequest{Name: "store", Kind: Postgres}
+	require.NoError(t, m.CheckReserve(ctx, "one", req))
+
+	// Block just the instance lock. Once the reservation waits on it, an
+	// independent transaction must find the shared pool already locked.
+	blocker := m.DB.MustBegin()
+	defer blocker.Rollback()
+	blocker.MustExec(`SELECT pg_advisory_xact_lock(hashtextextended('app-services/one',0))`)
+	tx, err := projects.BeginReservationTx(ctx, m.DB)
+	require.NoError(t, err)
+	defer tx.Rollback()
+	var pid int
+	require.NoError(t, tx.Get(&pid, "SELECT pg_backend_pid()"))
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := m.ReserveTx(ctx, tx, "one", req)
+		done <- err
+	}()
+	require.Eventually(t, func() bool {
+		var waiting bool
+		return m.DB.GetContext(ctx, &waiting, `SELECT EXISTS (
+ SELECT 1 FROM pg_locks WHERE pid=$1 AND locktype='advisory' AND NOT granted)`, pid) == nil && waiting
+	}, 5*time.Second, 10*time.Millisecond)
+	var poolFree bool
+	require.NoError(t, m.DB.GetContext(ctx, &poolFree, `SELECT pg_try_advisory_xact_lock(hashtextextended('app-services-pool',0))`))
+	require.NoError(t, blocker.Commit())
+	require.NoError(t, <-done)
+	require.False(t, poolFree)
+	require.NoError(t, tx.Commit())
 }
