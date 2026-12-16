@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"path"
@@ -39,14 +40,26 @@ func ManagedMountIDs(tenant, storedBucket, raw string) []string {
 	if raw == "" {
 		return nil
 	}
-	var mounts []map[string]json.RawMessage
+	var mounts []json.RawMessage
 	if json.Unmarshal([]byte(raw), &mounts) != nil {
 		return nil
 	}
 	var ids []string
 	for _, m := range mounts {
+		// Preserve duplicate keys. Decoding into a map would hide a second
+		// key whose null value leaves the guest's earlier string intact.
+		dec := json.NewDecoder(bytes.NewReader(m))
+		if token, err := dec.Token(); err != nil || token != json.Delim('{') {
+			continue
+		}
 		fields := make(map[string]string, 3)
-		for key, data := range m {
+		for dec.More() {
+			token, err := dec.Token()
+			key, ok := token.(string)
+			var data json.RawMessage
+			if err != nil || !ok || dec.Decode(&data) != nil {
+				return []string{""}
+			}
 			// Use the same Unicode case folding as encoding/json's struct decoder.
 			switch {
 			case strings.EqualFold(key, "type"):

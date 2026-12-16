@@ -19,6 +19,13 @@ func TestManagedMountUnicodeKeys(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(raw), &guest))
 	require.Equal(t, "volumes/b", guest[0].SubPath)
 	require.Equal(t, []string{""}, ManagedMountIDs("instance", "", raw))
+	// A later null leaves an already decoded Go string in place. A map of
+	// raw messages would instead lose the preceding managed bucket.
+	guest = nil
+	raw = mount(`"subpath":"volumes/b","bucket":null`)
+	require.NoError(t, json.Unmarshal([]byte(raw), &guest))
+	require.Equal(t, bucket, guest[0].Bucket)
+	require.Equal(t, []string{""}, ManagedMountIDs("instance", "", raw))
 	require.Equal(t, []string{"b"}, ManagedMountIDs("instance", "", mount(`"ſubpath":"volumes/b"`)))
 	require.Equal(t, []string{""}, ManagedMountIDs("instance", "", mount(`"bucKet":"other"`)))
 }
