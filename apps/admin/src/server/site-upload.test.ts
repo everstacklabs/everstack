@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { inventory, uploadSite } from './site-upload'
 
 const rpc = vi.hoisted(() => ({ publishSite: vi.fn(), finalizeSite: vi.fn() }))
-vi.mock('./sites', () => ({ sitesClient: rpc }))
+vi.mock('./sites', () => ({ getSitesClient: () => rpc }))
 const file = (path: string, content = 'hello') =>
   Object.defineProperty(
     new File([content], path.split('/').at(-1)!, { type: 'text/html' }),

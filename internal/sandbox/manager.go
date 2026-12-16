@@ -2090,7 +2090,11 @@ func (m *SandboxManager) createBackendInstance(ctx context.Context, sandboxID st
 		config.Fork = nil
 		return forker.ForkFilesystem(ctx, spec.SourceID, spec.SourceRunID, sandboxID, config, spec.RequireReflink)
 	}
+	tailnetKey := m.takeTailnetKey(&config)
 	inst, err := m.backend.Create(ctx, sandboxID, config)
+	if err == nil && inst != nil {
+		m.joinTailnetAtBoot(ctx, sandboxID, requested, tailnetKey)
+	}
 	if m.cloudNetworkAccess != nil {
 		inst = preserveRequestedNetwork(inst, requested)
 	}

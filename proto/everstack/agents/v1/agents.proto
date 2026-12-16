@@ -3089,3 +3089,19 @@ message ControlSandboxCodingTaskRequest {
   string proposed_digest = 5; // required to accept the reviewed diff
   string request_id = 6;
 }
+
+// Change one managed sandbox setting without replacing the guest.
+message UpdateSandboxAccessRequest {
+  string sandbox_id = 1;
+  // desktop/enable, desktop/disable, tailscale/status, tailscale/join,
+  // tailscale/leave, tailscale/ssh/enable or tailscale/ssh/disable.
+  string op = 2;
+  // Used once for tailscale/join. Never returned or saved for future boots.
+  string tailscale_auth_key = 3;
+}
+
+message UpdateSandboxAccessResponse {
+  string status = 1;
+  string tailscale_ip = 2;
+  bool tailscale_ssh = 3;
+}

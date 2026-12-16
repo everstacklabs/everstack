@@ -111,7 +111,7 @@ export function useSandboxInstances(opts?: {
   status?: string
   limit?: number
   offset?: number
-}): UseQueryResult<{ instances: SandboxInstance[]; total: number }, Error> {
+}, { enabled = true, live = true } = {}): UseQueryResult<{ instances: SandboxInstance[]; total: number }, Error> {
   const orgId = useOrganizationId()
   const queryClient = useQueryClient()
   const status = opts?.status
@@ -124,7 +124,7 @@ export function useSandboxInstances(opts?: {
   // available, polling drops to a 30s safety-net; if it returns 503
   // we fall back to the legacy 1.5–5s interval. See
   // docs/design/sandbox-reconciler.md.
-  const sseAvailable = useSandboxLifecycleEventsStream(orgId, queryClient)
+  const sseAvailable = useSandboxLifecycleEventsStream(enabled && live ? orgId : '', queryClient)
 
   return useQuery({
     queryKey: [
@@ -133,9 +133,12 @@ export function useSandboxInstances(opts?: {
       status ?? null,
       limit ?? null,
       offset ?? null,
+      getApiBaseUrl(),
     ],
-    queryFn: () => listSandboxInstances(orgId, opts),
-    refetchInterval: (query) => {
+    enabled,
+    queryFn: ({ signal }) => listSandboxInstances(orgId, opts, signal),
+    ...(!live && { retry: false, gcTime: 0, refetchOnWindowFocus: false }),
+    refetchInterval: !live ? false : (query) => {
       const rows = query.state.data?.instances ?? []
       if (rows.some(isSandboxIntermediate)) return 1500
       // Agent turns can start or end without a sandbox lifecycle event.

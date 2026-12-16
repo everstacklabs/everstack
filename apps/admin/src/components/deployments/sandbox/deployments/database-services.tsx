@@ -1,6 +1,6 @@
-import { Link } from '@tanstack/react-router'
+import { Link, useLocation } from '@tanstack/react-router'
 import { Plus, RotateCcw } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ui } from '@everstack/ui'
 import { Button } from '@everstack/ui/components'
 import { SkelRows } from '@everstack/ui/rows'
@@ -15,14 +15,24 @@ import { useDatabaseChange, useDatabases } from './use-databases'
 const { Input } = ui
 const BUTTON = 'h-7 gap-1.5 px-2 text-xs'
 
-function DatabaseItem({ database, catalog }: { database: AppDatabase; catalog: DatabaseCatalog }) {
+function DatabaseItem({ database, catalog, selected }: {
+  database: AppDatabase
+  catalog: DatabaseCatalog
+  selected: boolean
+}) {
   const [confirm, setConfirm] = useState<string>()
   const change = useDatabaseChange()
   const { id, name, kind, linked_apps: linked, status, purge_after: purge } = database
+  const row = useRef<HTMLDivElement>(null)
+  // The catalog arrives after the router's initial fragment scroll.
+  useEffect(() => {
+    if (selected) row.current?.scrollIntoView({ block: 'center' })
+  }, [selected])
   const canRestore = purge && status !== 'purging' && Date.parse(purge) > Date.now() && catalog.can_provision
   const canDelete = !purge && !linked.length && catalog.can_delete
   return (
-    <div className="border-t border-[var(--es-edge)]">
+    <div ref={row} id={`database-${id}`} aria-current={selected ? 'location' : undefined}
+      className="border-t border-[var(--es-edge)] aria-[current=location]:bg-[var(--es-press)]">
       <SettingsRow
         label={<span className="flex flex-wrap items-center gap-x-3 gap-y-1"><strong className="font-medium">{name}</strong><DatabaseStatus status={status} /></span>}
         detail={(
@@ -86,6 +96,7 @@ function DatabaseItem({ database, catalog }: { database: AppDatabase; catalog: D
 /** The catalog belongs to the instance, including when no sandbox remains. */
 export function DatabaseServices() {
   const query = useDatabases()
+  const hash = useLocation({ select: (location) => location.hash })
   const [creating, setCreating] = useState(false)
   if (query.error) {
     return <ListError title="Couldn’t load databases" error={query.error} onRetry={query.refetch} retrying={query.isFetching} />
@@ -112,7 +123,9 @@ export function DatabaseServices() {
           {!creating && !capacityNote && !catalog.services.length && (
             <SettingsNote>{catalog.can_provision ? 'Create your first database to get started.' : 'An instance admin can create a database here.'}</SettingsNote>
           )}
-          {catalog.services.map((database) => <DatabaseItem key={database.id} database={database} catalog={catalog} />)}
+          {catalog.services.map((database) => (
+            <DatabaseItem key={database.id} database={database} catalog={catalog} selected={hash === `database-${database.id}`} />
+          ))}
           {capacityNote && <SettingsNote>{capacityNote}</SettingsNote>}
         </SettingsCard>
         <p className={cn('text-xs leading-5', META)}>

@@ -6,7 +6,6 @@ const env = ((typeof import.meta !== 'undefined'
 
 const baseUrl = getApiBaseUrl()
 const connectBase = (env.VITE_CONNECT_BASE_PATH as string | undefined) ?? ''
-const rpcBase = `${baseUrl}${connectBase}/everstack.agents.v1.AgentsService`
 
 // Int64 values use protobuf JSON decimal strings on the wire.
 export interface RecoveryPoint {
@@ -331,6 +330,7 @@ async function connectRPC<TReq, TResp>(
   headers?: Record<string, string>,
   signal?: AbortSignal,
 ): Promise<TResp> {
+  const rpcBase = `${getApiBaseUrl()}${connectBase}/everstack.agents.v1.AgentsService`
   const res = await fetch(`${rpcBase}/${method}`, {
     signal,
     method: 'POST',
@@ -495,11 +495,12 @@ export function withAutoStopInterval(inst: SandboxInstance): SandboxInstance {
 export async function listSandboxInstances(
   tenantId: string,
   opts?: { status?: string; limit?: number; offset?: number },
+  signal?: AbortSignal,
 ): Promise<{ instances: SandboxInstance[]; total: number }> {
   const resp = await connectRPC<
     { tenantId?: string; status?: string; limit?: number; offset?: number },
     { instances?: SandboxInstance[]; total?: number }
-  >('ListSandboxInstances', { tenantId, ...opts })
+  >('ListSandboxInstances', { tenantId, ...opts }, undefined, signal)
   // Normalize status from proto enum format
   const instances = (resp.instances ?? []).map((inst) => ({
     ...withAutoStopInterval(inst),

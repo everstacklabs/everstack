@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import { getApiBaseUrl } from '@/lib/api-url'
 import { pageResource } from '@/lib/page-resource'
 
 /**
@@ -7,20 +8,20 @@ import { pageResource } from '@/lib/page-resource'
  * Every data request is still checked on the server, so nothing here is a
  * security boundary and nothing waits on it.
  */
-export type MyAccess = { enforced: boolean; permissions: string[] }
+export type MyAccess = { enforced: boolean; permissions: string[]; unavailable?: boolean }
 
 export const myAccessKey = ['access', 'me'] as const
 
 async function fetchMyAccess(): Promise<MyAccess> {
   const response = await fetch('/api/access/me', { credentials: 'same-origin', cache: 'no-store' })
-  if (!response.ok) return { enforced: false, permissions: [] }
+  if (!response.ok) return { enforced: false, permissions: [], unavailable: true }
   const body = (await response.json()) as Partial<MyAccess>
   return { enforced: body.enforced === true, permissions: body.permissions ?? [] }
 }
 
 export function useMyAccess() {
   return useQuery({
-    queryKey: myAccessKey,
+    queryKey: [...myAccessKey, getApiBaseUrl()],
     queryFn: fetchMyAccess,
     staleTime: 5 * 60_000,
     retry: false,
@@ -36,5 +37,8 @@ export function canViewPath(access: MyAccess | undefined, pathname: string): boo
   if (!access?.enforced) return true
   const resource = pageResource(pathname)
   if (resource === null || resource === 'unclassified') return true
+  if (resource === 'hosting') {
+    return ['sandboxes', 'sites', 'agents', 'storage'].some((key) => access.permissions.includes(`${key}.view`))
+  }
   return access.permissions.includes(`${resource}.view`)
 }

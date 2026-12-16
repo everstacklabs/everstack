@@ -108,14 +108,23 @@ Always-allowed even with `networkBlockAll: true`: loopback (127.0.0.0/8), link-l
 
 ## Tailscale VPN
 
+Use a paid Everstack Cloud sandbox with internet access. Only enroll a sandbox you trust. A guest administrator can access its network identity. Limit its tag to the services and devices it needs.
 
-```json
-{
-  "tailscaleAuthKey": "tskey-auth-xxxx"
-}
-```
+### Connect to an existing sandbox
 
-The sandbox runs `tailscale up` at boot and gets a Tailscale IP. Use ephemeral auth keys so the device auto-removes from your Tailnet when the sandbox is destroyed.
+
+Incoming connections start blocked. Turning off Tailscale SSH blocks them again. **Disconnect** logs out the guest and removes any saved startup key. For one-time joins, reconnect after stopping and starting the sandbox. The IP can change.
+
+### Join on startup
+
+On the creation page, select **Tailnet** and supply a scoped, reusable ephemeral key. The equivalent API fields on `CreateSandbox` are `networkMode` set to `allow` and `tailscaleAuthKey` read from your secret store. Everstack Cloud encrypts the key for future starts. Each start uses a fresh device identity. If enrollment fails, your sandbox remains available. Check the key, internet access and device approval in **Settings → Tailscale**.
+
+For a running sandbox call `UpdateSandboxAccess` with `sandboxId` and `op` set to `tailscale/status`, `tailscale/join`, `tailscale/ssh/enable`, `tailscale/ssh/disable` or `tailscale/leave`. Only `tailscale/join` takes a `tailscaleAuthKey`, which is used for this run only. The response includes `status` and, when connected, `tailscaleIp`. A true `tailscaleSsh` means SSH is enabled. Access still depends on your tailnet rules.
+
+### Reach a private service from inside the sandbox
+
+The guest uses [userspace networking](https://tailscale.com/kb/1112/userspace-networking). Configure the application to use the local SOCKS5 or HTTP proxy on `127.0.0.1:1055`. For example, replace the address below with a private service on your tailnet.
+
 
 ## External storage mounts
 
@@ -164,6 +173,7 @@ Set `networkBlockAll: true` and allow only your data warehouse IP (`networkAllow
 
 ### ML inference with private model weights
 
+Mount your S3 bucket at `/models` and use the local Tailscale proxy to reach your inference endpoint. Limit access to the endpoint in your tailnet policy.
 
 ## Recommendations
 

@@ -4,23 +4,24 @@ import { changeDatabase, databasesEnabled, listDatabases } from '@/server/app-se
 
 export const databaseKey = () => ['app-databases', getApiBaseUrl()] as const
 
-export function useDatabasesEnabled() {
+export function useDatabasesEnabled(enabled = true) {
   return useQuery({
     queryKey: [...databaseKey(), 'capabilities'],
+    enabled,
     queryFn: ({ signal }) => databasesEnabled(signal),
     retry: false,
     staleTime: 60_000,
   })
 }
 
-export function useDatabases(enabled = true) {
+export function useDatabases(enabled = true, { live = true } = {}) {
   return useQuery({
     queryKey: databaseKey(),
     enabled,
     queryFn: ({ signal }) => listDatabases(signal),
     retry: false,
     gcTime: 0,
-    refetchInterval: ({ state }) => state.data?.services.some(({ status }) =>
+    refetchInterval: !live ? false : ({ state }) => state.data?.services.some(({ status }) =>
       ['provisioning', 'suspending', 'retiring', 'purging'].includes(status)) ? 2500 : 20_000,
   })
 }
