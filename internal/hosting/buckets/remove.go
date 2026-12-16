@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 
-	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/jmoiron/sqlx"
 )
 
@@ -30,7 +29,7 @@ func (s *Store) RemoveTx(ctx context.Context, tx *sqlx.Tx, p Scope, in Removal) 
 	if err != nil {
 		return Bucket{}, false, err
 	}
-	if _, err = s.authorize(ctx, p, deleteBucket); err != nil {
+	if _, err = s.authorize(ctx, tx, p, deleteBucket); err != nil {
 		return Bucket{}, false, err
 	}
 	if revision != in.Revision {
@@ -100,34 +99,50 @@ func closeEmpty(ctx context.Context, tx *sqlx.Tx, p Scope, b Bucket) (removed Bu
 	return b, false, nil
 }
 
-// DrainTx prepares at most one bucket and 100 live files for permanent
-// instance offboarding. The control plane holds the exclusive grouping lock,
-// verifies deletion on every call and commits each batch before Reconcile
-// does any physical work. It must retain tenant metadata until done is true.
-// This method is deliberately unavailable on the dashboard request path.
-func (s *Store) DrainTx(ctx context.Context, tx *sqlx.Tx, instance string) (done bool, err error) {
-	if s == nil || tx == nil || s.deleting == nil || !validID(instance) ||
-		contextkeys.IsTenantAuthenticated(ctx) || contextkeys.AgentHop(ctx) != 0 {
-		return false, ErrForbidden
+func (s *Store) requireDeletion(ctx context.Context, tx *sqlx.Tx, instance string) error {
+	if s == nil || tx == nil || s.deleting == nil || !validID(instance) || !workerContext(ctx) {
+		return ErrForbidden
 	}
 	ok, err := s.deleting(ctx, tx, instance)
 	if err != nil {
-		return false, ErrUnavailable
+		return ErrUnavailable
 	}
 	if !ok {
-		return false, ErrForbidden
+		return ErrForbidden
+	}
+	return nil
+}
+
+// Require independent evidence from the gateway's scoped records. Other
+// products and ordinary Storage may still have resources in this instance.
+func requireEmptyScope(ctx context.Context, tx *sqlx.Tx, instance string) error {
+	var data bool
+	if err := tx.GetContext(ctx, &data, `SELECT
+ EXISTS (SELECT 1 FROM hosting_buckets WHERE tenant_id=$1)
+ OR EXISTS (SELECT 1 FROM hosting_bucket_objects WHERE tenant_id=$1)
+ OR EXISTS (SELECT 1 FROM hosting_product_placements WHERE tenant_id=$1 AND kind='bucket')
+ OR EXISTS (SELECT 1 FROM hosting_bucket_usage WHERE tenant_id=$1
+ AND (bytes<>0 OR objects<>0 OR reserved_bytes<>0 OR reserved_objects<>0))`, instance); err != nil || data {
+		return ErrUnavailable
+	}
+	return nil
+}
+
+// DrainTx prepares at most one bucket and 100 live files for permanent
+// instance offboarding. Maintain holds the exclusive grouping lock and
+// commits each batch before Reconcile does any physical work. Only a
+// committed empty result can be acknowledged to the control plane.
+func (s *Store) DrainTx(ctx context.Context, tx *sqlx.Tx, instance string) (done bool, err error) {
+	if err := s.requireDeletion(ctx, tx, instance); err != nil {
+		return false, err
 	}
 	p := Scope{Tenant: instance}
 	err = tx.QueryRowContext(ctx, `SELECT project_id, environment_id, id::text
  FROM hosting_buckets WHERE tenant_id=$1 ORDER BY id LIMIT 1`, instance).
 		Scan(&p.Project, &p.Environment, &p.Bucket)
 	if errors.Is(err, sql.ErrNoRows) {
-		var drift bool
-		if err := tx.GetContext(ctx, &drift, `SELECT EXISTS (SELECT 1 FROM hosting_bucket_usage
- WHERE tenant_id=$1 AND (bytes<>0 OR objects<>0 OR reserved_bytes<>0 OR reserved_objects<>0))`, instance); err != nil || drift {
-			return false, ErrUnavailable
-		}
-		return true, nil
+		err = requireEmptyScope(ctx, tx, instance)
+		return err == nil, err
 	}
 	if err != nil {
 		return false, safeError(err)
@@ -139,7 +154,20 @@ func (s *Store) DrainTx(ctx context.Context, tx *sqlx.Tx, instance string) (done
 	if err != nil {
 		return false, err
 	}
-	if empty(b) {
+	// The project and bucket locks can both have waited behind user work.
+	if err := s.requireDeletion(ctx, tx, instance); err != nil {
+		return false, err
+	}
+	// A lost reservation or counter would otherwise be indistinguishable
+	// from a bucket waiting indefinitely for a writer to finish.
+	charged := !empty(b)
+	var tracked bool
+	if err := tx.GetContext(ctx, &tracked, `SELECT EXISTS(SELECT 1 FROM hosting_bucket_objects
+ WHERE tenant_id=$1 AND project_id=$2 AND environment_id=$3 AND bucket_id=$4 AND state<>'deleted')`,
+		p.Tenant, p.Project, p.Environment, p.Bucket); err != nil || charged != tracked {
+		return false, ErrUnavailable
+	}
+	if !charged {
 		_, _, err := closeEmpty(ctx, tx, p, b)
 		return false, err
 	}

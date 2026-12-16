@@ -90,7 +90,7 @@ func (s *Store) CreateTx(ctx context.Context, tx *sqlx.Tx, p Scope, in Create, c
 	if err != nil {
 		return Bucket{}, err
 	}
-	if _, err = s.authorize(ctx, p, create); err != nil {
+	if _, err = s.authorize(ctx, tx, p, create); err != nil {
 		return Bucket{}, err
 	}
 	var used bool
@@ -174,7 +174,7 @@ func (s *Store) Get(ctx context.Context, p Scope) (Bucket, error) {
 		if err != nil {
 			return err
 		}
-		if _, err = s.authorize(ctx, p, read); err != nil {
+		if _, err = s.authorize(ctx, tx, p, read); err != nil {
 			return err
 		}
 		return tx.QueryRowContext(ctx, `SELECT COALESCE(sum(size_bytes),0), count(*)
@@ -210,7 +210,7 @@ func (s *Store) ReplayTx(ctx context.Context, tx *sqlx.Tx, p Scope, requestID, c
 	if err != nil {
 		return err
 	}
-	if _, err = s.authorize(ctx, p, create); err != nil {
+	if _, err = s.authorize(ctx, tx, p, create); err != nil {
 		return err
 	}
 	if b.ComponentID != componentID || b.PlacementID != placementID {

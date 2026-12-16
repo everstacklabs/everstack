@@ -27,9 +27,10 @@ import (
 )
 
 const (
-	migrationName = "hosting_placement_buckets_20261217153700"
-	privateBucket = "private-cell-bucket"
-	cellName      = "eu-one"
+	migrationName  = "hosting_placement_buckets_20261217153700"
+	fenceMigration = "hosting_bucket_fences_20261218064501"
+	privateBucket  = "private-cell-bucket"
+	cellName       = "eu-one"
 )
 
 func migration(t testing.TB, name, direction string) string {
@@ -68,7 +69,7 @@ type fixture struct {
 func newFixture(t testing.TB) *fixture {
 	t.Helper()
 	db := fixtureDB(t)
-	pgscratch.MustExec(t, db, migration(t, migrationName, "up"))
+	pgscratch.MustExec(t, db, migration(t, migrationName, "up"), migration(t, fenceMigration, "up"))
 	return fixtureForDB(t, db)
 }
 
@@ -89,6 +90,17 @@ func fixtureForDB(t testing.TB, db *sqlx.DB) *fixture {
 		},
 	})
 	require.NoError(t, err)
+	// Unit fixtures use synthetic tenant and actor names. Keep the real
+	// gateway trigger, and replace only the platform enrollment boundary.
+	// The split-database tests use the constructor's real checks.
+	f.admission = func(ctx context.Context, tx *sqlx.Tx, instance, org string, check admissionCheck) error {
+		if check == enrollBucket {
+			_, err := tx.ExecContext(ctx, `INSERT INTO hosting_bucket_fences (tenant_id)
+ VALUES ($1) ON CONFLICT (tenant_id) DO NOTHING`, instance)
+			return err
+		}
+		return nil
+	}
 	f.membership = func(ctx context.Context, _ *sqlx.DB, actor string, target entryaccess.Target) entryaccess.Decision {
 		d, _ := entryaccess.RequestDecision(ctx)
 		d.UserID = actor

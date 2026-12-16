@@ -80,7 +80,9 @@ type Config struct {
 	Private          bool
 	MaxBucketObjects int64
 	Observe          func(context.Context, Reading)
-	Deleting         func(context.Context, *sqlx.Tx, string) (bool, error)
+	// Deleting can veto an already verified permanent removal. The
+	// built-in platform decision and gateway fence are always required.
+	Deleting func(context.Context, *sqlx.Tx, string) (bool, error)
 }
 
 type Store struct {
@@ -90,6 +92,7 @@ type Store struct {
 	blobs            cell
 	maxBucketObjects int64
 	observe          func(context.Context, Reading)
+	admission        func(context.Context, *sqlx.Tx, string, string, admissionCheck) error
 	deleting         func(context.Context, *sqlx.Tx, string) (bool, error)
 	mu               sync.Mutex
 	traffic          map[string]*traffic
@@ -110,11 +113,22 @@ func New(c Config) (*Store, error) {
 	if c.MaxBucketObjects < 1 || c.MaxBucketObjects > MaxInstanceObjects {
 		return nil, ErrInvalid
 	}
-	return &Store{
+	s := &Store{
 		db: c.DB, accounts: c.Accounts, access: c.Access,
 		membership: entryaccess.DecideMembership, blobs: blobs, maxBucketObjects: c.MaxBucketObjects,
-		observe: c.Observe, deleting: c.Deleting, traffic: make(map[string]*traffic),
-	}, nil
+		observe: c.Observe, traffic: make(map[string]*traffic),
+	}
+	s.admission = s.verifyAdmission
+	s.deleting = s.verifyDeletion
+	if c.Deleting != nil {
+		s.deleting = func(ctx context.Context, tx *sqlx.Tx, instance string) (bool, error) {
+			if ok, err := s.verifyDeletion(ctx, tx, instance); !ok || err != nil {
+				return false, err
+			}
+			return c.Deleting(ctx, tx, instance)
+		}
+	}
+	return s, nil
 }
 
 func (s *Store) transaction(ctx context.Context, tenant string, fn func(*sqlx.Tx) error) error {

@@ -29,7 +29,7 @@ func (s *Store) Delete(ctx context.Context, p Scope, id, confirm string) (bool, 
 		if _, err := s.bucket(ctx, tx, p, true); err != nil {
 			return err
 		}
-		if _, err := s.authorize(ctx, p, deleteFile); err != nil {
+		if _, err := s.authorize(ctx, tx, p, deleteFile); err != nil {
 			return err
 		}
 		if err := tx.GetContext(ctx, &state, `SELECT state FROM hosting_bucket_objects
@@ -139,6 +139,15 @@ func (s *Store) claim(ctx context.Context, p Scope, id string) (cleanupJob, bool
 				}
 				return nil
 			}
+			return err
+		}
+		// A due row can outlive a worker or a pause. Recheck the original
+		// decision and storage binding after the bucket lock, even when a
+		// stale worker calls Reconcile directly.
+		if s.admission == nil {
+			return ErrUnavailable
+		}
+		if err := s.admission(ctx, tx, p.Tenant, "", cleanupClaim); err != nil {
 			return err
 		}
 		err := tx.QueryRowContext(ctx, `UPDATE hosting_bucket_objects SET

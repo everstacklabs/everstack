@@ -14,6 +14,7 @@ import (
 	"github.com/everstacklabs/everstack/pkg/plans"
 	"github.com/everstacklabs/everstack/pkg/tenant"
 	"github.com/google/uuid"
+	"github.com/jmoiron/sqlx"
 )
 
 type operation uint8
@@ -90,7 +91,7 @@ func (s *Store) check(ctx context.Context, scope Scope, op operation) (entryacce
 
 // authorize runs after waits, including after blob I/O. A replacement
 // membership cannot finish an earlier approval even for the same user.
-func (s *Store) authorize(ctx context.Context, scope Scope, op operation) (int64, error) {
+func (s *Store) authorize(ctx context.Context, tx *sqlx.Tx, scope Scope, op operation) (int64, error) {
 	d, err := s.check(ctx, scope, op)
 	if err != nil {
 		return 0, err
@@ -106,7 +107,18 @@ func (s *Store) authorize(ctx context.Context, scope Scope, op operation) (int64
 		fresh.UserID != scope.Actor || fresh.MembershipID != scope.Membership || !permitted(fresh, op) {
 		return 0, ErrForbidden
 	}
-	return planBytes(ctx, scope.Tenant, d.OrgID)
+	plan, err := planBytes(ctx, scope.Tenant, d.OrgID)
+	if err != nil {
+		return 0, err
+	}
+	check := existingBucket
+	if op == create && scope.Bucket == "" {
+		check = enrollBucket
+	}
+	if s.admission == nil || s.admission(ctx, tx, scope.Tenant, d.OrgID, check) != nil {
+		return 0, ErrUnavailable
+	}
+	return plan, nil
 }
 
 // The managed entitlement projection omits STORAGE_BYTES, including when

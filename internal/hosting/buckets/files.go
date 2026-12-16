@@ -92,7 +92,7 @@ func (s *Store) List(ctx context.Context, p Scope, opt ListOptions) (Page, error
 		if _, err := s.bucket(ctx, tx, p, false); err != nil {
 			return err
 		}
-		if _, err := s.authorize(ctx, p, read); err != nil {
+		if _, err := s.authorize(ctx, tx, p, read); err != nil {
 			return err
 		}
 		afterKey, afterID := "", uuid.Nil.String()
@@ -128,7 +128,7 @@ func (s *Store) ready(ctx context.Context, p Scope, id string) (File, error) {
 		if _, err := s.bucket(ctx, tx, p, false); err != nil {
 			return err
 		}
-		if _, err := s.authorize(ctx, p, read); err != nil {
+		if _, err := s.authorize(ctx, tx, p, read); err != nil {
 			return err
 		}
 		return tx.GetContext(ctx, &f, readyFiles+` AND id=$5`, p.Tenant, p.Project, p.Environment, p.Bucket, id)

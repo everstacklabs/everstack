@@ -104,7 +104,7 @@ func (s *Store) reserve(ctx context.Context, p Scope, in Upload) (reservation, e
 		if err != nil {
 			return err
 		}
-		plan, err := s.authorize(ctx, p, upload)
+		plan, err := s.authorize(ctx, tx, p, upload)
 		if err != nil {
 			return err
 		}
@@ -201,7 +201,7 @@ func (s *Store) promote(ctx context.Context, p Scope, r reservation) (File, erro
 		if err != nil {
 			return err
 		}
-		plan, err := s.authorize(ctx, p, upload)
+		plan, err := s.authorize(ctx, tx, p, upload)
 		if err != nil {
 			return err
 		}
