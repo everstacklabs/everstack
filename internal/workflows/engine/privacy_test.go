@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"reflect"
 	"strings"
@@ -48,5 +49,10 @@ func TestMetadataCredentialsOnToolsAndWebhooks(t *testing.T) {
 	mask := NewRunPrivacy(graph, metadata)
 	if !reflect.DeepEqual(mask.Metadata(metadata), map[string]string{"region": "west"}) {
 		t.Fatal("credential retained in metadata")
+	}
+	for _, v := range []string{"secret-value", "user:secret-value", base64.StdEncoding.EncodeToString([]byte(metadata["partner"])), "delivery-access"} {
+		if strings.Contains(mask.Text("response "+v), v) {
+			t.Error("credential retained in operational fields")
+		}
 	}
 }

@@ -27,7 +27,8 @@ func TestRecorderExecBlock(t *testing.T) {
 	})
 	r.RecordExec(ExecBlock{
 		TenantID: "t1", SandboxID: "sb1", SessionID: "s1", Start: start,
-		Stdout: "one\ntwo\n", Stderr: "boom\n", ExitCode: 2, DurationMs: 15,
+		Command: "sh -c " + curlHeader("Bearer abcdefghijklmnop") + " x",
+		Stdout:  "one\ntwo\n", Stderr: "boom\n", ExitCode: 2, DurationMs: 15,
 	})
 	r.Close()
 

@@ -53,6 +53,8 @@ func TestInstancesListsAndSwitchesUsingSavedToken(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	encode := base64.RawURLEncoding.EncodeToString
+	token := encode([]byte(`{"alg":"HS256"}`)) + "." + encode([]byte(`{"organization_id":"`+testOrgID+`"}`)) + ".fixture"
 	stub := &gatewayStub{t: t, token: token}
 	path, handler := cliconnect.NewCLIServiceHandler(stub)
 	gateway := startStub(t, path, handler)
