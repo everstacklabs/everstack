@@ -108,8 +108,10 @@ func NewAPI(
 	hostHeaders []string,
 	tlsConfig *tls.Config,
 	router *mux.Router,
+	services *registry.Registry,
 ) (_ *API, err error) {
 	api := &API{
+		serviceRegistry: services,
 		port:            port,
 		externalDomain:  externalDomain,
 		hostHeaders:     hostHeaders,
@@ -177,6 +179,9 @@ func NewAPI(
 			handler = interceptor.WithAPIKeyValidation(handler)
 		} else {
 			handler = httpmw.WithAPIKeyValidation(handler, false) // false = require API key
+		}
+		if services != nil {
+			handler = services.WithSandboxCLIAuth(handler)
 		}
 		// Apply license enforcement for REST gateway routes (no-op in CE builds).
 		handler = enterprise.LicenseEnforcerFromContext(ctx).WithLicenseEnforcement(handler)

@@ -1,6 +1,8 @@
 package registry
 
 import (
+	"net/http"
+
 	"connectrpc.com/connect"
 	grpcserver "github.com/everstacklabs/everstack/internal/api/grpc/server"
 	"github.com/everstacklabs/everstack/internal/api/grpc/server/middleware"
@@ -129,3 +131,9 @@ func dbFromConn(conn *database.Conn) *sqlx.DB {
 
 // SetEntryAuthorizationDB explicitly selects the platform Controls pool.
 func (r *Registry) SetEntryAuthorizationDB(db *sqlx.DB) { r.entryDB = db; r.entryDBSet = true }
+
+// WithSandboxCLIAuth shares the Connect token verifier and authorization pools
+// with the in-process sandbox REST handlers.
+func (r *Registry) WithSandboxCLIAuth(next http.Handler) http.Handler {
+	return middleware.WithSandboxCLIAuth(next, r.cliDeviceTokens, r.cliAuthDB, r.entryDB)
+}

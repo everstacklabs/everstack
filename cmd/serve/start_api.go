@@ -1738,6 +1738,19 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 	}).Methods("POST")
 
+	// Initialize registry BEFORE registering services so all services get proper interceptors
+	serviceRegistry, cliDeviceTokens := newGatewayServiceRegistry(config, embeddedDefaults, cookieSessionAuthDB)
+	// isManagedGateway, not sharedMode: this gates LocalTenantInterceptor, and a
+	// cloud gateway handed a platform DSN rather than a pre-opened SharedDB
+	// still serves other people's tenants. Keying it off sharedMode alone left
+	// the Connect path injecting a local tenant into every unauthenticated
+	// request, which is how internal spans ended up stamped with an id that
+	// exists in no database. The HTTP router's equivalent was fixed in #449;
+	// this is the second injector.
+	serviceRegistry.SetManagedMode(isManagedGateway(sharedMode))
+	serviceRegistry.SetEntryAuthorizationDB(retentionPolicyDB)
+
+	apis, err := api.NewAPI(ctx, port, externalDomain, allowedHeaders, tlsConfig, router, serviceRegistry)
 	if err != nil {
 		return nil, err
 	}
@@ -1755,17 +1768,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	apis.SetDependencies(gatewayDependencyChecks(config, readinessPools, redisClient))
 	globalShutdownDrainTimeout = shutdownDrainTimeoutFromConfig(config)
 
-	// Initialize registry BEFORE registering services so all services get proper interceptors
-	serviceRegistry, cliDeviceTokens := newGatewayServiceRegistry(config, embeddedDefaults, cookieSessionAuthDB)
-	// isManagedGateway, not sharedMode: this gates LocalTenantInterceptor, and a
-	// cloud gateway handed a platform DSN rather than a pre-opened SharedDB
-	// still serves other people's tenants. Keying it off sharedMode alone left
-	// the Connect path injecting a local tenant into every unauthenticated
-	// request, which is how internal spans ended up stamped with an id that
-	// exists in no database. The HTTP router's equivalent was fixed in #449;
-	// this is the second injector.
-	serviceRegistry.SetManagedMode(isManagedGateway(sharedMode))
-	serviceRegistry.SetEntryAuthorizationDB(retentionPolicyDB)
 	if initRes != nil && initRes.Primary != nil {
 		serviceRegistry.SetDatabase(initRes.Primary, nil)
 		// Wire the central ReBAC enforcement point. No-op (nil) unless
@@ -1773,7 +1775,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		// be validated against real traffic before EVS_AUTHZ_ENFORCE=true.
 		serviceRegistry.SetAuthzInterceptor(registry.BuildAuthzInterceptor(initRes.Primary.RW))
 	}
-	apis.SetRegistry(serviceRegistry)
 
 	if err := apis.RegisterService(ctx, everstackv1.CreateServer(apis.ListGrpcMethods, apis.ListGrpcServices)); err != nil {
 		return nil, err
