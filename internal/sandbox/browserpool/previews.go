@@ -21,6 +21,7 @@ import (
 )
 
 const previewLabel = "everstack.ai/app-preview"
+const previewLauncher = "/usr/local/bin/capture-chromium"
 
 var errPreviewUnavailable = errors.New("browserpool: app preview unavailable")
 
@@ -84,8 +85,10 @@ func (r *kubernetesRuntime) previewPod(name string) *corev1.Pod {
 			},
 			Containers: []corev1.Container{{
 				Name: "browser", Image: src.Image, ImagePullPolicy: src.ImagePullPolicy,
-				// CDP must go through exec, never container stdout/logs.
-				Command:   []string{"/bin/sleep", "45"},
+				// Override the streaming image's entrypoint AND arguments.
+				// Only the filtered holder runs before the single CDP exec.
+				Command:   []string{previewLauncher},
+				Args:      []string{"--hold"},
 				Resources: src.Resources, VolumeMounts: src.VolumeMounts,
 				SecurityContext: &corev1.SecurityContext{
 					AllowPrivilegeEscalation: ptr.To(false), ReadOnlyRootFilesystem: ptr.To(true),
@@ -95,6 +98,39 @@ func (r *kubernetesRuntime) previewPod(name string) *corev1.Pod {
 			Volumes: browser.Spec.Volumes,
 		},
 	}
+}
+
+// Reject injected processes, process sharing or a pre-populated readiness
+// directory. Kubelet readiness alone does not mean PID 1 is already isolated.
+// The exec's launcher waits for the holder before accepting browser input.
+func validPreviewPod(pod *corev1.Pod) bool {
+	if pod == nil {
+		return false
+	}
+	s := &pod.Spec
+	if len(s.Containers) != 1 || len(s.InitContainers) != 0 || len(s.EphemeralContainers) != 0 ||
+		ptr.Deref(s.AutomountServiceAccountToken, true) || ptr.Deref(s.ShareProcessNamespace, false) ||
+		s.HostNetwork || s.HostPID || s.HostIPC || s.RestartPolicy != corev1.RestartPolicyNever ||
+		len(s.Volumes) != 2 {
+		return false
+	}
+	c := &s.Containers[0]
+	if c.Name != "browser" || !slices.Equal(c.Command, []string{previewLauncher}) ||
+		!slices.Equal(c.Args, []string{"--hold"}) || c.Lifecycle != nil || c.ReadinessProbe != nil ||
+		c.StartupProbe != nil || c.LivenessProbe != nil || len(c.VolumeMounts) != 2 {
+		return false
+	}
+	for _, v := range s.Volumes {
+		if v.EmptyDir == nil || v.EmptyDir.Medium != corev1.StorageMediumMemory {
+			return false
+		}
+	}
+	for _, mount := range c.VolumeMounts {
+		if mount.MountPath == "/tmp" && mount.SubPath == "" && mount.SubPathExpr == "" {
+			return true
+		}
+	}
+	return false
 }
 
 // Policies are additive. Require the dedicated namespace's deny-all to be
@@ -132,16 +168,13 @@ func (r *kubernetesRuntime) launchPreview(ctx context.Context) (io.ReadWriteClos
 		r.deletePreview(cleanup, pod)
 	}
 	ready, err := r.waitForPodReady(ctx, ns, name, 20*time.Second)
-	if err != nil || ready.UID != pod.UID || len(ready.Spec.Containers) != 1 ||
-		len(ready.Spec.InitContainers) != 0 || len(ready.Spec.EphemeralContainers) != 0 ||
-		ptr.Deref(ready.Spec.AutomountServiceAccountToken, true) || ready.Spec.HostNetwork ||
-		ready.Spec.HostPID || ready.Spec.HostIPC || len(ready.Spec.Volumes) != 2 {
+	if err != nil || !validPreviewPod(ready) || ready.UID != pod.UID {
 		remove()
 		return nil, errPreviewUnavailable
 	}
 	req := r.client.CoreV1().RESTClient().Post().Namespace(ns).Resource("pods").Name(name).SubResource("exec").
 		VersionedParams(&corev1.PodExecOptions{
-			Container: "browser", Command: []string{"/usr/local/bin/capture-chromium"},
+			Container: "browser", Command: []string{previewLauncher, "--capture"},
 			Stdin: true, Stdout: true, Stderr: true,
 		}, scheme.ParameterCodec)
 	exec, err := remotecommand.NewSPDYExecutor(r.restConfig, "POST", req.URL())

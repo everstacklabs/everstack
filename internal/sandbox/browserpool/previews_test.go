@@ -22,6 +22,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
 	ktesting "k8s.io/client-go/testing"
+	"k8s.io/utils/ptr"
 )
 
 const previewNS = "test-app-previews"
@@ -51,7 +52,25 @@ func TestPreviewPodIsDisposableAndOffline(t *testing.T) {
 	require.Len(t, s.Containers, 1)
 	c := s.Containers[0]
 	require.Equal(t, agent.Spec.Containers[0].Image, c.Image)
-	require.Equal(t, []string{"/bin/sleep", "45"}, c.Command)
+	require.Equal(t, []string{"/usr/local/bin/capture-chromium"}, c.Command)
+	require.Equal(t, []string{"--hold"}, c.Args)
+	require.True(t, validPreviewPod(pod))
+	for _, mutate := range []func(*corev1.PodSpec){
+		func(s *corev1.PodSpec) { s.Containers[0].Command = []string{"/bin/sleep", "45"} },
+		func(s *corev1.PodSpec) { s.Containers[0].Args = nil },
+		func(s *corev1.PodSpec) { s.Containers[0].Lifecycle = &corev1.Lifecycle{} },
+		func(s *corev1.PodSpec) { s.Containers[0].StartupProbe = &corev1.Probe{} },
+		func(s *corev1.PodSpec) { s.Containers[0].LivenessProbe = &corev1.Probe{} },
+		func(s *corev1.PodSpec) { s.Containers[0].ReadinessProbe = &corev1.Probe{} },
+		func(s *corev1.PodSpec) { s.InitContainers = []corev1.Container{{}} },
+		func(s *corev1.PodSpec) { s.EphemeralContainers = []corev1.EphemeralContainer{{}} },
+		func(s *corev1.PodSpec) { s.ShareProcessNamespace = ptr.To(true) },
+		func(s *corev1.PodSpec) { s.Volumes[1].EmptyDir = nil },
+	} {
+		changed := pod.DeepCopy()
+		mutate(&changed.Spec)
+		require.False(t, validPreviewPod(changed))
+	}
 	require.Empty(t, c.Env)
 	require.Empty(t, c.Ports)
 	require.Nil(t, c.ReadinessProbe)
