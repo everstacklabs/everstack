@@ -19,11 +19,22 @@ const component = z.object({
     healthy: z.boolean().optional(), checked_at: z.string().optional(), targets: z.number(), ready: z.number(),
   }).optional(),
 })
+// The gateway omits panels independently when it cannot read them. A bad
+// measurement must not take the project or the other figures down with it.
+const reading = z.number().finite().nonnegative()
+const traffic = z.object({
+  partial: z.boolean(),
+  minutes: z.array(z.object({ requests: reading.int().safe().nullable() })).min(1).max(60),
+  p50_response_ms: reading.optional().catch(undefined),
+  failure_fraction: reading.max(1).optional().catch(undefined),
+})
 const environment = z.object({
   id, slug: z.literal('production'), kind: z.literal('production'), project, truncated: z.boolean(),
+  traffic: traffic.optional().catch(undefined),
+  issues: z.object({ open_count: reading.int().safe() }).optional().catch(undefined),
   components: z.array(component),
   activity: z.array(z.object({
-    id, occurred_at: z.string(), actor_name: z.string(), action: z.string(), component_name: z.string(),
+    id, occurred_at: z.string(), actor_name: z.string(), action: z.string(), component_name: z.string(), component_id: id.optional(),
     sandbox_id: id.optional(), release_id: id.optional(), branch: z.string().optional(), sha: z.string().optional(),
     reason: z.string().optional(), attempt: z.number().int().optional(),
   })).max(5).optional().catch(undefined),
@@ -42,7 +53,7 @@ const review = z.object({
   fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
   automations: z.array(z.object({
     kind: z.enum(['cron', 'webhook', 'linked_app', 'production_database']), id: z.string().min(1), name: z.string(),
-    sandbox_id: z.string().optional(), command: z.string().optional(), schedule: z.string().optional(),
+    sandbox_id: z.string().optional(), command: z.string().optional(), schedule: z.string().optional(), event: z.string().optional(),
   })).max(200),
 })
 

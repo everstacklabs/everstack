@@ -1,9 +1,9 @@
 import { expect, it } from 'vitest'
-import { appSearch, databaseSearch, resourceId } from './hosting-search'
+import { appSearch, databaseSearch, productionSearch, resourceId } from './hosting-search'
 
 const id = '12345678-abcd-4111-8111-aaaaaaaaaaaa'
 
-it.each(['logs', 'load', 'variables', 'domains', 'settings'])('restores the %s tab from the URL', (tab) => {
+it.each(['logs', 'load', 'variables', 'domains', 'settings', 'releases', 'shell'])('restores the %s tab from the URL', (tab) => {
   expect(appSearch.parse({ tab })).toEqual({ tab })
 })
 
@@ -15,7 +15,13 @@ it('accepts only one database choice on the variables tab and discards unrelated
   expect(appSearch.parse({ tab: 'logs', database: id })).toEqual({ tab: 'logs' })
   expect(appSearch.parse({ tab: 'invalid', disconnect: id })).toEqual({})
   expect(databaseSearch.parse({ tab: 'settings' })).toEqual({ tab: 'settings' })
+  expect(databaseSearch.parse({ tab: 'connect' })).toEqual({ tab: 'connect' })
   expect(databaseSearch.parse({ tab: 'query', sql: 'anything' })).toEqual({})
+})
+
+it('limits project sandbox routing to a single opaque identifier and known tab', () => {
+  expect(productionSearch.parse({ sandbox: 'dev-box', tab: 'settings' })).toEqual({ sandbox: 'dev-box', tab: 'settings' })
+  expect(productionSearch.parse({ sandbox: 'app/../prod', tab: 'query', command: 'whoami' })).toEqual({})
 })
 
 it('rejects a partial or encoded path and accepts opaque identifiers', () => {

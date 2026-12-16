@@ -8,13 +8,18 @@ export * from "lucide-react";
 export {
   SiAstro,
   SiDjango,
+  SiDocker,
   SiExpress,
   SiFastapi,
   SiFlask,
+  SiGo,
+  SiJavascript,
+  SiKubernetes,
   SiNextdotjs,
   SiNodedotjs,
   SiNuxt,
   SiReact,
   SiSvelte,
+  SiTypescript,
   SiVite,
 } from "@icons-pack/react-simple-icons";

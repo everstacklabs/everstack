@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { Link, useLocation } from '@tanstack/react-router'
 import { Check, ChevronRight, Circle, Clock, X } from 'lucide-react'
 import {
@@ -14,7 +14,8 @@ import { AppCover, AppMark } from './app-card'
 import { releaseNumber, type AppDetail } from './app-detail'
 import { AppLogs, WorkerReleaseOutput } from './app-output'
 import { Address, DetailHeading, StateDot } from './detail-parts'
-import { PushDeploys } from './push-deploys'
+import type { ProjectService } from './project-navigation'
+import { PushOutcomes } from './push-activity'
 import { excerpt, releaseAge } from './release-summary'
 import './hosting-release.css'
 
@@ -53,54 +54,94 @@ function Rollback({ detail, release }: Props) {
   return <button type="button" className="hosting-control" onClick={() => deploy({ rollbackId: release.id })}>Roll back</button>
 }
 
-export function ReleaseList({ detail, workerLines }: { detail: AppDetail; workerLines?: string[] }) {
+function ReleaseSteps({ detail, release }: Props) {
+  const [logs, setLogs] = useState(releaseIsBusy(release) || release.state === 'failed')
+  const reason = excerpt(release.detail)
+  return (
+    <div className="service-steps" id={'steps-' + release.id} {...replayBlock}>
+      {reason && <p className="hd-retry mb-2" role="status">{reason}</p>}
+      <Steps detail={detail} release={release} />
+      {releaseKind(release) !== 'running_port' && (
+        <details open={logs} onToggle={(event) => setLogs(event.currentTarget.open)} className="hd-step">
+          <summary>Build logs<ChevronRight className="ml-auto" size={14} aria-hidden /></summary>
+          {logs && <ReleaseOutput sandboxId={detail.node.id} releaseId={release.id} live={releaseIsBusy(release)} />}
+        </details>
+      )}
+    </div>
+  )
+}
+
+export function ReleaseList({ detail, workerLines, expandable, service }: {
+  detail: AppDetail; workerLines?: string[]; expandable?: boolean; service?: ProjectService
+}) {
   const { history, node, app } = detail
-  const actor = useActors(detail.data.access.workspace && (detail.capabilities.pushDeploys ||
-    history.releases.some((item) => !!item.created_by && !item.commit_author)))
+  const selected = expandable ? history.release : undefined
+  const [expanded, setExpanded] = useState(selected?.id)
+  const releases = selected && !history.releases.some((item) => item.id === selected.id)
+    ? [...history.releases, selected] : history.releases
+  const actor = useActors(detail.data.access.workspace && releases.some((item) => !!item.created_by && !item.commit_author))
   const hash = useLocation({ select: (location) => location.hash })
   const list = useRef<HTMLElement>(null)
   useEffect(() => {
     // The initial fragment scroll may precede the async release history.
-    if (hash === 'releases') list.current?.scrollIntoView({ block: 'start' })
-  }, [hash])
+    if (expandable) {
+      if (selected) list.current?.querySelector('[aria-expanded=true]')?.scrollIntoView?.({ block: 'nearest' })
+    } else if (hash === 'releases') list.current?.scrollIntoView({ block: 'start' })
+  }, [hash, expandable, selected?.id])
   return (
     <section id="releases" ref={list} className="hd-releases mt-9" aria-label="Releases">
-      <h2 className="hd-title">Releases</h2>
-      {detail.capabilities.pushDeploys && !node.worker && app.published && app.active_release && (!detail.current || detail.current.repo) &&
-        <PushDeploys key={node.id + '/' + app.active_release} detail={detail} actor={actor} />}
-      {history.releases.length ? history.releases.map((release) => {
+      {!expandable && <h2 className="hd-title">Releases</h2>}
+      {detail.capabilities.pushDeploys && <PushOutcomes detail={detail} service={service} />}
+      {releases.length ? releases.map((item) => {
+        const release = selected?.id === item.id ? selected : item
         const params = { sandboxId: node.id, releaseId: release.id }
         const current = isCurrent(release, app)
         const mark = <AppMark app={node} className="size-6" />
+        const open = expandable && expanded === release.id
+        const sha = excerpt(shortSha(release))
+        const ref = excerpt(refWords(release))
         return (
-          <div key={release.id} className="hd-release-row">
-            <Link className="hd-release-source" to="/hosting/apps/$sandboxId/releases/$releaseId" state params={params}>
-              <span className="hd-thumbnail">
-                {current && !node.worker ? <AppCover app={node} fallback={mark} /> :
-                  current && workerLines?.length ? (
-                    <span aria-hidden className="hd-thumbnail-output" {...replayBlock}>
-                      {workerLines.map((line, i) => <span key={i} className="truncate">{line}</span>)}
-                    </span>
-                  ) : mark}
-              </span>
-              <span className="grid min-w-0">
-                <span className="truncate text-sm leading-[19px] font-medium text-brand-main-50">{title(release)}</span>
-                <span className="hd-meta flex min-w-0 items-center gap-1.5">
-                  <AppMark app={node} className="size-3.5" />
-                  <span className="truncate">{node.name}, release {releaseNumber(release.id)}</span>
+          <Fragment key={release.id}>
+            <div className="hd-release-row">
+              <Link className="hd-release-source" to="/hosting/apps/$sandboxId/releases/$releaseId" state params={params}>
+                <span className="hd-thumbnail">
+                  {current && !node.worker ? <AppCover app={node} fallback={mark} /> :
+                    current && workerLines?.length ? (
+                      <span aria-hidden className="hd-thumbnail-output" {...replayBlock}>
+                        {workerLines.map((line, i) => <span key={i} className="truncate">{line}</span>)}
+                      </span>
+                    ) : mark}
                 </span>
-              </span>
-            </Link>
-            <span className="hd-release-author"><Author actor={actor} release={release} /></span>
-            <span className="hd-meta hd-release-time">{releaseAge(release.created_at)}</span>
-            <div className="hd-release-actions">
-              {releaseStatus(release, app) !== 'retired' && <ReleaseState detail={detail} release={release} />}
-              <Link className="hosting-control ml-auto" to="/hosting/apps/$sandboxId/releases/$releaseId" state params={params}>
-                Details<span className="sr-only"> for release {releaseNumber(release.id)}</span>
+                <span className="grid min-w-0">
+                  <span className="truncate text-sm leading-[19px] font-medium text-brand-main-50">{title(release)}</span>
+                  <span className="hd-meta flex min-w-0 items-center gap-1.5">
+                    {expandable ? <span className="truncate">Release {releaseNumber(release.id)}{sha && ', ' + sha}{ref && ' on ' + ref}</span> :
+                      <><AppMark app={node} className="size-3.5" />
+                        <span className="truncate">{node.name}, release {releaseNumber(release.id)}</span></>}
+                  </span>
+                </span>
               </Link>
-              <Rollback detail={detail} release={release} />
+              <span className="hd-release-author"><Author actor={actor} release={release} /></span>
+              <span className="hd-meta hd-release-time">{releaseAge(release.created_at)}</span>
+              <div className="hd-release-actions">
+                {releaseStatus(release, app) !== 'retired' && <ReleaseState detail={detail} release={release} />}
+                {expandable ? (
+                  <button type="button" className="hosting-control" aria-expanded={!!open}
+                    aria-controls={open ? 'steps-' + release.id : undefined} onClick={() => setExpanded(open ? undefined : release.id)}>
+                    Steps<span className="sr-only"> for release {releaseNumber(release.id)}</span>
+                  </button>
+                ) : (
+                  <Link className="hosting-control ml-auto" to="/hosting/apps/$sandboxId/releases/$releaseId" state params={params}>
+                    Details<span className="sr-only"> for release {releaseNumber(release.id)}</span>
+                  </Link>
+                )}
+                {expandable && current && detail.deploy && detail.capabilities.managedReleases && canRedeploy(release) &&
+                  <button type="button" className="hosting-control" onClick={() => detail.deploy?.({ fromId: release.id })}>Deploy again</button>}
+                <Rollback detail={detail} release={release} />
+              </div>
             </div>
-          </div>
+            {open && <ReleaseSteps detail={detail} release={release} />}
+          </Fragment>
         )
       }) : <div className="hd-empty">No releases yet.</div>}
       {history.hasOlder && (

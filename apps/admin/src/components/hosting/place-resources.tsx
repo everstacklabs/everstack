@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { Check } from 'lucide-react'
 import {
@@ -41,17 +41,21 @@ function Suggestions({ inventory, repository, onChoose, selected, onToggle }: {
   )
 }
 
-type Props = FormOrigin & { mark?: ReactNode } & (
+type Props = FormOrigin & {
+  embedded?: { resource?: Resource; empty?: boolean; move?: boolean; onBusy: (busy: boolean) => void }
+} & (
   | { environment: Environment; kind: Resource['kind']; canPlace?: never; repository?: never }
   | { environment?: never; kind?: never; canPlace: boolean; repository?: string }
 )
 
-export function PlaceResources({ environment, kind, mark, canPlace, repository: initial, trigger, onClose }: Props) {
+export function PlaceResources({ environment, kind, canPlace, repository: initial, trigger, onClose, embedded }: Props) {
   const navigate = useNavigate()
   const change = useProjectChange()
   const [snapshot] = useState(environment)
-  const inventory = useUnplaced(!!environment || canPlace === true)
-  const [name, setName] = useState(initial?.split('/').pop() ?? '')
+  const preset = embedded?.resource
+  const empty = embedded?.empty
+  const inventory = useUnplaced(!empty && !preset && (!!environment || canPlace === true))
+  const [name, setName] = useState(preset?.name ?? initial?.split('/').pop() ?? '')
   const [repository, setRepository] = useState(initial)
   const [excluded, setExcluded] = useState<string[]>([])
   const [resourceId, setResourceId] = useState<string>()
@@ -59,6 +63,9 @@ export function PlaceResources({ environment, kind, mark, canPlace, repository: 
   const [customName, setCustomName] = useState<string>()
   const [confirmed, setConfirmed] = useState(false)
   const { error, busy } = change
+  const onBusy = embedded?.onBusy
+  useLayoutEffect(() => { onBusy?.(busy) }, [onBusy, busy])
+  useLayoutEffect(() => () => onBusy?.(false), [onBusy])
   const placementAllowed = useRef(canPlace !== false)
   useLayoutEffect(() => { placementAllowed.current = canPlace !== false }, [canPlace])
   // A refresh must not silently select another machine or add more apps
@@ -69,17 +76,22 @@ export function PlaceResources({ environment, kind, mark, canPlace, repository: 
   }, [data, inventory.data, inventory.isSuccess])
   const repo = repository ?? data?.suggestions[0]?.repository ?? ''
   const choices = data?.resources.filter((item) => item.kind === kind) ?? []
-  const choice = choices.find((item) => item.id === resourceId) ?? choices[0]
-  const selected = environment ? (choice ? [choice] : []) : data && canPlace
+  const choice = preset ?? choices.find((item) => item.id === resourceId) ?? choices[0]
+  const selected = empty ? [] : preset ? [preset] : environment ? (choice ? [choice] : []) : data && canPlace
     ? suggestedApps(data, repo).filter((item) => !excluded.includes(item.id)) : []
   const current = batch?.remaining[0]
   const next = batch ? current : selected[0]
   const multiple = !batch && selected.length > 1
   const reload = !!batch && ['changed', 'missing', 'unknown'].includes(error?.reason ?? '')
-  const close = () => {
-    if (batch || error?.reason === 'unknown') change.refresh(batch?.project.slug)
-    onClose()
-  }
+  // A partial batch can also end through Back, Escape or a lost role.
+  // Invalidate completed writes as soon as the operation pauses.
+  const refreshed = useRef<ProjectError | undefined>(undefined)
+  useLayoutEffect(() => {
+    if (!busy && error && refreshed.current !== error && ((!snapshot && batch) || batch?.added.length || error.reason === 'unknown')) {
+      refreshed.current = error
+      change.refresh(batch?.project.slug)
+    }
+  }, [batch, busy, error, snapshot, change.refresh])
 
   function submit() {
     void change.run(async (signal) => {
@@ -123,31 +135,33 @@ export function PlaceResources({ environment, kind, mark, canPlace, repository: 
       }
       change.refresh(project.slug)
       onClose()
-      if (!environment) void navigate({ to: '/hosting/$project/production', params: { project: project.slug } })
+      if (!environment || embedded?.move) void navigate({ to: '/hosting/$project/production', params: { project: project.slug } })
     })
   }
 
   const failedCreate = !batch && error?.reason === 'unknown'
-  const denied = error?.reason === 'denied' || (current && canPlace === false)
+  const denied = error?.reason === 'denied' || (canPlace === false && (!!current || (!batch && !!initial)))
   const button = denied ? undefined : error?.review ? 'Confirm and add' : reload ? 'Reload project'
     : batch ? !current ? 'Done' : error ? 'Retry' : 'Add to production'
       : environment ? choice ? 'Add to production' : undefined : 'Create project'
   return (
-    <ProjectForm title={environment ? kinds[kind] : batch ? 'Project created' : 'New project'} mark={mark}
-      description={snapshot ? 'Choose an existing resource for ' + snapshot.project.name + '.'
+    <ProjectForm embedded={!!embedded} title={environment ? kinds[kind] : batch ? 'Project created' : 'New project'}
+      description={preset && snapshot ? 'Add ' + preset.name + ' to ' + snapshot.project.name + '.'
+        : snapshot ? 'Choose an existing resource for ' + snapshot.project.name + '.'
         : batch ? '/hosting/' + batch.project.slug + '/production' : 'Every project starts with Production.'}
-      busy={busy} error={error} trigger={trigger} onClose={close} onSubmit={submit} submit={failedCreate ? undefined : button}
+      busy={busy} error={error} trigger={trigger} onClose={onClose} onSubmit={submit} submit={failedCreate ? undefined : button}
       machineId={next && !isDatabase(next) ? next.id : undefined}
       disabled={batch ? customName !== undefined && !validName(customName)
-        : !environment && (!validName(name) || (canPlace && inventory.isPending))}>
+        : !environment && (!validName(name) || (!empty && !preset && canPlace && (inventory.isPending || (!!initial && !data))))}>
       {!batch && !environment && <ProjectName name={name} onName={(value) => { setName(value); if (!failedCreate) change.clear() }} />}
-      {!batch && (canPlace || environment) && (
+      {!batch && preset && <p className="break-all">{kinds[preset.kind]} · {preset.name} · {preset.id}</p>}
+      {!batch && !empty && !preset && (canPlace || environment) && (
         inventory.isPending ? <p role="status">Looking for resources…</p> :
           !data ? <p role="alert">Couldn’t load available resources. <button type="button" className="underline"
             onClick={() => void inventory.refetch()}>Try again</button></p> :
             environment ? choice ? (
               <label className="grid gap-1.5">
-                <span className={mark ? 'sr-only' : undefined}>{kinds[kind]}</span>
+                <span>{kinds[kind]}</span>
                 <select autoFocus className="project-field" value={choice.id} onChange={(event) => setResourceId(event.target.value)}>
                   {choices.map((item) => <option key={item.id} value={item.id}>{item.name} ({item.status})</option>)}
                 </select>
@@ -170,10 +184,13 @@ export function PlaceResources({ environment, kind, mark, canPlace, repository: 
       {denied && error?.reason !== 'denied' && <p role="alert">Your access changed. Ask an owner or admin to add the remaining resources.</p>}
       {next && !denied && (
         <p className="text-brand-main-200">
-          This adds {multiple ? 'the selected apps' : next.name} to Production. Afterwards, only owners and admins can deploy
-          to {multiple ? 'them' : 'it'} or open a shell on {multiple ? 'them' : 'it'}.
-          {!isDatabase(next) && <> Anyone with prior shell access could have left a way back in, and recreating
-            {multiple ? ' these machines' : ' the machine'} gives you a clean start.</>}
+          This adds {multiple ? 'the selected apps' : next.name} to Production.{' '}
+          {isDatabase(next) ? 'Only owners and admins can manage a Production database.' :
+            next.kind === 'sandbox' ? 'Shell access stays the same until an app is deployed.' : <>
+              Afterwards, only owners and admins can deploy to {multiple ? 'them' : 'it'} or open a shell on {multiple ? 'them' : 'it'}.
+              Anyone with prior shell access could have left a way back in, and recreating
+              {multiple ? ' these machines' : ' the machine'} gives you a clean start.
+            </>}
         </p>
       )}
       {!denied && error?.review && <ReviewList review={error.review} changed={confirmed} />}

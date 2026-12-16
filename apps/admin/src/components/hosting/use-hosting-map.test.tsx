@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { setActiveOrgId } from '@/lib/active-org'
 import { HostingRedesign } from '@/lib/hosting-redesign'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
@@ -51,6 +52,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
+  setActiveOrgId(null)
   vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.clearAllMocks()
@@ -60,6 +62,7 @@ function serve(
   { total = 1, enabled = true, databases = true, fail = '', wait = 0, lost = 0 } = {},
   beforeRead?: (url: string) => Promise<void> | undefined,
   status?: (id: string) => unknown,
+  machine?: { id: string; tenantId: string },
 ) {
   let active = 0
   const metrics = { peak: 0, ids: [] as string[] }
@@ -68,6 +71,10 @@ function serve(
     if (beforeRead) await beforeRead(url)
     if (url.endsWith('/hosting/capabilities')) return Response.json({ enabled: false })
     if (url === '/api/access/me') return Response.json({ enforced: false, permissions: [] })
+    if (url.endsWith('/GetSandboxInstance')) {
+      const { sandboxId } = JSON.parse(String(options.body))
+      return Response.json({ instance: { id: sandboxId, name: 'Machine', status: 'SANDBOX_STATUS_RUNNING', ...machine } })
+    }
     if (url.endsWith('/ListSandboxInstances')) {
       const { offset, limit } = JSON.parse(String(options.body))
       return Response.json({
@@ -227,18 +234,42 @@ it('keeps the database catalog and Sites available without any sandboxes', async
   expect(http.mock.calls.some(([url]) => url.includes('/instances/'))).toBe(false)
 })
 
-it.each(['app', 'database'])('keeps unrelated app probes out of project %s pages', async (kind) => {
+it.each(['app', 'database', 'read-only database'])('keeps unrelated app probes out of project %s pages', async (kind) => {
   const metrics = serve({ total: 5 })
   const project = {
     name: 'Project', sites: false, databases: false, stores: [], jobs: [], variables: [], domains: [],
     deployments: [{ id: '2', name: 'Web' }],
   }
-  const { result } = show(client(), { project, appId: kind === 'app' ? '2' : undefined })
+  const { result } = show(client(), { project, appId: kind === 'app' ? '2' : undefined, readOnly: kind === 'read-only database' })
   await waitFor(() => expect(result.current.refreshing).toBe(false))
   expect(result.current.loading).toBe(false)
-  expect(metrics.ids).toEqual(kind === 'app' ? [] : ['2'])
-  expect(http.mock.calls.some(([url]) => url.endsWith('/ListSandboxInstances'))).toBe(kind === 'database')
+  expect(metrics.ids).toEqual(kind === 'database' ? ['2'] : [])
+  if (kind === 'read-only database') expect(result.current.total).toBeUndefined()
+  expect(http.mock.calls.some(([url]) => url.endsWith('/ListSandboxInstances'))).toBe(false)
+  expect(http.mock.calls.some(([url]) => url.endsWith('/GetSandboxInstance'))).toBe(kind === 'database')
+  if (kind === 'database') {
+    expect(result.current.map.apps[0]?.name).toBe('Web')
+    expect(result.current.total).toBe(1)
+  }
 })
+
+it.each([{ id: '3', tenantId: 'same-org' }, { id: '2', tenantId: 'other' }])(
+  'does not probe mismatched project machines %#', async (machine) => {
+    setActiveOrgId('same-org')
+    const metrics = serve({}, undefined, undefined, machine)
+    const project = {
+      name: 'Project', sites: false, databases: false, stores: [], jobs: [], variables: [], domains: [],
+      deployments: [{ id: '2', name: 'Web' }],
+    }
+    const { result } = show(client(), { project, connections: true })
+    await waitFor(() => expect(result.current.inventoryError).toBe(true))
+    expect(result.current.map.apps).toHaveLength(0)
+    expect(metrics.ids).toEqual([])
+    const request = http.mock.calls.find(([url]) => url.endsWith('/GetSandboxInstance'))
+    expect(new Headers(request?.[1].headers).get('x-org-id')).toBe('same-org')
+    expect(JSON.parse(String(request?.[1].body))).toMatchObject({ sandboxId: '2', tenantId: 'same-org' })
+  },
+)
 
 it('only offers databases in the project or already linked to the open app', async () => {
   serve()

@@ -1,9 +1,10 @@
-import { ClipboardPaste, Database, LockKeyhole, Plus } from 'lucide-react'
+import { ClipboardPaste, Database, LockKeyhole, Plus, ShieldCheck } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import { ui } from '@everstack/ui'
 import { Button } from '@everstack/ui/components'
 import { replayBlock } from '@/lib/replay-privacy'
+import { useHostingInfo } from '@/components/layout/shell/hosting-scope'
 import { cn } from '@/lib/utils'
 import { SETTINGS_LINK, SettingsCard, SettingsNote } from '../settings-rows'
 import { Check, Field, FIELD, META } from './page-parts'
@@ -172,38 +173,44 @@ function VariableActions({ row, form }: { row: VariableRow; form: AppVariablesFo
 }
 
 function VariableTable({ form, appLabel }: { form: AppVariablesForm; appLabel: ReactNode }) {
+  const project = useHostingInfo()?.project
   return (
-    <div className="hd-box hd-scroll" tabIndex={0} role="region" aria-label="Application variables">
-      <table className="hd-table">
-        <thead><tr><th>Name</th><th>App</th><th>Value</th><th><span className="sr-only">Actions</span></th></tr></thead>
-        <tbody>
-          {form.rows.map((row) => {
-            const { variable, state } = row
-            const db = form.databases.data?.services.find(({ id }) => id === variable.service_id)
-            return (
-              <tr key={variable.name}>
-                <td><code className={cn('text-xs', state === 'removed' && 'line-through')}>{variable.name}</code></td>
-                <td>{appLabel}</td>
-                <td>
-                  <div className="flex min-w-32 items-center gap-1.5 text-brand-main-200">
-                    {db ? (
-                      <>
-                        <DatabaseLogo kind={db.kind} className="size-3.5" />From
-                        <Link className={SETTINGS_LINK} to="/hosting/databases/$databaseId" params={{ databaseId: db.id }}>{db.name}</Link>
-                        {db.status !== 'ready' && <DatabaseStatus status={db.status} />}
-                      </>
-                    ) : variable.service_id ? 'Linked database' : variable.secret ? 'Hidden'
-                      : <code className="max-w-72 truncate text-xs">{variable.value || 'Empty string'}</code>}
-                    {state !== 'saved' && <span className="hd-meta capitalize">{state}</span>}
-                  </div>
-                </td>
-                <td>{!form.request && <div className="flex"><VariableActions row={row} form={form} /></div>}</td>
-              </tr>
-            )
-          })}
-        </tbody>
-      </table>
-    </div>
+    <>
+      <div className="hd-box hd-scroll" tabIndex={0} role="region" aria-label="Application variables">
+        <table className="hd-table">
+          <thead><tr><th>Name</th>{!project && <th>App</th>}<th>Value</th><th><span className="sr-only">Actions</span></th></tr></thead>
+          <tbody>
+            {form.rows.map((row) => {
+              const { variable, state } = row
+              const db = form.databases.data?.services.find(({ id }) => id === variable.service_id)
+              return (
+                <tr key={variable.name}>
+                  <td><code className={cn('text-xs', state === 'removed' && 'line-through')}>{variable.name}</code></td>
+                  {!project && <td>{appLabel}</td>}
+                  <td>
+                    <div className="flex min-w-32 items-center gap-1.5 text-brand-main-200">
+                      {db ? (
+                        <>
+                          <DatabaseLogo kind={db.kind} className="size-3.5" />From
+                          <Link className={SETTINGS_LINK} to="/hosting/databases/$databaseId" state={project && { hostingProject: project }}
+                            params={{ databaseId: db.id }}>{db.name}</Link>
+                          {db.status !== 'ready' && <DatabaseStatus status={db.status} />}
+                        </>
+                      ) : variable.service_id ? 'Linked database' : variable.secret ? 'Hidden'
+                        : <code className="max-w-72 truncate text-xs">{variable.value || 'Empty string'}</code>}
+                      {state !== 'saved' && <span className="hd-meta capitalize">{state}</span>}
+                    </div>
+                  </td>
+                  <td>{!form.request && <div className="flex"><VariableActions row={row} form={form} /></div>}</td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+      {project && <p className="service-rule hd-meta mt-2"><ShieldCheck size={13} aria-hidden />
+        In Production, a changed value goes live with the next release.</p>}
+    </>
   )
 }
 

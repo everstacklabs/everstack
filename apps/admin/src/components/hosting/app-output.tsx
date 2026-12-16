@@ -87,6 +87,24 @@ export function WorkerReleaseOutput({ detail, release }: { detail: AppDetail; re
   )
 }
 
+export function LatestOutput({ detail }: { detail: AppDetail }) {
+  const output = useOutput(detail, detail.current)
+  return <RecentLines output={output} />
+}
+
+function RecentLines({ output }: { output: Output }) {
+  const lines = output.lines.slice(-5)
+  if (!lines.length) return null
+  return (
+    <section {...replayBlock}>
+      <h2>{output.live && Date.now() - Date.parse(lines.at(-1)!.time) < 60_000 ? 'Just now' : 'Latest output'}</h2>
+      <div className="grid min-w-0 grid-cols-1 gap-3 pt-2 font-mono text-xs">
+        {lines.reverse().map(({ text }, index) => <span key={index} className="truncate">{text}</span>)}
+      </div>
+    </section>
+  )
+}
+
 export function WorkerPanel({ detail, children }: { detail: AppDetail; children: (lines: string[]) => React.ReactNode }) {
   const output = useOutput(detail, detail.current)
   const lines = output.lines.slice(-5)
@@ -103,14 +121,7 @@ export function WorkerPanel({ detail, children }: { detail: AppDetail; children:
         </div>
         <aside className="hd-rail">
           <Uses detail={detail} />
-          {lines.length > 0 && (
-            <section {...replayBlock}>
-              <h2>{output.live && Date.now() - Date.parse(lines.at(-1)!.time) < 60_000 ? 'Just now' : 'Latest output'}</h2>
-              <div className="grid gap-3 pt-2 font-mono text-xs">
-                {lines.slice().reverse().map(({ text }, index) => <span key={index} className="truncate">{text}</span>)}
-              </div>
-            </section>
-          )}
+          <RecentLines output={output} />
         </aside>
       </div>
       {children(lines.map((line) => line.text))}

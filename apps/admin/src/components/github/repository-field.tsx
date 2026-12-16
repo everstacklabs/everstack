@@ -101,8 +101,6 @@ export function useRepositorySource(installationId: number) {
 }
 
 export type PickedRepository = {
-  /** Only requested when reviewing a numeric GitHub binding. */
-  identity?: { repository: string; installation: string }
   /** `owner/repo`. */
   fullName: string
   /** `https://github.com/owner/repo`. */
@@ -134,7 +132,6 @@ export function RepositoryPicker({
   urlPlaceholder,
   urlHint,
   missingAccount,
-  includeIdentity,
 }: {
   /** `owner/repo` or an https URL, as the form stores it. */
   value: string
@@ -164,7 +161,6 @@ export function RepositoryPicker({
   urlPlaceholder?: string
   urlHint?: ReactNode
   missingAccount?: ReactNode
-  includeIdentity?: boolean
 }) {
   const held = installationId && installationId > 0 ? installationId : 0
   // The account being browsed. It follows the form's installation until the
@@ -204,7 +200,6 @@ export function RepositoryPicker({
       onRetry={source.retry}
       onSelect={(repo, account) =>
         onChange({
-          ...(includeIdentity ? { identity: { repository: repo.id, installation: account.id } } : {}),
           fullName: repo.fullName,
           url: gitHubRepoUrl(repo.fullName),
           installationId: access ? cloneInstallationId(Number(account.id), access.allowed) : Number(account.id),

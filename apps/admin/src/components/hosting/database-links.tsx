@@ -11,6 +11,7 @@ import type { AppDatabase } from '@/server/app-services'
 import { AppMark } from './app-card'
 import type { AppDetail, Overview } from './app-detail'
 import { Retry, StateDot } from './detail-parts'
+import type { AppNode } from './map-model'
 import { resourceId } from './hosting-search'
 import { ResourceLink } from './resource-link'
 
@@ -99,7 +100,7 @@ export function Uses({ detail }: { detail: AppDetail }) {
   )
 }
 
-export function UsedBy({ data, db }: { data: Overview; db: AppDatabase }) {
+export function UsedBy({ data, db, placements }: { data: Overview; db: AppDatabase; placements?: AppNode[] }) {
   const { map, scope, catalog } = data
   const heading = useRef<HTMLHeadingElement>(null)
   const hash = useLocation({ select: (location) => location.hash })
@@ -114,26 +115,34 @@ export function UsedBy({ data, db }: { data: Overview; db: AppDatabase }) {
     return !!(link && caps?.appServices && (!app.worker || caps.workers) &&
       (app.status === 'Unpublished' || (app.release?.linkable && data.targets.some((box) => box.id === app.id))))
   }
-  const apps = map.apps.filter((app) => db.linked_apps.includes(app.id) || eligible(app))
+  const apps = map.apps.filter((app) => db.linked_apps.includes(app.id) || (!placements && eligible(app)))
+  const available = placements && map.apps.filter((app) => !db.linked_apps.includes(app.id) && eligible(app))
   const missing = [...new Set(db.linked_apps)].filter((id) => !apps.some((item) => item.id === id))
+  const connection = (app: AppNode) => (
+    <Connection key={app.id} inverse sandboxId={app.id} db={db} name={app.name}
+      icon={<AppMark app={app} className="size-[22px]" />} change={eligible(app)} />
+  )
   return (
     <section>
       <h2 ref={heading} id="connect" tabIndex={-1} className="scroll-mt-4">Used by</h2>
-      {apps.map((app) => (
-        <Connection key={app.id} inverse sandboxId={app.id} db={db} name={app.name}
-          icon={<AppMark app={app} className="size-[22px]" />}
-          change={eligible(app)} />
-      ))}
+      {apps.map(connection)}
       {data.loading || data.appsPending || data.toolsPending ? <Skeleton /> : (
         <>
-          {missing.map((id) => resourceId(id) && (
-            <Connection key={id} inverse sandboxId={id} db={db} name={id}
-              icon={<span className="size-[22px] text-center">{id.slice(0, 1).toUpperCase()}</span>}
+          {missing.map((id) => {
+            if (!resourceId(id)) return null
+            const app = placements?.find((item) => item.id === id)
+            return <Connection key={id} inverse sandboxId={id} db={db} name={app?.name ?? id}
+              icon={app ? <AppMark app={app} className="size-[22px]" /> :
+                <span className="size-[22px] text-center">{id.slice(0, 1).toUpperCase()}</span>}
               change={false} />
-          ))}
+          })}
           {data.inventoryError || data.toolsError || map.sandboxes.some((row) => row.failed)
             ? <Retry onRetry={data.retryFailed}>Couldn’t load every app.</Retry>
             : !apps.length && !missing.length && <p className="hd-meta">No apps connected.</p>}
+          {!!available?.length && <details className="mt-2">
+            <summary className="hd-link w-fit cursor-pointer">Connect another app</summary>
+            {available.map(connection)}
+          </details>}
         </>
       )}
     </section>

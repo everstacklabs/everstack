@@ -1,3 +1,4 @@
+import { activeOrgHeaders, getActiveOrgId } from '@/lib/active-org'
 import { getApiBaseUrl } from '@/lib/api-url'
 
 const env = (
@@ -9,6 +10,8 @@ const env = (
 const baseUrl = getApiBaseUrl()
 const connectBase = (env.VITE_CONNECT_BASE_PATH as string | undefined) ?? ''
 const rpcBase = `${baseUrl}${connectBase}/everstack.agents.v1.AgentsService`
+const scopedBase = (signal?: AbortSignal) =>
+    signal ? `${getApiBaseUrl()}${connectBase}/everstack.agents.v1.AgentsService` : rpcBase
 
 type RpcErrorPayload = {
     code?: string
@@ -30,10 +33,13 @@ async function throwRpcError(operation: string, resp: Response): Promise<never> 
     throw new Error(details)
 }
 
-function tenantHeaders(tenantId: string): Record<string, string> {
+function tenantHeaders(tenantId: string, signal?: AbortSignal): Record<string, string> {
+    signal?.throwIfAborted()
+    if (signal && tenantId !== getActiveOrgId()) throw new Error('GitHub connection context changed.')
     return {
         'Content-Type': 'application/json',
         ...(tenantId ? { 'x-tenant-id': tenantId } : {}),
+        ...(signal && activeOrgHeaders()),
     }
 }
 
@@ -73,10 +79,11 @@ export interface GitHubBranch {
 
 // ─── RPC Functions ──────────────────────────────────────────────────
 
-export async function listGitHubInstallations(tenantId: string): Promise<GitHubInstallation[]> {
-    const resp = await fetch(`${rpcBase}/ListGitHubInstallations`, {
+export async function listGitHubInstallations(tenantId: string, signal?: AbortSignal): Promise<GitHubInstallation[]> {
+    const resp = await fetch(`${scopedBase(signal)}/ListGitHubInstallations`, {
         method: 'POST',
-        headers: tenantHeaders(tenantId),
+        signal,
+        headers: tenantHeaders(tenantId, signal),
         credentials: 'include',
         body: JSON.stringify({ tenantId }),
     })
@@ -113,14 +120,24 @@ export async function removeGitHubInstallation(
     if (!resp.ok) return throwRpcError('removeGitHubInstallation', resp)
 }
 
+// Connect's JSON encoding can return int64 IDs as decimal strings. Never
+// round one through Number when it identifies a repository for approval.
+export function gitHubId(value: unknown): string | undefined {
+    if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) return String(value)
+    if (typeof value === 'string' && /^[1-9]\d{0,18}$/.test(value) &&
+        (value.length < 19 || value <= '9223372036854775807')) return value
+}
+
 export async function listGitHubRepositories(
     tenantId: string,
-    installationId: number,
-    opts?: { query?: string; page?: number; perPage?: number }
+    installationId: number | string,
+    opts?: { query?: string; page?: number; perPage?: number },
+    signal?: AbortSignal,
 ): Promise<{ repositories: GitHubRepository[]; total: number }> {
-    const resp = await fetch(`${rpcBase}/ListGitHubRepositories`, {
+    const resp = await fetch(`${scopedBase(signal)}/ListGitHubRepositories`, {
         method: 'POST',
-        headers: tenantHeaders(tenantId),
+        signal,
+        headers: tenantHeaders(tenantId, signal),
         credentials: 'include',
         body: JSON.stringify({
             tenantId,
@@ -137,14 +154,16 @@ export async function listGitHubRepositories(
 
 export async function listGitHubBranches(
     tenantId: string,
-    installationId: number,
+    installationId: number | string,
     owner: string,
     repo: string,
-    opts?: { page?: number; perPage?: number }
+    opts?: { page?: number; perPage?: number },
+    signal?: AbortSignal,
 ): Promise<GitHubBranch[]> {
-    const resp = await fetch(`${rpcBase}/ListGitHubBranches`, {
+    const resp = await fetch(`${scopedBase(signal)}/ListGitHubBranches`, {
         method: 'POST',
-        headers: tenantHeaders(tenantId),
+        signal,
+        headers: tenantHeaders(tenantId, signal),
         credentials: 'include',
         body: JSON.stringify({
             tenantId,

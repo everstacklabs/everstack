@@ -8,6 +8,7 @@ import { useSandboxInstances } from '@/hooks/deployments/use-sandbox'
 import { useSites } from '@/hooks/sites/use-sites'
 import { useHostingKey, type HostingInfo } from '@/components/layout/shell/hosting-scope'
 import { sandboxApp } from '@/server/sandbox-app'
+import { getSandboxInstance } from '@/server/sandbox'
 import { appSnapshot, buildMap } from './map-model'
 import { PAGE_SIZE } from './inventory'
 import { useHostingAccess } from './use-hosting-access'
@@ -35,16 +36,34 @@ function createAppReader() {
   }
 }
 
-export function useHostingMap(page: number, detail?: { appId?: string; project?: HostingInfo }) {
-  const scope = useHostingAccess(!!detail)
+export function useHostingMap(page: number, detail?: { appId?: string; project?: HostingInfo; readOnly?: boolean; connections?: boolean }) {
+  const grants = useHostingAccess(!!detail)
+  const scope = detail?.readOnly ? { ...grants, editApp: () => false, editDatabase: () => false, remove: false } : grants
   const { access, query, sites, databases, showSites, showDatabases, policy } = scope
   const { queries: extraQueries, problems: otherProblems, agents, buckets, ...extra } = useHostingInventory(
-    detail ? { ...access, agents: false, storage: false } : access,
+    detail ? { ...access, agents: false, storage: false,
+      ...(detail.project && { issues: false, workspace: false }) } : access,
   )
-  // Project navigation already has its own inventory. Only a database
-  // detail needs the eligible apps on this page for connection actions.
+  // Page through this project's placements on Connect. Paging through
+  // all instance machines can miss a linked app or reveal unrelated totals.
   const project = detail?.project
-  const list = access.sandboxes && (!project || (!detail.appId && !!project.deployments.length))
+  const list = access.sandboxes && !project
+  const key = useHostingKey()
+  const placements = project && access.sandboxes && !detail?.readOnly && !detail?.appId && detail?.connections !== false
+    ? project.deployments.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE) : []
+  const machines = useQueries({
+    queries: placements.map(({ id }) => queryOptions({
+      queryKey: ['hosting-machine', ...key, id],
+      queryFn: async ({ signal }) => {
+        const machine = await getSandboxInstance(key[1] ?? '', id, signal)
+        if (machine.id !== id || (key[1] && machine.tenantId && machine.tenantId !== key[1])) {
+          throw new Error('Couldn’t verify this machine.')
+        }
+        return machine
+      },
+      retry: false, gcTime: 0,
+    })),
+  })
   const inventory = useSandboxInstances(
     { limit: PAGE_SIZE, offset: page * PAGE_SIZE },
     { enabled: list, live: false },
@@ -56,8 +75,8 @@ export function useHostingMap(page: number, detail?: { appId?: string; project?:
   const start = rows.length > PAGE_SIZE ? page * PAGE_SIZE : 0
   // An open app already has the full deployment read, including its health
   // probe. Do not issue a second probe for the navigation picker.
-  const boxes = rows.slice(start, start + PAGE_SIZE).filter((box) => box.id !== detail?.appId &&
-    (!project || project.deployments.some((item) => item.id === box.id)))
+  const boxes = project ? machines.flatMap((row, i) => row.isSuccess ? [{ ...row.data, name: placements[i].name }] : [])
+    : rows.slice(start, start + PAGE_SIZE).filter((box) => box.id !== detail?.appId)
   // Only the enabled bit is gateway-wide. The deployment form checks the
   // chosen sandbox's own managed release, plan and variable capabilities.
   const first = useDeployCapabilities(boxes[0]?.id ?? '')
@@ -67,7 +86,6 @@ export function useHostingMap(page: number, detail?: { appId?: string; project?:
   const capabilities = alternateId ? alternate : first
   const appsEnabled = !!boxes.length && capabilities.isSuccess && capabilities.data.enabled
   const [read] = useState(createAppReader)
-  const key = useHostingKey()
   const apps = useQueries({
     queries: appsEnabled ? boxes.map(({ id }) => queryOptions({
       queryKey: ['hosting-app', ...key, id],
@@ -114,12 +132,13 @@ export function useHostingMap(page: number, detail?: { appId?: string; project?:
     ...(access.sites ? [sites] : []),
     ...(showSites && !detail ? [siteList] : []),
     ...(showDatabases ? [catalog] : []),
-    ...extraQueries, ...apps, ...tools,
+    ...extraQueries, ...machines, ...apps, ...tools,
   ]
+  const inventoryError = (list && inventory.isError) || machines.some((row) => row.isError)
   const problems = [
     ...otherProblems,
     access.deploy && policy.isError && 'production access',
-    list && inventory.isError && 'sandboxes',
+    inventoryError && 'sandboxes',
     boxes.length && capabilities.isError && 'app hosting',
     tools.some((tool) => tool.isError) && 'deployment settings',
     access.sandboxes && (databases.isError || (showDatabases && catalog.isError)) && 'databases',
@@ -128,20 +147,20 @@ export function useHostingMap(page: number, detail?: { appId?: string; project?:
   return {
     ...extra, map, appTools, access: controls.access, appsEnabled, showDatabases, showSites, scope: controls,
     databaseError: databases.isError || (showDatabases && catalog.isError),
-    inventoryError: list && inventory.isError,
+    inventoryError,
     targets: appsEnabled && access.deploy
       ? boxes.filter((box, i) => scope.editApp(box.id) && isSandboxRunning(box) && networkRule(sandboxNetworkMode(box)) !== 'deny' &&
         apps[i]?.isSuccess && !apps[i].data?.building)
       : [],
     catalog: visibleCatalog,
     sites: showSites ? sites.data : undefined,
-    total: list ? inventory.data?.total : undefined,
+    total: list ? inventory.data?.total : detail?.readOnly ? undefined : project?.deployments.length,
     running: boxes.filter(isSandboxRunning).length,
     appsOff: !!boxes.length && capabilities.data?.enabled === false,
     sitesOff: access.sites && sites.data?.hostingEnabled === false,
     accessError: query.isError || query.data?.unavailable,
     problems,
-    loading: query.isPending || (list && inventory.isPending),
+    loading: query.isPending || (list && inventory.isPending) || machines.some((row) => row.isPending),
     appsPending: reads.some((read) => read.pending),
     toolsPending: tools.some((tool) => tool.isPending),
     toolsError: tools.some((tool) => tool.isError),

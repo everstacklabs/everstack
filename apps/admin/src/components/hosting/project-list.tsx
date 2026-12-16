@@ -1,179 +1,253 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link } from '@tanstack/react-router'
+import { Link, useRouterState } from '@tanstack/react-router'
 import { useQueries } from '@tanstack/react-query'
-import { ChevronRight, Folder, Plus } from 'lucide-react'
-import { DatabaseLogo, databaseStatusText } from '@/components/deployments/sandbox/deployments/database-controls'
+import { Check, ChevronDown, Folder, LayoutGrid, List, Plus, Search, Star } from 'lucide-react'
+import { ui } from '@everstack/ui'
+import { DatabaseLogo } from '@/components/deployments/sandbox/deployments/database-controls'
+import { phaseIsRunning } from '@/components/deployments/sandbox/lifecycle'
 import { useHostingKey, usePublishHosting } from '@/components/layout/shell/hosting-scope'
 import { replayMask } from '@/lib/replay-privacy'
 import type { ProjectCapabilities } from '@/server/hosting-policy'
 import type { Environment, Project } from '@/server/hosting-projects'
-import { AppCover, AppMark } from './app-card'
-import { Retry, StateDot } from './detail-parts'
+import { AppMark } from './app-card'
+import { Retry } from './detail-parts'
 import { InventoryPages } from './hosting-header'
 import { AppSkeleton } from './hosting-skeleton'
-import type { AppNode } from './map-model'
-import { PlaceResources } from './place-resources'
-import { isDatabase, kinds, projectMap, type MachineMarks } from './project-model'
+import { projectMap, type ProjectMap } from './project-model'
 import { emptyHosting } from './project-navigation'
-import { releaseAge } from './release-summary'
+import { Unplaced } from './project-unplaced'
+import { excerpt, releaseAge } from './release-summary'
 import { ResourceMark } from './resource-cards'
-import { ResourceLink } from './resource-link'
-import { productionQuery, useMachineMarks, useProjectRelease, useProjects, useUnplaced } from './use-projects'
+import { MiniStacks } from './project-stacks'
+import { githubLink, PriceSlot, SHOW_PRICES, starts, TemplateMark, type Start } from './start-options'
+import { useStartPalette } from './start-palette'
+import { productionQuery, useMachineMarks, useProjectRelease, useProjects } from './use-projects'
+import './project-home.css'
 
-function projectCover(environment?: Environment, marks?: MachineMarks) {
-  if (!environment) return {}
-  const { map, primary, missing, sandboxes, outside } = projectMap(environment, marks)
-  const app = primary ?? map.apps.at(0)
-  const database = map.databases.at(0)
-  const status = missing.length || outside.length || map.apps.some((item) => item.attention) ||
-    map.databases.some((db) => db.status === 'error' || db.status === 'storage_error') ? 'Needs attention'
-      : environment.truncated ? 'Partial list' : app?.status ?? (database ? databaseStatusText[database.status]
-        : sandboxes.length ? 'Placed' : 'Empty')
-  return { map, app, database, status, sandboxes }
-}
-
-type Cover = ReturnType<typeof projectCover>
-
-function CoverMark({ cover, className }: { cover: Cover; className: string }) {
-  if (cover.app) return <AppMark app={cover.app} className={className} />
-  if (cover.database) return <DatabaseLogo kind={cover.database.kind} className={className} />
-  if (cover.sandboxes?.length) return <ResourceMark kind="sandbox" mark={cover.sandboxes[0].mark} className={className} />
-  return <Folder className={className} aria-hidden />
-}
-
-function ReleaseCaption({ app }: { app: AppNode }) {
-  const caption = useProjectRelease(app)
-  return (
-    <>
-      <span className="min-w-0 flex-1 truncate">{caption?.title || app.name}</span>
-      {caption?.when && <span className="shrink-0">{releaseAge(caption.when)}</span>}
-    </>
-  )
-}
-
-function ProjectCard({ project, cover, failed }: { project: Project; cover: Cover; failed: boolean }) {
-  const { app, map, database, sandboxes } = cover
-  const status = failed ? 'Unavailable' : cover.status
-  const detail = app?.worker ? 'Runs in the background' : app?.host || app?.domain ||
-    (database ? kinds[database.kind] : 'Production')
-  const others = map?.apps.filter((item) => item !== app) ?? []
-  const services = [...new Set(map?.databases.slice(app ? 0 : 1).map((item) => item.kind))]
-  const logos = [
-    ...others.map((item) => <AppMark key={'app/' + item.id} app={item} className="size-[17px]" />),
-    ...services.map((kind) => <DatabaseLogo key={kind} kind={kind} className="size-[17px]" />),
-  ]
-  return (
-    <Link className="hosting-card" to="/hosting/$project/production" params={{ project: project.slug }}>
-      <div className="hosting-cover relative aspect-[1.7]">
-        {app ? <AppCover app={app} /> : (
-          <div className="grid h-full place-content-center justify-items-center gap-2 text-brand-main-300">
-            <CoverMark cover={cover} className="size-8" />
-            {failed ? 'Couldn’t load this project' : database?.name || sandboxes?.[0]?.name || 'No resources'}
-          </div>
-        )}
-      </div>
-      <div className="flex items-center gap-[11px] px-3.5 py-3">
-        <CoverMark cover={cover} className="size-6 shrink-0" />
-        <div className="grid min-w-0 flex-1">
-          <span className="truncate text-sm leading-[19px] font-medium text-brand-main-50">{project.name}</span>
-          <span className="truncate text-xs leading-[17px] text-[var(--hosting-meta)]">{detail}</span>
-        </div>
-        <span className="flex items-center gap-[7px]">
-          {logos.slice(0, 4)}
-          {logos.length > 4 && <span>+{logos.length - 4}</span>}
-        </span>
-      </div>
-      <div className="flex items-center gap-3 border-t border-[var(--es-edge)] px-3.5 py-[9px] text-xs leading-[17px] text-[var(--hosting-meta)]">
-        {app ? <ReleaseCaption app={app} /> : <span className="flex-1">Production</span>}
-        {status && <StateDot label={status} positive={status === 'Live' || status === 'Ready'} negative={status === 'Needs attention'} />}
-      </div>
-    </Link>
-  )
-}
-
-function Unplaced({ empty, suggest }: { empty: boolean; suggest?: (trigger: HTMLButtonElement, repository: string) => void }) {
-  const query = useUnplaced()
-  const marks = useMachineMarks()
-  if (query.isError) return <Retry onRetry={query.refetch}>Couldn’t load resources outside projects.</Retry>
-  const data = query.data
-  return (
-    <details className="project-unplaced" open={empty || undefined}>
-      <summary className="flex cursor-pointer items-center gap-2 py-2 text-sm font-medium text-brand-main-50">
-        <ChevronRight aria-hidden size={15} />Not in a project
-        <span className="text-xs font-normal text-brand-main-400">{data?.resources.length}</span>
-      </summary>
-      {data ? (
-        <>
-          {!data.resources.length && <p className="py-3 text-brand-main-300">No resources outside projects.</p>}
-          {suggest && data.suggestions.map(({ repository, sandbox_ids }) => (
-            <div key={repository} className="flex items-center gap-3 border-t border-[var(--es-edge)] px-3.5 py-2">
-              <span className="min-w-0 flex-1 truncate">{repository} · {sandbox_ids.length} {sandbox_ids.length === 1 ? 'app' : 'apps'}</span>
-              <button type="button" className="hosting-control" onClick={(event) => suggest(event.currentTarget, repository)}>New project</button>
-            </div>
-          ))}
-          {data.resources.map((item) => (
-            <ResourceLink key={item.kind + '/' + item.id}
-              resource={{ id: item.id, kind: isDatabase(item) ? 'database' : item.kind === 'sandbox' ? 'sandbox' : 'app' }}
-              className="flex items-center gap-3 border-t border-[var(--es-edge)] px-3.5 py-2.5 hover:bg-[var(--es-hover)]">
-              <ResourceMark kind={item.kind} mark={marks?.get(item.id)} className="size-[18px]" />
-              <span className="min-w-0 flex-1 truncate">{item.name}</span>
-              <span className="text-xs text-brand-main-300">{kinds[item.kind]} · {item.status}</span>
-              <ChevronRight size={14} aria-hidden />
-            </ResourceLink>
-          ))}
-        </>
-      ) : <p role="status">Loading resources…</p>}
-    </details>
-  )
-}
-
+const { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } = ui
 const pageSize = 9
+
+function FirstProject({ start, caps: { write, place } }: { start: Start; caps: ProjectCapabilities }) {
+  const [link, setLink] = useState('')
+  const [problem, setProblem] = useState(false)
+  const options = starts(false)
+}
+
+function CoverMark({ model, size }: { model?: ProjectMap; size: string }) {
+  if (!model) return <Folder className={size} aria-hidden />
+  const { primary, map, sandboxes } = model
+  const app = primary ?? map.apps[0]
+  if (app) return <AppMark app={app} className={size} />
+  if (map.databases.length) return <ResourceMark kind={map.databases[0].kind} className={size} />
+  if (sandboxes.length) return <ResourceMark kind="sandbox" mark={sandboxes[0].mark} className={size} />
+  return <Folder className={size} aria-hidden />
+}
+
+function Status({ model, environment }: { model?: ProjectMap; environment?: Environment }) {
+  if (!model || !environment) return <span className="start-meta">Unavailable</span>
+  const { map, missing, sandboxes } = model
+  const total = environment.components.length
+  const running = map.apps.filter((app) => app.status === 'Live').length +
+    map.databases.filter((db) => db.status === 'ready').length +
+    sandboxes.filter(({ mark }) => mark?.phase && phaseIsRunning(mark.phase)).length
+  const sleeping = sandboxes.filter(({ mark }) => mark?.phase === 'sleeping').length
+  const incomplete = sandboxes.some(({ mark }) => !mark?.phase) || environment.truncated
+  const alert = missing.length || map.apps.some((app) => app.attention) ||
+    map.databases.some(({ status }) => ['error', 'storage_error'].includes(status))
+  const words = !total ? 'No services' : alert ? 'Needs attention' : incomplete ? total + (total === 1 ? ' service' : ' services')
+    : running + ' of ' + total + ' running' + (sleeping ? ', ' + sleeping + ' sleeping' : '')
+  return (
+    <span className="flex min-w-0 items-center gap-1.5 text-[12px] leading-[17px] text-brand-main-200">
+      <i className="project-dot" data-tone={!total ? 'empty' : alert ? 'error' : incomplete || running < total ? 'waiting' : 'live'} />
+      <span className="truncate">{total ? 'Production · ' : ''}{words}</span>
+    </span>
+  )
+}
+
+type Entry = { project: Project; model?: ProjectMap; environment?: Environment; pending: boolean }
+const verbs = new Map([
+  ['resource_added', 'added'], ['resource_removed', 'removed'], ['release_served', 'shipped'],
+  ['database_linked', 'linked a database to'], ['database_unlinked', 'unlinked a database from'],
+  ['variable_changed', 'changed a variable on'],
+])
+
+function LastChange({ entry }: { entry: Entry }) {
+  const activity = entry.environment?.activity?.[0]
+  const release = useProjectRelease(activity ? undefined : entry.model?.primary ?? entry.model?.map.apps[0])
+  const when = activity?.occurred_at ?? release?.when
+  const title = activity ? [excerpt(activity.actor_name), verbs.get(activity.action) ?? 'updated',
+    excerpt(activity.component_name)].filter(Boolean).join(' ') : release?.title
+  return <><span className="min-w-0 flex-1 truncate">{title || 'No recent activity'}</span>
+    {when && <span className="shrink-0">{releaseAge(when)}</span>}</>
+}
+
+function ProjectRows({ entries, favourite, toggle, grid }: {
+  entries: Entry[]; favourite: Set<string>; toggle: (id: string) => void; grid: boolean
+}) {
+  const rows = entries.map((entry) => {
+    const { project, model, environment, pending } = entry
+    const { id, slug, name } = project
+    const status = <Status environment={environment} model={model} />
+    const app = model?.primary ?? model?.map.apps[0]
+    const star = <button type="button" aria-label={'Favourite ' + name} className="project-star" aria-pressed={favourite.has(id)}
+      onClick={() => toggle(id)}><Star size={15} aria-hidden /></button>
+    const link = <Link to="/hosting/$project/production" params={{ project: slug }} className="project-title">{name}</Link>
+    if (!grid) return (
+      <tr key={id}>
+        <td>{star}</td>
+        <td><div className="flex items-center gap-2.5">
+          <CoverMark model={model} size="size-[18px] shrink-0" />
+          <div className="grid min-w-0">{link}
+            <span className="start-meta truncate">{pending ? 'Loading…' : !model ? 'Unavailable' :
+              app?.worker ? 'Runs in the background' : app?.domain || app?.host || model.map.databases[0]?.name || model.sandboxes[0]?.name || 'Empty'}</span>
+          </div>
+        </div></td>
+        <td>{pending ? 'Loading…' : status}</td>
+        <td><div className="flex items-center gap-1">
+          {environment?.components.length ? environment.components.slice(0, 7).map((item) => {
+            const service = model?.map.apps.find((row) => row.id === item.sandbox_id)
+            const mark = model?.sandboxes.find((row) => row.id === item.sandbox_id)?.mark
+            return <span key={item.id} title={item.name} className="grid shrink-0">
+              {service ? <AppMark app={service} className="size-4" /> : <ResourceMark kind={item.kind} className="size-4" mark={mark} />}
+            </span>
+          }) : 'None'}
+          {environment && environment.components.length > 7 && '+' + (environment.components.length - 7)}
+        </div></td>
+        {SHOW_PRICES && <td><PriceSlot label="Monthly usage" /></td>}
+        <td><div className="flex items-center gap-2"><LastChange entry={entry} /></div></td>
+      </tr>
+    )
+    if (pending) return <AppSkeleton key={id} name={name} />
+    return (
+      <article className="hosting-card project-card" key={id}>
+        <div className="hosting-cover relative aspect-[1.7]">
+          {model ? <MiniStacks model={model} project={project} /> :
+            <div className="grid h-full place-content-center">Couldn’t load this project</div>}
+        </div>
+        <div className="flex items-center gap-[11px] px-3.5 py-3">
+          <CoverMark model={model} size="size-[22px] shrink-0" />
+          <div className="grid min-w-0 flex-1 gap-0.5">{link}{status}</div>
+          <PriceSlot label="This month" />{star}
+        </div>
+        <div className="start-meta flex gap-3 border-t border-[var(--es-edge)] px-3.5 py-[9px]"><LastChange entry={entry} /></div>
+      </article>
+    )
+  })
+  return grid ? <div className="project-grid">{rows}</div> : (
+    <table className="project-table">
+      <thead><tr><th aria-label="Favourite" /><th>Name</th><th>Status</th><th>Services</th>
+        {SHOW_PRICES && <th>This month</th>}<th>Last change</th></tr></thead>
+      <tbody>{rows}</tbody>
+    </table>
+  )
+}
+
+function useFavourites() {
+  const storage = 'hosting-favourites:' + JSON.stringify(useHostingKey())
+  // HostingScope remounts its children on gateway, organization or user change.
+  const [favourite, set] = useState(() => {
+    try {
+      const ids: unknown = JSON.parse(localStorage.getItem(storage) || '[]')
+      if (Array.isArray(ids)) return new Set<string>(ids.filter((id) => typeof id === 'string'))
+    } catch { /* Browsers can disable site storage. */ }
+    return new Set<string>()
+  })
+  function toggle(id: string) {
+    const next = new Set(favourite)
+    if (!next.delete(id)) next.add(id)
+    set(next)
+    try { localStorage.setItem(storage, JSON.stringify([...next])) } catch { /* Keep the session selection. */ }
+  }
+  return { favourite, toggle }
+}
 
 export function ProjectList({ caps, page, onPage }: {
   caps: ProjectCapabilities; page: number; onPage: (page: number) => void
 }) {
-  const [create, setCreate] = useState<{ repository?: string }>()
-  const trigger = useRef<HTMLButtonElement>(null)
-  const open = (button: HTMLButtonElement, repository?: string) => {
-    trigger.current = button
-    setCreate({ repository })
-  }
   const list = useProjects()
+  const showUnplaced = useRouterState({ select: (state) => state.location.hash === 'unplaced' })
   const key = useHostingKey()
-  const projects = list.data ?? []
-  const last = Math.max(0, Math.ceil(projects.length / pageSize) - 1)
+  const [grid, setGrid] = useState(true)
+  const [term, setTerm] = useState('')
+  const [sort, setSort] = useState('Recent activity')
+  const search = useRef<HTMLInputElement>(null)
+  const { favourite, toggle } = useFavourites()
+  const projects = list.isSuccess ? list.data : []
+  const palette = useStartPalette(caps)
+  const matching = projects.filter((item) => item.name.toLowerCase().includes(term.trim().toLowerCase()))
+  // Activity is only returned with an environment. Keep reads bounded to one
+  // page, and don't claim to sort a larger inventory by unavailable timestamps.
+  const last = Math.max(0, Math.ceil(matching.length / pageSize) - 1)
+  const sorts = [...(!last ? ['Recent activity'] : []), 'Name', 'Favourites first']
+  const selected = sorts.includes(sort) ? sort : 'Favourites first'
+  if (selected === 'Name') matching.sort((a, b) => a.name.localeCompare(b.name))
+  if (selected === 'Favourites first') matching.sort((a, b) => Number(favourite.has(b.id)) - Number(favourite.has(a.id)))
   useEffect(() => { if (list.isSuccess && page > last) onPage(last) }, [list.isSuccess, last, page, onPage])
-  // The project index returns names only. Limit environment and cover reads to one page.
-  const visible = projects.slice(page * pageSize, (page + 1) * pageSize)
+  const visible = matching.slice(page * pageSize, (page + 1) * pageSize)
   const results = useQueries({ queries: visible.map((item) => productionQuery(key, item.slug)) })
-  const marks = useMachineMarks(visible.length > 0)
-  const covers = new Map(visible.map((item, i) => [item.id, projectCover(results[i].data, marks)]))
+  const marks = useMachineMarks(true)
+  const entries = visible.map((project, i): Entry => {
+    const result = results[i]
+    const environment = result.isSuccess && result.data.project.id === project.id ? result.data : undefined
+    return { project, environment, model: environment && projectMap(environment, marks), pending: result.isPending }
+  })
+  const time = (entry: Entry) => Date.parse(entry.environment?.activity?.[0]?.occurred_at ?? '') || 0
+  if (selected === 'Recent activity') entries.sort((a, b) => time(b) - time(a))
+  const covers = new Map(entries.map(({ project, model }) => [project.id, model]))
   usePublishHosting({
-    ...emptyHosting,
+    ...emptyHosting, start: palette.toggle, search: () => {
+      if (search.current?.offsetWidth) search.current.focus()
+      else palette.toggle()
+    },
     projects: projects.map(({ id, name, slug }) => ({
-      id, name, slug, mark: <CoverMark cover={covers.get(id) ?? {}} className="size-5" />,
+      id, name, slug, mark: <CoverMark model={covers.get(id)} size="size-[18px]" />,
     })),
   })
   return (
-    <div className="hosting-page" {...replayMask}>
-      <header className="hosting-heading projects-heading min-h-[34px]">
-        <h1 className="flex-1 text-xl leading-[26px] font-semibold tracking-[-0.012em] text-brand-main-50">Projects</h1>
-        {caps.write && <button type="button" className="hosting-control" onClick={(event) => open(event.currentTarget)}>
-          <Plus aria-hidden size={15} />New project
-        </button>}
-      </header>
-      <InventoryPages label="Projects" page={page} next={page < last} onPage={onPage} />
-      {list.isError ? <Retry onRetry={list.refetch}>Couldn’t load projects.</Retry> : (
-        <div className="project-grid">
-          {list.isPending && [1, 2, 3].map((n) => <AppSkeleton key={n} />)}
-          {visible.map((item, i) => results[i].isPending ? <AppSkeleton key={item.id} name={item.name} />
-            : <ProjectCard key={item.id} project={item} cover={covers.get(item.id)!} failed={results[i].isError} />)}
-        </div>
-      )}
-      {list.isSuccess && !projects.length && <p className="text-brand-main-300">No projects yet.</p>}
-      <Unplaced empty={list.isSuccess && !projects.length} suggest={caps.place ? open : undefined} />
-      {create && caps.write && <PlaceResources canPlace={caps.place} trigger={trigger} repository={create.repository}
-        onClose={() => setCreate(undefined)} />}
-    </div>
+    <>
+      <div className="hosting-page project-home" {...replayMask}>
+        <header className="hosting-heading projects-heading min-h-[34px]">
+          <h1 className="flex-1 text-xl leading-[26px] font-semibold tracking-[-0.012em] text-brand-main-50">Projects</h1>
+          {!!projects.length && <label className="project-search">
+            <Search size={14} aria-hidden />
+            <input ref={search} className="project-field" aria-label="Search projects" placeholder="Search projects"
+              value={term} onChange={(event) => { setTerm(event.target.value); if (page) onPage(0) }} />
+            <span className="hosting-keys" aria-hidden><kbd>/</kbd></span>
+          </label>}
+          {caps.write && <button type="button" className="hosting-control" onClick={palette.toggle}>
+            <Plus aria-hidden size={15} />New project
+          </button>}
+        </header>
+        {list.isError ? <Retry onRetry={list.refetch}>Couldn’t load projects.</Retry>
+          : list.isPending ? <div className="project-grid">{[1, 2, 3].map((n) => <AppSkeleton key={n} />)}</div>
+          : !projects.length ? <FirstProject start={palette.open} caps={caps} /> : (
+            <>
+              <div className="project-toolbar">
+                <span className="flex items-center gap-1"><LayoutGrid size={14} aria-hidden />{matching.length} {matching.length === 1 ? 'project' : 'projects'}</span>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <button type="button" className="start-quiet">Sort: {selected}<ChevronDown size={14} aria-hidden /></button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start" className="project-menu">{sorts.map((name) => (
+                    <DropdownMenuItem key={name} onSelect={() => { setSort(name); if (page) onPage(0) }}>
+                      <span className="flex-1">{name}</span>{name === selected && <Check size={14} aria-hidden />}
+                    </DropdownMenuItem>
+                  ))}</DropdownMenuContent>
+                </DropdownMenu>
+                <div className="project-view" role="group" aria-label="View">
+                  <button type="button" aria-label="Grid" aria-pressed={grid} onClick={() => setGrid(true)}><LayoutGrid size={14} /></button>
+                  <button type="button" aria-label="List" aria-pressed={!grid} onClick={() => setGrid(false)}><List size={14} /></button>
+                </div>
+              </div>
+              <InventoryPages label="Projects" page={page} next={page < last} onPage={onPage} />
+              {matching.length ? <ProjectRows entries={entries} grid={grid} favourite={favourite} toggle={toggle} />
+                : <p role="status" className="py-6 text-brand-main-300">No matching projects.</p>}
+            </>
+          )}
+        <Unplaced start={caps.place ? palette.open : undefined} move={projects.length > 0} marks={marks}
+          scrollTo={showUnplaced && !list.isPending} />
+      </div>
+      {palette.dialog}
+    </>
   )
 }

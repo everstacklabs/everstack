@@ -1,20 +1,22 @@
 import { useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Link, useRouterState } from '@tanstack/react-router'
+import { Link, useNavigate, useRouterState } from '@tanstack/react-router'
 import { Check, ChevronsUpDown, Folder, Plus } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import { useHostingKey, usePublishHosting, type HostingInfo } from '@/components/layout/shell/hosting-scope'
 import { replayMask } from '@/lib/replay-privacy'
 import type { ProjectCapabilities } from '@/server/hosting-policy'
-import type { Environment, Project } from '@/server/hosting-projects'
+import type { Component, Environment, Project } from '@/server/hosting-projects'
 import { releaseNumber } from './app-detail'
-import { PlaceResources } from './place-resources'
+import { AppMark } from './app-card'
+import type { AppNode } from './map-model'
+import { StartPalette } from './start-palette'
 import { componentResource, isDatabase, projectMap, type ProjectMap } from './project-model'
 import { productionQuery, useProjectCapabilities, useProjects } from './use-projects'
 
 const { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } = ui
 
-function ProjectSwitcher({ project, caps }: { project: Project; caps: ProjectCapabilities }) {
+function ProjectSwitcher({ project, caps, app }: { project: Project; caps: ProjectCapabilities; app?: AppNode }) {
   const [open, setOpen] = useState(false)
   const [creating, setCreating] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -25,6 +27,7 @@ function ProjectSwitcher({ project, caps }: { project: Project; caps: ProjectCap
         <DropdownMenuTrigger asChild>
           <button ref={trigger} type="button" className="hosting-project-switch" {...replayMask}>
             <span className="sr-only">Switch project, </span>
+            <span aria-hidden className="grid shrink-0">{app ? <AppMark app={app} className="size-4" /> : <Folder size={15} />}</span>
             <span className="truncate">{project.name}</span><ChevronsUpDown size={14} aria-hidden />
           </button>
         </DropdownMenuTrigger>
@@ -53,8 +56,31 @@ function ProjectSwitcher({ project, caps }: { project: Project; caps: ProjectCap
           )}
         </DropdownMenuContent>
       </DropdownMenu>
-      {creating && caps.write && <PlaceResources canPlace={caps.place} trigger={trigger} onClose={() => setCreating(false)} />}
+      {creating && caps.write && <StartPalette caps={caps} onClose={() => {
+        setCreating(false)
+        trigger.current?.focus()
+      }} />}
     </>
+  )
+}
+
+function EnvironmentSwitcher({ slug }: { slug: string }) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button type="button" className="hosting-project-switch" aria-label="Switch environment, Production">
+          Production <ChevronsUpDown size={14} aria-hidden />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent className="project-menu" align="start" sideOffset={6}>
+        <DropdownMenuItem asChild>
+          <Link to="/hosting/$project/production" params={{ project: slug }} aria-current="page">
+            <span className="flex-1">Production</span><Check aria-hidden size={15} />
+          </Link>
+        </DropdownMenuItem>
+        <DropdownMenuItem disabled>Preview <span className="ml-auto text-xs">Coming soon</span></DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 
@@ -65,7 +91,8 @@ export function projectInfo(environment: Environment, { map, sandboxes }: Projec
   return {
     name: project.name,
     project: { slug: project.slug, id: project.id, scope },
-    switcher: <ProjectSwitcher key={project.id} project={project} caps={caps} />,
+    switcher: <ProjectSwitcher key={project.id} project={project} caps={caps} app={map.apps[0]} />,
+    environmentSwitcher: <EnvironmentSwitcher slug={project.slug} />,
     databases: !!map.databases.length,
     stores: map.databases.map(({ id, name }) => ({ id, name })),
     machines,
@@ -84,33 +111,77 @@ export const emptyHosting: HostingInfo = {
   name: '', deployments: [], variables: [], stores: [], sites: false, jobs: [], databases: false, domains: [],
 }
 
-// A resource URL has no project slug. Verify the navigation hint against
-// one environment, including after refresh or a move in another tab.
-export function useDetailProject(kind: 'app' | 'database', id: string) {
-  // The URL changes before a lazy outlet unmounts. Keep that outlet on
-  // its own project so leaving a database cannot start instance probes.
-  const hint = useRouterState({
-    select: ({ isLoading, location, resolvedLocation }) =>
-      (isLoading ? resolvedLocation ?? location : location).state.hostingProject,
-  })
-  const key = useHostingKey()
-  const scope = JSON.stringify(key)
-  const slug = hint && hint.scope === scope ? hint.slug : ''
-  const caps = useProjectCapabilities(!!slug)
-  const production = useQuery(productionQuery(key, caps.isSuccess && caps.data.enabled ? slug : ''))
-  const environment = production.isSuccess ? production.data : undefined
-  if (slug && (caps.isPending || (caps.isSuccess && caps.data.enabled && production.isPending))) return emptyHosting
-  if (environment && caps.isSuccess && environment.project.id === hint?.id && environment.components.some((item) =>
-    (kind === 'database') === isDatabase(item) && componentResource(item) === id)) {
-    return projectInfo(environment, projectMap(environment), caps.data, scope)
+export type ProjectService = {
+  environment: Environment
+  caps: ProjectCapabilities
+  item: Component
+  model: ProjectMap
+  scope: string
+  column?: string
+}
+
+type DetailProject = { info: HostingInfo; service?: ProjectService }
+
+export function serviceProject(environment: Environment, item: Component, caps: ProjectCapabilities, scope: string, column?: string) {
+  const model = projectMap(environment)
+  return {
+    info: projectInfo(environment, model, caps, scope),
+    service: { environment, item, model, caps, scope, column },
   }
 }
 
-export function usePublishDetail(info: HostingInfo, project: HostingInfo | undefined, appId?: string) {
+export function mapTarget({ environment, item, scope, column }: ProjectService) {
+  const { project } = environment
+  const kind = isDatabase(item) ? 'database' : item.kind === 'sandbox' ? 'sandbox' : 'app'
+  const resource = kind + '/' + componentResource(item)
+  return {
+    to: '/hosting/$project/production', params: { project: project.slug },
+    state: { hostingReturn: { project: project.id, scope, resource, column } },
+  } as const
+}
+
+// A resource URL has no project slug. Verify the navigation hint against
+// one environment, including after refresh or a move in another tab.
+export function useDetailProject(kind: 'app' | 'database', id: string): DetailProject | undefined {
+  // The URL changes before a lazy outlet unmounts. Keep that outlet on
+  // its own project so leaving a database cannot start instance probes.
+  const state = useRouterState({
+    select: ({ isLoading, location, resolvedLocation }) =>
+      (isLoading ? resolvedLocation ?? location : location).state,
+  })
+  const hint = state?.hostingProject
+  const key = useHostingKey()
+  const scope = JSON.stringify(key)
+  const slug = hint && hint.scope === scope ? hint.slug : ''
+  const { data: caps, isPending } = useProjectCapabilities(!!slug)
+  const available = caps?.redesign && caps.enabled
+  const production = useQuery({ ...productionQuery(key, available ? slug : ''), refetchInterval: 30_000 })
+  const environment = production.isSuccess ? production.data : undefined
+  if (slug && (isPending || (available && production.isPending))) return { info: emptyHosting }
+  if (environment && available && environment.project.id === hint?.id) {
+    const item = environment.components.find((component) => component.kind !== 'sandbox' &&
+      (kind === 'database') === isDatabase(component) && componentResource(component) === id)
+    if (item) return serviceProject(environment, item, caps, scope, state.hostingColumn)
+  }
+}
+
+export function usePublishDetail(info: HostingInfo, detail: DetailProject | undefined, appId?: string) {
+  const [open, setOpen] = useState(false)
+  const navigate = useNavigate()
+  const project = detail?.info
+  const service = detail?.service
   const history = info.releases?.filter((item) => item.id === appId)
-  usePublishHosting(project?.project ? {
-    ...project, active: info.active, crumb: info.crumb, parent: info.parent, sites: info.sites,
+  usePublishHosting(project?.project && service ? {
+    ...project, active: 'overview', crumb: info.parent ? info.crumb : service.item.name,
+    crumbMark: info.crumbMark, parent: info.parent, sites: info.sites,
+    start: () => setOpen((value) => !value),
+    settings: service.caps.write || service.caps.remove ? () => void navigate({
+      to: '/hosting/$project/production', params: { project: service.environment.project.slug },
+      state: { hostingSettings: project.project },
+    }) : undefined,
+    environmentSwitcher: <Link {...mapTarget(service)} className="hosting-project-switch">Production</Link>,
     releases: history?.length ? [...history, ...(project.releases ?? []).filter((item) => item.id !== appId)]
       : project.releases,
   } : project ?? info)
+  return open && service && <StartPalette caps={service.caps} environment={service.environment} onClose={() => setOpen(false)} />
 }

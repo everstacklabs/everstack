@@ -9,10 +9,13 @@ import { cn } from '@/lib/utils'
 import './hosting-page.css'
 import './detail-page.css'
 
-export function StateDot({ label, positive, negative }: { label: string; positive?: boolean; negative?: boolean }) {
+export function StateDot({ label, positive, negative, waiting }: {
+  label: string; positive?: boolean; negative?: boolean; waiting?: boolean
+}) {
   return (
     <span className={cn('hd-state', negative && 'text-danger')}>
-      <span aria-hidden className={cn('size-[7px] shrink-0 rounded-full', positive ? 'bg-[var(--hosting-live)]' : 'bg-current')} />
+      <span aria-hidden className={cn('size-[7px] shrink-0 rounded-full', positive ? 'bg-[var(--hosting-live)]' :
+        waiting ? 'bg-[var(--es-warn)]' : 'bg-current')} />
       {label}
     </span>
   )
@@ -35,9 +38,9 @@ export function DetailHeading({ mark, name, status, children, actions }: {
   )
 }
 
-export function DetailTabs({ active, children }: { active: string; children: ReactNode }) {
+export function DetailTabs({ active, children, center }: { active: string; children: ReactNode; center?: boolean }) {
   const nav = useRef<HTMLElement>(null)
-  useActiveTabVisible(nav, active)
+  useActiveTabVisible(nav, active, center)
   return <nav aria-label="Sections" ref={nav} className="hd-tabs scrollbar-hide">{children}</nav>
 }
 
