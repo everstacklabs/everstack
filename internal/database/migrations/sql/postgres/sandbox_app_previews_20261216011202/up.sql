@@ -20,6 +20,7 @@ CREATE TABLE sandbox_app_previews (
 -- A keyset scan of stored pictures skips empty and exhausted jobs.
 CREATE INDEX sandbox_app_previews_retained ON sandbox_app_previews (tenant_id, release_id)
     WHERE screenshot IS NOT NULL;
+CREATE INDEX sandbox_app_previews_last_claim ON sandbox_app_previews (tenant_id, retry_at DESC);
 
 -- A slot outlives a revoked job until its browser stops or its lease expires.
 -- Otherwise rapid unpublish/publish cycles could exceed either capacity cap.

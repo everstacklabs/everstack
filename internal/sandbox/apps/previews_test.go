@@ -159,6 +159,37 @@ func TestPGPreviewReplicaAdmissionAndFencing(t *testing.T) {
 	previewCount(t, s, "WHERE screenshot='fresh' AND attempts=2 AND icon IS NULL", 1)
 }
 
+func TestPGPreviewLeastRecentlyAdmittedTenant(t *testing.T) {
+	s := previewService(t)
+	ctx := t.Context()
+	pgscratch.MustExec(t, s.DB, `INSERT INTO sandbox_instances(id,session_id,tenant_id,backend,image)
+ VALUES('x2','x2','x','firecracker-agent','image'),('z1','z1','z','firecracker-agent','image'),
+ ('z2','z2','z','firecracker-agent','image')`)
+	for _, app := range [][2]string{{"t", "main"}, {"t", "replica"}, {"x", "other"}, {"x", "x2"}, {"z", "z1"}, {"z", "z2"}} {
+		publishPort(t, s, app[0], app[1])
+	}
+	claim := func(want string) previewJob {
+		t.Helper()
+		replica := *s
+		j, err := replica.claimPreview(ctx)
+		require.NoError(t, err)
+		require.Equal(t, want, j.tenant)
+		return j
+	}
+	// The oldest releases all belong to t and x. Even a failed attempt
+	// counts as occupying a slot when z is still waiting for its first.
+	a, b := claim("t"), claim("x")
+	require.NoError(t, s.finishPreview(ctx, a, nil, nil))
+	c := claim("z")
+	require.NoError(t, s.finishPreview(ctx, b, []byte("x"), nil))
+	d := claim("t")
+	require.Equal(t, "replica", d.machine)
+	require.NoError(t, s.finishPreview(ctx, c, []byte("z"), nil))
+	require.NoError(t, s.finishPreview(ctx, d, []byte("t"), nil))
+	claim("x")
+	claim("z")
+}
+
 func TestPGPreviewRevocation(t *testing.T) {
 	for name, change := range map[string]string{
 		"unpublish":        "",
