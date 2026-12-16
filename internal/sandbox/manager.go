@@ -417,6 +417,7 @@ func (m *SandboxManager) warmInstanceCache() bool {
 			// restoreInstances rebuilds config from the backend, which does
 			// not carry the billing ceiling; the DB row does.
 			if existing.ID == r.ID {
+				m.restoreProductionOwner(existing, r.InstanceID.String)
 				existing.Config.AgentSession = cfg.AgentSession
 				if r.BillingStarted.Valid && existing.BillingStartedAt.Truncate(time.Microsecond).Equal(r.BillingStarted.Time) && len(r.BillingTerms) > 0 {
 					existing.openingQuote = storedQuote(existing.BillingStartedAt, r.BillingTerms)
@@ -610,6 +611,7 @@ func (m *SandboxManager) hydrateRestoredInstanceMetadataFromDB() {
 		BillingTerms     []byte     `db:"billing_terms"`
 		Resources        []byte     `db:"resources"`
 		TenantID         string     `db:"tenant_id"`
+		InstanceID       string     `db:"instance_id"`
 		LastUsedAt       *time.Time `db:"last_used_at"`
 		IdleRetentionSec int        `db:"idle_retention_secs"`
 		KeepWarm         bool       `db:"keep_warm"`
@@ -621,7 +623,7 @@ func (m *SandboxManager) hydrateRestoredInstanceMetadataFromDB() {
 	const q = `
 		SELECT COALESCE(name, '') AS name, billing_started_at, billing_ended_at, billing_terms, last_used_at, COALESCE(idle_retention_secs, 0) AS idle_retention_secs, COALESCE(keep_warm, false) AS keep_warm,
 		       agent_id, COALESCE(persistent, false) AS persistent, COALESCE((config->>'agent_session')::boolean, false) AS agent_session,
-		       tenant_id, jsonb_strip_nulls(jsonb_build_object('cpu_limit',config->'cpu_limit','memory_mb',config->'memory_mb',
+		       tenant_id, COALESCE(instance_id,'') AS instance_id, jsonb_strip_nulls(jsonb_build_object('cpu_limit',config->'cpu_limit','memory_mb',config->'memory_mb',
 		           'disk_mb',config->'disk_mb','metered',config->'metered')) AS resources
 		FROM sandbox_instances
 		WHERE id = $1`
@@ -645,6 +647,7 @@ func (m *SandboxManager) hydrateRestoredInstanceMetadataFromDB() {
 		if r.TenantID != "" && r.TenantID != inst.Config.TenantID {
 			continue
 		}
+		m.restoreProductionOwner(inst, r.InstanceID)
 		inst.Config.AgentSession = r.AgentSession
 		if strings.TrimSpace(inst.Name) == "" && strings.TrimSpace(inst.Config.Name) != "" {
 			inst.Name = strings.TrimSpace(inst.Config.Name)
@@ -1447,10 +1450,7 @@ func (m *SandboxManager) rehydrateLinkedSandbox(ctx context.Context, linkedSessi
 		entry, err := m.registry.GetBySessionID(regCtx, linkedSessionID)
 		cancel()
 		if err == nil && entry != nil {
-			if entry.TenantID != "" && entry.TenantID != callerTenantID {
-				return nil, fmt.Errorf("linked sandbox belongs to a different tenant")
-			}
-			if err := m.CheckAgentTarget(ctx, callerTenantID, AgentTarget{SandboxID: entry.SandboxID}); err != nil {
+			if err := m.checkLinkedTarget(ctx, callerTenantID, entry, ""); err != nil {
 				return nil, err
 			}
 			if inst, ok := m.adoptFromBackend(ctx, entry.SandboxID, linkedSessionID, entry); ok {
@@ -1464,12 +1464,9 @@ func (m *SandboxManager) rehydrateLinkedSandbox(ctx context.Context, linkedSessi
 
 	// Layer 3: Postgres.
 	if m.db != nil {
-		row, err := m.loadInstanceRowBySessionID(ctx, linkedSessionID)
+		row, owner, err := m.loadInstanceRowBySessionID(ctx, linkedSessionID)
 		if err == nil && row != nil {
-			if row.TenantID != "" && row.TenantID != callerTenantID {
-				return nil, fmt.Errorf("linked sandbox belongs to a different tenant")
-			}
-			if err := m.CheckAgentTarget(ctx, callerTenantID, AgentTarget{SandboxID: row.SandboxID}); err != nil {
+			if err := m.checkLinkedTarget(ctx, callerTenantID, row, owner); err != nil {
 				return nil, err
 			}
 			if inst, ok := m.adoptFromBackend(ctx, row.SandboxID, linkedSessionID, row); ok {
@@ -1559,21 +1556,25 @@ func (m *SandboxManager) adoptFromBackend(parent context.Context, sandboxID, lin
 // most recent live sandbox_instances row for the given session. Returns
 // nil with no error when no row matches. Returns a RegistryEntry-shaped
 // struct so adoptFromBackend can treat registry and DB results uniformly.
-func (m *SandboxManager) loadInstanceRowBySessionID(ctx context.Context, sessionID string) (*RegistryEntry, error) {
+func (m *SandboxManager) loadInstanceRowBySessionID(ctx context.Context, sessionID string) (*RegistryEntry, string, error) {
 	if m.db == nil {
-		return nil, nil
+		return nil, "", nil
 	}
 	type row struct {
 		ID          string         `db:"id"`
 		TenantID    string         `db:"tenant_id"`
+		Owner       string         `db:"owner"`
 		AgentID     sql.NullString `db:"agent_id"`
 		Backend     string         `db:"backend"`
 		AgentTarget sql.NullString `db:"agent_target"`
 		Image       sql.NullString `db:"image"`
 		Status      string         `db:"status"`
 	}
-	const q = `
-		SELECT id, tenant_id, agent_id, backend, agent_target, image, COALESCE(status, '') AS status
+	columns := `SELECT id, tenant_id, agent_id, backend, agent_target, image, COALESCE(status, '') AS status`
+	if m.production != nil {
+		columns += `, COALESCE(NULLIF(instance_id,''),tenant_id) AS owner`
+	}
+	q := columns + `
 		FROM sandbox_instances
 		WHERE session_id = $1
 		  AND COALESCE(lifecycle_state, '') NOT IN ('terminated', 'failed')
@@ -1584,9 +1585,9 @@ func (m *SandboxManager) loadInstanceRowBySessionID(ctx context.Context, session
 	var r row
 	if err := m.db.GetContext(qCtx, &r, q, sessionID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, nil
+			return nil, "", nil
 		}
-		return nil, err
+		return nil, "", err
 	}
 	entry := &RegistryEntry{
 		SandboxID:   r.ID,
@@ -1604,7 +1605,7 @@ func (m *SandboxManager) loadInstanceRowBySessionID(ctx context.Context, session
 	if r.Image.Valid {
 		entry.Image = r.Image.String
 	}
-	return entry, nil
+	return entry, r.Owner, nil
 }
 
 // GetOrCreate returns an existing sandbox for the session, or creates a new
@@ -2258,6 +2259,7 @@ func (m *SandboxManager) EnsureRepoReady(ctx context.Context, sessionID string) 
 	}
 
 	now := time.Now()
+	m.restoreProductionOwner(recreated, oldInst.InstanceID)
 	recreated.CreatedAt = oldInst.CreatedAt
 	recreated.BillingStartedAt = now.UTC()
 	recreated.BillingEndedAt = time.Time{}
@@ -4205,6 +4207,14 @@ func (m *SandboxManager) IsSandboxRecoverable(ctx context.Context, sandboxID str
 }
 
 func (m *SandboxManager) GetInstanceConfig(ctx context.Context, sandboxID string) (*InstanceConfig, string, error) {
+	cfg, _, err := m.instanceConfigAndOwner(ctx, sandboxID)
+	if err != nil {
+		return nil, "", err
+	}
+	return cfg, cfg.SessionID, nil
+}
+
+func (m *SandboxManager) instanceConfigAndOwner(ctx context.Context, sandboxID string) (*InstanceConfig, string, error) {
 	if m.db == nil {
 		return nil, "", fmt.Errorf("database not available")
 	}
@@ -4214,10 +4224,18 @@ func (m *SandboxManager) GetInstanceConfig(ctx context.Context, sandboxID string
 		Image     string `db:"image"`
 		TenantID  string `db:"tenant_id"`
 		SessionID string `db:"session_id"`
+		Owner     string `db:"owner"`
 	}
-	const q = `SELECT config, image, tenant_id, session_id FROM sandbox_instances WHERE id = $1`
+	q := `SELECT config, image, tenant_id, session_id FROM sandbox_instances WHERE id = $1`
+	if m.production != nil {
+		// Check cold or reassigned machines in the existing revival read.
+		q = `SELECT config, image, tenant_id, session_id, COALESCE(NULLIF(instance_id,''),tenant_id) AS owner FROM sandbox_instances WHERE id = $1`
+	}
 	if err := m.db.GetContext(ctx, &row, q, sandboxID); err != nil {
 		return nil, "", fmt.Errorf("sandbox instance not found: %w", err)
+	}
+	if ctx.Value(unlistedAgentWakeKey{}) == true && m.ProductionEnabled(row.Owner) {
+		return nil, "", ErrSessionOwnedElsewhere
 	}
 
 	var cfg InstanceConfig
@@ -4233,7 +4251,7 @@ func (m *SandboxManager) GetInstanceConfig(ctx context.Context, sandboxID string
 		cfg.Image = row.Image
 	}
 
-	return &cfg, cfg.SessionID, nil
+	return &cfg, row.Owner, nil
 }
 
 // LookupInstanceBySession is the exported wrapper around the DB-fallback
@@ -5058,16 +5076,15 @@ func (p InstancePorts) ExposePort(ctx context.Context, port int, protocol string
 	}
 
 	mapping := &PortMapping{
-		EffectiveInstanceID: inst.EffectiveTenantID(),
-		SandboxID:           inst.ID,
-		SessionID:           sessionID,
-		TenantID:            inst.Config.TenantID,
-		Port:                port,
-		Protocol:            protocol,
-		Subdomain:           subdomain,
-		HostPort:            hostPort,
-		BackendTarget:       backendTarget,
-		Status:              "active",
+		SandboxID:     inst.ID,
+		SessionID:     sessionID,
+		TenantID:      inst.Config.TenantID,
+		Port:          port,
+		Protocol:      protocol,
+		Subdomain:     subdomain,
+		HostPort:      hostPort,
+		BackendTarget: backendTarget,
+		Status:        "active",
 	}
 
 	// Persist to DB
@@ -5391,23 +5408,6 @@ func (m *SandboxManager) PortDialer() PortDialer {
 	return dialer
 }
 
-type previewOwnerKey struct{}
-
-// WithPreviewOwner resolves the effective owner in the existing port lookup
-// only for upgrades. A legacy mapping can carry a workspace as its tenant.
-func WithPreviewOwner(ctx context.Context) context.Context {
-	return context.WithValue(ctx, previewOwnerKey{}, true)
-}
-
-func portMappingSelect(ctx context.Context) string {
-	if ctx.Value(previewOwnerKey{}) != true {
-		return `SELECT * FROM sandbox_ports`
-	}
-	return `SELECT p.*,COALESCE((SELECT COALESCE(NULLIF(s.instance_id,''),s.tenant_id)
- FROM sandbox_instances s WHERE s.id=p.sandbox_id AND (s.tenant_id=p.tenant_id OR s.instance_id=p.tenant_id)), '') AS effective_instance_id
- FROM sandbox_ports p`
-}
-
 // LookupPortMapping looks up an active port mapping by subdomain.
 // Used by the reverse proxy to route incoming requests.
 func (m *SandboxManager) LookupPortMapping(ctx context.Context, subdomain string) (*PortMapping, error) {
@@ -5417,13 +5417,13 @@ func (m *SandboxManager) LookupPortMapping(ctx context.Context, subdomain string
 
 	var mapping PortMapping
 	subdomain = strings.ToLower(subdomain)
-	q := portMappingSelect(ctx) + ` WHERE subdomain = $1 AND status = 'active'`
+	const q = `SELECT * FROM sandbox_ports WHERE subdomain = $1 AND status = 'active'`
 	err := m.db.GetContext(ctx, &mapping, q, subdomain)
 	if errors.Is(err, sql.ErrNoRows) {
 		// Rows registered before hostnames were lowercased keep the mixed-case
 		// short code until the port is exposed again. Should two codes differ
 		// only by case, the token's sandbox claim check refuses the wrong one.
-		legacy := portMappingSelect(ctx) + ` WHERE lower(subdomain) = $1 AND status = 'active' ORDER BY created_at DESC LIMIT 1`
+		const legacy = `SELECT * FROM sandbox_ports WHERE lower(subdomain) = $1 AND status = 'active' ORDER BY created_at DESC LIMIT 1`
 		err = m.db.GetContext(ctx, &mapping, legacy, subdomain)
 	}
 	if err != nil {
@@ -5460,7 +5460,7 @@ func (m *SandboxManager) LookupPortMappingByPort(ctx context.Context, sandboxID 
 	}
 
 	var mapping PortMapping
-	q := portMappingSelect(ctx) + ` WHERE sandbox_id = $1 AND port = $2 AND status = 'active'`
+	const q = `SELECT * FROM sandbox_ports WHERE sandbox_id = $1 AND port = $2 AND status = 'active'`
 	if err := m.db.GetContext(ctx, &mapping, q, sandboxID, port); err == nil {
 		return &mapping, nil
 	}

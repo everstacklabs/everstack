@@ -37,7 +37,10 @@ func (s *Server) productionRequest(ctx context.Context) bool {
 }
 
 func (s *Server) productionOwnerMismatch(id string, inst *sandbox.Instance) bool {
-	owner := inst.EffectiveTenantID()
+	return s.productionTenantMismatch(id, inst.EffectiveTenantID())
+}
+
+func (s *Server) productionTenantMismatch(id, owner string) bool {
 	store := s.productionProjects()
 	return owner != id && (store.EnabledFor(id) || store.EnabledFor(owner))
 }

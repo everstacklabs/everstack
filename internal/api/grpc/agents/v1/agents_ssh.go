@@ -625,16 +625,10 @@ func (s *Server) resolveSandboxInfoInScope(ctx context.Context, identifier strin
 
 	resultCh := make(chan sandboxResolved, 1)
 	go func() {
-		inst, ok := s.sandboxMgr.GetBySandboxIDOrNameInScope(identifier, scope)
-		if !ok || inst == nil {
-			dbCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-			defer cancel()
-			if dbInst, dbErr := s.sandboxMgr.LookupInstanceByIDFromDBInScope(dbCtx, identifier, scope); dbErr == nil && dbInst != nil {
-				inst = dbInst
-				ok = true
-			}
-		}
-		if !ok || inst == nil {
+		dbCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		inst := s.resolveSandboxByScope(dbCtx, identifier, scope)
+		if inst == nil {
 			resultCh <- sandboxResolved{}
 			return
 		}

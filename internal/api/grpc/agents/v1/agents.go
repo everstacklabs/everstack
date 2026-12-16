@@ -4996,16 +4996,11 @@ func (s *Server) GetSandboxInstance(ctx context.Context, req *connect.Request[ag
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("sandbox instance not found"))
 	}
 
-	id := req.Msg.GetSandboxId()
-
-	inst, ok := s.sandboxMgr.GetBySandboxIDOrNameInScope(id, scope)
 	dbCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	if !ok {
-		inst, err = s.sandboxMgr.LookupInstanceByIDFromDBInScope(dbCtx, id, scope)
-		if err != nil || inst == nil {
-			return nil, connect.NewError(connect.CodeNotFound, errors.New("sandbox instance not found"))
-		}
+	inst := s.resolveSandboxByScope(dbCtx, req.Msg.GetSandboxId(), scope)
+	if inst == nil {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("sandbox instance not found"))
 	}
 	pb := sandboxInstanceToProto(inst)
 	fromRepo := false

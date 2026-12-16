@@ -258,9 +258,10 @@ func (m *Manager) Wake(ctx context.Context, trooperID string) error {
 // WakeForAgent is the autonomous wake path. A message must never exercise
 // the sender's authority to revive a production machine.
 func (m *Manager) WakeForAgent(ctx context.Context, trooperID, tenant string) error {
-	// Wake looks up a globally unique ID. When any instance is enrolled,
-	// first prove this ID belongs to the sender in that same single lookup.
-	if !m.sandboxMgr.HasProductionPolicy() || (m.db == nil && !m.sandboxMgr.ProductionEnabled(tenant)) {
+	if !m.sandboxMgr.ProductionEnabled(tenant) {
+		if m.sandboxMgr.HasProductionPolicy() {
+			ctx = sandbox.WithUnlistedAgentWake(ctx)
+		}
 		return m.Wake(ctx, trooperID)
 	}
 	if m.db == nil {
@@ -270,14 +271,6 @@ func (m *Manager) WakeForAgent(ctx context.Context, trooperID, tenant string) er
 	err := m.db.GetContext(ctx, &id, `SELECT sandbox_id FROM troopers WHERE id=$1 AND tenant_id=$2 AND deleted_at IS NULL`, trooperID, tenant)
 	if errors.Is(err, sql.ErrNoRows) {
 		return sandbox.ErrSessionOwnedElsewhere
-	}
-	if !m.sandboxMgr.ProductionEnabled(tenant) {
-		if err != nil {
-			return fmt.Errorf("trooper not found: %w", err)
-		}
-		if id == "" {
-			return fmt.Errorf("trooper %s has no provisioned sandbox", trooperID)
-		}
 	}
 	if err != nil || id == "" {
 		return sandbox.ErrProductionUnavailable

@@ -125,14 +125,6 @@ func (h *ProxyHandler) SetRequirePreviewToken(require bool) {
 	h.requirePreviewToken = require
 }
 
-func (h *ProxyHandler) lookupContext(r *http.Request) (context.Context, context.CancelFunc) {
-	ctx := r.Context()
-	if h.guardUpgrade != nil && r.Header.Get("Upgrade") != "" {
-		ctx = sandbox.WithPreviewOwner(ctx)
-	}
-	return context.WithTimeout(ctx, 5*time.Second)
-}
-
 // ServeSubdomain handles subdomain-based routing.
 //
 // If a preview signer is configured, signed preview tokens are validated against
@@ -140,7 +132,7 @@ func (h *ProxyHandler) lookupContext(r *http.Request) (context.Context, context.
 // match. Requests with neither token nor preview cookie continue to serve the
 // standard direct preview URL path unless require_preview_token is enabled.
 func (h *ProxyHandler) ServeSubdomain(w http.ResponseWriter, r *http.Request, subdomain string) {
-	ctx, cancel := h.lookupContext(r)
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
 	mapping, err := h.lookup.LookupPortMapping(ctx, subdomain)
@@ -323,7 +315,7 @@ func (h *ProxyHandler) ServeByID(w http.ResponseWriter, r *http.Request, sandbox
 		return
 	}
 
-	ctx, cancel := h.lookupContext(r)
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
 	mapping, err := h.lookup.LookupPortMappingByID(ctx, sandboxID, port)
@@ -465,7 +457,7 @@ func (h *ProxyHandler) proxyToBackend(w http.ResponseWriter, r *http.Request, ma
 // (/@vite/client, /src/main.js, /node_modules/...) regardless of nesting
 // depth, because the cookie persists across all requests from the same origin.
 func (h *ProxyHandler) ServeCookieFallback(w http.ResponseWriter, r *http.Request) bool {
-	ctx, cancel := h.lookupContext(r)
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
 	mapping, err := h.lookupRouteCookieMapping(ctx, r)
@@ -507,7 +499,7 @@ func (h *ProxyHandler) ServeRefererFallback(w http.ResponseWriter, r *http.Reque
 		return false
 	}
 
-	ctx, cancel := h.lookupContext(r)
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
 	mapping, err := h.lookup.LookupPortMappingByID(ctx, result.SandboxID, port)
@@ -594,7 +586,7 @@ func (h *ProxyHandler) lookupRouteCookieMapping(ctx context.Context, r *http.Req
 }
 
 func (h *ProxyHandler) routeCookieMatchesMapping(r *http.Request, mapping *sandbox.PortMapping) (bool, error) {
-	ctx, cancel := h.lookupContext(r)
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	candidate, err := h.lookupRouteCookieMapping(ctx, r)
 	return candidate != nil && candidate.SandboxID == mapping.SandboxID && candidate.Port == mapping.Port, err

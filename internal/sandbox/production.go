@@ -36,6 +36,18 @@ func (m *SandboxManager) ProductionEnabled(tenant string) bool {
 	return m.HasProductionPolicy() && m.production.EnabledFor(tenant)
 }
 
+// Backend discovery and revival return a backend tenant, without the
+// platform instance ID. Restore it before caching or persisting the guest.
+func (m *SandboxManager) restoreProductionOwner(inst *Instance, owner string) {
+	if m.productionOwnerMismatch(inst.Config.TenantID, owner) {
+		inst.InstanceID = owner
+	}
+}
+
+func (m *SandboxManager) productionOwnerMismatch(tenant, owner string) bool {
+	return owner != "" && owner != tenant && (m.ProductionEnabled(owner) || m.ProductionEnabled(tenant))
+}
+
 // CheckMachineWrite accepts an already resolved machine or an automation's
 // stored machine and session. Never expose database errors to a caller.
 func (m *SandboxManager) CheckMachineWrite(ctx context.Context, tenant, id, session string) error {

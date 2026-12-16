@@ -755,13 +755,10 @@ func (s *Server) RecreateSandbox(ctx context.Context, req *connect.Request[agent
 		telemetry.RecordError(span, err)
 		return nil, err
 	}
-	source, ok := s.sandboxMgr.GetBySandboxIDOrNameScoped(msg.GetSandboxId(), tenantID)
-	if !ok || source == nil {
-		dbCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		defer cancel()
-		source, err = s.sandboxMgr.LookupInstanceByIDFromDBScoped(dbCtx, msg.GetSandboxId(), tenantID)
-	}
-	if err != nil || source == nil {
+	dbCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	source := s.resolveSandboxByScope(dbCtx, msg.GetSandboxId(), sandbox.TenantInstanceScope{TenantID: tenantID})
+	if source == nil {
 		connErr := connect.NewError(connect.CodeNotFound, errors.New("sandbox not found"))
 		telemetry.RecordError(span, connErr)
 		return nil, connErr

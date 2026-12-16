@@ -97,15 +97,20 @@ func TestHostingPreviewEffectiveOwner(t *testing.T) {
 	t.Cleanup(transport.Close)
 	proxy := gateway.NewProxyHandler(gateway.NewSimpleLookup(h.manager.LookupPortMapping, h.manager.LookupPortMappingByPort), transport)
 	proxy.SetUpgradeGuard(func(w http.ResponseWriter, r *http.Request, m *sandbox.PortMapping, _ http.Handler) {
-		require.Equal(t, "backend", m.TenantID)
-		require.Equal(t, m.SandboxID[:3], m.EffectiveInstanceID)
 		raw, err := json.Marshal(m)
 		require.NoError(t, err)
 		require.NotContains(t, string(raw), "effective_instance")
 		require.NotContains(t, string(raw), "EffectiveInstance")
 		h.server.GuardPreviewStream(w, r, m, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }))
 	})
-	check := func(id string, status int) {
+	live := make(map[string]*sandbox.Instance)
+	for _, id := range []string{"one-main", "two-main"} {
+		inst, ok := h.manager.GetBySandboxID(id)
+		require.True(t, ok)
+		live[id] = inst
+	}
+	check := func(t *testing.T, id string, status int) {
+		t.Helper()
 		r := httptest.NewRequest("GET", "/", nil)
 		r.Header.Set("Upgrade", "websocket")
 		r.Header.Set("X-Tenant-ID", "two")
@@ -115,10 +120,32 @@ func TestHostingPreviewEffectiveOwner(t *testing.T) {
 		w = httptest.NewRecorder()
 		proxy.ServeByID(w, r, id, "7090", "/")
 		require.Equal(t, status, w.Code)
+		r.Header.Set("Referer", "https://preview.test/_sandbox/"+id+"/port/7090/")
+		r.AddCookie(&http.Cookie{Name: "_sbx_route", Value: id + ":7090"})
+		for _, fallback := range []func(http.ResponseWriter, *http.Request) bool{proxy.ServeCookieFallback, proxy.ServeRefererFallback} {
+			w = httptest.NewRecorder()
+			require.True(t, fallback(w, r))
+			require.Equal(t, status, w.Code)
+		}
 	}
-	check("one-main", 403)
+	check(t, "one-main", 403)
+	check(t, "two-main", 204)
+	db := h.store.DB
+	// Port upserts can retain an old backend tenant. Only the exact
+	// sandbox ID identifies the instance, even across gateway replicas.
+	pgscratch.MustExec(t, db, `UPDATE sandbox_ports SET tenant_id = CASE sandbox_id WHEN 'one-main' THEN 'two' ELSE 'one' END`)
+	t.Run("stale tenant", func(t *testing.T) {
+		h.manager.SeedInstancesForTest(nil)
+		t.Cleanup(func() { h.manager.SeedInstancesForTest(live) })
+		check(t, "one-main", 403)
+		check(t, "two-main", 204)
+	})
 	// Port discovery still works. No permission store is available.
 	h.store.DB = nil
-	check("two-main", 204)
-	check("one-main", 503)
+	check(t, "one-main", 503)
+	t.Run("unlisted needs only the port query", func(t *testing.T) {
+		pgscratch.MustExec(t, db, `ALTER TABLE sandbox_instances RENAME TO unavailable_instances;
+            UPDATE sandbox_ports SET subdomain='TwO-Main' WHERE sandbox_id='two-main'`)
+		check(t, "two-main", 204)
+	})
 }

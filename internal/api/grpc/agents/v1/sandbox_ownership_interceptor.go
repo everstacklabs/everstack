@@ -90,11 +90,14 @@ func (s *Server) checkSandboxOwnership(ctx context.Context, msg any) error {
 		return nil
 	}
 
-	if inst := s.resolveSandboxByScope(ctx, sandboxID, scope); inst != nil {
-		if guardMachine && !scope.MatchesInstance(inst) {
+	if inst := s.lookupSandboxByScope(ctx, sandboxID, scope); inst != nil {
+		// The legacy lookup scopes by tenant_id, which may be the backend
+		// organization of a listed instance. Never fall back to recovery
+		// or audit mode for a resolved machine owned by another instance.
+		if s.productionOwnerMismatch(scope.SandboxTenantID(), inst) {
 			return connect.NewError(connect.CodeNotFound, fmt.Errorf("sandbox not found"))
 		}
-		if err := s.checkMachineRPC(ctx, msg, scope.SandboxTenantID(), inst.ID, inst.Config.SessionID); err != nil {
+		if err := s.checkMachineRPC(ctx, msg, inst.EffectiveTenantID(), inst.ID, inst.Config.SessionID); err != nil {
 			return err
 		}
 		if !s.sandboxMgr.CanAccessMachine(ctx, scope.SandboxTenantID(), inst.ID) {
@@ -195,6 +198,14 @@ func (s *Server) sandboxOwnedByScope(ctx context.Context, sandboxID string, scop
 }
 
 func (s *Server) resolveSandboxByScope(ctx context.Context, sandboxID string, scope sandbox.TenantInstanceScope) *sandbox.Instance {
+	inst := s.lookupSandboxByScope(ctx, sandboxID, scope)
+	if inst != nil && s.productionOwnerMismatch(scope.SandboxTenantID(), inst) {
+		return nil
+	}
+	return inst
+}
+
+func (s *Server) lookupSandboxByScope(ctx context.Context, sandboxID string, scope sandbox.TenantInstanceScope) *sandbox.Instance {
 	if !scope.HasSandboxTenant() {
 		return nil
 	}

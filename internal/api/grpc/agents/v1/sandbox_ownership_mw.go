@@ -259,7 +259,7 @@ func (s *Server) RequireVerifiedTenant(next http.Handler) http.Handler {
 // tenant.
 func (s *Server) resolveOwnedSandbox(ctx context.Context, vars map[string]string, tenantID string) (*sandbox.Instance, bool) {
 	inst, ok := s.lookupOwnedSandbox(ctx, vars, tenantID)
-	if !ok || inst == nil || !s.sandboxMgr.CanAccessMachine(ctx, tenantID, inst.ID) {
+	if !ok || inst == nil || s.productionOwnerMismatch(tenantID, inst) || !s.sandboxMgr.CanAccessMachine(ctx, tenantID, inst.ID) {
 		return nil, false
 	}
 	return inst, true
@@ -330,12 +330,18 @@ func (s *Server) jobSandboxID(ctx context.Context, sessionID, requested, tenantI
 	if sessionID == "" || tenantID == "" {
 		return "", connect.NewError(connect.CodeInvalidArgument, errors.New("session_id is required"))
 	}
-	var id string
-	err := s.sandboxMgr.DB().GetContext(ctx, &id, `
-		SELECT id FROM sandbox_instances
+	const bySession = ` FROM sandbox_instances
 		WHERE session_id = $1 AND tenant_id = $2
 		ORDER BY (destroyed_at IS NULL) DESC, created_at DESC
-		LIMIT 1`, sessionID, tenantID)
+		LIMIT 1`
+	var id, owner string
+	var err error
+	if s.productionProjects() == nil {
+		err = s.sandboxMgr.DB().GetContext(ctx, &id, `SELECT id`+bySession, sessionID, tenantID)
+	} else {
+		const withOwner = `SELECT id, COALESCE(NULLIF(instance_id,''),tenant_id)` + bySession
+		err = s.sandboxMgr.DB().QueryRowContext(ctx, withOwner, sessionID, tenantID).Scan(&id, &owner)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", connect.NewError(connect.CodeFailedPrecondition,
 			errors.New("this session has no sandbox yet; start the sandbox, then add the job"))
@@ -343,7 +349,7 @@ func (s *Server) jobSandboxID(ctx context.Context, sessionID, requested, tenantI
 	if err != nil {
 		return "", connect.NewError(connect.CodeInternal, errors.New("could not look up the session's sandbox"))
 	}
-	if !s.sandboxMgr.CanAccessMachine(ctx, tenantID, id) || !s.sandboxMgr.AutomationAllowed(ctx, id) {
+	if s.productionTenantMismatch(tenantID, owner) || !s.sandboxMgr.CanAccessMachine(ctx, tenantID, id) || !s.sandboxMgr.AutomationAllowed(ctx, id) {
 		return "", connect.NewError(connect.CodeNotFound, errSandboxIDUnavailable)
 	}
 	if requested != "" && requested != id {

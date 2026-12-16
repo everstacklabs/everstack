@@ -2,10 +2,20 @@ package sandbox
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"time"
 )
 
 var ErrAgentProduction = errors.New("This machine runs a production app. Work in another sandbox, then deploy.")
+
+type unlistedAgentWakeKey struct{}
+
+// WithUnlistedAgentWake keeps the legacy trooper lookup for an unlisted
+// sender. It cannot grant access if that lookup resolves a listed machine.
+func WithUnlistedAgentWake(ctx context.Context) context.Context {
+	return context.WithValue(ctx, unlistedAgentWakeKey{}, true)
+}
 
 // AgentTarget covers the different ways an agent can reach a machine:
 // the current session, a linked session, or its persistent workspace.
@@ -65,6 +75,33 @@ func (m *SandboxManager) CheckAgentTarget(ctx context.Context, tenant string, ta
 		return ErrProductionUnavailable
 	}
 	return nil
+}
+
+func (m *SandboxManager) checkLinkedTarget(ctx context.Context, tenant string, entry *RegistryEntry, owner string) error {
+	if entry.TenantID != "" && entry.TenantID != tenant {
+		return errors.New("linked sandbox belongs to a different tenant")
+	}
+	if m.production != nil && owner == "" {
+		// Registry hits carry only the backend tenant. Resolve the exact
+		// machine before probing the guest or populating the live cache.
+		if m.db == nil {
+			return ErrProductionUnavailable
+		}
+		lookup, cancel := context.WithTimeout(ctx, 2*time.Second)
+		err := m.db.GetContext(lookup, &owner, `SELECT COALESCE(NULLIF(instance_id,''),tenant_id)
+            FROM sandbox_instances WHERE id=$1 AND tenant_id=$2`, entry.SandboxID, tenant)
+		cancel()
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrSessionOwnedElsewhere
+		}
+		if err != nil {
+			return ErrProductionUnavailable
+		}
+	}
+	if m.productionOwnerMismatch(tenant, owner) {
+		return ErrSessionOwnedElsewhere
+	}
+	return m.CheckAgentTarget(ctx, tenant, AgentTarget{SandboxID: entry.SandboxID})
 }
 
 // Use the actual resolved guest for agent adapters that work with a session
