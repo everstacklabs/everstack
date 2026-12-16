@@ -325,6 +325,7 @@ export function pageIsOn(page: ProductPage, pathname: string): boolean {
 
 /** Paths that belong to a product without being one of its tabs. */
 const PREFIX_OWNERS: Array<[string, ProductId]> = [
+  ['/hosting', 'hosting'],
   ['/vault', 'gateway'],
   ['/evaluations', 'evaluations'],
   ['/storage', 'sandboxes'],

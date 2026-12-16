@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { HostingOverview } from '@/components/hosting/hosting-overview'
 import { getApiBaseUrl } from '@/lib/api-url'
 
-export const Route = createFileRoute('/hosting')({
+export const Route = createFileRoute('/hosting/')({
   validateSearch: z.object({ page: z.coerce.number().int().positive().max(1_000_000).optional().catch(undefined) }),
   component: HostingPage,
 })

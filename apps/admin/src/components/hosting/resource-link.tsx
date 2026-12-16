@@ -13,14 +13,14 @@ export function ResourceLink({ resource, className, children }: {
   const props = { className, children }
   switch (kind) {
     case 'app':
-      return <Link to="/deployments/sandboxes/$sandboxId/deployments" params={{ sandboxId: id }} {...props} />
+      return <Link to="/hosting/apps/$sandboxId" params={{ sandboxId: id }} {...props} />
     case 'connect':
-      return <Link to="/deployments/sandboxes/$sandboxId/deployments/variables"
-        params={{ sandboxId: id }} search={{ database: resource.database }} {...props} />
+      return <Link to="/hosting/apps/$sandboxId"
+        params={{ sandboxId: id }} search={{ tab: 'variables', database: resource.database }} {...props} />
     case 'sandbox':
       return <Link to="/deployments/sandboxes/$sandboxId" params={{ sandboxId: id }} {...props} />
     case 'database':
-      return <Link to="/deployments/sandboxes" search={{ view: 'databases' }} hash={`database-${id}`} {...props} />
+      return <Link to="/hosting/databases/$databaseId" params={{ databaseId: id }} {...props} />
     case 'agent':
       return <Link to="/deployments/agents/$agentId/overview" params={{ agentId: id }} {...props} />
     case 'bucket':
