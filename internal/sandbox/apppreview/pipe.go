@@ -123,14 +123,19 @@ func (p *pipe) wait(id int) ([]byte, error) {
 			Method                string
 			Params, Result, Error json.RawMessage
 		}
-		if json.Unmarshal(raw, &m) != nil || len(m.Error) > 0 {
+		if json.Unmarshal(raw, &m) != nil {
+			return nil, errCapture
+		}
+		// A page may cancel a request while we are answering it. Chrome then
+		// rejects that answer, which says nothing about the page itself.
+		if m.ID != 0 && m.ID != id {
+			continue
+		}
+		if len(m.Error) > 0 {
 			return nil, errCapture
 		}
 		if m.ID != 0 {
-			if m.ID == id {
-				return m.Result, nil
-			}
-			continue
+			return m.Result, nil
 		}
 		if m.SessionID != p.session || p.session == "" {
 			continue

@@ -123,6 +123,7 @@ fetch('/signed-out',{headers:{Authorization:'Bearer never'}}).then(() => {
 		{"mostly-white", `<!doctype html><p>It works.</p>`, true, false},
 		{"after-load", loadedPage, true, false},
 		{"never-quiet", busyPage, true, false},
+		{"cancelled-request", startPage + `<h1>Ready</h1><script>window.onload=()=>{const c=new AbortController();fetch("/delay",{signal:c.signal}).catch(()=>{});setTimeout(()=>c.abort(),100)}</script>`, true, false},
 		{"many-images", gallery("Image collection", "tile", 120), true, false},
 		{"byte-limit", gallery("Large downloads", "large", 6), true, false},
 		{"slow-images", gallery("Slow image collection", "delay", 12), true, false},

@@ -57,6 +57,21 @@ func TestRequestsAfterLoadAreAnsweredBeforeCapture(t *testing.T) {
 	require.Less(t, time.Since(started), maxSettle)
 }
 
+func TestCancelledRequestDoesNotLoseThePicture(t *testing.T) {
+	p, browser := settlingPipe(t, func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "data") })
+	go func() {
+		io.WriteString(browser, lifecycleFrame("load", "first")+fetchFrame("gone", "Fetch", "/data"))
+		b := make([]byte, 4096)
+		n, _ := browser.Read(b)
+		var sent struct{ ID int }
+		_ = json.Unmarshal(b[:n-1], &sent)
+		fmt.Fprintf(browser, `{"id":%d,"sessionId":"s","error":{"code":-32602,"message":"Invalid InterceptionId."}}`+"\x00", sent.ID)
+	}()
+	_, err := p.wait(0)
+	require.NoError(t, err)
+	require.True(t, p.loaded)
+}
+
 func TestBusyPageIsCapturedAtTheCap(t *testing.T) {
 	p, browser := settlingPipe(t, func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "beat") })
 	go io.Copy(io.Discard, browser)
