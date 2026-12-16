@@ -28,7 +28,7 @@ function ProjectSwitcher({ project, caps }: { project: Project; caps: ProjectCap
             <span className="truncate">{project.name}</span><ChevronsUpDown size={14} aria-hidden />
           </button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent className="project-menu" align="start" sideOffset={6} {...replayMask}
+        <DropdownMenuContent className="project-menu" align="start" sideOffset={6} collisionPadding={8} {...replayMask}
           onCloseAutoFocus={(event) => { if (creating) event.preventDefault() }}>
           {list.isPending && <p role="status" className="p-2">Loading projects…</p>}
           {list.isError && <DropdownMenuItem onSelect={(event) => {
