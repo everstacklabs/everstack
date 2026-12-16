@@ -41,6 +41,11 @@ INSERT INTO hosting_placements(tenant_id,project_id,environment_id,component_id,
 		require.ErrorIs(t, s.CheckSession(ctx, "one", "session-"+id, nil, true), ErrForbidden, id)
 		require.NoError(t, s.CheckMachines(ctx, "two", []string{id}, false))
 	}
+	// A new terminated row can be the destroy target while a job still
+	// uses the live machine under the same session.
+	pgscratch.MustExec(t, s.DB, `INSERT INTO sandbox_instances(id,session_id,tenant_id,backend,image,lifecycle_state,created_at,destroyed_at)
+ VALUES ('handover','session-peer','one','firecracker','image','terminated',now()+interval '1 second',now())`)
+	require.ErrorIs(t, s.CheckSession(ctx, "one", "session-peer", nil, false), ErrForbidden)
 	require.NoError(t, s.CheckMachines(ctx, "one", []string{"dev", "free", "past"}, true))
 	require.ErrorIs(t, s.CheckMachines(ctx, "one", []string{"dev", "free", "next"}, true), ErrForbidden)
 	require.NoError(t, (*Store)(nil).CheckMachines(ctx, "one", []string{"main"}, true))

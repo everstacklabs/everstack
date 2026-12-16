@@ -79,11 +79,12 @@ func (s *Store) CheckMachines(ctx context.Context, tenant string, ids []string, 
 	return s.checkTargets(ctx, tenant, destroy, `SELECT unnest($2::text[])`, pq.Array(ids))
 }
 
-// Destroy can purge the latest terminated row by session. Keep that row
-// and the live mapping when a handover is in progress.
+// Destroy can purge the newest row, even when terminated. Jobs prefer
+// live rows. Include both during handover and keep ties fail-closed.
 func (s *Store) CheckSession(ctx context.Context, tenant, session string, ids []string, destroy bool) error {
-	return s.checkTargets(ctx, tenant, destroy, `(SELECT id FROM sandbox_instances
+	return s.checkTargets(ctx, tenant, destroy, `SELECT id FROM (
+ SELECT id,destroyed_at,created_at,max(created_at) OVER () AS latest FROM sandbox_instances
  WHERE session_id=$2 AND COALESCE(NULLIF(instance_id,''),tenant_id)=$1
- ORDER BY created_at DESC LIMIT 1)
+ ) s WHERE destroyed_at IS NULL OR created_at=latest
  UNION SELECT unnest($3::text[])`, session, pq.Array(ids))
 }
