@@ -1,8 +1,9 @@
-import { Fragment, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { Fragment, useContext, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { useNavigate } from '@tanstack/react-router'
 import { ArrowLeft, ArrowUpRight, Search, Sparkles } from 'lucide-react'
 import { DatabaseLogo } from '@/components/deployments/sandbox/deployments/database-controls'
+import { NavigationOpener } from '@/components/layout/shell/bar-menu'
 import { useHostingInfo } from '@/components/layout/shell/hosting-scope'
 import { hostingCommands } from '@/components/layout/shell/hosting-targets'
 import { replayBlock } from '@/lib/replay-privacy'
@@ -10,6 +11,7 @@ import type { ProjectCapabilities } from '@/server/hosting-policy'
 import type { Environment } from '@/server/hosting-projects'
 import { BrandMark } from './brand-mark'
 import { PlaceResources } from './place-resources'
+import type { FormOrigin } from './project-forms'
 import { kinds, projectMap, serviceNames } from './project-model'
 import { StartChoice } from './start-choice'
 import { StartConfig } from './start-config'
@@ -96,9 +98,9 @@ const titles = {
   place: 'Add an existing one', configure: 'Deploy a GitHub repository', sandbox: 'New sandbox', provision: 'New database',
 }
 
-type Props = { caps: ProjectCapabilities; environment?: Environment; page?: StartPage; onClose: () => void }
+type Props = FormOrigin & { caps: ProjectCapabilities; environment?: Environment; page?: StartPage }
 
-export function StartPalette({ caps, environment, page: initial, onClose }: Props) {
+export function StartPalette({ caps, environment, page: initial, trigger, onClose }: Props) {
   const [history, setHistory] = useState<StartPage[]>(() => initial && initial.kind !== 'root'
     ? [{ kind: 'root' }, initial] : [initial ?? { kind: 'root' }])
   const page = history[history.length - 1]
@@ -107,6 +109,7 @@ export function StartPalette({ caps, environment, page: initial, onClose }: Prop
   const search = useRef<HTMLInputElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   const previous = useRef(document.activeElement)
+  const opener = useContext(NavigationOpener)
   const inside = !!environment
   const moving = (page.kind === 'place' || page.kind === 'existing') && page.move
   const title = environment ? 'Add to ' + environment.project.name : moving ? 'Move to project' : 'New project'
@@ -183,10 +186,14 @@ export function StartPalette({ caps, environment, page: initial, onClose }: Prop
             aria-describedby={undefined} {...replayBlock} onKeyDown={keyboard}
             onOpenAutoFocus={(event) => { if (search.current) { event.preventDefault(); search.current.focus() } }}
             onCloseAutoFocus={(event) => {
-              if (previous.current instanceof HTMLElement && previous.current.isConnected) {
-                event.preventDefault()
-                previous.current.focus()
-              }
+              // Wait for the dialog to release focus. A dismissed phone drawer
+              // leaves the body active and its original trigger disconnected.
+              const origin = trigger?.current ?? previous.current
+              const target = origin instanceof HTMLElement && origin !== document.body && origin.isConnected
+                ? origin : opener?.current
+              if (!target) return
+              event.preventDefault()
+              target.focus()
             }}>
             <Dialog.Title className="sr-only">{title}</Dialog.Title>
             <div className="start-bar">

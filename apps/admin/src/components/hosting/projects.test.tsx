@@ -215,6 +215,21 @@ it('renders a single environment, shows partial and external links and never ope
   expect(calls.some((call) => call.path.endsWith('/app') || call.path.includes('ListSandbox'))).toBe(false)
 })
 
+it('returns focus to the desktop project switcher after clicking Close in New project', async () => {
+  setup(<ProductionPage slug={project.slug} />)
+  const trigger = await screen.findByRole('button', { name: 'Switch project, Shop' })
+  trigger.focus()
+  fireEvent.keyDown(trigger, { key: 'Enter' })
+  const item = await screen.findByRole('menuitem', { name: 'New project' })
+  item.focus()
+  fireEvent.click(item)
+  const panel = await screen.findByRole('dialog', { name: 'New project' })
+  const close = within(panel).getByRole('button', { name: 'Close' })
+  close.focus()
+  fireEvent.click(close)
+  await waitFor(() => expect(document.activeElement).toBe(trigger))
+})
+
 it('keeps New project open after the project switcher dismisses the phone drawer', async () => {
   function Drawer() {
     const [open, setOpen] = useState(true)

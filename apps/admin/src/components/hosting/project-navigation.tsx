@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router'
 import { Check, Folder, Plus } from 'lucide-react'
 import { ui } from '@everstack/ui'
-import { BarSwitcher, MENU_ITEM, NavigationAction, NavigationOpener } from '@/components/layout/shell/bar-menu'
+import { BarSwitcher, MENU_ITEM, NavigationAction } from '@/components/layout/shell/bar-menu'
 import { useHostingInfo, useHostingKey, usePublishHosting, type HostingInfo } from '@/components/layout/shell/hosting-scope'
 import { replayMask } from '@/lib/replay-privacy'
 import type { ProjectCapabilities } from '@/server/hosting-policy'
@@ -185,7 +185,6 @@ export function useDetailProject(kind: 'app' | 'database', id: string): DetailPr
 export function usePublishProject(info: HostingInfo, caps?: ProjectCapabilities) {
   const [creating, setCreating] = useState(false)
   const trigger = useRef<HTMLButtonElement | null>(null)
-  const opener = useContext(NavigationOpener)
   usePublishHosting({
     ...info,
     createProject: caps?.write ? (button) => {
@@ -193,10 +192,7 @@ export function usePublishProject(info: HostingInfo, caps?: ProjectCapabilities)
       setCreating(true)
     } : undefined,
   })
-  return creating && caps?.write && <StartPalette caps={caps} onClose={() => {
-    setCreating(false)
-    ;(trigger.current?.isConnected ? trigger.current : opener?.current)?.focus()
-  }} />
+  return creating && caps?.write && <StartPalette caps={caps} trigger={trigger} onClose={() => setCreating(false)} />
 }
 
 export function usePublishDetail(info: HostingInfo, detail: DetailProject | undefined, appId?: string) {
