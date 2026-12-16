@@ -95,6 +95,8 @@ fetch('/signed-out',{headers:{Authorization:'Bearer never'}}).then(() => {
 		{"missing", `<!doctype html><h1>No icon</h1>`, true, false},
 		{"private-redirect", "", false, false},
 		{"endless-document", "", false, false},
+		{"flat", `<!doctype html><style>html { background: teal }</style>`, false, false},
+		{"mostly-white", `<!doctype html><p>It works.</p>`, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := previewService(t)

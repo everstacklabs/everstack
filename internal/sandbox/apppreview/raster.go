@@ -43,6 +43,8 @@ func raster(raw []byte, icon bool) ([]byte, error) {
 	} else {
 		// A 2x box filter gives a 680 x 400 card without storing full pages.
 		dst = image.NewRGBA(image.Rect(0, 0, w/2, h/2))
+		var first color.RGBA
+		flat := true
 		for y := 0; y < h; y += 2 {
 			for x := 0; x < w; x += 2 {
 				r, g, b, a := src.At(x, y).RGBA()
@@ -53,8 +55,18 @@ func raster(raw []byte, icon bool) ([]byte, error) {
 					b += bb
 					a += aa
 				}
-				dst.SetRGBA(x/2, y/2, color.RGBA{uint8(r >> 10), uint8(g >> 10), uint8(b >> 10), uint8(a >> 10)})
+				pixel := color.RGBA{uint8(r >> 10), uint8(g >> 10), uint8(b >> 10), uint8(a >> 10)}
+				if x == 0 && y == 0 {
+					first = pixel
+				}
+				flat = flat && pixel == first
+				dst.SetRGBA(x/2, y/2, pixel)
 			}
+		}
+		// Reject only a perfectly uniform card. A sparse page is valid,
+		// and a deliberately solid app icon is independent of this check.
+		if flat {
+			return nil, errCapture
 		}
 	}
 	var buf bytes.Buffer

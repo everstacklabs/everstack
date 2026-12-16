@@ -4,11 +4,31 @@ import (
 	"bytes"
 	"image"
 	"image/color"
+	"image/draw"
 	"image/png"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
+
+func TestBlankScreenshotRequiresExactlyOneOutputColor(t *testing.T) {
+	screen := image.NewRGBA(image.Rect(0, 0, pageWidth, pageHeight))
+	encode := func() []byte {
+		var buf bytes.Buffer
+		require.NoError(t, png.Encode(&buf, screen))
+		return buf.Bytes()
+	}
+	for _, fill := range []color.Color{color.White, color.Black, color.RGBA{G: 128, B: 128, A: 255}} {
+		draw.Draw(screen, screen.Bounds(), image.NewUniform(fill), image.Point{}, draw.Src)
+		_, err := raster(encode(), false)
+		require.ErrorIs(t, err, errCapture)
+	}
+	// Even one different output pixel (the last one) is enough.
+	draw.Draw(screen, screen.Bounds(), image.White, image.Point{}, draw.Src)
+	screen.Set(pageWidth-1, pageHeight-1, color.Black)
+	_, err := raster(encode(), false)
+	require.NoError(t, err)
+}
 
 func TestRasterIsBoundedAndReencoded(t *testing.T) {
 	for _, tc := range []struct {
