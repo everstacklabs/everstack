@@ -500,10 +500,10 @@ func (s *Service) promoteRelease(ctx context.Context, j job, run string, head gi
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	s.observeFinished(ctx, j.releaseEvent(), "live")
 	if len(retiredSpec) > 0 {
 		s.stopRetired(ctx, j, old, retiredSpec)
 	}
+	s.observeFinished(ctx, j.releaseEvent(), "live")
 	return nil
 }
 

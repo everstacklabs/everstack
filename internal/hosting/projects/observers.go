@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/hosting/registry"
 	"github.com/jmoiron/sqlx"
 )
 
@@ -72,7 +73,9 @@ func (s *Store) MembershipTx(ctx context.Context, tx *sqlx.Tx, c MembershipChang
 			}
 			event := c
 			event.Machines = slices.Clone(c.Machines)
-			return hook.ChangeTx(ctx, tx, at, event)
+			return registry.Observe(ctx, func(clean context.Context) error {
+				return hook.ChangeTx(clean, tx, at, event)
+			})
 		})
 	}
 }

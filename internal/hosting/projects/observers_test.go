@@ -25,7 +25,15 @@ func TestMembershipHookSavepoints(t *testing.T) {
 	pgscratch.MustExec(t, s.DB, `CREATE TABLE hook_probes (kind text NOT NULL)`)
 	var seen []MembershipChange
 	var timestamp time.Time
+	type requestKey struct{}
+	ctx = context.WithValue(ctx, requestKey{}, "private request state")
 	s.Membership = []MembershipHook{
+		membershipHookFunc(func(ctx context.Context, tx *sqlx.Tx, at time.Time, c MembershipChange) error {
+			require.Nil(t, ctx.Value(requestKey{}))
+			_, err := tx.ExecContext(ctx, "INSERT INTO hook_probes VALUES('aborted')")
+			require.NoError(t, err)
+			panic("private observer diagnostic")
+		}),
 		membershipHookFunc(func(ctx context.Context, tx *sqlx.Tx, at time.Time, c MembershipChange) error {
 			timestamp = at
 			if len(c.Machines) != 0 {

@@ -404,15 +404,15 @@ func (s *Service) target(ctx context.Context, j job, m machine, run string, want
 
 // Stop only units created by this controller, after the routing transaction
 // commits. Never select processes by port or run cleanup on a reused ID.
-func (s *Service) stopRetired(ctx context.Context, j job, old string, raw []byte) {
+func (s *Service) stopRetired(parent context.Context, j job, old string, raw []byte) {
 	var cfg spec
 	if json.Unmarshal(raw, &cfg) != nil {
 		return
 	}
+	ctx, stop := context.WithTimeout(context.WithoutCancel(parent), 20*time.Second)
+	defer stop()
 	if cfg.needsEnvironmentFile() {
-		cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
-		defer stop()
-		s.reapUnits(cleanup, j.Label, old)
+		s.reapUnits(ctx, j.Label, old)
 		return
 	}
 	for _, m := range cfg.Machines {

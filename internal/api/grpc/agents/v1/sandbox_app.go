@@ -188,9 +188,12 @@ func (s *Server) HandleSandboxApp(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, 405, "method not allowed")
 		return
 	}
+	var conflict *projects.Conflict
 	switch {
-	case errors.Is(err, projects.ErrControlPort), errors.Is(err, projects.ErrVolume), errors.Is(err, projects.ErrForbidden), errors.Is(err, projects.ErrBusy), errors.Is(err, projects.ErrInvalid):
+	case errors.As(err, &conflict), errors.Is(err, projects.ErrControlPort), errors.Is(err, projects.ErrVolume), errors.Is(err, projects.ErrForbidden), errors.Is(err, projects.ErrBusy), errors.Is(err, projects.ErrInvalid):
 		writeHostingError(w, err)
+	case errors.Is(err, apps.ErrScaleOverridden):
+		writeHostingError(w, &projects.Conflict{Code: "scale_overridden", Message: "The minimum number of instances is managed by a scale override."})
 	case errors.Is(err, apps.ErrLinkCapacity):
 		writeJSONError(w, http.StatusTooManyRequests, apps.ErrLinkCapacity.Error())
 	case errors.Is(err, appservices.ErrForbidden), errors.Is(err, appservices.ErrReference):

@@ -23,8 +23,29 @@ type recordingObserver struct {
 	members          []projects.MembershipChange
 }
 
+type panickingObserver struct{ ReleaseObserver }
+
+func (panickingObserver) ReleaseQueued(context.Context, ReleaseEvent) {
+	panic("private observer diagnostic")
+}
+
+func TestPGReleaseObserverIsolation(t *testing.T) {
+	s, _ := setup(t)
+	p := enableProjects(t, s)
+	admin := projectUser(t.Context(), "admin")
+	require.True(t, projects.Access(admin, "t").Production)
+	require.NoError(t, placeMachine(admin, s, p, "main"))
+	o := &recordingObserver{t: t, db: s.DB}
+	s.Observers = []ReleaseObserver{panickingObserver{}, o}
+	d, err := s.Deploy(admin, "t", "main", deployment())
+	require.NoError(t, err)
+	require.Len(t, o.queued, 1)
+	require.Equal(t, d.Pending, o.queued[0].ReleaseID)
+}
+
 func (o *recordingObserver) unlocked(ctx context.Context, event ReleaseEvent, states ...string) {
 	o.t.Helper()
+	require.Equal(o.t, projects.Permissions{}, projects.Access(ctx, event.Tenant))
 	deadline, ok := ctx.Deadline()
 	require.True(o.t, ok)
 	require.LessOrEqual(o.t, time.Until(deadline), 2*time.Second)

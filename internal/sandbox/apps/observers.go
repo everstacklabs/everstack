@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/hosting/registry"
 	"github.com/google/uuid"
 )
 
@@ -54,7 +55,10 @@ func (s *Service) observe(parent context.Context, event *ReleaseEvent, send func
 		if ctx.Err() != nil {
 			return
 		}
-		send(ctx, observer)
+		_ = registry.Observe(ctx, func(clean context.Context) error {
+			send(clean, observer)
+			return nil
+		})
 	}
 }
 
