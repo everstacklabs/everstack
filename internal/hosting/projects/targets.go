@@ -32,14 +32,17 @@ const jobTargets = `) job
        AND COALESCE(NULLIF(s.instance_id,''),s.tenant_id)=$1 AND s.destroyed_at IS NULL
  ) m`
 
+const cronTargets = `SELECT m.id FROM (
+ SELECT sandbox_id,session_id FROM sandbox_crons WHERE tenant_id=$1 AND id=$2` + jobTargets
+const webhookTargets = `SELECT m.id FROM (
+ SELECT sandbox_id,session_id FROM sandbox_webhooks WHERE tenant_id=$1 AND id=$2` + jobTargets
+
 func (s *Store) CheckCron(ctx context.Context, tenant string, id int64, remove bool) error {
-	return s.checkTargets(ctx, tenant, remove, `SELECT m.id FROM (
- SELECT sandbox_id,session_id FROM sandbox_crons WHERE tenant_id=$1 AND id=$2`+jobTargets, id)
+	return s.checkTargets(ctx, tenant, remove, cronTargets, id)
 }
 
 func (s *Store) CheckWebhook(ctx context.Context, tenant string, id int64) error {
-	return s.checkTargets(ctx, tenant, true, `SELECT m.id FROM (
- SELECT sandbox_id,session_id FROM sandbox_webhooks WHERE tenant_id=$1 AND id=$2`+jobTargets, id)
+	return s.checkTargets(ctx, tenant, true, webhookTargets, id)
 }
 
 // New tasks allocate fresh machines. A start can also replay a request, and

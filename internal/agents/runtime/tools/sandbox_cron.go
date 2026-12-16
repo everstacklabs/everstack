@@ -8,8 +8,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/jmoiron/sqlx"
 	"github.com/robfig/cron/v3"
 )
 
@@ -148,12 +150,15 @@ func (h *SandboxCronHandler) createCron(ctx context.Context, args map[string]int
 		RETURNING id`
 
 	var id int64
-	err = db.GetContext(ctx, &id, q,
-		h.Ctx.TenantID, sandboxID, h.Ctx.SessionID,
-		name, schedule, command,
-		"/workspace", 300, true, []byte("{}"), nextRun,
-		channelConfigID, channelRef, threadRef, notifyMsg,
-	)
+	target := projects.AutomationTarget{SandboxID: sandboxID, SessionID: h.Ctx.SessionID}
+	err = h.writeCron(ctx, target, func(writer sqlx.ExtContext) error {
+		return sqlx.GetContext(ctx, writer, &id, q,
+			h.Ctx.TenantID, sandboxID, h.Ctx.SessionID,
+			name, schedule, command,
+			"/workspace", 300, true, []byte("{}"), nextRun,
+			channelConfigID, channelRef, threadRef, notifyMsg,
+		)
+	})
 	if err != nil {
 		return "", fmt.Errorf("create cron: %w", err)
 	}
@@ -231,10 +236,15 @@ func (h *SandboxCronHandler) deleteCron(ctx context.Context, args map[string]int
 			return "", err
 		}
 	}
-	result, err := db.ExecContext(ctx,
-		`DELETE FROM sandbox_crons WHERE id = $1 AND session_id = $2 AND tenant_id=$3 AND ($4='' OR sandbox_id=$4)`,
-		int64(cronID), h.Ctx.SessionID, h.Ctx.TenantID, storedID,
-	)
+	var result sql.Result
+	err := h.writeCron(ctx, projects.AutomationTarget{ID: int64(cronID), Remove: true}, func(writer sqlx.ExtContext) error {
+		var err error
+		result, err = writer.ExecContext(ctx,
+			`DELETE FROM sandbox_crons WHERE id = $1 AND session_id = $2 AND tenant_id=$3 AND ($4='' OR sandbox_id=$4)`,
+			int64(cronID), h.Ctx.SessionID, h.Ctx.TenantID, storedID,
+		)
+		return err
+	})
 	if err != nil {
 		return "", fmt.Errorf("delete cron: %w", err)
 	}
@@ -262,4 +272,17 @@ func (h *SandboxCronHandler) resolveSandboxID(ctx context.Context) (string, erro
 		return "", fmt.Errorf("ensure sandbox for cron: %w", err)
 	}
 	return inst.ID, nil
+}
+
+func (h *SandboxCronHandler) writeCron(ctx context.Context, target projects.AutomationTarget, write func(sqlx.ExtContext) error) error {
+	db := h.Ctx.Manager.DB()
+	if !h.Ctx.Manager.ProductionEnabled() {
+		return write(db)
+	}
+	store := projects.Store{DB: db}
+	err := store.WriteAutomation(projects.DenyProductionWrite(ctx), db, h.Ctx.TenantID, target, write)
+	if errors.Is(err, projects.ErrForbidden) {
+		return sandbox.ErrAgentProduction
+	}
+	return err
 }

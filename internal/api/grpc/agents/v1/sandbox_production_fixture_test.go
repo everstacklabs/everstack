@@ -96,8 +96,7 @@ func productionRPCFixture(t *testing.T) (*Server, string, []machineTarget) {
 	mgr.SeedLiveInstancesForTest(live)
 	p, err := store.Create(t.Context(), owner, "user", "site", "Site")
 	require.NoError(t, err)
-	_, err = store.Place(t.Context(), owner, p.ID, p.ProductionID, projects.Placement{Revision: p.Revision, Slug: "web", Name: "Web", SandboxID: "main"})
-	require.NoError(t, err)
+	confirmFixturePlacement(t, store, owner, p)
 	pgscratch.MustExec(t, db, `
 INSERT INTO sandbox_apps(sandbox_id,tenant_id,incarnation,run_id,label,port,health_path,keep_running,published,revision,active_release)
  SELECT id,tenant_id,workspace_incarnation,workspace_run_id,'app-'||md5(id),3000,'/',true,true,1,'active' FROM sandbox_instances WHERE id='main';
@@ -115,4 +114,15 @@ INSERT INTO sandbox_coding_tasks(tenant_id,project_id,id,base_version,request_id
  SELECT tenant_id,id,'task-'||name,1,'start-'||name,'fp','running','test',now()+interval '1 minute',
  jsonb_build_object('Attempts',jsonb_build_array(jsonb_build_object('SandboxID',name))) FROM sandbox_coding_projects;`)
 	return s, owner, targets
+}
+
+func confirmFixturePlacement(t *testing.T, store *projects.Store, tenant string, p projects.Project) {
+	t.Helper()
+	in := projects.Placement{Revision: p.Revision, Slug: "web", Name: "Web", SandboxID: "main"}
+	_, err := store.Place(t.Context(), tenant, p.ID, p.ProductionID, in)
+	var review *projects.AutomationConflict
+	require.ErrorAs(t, err, &review)
+	in.AutomationFingerprint = review.Fingerprint
+	_, err = store.Place(t.Context(), tenant, p.ID, p.ProductionID, in)
+	require.NoError(t, err)
 }

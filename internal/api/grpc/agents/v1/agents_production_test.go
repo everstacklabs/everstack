@@ -13,7 +13,6 @@ import (
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
 	agenttools "github.com/everstacklabs/everstack/internal/agents/runtime/tools"
 	"github.com/everstacklabs/everstack/internal/cqrs"
-	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/query"
 	agentsquery "github.com/everstacklabs/everstack/internal/query/handlers/agents"
@@ -139,8 +138,7 @@ func TestProductionPlacementDuringAgentSession(t *testing.T) {
 	_, err = session.ExecWithRecovery(ctx, sandbox.ExecRequest{Command: []string{"before"}})
 	require.NoError(t, err)
 	require.Equal(t, []string{"before"}, backend.request.Command)
-	_, err = store.Place(ctx, tenant, project.ID, project.ProductionID, projects.Placement{Revision: project.Revision, Name: "Web", Slug: "web", SandboxID: "main"})
-	require.NoError(t, err)
+	confirmFixturePlacement(t, store, tenant, project)
 	for _, h := range handlers {
 		_, err = h.Execute(ctx, map[string]any{"command": "after"})
 		require.ErrorIs(t, err, sandbox.ErrAgentProduction, h.Name())

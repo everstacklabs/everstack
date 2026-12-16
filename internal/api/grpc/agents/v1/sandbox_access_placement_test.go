@@ -10,6 +10,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	"github.com/everstacklabs/everstack/internal/lib/pgscratch"
 	"github.com/everstacklabs/everstack/internal/sandbox"
+	pb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 )
@@ -24,7 +25,7 @@ func TestAccessPlacementDuringPlan(t *testing.T) {
 	for _, target := range targets {
 		t.Run(target.id, func(t *testing.T) {
 			guest.calls = nil
-			pgscratch.MustExec(t, s.db, `DELETE FROM hosting_placements`)
+			pgscratch.MustExec(t, s.db, `DELETE FROM hosting_placements; DELETE FROM sandbox_crons; DELETE FROM sandbox_webhooks`)
 			p, err := store.Create(t.Context(), tenant, "user", "race-"+target.id, "Race")
 			require.NoError(t, err)
 			place := func(ctx context.Context) error {
@@ -80,7 +81,7 @@ func TestPlacementBeforeAccess(t *testing.T) {
 	rpc, tenant, targets, guest := productionAccessFixture(t)
 	s := rpc.server
 	member := machineCallers[2].context(t.Context(), tenant)
-	pgscratch.MustExec(t, s.db, `DELETE FROM hosting_placements`)
+	pgscratch.MustExec(t, s.db, `DELETE FROM hosting_placements; UPDATE sandbox_crons SET enabled=false; DELETE FROM sandbox_webhooks`)
 	p, err := s.productionProjects().Create(t.Context(), tenant, "user", "race", "Race")
 	require.NoError(t, err)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
@@ -106,8 +107,26 @@ func TestPlacementBeforeAccess(t *testing.T) {
 	for _, target := range targets {
 		rpc.access(t, member, accessRequest(target.id, "tailscale/ssh/enable"), codes.Aborted)
 	}
+	// The member could already have passed the RPC gate before placement.
+	// Re-enabling a paused job must wait and recheck at the write itself.
+	edited := make(chan error, 1)
+	go func() {
+		enabled := true
+		_, err := s.UpdateCron(member, connect.NewRequest(&pb.UpdateCronRequest{Id: 2, Enabled: &enabled}))
+		edited <- err
+	}()
+	require.Eventually(t, func() bool {
+		var waiting bool
+		return s.db.GetContext(ctx, &waiting, `SELECT EXISTS (SELECT 1 FROM pg_locks
+ WHERE database=(SELECT oid FROM pg_database WHERE datname=current_database())
+ AND locktype='advisory' AND NOT granted AND mode='ShareLock')`) == nil && waiting
+	}, 5*time.Second, 10*time.Millisecond)
 	require.NoError(t, blocker.Commit())
 	require.NoError(t, <-placed)
+	require.Equal(t, connect.CodePermissionDenied, connect.CodeOf(<-edited))
+	var enabled bool
+	require.NoError(t, s.db.Get(&enabled, `SELECT enabled FROM sandbox_crons WHERE id=2`))
+	require.False(t, enabled)
 	for _, target := range targets {
 		rpc.access(t, member, accessRequest(target.id, "tailscale/ssh/enable"), codes.PermissionDenied)
 		rpc.access(t, member, accessRequest(target.id, "unrecognized"), codes.PermissionDenied)

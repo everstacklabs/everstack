@@ -173,12 +173,19 @@ func writeHostingJSON(w http.ResponseWriter, value any) {
 }
 
 func writeHostingError(w http.ResponseWriter, err error) {
+	var review *projects.AutomationConflict
+	if errors.As(err, &review) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		writeHostingJSON(w, map[string]any{"code": "automation_confirmation_required", "error": review.Error(), "automations": review.Automations, "fingerprint": review.Fingerprint})
+		return
+	}
 	for _, e := range []struct {
 		status int
 		public error
 	}{
 		{400, projects.ErrInvalid}, {403, projects.ErrForbidden}, {404, projects.ErrNotFound},
-		{409, projects.ErrChanged}, {409, projects.ErrConflict}, {409, projects.ErrBusy}, {409, projects.ErrTailnet}, {409, projects.ErrLimit},
+		{409, projects.ErrChanged}, {409, projects.ErrConflict}, {409, projects.ErrBusy}, {409, projects.ErrTailnet}, {409, projects.ErrLimit}, {409, projects.ErrAutomationLimit},
 	} {
 		if errors.Is(err, e.public) {
 			writeJSONError(w, e.status, e.public.Error())
