@@ -1,51 +1,48 @@
 package cmd
 
 import (
+	"bytes"
 	"io"
 	"strings"
 	"testing"
+
+	"github.com/spf13/cobra"
 )
 
 func TestUserFacingCommandsAcceptGlobalFlags(t *testing.T) {
-	commands := [][]string{
-		{"agents"},
-		{"sandbox"},
-		{"memory"},
-		{"auth"},
-		{"instances", "list"},
-		{"instances", "use"},
-		{"config"},
-		{"init"},
-		{"deploy"},
-		{"login"},
-		{"logout"},
-		{"whoami"},
-		{"version"},
-		{"completion", "zsh"},
+	t.Setenv("EVS_VERSION", "dev-test")
+	t.Setenv("HOME", t.TempDir())
+	newRoot := func() *cobra.Command {
+		root := New(io.Discard, strings.NewReader(""), nil, nil)
+		root.InitDefaultHelpCmd()
+		root.InitDefaultCompletionCmd()
+		return root
 	}
-
-	for _, path := range commands {
-		name := strings.Join(path, " ")
-		t.Run(name, func(t *testing.T) {
-			root := New(io.Discard, strings.NewReader(""), nil, nil)
-			root.SetOut(io.Discard)
-			root.SetErr(io.Discard)
-			args := append([]string{"--no-update-check"}, path...)
-			args = append(args,
-				"--api-url", "https://example.invalid",
-				"--api-key", "test-key",
-				"--tenant-id", "test-tenant",
-				"--output", "json",
-				"--yes",
-				"--no-color",
-				"--help",
-			)
-			root.SetArgs(args)
-			if err := root.Execute(); err != nil {
-				t.Fatalf("evs %s with global flags: %v", name, err)
+	var walk func(*cobra.Command)
+	walk = func(c *cobra.Command) {
+		for _, name := range append([]string{c.Name()}, c.Aliases...) {
+			args := strings.Fields(c.CommandPath())[1:]
+			if len(args) > 0 {
+				args[len(args)-1] = name
 			}
-		})
+			t.Run(strings.Join(args, " "), func(t *testing.T) {
+				root := newRoot()
+				var out bytes.Buffer
+				root.SetOut(&out)
+				root.SetErr(&out)
+				root.SetArgs(append(args, "--no-update-check", "--api-url", "https://example.invalid", "--api-key", "test-key",
+					"--tenant-id", "test-tenant", "--output", "json", "--yes", "--no-color", "--help"))
+				got, err := root.ExecuteC()
+				if err != nil || out.Len() == 0 || got.CommandPath() != c.CommandPath() {
+					t.Fatalf("expected help for %s, got %s (%d bytes), error %v", c.CommandPath(), got.CommandPath(), out.Len(), err)
+				}
+			})
+		}
+		for _, child := range c.Commands() {
+			walk(child)
+		}
 	}
+	walk(newRoot())
 }
 
 func TestConnectionFlagsKeepExistingPositions(t *testing.T) {

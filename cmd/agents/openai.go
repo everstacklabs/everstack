@@ -185,6 +185,7 @@ func newOpenAIConnectionsCmd(options *connectionOptions) *cobra.Command {
 func newOpenAIJSONMutation(options *connectionOptions, use, short, method, path string, withID bool) *cobra.Command {
 	var file string
 	cmd := &cobra.Command{Use: use, Short: short, Long: short + ". Read the full JSON request from --file or stdin. Credential values never appear in command arguments.", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
+		requestPath := path
 		if withID {
 			if len(args) != 1 {
 				return fmt.Errorf("exactly one resource ID is required")
@@ -193,7 +194,7 @@ func newOpenAIJSONMutation(options *connectionOptions, use, short, method, path 
 			if e != nil {
 				return e
 			}
-			path += id
+			requestPath += id
 		}
 		body, e := readJSONInput(cmd, file)
 		if e != nil {
@@ -203,7 +204,7 @@ func newOpenAIJSONMutation(options *connectionOptions, use, short, method, path 
 		if e != nil {
 			return e
 		}
-		b, e := c.request(cmd.Context(), method, path, body)
+		b, e := c.request(cmd.Context(), method, requestPath, body)
 		if e != nil {
 			return e
 		}
@@ -220,8 +221,8 @@ func newOpenAISessionsCmd(options *connectionOptions) *cobra.Command {
 	g := &cobra.Command{Use: "sessions", Short: "Create, continue, inspect, and clean up OpenAI agent sessions"}
 	g.AddCommand(resourceCommand(options, "list", "List sessions", http.MethodGet, openAIPath+"/sessions", cobra.NoArgs))
 	g.AddCommand(resourceCommand(options, "get <id>", "Get session state", http.MethodGet, openAIPath+"/sessions/", cobra.ExactArgs(1)))
-	g.AddCommand(resourceCommand(options, "cancel <id>", "Cancel the active turn", http.MethodPost, openAIPath+"/sessions/", cobra.ExactArgs(1)))
-	g.Commands()[len(g.Commands())-1].RunE = func(cmd *cobra.Command, args []string) error {
+	cancel := &cobra.Command{Use: "cancel <id>", Short: "Cancel the active turn", Args: cobra.ExactArgs(1)}
+	cancel.RunE = func(cmd *cobra.Command, args []string) error {
 		id, e := openAIID(args[0])
 		if e != nil {
 			return e
@@ -236,6 +237,7 @@ func newOpenAISessionsCmd(options *connectionOptions) *cobra.Command {
 		}
 		return printJSON(cmd.OutOrStdout(), b)
 	}
+	g.AddCommand(cancel)
 	g.AddCommand(resourceCommand(options, "delete <id>", "Delete a session", http.MethodDelete, openAIPath+"/sessions/", cobra.ExactArgs(1)))
 	g.AddCommand(newOpenAIJSONMutation(options, "create", "Create a session from JSON", http.MethodPost, openAIPath+"/sessions", false))
 	g.AddCommand(newOpenAISessionInputCmd(options), newOpenAIEventsCmd(options), newOpenAIArtifactsCmd(options), newOpenAIUsageCmd(options))

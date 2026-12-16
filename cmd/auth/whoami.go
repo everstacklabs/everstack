@@ -1,13 +1,10 @@
 package auth
 
 import (
-	"fmt"
-	"os"
+	"time"
 
-	"github.com/everstacklabs/everstack/internal/cli/client"
-	clicfg "github.com/everstacklabs/everstack/internal/cli/config"
-	"github.com/everstacklabs/everstack/internal/cli/credentials"
-	"github.com/everstacklabs/everstack/internal/cli/output"
+	"github.com/everstacklabs/everstack/internal/cli/cmdutil"
+	cliruntime "github.com/everstacklabs/everstack/internal/cli/runtime"
 	"github.com/spf13/cobra"
 )
 
@@ -15,42 +12,26 @@ func newWhoamiCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "whoami",
 		Short: "Show the currently authenticated identity",
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, err := clicfg.Load()
+			p, err := cmdutil.Printer(cmd)
 			if err != nil {
 				return err
 			}
-
-			tok, err := credentials.Load(cfg.ActiveContext)
+			f, resolved, err := cmdutil.NewFactory(cmd, cliruntime.Overrides{}, 30*time.Second)
 			if err != nil {
 				return err
 			}
-			if tok.IsEmpty() {
-				fmt.Fprintln(os.Stderr, "Not logged in. Run `evs login` first.")
-				os.Exit(1)
-			}
-
-			resolved := clicfg.Resolve(cfg, "", "", "", "", "")
-			if err := tok.CheckEndpoint(cfg.ActiveCtx().APIURL, resolved.APIURL); err != nil {
-				return err
-			}
-			options := client.Options{
-				APIURL:      resolved.APIURL,
-				AccessToken: tok.AccessToken,
-				APIKey:      tok.APIKey,
-				OrgID:       tok.OrgID,
-			}
-			if tok.RefreshToken != "" {
-				options.AccessTokenSource = credentials.NewSource(cfg.ActiveContext, resolved.APIURL, nil)
-			}
-			f := client.New(options)
-
 			who, err := f.Whoami(cmd.Context())
 			if err != nil {
 				return err
 			}
-
-			p := output.NewPrinter(output.FormatTable, false)
+			if handled, err := cmdutil.PrintStructured(cmd, map[string]string{
+				"email": who.Email, "user_id": who.UserID, "org": who.OrgSlug,
+				"org_id": who.OrgID, "endpoint": resolved.APIURL, "context": resolved.ContextName,
+			}); handled {
+				return err
+			}
 			p.Table(
 				[]string{"FIELD", "VALUE"},
 				[][]string{
@@ -59,7 +40,7 @@ func newWhoamiCmd() *cobra.Command {
 					{"Org", who.OrgSlug},
 					{"Org ID", who.OrgID},
 					{"Endpoint", resolved.APIURL},
-					{"Context", cfg.ActiveContext},
+					{"Context", resolved.ContextName},
 				},
 			)
 			return nil
