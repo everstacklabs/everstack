@@ -41,7 +41,7 @@ export function hostingInfo(data: Overview): HostingInfo {
   return {
     name: data.instanceName,
     databases: data.showDatabases,
-    sites: data.showSites,
+    sites: data.showSites && (map.sites.length > 0 || !access.sandboxes),
     issues: issues?.count ? issueCount(issues) : undefined,
     waiting: data.appsPending || partialApps(data) ? undefined : domainsFor(apps).waiting,
     deployments: apps.map(target),

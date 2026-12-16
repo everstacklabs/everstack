@@ -4,6 +4,7 @@ import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { canViewPath } from '@/hooks/auth/use-my-access'
 import { hostingAccess } from './use-hosting-access'
+import { hostingInfo } from './map-facts'
 import { PAGE_SIZE, useHostingMap } from './use-hosting-map'
 
 const context = vi.hoisted(() => ({
@@ -155,6 +156,7 @@ it('keeps same-id resources and capability decisions separate across instances',
   expect(result.current.map.apps[0]?.host).toBe(new URL(context.base).hostname)
   expect(result.current.map.databases[0].name).toBe('second.example.test')
   expect(result.current.map.sites[0].slug).toBe('second.example.test')
+  expect(hostingInfo(result.current).sites).toBe(true)
   expect(result.current.map.agents[0]).toMatchObject({ name: context.base, status: 'On demand' })
   expect(result.current.map.buckets[0].name).toBe(context.base)
   expect(result.current.instanceName).toBe('second.example.test')
@@ -196,6 +198,18 @@ it('keeps the database catalog and Sites available without any sandboxes', async
   expect(http.mock.calls.some(([url]) => url.includes('/instances/'))).toBe(false)
 })
 
+it('shows a Sites shortcut for existing sites, and hides partial DNS counts in the shell', async () => {
+  serve({ total: 50 })
+  context.sites.mockResolvedValueOnce([])
+  const { result } = show()
+  await waitFor(() => expect(result.current.refreshing).toBe(false))
+  expect(result.current.showSites).toBe(true)
+  expect(hostingInfo(result.current)).toMatchObject({
+    sites: false, databases: true, waiting: undefined, issues: '2',
+  })
+  expect(hostingInfo(result.current).deployments).toHaveLength(PAGE_SIZE)
+})
+
 it('allows a Sites-only role without making any sandbox or database request', async () => {
   http.mockImplementation(async () => Response.json({ enforced: true, permissions: ['sites.view', 'sites.read'] }))
   const { result } = show()
@@ -205,6 +219,7 @@ it('allows a Sites-only role without making any sandbox or database request', as
     expect(read).not.toHaveBeenCalled()
   }
   expect(result.current.access).toMatchObject({ sandboxes: false, publish: false, create: false, deploy: false })
+  expect(hostingInfo({ ...result.current, map: { ...result.current.map, sites: [] } }).sites).toBe(true)
 })
 
 it('intersects page access, read and write grants with the session role', () => {
