@@ -17,3 +17,20 @@ Everstack can be deployed anywhere — from a single Docker container to a Kuber
     PostgreSQL and ClickHouse configuration for production.
   </Card>
 </Cards>
+
+## Self-hosted Hosting projects
+
+Hosting projects are off by default. Enable sandbox app hosting first, then set
+`EVS_HOSTING_PROJECTS_ENABLED=true` on every gateway, including the SSH proxy.
+The bare-metal Helm chart uses `sandbox.hostingProjects: true`. Upgrade all
+gateways before enabling the flag so each one enforces the same production rules.
+
+Production machines require a verified owner or admin with `sandboxes.write`.
+With `EVS_ACCESS_ENTRY_MODE=off`, the gateway refuses every production shell,
+interactive stream and SSH session, including those of owners and admins.
+Use `shadow` or `enforce` with a working access policy store.
+
+For a production shell, browser or desktop stream in the self-hosted dashboard,
+sign in through the dashboard cookie session. Other dashboard sign-in paths
+receive “Sign in again” because the gateway cannot recheck the original session.
+The gateway also rechecks open connections and closes them when access is revoked.
