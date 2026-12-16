@@ -18,6 +18,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/query"
 	agentsquery "github.com/everstacklabs/everstack/internal/query/handlers/agents"
 	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/everstacklabs/everstack/internal/trooper"
 	pb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -38,8 +39,13 @@ func (b linkedAgentBus) Execute(_ context.Context, q query.Query) (interface{}, 
 }
 
 func TestProductionAgentLinkAndTurn(t *testing.T) {
-	s, tenant, _ := productionRPCFixture(t)
+	s, tenant, targets := productionRPCFixture(t)
 	s.db = s.sandboxApps.Projects.DB
+	waker := trooper.NewManager(s.sandboxMgr, s.db)
+	for _, target := range targets {
+		require.ErrorIs(t, waker.WakeForAgent(t.Context(), target.trooper, tenant), sandbox.ErrAgentProduction)
+		require.ErrorIs(t, waker.WakeForAgent(t.Context(), target.trooper, uuid.NewString()), sandbox.ErrSessionOwnedElsewhere)
+	}
 	s.SetRevisionStore(revision.NewPostgresStore(s.db))
 	registry := gw.NewRegistry()
 	s.engine = agentrt.NewEngine(registry, gw.NewRouter(registry, nil), nil)
