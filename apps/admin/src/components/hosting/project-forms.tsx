@@ -1,9 +1,9 @@
-import { useState, type ReactNode } from 'react'
-import { useNavigate } from '@tanstack/react-router'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { Link, useNavigate } from '@tanstack/react-router'
 import { ui } from '@everstack/ui'
 import { replayBlock } from '@/lib/replay-privacy'
 import {
-  deleteProject, removeResource, renameProject, type Environment, type ProjectError,
+  deleteProject, removeResource, renameProject, type Environment, type ProjectError, type Review,
 } from '@/server/hosting-projects'
 import { kinds, validName } from './project-model'
 import { useProjectChange } from './use-projects'
@@ -11,7 +11,41 @@ import './project.css'
 
 const { Dialog, DialogContent, DialogTitle, DialogDescription } = ui
 
-export function ProjectForm({ title, description, children, busy, error, onClose, onSubmit, submit, disabled, danger }: {
+const reviewLabels = {
+  cron: 'Scheduled job', webhook: 'Incoming webhook', linked_app: 'Linked app', production_database: 'Production database',
+}
+
+export function ReviewList({ review, changed, removal }: { review: Review; changed: boolean; removal?: 'app' | 'project' }) {
+  const heading = useRef<HTMLHeadingElement>(null)
+  useLayoutEffect(() => { heading.current?.focus() }, [review])
+  return (
+    <section {...replayBlock} className="grid gap-2">
+      <h3 ref={heading} tabIndex={-1} className="font-medium outline-none" role="alert">
+        {changed ? 'The list changed. Review it again.' : removal ? 'Review database access' : 'Review what will keep running'}
+      </h3>
+      {removal && !!review.automations.length && <p>{removal === 'app'
+        ? 'After removal, members can open a shell on this app. It can still reach these production databases.'
+        : 'After deletion, members can open a shell on these apps. The apps can still reach these production databases.'}</p>}
+      {!!review.automations.length && <ul className="project-scroll">
+        {review.automations.map((item) => (
+          <li key={item.kind + '/' + item.id} className="grid gap-1 p-2.5">
+            <span className="text-xs text-brand-main-300">
+              {reviewLabels[item.kind]}
+              {' · '}{item.sandbox_id || item.id}
+            </span>
+            <bdi className="font-medium">{item.name}</bdi>
+            {item.schedule && <code>{item.schedule}</code>}
+            {item.command && <pre className="whitespace-pre-wrap text-xs leading-5">{item.command}</pre>}
+          </li>
+        ))}
+      </ul>}
+      {!review.automations.length && <p>{removal ? 'There are no remaining production databases to review.'
+        : 'There are no remaining jobs, webhooks or linked apps to review.'}</p>}
+    </section>
+  )
+}
+
+export function ProjectForm({ title, description, children, busy, error, onClose, onSubmit, submit, disabled, danger, machineId }: {
   title: string
   description: ReactNode
   children: ReactNode
@@ -22,6 +56,7 @@ export function ProjectForm({ title, description, children, busy, error, onClose
   submit?: string
   disabled?: boolean
   danger?: boolean
+  machineId?: string
 }) {
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose() }}>
@@ -34,7 +69,13 @@ export function ProjectForm({ title, description, children, busy, error, onClose
         }}>
           <fieldset disabled={busy} aria-busy={busy} className="grid min-w-0 gap-3">
             {children}
-            {error && !error.review && <p role="alert" className="text-danger">{error.message}</p>}
+            {error && !error.review && <p role="alert" className="text-danger">
+              {error.message}
+              {machineId && error.reason === 'volume' && <> <Link to="/deployments/sandboxes/$sandboxId/settings"
+                params={{ sandboxId: machineId }} hash="storage" target="_blank" rel="noreferrer" className="underline">
+                Machine storage settings<span className="sr-only"> (opens in a new tab)</span>
+              </Link></>}
+            </p>}
             <div className="mt-1 flex flex-wrap items-center justify-end gap-2">
               <button type="button" className="project-cancel" onClick={onClose}>Cancel</button>
               {busy ? <span role="status">Saving…</span> : submit && (
@@ -77,7 +118,9 @@ export function EditProject({ environment, action, onClose }: {
   const remove = action === 'Remove resource'
   const [text, setText] = useState(rename ? project.name : '')
   const [component, setComponent] = useState(components[0]?.id)
+  const [confirmed, setConfirmed] = useState(false)
   const change = useProjectChange()
+  const review = change.error?.review
   const reload = change.error && ['changed', 'missing', 'unknown', 'denied'].includes(change.error.reason ?? '')
   const invalid = rename ? !validName(text) : remove ? !component : text !== project.name
   const save = () => {
@@ -88,10 +131,11 @@ export function EditProject({ environment, action, onClose }: {
     }
     if (invalid) return
     void change.run(async (signal) => {
+      setConfirmed(!!review)
       let updated
       if (rename) updated = await renameProject(project, text.trim(), signal)
-      else if (remove) await removeResource(project, component, signal)
-      else await deleteProject(project, signal)
+      else if (remove) await removeResource(project, component, signal, review?.fingerprint)
+      else await deleteProject(project, signal, review?.fingerprint)
       if (signal.aborted) return
       change.refresh(rename || remove ? project.slug : undefined)
       onClose()
@@ -106,7 +150,8 @@ export function EditProject({ environment, action, onClose }: {
       : remove ? 'This only removes the resource from Production. It keeps running and its links stay in place.'
         : 'This removes the project and its production access rules. Apps, workers, sandboxes and databases stay and keep running.'}
       error={change.error} busy={change.busy} onClose={onClose} onSubmit={save} danger={!rename && !reload}
-      submit={reload ? 'Reload project' : action} disabled={!reload && invalid}>
+      submit={reload ? 'Reload project' : review ? remove ? 'Confirm and remove' : 'Confirm and delete' : action}
+      disabled={!reload && invalid}>
       {remove ? (
         <label className="grid gap-1.5">
           Resource in {project.name}
@@ -118,6 +163,7 @@ export function EditProject({ environment, action, onClose }: {
         <ProjectName name={text} label={rename ? undefined : 'Type ' + project.name + ' to delete this project'}
           onName={(value) => { if (!reload) change.clear(); setText(value) }} />
       )}
+      {review && <ReviewList review={review} changed={confirmed} removal={remove ? 'app' : 'project'} />}
     </ProjectForm>
   )
 }

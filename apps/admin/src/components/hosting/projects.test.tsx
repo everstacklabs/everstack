@@ -9,6 +9,7 @@ import { setActiveOrgId } from '@/lib/active-org'
 import { Route } from '@/routes/hosting/index'
 import type { Environment, Project } from '@/server/hosting-projects'
 import { PlaceResources } from './place-resources'
+import { EditProject } from './project-forms'
 import { emptyHosting, usePublishDetail } from './project-navigation'
 import { ProductionPage } from './project-overview'
 
@@ -23,9 +24,10 @@ vi.mock('@/components/hosting/hosting-overview', () => ({ HostingOverview: () =>
 vi.mock('@tanstack/react-router', async (load) => ({
   ...await load<typeof import('@tanstack/react-router')>(),
   useLocation: () => session.hint, useNavigate: () => session.navigate,
-  Link: ({ children, to, params, state, ...rest }: {
-    to: string; children: ReactNode; params?: Record<string, string>; state?: unknown
-  }) => <a {...rest} href={to.replace(/\$(\w+)/g, (_, key) => params?.[key] ?? '')} data-state-hint={JSON.stringify(state)}>{children}</a>,
+  Link: ({ children, to, params, state, hash, ...rest }: {
+    to: string; children: ReactNode; params?: Record<string, string>; state?: unknown; hash?: string
+  }) => <a {...rest} href={to.replace(/\$(\w+)/g, (_, key) => params?.[key] ?? '') + (hash ? '#' + hash : '')}
+    data-state-hint={JSON.stringify(state)}>{children}</a>,
 }))
 
 const project: Project = { id: 'shop-id', name: 'Shop', revision: 1, slug: 'shop-2', production_id: 'prod-id' }
@@ -252,6 +254,89 @@ it('reloads a changed revision and asks again before placing', async () => {
   expect(bodies).toHaveLength(1)
   click('Add to production')
   await waitFor(() => expect(bodies[1].body).toMatchObject({ revision: 12 }))
+})
+
+it.each([
+  ['Disconnect Tailscale from this machine first.', /Disconnect Tailscale/],
+  ['A volume is also mounted by sandbox "other". Unmount it there first.', /Unmount it there first/],
+  ['a deployment or replica is using this machine', /Wait for the deployment/],
+  ['project or component limit reached', /Remove an unused project or resource/],
+  ['name or resource already in use', /Choose another name/],
+  ['Reduce the number or size of scheduled jobs, webhooks or linked apps before placing this resource in production.', /Reduce the number/],
+] as const)('keeps the action open with a next step for %s', async (error, message) => {
+  const { bodies } = setup(<PlaceResources environment={production} kind="worker" onClose={() => {}} />, {
+    responses: [json({ error }, 409)],
+  })
+  fireEvent.click(await screen.findByRole('button', { name: 'Add to production' }))
+  expect((await screen.findByRole('alert')).textContent).toMatch(message)
+  expect(button('Retry')).toBeTruthy()
+  expect(bodies).toHaveLength(1)
+})
+
+it('links volume conflicts to the affected machine and keeps the shell note with the access change', async () => {
+  const error = "Production apps can't use volumes yet. Unmount the volume first."
+  setup(<PlaceResources environment={production} kind="worker" onClose={() => {}} />, {
+    responses: [json({ error }, 409)],
+  })
+  const note = await screen.findByText(/only owners and admins/)
+  expect(note.textContent).toMatch(/prior shell access.*way back in.*recreating the machine.*clean start/)
+  click('Add to production')
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).toContain(error)
+  const settings = within(alert).getByRole('link', { name: /Machine storage/ })
+  expect(settings.getAttribute('href')).toBe('/deployments/sandboxes/jobs/settings#storage')
+  expect(settings.getAttribute('target')).toBe('_blank')
+})
+
+const linkedDatabase = { kind: 'production_database', name: '<b>Orders</b>', id: 'db-id' }
+it.each(['Remove resource', 'Delete project'] as const)('reviews production databases again on %s', async (action) => {
+  const remove = action === 'Remove resource'
+  const close = vi.fn()
+  const { bodies, client } = setup(<EditProject environment={production} action={action} onClose={close} />, {
+    responses: [
+      review('a'.repeat(64), [linkedDatabase]), review('b'.repeat(64), [{ ...linkedDatabase, name: 'Sessions' }]),
+      review('c'.repeat(64), []), remove ? json({ ...project, revision: 2 }) : new Response(null, { status: 204 }),
+    ],
+  })
+  if (!remove) {
+    expect((button(action) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: project.name } })
+  }
+  click(action)
+  await screen.findByText(/members can open a shell.*can still reach/)
+  expect(screen.getByText(linkedDatabase.name).closest('[data-ph-block]')).toBeTruthy()
+  expect(document.querySelector('dialog b, [role="dialog"] b')).toBeNull()
+  expect(JSON.stringify(client.getQueryCache().getAll())).not.toContain(linkedDatabase.name)
+  const confirm = remove ? 'Confirm and remove' : 'Confirm and delete'
+  fireEvent.submit(button(confirm).closest('form')!)
+  expect(bodies).toHaveLength(1)
+  click(confirm)
+  await screen.findByText(/The list changed/)
+  expect(screen.getByText('Sessions')).toBeTruthy()
+  expect(screen.queryByText(linkedDatabase.name)).toBeNull()
+  click(confirm)
+  await screen.findByText(/no remaining production databases/)
+  expect(bodies).toHaveLength(3)
+  click(confirm)
+  await waitFor(() => expect(close).toHaveBeenCalledOnce())
+  const path = remove ? writes + '/web' : '/v1/hosting/projects/shop-id'
+  expect(bodies).toEqual([undefined, 'a', 'b', 'c'].map((letter) => ({
+    method: 'DELETE', path, body: { revision: 1, ...(letter && { automation_fingerprint: letter.repeat(64) }) },
+  })))
+})
+
+it('discards the confirmation when the resource changes', async () => {
+  const close = vi.fn()
+  const { bodies } = setup(<EditProject environment={production} action="Remove resource" onClose={close} />, {
+    responses: [review('f'.repeat(64), [linkedDatabase]), json({ ...project, revision: 2 })],
+  })
+  click('Remove resource')
+  await screen.findByText(linkedDatabase.name)
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'old' } })
+  expect(screen.queryByText(linkedDatabase.name)).toBeNull()
+  click('Remove resource')
+  await waitFor(() => expect(close).toHaveBeenCalledOnce())
+  expect(bodies[1]).toEqual({ method: 'DELETE', path: writes + '/old', body: { revision: 1 } })
 })
 
 it.each(['org', 'base', 'user'] as const)('aborts an in-flight batch and ignores a late result after changing %s', async (field) => {

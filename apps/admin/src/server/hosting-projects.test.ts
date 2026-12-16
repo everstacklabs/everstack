@@ -88,6 +88,7 @@ it('uses server ids and revisions, sends the name alone and keeps all writes sco
 
 it.each([
   ['Disconnect Tailscale from this machine first.', 'Disconnect Tailscale'],
+  ["Production apps can't use volumes yet. Unmount the volume first.", 'Unmount the volume first.'],
   ['A volume is also mounted by sandbox "other". Unmount it there first.', '"other". Unmount it there first.'],
   ['a deployment or replica is using this machine', 'Wait for the deployment'],
   ['project or component limit reached', 'Limit reached'],
@@ -106,4 +107,15 @@ it('does not offer confirmation for malformed review data or an error on a diffe
   respond(Response.json({ ...body, automations: [{}] }, { status: 409 }),
     Response.json({ ...body, fingerprint: 'bad' }, { status: 409 }), Response.json(body, { status: 503 }))
   for (let i = 0; i < 3; i++) await expect(placeResource(project, input, signal)).rejects.toMatchObject({ review: undefined })
+})
+
+it('accepts only the right kinds of review for each action', async () => {
+  const review = (kind: string) => Response.json({
+    code: 'automation_confirmation_required', fingerprint: 'a'.repeat(64), automations: [{ id: 'one', name: 'Orders', kind }],
+  }, { status: 409 })
+  respond(review('production_database'), review('cron'), review('linked_app'), review('production_database'))
+  await expect(placeResource(project, input, signal)).rejects.toMatchObject({ review: undefined })
+  await expect(deleteProject(project, signal)).rejects.toMatchObject({ review: undefined })
+  await expect(removeResource(project, 'box', signal)).rejects.toMatchObject({ review: undefined })
+  await expect(renameProject(project, 'Web', signal)).rejects.toMatchObject({ review: undefined })
 })

@@ -1,42 +1,15 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { Check } from 'lucide-react'
-import { replayBlock } from '@/lib/replay-privacy'
 import {
   createProject, placeResource, ProjectError, readProduction,
-  type Environment, type Inventory, type Project, type Resource, type Review,
+  type Environment, type Inventory, type Project, type Resource,
 } from '@/server/hosting-projects'
-import { containsResource, kinds, placement, suggestedApps, validName } from './project-model'
-import { ProjectForm, ProjectName } from './project-forms'
+import { containsResource, isDatabase, kinds, placement, suggestedApps, validName } from './project-model'
+import { ProjectForm, ProjectName, ReviewList } from './project-forms'
 import { useProjectChange, useUnplaced } from './use-projects'
 
 type Batch = { project: Project; taken: Set<string>; added: Resource[]; remaining: Resource[] }
-
-function ReviewList({ review, changed }: { review: Review; changed: boolean }) {
-  const heading = useRef<HTMLHeadingElement>(null)
-  useLayoutEffect(() => { heading.current?.focus() }, [review])
-  return (
-    <section {...replayBlock} className="grid gap-2">
-      <h3 ref={heading} tabIndex={-1} className="font-medium outline-none" role="alert">
-        {changed ? 'The list changed. Review it again.' : 'Review what will keep running'}
-      </h3>
-      <ul className="project-scroll">
-        {review.automations.map((item) => (
-          <li key={item.kind + '/' + item.id} className="grid gap-1 p-2.5">
-            <span className="text-xs text-brand-main-300">
-              {item.kind === 'cron' ? 'Scheduled job' : item.kind === 'webhook' ? 'Incoming webhook' : 'Linked app'}
-              {' · '}{item.sandbox_id || item.id}
-            </span>
-            <bdi className="font-medium">{item.name}</bdi>
-            {item.schedule && <code>{item.schedule}</code>}
-            {item.command && <pre className="whitespace-pre-wrap text-xs leading-5">{item.command}</pre>}
-          </li>
-        ))}
-      </ul>
-      {!review.automations.length && <p>There are no remaining jobs, webhooks or linked apps to review.</p>}
-    </section>
-  )
-}
 
 function Suggestions({ inventory, repository, onChoose, selected, onToggle }: {
   inventory: Inventory; repository: string; onChoose: (value: string) => void
@@ -93,6 +66,8 @@ export function PlaceResources({ environment, kind, canPlace, repository: initia
   const selected = environment ? (choice ? [choice] : []) : data && canPlace
     ? suggestedApps(data, repo).filter((item) => !excluded.includes(item.id)) : []
   const current = batch?.remaining[0]
+  const next = batch ? current : selected[0]
+  const multiple = !batch && selected.length > 1
   const reload = !!batch && ['changed', 'missing', 'unknown'].includes(error?.reason ?? '')
   const close = () => {
     if (batch || error?.reason === 'unknown') change.refresh(batch?.project.slug)
@@ -153,6 +128,7 @@ export function PlaceResources({ environment, kind, canPlace, repository: initia
       description={snapshot ? 'Choose an existing resource for ' + snapshot.project.name + '.'
         : batch ? '/hosting/' + batch.project.slug + '/production' : 'Every project starts with Production.'}
       busy={busy} error={error} onClose={close} onSubmit={submit} submit={failedCreate ? undefined : button}
+      machineId={next && !isDatabase(next) ? next.id : undefined}
       disabled={batch ? customName !== undefined && !validName(customName) : !environment && !validName(name)}>
       {!batch && !environment && <ProjectName name={name} onName={(value) => { setName(value); if (!failedCreate) change.clear() }} />}
       {!batch && (canPlace || environment) && (
@@ -181,10 +157,13 @@ export function PlaceResources({ environment, kind, canPlace, repository: initia
       {current && !error?.review && (error?.reason === 'conflict' || customName !== undefined) && (
         <ProjectName name={customName ?? current.name} onName={setCustomName} label="Name in this project" />
       )}
-      {(batch ? !!current : !!selected.length) && (
-        <p className="text-brand-main-200">{!batch && selected.length > 1
-          ? 'This adds the selected apps to Production. Afterwards, only owners and admins can deploy to them or open a shell on them.'
-          : <>This adds {current?.name ?? selected[0]?.name} to Production. Afterwards, only owners and admins can deploy to it or open a shell on it.</>}</p>
+      {next && (
+        <p className="text-brand-main-200">
+          This adds {multiple ? 'the selected apps' : next.name} to Production. Afterwards, only owners and admins can deploy
+          to {multiple ? 'them' : 'it'} or open a shell on {multiple ? 'them' : 'it'}.
+          {!isDatabase(next) && <> Anyone with prior shell access could have left a way back in, and recreating
+            {multiple ? ' these machines' : ' the machine'} gives you a clean start.</>}
+        </p>
       )}
       {error?.review && <ReviewList review={error.review} changed={confirmed} />}
     </ProjectForm>

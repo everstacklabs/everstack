@@ -36,7 +36,7 @@ const review = z.object({
   code: z.literal('automation_confirmation_required'),
   fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
   automations: z.array(z.object({
-    kind: z.enum(['cron', 'webhook', 'linked_app']), id: z.string(), name: z.string(),
+    kind: z.enum(['cron', 'webhook', 'linked_app', 'production_database']), id: z.string().min(1), name: z.string(),
     sandbox_id: z.string().optional(), command: z.string().optional(), schedule: z.string().optional(),
   })).max(200),
 })
@@ -50,16 +50,19 @@ export type Review = z.infer<typeof review>
 export type Placement = { name: string; slug: string; sandbox_id?: string; service_id?: string }
 
 export class ProjectError extends Error {
-  constructor(message: string, readonly reason?: 'changed' | 'missing' | 'denied' | 'conflict' | 'unknown',
+  constructor(message: string, readonly reason?: 'changed' | 'missing' | 'denied' | 'conflict' | 'volume' | 'unknown',
     readonly review?: Review) {
     super(message)
   }
 }
 
-function problem(status: number, body: unknown) {
+function problem(status: number, body: unknown, action?: 'place' | 'remove') {
   if (status === 409) {
     const confirmed = review.safeParse(body)
-    if (confirmed.success) return new ProjectError('Review the connections to production.', undefined, confirmed.data)
+    if (confirmed.success && action && confirmed.data.automations.every((item) =>
+      (item.kind === 'production_database') === (action === 'remove'))) {
+      return new ProjectError('Review the connections to production.', undefined, confirmed.data)
+    }
     const message = z.object({ error: z.string() }).safeParse(body).data?.error
     switch (message) {
       case 'project changed, reload before editing':
@@ -70,6 +73,8 @@ function problem(status: number, body: unknown) {
         return new ProjectError('Limit reached. Remove an unused project or resource before adding another.')
       case 'a deployment or replica is using this machine':
         return new ProjectError('This machine is busy. Wait for the deployment to finish or remove it from the replica pool.')
+      case "Production apps can't use volumes yet. Unmount the volume first.":
+        return new ProjectError(message, 'volume')
       case 'Disconnect Tailscale from this machine first.':
       case 'Reduce the number or size of scheduled jobs, webhooks or linked apps before placing this resource in production.':
         return new ProjectError(message)
@@ -100,7 +105,10 @@ async function request(path: string, signal: AbortSignal, method = 'GET', body?:
   })
   const data: unknown = response.status === 204 ? null : await response.json().catch(() => null)
   signal.throwIfAborted()
-  if (!response.ok) throw problem(response.status, data)
+  if (!response.ok) {
+    const action = method === 'DELETE' ? 'remove' : path.endsWith('/placements') ? 'place' : undefined
+    throw problem(response.status, data, action)
+  }
   return data
 }
 
@@ -154,8 +162,8 @@ export async function renameProject(p: Project, name: string, signal: AbortSigna
   return parse(project, await request('projects/' + p.id, signal, 'PATCH', { name, revision: p.revision }))
 }
 
-export async function deleteProject(p: Project, signal: AbortSignal) {
-  await request('projects/' + p.id, signal, 'DELETE', { revision: p.revision })
+export async function deleteProject(p: Project, signal: AbortSignal, fingerprint?: string) {
+  await request('projects/' + p.id, signal, 'DELETE', { revision: p.revision, automation_fingerprint: fingerprint })
 }
 
 function placements(p: Project) {
@@ -167,6 +175,7 @@ export async function placeResource(p: Project, input: Placement, signal: AbortS
   return parse(z.object({ component_id: id, revision, kind }), await request(placements(p), signal, 'POST', body))
 }
 
-export async function removeResource(p: Project, componentId: string, signal: AbortSignal) {
-  return parse(project, await request(placements(p) + '/' + componentId, signal, 'DELETE', { revision: p.revision }))
+export async function removeResource(p: Project, componentId: string, signal: AbortSignal, fingerprint?: string) {
+  const body = { revision: p.revision, automation_fingerprint: fingerprint }
+  return parse(project, await request(placements(p) + '/' + componentId, signal, 'DELETE', body))
 }

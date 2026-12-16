@@ -79,6 +79,14 @@ describe('SandboxSettingsPage', () => {
         expect(screen.getByRole('combobox', { name: 'Delete when unused' }).textContent).toContain('Never')
     })
 
+    it('provides a storage destination for a blocked production placement', () => {
+        render(<SandboxSettingsPage />)
+        const storage = screen.getByRole('region', { name: 'Storage and recovery' })
+        expect(storage.id).toBe('storage')
+        expect(storage.textContent).toContain('You can’t detach a volume in the console.')
+        expect(screen.getByRole('link', { name: 'Instance volumes' })).toBeTruthy()
+    })
+
     it('keeps a non-preset interval as Custom instead of changing it', () => {
         state.instance = { ...running, autoStopInterval: 45 }
         render(<SandboxSettingsPage />)
