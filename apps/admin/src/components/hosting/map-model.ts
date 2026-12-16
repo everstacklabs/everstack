@@ -50,7 +50,8 @@ function appState(sandbox: SandboxInstance, app: AppSnapshot, worker: boolean) {
   if (app?.state === 'unhealthy' || (app?.published && app.healthy === false)) return 'Unhealthy'
   if (app?.building) return 'Building'
   if (app?.state === 'failed') return 'Failed'
-  if (worker && !app?.published) return phaseIsRunning(phase) ? 'Running' : 'Unknown'
+  // Only a legacy label-only worker takes its status from the machine.
+  if (worker && !app) return phaseIsRunning(phase) ? 'Running' : 'Unknown'
   if (!app?.published) return 'Unpublished'
   if (app.healthy === true && (!app.state || app.state === 'live')) return 'Live'
   return 'Published'
