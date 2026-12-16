@@ -151,3 +151,34 @@ func TestEvaluationReadAccess(t *testing.T) {
 		}
 	}
 }
+
+func TestSandboxProcedureForLogin(t *testing.T) {
+	for _, tc := range []struct{ method, path, want string }{
+		{"POST", "/v1/sandbox", "CreateSandbox"},
+		{"GET", "/v1/sandbox/instances", "ListSandboxInstances"},
+		{"GET", "/v1/sandbox/sbx_1/events", "ListSandboxEvents"},
+		{"GET", "/v1/sandbox/egress/events", ""},
+		{"GET", "/v1/sandbox/traffic", ""},
+		{"POST", "/v1/sandbox/instances/sbx_1/computer/unknown", ""},
+		{"GET", "/v1/sandbox/instances/events", ""},
+		{"GET", "/v1/settings/ssh-keys", "ListSSHKeys"},
+		{"GET", "/v1/settings/otlp", ""},
+		{"GET", "/v1/sandbox-recovery/checkpoints", "ListSandboxCheckpoints"},
+		{"GET", "/v1/volumes", "ListSandboxVolumes"},
+		{"GET", "/v1/workflows", ""},
+		{"POST", "/v1/chat/completions", ""},
+	} {
+		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
+			proc, ok := SandboxProcedure(tc.method, tc.path)
+			if tc.want == "" {
+				if ok {
+					t.Errorf("unexpected login route %s", proc)
+				}
+				return
+			}
+			if !ok || proc != "/everstack.agents.v1.AgentsService/"+tc.want {
+				t.Errorf("got %q, %v, want %s", proc, ok, tc.want)
+			}
+		})
+	}
+}
