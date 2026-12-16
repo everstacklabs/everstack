@@ -116,10 +116,6 @@ func (p *pipe) wait(id int) ([]byte, error) {
 }
 
 func (p *pipe) respond(raw json.RawMessage) (proto.Request, error) {
-	p.paused++
-	if p.paused > maxRequests {
-		return nil, errLimit
-	}
 	// Deliberately ignore request headers, bodies and initiator metadata.
 	var e struct {
 		RequestID    proto.FetchRequestID
@@ -131,7 +127,11 @@ func (p *pipe) respond(raw json.RawMessage) (proto.Request, error) {
 		return nil, errBlocked
 	}
 	deny := proto.FetchFailRequest{RequestID: e.RequestID, ErrorReason: proto.NetworkErrorReasonBlockedByClient}
-	if e.FrameID != p.mainFrame || e.Request.Method != "GET" {
+	// Exhaustion stops traffic, not the screenshot of the document we
+	// already rendered. Keep answering paused requests until capture.
+	p.paused++
+	if p.paused > maxRequests || p.reader.requests >= maxRequests || p.reader.remaining.Load() <= 0 ||
+		e.FrameID != p.mainFrame || e.Request.Method != "GET" {
 		return deny, nil
 	}
 	switch e.ResourceType {

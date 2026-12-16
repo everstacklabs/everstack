@@ -139,6 +139,26 @@ func TestBoundedGuestResponse(t *testing.T) {
 	require.ErrorIs(t, err, errLimit)
 }
 
+func TestResourceLimitsDenyFurtherRequestsWithoutLosingDocument(t *testing.T) {
+	r := testReader(t, func(http.ResponseWriter, *http.Request) { t.Error("over-budget resource reached the guest") })
+	p := &pipe{ctx: t.Context(), reader: r, mainFrame: "frame", document: true}
+	resource := json.RawMessage(`{"requestId":"tile","frameId":"frame","resourceType":"Image","request":{"method":"GET","url":"` + testOrigin + `/tile"}}`)
+	deny := func() {
+		reply, err := p.respond(resource)
+		require.NoError(t, err)
+		require.IsType(t, proto.FetchFailRequest{}, reply)
+		require.True(t, p.document)
+	}
+	p.paused = maxRequests
+	deny()
+	p.paused = 0
+	r.requests = maxRequests
+	deny()
+	r.requests = 0
+	r.remaining.Store(0)
+	deny()
+}
+
 func TestPipeFailsClosed(t *testing.T) {
 	for _, b := range []string{"not JSON\x00", `{"id":1,"error":{"message":"sensitive"}}` + "\x00", `{"id":1}`, strings.Repeat("x", 7<<20) + "\x00"} {
 		rw := bytes.NewBufferString(b)
