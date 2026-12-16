@@ -9,7 +9,7 @@ import { useState, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import { Iconify } from '@everstack/ui/icons'
 import {
-  ArrowLeft, Bell, Bot, Box, Bug, ChevronDown, CircleDashed, Clock, Gauge, KeyRound, Lock, Plug, Plus,
+  ArrowLeft, Bell, Bot, Box, Bug, ChevronDown, ChevronRight, CircleDashed, Clock, Gauge, KeyRound, Lock, Plug, Plus, Search,
   Send, Sparkles, TriangleAlert, type LucideIcon,
 } from 'lucide-react'
 import { Button } from '@everstack/ui/components'
@@ -32,7 +32,8 @@ import {
   type StackItem,
   type Tone,
 } from './signals'
-import { useHostingAccess } from '@/components/hosting/use-hosting-access'
+import { HostingPicker } from './hosting-picker'
+import { useHostingInfo } from './hosting-scope'
 import { hostingGroups } from './hosting-navigation'
 import type { ConsoleNav } from './use-console-nav'
 
@@ -699,15 +700,17 @@ export function ExpandedSidebar({
   return (
     <nav
       aria-label="Main"
-      className="flex h-full min-h-0 w-[var(--es-sidebar-drag-w,var(--es-sidebar-w,15rem))] flex-col px-2.5 pb-2.5 pt-0.5 max-md:w-full"
+      className={cn('flex h-full min-h-0 w-[var(--es-sidebar-drag-w,var(--es-sidebar-w,15rem))] flex-col px-2.5 pb-2.5 pt-0.5 max-md:w-full',
+        hosting && 'hosting-navigation scrollbar-hide')}
     >
-      {hosting && (
-        <RowLink to="/" onNavigate={onNavigate} className="mb-1 text-[13px]">
-          <ArrowLeft aria-hidden className="size-3.5" />
-          All products
-        </RowLink>
-      )}
-      <AskBox onAsk={onAsk} />
+      {hosting ? (
+        <>
+          <RowLink to="/" onNavigate={onNavigate} className="hosting-row hosting-back">
+            <ArrowLeft aria-hidden size={15} />All products
+          </RowLink>
+          <HostingFinder onAsk={onAsk} />
+        </>
+      ) : <AskBox onAsk={onAsk} />}
       {hosting
         ? <HostingLinks nav={nav} onNavigate={onNavigate} />
         : <MainLinks nav={nav} touch={touch} onNavigate={onNavigate} />}
@@ -763,34 +766,60 @@ function MainLinks({ nav, touch, onNavigate }: {
   )
 }
 
+function HostingFinder({ onAsk }: { onAsk: () => void }) {
+  const info = useHostingInfo()
+  return (
+    <button type="button" className="hosting-find" onClick={onAsk} aria-keyshortcuts="/ Meta+K Control+K">
+      <Search size={15} aria-hidden />
+      <span className="min-w-0 flex-1 truncate" {...replayMask}>Find in {info?.name || 'Hosting'}</span>
+      <kbd aria-hidden>/</kbd>
+    </button>
+  )
+}
+
 function HostingLinks({ nav, rail = false, onNavigate }: {
   nav: ConsoleNav
   rail?: boolean
   onNavigate?: () => void
 }) {
-  const { showDatabases, showSites } = useHostingAccess()
-  const groups = hostingGroups(nav.products, showDatabases, showSites)
+  const info = useHostingInfo()
+  const groups = hostingGroups([...nav.products, nav.settings], info)
+  const [closed, setClosed] = useState<Record<string, boolean>>({})
   return (
-    <div className={cn('min-h-0 flex-1 overflow-y-auto pb-3 scrollbar-hide', rail ? 'px-1' : '-mx-2.5 px-2.5')}>
+    <div className={rail ? 'min-h-0 flex-1 overflow-y-auto px-1 scrollbar-hide' : 'hosting-groups'}>
       {groups.map(({ name, links }) => (
-        <div key={name} className="flex flex-col gap-px">
+        <div key={name} className={rail ? 'flex flex-col gap-px' : 'hosting-group'}>
           {name && (rail
             ? <hr className="my-1 w-6 self-center border-[var(--es-edge)]" />
-            : <Label>{name}</Label>)}
-          {links.map(({ Icon, label, href, search }) => {
+            : <button type="button" className="hosting-group-name" aria-expanded={!closed[name]}
+                onClick={() => setClosed({ ...closed, [name]: !closed[name] })}>
+                {name}{closed[name] && <ChevronRight size={13} aria-hidden />}
+              </button>)}
+          {links.map(({ Icon, label, href, search, picker, count }) => {
             const on = href === '/hosting'
+            const content = (
+              <>
+                <Icon aria-hidden size={16} />
+                <span className={rail ? 'sr-only' : 'min-w-0 flex-1 truncate'}>{label}</span>
+                {!rail && !!count && <span className="hosting-count">{count}</span>}
+              </>
+            )
+            const className = rail ? cn(RAIL_BTN, on && ROW_ON) : 'hosting-row'
+            if (picker && info) return (
+              <HostingPicker key={label} picker={picker} choices={info[picker]} className={className}>
+                {content}
+              </HostingPicker>
+            )
             if (rail) return (
               <HoverPanel key={label} panel={label} sideOffset={8}>
-                <Link to={href as never} search={search as never} aria-current={on ? 'page' : undefined} className={cn(RAIL_BTN, on && ROW_ON)}>
-                  <span className="sr-only">{label}</span>
-                  <Icon aria-hidden className="size-4.5" />
+                <Link to={href as never} search={search as never} aria-current={on ? 'page' : undefined} className={className}>
+                  {content}
                 </Link>
               </HoverPanel>
             )
             return (
-              <RowLink key={label} to={href} search={search} on={on} onNavigate={onNavigate} className="md:h-7">
-                <Icon aria-hidden className="size-4 shrink-0" />
-                {label}
+              <RowLink key={label} to={href} search={search} on={on} onNavigate={onNavigate} className={className}>
+                {content}
               </RowLink>
             )
           })}
@@ -971,8 +1000,8 @@ export function RailSidebar({
           aria-keyshortcuts="Meta+K"
           className={cn(RAIL_BTN, 'es-control')}
         >
-          <span className="sr-only">Ask or go to</span>
-          <Sparkles aria-hidden className="size-4.5" />
+          <span className="sr-only">{hosting ? 'Find in Hosting' : 'Ask or go to'}</span>
+          {hosting ? <Search aria-hidden size={16} /> : <Sparkles aria-hidden className="size-4.5" />}
         </button>
       </HoverPanel>
       {hosting ? <HostingLinks nav={nav} rail /> : <MainRailLinks nav={nav} />}

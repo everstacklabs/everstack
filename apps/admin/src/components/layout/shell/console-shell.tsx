@@ -29,7 +29,7 @@ import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
 import { QueueStatus } from '@/server/annotations'
 import { useLicenseStatus } from '@/hooks/license/use-license-status'
 import { useTrialStatus } from '@/hooks/license/use-trial-status'
-import { useSidebarStore } from '@/stores/sidebar-store'
+import { SIDEBAR_WIDTH, useSidebarStore } from '@/stores/sidebar-store'
 import { useAgent, useAgents } from '@/hooks/deployments/use-agents'
 import { useActiveDeploymentAgentIds } from '@/hooks/deployments/use-agent-deployments'
 import { AgentLifecycleMode } from '@/server/agents'
@@ -42,6 +42,8 @@ import {
 import { UserMenu } from '../sidebar/user-menu'
 import { HelpMenu } from '../sidebar/help-menu'
 import { ExpandedSidebar, RailSidebar } from './sidebar'
+import { HostingScope, useHostingInfo } from './hosting-scope'
+import './hosting-frame.css'
 import { AskPalette } from './ask-palette'
 import { SidebarResizer } from './sidebar-resizer'
 import { useConsoleNav, type ConsoleNav } from './use-console-nav'
@@ -115,7 +117,7 @@ function OrgMenu({ nav }: { nav: ConsoleNav }) {
       <DropdownMenuTrigger asChild>
         <button type="button" className={BAR_TRIGGER} {...replayMask}>
           <span className="max-w-48 truncate">{name}</span>
-          <ChevronsUpDown aria-hidden className="size-3.5 shrink-0 text-brand-main-400" />
+          {nav.current?.id !== 'hosting' && <ChevronsUpDown aria-hidden className="size-3.5 shrink-0 text-brand-main-400" />}
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" sideOffset={6} className="w-64 p-1.5">
@@ -295,6 +297,18 @@ function WhereYouAre({ nav }: { nav: ConsoleNav }) {
   )
 }
 
+function HostingCrumbs() {
+  const info = useHostingInfo()
+  return (
+    <div className="hosting-crumbs">
+      <Slash className="max-[860px]:hidden" />
+      <span className="px-[5px] text-brand-main-300 max-[860px]:hidden">Hosting</span>
+      <Slash />
+      <span className="truncate px-[5px] font-medium text-brand-main-50" {...replayMask}>{info?.name}</span>
+    </div>
+  )
+}
+
 function TopBar({
   nav,
   collapsed,
@@ -305,7 +319,8 @@ function TopBar({
   switcherRef: (node: HTMLElement | null) => void
 }) {
   const { isDesktop } = useMediaQuery()
-  const isMobile = !isDesktop
+  const hosting = nav.current?.id === 'hosting'
+  const isMobile = !isDesktop && !hosting
   // Cloud's bar: logo / organization / page, with the logo centred on the
   // sidebar's icons (the rail's when collapsed). ⌘\ collapses the sidebar.
   return (
@@ -313,6 +328,7 @@ function TopBar({
       className={cn(
         'flex h-(--es-shell-topbar-height) shrink-0 items-center pr-2.5 md:pr-2',
         !isMobile && collapsed ? 'pl-3' : 'pl-2.5',
+        hosting && 'hosting-top',
       )}
     >
       <div className={cn("flex min-w-0 items-center gap-2", nav.sandboxId && "max-md:shrink-0")}>
@@ -330,9 +346,9 @@ function TopBar({
         <Link
           to="/"
           aria-label="Home"
-          className="mr-1 grid size-8 shrink-0 place-items-center"
+          className={hosting ? 'hosting-home' : 'mr-1 grid size-8 shrink-0 place-items-center'}
         >
-          <EverstackLogo size="sm" />
+          <EverstackLogo size="sm" className={hosting ? 'h-[23px]! w-[22px]!' : undefined} />
         </Link>
         <Slash />
         <span className={cn("flex min-w-0", nav.sandboxId && "max-md:hidden")}>
@@ -343,9 +359,9 @@ function TopBar({
         <div className="flex min-w-0 flex-1 items-center gap-2 md:ml-2">
           <Slash className="max-md:hidden" /><div ref={switcherRef} className="flex min-w-0 max-w-full" />
         </div>
-      ) : <WhereYouAre nav={nav} />}
+      ) : hosting ? <HostingCrumbs /> : <WhereYouAre nav={nav} />}
       <div className="ml-auto flex shrink-0 items-center gap-1.5">
-        <HelpMenu />
+        {!hosting && <HelpMenu />}
         <UserMenu />
       </div>
     </header>
@@ -530,18 +546,21 @@ function AgentTabs({
 export function ConsoleShell({ children }: PropsWithChildren) {
   const nav = useConsoleNav()
   const [frame, setFrame] = useState<HTMLDivElement | null>(null)
-  const { isDesktop } = useMediaQuery()
-  const isMobile = !isDesktop
+  const { isDesktop, width } = useMediaQuery()
+  const hosting = nav.current?.id === 'hosting'
+  const horizontal = hosting && width !== undefined && width <= 860
+  const isMobile = !isDesktop && !hosting
   const saved = useSidebarStore((s) => s.collapsed)
   const setSavedCollapsed = useSidebarStore((s) => s.setCollapsed)
-  const sidebarWidth = useSidebarStore((s) => s.width)
+  const savedWidth = useSidebarStore((s) => s.width)
+  const sidebarWidth = hosting && savedWidth === SIDEBAR_WIDTH.default ? 232 : savedWidth
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [askOpen, setAskOpen] = useState(false)
   // Studio canvases collapse on their own. Expanding one there lasts until
   // you leave the page, and never changes the saved choice.
   const [studioExpanded, setStudioExpanded] = useState(false)
   useEffect(() => setStudioExpanded(false), [nav.pathname])
-  const collapsed = nav.studioEditor ? !studioExpanded : saved
+  const collapsed = !horizontal && (nav.studioEditor ? !studioExpanded : saved)
   const setCollapsed = (next: boolean) =>
     nav.studioEditor ? setStudioExpanded(!next) : setSavedCollapsed(next)
   const toggleCollapse = () => setCollapsed(!collapsed)
@@ -551,6 +570,12 @@ export function ConsoleShell({ children }: PropsWithChildren) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof Element && e.target.closest('.xterm')) return
+      if (hosting && e.key === '/' && !e.defaultPrevented && !e.metaKey && !e.ctrlKey && !e.altKey &&
+        !(e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable], [role="dialog"], [role="menu"]'))) {
+        e.preventDefault()
+        setAskOpen(true)
+        return
+      }
       if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return
       if (e.key === 'k' || e.key === 'K') {
         e.preventDefault()
@@ -558,7 +583,7 @@ export function ConsoleShell({ children }: PropsWithChildren) {
       } else if (e.key === '\\') {
         e.preventDefault()
         if (isMobile) setDrawerOpen((open) => !open)
-        else toggleCollapse()
+        else if (!horizontal) toggleCollapse()
       }
     }
     window.addEventListener('keydown', onKey)
@@ -569,7 +594,7 @@ export function ConsoleShell({ children }: PropsWithChildren) {
   const showTabs =
     !!nav.current && nav.current.id !== 'hosting' && !nav.sandboxId && !nav.agentId && !nav.studioEditor && !nav.isHome
   // On an agent the actions sit at the right of its tabs instead.
-  const showActions = !nav.sandboxId && !nav.studioEditor && !nav.isHome && !nav.agentId
+  const showActions = !hosting && !nav.sandboxId && !nav.studioEditor && !nav.isHome && !nav.agentId
   // The tab says which page this is; the actions row keeps its title only
   // on pages below a tab (a run, an issue) and on pages without tabs.
   const hideTitle =
@@ -577,7 +602,7 @@ export function ConsoleShell({ children }: PropsWithChildren) {
   const toolbar = usePageToolbarSlot(showActions)
   const tabsTrailing = usePageTabsTrailingSlot(showTabs || !!nav.sandboxId || !!nav.agentId)
 
-  return (
+  const shell = (
     <div ref={setFrame} className="relative flex h-dvh flex-col overflow-hidden bg-brand-main-950 light:bg-brand-main-900">
       <ui.Sheet open={drawerOpen && isMobile} onOpenChange={setDrawerOpen}>
         <TopBar nav={nav} switcherRef={setSwitcherTarget} collapsed={collapsed} />
@@ -615,7 +640,7 @@ export function ConsoleShell({ children }: PropsWithChildren) {
           </ui.SheetContent>
         )}
       </ui.Sheet>
-      <div className="flex min-h-0 flex-1">
+      <div className={cn('flex min-h-0 flex-1', hosting && 'hosting-frame')}>
         {!isMobile && (
           <aside
             className="relative flex shrink-0"
@@ -626,7 +651,7 @@ export function ConsoleShell({ children }: PropsWithChildren) {
             ) : (
               <ExpandedSidebar nav={nav} onAsk={() => setAskOpen(true)} />
             )}
-            <SidebarResizer collapsed={collapsed} onCollapsedChange={setCollapsed} />
+            {!horizontal && <SidebarResizer collapsed={collapsed} displayedWidth={sidebarWidth} onCollapsedChange={setCollapsed} />}
           </aside>
         )}
         <div className="flex min-w-0 flex-1 flex-col lg:pb-2 lg:pr-2">
@@ -667,4 +692,5 @@ export function ConsoleShell({ children }: PropsWithChildren) {
       />
     </div>
   )
+  return hosting ? <HostingScope>{shell}</HostingScope> : shell
 }
