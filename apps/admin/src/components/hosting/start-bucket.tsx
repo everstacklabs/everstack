@@ -3,11 +3,13 @@ import { useNavigate } from '@tanstack/react-router'
 import { FolderOpen, Lock } from 'lucide-react'
 import { useHostingKey } from '@/components/layout/shell/hosting-scope'
 import { BucketError, createBucket, type BucketCreate } from '@/server/hosting-buckets'
+import { productAccess } from '@/server/hosting-policy'
 import { createProject, ProjectError, readProduction, type Environment, type Project } from '@/server/hosting-projects'
 import { BucketEstimate, useHostingPrices } from './hosting-prices'
 import { ProjectName } from './project-forms'
 import { componentSlug, validName } from './project-model'
 import { useBucketChange } from './use-bucket-change'
+import type { StartContext } from './start-registry'
 
 type Destination = { project: Project; taken: Set<string> }
 const destination = (environment: Environment): Destination => ({
@@ -19,8 +21,8 @@ export function BucketChoicePrice() {
   return <BucketEstimate book={book} rateOnly />
 }
 
-export function StartBucket({ environment, onBusy, onClose }: {
-  environment?: Environment; onBusy: (value: boolean) => void; onClose: () => void
+export function StartBucket({ environment, onBusy, onClose, context }: {
+  environment?: Environment; onBusy: (value: boolean) => void; onClose: () => void; context: StartContext
 }) {
   const navigate = useNavigate()
   const key = useHostingKey()
@@ -53,7 +55,7 @@ export function StartBucket({ environment, onBusy, onClose }: {
     }
     if (review && project) {
       void run(async (signal) => {
-        const latest = await readProduction(project.slug, signal, true)
+        const latest = await readProduction(project.slug, signal, productAccess(context.caps))
         if (signal.aborted) return
         if (latest.truncated || latest.project.id !== project.id || latest.id !== project.production_id) {
           throw new ProjectError('Couldn’t verify this project. Check the project list.', 'missing')

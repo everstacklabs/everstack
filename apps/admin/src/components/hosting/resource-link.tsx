@@ -1,10 +1,10 @@
 import { Link } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
 import { useHostingInfo } from '@/components/layout/shell/hosting-scope'
-import { bucketTarget } from './hosting-search'
+import { bucketTarget, siteTarget } from './hosting-search'
 
 type Resource = { kind: 'app' | 'sandbox' | 'site' | 'agent' | 'bucket'; id: string }
-  | { kind: 'project-bucket'; id: string; project: string }
+  | { kind: 'project-bucket' | 'project-site'; id: string; project: string }
   | { kind: 'database'; id: string; hash?: 'connect' }
   | { kind: 'connect'; id: string; database: string }
 
@@ -36,6 +36,8 @@ export function ResourceLink({ resource, className, children, column }: {
       return <Link to="/storage/overview" hash={`bucket-${id}`} {...props} />
     case 'project-bucket':
       return <Link {...bucketTarget(resource.project, id)} {...props} data-service={'bucket/' + id} />
+    case 'project-site':
+      return <Link {...siteTarget(resource.project, id)} {...props} data-service={'site/' + id} />
     case 'site':
       return <Link to="/sites/$slug" params={{ slug: id }} {...props} />
   }

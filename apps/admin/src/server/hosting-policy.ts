@@ -17,6 +17,20 @@ export function bucketAccess(caps?: ProjectCapabilities) {
   return { read, write, deleteFiles, remove, mode }
 }
 
+// Expanded maps and directory pages can contain several independently gated
+// products. Losing either grant must also retire the combined query.
+export function productAccess(caps?: ProjectCapabilities) {
+  const bucket = bucketAccess(caps)
+  const sites = caps?.enabled === true && caps.redesign && caps.feature?.('product_placements') === true &&
+    caps.feature('sites') === true
+  const canPlaceSites = sites && caps.write && caps.production && caps.place && caps.feature?.('can_place_sites') === true
+  const mode = sites ? ['sites', caps.production, canPlaceSites, caps.remove, bucket.mode].join('/') : bucket.mode
+  const duplicates = sites && caps.feature?.('duplicate_review') === true
+  return { buckets: bucket.read, sites, canPlaceSites, mode, duplicates }
+}
+
+export type ProductAccess = ReturnType<typeof productAccess>
+
 // The first projects API only creates Production. A member can still edit
 // unplaced resources. Match both kind and id (service and machine ids can
 // overlap), and never treat a failed or incomplete read as permission.

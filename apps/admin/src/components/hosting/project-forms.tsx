@@ -137,14 +137,14 @@ export function EditProject({ environment, action, trigger, onClose, only }: For
   // a background refetch has since updated the page.
   const [snapshot] = useState(environment)
   const { project } = snapshot
-  const components = snapshot.components.filter((item) => item.kind !== 'bucket')
+  const components = snapshot.components.filter((item) => item.kind !== 'bucket' && item.kind !== 'site')
   const rename = action === 'Rename project'
   const remove = action === 'Remove resource'
   const [text, setText] = useState(rename ? project.name : '')
   const [component, setComponent] = useState(only ?? components[0]?.id)
   const selected = components.find((item) => item.id === component)
   const [confirmed, setConfirmed] = useState(false)
-  const blocked = action === 'Delete project' && environment.components.some((item) => item.kind === 'bucket')
+  const blocked = action === 'Delete project' && environment.components.some((item) => item.kind === 'bucket' || item.kind === 'site')
   const change = useProjectChange()
   const review = change.error?.review
   const reload = change.error && ['changed', 'missing', 'unknown', 'denied'].includes(change.error.reason ?? '')
@@ -179,7 +179,9 @@ export function EditProject({ environment, action, trigger, onClose, only }: For
       error={change.error} busy={change.busy} trigger={trigger} onClose={onClose} onSubmit={save} danger={!rename && !reload}
       submit={reload ? 'Reload project' : review ? remove ? 'Confirm and remove' : 'Confirm and delete' : action}
       disabled={blocked || (!reload && invalid)}>
-      {blocked && <p role="alert">Delete file storage in its Settings before deleting this project.</p>}
+      {blocked && <p role="alert">{environment.components.some((item) => item.kind === 'bucket')
+        ? 'Delete file storage in its Settings before deleting this project.'
+        : 'Remove each website in its Settings before deleting this project.'}</p>}
       {remove && only ? <p>Remove <strong>{selected?.name}</strong> from {project.name}?</p> : remove ? (
         <label className="grid gap-1.5">
           Resource in {project.name}

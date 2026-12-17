@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronUp } from 'lucide-react'
 import { phaseLabel } from '@/components/deployments/sandbox/sandbox-model'
 import type { Resource } from '@/server/hosting-projects'
+import type { ProductAccess } from '@/server/hosting-policy'
+import { UnplacedSites } from './site-choices'
 import { Retry } from './detail-parts'
 import { isDatabase, kinds, type MachineMarks } from './project-model'
 import { ResourceLink } from './resource-link'
@@ -51,10 +53,10 @@ function LooseRow({ copies, start, move, marks }: {
   )
 }
 
-export function Unplaced({ start, move, marks, scrollTo }: {
-  start?: Start; move: boolean; marks?: MachineMarks; scrollTo: boolean
+export function Unplaced({ start, move, marks, scrollTo, products }: {
+  start?: Start; move: boolean; marks?: MachineMarks; scrollTo: boolean; products: ProductAccess
 }) {
-  const query = useUnplaced()
+  const query = useUnplaced(true, undefined, products)
   const [show, setShow] = useState(false)
   const section = useRef<HTMLElement>(null)
   useEffect(() => {
@@ -66,6 +68,8 @@ export function Unplaced({ start, move, marks, scrollTo }: {
   const hidden = resources.filter(archived)
   const groups = resourceGroups(active)
   const duplicates = active.length - groups.length
+  const sites = query.data?.sites ?? []
+  const total = active.length + sites.length
   const group = (title: string, rows: Resource[][]) => rows.length > 0 && (
     <div className="mt-3.5">
       <h3 className="start-meta mb-1">{title}, {rows.length}</h3>
@@ -79,11 +83,12 @@ export function Unplaced({ start, move, marks, scrollTo }: {
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
         <h2 className="text-sm font-medium text-brand-main-50">Not in a project</h2>
         <span className="start-meta">{query.isPending ? 'Loading resources…' :
-          active.length + (active.length === 1 ? ' resource' : ' resources') +
+          total + (total === 1 ? ' resource' : ' resources') +
           (duplicates ? ', ' + duplicates + (duplicates === 1 ? ' duplicate' : ' duplicates') : '')}</span>
       </div>
       {group('Apps', groups.filter(([item]) => item.kind === 'app'))}
       {group('Workers', groups.filter(([item]) => item.kind === 'worker'))}
+      <UnplacedSites sites={sites} move={move} start={products.canPlaceSites ? start : undefined} />
       {group('Databases', groups.filter(([item]) => isDatabase(item)))}
       {group('Sandboxes', groups.filter(([item]) => item.kind === 'sandbox'))}
       {show && group('Archived', hidden.map((item) => [item]))}

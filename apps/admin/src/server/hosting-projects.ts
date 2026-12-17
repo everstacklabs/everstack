@@ -1,7 +1,8 @@
 import { z } from 'zod'
 import { getApiBaseUrl } from '@/lib/api-url'
 import { databaseStates } from './app-services'
-import { hostingRequest } from './hosting-policy'
+import { hostingRequest, type ProductAccess } from './hosting-policy'
+import { siteComponent, unplacedSite, type SiteComponent, type UnplacedSite } from './hosting-products'
 
 const id = z.string().regex(/^[a-z0-9_][a-z0-9_.:-]{0,255}$/i)
 const slug = z.string().regex(/^[a-z][a-z0-9-]{0,46}[a-z0-9]$/)
@@ -50,22 +51,29 @@ const environment = z.object({
   activity: z.array(z.object({
     id, occurred_at: z.string(), actor_name: z.string(), action: z.string(), component_name: z.string(), component_id: id.optional(),
     sandbox_id: id.optional(), release_id: id.optional(), branch: z.string().optional(), sha: z.string().optional(),
-    reason: z.string().optional(), attempt: z.number().int().optional(),
+    reason: z.string().optional(), attempt: z.number().int().optional(), resource_kind: z.string().optional(),
   })).max(5).optional().catch(undefined),
   links: z.array(z.object({
     component_id: id, service_id: id, state: z.enum(['saved', 'serving', 'both']),
     outside_environment: z.boolean().optional(),
   })),
 })
-// Old gateways and loose-resource reads keep their closed set of kinds.
-const withBuckets = environment.extend({
-  components: z.array(z.union([component, bucketComponent])).max(200),
+// Older callers opting into buckets alone cannot read native products.
+type ProductRead = Pick<ProductAccess, 'buckets' | 'sites'>
+function readGrants(access: ProductRead | boolean) {
+  return typeof access === 'boolean' ? { buckets: access, sites: false } : access
+}
+const withProducts = environment.extend({
+  components: z.array(z.union([component, bucketComponent, siteComponent])).max(200),
   bucket_links: z.array(z.never()).max(0),
 }).refine(({ components, project }) => {
   const buckets = components.filter((item) => item.kind === 'bucket')
+  const sites = components.filter((item) => item.kind === 'site')
+  const live = sites.flatMap((item) => item.placement === 'placed' ? [item.product_id] : [])
   return new Set(components.map((item) => item.id)).size === components.length &&
     new Set(buckets.map((item) => item.bucket_id)).size === buckets.length &&
-    (!buckets.length || (bucketId.safeParse(project.id).success && bucketId.safeParse(project.production_id).success))
+    new Set(live).size === live.length && new Set(sites.map((item) => item.placement_id)).size === sites.length &&
+    (!(buckets.length || sites.length) || (bucketId.safeParse(project.id).success && bucketId.safeParse(project.production_id).success))
 })
 const inventory = z.object({
   resources: z.array(z.object({ id, name: z.string(), kind, status: z.string() })),
@@ -83,7 +91,7 @@ const review = z.object({
 
 export type Project = z.infer<typeof project>
 export type BucketComponent = z.infer<typeof bucketComponent>
-export type Component = z.infer<typeof component> | BucketComponent
+export type Component = z.infer<typeof component> | BucketComponent | SiteComponent
 export type Environment = Omit<z.infer<typeof environment>, 'components'> & { components: Component[] }
 export type Inventory = z.infer<typeof inventory>
 export type Resource = Inventory['resources'][number]
@@ -182,15 +190,19 @@ const destination = z.object({
 
 // Search locally. Neither palette input nor pasted source links belong in
 // request URLs, logs or query cache keys.
-export async function listProjectServices(signal: AbortSignal, buckets = false) {
-  const bucket = destination.extend({ project_id: bucketId, kind: z.literal('bucket'), target_id: bucketId, component_id: bucketId })
-  const row = buckets ? z.union([destination, bucket]) : destination
+export async function listProjectServices(signal: AbortSignal, access: ProductRead | boolean = false) {
+  const { buckets, sites } = readGrants(access)
+  const product = destination.extend({
+    project_id: bucketId, kind: z.enum(['bucket', 'site']), target_id: bucketId, component_id: bucketId,
+  }).refine((item) => item.kind === 'bucket' ? buckets : sites)
+  const expanded = buckets || sites
+  const row = expanded ? z.union([destination, product]) : destination
   const schema = z.object({ services: z.array(row).max(200), next: z.string().optional() })
-  return (await pages('projects?view=services' + (buckets ? '&include=products' : ''), schema, signal)).flatMap((page) => page.services)
+  return (await pages('projects?view=services' + (expanded ? '&include=products' : ''), schema, signal)).flatMap((page) => page.services)
 }
 
-export async function unplacedResources(signal: AbortSignal): Promise<Inventory> {
-  const results = await pages('unplaced', inventory, signal)
+export async function unplacedResources(signal: AbortSignal, duplicates = false): Promise<Inventory> {
+  const results = await pages(duplicates ? 'unplaced?include=duplicates' : 'unplaced', inventory, signal)
   const repositories = new Map<string, Set<string>>()
   for (const { suggestions } of results) {
     for (const { repository, sandbox_ids } of suggestions) {
@@ -205,11 +217,47 @@ export async function unplacedResources(signal: AbortSignal): Promise<Inventory>
   }
 }
 
-export async function readProduction(projectSlug: string, signal: AbortSignal, buckets = false): Promise<Environment> {
+export type ProductInventory = Inventory & { sites: UnplacedSite[] }
+
+// Never merge by name or let Website rows enter the machine review or
+// placement paths. Each cursor is meaningful only in its own inventory, and
+// every page of one listing keeps the same include mode.
+export async function unplacedProducts(signal: AbortSignal, duplicates = false): Promise<ProductInventory> {
+  const schema = inventory.extend({
+    resources: z.array(z.union([inventory.shape.resources.element, unplacedSite])).max(200),
+    next: z.string().min(1).optional(),
+  })
+  const [results, legacy] = await Promise.all([
+    pages('unplaced?include=products', schema, signal),
+    duplicates ? unplacedResources(signal, true) : undefined,
+  ])
+  const rows = results.flatMap((page) => page.resources)
+  const sites = rows.flatMap((item) => item.kind === 'site' ? [item] : [])
+  if (new Set(sites.map((item) => item.id)).size !== sites.length) throw problem(0, null)
+  if (legacy) return { ...legacy, sites }
+  const repositories = new Map<string, Set<string>>()
+  for (const { suggestions } of results) {
+    for (const { repository, sandbox_ids } of suggestions) {
+      const ids = repositories.get(repository) ?? new Set<string>()
+      sandbox_ids.forEach((value) => ids.add(value))
+      repositories.set(repository, ids)
+    }
+  }
+  return {
+    resources: rows.flatMap((item) => item.kind !== 'site' ? [item] : []), sites,
+    suggestions: Array.from(repositories, ([repository, ids]) => ({ repository, sandbox_ids: [...ids] })),
+  }
+}
+
+export async function readProduction(projectSlug: string, signal: AbortSignal, access: ProductRead | boolean = false): Promise<Environment> {
   if (!slug.safeParse(projectSlug).success) throw problem(404, null)
-  const path = 'projects/' + projectSlug + '/environments/production' + (buckets ? '?include=products' : '')
-  const data = parse(buckets ? withBuckets : environment, await request(path, signal))
+  const { buckets, sites } = readGrants(access)
+  const expanded = buckets || sites
+  const path = 'projects/' + projectSlug + '/environments/production' + (expanded ? '?include=products' : '')
+  const data = parse(expanded ? withProducts : environment, await request(path, signal))
   if (data.project.slug !== projectSlug || data.project.production_id !== data.id) throw problem(0, null)
+  if (data.components.some((item) => (item.kind === 'bucket' && !buckets) || (item.kind === 'site' && !sites))) throw problem(0, null)
+  if (data.activity) data.activity = data.activity.filter((item) => item.resource_kind !== 'site' || sites)
   return data
 }
 

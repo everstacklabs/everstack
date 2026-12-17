@@ -15,11 +15,11 @@ export const appSearch = z.object({
 export type AppSearch = Partial<z.output<typeof appSearch>>
 export const databaseSearch = z.object({ tab: z.enum(['connect', 'settings']).optional().catch(undefined) })
 export type DatabaseTab = z.output<typeof databaseSearch>['tab']
-export type ProductionSearch = { sandbox?: string; service?: string; tab?: 'settings' | 'files' }
+export type ProductionSearch = { sandbox?: string; service?: string; tab?: 'settings' | 'files' | 'overview' }
 export const productionSearch = z.object({
   sandbox: z.string().refine(resourceId).optional().catch(undefined),
   service: z.string().refine(resourceId).optional().catch(undefined),
-  tab: z.enum(['files', 'settings']).optional().catch(undefined),
+  tab: z.enum(['files', 'overview', 'settings']).optional().catch(undefined),
 }).transform(({ sandbox, service, tab }): ProductionSearch => {
   if (sandbox && service) return {}
   if (service) return { service, tab }
@@ -28,6 +28,14 @@ export const productionSearch = z.object({
 
 export function bucketTarget(project: string, service: string, tab?: 'settings') {
   return { to: '/hosting/$project/production', params: { project }, search: { service, tab } } as const
+}
+
+export function siteTarget(project: string, service: string, tab: 'overview' | 'settings' = 'overview') {
+  return { to: '/hosting/$project/production', params: { project }, search: { service, tab } } as const
+}
+
+export function nativeSite(slug: string, tab: 'overview' | 'versions' | 'settings' = 'overview') {
+  return { to: '/sites/$slug', params: { slug }, search: { tab } } as const
 }
 
 // Do not pass encoded path separators or relative segments on to a gateway.

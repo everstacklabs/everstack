@@ -7,13 +7,14 @@ import { DatabaseLogo } from '@/components/deployments/sandbox/deployments/datab
 import { phaseIsRunning } from '@/components/deployments/sandbox/lifecycle'
 import { useHostingKey, usePublishHosting } from '@/components/layout/shell/hosting-scope'
 import { replayMask } from '@/lib/replay-privacy'
-import { bucketAccess, type ProjectCapabilities } from '@/server/hosting-policy'
+import { productAccess, type ProjectCapabilities } from '@/server/hosting-policy'
 import type { Environment, Project } from '@/server/hosting-projects'
 import { AppMark } from './app-card'
 import { Retry } from './detail-parts'
 import { InventoryPages } from './hosting-header'
 import { AppSkeleton } from './hosting-skeleton'
-import { projectMap, type ProjectMap } from './project-model'
+import { projectMap, siteStatus, type ProjectMap } from './project-model'
+import { siteTarget } from './hosting-search'
 import { emptyHosting } from './project-navigation'
 import { Unplaced } from './project-unplaced'
 import { excerpt, releaseAge } from './release-summary'
@@ -81,6 +82,7 @@ function CoverMark({ model, size }: { model?: ProjectMap; size: string }) {
   const { primary, map, sandboxes } = model
   const app = primary ?? map.apps[0]
   if (app) return <AppMark app={app} className={size} />
+  if (model.sites.length) return <ResourceMark kind="site" className={size} />
   if (map.databases.length) return <ResourceMark kind={map.databases[0].kind} className={size} />
   if (model.buckets.length) return <ResourceMark kind="bucket" className={size} />
   if (sandboxes.length) return <ResourceMark kind="sandbox" mark={sandboxes[0].mark} className={size} />
@@ -89,19 +91,22 @@ function CoverMark({ model, size }: { model?: ProjectMap; size: string }) {
 
 function Status({ model, environment }: { model?: ProjectMap; environment?: Environment }) {
   if (!model || !environment) return <span className="start-meta">Unavailable</span>
-  const { map, missing, sandboxes, buckets } = model
+  const { map, missing, sandboxes, buckets, sites } = model
   const total = environment.components.length
+  const published = sites.filter((item) => siteStatus(item.product) === 'Published').length
   const running = map.apps.filter((app) => app.status === 'Live').length +
+    published +
     buckets.filter((bucket) => bucket.state === 'ready').length +
     map.databases.filter((db) => db.status === 'ready').length +
     sandboxes.filter(({ mark }) => mark?.phase && phaseIsRunning(mark.phase)).length
   const sleeping = sandboxes.filter(({ mark }) => mark?.phase === 'sleeping').length
   const incomplete = sandboxes.some(({ mark }) => !mark?.phase) || environment.truncated
-  const alert = missing.length || map.apps.some((app) => app.attention) ||
+  const alert = missing.length || sites.some((item) => item.placement === 'missing') || map.apps.some((app) => app.attention) ||
     map.databases.some(({ status }) => ['error', 'storage_error'].includes(status))
   const words = !total ? 'No services' : alert ? 'Needs attention' : incomplete ? total + (total === 1 ? ' service' : ' services')
     : buckets.length === total && !running ? 'File storage closing'
-    : running + ' of ' + total + (buckets.length ? ' ready' : ' running') + (sleeping ? ', ' + sleeping + ' sleeping' : '')
+    : sites.length === total ? total === 1 ? siteStatus(sites[0].product) : published + ' of ' + total + ' published'
+    : running + ' of ' + total + (buckets.length || sites.length ? ' ready' : ' running') + (sleeping ? ', ' + sleeping + ' sleeping' : '')
   return (
     <span className="flex min-w-0 items-center gap-1.5 text-[12px] leading-[17px] text-brand-main-200">
       <i className="project-dot" data-tone={!total ? 'empty' : alert ? 'error' : incomplete || running < total ? 'waiting' : 'live'} />
@@ -145,13 +150,17 @@ function ProjectRows({ entries, favourite, toggle, grid }: {
           <CoverMark model={model} size="size-[18px] shrink-0" />
           <div className="grid min-w-0">{link}
             <span className="start-meta truncate">{pending ? 'Loading…' : !model ? 'Unavailable' :
-              app?.worker ? 'Runs in the background' : app?.domain || app?.host || model.map.databases[0]?.name ||
+              app?.worker ? 'Runs in the background' : app?.domain || app?.host || model.sites[0]?.name || model.map.databases[0]?.name ||
                 model.buckets[0]?.name || model.sandboxes[0]?.name || 'Empty'}</span>
           </div>
         </div></td>
         <td>{pending ? 'Loading…' : status}</td>
         <td><div className="flex items-center gap-1">
           {environment?.components.length ? environment.components.slice(0, 7).map((item) => {
+            if (item.kind === 'site') return <Link {...siteTarget(slug, item.id)} key={item.id}
+              className="relative z-[1] grid shrink-0" title={item.name} aria-label={'Open ' + item.name}>
+              <ResourceMark kind="site" className="size-4" />
+            </Link>
             const service = model?.map.apps.find((row) => row.id === item.sandbox_id)
             const mark = model?.sandboxes.find((row) => row.id === item.sandbox_id)?.mark
             return <span key={item.id} title={item.name} className="grid shrink-0">
@@ -229,8 +238,8 @@ export function ProjectList({ caps, page, onPage }: {
   if (selected === 'Favourites first') matching.sort((a, b) => Number(favourite.has(b.id)) - Number(favourite.has(a.id)))
   useEffect(() => { if (list.isSuccess && page > last) onPage(last) }, [list.isSuccess, last, page, onPage])
   const visible = matching.slice(page * pageSize, (page + 1) * pageSize)
-  const { mode } = bucketAccess(caps)
-  const results = useQueries({ queries: visible.map((item) => productionQuery(key, item.slug, mode)) })
+  const access = productAccess(caps)
+  const results = useQueries({ queries: visible.map((item) => productionQuery(key, item.slug, access)) })
   const marks = useMachineMarks(true)
   const entries = visible.map((project, i): Entry => {
     const result = results[i]
@@ -283,7 +292,7 @@ export function ProjectList({ caps, page, onPage }: {
                 : <p role="status" className="py-6 text-brand-main-300">No matching projects.</p>}
             </>
           )}
-        <Unplaced start={caps.place ? palette.open : undefined} move={projects.length > 0} marks={marks}
+        <Unplaced start={caps.place ? palette.open : undefined} move={projects.length > 0} marks={marks} products={access}
           scrollTo={showUnplaced && !list.isPending} />
       </div>
       {palette.dialog}

@@ -1,4 +1,5 @@
 import type { AppDatabase } from '@/server/app-services'
+import type { SiteComponent } from '@/server/hosting-products'
 import type { AppNode } from './map-model'
 
 export const STACK_COLUMNS = 4
@@ -55,7 +56,7 @@ function arrange(count: number, columns: number, groups: number[][]) {
   return best
 }
 
-export function stackLayout(apps: AppNode[], databases: AppDatabase[], columns: number) {
+export function stackLayout(apps: AppNode[], databases: AppDatabase[], columns: number, sites: SiteComponent[] = []) {
   const groups = databases.map((db) => {
     const linked = new Set(db.linked_apps)
     return apps.flatMap((app, index) => linked.has(app.id) ? [index] : [])
@@ -64,10 +65,13 @@ export function stackLayout(apps: AppNode[], databases: AppDatabase[], columns: 
   const order = arrange(apps.length, columns === 1 ? STACK_COLUMNS : columns, groups)
   const positions: number[] = []
   order.forEach((index, position) => { positions[index] = position })
-  const rows: { apps: AppNode[]; next: number[]; plates: Plate[] }[] = []
-  for (let i = 0; i < order.length; i += columns) {
+  // Independent services fill the last row after arranging the app users.
+  // They never participate in database placement, even when IDs overlap.
+  const rows: { apps: AppNode[]; sites: SiteComponent[]; next: number[]; plates: Plate[] }[] = []
+  for (let i = 0; i < order.length + sites.length; i += columns) {
     const items = order.slice(i, i + columns).map((index) => apps[index])
-    rows.push({ apps: items, next: items.map(() => 3), plates: [] })
+    const offset = Math.max(0, i - order.length)
+    rows.push({ apps: items, sites: sites.slice(offset, offset + columns - items.length), next: items.map(() => 3), plates: [] })
   }
   const loose: AppDatabase[] = []
   const spans: { database: AppDatabase; users: number[] }[] = []

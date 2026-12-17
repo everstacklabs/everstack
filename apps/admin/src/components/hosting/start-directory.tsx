@@ -3,9 +3,10 @@ import { useNavigate } from '@tanstack/react-router'
 import { ArrowUpRight, Folder } from 'lucide-react'
 import { useHostingKey } from '@/components/layout/shell/hosting-scope'
 import { hostingTarget } from '@/components/layout/shell/hosting-targets'
+import type { ProductAccess } from '@/server/hosting-policy'
 import { listProjectServices, type Project, type Resource } from '@/server/hosting-projects'
 import { Retry } from './detail-parts'
-import { bucketTarget } from './hosting-search'
+import { bucketTarget, nativeSite, siteTarget } from './hosting-search'
 import { isDatabase, kinds } from './project-model'
 import { archived } from './project-unplaced'
 import { ResourceMark } from './resource-cards'
@@ -16,14 +17,15 @@ const limit = 20
 
 // This component mounts only after the user asks to search the instance.
 // Typing never issues a request or fetches every project's full overview.
-export function DirectoryChoices({ term, close, mode }: { term: string; close: () => void; mode?: string }) {
+export function DirectoryChoices({ term, close, access }: { term: string; close: () => void; access: ProductAccess }) {
   const key = useHostingKey()
   const navigate = useNavigate()
   const projects = useProjects()
-  const unplaced = useUnplaced()
+  const unplaced = useUnplaced(true, undefined, access)
+  const { mode } = access
   const directory = useQuery({
     queryKey: ['hosting-directory', ...key, ...(mode ? [mode] : [])], retry: false, gcTime: 0,
-    queryFn: ({ signal }) => listProjectServices(signal, !!mode),
+    queryFn: ({ signal }) => listProjectServices(signal, access),
   })
   const failed = [projects, directory, unplaced].filter((query) => query.isError)
   if (failed.length) return (
@@ -77,11 +79,12 @@ export function DirectoryChoices({ term, close, mode }: { term: string; close: (
     const target = row.kind + '/' + row.target_id
     if (placed.has(target)) continue
     placed.add(target)
-    if (row.kind === 'bucket') {
-      if (matches(row.name, row.slug, row.kind, kinds.bucket, project.name, project.slug)) {
+    if (row.kind === 'bucket' || row.kind === 'site') {
+      if (matches(row.name, row.slug, row.kind, kinds[row.kind], project.name, project.slug)) {
+        const destination = row.kind === 'bucket' ? bucketTarget : siteTarget
         rows.push(<StartChoice key={target} title={row.name} hint={hint}
-          icon={<ResourceMark kind="bucket" className="size-5" />} detail={project.name + ' · File storage · ' + row.slug}
-          select={() => { close(); void navigate(bucketTarget(project.slug, row.component_id)) }} />)
+          icon={<ResourceMark kind={row.kind} className="size-5" />} detail={project.name + ' · ' + kinds[row.kind] + ' · ' + row.slug}
+          select={() => { close(); void navigate(destination(project.slug, row.component_id)) }} />)
       }
       continue
     }
@@ -90,6 +93,14 @@ export function DirectoryChoices({ term, close, mode }: { term: string; close: (
   for (const row of unplaced.data.resources) {
     if (rows.length > limit) break
     if (!archived(row) && !placed.has(row.kind + '/' + row.id)) service(row)
+  }
+  for (const row of unplaced.data.sites ?? []) {
+    if (rows.length > limit) break
+    if (!placed.has('site/' + row.id) && matches(row.name, 'Website', 'Not in a project')) {
+      rows.push(<StartChoice key={'site/' + row.id} title={row.name} hint={hint}
+        icon={<ResourceMark kind="site" className="size-5" />} detail="Not in a project · Website"
+        select={() => { close(); void navigate(nativeSite(row.product.slug)) }} />)
+    }
   }
   return <>
     <p className="start-note" role="status">{!rows.length ? 'No matching projects or services.' :

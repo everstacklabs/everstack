@@ -2,23 +2,28 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useHostingKey } from '@/components/layout/shell/hosting-scope'
 import type { Environment, Project, Resource } from '@/server/hosting-projects'
+import type { ProductAccess } from '@/server/hosting-policy'
 import { BrandMark } from './brand-mark'
 import { Retry } from './detail-parts'
 import { PlaceResources } from './place-resources'
 import { archived, resourceDetail } from './project-unplaced'
 import { ResourceMark } from './resource-cards'
+import { SiteChoices } from './site-choices'
 import { StartChoice } from './start-choice'
 import type { Start } from './start-options'
 import { productionQuery, useMachineMarks, useProjects, useUnplaced } from './use-projects'
 
-export function ExistingChoices({ term, copies, inside, move, next }: {
-  term: string; copies?: Resource[]; inside: boolean; move?: boolean; next: Start
+export function ExistingChoices({ term, copies, inside, move, next, products, sitesOnly }: {
+  term: string; copies?: Resource[]; inside: boolean; move?: boolean; next: Start; products: ProductAccess; sitesOnly?: boolean
 }) {
-  const inventory = useUnplaced(!copies)
-  const marks = useMachineMarks(true)
+  const inventory = useUnplaced(!copies, undefined, products)
+  const marks = useMachineMarks(!sitesOnly)
   if (!copies && inventory.isPending) return <p className="start-note" role="status">Looking for resources…</p>
   if (!copies && inventory.isError) return <Retry onRetry={inventory.refetch}>Couldn’t load resources.</Retry>
   const matches = (input: string) => input.toLowerCase().includes(term)
+  const sites = !copies && products.canPlaceSites ? inventory.data?.sites?.filter((site) =>
+    matches([site.name, site.id, 'Website'].join(' '))) ?? [] : []
+  if (sitesOnly) return <SiteChoices sites={sites} next={next} filtered={!!term} />
   const rows = (copies ?? inventory.data?.resources ?? []).filter((item) =>
     !archived(item) && matches([item.name, item.id, item.kind].join(' ')))
   const groups = !inside && !copies ? inventory.data?.suggestions.filter((item) => matches(item.repository)) ?? [] : []
@@ -32,12 +37,13 @@ export function ExistingChoices({ term, copies, inside, move, next }: {
           title={item.name} detail={resourceDetail(item, marks) + ' · ' + item.id}
           select={() => next({ kind: 'place', resource: item, move })} />
       ))}
+      {!!sites.length && <SiteChoices sites={sites} next={next} />}
       {!!groups.length && <p className="start-note">Start with a group of apps</p>}
       {groups.map(({ repository, sandbox_ids }) => (
         <StartChoice key={repository} title={repository} detail={sandbox_ids.length + ' from this repository'}
           icon={<BrandMark name="github" size={18} />} select={() => next({ kind: 'group', repository })} />
       ))}
-      {!rows.length && !groups.length && <p className="start-note">No matching resources.</p>}
+      {!rows.length && !groups.length && !sites.length && <p className="start-note">No matching resources.</p>}
     </>
   )
 }
