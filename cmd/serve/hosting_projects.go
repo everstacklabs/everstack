@@ -8,6 +8,8 @@ import (
 	agents "github.com/everstacklabs/everstack/internal/api/grpc/agents/v1"
 	"github.com/everstacklabs/everstack/internal/hosting/capabilities"
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
+	"github.com/everstacklabs/everstack/ui"
+	"github.com/gorilla/mux"
 )
 
 func hostingInstancesFromEnv() (projects.Instances, error) {
@@ -44,8 +46,8 @@ func hostingOnlyRoute(template string) bool {
 	return strings.HasPrefix(template, "/v1/hosting/")
 }
 
-// "buckets" and "sites" start empty: startup fills them from their own
-// switches, so an instance not listed there sees exactly master.
+// "buckets", "sites" and "scopes" start empty: startup fills them from
+// their own switches, so an instance not listed there sees exactly master.
 func hostingRouteInstances(allowed, push, usage projects.Instances) map[string]projects.Instances {
 	return map[string]projects.Instances{
 		"projects": allowed,
@@ -53,6 +55,7 @@ func hostingRouteInstances(allowed, push, usage projects.Instances) map[string]p
 		"usage":    usage,
 		"buckets":  nil,
 		"sites":    nil,
+		"scopes":   nil,
 	}
 }
 
@@ -86,6 +89,13 @@ func registerHostingRoutes(
 		instances, ok := sets[route.Instances]
 		if !ok {
 			panic("unknown Hosting instance set: " + route.Instances)
+		}
+		// Scoped reads are new paths: with the switch off they are not
+		// registered at all, so every method and every caller, signed in or
+		// not, gets exactly the router's answer for an unknown path, as on
+		// master.
+		if route.Instances == "scopes" && len(instances) == 0 {
+			continue
 		}
 		register(route.Template, route.Method, route.Permission, &handlers[i], instances)
 	}
@@ -122,4 +132,24 @@ func registerSnapshotRoutes(register func(string, string, string, *http.Handler)
 	register("/v1/snapshots", "POST", "sandboxes.write", create)
 	register("/v1/snapshots/{snapshot_id}", "GET", "sandboxes.read", get)
 	register("/v1/snapshots/{snapshot_id}", "DELETE", "sandboxes.delete", remove)
+}
+
+// mountSPAFallback mounts the UI catch-all. It must be the router's last
+// route, so it also answers every path nothing else registered.
+func mountSPAFallback(router *mux.Router) {
+	spaHandler := ui.NewSPAHandler()
+	router.PathPrefix("/").MatcherFunc(func(r *http.Request, rm *mux.RouteMatch) bool {
+		// Don't match paths handled by explicit routes (OAuth, webhooks, etc.)
+		p := r.URL.Path
+		if strings.HasPrefix(p, "/mcp/oauth/") {
+			return false
+		}
+		if strings.HasPrefix(p, "/api/auth/") {
+			return false
+		}
+		if strings.HasPrefix(p, "/oauth/") || p == "/.well-known/oauth-authorization-server" {
+			return false
+		}
+		return true
+	}).Handler(spaHandler)
 }

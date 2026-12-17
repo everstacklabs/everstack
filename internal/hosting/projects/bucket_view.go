@@ -29,6 +29,12 @@ func (s *Store) checkBucketView(ctx context.Context, tenant, cell string) error 
 	return nil
 }
 
+// CheckBucketView exposes checkBucketView to scoped reads. cell must be the
+// server-supplied cell from the bucket dashboard's grant, never a client value.
+func (s *Store) CheckBucketView(ctx context.Context, tenant, cell string) error {
+	return s.checkBucketView(ctx, tenant, cell)
+}
+
 // A product is visible only in the original placement, environment, cell
 // and incarnation. This filter runs before both the map and directory caps.
 // $5 is a server-supplied cell ID, never a client filter, and may be empty.

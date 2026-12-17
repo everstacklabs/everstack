@@ -22,6 +22,17 @@ func dropPushSchema(t *testing.T, db *sqlx.DB) {
 	pgscratch.MustExec(t, db, string(schema))
 }
 
+// Placement history triggers read the placement ID introduced by the
+// overview. Drop them, and the series beside them, before downgrading it.
+func dropScopesSchema(t *testing.T, db *sqlx.DB) {
+	t.Helper()
+	for _, migration := range []string{"hosting_resource_series_20261218190100", "hosting_placement_intervals_20261218190000"} {
+		down, err := os.ReadFile("internal/database/migrations/sql/postgres/" + migration + "/down.sql")
+		require.NoError(t, err)
+		pgscratch.MustExec(t, db, string(down))
+	}
+}
+
 // Bucket placements also reference the Production environment. Drop their
 // dependents first when exercising an explicit project schema downgrade.
 func dropBucketSchema(t *testing.T, db *sqlx.DB) {
@@ -35,6 +46,7 @@ func dropBucketSchema(t *testing.T, db *sqlx.DB) {
 
 func TestProjectsDownMigration(t *testing.T) {
 	db := migratedpg.New(t, "hosting_down")
+	dropScopesSchema(t, db)
 	dropBucketSchema(t, db)
 	dropPushSchema(t, db)
 	overview, err := os.ReadFile("internal/database/migrations/sql/postgres/hosting_overview_20261216081337/down.sql")
@@ -59,6 +71,7 @@ func TestProjectsDownMigration(t *testing.T) {
 // An UPDATE takes a row lock and conflicts with creation of the placement FK.
 func TestHostingMigrationLockRetry(t *testing.T) {
 	db := migratedpg.New(t, "hosting_retry")
+	dropScopesSchema(t, db)
 	dropBucketSchema(t, db)
 	dropPushSchema(t, db)
 	db.SetMaxOpenConns(2)
@@ -114,6 +127,7 @@ func TestHostingMigrationLockRetry(t *testing.T) {
 
 func TestHostingOverviewMigrationPreservesPlacement(t *testing.T) {
 	s, p, in := groupingFixture(t)
+	dropScopesSchema(t, s.DB)
 	dropPushSchema(t, s.DB)
 	_, err := s.Place(t.Context(), "one", p.ID, p.ProductionID, in)
 	require.NoError(t, err)

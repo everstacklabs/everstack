@@ -24,6 +24,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/hosting/buckets"
 	"github.com/everstacklabs/everstack/internal/hosting/capabilities"
 	"github.com/everstacklabs/everstack/internal/hosting/pricing"
+	"github.com/everstacklabs/everstack/internal/hosting/scopes"
 	"github.com/everstacklabs/everstack/internal/inferenceusage"
 	"github.com/everstacklabs/everstack/internal/interop"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
@@ -101,6 +102,7 @@ type Server struct {
 	HostingBuckets         *buckets.Dashboard
 	HostingPrices          *pricing.Cache
 	hostingUsage           hostingUsageReader
+	hostingScopes          *scopes.Service
 	sandboxApps            *apps.Service
 	portExposureBaseDomain string               // Base domain for sandbox port URLs (e.g., "sandbox.run")
 	portExposureTLSEnabled bool                 // Whether port exposure proxy uses TLS

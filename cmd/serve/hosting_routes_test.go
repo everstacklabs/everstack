@@ -27,6 +27,7 @@ func TestHostingRouteBindings(t *testing.T) {
 	sets := hostingRouteInstances(all, projects.Instances{"two": {}}, projects.Instances{"three": {}})
 	sets["buckets"] = projects.Instances{"one": {}}
 	sets["sites"] = projects.Instances{"four": {}}
+	sets["scopes"] = projects.Instances{"four": {}, "one": {}}
 	var got, want []string
 	table := agents.NewHostingRoutes()
 	bind := registerHostingRoutes(table, sets, func(template, method, permission string, h *http.Handler, instances projects.Instances) {
@@ -63,6 +64,8 @@ func TestHostingRouteBindings(t *testing.T) {
 			instances = "four"
 		} else if strings.HasSuffix(template, "/usage") {
 			instances = "three"
+		} else if strings.HasPrefix(template, "/v1/hosting/scopes/") {
+			instances = "four,one"
 		} else if strings.HasPrefix(template, "/v1/sandbox/") {
 			scope = "sandbox"
 		}
@@ -85,6 +88,8 @@ func TestHostingRouteBindings(t *testing.T) {
 			handler = (*agents.Server).HandleHostingPrices
 		case strings.HasSuffix(route.Template, "/usage"):
 			handler = (*agents.Server).HandleHostingUsage
+		case strings.HasPrefix(route.Template, "/v1/hosting/scopes/"):
+			handler = (*agents.Server).HandleHostingScopes
 		case strings.HasPrefix(route.Template, "/v1/sandbox/"):
 			handler = (*agents.Server).HandleSandboxApp
 		}
@@ -127,7 +132,7 @@ func TestHostingFeatureRegistration(t *testing.T) {
 	// Usage and sites are listed for one, buckets for two, so each feature's
 	// capability keys must appear only for its own instance.
 	sets := map[string]projects.Instances{"projects": {"one": {}, "two": {}}, "push": nil,
-		"usage": {"one": {}}, "buckets": {"two": {}}, "sites": {"one": {}}, "pilot": {"one": {}}}
+		"usage": {"one": {}}, "buckets": {"two": {}}, "sites": {"one": {}}, "scopes": nil, "pilot": {"one": {}}}
 	server.SetSandboxManager(&sandbox.SandboxManager{})
 	server.SetSandboxApps(&apps.Service{Projects: &projects.Store{Instances: sets["projects"]}})
 	bind := registerHostingRoutes(table, sets, func(template, method, permission string, h *http.Handler, instances projects.Instances) {

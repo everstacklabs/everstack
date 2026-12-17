@@ -1,0 +1,92 @@
+package serve
+
+import (
+	"context"
+	"errors"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	agents "github.com/everstacklabs/everstack/internal/api/grpc/agents/v1"
+	"github.com/everstacklabs/everstack/internal/hosting/projects"
+	"github.com/everstacklabs/everstack/internal/hosting/scopes"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
+	sandboxapps "github.com/everstacklabs/everstack/internal/sandbox/apps"
+)
+
+const hostingScopesShutdownTimeout = 5 * time.Second
+
+var errHostingScopesInstances = errors.New("EVS_HOSTING_SCOPES_ENABLED requires a non-empty EVS_HOSTING_SCOPES_INSTANCES of explicit comma-separated instance IDs")
+
+// hostingScopesInstancesFromEnv returns the exact scopes set: the scopes
+// allowlist, which must sit inside the projects allowlist, narrowed to the
+// app canary when one is configured. Off, or projects off, returns nil.
+//
+// The reconciler and rollup are background work, so they run only where
+// app workers run, as usage collection does. Standby and recovery gateways
+// keep app workers off and never fail startup over this switch.
+func hostingScopesInstancesFromEnv(allowed projects.Instances) (projects.Instances, error) {
+	if enabled, _ := envBoolValue("EVS_HOSTING_SCOPES_ENABLED"); !enabled || len(allowed) == 0 {
+		return nil, nil
+	}
+	if workers, _ := envBoolValue("EVS_SANDBOX_APP_WORKERS_ENABLED"); !workers {
+		logger.Warn("hosting: scoped reads stay off because app workers are off on this gateway")
+		return nil, nil
+	}
+	listed, err := projects.ParseInstances(os.Getenv("EVS_HOSTING_SCOPES_INSTANCES"))
+	if err != nil {
+		return nil, errHostingScopesInstances
+	}
+	for id := range listed {
+		if !allowed.Contains(id) {
+			return nil, errors.New("EVS_HOSTING_SCOPES_INSTANCES must be a subset of EVS_HOSTING_PROJECTS_INSTANCES")
+		}
+	}
+	if canary := strings.TrimSpace(os.Getenv("EVS_SANDBOX_APPS_CANARY_TENANT")); canary != "" {
+		if !listed.Contains(canary) {
+			return nil, nil
+		}
+		return projects.Instances{canary: {}}, nil
+	}
+	return listed, nil
+}
+
+// installHostingScopes gives the resolver to the route and starts the
+// reconciler and rollup worker for a non-empty set. With an empty set the
+// route is not registered and nothing is installed, but where app workers
+// run the worker still sweeps history past retention, because the triggers
+// record it on every install. The returned stop cancels and joins the worker.
+func installHostingScopes(ctx context.Context, server *agents.Server, app *sandboxapps.Service, instances projects.Instances) (func(context.Context) error, error) {
+	var service *scopes.Service
+	switch {
+	case len(instances) > 0:
+		if app == nil || app.Projects == nil || app.Projects.DB == nil {
+			return nil, errors.New("hosting scoped reads require Hosting projects and the gateway database")
+		}
+		service = scopes.New(app.Projects.DB, instances, app.Projects)
+		server.SetHostingScopes(service)
+	case app != nil && app.DB != nil:
+		if workers, _ := envBoolValue("EVS_SANDBOX_APP_WORKERS_ENABLED"); !workers {
+			return nil, nil
+		}
+		service = scopes.New(app.DB, nil, nil)
+	default:
+		return nil, nil
+	}
+	workerCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		service.Run(workerCtx)
+	}()
+	stop := sync.OnceValue(func() error {
+		cancel()
+		wg.Wait()
+		return nil
+	})
+	return func(shutdown context.Context) error {
+		return bounded(shutdown, stop)
+	}, nil
+}
