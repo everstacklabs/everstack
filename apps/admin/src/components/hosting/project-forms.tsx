@@ -135,13 +135,16 @@ export function EditProject({ environment, action, trigger, onClose, only }: For
   const navigate = useNavigate()
   // Confirm against the revision shown when the dialog opened, even if
   // a background refetch has since updated the page.
-  const [{ project, components }] = useState(environment)
+  const [snapshot] = useState(environment)
+  const { project } = snapshot
+  const components = snapshot.components.filter((item) => item.kind !== 'bucket')
   const rename = action === 'Rename project'
   const remove = action === 'Remove resource'
   const [text, setText] = useState(rename ? project.name : '')
   const [component, setComponent] = useState(only ?? components[0]?.id)
   const selected = components.find((item) => item.id === component)
   const [confirmed, setConfirmed] = useState(false)
+  const blocked = action === 'Delete project' && environment.components.some((item) => item.kind === 'bucket')
   const change = useProjectChange()
   const review = change.error?.review
   const reload = change.error && ['changed', 'missing', 'unknown', 'denied'].includes(change.error.reason ?? '')
@@ -152,7 +155,7 @@ export function EditProject({ environment, action, trigger, onClose, only }: For
       onClose()
       return
     }
-    if (invalid) return
+    if (invalid || blocked) return
     void change.run(async (signal) => {
       setConfirmed(!!review)
       let updated
@@ -175,7 +178,8 @@ export function EditProject({ environment, action, trigger, onClose, only }: For
         : 'This removes the project and its production access rules. Apps, workers, sandboxes and databases stay and keep running.'}
       error={change.error} busy={change.busy} trigger={trigger} onClose={onClose} onSubmit={save} danger={!rename && !reload}
       submit={reload ? 'Reload project' : review ? remove ? 'Confirm and remove' : 'Confirm and delete' : action}
-      disabled={!reload && invalid}>
+      disabled={blocked || (!reload && invalid)}>
+      {blocked && <p role="alert">Delete file storage in its Settings before deleting this project.</p>}
       {remove && only ? <p>Remove <strong>{selected?.name}</strong> from {project.name}?</p> : remove ? (
         <label className="grid gap-1.5">
           Resource in {project.name}

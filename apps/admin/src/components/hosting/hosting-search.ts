@@ -15,11 +15,20 @@ export const appSearch = z.object({
 export type AppSearch = Partial<z.output<typeof appSearch>>
 export const databaseSearch = z.object({ tab: z.enum(['connect', 'settings']).optional().catch(undefined) })
 export type DatabaseTab = z.output<typeof databaseSearch>['tab']
+export type ProductionSearch = { sandbox?: string; service?: string; tab?: 'settings' | 'files' }
 export const productionSearch = z.object({
   sandbox: z.string().refine(resourceId).optional().catch(undefined),
-  tab: z.literal('settings').optional().catch(undefined),
+  service: z.string().refine(resourceId).optional().catch(undefined),
+  tab: z.enum(['files', 'settings']).optional().catch(undefined),
+}).transform(({ sandbox, service, tab }): ProductionSearch => {
+  if (sandbox && service) return {}
+  if (service) return { service, tab }
+  return sandbox ? { sandbox, tab: tab === 'settings' ? tab : undefined } : {}
 })
-export type ProductionSearch = z.output<typeof productionSearch>
+
+export function bucketTarget(project: string, service: string, tab?: 'settings') {
+  return { to: '/hosting/$project/production', params: { project }, search: { service, tab } } as const
+}
 
 // Do not pass encoded path separators or relative segments on to a gateway.
 export function resourceId(id: string) {

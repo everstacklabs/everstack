@@ -7,7 +7,7 @@ import { DatabaseLogo } from '@/components/deployments/sandbox/deployments/datab
 import { phaseIsRunning } from '@/components/deployments/sandbox/lifecycle'
 import { useHostingKey, usePublishHosting } from '@/components/layout/shell/hosting-scope'
 import { replayMask } from '@/lib/replay-privacy'
-import type { ProjectCapabilities } from '@/server/hosting-policy'
+import { bucketAccess, type ProjectCapabilities } from '@/server/hosting-policy'
 import type { Environment, Project } from '@/server/hosting-projects'
 import { AppMark } from './app-card'
 import { Retry } from './detail-parts'
@@ -82,15 +82,17 @@ function CoverMark({ model, size }: { model?: ProjectMap; size: string }) {
   const app = primary ?? map.apps[0]
   if (app) return <AppMark app={app} className={size} />
   if (map.databases.length) return <ResourceMark kind={map.databases[0].kind} className={size} />
+  if (model.buckets.length) return <ResourceMark kind="bucket" className={size} />
   if (sandboxes.length) return <ResourceMark kind="sandbox" mark={sandboxes[0].mark} className={size} />
   return <Folder className={size} aria-hidden />
 }
 
 function Status({ model, environment }: { model?: ProjectMap; environment?: Environment }) {
   if (!model || !environment) return <span className="start-meta">Unavailable</span>
-  const { map, missing, sandboxes } = model
+  const { map, missing, sandboxes, buckets } = model
   const total = environment.components.length
   const running = map.apps.filter((app) => app.status === 'Live').length +
+    buckets.filter((bucket) => bucket.state === 'ready').length +
     map.databases.filter((db) => db.status === 'ready').length +
     sandboxes.filter(({ mark }) => mark?.phase && phaseIsRunning(mark.phase)).length
   const sleeping = sandboxes.filter(({ mark }) => mark?.phase === 'sleeping').length
@@ -98,7 +100,8 @@ function Status({ model, environment }: { model?: ProjectMap; environment?: Envi
   const alert = missing.length || map.apps.some((app) => app.attention) ||
     map.databases.some(({ status }) => ['error', 'storage_error'].includes(status))
   const words = !total ? 'No services' : alert ? 'Needs attention' : incomplete ? total + (total === 1 ? ' service' : ' services')
-    : running + ' of ' + total + ' running' + (sleeping ? ', ' + sleeping + ' sleeping' : '')
+    : buckets.length === total && !running ? 'File storage closing'
+    : running + ' of ' + total + (buckets.length ? ' ready' : ' running') + (sleeping ? ', ' + sleeping + ' sleeping' : '')
   return (
     <span className="flex min-w-0 items-center gap-1.5 text-[12px] leading-[17px] text-brand-main-200">
       <i className="project-dot" data-tone={!total ? 'empty' : alert ? 'error' : incomplete || running < total ? 'waiting' : 'live'} />
@@ -142,7 +145,8 @@ function ProjectRows({ entries, favourite, toggle, grid }: {
           <CoverMark model={model} size="size-[18px] shrink-0" />
           <div className="grid min-w-0">{link}
             <span className="start-meta truncate">{pending ? 'Loading…' : !model ? 'Unavailable' :
-              app?.worker ? 'Runs in the background' : app?.domain || app?.host || model.map.databases[0]?.name || model.sandboxes[0]?.name || 'Empty'}</span>
+              app?.worker ? 'Runs in the background' : app?.domain || app?.host || model.map.databases[0]?.name ||
+                model.buckets[0]?.name || model.sandboxes[0]?.name || 'Empty'}</span>
           </div>
         </div></td>
         <td>{pending ? 'Loading…' : status}</td>
@@ -225,7 +229,8 @@ export function ProjectList({ caps, page, onPage }: {
   if (selected === 'Favourites first') matching.sort((a, b) => Number(favourite.has(b.id)) - Number(favourite.has(a.id)))
   useEffect(() => { if (list.isSuccess && page > last) onPage(last) }, [list.isSuccess, last, page, onPage])
   const visible = matching.slice(page * pageSize, (page + 1) * pageSize)
-  const results = useQueries({ queries: visible.map((item) => productionQuery(key, item.slug)) })
+  const { mode } = bucketAccess(caps)
+  const results = useQueries({ queries: visible.map((item) => productionQuery(key, item.slug, mode)) })
   const marks = useMachineMarks(true)
   const entries = visible.map((project, i): Entry => {
     const result = results[i]

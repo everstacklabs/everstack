@@ -104,6 +104,28 @@ function dollars(micros: string, hourly = false) {
 
 const monthName = new Intl.DateTimeFormat('en-US', { month: 'long', timeZone: 'UTC' })
 
+// A bucket varies with use. Project its current size over one whole month,
+// using the same decimal GB as pricing.Book.Value. No inferred transfers.
+export function BucketEstimate({ book, bytes, rateOnly = false }: {
+  book: HostingPriceBook | null; bytes?: number; rateOnly?: boolean
+}) {
+  if (!book) return null
+  const key = 'storage.bucket'
+  const line = quoteHosting(book, [{ item_key: key, rate_key: key, count: 1 }])?.lines[0]
+  const rate = book.byKey.get(key)
+  if (line?.reason !== 'varies_with_use' || rate?.unit !== 'gb_month' || rate.unit_micros === null) {
+    return <span className="start-meta">Estimate unavailable</span>
+  }
+  const gb = 1_000_000_000n
+  const units = bytes !== undefined && Number.isSafeInteger(bytes) && bytes >= 0 ? BigInt(bytes) * BigInt(rate.unit_micros) : null
+  const estimate = units === null ? 'Estimate unavailable' : (units > 0n && units < gb ? '<$0.01' :
+    dollars(((units + gb / 2n) / gb).toString())) + ' a month at this size'
+  return <span className="start-meta tabular-nums wrap-anywhere">
+    Tentative · {dollars(rate.unit_micros, true)}/GB-month{!rateOnly && <> · {estimate}
+      {book.allowances.some((entry) => entry.metric === key) && ' before plan allowances'}</>}
+  </span>
+}
+
 export function HostingEstimate({ book, items, variant = 'detail', title }: {
   book: HostingPriceBook | null
   items: readonly HostingQuoteItem[]

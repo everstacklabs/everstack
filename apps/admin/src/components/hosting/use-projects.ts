@@ -5,6 +5,7 @@ import { useHostingKey } from '@/components/layout/shell/hosting-scope'
 import { hostingCapabilitiesQuery, useTrackHostingWrite } from '@/hooks/use-hosting-capabilities'
 import { getActiveOrgId, subscribeActiveOrg } from '@/lib/active-org'
 import { getApiBaseUrl } from '@/lib/api-url'
+import { useHostingRedesign } from '@/lib/hosting-redesign'
 import { listProjects, ProjectError, readProduction, unplacedResources } from '@/server/hosting-projects'
 import { listSandboxInstances } from '@/server/sandbox'
 import { sandboxRelease } from '@/server/sandbox-app'
@@ -16,7 +17,17 @@ const options = { retry: false, gcTime: 0, staleTime: 15_000 } as const
 type Key = ReturnType<typeof useHostingKey>
 
 export function useProjectCapabilities(enabled = true) {
-  return useQuery({ ...hostingCapabilitiesQuery(useHostingKey()), enabled })
+  const key = useHostingKey()
+  const redesign = useHostingRedesign()
+  const query = useQuery({ ...hostingCapabilitiesQuery(key), enabled })
+  const caps = query.data
+  // An errored refresh can retain the last successful decision in the
+  // cache. Drop the bucket observer and its files until access is confirmed.
+  if (caps?.feature?.('buckets') && (!query.isSuccess || !redesign || !key[2])) {
+    return { ...query, data: { ...caps, feature: (name: Parameters<typeof caps.feature>[0]) =>
+      name !== 'buckets' && caps.feature(name) } }
+  }
+  return query
 }
 
 export function useProjects(enabled = true) {
@@ -49,10 +60,10 @@ export function useMachineMarks(load = false) {
   }).data
 }
 
-export function productionQuery(key: Key, slug: string) {
+export function productionQuery(key: Key, slug: string, mode?: string) {
   return queryOptions({
-    ...options, enabled: !!slug, queryKey: ['hosting-production', ...key, slug],
-    queryFn: ({ signal }) => readProduction(slug, signal),
+    ...options, enabled: !!slug, queryKey: ['hosting-production', ...key, slug, ...(mode ? [mode] : [])],
+    queryFn: ({ signal }) => readProduction(slug, signal, !!mode),
   })
 }
 

@@ -5,7 +5,7 @@ import { Ellipsis, FolderMinus, Pencil, Plus, Trash2, TriangleAlert } from 'luci
 import { ui } from '@everstack/ui'
 import { useHostingKey, usePublishHosting } from '@/components/layout/shell/hosting-scope'
 import { replayMask } from '@/lib/replay-privacy'
-import type { ProjectCapabilities } from '@/server/hosting-policy'
+import { bucketAccess, type ProjectCapabilities } from '@/server/hosting-policy'
 import { ProjectError, type Environment } from '@/server/hosting-projects'
 import { BrandMark } from './brand-mark'
 import { DetailMessage } from './detail-parts'
@@ -21,6 +21,7 @@ import { useStartPalette } from './start-palette'
 import { projectMap } from './project-model'
 import { pendingProject, projectInfo, serviceProject, usePublishProject } from './project-navigation'
 import { ProjectSandbox } from './project-sandbox'
+import { ProjectBucket } from './project-bucket'
 import { productionQuery, useMachineMarks, useProjectCapabilities, useProjectRelease } from './use-projects'
 
 import './hosting-page.css'
@@ -32,7 +33,7 @@ function ProjectActions({ caps, environment, open, onOpenChange }: {
 }) {
   const [edit, setEdit] = useState<Edit>()
   const settings = useRef<HTMLButtonElement>(null)
-  const canRemove = caps.place && environment.components.length > 0
+  const canRemove = caps.place && environment.components.some((item) => item.kind !== 'bucket')
   return (
     <>
       {(caps.write || caps.remove) && (
@@ -141,8 +142,9 @@ export function ProductionPage({ slug, search }: { slug: string; search?: Produc
   const key = useHostingKey()
   const caps = useProjectCapabilities()
   const available = caps.data?.redesign && caps.data.enabled
+  const access = bucketAccess(caps.data)
   const result = useQuery({
-    ...productionQuery(key, available ? slug : ''),
+    ...productionQuery(key, available ? slug : '', access.mode),
     refetchInterval: ({ state }) => state.data?.components.some(({ app, database_status }) =>
       app?.pending_release || (app?.serving_release && app.healthy === undefined) || database_status === 'provisioning')
       ? 2500 : 30_000,
@@ -154,6 +156,14 @@ export function ProductionPage({ slug, search }: { slug: string; search?: Produc
     return <DetailMessage title={missing ? 'Project not found' : 'Couldn’t load Production'} retry={missing ? undefined : result.refetch} />
   }
   if (!caps.data || !result.isSuccess) return <ProjectLoading slug={slug} />
+  if (search?.service && access.read) {
+    const item = result.data.components.find((component) => component.id === search.service)
+    if (item?.kind !== 'bucket' || item.placement !== 'placed') return <DetailMessage title="File storage not found in Production">
+      <Link className="hd-link" to="/hosting/$project/production" params={{ project: slug }}>Back to project map</Link>
+    </DetailMessage>
+    return <ProjectBucket key={[result.data.project.id, result.data.id, item.id, item.bucket_id, item.placement_id, access.mode].join('/')}
+      project={serviceProject(result.data, item, caps.data, JSON.stringify(key))} item={item} settings={search.tab === 'settings'} />
+  }
   if (search?.sandbox) {
     const box = result.data.components.find((item) =>
       item.kind === 'sandbox' && item.placement === 'placed' && item.sandbox_id === search.sandbox)

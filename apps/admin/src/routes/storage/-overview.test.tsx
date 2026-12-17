@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { HostingRedesign } from '@/lib/hosting-redesign'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { Route } from './overview'
@@ -24,6 +25,10 @@ vi.mock('@/hooks/settings/use-storage', () => ({
 }))
 vi.mock('@/hooks/storage/use-file-upload', () => ({ useFileUpload: () => ({}) }))
 vi.mock('@/hooks/auth', () => ({ usePermissions: () => ({ can: () => false }), useSignOut: vi.fn() }))
+vi.mock('@/hooks/use-hosting-capabilities', () => ({
+    useHostingIdentity: () => ['base', 'org', 'user'],
+    hostingCapabilitiesQuery: () => ({ queryKey: ['hosting-capabilities'], queryFn: () => null }),
+}))
 vi.mock('@iconify/react', () => ({ Icon: () => null }))
 
 beforeAll(async () => {
@@ -75,6 +80,20 @@ it('keeps ordinary bucket rows even with a Hosting fragment when the rollout is 
         window.location.hash = ''
     }
 })
+
+it.each([[true, true], [true, false], [false, true]])('labels shared quota only for listed bucket readers (%s, %s)',
+    async (listed, buckets) => {
+        const Page = Route.options.component!
+        storage.usage.mockReturnValue({ data: { bytesUsed: 1024n, bytesQuota: 4096n, objectCount: 2 } })
+        const client = new QueryClient()
+        client.setQueryData(['hosting-capabilities'], {
+            enabled: true, redesign: true, feature: (name: string) => name === 'buckets' && buckets,
+        })
+        render(<QueryClientProvider client={client}><HostingRedesign value={listed}><Page /></HostingRedesign></QueryClientProvider>)
+        await screen.findByText('1 KB of 4 KB used')
+        expect(!!screen.queryByText('Includes project buckets')).toBe(listed && buckets)
+        expect(client.isFetching()).toBe(0)
+    })
 
 it('replaces the quota and bucket placeholders independently as the requests finish', async () => {
     const Page = Route.options.component!

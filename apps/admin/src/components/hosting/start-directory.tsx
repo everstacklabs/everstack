@@ -5,6 +5,7 @@ import { useHostingKey } from '@/components/layout/shell/hosting-scope'
 import { hostingTarget } from '@/components/layout/shell/hosting-targets'
 import { listProjectServices, type Project, type Resource } from '@/server/hosting-projects'
 import { Retry } from './detail-parts'
+import { bucketTarget } from './hosting-search'
 import { isDatabase, kinds } from './project-model'
 import { archived } from './project-unplaced'
 import { ResourceMark } from './resource-cards'
@@ -15,14 +16,14 @@ const limit = 20
 
 // This component mounts only after the user asks to search the instance.
 // Typing never issues a request or fetches every project's full overview.
-export function DirectoryChoices({ term, close }: { term: string; close: () => void }) {
+export function DirectoryChoices({ term, close, mode }: { term: string; close: () => void; mode?: string }) {
   const key = useHostingKey()
   const navigate = useNavigate()
   const projects = useProjects()
   const unplaced = useUnplaced()
   const directory = useQuery({
-    queryKey: ['hosting-directory', ...key], retry: false, gcTime: 0,
-    queryFn: ({ signal }) => listProjectServices(signal),
+    queryKey: ['hosting-directory', ...key, ...(mode ? [mode] : [])], retry: false, gcTime: 0,
+    queryFn: ({ signal }) => listProjectServices(signal, !!mode),
   })
   const failed = [projects, directory, unplaced].filter((query) => query.isError)
   if (failed.length) return (
@@ -76,6 +77,14 @@ export function DirectoryChoices({ term, close }: { term: string; close: () => v
     const target = row.kind + '/' + row.target_id
     if (placed.has(target)) continue
     placed.add(target)
+    if (row.kind === 'bucket') {
+      if (matches(row.name, row.slug, row.kind, kinds.bucket, project.name, project.slug)) {
+        rows.push(<StartChoice key={target} title={row.name} hint={hint}
+          icon={<ResourceMark kind="bucket" className="size-5" />} detail={project.name + ' · File storage · ' + row.slug}
+          select={() => { close(); void navigate(bucketTarget(project.slug, row.component_id)) }} />)
+      }
+      continue
+    }
     service({ id: row.target_id, kind: row.kind, name: row.name }, project, row.slug)
   }
   for (const row of unplaced.data.resources) {

@@ -19,8 +19,9 @@ const node = 'hosting-card hosting-data'
 const icon = 'size-[26px] shrink-0 text-brand-main-200'
 
 export function ResourceMark({ kind, mark, className }: {
-  kind: Resource['kind']; mark?: { ubuntu: boolean; framework?: string }; className: string
+  kind: Resource['kind'] | 'bucket'; mark?: { ubuntu: boolean; framework?: string }; className: string
 }) {
+  if (kind === 'bucket') return <FolderOpen aria-hidden className={className} />
   if (kind === 'postgres' || kind === 'redis') return <DatabaseLogo kind={kind} className={className} />
   if (kind === 'sandbox') return mark?.ubuntu
     ? <img alt="" src={ubuntu} className={className} /> : <Box aria-hidden className={className} />

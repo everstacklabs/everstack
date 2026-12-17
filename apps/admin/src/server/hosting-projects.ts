@@ -10,6 +10,20 @@ const kind = z.enum(['app', 'worker', 'sandbox', 'postgres', 'redis'])
 const project = z.object({
   id, slug, name: z.string().min(1), revision, production_id: id,
 })
+export { project as projectSchema }
+export const bucketId = z.string().regex(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/)
+  .refine((value) => value !== '00000000-0000-0000-0000-000000000000')
+const count = z.number().int().nonnegative().safe()
+export const bucketUsage = z.object({
+  bytes: count, objects: count, reserved_bytes: count, reserved_objects: count,
+  pending_removal_bytes: count, pending_removal_objects: count, observed_at: z.string().datetime({ offset: true }),
+})
+const bucketComponent = z.object({
+  kind: z.literal('bucket'), placement: z.literal('placed'), id: bucketId, slug, name: z.string().min(1),
+  bucket_id: bucketId, placement_id: bucketId, state: z.enum(['ready', 'closing']), usage: bucketUsage,
+  sandbox_id: z.never().optional(), service_id: z.never().optional(), database_status: z.never().optional(),
+  app: z.never().optional(),
+})
 const component = z.object({
   id, slug, name: z.string(), kind, placement: z.enum(['placed', 'machine_replaced', 'missing']),
   sandbox_id: id.optional(), service_id: id.optional(), database_status: z.enum(databaseStates).optional(),
@@ -43,6 +57,16 @@ const environment = z.object({
     outside_environment: z.boolean().optional(),
   })),
 })
+// Old gateways and loose-resource reads keep their closed set of kinds.
+const withBuckets = environment.extend({
+  components: z.array(z.union([component, bucketComponent])).max(200),
+  bucket_links: z.array(z.never()).max(0),
+}).refine(({ components, project }) => {
+  const buckets = components.filter((item) => item.kind === 'bucket')
+  return new Set(components.map((item) => item.id)).size === components.length &&
+    new Set(buckets.map((item) => item.bucket_id)).size === buckets.length &&
+    (!buckets.length || (bucketId.safeParse(project.id).success && bucketId.safeParse(project.production_id).success))
+})
 const inventory = z.object({
   resources: z.array(z.object({ id, name: z.string(), kind, status: z.string() })),
   suggestions: z.array(z.object({ repository: z.string(), sandbox_ids: z.array(id) })),
@@ -58,8 +82,9 @@ const review = z.object({
 })
 
 export type Project = z.infer<typeof project>
-export type Environment = z.infer<typeof environment>
-export type Component = z.infer<typeof component>
+export type BucketComponent = z.infer<typeof bucketComponent>
+export type Component = z.infer<typeof component> | BucketComponent
+export type Environment = Omit<z.infer<typeof environment>, 'components'> & { components: Component[] }
 export type Inventory = z.infer<typeof inventory>
 export type Resource = Inventory['resources'][number]
 export type Review = z.infer<typeof review>
@@ -74,6 +99,9 @@ export class ProjectError extends Error {
 
 function problem(status: number, body: unknown, action?: 'place' | 'remove') {
   if (status === 409) {
+    if (z.object({ code: z.literal('bucket_present') }).safeParse(body).success) {
+      return new ProjectError('Delete file storage in its Settings before removing this project or resource.', 'changed')
+    }
     const confirmed = review.safeParse(body)
     if (confirmed.success && action && confirmed.data.automations.every((item) =>
       (item.kind === 'production_database') === (action === 'remove'))) {
@@ -154,9 +182,11 @@ const destination = z.object({
 
 // Search locally. Neither palette input nor pasted source links belong in
 // request URLs, logs or query cache keys.
-export async function listProjectServices(signal: AbortSignal) {
-  const schema = z.object({ services: z.array(destination).max(200), next: z.string().optional() })
-  return (await pages('projects?view=services', schema, signal)).flatMap((page) => page.services)
+export async function listProjectServices(signal: AbortSignal, buckets = false) {
+  const bucket = destination.extend({ project_id: bucketId, kind: z.literal('bucket'), target_id: bucketId, component_id: bucketId })
+  const row = buckets ? z.union([destination, bucket]) : destination
+  const schema = z.object({ services: z.array(row).max(200), next: z.string().optional() })
+  return (await pages('projects?view=services' + (buckets ? '&include=products' : ''), schema, signal)).flatMap((page) => page.services)
 }
 
 export async function unplacedResources(signal: AbortSignal): Promise<Inventory> {
@@ -175,9 +205,10 @@ export async function unplacedResources(signal: AbortSignal): Promise<Inventory>
   }
 }
 
-export async function readProduction(projectSlug: string, signal: AbortSignal) {
+export async function readProduction(projectSlug: string, signal: AbortSignal, buckets = false): Promise<Environment> {
   if (!slug.safeParse(projectSlug).success) throw problem(404, null)
-  const data = parse(environment, await request('projects/' + projectSlug + '/environments/production', signal))
+  const path = 'projects/' + projectSlug + '/environments/production' + (buckets ? '?include=products' : '')
+  const data = parse(buckets ? withBuckets : environment, await request(path, signal))
   if (data.project.slug !== projectSlug || data.project.production_id !== data.id) throw problem(0, null)
   return data
 }

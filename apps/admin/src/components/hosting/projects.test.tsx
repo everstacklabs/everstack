@@ -41,7 +41,7 @@ vi.mock('@tanstack/react-router', async (load) => ({
 }))
 
 const project: Project = { id: 'shop-id', name: 'Shop', revision: 1, slug: 'shop-2', production_id: 'prod-id' }
-const production: Environment = {
+const production = {
   id: 'prod-id', slug: 'production', kind: 'production', project, truncated: false,
   components: [
     { id: 'web', name: 'Web', slug: 'web', sandbox_id: 'box', kind: 'app', placement: 'placed',
@@ -51,7 +51,7 @@ const production: Environment = {
     { id: 'db', name: 'Orders', slug: 'orders', service_id: 'orders', kind: 'postgres', placement: 'placed', database_status: 'ready' },
   ],
   links: [{ component_id: 'web', service_id: 'outside', state: 'saved', outside_environment: true }],
-}
+} satisfies Environment
 const inventory = {
   resources: [
     { id: 'box', kind: 'app', name: 'Web', status: 'running' },
