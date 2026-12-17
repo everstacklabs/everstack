@@ -20,9 +20,11 @@ func TestHostingUsageInstancesFromEnv(t *testing.T) {
 	allowed := projects.Instances{"one": {}, "two": {}}
 	for _, tc := range []struct {
 		name, enabled, ids, canary string
-		allowed                    projects.Instances
-		want                       []string
-		err                        string
+		// Standby and recovery gateways run without app workers.
+		standby bool
+		allowed projects.Instances
+		want    []string
+		err     string
 	}{
 		{name: "unset", ids: "one", allowed: allowed},
 		{name: "off", enabled: "false", ids: "one", allowed: allowed},
@@ -34,11 +36,14 @@ func TestHostingUsageInstancesFromEnv(t *testing.T) {
 		{name: "outside projects", enabled: "true", ids: "one,three", allowed: allowed, err: "subset"},
 		{name: "canary listed", enabled: "true", ids: "one,two", canary: "two", allowed: allowed, want: []string{"two"}},
 		{name: "canary unlisted", enabled: "true", ids: "one", canary: "two", allowed: allowed},
+		{name: "standby", enabled: "true", ids: "one,two", standby: true, allowed: allowed},
+		{name: "standby never fails startup", enabled: "true", ids: "*", standby: true, allowed: allowed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("EVS_HOSTING_USAGE_ENABLED", tc.enabled)
 			t.Setenv("EVS_HOSTING_USAGE_INSTANCES", tc.ids)
 			t.Setenv("EVS_SANDBOX_APPS_CANARY_TENANT", tc.canary)
+			t.Setenv("EVS_SANDBOX_APP_WORKERS_ENABLED", map[bool]string{false: "true", true: ""}[tc.standby])
 			got, err := hostingUsageInstancesFromEnv(tc.allowed)
 			if tc.err != "" {
 				require.ErrorContains(t, err, tc.err)

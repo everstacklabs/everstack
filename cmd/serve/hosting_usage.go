@@ -13,6 +13,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/hosting/pricing"
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	"github.com/everstacklabs/everstack/internal/hosting/usage"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	sandboxapps "github.com/everstacklabs/everstack/internal/sandbox/apps"
 	"github.com/jmoiron/sqlx"
@@ -26,8 +27,17 @@ var errHostingUsageInstances = errors.New("EVS_HOSTING_USAGE_ENABLED requires a 
 // hostingUsageInstancesFromEnv returns the final exact usage set: the usage
 // allowlist, which must sit inside the projects allowlist, narrowed to the app
 // canary when one is configured. Off, or projects off, returns nil.
+//
+// Collection is background work, so it runs only where app workers run.
+// Standby and recovery gateways have no runner and keep app workers off:
+// they never collect, whatever the usage switch says, and never fail
+// startup over it.
 func hostingUsageInstancesFromEnv(allowed projects.Instances) (projects.Instances, error) {
 	if enabled, _ := envBoolValue("EVS_HOSTING_USAGE_ENABLED"); !enabled || len(allowed) == 0 {
+		return nil, nil
+	}
+	if workers, _ := envBoolValue("EVS_SANDBOX_APP_WORKERS_ENABLED"); !workers {
+		logger.Warn("hosting: usage collection stays off because app workers are off on this gateway")
 		return nil, nil
 	}
 	listed, err := projects.ParseInstances(os.Getenv("EVS_HOSTING_USAGE_INSTANCES"))
