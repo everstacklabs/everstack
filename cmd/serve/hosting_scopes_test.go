@@ -167,21 +167,40 @@ func TestHostingScopesResolveRoute(t *testing.T) {
 	}
 }
 
-// productionHostingRouter builds the Hosting part of the gateway router
-// with the same registrar, authentication wrappers and UI catch-all that
-// startAPI uses.
+// productionHostingRouter builds the Hosting part of the gateway router as
+// startAPI does: registerHostingRoutes, the raw instance permission check,
+// device token authentication around the verified-tenant and sandbox-owner
+// wrappers, and the UI catch-all (mountSPAFallback) last. The registrar and
+// wrapper closures are repeated here, call for call, because two AST guards
+// (TestOtherMachineEntryPoints, TestDirectSandboxHandlersRequireOwnership)
+// pin them inside startAPI.
 func productionHostingRouter(scoped projects.Instances) http.Handler {
 	router := mux.NewRouter()
 	server := agentsv1.CreateServer()
 	all := projects.Instances{"one": {}, "two": {}}
 	sets := hostingRouteInstances(all, all, nil)
 	sets["scopes"] = scoped
-	notReady := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	sandboxNotReady := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, `{"error":"sandbox not available"}`, http.StatusServiceUnavailable)
 	})
-	bind := registerHostingRoutes(agentsv1.NewHostingRoutes(), sets, hostingRouteRegistrar(router, nil, notReady))
-	tenantVerified, sandboxOwned := rawHostingAuth(server, nil, nil, nil)
-	bind(server, tenantVerified, sandboxOwned)
+	registerOptional := func(pattern, method, permission string, h *http.Handler, instances projects.Instances) {
+		next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if handler := *h; handler != nil {
+				handler.ServeHTTP(w, r)
+			} else {
+				sandboxNotReady.ServeHTTP(w, r)
+			}
+		})
+		router.Handle(pattern, withRawInstancePermission(nil, pattern, permission, next, instances)).Methods(method)
+	}
+	bind := registerHostingRoutes(agentsv1.NewHostingRoutes(), sets, registerOptional)
+	rawSandboxOwned := func(h http.HandlerFunc) http.Handler {
+		return withRawDeviceTokenAuth(server.RequireSandboxOwnership(h), nil, nil, nil)
+	}
+	rawTenantVerified := func(h http.HandlerFunc) http.Handler {
+		return withRawDeviceTokenAuth(server.RequireVerifiedTenant(h), nil, nil, nil)
+	}
+	bind(server, rawTenantVerified, rawSandboxOwned)
 	mountSPAFallback(router)
 	return router
 }

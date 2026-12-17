@@ -1275,7 +1275,16 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 	}).Methods("POST")
 
-	registerOptional := hostingRouteRegistrar(router, retentionPolicyDB, sandboxNotReady)
+	registerOptional := func(pattern, method, permission string, h *http.Handler, instances projects.Instances) {
+		next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if handler := *h; handler != nil {
+				handler.ServeHTTP(w, r)
+			} else {
+				sandboxNotReady.ServeHTTP(w, r)
+			}
+		})
+		router.Handle(pattern, withRawInstancePermission(retentionPolicyDB, pattern, permission, next, instances)).Methods(method)
+	}
 	hostingSets := hostingRouteInstances(projectInstances, pushInstances, usageInstances)
 	hostingSets["buckets"] = bucketRollout.Instances
 	hostingSets["sites"] = siteInstances
@@ -2449,6 +2458,12 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		rawAuthDB := cookieSessionAuthDB
 		if rawAuthDB == nil {
 			rawAuthDB = agentsDB
+		}
+		rawSandboxOwned := func(h http.HandlerFunc) http.Handler {
+			return withRawDeviceTokenAuth(agentsServer.RequireSandboxOwnership(h), cliDeviceTokens, rawAuthDB, retentionPolicyDB)
+		}
+		rawTenantVerified := func(h http.HandlerFunc) http.Handler {
+			return withRawDeviceTokenAuth(agentsServer.RequireVerifiedTenant(h), cliDeviceTokens, rawAuthDB, retentionPolicyDB)
 		}
 		bindMachines(agentsServer, rawSandboxOwned)
 		sandboxLifecycleEventsHandler = rawTenantVerified(agentsServer.HandleSandboxEvents)

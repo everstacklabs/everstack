@@ -6,12 +6,10 @@ import (
 	"strings"
 
 	agents "github.com/everstacklabs/everstack/internal/api/grpc/agents/v1"
-	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
 	"github.com/everstacklabs/everstack/internal/hosting/capabilities"
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	"github.com/everstacklabs/everstack/ui"
 	"github.com/gorilla/mux"
-	"github.com/jmoiron/sqlx"
 )
 
 func hostingInstancesFromEnv() (projects.Instances, error) {
@@ -134,34 +132,6 @@ func registerSnapshotRoutes(register func(string, string, string, *http.Handler)
 	register("/v1/snapshots", "POST", "sandboxes.write", create)
 	register("/v1/snapshots/{snapshot_id}", "GET", "sandboxes.read", get)
 	register("/v1/snapshots/{snapshot_id}", "DELETE", "sandboxes.delete", remove)
-}
-
-// hostingRouteRegistrar is the gateway's registrar for Hosting routes: the
-// raw instance permission check, then the bound handler, or notReady until
-// the sandbox runtime has bound it.
-func hostingRouteRegistrar(router *mux.Router, policy *sqlx.DB, notReady http.Handler) func(string, string, string, *http.Handler, projects.Instances) {
-	return func(pattern, method, permission string, h *http.Handler, instances projects.Instances) {
-		next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if handler := *h; handler != nil {
-				handler.ServeHTTP(w, r)
-			} else {
-				notReady.ServeHTTP(w, r)
-			}
-		})
-		router.Handle(pattern, withRawInstancePermission(policy, pattern, permission, next, instances)).Methods(method)
-	}
-}
-
-// rawHostingAuth returns the gateway's verified-tenant and sandbox-owner
-// wrappers for raw Hosting routes, with CLI device token authentication.
-func rawHostingAuth(server *agents.Server, tokens *deviceauth.TokenManager, authDB, policy *sqlx.DB) (tenantVerified, sandboxOwned func(http.HandlerFunc) http.Handler) {
-	tenantVerified = func(h http.HandlerFunc) http.Handler {
-		return withRawDeviceTokenAuth(server.RequireVerifiedTenant(h), tokens, authDB, policy)
-	}
-	sandboxOwned = func(h http.HandlerFunc) http.Handler {
-		return withRawDeviceTokenAuth(server.RequireSandboxOwnership(h), tokens, authDB, policy)
-	}
-	return tenantVerified, sandboxOwned
 }
 
 // mountSPAFallback mounts the UI catch-all. It must be the router's last
