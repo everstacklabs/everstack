@@ -124,7 +124,10 @@ func TestHostingFeatureRegistration(t *testing.T) {
 		return map[string]bool{"pilot": in.Tenant == "one"}, nil
 	})
 	router := mux.NewRouter()
-	sets := map[string]projects.Instances{"projects": {"one": {}, "two": {}}, "push": nil, "usage": nil, "buckets": nil, "sites": nil, "pilot": {"one": {}}}
+	// Usage and sites are listed for one, buckets for two, so each feature's
+	// capability keys must appear only for its own instance.
+	sets := map[string]projects.Instances{"projects": {"one": {}, "two": {}}, "push": nil,
+		"usage": {"one": {}}, "buckets": {"two": {}}, "sites": {"one": {}}, "pilot": {"one": {}}}
 	server.SetSandboxManager(&sandbox.SandboxManager{})
 	server.SetSandboxApps(&apps.Service{Projects: &projects.Store{Instances: sets["projects"]}})
 	bind := registerHostingRoutes(table, sets, func(template, method, permission string, h *http.Handler, instances projects.Instances) {
@@ -154,6 +157,10 @@ func TestHostingFeatureRegistration(t *testing.T) {
 		value, present := response["pilot"]
 		require.Equal(t, tenant != "unlisted", present)
 		require.Equal(t, tenant == "one", value)
+		for key, owner := range map[string]string{"usage": "one", "product_placements": "one", "buckets": "two", "can_write_buckets": "two"} {
+			_, present := response[key]
+			require.Equal(t, tenant == owner, present, "%s for %s", key, tenant)
+		}
 	}
 }
 
