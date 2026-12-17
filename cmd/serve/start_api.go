@@ -2609,6 +2609,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				}
 				if projectsEnabled {
 					appService.Projects = &projects.Store{Instances: projectInstances, DB: agentsDB, Accounts: cookieSessionAuthDB, Domain: appService.Domain}
+					projects.RegisterProductGuard(appService.Projects)
 					if len(pushInstances) > 0 && appService.LivePush != nil {
 						appService.Push = appService.LivePush
 						appService.Projects.PushEnabled = appService.PushEnabled
@@ -3009,6 +3010,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// a server that answers Unavailable rather than nothing at all, which is a
 	// far better signal than a 404 for a service that is supposed to exist.
 	hostingServer, hostingEnabled := buildHostingServer(ctx, initRes, embeddedDefaults)
+	if err := (placedSites{Agents: agentsServer, Sites: hostingServer, Ready: hostingEnabled, Instances: placedSitesInstancesFromEnv(projectInstances),
+		Platform: retentionPolicyDB, Cipher: credentialCipher, Retention: retentionResolver(retentionStore)}).wire(); err != nil {
+		logger.WithError(err).Warn("hosting: Websites stay outside projects")
+	}
 	if hostingEnabled && managedGateway {
 		// A deleted instance's hosted sites are taken down by the
 		// deleted-instance sweep (its HOSTED_SITES quota is freed).
