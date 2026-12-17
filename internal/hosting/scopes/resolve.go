@@ -41,15 +41,21 @@ type Window struct {
 // Member is one resource or replica machine that belonged to the scope for
 // [From, Until]. SandboxID and MachineTenant are empty for non-machines.
 // Restricted is true when the interval was flagged or a marker exists now.
+//
+// Environment is the environment of the placement the member came from.
+// Open is true while the interval is open and its source row still matches
+// the liveness predicate, so Until is now. Neither is sent to the browser.
 type Member struct {
 	Kind          string    `db:"kind"`
 	ResourceID    string    `db:"resource_id"`
+	Environment   string    `db:"environment_id"`
 	SandboxID     string    `db:"sandbox_id"`
 	MachineTenant string    `db:"machine_tenant"`
 	Restricted    bool      `db:"restricted"`
 	From          time.Time `db:"from_ts"`
 	Until         time.Time `db:"until_ts"`
 	Uncertain     bool      `db:"uncertain"`
+	Open          bool      `db:"open"`
 }
 
 // Echo is the resolved scope, by id. Every scoped response repeats it and
@@ -115,6 +121,9 @@ func bucketCell(ctx context.Context) string {
 	cell, _ := ctx.Value(bucketCellKey{}).(string)
 	return cell
 }
+
+// BucketCell is the cell WithBucketCell attached, or empty.
+func BucketCell(ctx context.Context) string { return bucketCell(ctx) }
 
 // readable returns the kinds this caller may read in tenant, through
 // master's existing checks: sandboxes.read for machines and databases, the
@@ -260,18 +269,20 @@ func notFound(err error) error {
 // and filtered to the kinds the caller may read; a bucket must also sit in
 // the caller's private cell.
 //
-// $1 tenant, $2 project, $3 environment or ”, $4 kind or ”, $5 resource
-// id or ”, $6 readable kinds, $7 from, $8 to or NULL for now, $9 bucket
-// cell, $10 limit.
+// $1 tenant, $2 project or '' for every project of the tenant (instance
+// reads only), $3 environment or '', $4 kind or '', $5 resource id or '',
+// $6 readable kinds, $7 from, $8 to or NULL for now, $9 bucket cell,
+// $10 limit.
 var membersSQL = `WITH lp AS (
- SELECT * FROM (` + livePlacements + `) l WHERE l.tenant_id=$1 AND l.project_id=$2
+ SELECT * FROM (` + livePlacements + `) l WHERE l.tenant_id=$1 AND ($2='' OR l.project_id=$2)
 ), p AS (
- SELECT i.kind,i.resource_id,i.sandbox_id,i.incarnation,i.machine_tenant,i.restricted,i.uncertain,i.valid_from,
+ SELECT i.kind,i.resource_id,i.environment_id,i.sandbox_id,i.incarnation,i.machine_tenant,i.restricted,i.uncertain,i.valid_from,
+  i.valid_until IS NULL AND EXISTS (SELECT 1 FROM lp l WHERE ` + placementIdentity + `) AS live,
   CASE WHEN i.valid_until IS NOT NULL THEN i.valid_until
    WHEN EXISTS (SELECT 1 FROM lp l WHERE ` + placementIdentity + `) THEN now()
    ELSE i.verified_through END AS until_ts
  FROM hosting_placement_intervals i
- WHERE i.tenant_id=$1 AND i.project_id=$2 AND ($3='' OR i.environment_id=$3)
+ WHERE i.tenant_id=$1 AND ($2='' OR i.project_id=$2) AND ($3='' OR i.environment_id=$3)
   AND ($4='' OR (i.kind=$4 AND i.resource_id=$5))
   AND i.kind=ANY($6::text[]) AND i.valid_from<=COALESCE($8::timestamptz,now())
   AND (i.kind<>'bucket' OR EXISTS (SELECT 1 FROM hosting_buckets b WHERE b.tenant_id=$1
@@ -279,23 +290,25 @@ var membersSQL = `WITH lp AS (
 ), tg AS (
  SELECT i.origin_sandbox_id,i.origin_incarnation,i.sandbox_id,i.incarnation,i.machine_tenant,i.restricted,
   i.uncertain,i.valid_from,
+  i.valid_until IS NULL AND EXISTS (SELECT 1 FROM (` + liveTargets + `) l WHERE l.tenant_id=$1 AND ` + targetIdentity + `) AS live,
   CASE WHEN i.valid_until IS NOT NULL THEN i.valid_until
    WHEN EXISTS (SELECT 1 FROM (` + liveTargets + `) l WHERE l.tenant_id=$1 AND ` + targetIdentity + `) THEN now()
    ELSE i.verified_through END AS until_ts
  FROM hosting_app_target_intervals i
  WHERE i.tenant_id=$1 AND i.origin_sandbox_id IN (SELECT sandbox_id FROM p WHERE kind IN ('app','worker'))
 ), m AS (
- SELECT kind,resource_id,sandbox_id,incarnation,machine_tenant,restricted,uncertain,valid_from AS from_ts,until_ts FROM p
+ SELECT kind,resource_id,environment_id,sandbox_id,incarnation,machine_tenant,restricted,uncertain,live,valid_from AS from_ts,until_ts FROM p
  UNION ALL
- SELECT p.kind,p.resource_id,t.sandbox_id,t.incarnation,t.machine_tenant,t.restricted,t.uncertain OR p.uncertain,
-  GREATEST(t.valid_from,p.valid_from),LEAST(t.until_ts,p.until_ts)
+ SELECT p.kind,p.resource_id,p.environment_id,t.sandbox_id,t.incarnation,t.machine_tenant,t.restricted,t.uncertain OR p.uncertain,
+  t.live AND p.live,GREATEST(t.valid_from,p.valid_from),LEAST(t.until_ts,p.until_ts)
  FROM p JOIN tg t ON t.origin_sandbox_id=p.sandbox_id AND t.origin_incarnation=p.incarnation AND t.sandbox_id<>p.sandbox_id
  WHERE p.kind IN ('app','worker')
 )
-SELECT kind,resource_id,COALESCE(sandbox_id,'') AS sandbox_id,COALESCE(machine_tenant,'') AS machine_tenant,
+SELECT kind,resource_id,environment_id,COALESCE(sandbox_id,'') AS sandbox_id,COALESCE(machine_tenant,'') AS machine_tenant,
  restricted OR (sandbox_id IS NOT NULL AND EXISTS (SELECT 1 FROM sandbox_app_private_machines x
   WHERE x.sandbox_id=m.sandbox_id AND x.incarnation=m.incarnation)) AS restricted,
- GREATEST(from_ts,$7::timestamptz) AS from_ts,LEAST(until_ts,COALESCE($8::timestamptz,now())) AS until_ts,uncertain
+ GREATEST(from_ts,$7::timestamptz) AS from_ts,LEAST(until_ts,COALESCE($8::timestamptz,now())) AS until_ts,uncertain,
+ live AS open
 FROM m
 WHERE LEAST(until_ts,COALESCE($8::timestamptz,now()))>GREATEST(from_ts,$7::timestamptz)
-ORDER BY 6,3,2 LIMIT $10`
+ORDER BY 7,4,2 LIMIT $10`

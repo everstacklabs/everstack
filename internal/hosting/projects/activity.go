@@ -185,7 +185,7 @@ func (s *Store) actorNames(ctx context.Context, org string, ids []string) map[st
 	var rows []struct{ ID, Name string }
 	err := s.Accounts.SelectContext(ctx, &rows, `SELECT u.id::text,COALESCE(u.name,'') AS name
  FROM everstack.organization_members m JOIN everstack.users u ON u.id=m.user_id
- WHERE m.organization_id=$1 AND u.id::text=ANY($2::text[]) LIMIT 5`, org, pq.Array(ids))
+ WHERE m.organization_id=$1 AND u.id::text=ANY($2::text[]) LIMIT 100`, org, pq.Array(ids))
 	if err != nil {
 		return nil
 	}
