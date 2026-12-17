@@ -338,8 +338,12 @@ func (b *FirecrackerBackend) Recover(ctx context.Context) error {
 
 		b.mu.Lock()
 		if b.vms[id] == nil && b.pool != nil {
+			// An adopted VM is already running, so it is counted even past
+			// the cap or the memory budget; new admissions wait until it goes.
+			vm.poolMemMB = b.pool.footprintMB(vm.MemoryMB)
 			b.pool.mu.Lock()
 			b.pool.active++
+			b.pool.memMB += vm.poolMemMB
 			b.pool.mu.Unlock()
 		}
 		b.vms[id] = vm

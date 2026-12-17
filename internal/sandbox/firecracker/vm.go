@@ -38,6 +38,10 @@ type MicroVM struct {
 	Vsock      *VsockClient
 	Network    *NetworkConfig
 
+	// poolMemMB is the memory the VMPool reserved for this VM, given back on
+	// Release. Zero for VMs the pool doesn't track.
+	poolMemMB int64
+
 	// AgentToken is the per-VM bearer token required on every authenticated
 	// :8080 endpoint. Generated at create, pushed to the guest over vsock
 	// (host-only), and held in memory ONLY — never persisted to state.json, so

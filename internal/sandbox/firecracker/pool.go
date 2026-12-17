@@ -19,6 +19,7 @@ type VMPoolConfig struct {
 	MinSize           int           `json:"min_size"`           // Minimum warm VMs to maintain
 	MaxSize           int           `json:"max_size"`           // Maximum warm VMs
 	MaxTotal          int           `json:"max_total"`          // Hard cap on total VMs (warm + active)
+	MemoryBudgetMB    int64         `json:"memory_budget_mb"`   // Cap on committed VM memory incl. overhead (0 = no cap)
 	IdleTimeout       time.Duration `json:"idle_timeout"`       // Reclaim warm VMs after idle
 	WarmupOnStart     bool          `json:"warmup_on_start"`    // Pre-boot VMs on startup
 	ReplenishInterval time.Duration `json:"replenish_interval"` // How often to check and replenish (default: 1s)
@@ -43,10 +44,11 @@ func DefaultVMPoolConfig() VMPoolConfig {
 // MaxTotal — otherwise the warm pool tries to outgrow the hard cap
 // and the replenish loop spins on a permanently-failing CreateVM.
 //
-// Memory budgeting (MaxTotal × VM.MemoryMB ≤ cgroup limit) lives at
-// the helm layer, not here, since this struct doesn't know the
-// cgroup limit. The pool guard catches the in-process bookkeeping
-// inversions.
+// MaxTotal counts VMs, not memory. MemoryBudgetMB caps the memory the
+// pool has committed (guest RAM plus vmOverheadMB per VM), so a pool of
+// large VMs is refused before it outgrows the cgroup limit. The helm
+// chart sets the budget from that limit, since this struct doesn't know
+// it. The pool guard catches the in-process bookkeeping inversions.
 func (c VMPoolConfig) Validate() error {
 	if c.MinSize < 0 {
 		return fmt.Errorf("pool.MinSize must be ≥ 0, got %d", c.MinSize)
@@ -69,6 +71,9 @@ func (c VMPoolConfig) Validate() error {
 	if c.ReplenishInterval < 0 {
 		return fmt.Errorf("pool.ReplenishInterval must be ≥ 0, got %s", c.ReplenishInterval)
 	}
+	if c.MemoryBudgetMB < 0 {
+		return fmt.Errorf("pool.MemoryBudgetMB must be ≥ 0, got %d", c.MemoryBudgetMB)
+	}
 	if c.ReplenishBatch < 0 {
 		return fmt.Errorf("pool.ReplenishBatch must be ≥ 0, got %d", c.ReplenishBatch)
 	}
@@ -82,6 +87,7 @@ type VMPool struct {
 	warm    []*MicroVM // Pre-booted, idle VMs
 	active  int        // Count of in-use VMs
 	warming int        // Warm guests with a reserved slot that are still booting
+	memMB   int64      // Memory committed to warm, warming and active VMs (see footprintMB)
 	mu      sync.Mutex
 	cancel  context.CancelFunc
 	done    chan struct{}
@@ -98,6 +104,48 @@ func (p *VMPool) MaxTotal() int {
 		return 0
 	}
 	return p.config.Pool.MaxTotal
+}
+
+// vmOverheadMB is what a VM costs beyond its guest RAM: the firecracker
+// process itself. The chart's sizing formula uses about 50 MiB.
+const vmOverheadMB int64 = 64
+
+// footprintMB is the memory one VM commits against MemoryBudgetMB.
+// memoryMB <= 0 means the pool's default VM size, as in CreateVM.
+func (p *VMPool) footprintMB(memoryMB int64) int64 {
+	if memoryMB <= 0 {
+		memoryMB = p.config.VM.MemoryMB
+	}
+	return memoryMB + vmOverheadMB
+}
+
+// admitLocked reserves a slot and memMB of memory for one VM that is about
+// to boot. The caller holds p.mu and must give the reservation back with
+// releaseLocked if the boot fails. Both refusals start with "VM pool
+// exhausted", which the fcagent load balancer treats as a capacity error.
+func (p *VMPool) admitLocked(memMB int64) error {
+	if len(p.warm)+p.warming+p.active >= p.config.Pool.MaxTotal {
+		return fmt.Errorf("VM pool exhausted (%d total VMs)", p.config.Pool.MaxTotal)
+	}
+	if budget := p.config.Pool.MemoryBudgetMB; budget > 0 && p.memMB+memMB > budget {
+		return fmt.Errorf("VM pool exhausted (memory: %d MiB requested, %d of %d MiB committed)", memMB, p.memMB, budget)
+	}
+	p.active++
+	p.memMB += memMB
+	return nil
+}
+
+// releaseLocked gives back what admitLocked reserved. The caller holds p.mu.
+func (p *VMPool) releaseLocked(memMB int64) {
+	p.active--
+	p.memMB -= memMB
+}
+
+// CommittedMemoryMB reports the memory the pool has committed to VMs.
+func (p *VMPool) CommittedMemoryMB() int64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.memMB
 }
 
 // baseRootfsSize returns the size of the pool's base rootfs image, which
@@ -206,21 +254,22 @@ func (p *VMPool) Acquire(ctx context.Context, id string, config sandbox.Instance
 
 	// Consuming a warm guest does not increase occupancy. Only a cold boot
 	// needs a free slot, including slots reserved by concurrent warm boots.
-	if len(p.warm)+p.warming+p.active >= p.config.Pool.MaxTotal {
+	reserved := p.footprintMB(config.MemoryMB)
+	if err := p.admitLocked(reserved); err != nil {
 		p.mu.Unlock()
-		return nil, fmt.Errorf("VM pool exhausted (%d total VMs)", p.config.Pool.MaxTotal)
+		return nil, err
 	}
-	p.active++
 	p.mu.Unlock()
 
 	// Cold start: create a new VM with exact requested resources
 	vm, err := CreateVM(p.config, id, config)
 	if err != nil {
 		p.mu.Lock()
-		p.active--
+		p.releaseLocked(reserved)
 		p.mu.Unlock()
 		return nil, err
 	}
+	vm.poolMemMB = reserved
 
 	if needsCustomSize {
 		logger.WithFields("sandbox_id", id, "vcpus", vm.VCPUs, "memory_mb", vm.MemoryMB).
@@ -274,7 +323,7 @@ func (p *VMPool) Release(ctx context.Context, vm *MicroVM) {
 			Warn("vm_pool: failed to destroy released VM")
 	}
 	p.mu.Lock()
-	p.active--
+	p.releaseLocked(vm.poolMemMB)
 	p.mu.Unlock()
 }
 
@@ -287,7 +336,12 @@ func (p *VMPool) reserveWarmSlot() bool {
 	if warm >= p.config.Pool.MinSize || warm+p.active >= p.config.Pool.MaxTotal {
 		return false
 	}
+	mem := p.footprintMB(0)
+	if budget := p.config.Pool.MemoryBudgetMB; budget > 0 && p.memMB+mem > budget {
+		return false
+	}
 	p.warming++
+	p.memMB += mem
 	return true
 }
 
@@ -300,7 +354,10 @@ func (p *VMPool) fillWarm(ctx context.Context, count int) {
 		p.mu.Lock()
 		p.warming--
 		if err == nil {
+			vm.poolMemMB = p.footprintMB(0)
 			p.warm = append(p.warm, vm)
+		} else {
+			p.memMB -= p.footprintMB(0)
 		}
 		p.mu.Unlock()
 		if err != nil {
