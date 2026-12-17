@@ -61,6 +61,34 @@ func RegisterManagedQuota(db *sqlx.DB, cfg ManagedQuotaConfig) (func(), error) {
 	return func() { managedQuotas.CompareAndDelete(pool, q) }, nil
 }
 
+// ManagedQuotaCovers reports whether ordinary Storage writes for this
+// instance on this writer pool enforce the shared plan limit. Private
+// Hosting buckets add to the same counter, so a bucket must never be
+// admitted for an instance whose ordinary Storage path is still uncapped.
+func ManagedQuotaCovers(db *sqlx.DB, instanceID string) bool {
+	return quotaFor(db, instanceID) != nil
+}
+
+// PlanStorageBytes is the one STORAGE_BYTES limit for the shared counter,
+// used by ordinary Storage and by Hosting buckets alike. It requires exactly
+// one explicit hard limit in the catalog plan; -1 alone means unlimited.
+// Managed entitlements treat STORAGE_BYTES as display only, so the
+// entitlement path never supplies this limit.
+func PlanStorageBytes(tier string) (int64, error) {
+	if strings.TrimSpace(tier) == "" {
+		return 0, ErrQuotaUnavailable
+	}
+	catalog, err := plans.Embedded()
+	if err != nil || catalog == nil {
+		return 0, ErrQuotaUnavailable
+	}
+	plan, ok := catalog.GetPlan(tier)
+	if !ok {
+		return 0, ErrQuotaUnavailable
+	}
+	return storageLimit(plan.UsageLimits, -1)
+}
+
 func quotaFor(db *sqlx.DB, tenantID string) *managedQuota {
 	if db == nil {
 		return nil
@@ -160,14 +188,14 @@ func (q *managedQuota) limit(ctx context.Context, id string, action storageauth.
 			attached.PlanTier == nil || *attached.PlanTier != *tc.PlanTier) {
 		return 0, ErrQuotaUnavailable
 	}
-	catalog, err := plans.Embedded()
-	if err != nil || catalog == nil {
-		return 0, ErrQuotaUnavailable
+	limit, err := PlanStorageBytes(*tc.PlanTier)
+	if err != nil {
+		return 0, err
 	}
-	if !ok {
-		return 0, ErrQuotaUnavailable
+	if current == -1 || (limit >= 0 && limit < current) {
+		current = limit
 	}
-	return storageLimit(plan.UsageLimits, current)
+	return current, nil
 }
 
 func storageLimit(limits []plans.UsageLimit, current int64) (int64, error) {

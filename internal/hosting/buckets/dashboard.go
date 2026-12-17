@@ -15,6 +15,7 @@ import (
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/retention"
 	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/everstacklabs/everstack/internal/storage"
 	"github.com/everstacklabs/everstack/pkg/tenant"
 	"github.com/jmoiron/sqlx"
 )
@@ -54,7 +55,10 @@ func NewDashboard(engine *Store, c DashboardConfig) (*Dashboard, error) {
 }
 
 func (c DashboardConfig) enabled(instance string) bool {
+	// Ordinary Storage must enforce the same plan limit on the shared
+	// counter before any bucket can add to it (see PlanStorageBytes).
 	return c.Instances.Contains(instance) && canonicalID(instance) && c.Projects.EnabledFor(instance) &&
+		storage.ManagedQuotaCovers(c.Projects.DB, instance) &&
 		(c.CanaryTenant == "" || c.CanaryTenant == instance) && c.Projects.Guards.ProtectsBuckets() &&
 		c.Receipts != nil && c.Receipts.Cipher.HasKeyring() && c.Lookup != nil && c.Retention != nil
 }

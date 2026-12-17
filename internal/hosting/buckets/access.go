@@ -11,7 +11,7 @@ import (
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/retention"
 	"github.com/everstacklabs/everstack/internal/sandbox"
-	"github.com/everstacklabs/everstack/pkg/plans"
+	"github.com/everstacklabs/everstack/internal/storage"
 	"github.com/everstacklabs/everstack/pkg/tenant"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
@@ -154,14 +154,11 @@ func planBytes(ctx context.Context, instance, org string) (int64, error) {
 		tc.PausedAt != nil || tc.PlanTier == nil || *tc.PlanTier == "" {
 		return 0, ErrUnavailable
 	}
-	catalog, err := plans.Embedded()
+	// One limit for the shared counter: the same helper ordinary Storage
+	// uses for instances registered with storage.RegisterManagedQuota.
+	limit, err := storage.PlanStorageBytes(*tc.PlanTier)
 	if err != nil {
 		return 0, ErrUnavailable
 	}
-	if !ok {
-		return 0, ErrUnavailable
-	}
-	for _, limit := range plan.UsageLimits {
-	}
-	return 0, ErrUnavailable
+	return limit, nil
 }
