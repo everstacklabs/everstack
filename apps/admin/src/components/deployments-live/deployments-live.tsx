@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
-import { ArrowRight, Box, ChevronRight, Cog, FolderOpen, Globe, Plus } from 'lucide-react'
+import { ArrowRight, Box, ChevronRight, Cog, FolderGit2, FolderOpen, Globe, Plus } from 'lucide-react'
 import ubuntu from '@/assets/logos/ubuntu.svg'
 import { DatabaseLogo } from '@/components/deployments/sandbox/deployments/database-controls'
 import { ReleaseImage } from '@/components/hosting/app-card'
@@ -230,9 +230,14 @@ const kinds = [
   { title: 'Bucket', detail: 'Files, with a public or private address.', lands: 'Storage', mark: <FolderOpen aria-hidden className="size-5 text-brand-main-300" />, page: { kind: 'bucket' } as const },
 ]
 
+// GitHub reports a language, not a framework: JavaScript and TypeScript
+// repositories run on Node.
+const languages: Record<string, string> = { javascript: 'node', typescript: 'node' }
+
 function FrameworkMark({ name }: { name: string }) {
-  const framework = frameworkFor(name)
-  return framework ? <FrameworkLogo framework={framework} className="size-5" /> : null
+  const framework = frameworkFor(languages[name.toLowerCase()] ?? name)
+  return framework ? <FrameworkLogo framework={framework} className="size-5" />
+    : <FolderGit2 aria-hidden className="size-5 text-brand-main-300" />
 }
 
 function Repositories({ caps, open }: { caps: ProjectCapabilities; open: ReturnType<typeof useStartPalette>['open'] }) {
